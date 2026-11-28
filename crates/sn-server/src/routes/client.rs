@@ -56,6 +56,8 @@ pub fn routes() -> Router<AppState> {
         .route("/items/checkout", post(item_checkout))
         .route("/topup", get(topup_options).post(topup))
         .route("/trial", get(trial_offer).post(trial))
+        .route("/payment-methods", get(saved_payment_methods))
+        .route("/payment-methods/{id}", delete(revoke_saved_payment_method))
         .route("/payments", get(payments))
         .route("/payments/{id}", get(payment))
         .route("/payments/{id}/telegram", post(gram_in_telegram))
@@ -1045,6 +1047,60 @@ async fn subscription(
             .view(SubscriptionId(id), client.actor(), true)
             .await?,
     ))
+}
+
+// Deliberately do not serialize the stored record: it contains encrypted credentials
+// and a provider-controlled title. The cabinet only needs identity and provider.
+async fn saved_payment_methods(
+    client: CurrentClient,
+    State(state): State<AppState>,
+) -> ApiResult<Json<serde_json::Value>> {
+    client.require_full()?;
+    let mut conn = state
+        .services
+        .store()
+        .conn()
+        .await
+        .map_err(ServiceError::from)?;
+    let method = conn
+        .saved_methods()
+        .active(client.0.client_id, "yookassa")
+        .await
+        .map_err(ServiceError::from)?;
+    let items: Vec<_> = method
+        .into_iter()
+        .map(|record| serde_json::json!({"id": record.id, "provider": "yookassa"}))
+        .collect();
+    Ok(Json(serde_json::json!({"items": items})))
+}
+
+async fn revoke_saved_payment_method(
+    client: CurrentClient,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<serde_json::Value>> {
+    client.require_full()?;
+    let mut conn = state
+        .services
+        .store()
+        .conn()
+        .await
+        .map_err(ServiceError::from)?;
+    let method = conn
+        .saved_methods()
+        .active(client.0.client_id, "yookassa")
+        .await
+        .map_err(ServiceError::from)?;
+    let record = method
+        .filter(|record| record.id == id)
+        .ok_or_else(ApiError::not_found)?;
+    // Revoke this exact credential, not the client's subscription autorenew flag.
+    // A stale request must never revoke a newly saved replacement.
+    conn.saved_methods()
+        .revoke(record.id)
+        .await
+        .map_err(ServiceError::from)?;
+    Ok(Json(serde_json::json!({"ok": true})))
 }
 
 #[derive(Deserialize)]

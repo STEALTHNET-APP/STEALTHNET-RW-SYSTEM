@@ -77,6 +77,110 @@ async fn miniapp_token(h: &Http, client: ClientId) -> String {
         .token
 }
 
+#[tokio::test]
+async fn saved_yookassa_list_is_owner_scoped_and_secret_free() {
+    let Some(h) = http().await else {
+        panic!("SN_TEST_DATABASE_URL required")
+    };
+    let alice = h.client(5_093_119_001).await;
+    let bob = h.client(5_093_119_002).await;
+    let token = h.client_token(alice).await;
+    let bob_token = h.client_token(bob).await;
+    let (status, empty) = h.get("/api/client/payment-methods", &token).await;
+    assert_eq!(status, StatusCode::OK, "{empty}");
+    assert_eq!(empty, json!({"items": []}));
+    let secret = sn_store::SecretBox::from_base64(&sn_store::SecretBox::generate_key_base64())
+        .unwrap()
+        .seal_str("test", "pm_never_expose")
+        .unwrap();
+    let id = {
+        let mut conn = h.services().store().conn().await.unwrap();
+        conn.saved_methods()
+            .save(bob, "yookassa", &secret, Some("private title"))
+            .await
+            .unwrap();
+        conn.saved_methods()
+            .save(alice, "other", &secret, None)
+            .await
+            .unwrap();
+        let old = conn
+            .saved_methods()
+            .save(alice, "yookassa", &secret, None)
+            .await
+            .unwrap();
+        conn.saved_methods().revoke(old).await.unwrap();
+        conn.saved_methods()
+            .save(alice, "yookassa", &secret, Some("private title"))
+            .await
+            .unwrap()
+    };
+    let (status, page) = h.get("/api/client/payment-methods", &token).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page, json!({"items": [{"id": id, "provider": "yookassa"}]}));
+    let (_, other) = h.get("/api/client/payment-methods", &bob_token).await;
+    assert_ne!(other["items"][0]["id"], json!(id));
+    let (status, _, _) = h
+        .send(Method::GET, "/api/client/payment-methods", None, None)
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn saved_yookassa_unlink_requires_owner_and_cannot_revoke_replacement() {
+    let Some(h) = http().await else {
+        panic!("SN_TEST_DATABASE_URL required")
+    };
+    let alice = h.client(5_093_119_011).await;
+    let bob = h.client(5_093_119_012).await;
+    let token = h.client_token(alice).await;
+    let foreign = h.client_token(bob).await;
+    let secret = sn_store::SecretBox::from_base64(&sn_store::SecretBox::generate_key_base64())
+        .unwrap()
+        .seal_str("test", "pm_unlink_secret")
+        .unwrap();
+    let id = {
+        let mut conn = h.services().store().conn().await.unwrap();
+        conn.saved_methods()
+            .save(alice, "yookassa", &secret, None)
+            .await
+            .unwrap()
+    };
+    let path = format!("/api/client/payment-methods/{id}");
+    let (status, _, _) = h.send(Method::DELETE, &path, None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = h.write(Method::DELETE, &path, &foreign, json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, still_active) = h.get("/api/client/payment-methods", &token).await;
+    assert_eq!(still_active["items"][0]["id"], json!(id));
+    let (status, body) = h.write(Method::DELETE, &path, &token, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"ok": true}));
+    let (_, page) = h.get("/api/client/payment-methods", &token).await;
+    assert_eq!(page, json!({"items": []}));
+    let (status, _) = h.write(Method::DELETE, &path, &token, json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND); // already inactive; never touches another method
+    let replacement = {
+        let mut conn = h.services().store().conn().await.unwrap();
+        assert!(
+            conn.saved_methods()
+                .active(alice, "yookassa")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        conn.saved_methods()
+            .save(alice, "yookassa", &secret, None)
+            .await
+            .unwrap()
+    };
+    let (status, _) = h.write(Method::DELETE, &path, &token, json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, page) = h.get("/api/client/payment-methods", &token).await;
+    assert_eq!(page["items"][0]["id"], json!(replacement));
+    h.db.cleanup().await;
+}
+
 fn ids(page: &Value) -> Vec<String> {
     page["items"]
         .as_array()

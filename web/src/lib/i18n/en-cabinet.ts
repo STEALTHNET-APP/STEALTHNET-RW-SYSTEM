@@ -1,4 +1,11 @@
 export const CABINET: Record<string, string> = {
+  'Сохранённый способ оплаты': 'Saved payment method',
+  'Загружаем способы оплаты…': 'Loading payment methods…',
+  'Сохранённых способов оплаты нет.': 'No saved payment methods.',
+  'Отвязываем…': 'Unlinking…',
+  'Не удалось загрузить способы оплаты.': 'Could not load payment methods.',
+  'Не удалось отвязать способ оплаты. Попробуйте ещё раз.': 'Could not unlink the payment method. Please try again.',
+  'Отвязать сохранённый способ оплаты YooKassa? Новые списания с него станут недоступны. Уже начатые платежи это не отменяет.': 'Unlink the saved YooKassa payment method? It will no longer be available for new charges. Payments already started will not be canceled.',
   'Новая ссылка не выпущена': 'Couldn\'t get a new link',
   'Автопродление не переключилось': 'Couldn\'t change auto-renewal',
   'Пробный период не включился': 'Couldn\'t start the free trial',
