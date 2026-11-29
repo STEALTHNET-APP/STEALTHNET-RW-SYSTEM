@@ -1,10 +1,10 @@
-import { useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { AppMark } from '../cabinet/ConnectSteps';
 import { GROUP_OF, PLATFORM_NAME, fillLink, local, useConnectApps, usePicked, type Group, type LinkButton, type Step } from '../cabinet/connect';
 import { ApiError } from '../lib/api';
 import { t } from '../lib/i18n';
 import { QrCode } from '../lib/qr';
-import { jump, needsJump, type Spot } from './jump';
+import { jump, jumpNow, needsJump, prepare, type Spot } from './jump';
 import { openExternal } from './telegram';
 import './connect.css';
 
@@ -42,6 +42,13 @@ export function MiniSteps({ subscription, url, brand, copied, onCopy, qr, onQr, 
   const picked = usePicked(apps, true);
   const [last, setLast] = useState<Jump | null>(null);
   const busy = last?.state === 'busy';
+  const wanted = useRef<Spot[]>([]);
+  wanted.current = [];
+  useEffect(() => {
+    for (const spot of wanted.current) {
+      void prepare(subscription, spot);
+    }
+  });
 
   const openApp = async (link: string, spot: Spot) => {
     if (!needsJump(link)) {
@@ -49,6 +56,11 @@ export function MiniSteps({ subscription, url, brand, copied, onCopy, qr, onQr, 
       return;
     }
     const at = `${subscription}-${spot.platform}-${spot.app}-${spot.step}`;
+    if (jumpNow(subscription, spot)) {
+      setLast({ at, state: 'sent', text: '' });
+      void prepare(subscription, spot);
+      return;
+    }
     setLast({ at, state: 'busy', text: '' });
     try {
       await jump(subscription, spot);
@@ -164,6 +176,9 @@ export function MiniSteps({ subscription, url, brand, copied, onCopy, qr, onQr, 
       }
       case 'add': {
         const link = step.link;
+        if (link && url && needsJump(fillLink(link, url, brand))) {
+          wanted.current.push(spot);
+        }
         return (
           <div key={key} className="mn-card mn-step col">
             <span className="mn-step-row">{head(t('Добавьте подписку'), local(step.text))}</span>

@@ -68,12 +68,12 @@ async function start({ telegram = 'sdk', answer = { status: 200, body: { token: 
   };
   round += 1;
   const tg = await import(`./telegram.ts?jump=${round}`);
-  const { jump, needsJump, JUMP_WAIT_MS } = await import(`./jump.ts?jump=${round}`);
+  const { jump, needsJump, JUMP_WAIT_MS, prepare, jumpNow } = await import(`./jump.ts?jump=${round}`);
   if (telegram === 'bridge') {
     await tg.loadTelegram();
     sent.length = 0;
   }
-  return { tg, jump, needsJump, JUMP_WAIT_MS, page, opened, sent, asked };
+  return { tg, jump, needsJump, JUMP_WAIT_MS, prepare, jumpNow, page, opened, sent, asked };
 }
 
 test('в Telegram ссылка приложения открывается через страницу панели в браузере', async () => {
@@ -161,4 +161,23 @@ test('кнопки подключения не отдают схему прил�
   assert.ok(!/openExternal\(fillLink/.test(steps));
   assert.match(steps, /openApp\(fillLink\(link, url, brand\), spot\)/);
   assert.match(steps, /openApp\(link, \{ \.\.\.spot, button \}\)/);
+});
+
+test('заранее полученная ссылка открывается сразу при нажатии, один раз', async () => {
+  const { prepare, jumpNow, opened, asked } = await start({ answer: { status: 200, body: { token: TOKEN, expires_in: 600 } } });
+  assert.equal(jumpNow(42, SPOT), false, 'без подготовки — обычный путь');
+  await prepare(42, SPOT);
+  await prepare(42, SPOT);
+  assert.equal(asked.length, 1, 'свежий токен повторно не запрашивается');
+  assert.equal(jumpNow(42, SPOT), true);
+  assert.deepEqual(opened, [['browser', `https://panel.example/open-app#${TOKEN}`]]);
+  assert.equal(jumpNow(42, SPOT), false, 'токен одноразовый');
+  assert.equal(jumpNow(42, { ...SPOT, app: 'incy' }), false, 'токен привязан к кнопке');
+});
+
+test('если подготовка не удалась, нажатие идёт обычным путём', async () => {
+  const { prepare, jumpNow, opened } = await start({ answer: 'offline' });
+  await prepare(42, SPOT);
+  assert.equal(jumpNow(42, SPOT), false);
+  assert.deepEqual(opened, []);
 });
