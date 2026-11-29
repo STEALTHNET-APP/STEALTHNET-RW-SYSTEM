@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { lang } from '../lib/i18n';
+import { happLink } from './happ';
 
 export type ConnectPlatform = 'ios' | 'android' | 'windows' | 'macos' | 'linux' | 'android_tv' | 'apple_tv';
 export type Words = { ru: string; en: string };
@@ -44,7 +45,7 @@ export function local(words: Words | undefined): string {
 }
 
 export function fillLink(link: string, url: string, brand: string): string {
-  return link.split('{url}').join(url).split('{name}').join(encodeURIComponent(brand));
+  return happLink(link, url) ?? link.split('{url}').join(url).split('{name}').join(encodeURIComponent(brand));
 }
 
 export function isWebLink(link: string): boolean {
