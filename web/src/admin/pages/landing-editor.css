@@ -413,6 +413,17 @@
   gap: 8px;
 }
 
+.lde-pv-end {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lde-bar {
+  display: flex;
+  justify-content: flex-end;
+}
+
 .lde-frame {
   position: relative;
   overflow: hidden;

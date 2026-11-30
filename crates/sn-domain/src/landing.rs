@@ -1,7 +1,7 @@
 use crate::css::{BLOCK_CSS_MAX, PAGE_CSS_MAX};
 use crate::image::ImageKind;
 use crate::landing_css::LandingCss;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fmt::Display;
@@ -179,10 +179,118 @@ fn or_empty<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Err
     Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Text {
+    pub ru: Option<String>,
+    pub en: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SplitText {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ru: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    en: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum StoredText {
+    Plain(String),
+    Split(SplitText),
+}
+
+impl Text {
+    pub fn ru(text: impl Into<String>) -> Text {
+        Text {
+            ru: Some(text.into()),
+            en: None,
+        }
+    }
+
+    pub fn is_unset(&self) -> bool {
+        self.ru.is_none() && self.en.is_none()
+    }
+
+    fn clean(
+        self,
+        at: &At,
+        max: usize,
+        clean: fn(&str) -> String,
+        empty_ru: Empty,
+        empty_en: Empty,
+    ) -> Result<Text, LandingError> {
+        let one = |raw: Option<String>, at: &At, empty: Empty| {
+            let Some(raw) = raw else {
+                return Ok(None);
+            };
+            let text = clean(&raw);
+            if text.is_empty() {
+                return match empty {
+                    Empty::Keep => Ok(Some(text)),
+                    Empty::Unset => Ok(None),
+                    Empty::Refuse => Err(at.fail("нужно заполнить")),
+                };
+            }
+            fits(&text, at, max)?;
+            Ok(Some(text))
+        };
+        Ok(Text {
+            ru: one(self.ru, at, empty_ru)?,
+            en: one(self.en, &at.english(), empty_en)?,
+        })
+    }
+
+    fn required_line(self, at: &At, max: usize) -> Result<Text, LandingError> {
+        self.clean(at, max, clean_line, Empty::Refuse, Empty::Unset)
+    }
+
+    fn optional_line(self, at: &At, max: usize) -> Result<Text, LandingError> {
+        self.clean(at, max, clean_line, Empty::Keep, Empty::Keep)
+    }
+
+    fn optional_paragraph(self, at: &At, max: usize) -> Result<Text, LandingError> {
+        self.clean(at, max, clean_paragraph, Empty::Keep, Empty::Keep)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Empty {
+    Keep,
+    Unset,
+    Refuse,
+}
+
+impl Serialize for Text {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match (&self.ru, &self.en) {
+            (Some(ru), None) => serializer.serialize_str(ru),
+            _ => SplitText {
+                ru: self.ru.clone(),
+                en: self.en.clone(),
+            }
+            .serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Text {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match Option::<StoredText>::deserialize(deserializer)? {
+            None => Text::default(),
+            Some(StoredText::Plain(ru)) => Text::ru(ru),
+            Some(StoredText::Split(split)) => Text {
+                ru: split.ru,
+                en: split.en,
+            },
+        })
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Link {
-    #[serde(default, deserialize_with = "or_empty")]
-    pub label: String,
+    #[serde(default, skip_serializing_if = "Text::is_unset")]
+    pub label: Text,
     #[serde(default, deserialize_with = "or_empty")]
     pub to: String,
 }
@@ -205,10 +313,10 @@ pub struct LandingImage {
 pub struct Item {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub std: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Text::is_unset")]
+    pub title: Text,
+    #[serde(default, skip_serializing_if = "Text::is_unset")]
+    pub text: Text,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<Link>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -228,12 +336,12 @@ pub enum Art {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hero {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lead: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Text::is_unset")]
+    pub title: Text,
+    #[serde(default, skip_serializing_if = "Text::is_unset")]
+    pub lead: Text,
+    #[serde(default, skip_serializing_if = "Text::is_unset")]
+    pub note: Text,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub buttons: Option<Vec<Link>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -246,10 +354,10 @@ pub struct Hero {
 pub struct ListBlock {
     #[serde(default = "yes")]
     pub on: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub menu: Option<String>,
+    #[serde(default, skip_serializing_if = "Text::is_unset")]
+    pub title: Text,
+    #[serde(default, skip_serializing_if = "Text::is_unset")]
+    pub menu: Text,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub items: Option<Vec<Item>>,
 }
@@ -258,8 +366,8 @@ impl Default for ListBlock {
     fn default() -> Self {
         ListBlock {
             on: true,
-            title: None,
-            menu: None,
+            title: Text::default(),
+            menu: Text::default(),
             items: None,
         }
     }
@@ -269,21 +377,21 @@ impl Default for ListBlock {
 pub struct Plans {
     #[serde(default = "yes")]
     pub on: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub menu: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Text::is_unset")]
+    pub title: Text,
+    #[serde(default, skip_serializing_if = "Text::is_unset")]
+    pub menu: Text,
+    #[serde(default, skip_serializing_if = "Text::is_unset")]
+    pub text: Text,
 }
 
 impl Default for Plans {
     fn default() -> Self {
         Plans {
             on: true,
-            title: None,
-            menu: None,
-            text: None,
+            title: Text::default(),
+            menu: Text::default(),
+            text: Text::default(),
         }
     }
 }
@@ -292,30 +400,30 @@ impl Default for Plans {
 pub struct Servers {
     #[serde(default = "yes")]
     pub on: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub menu: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub servers_title: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub servers_note: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub apps_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Text::is_unset")]
+    pub menu: Text,
+    #[serde(default, skip_serializing_if = "Text::is_unset")]
+    pub servers_title: Text,
+    #[serde(default, skip_serializing_if = "Text::is_unset")]
+    pub servers_note: Text,
+    #[serde(default, skip_serializing_if = "Text::is_unset")]
+    pub apps_title: Text,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apps: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub apps_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Text::is_unset")]
+    pub apps_note: Text,
 }
 
 impl Default for Servers {
     fn default() -> Self {
         Servers {
             on: true,
-            menu: None,
-            servers_title: None,
-            servers_note: None,
-            apps_title: None,
+            menu: Text::default(),
+            servers_title: Text::default(),
+            servers_note: Text::default(),
+            apps_title: Text::default(),
             apps: None,
-            apps_note: None,
+            apps_note: Text::default(),
         }
     }
 }
@@ -324,10 +432,10 @@ impl Default for Servers {
 pub struct Cta {
     #[serde(default = "yes")]
     pub on: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Text::is_unset")]
+    pub title: Text,
+    #[serde(default, skip_serializing_if = "Text::is_unset")]
+    pub text: Text,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub buttons: Option<Vec<Link>>,
 }
@@ -336,8 +444,8 @@ impl Default for Cta {
     fn default() -> Self {
         Cta {
             on: true,
-            title: None,
-            text: None,
+            title: Text::default(),
+            text: Text::default(),
             buttons: None,
         }
     }
@@ -345,8 +453,8 @@ impl Default for Cta {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Footer {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Text::is_unset")]
+    pub text: Text,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub links: Option<Vec<Link>>,
 }
@@ -705,6 +813,10 @@ impl At {
         At(format!("{}, {part}", self.0))
     }
 
+    fn english(&self) -> At {
+        At(format!("{} на английском", self.0))
+    }
+
     fn fail(&self, reason: impl Display) -> LandingError {
         LandingError(format!("{}: {reason}", self.0))
     }
@@ -718,48 +830,6 @@ fn fits(text: &str, at: &At, max: usize) -> Result<(), LandingError> {
     }
 }
 
-fn required_line(
-    value: Option<String>,
-    at: &At,
-    max: usize,
-) -> Result<Option<String>, LandingError> {
-    let Some(raw) = value else {
-        return Ok(None);
-    };
-    let clean = clean_line(&raw);
-    if clean.is_empty() {
-        return Err(at.fail("нужно заполнить"));
-    }
-    fits(&clean, at, max)?;
-    Ok(Some(clean))
-}
-
-fn optional_line(
-    value: Option<String>,
-    at: &At,
-    max: usize,
-) -> Result<Option<String>, LandingError> {
-    let Some(raw) = value else {
-        return Ok(None);
-    };
-    let clean = clean_line(&raw);
-    fits(&clean, at, max)?;
-    Ok(Some(clean))
-}
-
-fn optional_paragraph(
-    value: Option<String>,
-    at: &At,
-    max: usize,
-) -> Result<Option<String>, LandingError> {
-    let Some(raw) = value else {
-        return Ok(None);
-    };
-    let clean = clean_paragraph(&raw);
-    fits(&clean, at, max)?;
-    Ok(Some(clean))
-}
-
 fn clean_link(
     link: Link,
     at: &At,
@@ -767,11 +837,16 @@ fn clean_link(
     target_name: &str,
 ) -> Result<Link, LandingError> {
     let label_at = at.then(label_name);
-    let label = clean_line(&link.label);
-    if label.is_empty() {
+    let label = link.label.clean(
+        &label_at,
+        LABEL_MAX,
+        clean_line,
+        Empty::Refuse,
+        Empty::Unset,
+    )?;
+    if label.ru.is_none() {
         return Err(label_at.fail("нужно заполнить"));
     }
-    fits(&label, &label_at, LABEL_MAX)?;
     let to = target(&link.to).map_err(|reason| at.then(target_name).fail(reason))?;
     Ok(Link { label, to })
 }
@@ -844,8 +919,8 @@ fn clean_item(
             let shown: String = key.chars().take(40).collect();
             return Err(at.fail(format!("стандартного пункта «{shown}» нет")));
         }
-        if item.title.is_some()
-            || item.text.is_some()
+        if !item.title.is_unset()
+            || !item.text.is_unset()
             || item.link.is_some()
             || item.image.is_some()
         {
@@ -865,17 +940,27 @@ fn clean_item(
     } else {
         "заголовок"
     });
-    let title = clean_line(item.title.as_deref().unwrap_or_default());
-    if title.is_empty() {
+    let title = item.title.clean(
+        &title_at,
+        TITLE_MAX,
+        clean_line,
+        Empty::Refuse,
+        Empty::Unset,
+    )?;
+    if title.ru.is_none() {
         return Err(title_at.fail("нужно заполнить"));
     }
-    fits(&title, &title_at, TITLE_MAX)?;
     let text_at = at.then(if faq { "ответ" } else { "текст" });
-    let text = clean_paragraph(item.text.as_deref().unwrap_or_default());
-    if faq && text.is_empty() {
+    let text = item.text.clean(
+        &text_at,
+        if faq { ANSWER_MAX } else { TEXT_MAX },
+        clean_paragraph,
+        if faq { Empty::Refuse } else { Empty::Unset },
+        Empty::Unset,
+    )?;
+    if faq && text.ru.is_none() {
         return Err(text_at.fail("нужно заполнить"));
     }
-    fits(&text, &text_at, if faq { ANSWER_MAX } else { TEXT_MAX })?;
     let link = match item.link {
         None => None,
         Some(_) if kind != BlockKind::Features => {
@@ -894,8 +979,8 @@ fn clean_item(
     };
     Ok(Item {
         std: None,
-        title: Some(title),
-        text: (!text.is_empty()).then_some(text),
+        title,
+        text,
         link,
         image,
     })
@@ -931,9 +1016,11 @@ fn clean_items(
 
 impl Hero {
     fn clean(self, at: &At) -> Result<Hero, LandingError> {
-        let title = required_line(self.title, &at.then("заголовок"), TITLE_MAX)?;
-        let lead = optional_paragraph(self.lead, &at.then("текст"), TEXT_MAX)?;
-        let note = optional_paragraph(self.note, &at.then("строка под кнопками"), NOTE_MAX)?;
+        let title = self.title.required_line(&at.then("заголовок"), TITLE_MAX)?;
+        let lead = self.lead.optional_paragraph(&at.then("текст"), TEXT_MAX)?;
+        let note = self
+            .note
+            .optional_paragraph(&at.then("строка под кнопками"), NOTE_MAX)?;
         let buttons = clean_links(self.buttons, at, HERO_BUTTONS_MAX, &BUTTON_WORDS)?;
         let image = self
             .image
@@ -963,8 +1050,8 @@ impl ListBlock {
     fn clean(self, kind: BlockKind, at: &At) -> Result<ListBlock, LandingError> {
         Ok(ListBlock {
             on: self.on,
-            title: required_line(self.title, &at.then("заголовок"), TITLE_MAX)?,
-            menu: optional_line(self.menu, &at.then("пункт меню"), MENU_MAX)?,
+            title: self.title.required_line(&at.then("заголовок"), TITLE_MAX)?,
+            menu: self.menu.optional_line(&at.then("пункт меню"), MENU_MAX)?,
             items: clean_items(kind, self.items, at)?,
         })
     }
@@ -974,9 +1061,11 @@ impl Plans {
     fn clean(self, at: &At) -> Result<Plans, LandingError> {
         Ok(Plans {
             on: self.on,
-            title: required_line(self.title, &at.then("заголовок"), TITLE_MAX)?,
-            menu: optional_line(self.menu, &at.then("пункт меню"), MENU_MAX)?,
-            text: optional_paragraph(self.text, &at.then("текст"), PLANS_TEXT_MAX)?,
+            title: self.title.required_line(&at.then("заголовок"), TITLE_MAX)?,
+            menu: self.menu.optional_line(&at.then("пункт меню"), MENU_MAX)?,
+            text: self
+                .text
+                .optional_paragraph(&at.then("текст"), PLANS_TEXT_MAX)?,
         })
     }
 }
@@ -1004,28 +1093,20 @@ impl Servers {
         };
         Ok(Servers {
             on: self.on,
-            menu: optional_line(self.menu, &at.then("пункт меню"), MENU_MAX)?,
-            servers_title: required_line(
-                self.servers_title,
-                &at.then("заголовок про серверы"),
-                TITLE_MAX,
-            )?,
-            servers_note: optional_paragraph(
-                self.servers_note,
-                &at.then("текст про серверы"),
-                TEXT_MAX,
-            )?,
-            apps_title: required_line(
-                self.apps_title,
-                &at.then("заголовок про приложения"),
-                TITLE_MAX,
-            )?,
+            menu: self.menu.optional_line(&at.then("пункт меню"), MENU_MAX)?,
+            servers_title: self
+                .servers_title
+                .required_line(&at.then("заголовок про серверы"), TITLE_MAX)?,
+            servers_note: self
+                .servers_note
+                .optional_paragraph(&at.then("текст про серверы"), TEXT_MAX)?,
+            apps_title: self
+                .apps_title
+                .required_line(&at.then("заголовок про приложения"), TITLE_MAX)?,
             apps,
-            apps_note: optional_paragraph(
-                self.apps_note,
-                &at.then("текст про приложения"),
-                TEXT_MAX,
-            )?,
+            apps_note: self
+                .apps_note
+                .optional_paragraph(&at.then("текст про приложения"), TEXT_MAX)?,
         })
     }
 }
@@ -1034,8 +1115,8 @@ impl Cta {
     fn clean(self, at: &At) -> Result<Cta, LandingError> {
         Ok(Cta {
             on: self.on,
-            title: required_line(self.title, &at.then("заголовок"), TITLE_MAX)?,
-            text: optional_paragraph(self.text, &at.then("текст"), TEXT_MAX)?,
+            title: self.title.required_line(&at.then("заголовок"), TITLE_MAX)?,
+            text: self.text.optional_paragraph(&at.then("текст"), TEXT_MAX)?,
             buttons: clean_links(self.buttons, at, CTA_BUTTONS_MAX, &BUTTON_WORDS)?,
         })
     }
@@ -1044,7 +1125,9 @@ impl Cta {
 impl Footer {
     fn clean(self, at: &At) -> Result<Footer, LandingError> {
         Ok(Footer {
-            text: optional_line(self.text, &at.then("текст"), FOOTER_TEXT_MAX)?,
+            text: self
+                .text
+                .optional_line(&at.then("текст"), FOOTER_TEXT_MAX)?,
             links: clean_links(self.links, at, FOOTER_LINKS_MAX, &FOOTER_WORDS)?,
         })
     }
@@ -1193,9 +1276,9 @@ mod tests {
         let Block::Hero(hero) = block(&config, BlockKind::Hero) else {
             unreachable!()
         };
-        assert_eq!(hero.title.as_deref(), Some(exact.as_str()));
-        assert_eq!(hero.lead.as_deref(), Some(""));
-        assert_eq!(hero.note.as_deref(), Some(""));
+        assert_eq!(hero.title.ru.as_deref(), Some(exact.as_str()));
+        assert_eq!(hero.lead.ru.as_deref(), Some(""));
+        assert_eq!(hero.note.ru.as_deref(), Some(""));
         let stored = serde_json::to_value(&config).unwrap();
         assert_eq!(stored["blocks"][0]["lead"], "");
         let config = parse(json!([
@@ -1206,12 +1289,12 @@ mod tests {
         let Block::Faq(faq) = block(&config, BlockKind::Faq) else {
             unreachable!()
         };
-        assert_eq!(faq.menu.as_deref(), Some(""));
-        assert_eq!(faq.title, None);
+        assert_eq!(faq.menu.ru.as_deref(), Some(""));
+        assert_eq!(faq.title, Text::default());
         let Block::Footer(footer) = block(&config, BlockKind::Footer) else {
             unreachable!()
         };
-        assert_eq!(footer.text.as_deref(), Some(""));
+        assert_eq!(footer.text.ru.as_deref(), Some(""));
     }
 
     #[test]
@@ -1316,8 +1399,8 @@ mod tests {
         };
         let items = steps.items.as_ref().unwrap();
         assert_eq!(items[0].std.as_deref(), Some("pay"));
-        assert_eq!(items[1].title.as_deref(), Some("Своё"));
-        assert_eq!(items[1].text, None);
+        assert_eq!(items[1].title.ru.as_deref(), Some("Своё"));
+        assert_eq!(items[1].text, Text::default());
         assert_eq!(
             serde_json::to_value(items).unwrap(),
             json!([{ "std": "pay" }, { "title": "Своё" }])
@@ -1467,8 +1550,8 @@ mod tests {
         let Block::Hero(hero) = block(&config, BlockKind::Hero) else {
             unreachable!()
         };
-        assert_eq!(hero.title.as_deref(), Some("Подключение за минуту"));
-        assert_eq!(hero.lead.as_deref(), Some("Первая\nвторая"));
+        assert_eq!(hero.title.ru.as_deref(), Some("Подключение за минуту"));
+        assert_eq!(hero.lead.ru.as_deref(), Some("Первая\nвторая"));
     }
 
     #[test]
@@ -1558,5 +1641,181 @@ mod tests {
         assert!(!valid_tag("0123456789ABCDEF"));
         assert!(!valid_tag("0123456789abcde"));
         assert!(!valid_tag("0123456789abcdeg"));
+    }
+
+    #[test]
+    fn старые_тексты_строкой_читаются_как_русские_и_пишутся_как_раньше() {
+        let old = json!({ "blocks": [
+            { "kind": "hero", "title": "Свой заголовок", "lead": "", "buttons": [{ "label": "Купить", "to": "cabinet" }] },
+            { "kind": "faq", "on": true, "title": "Вопросы", "items": [{ "std": "devices" }, { "title": "Вопрос", "text": "Ответ" }] },
+            { "kind": "footer", "text": "© {year} Бренд" }
+        ] });
+        let stored: LandingConfig = serde_json::from_value(old.clone()).unwrap();
+        let Block::Hero(hero) = &stored.blocks[0] else {
+            unreachable!()
+        };
+        assert_eq!(hero.title, Text::ru("Свой заголовок"));
+        assert_eq!(hero.lead, Text::ru(""));
+        assert_eq!(hero.buttons.as_ref().unwrap()[0].label, Text::ru("Купить"));
+        assert_eq!(serde_json::to_value(&stored).unwrap(), old);
+        let parsed = parse(old["blocks"].clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&parsed.blocks[0]).unwrap(),
+            old["blocks"][0]
+        );
+        let Block::Faq(faq) = block(&parsed, BlockKind::Faq) else {
+            unreachable!()
+        };
+        assert_eq!(
+            serde_json::to_value(faq.items.as_ref().unwrap()).unwrap(),
+            json!([{ "std": "devices" }, { "title": "Вопрос", "text": "Ответ" }])
+        );
+    }
+
+    #[test]
+    fn английский_текст_хранится_рядом_с_русским() {
+        let config = parse(json!([
+            { "kind": "hero",
+              "title": { "ru": " Свой   заголовок ", "en": " Own  title " },
+              "lead": { "en": "Only English" },
+              "note": { "ru": "", "en": "" },
+              "buttons": [{ "label": { "ru": "Купить", "en": "Buy" }, "to": "cabinet" }, { "label": "Бот", "to": "bot" }] },
+            { "kind": "features", "title": { "ru": "Плюсы", "en": "  " }, "menu": { "ru": "Плюсы", "en": "" },
+              "items": [{ "std": "bot" }, { "title": { "ru": "Канал", "en": "Channel" }, "text": { "ru": "Новости", "en": "News" },
+                          "link": { "label": { "ru": "Открыть", "en": "Open" }, "to": "t.me/news" } }] },
+            { "kind": "faq", "items": [{ "title": { "ru": "Вопрос", "en": "Question" }, "text": { "ru": "Ответ", "en": "" } }] },
+            { "kind": "servers", "servers_title": { "en": "Servers" }, "apps_note": { "ru": "Ставьте любое", "en": "Any app works" } },
+            { "kind": "footer", "text": { "ru": "© {year} Бренд", "en": "© {year} Brand" } }
+        ]))
+        .unwrap();
+        let Block::Hero(hero) = block(&config, BlockKind::Hero) else {
+            unreachable!()
+        };
+        assert_eq!(
+            hero.title,
+            Text {
+                ru: Some("Свой заголовок".into()),
+                en: Some("Own title".into())
+            }
+        );
+        assert_eq!(
+            hero.lead,
+            Text {
+                ru: None,
+                en: Some("Only English".into())
+            }
+        );
+        assert_eq!(
+            hero.note,
+            Text {
+                ru: Some(String::new()),
+                en: Some(String::new())
+            }
+        );
+        let Block::Features(features) = block(&config, BlockKind::Features) else {
+            unreachable!()
+        };
+        assert_eq!(features.title, Text::ru("Плюсы"));
+        assert_eq!(features.menu.en.as_deref(), Some(""));
+        let item = &features.items.as_ref().unwrap()[1];
+        assert_eq!(item.title.en.as_deref(), Some("Channel"));
+        assert_eq!(
+            item.link.as_ref().unwrap().label.en.as_deref(),
+            Some("Open")
+        );
+        let Block::Faq(faq) = block(&config, BlockKind::Faq) else {
+            unreachable!()
+        };
+        assert_eq!(faq.items.as_ref().unwrap()[0].text, Text::ru("Ответ"));
+        let stored = serde_json::to_value(&config).unwrap();
+        assert_eq!(
+            stored["blocks"][0],
+            json!({
+                "kind": "hero",
+                "title": { "ru": "Свой заголовок", "en": "Own title" },
+                "lead": { "en": "Only English" },
+                "note": { "ru": "", "en": "" },
+                "buttons": [
+                    { "label": { "ru": "Купить", "en": "Buy" }, "to": "cabinet" },
+                    { "label": "Бот", "to": "bot" }
+                ]
+            })
+        );
+        assert_eq!(
+            stored["blocks"][1]["items"][1],
+            json!({
+                "title": { "ru": "Канал", "en": "Channel" },
+                "text": { "ru": "Новости", "en": "News" },
+                "link": { "label": { "ru": "Открыть", "en": "Open" }, "to": "https://t.me/news" }
+            })
+        );
+        let back: LandingConfig = serde_json::from_value(stored).unwrap();
+        assert_eq!(back, config);
+        let Block::Footer(footer) = block(&config, BlockKind::Footer) else {
+            unreachable!()
+        };
+        assert_eq!(footer.text.en.as_deref(), Some("© {year} Brand"));
+    }
+
+    #[test]
+    fn английский_текст_проверяется_так_же_как_русский() {
+        assert_eq!(
+            message(parse(json!([
+                { "kind": "hero", "title": { "ru": "Заголовок", "en": "a".repeat(TITLE_MAX + 1) } }
+            ]))),
+            "Первый экран, заголовок на английском: не длиннее 120 символов"
+        );
+        assert_eq!(
+            message(parse(json!([
+                { "kind": "faq", "items": [{ "title": "Вопрос", "text": { "ru": "Ответ", "en": "a".repeat(ANSWER_MAX + 1) } }] }
+            ]))),
+            "Вопросы и ответы, вопрос 1, ответ на английском: не длиннее 1500 символов"
+        );
+        assert_eq!(
+            message(parse(json!([
+                { "kind": "cta", "buttons": [{ "label": { "en": "Buy" }, "to": "cabinet" }] }
+            ]))),
+            "Призыв в конце, кнопка 1, подпись: нужно заполнить"
+        );
+        assert_eq!(
+            message(parse(json!([
+                { "kind": "steps", "items": [{ "title": { "en": "Pay" } }] }
+            ]))),
+            "Как подключиться, пункт 1, заголовок: нужно заполнить"
+        );
+        assert_eq!(
+            message(parse(json!([
+                { "kind": "plans", "title": { "ru": "", "en": "Plans" } }
+            ]))),
+            "Тарифы, заголовок: нужно заполнить"
+        );
+        assert_eq!(
+            message(parse(json!([
+                { "kind": "faq", "items": [{ "std": "refund", "title": { "en": "Refund?" } }] }
+            ]))),
+            "Вопросы и ответы, вопрос 1: у стандартного пункта не бывает своих полей"
+        );
+        assert!(
+            message(parse(json!([{ "kind": "hero", "title": { "ru": 5 } }])))
+                .starts_with("Первый экран: поля заполнены неверно")
+        );
+        let config = parse(json!([
+            { "kind": "hero", "title": { "ru": "Заголовок", "en": "  " }, "lead": { "ru": "Текст", "en": "First\r\n\r\n\r\nsecond" } },
+            { "kind": "plans", "title": {}, "text": { "en": null } }
+        ]))
+        .unwrap();
+        let Block::Hero(hero) = block(&config, BlockKind::Hero) else {
+            unreachable!()
+        };
+        assert_eq!(hero.title, Text::ru("Заголовок"));
+        assert_eq!(hero.lead.en.as_deref(), Some("First\n\nsecond"));
+        let Block::Plans(plans) = block(&config, BlockKind::Plans) else {
+            unreachable!()
+        };
+        assert!(plans.title.is_unset() && plans.text.is_unset());
+        assert!(
+            parse(json!([{ "kind": "hero", "title": { "en": "Only English" } }]))
+                .is_ok_and(|config| !config.is_standard())
+        );
     }
 }

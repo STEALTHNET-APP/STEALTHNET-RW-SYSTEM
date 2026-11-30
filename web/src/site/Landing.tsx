@@ -37,6 +37,7 @@ import {
   imageUrl,
   isOn,
   landingContext,
+  localize,
   menuLinks,
   normalizeBlocks,
   PREVIEW_MESSAGES,
@@ -56,6 +57,7 @@ import {
   type PublicLanding,
   type Reset,
   type ResolvedLink,
+  type ShownBlock,
 } from './landingModel';
 
 const THEME_KEY = 'sn.site.theme';
@@ -161,13 +163,36 @@ export function LandingPreview() {
   return <LandingPage mode="preview" />;
 }
 
+function usePreviewLang(wanted: Lang | null): boolean {
+  const [applied, setApplied] = useState(false);
+  useEffect(() => {
+    if (!wanted) {
+      return;
+    }
+    let alive = true;
+    const done = () => {
+      if (alive) {
+        setApplied(true);
+      }
+    };
+    applyLang(wanted).then(done, done);
+    return () => {
+      alive = false;
+    };
+  }, [wanted]);
+  return applied;
+}
+
 function LandingPage({ mode }: { mode: Mode }) {
   const framed = mode === 'preview' && window.parent !== window;
   const loadedSite = useSite();
   const site = loadedSite ?? DEFAULT_SITE;
   const [picked, setPicked] = useState<Lang | null>(null);
+  const [draftLang, setDraftLang] = useState<Lang>('ru');
   const langs = siteLangs(loadedSite);
-  const ready = useApplied(mode === 'preview' ? 'ru' : loadedSite ? (picked && langs.includes(picked) ? picked : guessLang(loadedSite)) : null);
+  const liveReady = useApplied(mode === 'preview' ? null : loadedSite ? (picked && langs.includes(picked) ? picked : guessLang(loadedSite)) : null);
+  const previewReady = usePreviewLang(mode === 'preview' ? draftLang : null);
+  const ready = mode === 'preview' ? previewReady : liveReady;
   const lang = useLang();
   const nextLang = mode === 'preview' ? null : otherLang(lang, langs);
   const switchLang = (next: Lang) => {
@@ -237,6 +262,7 @@ function LandingPage({ mode }: { mode: Mode }) {
           return;
         }
         setBlocks(normalizeBlocks(data.blocks));
+        setDraftLang(data.lang === 'en' ? 'en' : 'ru');
         setDraftCss(typeof data.css === 'string' ? data.css : '');
         setForced(data.theme === 'dark' || data.theme === 'light' ? data.theme : null);
         if (data.focus) {
@@ -288,6 +314,7 @@ function LandingPage({ mode }: { mode: Mode }) {
     }
   }, [focus, blocks]);
 
+  const local = useMemo(() => (blocks ? localize(blocks, lang) : null), [blocks, lang]);
   const offers = useMemo(() => catalog?.tariffs ?? [], [catalog]);
   const categories = useMemo(() => offerCategories(offers), [offers]);
   const offer = offerById(offers, tariffId) ?? offers[0] ?? null;
@@ -317,11 +344,11 @@ function LandingPage({ mode }: { mode: Mode }) {
   };
   const rootClass = phone ? 'ld ld-phone' : 'ld';
 
-  if (!blocks || !visible) {
+  if (!local || !visible) {
     return <div className={rootClass} aria-busy="true" />;
   }
 
-  const sections = visibleSections(blocks);
+  const sections = visibleSections(local);
 
   const onPreviewClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
@@ -350,7 +377,7 @@ function LandingPage({ mode }: { mode: Mode }) {
       site={site}
       phone={phone}
       home="#top"
-      nav={menuLinks(blocks)}
+      nav={menuLinks(local)}
       theme={theme}
       fixed={fixed !== null}
       onTheme={flipTheme}
@@ -360,7 +387,7 @@ function LandingPage({ mode }: { mode: Mode }) {
     />
   );
 
-  const hero = findBlock(blocks, 'hero');
+  const hero = findBlock(local, 'hero');
   const heroButtons = resolveLinks(hero.buttons, HERO_BUTTONS, ctx, sections);
   const lead = text(hero.lead, heroLead(phone));
   const note = hero.note ?? '';
@@ -403,7 +430,7 @@ function LandingPage({ mode }: { mode: Mode }) {
     </section>
   );
 
-  const render = (block: Block): ReactNode => {
+  const render = (block: ShownBlock): ReactNode => {
     if (!isOn(block)) {
       return null;
     }
@@ -666,7 +693,7 @@ function LandingPage({ mode }: { mode: Mode }) {
     }
   };
 
-  const footer = findBlock(blocks, 'footer');
+  const footer = findBlock(local, 'footer');
   const footerLinks = resolveLinks(footer.links, FOOTER_LINKS, ctx, sections);
 
   return (
@@ -677,7 +704,7 @@ function LandingPage({ mode }: { mode: Mode }) {
         </p>
       ) : null}
       {header}
-      <main>{blocks.map(render)}</main>
+      <main>{local.map(render)}</main>
       <footer className="ld-foot" data-block="footer">
         <span className="ld-foot-brand">
           <BrandMark name={site.brand_name} logo={site.logo_url} className="ld-mark sm" />

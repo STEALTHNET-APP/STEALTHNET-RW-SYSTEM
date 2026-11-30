@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { api, ApiError } from '../../lib/api';
 import { count } from '../../lib/format';
+import { inLang, known, loadEnglish, t, type Lang } from '../../lib/i18n';
 import { Icon } from '../../lib/icons';
 import { usePhone } from '../../lib/media';
 import { botLink } from '../../lib/referral';
@@ -24,6 +25,7 @@ import {
   heroNote,
   isOn,
   landingContext,
+  localize,
   normalizeBlocks,
   PREVIEW_MESSAGES,
   serversNote,
@@ -42,7 +44,10 @@ import {
   type PreviewDraft,
   type PublicCatalog,
   type SectionKind,
+  type ShownBlock,
+  type Words,
 } from '../../site/landingModel';
+import { phraseOf, sameWords, untranslatedIn } from '../../site/landingWords';
 import type { ModulesData, ModuleView } from '../modules/model';
 import { Switch } from '../ui';
 import { PreviewFail, usePreviewFrame } from '../previewFrame';
@@ -61,9 +66,9 @@ import {
   LinksEditor,
   sameItems,
   sendImage,
-  TextField,
   textProblem,
   weight,
+  WordsField,
   type ImageRules,
   type Limits,
 } from './landingFields';
@@ -72,7 +77,7 @@ import { SettingsLayout } from './SettingsLayout';
 import '../form.css';
 import './landing-editor.css';
 
-type AdminLanding = { blocks?: unknown; css?: unknown; styles?: unknown; limits?: Partial<Limits>; image?: ImageRules };
+type AdminLanding = { blocks?: unknown; css?: unknown; styles?: unknown; limits?: Partial<Limits>; image?: ImageRules; english?: boolean };
 type Device = 'desktop' | 'phone';
 type PreviewTheme = 'light' | 'dark';
 type Focus = { kind: BlockKind; n: number };
@@ -97,7 +102,7 @@ function compact<T extends object>(value: T): T {
 }
 
 function sameLinks(a: LandingLink[], b: LandingLink[]): boolean {
-  return a.length === b.length && a.every((link, i) => link.label === b[i]?.label && link.to === b[i]?.to);
+  return a.length === b.length && a.every((link, i) => sameWords(link.label, b[i]?.label) && link.to === b[i]?.to);
 }
 
 function linksOut(links: LandingLink[] | null | undefined, defaults: LandingLink[]): LandingLink[] | undefined {
@@ -187,9 +192,13 @@ function problemsOf(blocks: Block[], limits: Limits): string[] {
       out.push(`${BLOCK_NAMES[kind]}, ${what}: ${problem.charAt(0).toLowerCase()}${problem.slice(1)}`);
     }
   };
-  const field = (kind: BlockKind, what: string, value: string | null | undefined, max: number, required = false) => {
-    if (value !== null && value !== undefined) {
-      add(kind, what, textProblem(value, max, required));
+  const field = (kind: BlockKind, what: string, value: Words, max: number, required = false) => {
+    const { ru, en } = phraseOf(value);
+    if (ru !== null) {
+      add(kind, what, textProblem(ru, max, required));
+    }
+    if (en !== null) {
+      add(kind, `${what} на английском`, textProblem(en, max, false));
     }
   };
   const links = (kind: BlockKind, what: string, list: LandingLink[] | null | undefined, max: number) => {
@@ -262,15 +271,19 @@ function placeName(place: CssPlace): string {
   return place === 'page' ? 'Общий CSS' : `${BLOCK_NAMES[place]}, CSS блока`;
 }
 
-function summary(block: Block, ctx: LandingContext): string {
+type Tr = <T>(run: () => T) => T;
+
+type Kit = { lang: Lang; tr: Tr };
+
+function summary(block: ShownBlock, ctx: LandingContext, tr: Tr): string {
   if (!isOn(block)) {
     return 'Скрыт';
   }
   switch (block.kind) {
     case 'hero':
-      return text(block.title, HERO_TITLE) || HERO_TITLE;
+      return tr(() => text(block.title, t(HERO_TITLE)) || t(HERO_TITLE));
     case 'features':
-      return text(block.title, DEFAULT_TEXT.featuresTitle) || DEFAULT_TEXT.featuresTitle;
+      return tr(() => text(block.title, t(DEFAULT_TEXT.featuresTitle)) || t(DEFAULT_TEXT.featuresTitle));
     case 'steps': {
       const n = (block.items ?? defaultItems('steps')).length;
       return n ? count(n, 'шаг', 'шага', 'шагов') : 'Без шагов';
@@ -286,7 +299,7 @@ function summary(block: Block, ctx: LandingContext): string {
       return n ? count(n, 'вопрос', 'вопроса', 'вопросов') : 'Без вопросов';
     }
     case 'cta':
-      return text(block.title, ctaTitle(ctx.trial, ctx.from)) || ctaTitle(ctx.trial, ctx.from);
+      return tr(() => text(block.title, ctaTitle(ctx.trial, ctx.from)) || ctaTitle(ctx.trial, ctx.from));
     case 'footer':
       return 'Ссылки и документы';
   }
@@ -322,12 +335,13 @@ type FrameProps = {
   css: string;
   device: Device;
   theme: PreviewTheme;
+  lang: Lang;
   focus: Focus | null;
   height: number;
   onPick: (kind: BlockKind) => void;
 };
 
-function PreviewFrame({ blocks, css, device, theme, focus, height, onPick }: FrameProps) {
+function PreviewFrame({ blocks, css, device, theme, lang, focus, height, onPick }: FrameProps) {
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const { width } = useSize(box);
   const virtual = device === 'desktop' ? 1280 : 390;
@@ -348,11 +362,11 @@ function PreviewFrame({ blocks, css, device, theme, focus, height, onPick }: Fra
       if (focus) {
         sent.current = focus.n;
       }
-      const message: PreviewDraft = { type: PREVIEW_MESSAGES.draft, blocks, theme, css, focus: jump };
+      const message: PreviewDraft = { type: PREVIEW_MESSAGES.draft, blocks, theme, lang, css, focus: jump };
       send(message);
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [ready, send, blocks, css, theme, focus]);
+  }, [ready, send, blocks, css, theme, lang, focus]);
 
   return (
     <div ref={setBox} className={`lde-frame ${device}`} style={{ height }}>
@@ -372,9 +386,29 @@ function PreviewFrame({ blocks, css, device, theme, focus, height, onPick }: Fra
   );
 }
 
-type ToolsProps = { device: Device; theme: PreviewTheme; onDevice: (device: Device) => void; onTheme: (theme: PreviewTheme) => void };
+function LangSegs({ lang, onLang }: { lang: Lang; onLang: (lang: Lang) => void }) {
+  return (
+    <span className="segs" role="group" aria-label="Язык текстов">
+      {(['ru', 'en'] as Lang[]).map((value) => (
+        <button key={value} type="button" aria-pressed={lang === value} onClick={() => onLang(value)}>
+          {value.toUpperCase()}
+        </button>
+      ))}
+    </span>
+  );
+}
 
-function PreviewTools({ device, theme, onDevice, onTheme }: ToolsProps) {
+type ToolsProps = {
+  device: Device;
+  theme: PreviewTheme;
+  lang: Lang;
+  english: boolean;
+  onDevice: (device: Device) => void;
+  onTheme: (theme: PreviewTheme) => void;
+  onLang: (lang: Lang) => void;
+};
+
+function PreviewTools({ device, theme, lang, english, onDevice, onTheme, onLang }: ToolsProps) {
   return (
     <div className="lde-pv-tools">
       <div role="group" aria-label="Превью на устройстве" className="segs">
@@ -385,13 +419,16 @@ function PreviewTools({ device, theme, onDevice, onTheme }: ToolsProps) {
           Телефон
         </button>
       </div>
-      <div role="group" aria-label="Тема превью" className="segs">
-        <button type="button" aria-pressed={theme === 'light'} onClick={() => onTheme('light')}>
-          Светлая
-        </button>
-        <button type="button" aria-pressed={theme === 'dark'} onClick={() => onTheme('dark')}>
-          Тёмная
-        </button>
+      <div className="lde-pv-end">
+        <div role="group" aria-label="Тема превью" className="segs">
+          <button type="button" aria-pressed={theme === 'light'} onClick={() => onTheme('light')}>
+            Светлая
+          </button>
+          <button type="button" aria-pressed={theme === 'dark'} onClick={() => onTheme('dark')}>
+            Тёмная
+          </button>
+        </div>
+        {english ? <LangSegs lang={lang} onLang={onLang} /> : null}
       </div>
     </div>
   );
@@ -458,13 +495,19 @@ type BodyProps<K extends BlockKind> = {
   sections: Set<SectionKind>;
   limits: Limits;
   rules: ImageRules;
+  kit: Kit;
 };
 
-function MenuField({ kind, value, limits, onChange }: { kind: MenuKind; value: string | null | undefined; limits: Limits; onChange: (next: string | null) => void }) {
-  return <TextField label="Пункт в меню сайта" value={value} fallback={DEFAULT_MENU[kind]} max={limits.menu} hint="Пусто — блока нет в верхнем меню" onChange={onChange} />;
+function ownIn(value: Words, lang: Lang): string | null {
+  return phraseOf(value)[lang];
 }
 
-function HeroFields({ block, change, ctx, sections, limits, rules }: BodyProps<'hero'>) {
+function MenuField({ kind, value, limits, kit, onChange }: { kind: MenuKind; value: Words; limits: Limits; kit: Kit; onChange: (next: Words) => void }) {
+  const standard = DEFAULT_MENU[kind] ? kit.tr(() => t(DEFAULT_MENU[kind])) : null;
+  return <WordsField label="Пункт в меню сайта" value={value} lang={kit.lang} standard={standard} max={limits.menu} hint="Пусто — блока нет в верхнем меню" onChange={onChange} />;
+}
+
+function HeroFields({ block, change, ctx, sections, limits, rules, kit }: BodyProps<'hero'>) {
   const art: Art = block.art ?? 'default';
   const arts: Array<[Art, string]> = [
     ['default', 'Стандартная'],
@@ -472,15 +515,32 @@ function HeroFields({ block, change, ctx, sections, limits, rules }: BodyProps<'
     ['none', 'Без картинки'],
   ];
   const noteHint =
-    block.note === null || block.note === undefined
+    ownIn(block.note, kit.lang) === null
       ? ctx.trial
         ? 'Пока не меняли, срок берётся из пробного периода'
         : 'Пробный период выключен, строки сейчас нет'
       : 'Пустое поле — строки не будет';
   return (
     <>
-      <TextField label="Заголовок" value={block.title} fallback={HERO_TITLE} max={limits.title} required onChange={(title) => change({ ...block, title })} />
-      <TextField label="Текст" value={block.lead} fallback={heroLead(false)} max={limits.text} multiline rows={4} onChange={(lead) => change({ ...block, lead })} />
+      <WordsField
+        label="Заголовок"
+        value={block.title}
+        lang={kit.lang}
+        standard={kit.tr(() => t(HERO_TITLE))}
+        max={limits.title}
+        required
+        onChange={(title) => change({ ...block, title })}
+      />
+      <WordsField
+        label="Текст"
+        value={block.lead}
+        lang={kit.lang}
+        standard={kit.tr(() => heroLead(false))}
+        max={limits.text}
+        multiline
+        rows={4}
+        onChange={(lead) => change({ ...block, lead })}
+      />
       <div className="lde-field">
         <span className="lde-label">Кнопки</span>
         <LinksEditor
@@ -491,11 +551,20 @@ function HeroFields({ block, change, ctx, sections, limits, rules }: BodyProps<'
           ctx={ctx}
           sections={sections}
           limits={limits}
+          lang={kit.lang}
           onChange={(next) => change({ ...block, buttons: sameLinks(next, HERO_BUTTONS) ? null : next })}
         />
         <span className="cap">Первая кнопка главная, вторая — обычная</span>
       </div>
-      <TextField label="Строка под кнопками" value={block.note} fallback={heroNote(ctx.trial)} max={limits.note} hint={noteHint} onChange={(note) => change({ ...block, note })} />
+      <WordsField
+        label="Строка под кнопками"
+        value={block.note}
+        lang={kit.lang}
+        standard={kit.tr(() => heroNote(ctx.trial))}
+        max={limits.note}
+        hint={noteHint}
+        onChange={(note) => change({ ...block, note })}
+      />
       <div className="lde-field">
         <span className="lde-label">Картинка справа</span>
         <div role="group" aria-label="Картинка на первом экране" className="segs lde-segs">
@@ -521,29 +590,30 @@ function HeroFields({ block, change, ctx, sections, limits, rules }: BodyProps<'
   );
 }
 
-function ItemsFields({ block, change, ctx, sections, limits, rules }: BodyProps<'features' | 'steps' | 'faq'>) {
+function ItemsFields({ block, change, ctx, sections, limits, rules, kit }: BodyProps<'features' | 'steps' | 'faq'>) {
   const fallback = block.kind === 'features' ? DEFAULT_TEXT.featuresTitle : block.kind === 'steps' ? DEFAULT_TEXT.stepsTitle : DEFAULT_TEXT.faqTitle;
   return (
     <>
-      <TextField label="Заголовок" value={block.title} fallback={fallback} max={limits.title} required onChange={(title) => change({ ...block, title })} />
-      <MenuField kind={block.kind} value={block.menu} limits={limits} onChange={(menu) => change({ ...block, menu })} />
+      <WordsField label="Заголовок" value={block.title} lang={kit.lang} standard={kit.tr(() => t(fallback))} max={limits.title} required onChange={(title) => change({ ...block, title })} />
+      <MenuField kind={block.kind} value={block.menu} limits={limits} kit={kit} onChange={(menu) => change({ ...block, menu })} />
       <div className="lde-field">
         <span className="lde-label">{block.kind === 'faq' ? 'Вопросы' : block.kind === 'steps' ? 'Шаги' : 'Пункты'}</span>
-        <ItemsEditor kind={block.kind} items={block.items} ctx={ctx} sections={sections} limits={limits} rules={rules} onChange={(items) => change({ ...block, items })} />
+        <ItemsEditor kind={block.kind} items={block.items} ctx={ctx} sections={sections} limits={limits} rules={rules} lang={kit.lang} onChange={(items) => change({ ...block, items })} />
       </div>
     </>
   );
 }
 
-function PlansFields({ block, change, limits }: BodyProps<'plans'>) {
+function PlansFields({ block, change, limits, kit }: BodyProps<'plans'>) {
   return (
     <>
-      <TextField label="Заголовок" value={block.title} fallback={DEFAULT_TEXT.plansTitle} max={limits.title} required onChange={(title) => change({ ...block, title })} />
-      <MenuField kind="plans" value={block.menu} limits={limits} onChange={(menu) => change({ ...block, menu })} />
-      <TextField
+      <WordsField label="Заголовок" value={block.title} lang={kit.lang} standard={kit.tr(() => t(DEFAULT_TEXT.plansTitle))} max={limits.title} required onChange={(title) => change({ ...block, title })} />
+      <MenuField kind="plans" value={block.menu} limits={limits} kit={kit} onChange={(menu) => change({ ...block, menu })} />
+      <WordsField
         label="Текст под заголовком"
         value={block.text}
-        fallback=""
+        lang={kit.lang}
+        standard={null}
         max={limits.plans_text}
         multiline
         hint="Необязательно. Тарифы, цены и сроки берутся из раздела «Тарифы»"
@@ -553,40 +623,73 @@ function PlansFields({ block, change, limits }: BodyProps<'plans'>) {
   );
 }
 
-function ServersFields({ block, change, limits }: BodyProps<'servers'>) {
+function ServersFields({ block, change, limits, kit }: BodyProps<'servers'>) {
   return (
     <>
-      <TextField label="Заголовок про серверы" value={block.servers_title} fallback={DEFAULT_TEXT.serversTitle} max={limits.title} required onChange={(servers_title) => change({ ...block, servers_title })} />
-      <TextField
+      <WordsField
+        label="Заголовок про серверы"
+        value={block.servers_title}
+        lang={kit.lang}
+        standard={kit.tr(() => t(DEFAULT_TEXT.serversTitle))}
+        max={limits.title}
+        required
+        onChange={(servers_title) => change({ ...block, servers_title })}
+      />
+      <WordsField
         label="Строка про серверы"
         value={block.servers_note}
-        fallback={serversNote(false)}
+        lang={kit.lang}
+        standard={kit.tr(() => serversNote(false))}
         max={limits.text}
         hint="Страны берутся из сквадов тарифов. Пустое поле — без этой строки"
         onChange={(servers_note) => change({ ...block, servers_note })}
       />
-      <TextField label="Заголовок про приложения" value={block.apps_title} fallback={DEFAULT_TEXT.appsTitle} max={limits.title} required onChange={(apps_title) => change({ ...block, apps_title })} />
+      <WordsField
+        label="Заголовок про приложения"
+        value={block.apps_title}
+        lang={kit.lang}
+        standard={kit.tr(() => t(DEFAULT_TEXT.appsTitle))}
+        max={limits.title}
+        required
+        onChange={(apps_title) => change({ ...block, apps_title })}
+      />
       <AppsField apps={block.apps} limits={limits} onChange={(apps) => change({ ...block, apps })} />
-      <TextField label="Строка про приложения" value={block.apps_note} fallback={appsNote(false)} max={limits.text} onChange={(apps_note) => change({ ...block, apps_note })} />
-      <MenuField kind="servers" value={block.menu} limits={limits} onChange={(menu) => change({ ...block, menu })} />
+      <WordsField
+        label="Строка про приложения"
+        value={block.apps_note}
+        lang={kit.lang}
+        standard={kit.tr(() => appsNote(false))}
+        max={limits.text}
+        onChange={(apps_note) => change({ ...block, apps_note })}
+      />
+      <MenuField kind="servers" value={block.menu} limits={limits} kit={kit} onChange={(menu) => change({ ...block, menu })} />
     </>
   );
 }
 
-function CtaFields({ block, change, ctx, sections, limits }: BodyProps<'cta'>) {
-  const dynamic = block.title === null || block.title === undefined;
+function CtaFields({ block, change, ctx, sections, limits, kit }: BodyProps<'cta'>) {
+  const dynamic = ownIn(block.title, kit.lang) === null;
   return (
     <>
-      <TextField
+      <WordsField
         label="Заголовок"
         value={block.title}
-        fallback={ctaTitle(ctx.trial, ctx.from)}
+        lang={kit.lang}
+        standard={kit.tr(() => ctaTitle(ctx.trial, ctx.from))}
         max={limits.title}
         required
         hint={dynamic ? 'Пока не меняли, текст зависит от пробного периода и цен' : undefined}
         onChange={(title) => change({ ...block, title })}
       />
-      <TextField label="Текст" value={block.text} fallback={ctaText(ctx.trial)} max={limits.text} multiline onChange={(next) => change({ ...block, text: next })} />
+      <WordsField
+        label="Текст"
+        value={block.text}
+        lang={kit.lang}
+        standard={kit.tr(() => ctaText(ctx.trial))}
+        max={limits.text}
+        multiline
+        onChange={(next) => change({ ...block, text: next })}
+      />
       <div className="lde-field">
         <span className="lde-label">Кнопки</span>
         <LinksEditor
@@ -597,6 +700,7 @@ function CtaFields({ block, change, ctx, sections, limits }: BodyProps<'cta'>) {
           ctx={ctx}
           sections={sections}
           limits={limits}
+          lang={kit.lang}
           onChange={(next) => change({ ...block, buttons: sameLinks(next, CTA_BUTTONS) ? null : next })}
         />
       </div>
@@ -604,14 +708,16 @@ function CtaFields({ block, change, ctx, sections, limits }: BodyProps<'cta'>) {
   );
 }
 
-function FooterFields({ block, change, ctx, sections, limits }: BodyProps<'footer'>) {
+function FooterFields({ block, change, ctx, sections, limits, kit }: BodyProps<'footer'>) {
   const fallback = `© {year} ${ctx.brand.toUpperCase()}`;
   return (
     <>
-      <TextField
+      <WordsField
         label="Строка с названием"
         value={block.text}
-        fallback={fallback}
+        lang={kit.lang}
+        standard={fallback}
+        neutral
         max={limits.footer_text}
         hint="{year} — текущий год, меняется сам"
         onChange={(next) => change({ ...block, text: next })}
@@ -626,6 +732,7 @@ function FooterFields({ block, change, ctx, sections, limits }: BodyProps<'foote
           ctx={ctx}
           sections={sections}
           limits={limits}
+          lang={kit.lang}
           onChange={(next) => change({ ...block, links: sameLinks(next, FOOTER_LINKS) ? null : next })}
         />
         <span className="cap">Документы из раздела «Документы» добавляются в подвал сами</span>
@@ -674,6 +781,9 @@ export function SettingsLanding() {
   const [focus, setFocus] = useState<Focus | null>(null);
   const [device, setDevice] = useState<Device>(() => (phone ? 'phone' : 'desktop'));
   const [theme, setTheme] = useState<PreviewTheme>('light');
+  const [lang, setLang] = useState<Lang>('ru');
+  const [english, setEnglish] = useState(false);
+  const [dictionary, setDictionary] = useState(false);
   const [sheet, setSheet] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -700,7 +810,26 @@ export function SettingsLanding() {
     resetCss(texts, readTexts(CSS_PLACES, view.styles));
     setLimits({ ...LIMITS, ...(view.limits ?? {}) });
     setRules(view.image ?? IMAGE_RULES);
+    setEnglish(view.english === true);
   }, [resetCss]);
+
+  useEffect(() => {
+    if (!english) {
+      return;
+    }
+    let alive = true;
+    loadEnglish()
+      .then(() => alive && setDictionary(true))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [english]);
+
+  const bilingual = english && dictionary;
+  const shownLang: Lang = bilingual ? lang : 'ru';
+  const tr = useCallback(<T,>(run: () => T): T => inLang(shownLang, run), [shownLang]);
+  const kit = useMemo<Kit>(() => ({ lang: shownLang, tr }), [shownLang, tr]);
 
   useEffect(() => {
     api<AdminLanding>('/api/admin/settings/landing')
@@ -1018,6 +1147,8 @@ export function SettingsLanding() {
         }
         const name = BLOCK_NAMES[kind];
         const own = Boolean(cssDraft[kind]?.trim());
+        const missing = shownLang === 'en' ? untranslatedIn(block, known) : 0;
+        const [local] = localize([block], shownLang);
         return (
           <div key={kind} id={`lde-${kind}`} className={classes.join(' ')} onDragOver={dragOver(kind)} onDrop={dropOn(kind)}>
             <div className="lde-row">
@@ -1032,8 +1163,9 @@ export function SettingsLanding() {
                 <span className="lde-row-text">
                   <span className="lde-row-name">{name}</span>
                   <span className="lde-row-sum">
-                    {summary(block, ctx)}
+                    {local ? summary(local, ctx, tr) : ''}
                     {own ? ' · свой CSS' : ''}
+                    {missing ? ` · ${count(missing, 'поле', 'поля', 'полей')} без английского` : ''}
                   </span>
                 </span>
                 <Icon name="chevron-down" size={18} />
@@ -1046,7 +1178,7 @@ export function SettingsLanding() {
             </div>
             {isOpen ? (
               <div className="lde-body" id={`lde-${kind}-body`}>
-                <BlockFields block={block} change={(next) => replace(next)} ctx={ctx} sections={sections} limits={limits} rules={rules} />
+                <BlockFields block={block} change={(next) => replace(next)} ctx={ctx} sections={sections} limits={limits} rules={rules} kit={kit} />
                 <CssEditor
                   label="CSS блока"
                   value={cssDraft[kind] ?? ''}
@@ -1149,12 +1281,17 @@ export function SettingsLanding() {
             {enableError}
           </span>
         ) : null}
+        {bilingual && !wide ? (
+          <div className="lde-bar">
+            <LangSegs lang={shownLang} onLang={setLang} />
+          </div>
+        ) : null}
         <div className={wide ? 'lde-grid' : 'lde-grid single'}>
           {list}
           {wide ? (
             <div className="card lde-pv">
-              <PreviewTools device={device} theme={theme} onDevice={setDevice} onTheme={setTheme} />
-              <PreviewFrame blocks={draft} css={previewCss} device={device} theme={theme} focus={focus} height={previewHeight} onPick={onPick} />
+              <PreviewTools device={device} theme={theme} lang={shownLang} english={bilingual} onDevice={setDevice} onTheme={setTheme} onLang={setLang} />
+              <PreviewFrame blocks={draft} css={previewCss} device={device} theme={theme} lang={shownLang} focus={focus} height={previewHeight} onPick={onPick} />
             </div>
           ) : null}
         </div>
@@ -1205,7 +1342,7 @@ export function SettingsLanding() {
             <button type="button" className="lde-icon hov" aria-label="Закрыть превью" onClick={() => setSheet(false)} autoFocus>
               <Icon name="close" size={20} />
             </button>
-            <PreviewTools device={device} theme={theme} onDevice={setDevice} onTheme={setTheme} />
+            <PreviewTools device={device} theme={theme} lang={shownLang} english={bilingual} onDevice={setDevice} onTheme={setTheme} onLang={setLang} />
           </div>
           <div className="lde-sheet-body" ref={setSheetBody}>
             {sheetSize.height > 0 ? (
@@ -1214,6 +1351,7 @@ export function SettingsLanding() {
                 css={previewCss}
                 device={device}
                 theme={theme}
+                lang={shownLang}
                 focus={focus}
                 height={sheetSize.height}
                 onPick={(kind) => {

@@ -631,3 +631,79 @@ async fn опасный_и_кривой_css_не_сохраняется_а_пр�
     assert!(!text.contains("secretcolor"), "{text}");
     h.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn английские_тексты_лендинга_сохраняются_и_уходят_на_сайт() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let (status, view) = h.get(ADMIN_PATH, &owner).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["english"], false);
+    let (status, _) = h
+        .write(
+            Method::PUT,
+            "/api/admin/settings/languages",
+            &owner,
+            json!({ "english": true, "default": "ru" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, view) = h.get(ADMIN_PATH, &owner).await;
+    assert_eq!(view["english"], true);
+
+    let (status, saved) = h
+        .write(
+            Method::PUT,
+            ADMIN_PATH,
+            &owner,
+            json!({ "blocks": [
+                {
+                    "kind": "hero",
+                    "title": { "ru": "Тихий VPN", "en": " Quiet  VPN " },
+                    "lead": "Только по-русски",
+                    "buttons": [{ "label": { "ru": "Тарифы", "en": "Plans" }, "to": "#plans" }]
+                },
+                { "kind": "faq", "items": [
+                    { "std": "devices" },
+                    { "title": { "ru": "Работает в поездках?", "en": "Works abroad?" }, "text": { "ru": "Да.", "en": "Yes." } }
+                ] }
+            ] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(
+        saved["blocks"][0]["title"],
+        json!({ "ru": "Тихий VPN", "en": "Quiet VPN" })
+    );
+    assert_eq!(saved["blocks"][0]["lead"], "Только по-русски");
+    assert_eq!(
+        saved["blocks"][0]["buttons"][0]["label"],
+        json!({ "ru": "Тарифы", "en": "Plans" })
+    );
+    assert_eq!(saved["english"], true);
+
+    let (status, _, body) = public(&h, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let shown: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(shown["blocks"], saved["blocks"]);
+    assert_eq!(
+        shown["blocks"][5]["items"][1],
+        json!({ "title": { "ru": "Работает в поездках?", "en": "Works abroad?" }, "text": { "ru": "Да.", "en": "Yes." } })
+    );
+    assert!(shown.get("english").is_none());
+
+    let (status, error) = h
+        .write(
+            Method::PUT,
+            ADMIN_PATH,
+            &owner,
+            json!({ "blocks": [{ "kind": "hero", "title": { "ru": "Тихий VPN", "en": "W".repeat(121) } }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{error}");
+    assert_eq!(
+        error["error"]["message"],
+        "Первый экран, заголовок на английском: не длиннее 120 символов"
+    );
+    h.db.cleanup().await;
+}

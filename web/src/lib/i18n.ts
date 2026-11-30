@@ -55,6 +55,20 @@ export function pluralEn(one: string): [string, string] | null {
   return current === 'en' ? (plurals[one] ?? null) : null;
 }
 
+export function known(ru: string): string | null {
+  return english?.[ru] ?? null;
+}
+
+export function inLang<T>(next: Lang, run: () => T): T {
+  const before = current;
+  current = next;
+  try {
+    return run();
+  } finally {
+    current = before;
+  }
+}
+
 async function ensureEnglish(): Promise<void> {
   if (english) {
     return;
@@ -62,6 +76,10 @@ async function ensureEnglish(): Promise<void> {
   const module = await import('./i18n/en');
   english = module.EN;
   plurals = module.PLURALS;
+}
+
+export function loadEnglish(): Promise<void> {
+  return ensureEnglish();
 }
 
 export async function applyLang(next: Lang): Promise<void> {

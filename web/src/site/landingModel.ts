@@ -1,8 +1,11 @@
 import { count, money, type Money } from '../lib/format';
-import { msg, t } from '../lib/i18n';
+import { known, msg, t, type Lang } from '../lib/i18n';
 import type { OfferPromotion } from '../lib/promo';
 import type { Currency } from '../lib/types';
 import { withBotStart } from '../lib/utmTags';
+import { localizeBlocks, localizeItem, type Words } from './landingWords';
+
+export type { Phrase, Words } from './landingWords';
 
 export type Reset = 'no_reset' | 'day' | 'week' | 'month' | 'month_rolling' | 'on_payment';
 
@@ -28,33 +31,34 @@ export type ItemKind = 'features' | 'steps' | 'faq';
 export type ImageKind = 'png' | 'jpeg' | 'webp';
 export type Art = 'default' | 'image' | 'none';
 
-export type LandingLink = { label: string; to: string };
+export type Text = string | null | undefined;
+
+export type LandingLink<T = Words> = { label: T; to: string };
 export type LandingImage = { tag: string; kind?: ImageKind; width?: number; height?: number; url?: string };
-export type LandingItem = { std?: string; title?: string; text?: string; link?: LandingLink | null; image?: LandingImage | null };
+export type LandingItem<T = Words> = { std?: string; title?: T; text?: T; link?: LandingLink<T> | null; image?: LandingImage | null };
 
-type Text = string | null | undefined;
-
-export type HeroBlock = { kind: 'hero'; title?: Text; lead?: Text; note?: Text; buttons?: LandingLink[] | null; art?: Art | null; image?: LandingImage | null };
-export type FeaturesBlock = { kind: 'features'; on?: boolean; title?: Text; menu?: Text; items?: LandingItem[] | null };
-export type StepsBlock = { kind: 'steps'; on?: boolean; title?: Text; menu?: Text; items?: LandingItem[] | null };
-export type PlansBlock = { kind: 'plans'; on?: boolean; title?: Text; menu?: Text; text?: Text };
-export type ServersBlock = {
+export type HeroBlock<T = Words> = { kind: 'hero'; title?: T; lead?: T; note?: T; buttons?: LandingLink<T>[] | null; art?: Art | null; image?: LandingImage | null };
+export type FeaturesBlock<T = Words> = { kind: 'features'; on?: boolean; title?: T; menu?: T; items?: LandingItem<T>[] | null };
+export type StepsBlock<T = Words> = { kind: 'steps'; on?: boolean; title?: T; menu?: T; items?: LandingItem<T>[] | null };
+export type PlansBlock<T = Words> = { kind: 'plans'; on?: boolean; title?: T; menu?: T; text?: T };
+export type ServersBlock<T = Words> = {
   kind: 'servers';
   on?: boolean;
-  menu?: Text;
-  servers_title?: Text;
-  servers_note?: Text;
-  apps_title?: Text;
+  menu?: T;
+  servers_title?: T;
+  servers_note?: T;
+  apps_title?: T;
   apps?: string[] | null;
-  apps_note?: Text;
+  apps_note?: T;
 };
-export type FaqBlock = { kind: 'faq'; on?: boolean; title?: Text; menu?: Text; items?: LandingItem[] | null };
-export type CtaBlock = { kind: 'cta'; on?: boolean; title?: Text; text?: Text; buttons?: LandingLink[] | null };
-export type FooterBlock = { kind: 'footer'; text?: Text; links?: LandingLink[] | null };
+export type FaqBlock<T = Words> = { kind: 'faq'; on?: boolean; title?: T; menu?: T; items?: LandingItem<T>[] | null };
+export type CtaBlock<T = Words> = { kind: 'cta'; on?: boolean; title?: T; text?: T; buttons?: LandingLink<T>[] | null };
+export type FooterBlock<T = Words> = { kind: 'footer'; text?: T; links?: LandingLink<T>[] | null };
 
-export type Block = HeroBlock | FeaturesBlock | StepsBlock | PlansBlock | ServersBlock | FaqBlock | CtaBlock | FooterBlock;
-export type BlockOf<K extends BlockKind> = Extract<Block, { kind: K }>;
-export type ItemBlock = FeaturesBlock | StepsBlock | FaqBlock;
+export type Block<T = Words> = HeroBlock<T> | FeaturesBlock<T> | StepsBlock<T> | PlansBlock<T> | ServersBlock<T> | FaqBlock<T> | CtaBlock<T> | FooterBlock<T>;
+export type BlockOf<K extends BlockKind, T = Words> = Extract<Block<T>, { kind: K }>;
+export type ItemBlock<T = Words> = FeaturesBlock<T> | StepsBlock<T> | FaqBlock<T>;
+export type ShownBlock = Block<Text>;
 
 export type PublicLanding = { version?: string; blocks?: unknown; css?: unknown };
 
@@ -64,7 +68,7 @@ export const PREVIEW_MESSAGES = {
   pick: 'sn-landing-pick',
 } as const;
 
-export type PreviewDraft = { type: typeof PREVIEW_MESSAGES.draft; blocks: Block[]; theme: 'dark' | 'light'; css?: string; focus?: BlockKind | null };
+export type PreviewDraft = { type: typeof PREVIEW_MESSAGES.draft; blocks: Block[]; theme: 'dark' | 'light'; lang?: Lang; css?: string; focus?: BlockKind | null };
 
 export type LandingContext = {
   phone: boolean;
@@ -122,15 +126,15 @@ export const STD_KEYS: Record<ItemKind, string[]> = {
 export const DEFAULT_APPS = ['Happ', 'v2rayTun', 'Hiddify', 'Streisand', 'Clash Verge', 'NekoBox'];
 
 export const HERO_TITLE = msg('Подключение за минуту');
-export const HERO_BUTTONS: LandingLink[] = [
+export const HERO_BUTTONS: LandingLink<string>[] = [
   { label: msg('Начать в браузере'), to: 'cabinet' },
   { label: msg('Начать в Telegram'), to: 'bot' },
 ];
-export const CTA_BUTTONS: LandingLink[] = [
+export const CTA_BUTTONS: LandingLink<string>[] = [
   { label: msg('Личный кабинет'), to: 'cabinet' },
   { label: msg('Telegram-бот'), to: 'bot' },
 ];
-export const FOOTER_LINKS: LandingLink[] = [
+export const FOOTER_LINKS: LandingLink<string>[] = [
   { label: msg('Поддержка'), to: 'support' },
   { label: msg('Telegram-бот'), to: 'bot' },
   { label: msg('Личный кабинет'), to: 'cabinet' },
@@ -203,7 +207,7 @@ export function payText(currency: Currency): string {
     : t('Криптовалютой (USDT, TON, BTC), картой Visa или Mastercard любой страны или звёздами Telegram.');
 }
 
-type StdItem = { title: string; text: string; link?: LandingLink };
+type StdItem = { title: string; text: string; link?: LandingLink<string> };
 
 export function stdItem(kind: ItemKind, key: string, ctx: LandingContext): StdItem | null {
   if (kind === 'features') {
@@ -278,7 +282,7 @@ export function stdItem(kind: ItemKind, key: string, ctx: LandingContext): StdIt
   }
 }
 
-export function defaultItems(kind: ItemKind): LandingItem[] {
+export function defaultItems(kind: ItemKind): LandingItem<never>[] {
   return STD_KEYS[kind].map((std) => ({ std }));
 }
 
@@ -290,7 +294,7 @@ export function text(value: Text, fallback: string): string {
   return value === null || value === undefined ? fallback : value;
 }
 
-export function isOn(block: Block): boolean {
+export function isOn(block: { kind: BlockKind; on?: boolean }): boolean {
   if (block.kind === 'hero' || block.kind === 'footer') {
     return true;
   }
@@ -308,8 +312,8 @@ export function imageUrl(image: LandingImage | null | undefined): string | null 
   return `/api/public/landing/${image.tag}.${ext}`;
 }
 
-export function blankBlock(kind: BlockKind): Block {
-  return kind === 'hero' || kind === 'footer' ? ({ kind } as Block) : ({ kind, on: true } as Block);
+export function blankBlock(kind: BlockKind): Block<never> {
+  return kind === 'hero' || kind === 'footer' ? ({ kind } as Block<never>) : ({ kind, on: true } as Block<never>);
 }
 
 export function defaultBlocks(): Block[] {
@@ -352,11 +356,19 @@ export function normalizeBlocks(raw: unknown): Block[] {
   return ['hero' as BlockKind, ...middle, 'footer' as BlockKind].map((kind) => seen.get(kind) ?? blankBlock(kind));
 }
 
-export function findBlock<K extends BlockKind>(blocks: Block[], kind: K): BlockOf<K> {
-  return (blocks.find((b) => b.kind === kind) ?? blankBlock(kind)) as BlockOf<K>;
+export function findBlock<K extends BlockKind, T>(blocks: Block<T>[], kind: K): BlockOf<K, T> {
+  return (blocks.find((b) => b.kind === kind) ?? blankBlock(kind)) as BlockOf<K, T>;
 }
 
-export function visibleSections(blocks: Block[]): Set<SectionKind> {
+export function localize(blocks: Block[], lang: Lang): ShownBlock[] {
+  return localizeBlocks<Block>(blocks, lang, known) as ShownBlock[];
+}
+
+export function localItem(item: LandingItem, lang: Lang): LandingItem<Text> {
+  return localizeItem(item, lang, known) as LandingItem<Text>;
+}
+
+export function visibleSections(blocks: Array<{ kind: BlockKind; on?: boolean }>): Set<SectionKind> {
   const set = new Set<SectionKind>();
   for (const block of blocks) {
     if (block.kind !== 'hero' && block.kind !== 'footer' && isOn(block)) {
@@ -395,21 +407,22 @@ export function linkTarget(to: string, ctx: LandingContext, sections: Set<Sectio
   return { ok: false, reason: 'ссылка не подходит' };
 }
 
-export function resolveLink(link: LandingLink, ctx: LandingContext, sections: Set<SectionKind>): ResolvedLink | null {
+export function resolveLink(link: LandingLink<Text>, ctx: LandingContext, sections: Set<SectionKind>): ResolvedLink | null {
   const target = linkTarget(link.to, ctx, sections);
-  if (!target.ok || !link.label.trim()) {
+  const label = link.label ?? '';
+  if (!target.ok || !label.trim()) {
     return null;
   }
-  return { label: link.label, href: target.href, route: target.route };
+  return { label, href: target.href, route: target.route };
 }
 
-export function resolveLinks(links: LandingLink[] | null | undefined, fallback: LandingLink[], ctx: LandingContext, sections: Set<SectionKind>): ResolvedLink[] {
+export function resolveLinks(links: LandingLink<Text>[] | null | undefined, fallback: LandingLink<string>[], ctx: LandingContext, sections: Set<SectionKind>): ResolvedLink[] {
   return (links ?? fallback.map((link) => ({ ...link, label: t(link.label) }))).map((link) => resolveLink(link, ctx, sections)).filter((link): link is ResolvedLink => link !== null);
 }
 
 export type ShownItem = { key: string; title: string; text: string; link: ResolvedLink | null; image: LandingImage | null };
 
-export function itemContent(kind: ItemKind, item: LandingItem, ctx: LandingContext): { title: string; text: string; link: LandingLink | null; image: LandingImage | null } {
+export function itemContent(kind: ItemKind, item: LandingItem<Text>, ctx: LandingContext): { title: string; text: string; link: LandingLink<Text> | null; image: LandingImage | null } {
   if (item.std) {
     const std = stdItem(kind, item.std, ctx);
     return { title: std?.title ?? '', text: std?.text ?? '', link: std?.link ?? null, image: null };
@@ -417,7 +430,7 @@ export function itemContent(kind: ItemKind, item: LandingItem, ctx: LandingConte
   return { title: item.title ?? '', text: item.text ?? '', link: item.link ?? null, image: item.image ?? null };
 }
 
-export function shownItems(kind: ItemKind, items: LandingItem[] | null | undefined, ctx: LandingContext, sections: Set<SectionKind>): ShownItem[] {
+export function shownItems(kind: ItemKind, items: LandingItem<Text>[] | null | undefined, ctx: LandingContext, sections: Set<SectionKind>): ShownItem[] {
   const out: ShownItem[] = [];
   (items ?? defaultItems(kind)).forEach((item, index) => {
     const content = itemContent(kind, item, ctx);
@@ -436,7 +449,7 @@ export function shownItems(kind: ItemKind, items: LandingItem[] | null | undefin
   return out;
 }
 
-export function menuLinks(blocks: Block[]): Array<{ label: string; href: string }> {
+export function menuLinks(blocks: ShownBlock[]): Array<{ label: string; href: string }> {
   const out: Array<{ label: string; href: string }> = [];
   for (const block of blocks) {
     if (block.kind === 'hero' || block.kind === 'footer' || block.kind === 'cta' || !isOn(block)) {

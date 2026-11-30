@@ -50,6 +50,7 @@ pub struct LandingView {
     pub styles: BTreeMap<CssPlace, String>,
     pub limits: Limits,
     pub image: ImageRulesView,
+    pub english: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -144,13 +145,15 @@ impl<'a> LandingOps<'a> {
     }
 
     pub fn view(&self) -> LandingView {
-        let config = self.services.settings().landing.with_urls();
+        let settings = self.services.settings();
+        let config = settings.landing.with_urls();
         LandingView {
             blocks: config.blocks,
             styles: config.css.styles(),
             css: config.css,
             limits: LIMITS,
             image: ImageRulesView::landing(),
+            english: settings.languages.several(),
         }
     }
 
@@ -488,7 +491,7 @@ mod tests {
         let Block::Hero(hero) = &saved.blocks[0] else {
             unreachable!()
         };
-        assert_eq!(hero.title.as_deref(), Some("Свой заголовок"));
+        assert_eq!(hero.title.ru.as_deref(), Some("Свой заголовок"));
         let Block::Footer(footer) = &saved.blocks[7] else {
             unreachable!()
         };
@@ -810,6 +813,98 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn английские_тексты_сохраняются_и_уходят_на_сайт_вместе_с_русскими() {
+        let Some(env) = env().await else { return };
+        let ops = env.services.landing();
+        assert!(!ops.view().english);
+        let old = json!({ "blocks": [
+            { "kind": "hero", "title": "Старый заголовок" },
+            { "kind": "faq", "items": [{ "title": "Вопрос", "text": "Ответ" }] }
+        ] });
+        {
+            let mut tx = env.db.store.begin().await.unwrap();
+            tx.settings()
+                .set_as(keys::LANDING, &old, None)
+                .await
+                .unwrap();
+            tx.settings()
+                .set_as(keys::LANGUAGES, &json!({ "english": true }), None)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+        env.services.reload().await.unwrap();
+        assert!(ops.view().english);
+        let before = ops.public();
+        let shown = serde_json::to_value(&before).unwrap();
+        assert_eq!(
+            shown["blocks"][0],
+            json!({ "kind": "hero", "title": "Старый заголовок" })
+        );
+        let resaved = ops
+            .update(
+                &update(json!({ "blocks": serde_json::to_value(&before.blocks).unwrap() })),
+                env.admin,
+            )
+            .await
+            .unwrap();
+        assert_eq!(ops.public().version, before.version);
+        assert_eq!(resaved.blocks, before.blocks);
+
+        let saved = ops
+            .update(
+                &update(json!({ "blocks": [
+                    { "kind": "hero", "title": { "ru": "Старый заголовок", "en": " Old  title " } },
+                    { "kind": "faq", "items": [{ "title": { "ru": "Вопрос", "en": "Question" }, "text": { "ru": "Ответ", "en": "Answer" } }] },
+                    { "kind": "footer", "links": [{ "label": { "ru": "Канал", "en": "Channel" }, "to": "t.me/news" }] }
+                ] })),
+                env.admin,
+            )
+            .await
+            .unwrap();
+        let Block::Hero(hero) = &saved.blocks[0] else {
+            unreachable!()
+        };
+        assert_eq!(hero.title.ru.as_deref(), Some("Старый заголовок"));
+        assert_eq!(hero.title.en.as_deref(), Some("Old title"));
+        let public = serde_json::to_value(ops.public()).unwrap();
+        assert_ne!(ops.public().version, before.version);
+        assert_eq!(
+            public["blocks"][0]["title"],
+            json!({ "ru": "Старый заголовок", "en": "Old title" })
+        );
+        assert_eq!(
+            public["blocks"][7]["links"][0],
+            json!({ "label": { "ru": "Канал", "en": "Channel" }, "to": "https://t.me/news" })
+        );
+        let records = audits(&env, "settings.landing").await;
+        assert_eq!(
+            records[0].details["changed"],
+            json!(["hero", "faq", "footer"])
+        );
+
+        let fresh = services_for(&env.db);
+        fresh.reload().await.unwrap();
+        assert_eq!(fresh.landing().view(), saved);
+
+        let (code, message) = rejected(
+            ops.update(
+                &update(json!({ "blocks": [
+                    { "kind": "cta", "text": { "ru": "Текст", "en": "a".repeat(601) } }
+                ] })),
+                env.admin,
+            )
+            .await,
+        );
+        assert_eq!(code, INVALID);
+        assert_eq!(
+            message,
+            "Призыв в конце, текст на английском: не длиннее 600 символов"
+        );
+        env.db.cleanup().await;
+    }
+
+    #[tokio::test]
     async fn испорченный_в_базе_css_на_сайт_не_попадает() {
         let Some(env) = env().await else { return };
         {
@@ -849,7 +944,7 @@ mod tests {
         else {
             unreachable!()
         };
-        assert_eq!(plans.title.as_deref(), Some("Цены"));
+        assert_eq!(plans.title.ru.as_deref(), Some("Цены"));
         env.db.cleanup().await;
     }
 

@@ -13,7 +13,7 @@ import { DEFAULT_SITE, showTitle, useSite } from '../lib/site';
 import type { Site, SiteDocument } from '../lib/types';
 import { storedUtm } from '../lib/utm';
 import { startParam } from '../lib/utmTags';
-import { findBlock, FOOTER_LINKS, footerText, landingContext, normalizeBlocks, resolveLinks, visibleSections, type Block, type PublicLanding } from './landingModel';
+import { findBlock, FOOTER_LINKS, footerText, landingContext, localize, normalizeBlocks, resolveLinks, visibleSections, type Block, type PublicLanding } from './landingModel';
 import { DOC_PREVIEW, type DocDraft } from './documentPreview';
 import { wrapLongWords } from './longWords';
 import { SiteHeader } from './SiteHeader';
@@ -70,9 +70,11 @@ type ViewProps = {
 };
 
 function DocumentView({ site, phone, theme, fixed, onTheme, nextLang, onLang, bot, path, title, html, lang, updatedAt, blocks, start }: ViewProps) {
+  const shownLang = useLang();
+  const local = useMemo(() => (blocks ? localize(blocks, shownLang) : null), [blocks, shownLang]);
   const ctx = landingContext({ phone, currency: site.currency, trial: 0, bot, support: site.support_url, brand: site.brand_name, offer: null, offers: [], botName: site.bot_username, botStart: start });
-  const footer = blocks ? findBlock(blocks, 'footer') : null;
-  const footerLinks = resolveLinks(footer?.links, FOOTER_LINKS, ctx, blocks ? visibleSections(blocks) : new Set()).map((link) =>
+  const footer = local ? findBlock(local, 'footer') : null;
+  const footerLinks = resolveLinks(footer?.links, FOOTER_LINKS, ctx, local ? visibleSections(local) : new Set()).map((link) =>
     link.href.startsWith('#') ? { ...link, href: `/${link.href}`, route: false } : link,
   );
   const documents = site.documents ?? [];

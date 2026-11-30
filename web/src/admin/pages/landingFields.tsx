@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ApiError, upload } from '../../lib/api';
+import { inLang, known, type Lang } from '../../lib/i18n';
 import { Icon } from '../../lib/icons';
 import {
   BLOCK_NAMES,
@@ -7,6 +8,7 @@ import {
   imageUrl,
   itemContent,
   linkTarget,
+  localItem,
   SECTION_KINDS,
   stdItem,
   type ImageKind,
@@ -16,7 +18,9 @@ import {
   type LandingItem,
   type LandingLink,
   type SectionKind,
+  type Words,
 } from '../../site/landingModel';
+import { englishGap, phraseOf, untranslated, withWords, wordsOf, type Gap } from '../../site/landingWords';
 
 export type Limits = {
   title: number;
@@ -95,6 +99,16 @@ export function textProblem(value: string, max: number, required: boolean): stri
   return null;
 }
 
+function lower(text: string): string {
+  return `${text.charAt(0).toLowerCase()}${text.slice(1)}`;
+}
+
+export function englishProblem(value: Words, max: number): string | null {
+  const { en } = phraseOf(value);
+  const problem = en === null ? null : textProblem(en, max, false);
+  return problem ? `На английском: ${lower(problem)}` : null;
+}
+
 export function normalizeUrl(raw: string): string {
   const value = raw.trim();
   if (/^t\.me\//i.test(value)) {
@@ -143,14 +157,86 @@ function isNamed(to: string): boolean {
 }
 
 export function linkProblem(link: LandingLink, limits: Limits): string | null {
-  const label = textProblem(link.label, limits.label, true);
+  const { ru, en } = phraseOf(link.label);
+  const label = textProblem(ru ?? '', limits.label, true);
   if (label) {
-    return label === 'Нужно заполнить' ? 'Нужен текст кнопки' : label;
+    return label === 'Нужно заполнить' ? (en?.trim() ? 'Нужен текст кнопки и на русском' : 'Нужен текст кнопки') : label;
+  }
+  const english = englishProblem(link.label, limits.label);
+  if (english) {
+    return english;
   }
   if (isNamed(link.to)) {
     return null;
   }
   return urlProblem(link.to, limits.url);
+}
+
+const ENGLISH_NOTES: Record<Exclude<Gap, 'translation'>, string> = {
+  standard: 'Свой английский не задан, на сайте стандартный текст',
+  russian: 'Пусто — посетители с английским увидят русский текст',
+  hidden: 'В русской версии пусто, на английском тоже ничего не будет',
+};
+
+export function englishNote(gap: Gap, shown: string): string | null {
+  if (gap === 'translation') {
+    return null;
+  }
+  if (gap === 'standard' && !shown) {
+    return 'Свой английский не задан, на английском здесь пусто';
+  }
+  return ENGLISH_NOTES[gap];
+}
+
+type WordsProps = {
+  label: string;
+  value: Words;
+  lang: Lang;
+  standard: string | null;
+  neutral?: boolean;
+  max: number;
+  multiline?: boolean;
+  rows?: number;
+  required?: boolean;
+  hint?: ReactNode;
+  placeholder?: string;
+  onChange: (next: Words) => void;
+};
+
+export function WordsField({ label, value, lang, standard, neutral = false, max, multiline = false, rows = 3, required = false, hint, placeholder, onChange }: WordsProps) {
+  const { ru, en } = phraseOf(value);
+  if (lang === 'ru') {
+    return (
+      <TextField
+        label={label}
+        value={ru}
+        fallback={standard ?? ''}
+        max={max}
+        multiline={multiline}
+        rows={rows}
+        required={required}
+        hint={hint}
+        placeholder={placeholder}
+        onChange={(next) => onChange(withWords(value, 'ru', next))}
+      />
+    );
+  }
+  const gap = englishGap(ru, standard !== null && !neutral, known);
+  const fallback = gap.from === 'russian' ? '' : (gap.text ?? standard ?? '');
+  const note = en === null && ru !== null ? (englishNote(gap.from, fallback) ?? hint) : hint;
+  return (
+    <TextField
+      label={label}
+      value={en}
+      fallback={fallback}
+      max={max}
+      multiline={multiline}
+      rows={rows}
+      hint={note}
+      placeholder={gap.from === 'russian' && en === null ? (ru ?? undefined) : placeholder}
+      onChange={(next) => onChange(withWords(value, 'en', next !== null && !next.trim() && (required || fallback === '') ? null : next))}
+    />
+  );
 }
 
 type FieldProps = {
@@ -221,9 +307,23 @@ type LinkProps = {
   sections: Set<SectionKind>;
   limits: Limits;
   what: string;
+  lang: Lang;
 };
 
-export function LinkEditor({ link, onChange, onRemove, allowNone = false, ctx, sections, limits, what }: LinkProps) {
+function labelIn(label: Words, lang: Lang): { shown: string; fallback: string; placeholder: string; note: string | null } {
+  const { ru, en } = phraseOf(label);
+  if (lang === 'ru') {
+    return { shown: ru ?? '', fallback: '', placeholder: 'Текст', note: null };
+  }
+  const gap = englishGap(ru, false, known);
+  const fallback = gap.from === 'translation' ? (gap.text ?? '') : '';
+  if (en !== null) {
+    return { shown: en, fallback, placeholder: 'Text', note: null };
+  }
+  return { shown: fallback, fallback, placeholder: ru || 'Text', note: gap.from === 'russian' ? ENGLISH_NOTES.russian : null };
+}
+
+export function LinkEditor({ link, onChange, onRemove, allowNone = false, ctx, sections, limits, what, lang }: LinkProps) {
   const id = useId();
   const custom = link !== null && !isNamed(link.to);
   const [raw, setRaw] = useState(custom && link ? link.to : '');
@@ -236,25 +336,36 @@ export function LinkEditor({ link, onChange, onRemove, allowNone = false, ctx, s
   const choice = link === null ? 'none' : custom ? 'url' : link.to;
   const problem = link ? linkProblem(link, limits) : null;
   const target = link && !problem ? linkTarget(link.to, ctx, sections) : null;
+  const label = link ? labelIn(link.label, lang) : null;
   const pick = (value: string) => {
     if (value === 'none') {
       onChange(null);
       return;
     }
-    const label = link?.label ?? '';
-    onChange({ label, to: value === 'url' ? normalizeUrl(raw) : value });
+    onChange({ label: link?.label ?? '', to: value === 'url' ? normalizeUrl(raw) : value });
   };
+  const setLabel = (next: string) => {
+    if (!link || !label) {
+      return;
+    }
+    if (lang === 'ru') {
+      onChange({ ...link, label: withWords(link.label, 'ru', next) });
+      return;
+    }
+    onChange({ ...link, label: withWords(link.label, 'en', !next.trim() || next === label.fallback ? null : next) });
+  };
+  const labelBad = link ? textProblem(phraseOf(link.label).ru ?? '', limits.label, true) !== null || englishProblem(link.label, limits.label) !== null : false;
   return (
     <div className="lde-link">
       <div className={link ? 'lde-link-row' : 'lde-link-row none'}>
-        {link ? (
+        {link && label ? (
           <input
             className="field"
-            value={link.label}
+            value={label.shown}
             aria-label={`${what}: текст`}
-            aria-invalid={problem && !link.label.trim() ? true : undefined}
-            placeholder="Текст"
-            onChange={(e) => onChange({ ...link, label: e.target.value })}
+            aria-invalid={problem && labelBad ? true : undefined}
+            placeholder={label.placeholder}
+            onChange={(e) => setLabel(e.target.value)}
           />
         ) : null}
         <select className="field" value={choice} aria-label={`${what}: куда ведёт`} onChange={(e) => pick(e.target.value)}>
@@ -282,14 +393,20 @@ export function LinkEditor({ link, onChange, onRemove, allowNone = false, ctx, s
           inputMode="url"
           autoComplete="off"
           spellCheck={false}
-          aria-invalid={problem && link.label.trim() ? true : undefined}
+          aria-invalid={problem && !labelBad ? true : undefined}
           onChange={(e) => {
             setRaw(e.target.value);
             onChange({ ...link, to: normalizeUrl(e.target.value) });
           }}
         />
       ) : null}
-      {problem ? <span className="err">{problem}</span> : target && !target.ok ? <span className="cap">Сейчас не видна на сайте: {target.reason}</span> : null}
+      {problem ? (
+        <span className="err">{problem}</span>
+      ) : target && !target.ok ? (
+        <span className="cap">Сейчас не видна на сайте: {target.reason}</span>
+      ) : label?.note ? (
+        <span className="cap">{label.note}</span>
+      ) : null}
     </div>
   );
 }
@@ -303,9 +420,10 @@ type LinksProps = {
   ctx: LandingContext;
   sections: Set<SectionKind>;
   limits: Limits;
+  lang: Lang;
 };
 
-export function LinksEditor({ links, onChange, max, addLabel, what, ctx, sections, limits }: LinksProps) {
+export function LinksEditor({ links, onChange, max, addLabel, what, ctx, sections, limits, lang }: LinksProps) {
   return (
     <div className="lde-links">
       {links.map((link, index) => (
@@ -316,6 +434,7 @@ export function LinksEditor({ links, onChange, max, addLabel, what, ctx, section
           ctx={ctx}
           sections={sections}
           limits={limits}
+          lang={lang}
           onChange={(next) => next && onChange(links.map((l, i) => (i === index ? next : l)))}
           onRemove={() => onChange(links.filter((_, i) => i !== index))}
         />
@@ -412,14 +531,17 @@ function desktop(ctx: LandingContext): LandingContext {
   return ctx.phone ? { ...ctx, phone: false } : ctx;
 }
 
-export function materialize(kind: ItemKind, item: LandingItem, ctx: LandingContext): LandingItem {
-  if (!item.std) {
+export function materialize(kind: ItemKind, item: LandingItem, ctx: LandingContext, lang: Lang): LandingItem {
+  const key = item.std;
+  if (!key) {
     return item;
   }
-  const std = stdItem(kind, item.std, desktop(ctx));
-  const out: LandingItem = { title: std?.title ?? '', text: std?.text ?? '' };
-  if (kind === 'features' && std?.link) {
-    out.link = std.link;
+  const ru = inLang('ru', () => stdItem(kind, key, desktop(ctx)));
+  const en = lang === 'en' ? inLang('en', () => stdItem(kind, key, desktop(ctx))) : null;
+  const pair = (russian: string | undefined, english: string | undefined): Words => wordsOf({ ru: russian ?? '', en: en ? (english ?? null) : null });
+  const out: LandingItem = { title: pair(ru?.title, en?.title), text: pair(ru?.text, en?.text) };
+  if (kind === 'features' && ru?.link) {
+    out.link = { label: pair(ru.link.label, en?.link?.label), to: ru.link.to };
   }
   return out;
 }
@@ -433,21 +555,37 @@ export function itemProblem(kind: ItemKind, item: LandingItem, limits: Limits): 
   if (item.std) {
     return null;
   }
-  const title = textProblem(item.title ?? '', limits.title, true);
+  const check = (value: Words, max: number, required: boolean): string | null => {
+    const { ru, en } = phraseOf(value);
+    const own = textProblem(ru ?? '', max, required);
+    if (own) {
+      return own === 'Нужно заполнить' && en?.trim() ? 'нужно заполнить и на русском' : lower(own);
+    }
+    const english = englishProblem(value, max);
+    return english ? lower(english) : null;
+  };
+  const title = check(item.title, limits.title, true);
   if (title) {
-    return `${kind === 'faq' ? 'вопрос' : 'заголовок'}: ${title.toLowerCase()}`;
+    return `${kind === 'faq' ? 'вопрос' : 'заголовок'}: ${title}`;
   }
-  const body = textProblem(item.text ?? '', kind === 'faq' ? limits.answer : limits.text, kind === 'faq');
+  const body = check(item.text, kind === 'faq' ? limits.answer : limits.text, kind === 'faq');
   if (body) {
-    return `${kind === 'faq' ? 'ответ' : 'текст'}: ${body.toLowerCase()}`;
+    return `${kind === 'faq' ? 'ответ' : 'текст'}: ${body}`;
   }
   if (kind === 'features' && item.link) {
     const link = linkProblem(item.link, limits);
     if (link) {
-      return `ссылка: ${link.toLowerCase()}`;
+      return `ссылка: ${lower(link)}`;
     }
   }
   return null;
+}
+
+function itemUntranslated(item: LandingItem): boolean {
+  if (item.std) {
+    return false;
+  }
+  return untranslated(item.title, known) || untranslated(item.text, known) || (item.link ? untranslated(item.link.label, known) : false);
 }
 
 type ItemsProps = {
@@ -458,6 +596,7 @@ type ItemsProps = {
   sections: Set<SectionKind>;
   limits: Limits;
   rules: ImageRules;
+  lang: Lang;
 };
 
 const ITEM_WORDS: Record<ItemKind, { one: string; add: string }> = {
@@ -466,7 +605,7 @@ const ITEM_WORDS: Record<ItemKind, { one: string; add: string }> = {
   faq: { one: 'Вопрос', add: 'Добавить вопрос' },
 };
 
-export function ItemsEditor({ kind, items, onChange, ctx, sections, limits, rules }: ItemsProps) {
+export function ItemsEditor({ kind, items, onChange, ctx, sections, limits, rules, lang }: ItemsProps) {
   const list = items ?? defaultItems(kind);
   const [open, setOpen] = useState<number | null>(null);
   const max = kind === 'features' ? limits.features : kind === 'steps' ? limits.steps : limits.faq;
@@ -479,7 +618,7 @@ export function ItemsEditor({ kind, items, onChange, ctx, sections, limits, rule
         if (i !== index) {
           return item;
         }
-        const base = materialize(kind, item, ctx);
+        const base = materialize(kind, item, ctx, lang);
         const next: LandingItem = { ...base, ...patch };
         if (next.link === null) {
           delete next.link;
@@ -516,11 +655,13 @@ export function ItemsEditor({ kind, items, onChange, ctx, sections, limits, rule
   return (
     <div className="lde-items">
       {list.map((item, index) => {
-        const content = itemContent(kind, item, desktop(ctx));
+        const content = inLang(lang, () => itemContent(kind, localItem(item, lang), desktop(ctx)));
+        const base = materialize(kind, item, ctx, lang);
         const problem = itemProblem(kind, item, limits);
         const target = content.link ? linkTarget(content.link.to, ctx, sections) : null;
         const hidden = target && !target.ok ? `Не видно на сайте: ${target.reason}` : null;
-        const note = hidden ?? (item.std ? STD_NOTES[`${kind}.${item.std}`] : null) ?? null;
+        const missing = lang === 'en' && itemUntranslated(item) ? 'Не переведено на английский' : null;
+        const note = hidden ?? missing ?? (item.std ? STD_NOTES[`${kind}.${item.std}`] : null) ?? null;
         const expanded = open === index;
         const name = content.title.trim() || `${words.one} ${index + 1}`;
         return (
@@ -544,42 +685,45 @@ export function ItemsEditor({ kind, items, onChange, ctx, sections, limits, rule
             </div>
             {expanded ? (
               <div className="lde-item-body">
-                <TextField
+                <WordsField
                   label={kind === 'faq' ? 'Вопрос' : 'Заголовок'}
-                  value={content.title}
-                  fallback=""
+                  value={base.title}
+                  lang={lang}
+                  standard={null}
                   max={limits.title}
                   required
-                  onChange={(next) => edit(index, { title: next ?? '' })}
+                  onChange={(next) => edit(index, { title: next })}
                 />
-                <TextField
+                <WordsField
                   label={kind === 'faq' ? 'Ответ' : 'Текст'}
-                  value={content.text}
-                  fallback=""
+                  value={base.text}
+                  lang={lang}
+                  standard={null}
                   max={kind === 'faq' ? limits.answer : limits.text}
                   multiline
                   rows={kind === 'faq' ? 4 : 3}
                   required={kind === 'faq'}
-                  onChange={(next) => edit(index, { text: next ?? '' })}
+                  onChange={(next) => edit(index, { text: next })}
                 />
                 {kind === 'features' ? (
                   <>
                     <div className="lde-field">
                       <span className="lde-label">Ссылка</span>
                       <LinkEditor
-                        link={content.link}
+                        link={base.link ?? null}
                         allowNone
                         what="Ссылка пункта"
                         ctx={ctx}
                         sections={sections}
                         limits={limits}
+                        lang={lang}
                         onChange={(next) => edit(index, { link: next })}
                       />
                     </div>
                     <div className="lde-field">
                       <span className="lde-label">Картинка</span>
                       <ImageField
-                        image={content.image}
+                        image={base.image}
                         rules={rules}
                         what={name}
                         hint="Необязательно. Лучше горизонтальная 16:10, от 800 точек в ширину"
