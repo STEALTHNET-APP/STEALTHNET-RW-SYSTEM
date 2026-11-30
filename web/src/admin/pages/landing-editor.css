@@ -34,6 +34,20 @@
   font-weight: 700;
 }
 
+.lde-head-acts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+}
+
+.lde-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+}
+
 .lde-open {
   display: inline-flex;
   align-items: center;

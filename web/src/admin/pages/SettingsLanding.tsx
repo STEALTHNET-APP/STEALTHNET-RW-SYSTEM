@@ -714,13 +714,17 @@ export function SettingsLanding() {
       .catch(() => setModule(null));
   }, [apply]);
 
-  const enableModule = async () => {
+  const toggleModule = async () => {
+    if (!module) {
+      return;
+    }
+    const enabled = !module.active;
     setEnabling(true);
     setEnableError(null);
     try {
-      setModule(await api<ModuleView>('/api/admin/modules/landing', { method: 'PATCH', body: { enabled: true } }));
+      setModule(await api<ModuleView>('/api/admin/modules/landing', { method: 'PATCH', body: { enabled } }));
     } catch (err) {
-      setEnableError(err instanceof ApiError ? err.message : 'Модуль не включился');
+      setEnableError(err instanceof ApiError ? err.message : enabled ? 'Лендинг не включился' : 'Лендинг не выключился');
     } finally {
       setEnabling(false);
     }
@@ -955,10 +959,18 @@ export function SettingsLanding() {
         <h2 className="section-title">Лендинг</h2>
         <span className="muted">Страница сервиса на вашем домене. Тарифы и цены берутся из каталога</span>
       </div>
-      <a href="/" target="_blank" rel="noopener noreferrer" className="lde-open">
-        Открыть сайт
-        <Icon name="external" size={16} />
-      </a>
+      <span className="lde-head-acts">
+        {module ? (
+          <span className="lde-switch">
+            <Switch on={module.active} onToggle={() => void toggleModule()} label="Показывать лендинг на сайте" disabled={enabling || module.locked !== null} />
+            <span>{module.active ? 'Лендинг на сайте' : 'Лендинг выключен'}</span>
+          </span>
+        ) : null}
+        <a href="/" target="_blank" rel="noopener noreferrer" className="lde-open">
+          Открыть сайт
+          <Icon name="external" size={16} />
+        </a>
+      </span>
     </div>
   );
 
@@ -1127,17 +1139,15 @@ export function SettingsLanding() {
           <div className="card lde-off">
             <span className="lde-off-text">
               <span className="lde-off-title">Модуль «Лендинг» выключен</span>
-              <span className="muted">Главная страница сайта ведёт в кабинет. Лендинг можно готовить здесь, клиенты увидят его после включения.</span>
-              {enableError ? (
-                <span className="err" role="alert">
-                  {enableError}
-                </span>
-              ) : null}
+              <span className="muted">Главная страница сайта ведёт в кабинет. Лендинг можно готовить здесь, клиенты увидят его после включения переключателем вверху.</span>
+              {module.locked ? <span className="muted">{module.locked}</span> : null}
             </span>
-            <button type="button" className="b34 hov" onClick={() => void enableModule()} disabled={enabling}>
-              {enabling ? 'Включаем…' : 'Включить'}
-            </button>
           </div>
+        ) : null}
+        {enableError ? (
+          <span className="err" role="alert">
+            {enableError}
+          </span>
         ) : null}
         <div className={wide ? 'lde-grid' : 'lde-grid single'}>
           {list}
