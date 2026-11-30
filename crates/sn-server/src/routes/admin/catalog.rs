@@ -16,6 +16,7 @@ use sn_store::TariffUsage;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/tariffs", get(list).post(create))
+        .route("/tariffs/order", put(reorder))
         .route("/tariffs/squads", get(squads))
         .route("/tariffs/description/clean", post(clean_description))
         .route(
@@ -275,6 +276,26 @@ async fn visibility(
             .set_on_sale(TariffId(id), body.on_sale, admin.0.admin_id)
             .await?,
     ))
+}
+
+#[derive(Deserialize)]
+struct ReorderRequest {
+    category_id: CategoryId,
+    ids: Vec<TariffId>,
+}
+
+async fn reorder(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<ReorderRequest>,
+) -> ApiResult<Json<serde_json::Value>> {
+    admin.require(Permission::Tariffs)?;
+    state
+        .services
+        .tariffs()
+        .reorder(body.category_id, &body.ids, admin.0.admin_id)
+        .await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 
 async fn categories(

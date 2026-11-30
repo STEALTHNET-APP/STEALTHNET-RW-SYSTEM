@@ -221,14 +221,37 @@ export function draftOf(tariff: Tariff, channels: Channels, currency: Currency):
   };
 }
 
-export function blankDraft(categoryId: number, squads: Squad[], currency: Currency): Draft {
+export function moveItem<T>(list: readonly T[], from: number, to: number): T[] {
+  if (from === to || from < 0 || to < 0 || from >= list.length || to >= list.length) {
+    return [...list];
+  }
+  const next = [...list];
+  const [item] = next.splice(from, 1);
+  if (item === undefined) {
+    return [...list];
+  }
+  next.splice(to, 0, item);
+  return next;
+}
+
+export function sortPeriodsByDays(periods: readonly DraftPeriod[]): DraftPeriod[] {
+  return periods
+    .map((period, index) => {
+      const days = Number(period.days);
+      return { period, index, key: Number.isInteger(days) && days > 0 ? days : Number.POSITIVE_INFINITY };
+    })
+    .sort((a, b) => a.key - b.key || a.index - b.index)
+    .map((item) => item.period);
+}
+
+export function blankDraft(categoryId: number, squads: Squad[], currency: Currency, sort = 0): Draft {
   return {
     id: null,
     category_id: categoryId,
     name: '',
     description: '',
     on_sale: true,
-    sort: 0,
+    sort,
     periods: [{ key: nextKey(), id: null, days: '30', price: '', stars: '', other: null, sort: 0, active: true }],
     included: '3',
     extraOn: false,

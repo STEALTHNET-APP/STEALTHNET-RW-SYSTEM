@@ -3104,6 +3104,126 @@ async fn лимит_подписок_категории_и_скидка_за_у�
 }
 
 #[tokio::test]
+async fn порядок_тарифов_в_категории_меняется_и_виден_клиентам() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let support = h
+        .admin("support-order@example.com", AdminRole::Support)
+        .await;
+    h.remna.set_squads(vec![InternalSquad {
+        uuid: Uuid::from_u128(1),
+        name: "Основной".into(),
+        view_position: 0,
+        info: SquadInfo::default(),
+        inbounds: Vec::new(),
+    }]);
+    let (status, cat) = h
+        .write(
+            Method::POST,
+            "/api/admin/categories",
+            &owner,
+            json!({ "name": "Основная", "sort": 0, "visible": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{cat}");
+    let cat_id = cat["id"].as_i64().unwrap();
+    let make = |name: &str, sort: i32| {
+        json!({
+            "category_id": cat_id,
+            "name": name,
+            "sort": sort,
+            "devices": { "included": 3, "extra": null },
+            "traffic": { "limit_bytes": null, "reset": "no_reset" },
+            "squads": [Uuid::from_u128(1)],
+            "periods": [{ "days": 30, "prices": { "usd": 299, "rub": 19900 }, "stars": 150 }]
+        })
+    };
+    let (status, first) = h
+        .write(
+            Method::POST,
+            "/api/admin/tariffs",
+            &owner,
+            make("Первый", 0),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let (status, second) = h
+        .write(
+            Method::POST,
+            "/api/admin/tariffs",
+            &owner,
+            make("Второй", 1),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    let (status, third) = h
+        .write(
+            Method::POST,
+            "/api/admin/tariffs",
+            &owner,
+            make("Третий", 2),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{third}");
+    let first_id = first["id"].as_i64().unwrap();
+    let second_id = second["id"].as_i64().unwrap();
+    let third_id = third["id"].as_i64().unwrap();
+
+    let (status, _) = h
+        .write(
+            Method::PUT,
+            "/api/admin/tariffs/order",
+            &support,
+            json!({ "category_id": cat_id, "ids": [third_id, first_id, second_id] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            "/api/admin/tariffs/order",
+            &owner,
+            json!({ "category_id": cat_id, "ids": [] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            "/api/admin/tariffs/order",
+            &owner,
+            json!({ "category_id": cat_id, "ids": [third_id, first_id, second_id] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (_, list) = h.get("/api/admin/tariffs", &owner).await;
+    let names: Vec<&str> = list["tariffs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["category_id"] == cat_id)
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["Третий", "Первый", "Второй"]);
+
+    let client = h.client(5_093_118_509).await;
+    let token = h.client_token(client).await;
+    let (status, catalog) = h.get("/api/client/catalog", &token).await;
+    assert_eq!(status, StatusCode::OK, "{catalog}");
+    let client_names: Vec<&str> = catalog["tariffs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["tariff"]["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(client_names, vec!["Третий", "Первый", "Второй"]);
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn главная_сводка_лента_оплаты_и_обращения_с_именами() {
     let Some(h) = http().await else { return };
     let owner = h.owner().await;

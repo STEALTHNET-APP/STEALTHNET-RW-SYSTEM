@@ -691,6 +691,32 @@ impl<'a> TariffAdmin<'a> {
         Ok(tariff)
     }
 
+    pub async fn reorder(
+        &self,
+        category_id: CategoryId,
+        ids: &[TariffId],
+        admin: AdminId,
+    ) -> ServiceResult<()> {
+        if ids.is_empty() {
+            return Err(invalid(
+                "Порядок тарифов",
+                "список тарифов не может быть пустым",
+            ));
+        }
+        let mut tx = self.services.store().begin().await?;
+        let ordered = tx.tariffs().reorder(category_id, ids).await?;
+        tx.audit()
+            .record(&Actor::Admin(admin).audit(
+                "tariff.reorder",
+                "category",
+                Some(category_id.0),
+                serde_json::json!({ "ids": ordered }),
+            ))
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub async fn create_category(
         &self,
         input: &CategoryInput,

@@ -330,3 +330,85 @@ async fn тариф_по_номеру_читается_так_же_как_в_с�
     drop(conn);
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn смена_порядка_тарифов_и_сроков_сохраняет_номера_сроков() {
+    let Some(db) = test_store().await else { return };
+    let mut conn = db.store.conn().await.unwrap();
+    let cat1 = category(&mut conn, "Основные").await;
+    let cat2 = category(&mut conn, "Дополнительные").await;
+
+    let mut t1_input = tariff(
+        cat1,
+        vec![period(7, 99, 7_900, 50), period(30, 349, 24_900, 175)],
+        &[1],
+    );
+    t1_input.name = "Первый".into();
+    let t1 = conn.tariffs().create(&t1_input).await.unwrap();
+
+    let mut t2_input = tariff(cat1, vec![period(30, 499, 34_900, 250)], &[1]);
+    t2_input.name = "Второй".into();
+    let t2 = conn.tariffs().create(&t2_input).await.unwrap();
+
+    let mut t3_input = tariff(cat1, vec![period(30, 699, 49_900, 350)], &[1]);
+    t3_input.name = "Третий".into();
+    let t3 = conn.tariffs().create(&t3_input).await.unwrap();
+
+    let mut other_input = tariff(cat2, vec![period(30, 199, 14_900, 100)], &[1]);
+    other_input.name = "Чужой".into();
+    let other = conn.tariffs().create(&other_input).await.unwrap();
+
+    let ordered = conn
+        .tariffs()
+        .reorder(cat1, &[t3.id, t1.id, t2.id])
+        .await
+        .unwrap();
+    assert_eq!(ordered, vec![t3.id, t1.id, t2.id]);
+
+    let in_cat1: Vec<TariffId> = conn
+        .tariffs()
+        .list(true)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|t| t.category_id == cat1)
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(in_cat1, vec![t3.id, t1.id, t2.id]);
+
+    assert!(matches!(
+        conn.tariffs().reorder(cat1, &[t1.id, other.id]).await,
+        Err(StoreError::Invalid(_))
+    ));
+    assert!(matches!(
+        conn.tariffs().reorder(cat1, &[t1.id, t1.id]).await,
+        Err(StoreError::Invalid(_))
+    ));
+
+    let p7_before = t1.periods.iter().find(|p| p.days == 7).unwrap().id;
+    let p30_before = t1.periods.iter().find(|p| p.days == 30).unwrap().id;
+    let mut p1 = period(1, 29, 1_900, 15);
+    p1.sort = 0;
+    let mut p30 = period(30, 349, 24_900, 175);
+    p30.sort = 1;
+    let mut p7 = period(7, 99, 7_900, 50);
+    p7.sort = 2;
+    let mut updated_input = tariff(cat1, vec![p1, p30, p7], &[1]);
+    updated_input.name = "Первый".into();
+    updated_input.sort = 1;
+    let updated = conn.tariffs().update(t1.id, &updated_input).await.unwrap();
+
+    let days: Vec<u32> = updated.periods.iter().map(|p| p.days).collect();
+    assert_eq!(days, vec![1, 30, 7]);
+    assert_eq!(
+        updated.periods.iter().find(|p| p.days == 30).unwrap().id,
+        p30_before
+    );
+    assert_eq!(
+        updated.periods.iter().find(|p| p.days == 7).unwrap().id,
+        p7_before
+    );
+
+    drop(conn);
+    db.cleanup().await;
+}

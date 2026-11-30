@@ -165,6 +165,54 @@
   font-weight: 700;
 }
 
+.tf-block-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.tf-sort-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tf-sort-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.tf-order,
+.tf-period-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tf-move {
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink-2);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.tf-move:disabled {
+  opacity: 0.35;
+  cursor: default;
+  pointer-events: none;
+}
+
 .tf-period {
   display: flex;
   flex-wrap: wrap;
