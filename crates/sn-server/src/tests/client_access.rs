@@ -241,3 +241,164 @@ async fn кнопка_рядом_с_полем_ввода_выключается
     );
     h.db.cleanup().await;
 }
+
+fn squad_in_netherlands(h: &Http, squad: Uuid) {
+    let inbound = sn_remnawave::Inbound {
+        uuid: Uuid::from_u128(0x1b),
+        profile_uuid: None,
+        tag: "IN".into(),
+        kind: "vless".into(),
+        network: Some("tcp".into()),
+        security: Some("reality".into()),
+        port: Some(443),
+    };
+    h.remna.set_squads(vec![InternalSquad {
+        uuid: squad,
+        name: "Main".into(),
+        view_position: 0,
+        info: SquadInfo::default(),
+        inbounds: vec![inbound.clone()],
+    }]);
+    let mut node = sn_remnawave::NodeDetails::from(sn_remnawave::fake::sample_node(
+        Uuid::from_u128(0x2c),
+        "NL-1",
+        "NL",
+    ));
+    node.config_profile = Some(sn_remnawave::NodeConfigProfile {
+        active_config_profile_uuid: None,
+        active_inbounds: vec![inbound],
+    });
+    h.remna.set_node_details(vec![node]);
+}
+
+async fn subscription_in(h: &Http, client: ClientId, squad: Uuid) -> i64 {
+    let mut user = sn_remnawave::fake::sample_user(731, "sn_places");
+    user.active_internal_squads = vec![sn_remnawave::SquadRef {
+        uuid: squad,
+        name: "Main".into(),
+    }];
+    h.remna.insert_user(user.clone());
+    let mut conn = h.services().store().conn().await.unwrap();
+    let subscription = conn
+        .subscriptions()
+        .create(&sn_store::NewSubscription {
+            client_id: client,
+            tariff_id: None,
+            kind: sn_domain::subscription::SubscriptionKind::Paid,
+            extra_devices: 0,
+            autorenew: Default::default(),
+        })
+        .await
+        .unwrap();
+    conn.subscriptions()
+        .link_remna(
+            subscription.id,
+            &sn_domain::subscription::RemnaLink {
+                user_id: user.id,
+                username: user.username,
+                short_uuid: Some(user.short_uuid),
+            },
+        )
+        .await
+        .unwrap();
+    subscription.id.0
+}
+
+async fn places(
+    h: &Http,
+    sub: i64,
+    sub_token: &str,
+    new_token: &str,
+) -> (Value, Value, Value, Value) {
+    let (_, _, site) = h.send(Method::GET, "/api/public/site", None, None).await;
+    let (status, _, catalog) = h.send(Method::GET, "/api/public/catalog", None, None).await;
+    assert_eq!(status, StatusCode::OK, "{catalog}");
+    let (status, trial) = h.get("/api/client/trial", new_token).await;
+    assert_eq!(status, StatusCode::OK, "{trial}");
+    assert_eq!(trial["variants"][0]["name"], "Европа");
+    let (status, view) = h
+        .get(&format!("/api/client/subscriptions/{sub}"), sub_token)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert!(view["subscription_url"].is_string(), "{view}");
+    (
+        site["client_access"]["locations"].clone(),
+        catalog["tariffs"][0]["countries"].clone(),
+        trial["variants"][0]["countries"].clone(),
+        view["countries"].clone(),
+    )
+}
+
+#[tokio::test]
+async fn скрытые_локации_не_уходят_клиентам_через_http() {
+    let Some(h) = http().await else { return };
+    let path = "/api/admin/settings/client_access";
+    let owner = h.owner().await;
+    let squad = Uuid::from_u128(1);
+    squad_in_netherlands(&h, squad);
+    h.tariff().await;
+    let (status, trial) = h
+        .write(
+            Method::PUT,
+            "/api/admin/settings/trial",
+            &owner,
+            json!({
+                "enabled": true,
+                "variants": [{ "id": 1, "name": "Европа", "enabled": true, "days": 3, "devices": 1,
+                    "squads": [squad.to_string()], "traffic": { "limit_bytes": null, "reset": "no_reset" } }]
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{trial}");
+    h.services().set_remna(Some(h.remna.clone()));
+    let subscribed = h.client(5_093_118_731).await;
+    let sub = subscription_in(&h, subscribed, squad).await;
+    let sub_token = h.client_token(subscribed).await;
+    let newcomer = h.client(5_093_118_732).await;
+    let new_token = h.client_token(newcomer).await;
+    assert_eq!(
+        places(&h, sub, &sub_token, &new_token).await,
+        (json!(true), json!(["NL"]), json!(["NL"]), json!(["NL"]))
+    );
+    let (_, access) = h.get(path, &owner).await;
+    assert_eq!(access["locations"], true);
+    let mut hidden = access.clone();
+    hidden["locations"] = json!(false);
+    let (status, saved) = h.write(Method::PUT, path, &owner, hidden).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["locations"], false);
+    h.services().set_remna(Some(h.remna.clone()));
+    h.services().forget_squad_countries();
+    let asked = h.remna.calls_of("squad_accessible_nodes").len();
+    assert_eq!(
+        places(&h, sub, &sub_token, &new_token).await,
+        (json!(false), json!([]), json!([]), json!([]))
+    );
+    assert_eq!(h.remna.calls_of("squad_accessible_nodes").len(), asked);
+    let (_, _, catalog) = h.send(Method::GET, "/api/public/catalog", None, None).await;
+    assert!(!catalog.to_string().contains("\"NL\""), "{catalog}");
+    let (_, page) = h
+        .get("/api/admin/audit?action=settings.client_access", &owner)
+        .await;
+    assert_eq!(page["items"][0]["title"], "Изменён доступ клиентов");
+    assert_eq!(
+        page["items"][0]["changes"],
+        json!([{ "label": "Показывать доступные локации", "before": "да", "after": "нет" }])
+    );
+    let (status, saved) = h.write(Method::PUT, path, &owner, access).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["locations"], true);
+    h.services().set_remna(Some(h.remna.clone()));
+    assert_eq!(
+        places(&h, sub, &sub_token, &new_token).await,
+        (json!(true), json!(["NL"]), json!(["NL"]), json!(["NL"]))
+    );
+    let (_, page) = h
+        .get("/api/admin/audit?action=settings.client_access", &owner)
+        .await;
+    assert_eq!(
+        page["items"][0]["changes"],
+        json!([{ "label": "Показывать доступные локации", "before": "нет", "after": "да" }])
+    );
+    h.db.cleanup().await;
+}

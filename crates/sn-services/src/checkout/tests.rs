@@ -553,6 +553,41 @@ async fn один_вариант_выдаётся_без_выбора_а_без_
 }
 
 #[tokio::test]
+async fn скрытые_локации_не_уходят_в_открытый_каталог_и_пробный_период() {
+    let Some(kit) = kit().await else { return };
+    set_trial_variants(&kit, vec![trial_variant(1, "Европа", true, 3, 1, &[2])]).await;
+    let tariff = standard(&kit.services).await;
+    place_squads(&kit, &[(1, "RU"), (2, "NL")]);
+    let checkout = kit.services.checkout();
+    let first = client(&kit.services, 2_780_000_001).await;
+    let places = |offers: Vec<PublicOffer>| {
+        offers
+            .into_iter()
+            .find(|o| o.tariff.id == tariff.id)
+            .unwrap()
+            .countries
+    };
+    assert_eq!(
+        places(checkout.public_catalog().await.unwrap()),
+        ["RU", "NL"]
+    );
+    let trial = checkout.trial_offer(first).await.unwrap();
+    assert_eq!(trial.variants[0].countries, ["NL"]);
+    let mut settings = (*kit.services.settings()).clone();
+    settings.client_access.locations = false;
+    kit.services.replace_settings(settings);
+    kit.services.forget_squad_countries();
+    let asked = kit.remna.calls_of("squad_accessible_nodes").len();
+    assert!(places(checkout.public_catalog().await.unwrap()).is_empty());
+    let trial = checkout.trial_offer(first).await.unwrap();
+    assert!(trial.available);
+    assert_eq!(trial.variants[0].name, "Европа");
+    assert!(trial.variants[0].countries.is_empty());
+    assert_eq!(kit.remna.calls_of("squad_accessible_nodes").len(), asked);
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn покупка_после_пробного_периода_меняет_тариф_без_переноса_дней() {
     let Some(kit) = kit().await else { return };
     let client_id = client(&kit.services, 83).await;

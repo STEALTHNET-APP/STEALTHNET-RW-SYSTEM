@@ -2082,16 +2082,16 @@ mod tests {
         let asked = || remna.calls_of("squad_accessible_nodes").len();
         let before = asked();
         assert_eq!(
-            services.squad_countries(&[MAIN]).await[&MAIN],
+            services.client_countries(&[MAIN]).await[&MAIN],
             vec!["DE".to_string(), "NL".to_string()]
         );
-        services.squad_countries(&[MAIN]).await;
+        services.client_countries(&[MAIN]).await;
         assert_eq!(asked(), before + 1);
         infra
             .node_action(NL, NodeAction::Disable, ADMIN)
             .await
             .unwrap();
-        services.squad_countries(&[MAIN]).await;
+        services.client_countries(&[MAIN]).await;
         assert_eq!(asked(), before + 2);
         db.cleanup().await;
     }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { Link } from 'react-router';
 import { api, ApiError } from '../../lib/api';
 import { count } from '../../lib/format';
 import { inLang, known, loadEnglish, t, type Lang } from '../../lib/i18n';
@@ -275,7 +276,7 @@ type Tr = <T>(run: () => T) => T;
 
 type Kit = { lang: Lang; tr: Tr };
 
-function summary(block: ShownBlock, ctx: LandingContext, tr: Tr): string {
+function summary(block: ShownBlock, ctx: LandingContext, tr: Tr, places: boolean): string {
   if (!isOn(block)) {
     return 'Скрыт';
   }
@@ -292,7 +293,7 @@ function summary(block: ShownBlock, ctx: LandingContext, tr: Tr): string {
       return 'Тарифы из каталога';
     case 'servers': {
       const n = (block.apps ?? DEFAULT_APPS).length;
-      return n ? count(n, 'приложение', 'приложения', 'приложений') : 'Только серверы';
+      return n ? count(n, 'приложение', 'приложения', 'приложений') : places ? 'Только серверы' : 'Пусто: локации скрыты, приложений нет';
     }
     case 'faq': {
       const n = (block.items ?? defaultItems('faq')).length;
@@ -496,6 +497,7 @@ type BodyProps<K extends BlockKind> = {
   limits: Limits;
   rules: ImageRules;
   kit: Kit;
+  places: boolean;
 };
 
 function ownIn(value: Words, lang: Lang): string | null {
@@ -623,9 +625,20 @@ function PlansFields({ block, change, limits, kit }: BodyProps<'plans'>) {
   );
 }
 
-function ServersFields({ block, change, limits, kit }: BodyProps<'servers'>) {
+function ServersFields({ block, change, limits, kit, places }: BodyProps<'servers'>) {
   return (
     <>
+      {places ? null : (
+        <div className="lde-field">
+          <span className="cap">
+            Локации скрыты в настройках{' '}
+            <Link className="link" to="/admin/settings/client">
+              «Кабинет и мини-приложение»
+            </Link>
+            : заголовок и строка про серверы на сайте не показываются, в блоке остаются только приложения.
+          </span>
+        </div>
+      )}
       <WordsField
         label="Заголовок про серверы"
         value={block.servers_title}
@@ -765,6 +778,7 @@ type Drop = { kind: BlockKind; after: boolean };
 
 export function SettingsLanding() {
   const site = useSite();
+  const places = site?.client_access?.locations !== false;
   const phone = usePhone();
   const viewport = useViewportHeight();
   const [saved, setSaved] = useState<Block[] | null>(null);
@@ -1163,7 +1177,7 @@ export function SettingsLanding() {
                 <span className="lde-row-text">
                   <span className="lde-row-name">{name}</span>
                   <span className="lde-row-sum">
-                    {local ? summary(local, ctx, tr) : ''}
+                    {local ? summary(local, ctx, tr, places) : ''}
                     {own ? ' · свой CSS' : ''}
                     {missing ? ` · ${count(missing, 'поле', 'поля', 'полей')} без английского` : ''}
                   </span>
@@ -1178,7 +1192,7 @@ export function SettingsLanding() {
             </div>
             {isOpen ? (
               <div className="lde-body" id={`lde-${kind}-body`}>
-                <BlockFields block={block} change={(next) => replace(next)} ctx={ctx} sections={sections} limits={limits} rules={rules} kit={kit} />
+                <BlockFields block={block} change={(next) => replace(next)} ctx={ctx} sections={sections} limits={limits} rules={rules} kit={kit} places={places} />
                 <CssEditor
                   label="CSS блока"
                   value={cssDraft[kind] ?? ''}

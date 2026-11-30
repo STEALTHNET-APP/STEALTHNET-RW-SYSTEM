@@ -338,10 +338,13 @@ impl Services {
         self.write(|r| r.captcha_endpoints = Arc::new(endpoints));
     }
 
-    pub async fn squad_countries(
+    pub async fn client_countries(
         &self,
         squads: &[Uuid],
     ) -> std::collections::HashMap<Uuid, Vec<String>> {
+        if !self.settings().client_access.locations {
+            return std::collections::HashMap::new();
+        }
         match self.remna() {
             Ok(remna) => {
                 self.inner

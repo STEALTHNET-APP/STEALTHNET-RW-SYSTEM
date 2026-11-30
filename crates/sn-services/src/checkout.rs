@@ -925,7 +925,7 @@ impl<'a> Checkout<'a> {
                 }
             }
         }
-        let countries = self.services.squad_countries(&squads).await;
+        let countries = self.services.client_countries(&squads).await;
         Ok(offers
             .into_iter()
             .map(|offer| {
@@ -1703,7 +1703,7 @@ impl<'a> Checkout<'a> {
                 squads.push(squad.0);
             }
         }
-        let countries = self.services.squad_countries(&squads).await;
+        let countries = self.services.client_countries(&squads).await;
         Ok(TrialOffer {
             available: true,
             variants: offered

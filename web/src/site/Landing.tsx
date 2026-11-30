@@ -4,7 +4,7 @@ import { api, ApiError } from '../lib/api';
 import { BrandMark } from '../lib/brand';
 import { documentTitle } from '../lib/documents';
 import { count, money, NBSP } from '../lib/format';
-import { countriesIn, countryName, joinAnd } from '../lib/geo';
+import { joinAnd } from '../lib/geo';
 import { applyLang, guessLang, otherLang, rememberLang, siteLangs, t, useApplied, useLang, type Lang } from '../lib/i18n';
 import { Icon } from '../lib/icons';
 import { TariffNote, TgText } from '../lib/TgText';
@@ -42,11 +42,15 @@ import {
   normalizeBlocks,
   PREVIEW_MESSAGES,
   resolveLinks,
+  serverLines,
+  serversLabel,
   serversNote,
+  serversWhere,
   shownItems,
   text,
   trialWord,
   visibleSections,
+  withContent,
   type Block,
   type BlockKind,
   type LandingContext,
@@ -86,9 +90,7 @@ function trafficText(offer: Offer): string {
 
 function everywhere(offer: Offer): string {
   const devices = count(offer.tariff.devices.included, 'устройство', 'устройства', 'устройств');
-  const named = countriesIn(offer.countries);
-  const where = offer.countries.length ? (named ? t('серверы в {where}', { where: named }) : t('серверы: {list}', { list: joinAnd(offer.countries.map(countryName)) })) : null;
-  return t('Во всех вариантах: {list}.', { list: [devices, trafficText(offer), where].filter(Boolean).join(', ') });
+  return t('Во всех вариантах: {list}.', { list: [devices, trafficText(offer), serversWhere(offer.countries)].filter(Boolean).join(', ') });
 }
 
 function Go({ link, className, label }: { link: ResolvedLink; className?: string; label?: string }) {
@@ -348,7 +350,9 @@ function LandingPage({ mode }: { mode: Mode }) {
     return <div className={rootClass} aria-busy="true" />;
   }
 
-  const sections = visibleSections(local);
+  const serversLines = serverLines(offers);
+  const page = catalog ? withContent(local, serversLines) : local;
+  const sections = visibleSections(page);
 
   const onPreviewClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
@@ -367,17 +371,12 @@ function LandingPage({ mode }: { mode: Mode }) {
     }
   };
 
-  const serversLines = offers
-    .filter((o, i, all) => all.findIndex((x) => x.tariff.id === o.tariff.id) === i)
-    .map((o) => ({ name: o.tariff.name, text: o.countries.length ? joinAnd(o.countries.map(countryName)) : '' }))
-    .filter((l) => l.text);
-
   const header = (
     <SiteHeader
       site={site}
       phone={phone}
       home="#top"
-      nav={menuLinks(local)}
+      nav={menuLinks(page)}
       theme={theme}
       fixed={fixed !== null}
       onTheme={flipTheme}
@@ -605,7 +604,7 @@ function LandingPage({ mode }: { mode: Mode }) {
           return null;
         }
         return (
-          <section key="servers" id="servers" aria-label={t('Серверы и приложения')} className="ld-sec" data-block="servers">
+          <section key="servers" id="servers" aria-label={serversLabel(serversLines.length > 0, apps.length > 0)} className="ld-sec" data-block="servers">
             <div className="ld-grid two wide">
               {serversLines.length ? (
                 <div className="ld-item">
@@ -704,7 +703,7 @@ function LandingPage({ mode }: { mode: Mode }) {
         </p>
       ) : null}
       {header}
-      <main>{local.map(render)}</main>
+      <main>{page.map(render)}</main>
       <footer className="ld-foot" data-block="footer">
         <span className="ld-foot-brand">
           <BrandMark name={site.brand_name} logo={site.logo_url} className="ld-mark sm" />

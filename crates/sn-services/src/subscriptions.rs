@@ -634,7 +634,7 @@ impl<'a> SubscriptionOps<'a> {
             .map(|squad| squad.uuid)
             .collect();
         let countries =
-            crate::squad_countries::union(&squads, &self.services.squad_countries(&squads).await);
+            crate::squad_countries::union(&squads, &self.services.client_countries(&squads).await);
         if !mirror_outdated(&subscription, &user, self.services.now()) {
             return self.view_from(subscription, Some(&user), countries).await;
         }
@@ -3059,6 +3059,40 @@ pub(crate) mod tests {
             synced
         );
         assert!(env.fake.calls_of("user_accessible_nodes").is_empty());
+        env.finish().await;
+    }
+
+    #[tokio::test]
+    async fn скрытые_локации_клиент_не_видит_а_карточка_админа_видит() {
+        let Some(env) = env().await else { return };
+        let client = env.client().await;
+        let squad = Uuid::from_u128(0x53);
+        squad_with_nodes(&env, squad, &[(21, "NL-1", "NL"), (22, "DE-1", "DE")]);
+        let subscription = env
+            .linked(client.id, in_squad(sample_user(6, "sn_hidden"), squad))
+            .await;
+        let mut settings = (*env.services.settings()).clone();
+        settings.client_access.locations = false;
+        env.services.replace_settings(settings);
+        let ops = env.services.subscriptions();
+        let me = Actor::Client(client.id);
+        let view = ops.view(subscription.id, me, true).await.unwrap();
+        assert!(view.countries.is_empty());
+        assert_eq!(
+            view.subscription_url.as_deref(),
+            Some("https://sub.example.com/short6")
+        );
+        assert!(env.fake.calls_of("squad_accessible_nodes").is_empty());
+        let card = ops.admin_view(subscription.id, ADMIN).await.unwrap();
+        assert_eq!(
+            card.view.countries,
+            vec!["NL".to_string(), "DE".to_string()]
+        );
+        let mut settings = (*env.services.settings()).clone();
+        settings.client_access.locations = true;
+        env.services.replace_settings(settings);
+        let shown = ops.view(subscription.id, me, true).await.unwrap();
+        assert_eq!(shown.countries, vec!["NL".to_string(), "DE".to_string()]);
         env.finish().await;
     }
 

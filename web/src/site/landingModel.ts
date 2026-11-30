@@ -1,4 +1,5 @@
 import { count, money, type Money } from '../lib/format';
+import { countriesIn, countryName, joinAnd } from '../lib/geo';
 import { known, msg, t, type Lang } from '../lib/i18n';
 import type { OfferPromotion } from '../lib/promo';
 import type { Currency } from '../lib/types';
@@ -447,6 +448,34 @@ export function shownItems(kind: ItemKind, items: LandingItem<Text>[] | null | u
     out.push({ key: item.std ? `std-${item.std}` : `item-${index}`, title: content.title, text: content.text, link, image: content.image });
   });
   return out;
+}
+
+export type ServerLine = { name: string; text: string };
+
+export function serverLines(offers: Offer[]): ServerLine[] {
+  return offers
+    .filter((o, i, all) => all.findIndex((x) => x.tariff.id === o.tariff.id) === i)
+    .map((o) => ({ name: o.tariff.name, text: o.countries.length ? joinAnd(o.countries.map(countryName)) : '' }))
+    .filter((l) => l.text);
+}
+
+export function serversWhere(countries: string[]): string | null {
+  if (!countries.length) {
+    return null;
+  }
+  const named = countriesIn(countries);
+  return named ? t('серверы в {where}', { where: named }) : t('серверы: {list}', { list: joinAnd(countries.map(countryName)) });
+}
+
+export function serversLabel(servers: boolean, apps: boolean): string {
+  if (servers && apps) {
+    return t('Серверы и приложения');
+  }
+  return servers ? t('Серверы') : t('Приложения');
+}
+
+export function withContent(blocks: ShownBlock[], lines: ServerLine[]): ShownBlock[] {
+  return blocks.filter((block) => block.kind !== 'servers' || lines.length > 0 || (block.apps ?? DEFAULT_APPS).length > 0);
 }
 
 export function menuLinks(blocks: ShownBlock[]): Array<{ label: string; href: string }> {

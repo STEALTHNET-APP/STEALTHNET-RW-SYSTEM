@@ -787,6 +787,8 @@ pub struct ClientAccess {
     pub self_devices: bool,
     #[serde(default = "enabled")]
     pub self_reissue: bool,
+    #[serde(default = "enabled")]
+    pub locations: bool,
 }
 
 const fn enabled() -> bool {
@@ -802,6 +804,7 @@ impl Default for ClientAccess {
             site_login: true,
             self_devices: true,
             self_reissue: true,
+            locations: true,
         }
     }
 }
@@ -1150,6 +1153,7 @@ mod tests {
                 site_login: false,
                 self_devices: true,
                 self_reissue: false,
+                locations: true,
             }
         );
         let empty: ClientAccess = serde_json::from_value(serde_json::json!({})).unwrap();
@@ -1164,6 +1168,29 @@ mod tests {
             serde_json::to_value(on).unwrap()["miniapp_fullscreen"],
             true
         );
+    }
+
+    #[test]
+    fn локации_показываются_пока_их_не_скрыли() {
+        assert!(ClientAccess::default().locations);
+        let old: ClientAccess = serde_json::from_value(serde_json::json!({
+            "miniapp": true,
+            "site_login": true,
+            "self_devices": false,
+            "self_reissue": true,
+        }))
+        .unwrap();
+        assert!(old.locations && !old.self_devices);
+        let hidden: ClientAccess =
+            serde_json::from_value(serde_json::json!({ "locations": false })).unwrap();
+        assert_eq!(
+            hidden,
+            ClientAccess {
+                locations: false,
+                ..ClientAccess::default()
+            }
+        );
+        assert_eq!(serde_json::to_value(hidden).unwrap()["locations"], false);
     }
 
     #[test]

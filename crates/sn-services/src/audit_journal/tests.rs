@@ -733,12 +733,31 @@ fn было_и_стало_собираются_из_подробностей() {
         }]
     );
     assert!(rest.is_empty());
-    for key in access(false).as_object().unwrap().keys() {
+    let all = serde_json::to_value(sn_domain::settings::ClientAccess::default()).unwrap();
+    for key in all.as_object().unwrap().keys() {
         assert!(
             labels::field_label_in("settings.client_access", key).is_some(),
             "{key}"
         );
     }
+    let hidden = sn_domain::settings::ClientAccess {
+        locations: false,
+        ..sn_domain::settings::ClientAccess::default()
+    };
+    let (changes, rest) = changes_of(
+        &Names::default(),
+        "settings.client_access",
+        &json!({ "from": all, "to": hidden }),
+    );
+    assert_eq!(
+        changes,
+        vec![ChangeView {
+            label: "Показывать доступные локации".into(),
+            before: "да".into(),
+            after: "нет".into()
+        }]
+    );
+    assert!(rest.is_empty());
     let names = Names {
         providers: [("yookassa".to_string(), "ЮKassa".to_string())].into(),
         methods: [("sbp".to_string(), "СБП".to_string())].into(),

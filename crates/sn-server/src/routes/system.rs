@@ -204,6 +204,7 @@ async fn site(State(state): State<AppState>, headers: HeaderMap) -> Response {
                 "site_login": access.site_login,
                 "devices": access.self_devices,
                 "reissue": access.self_reissue,
+                "locations": access.locations,
             },
             "languages": {
                 "list": settings.languages.enabled(),

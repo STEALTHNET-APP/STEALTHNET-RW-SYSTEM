@@ -8,7 +8,7 @@ import './admins.css';
 import { SettingsLayout } from './SettingsLayout';
 import { TelegramButtons } from './TelegramButtons';
 
-type Access = { miniapp: boolean; miniapp_fullscreen: boolean; menu_button: boolean; site_login: boolean; self_devices: boolean; self_reissue: boolean };
+type Access = { miniapp: boolean; miniapp_fullscreen: boolean; menu_button: boolean; site_login: boolean; self_devices: boolean; self_reissue: boolean; locations: boolean };
 type Core = { settings?: { public_url?: string | null } };
 
 const LOGIN_TEXT: Record<string, string> = {
@@ -241,6 +241,34 @@ export function SettingsClientAccess() {
             busy={busy}
             onToggle={() => void flip('self_reissue')}
           />
+        </section>
+        <section className="sec" aria-labelledby="see-h">
+          <div className="sec-head">
+            <h2 id="see-h" className="section-title">
+              Что видит клиент
+            </h2>
+            <span className="muted">Лендинг, кабинет и мини-приложение.</span>
+          </div>
+          <Toggle
+            title="Показывать доступные локации"
+            text={
+              access.locations
+                ? 'Страны серверов видны у тарифов на лендинге, в подписке в кабинете и у вариантов пробного периода.'
+                : 'Выключено: стран серверов не видно ни на лендинге, ни в кабинете, ни в мини-приложении. В блоке лендинга «Серверы и приложения» остаются только приложения.'
+            }
+            on={access.locations}
+            busy={busy}
+            onToggle={() => void flip('locations')}
+          />
+          <div className="row">
+            <span className="cap">
+              В приложении для VPN серверы из подписки видны всегда. Их названия задаются во вкладке{' '}
+              <Link className="link" to="/admin/infra/hosts">
+                «Хосты»
+              </Link>
+              .
+            </span>
+          </div>
         </section>
       </div>
     </SettingsLayout>

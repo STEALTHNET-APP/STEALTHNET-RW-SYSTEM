@@ -149,7 +149,7 @@ export function demoOf(site: Site, lang: Lang, state: PreviewState): Demo {
             status: ended ? 'expired' : 'active',
             progress: { days_left: left, days_total: 90 },
             subscription_url: 'https://sub.example.com/s/9f3c4a7e21',
-            countries: ['NL', 'DE', 'FI'],
+            countries: site.client_access?.locations === false ? [] : ['NL', 'DE', 'FI'],
             tariff: catalog.tariffs[0]?.tariff ?? null,
           },
         ];

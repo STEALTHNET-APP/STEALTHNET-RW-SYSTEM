@@ -1478,6 +1478,11 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
         "self_reissue",
         "Выпускать новую ссылку подписки",
     ),
+    (
+        "settings.client_access",
+        "locations",
+        "Показывать доступные локации",
+    ),
     ("settings.miniapp", "screens", "Экраны"),
     ("settings.miniapp", "blocks", "Изменены блоки"),
     ("settings.miniapp", "order", "Изменён порядок блоков"),
