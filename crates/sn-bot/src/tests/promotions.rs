@@ -47,6 +47,34 @@ async fn standard(db: &TestDb) -> Tariff {
         })
         .await
         .unwrap();
+    tx.tariffs()
+        .create(&NewTariff {
+            traffic_addon: None,
+            category_id: category.id,
+            name: "Премиум".into(),
+            description: None,
+            on_sale: true,
+            sort: 1,
+            devices: DevicePolicy {
+                included: 5,
+                extra: None,
+            },
+            traffic: TrafficPolicy::UNLIMITED,
+            squads: vec![SquadId(uuid::Uuid::from_u128(1))],
+            external_squad: None,
+            periods: vec![NewPeriod {
+                days: 30,
+                prices: CurrencyPrices {
+                    usd: Some(599),
+                    rub: Some(39_900),
+                },
+                stars: Some(Stars(300)),
+                sort: 0,
+                active: true,
+            }],
+        })
+        .await
+        .unwrap();
     tx.promotions()
         .create(&PromotionDraft {
             name: "Чёрная пятница".into(),
