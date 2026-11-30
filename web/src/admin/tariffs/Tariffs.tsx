@@ -17,12 +17,14 @@ import {
   GIB,
   inputOf,
   limitText,
+  moveItem,
   nextKey,
   perMonthNote,
   priceOf,
   priceText,
   RESETS,
   salesWord,
+  sortPeriodsByDays,
   termText,
   trafficText,
   type Applied,
@@ -82,6 +84,7 @@ export function Tariffs() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saved, setSaved] = useState<{ id: number; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [reordering, setReordering] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [hwidOff, setHwidOff] = useState(false);
   const [trial, setTrial] = useState<Trial | null>(null);
@@ -178,7 +181,8 @@ export function Tariffs() {
     }
     setSaved(null);
     setFormError(null);
-    setDraft(blankDraft(category, squads ?? [], currency));
+    const nextSort = shown.reduce((max, t) => Math.max(max, t.sort), -1) + 1;
+    setDraft(blankDraft(category, squads ?? [], currency, nextSort));
   };
 
   const toggleSale = async (tariff: Tariff) => {
@@ -187,6 +191,40 @@ export function Tariffs() {
       await load();
     } catch (err) {
       setError(failText(err, 'Не получилось изменить продажу'));
+    }
+  };
+
+  const moveTariff = async (index: number, delta: -1 | 1) => {
+    if (!view || category === null || reordering) {
+      return;
+    }
+    const target = index + delta;
+    if (target < 0 || target >= shown.length) {
+      return;
+    }
+    const reordered = moveItem(shown, index, target).map((t, i) => ({ ...t, sort: i }));
+    const nextIds = reordered.map((t) => t.id);
+    const prevView = view;
+    let cursor = 0;
+    const nextTariffs = view.tariffs.map((t) => (t.category_id === category ? reordered[cursor++]! : t));
+    setView({ ...view, tariffs: nextTariffs });
+    setDraft((current) => {
+      if (!current || current.id === null) {
+        return current;
+      }
+      const nextIndex = nextIds.indexOf(current.id);
+      return nextIndex === -1 ? current : { ...current, sort: nextIndex };
+    });
+    setReordering(true);
+    setError(null);
+    try {
+      await api('/api/admin/tariffs/order', { method: 'PUT', body: { category_id: category, ids: nextIds } });
+      await load();
+    } catch (err) {
+      setView(prevView);
+      setError(failText(err, 'Не получилось изменить порядок тарифов'));
+    } finally {
+      setReordering(false);
     }
   };
 
@@ -364,7 +402,7 @@ export function Tariffs() {
         </section>
       ) : null}
 
-      {shown.map((tariff) => {
+      {shown.map((tariff, index) => {
         const st = stats.get(tariff.id);
         const sales = st?.sales_30d ?? 0;
         const opened = draft?.id === tariff.id;
@@ -404,6 +442,30 @@ export function Tariffs() {
                   <Switch on={tariff.on_sale} onToggle={() => void toggleSale(tariff)} label={`В продаже: ${tariff.name}`} />
                   <span style={{ color: tariff.on_sale ? 'var(--ink-2)' : 'var(--muted)' }}>{tariff.on_sale ? 'В продаже' : 'Скрыт'}</span>
                 </span>
+                {shown.length > 1 ? (
+                  <span className="tf-order">
+                    <button
+                      type="button"
+                      className="tf-move hov"
+                      aria-label={`Поднять тариф «${tariff.name}»`}
+                      title="Выше"
+                      disabled={reordering || busy || index === 0}
+                      onClick={() => void moveTariff(index, -1)}
+                    >
+                      <Icon name="arrow-up" size={16} stroke={2} />
+                    </button>
+                    <button
+                      type="button"
+                      className="tf-move hov"
+                      aria-label={`Опустить тариф «${tariff.name}»`}
+                      title="Ниже"
+                      disabled={reordering || busy || index === shown.length - 1}
+                      onClick={() => void moveTariff(index, 1)}
+                    >
+                      <Icon name="arrow-down" size={16} stroke={2} />
+                    </button>
+                  </span>
+                ) : null}
                 <button type="button" className="b40 hov" aria-expanded={opened} onClick={() => open(tariff)}>
                   {opened ? 'Свернуть' : 'Изменить'}
                 </button>
@@ -588,8 +650,20 @@ function TariffForm({ draft, currency, squads, hwidOff, busy, error, renewals, o
       <DescriptionField value={draft.description} name={draft.name} onChange={(description) => onEdit({ description })} disabled={busy} />
 
       <div className="tf-block" style={{ gap: 8 }}>
-        <span className="tf-bt">Цены</span>
-        {draft.periods.map((p) => {
+        <div className="tf-block-head">
+          <span className="tf-bt">Цены</span>
+          {draft.periods.length > 1 ? (
+            <button
+              type="button"
+              className="tf-sort-btn"
+              onClick={() => onEdit({ periods: sortPeriodsByDays(draft.periods) })}
+              disabled={busy}
+            >
+              Сортировать по дням
+            </button>
+          ) : null}
+        </div>
+        {draft.periods.map((p, index) => {
           const days = Number(p.days);
           const minor = fromRaw(p.price, currency);
           const note =
@@ -637,9 +711,37 @@ function TariffForm({ draft, currency, squads, hwidOff, busy, error, renewals, o
                 );
               })()}
               {draft.periods.length > 1 ? (
-                <button type="button" className="tf-x hov" aria-label={`Убрать срок ${term}`} onClick={() => onEdit({ periods: draft.periods.filter((x) => x.key !== p.key) })} disabled={busy}>
-                  <Icon name="close" size={16} stroke={2} />
-                </button>
+                <span className="tf-period-actions">
+                  <button
+                    type="button"
+                    className="tf-move hov"
+                    aria-label={`Поднять срок ${term}`}
+                    title="Выше"
+                    onClick={() => onEdit({ periods: moveItem(draft.periods, index, index - 1) })}
+                    disabled={busy || index === 0}
+                  >
+                    <Icon name="arrow-up" size={16} stroke={2} />
+                  </button>
+                  <button
+                    type="button"
+                    className="tf-move hov"
+                    aria-label={`Опустить срок ${term}`}
+                    title="Ниже"
+                    onClick={() => onEdit({ periods: moveItem(draft.periods, index, index + 1) })}
+                    disabled={busy || index === draft.periods.length - 1}
+                  >
+                    <Icon name="arrow-down" size={16} stroke={2} />
+                  </button>
+                  <button
+                    type="button"
+                    className="tf-x hov"
+                    aria-label={`Убрать срок ${term}`}
+                    onClick={() => onEdit({ periods: draft.periods.filter((x) => x.key !== p.key) })}
+                    disabled={busy}
+                  >
+                    <Icon name="close" size={16} stroke={2} />
+                  </button>
+                </span>
               ) : null}
             </div>
           );

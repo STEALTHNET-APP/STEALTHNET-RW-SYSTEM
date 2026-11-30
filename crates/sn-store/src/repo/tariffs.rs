@@ -532,6 +532,61 @@ impl<'c> TariffsRepo<'c> {
         Ok(())
     }
 
+    pub async fn reorder(
+        &mut self,
+        category_id: CategoryId,
+        ids: &[TariffId],
+    ) -> StoreResult<Vec<TariffId>> {
+        let exists: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM tariff_categories WHERE id = $1 AND deleted_at IS NULL",
+        )
+        .bind(category_id.0)
+        .fetch_optional(&mut *self.conn)
+        .await?;
+        if exists.is_none() {
+            return Err(StoreError::NotFound("категория"));
+        }
+        let current: Vec<i64> = sqlx::query_scalar(
+            "SELECT id FROM tariffs WHERE category_id = $1 AND deleted_at IS NULL ORDER BY sort, id",
+        )
+        .bind(category_id.0)
+        .fetch_all(&mut *self.conn)
+        .await?;
+        let present: HashSet<i64> = current.iter().copied().collect();
+        let mut seen = HashSet::with_capacity(ids.len());
+        let mut ordered = Vec::with_capacity(current.len());
+        for id in ids {
+            if !seen.insert(id.0) {
+                return Err(StoreError::Invalid("тариф указан дважды".into()));
+            }
+            if !present.contains(&id.0) {
+                return Err(StoreError::Invalid(
+                    "в списке есть тариф не из этой категории".into(),
+                ));
+            }
+            ordered.push(id.0);
+        }
+        for id in current {
+            if seen.insert(id) {
+                ordered.push(id);
+            }
+        }
+        let sorts: Vec<i32> = (0..ordered.len())
+            .map(|i| to_i32(i as u32, "sort"))
+            .collect::<StoreResult<Vec<_>>>()?;
+        sqlx::query(
+            "UPDATE tariffs AS t SET sort = v.sort \
+             FROM (SELECT * FROM unnest($1::bigint[], $2::int[])) AS v(id, sort) \
+             WHERE t.id = v.id AND t.category_id = $3 AND t.deleted_at IS NULL",
+        )
+        .bind(&ordered)
+        .bind(&sorts)
+        .bind(category_id.0)
+        .execute(&mut *self.conn)
+        .await?;
+        Ok(ordered.into_iter().map(TariffId).collect())
+    }
+
     pub async fn channels(
         &mut self,
         ids: &[TariffId],

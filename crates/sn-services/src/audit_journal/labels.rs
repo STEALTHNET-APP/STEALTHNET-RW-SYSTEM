@@ -552,6 +552,7 @@ pub const ACTIONS: &[ActionLabel] = &[
         "Изменены каналы продажи тарифа",
         Area::Tariffs,
     ),
+    a("tariff.reorder", "Изменён порядок тарифов", Area::Tariffs),
     a("tariff.delete", "Тариф удалён", Area::Tariffs),
     a("tariff.promotion_created", "Создана акция", Area::Tariffs),
     a("tariff.promotion_updated", "Изменена акция", Area::Tariffs),
