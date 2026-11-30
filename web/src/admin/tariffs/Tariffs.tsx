@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState, type DragEvent } from 'react';
 import { api, ApiError } from '../../lib/api';
 import { count, groupDigits, money, NBSP, plural } from '../../lib/format';
 import { Icon } from '../../lib/icons';
+import { usePhone } from '../../lib/media';
 import { ConfirmDialog, Dialog } from '../client/dialogs';
 import { DeleteTariff } from './DeleteTariff';
 import { DescriptionField } from './Description';
@@ -85,6 +86,9 @@ export function Tariffs() {
   const [saved, setSaved] = useState<{ id: number; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [reordering, setReordering] = useState(false);
+  const [dragged, setDragged] = useState<number | null>(null);
+  const [dropAt, setDropAt] = useState<{ id: number; after: boolean } | null>(null);
+  const phone = usePhone();
   const [formError, setFormError] = useState<string | null>(null);
   const [hwidOff, setHwidOff] = useState(false);
   const [trial, setTrial] = useState<Trial | null>(null);
@@ -194,11 +198,10 @@ export function Tariffs() {
     }
   };
 
-  const moveTariff = async (index: number, delta: -1 | 1) => {
-    if (!view || category === null || reordering) {
+  const placeTariff = async (index: number, target: number) => {
+    if (!view || category === null || reordering || target === index) {
       return;
     }
-    const target = index + delta;
     if (target < 0 || target >= shown.length) {
       return;
     }
@@ -226,6 +229,51 @@ export function Tariffs() {
     } finally {
       setReordering(false);
     }
+  };
+
+  const moveTariff = (index: number, delta: -1 | 1) => placeTariff(index, index + delta);
+
+  const dragStart = (id: number) => (event: DragEvent<HTMLSpanElement>) => {
+    setDragged(id);
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', String(id));
+    const card = event.currentTarget.closest('.tf-sec');
+    if (card instanceof HTMLElement) {
+      event.dataTransfer.setDragImage(card, 24, 24);
+    }
+  };
+
+  const dragOver = (id: number) => (event: DragEvent<HTMLElement>) => {
+    if (dragged === null || dragged === id) {
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    const rect = event.currentTarget.getBoundingClientRect();
+    const after = event.clientY > rect.top + rect.height / 2;
+    setDropAt((current) => (current && current.id === id && current.after === after ? current : { id, after }));
+  };
+
+  const dragEnd = () => {
+    setDragged(null);
+    setDropAt(null);
+  };
+
+  const dropOn = (event: DragEvent<HTMLElement>) => {
+    event.preventDefault();
+    const moving = dragged;
+    const target = dropAt;
+    dragEnd();
+    if (moving === null || !target || moving === target.id) {
+      return;
+    }
+    const from = shown.findIndex((t) => t.id === moving);
+    const at = shown.findIndex((t) => t.id === target.id);
+    if (from < 0 || at < 0) {
+      return;
+    }
+    const place = target.after ? at + 1 : at;
+    void placeTariff(from, from < place ? place - 1 : place);
   };
 
   const save = async () => {
@@ -415,9 +463,16 @@ export function Tariffs() {
         ]
           .filter(Boolean)
           .join(' · ');
+        const movable = shown.length > 1;
+        const cardClass = ['tf-sec', dragged === tariff.id ? 'dragging' : '', dropAt?.id === tariff.id ? (dropAt.after ? 'drop-after' : 'drop-before') : ''].filter(Boolean).join(' ');
         return (
-          <section key={tariff.id} aria-label={tariff.name} className="tf-sec">
-            <div className="tf-row">
+          <section key={tariff.id} aria-label={tariff.name} className={cardClass} onDragOver={dragOver(tariff.id)} onDrop={dropOn}>
+            <div className={movable && !phone ? 'tf-row with-grip' : 'tf-row'}>
+              {movable && !phone ? (
+                <span className="tf-grip" draggable={!reordering && !busy} onDragStart={dragStart(tariff.id)} onDragEnd={dragEnd} title="Перетащите, чтобы поменять порядок" aria-hidden="true">
+                  <Icon name="menu" size={18} />
+                </span>
+              ) : null}
               <div className="tf-info">
                 <div className="tf-namerow">
                   <h2 className="tf-name">{tariff.name}</h2>
@@ -442,7 +497,7 @@ export function Tariffs() {
                   <Switch on={tariff.on_sale} onToggle={() => void toggleSale(tariff)} label={`В продаже: ${tariff.name}`} />
                   <span style={{ color: tariff.on_sale ? 'var(--ink-2)' : 'var(--muted)' }}>{tariff.on_sale ? 'В продаже' : 'Скрыт'}</span>
                 </span>
-                {shown.length > 1 ? (
+                {movable && phone ? (
                   <span className="tf-order">
                     <button
                       type="button"
