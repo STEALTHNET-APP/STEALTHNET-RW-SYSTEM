@@ -165,13 +165,15 @@ impl<'c> SessionsRepo<'c> {
     pub async fn admin_by_token(
         &mut self,
         token_hash: &[u8],
+        now: DateTime<Utc>,
     ) -> StoreResult<Option<AdminSessionRecord>> {
         let row: Option<(i64, i64, DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
             "SELECT s.id, s.admin_id, s.expires_at, s.last_seen_at FROM admin_sessions s \
              JOIN admins a ON a.id = s.admin_id \
-             WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now() AND a.disabled_at IS NULL",
+             WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > $2 AND a.disabled_at IS NULL",
         )
         .bind(token_hash)
+        .bind(now)
         .fetch_optional(&mut *self.conn)
         .await?;
         Ok(row.map(
@@ -188,15 +190,17 @@ impl<'c> SessionsRepo<'c> {
         &mut self,
         session_id: i64,
         admin_id: AdminId,
+        now: DateTime<Utc>,
     ) -> StoreResult<Option<AdminSessionRecord>> {
         let row: Option<(i64, i64, DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
             "SELECT s.id, s.admin_id, s.expires_at, s.last_seen_at FROM admin_sessions s \
              JOIN admins a ON a.id = s.admin_id \
-             WHERE s.id = $1 AND s.admin_id = $2 AND s.revoked_at IS NULL AND s.expires_at > now() \
+             WHERE s.id = $1 AND s.admin_id = $2 AND s.revoked_at IS NULL AND s.expires_at > $3 \
              AND a.disabled_at IS NULL AND NOT a.must_change_password",
         )
         .bind(session_id)
         .bind(admin_id.0)
+        .bind(now)
         .fetch_optional(&mut *self.conn)
         .await?;
         Ok(row.map(
@@ -273,13 +277,15 @@ impl<'c> SessionsRepo<'c> {
     pub async fn client_by_token(
         &mut self,
         token_hash: &[u8],
+        now: DateTime<Utc>,
     ) -> StoreResult<Option<ClientSessionRecord>> {
         let row: Option<ClientSessionRow> = sqlx::query_as(
             "SELECT s.id, s.client_id, s.channel, s.scope, s.expires_at, s.last_seen_at FROM client_sessions s \
              JOIN clients c ON c.id = s.client_id \
-             WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now() AND c.deleted_at IS NULL",
+             WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > $2 AND c.deleted_at IS NULL",
         )
         .bind(token_hash)
+        .bind(now)
         .fetch_optional(&mut *self.conn)
         .await?;
         row.map(|row| {

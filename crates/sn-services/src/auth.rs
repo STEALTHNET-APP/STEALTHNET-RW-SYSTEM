@@ -974,7 +974,7 @@ impl<'a> Auth<'a> {
         let mut conn = self.services.store().conn().await?;
         let session = conn
             .sessions()
-            .admin_by_token(&token_hash(token))
+            .admin_by_token(&token_hash(token), self.services.now())
             .await?
             .ok_or(ServiceError::Unauthorized)?;
         let admin = conn.admins().get(session.admin_id).await?;
@@ -1143,7 +1143,7 @@ impl<'a> Auth<'a> {
         let mut conn = self.services.store().conn().await?;
         let session = conn
             .sessions()
-            .client_by_token(&token_hash(token))
+            .client_by_token(&token_hash(token), self.services.now())
             .await?
             .ok_or(ServiceError::Unauthorized)?;
         let client = conn.clients().get(session.client_id).await?;

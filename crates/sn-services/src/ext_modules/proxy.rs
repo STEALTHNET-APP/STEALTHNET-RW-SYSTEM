@@ -418,7 +418,7 @@ impl ExtModulesOps<'_> {
         let admin_id = AdminId(claims.admin);
         if conn
             .sessions()
-            .admin_by_id(claims.session, admin_id)
+            .admin_by_id(claims.session, admin_id, now)
             .await?
             .is_none()
         {

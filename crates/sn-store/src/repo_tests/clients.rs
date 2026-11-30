@@ -822,14 +822,14 @@ async fn второй_фактор_клиента_включается_отсе�
     );
     assert!(
         conn.sessions()
-            .client_by_token(b"cabinet-token")
+            .client_by_token(b"cabinet-token", Utc::now())
             .await
             .unwrap()
             .is_none()
     );
     assert!(
         conn.sessions()
-            .client_by_token(b"miniapp-token")
+            .client_by_token(b"miniapp-token", Utc::now())
             .await
             .unwrap()
             .is_some()

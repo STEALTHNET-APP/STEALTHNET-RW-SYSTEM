@@ -183,14 +183,14 @@ async fn действующий_вход_не_прерывается_уборк�
     for name in ["длинная", "обычная", "мини"] {
         let found = conn
             .sessions()
-            .client_by_token(format!("{}:{name}", owner.0).as_bytes())
+            .client_by_token(format!("{}:{name}", owner.0).as_bytes(), Utc::now())
             .await
             .unwrap();
         assert_eq!(found.map(|s| s.client_id), Some(owner), "{name}");
     }
     assert!(
         conn.sessions()
-            .client_by_token(format!("{}:давно-300", owner.0).as_bytes())
+            .client_by_token(format!("{}:давно-300", owner.0).as_bytes(), Utc::now())
             .await
             .unwrap()
             .is_none()
