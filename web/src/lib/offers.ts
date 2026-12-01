@@ -8,7 +8,29 @@ export type OfferLike = {
   periods: Period[];
 };
 
-export type OwnTariff = { tariff_id: number | null; period_days: number | null; extra_devices: number };
+export type OwnTariff = {
+  tariff_id: number | null;
+  period_days: number | null;
+  extra_devices: number;
+  device_limit?: number | null;
+  trial?: boolean;
+  included?: number | null;
+  hwid_limit?: number | null;
+};
+
+export type OwnView = {
+  subscription: {
+    tariff_id: number | null;
+    period_days: number | null;
+    extra_devices: number;
+    device_limit?: number | null;
+    kind: string;
+    mirror: { hwid_limit: number | null };
+  };
+  tariff: { devices: { included: number } } | null;
+};
+
+export type DeviceChoice = { free: number; sellable: number; suggested: number };
 
 export type OfferPick = { tariffId: number; periodId: number | null; devices: number };
 
@@ -65,6 +87,69 @@ export function flatPlans<T extends OfferLike & TermsLike>(offers: T[], currency
   return flatOffers(offers, (offer) => planTerms(offer, currency));
 }
 
+export function forSale<T extends TermsLike>(offers: T[], currency: string, options: boolean): T[] {
+  return offers.map((offer) => {
+    const extra = offer.tariff.devices.extra;
+    const price = extra ? (currency === 'RUB' ? extra.monthly.rub : extra.monthly.usd) : null;
+    if (!extra || (options && extra.max > 0 && typeof price === 'number')) {
+      return offer;
+    }
+    return { ...offer, tariff: { ...offer.tariff, devices: { ...offer.tariff.devices, extra: null } } };
+  });
+}
+
+export function ownOf(view: OwnView | null | undefined): OwnTariff | null {
+  if (!view) {
+    return null;
+  }
+  const { subscription } = view;
+  return {
+    tariff_id: subscription.tariff_id,
+    period_days: subscription.period_days,
+    extra_devices: subscription.extra_devices,
+    device_limit: subscription.device_limit ?? null,
+    trial: subscription.kind === 'trial',
+    included: view.tariff?.devices.included ?? null,
+    hwid_limit: subscription.mirror.hwid_limit,
+  };
+}
+
+type Held = { same: true; limit: number | null; extra: number } | { same: false; total: number };
+
+function held(offer: OfferLike, own: OwnTariff | null): Held | null {
+  if (!own || own.trial) {
+    return null;
+  }
+  if (own.tariff_id === offer.tariff.id) {
+    return { same: true, limit: own.device_limit ?? null, extra: own.extra_devices };
+  }
+  const total = own.device_limit ?? (typeof own.included === 'number' ? own.included + own.extra_devices : (own.hwid_limit ?? null));
+  return total !== null && total > 0 ? { same: false, total } : null;
+}
+
+export function devicesNow(offer: OfferLike, own: OwnTariff | null): number | null {
+  const now = held(offer, own);
+  if (!now) {
+    return null;
+  }
+  return now.same ? (now.limit ?? offer.tariff.devices.included + now.extra) : now.total;
+}
+
+export function deviceChoice(offer: OfferLike, own: OwnTariff | null): DeviceChoice {
+  const included = offer.tariff.devices.included;
+  const sellable = offer.tariff.devices.extra?.max ?? 0;
+  const now = held(offer, own);
+  if (!now) {
+    return { free: included, sellable, suggested: 0 };
+  }
+  if (now.same) {
+    const total = now.limit ?? included + now.extra;
+    const suggested = Math.max(0, Math.min(now.extra, sellable, total - 1));
+    return { free: total - suggested, sellable, suggested };
+  }
+  return { free: included, sellable, suggested: Math.max(0, Math.min(now.total - included, sellable)) };
+}
+
 export function offerById<T extends OfferLike>(offers: T[], tariffId: number | null | undefined): T | null {
   return offers.find((offer) => offer.tariff.id === tariffId) ?? null;
 }
@@ -77,13 +162,8 @@ function standard(offer: OfferLike): Period | undefined {
   return offer.periods[Math.min(1, offer.periods.length - 1)];
 }
 
-function owned(offer: OfferLike, own: OwnTariff | null): OwnTariff | null {
-  return own && own.tariff_id === offer.tariff.id ? own : null;
-}
-
 function ownPeriod(offer: OfferLike, own: OwnTariff | null): Period | undefined {
-  const held = owned(offer, own);
-  return held ? offer.periods.find((p) => p.days === held.period_days) : undefined;
+  return own && own.tariff_id === offer.tariff.id ? offer.periods.find((p) => p.days === own.period_days) : undefined;
 }
 
 function sameMonths(offer: OfferLike, months: number | null): Period | undefined {
@@ -91,9 +171,8 @@ function sameMonths(offer: OfferLike, months: number | null): Period | undefined
 }
 
 function made(offer: OfferLike, period: Period | undefined, own: OwnTariff | null): OfferPick {
-  const held = owned(offer, own);
-  const extra = held ? Math.max(0, Math.min(held.extra_devices, offer.tariff.devices.extra?.max ?? 0)) : 0;
-  return { tariffId: offer.tariff.id, periodId: period?.period_id ?? null, devices: offer.tariff.devices.included + extra };
+  const choice = deviceChoice(offer, own);
+  return { tariffId: offer.tariff.id, periodId: period?.period_id ?? null, devices: choice.free + choice.suggested };
 }
 
 export function pickedMonths(offers: OfferLike[], pick: OfferPick | null): number | null {
@@ -115,13 +194,13 @@ export function flatFirst<T extends OfferLike>(flat: T[], own: OwnTariff | null,
   return offer ? made(offer, offer.periods[0], own) : null;
 }
 
-export function flatTerm<T extends OfferLike>(flat: T[], tariffId: number, current: OfferPick | null): OfferPick | null {
+export function flatTerm<T extends OfferLike>(flat: T[], tariffId: number, current: OfferPick | null, own: OwnTariff | null = null): OfferPick | null {
   const offer = offerById(flat, tariffId);
   if (!offer) {
     return current;
   }
-  const { included, extra } = offer.tariff.devices;
-  const devices = Math.min(Math.max(current?.devices ?? included, included), included + (extra?.max ?? 0));
+  const { free, sellable, suggested } = deviceChoice(offer, own);
+  const devices = Math.min(Math.max(current?.devices ?? free + suggested, free), free + sellable);
   return { tariffId: offer.tariff.id, periodId: offer.periods[0]?.period_id ?? null, devices };
 }
 

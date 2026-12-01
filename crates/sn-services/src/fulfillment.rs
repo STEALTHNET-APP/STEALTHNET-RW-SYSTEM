@@ -10,6 +10,7 @@ use crate::subscriptions::{
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sn_domain::client::{ClientStatus, IdentityKind};
+use sn_domain::devices::{CurrentDevices, DeviceChoice};
 use sn_domain::events::DomainEvent;
 use sn_domain::format;
 use sn_domain::ids::{CategoryId, ClientId, JobId, OrderId, RemnaUserId, SquadId, SubscriptionId};
@@ -19,7 +20,7 @@ use sn_domain::order::{Order, OrderKind, OrderStatus, PurchaseIntent};
 use sn_domain::payment::Payment;
 use sn_domain::plan::{
     CurrentTariff, FulfillmentPlan, HeldDevices, NewUserProfile, PlanAction, PlanInput, PlanKind,
-    classify, plan,
+    PlannedDevices, classify, plan,
 };
 use sn_domain::subscription::{
     AutoRenewState, ExtraTraffic, NameSource, RemnaLink, Subscription, SubscriptionKind, TRIAL_TAG,
@@ -41,6 +42,8 @@ use std::time::Duration;
 
 #[cfg(test)]
 mod addon_tests;
+#[cfg(test)]
+mod device_tests;
 #[cfg(test)]
 pub(crate) mod naming_tests;
 #[cfg(test)]
@@ -221,6 +224,37 @@ fn plan_brief(plan: &FulfillmentPlan) -> serde_json::Value {
         "base_expire_at": plan.base_expire_at,
         "target_expire_at": plan.target.expire_at,
     })
+}
+
+fn planned_devices(
+    kind: PlanKind,
+    subscription: &Subscription,
+    snapshot: &TariffSnapshot,
+    extra: u32,
+) -> (Option<u32>, PlannedDevices) {
+    if kind != PlanKind::Renewal || subscription.tariff_id != Some(snapshot.tariff_id) {
+        return (None, PlannedDevices { extra, limit: None });
+    }
+    let choice = DeviceChoice::new(
+        snapshot.devices_included,
+        snapshot.max_extra_devices,
+        Some(CurrentDevices::SameTariff {
+            limit: subscription.device_limit,
+            extra: subscription.extra_devices,
+        }),
+    );
+    let total = choice.total(extra);
+    let kept = subscription.extra_devices.saturating_sub(choice.suggested);
+    (
+        Some(total),
+        PlannedDevices {
+            extra: kept.saturating_add(extra),
+            limit: subscription
+                .device_limit
+                .and(Some(total))
+                .filter(|total| *total > 0),
+        },
+    )
 }
 
 fn delivered_kind(order: &Order, subscription: &Subscription) -> SubscriptionKind {
@@ -1052,8 +1086,10 @@ impl<'a> Fulfillment<'a> {
                 (started, days_until(started, user.expire_at))
             }
         };
-        let extra_devices = match &order.intent {
-            PurchaseIntent::Subscription { extra_devices, .. } => *extra_devices,
+        let planned = order.plan.as_ref().and_then(|plan| plan.devices);
+        let extra_devices = match (planned, &order.intent) {
+            (Some(devices), _) => devices.extra,
+            (None, PurchaseIntent::Subscription { extra_devices, .. }) => *extra_devices,
             _ => 0,
         };
         tx.subscriptions()
@@ -1988,14 +2024,12 @@ impl<'a> Fulfillment<'a> {
             PurchaseIntent::Subscription { extra_devices, .. } => *extra_devices,
             _ => 0,
         };
-        let manual_devices = match (kind, context.subscription.device_limit) {
-            (PlanKind::Renewal, Some(manual)) => {
-                let bought =
-                    i64::from(extra_devices) - i64::from(context.subscription.extra_devices);
-                Some(u32::try_from((i64::from(manual) + bought).max(1)).unwrap_or(manual))
-            }
-            _ => None,
-        };
+        let (manual_devices, devices) = planned_devices(
+            kind,
+            &context.subscription,
+            &context.snapshot,
+            extra_devices,
+        );
         let state = current.as_ref().map(RemnaUser::state);
         let tag = matches!(context.order.intent, PurchaseIntent::Trial).then_some(TRIAL_TAG);
         let (extra_traffic, grace) = {
@@ -2024,6 +2058,10 @@ impl<'a> Fulfillment<'a> {
             manual_devices,
         })
         .map_err(|e| Halt::Review(format!("план выдачи не построен: {e}")))?;
+        let computed = FulfillmentPlan {
+            devices: Some(devices),
+            ..computed
+        };
         let squads = remna
             .internal_squads()
             .await
@@ -2237,9 +2275,22 @@ impl<'a> Fulfillment<'a> {
             .await?;
         let custom = order.intent.custom_grant();
         let kind = delivered_kind(order, subscription);
-        let extra_devices = match &order.intent {
-            PurchaseIntent::Subscription { extra_devices, .. } => *extra_devices,
-            _ => 0,
+        let (extra_devices, manual) = match plan.devices {
+            Some(devices) => (devices.extra, devices.limit),
+            None => {
+                let extra = match &order.intent {
+                    PurchaseIntent::Subscription { extra_devices, .. } => *extra_devices,
+                    _ => 0,
+                };
+                let manual = match (plan.kind, subscription.device_limit) {
+                    (PlanKind::Renewal, Some(_)) => plan
+                        .device_hold
+                        .map(|hold| hold.limit_after)
+                        .or(plan.target.hwid_device_limit),
+                    _ => None,
+                };
+                (extra, manual)
+            }
         };
         tx.subscriptions()
             .apply_purchase(
@@ -2253,13 +2304,6 @@ impl<'a> Fulfillment<'a> {
                 },
             )
             .await?;
-        let manual = match (plan.kind, subscription.device_limit) {
-            (PlanKind::Renewal, Some(_)) => plan
-                .device_hold
-                .map(|hold| hold.limit_after)
-                .or(plan.target.hwid_device_limit),
-            _ => None,
-        };
         tx.subscriptions()
             .set_device_limit(subscription.id, manual)
             .await?;

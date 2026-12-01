@@ -196,6 +196,14 @@ pub struct FulfillmentPlan {
     pub extra_traffic_bytes: u64,
     #[serde(default)]
     pub keep_traffic_window: bool,
+    #[serde(default)]
+    pub devices: Option<PlannedDevices>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlannedDevices {
+    pub extra: u32,
+    pub limit: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -321,6 +329,7 @@ pub fn plan(input: &PlanInput<'_>) -> Result<FulfillmentPlan, DomainError> {
             device_hold: None,
             extra_traffic_bytes: 0,
             keep_traffic_window: false,
+            devices: None,
         });
     };
 
@@ -429,6 +438,7 @@ pub fn plan(input: &PlanInput<'_>) -> Result<FulfillmentPlan, DomainError> {
         device_hold,
         extra_traffic_bytes,
         keep_traffic_window,
+        devices: None,
     })
 }
 

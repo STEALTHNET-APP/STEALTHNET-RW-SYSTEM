@@ -7,6 +7,7 @@ pub mod cabinet_css;
 pub mod client;
 pub mod connect;
 pub mod css;
+pub mod devices;
 pub mod documents;
 pub mod error;
 pub mod errors_en;

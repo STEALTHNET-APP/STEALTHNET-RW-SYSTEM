@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { categoryOffers, categoryPick, firstPick, flatFirst, flatOffers, flatPlans, flatTerm, offerCategories, planTerms, renewsCurrent, tariffPick, targetPick } from './offers.ts';
+import { categoryOffers, categoryPick, deviceChoice, devicesNow, firstPick, flatFirst, flatOffers, flatPlans, flatTerm, forSale, offerCategories, ownOf, planTerms, renewsCurrent, tariffPick, targetPick } from './offers.ts';
 
 const period = (id, months) => ({ period_id: id, months, days: months * 30 });
 const offer = (id, category, included, max, periods) => ({
@@ -13,7 +13,7 @@ const first = offer(1, 10, 3, 5, [period(11, 1), period(12, 3), period(13, 12)])
 const second = offer(2, 10, 5, 5, [period(21, 1), period(22, 3), period(23, 6)]);
 const other = offer(3, 20, 2, null, [period(31, 1), period(33, 12)]);
 const offers = [first, second, other];
-const ownSecond = { tariff_id: 2, period_days: 180, extra_devices: 2 };
+const ownSecond = { tariff_id: 2, period_days: 180, extra_devices: 2, included: 5 };
 
 test('оба тарифа одной категории можно выбрать', () => {
   assert.deepEqual(offerCategories(offers).map((c) => c.id), [10, 20]);
@@ -44,12 +44,64 @@ test('нажатие на выбранную категорию не сбрас�
   assert.equal(tariffPick(offers, 2, null, chosen), chosen);
 });
 
-test('докупленные устройства остаются только у своего тарифа', () => {
+test('нынешнее число устройств переходит на другой тариф в его пределах', () => {
   const own = firstPick(offers, ownSecond);
-  assert.equal(tariffPick(offers, 1, ownSecond, own).devices, 3);
+  assert.equal(tariffPick(offers, 1, ownSecond, own).devices, 7);
   assert.equal(tariffPick(offers, 2, ownSecond, tariffPick(offers, 1, ownSecond, own)).devices, 7);
-  assert.equal(firstPick(offers, { ...ownSecond, extra_devices: 9 }).devices, 10);
-  assert.equal(firstPick([offer(4, 10, 2, null, [period(41, 1)])], { tariff_id: 4, period_days: 30, extra_devices: 3 }).devices, 2);
+  assert.equal(categoryPick(offers, 20, ownSecond, own).devices, 2);
+  assert.equal(tariffPick(offers, 1, { ...ownSecond, extra_devices: 5 }, own).devices, 8);
+  assert.equal(tariffPick(offers, 1, { tariff_id: 2, period_days: 180, extra_devices: 2 }, own).devices, 3);
+  assert.equal(firstPick(offers, { ...ownSecond, extra_devices: 9 }).devices, 14);
+  assert.equal(firstPick([offer(4, 10, 2, null, [period(41, 1)])], { tariff_id: 4, period_days: 30, extra_devices: 3 }).devices, 5);
+});
+
+test('ручной лимит устройств виден при продлении своего тарифа', () => {
+  const manual = { tariff_id: 1, period_days: 30, extra_devices: 0, device_limit: 10, included: 3 };
+  assert.deepEqual(deviceChoice(first, manual), { free: 10, sellable: 5, suggested: 0 });
+  assert.equal(firstPick(offers, manual).devices, 10);
+  assert.deepEqual(deviceChoice(first, { ...manual, extra_devices: 2 }), { free: 8, sellable: 5, suggested: 2 });
+  assert.deepEqual(deviceChoice(first, { ...manual, device_limit: 2, extra_devices: 2 }), { free: 1, sellable: 5, suggested: 1 });
+  assert.equal(devicesNow(first, manual), 10);
+  assert.equal(tariffPick(offers, 2, manual, firstPick(offers, manual)).devices, 10);
+});
+
+test('без продажи доп. устройств они остаются без доплаты', () => {
+  const sold = (id, monthly) => ({
+    category: { id: 10, name: 'Категория', sort: 1 },
+    tariff: { id, name: `Тариф ${id}`, devices: { included: 3, extra: { max: 2, monthly, monthly_stars: null } }, traffic: { limit_bytes: null, reset: 'no_reset' } },
+    periods: [period(id * 10, 1)],
+  });
+  const list = [sold(1, { rub: 9000, usd: 100 }), sold(2, { rub: 9000, usd: null })];
+  assert.deepEqual(forSale(list, 'RUB', true), list);
+  assert.equal(forSale(list, 'RUB', false)[0].tariff.devices.extra, null);
+  assert.equal(forSale(list, 'USD', true)[0].tariff.devices.extra.max, 2);
+  assert.equal(forSale(list, 'USD', true)[1].tariff.devices.extra, null);
+  const off = forSale(list, 'RUB', false)[0];
+  const own = { tariff_id: 1, period_days: 30, extra_devices: 7, included: 3 };
+  assert.deepEqual(deviceChoice(off, own), { free: 10, sellable: 0, suggested: 0 });
+  assert.equal(firstPick([off], own).devices, 10);
+  assert.deepEqual(deviceChoice(list[0], own), { free: 8, sellable: 2, suggested: 2 });
+  assert.equal(firstPick([list[0]], own).devices, 10);
+});
+
+test('подписка без тарифа и пробный период', () => {
+  const view = (kind, tariff, hwid) => ({
+    subscription: { tariff_id: tariff ? tariff.id : null, period_days: 30, extra_devices: 1, device_limit: null, kind, mirror: { hwid_limit: hwid } },
+    tariff: tariff ? { devices: { included: tariff.included } } : null,
+  });
+  const imported = ownOf(view('paid', null, 10));
+  assert.deepEqual(imported, { tariff_id: null, period_days: 30, extra_devices: 1, device_limit: null, trial: false, included: null, hwid_limit: 10 });
+  assert.equal(firstPick(offers, imported).devices, 8);
+  assert.equal(devicesNow(first, imported), 10);
+  assert.equal(firstPick(offers, ownOf(view('paid', null, null))).devices, 3);
+  const trial = ownOf(view('trial', null, 5));
+  assert.equal(trial.trial, true);
+  assert.equal(firstPick(offers, trial).devices, 3);
+  assert.equal(devicesNow(first, trial), null);
+  const offSale = ownOf(view('paid', { id: 77, included: 4 }, 9));
+  assert.equal(devicesNow(first, offSale), 5);
+  assert.equal(firstPick(offers, offSale).devices, 5);
+  assert.equal(ownOf(null), null);
 });
 
 test('срок сохраняется, если у нового тарифа такой есть', () => {
@@ -61,7 +113,7 @@ test('срок сохраняется, если у нового тарифа т�
 });
 
 test('ссылка на тариф и срок открывает именно их', () => {
-  assert.deepEqual(firstPick(offers, ownSecond, { tariffId: 1, periodId: 13 }), { tariffId: 1, periodId: 13, devices: 3 });
+  assert.deepEqual(firstPick(offers, ownSecond, { tariffId: 1, periodId: 13 }), { tariffId: 1, periodId: 13, devices: 7 });
   assert.deepEqual(firstPick(offers, null, { tariffId: 2, periodId: 99 }), { tariffId: 2, periodId: 22, devices: 5 });
   assert.deepEqual(firstPick(offers, ownSecond, { tariffId: Number.NaN }), { tariffId: 2, periodId: 23, devices: 7 });
 });
@@ -154,6 +206,10 @@ test('общий список в кабинете: одна функция ус�
   assert.deepEqual(flatPlans([term(1, 7, 5000), term(2, 30, 6000)], 'USD').map((o) => o.tariff.id), [1, 2]);
   const own = { tariff_id: 2, period_days: 30, extra_devices: 1 };
   assert.deepEqual(flatFirst(flat, own, { tariffId: 3, periodId: 30 }), { tariffId: 3, periodId: 30, devices: 7 });
+  assert.deepEqual(flatFirst(flat, { ...own, included: 7 }, { tariffId: 3, periodId: 30 }), { tariffId: 3, periodId: 30, devices: 8 });
+  const manual = { tariff_id: 2, period_days: 30, extra_devices: 0, device_limit: 10, included: 7 };
+  assert.deepEqual(flatTerm(flat, 2, { tariffId: 3, periodId: 30, devices: 8 }, manual), { tariffId: 2, periodId: 20, devices: 10 });
+  assert.deepEqual(flatTerm(flat, 2, null, manual), { tariffId: 2, periodId: 20, devices: 10 });
   assert.deepEqual(flatFirst(flat, own, { tariffId: Number.NaN, periodId: 0 }), { tariffId: 2, periodId: 20, devices: 8 });
   assert.deepEqual(flatFirst(flat, null, { tariffId: 99 }), { tariffId: 2, periodId: 20, devices: 7 });
 });

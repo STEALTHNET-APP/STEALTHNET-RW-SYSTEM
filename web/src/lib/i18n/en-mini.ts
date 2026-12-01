@@ -25,6 +25,7 @@ export const MINI: Record<string, string> = {
   'Трафик: {traffic} {reset}': 'Traffic: {traffic} {reset}',
   'выгоднее на {percent}%': 'save {percent}%',
   '{included} в тарифе, ещё до {max}': '{included} in the plan, up to {max} more',
+  '{free} без доплаты, ещё до {max}': '{free} at no extra cost, up to {max} more',
   'по {price} в месяц': 'at {price} a month each',
   'Есть промокод?': 'Have a promo code?',
   'Скидка по промокоду: {amount}': 'Promo code discount: {amount}',

@@ -24,7 +24,9 @@ use sn_domain::pricing::{Quote, QuoteRequest, quote, topup_quote};
 use sn_domain::promotion::running_for;
 use sn_domain::settings::{TrialVariant, keys};
 use sn_domain::subscription::{Subscription, SubscriptionKind, SubscriptionStatus};
-use sn_domain::tariff::{Category, PeriodOffer, Tariff, TariffSnapshot, period_offers};
+use sn_domain::tariff::{
+    Category, PeriodOffer, Tariff, TariffPeriod, TariffSnapshot, period_offers,
+};
 use sn_modules::catalog::{antibot, promo};
 use sn_modules::{ItemHook, ModuleContext, ModuleRegistry, QuoteHook, QuoteOrigin};
 use sn_payments::{
@@ -880,6 +882,20 @@ pub fn antibot_refusal(outcome: antibot::Confirmation) -> ServiceError {
 
 pub(crate) const TRIAL_NAME: &str = "Пробный период";
 
+pub(crate) fn sale_snapshot(
+    services: &Services,
+    tariff: &Tariff,
+    period: &TariffPeriod,
+) -> TariffSnapshot {
+    TariffSnapshot {
+        max_extra_devices: tariff.devices.sellable(
+            services.modules().is_enabled(ModuleId::Options),
+            services.settings().currency,
+        ),
+        ..tariff.snapshot(period)
+    }
+}
+
 pub(crate) fn trial_snapshot(variant: &TrialVariant) -> TariffSnapshot {
     TariffSnapshot {
         traffic_leftover: Default::default(),
@@ -1321,7 +1337,7 @@ impl<'a> Checkout<'a> {
                 target,
             },
             quote: prepared.quote.clone(),
-            snapshot: Some(prepared.tariff.snapshot(period)),
+            snapshot: Some(sale_snapshot(self.services, &prepared.tariff, period)),
         };
         let description = describe_for(
             &self.services.settings().brand_name,
@@ -1531,7 +1547,7 @@ impl<'a> Checkout<'a> {
                 target,
             },
             quote: prepared.quote.clone(),
-            snapshot: Some(prepared.tariff.snapshot(period)),
+            snapshot: Some(sale_snapshot(self.services, &prepared.tariff, period)),
         })
     }
 

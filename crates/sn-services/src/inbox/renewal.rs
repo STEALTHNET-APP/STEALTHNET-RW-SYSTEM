@@ -6,7 +6,7 @@ use sn_domain::order::{NewOrder, OrderChannel, PurchaseIntent};
 use sn_domain::payment::{NewPayment, ProviderId, RENEWAL_METHOD};
 use sn_domain::pricing::{QuoteRequest, quote};
 use sn_domain::subscription::Subscription;
-use sn_domain::tariff::Tariff;
+use sn_domain::tariff::{Tariff, TariffSnapshot};
 use sn_payments::RenewalEvent;
 
 pub(crate) const UNKNOWN_RENEWAL: &str = "продление подписки, которой нет в панели";
@@ -57,7 +57,10 @@ fn renewal_order(
             target: Some(subscription.id),
         },
         quote,
-        snapshot: Some(tariff.snapshot(&period)),
+        snapshot: Some(TariffSnapshot {
+            max_extra_devices: 0,
+            ..tariff.snapshot(&period)
+        }),
     })
 }
 

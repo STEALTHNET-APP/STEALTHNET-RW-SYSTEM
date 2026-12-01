@@ -145,11 +145,16 @@ pub fn default(key: &str) -> Option<&'static str> {
         "buy.extra_devices" => {
             "The plan includes {included}. Add more? Each one is {price} a month."
         }
+        "buy.extra_devices_free" => {
+            "{count} stay at no extra cost. Add more? Each one is {price} a month."
+        }
         "buy.btn.no_extra" => "No extra devices",
         "buy.btn.extra" => "+{count}",
         "buy.device_discounts" => "Discount on extra devices: {steps}.",
         "buy.summary_title" => "<b>Checkout</b>",
         "buy.summary_line" => "{label} — {amount}",
+        "buy.summary_devices" => "Devices: {count}",
+        "buy.summary_devices_fewer" => "Fewer devices: {count} instead of {was}",
         "buy.summary_total" => "Total: <b>{total}</b>",
         "buy.summary_total_stars" => "Total: <b>{total}</b> (or {stars})",
         "buy.summary_renewal" => "Renewal: the subscription will run until {date}.",

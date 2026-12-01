@@ -6,6 +6,7 @@ use crate::services::Services;
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 use sn_domain::client::Client;
+use sn_domain::devices::{CurrentDevices, DeviceChoice};
 use sn_domain::format;
 use sn_domain::ids::{ClientId, OrderId, PaymentId};
 use sn_domain::jobs::JobPayload;
@@ -18,7 +19,7 @@ use sn_domain::payment::{NewPayment, Payment, PaymentStatus, ProviderId, provide
 use sn_domain::plan::{CurrentTariff, classify};
 use sn_domain::pricing::{QuoteRequest, quote};
 use sn_domain::subscription::{AutoRenewState, Subscription, SubscriptionStatus};
-use sn_domain::tariff::{Tariff, TariffPeriod};
+use sn_domain::tariff::{Tariff, TariffPeriod, TariffSnapshot};
 use sn_modules::QuoteHook;
 use sn_payments::{
     ClientRef, InvoiceRequest, PaymentError, PaymentProvider, PaymentRef, ProviderConfig,
@@ -604,15 +605,13 @@ impl<'a> AutoRenew<'a> {
         })?;
         let modules = self.services.modules();
         let selling = modules.is_enabled(ModuleId::Options);
-        let extra_devices = if tariff
-            .devices
-            .check_extra(subscription.extra_devices, selling)
-            .is_ok()
-        {
-            subscription.extra_devices
-        } else {
-            0
-        };
+        let sellable = tariff.devices.sellable(selling, currency);
+        let extra_devices = DeviceChoice::new(
+            tariff.devices.included,
+            sellable,
+            CurrentDevices::of(subscription, tariff.id, None),
+        )
+        .suggested;
         let kind = classify(
             tariff.category_id,
             Some(CurrentTariff {
@@ -655,7 +654,10 @@ impl<'a> AutoRenew<'a> {
                     target: Some(subscription.id),
                 },
                 quote,
-                snapshot: Some(tariff.snapshot(period)),
+                snapshot: Some(TariffSnapshot {
+                    max_extra_devices: sellable,
+                    ..tariff.snapshot(period)
+                }),
             },
             total,
         ))

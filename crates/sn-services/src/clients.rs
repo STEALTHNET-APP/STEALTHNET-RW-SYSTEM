@@ -704,6 +704,7 @@ impl<'a> ClientOps<'a> {
         );
         let mut snapshot = tariff.snapshot(base);
         snapshot.days = days;
+        snapshot.max_extra_devices = 0;
         let currency = self.services.settings().currency;
         let order = tx
             .orders()

@@ -190,6 +190,13 @@ impl DevicePolicy {
         self.included.saturating_add(self.max_extra())
     }
 
+    pub fn sellable(&self, selling: bool, currency: Currency) -> u32 {
+        match &self.extra {
+            Some(extra) if selling && extra.monthly.get(currency).is_some() => extra.max,
+            _ => 0,
+        }
+    }
+
     pub fn check_extra(&self, wanted: u32, selling_enabled: bool) -> Result<(), DomainError> {
         if wanted == 0 {
             return Ok(());

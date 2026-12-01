@@ -410,6 +410,10 @@ const INCLUDED: Var = Var {
     name: "included",
     hint: "устройств в тарифе",
 };
+const WAS: Var = Var {
+    name: "was",
+    hint: "сколько устройств сейчас",
+};
 const LABEL: Var = Var {
     name: "label",
     hint: "что оплачивается",
@@ -1401,6 +1405,13 @@ pub static CATALOG: &[Entry] = &[
         "В тарифе {included}. Добавить ещё? Каждое — {price} в месяц.",
         &[INCLUDED, PRICE],
     ),
+    text(
+        "buy.extra_devices_free",
+        Buy,
+        "Предложение доп. устройств, когда без доплаты остаётся не столько, сколько в тарифе",
+        "Без доплаты остаётся {count}. Добавить ещё? Каждое — {price} в месяц.",
+        &[COUNT, PRICE],
+    ),
     button(
         "buy.btn.no_extra",
         Buy,
@@ -1435,6 +1446,20 @@ pub static CATALOG: &[Entry] = &[
         "Строка счёта",
         "{label} — {amount}",
         &[LABEL, AMOUNT],
+    ),
+    line(
+        "buy.summary_devices",
+        Buy,
+        "Устройств после оплаты",
+        "Устройств: {count}",
+        &[COUNT],
+    ),
+    line(
+        "buy.summary_devices_fewer",
+        Buy,
+        "Устройств после оплаты станет меньше, чем сейчас",
+        "Устройств станет меньше: {count} вместо {was}",
+        &[COUNT, WAS],
     ),
     text(
         "buy.summary_total",

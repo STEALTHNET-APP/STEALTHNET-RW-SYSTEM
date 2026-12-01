@@ -156,6 +156,7 @@ async fn snapshot(
             };
             let mut snapshot = tariff.snapshot(period);
             snapshot.days = *days;
+            snapshot.max_extra_devices = 0;
             Ok(Ok(snapshot))
         }
         GrantSpec::Custom {

@@ -9,6 +9,7 @@ use crate::ui::{self, Html, Lines, Text};
 use sn_domain::bot_content::{Section, sanitize_markup};
 use sn_domain::client::Client;
 use sn_domain::client::mask_email;
+use sn_domain::devices::{CurrentDevices, DeviceChoice};
 use sn_domain::ids::{PeriodId, SubscriptionId, TariffId};
 use sn_domain::lang;
 use sn_domain::module::ModuleId;
@@ -21,7 +22,8 @@ use sn_modules::catalog::promo::{self, PromoError, Purpose};
 use sn_payments::Unavailable;
 use sn_services::bot_content::BotContent;
 use sn_services::checkout::{
-    CartRequest, CategoryFull, Channel, CheckoutRequest, CheckoutResult, TariffOffer,
+    CartRequest, CategoryFull, Channel, CheckoutRequest, CheckoutResult, CurrentSubscription,
+    TariffOffer,
 };
 use sn_services::clients::RECEIPT_EMAIL_INVALID;
 use sn_services::{Actor, ServiceError, Services};
@@ -478,28 +480,45 @@ fn sellable(services: &Services, tariff: &Tariff) -> Option<(ExtraDevices, Money
     Some((extra, monthly))
 }
 
-async fn kept_devices(
+struct Devices {
+    choice: DeviceChoice,
+    now: Option<u32>,
+}
+
+async fn devices_for(
     services: &Services,
     client: &Client,
-    cart: &Cart,
+    subscription_id: Option<SubscriptionId>,
     tariff: &Tariff,
-    extra: &ExtraDevices,
-) -> Result<u32, BotError> {
-    let Some(subscription_id) = cart.subscription_id else {
-        return Ok(0);
+) -> Result<Devices, BotError> {
+    let sellable = sellable(services, tariff).map_or(0, |(extra, _)| extra.max);
+    let included = tariff.devices.included;
+    let fresh = Devices {
+        choice: DeviceChoice::new(included, sellable, None),
+        now: None,
     };
-    let subscription = {
-        let mut conn = services.store().conn().await?;
-        match conn.subscriptions().get(subscription_id).await {
-            Ok(subscription) => subscription,
-            Err(StoreError::NotFound(_)) => return Ok(0),
+    let Some(subscription_id) = subscription_id else {
+        return Ok(fresh);
+    };
+    let mut conn = services.store().conn().await?;
+    let subscription = match conn.subscriptions().get(subscription_id).await {
+        Ok(subscription) if subscription.client_id == client.id => subscription,
+        Ok(_) | Err(StoreError::NotFound(_)) => return Ok(fresh),
+        Err(err) => return Err(err.into()),
+    };
+    let own_included = match subscription.tariff_id {
+        Some(id) if id != tariff.id => match conn.tariffs().get(id).await {
+            Ok(own) => Some(own.devices.included),
+            Err(StoreError::NotFound(_)) => None,
             Err(err) => return Err(err.into()),
-        }
+        },
+        _ => None,
     };
-    if subscription.client_id != client.id || subscription.tariff_id != Some(tariff.id) {
-        return Ok(0);
-    }
-    Ok(subscription.extra_devices.min(extra.max))
+    let current = CurrentDevices::of(&subscription, tariff.id, own_included);
+    Ok(Devices {
+        choice: DeviceChoice::new(included, sellable, current),
+        now: current.map(|c| c.total(included)),
+    })
 }
 
 fn devices_screen(
@@ -507,6 +526,7 @@ fn devices_screen(
     tariff: &Tariff,
     extra: &ExtraDevices,
     monthly: Money,
+    choice: &DeviceChoice,
     back: String,
 ) -> Screen {
     let buttons: Vec<_> = (1..=extra.max)
@@ -519,16 +539,27 @@ fn devices_screen(
             )
         })
         .collect();
-    let included_text = text::devices(tariff.devices.included);
+    let price = text::money(monthly);
     let mut lines = Lines::new();
-    lines.add(ui::text(
-        c,
-        "buy.extra_devices",
-        &[
-            ("included", Text(&included_text)),
-            ("price", Text(&text::money(monthly))),
-        ],
-    ));
+    lines.add(if choice.free == tariff.devices.included {
+        ui::text(
+            c,
+            "buy.extra_devices",
+            &[
+                ("included", Text(&text::devices(tariff.devices.included))),
+                ("price", Text(&price)),
+            ],
+        )
+    } else {
+        ui::text(
+            c,
+            "buy.extra_devices_free",
+            &[
+                ("count", Text(&text::devices(choice.free))),
+                ("price", Text(&price)),
+            ],
+        )
+    });
     if !tariff.device_discounts.is_empty() {
         lines.add(ui::text(
             c,
@@ -571,13 +602,11 @@ pub async fn period(
     let Some((extra, monthly)) = sellable(&services, &tariff) else {
         return summary(turn, client).await;
     };
-    let kept = match turn.session.cart.as_ref() {
-        Some(cart) => kept_devices(&services, client, cart, &tariff, &extra).await?,
-        None => 0,
-    };
-    if kept > 0 {
+    let target = turn.session.cart.as_ref().and_then(|c| c.subscription_id);
+    let devices = devices_for(&services, client, target, &tariff).await?;
+    if devices.choice.suggested > 0 {
         if let Some(cart) = turn.session.cart.as_mut() {
-            cart.extra_devices = kept;
+            cart.extra_devices = devices.choice.suggested;
         }
         return summary(turn, client).await;
     }
@@ -586,6 +615,7 @@ pub async fn period(
         &tariff,
         &extra,
         monthly,
+        &devices.choice,
         format!("t:{tariff_id}"),
     ))
 }
@@ -601,13 +631,18 @@ pub async fn change_devices(turn: &mut Turn<'_>, client: &Client) -> Result<Scre
         conn.tariffs().get(tariff_id).await?
     };
     match sellable(&services, &tariff) {
-        Some((extra, monthly)) => Ok(devices_screen(
-            &content,
-            &tariff,
-            &extra,
-            monthly,
-            "sum".into(),
-        )),
+        Some((extra, monthly)) => {
+            let target = turn.session.cart.as_ref().and_then(|c| c.subscription_id);
+            let devices = devices_for(&services, client, target, &tariff).await?;
+            Ok(devices_screen(
+                &content,
+                &tariff,
+                &extra,
+                monthly,
+                &devices.choice,
+                "sum".into(),
+            ))
+        }
         None => summary(turn, client).await,
     }
 }
@@ -708,6 +743,9 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
             ],
         ));
     }
+    if let Some(line) = devices_line(&services, c, client, &cart, view.current.as_ref()).await? {
+        lines.add(line);
+    }
     let total = text::money(quote.total);
     lines.add(match quote.stars {
         Some(stars) => ui::text(
@@ -803,6 +841,43 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
     Ok(Screen::new(lines.text())
         .keyboard(keyboard.pair(ui::back(c, back), ui::menu(c)))
         .section(Section::Buy))
+}
+
+async fn devices_line(
+    services: &Services,
+    c: &BotContent,
+    client: &Client,
+    cart: &Cart,
+    current: Option<&CurrentSubscription>,
+) -> Result<Option<String>, BotError> {
+    let Some(tariff_id) = cart.tariff_id else {
+        return Ok(None);
+    };
+    let tariff = {
+        let mut conn = services.store().conn().await?;
+        match conn.tariffs().get(tariff_id).await {
+            Ok(tariff) => tariff,
+            Err(StoreError::NotFound(_)) => return Ok(None),
+            Err(err) => return Err(err.into()),
+        }
+    };
+    let target = current
+        .map(|current| current.subscription_id)
+        .or(cart.subscription_id);
+    let devices = devices_for(services, client, target, &tariff).await?;
+    let total = devices.choice.total(cart.extra_devices);
+    if total == 0 {
+        return Ok(None);
+    }
+    let count = total.to_string();
+    Ok(Some(match devices.now.filter(|now| *now > total) {
+        Some(now) => ui::text(
+            c,
+            "buy.summary_devices_fewer",
+            &[("count", Text(&count)), ("was", Text(&now.to_string()))],
+        ),
+        None => ui::text(c, "buy.summary_devices", &[("count", Text(&count))]),
+    }))
 }
 
 async fn sellable_for(services: &Services, tariff_id: Option<TariffId>) -> bool {
