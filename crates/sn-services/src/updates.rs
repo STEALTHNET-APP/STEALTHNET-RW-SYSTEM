@@ -30,6 +30,7 @@ pub const UPDATE_IN_PROGRESS: &str = "system.update_in_progress";
 pub const UPDATE_STALE: &str = "system.update_stale";
 pub const UPDATE_STARTED: &str = "system.update_started";
 pub const UPDATE_RATE_LIMITED: &str = "system.update_rate_limited";
+pub const UPDATE_UNCHECKED: &str = "system.update_unchecked";
 pub const CHECK_RATE_LIMITED: &str = "system.check_rate_limited";
 pub const CHECK_DISABLED: &str = "system.check_disabled";
 
@@ -46,6 +47,10 @@ const SILENT_SECONDS: i64 = 30;
 const LOST_SECONDS: i64 = 600;
 const REQUEST_GAP_SECONDS: i64 = 30;
 const CHECK_GAP_SECONDS: i64 = 60;
+const FRESH_SECONDS: i64 = CHECK_GAP_SECONDS;
+const ATTEMPTS: u32 = 3;
+const RETRY_PAUSE_MS: u64 = 500;
+const CHECK_BUDGET_SECONDS: u64 = 30;
 const RECENT_HOURS: i64 = 24;
 const CHECK_EVERY_HOURS: i64 = 6;
 const STALE_HOURS: i64 = 20;
@@ -182,7 +187,24 @@ impl std::fmt::Display for CheckFailure {
 }
 
 fn unreachable(err: reqwest::Error) -> CheckFailure {
-    CheckFailure::Unreachable(err.without_url().to_string())
+    let err = err.without_url();
+    let mut parts = vec![err.to_string()];
+    let mut source = std::error::Error::source(&err);
+    while let Some(inner) = source {
+        let text = inner.to_string();
+        if parts.last().is_none_or(|last| !last.contains(&text)) {
+            parts.push(text);
+        }
+        source = inner.source();
+    }
+    let chain = parts.join(": ");
+    CheckFailure::Unreachable(if err.is_timeout() {
+        format!("истекло время ожидания ({chain})")
+    } else if err.is_connect() {
+        format!("не удалось соединиться ({chain})")
+    } else {
+        chain
+    })
 }
 
 fn parse_json(body: &[u8]) -> Result<Value, CheckFailure> {
@@ -240,18 +262,87 @@ fn parse_challenge(header: &str) -> HashMap<String, String> {
     params
 }
 
-async fn read_limited(
-    mut response: reqwest::Response,
-    limit: usize,
-) -> Result<Vec<u8>, CheckFailure> {
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(unreachable)? {
-        if body.len() + chunk.len() > limit {
-            return Err(CheckFailure::Invalid("слишком большой ответ".into()));
+enum Fault {
+    Net(reqwest::Error),
+    Status(StatusCode),
+    TooBig,
+}
+
+impl Fault {
+    fn transient(&self) -> bool {
+        match self {
+            Fault::Net(err) => {
+                err.is_connect() || err.is_timeout() || err.is_request() || err.is_body()
+            }
+            Fault::Status(_) => true,
+            Fault::TooBig => false,
         }
-        body.extend_from_slice(&chunk);
     }
-    Ok(body)
+}
+
+impl From<Fault> for CheckFailure {
+    fn from(fault: Fault) -> Self {
+        match fault {
+            Fault::Net(err) => unreachable(err),
+            Fault::Status(status) => {
+                CheckFailure::Unreachable(format!("ответ {}", status.as_u16()))
+            }
+            Fault::TooBig => CheckFailure::Invalid("слишком большой ответ".into()),
+        }
+    }
+}
+
+fn temporary(status: StatusCode) -> bool {
+    status.is_server_error()
+        || status == StatusCode::TOO_MANY_REQUESTS
+        || status == StatusCode::REQUEST_TIMEOUT
+}
+
+struct Reply {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: Vec<u8>,
+}
+
+async fn attempt(request: reqwest::RequestBuilder, limit: usize) -> Result<Reply, Fault> {
+    let mut response = request.send().await.map_err(Fault::Net)?;
+    let status = response.status();
+    if temporary(status) {
+        return Err(Fault::Status(status));
+    }
+    let headers = response.headers().clone();
+    let mut body = Vec::new();
+    if status.is_success() {
+        while let Some(chunk) = response.chunk().await.map_err(Fault::Net)? {
+            if body.len() + chunk.len() > limit {
+                return Err(Fault::TooBig);
+            }
+            body.extend_from_slice(&chunk);
+        }
+    }
+    Ok(Reply {
+        status,
+        headers,
+        body,
+    })
+}
+
+async fn fetch(
+    request: impl Fn() -> reqwest::RequestBuilder,
+    limit: usize,
+) -> Result<Reply, CheckFailure> {
+    let mut tries = 1;
+    loop {
+        match attempt(request(), limit).await {
+            Ok(reply) => return Ok(reply),
+            Err(fault) if tries < ATTEMPTS && fault.transient() => {
+                let pause = RETRY_PAUSE_MS * u64::from(tries);
+                tokio::time::sleep(std::time::Duration::from_millis(pause)).await;
+                tries += 1;
+            }
+            Err(fault) => return Err(fault.into()),
+        }
+    }
 }
 
 struct Registry<'a> {
@@ -271,18 +362,23 @@ impl Registry<'_> {
         let url = format!("{}/v2/{}/{}", self.base, self.repository, path);
         let mut authorized = false;
         loop {
-            let mut request = self.http.get(&url);
-            if let Some(accept) = accept {
-                request = request.header(ACCEPT, accept);
-            }
-            if let Some(token) = &self.token {
-                request = request.bearer_auth(token);
-            }
-            let response = request.send().await.map_err(unreachable)?;
-            let status = response.status();
-            if status == StatusCode::UNAUTHORIZED && !authorized {
-                let challenge = response
-                    .headers()
+            let reply = fetch(
+                || {
+                    let mut request = self.http.get(&url);
+                    if let Some(accept) = accept {
+                        request = request.header(ACCEPT, accept);
+                    }
+                    if let Some(token) = &self.token {
+                        request = request.bearer_auth(token);
+                    }
+                    request
+                },
+                limit,
+            )
+            .await?;
+            if reply.status == StatusCode::UNAUTHORIZED && !authorized {
+                let challenge = reply
+                    .headers
                     .get(WWW_AUTHENTICATE)
                     .and_then(|v| v.to_str().ok())
                     .map(str::to_string)
@@ -291,17 +387,16 @@ impl Registry<'_> {
                 authorized = true;
                 continue;
             }
-            if status == StatusCode::NOT_FOUND {
+            if reply.status == StatusCode::NOT_FOUND {
                 return Err(CheckFailure::NoBuild);
             }
-            if !status.is_success() {
+            if !reply.status.is_success() {
                 return Err(CheckFailure::Unreachable(format!(
                     "ответ {}",
-                    status.as_u16()
+                    reply.status.as_u16()
                 )));
             }
-            let headers = response.headers().clone();
-            return Ok((headers, read_limited(response, limit).await?));
+            return Ok((reply.headers, reply.body));
         }
     }
 
@@ -320,20 +415,14 @@ impl Registry<'_> {
             .cloned()
             .unwrap_or_else(|| format!("repository:{}:pull", self.repository));
         query.push(("scope", scope));
-        let response = self
-            .http
-            .get(realm)
-            .query(&query)
-            .send()
-            .await
-            .map_err(unreachable)?;
-        if !response.status().is_success() {
+        let reply = fetch(|| self.http.get(realm).query(&query), TOKEN_LIMIT).await?;
+        if !reply.status.is_success() {
             return Err(CheckFailure::Unreachable(format!(
                 "вход в реестр: ответ {}",
-                response.status().as_u16()
+                reply.status.as_u16()
             )));
         }
-        let body = parse_json(&read_limited(response, TOKEN_LIMIT).await?)?;
+        let body = parse_json(&reply.body)?;
         body.get("token")
             .or_else(|| body.get("access_token"))
             .and_then(Value::as_str)
@@ -600,6 +689,7 @@ pub struct CheckView {
     pub state: CheckOutcome,
     pub last_checked_at: Option<DateTime<Utc>>,
     pub last_ok_at: Option<DateTime<Utc>>,
+    pub ready_in: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -731,6 +821,55 @@ fn read_history(dir: &Path) -> Vec<RunFile> {
 
 fn request_path(dir: &Path) -> PathBuf {
     dir.join("request").join("request.json")
+}
+
+fn requested(mut run: RunFile, marker: Option<&RequestMarker>) -> RunFile {
+    let Some(marker) = marker.filter(|m| m.id.to_string() == run.id) else {
+        return run;
+    };
+    if run.to.as_deref() != Some(marker.target.as_str()) {
+        run.to = Some(marker.target.clone());
+        run.to_version = None;
+    }
+    if run.to_version.is_none() {
+        run.to_version = marker.to_label.clone();
+    }
+    run
+}
+
+fn fresh(check: &CheckState, now: DateTime<Utc>) -> bool {
+    check.state == CheckOutcome::Ok
+        && check
+            .last_ok_at
+            .is_some_and(|at| now - at < Duration::seconds(FRESH_SECONDS))
+}
+
+fn ready_in(check: &CheckState, now: DateTime<Utc>) -> u64 {
+    let Some(at) = check.last_checked_at else {
+        return 0;
+    };
+    let gap = CHECK_GAP_SECONDS * 1000;
+    let left = (Duration::seconds(CHECK_GAP_SECONDS) - (now - at))
+        .num_milliseconds()
+        .clamp(0, gap);
+    u64::try_from((left + 999) / 1000).unwrap_or(0)
+}
+
+fn superseded(view: &UpdateView, check: &CheckState) -> bool {
+    let failed_at = view.finished_at.or(view.started_at).or(view.requested_at);
+    view.state == "failed"
+        && matches!(view.error.as_deref(), Some("stale_request" | "expired"))
+        && check
+            .last_ok_at
+            .zip(failed_at)
+            .is_some_and(|(ok, failed)| ok > failed)
+}
+
+fn build_name(build: &PublishedBuild) -> String {
+    match &build.label {
+        Some(label) => format!("версия {label}"),
+        None => "новая сборка".into(),
+    }
 }
 
 fn time(value: Option<&str>) -> Option<DateTime<Utc>> {
@@ -875,8 +1014,19 @@ impl<'a> Updates<'a> {
                 .and_then(|h| h.blocked.as_deref())
                 .and_then(clean_commit),
         };
-        let update = self.current_update(&config).await?;
-        let history = config.dir.as_deref().map(read_history).unwrap_or_default();
+        let update = self
+            .current_update(&config)
+            .await?
+            .filter(|(view, _)| !superseded(view, &check));
+        let marker = self.marker().await?;
+        let history: Vec<RunFile> = config
+            .dir
+            .as_deref()
+            .map(read_history)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|run| requested(run, marker.as_ref()))
+            .collect();
         let ids = update
             .iter()
             .filter_map(|(_, admin)| *admin)
@@ -925,6 +1075,8 @@ impl<'a> Updates<'a> {
         let can_update = owner
             && helper.panel_updates
             && !active
+            && config.checks_allowed
+            && check.state == CheckOutcome::Ok
             && latest
                 .as_ref()
                 .is_some_and(|l| helper.blocked.as_deref() != Some(l.commit.as_str()));
@@ -953,6 +1105,7 @@ impl<'a> Updates<'a> {
                 state: check.state,
                 last_checked_at: check.last_checked_at,
                 last_ok_at: check.last_ok_at,
+                ready_in: ready_in(&check, self.services.now()),
             },
             latest: if owner { latest } else { None },
             helper,
@@ -972,11 +1125,11 @@ impl<'a> Updates<'a> {
             return Ok(None);
         };
         let now = self.services.now();
-        let run = read_run(dir);
+        let marker = self.marker().await?;
+        let run = read_run(dir).map(|run| requested(run, marker.as_ref()));
         if let Some(run) = &run {
             self.report(run).await?;
         }
-        let marker = self.marker().await?;
         if let Some(mut marker) = marker {
             let id = marker.id.to_string();
             if let Some(run) = run.as_ref().filter(|r| r.id == id) {
@@ -1133,7 +1286,14 @@ impl<'a> Updates<'a> {
                 .user_agent(USER_AGENT),
             proxy.as_deref(),
         );
-        let result = fetch_latest(&http, config).await;
+        let budget = std::time::Duration::from_secs(CHECK_BUDGET_SECONDS);
+        let result = tokio::time::timeout(budget, fetch_latest(&http, config))
+            .await
+            .unwrap_or_else(|_| {
+                Err(CheckFailure::Unreachable(format!(
+                    "проверка не уложилась в {CHECK_BUDGET_SECONDS} с"
+                )))
+            });
         let now = self.services.now();
         let mut state = self.check_state().await?;
         state.last_checked_at = Some(now);
@@ -1152,7 +1312,12 @@ impl<'a> Updates<'a> {
                 state.failures = 0;
             }
             Err(failure) => {
-                tracing::warn!(error = %failure, "проверка новой версии не удалась");
+                let text = failure.to_string();
+                let text = match proxy.as_deref() {
+                    Some(proxy) => proxy.scrub(&text),
+                    None => text,
+                };
+                tracing::warn!(error = %text, "проверка новой версии не удалась");
                 state.state = match failure {
                     CheckFailure::Invalid(_) => CheckOutcome::Invalid,
                     _ => CheckOutcome::Unreachable,
@@ -1236,6 +1401,37 @@ impl<'a> Updates<'a> {
         self.run_check(&config).await.map(|_| ())
     }
 
+    async fn verified_check(&self, config: &UpdateConfig) -> ServiceResult<CheckState> {
+        let check = self.check_state().await?;
+        let now = self.services.now();
+        if fresh(&check, now) {
+            return Ok(check);
+        }
+        if !config.checks_allowed {
+            return Err(ServiceError::rejected(
+                CHECK_DISABLED,
+                "Проверка новых версий выключена на сервере переменной SN_UPDATE_CHECK, поэтому панель не может убедиться, что версия последняя. Обновите командой на сервере: sudo stealthnet update",
+            ));
+        }
+        let checked_now = check
+            .last_checked_at
+            .is_some_and(|at| now - at < Duration::seconds(CHECK_GAP_SECONDS));
+        let check = if checked_now {
+            check
+        } else {
+            self.run_check(config).await?
+        };
+        match check.state {
+            CheckOutcome::Ok | CheckOutcome::NoBuild => Ok(check),
+            CheckOutcome::Unreachable | CheckOutcome::Invalid | CheckOutcome::Never => {
+                Err(ServiceError::rejected(
+                    UPDATE_UNCHECKED,
+                    "Реестр сборок не ответил, поэтому панель не может убедиться, что версия последняя. Повторите через минуту или обновите командой на сервере: sudo stealthnet update",
+                ))
+            }
+        }
+    }
+
     async fn deny(&self, admin: AdminId, reason: &str, meta: &RequestMeta) -> ServiceResult<()> {
         self.audit(Self::entry(
             Actor::Admin(admin),
@@ -1258,17 +1454,6 @@ impl<'a> Updates<'a> {
         if role != AdminRole::Owner {
             self.deny(admin, "not_owner", meta).await?;
             return Err(ServiceError::Forbidden);
-        }
-        if let Err(err) = self
-            .services
-            .auth()
-            .confirm_admin(admin, password, code)
-            .await
-        {
-            if matches!(err, ServiceError::Rejected { .. }) {
-                self.deny(admin, err.code(), meta).await?;
-            }
-            return Err(err);
         }
         let config = self.config();
         let missing = || {
@@ -1297,15 +1482,33 @@ impl<'a> Updates<'a> {
             )
         };
         let target = clean_commit(target).ok_or_else(stale)?;
-        let check = self.check_state().await?;
+        if helper.blocked.as_deref().and_then(clean_commit).as_deref() == Some(target.as_str()) {
+            return Err(stale());
+        }
+        let check = self.verified_check(&config).await?;
         let latest = check
             .latest
             .filter(|b| is_newer(&config.build, b))
             .ok_or_else(stale)?;
-        if latest.commit.as_deref() != Some(target.as_str())
-            || helper.blocked.as_deref().and_then(clean_commit).as_deref() == Some(target.as_str())
+        if latest.commit.as_deref() != Some(target.as_str()) {
+            return Err(ServiceError::rejected(
+                UPDATE_STALE,
+                format!(
+                    "Уже вышла {}. Подтвердите обновление до неё",
+                    build_name(&latest)
+                ),
+            ));
+        }
+        if let Err(err) = self
+            .services
+            .auth()
+            .confirm_admin(admin, password, code)
+            .await
         {
-            return Err(stale());
+            if matches!(err, ServiceError::Rejected { .. }) {
+                self.deny(admin, err.code(), meta).await?;
+            }
+            return Err(err);
         }
         let now = self.services.now();
         if self

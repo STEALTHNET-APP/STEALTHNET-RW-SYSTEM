@@ -590,6 +590,9 @@ request 1b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9e10 abcdefabcdefabcdefabcdefabcdefabcde
 : > "$S/calls.log"
 updater FAKE_PULL_OK=":main" FAKE_DIGEST="$NEWDIGEST"
 [ "$(field state)" = "failed" ] && [ "$(field error)" = "stale_request" ] && check ok "отказ: заявка устарела" || check no "итог: $(cat "$U/ipc/status/update.json")"
+[ "$(field to)" = "abcdefabcdefabcdefabcdefabcdefabcdefabcd" ] && grep -q '"to_version":null' "$U/ipc/status/update.json" && check ok "в отказе запрошенная сборка, а не найденная в реестре" || check no "версии в отказе: $(cat "$U/ipc/status/update.json")"
+grep -q '"id":"1b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9e10".*"to":"abcdefabcdefabcdefabcdefabcdefabcdefabcd"' "$U/ipc/status/history.jsonl" && check ok "в истории та же запрошенная сборка" || check no "история: $(cat "$U/ipc/status/history.jsonl" 2>/dev/null)"
+grep -q "запрошена сборка abcdefabcdefabcdefabcdefabcdefabcdefabcd, в реестре уже $NEW" "$U/run/updater.log" && check ok "в журнале помощника видно, какая сборка уже в реестре" || check no "журнал: $(tail -3 "$U/run/updater.log" 2>/dev/null)"
 ! grep -q '^compose stop' "$S/calls.log" && grep -qx "SN_IMAGE=$REPO:sha-$SHA" "$R/deploy/.env" && check ok "панель не останавливалась, сборка прежняя" || check no "панель тронута"
 
 echo "=== AL. миграция не прошла"

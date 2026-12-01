@@ -10,6 +10,10 @@ fn digest(n: u8) -> String {
 }
 
 fn config(server: &MockServer, arch: &str) -> UpdateConfig {
+    config_at(server.uri(), arch)
+}
+
+fn config_at(registry: String, arch: &str) -> UpdateConfig {
     UpdateConfig {
         build: BuildInfo {
             version: "0.1.0".into(),
@@ -19,7 +23,7 @@ fn config(server: &MockServer, arch: &str) -> UpdateConfig {
             arch: arch.into(),
         },
         dir: None,
-        registry: server.uri(),
+        registry,
         repository: "stealthnet-app/stealthnet-rw-system".into(),
         tag: "main".into(),
         checks_allowed: true,
@@ -407,4 +411,265 @@ fn сборка_узнаётся_по_коммиту_иначе_по_номер�
     assert_eq!(build_key(&build), "0.1.203");
     build.label = None;
     assert_eq!(build_key(&build), "0.1.0");
+}
+
+const MAIN: &str = "/v2/stealthnet-app/stealthnet-rw-system/manifests/main";
+
+#[tokio::test]
+async fn сбой_реестра_повторяется_и_проверка_проходит() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(MAIN))
+        .respond_with(ResponseTemplate::new(503))
+        .up_to_n_times(2)
+        .expect(2)
+        .mount(&server)
+        .await;
+    mount_image(
+        &server,
+        MAIN,
+        "amd64",
+        serde_json::json!({ "org.opencontainers.image.revision": COMMIT }),
+    )
+    .await;
+    let build = fetch_latest(&http(), &config(&server, "amd64"))
+        .await
+        .unwrap();
+    assert_eq!(build.commit.as_deref(), Some(COMMIT));
+}
+
+#[tokio::test]
+async fn реестр_спрашивается_трижды_только_при_временных_сбоях() {
+    let busy = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(MAIN))
+        .respond_with(ResponseTemplate::new(502))
+        .expect(3)
+        .mount(&busy)
+        .await;
+    assert_eq!(
+        fetch_latest(&http(), &config(&busy, "amd64")).await,
+        Err(CheckFailure::Unreachable("ответ 502".into()))
+    );
+    let limited = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(MAIN))
+        .respond_with(ResponseTemplate::new(429))
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&limited)
+        .await;
+    mount_image(
+        &limited,
+        MAIN,
+        "amd64",
+        serde_json::json!({ "org.opencontainers.image.revision": COMMIT }),
+    )
+    .await;
+    assert!(
+        fetch_latest(&http(), &config(&limited, "amd64"))
+            .await
+            .is_ok()
+    );
+    let refused = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(MAIN))
+        .respond_with(ResponseTemplate::new(403))
+        .expect(1)
+        .mount(&refused)
+        .await;
+    assert_eq!(
+        fetch_latest(&http(), &config(&refused, "amd64")).await,
+        Err(CheckFailure::Unreachable("ответ 403".into()))
+    );
+}
+
+#[tokio::test]
+async fn долгий_ответ_обрывается_по_времени_и_запрос_повторяется() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(MAIN))
+        .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(5)))
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    mount_image(
+        &server,
+        MAIN,
+        "amd64",
+        serde_json::json!({ "org.opencontainers.image.revision": COMMIT }),
+    )
+    .await;
+    let quick = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_millis(300))
+        .build()
+        .unwrap();
+    let build = fetch_latest(&quick, &config(&server, "amd64"))
+        .await
+        .unwrap();
+    assert_eq!(build.commit.as_deref(), Some(COMMIT));
+}
+
+#[tokio::test]
+async fn причина_сбоя_соединения_видна_целиком_без_адреса() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let config = config_at(format!("http://127.0.0.1:{port}"), "amd64");
+    let Err(CheckFailure::Unreachable(why)) = fetch_latest(&http(), &config).await else {
+        panic!("ожидался отказ соединения");
+    };
+    assert!(why.starts_with("не удалось соединиться ("), "{why}");
+    assert!(why.to_lowercase().contains("connection refused"), "{why}");
+    assert!(why.matches(": ").count() >= 2, "{why}");
+    assert!(!why.contains("127.0.0.1"), "{why}");
+    assert!(!why.contains(&port.to_string()), "{why}");
+}
+
+#[test]
+fn сведения_свежие_минуту_а_кнопка_проверки_ждёт_остаток() {
+    let now = parse_time("2026-12-01T10:00:00Z").unwrap();
+    let ago = |seconds: i64| Some(now - Duration::seconds(seconds));
+    let ok = CheckState {
+        state: CheckOutcome::Ok,
+        last_checked_at: ago(20),
+        last_ok_at: ago(20),
+        ..CheckState::default()
+    };
+    assert!(fresh(&ok, now));
+    assert_eq!(ready_in(&ok, now), 40);
+    let old = CheckState {
+        last_checked_at: ago(61),
+        last_ok_at: ago(61),
+        ..ok.clone()
+    };
+    assert!(!fresh(&old, now));
+    assert_eq!(ready_in(&old, now), 0);
+    let failed = CheckState {
+        state: CheckOutcome::Unreachable,
+        last_checked_at: ago(5),
+        last_ok_at: ago(3600),
+        ..ok.clone()
+    };
+    assert!(!fresh(&failed, now));
+    assert_eq!(ready_in(&failed, now), 55);
+    let almost = CheckState {
+        last_checked_at: Some(now - Duration::milliseconds(59_500)),
+        ..ok.clone()
+    };
+    assert_eq!(ready_in(&almost, now), 1);
+    let ahead = CheckState {
+        last_checked_at: Some(now + Duration::seconds(30)),
+        ..ok.clone()
+    };
+    assert_eq!(ready_in(&ahead, now), 60);
+    assert_eq!(ready_in(&CheckState::default(), now), 0);
+    assert!(!fresh(&CheckState::default(), now));
+}
+
+fn failed_view(error: &str, finished_at: DateTime<Utc>) -> UpdateView {
+    UpdateView {
+        id: "0b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9e10".into(),
+        origin: "panel".into(),
+        state: "failed".into(),
+        from: Some(OLD.into()),
+        to: Some(COMMIT.into()),
+        from_label: None,
+        to_label: None,
+        steps: Vec::new(),
+        requested_at: None,
+        started_at: Some(finished_at - Duration::seconds(3)),
+        finished_at: Some(finished_at),
+        error: Some(error.into()),
+        downtime: None,
+        backup: None,
+        by: None,
+    }
+}
+
+#[test]
+fn устаревшая_заявка_уходит_с_экрана_после_удачной_проверки() {
+    let failed_at = parse_time("2026-12-01T10:00:05Z").unwrap();
+    let checked = |ok: DateTime<Utc>, state: CheckOutcome| CheckState {
+        state,
+        last_checked_at: Some(ok),
+        last_ok_at: Some(ok),
+        ..CheckState::default()
+    };
+    let stale = failed_view("stale_request", failed_at);
+    let after = checked(failed_at + Duration::seconds(40), CheckOutcome::Ok);
+    assert!(superseded(&stale, &after));
+    assert!(superseded(&failed_view("expired", failed_at), &after));
+    let own_check = checked(failed_at - Duration::seconds(4), CheckOutcome::Ok);
+    assert!(!superseded(&stale, &own_check));
+    let later_down = CheckState {
+        state: CheckOutcome::Unreachable,
+        last_checked_at: Some(failed_at + Duration::hours(6)),
+        ..after.clone()
+    };
+    assert!(superseded(&stale, &later_down));
+    assert!(!superseded(&stale, &CheckState::default()));
+    assert!(!superseded(
+        &failed_view("download_failed", failed_at),
+        &after
+    ));
+    let rolled_back = UpdateView {
+        state: "rolled_back".into(),
+        ..stale.clone()
+    };
+    assert!(!superseded(&rolled_back, &after));
+}
+
+#[test]
+fn в_ходе_по_заявке_видна_запрошенная_версия() {
+    let marker = RequestMarker {
+        id: Uuid::parse_str("0b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9e10").unwrap(),
+        target: COMMIT.into(),
+        from: Some(OLD.into()),
+        admin_id: 1,
+        requested_at: parse_time("2026-12-01T10:00:00Z").unwrap(),
+        state: MarkerState::Requested,
+        from_label: Some("0.1.59".into()),
+        to_label: Some("0.1.60".into()),
+    };
+    let found = "0000000000000000000000000000000000000001";
+    let old_helper = RunFile {
+        id: marker.id.to_string(),
+        state: "failed".into(),
+        to: Some(found.into()),
+        to_version: Some("0.1.61".into()),
+        error: Some("stale_request".into()),
+        ..RunFile::default()
+    };
+    let run = requested(old_helper.clone(), Some(&marker));
+    assert_eq!(run.to.as_deref(), Some(COMMIT));
+    assert_eq!(run.to_version.as_deref(), Some("0.1.60"));
+    let new_helper = RunFile {
+        to: Some(COMMIT.into()),
+        to_version: None,
+        ..old_helper.clone()
+    };
+    let run = requested(new_helper, Some(&marker));
+    assert_eq!(run.to.as_deref(), Some(COMMIT));
+    assert_eq!(run.to_version.as_deref(), Some("0.1.60"));
+    let done = RunFile {
+        state: "done".into(),
+        to: Some(COMMIT.into()),
+        to_version: Some("0.1.60".into()),
+        error: None,
+        ..old_helper.clone()
+    };
+    assert_eq!(
+        requested(done.clone(), Some(&marker)).to_version.as_deref(),
+        Some("0.1.60")
+    );
+    let other = RunFile {
+        id: "earlier".into(),
+        ..old_helper.clone()
+    };
+    let run = requested(other, Some(&marker));
+    assert_eq!(run.to.as_deref(), Some(found));
+    assert_eq!(run.to_version.as_deref(), Some("0.1.61"));
+    assert_eq!(requested(done, None).to.as_deref(), Some(COMMIT));
 }

@@ -6,6 +6,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const OLD: &str = "9636b626a1b72edef737125021a44ce286963c8a";
 const NEW: &str = "38ea03e426da7fd6ec823484a8ccb608a92afdbd";
+const NEWER: &str = "5d41402abc4b2a76b9719d911017c592ae7a4b1c";
 
 struct Folder(PathBuf);
 
@@ -26,6 +27,10 @@ fn folder(helper: Option<Value>) -> Folder {
 }
 
 async fn registry(commit: &str, created: &str) -> MockServer {
+    registry_of(commit, created, "0.1.60").await
+}
+
+async fn registry_of(commit: &str, created: &str, version: &str) -> MockServer {
     let server = MockServer::start().await;
     let config = format!("sha256:{}", "ab".repeat(32));
     Mock::given(method("GET"))
@@ -50,7 +55,7 @@ async fn registry(commit: &str, created: &str) -> MockServer {
             "config": { "Labels": {
                 "org.opencontainers.image.revision": commit,
                 "org.opencontainers.image.created": created,
-                "org.opencontainers.image.version": "0.1.60"
+                "org.opencontainers.image.version": version
             } }
         })))
         .mount(&server)
@@ -59,12 +64,23 @@ async fn registry(commit: &str, created: &str) -> MockServer {
 }
 
 fn configure(http: &Http, dir: &Path, server: &MockServer) {
+    configure_at(http, dir, server.uri());
+}
+
+fn configure_at(http: &Http, dir: &Path, registry: String) {
     let mut config = UpdateConfig::new(
         BuildInfo::new(Some(OLD), Some("2026-11-16T10:00:00Z")).with_label(Some("0.1.59")),
     );
     config.dir = Some(dir.to_path_buf());
-    config.registry = server.uri();
+    config.registry = registry;
     http.services().set_update_config(Some(config));
+}
+
+fn closed_registry() -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    format!("http://127.0.0.1:{port}")
 }
 
 async fn audit_count(http: &Http, action: &str) -> usize {
@@ -437,5 +453,178 @@ async fn обновление_без_помощника_с_отказавшей_
     http.services().set_update_config(Some(old));
     let (_, body) = http.get("/api/admin/system", &owner).await;
     assert_eq!(body["latest"], Value::Null);
+    http.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn заявка_по_старым_сведениям_перепроверяет_реестр_и_не_сжигает_код() {
+    let Some(http) = http().await else { return };
+    let owner = http.owner().await;
+    let dir = folder(Some(json!({ "schema": 1, "panel_updates": true })));
+    let first = registry(NEW, "2026-11-17T13:05:00Z").await;
+    configure(&http, &dir.0, &first);
+    let (_, body) = http
+        .write(Method::POST, "/api/admin/system/check", &owner, json!({}))
+        .await;
+    assert_eq!(body["latest"]["commit"], NEW);
+    assert_eq!(body["check"]["ready_in"], 60);
+    assert_eq!(body["can_update"], true);
+
+    let (_, setup) = http
+        .write(Method::POST, "/api/admin/auth/2fa/setup", &owner, json!({}))
+        .await;
+    let secret = setup["secret"].as_str().unwrap().to_string();
+    let (status, body) = http
+        .write(
+            Method::POST,
+            "/api/admin/auth/2fa/enable",
+            &owner,
+            json!({ "secret": secret, "code": totp_code(&secret, start()), "password": PASSWORD }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let second = registry_of(NEWER, "2026-11-17T15:00:00Z", "0.1.61").await;
+    configure(&http, &dir.0, &second);
+    let later = start() + Duration::minutes(5);
+    http.clock.set(later);
+    let (_, body) = http.get("/api/admin/system", &owner).await;
+    assert_eq!(body["check"]["ready_in"], 0);
+    assert_eq!(body["latest"]["commit"], NEW);
+    let code = totp_code(&secret, later);
+    let (status, body) = http
+        .write(
+            Method::POST,
+            "/api/admin/system/update",
+            &owner,
+            json!({ "target": NEW, "password": PASSWORD, "code": code }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"]["code"], "system.update_stale");
+    assert_eq!(
+        body["error"]["message"],
+        "Уже вышла версия 0.1.61. Подтвердите обновление до неё"
+    );
+    assert!(!request_file(&dir.0).exists());
+    assert_eq!(audit_count(&http, "system.update_denied").await, 0);
+    let (_, body) = http.get("/api/admin/system", &owner).await;
+    assert_eq!(body["latest"]["commit"], NEWER);
+    assert_eq!(body["latest"]["label"], "0.1.61");
+    assert_eq!(body["check"]["last_checked_at"], "2026-11-16T14:57:00Z");
+    assert_eq!(body["can_update"], true);
+
+    let (status, body) = http
+        .write(
+            Method::POST,
+            "/api/admin/system/update",
+            &owner,
+            json!({ "target": NEWER, "password": PASSWORD, "code": code }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let line = std::fs::read_to_string(request_file(&dir.0)).unwrap();
+    assert!(line.contains(&format!("\"target\":\"{NEWER}\"")), "{line}");
+    let (_, body) = http.get("/api/admin/system", &owner).await;
+    assert_eq!(body["update"]["to"], NEWER);
+    assert_eq!(body["update"]["to_label"], "0.1.61");
+    http.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn без_ответа_реестра_обновить_нельзя_а_ошибка_устаревшей_заявки_уходит_после_проверки() {
+    let Some(http) = http().await else { return };
+    let owner = http.owner().await;
+    let dir = folder(Some(json!({ "schema": 1, "panel_updates": true })));
+    let server = registry(NEW, "2026-11-17T13:05:00Z").await;
+    configure(&http, &dir.0, &server);
+    http.write(Method::POST, "/api/admin/system/check", &owner, json!({}))
+        .await;
+
+    let closed = closed_registry();
+    configure_at(&http, &dir.0, closed.clone());
+    http.clock.set(start() + Duration::hours(2));
+    let (status, body) = http
+        .write(Method::POST, "/api/admin/system/check", &owner, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["check"]["state"], "unreachable");
+    assert_eq!(body["check"]["last_ok_at"], "2026-11-16T14:52:00Z");
+    assert_eq!(body["latest"]["commit"], NEW);
+    assert_eq!(body["can_update"], false);
+    let request = json!({ "target": NEW, "password": PASSWORD });
+    for after in [30, 90] {
+        http.clock
+            .set(start() + Duration::hours(2) + Duration::seconds(after));
+        let (status, body) = http
+            .write(
+                Method::POST,
+                "/api/admin/system/update",
+                &owner,
+                request.clone(),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["error"]["code"], "system.update_unchecked");
+    }
+    let (_, body) = http.get("/api/admin/system", &owner).await;
+    assert_eq!(body["check"]["last_checked_at"], "2026-11-16T16:53:30Z");
+    assert!(!request_file(&dir.0).exists());
+    assert_eq!(audit_count(&http, "system.update_requested").await, 0);
+
+    configure(&http, &dir.0, &server);
+    http.clock.set(start() + Duration::hours(3));
+    let (status, body) = http
+        .write(
+            Method::POST,
+            "/api/admin/system/update",
+            &owner,
+            request.clone(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let id = body["id"].as_str().unwrap().to_string();
+    std::fs::remove_file(request_file(&dir.0)).unwrap();
+    let stale = json!({
+        "schema": 1, "id": id, "origin": "panel", "admin_id": 1,
+        "from": OLD, "to": NEWER, "from_version": "0.1.59", "to_version": "0.1.61", "state": "failed",
+        "steps": [
+            { "key": "check", "state": "done", "seconds": 1 },
+            { "key": "download", "state": "failed", "seconds": 3 }
+        ],
+        "started_at": "2026-11-16T17:52:01Z", "finished_at": "2026-11-16T17:52:05Z", "error": "stale_request"
+    });
+    std::fs::write(dir.0.join("status/update.json"), stale.to_string()).unwrap();
+    std::fs::write(dir.0.join("status/history.jsonl"), format!("{stale}\n")).unwrap();
+    let (_, body) = http.get("/api/admin/system", &owner).await;
+    assert_eq!(body["update"]["state"], "failed", "{body}");
+    assert_eq!(body["update"]["error"], "stale_request");
+    assert_eq!(body["update"]["to"], NEW);
+    assert_eq!(body["update"]["to_label"], "0.1.60");
+    assert_eq!(body["history"][0]["to"], NEW);
+    assert_eq!(body["history"][0]["to_label"], "0.1.60");
+    assert_eq!(body["check"]["ready_in"], 60);
+
+    let newer = registry_of(NEWER, "2026-11-17T15:00:00Z", "0.1.61").await;
+    configure(&http, &dir.0, &newer);
+    http.clock
+        .set(start() + Duration::hours(3) + Duration::seconds(70));
+    let (status, body) = http
+        .write(Method::POST, "/api/admin/system/check", &owner, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["update"], Value::Null, "{body}");
+    assert_eq!(body["latest"]["commit"], NEWER);
+    assert_eq!(body["can_update"], true);
+    assert_eq!(body["history"][0]["error"], "stale_request");
+
+    configure_at(&http, &dir.0, closed);
+    http.clock.set(start() + Duration::hours(4));
+    let (_, body) = http
+        .write(Method::POST, "/api/admin/system/check", &owner, json!({}))
+        .await;
+    assert_eq!(body["check"]["state"], "unreachable");
+    assert_eq!(body["update"], Value::Null, "{body}");
+    assert_eq!(body["can_update"], false);
     http.db.cleanup().await;
 }

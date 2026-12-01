@@ -12,7 +12,7 @@ use sn_services::ServiceError;
 use sn_services::server_clock::Evidence;
 use sn_services::updates::{
     CHECK_DISABLED, CHECK_RATE_LIMITED, HELPER_MISSING, SummaryView, SystemView,
-    UPDATE_IN_PROGRESS, UPDATE_RATE_LIMITED, UPDATE_STALE, UPDATE_STARTED,
+    UPDATE_IN_PROGRESS, UPDATE_RATE_LIMITED, UPDATE_STALE, UPDATE_STARTED, UPDATE_UNCHECKED,
 };
 
 pub fn routes() -> Router<AppState> {
@@ -27,9 +27,8 @@ pub fn routes() -> Router<AppState> {
 
 fn mapped(err: ServiceError) -> ApiError {
     let status = match err.code() {
-        HELPER_MISSING | UPDATE_IN_PROGRESS | UPDATE_STALE | UPDATE_STARTED | CHECK_DISABLED => {
-            Some(StatusCode::CONFLICT)
-        }
+        HELPER_MISSING | UPDATE_IN_PROGRESS | UPDATE_STALE | UPDATE_STARTED | UPDATE_UNCHECKED
+        | CHECK_DISABLED => Some(StatusCode::CONFLICT),
         UPDATE_RATE_LIMITED | CHECK_RATE_LIMITED => Some(StatusCode::TOO_MANY_REQUESTS),
         sn_services::auth::TOTP_REQUIRED | sn_services::auth::TOTP_INVALID => {
             Some(StatusCode::UNPROCESSABLE_ENTITY)

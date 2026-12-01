@@ -8,13 +8,14 @@ import { BACKUPS_PATH, buildName } from '../version';
 import '../form.css';
 import './updates.css';
 import { SettingsLayout } from './SettingsLayout';
+import { ACTIVE, checkFailedNote, checkLabel, readyAt, secondsLeft, shown, statusKind, type CheckState, type StatusKind, type UpdateState } from './updatesView';
 
 type StepKey = 'check' | 'download' | 'backup' | 'migrate' | 'start' | 'verify';
 type Step = { key: StepKey; state: 'pending' | 'running' | 'done' | 'failed'; seconds: number | null };
 type Update = {
   id: string;
   origin: string;
-  state: 'requested' | 'waiting' | 'running' | 'done' | 'failed' | 'rolled_back' | 'attention';
+  state: UpdateState;
   from: string | null;
   to: string | null;
   from_label: string | null;
@@ -45,7 +46,7 @@ type History = {
 type System = {
   current: { version: string; label: string | null; commit: string | null; built_at: string | null; arch: string; source_url: string | null };
   components: { remnawave: string; postgres: string | null };
-  check: { enabled: boolean; allowed: boolean; state: 'never' | 'ok' | 'unreachable' | 'invalid' | 'no_build'; last_checked_at: string | null; last_ok_at: string | null };
+  check: { enabled: boolean; allowed: boolean; state: CheckState; last_checked_at: string | null; last_ok_at: string | null; ready_in: number };
   latest: { label: string | null; commit: string; built_at: string; source_url: string } | null;
   helper: { installed: boolean; panel_updates: boolean; blocked: string | null };
   update: Update | null;
@@ -64,7 +65,6 @@ const STEPS: Array<{ key: StepKey; label: string }> = [
   { key: 'verify', label: 'Проверка работы' },
 ];
 
-const ACTIVE = ['requested', 'waiting', 'running'];
 const STATUS_CMD = 'sudo stealthnet status';
 const UPDATE_CMD = 'sudo stealthnet update';
 const HIDDEN_KEY = 'sn.admin.updates.hidden';
@@ -127,6 +127,10 @@ function explain(code: string | null, downtime: number | null): Explain {
 
 function failText(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
+}
+
+function statusOf(data: System, hidden: string | null, offline: boolean): StatusKind {
+  return statusKind({ owner: data.owner, update: data.update, hidden, offline, latest: !!data.latest, check: data.check });
 }
 
 function readHidden(): string | null {
@@ -207,28 +211,38 @@ export function SettingsUpdates() {
   const [formError, setFormError] = useState<{ text: string; field: 'password' | 'code' | null } | null>(null);
   const [hidden, setHidden] = useState<string | null>(() => readHidden());
   const [now, setNow] = useState(() => Date.now());
+  const [ready, setReady] = useState(0);
   const startCommit = useRef<string | null | undefined>(undefined);
   const watching = useRef(false);
 
-  const load = useCallback(async () => {
+  const accept = useCallback((next: System) => {
+    const at = Date.now();
+    setData(next);
+    setReady(readyAt(at, next.check.ready_in));
+    setNow(at);
+  }, []);
+
+  const load = useCallback(async (): Promise<System | null> => {
     try {
       const next = await api<System>('/api/admin/system');
       if (startCommit.current === undefined) {
         startCommit.current = next.current.commit;
       }
-      setData(next);
+      accept(next);
       setError(null);
       setOffline(null);
       watching.current = !!next.update && ACTIVE.includes(next.update.state);
+      return next;
     } catch (err) {
       const down = !(err instanceof ApiError) || err.status === 0 || err.status >= 500;
       if (watching.current && down) {
         setOffline((value) => value ?? Date.now());
-        return;
+        return null;
       }
       setError(failText(err, 'Сведения о версии не загрузились'));
+      return null;
     }
-  }, []);
+  }, [accept]);
 
   useEffect(() => {
     void load();
@@ -247,6 +261,14 @@ export function SettingsUpdates() {
     };
   }, [active, load]);
 
+  useEffect(() => {
+    if (ready <= now) {
+      return;
+    }
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(1000, ready - now));
+    return () => window.clearTimeout(timer);
+  }, [ready, now]);
+
   if (!data) {
     return (
       <SettingsLayout>
@@ -262,8 +284,9 @@ export function SettingsUpdates() {
   }
 
   const { current, check, latest, helper, owner } = data;
-  const update = data.update && data.update.id !== hidden ? data.update : null;
-  const running = !!update && ACTIVE.includes(update.state);
+  const update = shown(data.update, hidden);
+  const kind = statusOf(data, hidden, offline !== null);
+  const left = secondsLeft(ready, now);
   const panelHelper = helper.installed && helper.panel_updates;
   const blocked = !!latest && helper.blocked === latest.commit;
   const upgraded = !!update && update.state === 'done' && !!update.to && update.to === current.commit;
@@ -273,9 +296,17 @@ export function SettingsUpdates() {
     setChecking(true);
     setNote(null);
     try {
-      setData(await api<System>('/api/admin/system/check', { method: 'POST', body: {} }));
+      const next = await api<System>('/api/admin/system/check', { method: 'POST', body: {} });
+      accept(next);
+      const text = checkFailedNote(statusOf(next, hidden, offline !== null), next.check.state);
+      if (text) {
+        setNote({ text, bad: true });
+      }
     } catch (err) {
       setNote({ text: failText(err, 'Проверить не получилось'), bad: true });
+      if (err instanceof ApiError && err.code === 'system.check_rate_limited') {
+        void load();
+      }
     } finally {
       setChecking(false);
     }
@@ -283,7 +314,7 @@ export function SettingsUpdates() {
 
   const toggleCheck = async () => {
     try {
-      setData(await api<System>('/api/admin/system/settings', { method: 'PUT', body: { check_enabled: !check.enabled } }));
+      accept(await api<System>('/api/admin/system/settings', { method: 'PUT', body: { check_enabled: !check.enabled } }));
     } catch (err) {
       setNote({ text: failText(err, 'Настройка не сохранилась'), bad: true });
     }
@@ -322,8 +353,14 @@ export function SettingsUpdates() {
       } else if (err instanceof ApiError && (err.code === 'auth.totp_invalid' || err.code === 'auth.totp_required')) {
         setFormError({ text: err.code === 'auth.totp_required' ? 'Введите код из приложения' : 'Код не подошёл', field: 'code' });
       } else {
-        setFormError({ text: failText(err, 'Обновление не запустилось'), field: null });
-        await load();
+        const text = failText(err, 'Обновление не запустилось');
+        const next = await load();
+        if (next?.latest && next.can_update) {
+          setFormError({ text, field: null });
+        } else {
+          setConfirm(false);
+          setNote({ text, bad: true });
+        }
       }
     } finally {
       setBusy(false);
@@ -346,8 +383,7 @@ export function SettingsUpdates() {
     }
   };
 
-  const failed = !!update && ['failed', 'rolled_back', 'attention'].includes(update.state);
-  const why = failed && update ? explain(update.error, update.downtime) : null;
+  const why = kind === 'failed' && update ? explain(update.error, update.downtime) : null;
   const target = update ? buildName(update.to_label, update.to) : latest ? buildName(latest.label, latest.commit) : null;
   const latestName = latest ? buildName(latest.label, latest.commit) : '';
   const elapsed = update?.started_at ? Math.max(0, Math.round((now - Date.parse(update.started_at)) / 1000)) : null;
@@ -355,7 +391,7 @@ export function SettingsUpdates() {
   const doneSteps = update ? new Set(update.steps.filter((s) => s.state === 'done').map((s) => s.key)) : new Set<string>();
 
   let status: ReactNode;
-  if (restarting !== null && update) {
+  if (kind === 'restarting' && restarting !== null && update) {
     status = (
       <>
         <p className="upd-status">
@@ -373,7 +409,7 @@ export function SettingsUpdates() {
         )}
       </>
     );
-  } else if (running && update) {
+  } else if (kind === 'running' && update) {
     status = (
       <>
         <p className="upd-status strong">
@@ -403,7 +439,7 @@ export function SettingsUpdates() {
         )}
       </>
     );
-  } else if (failed && update && why) {
+  } else if (kind === 'failed' && update && why) {
     status = (
       <>
         {update.state === 'attention' ? (
@@ -437,8 +473,8 @@ export function SettingsUpdates() {
               </button>
             ) : null}
             {why.retry === 'check' ? (
-              <button type="button" className="btn-line hov" onClick={() => void checkNow()} disabled={checking || !check.allowed}>
-                {checking ? 'Проверяю…' : 'Проверить сейчас'}
+              <button type="button" className="btn-line hov" onClick={() => void checkNow()} disabled={checking || !check.allowed || left > 0}>
+                {checkLabel(checking, left)}
               </button>
             ) : null}
             <button type="button" className="btn-line hov" onClick={hide}>
@@ -448,7 +484,7 @@ export function SettingsUpdates() {
         ) : null}
       </>
     );
-  } else if (latest && owner) {
+  } else if (kind === 'available' && latest) {
     status = (
       <>
         <p className="upd-status">
@@ -488,7 +524,11 @@ export function SettingsUpdates() {
             <span className="warn">Не удалось проверить обновления: реестр сборок не отвечает</span>
             {check.last_ok_at ? <span className="muted"> · последняя удачная проверка — {when(check.last_ok_at)}</span> : null}
           </p>
-          <p className="cap">На работу панели это не влияет. Проверка повторится сама.</p>
+          <p className="cap">
+            {latest && owner
+              ? `Тогда последней была ${latest.label ? `версия ${latest.label}` : `сборка от ${dateLong(latest.built_at)}`}. С тех пор могла выйти новее, поэтому кнопка обновления появится, когда реестр ответит.`
+              : 'На работу панели это не влияет. Проверка повторится сама.'}
+          </p>
         </>
       );
     } else if (check.state === 'no_build') {
@@ -512,8 +552,7 @@ export function SettingsUpdates() {
     status = line;
   }
 
-  const showButtons = owner && !running && restarting === null && !failed;
-  const ago = check.last_checked_at ? now - Date.parse(check.last_checked_at) : Infinity;
+  const showButtons = owner && (kind === 'available' || kind === 'quiet');
 
   return (
     <SettingsLayout>
@@ -550,13 +589,13 @@ export function SettingsUpdates() {
                   Обновить до {latestName}
                 </button>
               ) : null}
-              <button type="button" className="btn-line hov" onClick={() => void checkNow()} disabled={checking || !check.allowed || ago < 60_000}>
-                {checking ? 'Проверяю…' : 'Проверить сейчас'}
+              <button type="button" className="btn-line hov" onClick={() => void checkNow()} disabled={checking || !check.allowed || left > 0}>
+                {checkLabel(checking, left)}
               </button>
             </div>
           ) : null}
         </div>
-        {confirm && latest && owner ? (
+        {confirm && latest && owner && data.can_update ? (
           <div className="upd-confirm">
             <p className="strong">Обновить до {latestName}?</p>
             <div className="upd-fields">

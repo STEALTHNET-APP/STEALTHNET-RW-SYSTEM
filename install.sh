@@ -1900,13 +1900,13 @@ update_steps() {
         esac
     fi
     rev=$(image_commit "$TO_IMAGE")
-    U_TO_V=$(image_version "$TO_IMAGE")
     if [ "$U_ORIGIN" = "panel" ] && [ "$rev" != "$U_TO" ]; then
-        U_TO=$rev
+        log_line "заявка $U_ID: запрошена сборка $U_TO, в реестре уже ${rev:-без номера}"
         fail_step failed stale_request
         return 1
     fi
     U_TO=$rev
+    U_TO_V=$(image_version "$TO_IMAGE")
     if [ "$TO_IMAGE" = "$current_image" ] || { [ -n "$rev" ] && [ "$rev" = "$U_FROM" ]; }; then
         fail_step failed no_update
         return 1
