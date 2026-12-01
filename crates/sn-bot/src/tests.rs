@@ -47,6 +47,7 @@ mod referral_login;
 mod referral_payouts;
 mod renewal_devices;
 mod runtime;
+mod single_period;
 mod single_subscription;
 mod site_limits;
 mod stars;
@@ -473,14 +474,15 @@ async fn покупка_тарифа_доходит_до_выставления_
     handle_update(&ctx, callback_update(2, 505, "buy")).await;
     assert!(last_text(&server).await.contains("Стандарт"));
     handle_update(&ctx, callback_update(3, 505, &format!("t:{}", tariff.id))).await;
-    let labels = last_labels(&server).await;
-    assert!(
-        labels.iter().any(|l| l.starts_with("90\u{a0}дней — $6.99")),
-        "{labels:?}"
-    );
     let period = tariff.periods[0].id;
-    handle_update(&ctx, callback_update(4, 505, &format!("p:{period}"))).await;
     let summary = last_text(&server).await;
+    assert!(summary.starts_with("<b>Стандарт</b>\n"), "{summary}");
+    assert!(
+        !last_buttons(&server)
+            .await
+            .iter()
+            .any(|b| b.starts_with("p:")),
+    );
     assert!(summary.contains("К оплате: <b>$6.99</b>"), "{summary}");
     assert!(summary.contains("350\u{a0}звёзд"), "{summary}");
     assert!(summary.contains("С баланса: не хватает $6.99"), "{summary}");

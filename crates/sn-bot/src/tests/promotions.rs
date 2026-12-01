@@ -34,16 +34,28 @@ async fn standard(db: &TestDb) -> Tariff {
             traffic: TrafficPolicy::UNLIMITED,
             squads: vec![SquadId(uuid::Uuid::from_u128(1))],
             external_squad: None,
-            periods: vec![NewPeriod {
-                days: 30,
-                prices: CurrencyPrices {
-                    usd: Some(299),
-                    rub: Some(19_900),
+            periods: vec![
+                NewPeriod {
+                    days: 30,
+                    prices: CurrencyPrices {
+                        usd: Some(299),
+                        rub: Some(19_900),
+                    },
+                    stars: Some(Stars(150)),
+                    sort: 0,
+                    active: true,
                 },
-                stars: Some(Stars(150)),
-                sort: 0,
-                active: true,
-            }],
+                NewPeriod {
+                    days: 7,
+                    prices: CurrencyPrices {
+                        usd: Some(99),
+                        rub: Some(7_900),
+                    },
+                    stars: Some(Stars(50)),
+                    sort: 1,
+                    active: true,
+                },
+            ],
         })
         .await
         .unwrap();
@@ -131,11 +143,8 @@ async fn бот_показывает_цену_акции_и_зачёркивае
             .any(|l| l.contains(&usd(224)) && l.contains("−25%")),
         "{labels:?}"
     );
-    handle_update(
-        &ctx,
-        callback_update(4, 731, &format!("p:{}", tariff.periods[0].id)),
-    )
-    .await;
+    let month = tariff.periods.iter().find(|p| p.days == 30).unwrap().id;
+    handle_update(&ctx, callback_update(4, 731, &format!("p:{month}"))).await;
     let summary = last_text(&server).await;
     assert!(summary.contains("Чёрная пятница, −25%"), "{summary}");
     assert!(

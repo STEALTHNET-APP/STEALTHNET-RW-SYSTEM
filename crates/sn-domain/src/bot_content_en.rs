@@ -130,12 +130,19 @@ pub fn default(key: &str) -> Option<&'static str> {
         "buy.tariff_line_promo" => {
             "{tariff} — from <s>{full_per_month}</s> <b>{per_month}</b> a month, −{percent}% · {promotion} {ends}"
         }
+        "buy.tariff_line_price" => "{tariff} — {price}",
+        "buy.tariff_line_price_monthly" => "{tariff} — {price}, {per_month} a month",
+        "buy.tariff_line_price_promo" => {
+            "{tariff} — <s>{full_price}</s> <b>{price}</b>, −{percent}% · {promotion} {ends}"
+        }
         "buy.btn.tariff" => "{tariff}",
         "buy.tariff_title" => "<b>{tariff}</b>",
         "buy.tariff_devices" => "Devices included: {count}",
         "buy.tariff_traffic" => "Traffic: {limit}, {reset}",
         "buy.tariff_unlimited" => "Traffic: unlimited",
         "buy.choose_period" => "\nChoose a period:",
+        "buy.period_price" => "Period: {days} — <b>{price}</b>",
+        "buy.period_price_monthly" => "Period: {days} — <b>{price}</b>, {per_month} a month",
         "buy.btn.period" => "{days} — {price}",
         "buy.btn.period_monthly" => "{days} — {price}, {per_month}/mo",
         "buy.btn.period_savings" => "{days} — {price}, {per_month}/mo, save {savings}%",

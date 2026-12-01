@@ -163,24 +163,22 @@ async fn подарок_в_боте_покупается_и_активирует
             .await
             .contains(&format!("gt:{}", tariff.id))
     );
-    handle_update(&ctx, callback_update(4, 731, &format!("gt:{}", tariff.id))).await;
-    assert!(last_text(&server).await.contains("На какой срок подарить?"));
-    let pick = format!("gp:{}:{}", tariff.id, period);
-    assert!(last_buttons(&server).await.contains(&pick));
-    assert!(
-        last_labels(&server)
-            .await
-            .contains(&"1\u{a0}месяц · $2.99".to_string())
-    );
     top_up(&db, giver.id, 1_000).await;
-    handle_update(&ctx, callback_update(5, 731, &pick)).await;
+    handle_update(&ctx, callback_update(4, 731, &format!("gt:{}", tariff.id))).await;
     let quote = last_text(&server).await;
+    assert!(!quote.contains("На какой срок подарить?"), "{quote}");
     assert!(
         quote.contains("Подарок: «Стандарт» на 1\u{a0}месяц — $2.99 или 150\u{a0}звёзд"),
         "{quote}"
     );
     let pay = format!("gy:{}:{}:balance", tariff.id, period);
-    assert!(last_buttons(&server).await.contains(&pay));
+    let buttons = last_buttons(&server).await;
+    assert!(buttons.contains(&pay), "{buttons:?}");
+    assert!(buttons.contains(&"gb".to_string()), "{buttons:?}");
+    assert!(
+        !buttons.contains(&format!("gt:{}", tariff.id)),
+        "{buttons:?}"
+    );
     handle_update(&ctx, callback_update(6, 731, &pay)).await;
     assert!(
         last_text(&server)
@@ -699,6 +697,119 @@ async fn промо_ссылка_в_боте_просит_кнопку_у_отм
             .await
             .iter()
             .all(|o| o.kind != OrderKind::ModuleGrant)
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn подарок_тарифа_с_одним_сроком_сразу_ведёт_к_оплате_а_со_сроками_спрашивает_срок() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    enable(&services, ModuleId::Gifts).await;
+    let single = standard(&db).await;
+    let multi = {
+        let mut conn = db.store.conn().await.unwrap();
+        conn.promotions()
+            .create(&sn_domain::promotion::PromotionDraft {
+                name: "Чёрная пятница".into(),
+                percent: 25,
+                tariff_ids: vec![single.id],
+                starts_at: chrono::Utc::now() - chrono::Duration::hours(1),
+                ends_at: chrono::Utc::now() + chrono::Duration::days(3),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        conn.tariffs()
+            .create(&NewTariff {
+                category_id: single.category_id,
+                name: "Семейный".into(),
+                description: None,
+                on_sale: true,
+                sort: 1,
+                devices: DevicePolicy {
+                    included: 5,
+                    extra: None,
+                },
+                traffic: TrafficPolicy::UNLIMITED,
+                traffic_addon: None,
+                squads: vec![SquadId(uuid::Uuid::from_u128(1))],
+                external_squad: None,
+                periods: vec![
+                    NewPeriod {
+                        days: 30,
+                        prices: CurrencyPrices {
+                            usd: Some(499),
+                            rub: Some(39_900),
+                        },
+                        stars: None,
+                        sort: 0,
+                        active: true,
+                    },
+                    NewPeriod {
+                        days: 90,
+                        prices: CurrencyPrices {
+                            usd: Some(1_299),
+                            rub: Some(99_900),
+                        },
+                        stars: None,
+                        sort: 1,
+                        active: true,
+                    },
+                ],
+            })
+            .await
+            .unwrap()
+    };
+    handle_update(&ctx, text_update(1, 735, "/start")).await;
+    handle_update(&ctx, callback_update(2, 735, "gb")).await;
+    let buttons = last_buttons(&server).await;
+    assert!(
+        buttons.contains(&format!("gt:{}", single.id)),
+        "{buttons:?}"
+    );
+    assert!(buttons.contains(&format!("gt:{}", multi.id)), "{buttons:?}");
+
+    handle_update(&ctx, callback_update(3, 735, &format!("gt:{}", single.id))).await;
+    let quote = last_text(&server).await;
+    assert!(quote.starts_with("<b>Чёрная пятница</b> до "), "{quote}");
+    assert!(
+        quote.contains(
+            ": −25%\n30\u{a0}дней — <s>$2.99</s> <b>$2.24</b>\n\nПодарок: «Стандарт» на 1\u{a0}месяц — $2.24"
+        ),
+        "{quote}"
+    );
+    let buttons = last_buttons(&server).await;
+    assert!(buttons.contains(&"gb".to_string()), "{buttons:?}");
+    assert!(!buttons.iter().any(|b| b.starts_with("gt:")), "{buttons:?}");
+
+    handle_update(&ctx, callback_update(4, 735, "gb")).await;
+    assert!(
+        last_text(&server)
+            .await
+            .contains("Какую подписку подарить?")
+    );
+    handle_update(&ctx, callback_update(5, 735, &format!("gt:{}", multi.id))).await;
+    assert!(
+        last_text(&server)
+            .await
+            .contains("Подписка «Семейный». На какой срок подарить?")
+    );
+    let pick = format!("gp:{}:{}", multi.id, multi.periods[1].id);
+    let buttons = last_buttons(&server).await;
+    assert!(buttons.contains(&pick), "{buttons:?}");
+    assert!(buttons.contains(&"gb".to_string()), "{buttons:?}");
+    handle_update(&ctx, callback_update(6, 735, &pick)).await;
+    let quote = last_text(&server).await;
+    assert!(
+        quote.starts_with("Подарок: «Семейный» на 3\u{a0}месяца"),
+        "{quote}"
+    );
+    assert!(
+        last_buttons(&server)
+            .await
+            .contains(&format!("gt:{}", multi.id))
     );
     db.cleanup().await;
 }

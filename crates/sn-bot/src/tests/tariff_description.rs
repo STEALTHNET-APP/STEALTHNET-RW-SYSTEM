@@ -3,7 +3,7 @@ use sn_domain::bot_content::normalize_markup;
 use sn_domain::ids::SquadId;
 use sn_domain::tariff::Tariff;
 
-async fn unblock(db: &TestDb, description: &str) -> Tariff {
+async fn unblock(db: &TestDb, description: &str, days: &[u32]) -> Tariff {
     let mut tx = db.store.begin().await.unwrap();
     let category = tx
         .tariffs()
@@ -30,16 +30,20 @@ async fn unblock(db: &TestDb, description: &str) -> Tariff {
             traffic: TrafficPolicy::UNLIMITED,
             squads: vec![SquadId(uuid::Uuid::from_u128(1))],
             external_squad: None,
-            periods: vec![NewPeriod {
-                days: 30,
-                prices: CurrencyPrices {
-                    usd: Some(299),
-                    rub: Some(39_900),
-                },
-                stars: Some(Stars(150)),
-                sort: 0,
-                active: true,
-            }],
+            periods: days
+                .iter()
+                .zip(0..)
+                .map(|(&days, sort)| NewPeriod {
+                    days,
+                    prices: CurrencyPrices {
+                        usd: Some(299 * i64::from(days) / 30),
+                        rub: Some(39_900 * i64::from(days) / 30),
+                    },
+                    stars: Some(Stars(150)),
+                    sort,
+                    active: true,
+                })
+                .collect(),
         })
         .await
         .unwrap();
@@ -49,7 +53,7 @@ async fn unblock(db: &TestDb, description: &str) -> Tariff {
 
 async fn tariff_screen(description: &str, chat: i64) -> Option<String> {
     let (db, _services, server, ctx) = setup().await?;
-    let tariff = unblock(&db, description).await;
+    let tariff = unblock(&db, description, &[30, 90]).await;
     handle_update(&ctx, text_update(1, chat, "/start")).await;
     handle_update(&ctx, callback_update(2, chat, "buy")).await;
     handle_update(&ctx, callback_update(3, chat, &format!("t:{}", tariff.id))).await;
@@ -100,4 +104,24 @@ async fn битая_разметка_описания_из_базы_не_лом�
         "{screen}"
     );
     assert!(normalize_markup(&screen).is_ok(), "{screen}");
+}
+
+#[tokio::test]
+async fn описание_тарифа_с_одним_сроком_стоит_над_оплатой() {
+    let Some((db, _services, server, ctx)) = setup().await else {
+        return;
+    };
+    let description = "🎉 <b>Чёрная пятница!</b>\n⏳ Только 2 дня!";
+    unblock(&db, description, &[30]).await;
+    handle_update(&ctx, text_update(1, 9_104, "/start")).await;
+    handle_update(&ctx, callback_update(2, 9_104, "buy")).await;
+    let screen = last_text(&server).await;
+    assert!(
+        screen.starts_with(&format!(
+            "<b>Unblock</b>\n\n{description}\n\nТрафик: без лимита\n\n<b>Оплата</b>\n"
+        )),
+        "{screen}"
+    );
+    assert!(normalize_markup(&screen).is_ok(), "{screen}");
+    db.cleanup().await;
 }

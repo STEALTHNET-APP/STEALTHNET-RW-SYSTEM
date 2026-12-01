@@ -16,7 +16,7 @@ use sn_domain::subscription::SubscriptionKind;
 use sn_modules::GrantTarget;
 use sn_modules::catalog::antibot;
 use sn_modules::catalog::gifts::{
-    self, GiftError, GiftRejection, GiftRequest, GiftStatus, ITEM_GIFT, RedeemPreview,
+    self, GiftError, GiftOffer, GiftRejection, GiftRequest, GiftStatus, ITEM_GIFT, RedeemPreview,
 };
 use sn_modules::catalog::promolinks::{self, Activated, LinkError, LinkRejection};
 use sn_payments::Unavailable;
@@ -125,6 +125,13 @@ pub async fn periods(
     let Some(offer) = offers.into_iter().find(|o| o.tariff.id == tariff_id) else {
         return tariffs(turn, client).await;
     };
+    if let [only] = offer.periods.as_slice() {
+        let request = GiftRequest {
+            tariff_id,
+            period_id: only.period_id,
+        };
+        return quote(turn, client, request, Some(&offer)).await;
+    }
     let mut keyboard = Keyboard::new();
     for period in &offer.periods {
         let term = gifts::term(period.days);
@@ -182,6 +189,30 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result
         return main_menu(turn.ctx, client).await;
     }
     let services = turn.services().clone();
+    let offers = {
+        let mut conn = services.store().conn().await?;
+        gifts::offers(
+            &mut conn,
+            services.settings().currency,
+            services.now(),
+            services.settings().remna_offset(),
+        )
+        .await?
+    };
+    let single = offers.into_iter().find(|o| {
+        o.tariff.id == request.tariff_id
+            && matches!(o.periods.as_slice(), [only] if only.period_id == request.period_id)
+    });
+    quote(turn, client, request, single.as_ref()).await
+}
+
+async fn quote(
+    turn: &Turn<'_>,
+    client: &Client,
+    request: GiftRequest,
+    single: Option<&GiftOffer>,
+) -> Result<Screen, BotError> {
+    let services = turn.services().clone();
     let content = services.bot_content_in(lang::current());
     let c = &*content;
     let view = match services
@@ -203,6 +234,16 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result
         .map(|line| line.shown_label())
         .unwrap_or_default();
     let mut lines = Lines::new();
+    if let Some(offer) = single {
+        let mut promotion = Lines::new();
+        crate::buy::promotion_lines(c, &mut promotion, &offer.periods);
+        let promotion = promotion.text();
+        let promotion = promotion.trim_start_matches('\n');
+        if !promotion.is_empty() {
+            lines.add(promotion.to_string());
+            lines.blank();
+        }
+    }
     lines.add(ui::text(
         c,
         "gift.quote",
@@ -247,11 +288,12 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result
     if view.methods.iter().all(|m| m.unavailable.is_some()) {
         lines.add(ui::text(c, "buy.no_methods", &[]));
     }
+    let back = match single {
+        Some(_) => "gb".to_string(),
+        None => format!("gt:{}", request.tariff_id),
+    };
     Ok(Screen::new(lines.text())
-        .keyboard(keyboard.pair(
-            ui::back(c, format!("gt:{}", request.tariff_id)),
-            ui::menu(c),
-        ))
+        .keyboard(keyboard.pair(ui::back(c, back), ui::menu(c)))
         .section(Section::Gifts))
 }
 

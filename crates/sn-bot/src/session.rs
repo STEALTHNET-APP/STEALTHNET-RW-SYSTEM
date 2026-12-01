@@ -35,6 +35,8 @@ pub struct Cart {
     pub tariff_id: Option<TariffId>,
     pub period_id: Option<PeriodId>,
     pub extra_devices: u32,
+    #[serde(default)]
+    pub category_renew: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
