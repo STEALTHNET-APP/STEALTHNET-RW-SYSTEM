@@ -32,6 +32,7 @@ pub const TABLES: &[&str] = &[
     "contests",
     "roulette_spins",
     "roulette_tickets",
+    "referral_credits",
 ];
 
 pub fn looks_like(dump: &Dump) -> bool {
@@ -700,6 +701,77 @@ fn payments(dump: &Dump, legacy: &mut Legacy, option_days: &HashMap<String, u32>
     );
 }
 
+fn referral_credits(dump: &Dump, legacy: &mut Legacy) {
+    let paid: HashMap<String, (Option<String>, Option<Currency>)> = dump
+        .rows("payments")
+        .filter_map(|row| {
+            let stars = row.text("provider").map(provider_of).as_deref() == Some("stars")
+                && row
+                    .json("metadata")
+                    .and_then(|m| {
+                        m.pointer("/stars/total")
+                            .and_then(serde_json::Value::as_i64)
+                    })
+                    .is_some_and(|n| n > 0);
+            let currency = if stars {
+                None
+            } else {
+                currency_of(row.text("currency"))
+            };
+            Some((row.string("id")?, (row.string("client_id"), currency)))
+        })
+        .collect();
+    let kept: HashSet<&str> = legacy.clients.iter().map(|c| c.old_id.as_str()).collect();
+    let mut credits = Vec::new();
+    let mut lost = 0u64;
+    let mut unclear = 0u64;
+    for row in dump.rows("referral_credits") {
+        let (Some(old_id), Some(referrer)) = (row.string("id"), row.string("referrer_id")) else {
+            continue;
+        };
+        let Some(amount) = row
+            .f64("amount")
+            .and_then(minor_from_float)
+            .filter(|a| *a > 0)
+        else {
+            continue;
+        };
+        if !kept.contains(referrer.as_str()) {
+            lost += 1;
+            continue;
+        }
+        let payment = row.string("payment_id").and_then(|id| paid.get(&id));
+        let Some((referral, Some(currency))) = payment else {
+            unclear += 1;
+            continue;
+        };
+        credits.push(LReferralCredit {
+            old_id,
+            referral_old_id: referral.clone().filter(|r| *r != referrer),
+            referrer_old_id: referrer,
+            level: row
+                .i64("level")
+                .and_then(|l| u32::try_from(l).ok())
+                .filter(|l| *l >= 1)
+                .unwrap_or(1),
+            amount_minor: amount,
+            currency: *currency,
+            earned_at: row.time("created_at"),
+        });
+    }
+    legacy.referral_credits.extend(credits);
+    legacy.skip(
+        "referral_credits_lost",
+        lost,
+        "реферальных начислений клиентам, которых нет в переносе: показать их в «Заработано» некому.",
+    );
+    legacy.skip(
+        "referral_credits_currency",
+        unclear,
+        "реферальных начислений с оплат звёздами, в незнакомой валюте или без оплаты в копии: в «Заработано» идут только рубли и доллары.",
+    );
+}
+
 fn invoice_stale(legacy: &Legacy, created_at: chrono::DateTime<chrono::Utc>) -> bool {
     legacy.dumped_at.unwrap_or_else(chrono::Utc::now) - created_at
         > chrono::Duration::days(INVOICE_DAYS)
@@ -1209,6 +1281,7 @@ pub fn map(dump: &Dump) -> Legacy {
     clients(dump, &mut legacy, &mixed);
     subscriptions(dump, &mut legacy);
     payments(dump, &mut legacy, &option_days);
+    referral_credits(dump, &mut legacy);
     promos(dump, &mut legacy);
     tickets(dump, &mut legacy);
     leftovers(dump, &mut legacy);

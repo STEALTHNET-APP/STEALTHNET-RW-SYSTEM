@@ -80,7 +80,7 @@ pub(super) fn user(
     user
 }
 
-fn copy(table: &str, columns: &[&str], rows: &[&[Option<&str>]]) -> String {
+pub(super) fn copy(table: &str, columns: &[&str], rows: &[&[Option<&str>]]) -> String {
     let mut out = format!("COPY public.{table} ({}) FROM stdin;\n", columns.join(", "));
     for row in rows {
         let cells: Vec<String> = row
@@ -737,7 +737,7 @@ pub(super) fn stealthnet_dump(fresh: bool) -> Vec<u8> {
     gz(sql.as_bytes())
 }
 
-fn seed_stealthnet_remna(remna: &FakeRemnawave) {
+pub(super) fn seed_stealthnet_remna(remna: &FakeRemnawave) {
     remna.insert_user(user(501, "aaaa501", "anna", Some(1001), None));
     remna.insert_user(user(502, "shortc1b", "anna_2", Some(1001), None));
     remna.insert_user(user(

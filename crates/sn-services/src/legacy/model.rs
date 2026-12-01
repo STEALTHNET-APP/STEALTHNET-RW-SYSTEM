@@ -308,6 +308,7 @@ pub struct LReferralCredit {
     pub referral_old_id: Option<String>,
     pub level: u32,
     pub amount_minor: i64,
+    pub currency: Currency,
     pub earned_at: Option<DateTime<Utc>>,
 }
 

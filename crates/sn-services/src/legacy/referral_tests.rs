@@ -1,6 +1,7 @@
 use super::model::{Legacy, Source};
 use super::tests::{
-    Env, bedolaga_archive, env, import, import_legacy, owner, scalar, stealthnet_dump,
+    Env, bedolaga_archive, copy, env, import, import_legacy, owner, scalar, seed_stealthnet_remna,
+    stealthnet_dump,
 };
 use super::*;
 use sn_domain::ids::ClientId;
@@ -10,6 +11,7 @@ use sn_domain::paging::PageRequest;
 use sn_domain::payment::{NewPayment, PaymentStatus, ProviderId};
 use sn_domain::pricing::Quote;
 use sn_store::Db;
+use std::io::Read;
 
 const SHOP: &[u8] = include_bytes!("fixtures/telegram_shop.sql");
 const CHILL_PG: &[u8] = include_bytes!("fixtures/chill_pg.sql");
@@ -391,4 +393,419 @@ async fn копия_бедолаги_перенесённая_ещё_раз_до
     }
     assert_eq!(before, after, "балансы, платежи, связи и клиенты те же");
     assert_eq!(overview(&ctx, anna).await.unwrap().earned, rub(119_000));
+}
+
+const HASH: &str = "$2b$10$abcdefghijklmnopqrstuuOdGq1xQmB0PZ5d4fN4m0wE1gVyZcH3W";
+
+fn stealthnet_copy(credits: bool) -> Vec<u8> {
+    let mut sql = String::new();
+    flate2::read::GzDecoder::new(stealthnet_dump(true).as_slice())
+        .read_to_string(&mut sql)
+        .unwrap();
+    sql += &copy(
+        "system_settings",
+        &["id", "key", "value"],
+        &[&[Some("ss2"), Some("service_name"), Some("Старая панель")]],
+    );
+    sql += &copy(
+        "subscriptions",
+        &[
+            "id",
+            "owner_id",
+            "subscription_index",
+            "tariff_id",
+            "gift_status",
+            "expire_at",
+        ],
+        &[&[
+            Some("s6"),
+            Some("c1"),
+            Some("2"),
+            Some("t1"),
+            Some("GIFT_CODE_ACTIVE"),
+            Some("2026-12-07 09:00:00"),
+        ]],
+    );
+    sql += &copy(
+        "gift_codes",
+        &[
+            "id",
+            "code",
+            "creator_id",
+            "secondary_subscription_id",
+            "status",
+            "expires_at",
+            "created_at",
+        ],
+        &[&[
+            Some("gc1"),
+            Some("ABCD-EFGH-JKLM"),
+            Some("c1"),
+            Some("s6"),
+            Some("ACTIVE"),
+            Some("2026-11-27 09:00:00"),
+            Some("2026-11-10 09:00:00"),
+        ]],
+    );
+    sql += &copy(
+        "admins",
+        &["id", "email", "password_hash", "role"],
+        &[&[
+            Some("a1"),
+            Some("boss@example.com"),
+            Some(HASH),
+            Some("ADMIN"),
+        ]],
+    );
+    sql += &copy(
+        "auto_broadcast_rules",
+        &[
+            "id",
+            "name",
+            "trigger_type",
+            "delay_days",
+            "channel",
+            "message",
+            "enabled",
+        ],
+        &[&[
+            Some("r1"),
+            Some("Скоро конец"),
+            Some("subscription_ending_soon"),
+            Some("3"),
+            Some("telegram"),
+            Some("Подписка кончается"),
+            Some("t"),
+        ]],
+    );
+    sql += &copy(
+        "payments",
+        &[
+            "id",
+            "client_id",
+            "order_id",
+            "amount",
+            "currency",
+            "status",
+            "provider",
+            "external_id",
+            "tariff_id",
+            "tariff_price_option_id",
+            "subscription_id",
+            "created_at",
+            "paid_at",
+        ],
+        &[
+            &[
+                Some("p10"),
+                Some("c1"),
+                Some("contract-10"),
+                Some("199"),
+                Some("rub"),
+                Some("PAID"),
+                Some("lavatop"),
+                Some("lava-10"),
+                Some("t1"),
+                Some("o1"),
+                Some("s1"),
+                Some("2026-11-01 10:00:00"),
+                Some("2026-11-01 10:05:00"),
+            ],
+            &[
+                Some("p11"),
+                Some("c3"),
+                Some("lava-new-11"),
+                Some("199"),
+                Some("rub"),
+                Some("PENDING"),
+                Some("lavatop"),
+                Some("lava-ext-11"),
+                Some("t1"),
+                Some("o1"),
+                None,
+                Some("2026-11-16 13:00:00"),
+                None,
+            ],
+        ],
+    );
+    if credits {
+        sql += &copy(
+            "referral_credits",
+            &[
+                "id",
+                "referrer_id",
+                "payment_id",
+                "amount",
+                "level",
+                "created_at",
+            ],
+            &[
+                &[
+                    Some("rc1"),
+                    Some("c1"),
+                    Some("p9"),
+                    Some("2.5"),
+                    Some("1"),
+                    Some("2026-11-17 08:30:01"),
+                ],
+                &[
+                    Some("rc2"),
+                    Some("c1"),
+                    Some("p6"),
+                    Some("49.75"),
+                    Some("1"),
+                    Some("2026-02-11 09:10:01"),
+                ],
+                &[
+                    Some("rc3"),
+                    Some("c1"),
+                    Some("p4"),
+                    Some("1.25"),
+                    Some("1"),
+                    Some("2026-10-03 10:00:01"),
+                ],
+                &[
+                    Some("rc4"),
+                    Some("c1"),
+                    Some("p7"),
+                    Some("49.75"),
+                    Some("1"),
+                    Some("2026-03-12 10:10:01"),
+                ],
+                &[
+                    Some("rc5"),
+                    Some("c5"),
+                    Some("p9"),
+                    Some("0.5"),
+                    Some("2"),
+                    Some("2026-11-17 08:30:01"),
+                ],
+                &[
+                    Some("rc6"),
+                    Some("c1"),
+                    Some("p404"),
+                    Some("3"),
+                    Some("1"),
+                    Some("2026-11-01 10:00:00"),
+                ],
+            ],
+        );
+    }
+    sql.into_bytes()
+}
+
+fn sorted(mut bonuses: Vec<(ClientId, Money)>) -> Vec<(ClientId, Money)> {
+    bonuses.sort_by_key(|(id, _)| id.0);
+    bonuses
+}
+
+#[tokio::test]
+async fn заработанное_в_старой_stealthnet_видно_после_переноса() {
+    use sn_modules::catalog::referral::overview;
+    let Some(env) = env().await else { return };
+    let admin = owner(&env.services).await;
+    let s = &env.services;
+    let (preview, outcome) = import(&env, &stealthnet_copy(true), Some(admin)).await;
+    assert_eq!(preview.detected, Source::Stealthnet);
+    assert_eq!(preview.counts.referral_credits, 3);
+    assert_eq!(outcome.counts.referral_credits, 3);
+    let skipped = |code: &str| {
+        preview
+            .skipped
+            .iter()
+            .find(|x| x.code == code)
+            .map_or(0, |x| x.count)
+    };
+    assert_eq!(
+        skipped("referral_credits_lost"),
+        1,
+        "пригласившего нет в копии"
+    );
+    assert_eq!(
+        skipped("referral_credits_currency"),
+        2,
+        "оплата звёздами и оплата, которой нет в копии"
+    );
+
+    let anna = client_of(&env, 1001).await;
+    let blocked = client_of(&env, 1002).await;
+    let gleb = client_of(&env, 1006).await;
+    let ctx = s.module_context();
+    let view = overview(&ctx, anna).await.unwrap();
+    assert_eq!(
+        view.earned,
+        rub(5_225),
+        "2,50 + 49,75 ₽ из старой панели, долларовое начисление в рублёвое «Заработано» не входит"
+    );
+    assert_eq!(
+        view.balance,
+        rub(0),
+        "старая панель клала бонусы на общий баланс, он перенесён на основной"
+    );
+
+    let mut conn = s.store().conn().await.unwrap();
+    let totals = conn.referrals().totals(anna, Currency::Rub).await.unwrap();
+    assert_eq!((totals.earned, totals.imported), (rub(5_225), rub(5_225)));
+    let invited = conn
+        .referrals()
+        .invited(anna, Currency::Rub, PageRequest::new(None, None))
+        .await
+        .unwrap();
+    let bonuses: Vec<(ClientId, Money)> = invited
+        .items
+        .iter()
+        .map(|i| (i.client_id, i.bonus))
+        .collect();
+    assert_eq!(
+        sorted(bonuses),
+        sorted(vec![(blocked, rub(4_975)), (gleb, rub(250))])
+    );
+    drop(conn);
+    assert_eq!(
+        scalar(
+            s,
+            "SELECT count(*) FROM legacy_referral_credits WHERE currency = 'USD' AND amount_minor = 125"
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        scalar(
+            s,
+            &format!(
+                "SELECT count(*) FROM legacy_referral_credits WHERE source = 'stealthnet' \
+                 AND referrer_id = {} AND referral_id = {} AND level = 1 AND amount_minor = 250",
+                anna.0, gleb.0
+            )
+        )
+        .await,
+        1
+    );
+}
+
+const UNTOUCHED: &[(&str, &[&str])] = &[
+    ("clients", &[]),
+    ("client_identities", &[]),
+    ("balance_entries", &[]),
+    ("orders", &[]),
+    ("payments", &[]),
+    ("subscriptions", &["updated_at"]),
+    ("referral_links", &[]),
+    ("referral_credits", &[]),
+    ("referral_withdrawals", &[]),
+    ("settings", &[]),
+    ("admins", &[]),
+    ("gifts", &[]),
+    ("auto_broadcasts", &[]),
+    ("legacy_invoices", &["run_id"]),
+];
+
+async fn untouched(env: &Env) -> Vec<(&'static str, Vec<String>)> {
+    let mut conn = env.services.store().conn().await.unwrap();
+    let mut out = Vec::new();
+    for (table, volatile) in UNTOUCHED {
+        let minus: String = volatile.iter().map(|c| format!(" - '{c}'")).collect();
+        let rows: Vec<String> = sqlx::query_scalar(&format!(
+            "SELECT (to_jsonb(t){minus})::text FROM {table} t ORDER BY 1"
+        ))
+        .fetch_all(conn.conn())
+        .await
+        .unwrap();
+        out.push((*table, rows));
+    }
+    out
+}
+
+#[tokio::test]
+async fn копия_stealthnet_перенесённая_ещё_раз_добавляет_только_начисления() {
+    use sn_modules::catalog::referral::{overview, settle};
+    let Some(env) = env().await else { return };
+    seed_stealthnet_remna(&env.remna);
+    let admin = owner(&env.services).await;
+    let s = &env.services;
+    let (_, first) = import(&env, &stealthnet_copy(false), Some(admin)).await;
+    assert_eq!(first.counts.referral_credits, 0);
+    assert!(first.counts.subscriptions > 0);
+    assert_eq!(
+        (
+            first.counts.admins,
+            first.counts.gifts,
+            first.counts.withdrawals,
+            first.counts.auto_rules
+        ),
+        (1, 1, 1, 1)
+    );
+    assert_eq!(s.settings().brand_name, "Старая панель");
+    assert_eq!(
+        scalar(
+            s,
+            "SELECT count(*) FROM legacy_invoices WHERE provider = 'lava' AND recurring"
+        )
+        .await,
+        2,
+        "договор Lava.top и свежий неоплаченный счёт"
+    );
+    let anna = client_of(&env, 1001).await;
+    let gleb = client_of(&env, 1006).await;
+    let ctx = s.module_context();
+    assert_eq!(overview(&ctx, anna).await.unwrap().earned, rub(0));
+
+    live_payment(&env, gleb.0).await;
+    let report = settle(&ctx, 1000).await.unwrap();
+    assert_eq!(
+        report.payments, 1,
+        "новая оплата приглашённого после переезда"
+    );
+    let earned_here = scalar(
+        s,
+        &format!(
+            "SELECT COALESCE(sum(amount_minor), 0) FROM referral_credits WHERE referrer_id = {}",
+            anna.0
+        ),
+    )
+    .await;
+    assert!(earned_here > 0);
+
+    let before = untouched(&env).await;
+    assert!(
+        before.iter().all(|(_, rows)| !rows.is_empty()),
+        "{before:?}"
+    );
+    let (preview, again) = import(&env, &stealthnet_copy(true), Some(admin)).await;
+    assert_eq!(preview.counts.referral_credits, 3);
+    assert_eq!(again.counts.referral_credits, 3);
+    assert_eq!(again.created, 0);
+    assert_eq!(again.counts.payments, 0);
+    assert_eq!(again.counts.referrals, 0);
+    assert_eq!(
+        (
+            again.counts.admins,
+            again.counts.gifts,
+            again.counts.withdrawals,
+            again.counts.auto_rules
+        ),
+        (0, 0, 0, 0)
+    );
+    let after = untouched(&env).await;
+    assert_eq!(
+        before, after,
+        "балансы, платежи, подписки, связи, настройки, админы, подарки, выводы и счета Lava.top те же"
+    );
+    assert_eq!(
+        overview(&ctx, anna).await.unwrap().earned,
+        rub(5_225 + earned_here),
+        "перенесённое прибавилось к заработанному в новой панели"
+    );
+    let mut conn = s.store().conn().await.unwrap();
+    let totals = conn.referrals().totals(anna, Currency::Rub).await.unwrap();
+    assert_eq!(totals.imported, rub(5_225));
+    drop(conn);
+
+    let (_, third) = import(&env, &stealthnet_copy(true), Some(admin)).await;
+    assert_eq!(third.counts.referral_credits, 0, "повтор не задваивает");
+    assert_eq!(
+        scalar(s, "SELECT count(*) FROM legacy_referral_credits").await,
+        3
+    );
+    assert_eq!(untouched(&env).await, after);
 }

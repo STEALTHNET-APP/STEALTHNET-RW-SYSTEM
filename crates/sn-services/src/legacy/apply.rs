@@ -1404,6 +1404,7 @@ impl<'a> Applier<'a> {
                 .map(|(c, ..)| i32::try_from(c.level).unwrap_or(1))
                 .collect();
             let amounts: Vec<i64> = chunk.iter().map(|(c, ..)| c.amount_minor).collect();
+            let currencies: Vec<&str> = chunk.iter().map(|(c, ..)| c.currency.code()).collect();
             let earned: Vec<Option<DateTime<Utc>>> = chunk
                 .iter()
                 .map(|(c, ..)| c.earned_at.or(legacy.dumped_at))
@@ -1412,9 +1413,9 @@ impl<'a> Applier<'a> {
             let added = sqlx::query(
                 "INSERT INTO legacy_referral_credits \
                  (source, old_id, referrer_id, referral_id, level, amount_minor, currency, earned_at, run_id) \
-                 SELECT $1, o, r, f, l, a, $7, COALESCE(e, now()), $9 \
-                 FROM unnest($2::text[], $3::bigint[], $4::bigint[], $5::int[], $6::bigint[], $8::timestamptz[]) \
-                 AS t(o, r, f, l, a, e) ON CONFLICT (source, old_id) DO NOTHING",
+                 SELECT $1, o, r, f, l, a, c, COALESCE(e, now()), $9 \
+                 FROM unnest($2::text[], $3::bigint[], $4::bigint[], $5::int[], $6::bigint[], $7::text[], $8::timestamptz[]) \
+                 AS t(o, r, f, l, a, c, e) ON CONFLICT (source, old_id) DO NOTHING",
             )
             .bind(self.source().as_str())
             .bind(&old)
@@ -1422,7 +1423,7 @@ impl<'a> Applier<'a> {
             .bind(&referrals)
             .bind(&levels)
             .bind(&amounts)
-            .bind(legacy.currency.code())
+            .bind(&currencies)
             .bind(&earned)
             .bind(self.run_id)
             .execute(conn.conn())

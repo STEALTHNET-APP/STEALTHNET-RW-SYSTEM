@@ -721,6 +721,7 @@ fn referral_credits(dump: &Dump, legacy: &mut Legacy, kept: &HashSet<String>) {
                 .filter(|l| *l >= 1)
                 .unwrap_or(1),
             amount_minor: amount,
+            currency: legacy.currency,
             earned_at: row.time("created_at"),
         });
     }
