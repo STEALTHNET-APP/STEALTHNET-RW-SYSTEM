@@ -871,3 +871,226 @@ fn было_и_стало_собираются_из_подробностей() {
         "Клиенты: просмотр, Деньги"
     );
 }
+
+fn shown(action: &str, details: Value) -> HashMap<String, (Option<String>, String)> {
+    fields_of(
+        &Names::default(),
+        action,
+        details.as_object().cloned().unwrap(),
+    )
+    .into_iter()
+    .map(|f| (f.key, (f.label, f.value)))
+    .collect()
+}
+
+fn pair(label: &str, value: &str) -> (Option<String>, String) {
+    (Some(label.into()), value.into())
+}
+
+#[test]
+fn номера_в_списках_не_похожи_на_количество() {
+    let deleted = shown(
+        "client.deleted",
+        json!({ "ended_subscriptions": [41], "identities": 2, "canceled_payments": [9123, 9124], "canceled_orders": [], "bulk": true }),
+    );
+    assert_eq!(
+        deleted["ended_subscriptions"],
+        pair("Закончены подписки", "№41")
+    );
+    assert_eq!(
+        deleted["canceled_payments"],
+        pair("Отменены счета", "№9123, №9124")
+    );
+    assert_eq!(deleted["identities"], pair("Удалено способов входа", "2"));
+    assert_eq!(
+        deleted["bulk"],
+        pair("Удалён вместе с другими отмеченными", "да")
+    );
+    assert!(!deleted.contains_key("canceled_orders"));
+
+    let blocked = shown(
+        "client.block",
+        json!({ "reason": "Спам", "changed": true, "canceled_payments": [9123], "canceled_orders": [77, 78], "kept_autorenew_payments": [9125] }),
+    );
+    assert_eq!(
+        blocked["canceled_payments"],
+        pair("Отменены счета", "№9123")
+    );
+    assert_eq!(
+        blocked["canceled_orders"],
+        pair("Отменены заказы", "№77, №78")
+    );
+    assert_eq!(
+        blocked["kept_autorenew_payments"],
+        pair("Сохранены автосписания", "№9125")
+    );
+
+    let replaced = shown(
+        "order.replaced",
+        json!({ "replaced_by": 80, "promo": "SALE", "canceled_payments": [9126] }),
+    );
+    assert_eq!(
+        replaced["canceled_payments"],
+        pair("Отменены счета", "№9126")
+    );
+    assert_eq!(replaced["replaced_by"], pair("Заменён счётом №", "80"));
+
+    let tickets = shown(
+        "ticket.bulk_closed",
+        json!({ "count": 2, "tickets": [12, 15], "waiting_days": 7 }),
+    );
+    assert_eq!(tickets["tickets"], pair("Обращения", "№12, №15"));
+    assert_eq!(tickets["count"], pair("Количество", "2"));
+
+    let closed = shown(
+        "subscription.block_access",
+        json!({ "reason": "Спам", "disabled": [3, 4], "missing": [5], "failed": [6], "autorenew_paused": [3] }),
+    );
+    assert_eq!(closed["disabled"], pair("Выключены подписки", "№3, №4"));
+    assert_eq!(closed["missing"], pair("Нет в Remnawave", "№5"));
+    assert_eq!(closed["failed"], pair("Не удалось выключить", "№6"));
+    assert_eq!(
+        closed["autorenew_paused"],
+        pair("Приостановлено автопродление", "№3")
+    );
+
+    let opened = shown(
+        "subscription.restore_access",
+        json!({ "enabled": [3], "expired": [4], "missing": [5], "failed": [6], "autorenew_resumed": [3] }),
+    );
+    assert_eq!(opened["enabled"], pair("Включены подписки", "№3"));
+    assert_eq!(opened["expired"], pair("Срок уже истёк", "№4"));
+    assert_eq!(opened["missing"], pair("Нет в Remnawave", "№5"));
+    assert_eq!(opened["failed"], pair("Не удалось включить", "№6"));
+    assert_eq!(
+        opened["autorenew_resumed"],
+        pair("Возобновлено автопродление", "№3")
+    );
+
+    assert_eq!(
+        shown("ext_module.retry", json!({ "module": "crm", "failed": 5 }))["failed"],
+        pair("Не удалось", "5")
+    );
+    assert_eq!(
+        shown("client.block", json!({ "canceled_orders": 3 }))["canceled_orders"],
+        pair("Отменены заказы", "3")
+    );
+    assert_eq!(
+        shown("tariff.promotion_created", json!({ "enabled": true }))["enabled"],
+        pair("Включено", "да")
+    );
+    assert_eq!(
+        shown("contest.created", json!({ "winners": 3 }))["winners"],
+        pair("Победителей", "3")
+    );
+    assert_eq!(
+        shown("contest.drawn", json!({ "entries": 40, "winners": 3 }))["winners"],
+        pair("Победителей", "3")
+    );
+    assert_eq!(
+        shown("squad.update", json!({ "inbounds": 2 }))["inbounds"],
+        pair("Подключений", "2")
+    );
+    assert_eq!(
+        shown("client.merged_into", json!({ "into": 7, "identities": 1 }))["identities"],
+        pair("Удалено способов входа", "1")
+    );
+    assert_eq!(
+        shown(
+            "settings.connect_apps",
+            json!({ "apps": { "ios": ["Happ"] } })
+        )["apps"]
+            .0,
+        Some("Приложения".into())
+    );
+    assert_eq!(
+        shown("settings.connect_apps_import", json!({ "apps": 7 }))["apps"],
+        pair("Приложений", "7")
+    );
+}
+
+#[tokio::test]
+async fn старые_записи_со_списками_номеров_показываются_по_новому() {
+    let Some((db, services)) = setup().await else {
+        return;
+    };
+    let owner = admin(&services, "owner@studio.example", AdminRole::Owner).await;
+    let gone = client(&services, 7_700_001, "gone_client").await;
+    let id = row(
+        &services,
+        base(),
+        ("admin", Some(owner)),
+        "client.deleted",
+        Some(("client", gone)),
+        json!({ "ended_subscriptions": [41, 42], "identities": 1, "canceled_payments": [9123], "canceled_orders": [] }),
+    )
+    .await;
+    let item = services.audit_journal().entry(id).await.unwrap();
+    let fields: Vec<(Option<String>, String)> = item
+        .fields
+        .iter()
+        .map(|f| (f.label.clone(), f.value.clone()))
+        .collect();
+    assert!(
+        fields.contains(&pair("Закончены подписки", "№41, №42")),
+        "{fields:?}"
+    );
+    assert!(
+        fields.contains(&pair("Отменены счета", "№9123")),
+        "{fields:?}"
+    );
+    assert!(
+        fields.contains(&pair("Удалено способов входа", "1")),
+        "{fields:?}"
+    );
+    assert_eq!(fields.len(), 3, "{fields:?}");
+    let replaced = row(
+        &services,
+        base() + Duration::minutes(1),
+        ("client", Some(gone)),
+        "order.replaced",
+        None,
+        json!({ "replaced_by": 9123, "promo": "SALE" }),
+    )
+    .await;
+    row(
+        &services,
+        base() + Duration::minutes(2),
+        ("admin", Some(owner)),
+        "client.block",
+        Some(("client", gone)),
+        json!({ "reason": "Спам", "canceled_payments": [9124] }),
+    )
+    .await;
+    for q in ["№9123", "9123", "№ 9123"] {
+        let found = all(
+            &services,
+            JournalQuery {
+                q: Some(q.into()),
+                ..JournalQuery::default()
+            },
+        )
+        .await;
+        assert_eq!(ids(&found), vec![replaced, id], "{q}");
+    }
+    assert_eq!(
+        filter_of(&JournalQuery {
+            q: Some("№9123".into()),
+            ..JournalQuery::default()
+        })
+        .unwrap()
+        .search,
+        Some(AuditSearch::Text {
+            pattern: like_pattern("9123"),
+            actions: Vec::new(),
+        })
+    );
+    assert!(
+        filter_of(&JournalQuery {
+            q: Some("№12".into()),
+            ..JournalQuery::default()
+        })
+        .is_err()
+    );
+    db.cleanup().await;
+}

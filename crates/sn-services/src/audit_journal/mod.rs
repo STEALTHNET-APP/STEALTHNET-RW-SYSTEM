@@ -212,6 +212,11 @@ fn valid_code(code: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.')
 }
 
+fn search_text(raw: &str) -> &str {
+    let text = raw.trim();
+    text.strip_prefix('№').map_or(text, str::trim_start)
+}
+
 pub fn filter_of(query: &JournalQuery) -> ServiceResult<AuditFilter> {
     let actor = query
         .actor
@@ -248,7 +253,12 @@ pub fn filter_of(query: &JournalQuery) -> ServiceResult<AuditFilter> {
             "Начало периода должно быть раньше конца",
         ));
     }
-    let search = match query.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
+    let search = match query
+        .q
+        .as_deref()
+        .map(search_text)
+        .filter(|q| !q.is_empty())
+    {
         None => None,
         Some(q) if q.chars().count() < SEARCH_MIN => {
             return Err(rejected(
@@ -389,6 +399,22 @@ fn text_of(names: &Names, key: &str, value: &Value) -> String {
     }
 }
 
+fn numbers_of(names: &Names, key: &str, value: &Value) -> String {
+    match value {
+        Value::Array(items) if !items.is_empty() => {
+            let parts: Vec<String> = items
+                .iter()
+                .map(|item| match item.as_i64() {
+                    Some(number) => format!("№{number}"),
+                    None => text_of(names, key, item),
+                })
+                .collect();
+            clip(&parts.join(", "))
+        }
+        _ => text_of(names, key, value),
+    }
+}
+
 fn label_of(action: &str, key: &str) -> String {
     labels::field_label_in(action, key).map_or_else(|| key.to_string(), str::to_string)
 }
@@ -506,7 +532,11 @@ fn fields_of(names: &Names, action: &str, rest: Map<String, Value>) -> Vec<Field
         .filter(|(key, value)| !empty(key, value))
         .map(|(key, value)| FieldView {
             label: labels::field_label_in(action, &key).map(str::to_string),
-            value: text_of(names, &key, &value),
+            value: if labels::numbered(action, &key) {
+                numbers_of(names, &key, &value)
+            } else {
+                text_of(names, &key, &value)
+            },
             key,
         })
         .collect()
@@ -1012,7 +1042,7 @@ impl<'a> AuditJournalOps<'a> {
         let mut from = query.cursor.as_deref().map(parse_cursor).transpose()?;
         let limit = query.limit.unwrap_or(PAGE_SIZE).clamp(1, PAGE_MAX);
         let needle = match &filter.search {
-            Some(AuditSearch::Text { .. }) => query.q.as_deref().map(|q| fold(q.trim())),
+            Some(AuditSearch::Text { .. }) => query.q.as_deref().map(|q| fold(search_text(q))),
             _ => None,
         };
         let mut conn = self.services.store().conn().await?;

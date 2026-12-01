@@ -1349,7 +1349,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("remark", "Название"),
     ("squad", "Сквад"),
     ("inbound", "Подключение"),
-    ("inbounds", "Подключения"),
+    ("inbounds", "Подключений"),
     ("city", "Город"),
     ("remna_user_id", "Пользователь Remnawave №"),
     ("remna_username", "Пользователь Remnawave"),
@@ -1362,7 +1362,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("total", "Всего"),
     ("failed", "Не удалось"),
     ("stopped", "Остановлено"),
-    ("winners", "Победители"),
+    ("winners", "Победителей"),
     ("prize", "Приз"),
     ("entries", "Участников"),
     ("max_uses", "Лимит использований"),
@@ -1375,10 +1375,10 @@ const FIELDS: &[(&str, &str)] = &[
     ("via", "Через"),
     ("ip", "Адрес"),
     ("one_time", "Одноразовый"),
-    ("canceled_payments", "Отменено счетов"),
-    ("canceled_orders", "Отменено заказов"),
-    ("ended_subscriptions", "Закончено подписок"),
-    ("identities", "Способы входа"),
+    ("canceled_payments", "Отменены счета"),
+    ("canceled_orders", "Отменены заказы"),
+    ("ended_subscriptions", "Закончены подписки"),
+    ("identities", "Удалено способов входа"),
     ("password_removed", "Пароль для сайта снят"),
     ("recalculated", "Пересчитан"),
     ("notified", "Клиенту сообщили"),
@@ -1398,7 +1398,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("icons", "Значков"),
     ("count", "Количество"),
     ("waiting_days", "Ждали ответа дольше, дней"),
-    ("tickets", "Номера обращений"),
+    ("tickets", "Обращения"),
     ("telegram", "Telegram"),
     ("telegram_id", "ID в Telegram"),
     ("closed_client", "Закрытый пустой аккаунт"),
@@ -1461,7 +1461,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("before", "Было"),
     ("previous_status", "Прежний статус"),
     ("cleared", "Очищено"),
-    ("kept_autorenew_payments", "Сохранено автосписаний"),
+    ("kept_autorenew_payments", "Сохранены автосписания"),
     ("panel_user_missing", "Пользователя нет в Remnawave"),
     ("panel", "Remnawave"),
     ("reference", "Основание"),
@@ -1549,6 +1549,57 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
     ("settings.miniapp", "order", "Изменён порядок блоков"),
     ("settings.miniapp", "hidden", "Скрытые блоки"),
     ("settings.miniapp", "standard", "Стандартный вид"),
+    ("settings.connect_apps", "apps", "Приложения"),
+    (
+        "subscription.block_access",
+        "disabled",
+        "Выключены подписки",
+    ),
+    ("subscription.block_access", "missing", "Нет в Remnawave"),
+    (
+        "subscription.block_access",
+        "failed",
+        "Не удалось выключить",
+    ),
+    (
+        "subscription.block_access",
+        "autorenew_paused",
+        "Приостановлено автопродление",
+    ),
+    (
+        "subscription.restore_access",
+        "enabled",
+        "Включены подписки",
+    ),
+    ("subscription.restore_access", "expired", "Срок уже истёк"),
+    ("subscription.restore_access", "missing", "Нет в Remnawave"),
+    (
+        "subscription.restore_access",
+        "failed",
+        "Не удалось включить",
+    ),
+    (
+        "subscription.restore_access",
+        "autorenew_resumed",
+        "Возобновлено автопродление",
+    ),
+];
+
+const NUMBERED: &[(&str, &str)] = &[
+    ("", "ended_subscriptions"),
+    ("", "canceled_payments"),
+    ("", "canceled_orders"),
+    ("", "kept_autorenew_payments"),
+    ("", "tickets"),
+    ("subscription.block_access", "disabled"),
+    ("subscription.block_access", "missing"),
+    ("subscription.block_access", "failed"),
+    ("subscription.block_access", "autorenew_paused"),
+    ("subscription.restore_access", "enabled"),
+    ("subscription.restore_access", "expired"),
+    ("subscription.restore_access", "missing"),
+    ("subscription.restore_access", "failed"),
+    ("subscription.restore_access", "autorenew_resumed"),
 ];
 
 const VALUES: &[(&str, &str, &str)] = &[
@@ -1627,6 +1678,12 @@ pub fn field_label_in(action: &str, key: &str) -> Option<&'static str> {
         .find(|(a, k, _)| *a == action && *k == key)
         .map(|(_, _, label)| *label)
         .or_else(|| field_label(key))
+}
+
+pub fn numbered(action: &str, key: &str) -> bool {
+    NUMBERED
+        .iter()
+        .any(|(a, k)| *k == key && (a.is_empty() || *a == action))
 }
 
 pub fn value_label(key: &str, value: &str) -> Option<&'static str> {

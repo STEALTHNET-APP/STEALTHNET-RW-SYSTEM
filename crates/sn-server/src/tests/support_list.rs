@@ -411,8 +411,8 @@ async fn отмеченные_обращения_закрываются_одно
     );
     assert!(
         fields.contains(&(
-            "Номера обращений".into(),
-            format!("{}, {}", tickets[0], tickets[1])
+            "Обращения".into(),
+            format!("№{}, №{}", tickets[0], tickets[1])
         )),
         "{fields:?}"
     );
