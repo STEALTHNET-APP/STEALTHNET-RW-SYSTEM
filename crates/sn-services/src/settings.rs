@@ -28,6 +28,7 @@ use sn_domain::settings::{
     TRIAL_NAME_MAX, TRIAL_VARIANTS_MAX, TopUpSettings, TrialSettings, TrialVariant, keys,
     secret_keys,
 };
+use sn_domain::username_template::{NameExample, TEMPLATE_MAX, UsernameTemplate};
 use sn_modules::catalog::antibot::{AntibotSettings, captcha};
 use sn_modules::{ModuleConfig, ModuleView};
 use sn_payments::providers::STARS_TOKEN_FIELD;
@@ -55,6 +56,7 @@ pub const SECRETS_AGAIN: &str = "settings.secrets_again";
 pub const FIELD_FORBIDDEN: &str = "settings.field_forbidden";
 pub const TOPUP_BONUS_LIMIT: i64 = 100_000_000;
 pub const INBOX_TRACE_DAYS: i64 = 30;
+pub const USERNAME_TEMPLATE_INVALID: &str = "settings.username_template_invalid";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ProviderSettings {
@@ -115,6 +117,11 @@ pub async fn load_core(db: &mut impl Db) -> ServiceResult<CoreSettings> {
             keys::REMNA_UTC_OFFSET => {
                 if let Some(minutes) = parse::<i32>(&key, value) {
                     settings.remna_utc_offset_minutes = minutes;
+                }
+            }
+            keys::REMNA_USERNAME_TEMPLATE => {
+                if let Some(template) = parse::<UsernameTemplate>(&key, value) {
+                    settings.username_template = template;
                 }
             }
             keys::AUTORENEW => {
@@ -1432,6 +1439,25 @@ impl std::fmt::Debug for GuardUpdate {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UsernameTemplateView {
+    pub template: String,
+    pub max: usize,
+    pub examples: Vec<NameExample>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct UsernameTemplateUpdate {
+    #[serde(default)]
+    pub template: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UsernamePreview {
+    pub error: Option<String>,
+    pub examples: Vec<NameExample>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct RemnaUpdate {
     #[serde(default)]
@@ -2037,6 +2063,63 @@ impl<'a> SettingsOps<'a> {
         tx.commit().await?;
         self.saved().await?;
         Ok(self.multi_subscriptions())
+    }
+
+    pub fn username_template(&self) -> UsernameTemplateView {
+        let template = self.services.settings().username_template.clone();
+        UsernameTemplateView {
+            examples: template.examples(),
+            template: template.into(),
+            max: TEMPLATE_MAX,
+        }
+    }
+
+    pub fn preview_username_template(&self, raw: &str) -> UsernamePreview {
+        match UsernameTemplate::parse(raw) {
+            Ok(template) => UsernamePreview {
+                error: None,
+                examples: template.examples(),
+            },
+            Err(error) => UsernamePreview {
+                error: Some(error),
+                examples: Vec::new(),
+            },
+        }
+    }
+
+    pub async fn update_username_template(
+        &self,
+        update: &UsernameTemplateUpdate,
+        admin: AdminId,
+    ) -> ServiceResult<UsernameTemplateView> {
+        let next = UsernameTemplate::parse(&update.template)
+            .map_err(|reason| ServiceError::rejected(USERNAME_TEMPLATE_INVALID, reason))?;
+        let current = self.services.settings().username_template.clone();
+        if next == current {
+            return Ok(self.username_template());
+        }
+        let mut tx = self.services.store().begin().await?;
+        if next.is_empty() {
+            tx.settings().delete(keys::REMNA_USERNAME_TEMPLATE).await?;
+        } else {
+            tx.settings()
+                .set_as(keys::REMNA_USERNAME_TEMPLATE, &next, Some(admin))
+                .await?;
+        }
+        tx.audit()
+            .record(&Actor::Admin(admin).audit(
+                "settings.username_template",
+                "settings",
+                None,
+                serde_json::json!({
+                    "from": { "template": current.as_str() },
+                    "to": { "template": next.as_str() },
+                }),
+            ))
+            .await?;
+        tx.commit().await?;
+        self.saved().await?;
+        Ok(self.username_template())
     }
 
     pub fn autorenew(&self) -> AutoRenewSettings {

@@ -9,6 +9,7 @@ use crate::money::{Currency, Money};
 use crate::payment::providers;
 use crate::pricing::TopUpLimits;
 use crate::traffic::TrafficPolicy;
+use crate::username_template::UsernameTemplate;
 use chrono::{DateTime, FixedOffset, Offset, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -591,6 +592,8 @@ pub struct CoreSettings {
     #[serde(default)]
     pub support_mode: SupportMode,
     pub remna_utc_offset_minutes: i32,
+    #[serde(default)]
+    pub username_template: UsernameTemplate,
     pub autorenew: AutoRenewSettings,
     pub trial: TrialSettings,
     pub topup: TopUpSettings,
@@ -818,6 +821,7 @@ impl Default for CoreSettings {
             support_url: None,
             support_mode: SupportMode::Tickets,
             remna_utc_offset_minutes: 0,
+            username_template: UsernameTemplate::default(),
             autorenew: AutoRenewSettings::default(),
             trial: TrialSettings::default(),
             topup: TopUpSettings::default_for(Currency::Usd),
@@ -907,6 +911,7 @@ pub mod keys {
     pub const REMNA_URL: &str = "remnawave.url";
     pub const REMNA_GUARD: &str = "remnawave.guard";
     pub const REMNA_UTC_OFFSET: &str = "remnawave.utc_offset_minutes";
+    pub const REMNA_USERNAME_TEMPLATE: &str = "remnawave.username_template";
     pub const AUTORENEW: &str = "billing.autorenew";
     pub const TRIAL: &str = "billing.trial";
     pub const TOPUP: &str = "billing.topup";

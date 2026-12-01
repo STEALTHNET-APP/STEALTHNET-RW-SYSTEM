@@ -681,7 +681,8 @@ fn settings_place(action: &str) -> Option<TargetView> {
         | "settings.connect_apps_import"
         | "settings.remnawave"
         | "settings.remnawave_subscription"
-        | "settings.remnawave_webhook_secret" => ("Remnawave", "/admin/settings/remnawave"),
+        | "settings.remnawave_webhook_secret"
+        | "settings.username_template" => ("Remnawave", "/admin/settings/remnawave"),
         "mail.letters" => ("Письма", "/admin/settings/mail/letters"),
         _ => return None,
     };

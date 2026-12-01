@@ -23,9 +23,10 @@ use sn_domain::plan::{
 };
 use sn_domain::subscription::{
     AutoRenewState, ExtraTraffic, NameSource, RemnaLink, Subscription, SubscriptionKind, TRIAL_TAG,
-    remna_description, remna_name, remna_name_base, remna_spare_name, remna_username,
+    remna_description, remna_name, remna_spare_name, remna_username,
 };
 use sn_domain::tariff::TariffSnapshot;
+use sn_domain::username_template::UsernameTemplate;
 use sn_modules::ModuleError;
 use sn_remnawave::{
     CreateUserRequest, RemnaError, RemnaUser, RemnawaveApi, UpdateUserRequest, UserStatus,
@@ -421,7 +422,11 @@ fn name_reserved_elsewhere(err: &StoreError) -> bool {
     err.constraint() == Some(USERNAME_KEY)
 }
 
-pub(crate) async fn name_base(db: &mut impl Db, client_id: ClientId) -> Result<String, StoreError> {
+pub(crate) async fn name_base(
+    db: &mut impl Db,
+    client_id: ClientId,
+    template: &UsernameTemplate,
+) -> Result<String, StoreError> {
     let identities = db.clients().identities(client_id).await?;
     let telegram = identities.iter().find(|i| i.kind == IdentityKind::Telegram);
     let telegram_username = telegram
@@ -431,7 +436,7 @@ pub(crate) async fn name_base(db: &mut impl Db, client_id: ClientId) -> Result<S
         .iter()
         .find(|i| i.kind == IdentityKind::Email)
         .map(|i| i.value.as_str());
-    Ok(remna_name_base(&NameSource {
+    Ok(template.name_base(&NameSource {
         telegram_username,
         email,
         telegram_id: telegram.and_then(|i| i.value.parse().ok()),
@@ -1720,7 +1725,8 @@ impl<'a> Fulfillment<'a> {
                 autorenew,
             })
             .await?;
-        let base = name_base(&mut tx, order.client_id).await?;
+        let template = self.services.settings().username_template.clone();
+        let base = name_base(&mut tx, order.client_id, &template).await?;
         let ordinal = tx
             .subscriptions()
             .ordinal(order.client_id, Some(created.id))
@@ -1750,7 +1756,8 @@ impl<'a> Fulfillment<'a> {
         subscription: &Subscription,
     ) -> Result<String, Halt> {
         let mut conn = self.services.store().conn().await?;
-        let base = name_base(&mut conn, subscription.client_id).await?;
+        let template = self.services.settings().username_template.clone();
+        let base = name_base(&mut conn, subscription.client_id, &template).await?;
         let ordinal = conn
             .subscriptions()
             .ordinal(subscription.client_id, Some(subscription.id))

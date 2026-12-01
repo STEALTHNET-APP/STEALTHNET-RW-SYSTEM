@@ -22,7 +22,7 @@ use sn_services::maintenance::MaintenanceUpdate;
 use sn_services::settings::{
     BotUpdate, CoreUpdate, ModuleConfigUpdate, ModuleConfigView, PaymentsUpdate, ProviderDetails,
     ProviderUpdate, RemnaCheck, RemnaCheckRequest, RemnaUpdate, SubscriptionSettingsUpdate,
-    WebhookSecret,
+    UsernamePreview, UsernameTemplateUpdate, WebhookSecret,
 };
 
 pub fn routes() -> Router<AppState> {
@@ -49,6 +49,10 @@ pub fn routes() -> Router<AppState> {
         .route("/settings/remnawave/webhook-secret", post(webhook_secret))
         .route("/settings/remnawave/page-configs", get(page_configs))
         .route("/settings/remnawave/webhook-env", get(webhook_env))
+        .route(
+            "/settings/username_template/preview",
+            post(preview_username_template),
+        )
         .route("/payments/providers", get(providers))
         .route(
             "/payments/providers/{id}",
@@ -84,6 +88,7 @@ async fn read(
         "languages" => json(&ops.languages())?,
         "remnawave" => json(&ops.remnawave().await?)?,
         "subscription" => json(&ops.subscription_settings().await?)?,
+        "username_template" => json(&ops.username_template())?,
         "bot" => json(&ops.bot().await?)?,
         "site" => json(&state.services.branding().site())?,
         "proxy" => json(&state.services.egress_ops().view().await?)?,
@@ -142,6 +147,10 @@ async fn write(
         )?,
         "subscription" => json(
             &ops.update_subscription_settings(&decode::<SubscriptionSettingsUpdate>(body)?, by)
+                .await?,
+        )?,
+        "username_template" => json(
+            &ops.update_username_template(&decode::<UsernameTemplateUpdate>(body)?, by)
                 .await?,
         )?,
         "bot" => json(&ops.update_bot(&decode::<BotUpdate>(body)?, by).await?)?,
@@ -345,6 +354,20 @@ async fn webhook_env(
     admin.require_session()?;
     Ok(Json(
         serde_json::json!({ "env": state.services.settings_ops().webhook_env_full() }),
+    ))
+}
+
+async fn preview_username_template(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<UsernameTemplateUpdate>,
+) -> ApiResult<Json<UsernamePreview>> {
+    admin.require(Permission::Settings)?;
+    Ok(Json(
+        state
+            .services
+            .settings_ops()
+            .preview_username_template(&body.template),
     ))
 }
 

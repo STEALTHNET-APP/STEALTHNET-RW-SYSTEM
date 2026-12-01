@@ -774,6 +774,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         "Создан секрет уведомлений Remnawave",
         Area::Settings,
     ),
+    a(
+        "settings.username_template",
+        "Изменён шаблон имени пользователя в Remnawave",
+        Area::Settings,
+    ),
     a("mail.letters", "Изменены письма клиентам", Area::Settings),
     a(
         "modules.toggle",
@@ -1426,6 +1431,7 @@ const FIELDS: &[(&str, &str)] = &[
 ];
 
 const ACTION_FIELDS: &[(&str, &str, &str)] = &[
+    ("settings.username_template", "template", "Шаблон имени"),
     ("tariff.promotion_created", "percent", "Скидка, %"),
     ("tariff.promotion_updated", "percent", "Скидка, %"),
     ("tariff.promotion_enabled", "percent", "Скидка, %"),

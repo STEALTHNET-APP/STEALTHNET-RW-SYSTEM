@@ -4,6 +4,7 @@ import { NBSP, timeHM } from '../../lib/format';
 import '../form.css';
 import { Switch } from '../ui';
 import { ConnectAppsEditor, appsProblem, fullApps, sameApps, type Apps, type AppsView } from './ConnectApps';
+import { NAMES_PATH, NO_NAMES, RemnaNames, useNamesPreview, type NamesView } from './RemnaNames';
 import { SettingsLayout } from './SettingsLayout';
 import { SYNC_PATH } from './SettingsRemnaSync';
 import { Link } from 'react-router';
@@ -96,6 +97,7 @@ type Work = {
   mode: Connect['mode'];
   look: string;
   apps: Apps;
+  names: string;
 };
 
 type Loaded = {
@@ -105,6 +107,7 @@ type Loaded = {
   connect: Connect;
   configs: PageConfig[];
   apps: AppsView | null;
+  names: NamesView;
 };
 
 function workFrom(data: Loaded): Work {
@@ -129,6 +132,7 @@ function workFrom(data: Loaded): Work {
     mode: data.connect.mode,
     look: data.connect.page_config ?? data.configs[0]?.uuid ?? '',
     apps: fullApps(data.apps?.apps),
+    names: data.names.template,
   };
 }
 
@@ -211,9 +215,10 @@ export function SettingsRemna() {
 
   const load = useCallback(async () => {
     try {
-      const [remna, connect] = await Promise.all([
+      const [remna, connect, names] = await Promise.all([
         api<RemnaView>('/api/admin/settings/remnawave'),
         api<Connect>('/api/admin/settings/connect'),
+        api<NamesView>(NAMES_PATH),
       ]);
       const linked = !!remna.url && remna.token_set;
       const [check, sub, configs, apps] = await Promise.all([
@@ -222,7 +227,7 @@ export function SettingsRemna() {
         linked ? api<PageConfig[]>('/api/admin/settings/remnawave/page-configs').catch(() => [] as PageConfig[]) : Promise.resolve([] as PageConfig[]),
         api<AppsView>('/api/admin/settings/connect-apps').catch(() => null),
       ]);
-      const loaded = { remna, check, sub, connect, configs, apps };
+      const loaded = { remna, check, sub, connect, configs, apps, names };
       setData(loaded);
       setWork(workFrom(loaded));
       setLoads((n) => n + 1);
@@ -240,6 +245,7 @@ export function SettingsRemna() {
   }, [load]);
 
   const base = useMemo(() => (data ? workFrom(data) : null), [data]);
+  const names = useNamesPreview(work?.names ?? '', data?.names ?? NO_NAMES);
 
   if (loadError) {
     return (
@@ -272,11 +278,13 @@ export function SettingsRemna() {
   const connectChanged = work.mode !== base.mode;
   const appsChanged = !!data.apps && !sameApps(work.apps, base.apps);
   const appsIssue = appsChanged ? appsProblem(work.apps) : null;
-  const dirty = remChanged || devChanged || linkChanged || connectChanged || appsChanged;
+  const namesChanged = work.names.trim() !== base.names;
+  const namesBad = namesChanged && !names.pending && !!names.preview.error;
+  const dirty = remChanged || devChanged || linkChanged || connectChanged || appsChanged || namesChanged;
   const addrBad = noAddr;
   const remBad = work.remOn && REMARKS.some(([key]) => !work.rem[key].trim());
   const limBad = work.devOn && limitBad(work.devLimit);
-  const invalid = addrBad || remBad || limBad || guardBad || !!appsIssue;
+  const invalid = addrBad || remBad || limBad || guardBad || !!appsIssue || namesBad;
   const blocked = (!linkOk || subMissing) && (remChanged || devChanged) && !linkChanged;
 
   let statusText: string;
@@ -344,6 +352,9 @@ export function SettingsRemna() {
     setBusy(true);
     setSaveError(null);
     try {
+      if (namesChanged) {
+        await api(NAMES_PATH, { method: 'PUT', body: { template: work.names.trim() } });
+      }
       if (linkChanged) {
         const body: Record<string, unknown> = { url: work.addr.trim() };
         if (work.token && work.token.trim()) {
@@ -482,7 +493,9 @@ export function SettingsRemna() {
         ? 'Заполните пустые поля'
         : appsIssue
           ? appsIssue
-          : 'Исправьте лимит устройств'
+          : namesBad
+            ? 'Исправьте шаблон имени'
+            : 'Исправьте лимит устройств'
       : saveError
         ? saveError
         : dirty
@@ -756,6 +769,8 @@ export function SettingsRemna() {
           </div>
         </section>
       ) : null}
+
+      <RemnaNames value={work.names} saved={data.names} preview={names.preview} pending={names.pending} onChange={(value) => edit({ names: value })} />
 
       <section id="devices" aria-labelledby="dv-h" className="sec">
         <div className="sec-head">

@@ -88,6 +88,7 @@ mod support_role;
 mod telegram_link;
 mod telegram_webhook;
 mod tribute;
+mod username_template;
 mod utm;
 mod wata;
 

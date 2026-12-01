@@ -1,0 +1,40 @@
+.rn-only {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+.rn-examples {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px 20px;
+  margin: 0;
+}
+
+.rn-examples dt {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.rn-examples dd {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+
+.rn-fallback {
+  display: block;
+  color: var(--ink-2);
+}
+
+@media (max-width: 640px) {
+  .rn-examples {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 2px;
+  }
+
+  .rn-examples dd {
+    margin-bottom: 8px;
+  }
+}

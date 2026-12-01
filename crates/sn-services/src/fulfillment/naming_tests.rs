@@ -1,5 +1,6 @@
 use super::*;
 use crate::checkout::testkit::*;
+use crate::settings::{USERNAME_TEMPLATE_INVALID, UsernameTemplateUpdate};
 use sn_domain::client::{Locale, NewIdentity, RegistrationSource, TelegramProfile};
 use sn_domain::ids::RemnaUserId;
 use sn_domain::settings::{MultiSubscriptions, keys};
@@ -226,5 +227,162 @@ async fn уже_выданные_подписки_не_переименовыв�
         "продление не трогает имя"
     );
     assert_eq!(renewed.remna.map(|l| l.username), Some(legacy));
+    kit.db.cleanup().await;
+}
+
+async fn set_template(kit: &Kit, raw: &str) -> ServiceResult<String> {
+    let owner = kit
+        .services
+        .auth()
+        .upsert_owner("owner@example.com", "очень-надёжный-пароль")
+        .await
+        .unwrap()
+        .0;
+    let view = kit
+        .services
+        .settings_ops()
+        .update_username_template(
+            &UsernameTemplateUpdate {
+                template: raw.into(),
+            },
+            owner,
+        )
+        .await?;
+    kit.services.set_remna(Some(kit.remna.clone()));
+    Ok(view.template)
+}
+
+async fn telegram_only(kit: &Kit, telegram_id: i64) -> ClientId {
+    let profile = TelegramProfile {
+        id: telegram_id,
+        username: None,
+        first_name: Some("Анна".into()),
+        last_name: None,
+        language_code: Some("ru".into()),
+        is_premium: false,
+    };
+    kit.services
+        .clients()
+        .ensure_telegram(&profile, RegistrationSource::Bot, None)
+        .await
+        .unwrap()
+        .0
+        .id
+}
+
+#[tokio::test]
+async fn имя_по_шаблону_у_второй_подписки_номер() {
+    let Some(kit) = kit().await else { return };
+    set_multi(&kit, true).await;
+    assert_eq!(
+        set_template(&kit, " ID_{telegram_id} ").await.unwrap(),
+        "ID_{telegram_id}"
+    );
+    let client_id = client(&kit.services, 5_093_118_308).await;
+    let tariff = standard(&kit.services).await;
+    let mut names = Vec::new();
+    for _ in 0..2 {
+        names.push(name_of(&kit, client_id, &tariff).await);
+    }
+    assert_eq!(names, ["ID_5093118308", "ID_5093118308_2"]);
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn без_значения_для_шаблона_имя_по_прежнему_правилу() {
+    let Some(kit) = kit().await else { return };
+    set_template(&kit, "USER_{telegram_username}")
+        .await
+        .unwrap();
+    let tariff = standard(&kit.services).await;
+    let with_nick = client(&kit.services, 309).await;
+    assert_eq!(name_of(&kit, with_nick, &tariff).await, "USER_user309");
+    let no_nick = telegram_only(&kit, 5_000_000_310).await;
+    assert_eq!(name_of(&kit, no_nick, &tariff).await, "tg5000000310");
+    set_template(&kit, "ID_{telegram_id}").await.unwrap();
+    let site = email_client(&kit, "Anna.K@mail.ru").await;
+    assert_eq!(name_of(&kit, site, &tariff).await, "anna_k");
+    let nobody = bare_client(&kit).await;
+    assert_eq!(
+        name_of(&kit, nobody, &tariff).await,
+        format!("id{}", nobody.0)
+    );
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn шаблон_действует_только_на_новые_подписки() {
+    let Some(kit) = kit().await else { return };
+    let tariff = standard(&kit.services).await;
+    let before = client(&kit.services, 311).await;
+    let subscription = provision(&kit, before, &tariff, 30).await;
+    assert_eq!(remna_user(&kit, &subscription).await.username, "user311");
+    set_template(&kit, "sn-{client_id}").await.unwrap();
+    let renewed = provision(&kit, before, &tariff, 30).await;
+    assert_eq!(renewed.id, subscription.id);
+    assert_eq!(remna_user(&kit, &renewed).await.username, "user311");
+    assert_eq!(
+        renewed.remna.map(|link| link.username).as_deref(),
+        Some("user311")
+    );
+    let after = client(&kit.services, 312).await;
+    assert_eq!(
+        name_of(&kit, after, &tariff).await,
+        format!("sn-{}", after.0)
+    );
+    assert_eq!(set_template(&kit, "").await.unwrap(), "");
+    let again = client(&kit.services, 313).await;
+    assert_eq!(name_of(&kit, again, &tariff).await, "user313");
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn имя_по_шаблону_занятое_чужим_заменяется_следующим() {
+    let Some(kit) = kit().await else { return };
+    set_template(&kit, "ID_{telegram_id}").await.unwrap();
+    let client_id = client(&kit.services, 314).await;
+    let tariff = standard(&kit.services).await;
+    let mut stranger = sample_user(800, "ID_314");
+    stranger.description = Some("чужой".into());
+    kit.remna.insert_user(stranger);
+    assert_eq!(name_of(&kit, client_id, &tariff).await, "ID_314_2");
+    assert_eq!(
+        kit.remna
+            .user(RemnaUserId(800))
+            .unwrap()
+            .description
+            .as_deref(),
+        Some("чужой")
+    );
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn неверный_шаблон_не_сохраняется_и_прежний_остаётся() {
+    let Some(kit) = kit().await else { return };
+    set_template(&kit, "ID_{telegram_id}").await.unwrap();
+    for (raw, message) in [
+        ("ID {telegram_id}", "Пробелы нельзя"),
+        ("ID_{telegram}", "Подстановки {telegram} нет"),
+        ("vpn", "Добавьте подстановку"),
+    ] {
+        match set_template(&kit, raw).await {
+            Err(ServiceError::Rejected {
+                code,
+                message: text,
+            }) => {
+                assert_eq!(code, USERNAME_TEMPLATE_INVALID);
+                assert!(text.starts_with(message), "{raw} → {text}");
+            }
+            other => panic!("{raw} → {other:?}"),
+        }
+    }
+    assert_eq!(
+        kit.services.settings_ops().username_template().template,
+        "ID_{telegram_id}"
+    );
+    let client_id = client(&kit.services, 315).await;
+    let tariff = standard(&kit.services).await;
+    assert_eq!(name_of(&kit, client_id, &tariff).await, "ID_315");
     kit.db.cleanup().await;
 }

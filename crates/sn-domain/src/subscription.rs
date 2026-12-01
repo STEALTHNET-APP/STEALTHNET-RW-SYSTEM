@@ -253,7 +253,7 @@ pub struct NameSource<'a> {
     pub client_id: ClientId,
 }
 
-fn name_part(raw: &str) -> String {
+pub(crate) fn name_part(raw: &str) -> String {
     let mut out = String::new();
     for ch in raw.trim().trim_start_matches('@').chars() {
         let next = match ch {
