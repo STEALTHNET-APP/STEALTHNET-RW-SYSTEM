@@ -38,6 +38,7 @@ mod antibot;
 mod api_keys;
 mod app_links;
 mod client_access;
+mod client_rebind;
 mod digest;
 mod email_change;
 mod email_link;

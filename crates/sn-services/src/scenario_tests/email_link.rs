@@ -312,7 +312,7 @@ async fn чужую_и_подтверждённую_почту_без_кода_�
     );
     services
         .clients()
-        .set_email(client, "boss@example.com", Actor::Admin(admin))
+        .set_email(client, "boss@example.com", None, Actor::Admin(admin))
         .await
         .unwrap();
     assert!(!auth.email_state(client).await.unwrap().without_code);
@@ -590,7 +590,7 @@ async fn администратор_подтверждает_и_меняет_п�
         .unwrap();
     services
         .clients()
-        .set_email(client, "boss@example.com", Actor::Admin(admin))
+        .set_email(client, "boss@example.com", None, Actor::Admin(admin))
         .await
         .unwrap();
     assert!(

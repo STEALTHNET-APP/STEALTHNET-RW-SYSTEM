@@ -2,6 +2,8 @@ use crate::Actor;
 use crate::clients::ClientOps;
 use crate::email_change::masked_email;
 use crate::error::{ServiceError, ServiceResult};
+use crate::login_admin::{EMAIL_MOVED_AUDIT, LoginOwner, lock_pair, login_owner};
+use crate::telegram_link::{close_empty, is_empty};
 use serde::Serialize;
 use sn_domain::client::{Identity, IdentityKind, NewIdentity, normalize_identity};
 use sn_domain::ids::ClientId;
@@ -24,10 +26,13 @@ pub enum EmailSet {
     Saved {
         email: String,
         previous: Option<String>,
+        from_client: Option<ClientId>,
+        closed_client: Option<ClientId>,
+        password_moved: bool,
         revoked_sessions: u64,
     },
     Taken {
-        client_id: ClientId,
+        owner: Box<LoginOwner>,
     },
 }
 
@@ -80,15 +85,30 @@ impl<'a> ClientOps<'a> {
         &self,
         id: ClientId,
         raw: &str,
+        from: Option<ClientId>,
         actor: Actor,
     ) -> ServiceResult<EmailSet> {
         let email = normalize_identity(IdentityKind::Email, raw)?;
         let mut tx = self.services.store().begin().await?;
-        tx.clients().lock(id).await?;
-        if let Some(owner) = owner_of(&mut tx, &email).await?
-            && owner != id
+        let found = owner_of(&mut tx, &email).await?;
+        let other = found.filter(|owner| *owner != id);
+        let mut source = lock_pair(&mut tx, id, other).await?;
+        let now_owner = owner_of(&mut tx, &email).await?;
+        if now_owner != found {
+            match now_owner.filter(|owner| *owner != id) {
+                Some(owner) => {
+                    tx.rollback().await?;
+                    return self.taken(owner).await;
+                }
+                None => source = None,
+            }
+        }
+        if let Some(owner) = &source
+            && from != Some(owner.id)
         {
-            return Ok(EmailSet::Taken { client_id: owner });
+            let owner = owner.id;
+            tx.rollback().await?;
+            return self.taken(owner).await;
         }
         let current: Vec<Identity> = tx
             .clients()
@@ -103,23 +123,53 @@ impl<'a> ClientOps<'a> {
                 "У клиента уже указана эта почта",
             ));
         }
+        let closes = match &source {
+            Some(owner) => is_empty(&mut tx, owner, IdentityKind::Email).await?,
+            None => false,
+        };
         sqlx::query("DELETE FROM client_identities WHERE client_id = $1 AND kind = 'email'")
             .bind(id.0)
             .execute(tx.conn())
             .await?;
+        let mut password_moved = false;
+        let mut revoked_there = 0;
+        if let Some(owner) = &source {
+            sqlx::query(
+                "DELETE FROM client_identities WHERE client_id = $1 AND kind = 'email' AND value = $2",
+            )
+            .bind(owner.id.0)
+            .bind(&email)
+            .execute(tx.conn())
+            .await?;
+            password_moved = sqlx::query(
+                "UPDATE client_passwords SET client_id = $1 WHERE client_id = $2 \
+                 AND NOT EXISTS (SELECT 1 FROM client_passwords WHERE client_id = $1)",
+            )
+            .bind(id.0)
+            .bind(owner.id.0)
+            .execute(tx.conn())
+            .await?
+            .rows_affected()
+                > 0;
+            sqlx::query("DELETE FROM client_passwords WHERE client_id = $1")
+                .bind(owner.id.0)
+                .execute(tx.conn())
+                .await?;
+            cancel_codes(&mut tx, owner.id, std::slice::from_ref(&email)).await?;
+            revoked_there = tx
+                .sessions()
+                .revoke_client_channel(owner.id, SessionChannel::Cabinet)
+                .await?;
+        }
         if !tx
             .clients()
             .add_identity_if_free(id, &NewIdentity::new(IdentityKind::Email, &email, true)?)
             .await?
         {
-            let owner = owner_of(&mut tx, &email).await?;
-            return match owner {
-                Some(owner) if owner != id => Ok(EmailSet::Taken { client_id: owner }),
-                _ => Err(ServiceError::rejected(
-                    EMAIL_TAKEN,
-                    "Эта почта уже указана у другого клиента",
-                )),
-            };
+            return Err(ServiceError::rejected(
+                EMAIL_TAKEN,
+                "Эта почта уже указана у другого клиента",
+            ));
         }
         if current
             .iter()
@@ -134,6 +184,28 @@ impl<'a> ClientOps<'a> {
             .sessions()
             .revoke_client_channel(id, SessionChannel::Cabinet)
             .await?;
+        let mut closed = None;
+        if let Some(owner) = &source {
+            if closes {
+                close_empty(&mut tx, owner.id, id, actor).await?;
+                closed = Some(owner.id);
+            } else {
+                tx.audit()
+                    .record(&actor.audit(
+                        EMAIL_MOVED_AUDIT,
+                        "client",
+                        Some(owner.id.0),
+                        serde_json::json!({
+                            "email": email,
+                            "to_client": id.0,
+                            "password_moved": password_moved,
+                            "revoked_sessions": revoked_there,
+                        }),
+                    ))
+                    .await?;
+                notify(&mut tx, owner.id, TEMPLATE_EMAIL_REMOVED, &email).await?;
+            }
+        }
         tx.audit()
             .record(&actor.audit(
                 EMAIL_SET_AUDIT,
@@ -142,6 +214,9 @@ impl<'a> ClientOps<'a> {
                 serde_json::json!({
                     "email": email,
                     "previous": addresses.first(),
+                    "from_client": source.as_ref().map(|o| o.id.0),
+                    "closed_client": closed.map(|c| c.0),
+                    "password_moved": password_moved,
                     "revoked_sessions": revoked,
                 }),
             ))
@@ -165,7 +240,16 @@ impl<'a> ClientOps<'a> {
         Ok(EmailSet::Saved {
             email,
             previous: addresses.into_iter().next(),
+            from_client: source.map(|o| o.id),
+            closed_client: closed,
+            password_moved,
             revoked_sessions: revoked,
+        })
+    }
+
+    async fn taken(&self, owner: ClientId) -> ServiceResult<EmailSet> {
+        Ok(EmailSet::Taken {
+            owner: Box::new(login_owner(self.services, owner, IdentityKind::Email).await?),
         })
     }
 

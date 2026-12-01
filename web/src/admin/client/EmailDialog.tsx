@@ -1,11 +1,22 @@
 import { useId, useState } from 'react';
-import { Link } from 'react-router';
 import { api, ApiError } from '../../lib/api';
 import { Dialog } from './dialogs';
+import { OwnerCard } from './OwnerCard';
+import { ownerOf, type LoginOwner } from './loginOwner';
 import type { Identity } from './types';
 import './email.css';
 
-type Saved = { email: string; previous: string | null };
+type Saved = { email: string; previous: string | null; from_client: number | null; closed_client: number | null; password_moved: boolean };
+
+function doneText(saved: Saved): string {
+  if (saved.closed_client) {
+    return `Почта ${saved.email} перенесена, пустой аккаунт №${saved.closed_client} закрыт`;
+  }
+  if (saved.from_client) {
+    return `Почта ${saved.email} перенесена от клиента №${saved.from_client}${saved.password_moved ? ' вместе с паролем' : ''}`;
+  }
+  return saved.previous ? `Почта изменена на ${saved.email}` : `Почта ${saved.email} указана и подтверждена`;
+}
 
 function failText(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
@@ -28,35 +39,42 @@ export function EmailRow({ email, editable, onEdit }: { email: Identity | undefi
   );
 }
 
-type Props = { clientId: number; current: Identity | undefined; onClose: () => void; onDone: (text: string) => void };
+type Props = {
+  clientId: number;
+  current: Identity | undefined;
+  canMove: boolean;
+  clientName: string;
+  onClose: () => void;
+  onDone: (text: string) => void;
+};
 
-export function EmailDialog({ clientId, current, onClose, onDone }: Props) {
+export function EmailDialog({ clientId, current, canMove, clientName, onClose, onDone }: Props) {
   const email = current?.value ?? null;
   const unconfirmed = !!current && !current.verified;
   const [removing, setRemoving] = useState(false);
   const [value, setValue] = useState(email ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [taken, setTaken] = useState<number | null>(null);
+  const [owner, setOwner] = useState<LoginOwner | null>(null);
   const fieldId = useId();
   const address = value.trim();
   const ready = address.includes('@') && (unconfirmed || address.toLowerCase() !== (email ?? '').toLowerCase());
 
-  const save = async () => {
+  const save = async (from?: number) => {
     if (!ready || busy) {
       return;
     }
     setBusy(true);
     setError(null);
-    setTaken(null);
     try {
-      const saved = await api<Saved>(`/api/admin/clients/${clientId}/email`, { method: 'PUT', body: { email: address } });
-      onDone(saved.previous ? `Почта изменена на ${saved.email}` : `Почта ${saved.email} указана и подтверждена`);
+      const saved = await api<Saved>(`/api/admin/clients/${clientId}/email`, { method: 'PUT', body: from ? { email: address, from } : { email: address } });
+      onDone(doneText(saved));
     } catch (err) {
-      const owner = err instanceof ApiError && err.code === 'client.email_taken' ? err.details.client_id : null;
-      if (typeof owner === 'number') {
-        setTaken(owner);
+      const found = err instanceof ApiError && err.code === 'client.email_taken' ? ownerOf(err.details) : null;
+      if (found) {
+        setOwner(found);
       } else {
+        setOwner(null);
         setError(failText(err, 'Почта не сохранилась'));
       }
       setBusy(false);
@@ -80,6 +98,37 @@ export function EmailDialog({ clientId, current, onClose, onDone }: Props) {
       {error}
     </p>
   ) : null;
+
+  if (owner) {
+    return (
+      <Dialog title="Почта уже у другого клиента" busy={busy} onClose={onClose} wide>
+        <p className="lo-note">
+          Почта <b>{address}</b> сейчас указана в этом аккаунте:
+        </p>
+        <OwnerCard owner={owner} kind="email" target={clientName} onOpen={onClose} />
+        {canMove ? null : <p className="lo-note lo-warn">Перенести почту можно с правом «Клиенты: изменения».</p>}
+        {errorLine}
+        <div className="dialog-actions">
+          {canMove ? (
+            <button type="button" className="btn-main btn" onClick={() => void save(owner.client_id)} disabled={busy}>
+              {busy ? 'Переносим…' : 'Перенести сюда'}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="btn-line hov"
+            onClick={() => {
+              setOwner(null);
+              setError(null);
+            }}
+            disabled={busy}
+          >
+            Назад
+          </button>
+        </div>
+      </Dialog>
+    );
+  }
 
   if (removing && email) {
     return (
@@ -134,25 +183,16 @@ export function EmailDialog({ clientId, current, onClose, onDone }: Props) {
           value={value}
           onChange={(event) => {
             setValue(event.target.value);
-            setTaken(null);
+            setError(null);
           }}
-          aria-invalid={taken !== null}
           disabled={busy}
           autoFocus
         />
       </form>
-      {taken !== null ? (
-        <p className="err" role="alert">
-          Эта почта уже указана у другого клиента.{' '}
-          <Link to={`/admin/clients/${taken}`} className="em-link" onClick={onClose}>
-            Открыть карточку
-          </Link>
-        </p>
-      ) : null}
       {errorLine}
       <div className="dialog-actions">
         <button type="button" className="btn-main btn" onClick={() => void save()} disabled={busy || !ready}>
-          {busy ? 'Сохраняем…' : 'Сохранить'}
+          {busy ? 'Проверяем…' : 'Сохранить'}
         </button>
         <button type="button" className="btn-line hov" onClick={onClose} disabled={busy}>
           Отменить

@@ -24,7 +24,7 @@ pub const TEMPLATE_LINKED: &str = "telegram_linked";
 pub const LINKED_AUDIT: &str = "client.telegram_linked";
 pub const MERGED_AUDIT: &str = "client.merged_into";
 
-const LEFT_BEHIND: [&str; 14] = [
+const LEFT_BEHIND: [&str; 15] = [
     "client_identities",
     "client_sessions",
     "client_login_requests",
@@ -39,6 +39,7 @@ const LEFT_BEHIND: [&str; 14] = [
     "oauth_requests",
     "site_signups",
     "app_links",
+    "client_bots",
 ];
 pub const EXPIRED: &str = "telegram_link.expired";
 pub const TAKEN: &str = "telegram_link.taken";
@@ -192,12 +193,16 @@ async fn request(db: &mut impl Db, code: &str, lock: &str) -> ServiceResult<Opti
     .await?)
 }
 
-async fn is_empty(db: &mut impl Db, client: &Client) -> ServiceResult<bool> {
+pub(crate) async fn is_empty(
+    db: &mut impl Db,
+    client: &Client,
+    login: IdentityKind,
+) -> ServiceResult<bool> {
     if client.is_blocked() {
         return Ok(false);
     }
     let identities = db.clients().identities(client.id).await?;
-    if identities.iter().any(|i| i.kind != IdentityKind::Telegram) {
+    if identities.iter().any(|i| i.kind != login) {
         return Ok(false);
     }
     let pending: bool = sqlx::query_scalar(
@@ -219,7 +224,9 @@ async fn is_empty(db: &mut impl Db, client: &Client) -> ServiceResult<bool> {
     .fetch_all(db.conn())
     .await?;
     for (table, query) in checks {
-        if LEFT_BEHIND.contains(&table.as_str()) {
+        if LEFT_BEHIND.contains(&table.as_str())
+            || (login == IdentityKind::Email && table == "client_passwords")
+        {
             continue;
         }
         let used: bool = if table == "client_balances" {
@@ -242,7 +249,12 @@ async fn is_empty(db: &mut impl Db, client: &Client) -> ServiceResult<bool> {
     Ok(true)
 }
 
-async fn close_empty(tx: &mut Tx, empty: ClientId, into: ClientId) -> ServiceResult<()> {
+pub(crate) async fn close_empty(
+    tx: &mut Tx,
+    empty: ClientId,
+    into: ClientId,
+    actor: Actor,
+) -> ServiceResult<()> {
     let identities = tx.clients().delete_identities(empty).await?;
     sqlx::query("DELETE FROM client_balances WHERE client_id = $1 AND amount_minor = 0")
         .bind(empty.0)
@@ -257,7 +269,7 @@ async fn close_empty(tx: &mut Tx, empty: ClientId, into: ClientId) -> ServiceRes
         .execute(tx.conn())
         .await?;
     tx.audit()
-        .record(&Actor::Client(into).audit(
+        .record(&actor.audit(
             MERGED_AUDIT,
             "client",
             Some(empty.0),
@@ -509,7 +521,7 @@ impl<'a> TelegramLinks<'a> {
             return Ok(TelegramLinkPrompt::Linked);
         }
         let closes_empty = match &owner {
-            Some(owner) if is_empty(&mut conn, owner).await? => true,
+            Some(owner) if is_empty(&mut conn, owner, IdentityKind::Telegram).await? => true,
             Some(_) => return Err(taken()),
             None => false,
         };
@@ -587,7 +599,7 @@ impl<'a> TelegramLinks<'a> {
         }
         let empty = match &owner {
             Some(other) if !mine => {
-                if !is_empty(&mut tx, other).await? {
+                if !is_empty(&mut tx, other, IdentityKind::Telegram).await? {
                     return Err(taken());
                 }
                 Some(other.id)
@@ -610,7 +622,7 @@ impl<'a> TelegramLinks<'a> {
             }
             self.check_email(&identities)?;
             if let Some(empty) = empty {
-                close_empty(&mut tx, empty, client_id).await?;
+                close_empty(&mut tx, empty, client_id, Actor::Client(client_id)).await?;
             }
             if !tx
                 .clients()

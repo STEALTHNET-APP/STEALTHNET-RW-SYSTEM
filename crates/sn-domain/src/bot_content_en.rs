@@ -631,6 +631,9 @@ pub fn default(key: &str) -> Option<&'static str> {
         "notify.email_removed" => {
             "An administrator removed the email {email} from your account, so you can no longer sign in to the website with it. If you didn't ask for this, contact support right away."
         }
+        "notify.telegram_set" => {
+            "An administrator linked this Telegram account to your account: the bot and the mini app now open it. If you didn't ask for this, contact support right away."
+        }
         "notify.password_issued" => {
             "An administrator issued you a temporary password for the website. Set your own password when you first sign in with it. If you didn't ask for a new password, contact support right away."
         }

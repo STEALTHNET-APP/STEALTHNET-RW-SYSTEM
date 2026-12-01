@@ -462,6 +462,7 @@ async fn без_мини_приложения_и_писем_бот_привяз�
         .set_email(
             client(&services).await.id,
             "boss@example.com",
+            None,
             sn_services::Actor::Admin(admin),
         )
         .await

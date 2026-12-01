@@ -36,7 +36,7 @@ const SOURCE_ORDER: i32 = 4;
 
 const REPEATED_EVENTS: &str = "('payment_paid', 'payment_refunded', 'order_fulfilled', \
      'subscription_created', 'subscription_renewed', 'tariff_changed', \
-     'client_blocked', 'client_unblocked')";
+     'client_blocked', 'client_unblocked', 'client_telegram_linked')";
 
 fn feed_sql(money: bool) -> String {
     let payment_audit = if money {

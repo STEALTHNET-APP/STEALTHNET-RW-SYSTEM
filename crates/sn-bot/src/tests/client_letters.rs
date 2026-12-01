@@ -666,3 +666,102 @@ async fn новая_ссылка_после_переноса_приходит_п
     assert!(sent_to_telegram(&server).await.is_empty());
     db.cleanup().await;
 }
+
+async fn queued(services: &Services, template: &str) -> Vec<(ClientId, serde_json::Value)> {
+    let mut conn = services.store().conn().await.unwrap();
+    let rows: Vec<(i64, serde_json::Value)> = sqlx::query_as(
+        "SELECT (payload ->> 'client_id')::bigint, payload -> 'params' FROM jobs \
+         WHERE payload ->> 'template' = $1 ORDER BY id",
+    )
+    .bind(template)
+    .fetch_all(conn.conn())
+    .await
+    .unwrap();
+    rows.into_iter()
+        .map(|(client, params)| (ClientId(client), params))
+        .collect()
+}
+
+#[tokio::test]
+async fn перенос_telegram_администратором_приходит_в_бот_и_письмами_обоим() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    site_on(&services).await;
+    handle_update(&ctx, text_update(1, 611, "/start")).await;
+    let source = client_of(&services, 611).await.unwrap().id;
+    let target = email_client(&services, "alex@example.com").await;
+    let admin = sn_services::Actor::Admin(owner(&services).await);
+    services
+        .clients()
+        .set_email(source, "olga@example.com", None, admin)
+        .await
+        .unwrap();
+    let (port, letters) = fake_smtp().await;
+    mail_on(&services, port, serde_json::json!({})).await;
+    let before = sent(&server).await.len();
+    services
+        .clients()
+        .set_telegram(target, "611", Some(source), admin)
+        .await
+        .unwrap();
+    let handler = handler_for(&server);
+    let set = queued(&services, notify::templates::TELEGRAM_SET).await;
+    assert_eq!(set.len(), 1);
+    assert_eq!(set[0].0, target);
+    let removed = queued(&services, notify::templates::TELEGRAM_REMOVED).await;
+    assert_eq!(removed.len(), 1);
+    assert_eq!(removed[0].0, source);
+    for (client, template, params) in [
+        (set[0].0, notify::templates::TELEGRAM_SET, set[0].1.clone()),
+        (
+            removed[0].0,
+            notify::templates::TELEGRAM_REMOVED,
+            removed[0].1.clone(),
+        ),
+    ] {
+        assert_eq!(
+            notify(&services, &handler, client, template, params).await,
+            JobResult::Done
+        );
+    }
+    let messages = sent(&server).await;
+    assert_eq!(messages.len(), before + 1);
+    let message = messages.last().unwrap();
+    assert_eq!(message["chat_id"], 611);
+    assert_eq!(
+        message["text"],
+        "Через поддержку к вашему аккаунту привязан этот Telegram: бот и мини-приложение теперь открывают его. Если вы об этом не просили, сразу напишите в поддержку."
+    );
+    assert_eq!(
+        message["reply_markup"]["inline_keyboard"][0][0]["callback_data"],
+        "sup"
+    );
+    let mail = letters.lock().unwrap().clone();
+    assert_eq!(mail.len(), 2, "{mail:?}");
+    let linked = mail
+        .iter()
+        .find(|l| l.contains("alex@example.com"))
+        .unwrap();
+    assert_eq!(subject_of(linked), "Привязан вход через Telegram");
+    assert!(
+        decoded(linked).contains("@morozov_a"),
+        "{}",
+        decoded(linked)
+    );
+    let unlinked = mail
+        .iter()
+        .find(|l| l.contains("olga@example.com"))
+        .unwrap();
+    assert_eq!(subject_of(unlinked), "Отвязан вход через Telegram");
+    let text = decoded(unlinked);
+    assert!(
+        text.contains("отвязан вход через Telegram: @morozov_a"),
+        "{text}"
+    );
+    assert!(
+        text.contains("https://vpn.example.com/cabinet/security"),
+        "{text}"
+    );
+    db.cleanup().await;
+}

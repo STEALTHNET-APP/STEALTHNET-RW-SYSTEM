@@ -12,6 +12,7 @@ import { ClientReferrals } from './Referrals';
 import { ModuleCards } from './ModuleCards';
 import { PasswordDialog } from './PasswordDialog';
 import { EmailDialog } from './EmailDialog';
+import { TelegramDialog } from './TelegramDialog';
 import { RefundDialog } from './RefundDialog';
 import { devicesWord, emailOf, liveSubscriptions, nextReset, oauthLogins, personName, seenText, tariffOf, telegramOf } from './model';
 import { RemnaAddDialog, RemnaLinkNote } from './RemnaLink';
@@ -44,7 +45,8 @@ type Dialogs =
   | 'password'
   | 'remna-add'
   | 'remove-days'
-  | 'email';
+  | 'email'
+  | 'telegram';
 type Drop = { device: Device; index: number; subId: number; timer: number };
 type Tone = 'ink2' | 'warn' | 'muted' | 'bad';
 type SheetItem = { key: Dialogs; icon: IconName; label: string };
@@ -379,6 +381,9 @@ export function ClientPhone() {
   }
   if (writable && !blocked && (!sub || card.multi_subscriptions)) {
     sheetItems.push({ key: 'remna-add', icon: 'plus', label: 'Добавить подписку из Remnawave' });
+  }
+  if (loginOk && writable) {
+    sheetItems.push({ key: 'telegram', icon: 'send', label: tg ? 'Изменить Telegram' : 'Указать Telegram' });
   }
   if (loginOk) {
     sheetItems.push({ key: 'email', icon: 'mail', label: email ? 'Изменить почту' : 'Указать почту' });
@@ -1069,6 +1074,24 @@ export function ClientPhone() {
         <EmailDialog
           clientId={clientId}
           current={email}
+          canMove={writable}
+          clientName={name}
+          onClose={() => setDialog('')}
+          onDone={(text) => {
+            setDialog('');
+            show({ kind: 'info', head: text });
+            void loadCard();
+            void loadHistory();
+          }}
+        />
+      ) : null}
+      {dialog === 'telegram' ? (
+        <TelegramDialog
+          clientId={clientId}
+          current={tg}
+          hasOtherLogin={card.identities.some((i) => i.kind !== 'telegram')}
+          hasEmail={!!email}
+          clientName={name}
           onClose={() => setDialog('')}
           onDone={(text) => {
             setDialog('');

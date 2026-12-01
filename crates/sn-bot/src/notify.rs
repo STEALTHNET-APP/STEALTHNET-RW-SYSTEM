@@ -53,6 +53,8 @@ pub mod templates {
     pub const EMAIL_SET: &str = sn_services::email_admin::TEMPLATE_EMAIL_SET;
     pub const TELEGRAM_LINKED: &str = sn_services::telegram_link::TEMPLATE_LINKED;
     pub const EMAIL_REMOVED: &str = sn_services::email_admin::TEMPLATE_EMAIL_REMOVED;
+    pub const TELEGRAM_SET: &str = sn_services::login_admin::TEMPLATE_TELEGRAM_SET;
+    pub const TELEGRAM_REMOVED: &str = sn_services::login_admin::TEMPLATE_TELEGRAM_REMOVED;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -527,6 +529,10 @@ pub fn render(
             ),
             Some(("notify.btn.support", "sup")),
         ),
+        templates::TELEGRAM_SET => (
+            t("notify.telegram_set", &[]),
+            Some(("notify.btn.support", "sup")),
+        ),
         oauth::TEMPLATE_LINKED => (
             t(
                 "notify.oauth_linked",
@@ -719,7 +725,11 @@ impl NotifyHandler {
             .iter()
             .find(|i| i.kind == IdentityKind::Telegram)
             .and_then(|i| i.value.parse::<i64>().ok())
-            .filter(|_| !client.bot_unreachable && template != templates::TELEGRAM_LINKED);
+            .filter(|_| {
+                !client.bot_unreachable
+                    && template != templates::TELEGRAM_LINKED
+                    && template != templates::TELEGRAM_REMOVED
+            });
         let Some(chat_id) = chat else {
             return match identities.iter().find(|i| i.takes_letters()) {
                 Some(email) => mail_notice(services, &email.value, template, params, attempt).await,
@@ -980,8 +990,14 @@ pub fn letter_of(
         ),
         oauth::TEMPLATE_UNLINKED => (LetterId::LoginsUnlinked, Values::new()),
         oauth::TEMPLATE_PASSWORD_ISSUED => (LetterId::PasswordIssued, Values::new()),
-        oauth::TEMPLATE_LINKED | templates::TELEGRAM_LINKED => (
+        oauth::TEMPLATE_LINKED | templates::TELEGRAM_LINKED | templates::TELEGRAM_SET => (
             LetterId::LoginLinked,
+            Values::new()
+                .maybe("provider", raw(params, "provider"))
+                .maybe("account", raw(params, "account")),
+        ),
+        templates::TELEGRAM_REMOVED => (
+            LetterId::LoginUnlinked,
             Values::new()
                 .maybe("provider", raw(params, "provider"))
                 .maybe("account", raw(params, "account")),

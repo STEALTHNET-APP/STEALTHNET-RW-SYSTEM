@@ -37,8 +37,3 @@
   opacity: 0.5;
   cursor: default;
 }
-
-.em-link {
-  color: var(--accent-ink);
-  font-weight: 700;
-}

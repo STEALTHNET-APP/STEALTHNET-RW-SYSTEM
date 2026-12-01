@@ -10,6 +10,7 @@ import type { Subscription } from '../clients/types';
 import { ClientPhone } from './ClientPhone';
 import { BalanceDialog, BlockDialog, ConfirmDialog, GrantDialog, MessageDialog } from './dialogs';
 import { EmailDialog, EmailRow } from './EmailDialog';
+import { TelegramDialog, TelegramRow } from './TelegramDialog';
 import { eventsCount, historyLine } from './history';
 import { PasswordDialog } from './PasswordDialog';
 import { RefundDialog } from './RefundDialog';
@@ -27,7 +28,7 @@ import { ExtendDialog } from './ExtendDialog';
 const FIRST_PAGE = 5;
 const MORE_PAGE = 20;
 
-type Dialogs = '' | 'message' | 'balance-add' | 'balance-edit' | 'block' | 'grant' | 'change' | 'extend' | 'delete-sub' | 'delete-client' | 'reset-2fa' | 'password' | 'email';
+type Dialogs = '' | 'message' | 'balance-add' | 'balance-edit' | 'block' | 'grant' | 'change' | 'extend' | 'delete-sub' | 'delete-client' | 'reset-2fa' | 'password' | 'email' | 'telegram';
 
 function fingerprint(card: ClientCard): string {
   return JSON.stringify(card.subscriptions.map((s) => [s.id, s.tariff_id, s.mirror.expire_at, s.ended_at, s.period_days]));
@@ -514,10 +515,7 @@ function ClientDesktop() {
             <h2 id="prof-h" className="cc-h2" style={{ marginBottom: 6 }}>
               Профиль
             </h2>
-            <div className="cc-prof">
-              <span className="muted">Telegram</span>
-              <span>{tg ? (tg.meta?.username ? `@${tg.meta.username}` : tg.value) : 'нет'}</span>
-            </div>
+            <TelegramRow telegram={tg} editable={loginOk && writable} onEdit={() => setDialog('telegram')} />
             <EmailRow email={email} editable={loginOk} onEdit={() => setDialog('email')} />
             {card.receipt_email ? (
               <div className="cc-prof">
@@ -707,6 +705,24 @@ function ClientDesktop() {
         <EmailDialog
           clientId={clientId}
           current={email}
+          canMove={writable}
+          clientName={name}
+          onClose={() => setDialog('')}
+          onDone={(text) => {
+            setDialog('');
+            setNotice(text);
+            void loadCard();
+            refreshHistory();
+          }}
+        />
+      ) : null}
+      {dialog === 'telegram' ? (
+        <TelegramDialog
+          clientId={clientId}
+          current={tg}
+          hasOtherLogin={card.identities.some((i) => i.kind !== 'telegram')}
+          hasEmail={!!email}
+          clientName={name}
           onClose={() => setDialog('')}
           onDone={(text) => {
             setDialog('');

@@ -129,6 +129,14 @@ function str(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
+function movedTail(details: Record<string, unknown>): string | null {
+  const closed = num(details.closed_client);
+  if (closed) {
+    return `пустой аккаунт №${closed} закрыт`;
+  }
+  return details.password_moved === true ? 'пароль перенесён' : null;
+}
+
 function cut(text: string, max = 90): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
@@ -375,12 +383,43 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
         case 'client.email_set': {
           const email = str(details.email);
           const previous = str(details.previous);
-          const what = email ? (previous ? `Почта изменена администратором на ${email}` : `Почта ${email} указана администратором`) : 'Почта изменена администратором';
-          return { ...base, what, note: previous ? `${actor}, прежняя ${previous}` : actor, sum: '' };
+          const from = num(details.from_client);
+          const what = from
+            ? `Почта ${email ?? ''} перенесена от клиента №${from}`
+            : email
+              ? previous
+                ? `Почта изменена администратором на ${email}`
+                : `Почта ${email} указана администратором`
+              : 'Почта изменена администратором';
+          return { ...base, what, note: [actor, previous ? `прежняя ${previous}` : null, movedTail(details)].filter(Boolean).join(', '), sum: '' };
         }
         case 'client.email_removed': {
           const email = str(details.email);
           return { ...base, what: email ? `Почта ${email} отвязана администратором` : 'Почта отвязана администратором', note: actor, sum: '' };
+        }
+        case 'client.email_moved': {
+          const to = num(details.to_client);
+          return { ...base, what: `Почта ${str(details.email) ?? ''} перенесена к клиенту №${to ?? '?'}`, note: actor, sum: '' };
+        }
+        case 'client.telegram_set': {
+          const telegram = str(details.username) ? `@${str(details.username)}` : str(details.telegram_id);
+          const before = str(details.telegram_id_before);
+          const from = num(details.from_client);
+          const what = from
+            ? `Telegram ${telegram ?? ''} перенесён от клиента №${from}`
+            : before
+              ? `Telegram изменён администратором на ${telegram ?? ''}`
+              : `Telegram ${telegram ?? ''} указан администратором`;
+          return { ...base, what, note: [actor, before ? `прежний ${before}` : null, movedTail(details)].filter(Boolean).join(', '), sum: '' };
+        }
+        case 'client.telegram_removed': {
+          const telegram = str(details.username) ? `@${str(details.username)}` : str(details.telegram_id);
+          return { ...base, what: `Telegram ${telegram ?? ''} отвязан администратором`, note: actor, sum: '' };
+        }
+        case 'client.telegram_moved': {
+          const telegram = str(details.username) ? `@${str(details.username)}` : str(details.telegram_id);
+          const to = num(details.to_client);
+          return { ...base, what: `Telegram ${telegram ?? ''} перенесён к клиенту №${to ?? '?'}`, note: actor, sum: '' };
         }
         case 'subscription.remna_linked': {
           const name = str(details.remna_username);

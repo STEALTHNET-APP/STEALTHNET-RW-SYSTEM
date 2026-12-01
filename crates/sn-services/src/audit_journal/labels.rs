@@ -151,6 +151,26 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Clients,
     ),
     a(
+        "client.email_moved",
+        "Почта перенесена к другому клиенту",
+        Area::Clients,
+    ),
+    a(
+        "client.telegram_set",
+        "Telegram клиента указан администратором",
+        Area::Clients,
+    ),
+    a(
+        "client.telegram_removed",
+        "Telegram клиента отвязан",
+        Area::Clients,
+    ),
+    a(
+        "client.telegram_moved",
+        "Telegram перенесён к другому клиенту",
+        Area::Clients,
+    ),
+    a(
         "client.password_issued",
         "Выдан пароль для сайта",
         Area::Clients,
@@ -197,7 +217,7 @@ pub const ACTIONS: &[ActionLabel] = &[
     ),
     a(
         "client.merged_into",
-        "Пустой аккаунт Telegram закрыт при привязке",
+        "Пустой аккаунт закрыт при переносе входа",
         Area::Clients,
     ),
     a("client.telegram_linked", "Привязан Telegram", Area::Clients),
@@ -1383,6 +1403,9 @@ const FIELDS: &[(&str, &str)] = &[
     ("telegram_id", "ID в Telegram"),
     ("closed_client", "Закрытый пустой аккаунт"),
     ("into", "Присоединён к аккаунту"),
+    ("from_client", "Перенесено от клиента №"),
+    ("to_client", "Перенесено к клиенту №"),
+    ("password_moved", "Пароль для сайта перенесён"),
     ("username", "Имя в Telegram"),
     ("endpoint", "Адрес хранилища"),
     ("bucket", "Бакет"),

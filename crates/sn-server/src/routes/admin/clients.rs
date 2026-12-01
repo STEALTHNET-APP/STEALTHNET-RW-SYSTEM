@@ -14,6 +14,7 @@ use sn_domain::money::Money;
 use sn_domain::subscription::admin_status;
 use sn_services::clients::HistoryPage;
 use sn_services::email_admin::{EMAIL_TAKEN, EmailRemoved, EmailSet};
+use sn_services::login_admin::{LoginOwner, TELEGRAM_TAKEN, TelegramRemoved, TelegramSet};
 use sn_store::{ClientConditions, ClientFilter, ClientListItem};
 
 pub fn routes() -> Router<AppState> {
@@ -35,6 +36,10 @@ pub fn routes() -> Router<AppState> {
         .route("/clients/{id}/totp/reset", post(reset_two_factor))
         .route("/clients/{id}/password", post(issue_password))
         .route("/clients/{id}/email", put(set_email).delete(remove_email))
+        .route(
+            "/clients/{id}/telegram",
+            put(set_telegram).delete(remove_telegram),
+        )
         .route("/subscriptions/{id}", get(subscription))
         .route(
             "/subscriptions/{id}/actions/{action}",
@@ -392,6 +397,29 @@ async fn issue_password(
 #[derive(Deserialize)]
 struct EmailRequest {
     email: String,
+    #[serde(default)]
+    from: Option<i64>,
+}
+
+fn login_taken(code: &str, message: &str, owner: &LoginOwner, money: bool) -> ApiResult<Response> {
+    let mut summary = json(owner)?;
+    if !money && let Some(object) = summary.as_object_mut() {
+        object.remove("balance");
+        object.remove("paid_total");
+        object.remove("payments_count");
+    }
+    Ok((
+        StatusCode::CONFLICT,
+        Json(serde_json::json!({
+            "error": {
+                "code": code,
+                "message": message,
+                "client_id": owner.client_id,
+                "owner": summary,
+            }
+        })),
+    )
+        .into_response())
 }
 
 async fn set_email(
@@ -402,25 +430,88 @@ async fn set_email(
 ) -> ApiResult<Response> {
     admin.require(Permission::ClientsLogin)?;
     admin.require_session()?;
+    if body.from.is_some() {
+        admin.require(Permission::ClientsWrite)?;
+    }
     let result = state
         .services
         .clients()
-        .set_email(ClientId(id), &body.email, admin.actor())
-        .await?;
-    Ok(match result {
-        EmailSet::Taken { client_id } => (
-            StatusCode::CONFLICT,
-            Json(serde_json::json!({
-                "error": {
-                    "code": EMAIL_TAKEN,
-                    "message": "Эта почта уже указана у другого клиента",
-                    "client_id": client_id,
-                }
-            })),
+        .set_email(
+            ClientId(id),
+            &body.email,
+            body.from.map(ClientId),
+            admin.actor(),
         )
-            .into_response(),
-        saved @ EmailSet::Saved { .. } => Json(saved).into_response(),
-    })
+        .await?;
+    match result {
+        EmailSet::Taken { owner } => login_taken(
+            EMAIL_TAKEN,
+            "Эта почта уже указана у другого клиента",
+            &owner,
+            admin.can(Permission::Money),
+        ),
+        saved @ EmailSet::Saved { .. } => Ok(Json(saved).into_response()),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum TelegramValue {
+    Number(i64),
+    Text(String),
+}
+
+#[derive(Deserialize)]
+struct TelegramRequest {
+    telegram_id: TelegramValue,
+    #[serde(default)]
+    from: Option<i64>,
+}
+
+async fn set_telegram(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    ApiJson(body): ApiJson<TelegramRequest>,
+) -> ApiResult<Response> {
+    admin.require(Permission::ClientsWrite)?;
+    admin.require(Permission::ClientsLogin)?;
+    admin.require_session()?;
+    let raw = match body.telegram_id {
+        TelegramValue::Number(number) => number.to_string(),
+        TelegramValue::Text(text) => text,
+    };
+    let result = state
+        .services
+        .clients()
+        .set_telegram(ClientId(id), &raw, body.from.map(ClientId), admin.actor())
+        .await?;
+    match result {
+        TelegramSet::Taken { owner } => login_taken(
+            TELEGRAM_TAKEN,
+            "Этот Telegram уже у другого клиента",
+            &owner,
+            admin.can(Permission::Money),
+        ),
+        saved @ TelegramSet::Saved { .. } => Ok(Json(saved).into_response()),
+    }
+}
+
+async fn remove_telegram(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<TelegramRemoved>> {
+    admin.require(Permission::ClientsWrite)?;
+    admin.require(Permission::ClientsLogin)?;
+    admin.require_session()?;
+    Ok(Json(
+        state
+            .services
+            .clients()
+            .remove_telegram(ClientId(id), admin.actor())
+            .await?,
+    ))
 }
 
 async fn remove_email(

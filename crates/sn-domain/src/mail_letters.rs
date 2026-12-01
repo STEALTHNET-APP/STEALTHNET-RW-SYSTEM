@@ -74,6 +74,7 @@ pub enum LetterId {
     RenewalCancelled,
     SupportReply,
     LoginLinked,
+    LoginUnlinked,
     LoginsUnlinked,
     PasswordIssued,
     EmailChanged,
@@ -315,7 +316,7 @@ const NEW_EMAIL: Var = var(
     Sample::Text("n***@example.com", "n***@example.com"),
 );
 
-pub const CATALOG: [Spec; 29] = [
+pub const CATALOG: [Spec; 30] = [
     Spec {
         id: LetterId::LoginCode,
         group: Group::Login,
@@ -809,6 +810,29 @@ pub const CATALOG: [Spec; 29] = [
         },
     },
     Spec {
+        id: LetterId::LoginUnlinked,
+        group: Group::Service,
+        title: "Отвязан вход через Telegram",
+        when: "Администратор отвязал Telegram от аккаунта или перенёс его к другому клиенту",
+        vars: &[PROVIDER, ACCOUNT],
+        required: &[],
+        path: &["/cabinet/security"],
+        ru: Texts {
+            subject: &["Отвязан вход через {provider}"],
+            text: &[
+                "Через поддержку от вашего аккаунта отвязан вход через {provider}: {account}. Бот и мини-приложение под ним больше не открывают этот аккаунт. Если вы об этом не просили, сразу напишите в поддержку.",
+            ],
+            button: "Безопасность",
+        },
+        en: Texts {
+            subject: &["Sign-in with {provider} unlinked"],
+            text: &[
+                "An administrator unlinked sign-in with {provider} from your account: {account}. The bot and the mini app no longer open this account with it. If you didn't ask for this, contact support right away.",
+            ],
+            button: "Security",
+        },
+    },
+    Spec {
         id: LetterId::LoginsUnlinked,
         group: Group::Service,
         title: "Отвязан вход через Google или Apple",
@@ -992,6 +1016,7 @@ impl LetterId {
             LetterId::RenewalCancelled => "renewal_cancelled",
             LetterId::SupportReply => "support_reply",
             LetterId::LoginLinked => "login_linked",
+            LetterId::LoginUnlinked => "login_unlinked",
             LetterId::LoginsUnlinked => "logins_unlinked",
             LetterId::PasswordIssued => "password_issued",
             LetterId::EmailChanged => "email_changed",
