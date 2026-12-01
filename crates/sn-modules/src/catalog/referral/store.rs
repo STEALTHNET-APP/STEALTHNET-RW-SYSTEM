@@ -445,6 +445,7 @@ pub async fn unprocessed_payments(
          AND p.provider NOT IN ('balance', 'manual', 'stars') AND p.currency IN ('USD', 'RUB') \
          AND EXISTS (SELECT 1 FROM referral_links l WHERE l.client_id = p.client_id) \
          AND NOT EXISTS (SELECT 1 FROM referral_payments r WHERE r.payment_id = p.id) \
+         AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.id = p.order_id AND o.intent ->> 'type' = 'imported') \
          ORDER BY p.id LIMIT $1",
     )
     .bind(limit)

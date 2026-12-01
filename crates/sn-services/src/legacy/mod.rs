@@ -24,6 +24,8 @@ pub mod telegram_shop;
 #[cfg(test)]
 mod go_tests;
 #[cfg(test)]
+mod referral_tests;
+#[cfg(test)]
 mod shop_tests;
 #[cfg(test)]
 mod tests;

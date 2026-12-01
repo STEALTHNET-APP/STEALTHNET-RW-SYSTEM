@@ -746,6 +746,55 @@ async fn пропущенная_оплата_начисляется_задаче
     db.cleanup().await;
 }
 
+#[tokio::test]
+async fn оплата_перенесённая_из_другого_бота_не_начисляется_задачей() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    let referrer = client(&db.store).await;
+    let buyer = client(&db.store).await;
+    invite(&ctx, referrer, buyer).await;
+    let imported = order(
+        &db.store,
+        buyer,
+        OrderKind::TopUp,
+        PurchaseIntent::Imported {
+            source: "bedolaga".into(),
+            old_id: "21".into(),
+            label: None,
+        },
+        quote(usd(1000)),
+    )
+    .await;
+    let old = paid_payment(
+        &db.store,
+        imported.id,
+        buyer,
+        "yookassa",
+        Amount::new(1000, PayCurrency::Usd),
+    )
+    .await;
+    let report = settle(&ctx, 50).await.unwrap();
+    assert_eq!(report.payments, 0, "старый бот уже начислил за эту оплату");
+    assert_eq!(credits_of(&db.store, old.id).await, 0);
+    assert_eq!(referral_balance(&db.store, referrer).await, usd(0));
+
+    let (fresh, _) = pay(
+        &db.store,
+        buyer,
+        "platega",
+        Amount::new(1000, PayCurrency::Usd),
+    )
+    .await;
+    assert_eq!(settle(&ctx, 50).await.unwrap().payments, 1);
+    assert_eq!(credits_of(&db.store, fresh).await, 1);
+    assert_eq!(credits_of(&db.store, old.id).await, 0);
+    assert_eq!(referral_balance(&db.store, referrer).await, usd(300));
+    db.cleanup().await;
+}
+
 async fn refund(store: &Store, payment: PaymentId, buyer: ClientId, amount: i64) -> DomainEvent {
     let mut conn = store.conn().await.unwrap();
     conn.payments()

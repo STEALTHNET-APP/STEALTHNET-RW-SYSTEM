@@ -106,7 +106,7 @@ fn gz(bytes: &[u8]) -> Vec<u8> {
     enc.finish().unwrap()
 }
 
-fn stealthnet_dump(fresh: bool) -> Vec<u8> {
+pub(super) fn stealthnet_dump(fresh: bool) -> Vec<u8> {
     let mut sql = String::from(
         "--\n-- PostgreSQL database dump\n--\n-- StealthNet v7.0.1 Database Dump\n-- Created at: 2026-11-17T09:12:44.000Z\n\nSET statement_timeout = 0;\n\n",
     );
@@ -770,8 +770,17 @@ pub(super) async fn import_with(
 ) -> (Preview, Outcome) {
     let dump = archive::open_bytes(bytes, &wanted).unwrap();
     let legacy = map_dump(&dump).unwrap();
+    import_legacy(env, &legacy, admin, options).await
+}
+
+pub(super) async fn import_legacy(
+    env: &Env,
+    legacy: &model::Legacy,
+    admin: Option<AdminId>,
+    options: runs::StartOptions,
+) -> (Preview, Outcome) {
     let remna = check::fetch_remna(&env.services).await;
-    let checked = check::preview(&env.services, &legacy, remna).await.unwrap();
+    let checked = check::preview(&env.services, legacy, remna).await.unwrap();
     let mut conn = env.services.store().conn().await.unwrap();
     let (run_id, key): (i64, uuid::Uuid) = sqlx::query_as(
         "INSERT INTO import_runs (source, state, file_name, file_size, started_at, options) \
@@ -786,7 +795,7 @@ pub(super) async fn import_with(
         .await
         .unwrap();
     drop(conn);
-    let outcome = apply_legacy(&env.services, &legacy, run_id, key, admin, None)
+    let outcome = apply_legacy(&env.services, legacy, run_id, key, admin, None)
         .await
         .unwrap();
     env.services.set_remna(Some(env.remna.clone()));
@@ -1219,7 +1228,7 @@ fn bedolaga_dump() -> Vec<u8> {
     bedolaga_archive(&data)
 }
 
-fn bedolaga_archive(data: &serde_json::Value) -> Vec<u8> {
+pub(super) fn bedolaga_archive(data: &serde_json::Value) -> Vec<u8> {
     let json = serde_json::to_vec(data).unwrap();
     let mut builder = tar::Builder::new(Vec::new());
     for (name, bytes) in [
