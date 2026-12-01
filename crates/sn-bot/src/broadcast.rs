@@ -4,8 +4,10 @@ use crate::telegram::{
 use crate::text::escape;
 use async_trait::async_trait;
 use sn_domain::bot_content::strip_custom_emoji;
+use sn_modules::catalog::broadcast::BotSection;
 use sn_modules::{BotSender, Delivery, Media, MediaFile, OutButton, Outgoing};
 use sn_services::Services;
+use sn_services::bot_layout::Install;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -55,15 +57,30 @@ impl TelegramSender {
     }
 }
 
-pub fn keyboard(buttons: &[OutButton]) -> Keyboard {
+pub fn keyboard(buttons: &[OutButton], app: impl Fn(BotSection) -> Option<String>) -> Keyboard {
     buttons.iter().fold(Keyboard::new(), |keyboard, button| {
-        let made = match (&button.url, &button.callback) {
-            (Some(url), _) => Some(Button::url(&button.text, url)),
-            (None, Some(data)) => Some(Button::callback(&button.text, data)),
-            (None, None) => None,
+        let made = if let Some(url) = &button.url {
+            Some(Button::url(&button.text, url))
+        } else if let Some(url) = button.section.and_then(&app) {
+            Some(Button::web_app(&button.text, url))
+        } else {
+            button
+                .callback
+                .as_ref()
+                .map(|data| Button::callback(&button.text, data))
         };
         keyboard.push(made.map(|made| made.look(button.emoji_id.clone(), button.style.as_deref())))
     })
+}
+
+fn section_app(services: &Services, links: &Install, section: BotSection) -> Option<String> {
+    if section
+        .module()
+        .is_some_and(|module| !services.modules().is_enabled(module))
+    {
+        return None;
+    }
+    links.app_url(section.menu_key()?)
 }
 
 fn bot_of(token: &str) -> Option<i64> {
@@ -244,7 +261,10 @@ impl BotSender for TelegramSender {
             return Delivery::NoBot("не задан токен".into());
         };
         let api = self.api(&token);
-        let keyboard = keyboard(message.buttons);
+        let links = Install::app_links(&self.services);
+        let keyboard = keyboard(message.buttons, |section| {
+            section_app(&self.services, &links, section)
+        });
         let cached = message.media.is_some_and(|media| media.cached());
         let first = transmit(&api, chat_id, message.html, message.media, &keyboard, true).await;
         let err = match first {

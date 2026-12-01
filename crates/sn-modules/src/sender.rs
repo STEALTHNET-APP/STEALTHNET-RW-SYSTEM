@@ -1,3 +1,4 @@
+use crate::catalog::broadcast::BotSection;
 use async_trait::async_trait;
 use serde::Serialize;
 use sn_domain::video::VideoInfo;
@@ -10,6 +11,8 @@ pub struct OutButton {
     pub url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub callback: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub section: Option<BotSection>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -1265,6 +1265,13 @@ async fn английский_текст_уходит_клиентам_на_ан
     let engine = spawn_engine(&ctx, &sender, fast());
     settle(store, rule.id).await;
     engine.stop().await;
+    assert!(
+        sender
+            .sent()
+            .iter()
+            .flat_map(|s| &s.buttons)
+            .all(|b| b.section == Some(BotSection::Buy) && b.callback.as_deref() == Some("n:buy"))
+    );
     let mut sent: Vec<(i64, String, Vec<String>)> = sender
         .sent()
         .into_iter()

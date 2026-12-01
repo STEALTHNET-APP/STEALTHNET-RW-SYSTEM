@@ -497,6 +497,8 @@ fn кнопки_нормализуются_и_проверяются() {
     assert_eq!(buttons[0].url.as_deref(), Some("https://t.me/news"));
     assert_eq!(buttons[1].url, None);
     assert_eq!(buttons[1].out().callback.as_deref(), Some("n:buy"));
+    assert_eq!(buttons[1].out().section, Some(BotSection::Buy));
+    assert_eq!(buttons[0].out().section, None);
     let both = clean_buttons(&[ButtonSpec {
         text: "Две цели".into(),
         url: Some("https://a.ru".into()),
@@ -527,6 +529,38 @@ fn кнопки_нормализуются_и_проверяются() {
     assert!(clean_buttons(&many).is_err());
     for section in BotSection::ALL {
         assert!(section.callback().len() <= 64, "{section:?}");
+    }
+}
+
+#[test]
+fn раздел_рассылки_соответствует_кнопке_главного_меню() {
+    let keys: Vec<(&str, Option<&str>)> = BotSection::ALL
+        .into_iter()
+        .map(|section| (section.as_str(), section.menu_key()))
+        .collect();
+    assert_eq!(
+        keys,
+        vec![
+            ("menu", None),
+            ("subscriptions", Some("menu.btn.subscription")),
+            ("buy", Some("menu.btn.buy")),
+            ("trial", Some("menu.btn.trial")),
+            ("balance", Some("menu.btn.balance")),
+            ("support", Some("menu.btn.support")),
+            ("promo", Some("menu.btn.promo")),
+            ("referral", Some("menu.btn.referral")),
+            ("options", Some("menu.btn.options")),
+            ("contests", Some("menu.btn.contests")),
+            ("documents", Some("menu.btn.documents")),
+        ]
+    );
+    for key in BotSection::ALL.into_iter().filter_map(BotSection::menu_key) {
+        assert!(
+            sn_domain::bot_layout::MENU
+                .iter()
+                .any(|slot| slot.key == key),
+            "{key} нет в главном меню"
+        );
     }
 }
 
@@ -994,7 +1028,9 @@ async fn рассылка_уходит_всем_и_отмечает_остано
     assert_eq!(first.html, "<b>Скидка</b> 20%");
     assert_eq!(first.media, None);
     assert_eq!(first.buttons[0].callback.as_deref(), Some("n:buy"));
+    assert_eq!(first.buttons[0].section, Some(BotSection::Buy));
     assert_eq!(first.buttons[1].url.as_deref(), Some("https://t.me/news"));
+    assert_eq!(first.buttons[1].section, None);
     let mut conn = store.conn().await.unwrap();
     assert!(conn.clients().get(people[2]).await.unwrap().bot_unreachable);
     assert!(!conn.clients().get(people[0]).await.unwrap().bot_unreachable);

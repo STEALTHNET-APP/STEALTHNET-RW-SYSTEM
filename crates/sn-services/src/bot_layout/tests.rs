@@ -495,6 +495,75 @@ fn в_веб_режиме_кнопки_ведут_в_свои_разделы_м�
     }
 }
 
+async fn links_match_menu(services: &Services) -> Install {
+    let full = Install::load(services).await;
+    let links = Install::app_links(services);
+    for slot in layout::MENU.iter() {
+        assert_eq!(
+            links.app_url(slot.key),
+            full.app_url(slot.key),
+            "{}",
+            slot.key
+        );
+    }
+    links
+}
+
+#[tokio::test]
+async fn адреса_для_рассылок_совпадают_с_главным_меню() {
+    let Some((db, services, admin)) = setup().await else {
+        return;
+    };
+    let app = "https://vpn.example.com/app";
+    assert_eq!(
+        links_match_menu(&services).await.app_url("menu.btn.buy"),
+        None
+    );
+    public_url(&services, "https://vpn.example.com").await;
+    assert_eq!(
+        links_match_menu(&services).await.app_url("menu.btn.buy"),
+        None
+    );
+    services
+        .bot_layout()
+        .update(&mode(MenuMode::Web), admin)
+        .await
+        .unwrap();
+    let web = links_match_menu(&services).await;
+    assert_eq!(web.app_url("menu.btn.buy"), Some(format!("{app}/plans")));
+    assert_eq!(
+        web.app_url("menu.btn.support"),
+        Some(format!("{app}/support"))
+    );
+    services
+        .settings_ops()
+        .update_core(
+            &crate::settings::CoreUpdate {
+                support_url: Some("https://t.me/help".into()),
+                support_mode: Some(sn_domain::settings::SupportMode::Link),
+                ..crate::settings::CoreUpdate::default()
+            },
+            admin,
+        )
+        .await
+        .unwrap();
+    let own_support = links_match_menu(&services).await;
+    assert_eq!(own_support.app_url("menu.btn.support"), None);
+    assert_eq!(own_support.support.as_deref(), Some("https://t.me/help"));
+    let mut access = services.settings().client_access;
+    access.miniapp = false;
+    services
+        .settings_ops()
+        .update_client_access(&access, admin)
+        .await
+        .unwrap();
+    assert_eq!(
+        links_match_menu(&services).await.app_url("menu.btn.buy"),
+        None
+    );
+    db.cleanup().await;
+}
+
 #[tokio::test]
 async fn тексты_и_кнопки_не_стирают_раскладку() {
     let Some((db, services, admin)) = setup().await else {

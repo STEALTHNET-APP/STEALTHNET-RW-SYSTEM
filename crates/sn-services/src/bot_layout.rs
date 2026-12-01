@@ -71,11 +71,27 @@ pub fn email_offered(services: &Services) -> bool {
 }
 
 impl Install {
+    pub fn app_links(services: &Services) -> Install {
+        let settings = services.settings();
+        Install {
+            miniapp: settings.miniapp_url(),
+            web: services.bot_content().content.menu_mode() == MenuMode::Web,
+            balance: services.payments().balance_enabled(),
+            support: settings
+                .support_link()
+                .filter(|u| link_button(u) && !settings.support_tickets())
+                .map(str::to_string),
+            support_app: settings.support_tickets(),
+            friends_screen: !settings.miniapp.friends_in_profile(),
+            ..Install::default()
+        }
+    }
+
     pub async fn load(services: &Services) -> Install {
         let settings = services.settings();
         let modules = services.modules();
         let ctx = services.module_context();
-        let miniapp = settings.miniapp_url();
+        let links = Install::app_links(services);
         let contests_on = modules.is_enabled(ModuleId::Contests);
         let roulette_on = modules.is_enabled(ModuleId::Roulette);
         let contest_open = contests_on && contests::has_running(&ctx).await.unwrap_or(false);
@@ -85,10 +101,9 @@ impl Install {
             .await
             .unwrap_or_default();
         let roulette_ready =
-            roulette_on && miniapp.is_some() && roulette::ready(&ctx).await.unwrap_or(false);
+            roulette_on && links.miniapp.is_some() && roulette::ready(&ctx).await.unwrap_or(false);
         Install {
             trial: settings.trial.is_offered(),
-            balance: services.payments().balance_enabled(),
             promo: modules.is_enabled(ModuleId::Promo),
             options: modules.is_enabled(ModuleId::Options),
             gifts: modules.is_enabled(ModuleId::Gifts),
@@ -104,15 +119,8 @@ impl Install {
             site: site_url(services).is_some(),
             english: settings.languages.several(),
             reissue: settings.client_access.self_reissue,
-            support: settings
-                .support_link()
-                .filter(|u| link_button(u) && !settings.support_tickets())
-                .map(str::to_string),
-            support_app: settings.support_tickets(),
-            friends_screen: !settings.miniapp.friends_in_profile(),
-            web: services.bot_content().content.menu_mode() == MenuMode::Web,
             module_buttons,
-            miniapp,
+            ..links
         }
     }
 

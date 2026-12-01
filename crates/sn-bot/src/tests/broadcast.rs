@@ -456,6 +456,7 @@ async fn премиум_эмодзи_снимаются_если_telegram_их_�
         text: "Меню".into(),
         url: None,
         callback: Some("n:m".into()),
+        section: None,
         style: None,
         emoji_id: None,
     }];
@@ -495,6 +496,7 @@ async fn цвет_и_значок_кнопки_уходят_в_telegram_а_пр�
             text: "Продлить".into(),
             url: None,
             callback: Some("n:buy".into()),
+            section: None,
             style: Some("success".into()),
             emoji_id: Some("5368324170671202286".into()),
         },
@@ -502,6 +504,7 @@ async fn цвет_и_значок_кнопки_уходят_в_telegram_а_пр�
             text: "Канал".into(),
             url: Some("https://t.me/demo".into()),
             callback: None,
+            section: None,
             style: Some("primary".into()),
             emoji_id: None,
         },

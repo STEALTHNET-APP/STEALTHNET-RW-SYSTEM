@@ -307,6 +307,22 @@ impl BotSection {
         format!("{CALLBACK_PREFIX}{}", self.data())
     }
 
+    pub const fn menu_key(self) -> Option<&'static str> {
+        match self {
+            BotSection::Menu => None,
+            BotSection::Subscriptions => Some("menu.btn.subscription"),
+            BotSection::Buy => Some("menu.btn.buy"),
+            BotSection::Trial => Some("menu.btn.trial"),
+            BotSection::Balance => Some("menu.btn.balance"),
+            BotSection::Support => Some("menu.btn.support"),
+            BotSection::Promo => Some("menu.btn.promo"),
+            BotSection::Referral => Some("menu.btn.referral"),
+            BotSection::Options => Some("menu.btn.options"),
+            BotSection::Contests => Some("menu.btn.contests"),
+            BotSection::Documents => Some("menu.btn.documents"),
+        }
+    }
+
     pub const fn web_path(self) -> &'static str {
         match self {
             BotSection::Buy | BotSection::Promo => "/cabinet/pay",
@@ -430,6 +446,7 @@ impl ButtonSpec {
             text: self.text.clone(),
             url: self.url.clone(),
             callback: self.section.map(BotSection::callback),
+            section: self.section,
             style: self.style.map(|style| style.as_str().to_string()),
             emoji_id: self.emoji_id.clone(),
         }
