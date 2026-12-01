@@ -20,6 +20,7 @@ mod landing;
 mod mail;
 mod miniapp;
 mod money;
+mod multi_bots;
 mod overview;
 pub(crate) mod photos;
 mod referrals;
@@ -47,6 +48,7 @@ pub fn routes() -> Router<AppState> {
         .merge(audit::routes())
         .merge(ext_modules::routes())
         .merge(mail::routes())
+        .merge(multi_bots::routes())
         .merge(alerts::routes())
         .merge(overview::routes())
         .merge(clients::routes())

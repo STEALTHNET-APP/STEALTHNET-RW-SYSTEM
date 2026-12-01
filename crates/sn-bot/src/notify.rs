@@ -18,6 +18,7 @@ use sn_services::Services;
 use sn_services::mail::Undelivered;
 use sn_store::{Db, StoreError};
 use sn_worker::{CoreHandlers, JobHandler, JobResult};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
@@ -618,10 +619,12 @@ pub fn render(
 pub struct NotifyHandler {
     api_base: String,
     send: crate::SendLimits,
-    cache: Mutex<Option<Cached>>,
+    cache: Mutex<HashMap<String, Cached>>,
 }
 
-type Cached = (String, crate::telegram::Proxy, Arc<TelegramApi>);
+type Cached = (crate::telegram::Proxy, Arc<TelegramApi>);
+
+const CACHED_BOTS: usize = 64;
 
 fn waiting() -> JobResult {
     JobResult::Wait {
@@ -641,7 +644,7 @@ impl NotifyHandler {
         NotifyHandler {
             api_base: config.api_base.clone(),
             send: config.send,
-            cache: Mutex::new(None),
+            cache: Mutex::new(HashMap::new()),
         }
     }
 
@@ -650,15 +653,17 @@ impl NotifyHandler {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
-        if let Some((cached, via, api)) = cache.as_ref()
-            && cached == token
+        if let Some((via, api)) = cache.get(token)
             && via == proxy
         {
             return api.clone();
         }
+        if cache.len() >= CACHED_BOTS {
+            cache.clear();
+        }
         let api =
             Arc::new(TelegramApi::paced(&self.api_base, token, self.send, proxy.clone()).bulk());
-        *cache = Some((token.to_string(), proxy.clone(), api.clone()));
+        cache.insert(token.to_string(), (proxy.clone(), api.clone()));
         api
     }
 
@@ -724,9 +729,20 @@ impl NotifyHandler {
                 }
             };
         };
-        let Some(token) = services.bot_token() else {
-            return retry("токен бота не задан".into());
+        let choice = match services.multi_bots().choose(client_id).await {
+            Ok(Some(choice)) => choice,
+            Ok(None) if services.multi_bot_active() => {
+                return match identities.iter().find(|i| i.takes_letters()) {
+                    Some(email) => {
+                        mail_notice(services, &email.value, template, params, attempt).await
+                    }
+                    None => JobResult::Done,
+                };
+            }
+            Ok(None) => return retry("токен бота не задан".into()),
+            Err(err) => return retry(err.to_string()),
         };
+        let token = choice.token;
         let proxy = services
             .egress()
             .proxy_for(sn_egress::Route::Telegram, None);
@@ -791,17 +807,21 @@ impl NotifyHandler {
                 JobResult::Done
             }
             Err(err) if err.is_forbidden() || chat_missing(&err) => {
-                match services.store().conn().await {
-                    Ok(mut conn) => {
-                        if let Err(store) =
-                            conn.clients().set_bot_unreachable(client_id, true).await
-                        {
-                            return retry(store.to_string());
-                        }
+                match services
+                    .multi_bots()
+                    .unreachable(client_id, choice.bot_id)
+                    .await
+                {
+                    Ok(true) => {
+                        return JobResult::Retry {
+                            after: chrono::Duration::seconds(5),
+                            error: "клиент закрыл этого бота, отправим через другого".into(),
+                        };
                     }
+                    Ok(false) => {}
                     Err(store) => return retry(store.to_string()),
                 }
-                tracing::info!(client = %client_id, "клиент закрыл бота, уведомления остановлены");
+                tracing::info!(client = %client_id, bot = choice.bot_id, "клиент закрыл бота, уведомления через него остановлены");
                 JobResult::Done
             }
             Err(err) => match err.retry_after() {

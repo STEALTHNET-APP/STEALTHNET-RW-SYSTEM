@@ -29,10 +29,11 @@ pub enum Permission {
     RemnaSync,
     Backups,
     AuditLog,
+    BotManagement,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 15] = [
+    pub const ALL: [Permission; 16] = [
         Permission::ClientsRead,
         Permission::ClientsWrite,
         Permission::Money,
@@ -48,6 +49,7 @@ impl Permission {
         Permission::RemnaSync,
         Permission::Backups,
         Permission::AuditLog,
+        Permission::BotManagement,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -67,6 +69,7 @@ impl Permission {
             Permission::RemnaSync => "remna_sync",
             Permission::Backups => "backups",
             Permission::AuditLog => "audit_log",
+            Permission::BotManagement => "bot_management",
         }
     }
 
@@ -111,6 +114,7 @@ impl AdminRole {
                     | Permission::RemnaSync
                     | Permission::Backups
                     | Permission::AuditLog
+                    | Permission::BotManagement
             ),
             AdminRole::Support => matches!(
                 permission,
@@ -215,5 +219,10 @@ mod tests {
             Permission::parse("audit_log").unwrap(),
             Permission::AuditLog
         );
+        assert_eq!(
+            Permission::parse("bot_management").unwrap(),
+            Permission::BotManagement
+        );
+        assert!(!AdminRole::Admin.allows(Permission::BotManagement));
     }
 }

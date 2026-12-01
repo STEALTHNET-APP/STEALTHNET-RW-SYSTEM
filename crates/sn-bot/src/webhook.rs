@@ -15,10 +15,19 @@ pub const BATCH: i64 = 100;
 
 pub struct Lease {
     conn: Option<PgConnection>,
+    scope: i32,
 }
 
 impl Lease {
     pub async fn acquire(services: &Services) -> Result<Lease, BotError> {
+        Self::acquire_scoped(services, None).await
+    }
+
+    pub async fn acquire_for(services: &Services, bot_id: i64) -> Result<Lease, BotError> {
+        Self::acquire_scoped(services, Some(bot_id)).await
+    }
+
+    async fn acquire_scoped(services: &Services, bot_id: Option<i64>) -> Result<Lease, BotError> {
         let mut conn = services
             .store()
             .pool()
@@ -26,17 +35,31 @@ impl Lease {
             .await
             .map_err(StoreError::from)?
             .detach();
-        let locked: bool =
-            sqlx::query_scalar("SELECT pg_try_advisory_lock($1, hashtext(current_schema()))")
-                .bind(LOCK_KEY)
+        let scope: i32 = match bot_id {
+            Some(bot_id) => sqlx::query_scalar("SELECT hashtext(current_schema() || ':' || $1)")
+                .bind(bot_id.to_string())
                 .fetch_one(&mut conn)
                 .await
-                .map_err(StoreError::from)?;
+                .map_err(StoreError::from)?,
+            None => sqlx::query_scalar("SELECT hashtext(current_schema())")
+                .fetch_one(&mut conn)
+                .await
+                .map_err(StoreError::from)?,
+        };
+        let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1, $2)")
+            .bind(LOCK_KEY)
+            .bind(scope)
+            .fetch_one(&mut conn)
+            .await
+            .map_err(StoreError::from)?;
         if !locked {
             let _ = conn.close().await;
             return Err(BotError::Duplicate);
         }
-        Ok(Lease { conn: Some(conn) })
+        Ok(Lease {
+            conn: Some(conn),
+            scope,
+        })
     }
 
     pub async fn alive(&mut self) -> Result<(), BotError> {
@@ -54,8 +77,9 @@ impl Lease {
 
     pub async fn release(mut self) {
         if let Some(mut conn) = self.conn.take() {
-            let _ = sqlx::query("SELECT pg_advisory_unlock($1, hashtext(current_schema()))")
+            let _ = sqlx::query("SELECT pg_advisory_unlock($1, $2)")
                 .bind(LOCK_KEY)
+                .bind(self.scope)
                 .execute(&mut conn)
                 .await;
             let _ = conn.close().await;

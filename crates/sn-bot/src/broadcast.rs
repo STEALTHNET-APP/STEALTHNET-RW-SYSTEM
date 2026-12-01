@@ -4,19 +4,48 @@ use crate::telegram::{
 use crate::text::escape;
 use async_trait::async_trait;
 use sn_domain::bot_content::strip_custom_emoji;
-use sn_modules::catalog::broadcast::BotSection;
-use sn_modules::{BotSender, Delivery, Media, MediaFile, OutButton, Outgoing};
+use sn_domain::ids::ClientId;
+use sn_modules::catalog::broadcast::{BotSection, media_data};
+use sn_modules::{BotSender, Delivery, Media, MediaFile, OutButton, Outgoing, Recipient};
 use sn_services::Services;
 use sn_services::bot_layout::Install;
+use sn_services::multi_bots::BotChoice;
+use sn_store::{Db, DeliveryState};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-type Cached = (String, crate::telegram::Proxy, Arc<TelegramApi>);
+type Cached = (crate::telegram::Proxy, Arc<TelegramApi>);
+
+const CACHED_BOTS: usize = 64;
+const CACHED_FILES: usize = 1024;
 
 pub struct TelegramSender {
     services: Services,
     api_base: String,
-    cache: Mutex<Option<Cached>>,
+    cache: Mutex<HashMap<String, Cached>>,
+    files: Mutex<HashMap<(i64, i64), String>>,
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+fn with_file<'a>(media: Media<'_>, file: MediaFile<'a>) -> Media<'a> {
+    match media {
+        Media::Photo(_) => Media::Photo(file),
+        Media::Video(_, info) => Media::Video(file, info),
+    }
+}
+
+fn without_file(delivery: Delivery) -> Delivery {
+    match delivery {
+        Delivery::Sent { .. } => Delivery::Sent { file_id: None },
+        other => other,
+    }
 }
 
 impl TelegramSender {
@@ -24,7 +53,8 @@ impl TelegramSender {
         TelegramSender {
             services,
             api_base: api_base.to_string(),
-            cache: Mutex::new(None),
+            cache: Mutex::new(HashMap::new()),
+            files: Mutex::new(HashMap::new()),
         }
     }
 
@@ -33,15 +63,14 @@ impl TelegramSender {
             .services
             .egress()
             .proxy_for(sn_egress::Route::Telegram, None);
-        let mut cache = match self.cache.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        if let Some((cached, via, api)) = cache.as_ref()
-            && cached == token
+        let mut cache = locked(&self.cache);
+        if let Some((via, api)) = cache.get(token)
             && *via == proxy
         {
             return api.clone();
+        }
+        if cache.len() >= CACHED_BOTS {
+            cache.clear();
         }
         let api = Arc::new(
             TelegramApi::paced(
@@ -52,8 +81,234 @@ impl TelegramSender {
             )
             .bulk(),
         );
-        *cache = Some((token.to_string(), proxy, api.clone()));
+        cache.insert(token.to_string(), (proxy, api.clone()));
         api
+    }
+
+    fn file_of(&self, bot: i64, media: i64) -> Option<String> {
+        locked(&self.files).get(&(bot, media)).cloned()
+    }
+
+    fn keep_file(&self, bot: i64, media: i64, file_id: &str) {
+        let mut files = locked(&self.files);
+        if files.len() >= CACHED_FILES {
+            files.clear();
+        }
+        files.insert((bot, media), file_id.to_string());
+    }
+
+    fn drop_file(&self, bot: i64, media: i64) {
+        locked(&self.files).remove(&(bot, media));
+    }
+
+    async fn through(&self, target: &BotChoice, chat_id: i64, message: &Outgoing<'_>) -> Delivery {
+        let (Some(bot), true, Some(media)) = (target.bot_id, target.extra, message.media) else {
+            return self.transmit_with(&target.token, chat_id, message).await;
+        };
+        if let Some(key) = message.media_id
+            && let Some(file_id) = self.file_of(bot, key)
+        {
+            let cached = Outgoing {
+                media: Some(with_file(media, MediaFile::Cached(&file_id))),
+                ..*message
+            };
+            let delivery = self.transmit_with(&target.token, chat_id, &cached).await;
+            if delivery != Delivery::StaleFile {
+                return without_file(delivery);
+            }
+            self.drop_file(bot, key);
+        }
+        let loaded;
+        let upload = match media.file() {
+            MediaFile::Upload { .. } => media,
+            MediaFile::Cached(_) => {
+                let Some(key) = message.media_id else {
+                    return Delivery::Failed {
+                        error: "Картинка рассылки недоступна для этого бота".into(),
+                        retry: false,
+                    };
+                };
+                let data = match self.services.store().conn().await {
+                    Ok(mut conn) => media_data(&mut conn, key).await,
+                    Err(err) => Err(err),
+                };
+                match data {
+                    Ok(data) => {
+                        loaded = data;
+                        loaded.upload()
+                    }
+                    Err(err) => {
+                        tracing::warn!(error = %err, "рассылка: картинка для дополнительного бота не прочитана");
+                        return Delivery::Failed {
+                            error: "Картинка рассылки не прочиталась из базы".into(),
+                            retry: true,
+                        };
+                    }
+                }
+            }
+        };
+        let fresh = Outgoing {
+            media: Some(upload),
+            ..*message
+        };
+        let delivery = self.transmit_with(&target.token, chat_id, &fresh).await;
+        if let (
+            Delivery::Sent {
+                file_id: Some(file_id),
+            },
+            Some(key),
+        ) = (&delivery, message.media_id)
+        {
+            self.keep_file(bot, key, file_id);
+        }
+        without_file(delivery)
+    }
+
+    async fn note_blocked(&self, client: ClientId, target: &BotChoice) {
+        if let Some(bot) = target.bot_id
+            && let Err(err) = self.services.multi_bots().mark(client, bot, true).await
+        {
+            tracing::warn!(client = %client, bot, error = %err, "рассылка: закрытый клиентом бот не отмечен");
+        }
+    }
+
+    async fn fan_out(
+        &self,
+        to: Recipient,
+        message: &Outgoing<'_>,
+    ) -> Result<Delivery, sn_services::ServiceError> {
+        let client = ClientId(to.client_id);
+        let targets = self.services.multi_bots().targets(client).await?;
+        if targets.len() < 2 {
+            let Some(target) = targets.first() else {
+                return Ok(Delivery::Blocked(
+                    "Клиенту не написать ни через один включённый бот".into(),
+                ));
+            };
+            let delivery = self.through(target, to.chat_id, message).await;
+            if matches!(delivery, Delivery::Blocked(_)) {
+                self.note_blocked(client, target).await;
+            }
+            return Ok(delivery);
+        }
+        let bots: Vec<i64> = targets.iter().filter_map(|target| target.bot_id).collect();
+        let planned = {
+            let mut conn = self.services.store().conn().await?;
+            conn.multi_bots()
+                .plan_delivery(to.broadcast_id, client, &bots)
+                .await?;
+            conn.multi_bots().delivery(to.broadcast_id, client).await?
+        };
+        let mut wait: Option<Duration> = None;
+        let mut stale = false;
+        let mut first_file: Option<String> = None;
+        let mut errors: Vec<String> = Vec::new();
+        for (bot, _) in planned
+            .iter()
+            .filter(|(_, state)| *state == DeliveryState::Pending)
+        {
+            let claimed = {
+                let mut conn = self.services.store().conn().await?;
+                conn.multi_bots()
+                    .claim_delivery(to.broadcast_id, client, *bot)
+                    .await?
+            };
+            if !claimed {
+                continue;
+            }
+            let target = targets.iter().find(|target| target.bot_id == Some(*bot));
+            let delivery = match target {
+                Some(target) => self.through(target, to.chat_id, message).await,
+                None => Delivery::Failed {
+                    error: "Бот выключен или клиент его закрыл".into(),
+                    retry: false,
+                },
+            };
+            let (state, error) = match delivery {
+                Delivery::Sent { file_id } => {
+                    if target.is_some_and(|target| !target.extra) {
+                        first_file = file_id;
+                    }
+                    (DeliveryState::Sent, None)
+                }
+                Delivery::Blocked(reason) => {
+                    if let Some(target) = target {
+                        self.note_blocked(client, target).await;
+                    }
+                    (DeliveryState::Blocked, Some(reason))
+                }
+                Delivery::Wait(pause) => {
+                    wait = Some(wait.map_or(pause, |known| known.max(pause)));
+                    (DeliveryState::Pending, None)
+                }
+                Delivery::StaleFile => {
+                    stale = true;
+                    (DeliveryState::Pending, None)
+                }
+                Delivery::Failed { error, retry: true } => (DeliveryState::Unknown, Some(error)),
+                Delivery::Failed {
+                    error,
+                    retry: false,
+                }
+                | Delivery::NoBot(error) => (DeliveryState::Failed, Some(error)),
+            };
+            if let Some(error) = &error
+                && state != DeliveryState::Blocked
+            {
+                errors.push(error.clone());
+            }
+            let mut conn = self.services.store().conn().await?;
+            if state == DeliveryState::Pending {
+                conn.multi_bots()
+                    .release_delivery(to.broadcast_id, client, *bot)
+                    .await?;
+            } else {
+                conn.multi_bots()
+                    .finish_delivery(to.broadcast_id, client, *bot, state, error.as_deref())
+                    .await?;
+            }
+        }
+        if let Some(pause) = wait {
+            return Ok(Delivery::Wait(pause));
+        }
+        if stale {
+            return Ok(Delivery::StaleFile);
+        }
+        let states = {
+            let mut conn = self.services.store().conn().await?;
+            conn.multi_bots().delivery(to.broadcast_id, client).await?
+        };
+        if states
+            .iter()
+            .any(|(_, state)| matches!(state, DeliveryState::Pending | DeliveryState::Sending))
+        {
+            return Ok(Delivery::Failed {
+                error: "Отправка через часть ботов не закончена".into(),
+                retry: true,
+            });
+        }
+        if states
+            .iter()
+            .any(|(_, state)| *state == DeliveryState::Sent)
+        {
+            return Ok(Delivery::Sent {
+                file_id: first_file,
+            });
+        }
+        if !states.is_empty()
+            && states
+                .iter()
+                .all(|(_, state)| *state == DeliveryState::Blocked)
+        {
+            return Ok(Delivery::Blocked("Клиент закрыл все свои боты".into()));
+        }
+        Ok(Delivery::Failed {
+            error: errors
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| "Ни один бот не подтвердил доставку".into()),
+            retry: false,
+        })
     }
 }
 
@@ -253,14 +508,48 @@ fn classify(err: &TelegramError, cached: bool) -> Delivery {
 #[async_trait]
 impl BotSender for TelegramSender {
     fn bot_id(&self) -> Option<i64> {
-        self.services.bot_token().as_deref().and_then(bot_of)
+        self.services
+            .primary_bot_token()
+            .as_deref()
+            .and_then(bot_of)
+    }
+
+    fn available(&self) -> bool {
+        self.bot_id().is_some() || self.services.multi_bot_active()
     }
 
     async fn send(&self, chat_id: i64, message: &Outgoing<'_>) -> Delivery {
-        let Some(token) = self.services.bot_token() else {
+        let Some(token) = self.services.primary_bot_token() else {
             return Delivery::NoBot("не задан токен".into());
         };
-        let api = self.api(&token);
+        self.transmit_with(&token, chat_id, message).await
+    }
+
+    async fn send_to(&self, recipient: Recipient, message: &Outgoing<'_>) -> Delivery {
+        if !self.services.multi_bot_active() {
+            return self.send(recipient.chat_id, message).await;
+        }
+        match self.fan_out(recipient, message).await {
+            Ok(delivery) => delivery,
+            Err(err) => {
+                tracing::warn!(
+                    broadcast = recipient.broadcast_id,
+                    client = recipient.client_id,
+                    error = %err,
+                    "рассылка: отправка по ботам не записана"
+                );
+                Delivery::Failed {
+                    error: "Не удалось записать отправку по ботам".into(),
+                    retry: true,
+                }
+            }
+        }
+    }
+}
+
+impl TelegramSender {
+    async fn transmit_with(&self, token: &str, chat_id: i64, message: &Outgoing<'_>) -> Delivery {
+        let api = self.api(token);
         let links = Install::app_links(&self.services);
         let keyboard = keyboard(message.buttons, |section| {
             section_app(&self.services, &links, section)

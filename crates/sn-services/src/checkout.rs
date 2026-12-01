@@ -1381,12 +1381,12 @@ impl<'a> Checkout<'a> {
             return Err(unavailable("Бот не подключён. Оплатите другим кошельком."));
         }
         let mut tx = self.services.store().begin().await?;
-        let username = tx
-            .settings()
-            .get_as::<String>(keys::BOT_USERNAME)
-            .await?
-            .filter(|u| !u.trim().is_empty())
-            .ok_or_else(|| unavailable("Бот не подключён. Оплатите другим кошельком."))?;
+        let username = match self.services.extra_bot_id() {
+            Some(bot) => tx.multi_bots().get(bot).await?.and_then(|row| row.username),
+            None => tx.settings().get_as::<String>(keys::BOT_USERNAME).await?,
+        }
+        .filter(|u| !u.trim().is_empty())
+        .ok_or_else(|| unavailable("Бот не подключён. Оплатите другим кошельком."))?;
         let found = match tx.payments().by_public_id(payment).await {
             Ok(found)
                 if found.client_id == client_id && found.provider.as_str() == providers::GRAM =>
@@ -2089,9 +2089,31 @@ impl<'a> Checkout<'a> {
                 ),
             method,
         };
-        let config = self.services.payments().config(provider.id());
+        let mut config = self.services.payments().config(provider.id());
+        let stars_bot = match (
+            provider.kind(),
+            self.services.extra_bot_id(),
+            self.services.bot_token(),
+        ) {
+            (ProviderKind::Stars, Some(bot_id), Some(token)) => {
+                config.set(
+                    sn_payments::providers::STARS_TOKEN_FIELD,
+                    serde_json::Value::String(token),
+                );
+                Some(bot_id)
+            }
+            _ => None,
+        };
         match provider.create_invoice(&config, &request).await {
-            Ok(invoice) => {
+            Ok(mut invoice) => {
+                if let Some(bot_id) = stars_bot {
+                    match invoice.payload.as_object_mut() {
+                        Some(payload) => {
+                            payload.insert("bot_id".into(), serde_json::json!(bot_id));
+                        }
+                        None => invoice.payload = serde_json::json!({ "bot_id": bot_id }),
+                    }
+                }
                 let mut conn = self.services.store().conn().await?;
                 conn.payments()
                     .attach_invoice(

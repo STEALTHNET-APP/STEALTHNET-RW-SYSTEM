@@ -74,7 +74,7 @@ async fn бот_сохраняет_фото_профиля_и_не_качает_
     let without = client_of(&services, 521).await.unwrap();
     let limited = client_of(&services, 522).await.unwrap();
     let keeper = PhotoKeeper::new(services.clone(), &server.uri(), Duration::from_millis(50));
-    assert_eq!(keeper.round(TOKEN).await.unwrap(), 3);
+    assert_eq!(keeper.round().await.unwrap(), 3);
     {
         let mut conn = db.store.conn().await.unwrap();
         let mut photos = conn.client_photos();
@@ -93,7 +93,7 @@ async fn бот_сохраняет_фото_профиля_и_не_качает_
         );
     }
     assert_eq!(downloads(&server).await, 1);
-    assert_eq!(keeper.round(TOKEN).await.unwrap(), 1);
+    assert_eq!(keeper.round().await.unwrap(), 1);
     assert_eq!(downloads(&server).await, 1);
     let mut conn = db.store.conn().await.unwrap();
     assert_eq!(
@@ -107,7 +107,7 @@ async fn бот_сохраняет_фото_профиля_и_не_качает_
     );
     drop(conn);
     handle_update(&ctx, text_update(4, 520, "/start")).await;
-    assert_eq!(keeper.round(TOKEN).await.unwrap(), 0);
+    assert_eq!(keeper.round().await.unwrap(), 0);
     db.cleanup().await;
 }
 
@@ -126,7 +126,7 @@ async fn без_токена_или_при_отказе_telegram_фото_не_�
         .mount(&denied)
         .await;
     let keeper = PhotoKeeper::new(services.clone(), &denied.uri(), Duration::from_millis(50));
-    assert_eq!(keeper.round(TOKEN).await.unwrap(), 0);
+    assert_eq!(keeper.round().await.unwrap(), 0);
     let mut conn = db.store.conn().await.unwrap();
     let due = conn.client_photos().due(10).await.unwrap();
     assert_eq!(due.len(), 1);

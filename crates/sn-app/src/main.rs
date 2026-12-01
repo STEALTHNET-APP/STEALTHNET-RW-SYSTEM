@@ -3,6 +3,7 @@ mod cli;
 mod config;
 mod legacy;
 mod modules;
+mod multi_bots;
 mod remna;
 mod updates;
 mod watch;
@@ -133,6 +134,9 @@ async fn serve(config: Config, store: Store) -> Result<()> {
         .reload()
         .await
         .context("настройки из базы не загрузились")?;
+    if let Err(err) = services.multi_bots().refresh().await {
+        tracing::warn!(error = %err, "дополнительные боты не прочитаны");
+    }
     services.set_update_config(Some(config.updates.clone()));
     services.set_backup_env(Some(backups::env(&config)));
     if let Err(err) = services.legacy().recover().await {
@@ -168,6 +172,12 @@ async fn serve(config: Config, store: Store) -> Result<()> {
         tokio::spawn(watch::clock(services.clone(), cancel.clone())),
         tokio::spawn(updates::checks(services.clone(), cancel.clone())),
         tokio::spawn(backups::schedule(services.clone(), cancel.clone())),
+        tokio::spawn(multi_bots::supervise(
+            services.clone(),
+            bot_config(&config),
+            config.run_bot,
+            cancel.clone(),
+        )),
     ];
     let sender: Arc<dyn BotSender> = Arc::new(sn_bot::broadcast::TelegramSender::new(
         services.clone(),

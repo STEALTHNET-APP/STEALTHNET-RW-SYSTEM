@@ -172,14 +172,17 @@ fn bot_id(ctx: &BotCtx) -> Option<i64> {
         .ok()
 }
 
-fn cache_key(slot: ImageSlot) -> String {
-    format!("{IMAGE_CACHE_PREFIX}{}", slot.as_str())
+fn cache_key(ctx: &BotCtx, slot: ImageSlot) -> String {
+    match ctx.services.extra_bot_id() {
+        Some(bot) => format!("{IMAGE_CACHE_PREFIX}{bot}.{}", slot.as_str()),
+        None => format!("{IMAGE_CACHE_PREFIX}{}", slot.as_str()),
+    }
 }
 
 async fn cached_file(ctx: &BotCtx, slot: ImageSlot, version: &str) -> Option<String> {
     let bot = bot_id(ctx)?;
     let mut conn = ctx.services.store().conn().await.ok()?;
-    let value = conn.bot_state().get(&cache_key(slot)).await.ok()??;
+    let value = conn.bot_state().get(&cache_key(ctx, slot)).await.ok()??;
     let matches = value.get("bot").and_then(serde_json::Value::as_i64) == Some(bot)
         && value.get("version").and_then(serde_json::Value::as_str) == Some(version);
     if !matches {
@@ -198,7 +201,7 @@ async fn remember_file(ctx: &BotCtx, slot: ImageSlot, version: &str, file_id: &s
     let value = serde_json::json!({ "bot": bot, "version": version, "file_id": file_id });
     match ctx.services.store().conn().await {
         Ok(mut conn) => {
-            if let Err(err) = conn.bot_state().set(&cache_key(slot), &value).await {
+            if let Err(err) = conn.bot_state().set(&cache_key(ctx, slot), &value).await {
                 tracing::debug!(error = %err, "код картинки не сохранён");
             }
         }
@@ -210,7 +213,7 @@ async fn forget_file(ctx: &BotCtx, slot: ImageSlot) {
     if let Ok(mut conn) = ctx.services.store().conn().await
         && let Err(err) = conn
             .bot_state()
-            .set(&cache_key(slot), &serde_json::json!({}))
+            .set(&cache_key(ctx, slot), &serde_json::json!({}))
             .await
     {
         tracing::debug!(error = %err, "код картинки не сброшен");

@@ -132,11 +132,18 @@ impl<'a> BotButtons<'a> {
         MenuButton::WebApp { text, url }
     }
 
+    fn menu_key(&self) -> String {
+        match self.services.extra_bot_id() {
+            Some(bot) => format!("{MENU_KEY}.{bot}"),
+            None => MENU_KEY.to_string(),
+        }
+    }
+
     pub async fn stored(&self) -> ServiceResult<Option<String>> {
         let mut conn = self.services.store().conn().await?;
         Ok(conn
             .settings()
-            .get(MENU_KEY)
+            .get(&self.menu_key())
             .await?
             .and_then(|v| v.as_str().map(str::to_string)))
     }
@@ -144,7 +151,7 @@ impl<'a> BotButtons<'a> {
     pub async fn remember(&self, button: &MenuButton) -> ServiceResult<()> {
         let mut conn = self.services.store().conn().await?;
         conn.settings()
-            .set(MENU_KEY, &json!(button.key()), None)
+            .set(&self.menu_key(), &json!(button.key()), None)
             .await?;
         Ok(())
     }

@@ -33,7 +33,7 @@ use lanes::Lanes;
 use sn_domain::settings::keys;
 use sn_modules::ModuleError;
 use sn_services::bot_flood::{Kind, Probe, Refusal, Verdict};
-use sn_services::{BotProblem, BotState, ServiceError, Services};
+use sn_services::{BotProblem, BotRuntime, BotState, ExtraBot, ServiceError, Services};
 use sn_store::{Db, StoreError};
 use std::sync::Arc;
 use std::time::Duration;
@@ -190,6 +190,13 @@ fn offset_for(value: &serde_json::Value, bot: i64, same_bot: bool) -> Option<i64
     }
 }
 
+fn offset_key(services: &Services) -> String {
+    match services.extra_bot_id() {
+        Some(bot) => format!("{OFFSET_KEY}.{bot}"),
+        None => OFFSET_KEY.to_string(),
+    }
+}
+
 async fn load_offset(
     services: &Services,
     bot: i64,
@@ -198,7 +205,7 @@ async fn load_offset(
     let mut conn = services.store().conn().await?;
     Ok(conn
         .bot_state()
-        .get(OFFSET_KEY)
+        .get(&offset_key(services))
         .await?
         .and_then(|v| offset_for(&v, bot, same_bot)))
 }
@@ -216,7 +223,7 @@ async fn save_offset(services: &Services, bot: i64, offset: i64) -> Result<(), S
     let mut conn = services.store().conn().await?;
     conn.bot_state()
         .set(
-            OFFSET_KEY,
+            &offset_key(services),
             &serde_json::json!({ "bot": bot, "offset": offset }),
         )
         .await
@@ -457,6 +464,26 @@ impl Bot {
         Bot { services, config }
     }
 
+    pub fn extra(
+        services: &Services,
+        bot: &ExtraBot,
+        config: BotConfig,
+    ) -> (Self, Arc<BotRuntime>) {
+        let runtime = services.register_extra_runtime(bot.bot_id);
+        let scoped = services.for_extra_bot(bot.bot_id, bot.token.clone(), runtime.clone());
+        (
+            Bot {
+                services: scoped,
+                config,
+            },
+            runtime,
+        )
+    }
+
+    fn is_extra(&self) -> bool {
+        self.services.is_extra_bot()
+    }
+
     fn telegram_proxy(&self) -> telegram::Proxy {
         self.services
             .egress()
@@ -501,8 +528,15 @@ impl Bot {
                         at: self.services.now(),
                         retry_at: Some(later(&self.services, pause)),
                     });
-                    tracing::warn!(error = %err, ?problem, "бот не запустился, повторим позже");
-                    alerts::flush_proxy(&self.services, &self.config.api_base, &token).await;
+                    tracing::warn!(
+                        error = %err,
+                        ?problem,
+                        bot = self.services.extra_bot_id(),
+                        "бот не запустился, повторим позже"
+                    );
+                    if !self.is_extra() {
+                        alerts::flush_proxy(&self.services, &self.config.api_base, &token).await;
+                    }
                     tokio::select! {
                         _ = cancel.cancelled() => return Ok(()),
                         _ = runtime.woken() => {}
@@ -514,7 +548,10 @@ impl Bot {
     }
 
     async fn serve(&self, token: &str, cancel: &CancellationToken) -> Result<Stop, BotError> {
-        let mut lease = webhook::Lease::acquire(&self.services).await?;
+        let mut lease = match self.services.extra_bot_id() {
+            Some(bot) => webhook::Lease::acquire_for(&self.services, bot).await?,
+            None => webhook::Lease::acquire(&self.services).await?,
+        };
         let outcome = self.serve_leased(token, cancel, &mut lease).await;
         lease.release().await;
         outcome
@@ -540,15 +577,20 @@ impl Bot {
         }
         let api = Arc::new(api);
         let me = api.get_me().await?;
-        let previous = remembered_username(&self.services).await?;
-        let same_bot = previous.is_some() && previous == me.username;
-        if let Some(username) = me.username.as_deref()
-            && let Err(err) = remember_username(&self.services, username).await
-        {
-            tracing::warn!(error = %err, "имя бота не сохранено");
-        }
+        let extra = self.is_extra();
+        let same_bot = if extra {
+            true
+        } else {
+            let previous = remembered_username(&self.services).await?;
+            if let Some(username) = me.username.as_deref()
+                && let Err(err) = remember_username(&self.services, username).await
+            {
+                tracing::warn!(error = %err, "имя бота не сохранено");
+            }
+            previous.is_some() && previous == me.username
+        };
         let hooks = self.services.bot_webhook();
-        let wanted = hooks.wanted();
+        let wanted = !extra && hooks.wanted();
         let hook = match api.get_webhook_info().await {
             Ok(hook) => Some(hook),
             Err(err) => {
@@ -557,6 +599,7 @@ impl Bot {
             }
         };
         let foreign = match hook.as_ref().filter(|h| !h.url.is_empty()) {
+            Some(h) if extra => Some(h.url.clone()),
             Some(h) if !hooks.is_ours(&h.url).await? => Some(h.url.clone()),
             _ => None,
         };
@@ -621,17 +664,21 @@ impl Bot {
         );
         let alerts_stop = cancel.child_token();
         let alerts_guard = alerts_stop.clone().drop_guard();
-        let direct = live_proxy_direct(&self.config.api_base, token, &self.telegram_proxy());
-        let alerts_keeper = tokio::spawn(
-            alerts::Keeper::new(
-                self.services.clone(),
-                api.clone(),
-                self.config.alerts_tick,
-                self.config.alerts_every,
-            )
-            .with_direct(direct)
-            .run(alerts_stop),
-        );
+        let alerts_keeper = if extra {
+            None
+        } else {
+            let direct = live_proxy_direct(&self.config.api_base, token, &self.telegram_proxy());
+            Some(tokio::spawn(
+                alerts::Keeper::new(
+                    self.services.clone(),
+                    api.clone(),
+                    self.config.alerts_tick,
+                    self.config.alerts_every,
+                )
+                .with_direct(direct)
+                .run(alerts_stop),
+            ))
+        };
         let now = tokio::time::Instant::now();
         let mut live = Live {
             api,
@@ -685,9 +732,10 @@ impl Bot {
         {
             tracing::warn!("сверка оплат звёздами не завершилась за 8 секунд");
         }
-        if tokio::time::timeout(Duration::from_secs(8), alerts_keeper)
-            .await
-            .is_err()
+        if let Some(alerts_keeper) = alerts_keeper
+            && tokio::time::timeout(Duration::from_secs(8), alerts_keeper)
+                .await
+                .is_err()
         {
             tracing::warn!("уведомления администраторам не остановились за 8 секунд");
         }
@@ -857,7 +905,8 @@ impl Bot {
         lease: &mut webhook::Lease,
     ) -> Result<(), BotError> {
         let now = tokio::time::Instant::now();
-        if now >= live.next_report {
+        let extra = self.is_extra();
+        if !extra && now >= live.next_report {
             live.next_report = now + self.config.flood_report_every;
             self.report_flood(live).await;
         }
@@ -865,7 +914,7 @@ impl Bot {
             lease.alive().await?;
             live.next_lease = now + LEASE_CHECK;
         }
-        if now >= live.next_purge {
+        if !extra && now >= live.next_purge {
             live.next_purge = now + PURGE_EVERY;
             match self.services.bot_webhook().purge(live.queue).await {
                 Ok(0) => {}
@@ -896,7 +945,10 @@ impl Bot {
     ) -> Result<Stop, BotError> {
         let runtime = self.services.bot_runtime();
         let api = live.api.clone();
-        self.drain(live).await;
+        let extra = self.is_extra();
+        if !extra {
+            self.drain(live).await;
+        }
         let mut failures = 0u32;
         let mut saved_at = tokio::time::Instant::now();
         let mut unsaved: Option<i64> = None;
@@ -907,7 +959,7 @@ impl Bot {
             if self.telegram_proxy() != live.proxy {
                 break Ok(Stop::ProxyChanged);
             }
-            if self.services.bot_webhook().wanted() {
+            if !extra && self.services.bot_webhook().wanted() {
                 break Ok(Stop::ModeChanged);
             }
             if self.services.pause_gate().is_paused() {
@@ -922,7 +974,7 @@ impl Bot {
             let polled = tokio::select! {
                 _ = cancel.cancelled() => break Ok(Stop::Cancelled),
                 _ = runtime.woken() => continue,
-                _ = self.services.bot_updates_signal().notified() => {
+                _ = self.services.bot_updates_signal().notified(), if !extra => {
                     self.drain(live).await;
                     continue;
                 }

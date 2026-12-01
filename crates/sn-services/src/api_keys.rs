@@ -160,6 +160,12 @@ impl<'a> ApiKeysOps<'a> {
                 "Ключу нельзя дать синхронизацию с Remnawave",
             ));
         }
+        if permissions.contains(&Permission::BotManagement) {
+            return Err(rejected(
+                "api_keys.permissions",
+                "Ключу нельзя дать управление дополнительными ботами",
+            ));
+        }
         if permissions.iter().any(|p| !actor.can(*p)) {
             return Err(rejected(
                 "api_keys.permissions",
@@ -258,6 +264,7 @@ impl<'a> ApiKeysOps<'a> {
                         | Permission::AuditLog
                         | Permission::ClientsLogin
                         | Permission::RemnaSync
+                        | Permission::BotManagement
                 ) && is_allowed(owner.role, &owner.admin_permissions, *p)
             })
             .collect();

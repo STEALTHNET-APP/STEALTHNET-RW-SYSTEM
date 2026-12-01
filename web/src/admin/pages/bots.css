@@ -1,0 +1,24 @@
+.adm-new-fields .field.xb-name {
+  flex: 0 1 240px;
+}
+
+.adm-new-fields .field.xb-name + .field {
+  flex: 1 1 280px;
+}
+
+.xb-link {
+  font-weight: 400;
+  text-decoration: none;
+}
+
+.xb-link:hover {
+  text-decoration: underline;
+}
+
+.xb-primary .adm-email {
+  font-weight: 600;
+}
+
+.xb-primary a {
+  color: inherit;
+}

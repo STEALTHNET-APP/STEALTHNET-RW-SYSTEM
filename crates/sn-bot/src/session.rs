@@ -90,7 +90,10 @@ pub struct Session {
 impl Session {
     pub async fn load(services: &Services, chat_id: i64) -> StoreResult<Session> {
         let mut conn = services.store().conn().await?;
-        let state = conn.bot_state().dialog(chat_id).await?;
+        let state = match services.extra_bot_id() {
+            Some(bot) => conn.multi_bots().dialog(bot, chat_id).await?,
+            None => conn.bot_state().dialog(chat_id).await?,
+        };
         Ok(state
             .and_then(|value| serde_json::from_value(value).ok())
             .unwrap_or_default())
@@ -98,17 +101,27 @@ impl Session {
 
     pub async fn save(&self, services: &Services, chat_id: i64) -> StoreResult<()> {
         let mut conn = services.store().conn().await?;
+        let bot = services.extra_bot_id();
         if self == &Session::default() {
-            return conn.bot_state().clear_dialog(chat_id).await;
+            return match bot {
+                Some(bot) => conn.multi_bots().clear_dialog(bot, chat_id).await,
+                None => conn.bot_state().clear_dialog(chat_id).await,
+            };
         }
         let value = serde_json::to_value(self)?;
-        conn.bot_state()
-            .set_dialog(
-                chat_id,
-                &value,
-                services.now() + Duration::minutes(TTL_MINUTES),
-            )
-            .await
+        let expires_at = services.now() + Duration::minutes(TTL_MINUTES);
+        match bot {
+            Some(bot) => {
+                conn.multi_bots()
+                    .set_dialog(bot, chat_id, &value, expires_at)
+                    .await
+            }
+            None => {
+                conn.bot_state()
+                    .set_dialog(chat_id, &value, expires_at)
+                    .await
+            }
+        }
     }
 
     pub fn wait_for(&mut self, awaiting: Awaiting) {

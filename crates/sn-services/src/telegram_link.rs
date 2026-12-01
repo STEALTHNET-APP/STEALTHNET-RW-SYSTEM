@@ -648,6 +648,7 @@ impl<'a> TelegramLinks<'a> {
         .execute(tx.conn())
         .await?;
         tx.commit().await?;
+        self.services.multi_bots().seen(client_id).await?;
         Ok(TelegramLinked {
             client_id,
             repeated: mine,

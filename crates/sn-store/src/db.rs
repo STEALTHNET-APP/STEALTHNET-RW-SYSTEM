@@ -7,6 +7,29 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use std::str::FromStr;
 use std::time::Duration;
 
+pub(crate) const MULTIBOT_HISTORY: [(i64, &str, &str); 4] = [
+    (
+        730,
+        "multi bots",
+        "613603e50722fa83195ae016a4c28a8a3fba1b3fc8ae704da1774af1359b878fa4397727e40e01e25c26287bf4ed2974",
+    ),
+    (
+        740,
+        "miniapp bot session",
+        "e949c1ab51a5c5f717ddc798e28c5cc651d23b0a9d0d6cc947407a0df461b65990ce710640819a19a2064ed3d7003361",
+    ),
+    (
+        750,
+        "multi bot dialogs",
+        "3d1ff17cd35f2974dd92812cbf08e83d0be153c54ebc77fab83c45dc53ff10cb9dc91dbf8fa2e53e257c5a9ddea5bbaa",
+    ),
+    (
+        760,
+        "multi bot broadcast delivery",
+        "a4e1506e93642638d83d5e9afc7de80c410907d2de11483ec1071d07147f956b3060dcab24c6337158ce2a5f9d831c6d",
+    ),
+];
+
 #[derive(Debug, Clone)]
 pub struct StoreOptions {
     pub max_connections: u32,
@@ -94,8 +117,46 @@ impl Store {
     }
 
     pub async fn migrate(&self) -> StoreResult<()> {
+        self.adopt_multibot_history().await?;
         crate::MIGRATOR.run(&self.pool).await?;
         Ok(())
+    }
+
+    async fn adopt_multibot_history(&self) -> StoreResult<u64> {
+        let known: Option<String> =
+            sqlx::query_scalar("SELECT to_regclass('_sqlx_migrations')::text")
+                .fetch_one(&self.pool)
+                .await?;
+        if known.is_none() {
+            return Ok(0);
+        }
+        let mut versions = Vec::with_capacity(MULTIBOT_HISTORY.len());
+        let mut descriptions = Vec::with_capacity(MULTIBOT_HISTORY.len());
+        let mut checksums = Vec::with_capacity(MULTIBOT_HISTORY.len());
+        for (version, description, checksum) in MULTIBOT_HISTORY {
+            versions.push(version);
+            descriptions.push(description.to_string());
+            checksums.push(checksum.to_string());
+        }
+        let removed: Vec<i64> = sqlx::query_scalar(
+            "DELETE FROM _sqlx_migrations m USING unnest($1::bigint[], $2::text[], $3::text[]) \
+                 AS f (version, description, checksum) \
+             WHERE m.version = f.version AND m.description = f.description \
+               AND m.checksum = decode(f.checksum, 'hex') AND m.success \
+             RETURNING m.version",
+        )
+        .bind(&versions)
+        .bind(&descriptions)
+        .bind(&checksums)
+        .fetch_all(&self.pool)
+        .await?;
+        if !removed.is_empty() {
+            tracing::info!(
+                versions = ?removed,
+                "история миграций сборки мультибота принята: её таблицы и данные останутся, официальные миграции продолжат с 0760"
+            );
+        }
+        Ok(removed.len() as u64)
     }
 
     pub async fn pending_migrations(&self) -> StoreResult<usize> {
@@ -294,6 +355,10 @@ pub trait Db: Send {
 
     fn bot_images(&mut self) -> BotImagesRepo<'_> {
         BotImagesRepo::new(self.conn())
+    }
+
+    fn multi_bots(&mut self) -> MultiBotsRepo<'_> {
+        MultiBotsRepo::new(self.conn())
     }
 
     fn document_pages(&mut self) -> DocumentPagesRepo<'_> {

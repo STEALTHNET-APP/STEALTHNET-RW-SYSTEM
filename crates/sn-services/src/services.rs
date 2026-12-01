@@ -83,6 +83,25 @@ struct Runtime {
     captcha_endpoints: Arc<sn_modules::catalog::antibot::captcha::Endpoints>,
 }
 
+pub struct ExtraBot {
+    pub bot_id: i64,
+    pub token: String,
+}
+
+impl std::fmt::Debug for ExtraBot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExtraBot")
+            .field("bot_id", &self.bot_id)
+            .finish_non_exhaustive()
+    }
+}
+
+struct BotScope {
+    bot_id: i64,
+    token: String,
+    runtime: Arc<BotRuntime>,
+}
+
 struct Inner {
     store: Store,
     payments: Arc<ProviderRegistry>,
@@ -94,6 +113,9 @@ struct Inner {
     runtime: RwLock<Runtime>,
     bot: BotRuntime,
     bot_updates: tokio::sync::Notify,
+    extra_bots: RwLock<Arc<Vec<ExtraBot>>>,
+    extra_bots_changed: tokio::sync::Notify,
+    extra_runtimes: std::sync::Mutex<std::collections::HashMap<i64, Arc<BotRuntime>>>,
     flood: crate::bot_flood::FloodGate,
     sieve: crate::bot_flood::Sieve,
     pause: crate::pause::PauseGate,
@@ -107,6 +129,7 @@ struct Inner {
 #[derive(Clone)]
 pub struct Services {
     inner: Arc<Inner>,
+    scope: Option<Arc<BotScope>>,
 }
 
 impl Services {
@@ -141,6 +164,7 @@ impl Services {
         let captcha_http = sn_modules::catalog::antibot::captcha::client().bound(&egress);
         let server_clock = Arc::new(ServerClock::new(deps.clock.clone()));
         Services {
+            scope: None,
             inner: Arc::new(Inner {
                 store: deps.store,
                 payments: deps.payments,
@@ -152,6 +176,9 @@ impl Services {
                 runtime: RwLock::new(runtime),
                 bot: BotRuntime::default(),
                 bot_updates: tokio::sync::Notify::new(),
+                extra_bots: RwLock::new(Arc::new(Vec::new())),
+                extra_bots_changed: tokio::sync::Notify::new(),
+                extra_runtimes: std::sync::Mutex::new(std::collections::HashMap::new()),
                 flood: crate::bot_flood::FloodGate::default(),
                 sieve: crate::bot_flood::Sieve::default(),
                 pause: crate::pause::PauseGate::default(),
@@ -280,7 +307,136 @@ impl Services {
     }
 
     pub fn bot_token(&self) -> Option<String> {
+        match &self.scope {
+            Some(scope) => Some(scope.token.clone()),
+            None => self.primary_bot_token(),
+        }
+    }
+
+    pub fn primary_bot_token(&self) -> Option<String> {
         self.read(|r| r.bot_token.clone())
+    }
+
+    pub fn primary_bot_id(&self) -> Option<i64> {
+        self.read(|r| r.bot_token.as_deref().and_then(crate::bot_webhook::bot_id))
+    }
+
+    pub fn extra_bot_id(&self) -> Option<i64> {
+        self.scope.as_ref().map(|scope| scope.bot_id)
+    }
+
+    pub fn is_extra_bot(&self) -> bool {
+        self.scope.is_some()
+    }
+
+    pub fn current_bot_id(&self) -> Option<i64> {
+        self.extra_bot_id().or_else(|| self.primary_bot_id())
+    }
+
+    pub fn for_extra_bot(&self, bot_id: i64, token: String, runtime: Arc<BotRuntime>) -> Services {
+        Services {
+            inner: self.inner.clone(),
+            scope: Some(Arc::new(BotScope {
+                bot_id,
+                token,
+                runtime,
+            })),
+        }
+    }
+
+    pub fn primary(&self) -> Services {
+        Services {
+            inner: self.inner.clone(),
+            scope: None,
+        }
+    }
+
+    pub fn extra_bots(&self) -> Arc<Vec<ExtraBot>> {
+        match self.inner.extra_bots.read() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
+    }
+
+    pub fn set_extra_bots(&self, bots: Vec<ExtraBot>) {
+        let bots = Arc::new(bots);
+        match self.inner.extra_bots.write() {
+            Ok(mut guard) => *guard = bots,
+            Err(poisoned) => *poisoned.into_inner() = bots,
+        }
+    }
+
+    pub fn multi_bot_active(&self) -> bool {
+        !self.extra_bots().is_empty()
+    }
+
+    pub fn extra_token(&self, bot_id: i64) -> Option<String> {
+        self.extra_bots()
+            .iter()
+            .find(|bot| bot.bot_id == bot_id)
+            .map(|bot| bot.token.clone())
+    }
+
+    pub fn extra_bots_changed(&self) -> &tokio::sync::Notify {
+        &self.inner.extra_bots_changed
+    }
+
+    fn runtimes(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<i64, Arc<BotRuntime>>> {
+        match self.inner.extra_runtimes.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    pub fn extra_runtime(&self, bot_id: i64) -> Option<Arc<BotRuntime>> {
+        self.runtimes().get(&bot_id).cloned()
+    }
+
+    pub fn register_extra_runtime(&self, bot_id: i64) -> Arc<BotRuntime> {
+        let runtime = Arc::new(BotRuntime::default());
+        self.runtimes().insert(bot_id, runtime.clone());
+        runtime
+    }
+
+    pub fn scoped_to(&self, bot: &ExtraBot) -> Services {
+        let runtime = self.extra_runtime(bot.bot_id).unwrap_or_default();
+        self.for_extra_bot(bot.bot_id, bot.token.clone(), runtime)
+    }
+
+    pub fn forget_extra_runtime(&self, bot_id: i64) {
+        self.runtimes().remove(&bot_id);
+    }
+
+    pub fn multi_bots(&self) -> crate::multi_bots::MultiBotsOps<'_> {
+        crate::multi_bots::MultiBotsOps::new(self)
+    }
+
+    pub async fn for_client_session(
+        &self,
+        client: &sn_domain::access::ClientPrincipal,
+    ) -> ServiceResult<Services> {
+        if client.channel != sn_domain::access::ClientChannel::Miniapp || !self.multi_bot_active() {
+            return Ok(self.primary());
+        }
+        let Some(session_id) = client.session_id else {
+            return Ok(self.primary());
+        };
+        let bot_id = {
+            let mut conn = self.store().conn().await?;
+            conn.multi_bots()
+                .session_bot(session_id, client.client_id)
+                .await?
+                .flatten()
+        };
+        let extra = self.extra_bots();
+        Ok(
+            match bot_id.and_then(|id| extra.iter().find(|bot| bot.bot_id == id)) {
+                Some(bot) => self.scoped_to(bot),
+                None => self.primary(),
+            },
+        )
     }
 
     pub fn bot_webhook_keys(&self) -> Option<crate::bot_webhook::WebhookKeys> {
@@ -312,7 +468,10 @@ impl Services {
     }
 
     pub fn bot_runtime(&self) -> &BotRuntime {
-        &self.inner.bot
+        match &self.scope {
+            Some(scope) => &scope.runtime,
+            None => &self.inner.bot,
+        }
     }
 
     pub fn oauth_endpoints(&self) -> Arc<crate::oauth::OauthEndpoints> {
@@ -438,7 +597,7 @@ impl Services {
         let delivery_changed = previous.bot_updates != core.bot_updates
             || previous.public_url != core.public_url
             || self.bot_webhook_keys() != bot_webhook;
-        let token_changed = self.bot_token() != bot_token;
+        let token_changed = self.primary_bot_token() != bot_token;
         let landing_style = crate::own_css::StyleFile::of(&core.landing.css);
         let miniapp_style = crate::own_css::StyleFile::of(&core.miniapp.css);
         let cabinet_style = crate::own_css::StyleFile::of(&core.cabinet_css);

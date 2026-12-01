@@ -22,6 +22,7 @@ type AdminItem = {
   remna_sync: boolean;
   backups: boolean;
   audit_log: boolean;
+  bot_management: boolean;
 };
 
 type Issued = { admin: AdminItem; password: string };
@@ -32,7 +33,7 @@ const ROLES: AdminRole[] = ['owner', 'admin', 'support', 'read_only'];
 
 const ROLE_NOTE: Record<AdminRole, string> = {
   owner: 'всё, включая администраторов',
-  admin: 'всё, кроме администраторов; синхронизацию с Remnawave владелец включает отдельно',
+  admin: 'всё, кроме администраторов; синхронизацию с Remnawave, копии, журнал действий и дополнительных ботов владелец включает отдельно',
   support: 'клиенты и обращения, без выдачи пароля клиенту',
   read_only: 'только просмотр клиентов',
 };
@@ -289,6 +290,17 @@ export function SettingsAdmins() {
                     on={item.audit_log}
                     onToggle={() => void act(item.id, 'audit-log', { on: !item.audit_log })}
                     label={`Журнал действий для ${item.email}`}
+                    disabled={busy !== null}
+                  />
+                </div>
+              ) : null}
+              {item.role === 'admin' && !self && !item.disabled ? (
+                <div className="row adm-grant">
+                  <span className="cap">Дополнительные боты: добавлять ботов по токену, включать, выключать и удалять их</span>
+                  <Switch
+                    on={item.bot_management}
+                    onToggle={() => void act(item.id, 'bot-management', { on: !item.bot_management })}
+                    label={`Дополнительные боты для ${item.email}`}
                     disabled={busy !== null}
                   />
                 </div>

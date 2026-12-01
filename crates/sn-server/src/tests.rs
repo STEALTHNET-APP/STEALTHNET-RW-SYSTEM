@@ -66,6 +66,7 @@ mod mini_support;
 mod miniapp;
 mod module_hooks;
 mod module_packages;
+mod multi_bots;
 mod multi_subscriptions;
 mod oauth;
 mod password_reset;

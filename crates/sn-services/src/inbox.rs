@@ -3119,7 +3119,15 @@ impl<'a> PaymentInbox<'a> {
                     }
                     _ => None,
                 };
-                let config = self.services.payments().config(provider.id());
+                let mut config = self.services.payments().config(provider.id());
+                if provider.kind() == ProviderKind::Stars
+                    && let Some(token) = self.services.multi_bots().stars_token(payment.id).await?
+                {
+                    config.set(
+                        sn_payments::providers::STARS_TOKEN_FIELD,
+                        serde_json::Value::String(token),
+                    );
+                }
                 let email = tx
                     .clients()
                     .identities(payment.client_id)
@@ -3704,6 +3712,17 @@ impl<'a> PaymentInbox<'a> {
             .map_err(|_| ServiceError::rejected("stars.unknown_invoice", "счёт не найден"))?;
         let mut conn = self.services.store().conn().await?;
         let payment = conn.payments().by_public_id(public_id).await?;
+        let issued_by = conn
+            .multi_bots()
+            .payment_bot(payment.id)
+            .await?
+            .filter(|id| Some(*id) != self.services.primary_bot_id());
+        if issued_by != self.services.extra_bot_id() {
+            return Err(ServiceError::rejected(
+                "stars.other_bot",
+                "счёт выставлен в другом боте, оформите оплату заново",
+            ));
+        }
         if payment.provider.as_str() != providers::STARS
             || payment.status != PaymentStatus::Pending
             || query.currency != "XTR"

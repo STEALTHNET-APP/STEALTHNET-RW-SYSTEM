@@ -11,6 +11,9 @@ pub mod testing;
 mod db_tests;
 
 #[cfg(test)]
+mod multibot_tests;
+
+#[cfg(test)]
 mod repo_tests;
 
 pub use crypto::{SealedSecret, SecretBox};

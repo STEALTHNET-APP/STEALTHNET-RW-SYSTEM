@@ -399,6 +399,8 @@ impl<'a> ClientOps<'a> {
                 conn.clients()
                     .update_identity_meta(IdentityKind::Telegram, &identity.value, &identity.meta)
                     .await?;
+                drop(conn);
+                self.services.multi_bots().seen(client.id).await?;
                 return Ok(Entered::Ready(client, false));
             }
         }
@@ -413,6 +415,7 @@ impl<'a> ClientOps<'a> {
                 .update_identity_meta(IdentityKind::Telegram, &identity.value, &identity.meta)
                 .await?;
             tx.commit().await?;
+            self.services.multi_bots().seen(client.id).await?;
             return Ok(Entered::Ready(client, false));
         }
         let admission = match site {
@@ -452,6 +455,7 @@ impl<'a> ClientOps<'a> {
             })
             .await?;
         tx.commit().await?;
+        self.services.multi_bots().seen(client.id).await?;
         Ok(Entered::Ready(client, true))
     }
 

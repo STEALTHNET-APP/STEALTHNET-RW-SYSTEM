@@ -45,6 +45,7 @@ mod ext_modules;
 mod limits;
 mod mail;
 mod maintenance;
+mod multi_bots;
 mod nodes;
 mod one_connection;
 mod paces;

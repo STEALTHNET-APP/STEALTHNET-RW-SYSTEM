@@ -40,6 +40,7 @@ mod maintenance;
 mod menu_mode;
 mod miniapp;
 mod module_screen;
+mod multi_bot;
 mod photos;
 mod promotions;
 mod receipt_email;

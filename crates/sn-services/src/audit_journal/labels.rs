@@ -637,6 +637,31 @@ pub const ACTIONS: &[ActionLabel] = &[
     a("settings.currency", "Изменена валюта", Area::Settings),
     a("settings.bot", "Изменены настройки бота", Area::Settings),
     a(
+        "multi_bot.created",
+        "Добавлен дополнительный бот",
+        Area::Settings,
+    ),
+    a(
+        "multi_bot.enabled",
+        "Включён дополнительный бот",
+        Area::Settings,
+    ),
+    a(
+        "multi_bot.disabled",
+        "Выключен дополнительный бот",
+        Area::Settings,
+    ),
+    a(
+        "multi_bot.deleted",
+        "Удалён дополнительный бот",
+        Area::Settings,
+    ),
+    a(
+        "multi_bot.taken_over",
+        "Дополнительный бот забран с другого сайта",
+        Area::Settings,
+    ),
+    a(
         "settings.proxy",
         "Изменены настройки исходящего прокси",
         Area::Settings,
@@ -1146,6 +1171,7 @@ const PREFIX_AREAS: &[(&str, Area)] = &[
     ("api_key.", Area::Keys),
     ("ext_module.", Area::Keys),
     ("module.", Area::Keys),
+    ("multi_bot.", Area::Settings),
     ("node.", Area::Infra),
     ("host.", Area::Infra),
     ("squad.", Area::Infra),

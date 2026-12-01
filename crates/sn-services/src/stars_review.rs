@@ -689,10 +689,19 @@ impl<'a> StarsReview<'a> {
                 ),
             ));
         }
-        let token = self.services.bot_token().ok_or_else(|| {
+        let bot = event
+            .payload
+            .get("bot_id")
+            .and_then(Value::as_i64)
+            .filter(|id| Some(*id) != self.services.primary_bot_id());
+        let token = self.services.multi_bots().token_of(bot).await?.ok_or_else(|| {
             ServiceError::rejected(
                 "stars.bot_token_missing",
-                "Не задан токен бота: вернуть звёзды нельзя",
+                if bot.is_some() {
+                    "Бот, который принял эту оплату, удалён из панели: вернуть звёзды отсюда нельзя"
+                } else {
+                    "Не задан токен бота: вернуть звёзды нельзя"
+                },
             )
         })?;
         let mut config = ProviderConfig::default();

@@ -688,6 +688,8 @@ async fn checkout(
     Ok(Json(
         state
             .services
+            .for_client_session(&client.0)
+            .await?
             .checkout()
             .start_from(client.0.client_id, &request, address)
             .await?,
@@ -737,6 +739,8 @@ async fn item_checkout(
     Ok(Json(
         state
             .services
+            .for_client_session(&client.0)
+            .await?
             .checkout()
             .start_item(client.0.client_id, &request)
             .await?,
@@ -797,6 +801,8 @@ async fn topup(
     Ok(Json(
         state
             .services
+            .for_client_session(&client.0)
+            .await?
             .checkout()
             .topup_from(
                 client.0.client_id,
@@ -818,6 +824,8 @@ async fn gram_in_telegram(
     client.require_full()?;
     let chat_url = state
         .services
+        .for_client_session(&client.0)
+        .await?
         .checkout()
         .gram_in_telegram(client.0.client_id, id)
         .await?;

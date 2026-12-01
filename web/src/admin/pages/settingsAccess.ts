@@ -25,7 +25,10 @@ export const SECTIONS: SettingsSection[] = [
   { label: 'Перенос из другого бота', to: '/admin/settings/import', need: ['settings', 'money'] },
 ];
 
-const PAGES: Array<{ to: string; need: Permission[] }> = [{ to: '/admin/settings/remnawave/sync', need: ['remna_sync'] }];
+const PAGES: Array<{ to: string; need: Permission[] }> = [
+  { to: '/admin/settings/remnawave/sync', need: ['remna_sync'] },
+  { to: '/admin/settings/bot/extra', need: ['bot_management'] },
+];
 
 export function firstSection(can: (permission: Permission) => boolean): SettingsSection | undefined {
   return SECTIONS.find((section) => section.need.every(can));

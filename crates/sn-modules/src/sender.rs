@@ -54,6 +54,7 @@ impl<'a> Media<'a> {
 pub struct Outgoing<'a> {
     pub html: &'a str,
     pub media: Option<Media<'a>>,
+    pub media_id: Option<i64>,
     pub buttons: &'a [OutButton],
 }
 
@@ -73,11 +74,26 @@ impl Delivery {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Recipient {
+    pub broadcast_id: i64,
+    pub client_id: i64,
+    pub chat_id: i64,
+}
+
 #[async_trait]
 pub trait BotSender: Send + Sync {
     fn bot_id(&self) -> Option<i64>;
 
+    fn available(&self) -> bool {
+        self.bot_id().is_some()
+    }
+
     async fn send(&self, chat_id: i64, message: &Outgoing<'_>) -> Delivery;
+
+    async fn send_to(&self, recipient: Recipient, message: &Outgoing<'_>) -> Delivery {
+        self.send(recipient.chat_id, message).await
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

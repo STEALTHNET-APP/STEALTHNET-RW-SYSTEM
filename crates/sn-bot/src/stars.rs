@@ -153,14 +153,19 @@ async fn insert(
     event: &StarsPayment,
     source: Source,
     due: DateTime<Utc>,
+    bot_id: Option<i64>,
 ) -> StoreResult<bool> {
+    let mut payload = serde_json::to_value(event)?;
+    if let (Some(bot_id), Some(fields)) = (bot_id, payload.as_object_mut()) {
+        fields.insert("bot_id".into(), serde_json::json!(bot_id));
+    }
     let inserted = sqlx::query(
         "INSERT INTO bot_star_events (charge_id, event, payload, source, next_attempt_at) \
          VALUES ($1, $2, $3, $4, $5) ON CONFLICT (charge_id, event) DO NOTHING",
     )
     .bind(&event.telegram_payment_charge_id)
     .bind(event_name(event.event))
-    .bind(serde_json::to_value(event)?)
+    .bind(payload)
     .bind(source.as_str())
     .bind(due)
     .execute(db.conn())
@@ -193,7 +198,7 @@ pub async fn record_in(
             );
             continue;
         }
-        if insert(db, event, Source::Update, due).await? {
+        if insert(db, event, Source::Update, due, services.extra_bot_id()).await? {
             added += 1;
         }
     }
@@ -228,7 +233,14 @@ async fn waits_for_payment(db: &mut impl Db, charge: &str) -> StoreResult<bool> 
 
 async fn prepare(services: &Services, event: &StarsPayment) -> StoreResult<Prepared> {
     let mut conn = services.store().conn().await?;
-    insert(&mut conn, event, Source::Update, later(services, GRACE)).await?;
+    insert(
+        &mut conn,
+        event,
+        Source::Update,
+        later(services, GRACE),
+        services.extra_bot_id(),
+    )
+    .await?;
     let status = stored_status(&mut conn, event)
         .await?
         .unwrap_or(Status::Pending);
@@ -451,7 +463,14 @@ pub async fn reconcile(
         let mut tx = services.store().begin().await?;
         for transaction in page.iter().filter(|t| t.date >= since) {
             if let Some(event) = wanted(&mut tx, transaction).await?
-                && insert(&mut tx, &event, Source::Reconcile, due).await?
+                && insert(
+                    &mut tx,
+                    &event,
+                    Source::Reconcile,
+                    due,
+                    services.extra_bot_id(),
+                )
+                .await?
             {
                 report.recorded += 1;
             }

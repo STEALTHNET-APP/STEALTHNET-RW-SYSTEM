@@ -53,9 +53,13 @@ pub use engine::{Engine, EngineConfig, Sender};
 pub use letter::{Letter, body_html, body_text};
 pub use presets::{PRESETS_KEY, Seeded, enable as enable_presets, seed as seed_presets};
 pub use store::{
-    Broadcast, ChannelProgress, FailedEmail, ImageMeta, ListItem, Problem, Progress, Reach,
-    Subscriber,
+    Broadcast, ChannelProgress, FailedEmail, ImageData, ImageMeta, ListItem, Problem, Progress,
+    Reach, Subscriber,
 };
+
+pub async fn media_data(db: &mut impl Db, id: i64) -> sn_store::StoreResult<ImageData> {
+    store::image(db, id, true).await
+}
 
 pub const CLEANUP_TASK: &str = "cleanup";
 pub const BUTTONS_MAX: usize = 6;
@@ -1234,6 +1238,7 @@ async fn deliver_once(
                 &Outgoing {
                     html: text,
                     media: Some(image.media(MediaFile::Cached(file_id))),
+                    media_id: Some(image.id),
                     buttons,
                 },
             )
@@ -1255,6 +1260,7 @@ async fn deliver_once(
             &Outgoing {
                 html: text,
                 media: image.as_ref().map(store::ImageData::upload),
+                media_id: image.as_ref().map(|image| image.id),
                 buttons,
             },
         )
@@ -1468,7 +1474,7 @@ pub async fn options(ctx: &ModuleContext) -> Result<Options, BroadcastError> {
     let bot = ctx
         .core
         .bot_sender()
-        .is_some_and(|sender| sender.bot_id().is_some());
+        .is_some_and(|sender| sender.available());
     let site = ctx
         .core
         .mail_sender()

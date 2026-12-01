@@ -23,6 +23,8 @@ test('отдельные права открывают только свои р�
   );
   assert.deepEqual(pageNeed('/admin/settings/backups'), ['backups']);
   assert.deepEqual(pageNeed('/admin/settings/remnawave/sync'), ['remna_sync']);
+  assert.deepEqual(pageNeed('/admin/settings/bot/extra'), ['bot_management']);
+  assert.deepEqual(pageNeed('/admin/settings/bot'), ['settings']);
   assert.deepEqual(pageNeed('/admin/settings/remnawave'), ['settings']);
   assert.deepEqual(pageNeed('/admin/settings/import'), ['settings', 'money']);
   const settingsOnly = can(['settings']);

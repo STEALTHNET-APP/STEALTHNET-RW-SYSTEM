@@ -40,6 +40,7 @@ pub mod mail;
 pub mod mail_letters;
 pub mod maintenance;
 pub mod miniapp;
+pub mod multi_bots;
 pub mod node_watch;
 pub mod oauth;
 pub mod own_css;
@@ -74,7 +75,7 @@ pub mod utm_tracking;
 pub use bot_runtime::{BotProblem, BotRuntime, BotState};
 pub use clock::{Clock, FixedClock, SystemClock};
 pub use error::{ServiceError, ServiceResult};
-pub use services::{EnvFallbacks, RemnaConnection, ServiceDeps, Services};
+pub use services::{EnvFallbacks, ExtraBot, RemnaConnection, ServiceDeps, Services};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type", content = "id", rename_all = "snake_case")]

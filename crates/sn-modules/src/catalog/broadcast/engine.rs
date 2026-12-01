@@ -5,7 +5,7 @@ use crate::context::ModuleContext;
 use crate::error::ModuleError;
 use crate::sender::{
     BotSender, Delivery, MailDelivery, MailOut, MailSender, MailSite, Media, MediaFile, OutButton,
-    Outgoing,
+    Outgoing, Recipient,
 };
 use sn_domain::client::Locale;
 use sn_domain::lang;
@@ -166,6 +166,13 @@ impl Source {
             Source::Text => None,
             Source::Cached(image, file_id) => Some(image.media(MediaFile::Cached(file_id))),
             Source::Upload(image) => Some(image.upload()),
+        }
+    }
+
+    fn media_id(&self) -> Option<i64> {
+        match self {
+            Source::Text => None,
+            Source::Cached(image, _) | Source::Upload(image) => Some(image.id),
         }
     }
 }
@@ -639,6 +646,7 @@ impl Engine {
                 site: Arc<MailSite>,
             },
         }
+        let broadcast_id = prepared.id;
         let job = match (&self.sender, &prepared.body) {
             (Sender::Bot(sender), Body::Bot(message)) => Some(Job::Bot {
                 sender: sender.clone(),
@@ -666,13 +674,18 @@ impl Engine {
                 }) => {
                     let buttons = shown_buttons(&buttons, recipient.locale);
                     let delivery = match recipient.chat_id {
-                        Some(chat) => {
+                        Some(chat_id) => {
                             sender
-                                .send(
-                                    chat,
+                                .send_to(
+                                    Recipient {
+                                        broadcast_id,
+                                        client_id: recipient.client_id.0,
+                                        chat_id,
+                                    },
                                     &Outgoing {
                                         html: &text,
                                         media: source.media(),
+                                        media_id: source.media_id(),
                                         buttons: &buttons,
                                     },
                                 )

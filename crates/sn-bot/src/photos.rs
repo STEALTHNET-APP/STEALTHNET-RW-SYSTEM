@@ -1,8 +1,10 @@
 use crate::BotError;
 use crate::telegram::{TelegramApi, TelegramError};
 use serde::Deserialize;
+use sn_domain::ids::ClientId;
 use sn_services::Services;
 use sn_store::{Db, NewPhoto, PHOTO_MAX_BYTES, PhotoTarget};
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
@@ -124,8 +126,7 @@ impl PhotoKeeper {
     pub async fn run(self, cancel: CancellationToken) {
         loop {
             if !self.services.pause_gate().is_paused()
-                && let Some(token) = self.services.bot_token()
-                && let Err(err) = self.round(&token).await
+                && let Err(err) = self.round().await
             {
                 tracing::debug!(error = %err, "фото клиентов не обновлены");
             }
@@ -136,7 +137,38 @@ impl PhotoKeeper {
         }
     }
 
-    pub async fn round(&self, token: &str) -> Result<usize, BotError> {
+    async fn tokens(&self, due: &[PhotoTarget]) -> Result<HashMap<ClientId, String>, BotError> {
+        let extra = self.services.extra_bots();
+        if extra.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let clients: Vec<ClientId> = due.iter().map(|target| target.client_id).collect();
+        let rows = {
+            let mut conn = self.services.store().conn().await?;
+            conn.multi_bots().of_clients(&clients).await?
+        };
+        let primary = self.services.primary_bot_id();
+        let mut chosen = HashMap::new();
+        let mut decided = HashSet::new();
+        for (client, row) in rows {
+            if row.unreachable || decided.contains(&client) {
+                continue;
+            }
+            if Some(row.bot_id) == primary {
+                decided.insert(client);
+            } else if let Some(bot) = extra.iter().find(|bot| bot.bot_id == row.bot_id) {
+                decided.insert(client);
+                chosen.insert(client, bot.token.clone());
+            }
+        }
+        Ok(chosen)
+    }
+
+    pub async fn round(&self) -> Result<usize, BotError> {
+        let primary = self.services.primary_bot_token();
+        if primary.is_none() && !self.services.multi_bot_active() {
+            return Ok(0);
+        }
         let due = {
             let mut conn = self.services.store().conn().await?;
             conn.client_photos().due(BATCH).await?
@@ -144,16 +176,28 @@ impl PhotoKeeper {
         if due.is_empty() {
             return Ok(0);
         }
+        let chosen = self.tokens(&due).await?;
         let proxy = self
             .services
             .egress()
             .proxy_for(sn_egress::Route::Telegram, None);
-        let api = TelegramApi::new(&self.api_base, token, proxy);
+        let mut apis: HashMap<String, TelegramApi> = HashMap::new();
+        let mut stopped: HashSet<String> = HashSet::new();
         let mut done = 0;
         for target in due {
-            let outcome = self.fetch(&api, token, &target).await;
+            let Some(token) = chosen.get(&target.client_id).or(primary.as_ref()) else {
+                continue;
+            };
+            if stopped.contains(token) {
+                continue;
+            }
+            let api = apis
+                .entry(token.clone())
+                .or_insert_with(|| TelegramApi::new(&self.api_base, token, proxy.clone()));
+            let outcome = self.fetch(api, token, &target).await;
             if outcome == Outcome::Stop {
-                break;
+                stopped.insert(token.clone());
+                continue;
             }
             self.record(&target, outcome).await?;
             done += 1;

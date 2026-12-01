@@ -59,7 +59,8 @@ export type Permission =
   | 'clients_login'
   | 'remna_sync'
   | 'backups'
-  | 'audit_log';
+  | 'audit_log'
+  | 'bot_management';
 
 export type AdminRole = 'owner' | 'admin' | 'support' | 'read_only';
 

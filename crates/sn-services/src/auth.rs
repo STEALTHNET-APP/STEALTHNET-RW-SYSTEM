@@ -1023,21 +1023,39 @@ impl<'a> Auth<'a> {
             .limits()
             .hit_ip(rules::MINIAPP_IP, meta.ip.as_deref())
             .await?;
-        let bot_token = self
-            .services
-            .bot_token()
-            .ok_or_else(|| ServiceError::rejected("bot.not_configured", "бот не настроен"))?;
+        let primary = self.services.primary_bot_token();
+        let extra = self.services.extra_bots();
+        if primary.is_none() && extra.is_empty() {
+            return Err(ServiceError::rejected(
+                "bot.not_configured",
+                "бот не настроен",
+            ));
+        }
         let now = self.services.now();
-        let data = verify_init_data(
-            init_data,
-            &bot_token,
-            now,
-            Duration::seconds(INIT_DATA_MAX_AGE_SECONDS),
-        )
-        .map_err(|err| self.miniapp_refused(err, now))?;
+        let max_age = Duration::seconds(INIT_DATA_MAX_AGE_SECONDS);
+        let mut verified = match primary.as_deref() {
+            Some(token) => verify_init_data(init_data, token, now, max_age),
+            None => Err(InitDataError::BadHash),
+        };
+        let mut via = None;
+        if matches!(verified, Err(InitDataError::BadHash)) {
+            for bot in extra.iter() {
+                let attempt = verify_init_data(init_data, &bot.token, now, max_age);
+                if matches!(attempt, Err(InitDataError::BadHash)) {
+                    continue;
+                }
+                verified = attempt;
+                via = Some(bot);
+                break;
+            }
+        }
+        let data = verified.map_err(|err| self.miniapp_refused(err, now))?;
         self.services.server_clock().admitted();
-        let (client, created) = self
-            .services
+        let services = match via {
+            Some(bot) => self.services.scoped_to(bot),
+            None => self.services.primary(),
+        };
+        let (client, created) = services
             .clients()
             .ensure_telegram(
                 &data.user,
@@ -1049,7 +1067,13 @@ impl<'a> Auth<'a> {
             return Err(ServiceError::Forbidden);
         }
         let login = self
-            .client_session_for(client.id, SessionChannel::Miniapp, meta, created)
+            .client_session_via(
+                client.id,
+                SessionChannel::Miniapp,
+                meta,
+                created,
+                via.map(|bot| bot.bot_id),
+            )
             .await?;
         self.services
             .count_utm_click(ClickChannel::Miniapp, data.start_param.as_deref())
@@ -1084,12 +1108,24 @@ impl<'a> Auth<'a> {
         meta: &RequestMeta,
         created: bool,
     ) -> ServiceResult<ClientLogin> {
+        self.client_session_via(client_id, channel, meta, created, None)
+            .await
+    }
+
+    async fn client_session_via(
+        &self,
+        client_id: ClientId,
+        channel: SessionChannel,
+        meta: &RequestMeta,
+        created: bool,
+        bot_id: Option<i64>,
+    ) -> ServiceResult<ClientLogin> {
         let (token, hash) = new_token();
         let expires_at = self.services.now() + Duration::days(CLIENT_SESSION_DAYS);
         let mut conn = self.services.store().conn().await?;
         let session_id = conn
             .sessions()
-            .create_client(
+            .create_client_via(
                 client_id,
                 channel,
                 SessionScope::Full,
@@ -1099,6 +1135,7 @@ impl<'a> Auth<'a> {
                     ip: meta.ip.clone(),
                     user_agent: meta.user_agent.clone(),
                 },
+                bot_id,
             )
             .await?;
         Ok(ClientLogin {

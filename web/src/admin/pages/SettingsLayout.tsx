@@ -24,6 +24,7 @@ const NEED_TITLE: Record<Permission, string> = {
   remna_sync: 'Синхронизация с Remnawave',
   backups: 'Резервные копии',
   audit_log: 'Журнал действий',
+  bot_management: 'Дополнительные боты',
 };
 
 export function needText(need: Permission[]): string {

@@ -29,6 +29,7 @@ pub struct AdminView {
     pub remna_sync: bool,
     pub backups: bool,
     pub audit_log: bool,
+    pub bot_management: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -97,6 +98,7 @@ fn view(admin: AdminRecord, logins: &LastLogins) -> AdminView {
         remna_sync: is_allowed(admin.role, &admin.permissions, Permission::RemnaSync),
         backups: is_allowed(admin.role, &admin.permissions, Permission::Backups),
         audit_log: is_allowed(admin.role, &admin.permissions, Permission::AuditLog),
+        bot_management: is_allowed(admin.role, &admin.permissions, Permission::BotManagement),
     }
 }
 
@@ -250,6 +252,15 @@ impl<'a> AdminsOps<'a> {
         on: bool,
     ) -> ServiceResult<AdminView> {
         self.grant(actor, id, Permission::AuditLog, on).await
+    }
+
+    pub async fn set_bot_management(
+        &self,
+        actor: AdminId,
+        id: AdminId,
+        on: bool,
+    ) -> ServiceResult<AdminView> {
+        self.grant(actor, id, Permission::BotManagement, on).await
     }
 
     async fn grant(

@@ -39,6 +39,7 @@ const SettingsRemnaSync = lazy(() => import('./pages/SettingsRemnaSync').then((m
 const SettingsPayments = lazy(() => import('./pages/SettingsPayments').then((m) => ({ default: m.SettingsPayments })));
 const SettingsGeneral = lazy(() => import('./pages/SettingsGeneral').then((m) => ({ default: m.SettingsGeneral })));
 const SettingsBot = lazy(() => import('./pages/SettingsBot').then((m) => ({ default: m.SettingsBot })));
+const SettingsBots = lazy(() => import('./pages/SettingsBots').then((m) => ({ default: m.SettingsBots })));
 const SettingsBotImages = lazy(() => import('./pages/SettingsBotImages').then((m) => ({ default: m.SettingsBotImages })));
 const SettingsBotTexts = lazy(() => import('./pages/SettingsBotTexts').then((m) => ({ default: m.SettingsBotTexts })));
 const SettingsBotLayout = lazy(() => import('./botlayout/BotLayout').then((m) => ({ default: m.SettingsBotLayout })));
@@ -278,6 +279,7 @@ export function AdminApp() {
             <Route path="bot" element={<SettingsBot />} />
             <Route path="updates" element={<SettingsUpdates />} />
             <Route path="backups" element={<SettingsBackups />} />
+            <Route path="bot/extra" element={<SettingsBots />} />
             <Route path="bot/texts" element={<SettingsBotTexts />} />
             <Route path="bot/layout" element={<SettingsBotLayout />} />
             <Route path="bot/images" element={<SettingsBotImages />} />
