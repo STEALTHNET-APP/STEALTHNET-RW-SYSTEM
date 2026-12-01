@@ -1,7 +1,7 @@
 use super::fixtures::*;
 use crate::testing::test_store;
 use crate::*;
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Duration, SubsecRound, Utc};
 use sn_domain::client::{IdentityKind, Locale, NewIdentity, RegistrationSource};
 use sn_domain::ids::{CategoryId, ClientId, RemnaUserId, SubscriptionId, TariffId};
 use sn_domain::money::Currency;
@@ -852,7 +852,7 @@ async fn подключения_отбирают_тех_же_что_строка
     let Some(db) = test_store().await else { return };
     let mut conn = db.store.conn().await.unwrap();
     let c = &mut conn;
-    let now = Utc::now();
+    let now = Utc::now().trunc_subsecs(6);
     let ahead = now + Duration::days(20);
     let behind = now - Duration::days(3);
     let bot = RegistrationSource::Bot;
