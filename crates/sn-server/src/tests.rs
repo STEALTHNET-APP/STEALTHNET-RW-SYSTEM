@@ -39,6 +39,7 @@ mod cabinet;
 mod captcha;
 mod channels;
 mod client_access;
+mod client_bulk_delete;
 mod client_email;
 mod client_errors;
 mod client_payments;

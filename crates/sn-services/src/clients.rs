@@ -33,13 +33,20 @@ use sn_store::{
 use std::collections::HashMap;
 use uuid::Uuid;
 
+mod bulk_delete;
+#[cfg(test)]
+mod delete_tests;
 mod payments;
 #[cfg(test)]
 mod tests;
 
+pub use bulk_delete::{
+    BULK_LIMIT, BulkDelete, DELETE_BATCH_MAX, DELETE_PREVIEW_MAX, DeletePreview, REMNA_SKIPPED,
+};
 pub(crate) use payments::method_title;
 pub use payments::{ClientPayment, ClientPayments, Purchase};
 
+pub const SUBSCRIPTION_APPEARED: &str = "client.subscription_appeared";
 pub const MAX_BLOCK_REASON: usize = 500;
 pub const RECEIPT_EMAIL_INVALID: &str = "receipt.email_invalid";
 pub const MAX_MESSAGE: usize = 3_500;
@@ -777,6 +784,10 @@ impl<'a> ClientOps<'a> {
     }
 
     pub async fn delete(&self, id: ClientId, actor: Actor) -> ServiceResult<()> {
+        self.delete_one(id, actor, false).await
+    }
+
+    async fn delete_one(&self, id: ClientId, actor: Actor, bulk: bool) -> ServiceResult<()> {
         let live: Vec<SubscriptionId> = {
             let mut conn = self.services.store().conn().await?;
             conn.clients().get(id).await?;
@@ -796,6 +807,12 @@ impl<'a> ClientOps<'a> {
         }
         let mut tx = self.services.store().begin().await?;
         tx.clients().lock(id).await?;
+        if tx.clients().live_subscriptions(id).await? > 0 {
+            return Err(ServiceError::rejected(
+                SUBSCRIPTION_APPEARED,
+                "пока клиента удаляли, у него появилась подписка: удалите его ещё раз",
+            ));
+        }
         tx.sessions().revoke_all_client(id).await?;
         let invoices = cancel_open_invoices(&mut tx, id).await?;
         let ctx = self.services.module_context();
@@ -808,18 +825,17 @@ impl<'a> ClientOps<'a> {
         }
         let identities = tx.clients().delete_identities(id).await?;
         tx.clients().soft_delete(id).await?;
+        let mut details = serde_json::json!({
+            "ended_subscriptions": live,
+            "identities": identities,
+            "canceled_payments": invoices.payments,
+            "canceled_orders": invoices.orders,
+        });
+        if bulk {
+            details["bulk"] = serde_json::Value::Bool(true);
+        }
         tx.audit()
-            .record(&actor.audit(
-                "client.deleted",
-                "client",
-                Some(id.0),
-                serde_json::json!({
-                    "ended_subscriptions": live,
-                    "identities": identities,
-                    "canceled_payments": invoices.payments,
-                    "canceled_orders": invoices.orders,
-                }),
-            ))
+            .record(&actor.audit("client.deleted", "client", Some(id.0), details))
             .await?;
         tx.commit().await?;
         Ok(())

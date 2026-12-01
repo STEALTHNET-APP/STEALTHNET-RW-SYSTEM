@@ -12,6 +12,8 @@ import './clients.css';
 import { Avatar } from '../Avatar';
 import { usePhone } from '../../lib/media';
 import { FilterBar, filterCount } from './Conditions';
+import { BulkDeleteDialog } from './BulkDeleteDialog';
+import { headline, reasons, remaining, type Reason } from './bulkDelete';
 import { EMPTY, apiQuery, found, readParams, sameConditions, writeParams, type Conditions, type FilterOptions } from './filters';
 
 const SEGMENTS: Array<[Segment, string, keyof SegmentCounts]> = [
@@ -30,7 +32,7 @@ type Page = { items: ClientRow[]; next: number | null };
 
 type Bulk = 'extend' | 'reset' | 'block' | 'unblock' | 'message';
 
-type Notice = { text: string; undo?: () => void };
+type Notice = { text: string; undo?: () => void; lines?: Reason[] };
 
 const EXTEND_DAYS = 30;
 
@@ -167,6 +169,7 @@ export function Clients() {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [bulk, setBulk] = useState<Bulk | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [bulkText, setBulkText] = useState('');
@@ -533,6 +536,11 @@ export function Clients() {
                 Заблокировать
               </button>
             )}
+            {moneyOk ? (
+              <button type="button" className="b3 hov" style={{ color: 'var(--bad)' }} onClick={() => setDeleting(true)}>
+                Удалить
+              </button>
+            ) : null}
             <span style={{ flex: 1 }} />
             <button type="button" className="quiet hov" onClick={() => setSelected(new Set())}>
               Снять выбор
@@ -551,6 +559,15 @@ export function Clients() {
             <button type="button" className="quiet hov" onClick={() => setNotice(null)}>
               Скрыть
             </button>
+            {notice.lines?.length ? (
+              <ul className="cl-del-why">
+                {notice.lines.map((line) => (
+                  <li key={line.why}>
+                    <b>{line.names}</b> — {line.why}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </div>
         ) : null}
         <div className="cl-scroll">
@@ -680,6 +697,19 @@ export function Clients() {
             </div>
           </div>
         </div>
+      ) : null}
+      {deleting ? (
+        <BulkDeleteDialog
+          ids={chosen.map((row) => row.client.id)}
+          onClose={() => setDeleting(false)}
+          onDone={(outcome, total) => {
+            const names = new Map(chosen.map((row) => [row.client.id, displayName(row)]));
+            setDeleting(false);
+            setNotice({ text: headline(outcome, total), lines: reasons(outcome, (id) => names.get(id) ?? `Клиент ${id}`) });
+            setSelected(new Set(remaining([...selected], outcome)));
+            void reload();
+          }}
+        />
       ) : null}
       {picking ? <PickClient onClose={() => setPicking(false)} /> : null}
       {act?.kind === 'message' ? (

@@ -293,3 +293,69 @@
   text-align: left;
   cursor: pointer;
 }
+
+.cl-del-lead {
+  margin: 0;
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+
+.cl-del-facts {
+  margin: 0;
+  padding: 0 14px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.cl-del-fact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.cl-del-fact:first-child {
+  border-top: 0;
+}
+
+.cl-del-fact dt {
+  color: var(--ink-2);
+}
+
+.cl-del-fact dd {
+  margin: 0;
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.cl-del-fact dd.warn {
+  color: var(--warn);
+}
+
+.cl-del-note {
+  grid-column: 1 / -1;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.cl-bulk .cl-del-why {
+  flex: 1 1 100%;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.cl-bulk .cl-del-why b {
+  margin-right: 0;
+  color: var(--ink);
+}

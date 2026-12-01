@@ -23,6 +23,8 @@ pub fn routes() -> Router<AppState> {
         .route("/clients/segments", get(segments))
         .route("/clients/filter-options", get(filter_options))
         .route("/clients/grant-options", get(grant_options))
+        .route("/clients/bulk-delete", post(bulk_delete))
+        .route("/clients/bulk-delete/preview", post(bulk_delete_preview))
         .route("/clients/{id}", get(card))
         .route("/clients/{id}/history", get(history))
         .route("/clients/{id}/module-cards", get(module_cards))
@@ -273,6 +275,55 @@ async fn delete_client(
         .delete(ClientId(id), admin.actor())
         .await?;
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct BulkRequest {
+    ids: Vec<i64>,
+}
+
+impl BulkRequest {
+    fn ids(&self) -> Vec<ClientId> {
+        self.ids.iter().copied().map(ClientId).collect()
+    }
+}
+
+async fn bulk_delete_preview(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<BulkRequest>,
+) -> ApiResult<Json<sn_services::clients::DeletePreview>> {
+    admin.require(Permission::ClientsWrite)?;
+    admin.require(Permission::Money)?;
+    Ok(Json(
+        state.services.clients().delete_preview(&body.ids()).await?,
+    ))
+}
+
+async fn bulk_delete(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<BulkRequest>,
+) -> ApiResult<Json<serde_json::Value>> {
+    admin.require(Permission::ClientsWrite)?;
+    admin.require(Permission::Money)?;
+    let outcome = state
+        .services
+        .clients()
+        .delete_many(&body.ids(), admin.actor())
+        .await?;
+    let failed: Vec<serde_json::Value> = outcome
+        .failed
+        .into_iter()
+        .map(|(id, err)| {
+            let err = ApiError::from(err);
+            serde_json::json!({ "id": id, "code": err.code, "message": err.message })
+        })
+        .collect();
+    Ok(Json(serde_json::json!({
+        "deleted": outcome.deleted,
+        "failed": failed,
+    })))
 }
 
 #[derive(Deserialize)]

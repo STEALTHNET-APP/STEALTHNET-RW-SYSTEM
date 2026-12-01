@@ -54,6 +54,7 @@ pub struct FakeCall {
 
 pub type HookFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 type CreateHook = Arc<dyn Fn(RemnaUser) -> HookFuture + Send + Sync>;
+type DeleteHook = Arc<dyn Fn(RemnaUserId) -> HookFuture + Send + Sync>;
 
 #[derive(Default)]
 struct State {
@@ -78,6 +79,7 @@ struct State {
     targeted: Vec<(String, Fault)>,
     calls: Vec<FakeCall>,
     create_hook: Option<CreateHook>,
+    delete_hook: Option<DeleteHook>,
 }
 
 impl State {
@@ -428,6 +430,13 @@ impl FakeRemnawave {
         self.lock().create_hook = Some(Arc::new(hook));
     }
 
+    pub fn after_delete<F>(&self, hook: F)
+    where
+        F: Fn(RemnaUserId) -> HookFuture + Send + Sync + 'static,
+    {
+        self.lock().delete_hook = Some(Arc::new(hook));
+    }
+
     fn devices_of(state: &State, id: RemnaUserId) -> HwidDevices {
         let devices = state.devices.get(&id.0).cloned().unwrap_or_default();
         HwidDevices {
@@ -709,14 +718,19 @@ impl RemnawaveApi for FakeRemnawave {
     }
 
     async fn delete_user(&self, id: RemnaUserId) -> RemnaResult<()> {
-        self.run("delete_user", json!({ "id": id }), |state| {
+        let result = self.run("delete_user", json!({ "id": id }), |state| {
             state.devices.remove(&id.0);
             state
                 .users
                 .remove(&id.0)
                 .map(|_| ())
                 .ok_or_else(|| not_found("User"))
-        })
+        });
+        let hook = self.lock().delete_hook.clone();
+        if let (Ok(()), Some(hook)) = (&result, hook) {
+            hook(id).await;
+        }
+        result
     }
 
     async fn extend_user(&self, id: RemnaUserId, days: u32) -> RemnaResult<RemnaUser> {

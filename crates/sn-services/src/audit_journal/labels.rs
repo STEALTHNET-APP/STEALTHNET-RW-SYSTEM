@@ -1480,6 +1480,11 @@ const FIELDS: &[(&str, &str)] = &[
 ];
 
 const ACTION_FIELDS: &[(&str, &str, &str)] = &[
+    (
+        "client.deleted",
+        "bulk",
+        "Удалён вместе с другими отмеченными",
+    ),
     ("settings.username_template", "template", "Шаблон имени"),
     ("tariff.promotion_created", "percent", "Скидка, %"),
     ("tariff.promotion_updated", "percent", "Скидка, %"),
