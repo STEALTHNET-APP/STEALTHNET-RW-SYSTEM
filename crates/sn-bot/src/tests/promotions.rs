@@ -2,7 +2,7 @@ use super::*;
 use chrono::{Duration, Utc};
 use sn_domain::client::Locale;
 use sn_domain::format::money_in;
-use sn_domain::ids::SquadId;
+use sn_domain::ids::{CategoryId, SquadId};
 use sn_domain::money::{Currency, Money};
 use sn_domain::promotion::PromotionDraft;
 use sn_domain::tariff::Tariff;
@@ -62,6 +62,39 @@ async fn standard(db: &TestDb) -> Tariff {
     tariff
 }
 
+async fn premium(db: &TestDb, category_id: CategoryId) {
+    let mut tx = db.store.begin().await.unwrap();
+    tx.tariffs()
+        .create(&NewTariff {
+            traffic_addon: None,
+            category_id,
+            name: "Премиум".into(),
+            description: None,
+            on_sale: true,
+            sort: 1,
+            devices: DevicePolicy {
+                included: 5,
+                extra: None,
+            },
+            traffic: TrafficPolicy::UNLIMITED,
+            squads: vec![SquadId(uuid::Uuid::from_u128(1))],
+            external_squad: None,
+            periods: vec![NewPeriod {
+                days: 30,
+                prices: CurrencyPrices {
+                    usd: Some(599),
+                    rub: Some(39_900),
+                },
+                stars: Some(Stars(300)),
+                sort: 0,
+                active: true,
+            }],
+        })
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
 fn usd(minor: i64) -> String {
     money_in(Money::new(minor, Currency::Usd), Locale::Ru)
 }
@@ -72,6 +105,7 @@ async fn бот_показывает_цену_акции_и_зачёркивае
         return;
     };
     let tariff = standard(&db).await;
+    premium(&db, tariff.category_id).await;
     handle_update(&ctx, text_update(1, 731, "/start")).await;
     handle_update(&ctx, callback_update(2, 731, "buy")).await;
     let catalog = last_text(&server).await;

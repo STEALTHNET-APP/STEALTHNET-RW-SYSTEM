@@ -353,7 +353,6 @@ async fn при_лимите_категории_бот_продлевает_её
     let client = client_of(&services, 705).await.unwrap();
     let first = give(&db, client.id, &standard, 83).await;
     handle_update(&ctx, callback_update(2, 705, "buy:new")).await;
-    handle_update(&ctx, callback_update(3, 705, &format!("t:{}", standard.id))).await;
     let screen = last_text(&server).await;
     assert!(
         screen.contains("В категории «С обходом» у вас уже есть подписка: оплата продлит её."),
@@ -363,7 +362,6 @@ async fn при_лимите_категории_бот_продлевает_её
     assert_eq!(cart.subscription_id, Some(first));
     let second = give(&db, client.id, &standard, 84).await;
     handle_update(&ctx, callback_update(4, 705, "buy:new")).await;
-    handle_update(&ctx, callback_update(5, 705, &format!("t:{}", standard.id))).await;
     let screen = last_text(&server).await;
     assert!(
         screen.contains("В категории «С обходом» новую подписку оформить нельзя."),
@@ -378,6 +376,8 @@ async fn при_лимите_категории_бот_продлевает_её
         buttons.contains(&format!("tb:{}:{second}", standard.id)),
         "{buttons:?}"
     );
+    assert!(buttons.contains(&"buy".to_string()), "{buttons:?}");
+    assert!(!buttons.contains(&"buy:new".to_string()), "{buttons:?}");
     handle_update(
         &ctx,
         callback_update(6, 705, &format!("tb:{}:{second}", standard.id)),

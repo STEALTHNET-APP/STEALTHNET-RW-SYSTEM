@@ -1275,7 +1275,7 @@ pub static CATALOG: &[Entry] = &[
         "<b>Выберите тариф</b>",
         &[],
     ),
-    text(
+    line(
         "buy.category",
         Buy,
         "Категория тарифов",
@@ -5004,6 +5004,20 @@ mod tests {
         assert_eq!(
             strip_custom_emoji("<tg-emoji emoji-id=\"1\">🔥</tg-emoji> ок"),
             "🔥 ок"
+        );
+    }
+
+    #[test]
+    fn заголовок_категории_в_покупке_можно_скрыть() {
+        assert!(entry("buy.category").unwrap().optional);
+        let cleaned = clean_text("buy.category", "  ").unwrap();
+        assert_eq!(cleaned, "");
+        let mut config = ContentConfig::default();
+        config.texts.insert("buy.category".into(), cleaned);
+        let content = Content::new(config);
+        assert_eq!(
+            content.text("buy.category", &[("category", Value::Text("Обычный"))]),
+            ""
         );
     }
 }

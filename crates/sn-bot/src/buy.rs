@@ -15,6 +15,7 @@ use sn_domain::module::ModuleId;
 use sn_domain::money::Money;
 use sn_domain::payment::providers;
 use sn_domain::plan::PlanKind;
+use sn_domain::subscription::Subscription;
 use sn_domain::tariff::{DeviceDiscount, ExtraDevices, PeriodOffer, Tariff};
 use sn_modules::catalog::promo::{self, PromoError, Purpose};
 use sn_payments::Unavailable;
@@ -34,6 +35,28 @@ fn back_target(cart: &Cart) -> String {
     }
 }
 
+enum Choice<'a> {
+    Ready(Option<SubscriptionId>),
+    Ask(&'a [Subscription]),
+}
+
+fn choice(subscriptions: &[Subscription], multi: bool) -> Choice<'_> {
+    match subscriptions {
+        [] => Choice::Ready(None),
+        [only] if !multi => Choice::Ready(Some(only.id)),
+        many => Choice::Ask(many),
+    }
+}
+
+async fn single_back(services: &Services, client: &Client) -> Result<Option<String>, BotError> {
+    let subscriptions = live(services.subscriptions().list_for_client(client.id).await?);
+    let multi = services.settings().multi_subscriptions;
+    Ok(match choice(&subscriptions, multi) {
+        Choice::Ask(_) => Some("buy".into()),
+        Choice::Ready(_) => None,
+    })
+}
+
 pub async fn start(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result<Screen, BotError> {
     let services = turn.services().clone();
     let multi = services.settings().multi_subscriptions;
@@ -43,10 +66,9 @@ pub async fn start(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result<S
     } else if let Some(id) = id_arg(rest) {
         subscriptions.iter().find(|s| s.id.0 == id).map(|s| s.id)
     } else {
-        match subscriptions.as_slice() {
-            [] => None,
-            [only] if !multi => Some(only.id),
-            many => {
+        match choice(&subscriptions, multi) {
+            Choice::Ready(target) => target,
+            Choice::Ask(many) => {
                 let content = services.bot_content_in(lang::current());
                 let c = &*content;
                 let offset = services.settings().remna_offset();
@@ -85,7 +107,7 @@ pub async fn start(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result<S
         subscription_id: target,
         ..Cart::default()
     });
-    catalog(turn).await
+    catalog(turn, client).await
 }
 
 async fn offers(turn: &Turn<'_>) -> Result<Vec<TariffOffer>, BotError> {
@@ -96,25 +118,41 @@ async fn offers(turn: &Turn<'_>) -> Result<Vec<TariffOffer>, BotError> {
         .await?)
 }
 
-async fn catalog(turn: &mut Turn<'_>) -> Result<Screen, BotError> {
+async fn catalog(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> {
     let content = turn.content();
     let c = &*content;
-    let offers = offers(turn).await?;
+    let mut offers = offers(turn).await?;
     if offers.is_empty() {
         return Ok(Screen::notice(ui::text(c, "buy.empty", &[])).section(Section::Buy));
     }
+    if offers.len() == 1
+        && let Some(only) = offers.pop()
+    {
+        return tariff_screen(turn, client, only, true).await;
+    }
+    let multiple_categories = offers
+        .first()
+        .is_some_and(|first| offers.iter().any(|o| o.category.id != first.category.id));
     let mut lines = Lines::new();
     lines.add(ui::text(c, "buy.title", &[]));
     let mut keyboard = Keyboard::new();
     let mut category = None;
     for offer in &offers {
         if category != Some(offer.category.id) {
+            let heading = if multiple_categories {
+                ui::text(
+                    c,
+                    "buy.category",
+                    &[("category", Text(&offer.category.name))],
+                )
+            } else {
+                String::new()
+            };
+            if category.is_none() && heading.is_empty() {
+                lines.blank();
+            }
             category = Some(offer.category.id);
-            lines.add(ui::text(
-                c,
-                "buy.category",
-                &[("category", Text(&offer.category.name))],
-            ));
+            lines.add(heading);
         }
         let cheapest = offer.periods.iter().min_by_key(|p| p.per_month.minor);
         lines.add(match cheapest {
@@ -191,6 +229,7 @@ async fn category_choice(
     c: &BotContent,
     full: &CategoryFull,
     tariff_id: TariffId,
+    back: Option<String>,
 ) -> Screen {
     let offset = services.settings().remna_offset();
     let names = subscription_names(services, &full.held).await;
@@ -220,7 +259,7 @@ async fn category_choice(
         "buy.category_choose",
         &[("category", Text(&full.category.name))],
     ))
-    .keyboard(keyboard.pair(ui::back(c, "buy:new"), ui::menu(c)))
+    .keyboard(keyboard.pair(back.and_then(|target| ui::back(c, target)), ui::menu(c)))
     .section(Section::Buy)
 }
 
@@ -247,12 +286,23 @@ pub async fn tariff(
     client: &Client,
     tariff_id: TariffId,
 ) -> Result<Screen, BotError> {
-    let content = turn.content();
-    let c = &*content;
     let offers = offers(turn).await?;
+    let single_tariff = offers.len() == 1;
     let Some(offer) = offers.into_iter().find(|o| o.tariff.id == tariff_id) else {
         return start(turn, client, "").await;
     };
+    tariff_screen(turn, client, offer, single_tariff).await
+}
+
+async fn tariff_screen(
+    turn: &mut Turn<'_>,
+    client: &Client,
+    offer: TariffOffer,
+    single_tariff: bool,
+) -> Result<Screen, BotError> {
+    let content = turn.content();
+    let c = &*content;
+    let tariff_id = offer.tariff.id;
     let services = turn.services().clone();
     let mut limit_note = None;
     if let Some(full) = services
@@ -263,7 +313,12 @@ pub async fn tariff(
         let target = turn.session.cart.as_ref().and_then(|c| c.subscription_id);
         if !target.is_some_and(|id| full.holds(id)) {
             let [only] = full.held.as_slice() else {
-                return Ok(category_choice(&services, c, &full, tariff_id).await);
+                let back = if single_tariff {
+                    single_back(&services, client).await?
+                } else {
+                    Some("buy:new".into())
+                };
+                return Ok(category_choice(&services, c, &full, tariff_id, back).await);
             };
             let cart = turn.session.cart.get_or_insert_with(Cart::default);
             cart.subscription_id = Some(only.id);
@@ -278,7 +333,11 @@ pub async fn tariff(
     cart.tariff_id = Some(tariff_id);
     cart.period_id = None;
     cart.extra_devices = 0;
-    let back = back_target(cart);
+    let back = if single_tariff {
+        single_back(&services, client).await?
+    } else {
+        Some(back_target(cart))
+    };
     let tariff = &offer.tariff;
     let mut lines = Lines::new();
     lines.add(ui::text(
@@ -376,7 +435,7 @@ pub async fn tariff(
         });
     }
     Ok(Screen::new(lines.text())
-        .keyboard(keyboard.pair(ui::back(c, back), ui::menu(c)))
+        .keyboard(keyboard.pair(back.and_then(|target| ui::back(c, target)), ui::menu(c)))
         .section(Section::Buy))
 }
 
@@ -575,7 +634,7 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
         return start(turn, client, "").await;
     };
     let Some(cart_request) = request(&cart, turn.session.promo.clone()) else {
-        return catalog(turn).await;
+        return catalog(turn, client).await;
     };
     let services = turn.services().clone();
     let content = services.bot_content_in(lang::current());
@@ -957,7 +1016,7 @@ pub async fn pay(turn: &mut Turn<'_>, client: &Client, target: &str) -> Result<S
         return start(turn, client, "").await;
     };
     let Some(cart_request) = request(&cart, turn.session.promo.clone()) else {
-        return catalog(turn).await;
+        return catalog(turn, client).await;
     };
     if let Some(screen) = receipt_gate(turn, client, provider, method, "sum").await? {
         return Ok(screen);
