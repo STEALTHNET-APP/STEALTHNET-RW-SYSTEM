@@ -1,5 +1,6 @@
 pub mod clicks;
 pub mod links;
+pub mod steps;
 pub mod visit;
 
 use crate::catalog::installation_currency;
@@ -256,6 +257,7 @@ impl Module for UtmModule {
             Router::new()
                 .route("/report", get(report_route))
                 .route("/clients/{client_id}", get(client_route))
+                .route("/list", get(steps::list_route))
                 .route("/links", get(links::links_route).post(links::create_route))
                 .route(
                     "/links/{id}",
@@ -555,7 +557,11 @@ mod tests {
             session_id: 1,
             api_key: None,
         };
-        for path in ["/utm/report", "/utm/links"] {
+        for path in [
+            "/utm/report",
+            "/utm/links",
+            "/utm/list?step=arrived&source=tiktok&campaign=winter",
+        ] {
             use tower::ServiceExt;
             let response = router.clone().oneshot(get(path, &support)).await.unwrap();
             assert_eq!(
@@ -564,6 +570,166 @@ mod tests {
                 "{path}"
             );
         }
+        db.cleanup().await;
+    }
+
+    async fn send(
+        router: &Router,
+        request: axum::http::Request<axum::body::Body>,
+    ) -> (axum::http::StatusCode, serde_json::Value) {
+        use tower::ServiceExt;
+        let response = router.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+        )
+    }
+
+    fn write(
+        method: &str,
+        path: &str,
+        principal: &sn_domain::access::AdminPrincipal,
+        body: serde_json::Value,
+    ) -> axum::http::Request<axum::body::Body> {
+        axum::http::Request::builder()
+            .method(method)
+            .uri(path)
+            .header("content-type", "application/json")
+            .extension(principal.clone())
+            .body(axum::body::Body::from(body.to_string()))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn бюджет_ссылки_виден_и_меняется_только_с_правом_деньги() {
+        use axum::http::StatusCode;
+        use serde_json::json;
+        let Some(db) = test_store().await else {
+            return;
+        };
+        let core = TestCore::new(&db.store);
+        let ctx = context(&db.store, &core, Currency::Usd);
+        let registry = std::sync::Arc::new(
+            crate::registry::ModuleRegistry::new(vec![std::sync::Arc::new(UtmModule)]).unwrap(),
+        );
+        let router = registry.admin_router(ctx.clone());
+        let admin = {
+            let mut conn = db.store.conn().await.unwrap();
+            conn.admins()
+                .create(&sn_store::NewAdmin {
+                    email: "budget@example.com".into(),
+                    password_hash: "x".into(),
+                    role: sn_domain::access::AdminRole::Support,
+                    must_change_password: false,
+                })
+                .await
+                .unwrap()
+                .id
+        };
+        let money = marketer(admin, None, &[Permission::Money]);
+        let plain = marketer(admin, None, &[]);
+        let ivan = |budget: Option<serde_json::Value>| {
+            let mut body = json!({ "title": "Блогер Иван", "source": "blog", "campaign": "ivan" });
+            if let Some(b) = budget {
+                body["budget"] = b;
+            }
+            body
+        };
+        let (status, made) = send(
+            &router,
+            write("POST", "/utm/links", &money, ivan(Some(json!(500_000)))),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{made}");
+        assert_eq!(
+            made["budget"],
+            json!({ "minor": 500_000, "currency": "USD" })
+        );
+        let id = made["id"].as_i64().unwrap();
+        let (status, other) = send(
+            &router,
+            write(
+                "POST",
+                "/utm/links",
+                &plain,
+                json!({ "title": "Анна", "source": "blog", "campaign": "anna", "budget": 100 }),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{other}");
+        assert!(other.get("budget").is_none(), "{other}");
+        let stored: Vec<(i64, Option<i64>, Option<String>)> = {
+            let mut conn = db.store.conn().await.unwrap();
+            sqlx::query_as("SELECT id, budget_minor, budget_currency FROM utm_links ORDER BY id")
+                .fetch_all(conn.conn())
+                .await
+                .unwrap()
+        };
+        assert_eq!(
+            stored,
+            vec![
+                (id, Some(500_000), Some("USD".into())),
+                (other["id"].as_i64().unwrap(), None, None)
+            ]
+        );
+        let page = call(&router, get("/utm/links", &plain)).await;
+        for row in page["links"].as_array().unwrap() {
+            assert!(row["link"].get("budget").is_none(), "{page}");
+            assert!(row.get("launch").is_none(), "{page}");
+        }
+        let path = format!("/utm/links/{id}");
+        let (status, kept) = send(&router, write("PUT", &path, &plain, ivan(Some(json!(1))))).await;
+        assert_eq!(status, StatusCode::OK, "{kept}");
+        assert!(kept.get("budget").is_none(), "{kept}");
+        let (_, kept) = send(&router, write("PUT", &path, &money, ivan(None))).await;
+        assert_eq!(kept["budget"]["minor"], 500_000, "{kept}");
+        let (_, changed) = send(
+            &router,
+            write("PUT", &path, &money, ivan(Some(json!(750_050)))),
+        )
+        .await;
+        assert_eq!(changed["budget"]["minor"], 750_050, "{changed}");
+        let page = call(&router, get("/utm/links", &money)).await;
+        let row = page["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["link"]["id"] == id)
+            .unwrap();
+        assert_eq!(row["link"]["budget"]["minor"], 750_050, "{page}");
+        let (_, cleared) = send(
+            &router,
+            write("PUT", &path, &money, ivan(Some(json!(null)))),
+        )
+        .await;
+        assert!(cleared.get("budget").is_none(), "{cleared}");
+        for wrong in [json!(0), json!(-5), json!(100_000_000_001_i64)] {
+            let (status, body) = send(
+                &router,
+                write(
+                    "POST",
+                    "/utm/links",
+                    &money,
+                    json!({ "title": "Ошибка", "source": "blog", "campaign": "wrong", "budget": wrong }),
+                ),
+            )
+            .await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+            assert_eq!(body["error"]["code"], "utm.budget", "{body}");
+        }
+        let list = "/utm/list?step=arrived&source=blog&campaign=ivan";
+        let (status, _) = send(&router, get(list, &marketer(admin, Some(7), &[]))).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let reader = marketer(admin, Some(7), &[Permission::ClientsRead]);
+        let (status, body) = send(&router, get(list, &reader)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["total"], 0, "{body}");
+        let (status, _) = send(&router, get("/utm/list?step=bought&source=blog", &reader)).await;
+        assert!(status.is_client_error());
         db.cleanup().await;
     }
 }

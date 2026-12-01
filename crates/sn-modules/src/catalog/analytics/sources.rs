@@ -193,7 +193,10 @@ pub async fn stats(
                 .map(|x| x.3)
         };
         for st in out.iter_mut().filter(|st| st.source_type == "utm") {
-            st.since = find(&links, st).or_else(|| find(&first, st));
+            st.since = match (find(&links, st), find(&first, st)) {
+                (Some(made), Some(came)) => Some(made.min(came)),
+                (made, came) => made.or(came),
+            };
         }
         for (source, medium, campaign, created) in links {
             if let Some(super::query::SourceFilter::Utm {
@@ -211,12 +214,16 @@ pub async fn stats(
                     && st.campaign == campaign
             });
             if !known {
+                let came = first
+                    .iter()
+                    .find(|x| x.0 == source && x.1 == medium && x.2 == campaign)
+                    .map(|x| x.3);
                 out.push(SourceStat {
                     source_type: "utm".into(),
                     source_key: source,
                     medium,
                     campaign,
-                    since: Some(created),
+                    since: Some(came.map_or(created, |c| c.min(created))),
                     ..SourceStat::default()
                 });
             }

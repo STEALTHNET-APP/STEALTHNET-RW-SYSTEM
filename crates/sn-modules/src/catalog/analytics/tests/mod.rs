@@ -7,6 +7,7 @@ mod retention;
 mod sources;
 mod support;
 mod tariffs;
+mod utm;
 
 use super::labels;
 use super::metric::{Detail, Metric, TabReport};

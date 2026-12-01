@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../../lib/api';
+import type { Money } from '../../lib/format';
+import type { ListPage } from '../analytics/model';
 import { useSession } from '../session';
+import type { StepKey } from './funnel';
 
 export type Stat = {
   source_type: string;
@@ -28,13 +31,15 @@ export type Link = {
   content: string | null;
   term: string | null;
   created_at: string;
+  budget?: Money;
 };
 
-export type LinkRow = { link: Link; param: string; stats: Stat };
+export type LinkRow = { link: Link; param: string; stats: Stat; launch?: Stat };
 
 export type LinksPage = {
   from: string;
   to: string;
+  all: boolean;
   bot: string | null;
   site: string | null;
   preparing: boolean;
@@ -43,9 +48,9 @@ export type LinksPage = {
   stray: Stat[];
 };
 
-export type Draft = { title: string; source: string; medium: string; campaign: string; content: string; term: string };
+export type Draft = { title: string; source: string; medium: string; campaign: string; content: string; term: string; budget: string };
 
-export const EMPTY: Draft = { title: '', source: '', medium: '', campaign: '', content: '', term: '' };
+export const EMPTY: Draft = { title: '', source: '', medium: '', campaign: '', content: '', term: '', budget: '' };
 
 export const FIELDS: Array<[keyof Draft, string, string, string]> = [
   ['source', 'Источник', 'utm_source — площадка: tiktok, telegram_ads, vk', 'например, tiktok'],
@@ -130,6 +135,13 @@ export function links(page: LinksPage | null, d: Draft): Built[] {
   ];
 }
 
+export function budgetText(minor: number | null | undefined): string {
+  if (!minor) {
+    return '';
+  }
+  return minor % 100 === 0 ? String(minor / 100) : (minor / 100).toFixed(2).replace('.', ',');
+}
+
 export function draftOf(l: Link): Draft {
   return {
     title: l.title,
@@ -138,8 +150,10 @@ export function draftOf(l: Link): Draft {
     campaign: l.campaign ?? '',
     content: l.content ?? '',
     term: l.term ?? '',
+    budget: budgetText(l.budget?.minor),
   };
 }
+
 
 export function draftOfStat(s: Stat): Draft {
   return { ...EMPTY, source: s.source_key, medium: s.medium, campaign: s.campaign };
@@ -149,22 +163,41 @@ export function tags(parts: Array<string | null | undefined>): string {
   return parts.filter((p) => p).join(' · ');
 }
 
-export type Period = 'month' | 'last_month' | '30' | '90' | 'year' | 'all';
+export type Period = 'all' | 'month' | 'last_month' | '30' | '90' | 'year';
 
 export const PERIODS: Array<[Period, string]> = [
+  ['all', 'С запуска'],
   ['month', 'Этот месяц'],
   ['last_month', 'Прошлый месяц'],
   ['30', '30 дней'],
   ['90', '90 дней'],
   ['year', '12 месяцев'],
-  ['all', 'Всё время'],
 ];
+
+const PERIOD_KEY = 'sn.utm.period';
+
+export function storedPeriod(): Period {
+  try {
+    const saved = window.localStorage.getItem(PERIOD_KEY);
+    return PERIODS.find(([p]) => p === saved)?.[0] ?? 'all';
+  } catch {
+    return 'all';
+  }
+}
+
+export function keepPeriod(p: Period) {
+  try {
+    window.localStorage.setItem(PERIOD_KEY, p);
+  } catch {
+    return;
+  }
+}
 
 function iso(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-export function dates(p: Period): { from: string; to: string } {
+export function dates(p: Period): { from: string | null; to: string } {
   const t = new Date();
   const today = iso(t);
   switch (p) {
@@ -176,10 +209,10 @@ export function dates(p: Period): { from: string; to: string } {
       return { from: iso(new Date(t.getFullYear(), t.getMonth(), t.getDate() - 89)), to: today };
     case 'year':
       return { from: iso(new Date(t.getFullYear() - 1, t.getMonth() + 1, 1)), to: today };
-    case 'all':
-      return { from: '2015-01-01', to: today };
-    default:
+    case 'month':
       return { from: iso(new Date(t.getFullYear(), t.getMonth(), 1)), to: today };
+    default:
+      return { from: null, to: today };
   }
 }
 
@@ -209,7 +242,7 @@ export function useLinks(period: Period): Data {
     const { from, to } = dates(period);
     const load = () => {
       setLoading(true);
-      api<LinksPage>(`/api/admin/m/utm/links?from=${from}&to=${to}`)
+      api<LinksPage>(`/api/admin/m/utm/links?${from ? `from=${from}&` : ''}to=${to}`)
         .then((data) => {
           if (!alive) {
             return;
@@ -248,7 +281,7 @@ export function useLinks(period: Period): Data {
   return { allowed, page, loading, error, off, reload: () => setRound((n) => n + 1) };
 }
 
-export async function save(draft: Draft, id: number | null): Promise<Link> {
+export async function save(draft: Draft, id: number | null, budget?: number | null): Promise<Link> {
   const body = {
     title: draft.title.trim(),
     source: tag(draft.source),
@@ -256,6 +289,7 @@ export async function save(draft: Draft, id: number | null): Promise<Link> {
     campaign: tag(draft.campaign) || null,
     content: tag(draft.content) || null,
     term: tag(draft.term) || null,
+    ...(budget === undefined ? {} : { budget }),
   };
   return id === null
     ? api<Link>('/api/admin/m/utm/links', { method: 'POST', body })
@@ -264,4 +298,17 @@ export async function save(draft: Draft, id: number | null): Promise<Link> {
 
 export async function remove(id: number): Promise<void> {
   await api(`/api/admin/m/utm/links/${id}`, { method: 'DELETE' });
+}
+
+export function stepQuery(step: StepKey, s: Pick<Stat, 'source_key' | 'medium' | 'campaign'>, period: Period, page: number): string {
+  const { from, to } = dates(period);
+  const q = new URLSearchParams({ step, source: s.source_key, medium: s.medium, campaign: s.campaign, to, page: String(page) });
+  if (from) {
+    q.set('from', from);
+  }
+  return q.toString();
+}
+
+export async function loadStep(step: StepKey, s: Pick<Stat, 'source_key' | 'medium' | 'campaign'>, period: Period, page: number): Promise<ListPage> {
+  return api<ListPage>(`/api/admin/m/utm/list?${stepQuery(step, s, period, page)}`);
 }

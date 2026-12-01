@@ -67,6 +67,7 @@ async fn ссылки_меток_проверяются_и_получают_ци
         campaign: Some(campaign.into()),
         content: None,
         term: None,
+        budget: None,
     };
     let (_, utm) = check(&input("vk", "games")).unwrap();
     assert_eq!(utm.to_param(), "s_vk__k_games");
@@ -100,7 +101,7 @@ async fn ссылки_меток_проверяются_и_получают_ци
         from: Some(day(2026, 2, 1)),
         to: Some(day(2026, 3, 31)),
     };
-    let found = crate::catalog::utm::links::page(&ctx, &q, now())
+    let found = crate::catalog::utm::links::page(&ctx, &q, now(), true)
         .await
         .unwrap();
     assert_eq!(found.bot.as_deref(), Some("example_vpn_bot"));
@@ -125,7 +126,7 @@ async fn ссылки_меток_проверяются_и_получают_ци
             .await
             .unwrap();
     }
-    let after = crate::catalog::utm::links::page(&ctx, &q, now())
+    let after = crate::catalog::utm::links::page(&ctx, &q, now(), true)
         .await
         .unwrap();
     assert!(after.links.is_empty());

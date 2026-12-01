@@ -50,3 +50,33 @@ function plural(n: number, one: string, few: string, many: string): string {
 export function ageText(days: number): string {
   return `${days} ${plural(days, 'день', 'дня', 'дней')}`;
 }
+
+export type Payback = {
+  budget: number;
+  perArrived: number | null;
+  perPaid: number | null;
+  returned: number;
+  share: number;
+};
+
+export function payback(budget: number, s: { registrations: number; paid: number; revenue_all?: number }): Payback {
+  const returned = Math.max(0, s.revenue_all ?? 0);
+  return {
+    budget,
+    perArrived: s.registrations > 0 ? Math.round(budget / s.registrations) : null,
+    perPaid: s.paid > 0 ? Math.round(budget / s.paid) : null,
+    returned,
+    share: budget > 0 ? (returned / budget) * 100 : 0,
+  };
+}
+
+export function paybackText(p: Payback, money: (minor: number) => string): string {
+  if (p.returned >= p.budget) {
+    const over = p.returned - p.budget;
+    return over > 0 ? `Окупилась: вернулось ${money(p.returned)}, на ${money(over)} больше бюджета.` : `Окупилась: вернулось ровно ${money(p.budget)}.`;
+  }
+  if (p.returned === 0) {
+    return `Выручки пока нет: до окупаемости ${money(p.budget)}.`;
+  }
+  return `Вернулось ${money(p.returned)} из ${money(p.budget)}, до окупаемости ${money(p.budget - p.returned)}.`;
+}

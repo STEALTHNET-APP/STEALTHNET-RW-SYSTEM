@@ -407,3 +407,38 @@
 .ut-rest {
   color: var(--accent-ink);
 }
+
+.ut-step-btn {
+  margin: -6px -8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ut-step-btn .ut-step-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--ink-2);
+}
+
+.ut-step-btn:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 2px;
+}
+
+.ut-budget {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ut-budget-none {
+  color: var(--ink-2);
+}
+

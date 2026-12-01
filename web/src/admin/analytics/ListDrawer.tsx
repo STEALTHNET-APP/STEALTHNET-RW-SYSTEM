@@ -5,19 +5,20 @@ import { dateTime, groupDigits } from '../../lib/format';
 import { Icon } from '../../lib/icons';
 import type { Currency } from '../../lib/types';
 import { downloadRows } from './csv';
-import { amountText, loadList, type ListItem, type ListRef, type Query } from './model';
+import { amountText, loadList, type ListItem, type ListPage, type ListRef, type Query } from './model';
 
 export type Opened = { ref: ListRef; title: string };
 
 type Props = {
   opened: Opened | null;
-  q: Query;
+  q?: Query;
+  load?: (page: number) => Promise<ListPage>;
   currency: Currency;
   onClose: () => void;
   phone: boolean;
 };
 
-export function ListDrawer({ opened, q, currency, onClose, phone }: Props) {
+export function ListDrawer({ opened, q, load, currency, onClose, phone }: Props) {
   const [items, setItems] = useState<ListItem[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
@@ -25,6 +26,7 @@ export function ListDrawer({ opened, q, currency, onClose, phone }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const key = opened ? JSON.stringify(opened.ref) : '';
+  const fetchPage = (ref: ListRef, n: number) => (load ? load(n) : q ? loadList(ref, q, n) : Promise.reject(new Error('нет запроса')));
 
   useEffect(() => {
     if (!opened) {
@@ -35,7 +37,7 @@ export function ListDrawer({ opened, q, currency, onClose, phone }: Props) {
     setError(null);
     setItems([]);
     setPage(0);
-    loadList(opened.ref, q, 0)
+    fetchPage(opened.ref, 0)
       .then((p) => {
         if (alive) {
           setItems(p.items);
@@ -77,7 +79,7 @@ export function ListDrawer({ opened, q, currency, onClose, phone }: Props) {
 
   const next = () => {
     setBusy(true);
-    loadList(opened.ref, q, page + 1)
+    fetchPage(opened.ref, page + 1)
       .then((p) => {
         setItems((cur) => [...cur, ...p.items]);
         setPage(p.page);

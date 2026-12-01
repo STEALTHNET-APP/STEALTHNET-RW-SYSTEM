@@ -72,9 +72,9 @@ pub struct ListPage {
     pub items: Vec<ListItem>,
 }
 
-const NAME: &str = "COALESCE(NULLIF(btrim(concat_ws(' ', tg.meta ->> 'first_name', tg.meta ->> 'last_name')), ''), \
+pub(crate) const NAME: &str = "COALESCE(NULLIF(btrim(concat_ws(' ', tg.meta ->> 'first_name', tg.meta ->> 'last_name')), ''), \
      '@' || (tg.meta ->> 'username'), em.value, 'клиент №' || x.client_id)";
-const NAME_JOIN: &str = "LEFT JOIN LATERAL (SELECT i.meta FROM client_identities i WHERE i.client_id = x.client_id \
+pub(crate) const NAME_JOIN: &str = "LEFT JOIN LATERAL (SELECT i.meta FROM client_identities i WHERE i.client_id = x.client_id \
        AND i.kind = 'telegram' ORDER BY i.id LIMIT 1) tg ON true \
      LEFT JOIN LATERAL (SELECT i.value FROM client_identities i WHERE i.client_id = x.client_id \
        AND i.kind = 'email' ORDER BY i.id LIMIT 1) em ON true";

@@ -7,13 +7,20 @@ use crate::catalog::web::{Admin, WebError, drop_fields, json_value};
 use crate::context::ModuleContext;
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use chrono::{DateTime, Datelike, NaiveDate, Utc};
-use serde::{Deserialize, Serialize};
+use chrono::{DateTime, NaiveDate, Utc};
+use serde::{Deserialize, Deserializer, Serialize};
 use sn_domain::access::Permission;
+use sn_domain::money::{Currency, Money};
 use sn_domain::settings::keys;
 use sn_store::{Db, StoreResult};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+pub const MAX_BUDGET_MINOR: i64 = 100_000_000_000;
+
+pub fn first_day() -> NaiveDate {
+    NaiveDate::from_ymd_opt(2015, 1, 1).unwrap_or_default()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UtmLink {
     pub id: i64,
     pub title: String,
@@ -23,7 +30,48 @@ pub struct UtmLink {
     pub content: Option<String>,
     pub term: Option<String>,
     pub created_at: DateTime<Utc>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub budget: Option<Money>,
 }
+
+#[derive(sqlx::FromRow)]
+struct Record {
+    id: i64,
+    title: String,
+    source: String,
+    medium: Option<String>,
+    campaign: Option<String>,
+    content: Option<String>,
+    term: Option<String>,
+    created_at: DateTime<Utc>,
+    budget_minor: Option<i64>,
+    budget_currency: Option<String>,
+}
+
+impl From<Record> for UtmLink {
+    fn from(r: Record) -> Self {
+        let budget = match (r.budget_minor, r.budget_currency) {
+            (Some(minor), Some(code)) => Currency::parse(&code)
+                .ok()
+                .map(|currency| Money::new(minor, currency)),
+            _ => None,
+        };
+        UtmLink {
+            id: r.id,
+            title: r.title,
+            source: r.source,
+            medium: r.medium,
+            campaign: r.campaign,
+            content: r.content,
+            term: r.term,
+            created_at: r.created_at,
+            budget,
+        }
+    }
+}
+
+const COLUMNS: &str =
+    "id, title, source, medium, campaign, content, term, created_at, budget_minor, budget_currency";
 
 impl UtmLink {
     pub fn utm(&self) -> Utm {
@@ -49,12 +97,15 @@ pub struct LinkRow {
     pub link: UtmLink,
     pub param: String,
     pub stats: SourceStat,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub launch: Option<SourceStat>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LinksPage {
     pub from: NaiveDate,
     pub to: NaiveDate,
+    pub all: bool,
     pub bot: Option<String>,
     pub site: Option<String>,
     pub preparing: bool,
@@ -71,6 +122,13 @@ pub struct LinksQuery {
     pub to: Option<NaiveDate>,
 }
 
+fn present<'de, D>(d: D) -> Result<Option<Option<i64>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<i64>::deserialize(d).map(Some)
+}
+
 #[derive(Debug, Default, Clone, Deserialize)]
 pub struct LinkInput {
     pub title: String,
@@ -83,6 +141,8 @@ pub struct LinkInput {
     pub content: Option<String>,
     #[serde(default)]
     pub term: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    pub budget: Option<Option<i64>>,
 }
 
 fn bad(code: &'static str, text: &str) -> WebError {
@@ -93,6 +153,14 @@ pub fn check(input: &LinkInput) -> Result<(String, Utm), WebError> {
     let title = input.title.trim().to_string();
     if title.is_empty() || title.chars().count() > 100 {
         return Err(bad("utm.title", "Название — от 1 до 100 знаков"));
+    }
+    if let Some(Some(minor)) = input.budget
+        && !(1..=MAX_BUDGET_MINOR).contains(&minor)
+    {
+        return Err(bad(
+            "utm.budget",
+            "Бюджет — сумма больше нуля и не больше миллиарда",
+        ));
     }
     let field = |value: &Option<String>| {
         value
@@ -143,27 +211,28 @@ pub fn check(input: &LinkInput) -> Result<(String, Utm), WebError> {
 }
 
 pub async fn list(db: &mut impl Db) -> StoreResult<Vec<UtmLink>> {
-    Ok(sqlx::query_as(
-        "SELECT id, title, source, medium, campaign, content, term, created_at FROM utm_links \
-         WHERE archived_at IS NULL ORDER BY id DESC",
-    )
+    let found: Vec<Record> = sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM utm_links WHERE archived_at IS NULL ORDER BY id DESC"
+    ))
     .fetch_all(db.conn())
-    .await?)
+    .await?;
+    Ok(found.into_iter().map(UtmLink::from).collect())
 }
 
 pub async fn by_tags(db: &mut impl Db, utm: &Utm) -> StoreResult<Option<UtmLink>> {
-    Ok(sqlx::query_as(
-        "SELECT id, title, source, medium, campaign, content, term, created_at FROM utm_links \
+    let found: Option<Record> = sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM utm_links \
          WHERE archived_at IS NULL AND source = $1 AND COALESCE(medium, '') = $2 AND COALESCE(campaign, '') = $3 \
-         ORDER BY (COALESCE(content, '') = $4 AND COALESCE(term, '') = $5) DESC, id DESC LIMIT 1",
-    )
+         ORDER BY (COALESCE(content, '') = $4 AND COALESCE(term, '') = $5) DESC, id DESC LIMIT 1"
+    ))
     .bind(utm.source.clone().unwrap_or_default())
     .bind(utm.medium.clone().unwrap_or_default())
     .bind(utm.campaign.clone().unwrap_or_default())
     .bind(utm.content.clone().unwrap_or_default())
     .bind(utm.term.clone().unwrap_or_default())
     .fetch_optional(db.conn())
-    .await?)
+    .await?;
+    Ok(found.map(UtmLink::from))
 }
 
 async fn setting_text(db: &mut impl Db, key: &str) -> StoreResult<Option<String>> {
@@ -181,10 +250,22 @@ async fn setting_text(db: &mut impl Db, key: &str) -> StoreResult<Option<String>
         .filter(|v| !v.is_empty()))
 }
 
+fn merge(rows: &mut [LinkRow], found: Vec<SourceStat>) -> Vec<SourceStat> {
+    let mut stray = Vec::new();
+    for s in found.into_iter().filter(|s| s.source_type == "utm") {
+        match rows.iter_mut().find(|r| r.link.matches(&s)) {
+            Some(r) => r.stats = s,
+            None => stray.push(s),
+        }
+    }
+    stray
+}
+
 pub async fn page(
     ctx: &ModuleContext,
     q: &LinksQuery,
     now: DateTime<Utc>,
+    with_budget: bool,
 ) -> Result<LinksPage, WebError> {
     let (currency, offset, links, bot, site) = {
         let mut conn = ctx.store.conn().await?;
@@ -197,10 +278,12 @@ pub async fn page(
     };
     let today = local_day(now, offset);
     let to = q.to.unwrap_or(today).min(today);
-    let from = q
-        .from
-        .unwrap_or_else(|| to.with_day(1).unwrap_or(to))
-        .min(to);
+    let all = q.from.is_none_or(|from| from <= first_day());
+    let from = if all {
+        first_day()
+    } else {
+        q.from.unwrap_or(to).min(to)
+    };
     let (ready, trial_on) = {
         let mut conn = ctx.store.conn().await?;
         (
@@ -210,16 +293,22 @@ pub async fn page(
     };
     let mut rows: Vec<LinkRow> = links
         .into_iter()
-        .map(|link| LinkRow {
-            param: link.utm().to_param(),
-            stats: SourceStat {
-                source_type: "utm".into(),
-                source_key: link.source.clone(),
-                medium: link.medium.clone().unwrap_or_default(),
-                campaign: link.campaign.clone().unwrap_or_default(),
-                ..SourceStat::default()
-            },
-            link,
+        .map(|mut link| {
+            if !with_budget {
+                link.budget = None;
+            }
+            LinkRow {
+                param: link.utm().to_param(),
+                stats: SourceStat {
+                    source_type: "utm".into(),
+                    source_key: link.source.clone(),
+                    medium: link.medium.clone().unwrap_or_default(),
+                    campaign: link.campaign.clone().unwrap_or_default(),
+                    ..SourceStat::default()
+                },
+                launch: None,
+                link,
+            }
         })
         .collect();
     if !ready {
@@ -227,6 +316,7 @@ pub async fn page(
         return Ok(LinksPage {
             from,
             to,
+            all,
             bot,
             site,
             preparing: true,
@@ -236,6 +326,7 @@ pub async fn page(
         });
     }
     analytics::spans::refresh_if_stale(&ctx.store, currency).await?;
+    let blank = rows.clone();
     let found = stats(
         &ctx.store,
         midnight(from, offset),
@@ -244,15 +335,27 @@ pub async fn page(
         &Filters::default(),
     )
     .await?;
-    let mut stray = Vec::new();
-    for s in found.into_iter().filter(|s| s.source_type == "utm") {
-        match rows.iter_mut().find(|r| r.link.matches(&s)) {
-            Some(r) => {
-                let mut merged = s.clone();
-                merged.clicks += r.stats.clicks;
-                r.stats = merged;
+    let stray = merge(&mut rows, found);
+    if rows.iter().any(|r| r.link.budget.is_some()) {
+        let launch = if all {
+            rows.clone()
+        } else {
+            let mut whole = blank;
+            let found = stats(
+                &ctx.store,
+                midnight(first_day(), offset),
+                bound_after(today, offset),
+                now,
+                &Filters::default(),
+            )
+            .await?;
+            merge(&mut whole, found);
+            whole
+        };
+        for (row, whole) in rows.iter_mut().zip(launch) {
+            if row.link.budget.is_some() {
+                row.launch = Some(whole.stats);
             }
-            None => stray.push(s),
         }
     }
     let trials =
@@ -260,6 +363,7 @@ pub async fn page(
     Ok(LinksPage {
         from,
         to,
+        all,
         bot,
         site,
         preparing: false,
@@ -281,16 +385,34 @@ pub async fn links_route(
         let mut conn = ctx.store.conn().await?;
         crate::catalog::db_now(&mut conn).await?
     };
-    let mut value = json_value(&page(&ctx, &q, now).await?)?;
+    let mut value = json_value(&page(&ctx, &q, now, admin.sees_money()).await?)?;
     if !admin.sees_money() {
         if let Some(links) = value.get_mut("links").and_then(|l| l.as_array_mut()) {
             for link in links {
                 drop_fields(link.get_mut("stats"), &MONEY_FIELDS);
+                drop_fields(Some(link), &["launch"]);
+                drop_fields(link.get_mut("link"), &["budget"]);
             }
         }
         drop_fields(value.get_mut("stray"), &MONEY_FIELDS);
     }
     Ok(Json(value))
+}
+
+fn budget_of(admin: &Admin, input: &LinkInput, currency: Currency) -> Option<Option<Money>> {
+    if !admin.sees_money() {
+        return None;
+    }
+    input
+        .budget
+        .map(|minor| minor.map(|m| Money::new(m, currency)))
+}
+
+fn hide_budget(admin: &Admin, mut link: UtmLink) -> UtmLink {
+    if !admin.sees_money() {
+        link.budget = None;
+    }
+    link
 }
 
 pub async fn create_route(
@@ -307,11 +429,12 @@ pub async fn create_route(
     {
         return Err(bad("utm.exists", "Ссылка с такими метками уже есть"));
     }
-    let link: UtmLink = sqlx::query_as(
-        "INSERT INTO utm_links (title, source, medium, campaign, content, term, created_by) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7) \
-         RETURNING id, title, source, medium, campaign, content, term, created_at",
-    )
+    let currency = installation_currency(&mut conn).await?;
+    let budget = budget_of(&admin, &input, currency).flatten();
+    let link: Record = sqlx::query_as(&format!(
+        "INSERT INTO utm_links (title, source, medium, campaign, content, term, created_by, budget_minor, budget_currency) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING {COLUMNS}"
+    ))
     .bind(&title)
     .bind(&utm.source)
     .bind(&utm.medium)
@@ -319,10 +442,12 @@ pub async fn create_route(
     .bind(&utm.content)
     .bind(&utm.term)
     .bind(admin.0.admin_id.0)
+    .bind(budget.map(|b| b.minor))
+    .bind(budget.map(|b| b.currency.code()))
     .fetch_one(conn.conn())
     .await
     .map_err(sn_store::StoreError::from)?;
-    Ok(Json(link))
+    Ok(Json(hide_budget(&admin, link.into())))
 }
 
 pub async fn update_route(
@@ -341,11 +466,14 @@ pub async fn update_route(
     {
         return Err(bad("utm.exists", "Ссылка с такими метками уже есть"));
     }
-    let link: Option<UtmLink> = sqlx::query_as(
-        "UPDATE utm_links SET title = $2, source = $3, medium = $4, campaign = $5, content = $6, term = $7 \
-         WHERE id = $1 AND archived_at IS NULL \
-         RETURNING id, title, source, medium, campaign, content, term, created_at",
-    )
+    let currency = installation_currency(&mut conn).await?;
+    let budget = budget_of(&admin, &input, currency);
+    let link: Option<Record> = sqlx::query_as(&format!(
+        "UPDATE utm_links SET title = $2, source = $3, medium = $4, campaign = $5, content = $6, term = $7, \
+           budget_minor = CASE WHEN $8 THEN $9 ELSE budget_minor END, \
+           budget_currency = CASE WHEN $8 THEN $10 ELSE budget_currency END \
+         WHERE id = $1 AND archived_at IS NULL RETURNING {COLUMNS}"
+    ))
     .bind(id)
     .bind(&title)
     .bind(&utm.source)
@@ -353,16 +481,20 @@ pub async fn update_route(
     .bind(&utm.campaign)
     .bind(&utm.content)
     .bind(&utm.term)
+    .bind(budget.is_some())
+    .bind(budget.flatten().map(|b| b.minor))
+    .bind(budget.flatten().map(|b| b.currency.code()))
     .fetch_optional(conn.conn())
     .await
     .map_err(sn_store::StoreError::from)?;
-    link.map(Json).ok_or_else(|| {
-        WebError::new(
-            axum::http::StatusCode::NOT_FOUND,
-            "utm.not_found",
-            "Ссылки нет",
-        )
-    })
+    link.map(|l| Json(hide_budget(&admin, l.into())))
+        .ok_or_else(|| {
+            WebError::new(
+                axum::http::StatusCode::NOT_FOUND,
+                "utm.not_found",
+                "Ссылки нет",
+            )
+        })
 }
 
 pub async fn archive_route(

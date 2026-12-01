@@ -8,29 +8,34 @@ import { QrCode } from '../../lib/qr';
 import type { Currency } from '../../lib/types';
 import { ShareBar } from '../analytics/charts';
 import { downloadRows } from '../analytics/csv';
+import { ListDrawer } from '../analytics/ListDrawer';
 import { percentText } from '../analytics/model';
-import { ConfirmDialog } from '../client/dialogs';
+import { ConfirmDialog, parseMinor } from '../client/dialogs';
 import { PhoneHeader } from '../phone';
 import { NoAccess } from '../promo/Promo';
 import { useSession } from '../session';
-import { ageDays, ageText, early, funnel } from './funnel';
+import { ageDays, ageText, early, funnel, payback, paybackText, type StepKey } from './funnel';
 import {
   dates,
   draftOf,
   draftOfStat,
   EMPTY,
   FIELDS,
+  keepPeriod,
   links,
+  loadStep,
   param,
   PERIODS,
   remove,
   save,
+  storedPeriod,
   tag,
   tags,
   useLinks,
   type Built,
   type Data,
   type Draft,
+  type Link,
   type LinkRow,
   type Period,
   type Stat,
@@ -41,9 +46,25 @@ import './utm.css';
 
 const STRAY_SHOWN = 12;
 
-const ALL_FROM = '2015-01-01';
-
 type Mode = { kind: 'link'; id: number } | { kind: 'stray'; index: number } | { kind: 'new'; draft: Draft; id: number | null } | null;
+
+type Opened = { step: StepKey; title: string; stat: Stat } | null;
+
+type Ctx = {
+  period: Period;
+  currency: Currency;
+  phone: boolean;
+  canList: boolean;
+  seesMoney: boolean;
+  open: (o: Opened) => void;
+};
+
+const STEP_TITLES: Record<StepKey, string> = {
+  arrived: 'Пришли',
+  trials: 'Попробовали',
+  connected: 'Подключились',
+  paid: 'Оплатили',
+};
 
 function percent(part: number, whole: number): string {
   if (!whole) {
@@ -143,14 +164,23 @@ function chain(s: Stat): string {
   return [s.registrations, s.connected, s.paid].map(groupDigits).join(' → ');
 }
 
-function Funnel({ s, trials, since, currency }: { s: Stat; trials: boolean; since: string | null; currency: Currency }) {
+function sinceOf(s: Stat, link?: Link): string | null {
+  return s.since ?? link?.created_at ?? null;
+}
+
+function stepTitle(key: StepKey, s: Stat): string {
+  const name = tags([s.source_key, s.medium, s.campaign]) || 'метка';
+  return `${STEP_TITLES[key]} · ${name}`;
+}
+
+function Funnel({ s, trials, all, since, ctx, onOpen }: { s: Stat; trials: boolean; all: boolean; since: string | null; ctx: Ctx; onOpen: (key: StepKey) => void }) {
   const days = ageDays(since, Date.now());
   const figures: Array<[string, string]> = [
     ...(s.revenue === undefined || s.revenue_all === undefined
       ? []
       : ([
-          ['Выручка за период', money({ minor: s.revenue, currency })],
-          ['На платящего', s.paid ? money({ minor: Math.round(s.revenue_all / s.paid), currency }) : '—'],
+          [all ? 'Выручка с запуска' : 'Выручка за период', money({ minor: s.revenue, currency: ctx.currency })],
+          ['На платящего', s.paid ? money({ minor: Math.round(s.revenue_all / s.paid), currency: ctx.currency }) : '—'],
         ] as Array<[string, string]>)),
     ['Платят через месяц', percent(s.kept, s.kept_base)],
   ];
@@ -164,20 +194,34 @@ function Funnel({ s, trials, since, currency }: { s: Stat; trials: boolean; sinc
             <span className="ut-step-share">по ссылке</span>
           </div>
         ) : null}
-        {funnel(s, trials).map((st) => (
-          <div key={st.key} className="ut-step">
-            <span className="ut-step-name">{st.title}</span>
-            <strong className="num">{groupDigits(st.value)}</strong>
-            {st.share === null ? (
-              <span className="ut-step-share">{st.key === 'arrived' ? 'с меткой за период' : '—'}</span>
-            ) : (
-              <>
-                <span className="ut-step-share">{percentText(st.share)} от пришедших</span>
-                <ShareBar value={st.share} />
-              </>
-            )}
-          </div>
-        ))}
+        {funnel(s, trials).map((st) => {
+          const body = (
+            <>
+              <span className="ut-step-name">
+                {st.title}
+                {ctx.canList && st.value > 0 ? <Icon name="chevron-right" size={14} stroke={2.4} /> : null}
+              </span>
+              <strong className="num">{groupDigits(st.value)}</strong>
+              {st.share === null ? (
+                <span className="ut-step-share">{st.key === 'arrived' ? (all ? 'с меткой с запуска' : 'с меткой за период') : '—'}</span>
+              ) : (
+                <>
+                  <span className="ut-step-share">{percentText(st.share)} от пришедших</span>
+                  <ShareBar value={st.share} />
+                </>
+              )}
+            </>
+          );
+          return ctx.canList && st.value > 0 ? (
+            <button key={st.key} type="button" className="ut-step ut-step-btn hov" title="Показать клиентов" onClick={() => onOpen(st.key)}>
+              {body}
+            </button>
+          ) : (
+            <div key={st.key} className="ut-step">
+              {body}
+            </div>
+          );
+        })}
       </div>
       <dl className="ut-facts">
         {figures.map(([k, v]) => (
@@ -194,12 +238,61 @@ function Funnel({ s, trials, since, currency }: { s: Stat; trials: boolean; sinc
   );
 }
 
-function periodTitle(data: Data): string {
+function BudgetFacts({ row, ctx, onEdit }: { row: LinkRow; ctx: Ctx; onEdit: () => void }) {
+  const budget = row.link.budget;
+  if (!budget) {
+    return (
+      <p className="ut-budget-none">
+        Бюджет не указан.{' '}
+        <button type="button" className="ut-more" onClick={onEdit}>
+          Указать бюджет
+        </button>{' '}
+        — тогда здесь будут цена клиента и окупаемость.
+      </p>
+    );
+  }
+  const s = row.launch ?? row.stats;
+  const p = payback(budget.minor, s);
+  const fmt = (minor: number) => money({ minor, currency: budget.currency });
+  const same = budget.currency === ctx.currency;
+  const since = sinceOf(s, row.link);
+  return (
+    <div className="ut-budget">
+      <h3 className="ax-h3">{since ? `Бюджет и окупаемость — с запуска ${dateLong(since)}` : 'Бюджет и окупаемость — с запуска'}</h3>
+      <dl className="ut-facts">
+        <div>
+          <dt>Бюджет</dt>
+          <dd className="num">{fmt(p.budget)}</dd>
+        </div>
+        <div>
+          <dt>Цена пришедшего</dt>
+          <dd className="num">{p.perArrived === null ? '—' : fmt(p.perArrived)}</dd>
+        </div>
+        <div>
+          <dt>Цена оплатившего</dt>
+          <dd className="num">{p.perPaid === null ? '—' : fmt(p.perPaid)}</dd>
+        </div>
+        {same ? (
+          <div>
+            <dt>Окупаемость</dt>
+            <dd className="num">{percentText(p.share)}</dd>
+          </div>
+        ) : null}
+      </dl>
+      <p className="ut-say">{same ? paybackText(p, fmt) : 'Бюджет указан в другой валюте, окупаемость не считаем.'}</p>
+    </div>
+  );
+}
+
+function periodTitle(data: Data, since: string | null): string {
   const p = data.page;
   if (!p) {
     return 'За период';
   }
-  return p.from <= ALL_FROM ? `За всё время, по ${dateLong(p.to)}` : `${dateLong(p.from)} — ${dateLong(p.to)}`;
+  if (p.all) {
+    return since ? `С запуска ${dateLong(since)}` : 'С запуска';
+  }
+  return `${dateLong(p.from)} — ${dateLong(p.to)}`;
 }
 
 function ageLine(days: number): string {
@@ -228,7 +321,7 @@ function Builder({
   id,
   onSaved,
   onCancel,
-  phone,
+  ctx,
 }: {
   data: Data;
   draft: Draft;
@@ -236,19 +329,23 @@ function Builder({
   id: number | null;
   onSaved: (id: number) => void;
   onCancel: () => void;
-  phone: boolean;
+  ctx: Ctx;
 }) {
+  const phone = ctx.phone;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [more, setMore] = useState(Boolean(draft.content || draft.term));
   const p = param(draft);
   const built = links(data.page, draft);
   const tooLong = p.length > 64;
-  const ready = Boolean(tag(draft.source)) && Boolean(draft.title.trim()) && !tooLong;
+  const withBudget = ctx.seesMoney;
+  const budget = draft.budget.trim() ? parseMinor(draft.budget) : null;
+  const badBudget = withBudget && draft.budget.trim() !== '' && budget === null;
+  const ready = Boolean(tag(draft.source)) && Boolean(draft.title.trim()) && !tooLong && !badBudget;
   const submit = () => {
     setBusy(true);
     setError(null);
-    save(draft, id)
+    save(draft, id, withBudget ? budget : undefined)
       .then((l) => onSaved(l.id))
       .catch((err: unknown) => setError(err instanceof ApiError ? err.message : 'Не получилось сохранить'))
       .finally(() => setBusy(false));
@@ -265,6 +362,7 @@ function Builder({
     );
   };
   const visible = phone && !more ? FIELDS.slice(0, 3) : FIELDS;
+  const sign = ctx.currency === 'RUB' ? '₽' : '$';
   return (
     <div className={phone ? 'ut-pbuilder hp-card' : 'ax-detail'}>
       {phone ? null : (
@@ -282,6 +380,13 @@ function Builder({
           <input className="field" value={draft.title} placeholder="например, Осенние шортсы" onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
           {!phone ? <span className="cap">видно только в панели</span> : null}
         </label>
+        {withBudget ? (
+          <label className={phone ? 'ut-pf' : 'ut-f'}>
+            <span className="ut-flabel">{`Бюджет, ${sign}`}</span>
+            <input className="field num" inputMode="decimal" value={draft.budget} placeholder="необязательно" onChange={(e) => setDraft({ ...draft, budget: e.target.value })} />
+            {!phone ? <span className="cap">{badBudget ? 'сумма цифрами, копейки через запятую' : 'сколько потрачено — для окупаемости'}</span> : null}
+          </label>
+        ) : null}
       </div>
       {phone && !more ? (
         <button type="button" className="ut-more-f" onClick={() => setMore(true)}>
@@ -310,14 +415,16 @@ function Builder({
   );
 }
 
-function LinkDetail({ row, data, currency, onEdit, onRemoved, phone }: { row: LinkRow; data: Data; currency: Currency; onEdit: () => void; onRemoved: () => void; phone: boolean }) {
+function LinkDetail({ row, data, ctx, onEdit, onRemoved }: { row: LinkRow; data: Data; ctx: Ctx; onEdit: () => void; onRemoved: () => void }) {
   const navigate = useNavigate();
   const [asking, setAsking] = useState(false);
   const l = row.link;
   const built = links(data.page, draftOf(l));
   const clicks = clickLine(row.stats);
+  const all = data.page?.all ?? false;
+  const onOpen = (key: StepKey) => ctx.open({ step: key, title: stepTitle(key, row.stats), stat: row.stats });
   return (
-    <div className={phone ? 'ut-pdetail' : 'ax-detail'}>
+    <div className={ctx.phone ? 'ut-pdetail' : 'ax-detail'}>
       <div className="ax-dhead">
         <div>
           <h2 className="ax-h2">{l.title}</h2>
@@ -334,14 +441,20 @@ function LinkDetail({ row, data, currency, onEdit, onRemoved, phone }: { row: Li
           </button>
         </div>
       </div>
-      <LinksBox built={built} title={l.title} phone={phone} />
+      <LinksBox built={built} title={l.title} phone={ctx.phone} />
       <div className="ut-period">
-        <h3 className="ax-h3">{periodTitle(data)}</h3>
-        <Funnel s={row.stats} trials={data.page?.trials ?? true} since={l.created_at} currency={currency} />
+        <h3 className="ax-h3">{periodTitle(data, sinceOf(row.stats, l))}</h3>
+        <Funnel s={row.stats} trials={data.page?.trials ?? true} all={all} since={sinceOf(row.stats, l)} ctx={ctx} onOpen={onOpen} />
         {clicks ? <p className="ut-say">{clicks}</p> : null}
       </div>
+      {ctx.seesMoney ? (
+        <div className="ut-period">
+          <BudgetFacts row={row} ctx={ctx} onEdit={onEdit} />
+        </div>
+      ) : null}
       <p className="ax-note muted">
-        Пришли — зарегистрировались по этой ссылке за период; остальные шаги — что они сделали потом, за всё время. Подключились — хотя бы одна подписка уже подключалась к VPN. Перешли — нажали «Старт» в боте, открыли мини-приложение или сайт; считаются с обновления панели.{' '}
+        {`Пришли — зарегистрировались по этой ссылке ${all ? 'с запуска' : 'за период'}; остальные шаги — что они сделали потом. Подключились — хотя бы одна подписка уже подключалась к VPN. Перешли — нажали «Старт» в боте, открыли мини-приложение или сайт; считаются с обновления панели.`}
+        {ctx.canList ? ' Нажмите на шаг, чтобы увидеть клиентов.' : ''}{' '}
         <button type="button" className="ut-more" onClick={() => navigate(analyticsLink(row.stats))}>
           Подробно по дням, удержание и LTV — в аналитике <Icon name="chevron-right" size={14} stroke={2.4} />
         </button>
@@ -363,10 +476,11 @@ function LinkDetail({ row, data, currency, onEdit, onRemoved, phone }: { row: Li
   );
 }
 
-function StrayDetail({ s, data, currency, onMake, phone }: { s: Stat; data: Data; currency: Currency; onMake: () => void; phone: boolean }) {
+function StrayDetail({ s, data, ctx, onMake }: { s: Stat; data: Data; ctx: Ctx; onMake: () => void }) {
   const clicks = clickLine(s);
+  const onOpen = (key: StepKey) => ctx.open({ step: key, title: stepTitle(key, s), stat: s });
   return (
-    <div className={phone ? 'ut-pdetail' : 'ax-detail'}>
+    <div className={ctx.phone ? 'ut-pdetail' : 'ax-detail'}>
       <div className="ax-dhead">
         <div>
           <h2 className="ax-h2 mono">{tags([s.source_key, s.medium, s.campaign]) || 'Метка без источника'}</h2>
@@ -379,8 +493,8 @@ function StrayDetail({ s, data, currency, onMake, phone }: { s: Stat; data: Data
         </div>
       </div>
       <div className="ut-period">
-        <h3 className="ax-h3">{periodTitle(data)}</h3>
-        <Funnel s={s} trials={data.page?.trials ?? true} since={s.since} currency={currency} />
+        <h3 className="ax-h3">{periodTitle(data, s.since)}</h3>
+        <Funnel s={s} trials={data.page?.trials ?? true} all={data.page?.all ?? false} since={s.since} ctx={ctx} onOpen={onOpen} />
         {clicks ? <p className="ut-say">{clicks}</p> : null}
       </div>
     </div>
@@ -392,11 +506,29 @@ function csv(data: Data, currency: Currency) {
   if (!page) {
     return;
   }
-  const money = (minor: number) => (currency === 'RUB' ? String(Math.round(minor / 100)) : (minor / 100).toFixed(2).replace('.', ','));
+  const amount = (minor: number) => (currency === 'RUB' ? String(Math.round(minor / 100)) : (minor / 100).toFixed(2).replace('.', ','));
   const sums = [...page.links.map((r) => r.stats), ...page.stray].some((s) => s.revenue !== undefined);
   const now = Date.now();
   const share = (part: number) => (s: Stat) => (s.registrations ? percentText((part / s.registrations) * 100) : '');
-  const row = (title: string, s: Stat, since: string | null) => {
+  const budgetCells = (r: LinkRow | null) => {
+    const b = r?.link.budget;
+    if (!sums) {
+      return [];
+    }
+    if (!r || !b) {
+      return ['', '', '', '', ''];
+    }
+    const p = payback(b.minor, r.launch ?? r.stats);
+    const same = b.currency === currency;
+    return [
+      amount(p.budget),
+      p.perArrived === null ? '' : amount(p.perArrived),
+      p.perPaid === null ? '' : amount(p.perPaid),
+      same ? amount(p.returned) : '',
+      same ? percentText(p.share) : '',
+    ];
+  };
+  const row = (title: string, s: Stat, since: string | null, r: LinkRow | null) => {
     const days = ageDays(since, now);
     return [
       title,
@@ -411,12 +543,13 @@ function csv(data: Data, currency: Currency) {
       share(s.connected)(s),
       s.paid,
       share(s.paid)(s),
-      ...(sums ? [money(s.revenue ?? 0), money(s.revenue_all ?? 0)] : []),
+      ...(sums ? [amount(s.revenue ?? 0), amount(s.revenue_all ?? 0)] : []),
+      ...budgetCells(r),
       days ?? '',
       early(days) ? 'рано судить' : '',
     ];
   };
-  downloadRows(`UTM-метки ${page.from} ${page.to}`, [
+  downloadRows(page.all ? `UTM-метки с запуска по ${page.to}` : `UTM-метки ${page.from} ${page.to}`, [
     [
       'Ссылка',
       'Источник',
@@ -430,23 +563,37 @@ function csv(data: Data, currency: Currency) {
       'Подключились, доля',
       'Оплатили',
       'Оплатили, доля',
-      ...(sums ? ['Выручка за период', 'За всё время'] : []),
+      ...(sums ? [page.all ? 'Выручка с запуска' : 'Выручка за период', 'За всё время'] : []),
+      ...(sums ? ['Бюджет', 'Цена пришедшего', 'Цена оплатившего', 'Вернулось с запуска', 'Окупаемость'] : []),
       'Дней',
       'Оценка',
     ],
-    ...page.links.map((r) => row(r.link.title, r.stats, r.link.created_at)),
-    ...page.stray.map((s) => row('не заведена', s, s.since)),
+    ...page.links.map((r) => row(r.link.title, r.stats, sinceOf(r.stats, r.link), r)),
+    ...page.stray.map((s) => row('не заведена', s, s.since, null)),
   ]);
 }
 
 export function Utm() {
   const phone = usePhone();
-  const { me } = useSession();
+  const { me, can } = useSession();
   const currency = (me.currency ?? 'RUB') as Currency;
-  const [period, setPeriod] = useState<Period>('month');
+  const [period, setPeriodState] = useState<Period>(storedPeriod);
+  const setPeriod = (p: Period) => {
+    keepPeriod(p);
+    setPeriodState(p);
+  };
   const data = useLinks(period);
   const [mode, setMode] = useState<Mode>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY);
+  const [opened, setOpened] = useState<Opened>(null);
+  const ctx: Ctx = {
+    period,
+    currency,
+    phone,
+    canList: can('clients_read'),
+    seesMoney: can('money'),
+    open: setOpened,
+  };
   const page = data.page;
   const ordered = [...(page?.links ?? [])].sort(
     (a, b) => b.stats.registrations - a.stats.registrations || b.link.created_at.localeCompare(a.link.created_at),
@@ -478,6 +625,15 @@ export function Utm() {
   };
   const selectedLink = mode?.kind === 'link' ? page?.links.find((r) => r.link.id === mode.id) : undefined;
   const selectedStray = mode?.kind === 'stray' ? page?.stray[mode.index] : undefined;
+  const drawer = opened ? (
+    <ListDrawer
+      opened={{ ref: { kind: 'clients', set: opened.step, slice: `${opened.stat.source_key}/${opened.stat.medium}/${opened.stat.campaign}/${period}` }, title: opened.title }}
+      load={(n) => loadStep(opened.step, opened.stat, period, n)}
+      currency={currency}
+      onClose={() => setOpened(null)}
+      phone={phone}
+    />
+  ) : null;
   const right = () => {
     if (mode?.kind === 'new') {
       return (
@@ -486,7 +642,7 @@ export function Utm() {
           draft={draft}
           setDraft={setDraft}
           id={mode.id}
-          phone={phone}
+          ctx={ctx}
           onCancel={() => setMode(null)}
           onSaved={(id) => {
             setMode({ kind: 'link', id });
@@ -500,8 +656,7 @@ export function Utm() {
         <LinkDetail
           row={selectedLink}
           data={data}
-          currency={currency}
-          phone={phone}
+          ctx={ctx}
           onEdit={() => startNew(draftOf(selectedLink.link), selectedLink.link.id)}
           onRemoved={() => {
             setMode(null);
@@ -511,7 +666,7 @@ export function Utm() {
       );
     }
     if (selectedStray) {
-      return <StrayDetail s={selectedStray} data={data} currency={currency} phone={phone} onMake={() => startNew(draftOfStat(selectedStray))} />;
+      return <StrayDetail s={selectedStray} data={data} ctx={ctx} onMake={() => startNew(draftOfStat(selectedStray))} />;
     }
     return phone ? null : (
       <div className="ax-detail">
@@ -534,7 +689,7 @@ export function Utm() {
                 <button key={r.link.id} type="button" className="axp-row" onClick={() => setMode({ kind: 'link', id: r.link.id })}>
                   <span className="ut-ptext">
                     <span className="axp-name">{r.link.title}</span>
-                    <span className="ut-tags">{tagLine(tags([r.link.medium, r.link.campaign]) || 'без кампании', r.link.created_at)}</span>
+                    <span className="ut-tags">{tagLine(tags([r.link.medium, r.link.campaign]) || 'без кампании', sinceOf(r.stats, r.link))}</span>
                   </span>
                   <span className="axp-right">
                     <span className="axp-val num">{chain(r.stats)}</span>
@@ -555,7 +710,7 @@ export function Utm() {
               <button key={r.link.id} type="button" className={`ut-row${selectedLink?.link.id === r.link.id ? ' on' : ''}`} onClick={() => setMode({ kind: 'link', id: r.link.id })}>
                 <span className="ut-title">{r.link.title}</span>
                 <span className="ut-num num">{chain(r.stats)}</span>
-                <span className="ut-tags">{tagLine(tags([r.link.medium, r.link.campaign]) || 'без кампании', r.link.created_at)}</span>
+                <span className="ut-tags">{tagLine(tags([r.link.medium, r.link.campaign]) || 'без кампании', sinceOf(r.stats, r.link))}</span>
                 <span className="ut-sub num">оплатили {percent(r.stats.paid, r.stats.registrations)}</span>
               </button>
             ))}
@@ -636,6 +791,8 @@ export function Utm() {
     </label>
   );
   const notice = page?.preparing ? 'Считаем цифры в первый раз — займёт пару минут, страница обновится сама.' : data.error;
+  const span = dates(period);
+  const arrivedNote = span.from ? `за ${dateLong(span.from)} — ${dateLong(span.to)}` : 'с запуска каждой ссылки';
   if (phone) {
     if (mode) {
       const title = mode.kind === 'new' ? (mode.id === null ? 'Новая ссылка' : 'Изменить ссылку') : mode.kind === 'link' ? (selectedLink?.link.title ?? '') : 'Метка';
@@ -650,6 +807,7 @@ export function Utm() {
             <span style={{ width: 72 }} />
           </header>
           {right()}
+          {drawer}
         </div>
       );
     }
@@ -662,7 +820,7 @@ export function Utm() {
             Новая ссылка
           </button>
         </div>
-        {notice ? <p className="anp-note">{notice}</p> : <p className="anp-note">Справа: пришли → подключились → оплатили, ниже — доля оплативших от пришедших.</p>}
+        {notice ? <p className="anp-note">{notice}</p> : <p className="anp-note">{`Справа: пришли → подключились → оплатили ${arrivedNote}, ниже — доля оплативших от пришедших.`}</p>}
         {list}
         {!page?.links.length && !page?.stray.length && !data.loading ? <p className="anp-note">Ссылок ещё нет.</p> : null}
       </div>
@@ -695,10 +853,11 @@ export function Utm() {
             </div>
           ) : null}
           {list}
-          <p className="ut-list-note">{`Справа: пришли → подключились → оплатили, ниже — доля оплативших от пришедших. Пришли — за ${dateLong(dates(period).from)} — ${dateLong(dates(period).to)}.`}</p>
+          <p className="ut-list-note">{`Справа: пришли → подключились → оплатили, ниже — доля оплативших от пришедших. Пришли — ${arrivedNote}.`}</p>
         </div>
         {right()}
       </section>
+      {drawer}
     </div>
   );
 }
