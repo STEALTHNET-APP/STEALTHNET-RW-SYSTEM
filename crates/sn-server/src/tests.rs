@@ -45,6 +45,7 @@ mod client_errors;
 mod client_payments;
 mod client_rebind;
 mod client_referrals;
+mod client_seen;
 mod config_warnings;
 mod connect_apps;
 mod cryptomus;

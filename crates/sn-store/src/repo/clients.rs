@@ -107,6 +107,7 @@ pub struct ClientListItem {
     pub subscription: Option<Subscription>,
     pub balance_minor: i64,
     pub paid_total_minor: i64,
+    pub seen_at: Option<DateTime<Utc>>,
 }
 
 #[derive(sqlx::FromRow)]

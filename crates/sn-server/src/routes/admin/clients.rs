@@ -11,7 +11,7 @@ use serde::Deserialize;
 use sn_domain::access::Permission;
 use sn_domain::ids::{ClientId, SubscriptionId};
 use sn_domain::money::Money;
-use sn_domain::subscription::admin_status;
+use sn_domain::subscription::{admin_status, online_now};
 use sn_services::clients::HistoryPage;
 use sn_services::email_admin::{EMAIL_TAKEN, EmailRemoved, EmailSet};
 use sn_services::login_admin::{LoginOwner, TELEGRAM_TAKEN, TelegramRemoved, TelegramSet};
@@ -105,6 +105,8 @@ fn list_item(
         "subscription": item.subscription,
         "balance": money.then(|| Money::new(item.balance_minor, currency)),
         "paid_total": money.then(|| Money::new(item.paid_total_minor, currency)),
+        "seen_at": item.seen_at,
+        "online": online_now(item.seen_at, state.services.now()),
     })
 }
 

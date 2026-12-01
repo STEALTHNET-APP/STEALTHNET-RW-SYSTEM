@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub const EXPIRING_SOON_DAYS: i64 = 3;
+pub const ONLINE_MINUTES: i64 = 15;
 pub const TRIAL_TAG: &str = "TRIAL";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -176,6 +177,10 @@ impl AdminStatus {
             AdminStatus::NoSubscription => "Нет подписки",
         }
     }
+}
+
+pub fn online_now(seen_at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
+    seen_at.is_some_and(|at| now - at <= Duration::minutes(ONLINE_MINUTES))
 }
 
 pub fn admin_status(
@@ -369,6 +374,16 @@ mod tests {
             AdminStatus::Limited
         );
         assert_eq!(admin_status(None, false, now), AdminStatus::NoSubscription);
+    }
+
+    #[test]
+    fn онлайн_если_vpn_был_в_сети_за_последние_15_минут() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 1, 15, 20, 0).unwrap();
+        assert!(online_now(Some(now), now));
+        assert!(online_now(Some(now - Duration::minutes(15)), now));
+        assert!(!online_now(Some(now - Duration::minutes(16)), now));
+        assert!(online_now(Some(now + Duration::minutes(2)), now));
+        assert!(!online_now(None, now));
     }
 
     #[test]

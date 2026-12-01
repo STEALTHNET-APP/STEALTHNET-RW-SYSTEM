@@ -75,6 +75,8 @@ export type ClientRow = {
   tariff_name: string | null;
   balance: Money | null;
   paid_total: Money | null;
+  seen_at: string | null;
+  online: boolean;
 };
 
 export type Segment = 'all' | 'active' | 'expiring_soon' | 'trial' | 'never_connected' | 'expired' | 'limited' | 'blocked' | 'no_subscription';

@@ -230,6 +230,7 @@ struct ListRow {
     email: Option<String>,
     balance_minor: i64,
     paid_total_minor: i64,
+    seen_at: Option<DateTime<Utc>>,
 }
 
 impl<'c> ClientsRepo<'c> {
@@ -264,7 +265,8 @@ impl<'c> ClientsRepo<'c> {
              COALESCE((SELECT b.amount_minor FROM client_balances b WHERE b.client_id = c.id \
                  AND b.wallet = 'main' AND b.currency = $3), 0) AS balance_minor, \
              COALESCE((SELECT sum(p.amount_minor - p.refunded_minor) FROM payments p WHERE p.client_id = c.id \
-                 AND p.currency = $3 AND p.status IN {PAID_LIKE} AND p.provider <> 'balance'), 0)::bigint AS paid_total_minor \
+                 AND p.currency = $3 AND p.status IN {PAID_LIKE} AND p.provider <> 'balance'), 0)::bigint AS paid_total_minor, \
+             (SELECT max(o.online_at) FROM subscriptions o WHERE o.client_id = c.id) AS seen_at \
              FROM clients c \
              LEFT JOIN LATERAL (SELECT x.* FROM subscriptions x WHERE x.client_id = c.id AND x.ended_at IS NULL \
                  AND x.remna_missing_at IS NULL ORDER BY {order} LIMIT 1) s ON true \
@@ -307,6 +309,7 @@ impl<'c> ClientsRepo<'c> {
                         .and_then(|id| subscriptions.remove(&SubscriptionId(id))),
                     balance_minor: row.balance_minor,
                     paid_total_minor: row.paid_total_minor,
+                    seen_at: row.seen_at,
                 })
             })
             .collect::<StoreResult<Vec<ClientListItem>>>()?;

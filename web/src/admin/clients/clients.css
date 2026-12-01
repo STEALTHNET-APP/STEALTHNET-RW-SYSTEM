@@ -101,7 +101,7 @@
 
 .cl-row {
   display: grid;
-  grid-template-columns: 24px minmax(230px, 2.2fr) minmax(170px, 1.4fr) 140px 96px 92px 100px 36px;
+  grid-template-columns: 24px minmax(var(--cl-who-min, 230px), 2.2fr) minmax(170px, 1.4fr) 140px 96px 92px 100px 36px;
   gap: 12px;
   align-items: center;
   padding: 10px 18px;
@@ -358,4 +358,29 @@
 .cl-bulk .cl-del-why b {
   margin-right: 0;
   color: var(--ink);
+}
+
+[data-surface='admin-phone'] .cl-table {
+  --cl-who-min: 270px;
+}
+
+.cl-seen {
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.cl-seen.on {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.cl-seen-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+  vertical-align: 1px;
 }

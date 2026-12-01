@@ -15,6 +15,7 @@ import { FilterBar, filterCount } from './Conditions';
 import { BulkDeleteDialog } from './BulkDeleteDialog';
 import { headline, reasons, remaining, type Reason } from './bulkDelete';
 import { EMPTY, apiQuery, found, readParams, sameConditions, writeParams, type Conditions, type FilterOptions } from './filters';
+import { seenLine } from './seen';
 
 const SEGMENTS: Array<[Segment, string, keyof SegmentCounts]> = [
   ['all', 'Все', 'total'],
@@ -148,7 +149,7 @@ function rowView(row: ClientRow) {
     sub && sub.mirror.hwid_limit !== null && row.status !== 'no_subscription'
       ? `${sub.mirror.devices_count ?? 0}${NBSP}из${NBSP}${sub.mirror.hwid_limit}`
       : '—';
-  return { name, handle, word, color, plan, leftText, until, dim, devices };
+  return { name, handle, word, color, plan, leftText, until, dim, devices, seen: seenLine(row) };
 }
 
 export function Clients() {
@@ -613,6 +614,12 @@ export function Clients() {
                         {view.name}
                       </Link>
                       <span className="sub">{view.handle}</span>
+                      {view.seen ? (
+                        <span className={view.seen.online ? 'cl-seen on' : 'cl-seen'}>
+                          {view.seen.online ? <span className="cl-seen-dot" aria-hidden="true" /> : null}
+                          {view.seen.text}
+                        </span>
+                      ) : null}
                     </span>
                   </div>
                   <div role="cell" className="two">
