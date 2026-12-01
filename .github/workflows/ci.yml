@@ -23,6 +23,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: sh tests/ci/pinned_actions.sh
       - run: python3 tests/ci/release_telegram_test.py
+      - run: bash tests/ci/publish_image_test.sh
 
   clippy:
     runs-on: ubuntu-24.04
@@ -121,12 +122,23 @@ jobs:
         shell: bash
     env:
       LOGIN_URL: http://127.0.0.1:8080/api/admin/auth/login
+      PUBLISHED: ghcr.io/stealthnet-app/stealthnet-rw-system
+      LOCAL: localhost:5000/stealthnet-rw-system
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: a local registry with the build of this commit
+        run: |
+          set -x
+          docker run -d --name registry -p 5000:5000 registry:2
+          sleep 3
+          docker pull "$PUBLISHED:check-$GITHUB_SHA"
+          docker tag "$PUBLISHED:check-$GITHUB_SHA" "$LOCAL:sha-$GITHUB_SHA"
+          docker push "$LOCAL:sha-$GITHUB_SHA"
+          docker image rm "$LOCAL:sha-$GITHUB_SHA" "$PUBLISHED:check-$GITHUB_SHA"
       - name: install as root
-        run: sudo SN_OWNER_EMAIL=owner@example.com SN_DOMAIN=panel.localhost SN_WWW=1 ./install.sh | tee "$RUNNER_TEMP/install.log"
+        run: sudo SN_IMAGE_REPO="$LOCAL" SN_OWNER_EMAIL=owner@example.com SN_DOMAIN=panel.localhost SN_WWW=1 ./install.sh | tee "$RUNNER_TEMP/install.log"
       - name: the stealthnet command works from any folder
         run: |
           grep -q 'готовая сборка скачана' "$RUNNER_TEMP/install.log"
@@ -247,16 +259,14 @@ jobs:
           grep -q '^SN_PUBLIC_URL=https://new.localhost$' deploy/.env
           test "$(cd deploy && docker compose exec -T app printenv SN_PUBLIC_URL)" = "https://new.localhost"
           curl -fsS http://127.0.0.1:8080/api/health
-      - name: publish the tested image
+      - name: publish the build for the remaining checks
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           REGISTRY_TOKEN: ${{ github.token }}
         run: |
           printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker tag stealthnet:local "$IMAGE:sha-$GITHUB_SHA"
-          docker tag stealthnet:local "$IMAGE:main"
-          docker push "$IMAGE:sha-$GITHUB_SHA"
-          docker push "$IMAGE:main"
+          docker tag stealthnet:local "$IMAGE:check-$GITHUB_SHA"
+          docker push "$IMAGE:check-$GITHUB_SHA"
 
   install-prebuilt:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -267,6 +277,8 @@ jobs:
         shell: bash
     env:
       LOGIN_URL: http://127.0.0.1:8080/api/admin/auth/login
+      PUBLISHED: ghcr.io/stealthnet-app/stealthnet-rw-system
+      LOCAL: localhost:5000/stealthnet-rw-system
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -275,12 +287,21 @@ jobs:
         run: |
           docker logout ghcr.io
           if grep -q 'ghcr.io' "$HOME/.docker/config.json" 2>/dev/null; then exit 1; fi
-      - name: install from the published image
+      - name: a local registry with the build of this commit
+        run: |
+          set -x
+          docker run -d --name registry -p 5000:5000 registry:2
+          sleep 3
+          docker pull "$PUBLISHED:check-$GITHUB_SHA"
+          docker tag "$PUBLISHED:check-$GITHUB_SHA" "$LOCAL:sha-$GITHUB_SHA"
+          docker push "$LOCAL:sha-$GITHUB_SHA"
+          docker image rm "$LOCAL:sha-$GITHUB_SHA" "$PUBLISHED:check-$GITHUB_SHA"
+      - name: install from the prebuilt image
         run: |
           started=$SECONDS
-          SN_OWNER_EMAIL=owner@example.com SN_DOMAIN=panel.localhost ./install.sh | tee "$RUNNER_TEMP/install.log"
+          SN_IMAGE_REPO="$LOCAL" SN_OWNER_EMAIL=owner@example.com SN_DOMAIN=panel.localhost ./install.sh | tee "$RUNNER_TEMP/install.log"
           echo "install took $((SECONDS - started)) seconds"
-      - name: the published image was used and it works
+      - name: the prebuilt image was used and it works
         run: |
           grep -q 'готовая сборка скачана' "$RUNNER_TEMP/install.log"
           if docker image inspect stealthnet:local >/dev/null 2>&1; then exit 1; fi
@@ -311,16 +332,16 @@ jobs:
           set -x
           docker run -d --name registry -p 5000:5000 registry:2
           sleep 3
-          docker pull "$PUBLISHED:sha-$GITHUB_SHA"
-          docker tag "$PUBLISHED:sha-$GITHUB_SHA" "$LOCAL:sha-$GITHUB_SHA"
+          docker pull "$PUBLISHED:check-$GITHUB_SHA"
+          docker tag "$PUBLISHED:check-$GITHUB_SHA" "$LOCAL:sha-$GITHUB_SHA"
           docker push "$LOCAL:sha-$GITHUB_SHA"
           later=$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)
           printf 'FROM %s\nLABEL org.opencontainers.image.revision=%s org.opencontainers.image.created=%s org.opencontainers.image.version=0.1.99999\nENV SN_BUILD_COMMIT=%s SN_BUILD_DATE=%s SN_BUILD_VERSION=0.1.99999\n' \
-            "$PUBLISHED:sha-$GITHUB_SHA" "$NEXT" "$later" "$NEXT" "$later" > "$RUNNER_TEMP/next.Dockerfile"
-          test -n "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$PUBLISHED:sha-$GITHUB_SHA")"
+            "$PUBLISHED:check-$GITHUB_SHA" "$NEXT" "$later" "$NEXT" "$later" > "$RUNNER_TEMP/next.Dockerfile"
+          test -n "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$PUBLISHED:check-$GITHUB_SHA")"
           docker build -t "$LOCAL:main" -f "$RUNNER_TEMP/next.Dockerfile" "$RUNNER_TEMP"
           docker push "$LOCAL:main"
-          docker image rm "$LOCAL:main" "$LOCAL:sha-$GITHUB_SHA" "$PUBLISHED:sha-$GITHUB_SHA"
+          docker image rm "$LOCAL:main" "$LOCAL:sha-$GITHUB_SHA" "$PUBLISHED:check-$GITHUB_SHA"
       - name: install as root from a folder only root can change
         run: |
           set -x
@@ -432,6 +453,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      packages: write
     concurrency:
       group: release
       cancel-in-progress: false
@@ -440,6 +462,14 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: publish the checked image
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/stealthnet-app/stealthnet-rw-system
+        run: |
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          bash .github/publish_image.sh "$GITHUB_SHA"
+          docker logout ghcr.io
       - name: publish the release with its notes
         id: release
         env:
