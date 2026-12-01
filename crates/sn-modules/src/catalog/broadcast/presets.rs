@@ -18,7 +18,7 @@ pub struct Preset {
     pub covered_by: &'static [Trigger],
 }
 
-pub const PRESETS: [Preset; 4] = [
+pub const PRESETS: [Preset; 5] = [
     Preset {
         key: "no_subscription",
         trigger: Trigger::NoSubscription,
@@ -38,6 +38,11 @@ pub const PRESETS: [Preset; 4] = [
         key: "traffic_low",
         trigger: Trigger::TrafficLow,
         covered_by: &[Trigger::TrafficLow],
+    },
+    Preset {
+        key: "trial_not_connected",
+        trigger: Trigger::TrialNotConnected,
+        covered_by: &[Trigger::TrialNotConnected],
     },
 ];
 
@@ -93,6 +98,22 @@ fn texts(preset: &Preset, shop: Shop) -> (Localized, Localized) {
                 vec![button("Choose a plan", BotSection::Buy)],
             ),
         ),
+        Trigger::TrialNotConnected => (
+            message(
+                "Пробный период уже действует, а VPN ещё не подключён. Откройте подписку и добавьте её в приложение — это займёт пару минут. Если что-то не получается, напишите в поддержку.",
+                vec![
+                    button("Подключить VPN", BotSection::Subscriptions),
+                    button("Поддержка", BotSection::Support),
+                ],
+            ),
+            message(
+                "Your trial is already running, but the VPN isn't connected yet. Open your subscription and add it to the app — it takes a couple of minutes. If something doesn't work, contact support.",
+                vec![
+                    button("Connect VPN", BotSection::Subscriptions),
+                    button("Support", BotSection::Support),
+                ],
+            ),
+        ),
         Trigger::TrialExpiring => (
             message(
                 "Пробный период скоро закончится. Чтобы VPN продолжил работать, выберите тариф — подписка начнётся сразу после оплаты.",
@@ -146,6 +167,7 @@ pub fn content(preset: &Preset, shop: Shop) -> RuleContent {
     let (ru, en) = texts(preset, shop);
     let (delay, percent) = match preset.trigger {
         Trigger::TrialExpiring => (Delay::hours(6), None),
+        Trigger::TrialNotConnected => (Delay::hours(3), None),
         Trigger::Expiring => (Delay::days(3), None),
         Trigger::TrafficLow => (Delay::days(0), Some(PERCENT_DEFAULT)),
         _ => (Delay::days(1), None),

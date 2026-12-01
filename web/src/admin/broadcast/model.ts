@@ -128,6 +128,7 @@ export type Limits = {
 
 export type Trigger =
   | 'no_subscription'
+  | 'trial_not_connected'
   | 'trial_expiring'
   | 'expiring'
   | 'traffic_low'
@@ -225,6 +226,7 @@ export type AutoReach = { cases: number; recipients: number; stopped: number; em
 
 export const TRIGGER_HINTS: Record<Trigger, string> = {
   no_subscription: 'Прошло столько времени с регистрации, а подписок у клиента нет — ни пробной, ни платной',
+  trial_not_connected: 'Пробный период действует, но с выдачи ни одного подключения. Купившим подписку не пишет. Один раз на пробный период',
   trial_expiring: 'До конца пробного периода осталось столько времени. Тем, кто уже купил подписку, не пишет',
   expiring: 'Подписка действует, до конца осталось столько времени. Пробные — отдельным событием',
   traffic_low: 'У подписки с лимитом израсходована указанная доля трафика. Один раз до сброса или докупки трафика',
@@ -240,6 +242,7 @@ export const TRIGGER_HINTS: Record<Trigger, string> = {
 
 export const TRIGGER_WHEN: Record<Trigger, { before: string; after: string; amount: number; unit: Unit }> = {
   no_subscription: { before: 'Через', after: 'после регистрации', amount: 1, unit: 'days' },
+  trial_not_connected: { before: 'Через', after: 'после выдачи пробного периода', amount: 3, unit: 'hours' },
   trial_expiring: { before: 'За', after: 'до окончания пробного периода', amount: 6, unit: 'hours' },
   expiring: { before: 'За', after: 'до окончания подписки', amount: 3, unit: 'days' },
   traffic_low: { before: 'Когда израсходовано', after: 'трафика', amount: 0, unit: 'days' },
@@ -274,6 +277,8 @@ export function timing(trigger: Trigger, amount: number, unit: Unit, percent: nu
       return `через ${span} после регистрации`;
     case 'not_connected':
       return `через ${span} после покупки`;
+    case 'trial_not_connected':
+      return `через ${span} после выдачи пробного периода`;
     case 'unpaid_order':
       return `через ${span} после создания счёта`;
     case 'first_purchase':

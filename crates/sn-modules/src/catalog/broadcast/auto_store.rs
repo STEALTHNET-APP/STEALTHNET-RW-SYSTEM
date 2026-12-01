@@ -452,6 +452,15 @@ fn cases_sql(trigger: Trigger) -> String {
              WHERE p.paid_at > $2 AND p.paid_at <= $3 AND s.first_connected_at IS NULL \
              AND s.expire_at > $1 AND {LIVE}"
         ),
+        Trigger::TrialNotConnected => format!(
+            "SELECT s.client_id, 'trial_connect:' || s.id AS case_key, \
+             s.created_at + {delay} AS due_at, {SUB} \
+             FROM subscriptions s \
+             WHERE s.kind = 'trial' AND s.first_connected_at IS NULL AND s.created_at > $2 \
+             AND s.created_at <= $3 AND s.expire_at > $1 AND {LIVE} AND s.online_at IS NULL \
+             AND s.synced_at >= s.created_at + {delay} AND NOT {bought}",
+            bought = bought("s.client_id")
+        ),
         Trigger::UnpaidOrder => format!(
             "SELECT o.client_id, 'unpaid:' || o.id AS case_key, o.created_at + {delay} AS due_at, \
              CASE WHEN jsonb_typeof(o.intent -> 'tariff_id') = 'number' \

@@ -30,6 +30,7 @@ const BATCH: i64 = 500;
 #[serde(rename_all = "snake_case")]
 pub enum Trigger {
     NoSubscription,
+    TrialNotConnected,
     TrialExpiring,
     Expiring,
     TrafficLow,
@@ -44,8 +45,9 @@ pub enum Trigger {
 }
 
 impl Trigger {
-    pub const ALL: [Trigger; 12] = [
+    pub const ALL: [Trigger; 13] = [
         Trigger::NoSubscription,
+        Trigger::TrialNotConnected,
         Trigger::TrialExpiring,
         Trigger::Expiring,
         Trigger::TrafficLow,
@@ -62,6 +64,7 @@ impl Trigger {
     pub const fn as_str(self) -> &'static str {
         match self {
             Trigger::NoSubscription => "no_subscription",
+            Trigger::TrialNotConnected => "trial_not_connected",
             Trigger::TrialExpiring => "trial_expiring",
             Trigger::Expiring => "expiring",
             Trigger::TrafficLow => "traffic_low",
@@ -83,6 +86,7 @@ impl Trigger {
     pub const fn title(self) -> &'static str {
         match self {
             Trigger::NoSubscription => "Не взял ни пробный период, ни подписку",
+            Trigger::TrialNotConnected => "Пробный период без подключений",
             Trigger::TrialExpiring => "Пробный период скоро закончится",
             Trigger::Expiring => "Подписка скоро закончится",
             Trigger::TrafficLow => "Заканчивается трафик",
@@ -145,6 +149,7 @@ impl Trigger {
                 format!("через {span} после регистрации")
             }
             Trigger::NotConnected => format!("через {span} после покупки"),
+            Trigger::TrialNotConnected => format!("через {span} после выдачи пробного периода"),
             Trigger::UnpaidOrder => format!("через {span} после создания счёта"),
             Trigger::FirstPurchase => format!("через {span} после первой покупки"),
             Trigger::Idle => format!("после {span} без подключений"),

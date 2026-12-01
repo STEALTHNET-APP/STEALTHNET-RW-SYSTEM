@@ -690,6 +690,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
                 <span className="cap">
                   Сообщение уйдёт{byPercent ? ',' : ''} {timing(trigger, amountCount || 0, unit, byPercent ? percentCount : null)}
                   {minAmount === 0 && !byPercent ? '. Ноль — сразу после окончания' : ''}
+                  {trigger === 'trial_not_connected' ? ', если подключений так и не было. Закончится пробный период раньше — сообщения не будет' : ''}
                   {byPercent ? '. Только у подписок с лимитом трафика' : ''}
                 </span>
               )}

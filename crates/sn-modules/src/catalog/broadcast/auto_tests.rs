@@ -1437,7 +1437,7 @@ async fn стандартные_правила_включены_на_новой_
     let ctx = context_with(store, Some(FakeSender::new()), None);
     let seeded = seed_presets(&ctx).await.unwrap();
     assert!(seeded.enabled);
-    assert_eq!(seeded.created.len(), 4);
+    assert_eq!(seeded.created.len(), 5);
     assert_eq!(
         preset_rows(store).await,
         vec![
@@ -1457,6 +1457,12 @@ async fn стандартные_правила_включены_на_новой_
             (
                 "trial_expiring".to_string(),
                 "trial_expiring".to_string(),
+                true,
+                true
+            ),
+            (
+                "trial_not_connected".to_string(),
+                "trial_not_connected".to_string(),
                 true,
                 true
             ),
@@ -1483,6 +1489,24 @@ async fn стандартные_правила_включены_на_новой_
         "когда израсходовано 80% трафика".to_string(),
         true
     )));
+    assert!(timing.contains(&(
+        Trigger::TrialNotConnected,
+        "через 3 часа после выдачи пробного периода".to_string(),
+        true
+    )));
+    let quiet = items
+        .iter()
+        .find(|i| i.trigger == Trigger::TrialNotConnected)
+        .unwrap();
+    let quiet = auto::rule(&ctx, quiet.id).await.unwrap();
+    assert_eq!(
+        quiet.buttons.iter().map(|b| b.section).collect::<Vec<_>>(),
+        vec![Some(BotSection::Subscriptions), Some(BotSection::Support)]
+    );
+    assert_eq!(
+        quiet.en.as_ref().map(|en| en.buttons[0].text.as_str()),
+        Some("Connect VPN")
+    );
     let welcome = items
         .iter()
         .find(|i| i.trigger == Trigger::NoSubscription)
@@ -1524,7 +1548,10 @@ async fn стандартные_правила_выключены_на_рабо�
     create_rule(&ctx, &wide, None).await.unwrap();
     let seeded = seed_presets(&ctx).await.unwrap();
     assert!(!seeded.enabled);
-    assert_eq!(seeded.created, vec!["trial_expiring", "traffic_low"]);
+    assert_eq!(
+        seeded.created,
+        vec!["trial_expiring", "traffic_low", "trial_not_connected"]
+    );
     assert_eq!(seeded.covered, vec!["no_subscription", "expiring"]);
     assert!(
         preset_rows(store)
@@ -1534,7 +1561,7 @@ async fn стандартные_правила_выключены_на_рабо�
     );
     assert_eq!(seed_presets(&ctx).await.unwrap(), Seeded::default());
     let enabled = enable_presets(&ctx, None).await.unwrap();
-    assert_eq!(enabled.len(), 2);
+    assert_eq!(enabled.len(), 3);
     assert!(
         preset_rows(store)
             .await
@@ -1624,7 +1651,10 @@ async fn админка_включает_стандартные_правила_�
     )
     .await;
     assert_eq!(options["auto"]["triggers"][0]["key"], "no_subscription");
-    assert_eq!(options["auto"]["triggers"][3]["percent"], true);
+    assert_eq!(options["auto"]["triggers"][0]["connections"], false);
+    assert_eq!(options["auto"]["triggers"][1]["key"], "trial_not_connected");
+    assert_eq!(options["auto"]["triggers"][1]["connections"], true);
+    assert_eq!(options["auto"]["triggers"][4]["percent"], true);
     assert_eq!(options["auto"]["hours_max"], 168);
     let listed = json_of(
         router
@@ -1635,7 +1665,7 @@ async fn админка_включает_стандартные_правила_�
     )
     .await;
     let items = listed["items"].as_array().unwrap();
-    assert_eq!(items.len(), 4);
+    assert_eq!(items.len(), 5);
     assert!(
         items
             .iter()
@@ -1647,7 +1677,7 @@ async fn админка_включает_стандартные_правила_�
         .await
         .unwrap();
     assert_eq!(on.status(), StatusCode::OK);
-    assert_eq!(json_of(on).await["enabled"].as_array().unwrap().len(), 4);
+    assert_eq!(json_of(on).await["enabled"].as_array().unwrap().len(), 5);
     let created = router
         .clone()
         .oneshot(call(
@@ -2421,5 +2451,145 @@ async fn кому_по_подключениям_в_правиле() {
     assert_eq!(fired(store, now_online.id).await, ids(&[online]));
     assert_eq!(fired(store, week.id).await, ids(&[online, earlier]));
     assert_eq!(fired(store, idle.id).await, ids(&[earlier]));
+    db.cleanup().await;
+}
+
+async fn trial_at(
+    store: &Store,
+    client: ClientId,
+    kind: &str,
+    issued: DateTime<Utc>,
+    expire_at: DateTime<Utc>,
+    synced_at: Option<DateTime<Utc>>,
+) -> i64 {
+    let mut conn = store.conn().await.unwrap();
+    sqlx::query_scalar(
+        "INSERT INTO subscriptions (client_id, kind, expire_at, created_at, synced_at) \
+         VALUES ($1, $2, $3, $4, $5) RETURNING id",
+    )
+    .bind(client.0)
+    .bind(kind)
+    .bind(expire_at)
+    .bind(issued)
+    .bind(synced_at)
+    .fetch_one(conn.conn())
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn пробный_период_без_подключений_пишет_один_раз_после_сверки() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let store = &db.store;
+    let ctx = context_with(store, Some(FakeSender::new()), None);
+    let now = now_of(store).await;
+    let issued = now - Span::hours(4);
+    let ahead = now + Span::days(2);
+    let synced = Some(now - Span::minutes(10));
+    let quiet = tg_client(store, 9871).await;
+    trial_at(store, quiet, "trial", issued, ahead, synced).await;
+    let connected = tg_client(store, 9872).await;
+    let s = trial_at(store, connected, "trial", issued, ahead, synced).await;
+    run_at(
+        store,
+        "UPDATE subscriptions SET first_connected_at = $2 WHERE id = $1",
+        s,
+        now - Span::hours(2),
+    )
+    .await;
+    let online = tg_client(store, 9873).await;
+    let s = trial_at(store, online, "trial", issued, ahead, synced).await;
+    run_at(
+        store,
+        "UPDATE subscriptions SET online_at = $2 WHERE id = $1",
+        s,
+        now - Span::hours(1),
+    )
+    .await;
+    let stale = tg_client(store, 9874).await;
+    let late = trial_at(
+        store,
+        stale,
+        "trial",
+        issued,
+        ahead,
+        Some(now - Span::hours(2)),
+    )
+    .await;
+    let never_synced = tg_client(store, 9875).await;
+    trial_at(store, never_synced, "trial", issued, ahead, None).await;
+    let bought = tg_client(store, 9876).await;
+    trial_at(store, bought, "trial", issued, ahead, synced).await;
+    paid_order(store, bought, None, now - Span::hours(1)).await;
+    let over = tg_client(store, 9877).await;
+    trial_at(store, over, "trial", issued, now - Span::minutes(5), synced).await;
+    let fresh = tg_client(store, 9878).await;
+    trial_at(store, fresh, "trial", now - Span::hours(1), ahead, synced).await;
+    let paying = tg_client(store, 9879).await;
+    trial_at(store, paying, "paid", issued, ahead, synced).await;
+    let removed = tg_client(store, 9880).await;
+    let s = trial_at(store, removed, "trial", issued, ahead, synced).await;
+    run(
+        store,
+        "UPDATE subscriptions SET ended_at = now() WHERE id = $1",
+        s,
+    )
+    .await;
+    let old = tg_client(store, 9881).await;
+    trial_at(store, old, "trial", now - Span::days(3), ahead, synced).await;
+
+    let draft = RuleDraft {
+        unit: Unit::Hours,
+        ..rule_draft(Trigger::TrialNotConnected, 3, Channel::Bot)
+    };
+    let rule = create_rule(&ctx, &draft, None).await.unwrap();
+    assert_eq!(rule.title, "Пробный период без подключений");
+    assert_eq!(rule.timing, "через 3 часа после выдачи пробного периода");
+    let paid_rule = create_rule(
+        &ctx,
+        &RuleDraft {
+            unit: Unit::Hours,
+            ..rule_draft(Trigger::NotConnected, 1, Channel::Bot)
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let reach = auto::rule_reach(
+        &ctx,
+        &auto::ReachQuery {
+            trigger: Trigger::TrialNotConnected,
+            amount: 3,
+            unit: Unit::Hours,
+            percent: None,
+            with_autorenew: false,
+            id: None,
+            audience: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!((reach.cases, reach.recipients), (1, 1));
+    auto::check(&ctx, now).await.unwrap();
+    assert_eq!(fired(store, rule.id).await, ids(&[quiet]));
+    assert!(fired(store, paid_rule.id).await.is_empty());
+    assert_eq!(
+        queue(store, rule.id).await,
+        vec![("bot".to_string(), quiet.0, "pending".to_string())]
+    );
+
+    run_at(
+        store,
+        "UPDATE subscriptions SET synced_at = $2 WHERE id = $1",
+        late,
+        now,
+    )
+    .await;
+    auto::check(&ctx, now + Span::minutes(5)).await.unwrap();
+    assert_eq!(fired(store, rule.id).await, ids(&[quiet, stale]));
+    auto::check(&ctx, now + Span::minutes(10)).await.unwrap();
+    assert_eq!(fired(store, rule.id).await, ids(&[quiet, stale]));
     db.cleanup().await;
 }

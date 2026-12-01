@@ -224,7 +224,13 @@ async fn база_сборки_мультибота_обновляется_шт�
     .await
     .unwrap();
     let versions: Vec<i64> = history.iter().map(|row| row.0).collect();
-    assert_eq!(versions, [720, 760, 770, 780]);
+    let official: Vec<i64> = MIGRATOR
+        .iter()
+        .map(|m| m.version)
+        .filter(|v| *v >= 720)
+        .collect();
+    assert_eq!(&versions[..4], [720, 760, 770, 780]);
+    assert_eq!(versions, official);
     for (version, description, checksum) in &history {
         let official = MIGRATOR.iter().find(|m| m.version == *version).unwrap();
         assert_eq!(description, official.description.as_ref());
