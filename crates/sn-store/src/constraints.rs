@@ -51,6 +51,7 @@ pub const UNIQUE_FIELDS: &[(&str, Option<&str>)] = &[
     ("remna_transfers_public_id_key", None),
     ("remna_transfers_busy_key", None),
     ("legacy_invoices_old_key", None),
+    ("legacy_referral_credits_old_key", None),
     ("gifts_public_id_key", None),
     ("gifts_code_key", None),
     ("gifts_order_key", None),

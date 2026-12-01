@@ -302,6 +302,16 @@ pub struct LWithdrawal {
 }
 
 #[derive(Debug, Clone)]
+pub struct LReferralCredit {
+    pub old_id: String,
+    pub referrer_old_id: String,
+    pub referral_old_id: Option<String>,
+    pub level: u32,
+    pub amount_minor: i64,
+    pub earned_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone)]
 pub struct LGift {
     pub old_id: String,
     pub code: String,
@@ -371,6 +381,7 @@ pub struct Legacy {
     pub settings: std::collections::BTreeMap<String, String>,
     pub admins: Vec<LAdmin>,
     pub withdrawals: Vec<LWithdrawal>,
+    pub referral_credits: Vec<LReferralCredit>,
     pub gifts: Vec<LGift>,
     pub auto_rules: Vec<LAutoRule>,
     pub invoices: Vec<LInvoice>,
@@ -398,6 +409,7 @@ impl Legacy {
             settings: std::collections::BTreeMap::new(),
             admins: Vec::new(),
             withdrawals: Vec::new(),
+            referral_credits: Vec::new(),
             gifts: Vec::new(),
             auto_rules: Vec::new(),
             invoices: Vec::new(),

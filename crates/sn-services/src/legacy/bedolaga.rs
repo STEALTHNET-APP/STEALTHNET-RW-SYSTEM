@@ -19,6 +19,7 @@ pub const TABLES: &[&str] = &[
     "ticket_messages",
     "system_settings",
     "withdrawal_requests",
+    "referral_earnings",
 ];
 
 pub const CLASSIC_CATEGORY: &str = "bedolaga:classic";
@@ -686,6 +687,55 @@ fn tickets(dump: &Dump, legacy: &mut Legacy) {
     }
 }
 
+fn referral_credits(dump: &Dump, legacy: &mut Legacy, kept: &HashSet<String>) {
+    let mut lost = 0u64;
+    let mut days = 0u64;
+    for row in dump.rows("referral_earnings") {
+        let (Some(old_id), Some(referrer)) = (row.string("id"), row.string("user_id")) else {
+            continue;
+        };
+        let to_invited = row
+            .text("reason")
+            .is_some_and(|r| r.trim().eq_ignore_ascii_case("referral_days_bonus"));
+        let money = row
+            .text("reward_type")
+            .is_none_or(|t| t.trim().eq_ignore_ascii_case("money"));
+        let amount = row.i64("amount_kopeks").unwrap_or(0);
+        if to_invited || !money || amount <= 0 {
+            if !to_invited && row.i64("days_granted").unwrap_or(0) > 0 {
+                days += 1;
+            }
+            continue;
+        }
+        if !kept.contains(&referrer) {
+            lost += 1;
+            continue;
+        }
+        legacy.referral_credits.push(LReferralCredit {
+            old_id,
+            referral_old_id: row.string("referral_id").filter(|r| *r != referrer),
+            referrer_old_id: referrer,
+            level: row
+                .i64("level")
+                .and_then(|l| u32::try_from(l).ok())
+                .filter(|l| *l >= 1)
+                .unwrap_or(1),
+            amount_minor: amount,
+            earned_at: row.time("created_at"),
+        });
+    }
+    legacy.skip(
+        "referral_credits_lost",
+        lost,
+        "реферальных начислений удалённым пользователям: показать их в «Заработано» некому.",
+    );
+    legacy.skip(
+        "referral_days",
+        days,
+        "реферальных наград днями подписки: дни уже в сроках подписок, в «Заработано» идут только деньги.",
+    );
+}
+
 fn withdrawals(dump: &Dump, legacy: &mut Legacy) {
     let pending: Vec<(String, i64)> = dump
         .rows("withdrawal_requests")
@@ -729,5 +779,6 @@ pub fn map(dump: &Dump) -> Legacy {
     promos(dump, &mut legacy);
     tickets(dump, &mut legacy);
     withdrawals(dump, &mut legacy);
+    referral_credits(dump, &mut legacy, &kept);
     legacy
 }

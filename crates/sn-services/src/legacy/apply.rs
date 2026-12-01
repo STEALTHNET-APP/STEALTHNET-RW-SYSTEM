@@ -225,6 +225,7 @@ impl<'a> Applier<'a> {
         self.promos().await?;
         self.flush_issues().await?;
         self.referrals().await?;
+        self.referral_credits().await?;
         self.flush_issues().await?;
         self.tickets().await?;
         self.flush_issues().await?;
@@ -1375,6 +1376,59 @@ impl<'a> Applier<'a> {
                 total,
             )
             .await?;
+        }
+        Ok(())
+    }
+
+    async fn referral_credits(&mut self) -> ServiceResult<()> {
+        let legacy = self.legacy;
+        let rows: Vec<(&LReferralCredit, i64, Option<i64>)> = legacy
+            .referral_credits
+            .iter()
+            .filter_map(|credit| {
+                let referrer = self.clients.get(&credit.referrer_old_id).copied()?;
+                let referral = credit
+                    .referral_old_id
+                    .as_ref()
+                    .and_then(|old| self.clients.get(old).copied())
+                    .filter(|id| *id != referrer);
+                Some((credit, referrer, referral))
+            })
+            .collect();
+        for chunk in rows.chunks(2000) {
+            let old: Vec<&str> = chunk.iter().map(|(c, ..)| c.old_id.as_str()).collect();
+            let referrers: Vec<i64> = chunk.iter().map(|(_, r, _)| *r).collect();
+            let referrals: Vec<Option<i64>> = chunk.iter().map(|(.., r)| *r).collect();
+            let levels: Vec<i32> = chunk
+                .iter()
+                .map(|(c, ..)| i32::try_from(c.level).unwrap_or(1))
+                .collect();
+            let amounts: Vec<i64> = chunk.iter().map(|(c, ..)| c.amount_minor).collect();
+            let earned: Vec<Option<DateTime<Utc>>> = chunk
+                .iter()
+                .map(|(c, ..)| c.earned_at.or(legacy.dumped_at))
+                .collect();
+            let mut conn = self.services.store().conn().await?;
+            let added = sqlx::query(
+                "INSERT INTO legacy_referral_credits \
+                 (source, old_id, referrer_id, referral_id, level, amount_minor, currency, earned_at, run_id) \
+                 SELECT $1, o, r, f, l, a, $7, COALESCE(e, now()), $9 \
+                 FROM unnest($2::text[], $3::bigint[], $4::bigint[], $5::int[], $6::bigint[], $8::timestamptz[]) \
+                 AS t(o, r, f, l, a, e) ON CONFLICT (source, old_id) DO NOTHING",
+            )
+            .bind(self.source().as_str())
+            .bind(&old)
+            .bind(&referrers)
+            .bind(&referrals)
+            .bind(&levels)
+            .bind(&amounts)
+            .bind(legacy.currency.code())
+            .bind(&earned)
+            .bind(self.run_id)
+            .execute(conn.conn())
+            .await?
+            .rows_affected();
+            self.outcome.counts.referral_credits += added;
         }
         Ok(())
     }

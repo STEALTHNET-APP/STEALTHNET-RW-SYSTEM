@@ -71,6 +71,8 @@ pub struct Counts {
     pub withdrawals: u64,
     #[serde(default)]
     pub settings: u64,
+    #[serde(default)]
+    pub referral_credits: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

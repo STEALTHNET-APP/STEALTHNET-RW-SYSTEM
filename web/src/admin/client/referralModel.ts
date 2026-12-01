@@ -28,7 +28,7 @@ export type InvitedRow = {
   bonus?: Money;
 };
 
-export type ReferralMoney = { invited_paid: number; earned: Money; withdrawn: Money; pending: Money; balance: Money };
+export type ReferralMoney = { invited_paid: number; earned: Money; imported?: Money; withdrawn: Money; pending: Money; balance: Money };
 
 export type InvitedPage = { items: InvitedRow[]; next: number | null };
 
@@ -175,8 +175,12 @@ export function leadText(section: ReferralSection, fmt: Fmt): string {
   if (money.balance.minor !== 0) {
     tail.push(`на реферальном балансе ${fmt.money(money.balance)}`);
   }
-  if (money.earned.minor > 0) {
-    sentences.push(tail.length ? `Бонусов начислено ${fmt.money(money.earned)}: ${tail.join(', ')}.` : `Бонусов начислено ${fmt.money(money.earned)}.`);
+  const moved = money.imported && money.imported.minor > 0 ? money.imported : null;
+  if (money.earned.minor > 0 && moved && !tail.length && moved.minor === money.earned.minor) {
+    sentences.push(`Бонусов начислено ${fmt.money(money.earned)} до переноса.`);
+  } else if (money.earned.minor > 0) {
+    const parts = moved ? [`до переноса ${fmt.money(moved)}`, ...tail] : tail;
+    sentences.push(parts.length ? `Бонусов начислено ${fmt.money(money.earned)}: ${parts.join(', ')}.` : `Бонусов начислено ${fmt.money(money.earned)}.`);
   } else if (tail.length) {
     const text = tail.join(', ');
     sentences.push(`${text.charAt(0).toUpperCase()}${text.slice(1)}.`);

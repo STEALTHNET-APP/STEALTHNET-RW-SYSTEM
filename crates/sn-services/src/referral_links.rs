@@ -59,6 +59,7 @@ pub struct Invited {
 pub struct ReferralMoney {
     pub invited_paid: i64,
     pub earned: Money,
+    pub imported: Money,
     pub withdrawn: Money,
     pub pending: Money,
     pub balance: Money,
@@ -182,6 +183,7 @@ impl<'a> ReferralLinkOps<'a> {
             Some(ReferralMoney {
                 invited_paid: totals.invited_paid,
                 earned: totals.earned,
+                imported: totals.imported,
                 withdrawn: totals.withdrawn,
                 pending: totals.pending,
                 balance: conn

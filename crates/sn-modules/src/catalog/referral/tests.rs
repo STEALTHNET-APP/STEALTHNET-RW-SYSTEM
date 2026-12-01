@@ -4,6 +4,7 @@ use sn_domain::ids::{PeriodId, TariffId};
 use sn_domain::ledger::NewLedgerEntry;
 use sn_domain::money::PayCurrency;
 use sn_domain::order::{OrderKind, PurchaseIntent};
+use sn_domain::paging::PageRequest;
 use sn_domain::pricing::{Quote, QuoteLine, QuoteLineKind};
 use sn_store::Store;
 use sn_store::testing::test_store;
@@ -792,6 +793,72 @@ async fn оплата_перенесённая_из_другого_бота_не
     assert_eq!(credits_of(&db.store, fresh).await, 1);
     assert_eq!(credits_of(&db.store, old.id).await, 0);
     assert_eq!(referral_balance(&db.store, referrer).await, usd(300));
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn перенесённые_начисления_входят_в_заработанное_и_сводку() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    let referrer = client(&db.store).await;
+    let buyer = client(&db.store).await;
+    let former = client(&db.store).await;
+    invite(&ctx, referrer, buyer).await;
+    {
+        let mut conn = db.store.conn().await.unwrap();
+        sqlx::query(
+            "INSERT INTO legacy_referral_credits \
+             (source, old_id, referrer_id, referral_id, level, amount_minor, currency, earned_at) VALUES \
+             ('bedolaga', '1', $1, $2, 1, 500, 'USD', now() - interval '40 days'), \
+             ('bedolaga', '2', $3, NULL, 2, 700, 'USD', now() - interval '40 days'), \
+             ('bedolaga', '3', $1, $2, 1, 900, 'RUB', now() - interval '40 days')",
+        )
+        .bind(referrer.0)
+        .bind(buyer.0)
+        .bind(former.0)
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    }
+    pay(
+        &db.store,
+        buyer,
+        "platega",
+        Amount::new(1000, PayCurrency::Usd),
+    )
+    .await;
+    assert_eq!(settle(&ctx, 50).await.unwrap().payments, 1);
+
+    let mut conn = db.store.conn().await.unwrap();
+    assert_eq!(
+        store::earned(&mut conn, referrer, Currency::Usd)
+            .await
+            .unwrap(),
+        usd(800)
+    );
+    assert_eq!(
+        store::earned(&mut conn, former, Currency::Usd)
+            .await
+            .unwrap(),
+        usd(700)
+    );
+    let totals = store::totals(&mut conn, Currency::Usd).await.unwrap();
+    assert_eq!((totals.earned, totals.imported), (usd(1500), usd(1200)));
+    let page = store::referrers(&mut conn, Currency::Usd, PageRequest::new(None, None))
+        .await
+        .unwrap();
+    let earned: Vec<(ClientId, Money)> =
+        page.items.iter().map(|r| (r.client_id, r.earned)).collect();
+    assert_eq!(earned, vec![(referrer, usd(800)), (former, usd(700))]);
+    assert_eq!(
+        referral_balance(&db.store, referrer).await,
+        usd(300),
+        "перенесённое не зачисляется в реферальный кошелёк"
+    );
+    drop(conn);
     db.cleanup().await;
 }
 

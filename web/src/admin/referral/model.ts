@@ -32,6 +32,7 @@ export type Summary = {
   invited: number;
   referrers: number;
   earned: Money;
+  imported?: Money;
   paid_out: Money;
   pending_count: number;
   pending: Money;
@@ -131,7 +132,8 @@ export function totalsText(s: Summary): string {
     return 'По приглашениям пока никто не пришёл.';
   }
   const who = `${count(s.referrers, 'участник', 'участника', 'участников')} ${plural(s.referrers, 'пригласил', 'пригласили', 'пригласили')} ${count(s.invited, 'клиента', 'клиентов', 'клиентов')}.`;
-  return `${who} Начислено ${money(s.earned)}, выплачено ${money(s.paid_out)}, на реферальных балансах ${money(s.balance)}.`;
+  const moved = s.imported && s.imported.minor > 0 ? ` (до переноса ${money(s.imported)})` : '';
+  return `${who} Начислено ${money(s.earned)}${moved}, выплачено ${money(s.paid_out)}, на реферальных балансах ${money(s.balance)}.`;
 }
 
 export function queueText(s: Summary | null, queue: Withdrawal[] | null): string {

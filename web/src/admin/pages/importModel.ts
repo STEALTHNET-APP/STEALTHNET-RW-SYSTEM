@@ -26,6 +26,7 @@ export type Counts = {
   auto_rules?: number;
   withdrawals?: number;
   settings?: number;
+  referral_credits?: number;
 };
 
 export type Skip = { code: string; count: number; text: string };
@@ -136,6 +137,7 @@ export const COUNT_LABELS: Array<{ key: keyof Counts; label: string; optional?: 
   { key: 'tariffs', label: 'Тарифы' },
   { key: 'promo_codes', label: 'Промокоды' },
   { key: 'referrals', label: 'Рефералы' },
+  { key: 'referral_credits', label: 'Реферальные начисления', optional: true },
   { key: 'payments', label: 'Платежи' },
   { key: 'tickets', label: 'Обращения' },
   { key: 'admins', label: 'Админы', optional: true },

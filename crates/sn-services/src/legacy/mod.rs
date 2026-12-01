@@ -670,6 +670,12 @@ fn print_preview(preview: &runs::Preview, out: &dyn Fn(&str)) {
         c.payments,
         c.tickets
     ));
+    if c.referral_credits > 0 {
+        out(&format!(
+            "Реферальных начислений для «Заработано»: {}.",
+            c.referral_credits
+        ));
+    }
     out(&format!(
         "Балансы: {} у {} клиентов ({}).",
         stealthnet::format_minor(preview.balances.total_minor),

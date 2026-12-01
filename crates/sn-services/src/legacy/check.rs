@@ -505,6 +505,7 @@ pub async fn preview(
             auto_rules: legacy.auto_rules.len() as u64,
             withdrawals: legacy.withdrawals.len() as u64,
             settings: legacy.settings.len() as u64,
+            referral_credits: legacy.referral_credits.len() as u64,
         },
         balances: Balances {
             clients: positive.len() as u64,

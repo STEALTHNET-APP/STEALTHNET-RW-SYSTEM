@@ -180,6 +180,7 @@ pub struct Totals {
     pub invited: u32,
     pub referrers: u32,
     pub earned: Money,
+    pub imported: Money,
     pub paid_out: Money,
     pub pending_count: u32,
     pub pending: Money,
@@ -406,8 +407,10 @@ pub async fn earned(
     currency: Currency,
 ) -> StoreResult<Money> {
     let total: Option<i64> = sqlx::query_scalar(
-        "SELECT sum(amount_minor - reversed_minor)::bigint FROM referral_credits \
-         WHERE referrer_id = $1 AND currency = $2 AND credited_at IS NOT NULL",
+        "SELECT (COALESCE((SELECT sum(amount_minor - reversed_minor) FROM referral_credits \
+           WHERE referrer_id = $1 AND currency = $2 AND credited_at IS NOT NULL), 0) \
+         + COALESCE((SELECT sum(amount_minor) FROM legacy_referral_credits \
+           WHERE referrer_id = $1 AND currency = $2), 0))::bigint",
     )
     .bind(client_id.0)
     .bind(currency.code())
@@ -717,12 +720,21 @@ pub async fn list_withdrawals(
 }
 
 pub async fn totals(db: &mut impl Db, currency: Currency) -> StoreResult<Totals> {
-    let (invited, referrers, earned, paid_out, pending_count, pending): (i64, i64, i64, i64, i64, i64) =
-        sqlx::query_as(
+    let (invited, referrers, earned, imported, paid_out, pending_count, pending): (
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+    ) = sqlx::query_as(
             "SELECT (SELECT count(*) FROM referral_links), \
                (SELECT count(DISTINCT referrer_id) FROM referral_links), \
                (SELECT COALESCE(sum(amount_minor - reversed_minor), 0)::bigint FROM referral_credits \
-                WHERE currency = $1 AND credited_at IS NOT NULL), \
+                WHERE currency = $1 AND credited_at IS NOT NULL) \
+               + (SELECT COALESCE(sum(amount_minor), 0)::bigint FROM legacy_referral_credits WHERE currency = $1), \
+               (SELECT COALESCE(sum(amount_minor), 0)::bigint FROM legacy_referral_credits WHERE currency = $1), \
                (SELECT COALESCE(sum(amount_minor), 0)::bigint FROM referral_withdrawals \
                 WHERE currency = $1 AND status = 'paid'), \
                (SELECT count(*) FROM referral_withdrawals WHERE currency = $1 AND status = 'pending'), \
@@ -737,6 +749,7 @@ pub async fn totals(db: &mut impl Db, currency: Currency) -> StoreResult<Totals>
         invited: count(invited),
         referrers: count(referrers),
         earned: Money::new(earned, currency),
+        imported: Money::new(imported, currency),
         paid_out: Money::new(paid_out, currency),
         pending_count: count(pending_count),
         pending: Money::new(pending, currency),
@@ -755,10 +768,14 @@ pub async fn referrers(
         "WITH ids AS ( \
              SELECT referrer_id AS client_id FROM referral_links \
              UNION SELECT referrer_id FROM referral_credits \
+             UNION SELECT referrer_id FROM legacy_referral_credits \
              UNION SELECT client_id FROM referral_codes WHERE percent IS NOT NULL), \
          inv AS (SELECT referrer_id AS client_id, count(*) AS invited FROM referral_links GROUP BY referrer_id), \
-         earn AS (SELECT referrer_id AS client_id, sum(amount_minor - reversed_minor)::bigint AS earned \
-             FROM referral_credits WHERE credited_at IS NOT NULL AND currency = $1 GROUP BY referrer_id), \
+         earn AS (SELECT client_id, sum(earned)::bigint AS earned FROM ( \
+             SELECT referrer_id AS client_id, amount_minor - reversed_minor AS earned FROM referral_credits \
+             WHERE credited_at IS NOT NULL AND currency = $1 \
+             UNION ALL SELECT referrer_id, amount_minor FROM legacy_referral_credits WHERE currency = $1 \
+         ) e GROUP BY client_id), \
          paid AS (SELECT client_id, sum(amount_minor)::bigint AS paid_out FROM referral_withdrawals \
              WHERE status = 'paid' AND currency = $1 GROUP BY client_id) \
          SELECT ids.client_id, rc.code, rc.percent, COALESCE(inv.invited, 0) AS invited, \

@@ -68,6 +68,7 @@ pub struct ReferralTotals {
     pub invited: i64,
     pub invited_paid: i64,
     pub earned: Money,
+    pub imported: Money,
     pub withdrawn: Money,
     pub pending: Money,
 }
@@ -77,6 +78,7 @@ struct TotalsRow {
     invited: i64,
     invited_paid: i64,
     earned: i64,
+    imported: i64,
     withdrawn: i64,
     pending: i64,
 }
@@ -150,9 +152,12 @@ impl<'c> ReferralsRepo<'c> {
              c.status = 'blocked' AS blocked, c.deleted_at IS NOT NULL AS deleted, \
              EXISTS (SELECT 1 FROM payments p WHERE p.client_id = l.client_id \
                  AND p.status IN {PAID_LIKE} AND p.provider <> 'balance') AS paid, \
-             COALESCE((SELECT sum(r.amount_minor - r.reversed_minor) FROM referral_credits r \
+             (COALESCE((SELECT sum(r.amount_minor - r.reversed_minor) FROM referral_credits r \
                  WHERE r.referrer_id = l.referrer_id AND r.referral_id = l.client_id \
-                 AND r.currency = $2 AND r.credited_at IS NOT NULL), 0)::bigint AS bonus_minor \
+                 AND r.currency = $2 AND r.credited_at IS NOT NULL), 0) \
+             + COALESCE((SELECT sum(g.amount_minor) FROM legacy_referral_credits g \
+                 WHERE g.referrer_id = l.referrer_id AND g.referral_id = l.client_id \
+                 AND g.currency = $2), 0))::bigint AS bonus_minor \
              FROM referral_links l JOIN clients c ON c.id = l.client_id \
              WHERE l.referrer_id = $1 \
              ORDER BY c.created_at DESC, l.client_id DESC OFFSET $3 LIMIT $4"
@@ -195,8 +200,12 @@ impl<'c> ReferralsRepo<'c> {
              (SELECT count(*) FROM referral_links l WHERE l.referrer_id = $1 \
                  AND EXISTS (SELECT 1 FROM payments p WHERE p.client_id = l.client_id \
                  AND p.status IN {PAID_LIKE} AND p.provider <> 'balance')) AS invited_paid, \
-             COALESCE((SELECT sum(r.amount_minor - r.reversed_minor) FROM referral_credits r \
-                 WHERE r.referrer_id = $1 AND r.currency = $2 AND r.credited_at IS NOT NULL), 0)::bigint AS earned, \
+             (COALESCE((SELECT sum(r.amount_minor - r.reversed_minor) FROM referral_credits r \
+                 WHERE r.referrer_id = $1 AND r.currency = $2 AND r.credited_at IS NOT NULL), 0) \
+             + COALESCE((SELECT sum(g.amount_minor) FROM legacy_referral_credits g \
+                 WHERE g.referrer_id = $1 AND g.currency = $2), 0))::bigint AS earned, \
+             COALESCE((SELECT sum(g.amount_minor) FROM legacy_referral_credits g \
+                 WHERE g.referrer_id = $1 AND g.currency = $2), 0)::bigint AS imported, \
              COALESCE((SELECT sum(w.amount_minor) FROM referral_withdrawals w \
                  WHERE w.client_id = $1 AND w.currency = $2 AND w.status = 'paid'), 0)::bigint AS withdrawn, \
              COALESCE((SELECT sum(w.amount_minor) FROM referral_withdrawals w \
@@ -210,6 +219,7 @@ impl<'c> ReferralsRepo<'c> {
             invited: row.invited,
             invited_paid: row.invited_paid,
             earned: Money::new(row.earned, currency),
+            imported: Money::new(row.imported, currency),
             withdrawn: Money::new(row.withdrawn, currency),
             pending: Money::new(row.pending, currency),
         })

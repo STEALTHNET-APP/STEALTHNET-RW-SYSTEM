@@ -124,6 +124,12 @@ pub async fn import(
                 c.payments,
                 c.tickets
             );
+            if c.referral_credits > 0 {
+                println!(
+                    "Реферальных начислений из старого бота: {} — они в «Заработано» у пригласивших.",
+                    c.referral_credits
+                );
+            }
             if c.settings + c.admins + c.gifts + c.withdrawals + c.auto_rules > 0 {
                 println!(
                     "Ещё: настроек {}, админов {}, подарочных кодов {}, заявок на вывод {}, авторассылок {} (выключены).",

@@ -91,6 +91,15 @@ test('итоги одной фразой и без денег для тех, у 
   assert.equal(leadText(section({ money: { invited_paid: 6, earned: rub(100000), withdrawn: rub(0), pending: rub(0), balance: rub(100000) } }), fmt), '14 приглашённых, у 6 есть оплаты. Бонусов начислено 1000 ₽: на реферальном балансе 1000 ₽.');
 });
 
+test('бонусы из старого бота видны в итогах отдельно', () => {
+  const moved = section({ invited_count: 1, money: { invited_paid: 1, earned: rub(119000), imported: rub(119000), withdrawn: rub(0), pending: rub(0), balance: rub(0) } });
+  assert.equal(leadText(moved, fmt), '1 приглашённый, у 1 есть оплаты. Бонусов начислено 1190 ₽ до переноса.');
+  const mixed = section({ invited_count: 1, money: { invited_paid: 1, earned: rub(122000), imported: rub(119000), withdrawn: rub(0), pending: rub(0), balance: rub(3000) } });
+  assert.equal(leadText(mixed, fmt), '1 приглашённый, у 1 есть оплаты. Бонусов начислено 1220 ₽: до переноса 1190 ₽, на реферальном балансе 30 ₽.');
+  const fresh = section({ invited_count: 1, money: { invited_paid: 1, earned: rub(3000), imported: rub(0), withdrawn: rub(0), pending: rub(0), balance: rub(3000) } });
+  assert.equal(leadText(fresh, fmt), '1 приглашённый, у 1 есть оплаты. Бонусов начислено 30 ₽: на реферальном балансе 30 ₽.');
+});
+
 test('пустой раздел сжимается, а выключенный модуль без данных прячет раздел', () => {
   assert.equal(emptyText(section({ invited_count: 0 })), 'Пригласившего нет, приглашённых нет.');
   assert.equal(emptyText(section()), null);
