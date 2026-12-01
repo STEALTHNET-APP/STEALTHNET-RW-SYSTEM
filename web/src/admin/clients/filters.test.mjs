@@ -65,3 +65,38 @@ test('подписи плашек', () => {
   assert.deepEqual(activeKinds(cond, true), ['tariff', 'term', 'source', 'contact', 'paid']);
   assert.deepEqual(activeKinds(clearKind(cond, 'contact'), true), ['tariff', 'term', 'source', 'paid']);
 });
+
+test('подключения: адрес, аудитория и подписи', () => {
+  const never = readParams(new URLSearchParams('connected=never'));
+  assert.equal(never.connected, 'never');
+  assert.equal(label('connections', never, options, 'RUB'), 'Подключений ещё не было');
+  assert.deepEqual(toAudience(never), { kind: 'filter', connected: 'never' });
+  assert.deepEqual(fromAudience({ kind: 'filter', connected: 'never' }), never);
+  assert.deepEqual(readParams(writeParams(never, new URLSearchParams())), never);
+  const online = readParams(new URLSearchParams('connected=online'));
+  assert.equal(label('connections', online, options, 'RUB'), 'Сейчас онлайн');
+  const within = readParams(new URLSearchParams('connected_days=7'));
+  assert.equal(within.connected_days, 7);
+  assert.equal(label('connections', within, options, 'RUB'), 'Подключались за последние 7\u00a0дней');
+  assert.equal(label('connections', { ...EMPTY, connected_days: 1 }, options, 'RUB'), 'Подключались за последние 1\u00a0день');
+  const idle = readParams(new URLSearchParams('idle_days=30&lang=en'));
+  assert.equal(idle.idle_days, 30);
+  assert.equal(label('connections', idle, options, 'RUB'), 'Не подключались больше 30\u00a0дней');
+  assert.equal(label('connections', { ...EMPTY, idle_days: 21 }, options, 'RUB'), 'Не подключались больше 21\u00a0дня');
+  assert.equal(label('connections', { ...EMPTY, idle_days: 11 }, options, 'RUB'), 'Не подключались больше 11\u00a0дней');
+  assert.deepEqual(Object.fromEntries(apiPairs(idle)), { idle_days: '30', lang: 'en' });
+  assert.deepEqual(conditionsJson(idle), { idle_days: 30, lang: 'en' });
+  assert.deepEqual(activeKinds(idle, true), ['connections', 'lang']);
+  assert.deepEqual(clearKind(idle, 'connections'), { ...EMPTY, lang: 'en' });
+});
+
+test('подключения: из адреса берётся одно значение, мусор отбрасывается', () => {
+  const both = readParams(new URLSearchParams('connected=never&connected_days=7&idle_days=30'));
+  assert.equal(both.connected, 'never');
+  assert.equal(both.connected_days, null);
+  assert.equal(both.idle_days, null);
+  const days = readParams(new URLSearchParams('connected_days=7&idle_days=30'));
+  assert.equal(days.connected_days, 7);
+  assert.equal(days.idle_days, null);
+  assert.deepEqual(readParams(new URLSearchParams('connected=maybe&connected_days=0&idle_days=400')), EMPTY);
+});

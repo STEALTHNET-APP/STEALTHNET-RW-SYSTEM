@@ -2808,6 +2808,102 @@ async fn охват_и_запуск_по_условиям() {
 }
 
 #[tokio::test]
+async fn охват_по_подключениям() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let store = &db.store;
+    let ctx = context_with(store, Some(FakeSender::new()), None);
+    let quiet = tg_client(store, 3101).await;
+    subscribe(
+        store,
+        quiet,
+        Sub {
+            connected: false,
+            ..PAID
+        },
+    )
+    .await;
+    let lapsed = tg_client(store, 3102).await;
+    subscribe(
+        store,
+        lapsed,
+        Sub {
+            connected: false,
+            days: -5,
+            ..PAID
+        },
+    )
+    .await;
+    let away = tg_client(store, 3103).await;
+    subscribe(store, away, PAID).await;
+    exec(
+        store,
+        "UPDATE subscriptions SET online_at = now() - interval '3 days' WHERE client_id = $1",
+        away.0,
+    )
+    .await;
+    let here = tg_client(store, 3104).await;
+    subscribe(store, here, PAID).await;
+    exec(
+        store,
+        "UPDATE subscriptions SET online_at = now() - interval '2 minutes' WHERE client_id = $1",
+        here.0,
+    )
+    .await;
+    tg_client(store, 3105).await;
+    let of = |value: serde_json::Value| {
+        Audience::Filter(serde_json::from_value::<ClientConditions>(value).unwrap())
+    };
+    let count = |value: serde_json::Value| {
+        let audience = of(value);
+        let ctx = &ctx;
+        async move { reach(ctx, audience).await.unwrap().recipients }
+    };
+    assert_eq!(count(serde_json::json!({"connected": "never"})).await, 2);
+    assert_eq!(count(serde_json::json!({"connected": "online"})).await, 1);
+    assert_eq!(count(serde_json::json!({"connected_days": 7})).await, 2);
+    assert_eq!(count(serde_json::json!({"idle_days": 2})).await, 1);
+    assert_eq!(count(serde_json::json!({"idle_days": 7})).await, 0);
+    assert_eq!(
+        count(serde_json::json!({"connected": "never", "status": "expired"})).await,
+        1
+    );
+    assert_eq!(
+        code(
+            reach(
+                &ctx,
+                of(serde_json::json!({"connected": "online", "connected_days": 7}))
+            )
+            .await
+            .unwrap_err()
+        ),
+        "broadcast.invalid"
+    );
+    let created = create(
+        &ctx,
+        &draft("Привет", of(serde_json::json!({"connected": "never"}))),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(created.audience_label, "Подключений ещё не было");
+    let started = start(&ctx, created.id, None, None).await.unwrap();
+    assert_eq!(started.status, Status::Sending);
+    let mut conn = store.conn().await.unwrap();
+    let chats: Vec<Option<i64>> = sqlx::query_scalar(
+        "SELECT chat_id FROM broadcast_recipients WHERE broadcast_id = $1 ORDER BY chat_id",
+    )
+    .bind(created.id)
+    .fetch_all(conn.conn())
+    .await
+    .unwrap();
+    assert_eq!(chats, vec![Some(3101), Some(3102)]);
+    drop(conn);
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn условия_про_деньги_только_с_правом_деньги() {
     let Some(db) = test_store().await else {
         return;

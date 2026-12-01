@@ -8,7 +8,7 @@ use sn_domain::client::Locale;
 use sn_domain::format;
 use sn_domain::ids::{CategoryId, TariffId};
 use sn_domain::money::{Currency, Money};
-use sn_domain::subscription::EXPIRING_SOON_DAYS;
+use sn_domain::subscription::{EXPIRING_SOON_DAYS, ONLINE_MINUTES};
 use sqlx::Postgres;
 use sqlx::postgres::PgArguments;
 use sqlx::query::{Query, QueryAs, QueryScalar};
@@ -164,6 +164,28 @@ impl ClientOrigin {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Connected {
+    Never,
+    Online,
+}
+
+impl Connected {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Connected::Never => "never",
+            Connected::Online => "online",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        [Connected::Never, Connected::Online]
+            .into_iter()
+            .find(|c| c.as_str() == value)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ClientConditions {
@@ -179,6 +201,12 @@ pub struct ClientConditions {
     pub ended: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub autorenew: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connected: Option<Connected>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connected_days: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idle_days: Option<u16>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub source: Vec<ClientOrigin>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -286,6 +314,14 @@ impl ClientConditions {
                 "ends" => out.ends = Some(days(key, value)?),
                 "ended" => out.ended = Some(days(key, value)?),
                 "autorenew" => out.autorenew = Some(flag(key, value)?),
+                "connected" => {
+                    out.connected = Some(
+                        Connected::parse(value)
+                            .ok_or_else(|| format!("{key}: ожидается never или online"))?,
+                    );
+                }
+                "connected_days" => out.connected_days = Some(days(key, value)?),
+                "idle_days" => out.idle_days = Some(days(key, value)?),
                 "source" => {
                     let mut list = Vec::new();
                     for part in value.split(',').map(str::trim).filter(|p| !p.is_empty()) {
@@ -331,10 +367,21 @@ impl ClientConditions {
         if self.tariff.iter().any(|t| t.0 <= 0) || self.category.iter().any(|c| c.0 <= 0) {
             return Err("Тариф или категория указаны неверно".into());
         }
-        for value in [self.ends, self.ended].into_iter().flatten() {
+        for value in [self.ends, self.ended, self.connected_days, self.idle_days]
+            .into_iter()
+            .flatten()
+        {
             if value == 0 || value > FILTER_DAYS_MAX {
                 return Err(format!("Число дней — от 1 до {FILTER_DAYS_MAX}"));
             }
+        }
+        let connection = [
+            self.connected.is_some(),
+            self.connected_days.is_some(),
+            self.idle_days.is_some(),
+        ];
+        if connection.into_iter().filter(|set| *set).count() > 1 {
+            return Err("Подключения: выберите одно значение".into());
         }
         if let (Some(from), Some(to)) = (self.from, self.to)
             && from >= to
@@ -399,6 +446,15 @@ impl ClientConditions {
         }
         if let Some(value) = self.autorenew {
             out.push(("autorenew", yes(value)));
+        }
+        if let Some(value) = self.connected {
+            out.push(("connected", value.as_str().to_string()));
+        }
+        if let Some(value) = self.connected_days {
+            out.push(("connected_days", value.to_string()));
+        }
+        if let Some(value) = self.idle_days {
+            out.push(("idle_days", value.to_string()));
         }
         if !self.source.is_empty() {
             out.push((
@@ -498,6 +554,38 @@ impl ClientConditions {
             ),
             Some(false) => out.push("s.id IS NOT NULL AND NOT s.autorenew_enabled".into()),
             None => {}
+        }
+        match self.connected {
+            Some(Connected::Never) => out.push(
+                "c.id IN (SELECT fv.client_id FROM subscriptions fv WHERE fv.ended_at IS NULL \
+                 AND fv.remna_missing_at IS NULL) AND NOT EXISTS (SELECT 1 FROM subscriptions fo \
+                 WHERE fo.client_id = c.id AND fo.online_at IS NOT NULL)"
+                    .into(),
+            ),
+            Some(Connected::Online) => {
+                let since = now
+                    .checked_sub_signed(Duration::minutes(ONLINE_MINUTES))
+                    .ok_or_else(|| StoreError::Invalid("дата вне допустимого диапазона".into()))?;
+                let since = args.push(SqlArg::Time(since));
+                out.push(format!(
+                    "c.id IN (SELECT fo.client_id FROM subscriptions fo WHERE fo.online_at >= {since})"
+                ));
+            }
+            None => {}
+        }
+        if let Some(value) = self.connected_days {
+            let since = args.push(SqlArg::Time(shift(value, false)?));
+            out.push(format!(
+                "c.id IN (SELECT fo.client_id FROM subscriptions fo WHERE fo.online_at >= {since})"
+            ));
+        }
+        if let Some(value) = self.idle_days {
+            let since = args.push(SqlArg::Time(shift(value, false)?));
+            out.push(format!(
+                "c.id IN (SELECT fo.client_id FROM subscriptions fo WHERE fo.online_at IS NOT NULL) \
+                 AND NOT EXISTS (SELECT 1 FROM subscriptions fl WHERE fl.client_id = c.id \
+                 AND fl.online_at >= {since})"
+            ));
         }
         if !self.source.is_empty() {
             let list = args.push(SqlArg::Texts(
@@ -694,6 +782,29 @@ impl ClientConditions {
             } else {
                 "автопродление выключено".into()
             });
+        }
+        match self.connected {
+            Some(Connected::Never) => out.push("подключений ещё не было".into()),
+            Some(Connected::Online) => out.push("сейчас онлайн".into()),
+            None => {}
+        }
+        if let Some(n) = self.connected_days {
+            out.push(format!(
+                "подключались за последние {}",
+                format::days(u32::from(n))
+            ));
+        }
+        if let Some(n) = self.idle_days {
+            let n = u64::from(n);
+            out.push(format!(
+                "не подключались больше {n}{}{}",
+                format::NBSP,
+                if n % 10 == 1 && n % 100 != 11 {
+                    "дня"
+                } else {
+                    "дней"
+                }
+            ));
         }
         if !self.source.is_empty() {
             out.push(format!(
@@ -983,6 +1094,14 @@ mod tests {
             "paid_to=1000000001",
             "utm=a%20b",
             "utm=ab;cd",
+            "connected=maybe",
+            "connected=yes",
+            "connected_days=0",
+            "idle_days=366",
+            "idle_days=x",
+            "connected=never&idle_days=30",
+            "connected=online&connected_days=7",
+            "connected_days=7&idle_days=30",
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
@@ -1012,6 +1131,80 @@ mod tests {
             serde_json::from_value(serde_json::json!({"segment": "limited", "unknown": 1}))
                 .unwrap();
         assert_eq!(old.status, Some(ClientSegment::Limited));
+    }
+
+    #[test]
+    fn подключения_разбираются_и_сохраняются() {
+        assert_eq!(
+            parse("connected=never").unwrap().connected,
+            Some(Connected::Never)
+        );
+        assert_eq!(
+            parse("connected=online").unwrap().connected,
+            Some(Connected::Online)
+        );
+        assert_eq!(parse("connected_days=7").unwrap().connected_days, Some(7));
+        assert_eq!(parse("idle_days=365").unwrap().idle_days, Some(365));
+        for query in [
+            "connected=never&tariff=2",
+            "connected=online",
+            "connected_days=1&lang=en",
+            "idle_days=30&paid=yes",
+        ] {
+            let c = parse(query).unwrap();
+            assert!(!c.needs_primary(), "{query}");
+            assert_eq!(ClientConditions::from_query(c.query_pairs()).unwrap(), c);
+            let json = serde_json::to_value(&c).unwrap();
+            assert_eq!(serde_json::from_value::<ClientConditions>(json).unwrap(), c);
+        }
+        let json = serde_json::to_value(parse("connected=never").unwrap()).unwrap();
+        assert_eq!(json, serde_json::json!({"connected": "never"}));
+        let json = serde_json::to_value(parse("idle_days=30").unwrap()).unwrap();
+        assert_eq!(json, serde_json::json!({"idle_days": 30}));
+        assert!(!parse("connected=never").unwrap().uses_money());
+    }
+
+    #[test]
+    fn подключения_описываются_словами() {
+        let text = |query: &str| {
+            parse(query)
+                .unwrap()
+                .describe(&HashMap::new(), &HashMap::new(), Currency::Rub)
+        };
+        assert_eq!(text("connected=never"), vec!["подключений ещё не было"]);
+        assert_eq!(text("connected=online"), vec!["сейчас онлайн"]);
+        assert_eq!(
+            text("connected_days=1"),
+            vec!["подключались за последние 1\u{a0}день"]
+        );
+        assert_eq!(
+            text("connected_days=7"),
+            vec!["подключались за последние 7\u{a0}дней"]
+        );
+        assert_eq!(
+            text("idle_days=1"),
+            vec!["не подключались больше 1\u{a0}дня"]
+        );
+        assert_eq!(
+            text("idle_days=11"),
+            vec!["не подключались больше 11\u{a0}дней"]
+        );
+        assert_eq!(
+            text("idle_days=21"),
+            vec!["не подключались больше 21\u{a0}дня"]
+        );
+        assert_eq!(
+            text("idle_days=30"),
+            vec!["не подключались больше 30\u{a0}дней"]
+        );
+        assert_eq!(
+            text("autorenew=yes&connected=never&lang=ru"),
+            vec![
+                "автопродление включено",
+                "подключений ещё не было",
+                "язык русский"
+            ]
+        );
     }
 
     #[test]

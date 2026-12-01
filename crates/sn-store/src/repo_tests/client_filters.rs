@@ -7,7 +7,7 @@ use sn_domain::ids::{CategoryId, ClientId, RemnaUserId, SubscriptionId, TariffId
 use sn_domain::money::Currency;
 use sn_domain::paging::PageRequest;
 use sn_domain::subscription::{
-    AutoRenewState, RemnaLink, RemnaMirror, SubscriptionKind, SubscriptionStatus,
+    AutoRenewState, RemnaLink, RemnaMirror, SubscriptionKind, SubscriptionStatus, online_now,
 };
 use std::collections::BTreeSet;
 
@@ -829,4 +829,287 @@ async fn варианты_для_фильтров_берут_тарифы_кат
     .await;
     let options = filter_options(conn.conn()).await.unwrap();
     assert!(!options.tariffs.iter().any(|t| t.id == w.family));
+}
+
+async fn seen(db: &mut impl Db, id: SubscriptionId, at: DateTime<Utc>) {
+    sqlx::query("UPDATE subscriptions SET online_at = $2 WHERE id = $1")
+        .bind(id.0)
+        .bind(at)
+        .execute(db.conn())
+        .await
+        .unwrap();
+}
+
+fn line(list: &[ClientListItem], pick: impl Fn(&ClientListItem) -> bool) -> BTreeSet<ClientId> {
+    list.iter()
+        .filter(|item| pick(item))
+        .map(|item| item.client.id)
+        .collect()
+}
+
+#[tokio::test]
+async fn подключения_отбирают_тех_же_что_строка_в_списке() {
+    let Some(db) = test_store().await else { return };
+    let mut conn = db.store.conn().await.unwrap();
+    let c = &mut conn;
+    let now = Utc::now();
+    let ahead = now + Duration::days(20);
+    let behind = now - Duration::days(3);
+    let bot = RegistrationSource::Bot;
+    let ru = Locale::Ru;
+    let trial = SubscriptionKind::Trial;
+    let paid = SubscriptionKind::Paid;
+    let active = SubscriptionStatus::Active;
+
+    let fresh = person(c, bot, ru, Some(7_200_001), None).await;
+    plan(c, fresh, None, trial, active, ahead, false).await;
+    let lapsed = person(c, bot, ru, Some(7_200_002), None).await;
+    plan(
+        c,
+        lapsed,
+        None,
+        paid,
+        SubscriptionStatus::Expired,
+        behind,
+        false,
+    )
+    .await;
+    let nobody = person(c, bot, ru, Some(7_200_003), None).await;
+    let ended = person(c, bot, ru, Some(7_200_004), None).await;
+    let sub = plan(c, ended, None, paid, active, ahead, false).await;
+    exec(
+        c,
+        "UPDATE subscriptions SET ended_at = now() WHERE id = $1",
+        sub.0,
+    )
+    .await;
+    let missing = person(c, bot, ru, Some(7_200_005), None).await;
+    let sub = plan(c, missing, None, paid, active, ahead, false).await;
+    exec(
+        c,
+        "UPDATE subscriptions SET remna_missing_at = now() WHERE id = $1",
+        sub.0,
+    )
+    .await;
+    let returned = person(c, bot, ru, Some(7_200_006), None).await;
+    plan(c, returned, None, paid, active, ahead, false).await;
+    let sub = plan(c, returned, None, paid, active, ahead, false).await;
+    seen(c, sub, now - Duration::days(40)).await;
+    exec(
+        c,
+        "UPDATE subscriptions SET ended_at = now() WHERE id = $1",
+        sub.0,
+    )
+    .await;
+    let online = person(c, bot, ru, Some(7_200_007), None).await;
+    let sub = plan(c, online, None, paid, active, ahead, false).await;
+    seen(c, sub, now - Duration::minutes(5)).await;
+    let edge = person(c, bot, ru, Some(7_200_008), None).await;
+    let sub = plan(c, edge, None, paid, active, ahead, false).await;
+    seen(c, sub, now - Duration::minutes(15)).await;
+    let late = person(c, bot, ru, Some(7_200_009), None).await;
+    let sub = plan(c, late, None, paid, active, ahead, false).await;
+    seen(c, sub, now - Duration::minutes(16)).await;
+    let early_clock = person(c, bot, ru, Some(7_200_010), None).await;
+    let sub = plan(c, early_clock, None, paid, active, ahead, false).await;
+    seen(c, sub, now + Duration::minutes(2)).await;
+    let switched = person(c, bot, ru, Some(7_200_011), None).await;
+    plan(c, switched, None, paid, active, ahead, false).await;
+    let sub = plan(c, switched, None, paid, active, ahead, false).await;
+    seen(c, sub, now - Duration::minutes(10)).await;
+    exec(
+        c,
+        "UPDATE subscriptions SET ended_at = now() WHERE id = $1",
+        sub.0,
+    )
+    .await;
+    let recent = person(c, bot, ru, Some(7_200_012), None).await;
+    let sub = plan(
+        c,
+        recent,
+        None,
+        paid,
+        SubscriptionStatus::Expired,
+        behind,
+        false,
+    )
+    .await;
+    seen(c, sub, now - Duration::days(3)).await;
+    let blocked = person(c, bot, ru, Some(7_200_013), None).await;
+    plan(c, blocked, None, trial, active, ahead, false).await;
+    exec(
+        c,
+        "UPDATE clients SET status = 'blocked' WHERE id = $1",
+        blocked.0,
+    )
+    .await;
+    let gone = person(c, bot, ru, Some(7_200_014), None).await;
+    plan(c, gone, None, trial, active, ahead, false).await;
+    exec(
+        c,
+        "UPDATE clients SET deleted_at = now() WHERE id = $1",
+        gone.0,
+    )
+    .await;
+
+    let list = c
+        .clients()
+        .search_at(
+            &ClientFilter::default(),
+            PageRequest::new(Some(100), None),
+            now,
+            Currency::Usd,
+        )
+        .await
+        .unwrap()
+        .items;
+    assert_eq!(list.len(), 13);
+    let none = ClientConditions::default();
+    let cases: Vec<(
+        &str,
+        ClientConditions,
+        BTreeSet<ClientId>,
+        BTreeSet<ClientId>,
+    )> = vec![
+        (
+            "подключений ещё не было",
+            ClientConditions {
+                connected: Some(Connected::Never),
+                ..none.clone()
+            },
+            line(&list, |item| {
+                item.seen_at.is_none()
+                    && item
+                        .subscription
+                        .as_ref()
+                        .is_some_and(|s| s.ended_at.is_none())
+            }),
+            set([fresh, lapsed, blocked]),
+        ),
+        (
+            "сейчас онлайн",
+            ClientConditions {
+                connected: Some(Connected::Online),
+                ..none.clone()
+            },
+            line(&list, |item| online_now(item.seen_at, now)),
+            set([online, edge, early_clock, switched]),
+        ),
+        (
+            "подключались за сутки",
+            ClientConditions {
+                connected_days: Some(1),
+                ..none.clone()
+            },
+            line(&list, |item| {
+                item.seen_at.is_some_and(|at| at >= now - Duration::days(1))
+            }),
+            set([online, edge, late, early_clock, switched]),
+        ),
+        (
+            "подключались за неделю",
+            ClientConditions {
+                connected_days: Some(7),
+                ..none.clone()
+            },
+            line(&list, |item| {
+                item.seen_at.is_some_and(|at| at >= now - Duration::days(7))
+            }),
+            set([online, edge, late, early_clock, switched, recent]),
+        ),
+        (
+            "не подключались больше 2 дней",
+            ClientConditions {
+                idle_days: Some(2),
+                ..none.clone()
+            },
+            line(&list, |item| {
+                item.seen_at.is_some_and(|at| at < now - Duration::days(2))
+            }),
+            set([returned, recent]),
+        ),
+        (
+            "не подключались больше 30 дней",
+            ClientConditions {
+                idle_days: Some(30),
+                ..none.clone()
+            },
+            line(&list, |item| {
+                item.seen_at.is_some_and(|at| at < now - Duration::days(30))
+            }),
+            set([returned]),
+        ),
+    ];
+    for (name, conditions, shown, expected) in cases {
+        assert_eq!(shown, expected, "строка в списке: {name}");
+        assert_eq!(
+            matched(c, now, conditions.clone()).await,
+            expected,
+            "{name}"
+        );
+        let counts = c
+            .clients()
+            .segment_counts_where(
+                &ClientFilter {
+                    conditions,
+                    query: None,
+                },
+                now,
+                Currency::Usd,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            counts.total,
+            i64::try_from(expected.len()).unwrap(),
+            "счётчик: {name}"
+        );
+    }
+    assert!(!list.iter().any(|item| item.client.id == gone));
+    assert!(
+        !matched(
+            c,
+            now,
+            ClientConditions {
+                connected: Some(Connected::Never),
+                ..none.clone()
+            }
+        )
+        .await
+        .contains(&nobody),
+        "без подписок не входят"
+    );
+    let expired_never = ClientFilter {
+        conditions: ClientConditions {
+            connected: Some(Connected::Never),
+            status: Some(ClientSegment::Expired),
+            ..none.clone()
+        },
+        query: None,
+    };
+    assert_eq!(ids(c, now, &expired_never).await, set([lapsed]));
+    let counts = c
+        .clients()
+        .segment_counts_where(&expired_never, now, Currency::Usd)
+        .await
+        .unwrap();
+    assert_eq!(
+        (counts.total, counts.expired, counts.trial, counts.blocked),
+        (3, 1, 1, 1)
+    );
+    assert_eq!(
+        ids(
+            c,
+            now,
+            &ClientFilter {
+                conditions: ClientConditions {
+                    connected: Some(Connected::Never),
+                    ..none.clone()
+                },
+                query: Some("7200001".into()),
+            },
+        )
+        .await,
+        set([fresh])
+    );
 }

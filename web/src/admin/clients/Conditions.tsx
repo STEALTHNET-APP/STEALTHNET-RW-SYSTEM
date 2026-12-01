@@ -12,6 +12,7 @@ import {
   kindDef,
   label,
   type Conditions,
+  type Connected,
   type Flag,
   type FilterOptions,
   type Kind,
@@ -57,6 +58,109 @@ function digits(raw: string, max: number): number | null {
     return null;
   }
   return Math.min(Number.parseInt(clean, 10), max);
+}
+
+type Connection = Connected | 'within' | 'idle';
+
+function connectionOf(value: Conditions): Connection | null {
+  if (value.connected) {
+    return value.connected;
+  }
+  if (value.connected_days !== null) {
+    return 'within';
+  }
+  return value.idle_days !== null ? 'idle' : null;
+}
+
+function ConnectionFields({ value, onChange, mode }: { value: Conditions; onChange: (next: Conditions) => void; mode: FilterMode }) {
+  const [within, setWithin] = useState<number | null>(value.connected_days ?? 7);
+  const [idle, setIdle] = useState<number | null>(value.idle_days ?? 30);
+  const [draft, setDraft] = useState<Connection | null>(null);
+  const current = connectionOf(value) ?? draft;
+  const apply = (next: Connection, days: number | null) => {
+    const cleared = { ...value, connected: null, connected_days: null, idle_days: null };
+    if (next === 'never' || next === 'online') {
+      setDraft(null);
+      onChange({ ...cleared, connected: next });
+      return;
+    }
+    if (days === null || days < 1) {
+      setDraft(next);
+      onChange(cleared);
+      return;
+    }
+    setDraft(null);
+    onChange(next === 'within' ? { ...cleared, connected_days: days } : { ...cleared, idle_days: days });
+  };
+  const name = `flt-connections-${mode}`;
+  const radio = (key: Connection, days: number | null) => (
+    <input type="radio" name={name} checked={current === key} onChange={() => apply(key, days)} />
+  );
+  return (
+    <div className="flt-rows">
+      <div className="flt-list flt-conn" role="radiogroup" aria-label="Подключения">
+        <label className="flt-check">
+          {radio('never', null)}
+          <span>Подключений ещё не было</span>
+        </label>
+        <label className="flt-check">
+          {radio('online', null)}
+          <span>Сейчас онлайн</span>
+        </label>
+        <label className="flt-check">
+          {radio('within', within)}
+          <span className="flt-days-line">
+            <span>Подключались за последние</span>
+            <span className="flt-days">
+              <input
+                className="fld"
+                inputMode="numeric"
+                aria-label="За сколько последних дней"
+                value={within ?? ''}
+                onClick={() => {
+                  if (current !== 'within') {
+                    apply('within', within);
+                  }
+                }}
+                onChange={(e) => {
+                  const next = digits(e.target.value, DAYS_MAX);
+                  setWithin(next);
+                  apply('within', next);
+                }}
+              />
+              <span>дней</span>
+            </span>
+          </span>
+        </label>
+        <label className="flt-check">
+          {radio('idle', idle)}
+          <span className="flt-days-line">
+            <span>Не подключались больше</span>
+            <span className="flt-days">
+              <input
+                className="fld"
+                inputMode="numeric"
+                aria-label="Больше скольких дней"
+                value={idle ?? ''}
+                onClick={() => {
+                  if (current !== 'idle') {
+                    apply('idle', idle);
+                  }
+                }}
+                onChange={(e) => {
+                  const next = digits(e.target.value, DAYS_MAX);
+                  setIdle(next);
+                  apply('idle', next);
+                }}
+              />
+              <span>дней</span>
+            </span>
+          </span>
+        </label>
+      </div>
+      <span className="cap">По данным Remnawave, обновляются примерно раз в 15 минут</span>
+    </div>
+  );
 }
 
 export function ConditionFields({ kind, value, onChange, options, currency, mode }: FieldsProps) {
@@ -144,6 +248,8 @@ export function ConditionFields({ kind, value, onChange, options, currency, mode
     }
     case 'autorenew':
       return <FlagSegs name="Автопродление" value={value.autorenew} onChange={(v) => set({ autorenew: v })} yes="Включено" no="Выключено" />;
+    case 'connections':
+      return <ConnectionFields value={value} onChange={onChange} mode={mode} />;
     case 'source':
       return (
         <div className="flt-list">
@@ -352,6 +458,9 @@ export function FilterBar({ value, onChange, options, currency, money, mode, pho
     setMenu(false);
     if (kind === 'term' && !isSet(value, 'term')) {
       onChange({ ...value, ends: 7 });
+    }
+    if (kind === 'connections' && !isSet(value, 'connections')) {
+      onChange({ ...value, connected: 'never' });
     }
     if (kind === 'status' && !value.status) {
       onChange({ ...value, status: 'active' });

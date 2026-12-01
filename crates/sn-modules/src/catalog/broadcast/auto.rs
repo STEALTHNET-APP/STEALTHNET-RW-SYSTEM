@@ -114,6 +114,10 @@ impl Trigger {
         !matches!(self, Trigger::NoPurchase | Trigger::NoSubscription)
     }
 
+    pub const fn has_connections(self) -> bool {
+        !matches!(self, Trigger::NoSubscription)
+    }
+
     pub const fn has_autorenew(self) -> bool {
         !matches!(
             self,
@@ -243,6 +247,7 @@ pub struct TriggerOption {
     pub fixed: bool,
     pub tariff: bool,
     pub autorenew: bool,
+    pub connections: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -289,6 +294,7 @@ pub async fn options(db: &mut impl Db) -> Result<AutoOptions, StoreError> {
                 fixed: key.fixed(),
                 tariff: key.has_tariff(),
                 autorenew: key.has_autorenew(),
+                connections: key.has_connections(),
             })
             .collect(),
     })
@@ -534,6 +540,15 @@ pub fn check_audience(
     if !trigger.has_autorenew() && audience.autorenew.is_some() {
         return Err(invalid(
             "Кому: у этого события нет подписки с автопродлением, это условие не подходит",
+        ));
+    }
+    if !trigger.has_connections()
+        && (audience.connected.is_some()
+            || audience.connected_days.is_some()
+            || audience.idle_days.is_some())
+    {
+        return Err(invalid(
+            "Кому: у этого события у клиента нет подписок, условие о подключениях не подходит",
         ));
     }
     Ok(Some(audience.clone()))

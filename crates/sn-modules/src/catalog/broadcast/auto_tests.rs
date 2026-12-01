@@ -1777,6 +1777,37 @@ fn условия_кому_в_правиле_проверяются() {
         bad(Trigger::Expired, serde_json::json!({"utm": "a b"})),
         "broadcast.invalid"
     );
+    assert_eq!(
+        bad(
+            Trigger::NoSubscription,
+            serde_json::json!({"connected": "never"})
+        ),
+        "broadcast.invalid"
+    );
+    assert_eq!(
+        bad(Trigger::NoSubscription, serde_json::json!({"idle_days": 7})),
+        "broadcast.invalid"
+    );
+    assert_eq!(
+        bad(
+            Trigger::Expired,
+            serde_json::json!({"connected": "online", "connected_days": 3})
+        ),
+        "broadcast.invalid"
+    );
+    for trigger in [Trigger::NoPurchase, Trigger::Idle, Trigger::UnpaidOrder] {
+        assert!(
+            auto::check_audience(
+                trigger,
+                Some(&of(serde_json::json!({"connected": "never"})))
+            )
+            .unwrap()
+            .is_some(),
+            "{trigger:?}"
+        );
+    }
+    assert!(!Trigger::NoSubscription.has_connections());
+    assert!(Trigger::NoPurchase.has_connections());
     assert!(
         auto::check_audience(
             Trigger::UnpaidOrder,
@@ -2292,5 +2323,103 @@ async fn правило_с_видео_уходит_только_в_бот_и_с_
         rule.image.map(|image| (image.kind, image.duration)),
         Some((MediaKind::Video, Some(9)))
     );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn кому_по_подключениям_в_правиле() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let store = &db.store;
+    let ctx = context_with(store, Some(FakeSender::new()), None);
+    let now = now_of(store).await;
+    let quiet = tg_client(store, 9861).await;
+    let online = tg_client(store, 9862).await;
+    let earlier = tg_client(store, 9863).await;
+    sub(store, quiet, "trial", now + Span::hours(3)).await;
+    let live = sub(store, online, "trial", now + Span::hours(3)).await;
+    run_at(
+        store,
+        "UPDATE subscriptions SET online_at = $2 WHERE id = $1",
+        live,
+        now - Span::minutes(5),
+    )
+    .await;
+    let old = sub(store, earlier, "trial", now + Span::hours(3)).await;
+    run_at(
+        store,
+        "UPDATE subscriptions SET online_at = $2 WHERE id = $1",
+        old,
+        now - Span::days(3),
+    )
+    .await;
+    let rule = |audience: serde_json::Value| {
+        with_audience(
+            RuleDraft {
+                unit: Unit::Hours,
+                ..rule_draft(Trigger::TrialExpiring, 6, Channel::Bot)
+            },
+            audience,
+        )
+    };
+    let never = create_rule(&ctx, &rule(serde_json::json!({"connected": "never"})), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        never.audience_label.as_deref(),
+        Some("Подключений ещё не было")
+    );
+    let now_online = create_rule(
+        &ctx,
+        &rule(serde_json::json!({"connected": "online"})),
+        None,
+    )
+    .await
+    .unwrap();
+    let week = create_rule(&ctx, &rule(serde_json::json!({"connected_days": 7})), None)
+        .await
+        .unwrap();
+    let idle = create_rule(&ctx, &rule(serde_json::json!({"idle_days": 2})), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        idle.audience_label.as_deref(),
+        Some("Не подключались больше 2\u{a0}дней")
+    );
+    assert_eq!(
+        code(
+            create_rule(
+                &ctx,
+                &rule(serde_json::json!({"connected": "never", "idle_days": 2})),
+                None
+            )
+            .await
+            .unwrap_err()
+        ),
+        "broadcast.invalid"
+    );
+    let reach = auto::rule_reach(
+        &ctx,
+        &auto::ReachQuery {
+            trigger: Trigger::TrialExpiring,
+            amount: 6,
+            unit: Unit::Hours,
+            percent: None,
+            with_autorenew: false,
+            id: None,
+            audience: Some(
+                serde_json::from_value(serde_json::json!({"connected": "never"})).unwrap(),
+            ),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!((reach.cases, reach.recipients), (1, 1));
+    auto::check(&ctx, now).await.unwrap();
+    assert_eq!(fired(store, never.id).await, ids(&[quiet]));
+    assert_eq!(fired(store, now_online.id).await, ids(&[online]));
+    assert_eq!(fired(store, week.id).await, ids(&[online, earlier]));
+    assert_eq!(fired(store, idle.id).await, ids(&[earlier]));
     db.cleanup().await;
 }

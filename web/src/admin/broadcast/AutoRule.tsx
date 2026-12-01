@@ -274,13 +274,16 @@ function englishBody(en: English | null) {
 
 const RULE_EXCLUDE: Kind[] = ['status', 'term', 'registered'];
 
-function ruleExclude(option: { tariff: boolean; autorenew: boolean } | undefined): Kind[] {
+function ruleExclude(option: { tariff: boolean; autorenew: boolean; connections: boolean } | undefined): Kind[] {
   const out = [...RULE_EXCLUDE];
   if (option && !option.tariff) {
     out.push('tariff', 'category');
   }
   if (option && !option.autorenew) {
     out.push('autorenew');
+  }
+  if (option && !option.connections) {
+    out.push('connections');
   }
   return out;
 }
@@ -423,6 +426,9 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
       tariff: nextOption?.tariff === false ? [] : current.tariff,
       category: nextOption?.tariff === false ? [] : current.category,
       autorenew: nextOption?.autorenew === false ? null : current.autorenew,
+      connected: nextOption?.connections === false ? null : current.connected,
+      connected_days: nextOption?.connections === false ? null : current.connected_days,
+      idle_days: nextOption?.connections === false ? null : current.idle_days,
     }));
     if (!rule) {
       setAmount(String(TRIGGER_WHEN[next].amount));

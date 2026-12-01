@@ -22,6 +22,8 @@ export type Origin = 'bot' | 'miniapp' | 'web' | 'admin' | 'transfer';
 
 export type Flag = boolean | null;
 
+export type Connected = 'never' | 'online';
+
 export type Conditions = {
   tariff: number[];
   category: number[];
@@ -29,6 +31,9 @@ export type Conditions = {
   ends: number | null;
   ended: number | null;
   autorenew: Flag;
+  connected: Connected | null;
+  connected_days: number | null;
+  idle_days: number | null;
   source: Origin[];
   lang: 'ru' | 'en' | null;
   from: string | null;
@@ -56,6 +61,9 @@ export const EMPTY: Conditions = {
   ends: null,
   ended: null,
   autorenew: null,
+  connected: null,
+  connected_days: null,
+  idle_days: null,
   source: [],
   lang: null,
   from: null,
@@ -100,6 +108,7 @@ export type Kind =
   | 'category'
   | 'term'
   | 'autorenew'
+  | 'connections'
   | 'source'
   | 'lang'
   | 'registered'
@@ -118,6 +127,7 @@ export const KINDS: KindDef[] = [
   { kind: 'category', title: 'Категория тарифа', group: 'Подписка', keys: ['category'] },
   { kind: 'term', title: 'Срок подписки', group: 'Подписка', keys: ['ends', 'ended'] },
   { kind: 'autorenew', title: 'Автопродление', group: 'Подписка', keys: ['autorenew'] },
+  { kind: 'connections', title: 'Подключения', group: 'Подписка', keys: ['connected', 'connected_days', 'idle_days'] },
   { kind: 'source', title: 'Откуда пришёл', group: 'Клиент', keys: ['source'] },
   { kind: 'registered', title: 'Дата регистрации', group: 'Клиент', keys: ['from', 'to'] },
   { kind: 'lang', title: 'Язык', group: 'Клиент', keys: ['lang'] },
@@ -172,9 +182,16 @@ function dateOf(value: string | null): string | null {
 const STATUS_KEYS = new Set<string>(STATUSES.map(([key]) => key));
 const ORIGIN_KEYS = new Set<string>(ORIGINS.map(([key]) => key));
 
+function connectedOf(value: string | null): Connected | null {
+  return value === 'never' || value === 'online' ? value : null;
+}
+
 export function readParams(params: URLSearchParams): Conditions {
   const status = params.get('status') ?? params.get('segment');
   const utm = params.get('utm')?.trim() ?? '';
+  const connected = connectedOf(params.get('connected'));
+  const connectedDays = connected ? null : numberOf(params.get('connected_days'), 1, DAYS_MAX);
+  const idleDays = connected || connectedDays !== null ? null : numberOf(params.get('idle_days'), 1, DAYS_MAX);
   return {
     tariff: idsOf(params.get('tariff')),
     category: idsOf(params.get('category')),
@@ -182,6 +199,9 @@ export function readParams(params: URLSearchParams): Conditions {
     ends: numberOf(params.get('ends'), 1, DAYS_MAX),
     ended: numberOf(params.get('ended'), 1, DAYS_MAX),
     autorenew: flagOf(params.get('autorenew')),
+    connected,
+    connected_days: connectedDays,
+    idle_days: idleDays,
     source: (params.get('source') ?? '')
       .split(',')
       .map((s) => s.trim())
@@ -210,6 +230,9 @@ const PARAM_KEYS = [
   'ends',
   'ended',
   'autorenew',
+  'connected',
+  'connected_days',
+  'idle_days',
   'source',
   'lang',
   'from',
@@ -249,6 +272,15 @@ function pairs(c: Conditions, dates: (key: 'from' | 'to', value: string) => stri
   }
   if (c.autorenew !== null) {
     out.push(['autorenew', yes(c.autorenew)]);
+  }
+  if (c.connected) {
+    out.push(['connected', c.connected]);
+  }
+  if (c.connected_days !== null) {
+    out.push(['connected_days', String(c.connected_days)]);
+  }
+  if (c.idle_days !== null) {
+    out.push(['idle_days', String(c.idle_days)]);
   }
   if (c.source.length) {
     out.push(['source', c.source.join(',')]);
@@ -325,6 +357,9 @@ export type FilterAudience = { kind: 'filter' } & Partial<{
   ends: number;
   ended: number;
   autorenew: boolean;
+  connected: Connected;
+  connected_days: number;
+  idle_days: number;
   source: Origin[];
   lang: 'ru' | 'en';
   from: string;
@@ -366,6 +401,15 @@ export function toAudience(c: Conditions): FilterAudience {
   if (c.autorenew !== null) {
     out.autorenew = c.autorenew;
   }
+  if (c.connected) {
+    out.connected = c.connected;
+  }
+  if (c.connected_days !== null) {
+    out.connected_days = c.connected_days;
+  }
+  if (c.idle_days !== null) {
+    out.idle_days = c.idle_days;
+  }
   if (c.source.length) {
     out.source = c.source;
   }
@@ -404,6 +448,9 @@ export function fromAudience(a: FilterAudience): Conditions {
     ends: a.ends ?? null,
     ended: a.ended ?? null,
     autorenew: a.autorenew ?? null,
+    connected: a.connected ?? null,
+    connected_days: a.connected_days ?? null,
+    idle_days: a.idle_days ?? null,
     source: a.source ?? [],
     lang: a.lang ?? null,
     from: a.from ? localDate(a.from) : null,
@@ -465,6 +512,10 @@ function daysWord(n: number): string {
   return `${n} ${plural(n, 'день', 'дня', 'дней')}`;
 }
 
+function moreDays(n: number): string {
+  return `${n} ${plural(n, 'дня', 'дней', 'дней')}`;
+}
+
 export function label(kind: Kind, c: Conditions, options: FilterOptions | null, currency: Currency): string {
   switch (kind) {
     case 'status':
@@ -477,6 +528,17 @@ export function label(kind: Kind, c: Conditions, options: FilterOptions | null, 
       return c.ends !== null ? `Закончится в ближайшие ${daysWord(c.ends)}` : `Закончилась за последние ${daysWord(c.ended ?? 0)}`;
     case 'autorenew':
       return c.autorenew ? 'Автопродление включено' : 'Автопродление выключено';
+    case 'connections':
+      if (c.connected === 'never') {
+        return 'Подключений ещё не было';
+      }
+      if (c.connected === 'online') {
+        return 'Сейчас онлайн';
+      }
+      if (c.connected_days !== null) {
+        return `Подключались за последние ${daysWord(c.connected_days)}`;
+      }
+      return `Не подключались больше ${moreDays(c.idle_days ?? 0)}`;
     case 'source':
       return `Откуда: ${c.source.map((key) => (ORIGINS.find(([k]) => k === key)?.[1] ?? key).toLowerCase()).join(', ')}`;
     case 'lang':

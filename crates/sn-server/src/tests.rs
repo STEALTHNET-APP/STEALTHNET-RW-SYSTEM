@@ -1883,10 +1883,29 @@ async fn клиенты_отбираются_по_условиям_через_ht
         "from=2026-11-01",
         "utm=a%20b",
         "paid_from=10&paid_to=5",
+        "connected=maybe",
+        "connected_days=0",
+        "idle_days=366",
+        "connected=never&idle_days=3",
     ] {
         let (status, body) = h.get(&format!("/api/admin/clients?{bad}"), &owner).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");
         assert_eq!(body["error"]["code"], "validation.filter", "{bad}");
+    }
+    for allowed in [
+        "connected=never",
+        "connected=online",
+        "connected_days=7",
+        "idle_days=30",
+    ] {
+        let (status, body) = h
+            .get(&format!("/api/admin/clients?{allowed}"), &support)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{allowed}: {body}");
+        let (status, body) = h
+            .get(&format!("/api/admin/clients/segments?{allowed}"), &support)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{allowed}: {body}");
     }
     for money in ["paid=yes", "paid_from=10", "paid_to=10", "balance=no"] {
         let (status, body) = h

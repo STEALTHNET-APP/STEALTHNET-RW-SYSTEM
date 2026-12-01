@@ -152,7 +152,7 @@ export type AutoOptions = {
   percent_max: number;
   percent_default: number;
   english: boolean;
-  triggers: Array<{ key: Trigger; title: string; min: number; percent: boolean; fixed: boolean; tariff: boolean; autorenew: boolean }>;
+  triggers: Array<{ key: Trigger; title: string; min: number; percent: boolean; fixed: boolean; tariff: boolean; autorenew: boolean; connections: boolean }>;
 };
 
 export type Options = {
