@@ -18,7 +18,7 @@ use sn_services::checkout::{CartRequest, Channel, CheckoutRequest, CheckoutResul
 use sn_services::stars_review::StarsReview;
 use std::time::Instant;
 use tokio::sync::oneshot;
-use wiremock::matchers::{body_partial_json, path};
+use wiremock::matchers::{body_partial_json, body_string_contains, path};
 
 const EXTRA: &str = "777001:EXTRA-secret-token-abcdefgh";
 const EXTRA_ID: i64 = 777_001;
@@ -717,5 +717,106 @@ async fn у_доп_бота_свои_диалоги_и_смещение_апде
     drop(conn);
     assert_eq!(client_bot(&db, 941, EXTRA_ID).await, Some(false));
     assert_eq!(client_bot(&db, 941, PRIMARY_ID).await, None);
+    db.cleanup().await;
+}
+
+fn photo_sent(file_id: &str) -> ResponseTemplate {
+    ok(serde_json::json!({
+        "message_id": 300, "chat": {"id": 1, "type": "private"}, "date": 0,
+        "photo": [{"file_id": file_id, "file_unique_id": format!("u-{file_id}"), "width": 800, "height": 600}]
+    }))
+}
+
+fn uploaded(request: &wiremock::Request) -> bool {
+    request
+        .headers
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|kind| kind.starts_with("multipart/form-data"))
+}
+
+#[tokio::test]
+async fn картинка_уходит_в_каждый_бот_файлом_один_раз_а_дальше_его_кодом() {
+    let Some((db, services, server, _admin)) = multi_setup().await else {
+        return;
+    };
+    Mock::given(method("POST"))
+        .and(path(format!("/bot{TOKEN}/sendPhoto")))
+        .and(body_string_contains("954"))
+        .respond_with(fail(
+            403,
+            "Forbidden: bot can't initiate conversation with a user",
+            None,
+        ))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/bot{TOKEN}/sendPhoto")))
+        .respond_with(photo_sent("primary-id"))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/bot{EXTRA}/sendPhoto")))
+        .respond_with(photo_sent("extra-id"))
+        .mount(&server)
+        .await;
+    let extra = extra_of(&services);
+    for id in [951, 952, 953] {
+        enter(&services, id).await;
+        enter(&extra, id).await;
+    }
+    enter(&extra, 954).await;
+    let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13];
+    png.extend_from_slice(b"IHDR");
+    png.extend_from_slice(&800u32.to_be_bytes());
+    png.extend_from_slice(&600u32.to_be_bytes());
+    png.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    let image = broadcast::upload_image(&services.module_context(), &png, None)
+        .await
+        .unwrap();
+    let done = send_all(
+        &services,
+        &server,
+        &Draft {
+            image_id: Some(image.id),
+            ..draft("Смотрите, что нового")
+        },
+    )
+    .await;
+    assert_eq!(done.progress.sent, 4);
+    let photos = calls(&server, "sendPhoto").await;
+    let primary: Vec<_> = photos.iter().filter(|r| through_primary(r)).collect();
+    let extra_photos: Vec<_> = photos.iter().filter(|r| through_extra(r)).collect();
+    assert_eq!(primary.len(), 4);
+    assert_eq!(extra_photos.len(), 4);
+    assert_eq!(primary.iter().filter(|r| uploaded(r)).count(), 1);
+    assert_eq!(extra_photos.iter().filter(|r| uploaded(r)).count(), 1);
+    for request in primary.iter().filter(|r| !uploaded(r)) {
+        let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+        assert_eq!(body["photo"], "primary-id");
+    }
+    for request in extra_photos.iter().filter(|r| !uploaded(r)) {
+        let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+        assert_eq!(body["photo"], "extra-id");
+    }
+    assert_eq!(
+        ledger_of(&db, done.id, 954).await,
+        vec![(PRIMARY_ID, "blocked".into()), (EXTRA_ID, "sent".into())]
+    );
+    assert_eq!(client_bot(&db, 954, PRIMARY_ID).await, Some(true));
+    let only_extra = client_of(&services, 954).await.unwrap();
+    assert!(!only_extra.bot_unreachable);
+    assert_eq!(
+        services
+            .multi_bots()
+            .targets(only_extra.id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|t| t.bot_id)
+            .collect::<Vec<_>>(),
+        vec![Some(EXTRA_ID)]
+    );
     db.cleanup().await;
 }
