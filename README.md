@@ -100,6 +100,8 @@ git clone https://github.com/STEALTHNET-APP/STEALTHNET-RW-SYSTEM.git && STEALTHN
 sudo stealthnet update
 ```
 
+О каждой новой версии бот пишет в группу [STEALTHNET SOFTWARE](https://t.me/stealthnet_admin_panel) в Telegram: что изменилось и как обновиться.
+
 Перед обновлением сервер сохраняет копию базы и `deploy/.env` в `deploy/backups` (три последние). Если сбой случился до запуска новой версии, возвращается прежняя на нетронутой базе. Панель недоступна около минуты. Подробно — [установка и обновление](docs/guide/install.md#обновление).
 
 ## Резервные копии

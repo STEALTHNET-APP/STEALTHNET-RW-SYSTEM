@@ -1,0 +1,351 @@
+import html
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+API = 'https://api.telegram.org'
+LIMIT = 4096
+HEAD = '🆕 <b>STEALTHNET-RW {}</b>'
+UPDATE = 'Обновить: «Настройки → Обновления» или <code>sudo stealthnet update</code>'
+CHANGES = '<a href="{}">Изменения в коде</a>'
+COMPARE = re.compile(r'\[Изменения в коде[^\]]*\]\((https?://[^\s()]+)\)')
+SECTION = re.compile(r'##\s+(.*?)(?:\s+#+)?\s*')
+SUBHEAD = re.compile(r'#{3,6}\s+(.*?)(?:\s+#+)?\s*')
+ITEM = re.compile(r'(\s*)[-*+]\s+(.*)')
+LINK = re.compile(r'\[((?:[^\[\]`]|`[^`]*`)*)\]\(([^\s()]+)\)')
+SCHEME = re.compile(r'(?:https?|tg)://|mailto:', re.I)
+TAG = re.compile(r'<[^>]*>')
+TAG_NAME = re.compile(r'v\d+(?:\.\d+)+')
+PUNCT = '!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~'
+
+
+class Failure(Exception):
+    pass
+
+
+def escape(text):
+    return text.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+
+
+def attr(text):
+    return escape(text).replace('"', '&quot;')
+
+
+def units(text):
+    return len(text.encode('utf-16-le')) // 2
+
+
+def visible(text):
+    return units(html.unescape(TAG.sub('', text)))
+
+
+def code_text(text):
+    text = text.replace('\n', ' ')
+    if len(text) > 1 and text[0] == ' ' and text[-1] == ' ' and text.strip():
+        text = text[1:-1]
+    return text
+
+
+def tokens(text):
+    out, plain, i = [], '', 0
+    while i < len(text):
+        char = text[i]
+        if char == '\\' and i + 1 < len(text) and text[i + 1] in PUNCT:
+            plain += text[i + 1]
+            i += 2
+            continue
+        if char == '`':
+            end = i
+            while end < len(text) and text[end] == '`':
+                end += 1
+            close = re.compile('(?<!`)' + text[i:end] + '(?!`)').search(text, end)
+            if not close:
+                plain += text[i:end]
+                i = end
+                continue
+            token, i = ('code', code_text(text[end:close.start()])), close.end()
+        elif char == '[' and (match := LINK.match(text, i)):
+            token, i = ('link', match.group(1), match.group(2)), match.end()
+        elif text.startswith('**', i):
+            token, i = ('star',), i + 2
+        else:
+            plain += char
+            i += 1
+            continue
+        if plain:
+            out.append(('text', plain))
+            plain = ''
+        out.append(token)
+    if plain:
+        out.append(('text', plain))
+    return out
+
+
+def wrap(text, bold):
+    return '<b>' + text + '</b>' if bold and text.strip() else text
+
+
+def link(label, url, bold):
+    shown = ''.join(escape(part[1]) for part in tokens(label) if part[0] in ('text', 'code')) or escape(url)
+    if not SCHEME.match(url):
+        return wrap(shown, bold)
+    return '<a href="' + attr(url) + '">' + wrap(shown, bold) + '</a>'
+
+
+def inline(text, title=False):
+    parts = tokens(text)
+    if title:
+        parts = [part for part in parts if part[0] != 'star']
+    else:
+        stars = [n for n, part in enumerate(parts) if part[0] == 'star']
+        if len(stars) % 2:
+            parts[stars[-1]] = ('text', '**')
+    merged = []
+    for part in parts:
+        if part[0] == 'text' and merged and merged[-1][0] == 'text':
+            merged[-1] = ('text', merged[-1][1] + part[1])
+        else:
+            merged.append(part)
+    out, bold = [], title
+    for part in merged:
+        if part[0] == 'star':
+            bold = not bold
+        elif part[0] == 'code':
+            out.append('<code>' + escape(part[1]) + '</code>')
+        elif part[0] == 'link':
+            out.append(link(part[1], part[2], bold))
+        else:
+            out.append(wrap(escape(part[1]), bold))
+    return ''.join(out)
+
+
+def parse(body):
+    lines = body.replace('\r\n', '\n').replace('\r', '\n').split('\n')
+    while lines and not lines[-1].strip():
+        lines.pop()
+    compare = None
+    if lines:
+        match = COMPARE.fullmatch(lines[-1].strip())
+        if match:
+            compare = match.group(1)
+            lines.pop()
+    sections = []
+    for line in lines:
+        match = SECTION.fullmatch(line.rstrip())
+        if match:
+            sections.append((match.group(1), []))
+        elif sections:
+            sections[-1][1].append(line)
+        elif line.strip():
+            sections.append(('', [line]))
+    return sections, compare
+
+
+def quote_lines(lines):
+    out, gap, after_head = [], False, False
+    for line in lines:
+        text = line.strip()
+        if not text:
+            gap = bool(out) and not after_head
+            continue
+        if gap:
+            out.append('')
+        gap = False
+        item = ITEM.fullmatch(line.rstrip())
+        head = SUBHEAD.fullmatch(text)
+        after_head = bool(head)
+        if item:
+            out.append(item.group(1) + '• ' + inline(item.group(2)))
+        elif head:
+            out.append(inline(head.group(1), title=True))
+        else:
+            out.append(inline(text))
+    return out
+
+
+def cut(line, room):
+    pieces, current = [], ''
+    for word in re.findall(r'\S+\s*', html.unescape(TAG.sub('', line))):
+        if units(current + word.rstrip()) <= room:
+            current += word
+            continue
+        if current.strip():
+            pieces.append(current)
+        while units(word.rstrip()) > room:
+            size = room
+            while units(word[:size]) > room:
+                size -= 1
+            pieces.append(word[:size])
+            word = word[size:]
+        current = word
+    if current.strip():
+        pieces.append(current)
+    return [escape(piece.strip()) for piece in pieces]
+
+
+def block(title, lines):
+    parts = [title] if title else []
+    if lines:
+        parts.append('<blockquote expandable>' + '\n'.join(lines) + '</blockquote>')
+    return '\n'.join(parts)
+
+
+def section_blocks(title, lines, budget):
+    if title and visible(title) > budget // 2:
+        title = '<b>' + cut(title, budget // 2)[0] + '</b>'
+    whole = block(title, lines)
+    if not whole or visible(whole) <= budget:
+        return [whole] if whole else []
+    room = budget - (visible(title) + 1 if title else 0)
+    pieces = []
+    for line in lines:
+        pieces.extend(cut(line, room) if visible(line) > room else [line])
+    blocks, chunk = [], []
+    for piece in pieces:
+        if chunk and visible(block(title, chunk + [piece])) > budget:
+            blocks.append(block(title, chunk))
+            chunk = []
+        chunk.append(piece)
+    if chunk:
+        blocks.append(block(title, chunk))
+    return blocks
+
+
+def pack(head, blocks, foot, limit):
+    messages = [[head]]
+    for item in blocks:
+        if visible('\n\n'.join(messages[-1] + [item])) <= limit:
+            messages[-1].append(item)
+        else:
+            messages.append([item])
+    last = messages[-1]
+    if visible('\n\n'.join(last + [foot])) <= limit:
+        last.append(foot)
+    elif len(last) > (2 if len(messages) == 1 else 1):
+        messages.append([last.pop(), foot])
+    else:
+        messages.append([foot])
+    return ['\n\n'.join(parts) for parts in messages]
+
+
+def render(version, body, limit=LIMIT):
+    sections, compare = parse(body)
+    head = HEAD.format(escape(version))
+    foot = UPDATE + ('\n' + CHANGES.format(attr(compare)) if compare else '')
+    budget = limit - max(visible(head), visible(foot)) - 2
+    blocks = []
+    for title, lines in sections:
+        blocks.extend(section_blocks(inline(title, title=True) if title else '', quote_lines(lines), budget))
+    return pack(head, blocks, foot, limit)
+
+
+def tag_of(value):
+    value = value.strip()
+    if value[:1].isdigit():
+        value = 'v' + value
+    if not TAG_NAME.fullmatch(value):
+        raise Failure('нужен тег релиза вида v0.1.123, а не ' + value)
+    return value
+
+
+def release_body(tag):
+    for attempt in range(1, 4):
+        result = subprocess.run(['gh', 'release', 'view', tag, '--json', 'body', '--jq', '.body'], capture_output=True, text=True)
+        if result.returncode == 0:
+            return result.stdout
+        if attempt < 3:
+            time.sleep(10)
+    raise Failure('релиз ' + tag + ' не прочитан: ' + result.stderr.strip())
+
+
+def call(token, payload):
+    request = urllib.request.Request(
+        API + '/bot' + token + '/sendMessage',
+        data=json.dumps(payload).encode(),
+        headers={'Content-Type': 'application/json'},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        with error:
+            try:
+                return json.load(error)
+            except ValueError:
+                return {'ok': False, 'error_code': error.code, 'description': str(error.reason)}
+
+
+def post(token, payload):
+    for attempt in range(1, 5):
+        try:
+            answer = call(token, payload)
+        except urllib.error.URLError as error:
+            answer = {'ok': False, 'description': 'нет связи с Telegram: ' + str(error.reason)}
+            wait = 5 * attempt
+        else:
+            wait = (answer.get('parameters') or {}).get('retry_after')
+            if wait is None and (answer.get('error_code') or 0) >= 500:
+                wait = 5 * attempt
+        if answer.get('ok') or wait is None or attempt == 4:
+            return answer
+        time.sleep(min(int(wait), 60))
+
+
+def send(tag):
+    token = os.environ.get('TG_RELEASE_BOT_TOKEN', '').strip()
+    chat = os.environ.get('TG_RELEASE_CHAT_ID', '').strip()
+    thread = os.environ.get('TG_RELEASE_THREAD_ID', '').strip()
+    if not token or not chat:
+        print('TG_RELEASE_BOT_TOKEN и TG_RELEASE_CHAT_ID не заданы, в Telegram не отправляется')
+        return 0
+    base = {'chat_id': chat, 'parse_mode': 'HTML', 'link_preview_options': {'is_disabled': True}}
+    if thread:
+        base['message_thread_id'] = int(thread)
+    messages = render(tag[1:], release_body(tag))
+    for number, text in enumerate(messages, 1):
+        if number > 1:
+            time.sleep(1)
+        answer = post(token, dict(base, text=text))
+        if not answer.get('ok'):
+            code = answer.get('error_code')
+            reason = (str(code) + ' ' if code else '') + str(answer.get('description') or answer)
+            raise Failure(f'{tag}: сообщение {number} из {len(messages)} не отправлено: {reason}')
+        print(f'{tag}: сообщение {number} из {len(messages)} отправлено, message_id {answer["result"]["message_id"]}')
+    return 0
+
+
+def show(tag, path):
+    if path:
+        with open(path, encoding='utf-8') as file:
+            body = file.read()
+    else:
+        body = release_body(tag)
+    for number, text in enumerate(render(tag[1:], body), 1):
+        print(f'--- сообщение {number}, {visible(text)} знаков ---')
+        print(text)
+    return 0
+
+
+def main(args):
+    if not (args[:1] == ['send'] and len(args) == 2 or args[:1] == ['show'] and len(args) in (2, 3)):
+        print('release_telegram.py send v0.1.N | show v0.1.N [файл с текстом релиза]', file=sys.stderr)
+        return 2
+    try:
+        tag = tag_of(args[1])
+        return send(tag) if args[0] == 'send' else show(tag, args[2] if len(args) == 3 else None)
+    except Exception as error:
+        text = str(error) if isinstance(error, Failure) else f'{type(error).__name__}: {error}'
+        token = os.environ.get('TG_RELEASE_BOT_TOKEN', '').strip()
+        if token:
+            text = text.replace(token, '***')
+        print('::warning title=Telegram::' + ' '.join(text.split()).replace('%', '%25'))
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

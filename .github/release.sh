@@ -81,14 +81,21 @@ if [ "$dry" = 1 ]; then
     exit 0
 fi
 
+created() {
+    if [ -n "${GITHUB_OUTPUT:-}" ]; then
+        printf 'tag=%s\n' "$tag" >>"$GITHUB_OUTPUT"
+    fi
+    exit 0
+}
+
 for attempt in 1 2 3; do
     if gh release create "$tag" --target "$commit" --title "$title" --notes-file "$body" --latest; then
-        exit 0
+        created
     fi
     sleep $((attempt * 20))
     if gh release view "$tag" >/dev/null 2>&1; then
         echo "релиз $tag уже создан"
-        exit 0
+        created
     fi
     echo "релиз $tag не создан, попытка $attempt из 3" >&2
 done

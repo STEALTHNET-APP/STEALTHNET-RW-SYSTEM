@@ -1,0 +1,30 @@
+name: Release to Telegram
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Тег вышедшего релиза, например v0.1.464
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  post:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: post the release to the Telegram topic
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          TG_RELEASE_BOT_TOKEN: ${{ secrets.TG_RELEASE_BOT_TOKEN }}
+          TG_RELEASE_CHAT_ID: ${{ secrets.TG_RELEASE_CHAT_ID }}
+          TG_RELEASE_THREAD_ID: ${{ secrets.TG_RELEASE_THREAD_ID }}
+        run: python3 .github/release_telegram.py send "$TAG"
