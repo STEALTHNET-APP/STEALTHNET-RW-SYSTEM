@@ -351,7 +351,8 @@ pub async fn pay(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result<Scr
                     .push(ui::button(c, "gift.btn.mine", &[], "gl"))
                     .push(ui::menu(c)),
             )
-            .section(Section::Gifts),
+            .section(Section::Gifts)
+            .in_app(),
         other => crate::account::payment_screen(c, &other, &what),
     })
 }
@@ -612,7 +613,8 @@ pub async fn redeem(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result<
                 .push(ui::button(c, "common.btn.subscription", &[], "subs"))
                 .push(ui::menu(c)),
         )
-        .section(Section::Gifts)),
+        .section(Section::Gifts)
+        .in_app()),
         Err(GiftError::Rejected(rejection)) => Ok(rejection_screen(c, &rejection, false)),
         Err(GiftError::Module(err)) => Ok(Screen::notice(text::user_error(
             &sn_services::ServiceError::Module(err),
@@ -722,7 +724,8 @@ async fn promo_link_outcome(
                 .push(ui::button(c, "common.btn.subscription", &[], "subs"))
                 .push(ui::menu(c)),
         )
-        .section(Section::PromoLinks)),
+        .section(Section::PromoLinks)
+        .in_app()),
         Err(LinkError::Rejected(rejection)) => Ok(Screen::new(link_rejection(c, &rejection))
             .keyboard(Keyboard::new().push(ui::menu(c)))
             .section(Section::PromoLinks)),

@@ -813,3 +813,130 @@ async fn подарок_тарифа_с_одним_сроком_сразу_ве�
     );
     db.cleanup().await;
 }
+
+async fn gift_screens(
+    db: &TestDb,
+    services: &Services,
+    server: &MockServer,
+    ctx: &BotCtx,
+    chats: [i64; 3],
+    pay: &str,
+    link: &str,
+) -> [Vec<String>; 3] {
+    use super::notify_web::{shown_to, targets};
+    let [giver, friend, guest] = chats;
+    services.set_remna(Some(remnawave()));
+    handle_update(ctx, text_update(giver * 10, giver, "/start")).await;
+    let client = client_of(services, giver).await.unwrap();
+    top_up(db, client.id, 1_000).await;
+    handle_update(ctx, callback_update(giver * 10 + 1, giver, pay)).await;
+    let paid = targets(&shown_to(server, giver).await);
+    let order = orders_of(db, client.id)
+        .await
+        .into_iter()
+        .find(|o| o.kind == OrderKind::Module)
+        .expect("заказ подарка");
+    services.fulfillment().run(order.id).await.unwrap();
+    let code = notifications(db, TEMPLATE_READY)
+        .await
+        .into_iter()
+        .find(|(owner, _)| *owner == client.id)
+        .and_then(|(_, params)| params["code"].as_str().map(str::to_string))
+        .expect("код подарка");
+    handle_update(
+        ctx,
+        text_update(friend * 10, friend, &format!("/start gift_{code}")),
+    )
+    .await;
+    handle_update(ctx, callback_update(friend * 10 + 1, friend, "gr")).await;
+    let redeemed = targets(&shown_to(server, friend).await);
+    handle_update(
+        ctx,
+        text_update(guest * 10, guest, &format!("/start pl_{link}")),
+    )
+    .await;
+    let promo = targets(&shown_to(server, guest).await);
+    [paid, redeemed, promo]
+}
+
+#[tokio::test]
+async fn в_веб_режиме_кнопки_после_подарка_и_промо_ссылки_открывают_мини_приложение() {
+    use super::notify_web::{app, cb, menu_mode, miniapp_off};
+    use sn_domain::bot_layout::MenuMode;
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    enable(&services, ModuleId::Gifts).await;
+    enable(&services, ModuleId::Promolinks).await;
+    services.set_remna(Some(remnawave()));
+    let tariff = standard(&db).await;
+    let pay = format!("gy:{}:{}:balance", tariff.id, tariff.periods[0].id);
+    let link = promolinks::create(
+        &services.module_context(),
+        &NewLink {
+            name: "Блогер".into(),
+            code: None,
+            squads: vec![SquadId(uuid::Uuid::from_u128(1))],
+            days: 7,
+            traffic_gb: Some(10),
+            traffic_reset: TrafficReset::NoReset,
+            devices: 1,
+            max_activations: None,
+            expires_at: None,
+        },
+        None,
+    )
+    .await
+    .unwrap()
+    .link
+    .code;
+    let admin = menu_mode(&services, MenuMode::Classic).await;
+    let chat = [cb("subs"), cb("m")];
+    assert_eq!(
+        gift_screens(
+            &db,
+            &services,
+            &server,
+            &ctx,
+            [761_001, 3_762_017, 58_763_029],
+            &pay,
+            &link
+        )
+        .await,
+        [vec![cb("gl"), cb("m")], chat.to_vec(), chat.to_vec()]
+    );
+    menu_mode(&services, MenuMode::Web).await;
+    let opened = [app(""), cb("m")];
+    assert_eq!(
+        gift_screens(
+            &db,
+            &services,
+            &server,
+            &ctx,
+            [7_764_041, 120_765_053, 9_766_067],
+            &pay,
+            &link
+        )
+        .await,
+        [
+            vec![app("/gifts"), cb("m")],
+            opened.to_vec(),
+            opened.to_vec()
+        ]
+    );
+    miniapp_off(&services, admin).await;
+    assert_eq!(
+        gift_screens(
+            &db,
+            &services,
+            &server,
+            &ctx,
+            [301_767_079, 45_768_083, 812_769_097],
+            &pay,
+            &link
+        )
+        .await,
+        [vec![cb("gl"), cb("m")], chat.to_vec(), chat.to_vec()]
+    );
+    db.cleanup().await;
+}

@@ -47,7 +47,8 @@ pub fn payment_screen(c: &BotContent, result: &CheckoutResult, what: &str) -> Sc
                     .push(ui::button(c, "common.btn.subscription", &[], "subs"))
                     .push(ui::menu(c)),
             )
-            .section(Section::Payment),
+            .section(Section::Payment)
+            .in_app(),
     }
 }
 
@@ -967,6 +968,7 @@ fn trial_started(c: &BotContent) -> Screen {
                 .push(ui::menu(c)),
         )
         .section(Section::Subscription)
+        .in_app()
 }
 
 fn variant_title(variant: &TrialVariant, index: usize) -> String {

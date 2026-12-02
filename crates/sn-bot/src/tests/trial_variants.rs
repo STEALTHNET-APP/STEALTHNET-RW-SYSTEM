@@ -248,3 +248,30 @@ async fn кнопка_я_не_робот_помнит_выбранный_вар�
     );
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn в_веб_режиме_после_пробного_периода_кнопка_подписки_открывает_мини_приложение() {
+    use super::notify_web::{app, cb, menu_mode, miniapp_off, shown_to, targets};
+    use sn_domain::bot_layout::MenuMode;
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    let admin = menu_mode(&services, MenuMode::Classic).await;
+    let started = async |chat: i64| {
+        set_trial(&services, vec![variant(4, "", 3, 1, 1)]).await;
+        handle_update(&ctx, text_update(chat * 10, chat, "/start")).await;
+        handle_update(&ctx, callback_update(chat * 10 + 1, chat, "trial")).await;
+        assert!(
+            last_text(&server)
+                .await
+                .contains("Пробный период оформляется")
+        );
+        targets(&shown_to(&server, chat).await)
+    };
+    assert_eq!(started(791).await, [cb("subs"), cb("m")]);
+    menu_mode(&services, MenuMode::Web).await;
+    assert_eq!(started(792).await, [app(""), cb("m")]);
+    miniapp_off(&services, admin).await;
+    assert_eq!(started(793).await, [cb("subs"), cb("m")]);
+    db.cleanup().await;
+}

@@ -440,3 +440,41 @@ async fn антибот_просит_кнопку_перед_конкурсом_
     );
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn в_веб_режиме_карточка_конкурса_открывает_тарифы_и_друзей_в_мини_приложении() {
+    use super::notify_web::{app, cb, menu_mode, miniapp_off, shown_to, targets};
+    use sn_domain::bot_layout::MenuMode;
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    for module in [ModuleId::Contests, ModuleId::Referral] {
+        services
+            .modules()
+            .set_enabled(services.store(), module, true, None)
+            .await
+            .unwrap();
+    }
+    let admin = menu_mode(&services, MenuMode::Classic).await;
+    let mut wanted = draft("Для подписчиков с друзьями", true);
+    wanted.conditions.friends = 1;
+    let contest = contests::create(&services.module_context(), &wanted, None)
+        .await
+        .unwrap();
+    let open = format!("ct:{}", contest.id);
+    let join = cb(&format!("cj:{}", contest.id));
+    handle_update(&ctx, text_update(1, 611, "/start")).await;
+    handle_update(&ctx, callback_update(2, 611, &open)).await;
+    let chat = [join.clone(), cb("buy"), cb("x:referral"), cb("m")];
+    assert_eq!(targets(&shown_to(&server, 611).await), chat);
+    menu_mode(&services, MenuMode::Web).await;
+    handle_update(&ctx, callback_update(3, 611, &open)).await;
+    assert_eq!(
+        targets(&shown_to(&server, 611).await),
+        [join, app("/plans"), app("/profile"), cb("m")]
+    );
+    miniapp_off(&services, admin).await;
+    handle_update(&ctx, callback_update(4, 611, &open)).await;
+    assert_eq!(targets(&shown_to(&server, 611).await), chat);
+    db.cleanup().await;
+}

@@ -5,6 +5,7 @@ use crate::ui;
 use sn_domain::bot_content::{CAPTION_MAX, ImageSlot, strip_custom_emoji, visible_len};
 use sn_domain::lang;
 use sn_services::bot_content::{BotContent, EMOJI_REJECTED_KEY};
+use sn_services::bot_layout::Install;
 use sn_store::{BotImage, Db};
 
 pub const IMAGE_CACHE_PREFIX: &str = "telegram.image.";
@@ -25,6 +26,9 @@ pub fn picture(content: &BotContent, screen: &Screen) -> Option<(ImageSlot, Stri
 pub async fn show(ctx: &BotCtx, target: Target, screen: &Screen) -> Result<(), BotError> {
     let content = ctx.services.bot_content_in(lang::current());
     let mut keyboard = screen.keyboard.clone();
+    if screen.app {
+        keyboard = ui::in_app(&Install::app_links(&ctx.services), keyboard);
+    }
     if screen.menu {
         keyboard = keyboard.push(ui::menu(&content));
     }

@@ -73,10 +73,18 @@ pub fn email_offered(services: &Services) -> bool {
 impl Install {
     pub fn app_links(services: &Services) -> Install {
         let settings = services.settings();
+        let modules = services.modules();
         Install {
             miniapp: settings.miniapp_url(),
             web: services.bot_content().content.menu_mode() == MenuMode::Web,
             balance: services.payments().balance_enabled(),
+            promo: modules.is_enabled(ModuleId::Promo),
+            options: modules.is_enabled(ModuleId::Options),
+            gifts: modules.is_enabled(ModuleId::Gifts),
+            referral: modules.is_enabled(ModuleId::Referral),
+            mail: services.mail().links_email(),
+            site_login: settings.client_access.site_login,
+            site: site_url(services).is_some(),
             support: settings
                 .support_link()
                 .filter(|u| link_button(u) && !settings.support_tickets())
@@ -104,19 +112,12 @@ impl Install {
             roulette_on && links.miniapp.is_some() && roulette::ready(&ctx).await.unwrap_or(false);
         Install {
             trial: settings.trial.is_offered(),
-            promo: modules.is_enabled(ModuleId::Promo),
-            options: modules.is_enabled(ModuleId::Options),
-            gifts: modules.is_enabled(ModuleId::Gifts),
-            referral: modules.is_enabled(ModuleId::Referral),
             contests: contests_on,
             contest_open,
             roulette: roulette_on,
             roulette_ready,
             documents: !services.bot_content().documents.is_empty(),
             mail_on: modules.is_enabled(ModuleId::Mail),
-            mail: services.mail().links_email(),
-            site_login: settings.client_access.site_login,
-            site: site_url(services).is_some(),
             english: settings.languages.several(),
             reissue: settings.client_access.self_reissue,
             module_buttons,
@@ -155,6 +156,18 @@ impl Install {
         }
         self.app_section(key)
             .map(|section| format!("{app}{}", section.path))
+    }
+
+    pub fn section_url(&self, key: &str) -> Option<String> {
+        let on = match key {
+            "menu.btn.promo" => self.promo,
+            "menu.btn.options" => self.options,
+            "menu.btn.gifts" => self.gifts,
+            "menu.btn.referral" => self.referral,
+            "menu.btn.email" => self.email(),
+            _ => true,
+        };
+        if on { self.app_url(key) } else { None }
     }
 
     pub fn email(&self) -> bool {

@@ -15,6 +15,7 @@ use sn_domain::money::{Money, Stars};
 use sn_domain::settings::CoreSettings;
 use sn_modules::catalog::{contests, gifts, limits, oauth, referral};
 use sn_services::Services;
+use sn_services::bot_layout::Install;
 use sn_services::mail::Undelivered;
 use sn_store::{Db, StoreError};
 use sn_worker::{CoreHandlers, JobHandler, JobResult};
@@ -805,6 +806,7 @@ impl NotifyHandler {
             else {
                 return JobResult::Fail(format!("уведомление «{template}» без нужных параметров"));
             };
+            rendered.keyboard = crate::ui::in_app(&Install::app_links(services), rendered.keyboard);
             if template == templates::SUPPORT_REPLY
                 && !client.is_blocked()
                 && let Some(button) = ticket_button(&content.content, &settings, params)

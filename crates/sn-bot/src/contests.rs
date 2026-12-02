@@ -176,6 +176,7 @@ fn card(turn: &Turn<'_>, contest: &ClientContest, many: bool) -> Screen {
     Screen::new(card_text(c, contest, offset))
         .keyboard(keyboard.push(ui::menu(c)))
         .section(Section::Contests)
+        .in_app()
 }
 
 fn list(turn: &Turn<'_>, all: &[ClientContest]) -> Screen {

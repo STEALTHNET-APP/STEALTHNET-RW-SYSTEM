@@ -41,6 +41,7 @@ mod menu_mode;
 mod miniapp;
 mod module_screen;
 mod multi_bot;
+mod notify_web;
 mod photos;
 mod promotions;
 mod receipt_email;

@@ -505,8 +505,83 @@ async fn links_match_menu(services: &Services) -> Install {
             "{}",
             slot.key
         );
+        assert_eq!(
+            links.section_url(slot.key),
+            full.section_url(slot.key),
+            "{}",
+            slot.key
+        );
     }
     links
+}
+
+#[test]
+fn кнопка_раздела_вне_меню_ведёт_в_мини_приложение_только_когда_раздел_работает() {
+    let app = "https://vpn.example.com/app";
+    let install = Install {
+        miniapp: Some(app.to_string()),
+        web: true,
+        balance: true,
+        support_app: true,
+        promo: true,
+        options: true,
+        gifts: true,
+        referral: true,
+        mail: true,
+        site_login: true,
+        site: true,
+        ..Install::default()
+    };
+    for (key, path) in [
+        ("menu.btn.subscription", ""),
+        ("menu.btn.extend", "/plans"),
+        ("menu.btn.balance", "/topup"),
+        ("menu.btn.support", "/support"),
+        ("menu.btn.promo", "/promo"),
+        ("menu.btn.options", "/addons"),
+        ("menu.btn.gifts", "/gifts"),
+        ("menu.btn.referral", "/profile"),
+        ("menu.btn.email", "/profile/email"),
+    ] {
+        assert_eq!(
+            install.section_url(key),
+            Some(format!("{app}{path}")),
+            "{key}"
+        );
+    }
+    let off = Install {
+        promo: false,
+        options: false,
+        gifts: false,
+        referral: false,
+        site_login: false,
+        ..install.clone()
+    };
+    for key in [
+        "menu.btn.promo",
+        "menu.btn.options",
+        "menu.btn.gifts",
+        "menu.btn.referral",
+        "menu.btn.email",
+    ] {
+        assert_eq!(off.section_url(key), None, "{key}");
+    }
+    assert_eq!(
+        off.section_url("menu.btn.extend"),
+        Some(format!("{app}/plans"))
+    );
+    assert_eq!(install.section_url("menu.btn.contests"), None);
+    assert_eq!(install.section_url("menu.btn.documents"), None);
+    let classic = Install {
+        web: false,
+        ..install.clone()
+    };
+    assert_eq!(classic.section_url("menu.btn.extend"), None);
+    let without_app = Install {
+        miniapp: None,
+        ..install
+    };
+    assert_eq!(without_app.section_url("menu.btn.subscription"), None);
 }
 
 #[tokio::test]

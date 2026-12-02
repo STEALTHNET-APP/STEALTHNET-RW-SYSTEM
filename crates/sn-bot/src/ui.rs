@@ -1,5 +1,7 @@
-use crate::telegram::Button;
+use crate::telegram::{Button, Keyboard, WebApp};
+use sn_modules::catalog::{gifts, options, promo, referral};
 use sn_services::bot_content::BotContent;
+use sn_services::bot_layout::Install;
 
 pub use sn_domain::bot_content::Value;
 pub use sn_domain::bot_content::Value::{Html, Text};
@@ -57,6 +59,50 @@ pub fn back(content: &BotContent, data: impl Into<String>) -> Option<Button> {
 
 pub fn cancel(content: &BotContent, data: impl Into<String>) -> Option<Button> {
     button(content, "common.btn.cancel", &[], data)
+}
+
+pub fn section_key(data: &str) -> Option<&'static str> {
+    Some(match data {
+        "subs" => "menu.btn.subscription",
+        "bal" => "menu.btn.balance",
+        "buy" => "menu.btn.extend",
+        "sup" => "menu.btn.support",
+        "gl" => "menu.btn.gifts",
+        crate::email::CALLBACK => "menu.btn.email",
+        _ => match data.strip_prefix("x:")? {
+            promo::BOT_ENTRY => "menu.btn.promo",
+            options::BOT_ENTRY => "menu.btn.options",
+            gifts::BOT_ENTRY => "menu.btn.gifts",
+            referral::BOT_ENTRY => "menu.btn.referral",
+            _ => return None,
+        },
+    })
+}
+
+pub fn in_app(links: &Install, keyboard: Keyboard) -> Keyboard {
+    Keyboard {
+        inline_keyboard: keyboard
+            .inline_keyboard
+            .into_iter()
+            .map(|row| row.into_iter().map(|b| opened_in_app(links, b)).collect())
+            .collect(),
+    }
+}
+
+fn opened_in_app(links: &Install, button: Button) -> Button {
+    let url = button
+        .callback_data
+        .as_deref()
+        .and_then(section_key)
+        .and_then(|key| links.section_url(key));
+    match url {
+        Some(url) => Button {
+            callback_data: None,
+            web_app: Some(WebApp { url }),
+            ..button
+        },
+        None => button,
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

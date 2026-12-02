@@ -50,6 +50,7 @@ pub struct Screen {
     pub section: Option<Section>,
     pub menu: bool,
     pub spare: bool,
+    pub app: bool,
 }
 
 impl Screen {
@@ -60,6 +61,7 @@ impl Screen {
             section: None,
             menu: false,
             spare: false,
+            app: false,
         }
     }
 
@@ -86,6 +88,11 @@ impl Screen {
 
     pub fn section(mut self, section: Section) -> Self {
         self.section = Some(section);
+        self
+    }
+
+    pub fn in_app(mut self) -> Self {
+        self.app = true;
         self
     }
 }
@@ -1224,6 +1231,7 @@ fn paysupport(ctx: &BotCtx) -> Screen {
     Screen::new(ui::text(&content, "pay.paysupport", &[]))
         .keyboard(keyboard)
         .section(Section::Support)
+        .in_app()
 }
 
 pub fn who(user: &BotUser) -> String {
@@ -1328,7 +1336,8 @@ async fn stars_paid(ctx: &BotCtx, target: Target, event: &StarsPayment) -> Resul
                     .push(ui::button(c, "common.btn.subscription", &[], "subs"))
                     .push(ui::menu(c)),
             )
-            .section(Section::Payment),
+            .section(Section::Payment)
+            .in_app(),
         Settled::Repeat => {
             Screen::notice(ui::text(c, "pay.stars_repeat", &[])).section(Section::Payment)
         }
