@@ -1,8 +1,8 @@
 import { api } from '../lib/api';
 
-export type OauthProvider = 'google' | 'apple';
+export type OauthProvider = 'google' | 'apple' | 'yandex';
 
-export const PROVIDER_TITLE: Record<OauthProvider, string> = { google: 'Google', apple: 'Apple' };
+export const PROVIDER_TITLE: Record<OauthProvider, string> = { google: 'Google', apple: 'Apple', yandex: 'Яндекс' };
 
 export type OauthDone =
   | { status: 'confirmed' }
@@ -11,7 +11,7 @@ export type OauthDone =
 
 export function returnedProvider(): OauthProvider | null {
   const value = new URLSearchParams(window.location.search).get('oauth');
-  return value === 'google' || value === 'apple' ? value : null;
+  return value === 'google' || value === 'apple' || value === 'yandex' ? value : null;
 }
 
 export async function leaveFor(path: string, body: unknown = {}): Promise<void> {
@@ -46,5 +46,6 @@ function AppleMark() {
 }
 
 export function ProviderMark({ provider }: { provider: OauthProvider }) {
+  if (provider === 'yandex') return <span className="cb-oauth-mark" aria-hidden="true">Я</span>;
   return provider === 'google' ? <GoogleMark /> : <AppleMark />;
 }

@@ -49,6 +49,16 @@ impl Endpoints {
         }
     }
 
+    pub fn yandex() -> Self {
+        Endpoints {
+            authorize: "https://oauth.yandex.ru/authorize".into(),
+            token: "https://oauth.yandex.ru/token".into(),
+            // Yandex authenticates userinfo instead of using OIDC JWKS.
+            jwks: "https://login.yandex.ru/info".into(),
+            issuers: Vec::new(),
+        }
+    }
+
     pub fn at(base: &str) -> Self {
         let base = base.trim_end_matches('/');
         Endpoints {
@@ -64,6 +74,7 @@ impl Endpoints {
 pub struct OauthEndpoints {
     pub google: Endpoints,
     pub apple: Endpoints,
+    pub yandex: Endpoints,
 }
 
 impl Default for OauthEndpoints {
@@ -71,6 +82,7 @@ impl Default for OauthEndpoints {
         OauthEndpoints {
             google: Endpoints::google(),
             apple: Endpoints::apple(),
+            yandex: Endpoints::yandex(),
         }
     }
 }
@@ -80,6 +92,7 @@ impl OauthEndpoints {
         match provider {
             Provider::Google => &self.google,
             Provider::Apple => &self.apple,
+            Provider::Yandex => &self.yandex,
         }
     }
 }
@@ -144,6 +157,10 @@ pub fn authorize_url(request: &AuthorizeRequest<'_>) -> Result<String, ProtocolE
             ("prompt", "select_account"),
         ]),
         Provider::Apple => params.extend([("scope", "name email"), ("response_mode", "form_post")]),
+        Provider::Yandex => params.extend([
+            ("code_challenge", challenge.as_str()),
+            ("code_challenge_method", "S256"),
+        ]),
     }
     reqwest::Url::parse_with_params(&request.endpoints.authorize, &params)
         .map(String::from)
@@ -263,6 +280,110 @@ pub async fn exchange_code(
         .ok_or_else(|| ProtocolError::BadToken("в ответе нет id_token".into()))
 }
 
+/// Authorization-code exchange stays server-side; provider bodies and credentials
+/// must never enter errors or logs (providers may echo the submitted code).
+pub async fn exchange_yandex(
+    endpoints: &Endpoints,
+    settings: &GoogleSettings,
+    code: &str,
+    redirect_uri: &str,
+    browser: &str,
+) -> Result<IdClaims, ProtocolError> {
+    #[derive(Deserialize)]
+    struct Access {
+        access_token: String,
+    }
+    #[derive(Deserialize)]
+    struct Info {
+        id: String,
+        client_id: String,
+        psuid: Option<String>,
+        default_email: Option<String>,
+    }
+    let response = HTTP
+        .post(&endpoints.token)
+        .header(reqwest::header::ACCEPT, "application/json")
+        .form(&[
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("client_id", settings.client_id.as_str()),
+            ("client_secret", settings.client_secret.as_str()),
+            ("redirect_uri", redirect_uri),
+            ("code_verifier", code_verifier(browser).as_str()),
+        ])
+        .send()
+        .await
+        .map_err(|_| ProtocolError::Unavailable("обмен кода Яндекс недоступен".into()))?;
+    if !response.status().is_success() {
+        return Err(if response.status().is_server_error() {
+            ProtocolError::Unavailable("обмен кода Яндекс недоступен".into())
+        } else {
+            ProtocolError::Refused("Яндекс отклонил код".into())
+        });
+    }
+    let access: Access = response
+        .json()
+        .await
+        .map_err(|_| ProtocolError::BadToken("неверный ответ обмена Яндекс".into()))?;
+    if access.access_token.is_empty() || access.access_token.len() > 8192 {
+        return Err(ProtocolError::BadToken("неверный токен Яндекс".into()));
+    }
+    let response = HTTP
+        .get(&endpoints.jwks)
+        .query(&[("format", "json")])
+        .header(
+            reqwest::header::AUTHORIZATION,
+            format!("OAuth {}", access.access_token),
+        )
+        .send()
+        .await
+        .map_err(|_| ProtocolError::Unavailable("профиль Яндекс недоступен".into()))?;
+    if !response.status().is_success() {
+        return Err(if response.status().is_server_error() {
+            ProtocolError::Unavailable("профиль Яндекс недоступен".into())
+        } else {
+            ProtocolError::BadToken("Яндекс не подтвердил профиль".into())
+        });
+    }
+    let info: Info = response
+        .json()
+        .await
+        .map_err(|_| ProtocolError::BadToken("неверный профиль Яндекс".into()))?;
+    if info.client_id != settings.client_id
+        || info.id.is_empty()
+        || info.id.len() > 128
+        || !info.id.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(ProtocolError::BadToken(
+            "идентификатор или приложение Яндекс не совпали".into(),
+        ));
+    }
+    Ok(IdClaims {
+        provider: Provider::Yandex,
+        sub: format!("id:{}", info.id),
+        subject_alias: info
+            .psuid
+            .filter(|v| {
+                !v.is_empty()
+                    && v.len() <= 128
+                    && v.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            })
+            .map(|v| format!("psuid:{}:{v}", settings.client_id)),
+        // Only used to refuse a signup whose address already belongs to someone;
+        // never verified, never merged, never stored.
+        email: clean(info.default_email, 254)
+            .map(|e| e.to_lowercase())
+            .filter(|e| e.contains('@')),
+        email_verified: false,
+        private_email: false,
+        hosted_domain: None,
+        name: None,
+        first_name: None,
+        last_name: None,
+    })
+}
+
 struct CachedKeys {
     set: JwkSet,
     fetched: Instant,
@@ -371,6 +492,8 @@ struct RawClaims {
 pub struct IdClaims {
     pub provider: Provider,
     pub sub: String,
+    #[serde(default)]
+    pub subject_alias: Option<String>,
     pub email: Option<String>,
     pub email_verified: bool,
     pub private_email: bool,
@@ -441,6 +564,7 @@ pub async fn verify_id_token(
     Ok(IdClaims {
         provider,
         sub,
+        subject_alias: None,
         email: clean(claims.email, 254).map(|e| e.to_lowercase()),
         email_verified: claims.email_verified,
         private_email: claims.is_private_email,
@@ -477,6 +601,7 @@ impl IdClaims {
                 GOOGLE_HOSTED.contains(&domain) || self.hosted_domain.as_deref() == Some(domain)
             }
             Provider::Apple => self.relay() || APPLE_HOSTED.contains(&domain),
+            Provider::Yandex => false,
         }
     }
 }

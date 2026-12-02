@@ -10,7 +10,8 @@ use sn_domain::client::IdentityKind;
 use sn_domain::module::ModuleId;
 use sn_domain::settings::SettingField;
 
-pub const NOT_CONFIGURED: &str = "Не заданы ключи Google или Apple: кнопок входа в кабинете нет";
+pub const NOT_CONFIGURED: &str =
+    "Не заданы ключи Google, Apple или Яндекс: кнопок входа в кабинете нет";
 pub const TEMPLATE_LINKED: &str = "oauth_linked";
 pub const TEMPLATE_UNLINKED: &str = "oauth_unlinked";
 pub const TEMPLATE_PASSWORD_ISSUED: &str = "password_issued";
@@ -25,15 +26,17 @@ const KEY_MAX: usize = 4000;
 pub enum Provider {
     Google,
     Apple,
+    Yandex,
 }
 
 impl Provider {
-    pub const ALL: [Provider; 2] = [Provider::Google, Provider::Apple];
+    pub const ALL: [Provider; 3] = [Provider::Google, Provider::Apple, Provider::Yandex];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Provider::Google => "google",
             Provider::Apple => "apple",
+            Provider::Yandex => "yandex",
         }
     }
 
@@ -41,6 +44,7 @@ impl Provider {
         match self {
             Provider::Google => "Google",
             Provider::Apple => "Apple",
+            Provider::Yandex => "Яндекс",
         }
     }
 
@@ -54,6 +58,7 @@ impl Provider {
         match self {
             Provider::Google => IdentityKind::Google,
             Provider::Apple => IdentityKind::Apple,
+            Provider::Yandex => IdentityKind::Yandex,
         }
     }
 
@@ -61,6 +66,7 @@ impl Provider {
         match kind {
             IdentityKind::Google => Some(Provider::Google),
             IdentityKind::Apple => Some(Provider::Apple),
+            IdentityKind::Yandex => Some(Provider::Yandex),
             IdentityKind::Telegram | IdentityKind::Email => None,
         }
     }
@@ -88,6 +94,7 @@ pub struct AppleSettings {
 pub struct OauthSettings {
     pub google: Option<GoogleSettings>,
     pub apple: Option<AppleSettings>,
+    pub yandex: Option<GoogleSettings>,
 }
 
 fn field<'a>(config: &'a ModuleConfig, key: &str) -> Option<&'a str> {
@@ -153,7 +160,22 @@ impl OauthSettings {
         Ok(OauthSettings {
             google: Self::google(config)?,
             apple: Self::apple(config)?,
+            yandex: Self::yandex(config)?,
         })
+    }
+
+    fn yandex(config: &ModuleConfig) -> Result<Option<GoogleSettings>, String> {
+        match (
+            field(config, "yandex_client_id"),
+            field(config, "yandex_client_secret"),
+        ) {
+            (None, None) => Ok(None),
+            (Some(id), Some(secret)) => Ok(Some(GoogleSettings {
+                client_id: plain(id, "Яндекс Client ID")?,
+                client_secret: plain(secret, "Яндекс Client secret")?,
+            })),
+            _ => Err("Яндекс: укажите и Client ID, и Client secret".into()),
+        }
     }
 
     fn google(config: &ModuleConfig) -> Result<Option<GoogleSettings>, String> {
@@ -215,11 +237,12 @@ impl OauthSettings {
         match provider {
             Provider::Google => self.google.is_some(),
             Provider::Apple => self.apple.is_some(),
+            Provider::Yandex => self.yandex.is_some(),
         }
     }
 
     pub fn any(&self) -> bool {
-        self.google.is_some() || self.apple.is_some()
+        self.google.is_some() || self.apple.is_some() || self.yandex.is_some()
     }
 }
 
@@ -233,6 +256,8 @@ impl Module for OauthModule {
 
     fn settings_schema(&self) -> Vec<SettingField> {
         vec![
+            SettingField::text("yandex_client_id", "Яндекс: Client ID", "Идентификатор приложения Яндекс OAuth").optional(),
+            SettingField::secret("yandex_client_secret", "Яндекс: Client secret", "Секрет приложения Яндекс OAuth, хранится зашифрованным").optional(),
             SettingField::text(
                 "google_client_id",
                 "Google: Client ID",

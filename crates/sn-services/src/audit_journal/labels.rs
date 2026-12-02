@@ -232,6 +232,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Clients,
     ),
     a(
+        "client.yandex_identity_imported",
+        "Перенесён вход через Яндекс из старого бота",
+        Area::Clients,
+    ),
+    a(
         "client.oauth_linked",
         "Привязан вход через Google или Apple",
         Area::Clients,

@@ -140,6 +140,7 @@ pub enum Via {
     Google,
     Apple,
     Telegram,
+    Yandex,
 }
 
 impl Via {
@@ -150,6 +151,7 @@ impl Via {
             Via::Google => "google",
             Via::Apple => "apple",
             Via::Telegram => "telegram",
+            Via::Yandex => "yandex",
         }
     }
 }

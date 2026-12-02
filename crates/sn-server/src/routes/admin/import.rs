@@ -19,6 +19,7 @@ use uuid::Uuid;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/import", get(view))
+        .route("/import/yandex-identity", post(yandex_identity))
         .route(
             "/import/upload",
             post(upload).layer(DefaultBodyLimit::disable()),
@@ -43,6 +44,23 @@ fn mapped(err: ServiceError) -> ApiError {
         api.status = StatusCode::CONFLICT;
     }
     api
+}
+
+async fn yandex_identity(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    ApiJson(mapping): ApiJson<sn_services::oauth::YandexIdentityImport>,
+) -> ApiResult<Json<sn_services::oauth::YandexIdentityImported>> {
+    allowed(&admin)?;
+    admin.require(Permission::ClientsWrite)?;
+    Ok(Json(
+        state
+            .services
+            .oauth()
+            .import_yandex_identity(&admin.actor(), &mapping)
+            .await
+            .map_err(mapped)?,
+    ))
 }
 
 async fn view(admin: CurrentAdmin, State(state): State<AppState>) -> ApiResult<Json<ImportView>> {

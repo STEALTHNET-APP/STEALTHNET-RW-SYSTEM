@@ -493,14 +493,14 @@ function PasswordCard() {
   );
 }
 
-type LoginKind = 'telegram' | 'email' | 'google' | 'apple';
+type LoginKind = 'telegram' | 'email' | OauthProvider;
 type LoginMethod = { kind: LoginKind; account: string; linked_at: string; removable: boolean };
 type Logins = { methods: LoginMethod[]; can_link: OauthProvider[]; can_link_telegram?: boolean };
 
-const KIND_TITLE: Record<LoginKind, string> = { telegram: 'Telegram', email: msg('Почта'), google: 'Google', apple: 'Apple' };
+const KIND_TITLE: Record<LoginKind, string> = { telegram: 'Telegram', email: msg('Почта'), ...PROVIDER_TITLE };
 
 function isProvider(kind: LoginKind): kind is OauthProvider {
-  return kind === 'google' || kind === 'apple';
+  return kind === 'google' || kind === 'apple' || kind === 'yandex';
 }
 
 function KindMark({ kind }: { kind: LoginKind }) {

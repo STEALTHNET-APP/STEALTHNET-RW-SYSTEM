@@ -78,7 +78,7 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
   const [finishing, setFinishing] = useState(back !== null);
   const [leaving, setLeaving] = useState<OauthProvider | null>(null);
   const finished = useRef(false);
-  const providers = (['google', 'apple'] as const).filter((p) => site.oauth?.[p]);
+  const providers = (['google', 'apple', 'yandex'] as const).filter((p) => site.oauth?.[p]);
 
   useEffect(() => {
     reportVisit();

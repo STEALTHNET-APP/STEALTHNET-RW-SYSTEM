@@ -286,7 +286,7 @@ pub static CATALOG: [ModuleInfo; 17] = [
     info(
         ModuleId::Oauth,
         ModuleGroup::Site,
-        "Вход через Google и Apple",
+        "Вход через Google, Apple и Яндекс",
         "Кнопки входа в кабинет",
         "Кабинет",
         false,

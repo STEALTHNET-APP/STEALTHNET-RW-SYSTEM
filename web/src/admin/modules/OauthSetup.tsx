@@ -72,6 +72,15 @@ export function OauthSetup() {
         </ol>
       </div>
       <div className="md-oauth-part">
+        <h3>Яндекс</h3>
+        <ol>
+          <li>В Яндекс OAuth создайте веб-приложение. Для сохранения старых psuid используйте тот же Client ID, что в прежнем кабинете.</li>
+          <li>Укажите Redirect URI: {https ? value(`${base}/api/client/auth/oauth/yandex/callback`) : null}</li>
+          <li>Скопируйте Client ID и Client secret в поля ниже. Включите модуль. Секрет хранится зашифрованным и не передаётся браузеру.</li>
+          <li>Новый Яндекс регистрирует новый аккаунт. Если почта этого Яндекса уже есть в аккаунте, вход отклоняется: человек входит прежним способом и привязывает Яндекс в «Безопасности». По почте аккаунты не объединяются.</li>
+        </ol>
+      </div>
+      <div className="md-oauth-part">
         <h3>Apple</h3>
         <ol>
           <li>На developer.apple.com в Identifiers создайте App ID или откройте существующий и включите у него Sign in with Apple. Затем там же создайте Services ID — его впишите ниже.</li>

@@ -22,6 +22,24 @@ fn full() -> serde_json::Value {
 }
 
 #[test]
+fn настройки_яндекса_необязательны_и_секрет_скрыт() {
+    let provider = Provider::parse("yandex").expect("Yandex provider supported");
+    assert!(!OauthSettings::default().has(provider));
+    let settings = OauthSettings::parse(&config(serde_json::json!({
+        "yandex_client_id": "test-yandex-app",
+        "yandex_client_secret": "test-only-secret"
+    })))
+    .unwrap();
+    assert!(settings.has(provider));
+    assert!(settings.any());
+    assert!(
+        OauthSettings::parse(&config(serde_json::json!({"yandex_client_id":"only-id"}))).is_err()
+    );
+    let fields = OauthModule.settings_schema();
+    assert!(fields.iter().any(|f| f.key == "yandex_client_secret"));
+}
+
+#[test]
 fn настройки_google_и_apple_разбираются() {
     let settings = OauthSettings::parse(&config(full())).unwrap();
     let google = settings.google.clone().unwrap();

@@ -1,4 +1,5 @@
 mod exchange;
+mod yandex;
 
 use super::*;
 use crate::settings::ModuleConfigUpdate;
@@ -111,6 +112,10 @@ async fn harness_with(extra: Vec<Arc<dyn sn_modules::Module>>) -> Option<Harness
     services.set_oauth_endpoints(OauthEndpoints {
         google: unique(&google),
         apple: unique(&apple),
+        yandex: Endpoints {
+            jwks: format!("{}/info", google.uri()),
+            ..Endpoints::at(&google.uri())
+        },
     });
     let admin = services
         .auth()
@@ -205,6 +210,7 @@ impl Harness {
         match provider {
             Provider::Google => &self.google,
             Provider::Apple => &self.apple,
+            Provider::Yandex => &self.google,
         }
     }
 
@@ -267,6 +273,7 @@ impl Harness {
         let audience = match provider {
             Provider::Google => GOOGLE_ID,
             Provider::Apple => SERVICES_ID,
+            Provider::Yandex => "test-yandex-app",
         };
         sign(
             IDP_KEY,
@@ -1285,7 +1292,8 @@ async fn кнопки_есть_только_у_включённого_и_нас�
         h.ops().availability(),
         Availability {
             google: true,
-            apple: true
+            apple: true,
+            yandex: false,
         }
     );
     let ops = h.services.settings_ops();
@@ -1307,7 +1315,8 @@ async fn кнопки_есть_только_у_включённого_и_нас�
         h.ops().availability(),
         Availability {
             google: true,
-            apple: false
+            apple: false,
+            yandex: false,
         }
     );
     assert_eq!(
@@ -1347,7 +1356,8 @@ async fn кнопки_есть_только_у_включённого_и_нас�
         h.ops().availability(),
         Availability {
             google: true,
-            apple: false
+            apple: false,
+            yandex: false,
         }
     );
     let start = h

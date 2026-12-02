@@ -4,7 +4,7 @@ import type { Client, Renewal, Subscription } from '../clients/types';
 export type Identity = {
   id: number;
   client_id: number;
-  kind: 'telegram' | 'email' | 'google' | 'apple';
+  kind: 'telegram' | 'email' | 'google' | 'apple' | 'yandex';
   value: string;
   verified: boolean;
   meta: {

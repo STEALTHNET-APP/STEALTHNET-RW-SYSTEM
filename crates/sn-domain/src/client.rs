@@ -205,14 +205,16 @@ pub enum IdentityKind {
     Email,
     Google,
     Apple,
+    Yandex,
 }
 
 impl IdentityKind {
-    pub const ALL: [IdentityKind; 4] = [
+    pub const ALL: [IdentityKind; 5] = [
         IdentityKind::Telegram,
         IdentityKind::Email,
         IdentityKind::Google,
         IdentityKind::Apple,
+        IdentityKind::Yandex,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -221,6 +223,7 @@ impl IdentityKind {
             IdentityKind::Email => "email",
             IdentityKind::Google => "google",
             IdentityKind::Apple => "apple",
+            IdentityKind::Yandex => "yandex",
         }
     }
 
@@ -360,6 +363,30 @@ pub fn normalize_identity(kind: IdentityKind, raw: &str) -> Result<String, Domai
                 Err(DomainError::invalid("email", "адрес почты указан неверно"))
             }
         }
+        IdentityKind::Yandex => {
+            let token = |s: &str| {
+                !s.is_empty()
+                    && s.len() <= 128
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            };
+            let parts: Vec<_> = raw.split(':').collect();
+            let valid = match parts.as_slice() {
+                ["id", id] => {
+                    !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_digit())
+                }
+                ["psuid", client, subject] => token(client) && token(subject),
+                _ => false,
+            };
+            if valid && raw.len() <= 255 {
+                Ok(raw.to_string())
+            } else {
+                Err(DomainError::invalid(
+                    "yandex_subject",
+                    "нужен id:<user_id> или psuid:<oauth_client_id>:<psuid> без изменения исходных значений",
+                ))
+            }
+        }
         IdentityKind::Google | IdentityKind::Apple => {
             if value.is_empty() || value.len() > 255 {
                 Err(DomainError::invalid(
@@ -432,6 +459,30 @@ mod tests {
             "no-at-sign",
         ] {
             assert!(!deliverable_email(email), "{email}");
+        }
+    }
+
+    #[test]
+    fn идентичность_яндекса_с_явным_пространством_без_нормализации() {
+        for good in ["id:12345", "psuid:app-one:pair_123"] {
+            assert_eq!(
+                normalize_identity(IdentityKind::Yandex, good).unwrap(),
+                good
+            );
+        }
+        for bad in [
+            "12345",
+            " id:12345",
+            "id:12345 ",
+            "id:hello",
+            "psuid:pair",
+            "psuid::pair",
+            "psuid:app:pair:extra",
+        ] {
+            assert!(
+                normalize_identity(IdentityKind::Yandex, bad).is_err(),
+                "{bad}"
+            );
         }
     }
 
