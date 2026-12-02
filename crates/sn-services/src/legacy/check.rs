@@ -4,6 +4,7 @@ use super::runs::{Balances, Counts, CurrencyPlan, Existing, IssueRow, Preview, R
 use crate::Services;
 use crate::error::ServiceResult;
 use sn_domain::money::Currency;
+use sn_modules::catalog::referral::{CODE_MAX_LEN, CODE_MIN_LEN};
 use sn_remnawave::UsersStreamQuery;
 use std::collections::{HashMap, HashSet};
 
@@ -182,7 +183,32 @@ pub fn problem_issues(legacy: &Legacy) -> Vec<IssueRow> {
             });
         }
     }
+    issues.extend(legacy.clients.iter().filter_map(referral_code_issue));
     issues
+}
+
+fn referral_code_issue(client: &LClient) -> Option<IssueRow> {
+    let raw = client.referral_code.as_deref().map(str::trim)?;
+    if raw.is_empty() {
+        return None;
+    }
+    let details = match super::apply::referral_code(raw) {
+        None => format!(
+            "Реферальный код «{raw}» не перенесётся: нужны латинские буквы и цифры, от {CODE_MIN_LEN} до {CODE_MAX_LEN} знаков. У клиента будет новый код"
+        ),
+        Some(code) if code != raw.to_ascii_uppercase() => format!(
+            "Реферальный код «{raw}» перенесётся как {code}: в коде остаются только латинские буквы и цифры"
+        ),
+        Some(_) => return None,
+    };
+    Some(IssueRow {
+        stage: "check",
+        code: "referral_code".into(),
+        entity: "client".into(),
+        old_id: Some(client.old_id.clone()),
+        who: Some(client.who()),
+        details,
+    })
 }
 
 const NAMES_SHOWN: usize = 5;
@@ -549,6 +575,59 @@ fn large_balance_from(legacy: &Legacy, positive: &mut [i64]) -> Option<(i64, boo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sn_domain::client::Locale;
+
+    fn with_code(code: &str) -> LClient {
+        LClient {
+            old_id: "c1".into(),
+            telegram_id: Some(5_400_001),
+            username: Some("partner".into()),
+            first_name: None,
+            last_name: None,
+            email: None,
+            email_raw: None,
+            email_verified: false,
+            password_hash: None,
+            google_id: None,
+            apple_id: None,
+            locale: Locale::Ru,
+            blocked: false,
+            block_reason: None,
+            bot_unreachable: false,
+            balance_minor: 0,
+            balance_mixed: false,
+            referral_code: Some(code.into()),
+            referrer_old_id: None,
+            referral_percent: None,
+            utm: None,
+            trial_used: false,
+            created_at: None,
+        }
+    }
+
+    #[test]
+    fn проверка_выгрузки_называет_коды_приглашения_которые_не_перенесутся_как_есть() {
+        assert!(referral_code_issue(&with_code("PARTNER1234567890")).is_none());
+        assert!(referral_code_issue(&with_code("refAnna1")).is_none());
+        assert!(referral_code_issue(&with_code(&"P".repeat(32))).is_none());
+        let long = referral_code_issue(&with_code(&"P".repeat(33))).unwrap();
+        assert_eq!(long.code, "referral_code");
+        assert_eq!(long.old_id.as_deref(), Some("c1"));
+        assert!(long.details.contains("не перенесётся"), "{}", long.details);
+        assert!(long.details.contains("от 4 до 32"), "{}", long.details);
+        let cyrillic = referral_code_issue(&with_code("ЛЕТО")).unwrap();
+        assert!(
+            cyrillic.details.contains("не перенесётся"),
+            "{}",
+            cyrillic.details
+        );
+        let changed = referral_code_issue(&with_code("vova-4004")).unwrap();
+        assert!(
+            changed.details.contains("перенесётся как VOVA4004"),
+            "{}",
+            changed.details
+        );
+    }
 
     #[test]
     fn порог_крупного_баланса_без_цен_берётся_из_самих_балансов() {

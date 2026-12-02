@@ -233,7 +233,7 @@ export function referralCode(startParam: unknown): string | null {
   const part = startParam
     .split('__')
     .map((p) => p.trim())
-    .find((p) => p.startsWith('ref_') && /^[A-Za-z0-9]+$/.test(p.slice(4)));
+    .find((p) => p.startsWith('ref_') && /^[A-Za-z0-9]{4,32}$/.test(p.slice(4)));
   return part ? part.slice(4).toUpperCase() : null;
 }
 

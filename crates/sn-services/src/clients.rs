@@ -26,6 +26,7 @@ use sn_domain::support::{TicketFilter, TicketStatus};
 use sn_domain::tariff::{DevicePolicy, months_for_days};
 use sn_domain::traffic::TrafficPolicy;
 use sn_modules::catalog::antibot::signups::{self, Via};
+use sn_modules::catalog::start_param;
 use sn_store::{
     ClientFilter, ClientHistoryEntry, ClientListItem, ClientPerson, Db, LockSpace, NewClient,
     StoreError, Tx,
@@ -340,6 +341,18 @@ async fn cancel_open_invoices(tx: &mut Tx, client_id: ClientId) -> ServiceResult
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SiteVisit {
     pub ip: Option<String>,
+    pub referral: Option<String>,
+}
+
+impl SiteVisit {
+    fn registration_param(&self, param: Option<&str>) -> Option<String> {
+        match self.referral.as_deref() {
+            Some(code) if param.and_then(start_param::referral_code).is_none() => {
+                start_param::with_referral(param, Some(code))
+            }
+            _ => param.map(str::to_string),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -458,7 +471,10 @@ impl<'a> ClientOps<'a> {
             .push(&DomainEvent::ClientRegistered {
                 client_id: client.id,
                 source,
-                start_param: start_param.map(str::to_string),
+                start_param: match site {
+                    Some(visit) => visit.registration_param(start_param),
+                    None => start_param.map(str::to_string),
+                },
             })
             .await?;
         tx.commit().await?;

@@ -132,9 +132,7 @@ pub fn masked(raw: &str) -> String {
 }
 
 pub fn referral_code(raw: &str) -> Option<String> {
-    segment(raw, "ref_")
-        .map(str::to_ascii_uppercase)
-        .filter(|code| code.bytes().all(|b| b.is_ascii_alphanumeric()))
+    segment(raw, "ref_").and_then(crate::catalog::referral::clean_code)
 }
 
 #[cfg(test)]
@@ -166,6 +164,21 @@ mod tests {
         assert_eq!(referral_code("auth_x"), None);
         assert_eq!(referral_code("ref_"), None);
         assert_eq!(referral_code("ref_A-B"), None);
+        assert_eq!(referral_code("ref_ABC"), None);
+        assert_eq!(referral_code(&format!("ref_{}", "A".repeat(33))), None);
+    }
+
+    #[test]
+    fn длинный_код_приглашения_принимается_до_32_знаков() {
+        assert_eq!(
+            referral_code("ref_partner1234567890").as_deref(),
+            Some("PARTNER1234567890")
+        );
+        let longest = "P".repeat(32);
+        assert_eq!(
+            referral_code(&format!("ref_{longest}__s_tiktok")).as_deref(),
+            Some(longest.as_str())
+        );
     }
 
     #[test]

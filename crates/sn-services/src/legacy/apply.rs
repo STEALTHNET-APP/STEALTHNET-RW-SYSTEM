@@ -13,6 +13,7 @@ use sn_domain::order::{OrderKind, PurchaseIntent};
 use sn_domain::pricing::{Quote, StarsTotal};
 use sn_domain::tariff::{CurrencyPrices, DevicePolicy, ExtraDevices, check_device_discounts};
 use sn_domain::traffic::TrafficPolicy;
+use sn_modules::catalog::referral;
 use sn_store::{Db, NewCategory, NewPeriod, NewTariff, StoreError, Tx};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -108,13 +109,9 @@ fn utm_value(value: &Option<String>) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-fn referral_code(raw: &str) -> Option<String> {
-    let code: String = raw
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .map(|c| c.to_ascii_uppercase())
-        .collect();
-    (4..=32).contains(&code.len()).then_some(code)
+pub(super) fn referral_code(raw: &str) -> Option<String> {
+    let code: String = raw.chars().filter(char::is_ascii_alphanumeric).collect();
+    referral::clean_code(&code)
 }
 
 impl<'a> Applier<'a> {

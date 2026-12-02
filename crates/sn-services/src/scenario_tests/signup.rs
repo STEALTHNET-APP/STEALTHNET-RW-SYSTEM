@@ -668,6 +668,62 @@ async fn без_подтверждения_регистрация_по_паро�
 }
 
 #[tokio::test]
+async fn длинный_код_приглашения_по_ссылке_на_сайт_засчитывается() {
+    let Some((env, admin, _)) = mail_env(vec![Arc::new(ReferralModule)], false).await else {
+        return;
+    };
+    let services = &env.services;
+    services
+        .settings_ops()
+        .toggle_module(ModuleId::Referral, true, admin)
+        .await
+        .unwrap();
+    let auth = services.auth();
+    let longest = "P".repeat(32);
+    for (n, invite) in ["PARTNER1234567890", longest.as_str()]
+        .into_iter()
+        .enumerate()
+    {
+        let n = n as i64;
+        let referrer = telegram_client(services, 5_210_001 + n * 1_000).await;
+        {
+            let mut conn = services.store().conn().await.unwrap();
+            sqlx::query("INSERT INTO referral_codes (client_id, code) VALUES ($1, $2)")
+                .bind(referrer.0)
+                .bind(invite)
+                .execute(conn.conn())
+                .await
+                .unwrap();
+        }
+        let email = format!("guest{n}@example.com");
+        let lowered = invite.to_lowercase();
+        let Registration::Login(CabinetLogin::Session(session)) = auth
+            .email_signup(
+                &email,
+                "пароль-гостя-1",
+                &meta(&format!("203.0.113.{}", 90 + n)),
+                Arrival::site(None, Some(&lowered)),
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("без подтверждения аккаунт создаётся сразу");
+        };
+        services.events().dispatch_pending(50).await.unwrap();
+        let linked = count(
+            services,
+            &format!(
+                "SELECT count(*) FROM referral_links WHERE client_id = {} AND referrer_id = {}",
+                session.principal.client_id.0, referrer.0
+            ),
+        )
+        .await;
+        assert_eq!(linked, 1, "код {invite} не засчитан");
+    }
+    env.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn регистрация_закрыта_пока_почта_выключена_при_включённом_подтверждении() {
     let Some((env, admin, _)) = mail_env(Vec::new(), true).await else {
         return;

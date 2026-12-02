@@ -34,6 +34,8 @@ pub const TEMPLATE_WITHDRAWAL_PAID: &str = "referral_withdrawal_paid";
 pub const TEMPLATE_WITHDRAWAL_REJECTED: &str = "referral_withdrawal_rejected";
 const DEFAULT_LEVELS: [u8; LEVELS] = [30, 10, 10];
 const CODE_ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+pub const CODE_MIN_LEN: usize = 4;
+pub const CODE_MAX_LEN: usize = 32;
 
 pub const PAYOUT_METHODS_KEY: &str = "payout_methods";
 pub const PAYOUT_METHODS_MAX: usize = 10;
@@ -164,6 +166,13 @@ impl ReferralSettings {
 async fn settings(db: &mut impl Db, currency: Currency) -> Result<ReferralSettings, StoreError> {
     let config = module_config(db, ModuleId::Referral).await?;
     Ok(ReferralSettings::lenient(&config, currency))
+}
+
+pub fn clean_code(raw: &str) -> Option<String> {
+    let code = raw.trim().to_ascii_uppercase();
+    ((CODE_MIN_LEN..=CODE_MAX_LEN).contains(&code.len())
+        && code.bytes().all(|b| b.is_ascii_alphanumeric()))
+    .then_some(code)
 }
 
 pub fn generate_code() -> String {

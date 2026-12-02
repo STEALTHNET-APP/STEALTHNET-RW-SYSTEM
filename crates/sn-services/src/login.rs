@@ -27,7 +27,8 @@ use sn_domain::mail_letters::{LetterId, Values};
 use sn_domain::settings::keys;
 use sn_modules::catalog::antibot;
 use sn_modules::catalog::antibot::signups::{self, Refusal, Via};
-use sn_modules::catalog::start_param::Utm;
+use sn_modules::catalog::referral;
+use sn_modules::catalog::start_param::{self, Utm};
 use sn_store::{Db, NewClient, NewSession, SessionChannel, SessionScope, Tx};
 
 pub const TELEGRAM_LOGIN_TTL_SECONDS: i64 = 300;
@@ -129,10 +130,11 @@ struct LoginRow {
     user_agent: Option<String>,
     created_at: DateTime<Utc>,
     expires_at: DateTime<Utc>,
+    referral: Option<String>,
 }
 
 const LOGIN_COLUMNS: &str =
-    "id, status, client_id, code_hash, attempts, ip, user_agent, created_at, expires_at";
+    "id, status, client_id, code_hash, attempts, ip, user_agent, created_at, expires_at, referral";
 
 pub(crate) fn random_hex(bytes: usize) -> String {
     let mut raw = vec![0u8; bytes];
@@ -152,9 +154,15 @@ fn link_code(raw: &str) -> Option<String> {
 }
 
 pub fn referral_code(raw: &str) -> Option<String> {
-    let code = raw.trim().to_ascii_uppercase();
-    ((4..=16).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_alphanumeric()))
-        .then_some(code)
+    referral::clean_code(raw)
+}
+
+fn telegram_start_param(code: &str, referral: Option<&str>) -> String {
+    let login = format!("{TELEGRAM_START_PREFIX}{code}");
+    referral
+        .map(|code| format!("{login}{}ref_{code}", start_param::SEPARATOR))
+        .filter(|param| param.len() <= start_param::MAX_LEN)
+        .unwrap_or(login)
 }
 
 fn expired_link() -> ServiceError {
@@ -314,14 +322,15 @@ impl<'a> Auth<'a> {
             .hit_ip(limits.telegram_start(), meta.ip.as_deref())
             .await?;
         let bot = self.bot_username().await?;
+        let referral = referral.and_then(referral_code);
         let code = random_hex(16);
         let poll_token = random_hex(32);
         let now = self.services.now();
         let expires_at = now + Duration::seconds(TELEGRAM_LOGIN_TTL_SECONDS);
         let mut conn = self.services.store().conn().await?;
         sqlx::query(
-            "INSERT INTO client_login_requests (method, code_hash, poll_hash, ip, user_agent, created_at, expires_at) \
-             VALUES ('telegram', $1, $2, $3, $4, $5, $6)",
+            "INSERT INTO client_login_requests (method, code_hash, poll_hash, ip, user_agent, created_at, expires_at, referral) \
+             VALUES ('telegram', $1, $2, $3, $4, $5, $6, $7)",
         )
         .bind(token_hash(&code))
         .bind(token_hash(&poll_token))
@@ -329,17 +338,15 @@ impl<'a> Auth<'a> {
         .bind(&meta.user_agent)
         .bind(now)
         .bind(expires_at)
+        .bind(&referral)
         .execute(conn.conn())
         .await?;
         forget_old_requests(&mut conn, now).await?;
         Ok(TelegramLoginStart {
             poll_token,
             link: format!(
-                "https://t.me/{bot}?start={TELEGRAM_START_PREFIX}{code}{}",
-                referral
-                    .and_then(referral_code)
-                    .map(|c| format!("__ref_{c}"))
-                    .unwrap_or_default()
+                "https://t.me/{bot}?start={}",
+                telegram_start_param(&code, referral.as_deref())
             ),
             expires_at,
         })
@@ -363,7 +370,10 @@ impl<'a> Auth<'a> {
 
     pub async fn telegram_login_visit(&self, code: &str) -> ServiceResult<Option<SiteVisit>> {
         match self.pending_telegram_request(code).await {
-            Ok(row) => Ok(Some(SiteVisit { ip: row.ip })),
+            Ok(row) => Ok(Some(SiteVisit {
+                ip: row.ip,
+                referral: row.referral,
+            })),
             Err(ServiceError::NotFound(_) | ServiceError::Rejected { .. }) => Ok(None),
             Err(err) => Err(err),
         }
@@ -392,6 +402,7 @@ impl<'a> Auth<'a> {
         let pending = self.pending_telegram_request(code).await?;
         let visit = SiteVisit {
             ip: pending.ip.clone(),
+            referral: pending.referral.clone(),
         };
         let (client, created) = match self
             .services
@@ -1410,6 +1421,34 @@ mod tests {
         );
         assert_eq!(link_code("auth_short"), None);
         assert_eq!(link_code("auth_zz23456789abcdef0123456789abcdef"), None);
+    }
+
+    #[test]
+    fn код_приглашения_с_сайта_принимается_до_32_знаков() {
+        assert_eq!(
+            referral_code(" partner1234567890 ").as_deref(),
+            Some("PARTNER1234567890")
+        );
+        let longest = "P".repeat(32);
+        assert_eq!(referral_code(&longest), Some(longest.clone()));
+        assert_eq!(referral_code(&"P".repeat(33)), None);
+        assert_eq!(referral_code("ABC"), None);
+        assert_eq!(referral_code("AB-CD"), None);
+        assert_eq!(referral_code("ЛЕТО2026"), None);
+    }
+
+    #[test]
+    fn код_приглашения_в_ссылке_на_бота_только_если_влезает_в_64_знака() {
+        let code = "0123456789abcdef0123456789abcdef";
+        let short = telegram_start_param(code, Some("PARTNER1234567890"));
+        assert_eq!(short, format!("auth_{code}__ref_PARTNER1234567890"));
+        assert!(short.len() <= 64);
+        let long = "P".repeat(32);
+        assert_eq!(
+            telegram_start_param(code, Some(&long)),
+            format!("auth_{code}")
+        );
+        assert_eq!(telegram_start_param(code, None), format!("auth_{code}"));
     }
 
     #[test]
