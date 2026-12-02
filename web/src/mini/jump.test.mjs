@@ -19,9 +19,10 @@ const TOKEN = 'ab'.repeat(32);
 const HAPP = 'happ://add/https://sub.example.com/s3cret';
 const SPOT = { platform: 'ios', app: 'happ', step: 1 };
 
-function sdk(opened) {
+function sdk(opened, platform) {
   return {
     initData: DATA,
+    platform,
     ready() {},
     openTelegramLink: (url) => opened.push(['t.me', url]),
     openLink(url) {
@@ -36,18 +37,24 @@ function sdk(opened) {
 
 let round = 0;
 
-async function start({ telegram = 'sdk', answer = { status: 200, body: { token: TOKEN, expires_at: '2026-11-25T10:00:00Z' } } } = {}) {
+async function start({ telegram = 'sdk', platform = 'ios', answer = { status: 200, body: { token: TOKEN, expires_at: '2026-11-25T10:00:00Z' } } } = {}) {
   const opened = [];
   const sent = [];
   const asked = [];
   const timers = [];
+  const ticks = new Map();
   const page = {
     location: { hash: telegram === 'none' ? '' : `#tgWebAppData=${encodeURIComponent(DATA)}&tgWebAppVersion=8.0&tgWebAppPlatform=ios`, origin: 'https://panel.example', href: 'https://panel.example/app/connect' },
     sessionStorage: { getItem: () => (telegram === 'none' ? null : JSON.stringify(LAUNCH)), setItem: () => {} },
     setTimeout: (run, ms) => timers.push({ run, ms }),
     clearTimeout: () => timers.splice(0),
+    setInterval: (run, ms) => {
+      ticks.set(ticks.size + 1, { run, ms });
+      return ticks.size;
+    },
+    clearInterval: (id) => ticks.delete(id),
     ...(telegram === 'bridge' ? { TelegramWebviewProxy: { postEvent: (type, data) => sent.push([type, JSON.parse(data)]) } } : {}),
-    ...(telegram === 'sdk' ? { Telegram: { WebApp: sdk(opened) } } : {}),
+    ...(telegram === 'sdk' ? { Telegram: { WebApp: sdk(opened, platform) } } : {}),
   };
   globalThis.window = page;
   globalThis.document = { createElement: () => ({}), head: { appendChild: (node) => node.onerror() } };
@@ -68,12 +75,12 @@ async function start({ telegram = 'sdk', answer = { status: 200, body: { token: 
   };
   round += 1;
   const tg = await import(`./telegram.ts?jump=${round}`);
-  const { jump, needsJump, JUMP_WAIT_MS } = await import(`./jump.ts?jump=${round}`);
+  const jumps = await import(`./jump.ts?jump=${round}`);
   if (telegram === 'bridge') {
     await tg.loadTelegram();
     sent.length = 0;
   }
-  return { tg, jump, needsJump, JUMP_WAIT_MS, page, opened, sent, asked };
+  return { tg, ...jumps, page, opened, sent, asked, ticks };
 }
 
 test('в Telegram ссылка приложения открывается через страницу панели в браузере', async () => {
@@ -161,4 +168,114 @@ test('кнопки подключения не отдают схему прил�
   assert.ok(!/openExternal\(fillLink/.test(steps));
   assert.match(steps, /openApp\(fillLink\(link, url, brand\), spot\)/);
   assert.match(steps, /openApp\(link, \{ \.\.\.spot, button \}\)/);
+});
+
+async function settled() {
+  for (let i = 0; i < 5; i += 1) {
+    await Promise.resolve();
+  }
+}
+
+function frozen(at) {
+  const real = Date.now;
+  const clock = { at, restore: () => (Date.now = real) };
+  Date.now = () => clock.at;
+  return clock;
+}
+
+test('ссылку заранее готовят только в Telegram на iPhone', async () => {
+  for (const [options, expected] of [
+    [{}, true],
+    [{ platform: 'android' }, false],
+    [{ platform: 'tdesktop' }, false],
+    [{ platform: 'macos' }, false],
+    [{ telegram: 'bridge' }, true],
+    [{ telegram: 'none' }, false],
+  ]) {
+    const { readyAhead } = await start(options);
+    assert.equal(readyAhead(), expected, JSON.stringify(options));
+  }
+});
+
+test('заранее полученная ссылка открывается в момент нажатия и только один раз', async () => {
+  const { prepare, jumpNow, opened, asked } = await start();
+  assert.equal(jumpNow(42, SPOT), false, 'без подготовки — обычный путь');
+  await prepare(42, SPOT);
+  await prepare(42, SPOT);
+  assert.deepEqual(asked, [['/api/client/subscriptions/42/app-link', 'POST', SPOT]], 'свежую ссылку повторно не просят');
+  assert.equal(jumpNow(42, { ...SPOT, app: 'incy' }), false, 'ссылка привязана к кнопке');
+  assert.equal(jumpNow(42, { ...SPOT, button: 0 }), false);
+  assert.equal(jumpNow(7, SPOT), false, 'и к подписке');
+  assert.equal(jumpNow(42, SPOT), true);
+  assert.deepEqual(opened, [['browser', `https://panel.example/open-app#${TOKEN}`]]);
+  assert.equal(jumpNow(42, SPOT), false, 'ссылка одноразовая');
+  assert.equal(opened.length, 1);
+  await prepare(42, SPOT);
+  assert.equal(asked.length, 2, 'после нажатия готовится новая');
+});
+
+test('пока одновременно готовится ссылка, второй запрос не уходит', async () => {
+  const { prepare, asked } = await start();
+  await Promise.all([prepare(42, SPOT), prepare(42, SPOT), prepare(42, SPOT)]);
+  assert.equal(asked.length, 1);
+});
+
+test('ссылку меняют заранее, почти истёкшую не открывают', async () => {
+  const clock = frozen(1_000_000);
+  try {
+    const { prepare, jumpNow, opened, asked, LINK_LIFE_MS, RENEW_BEFORE_MS, TAP_MARGIN_MS } = await start();
+    await prepare(42, SPOT);
+    clock.at += LINK_LIFE_MS - RENEW_BEFORE_MS - 1000;
+    await prepare(42, SPOT);
+    assert.equal(asked.length, 1, 'до замены ещё есть время');
+    clock.at += 2000;
+    await prepare(42, SPOT);
+    assert.equal(asked.length, 2, 'за несколько минут до конца берётся новая');
+    clock.at += LINK_LIFE_MS - TAP_MARGIN_MS + 1000;
+    assert.equal(jumpNow(42, SPOT), false, 'истекает — нажатие идёт обычным путём');
+    assert.deepEqual(opened, []);
+  } finally {
+    clock.restore();
+  }
+});
+
+test('пока шаг на экране, ссылка обновляется по таймеру, после ухода таймер снят', async () => {
+  const clock = frozen(5_000_000);
+  try {
+    const { keepReady, ticks, asked, RENEW_EVERY_MS, LINK_LIFE_MS } = await start();
+    const stop = keepReady(42, SPOT);
+    await settled();
+    assert.equal(asked.length, 1, 'ссылку берут сразу');
+    assert.deepEqual([...ticks.values()].map(({ ms }) => ms), [RENEW_EVERY_MS]);
+    const [{ run }] = [...ticks.values()];
+    run();
+    await settled();
+    assert.equal(asked.length, 1, 'таймер не просит свежую ссылку повторно');
+    clock.at += LINK_LIFE_MS;
+    run();
+    await settled();
+    assert.equal(asked.length, 2, 'устаревшую меняет');
+    stop();
+    assert.equal(ticks.size, 0);
+  } finally {
+    clock.restore();
+  }
+});
+
+test('если подготовить ссылку не удалось, нажатие идёт обычным путём', async () => {
+  for (const answer of ['offline', { status: 429, body: { error: { code: 'auth.rate_limited', message: 'Слишком много попыток' } } }]) {
+    const { prepare, jumpNow, opened } = await start({ answer });
+    await prepare(42, SPOT);
+    assert.equal(jumpNow(42, SPOT), false, JSON.stringify(answer));
+    assert.deepEqual(opened, []);
+  }
+});
+
+test('если Telegram не открыл заранее полученную ссылку, клиент видит ошибку', async () => {
+  const { prepare, jumpNow, page } = await start();
+  await prepare(42, SPOT);
+  page.Telegram.WebApp.openLink = () => {
+    throw Error('WebAppMethodUnsupported');
+  };
+  assert.throws(() => jumpNow(42, SPOT), /Telegram не открыл браузер/);
 });

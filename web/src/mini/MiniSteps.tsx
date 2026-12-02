@@ -1,10 +1,10 @@
-import { useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { AppMark } from '../cabinet/ConnectSteps';
-import { GROUP_OF, PLATFORM_NAME, fillLink, local, useConnectApps, usePicked, type Group, type LinkButton, type Step } from '../cabinet/connect';
+import { GROUP_OF, PLATFORM_NAME, fillLink, local, useConnectApps, usePicked, type ClientApp, type Group, type LinkButton, type Step } from '../cabinet/connect';
 import { ApiError } from '../lib/api';
 import { t } from '../lib/i18n';
 import { QrCode } from '../lib/qr';
-import { jump, needsJump, type Spot } from './jump';
+import { jump, jumpNow, keepReady, needsJump, prepare, readyAhead, type Spot } from './jump';
 import { openExternal } from './telegram';
 import './connect.css';
 
@@ -37,11 +37,21 @@ function Buttons({ buttons, busy, onOpen }: { buttons: LinkButton[]; busy?: bool
   );
 }
 
+function addSpot(platform: string | null, app: ClientApp | null, url: string | null, brand: string): Spot | null {
+  if (!platform || !app || !url || !readyAhead()) {
+    return null;
+  }
+  const step = app.steps.findIndex((item) => item.kind === 'add' && item.link !== null && needsJump(fillLink(item.link, url, brand)));
+  return step < 0 ? null : { platform, app: app.id, step };
+}
+
 export function MiniSteps({ subscription, url, brand, copied, onCopy, qr, onQr, reissue, waiting }: Props) {
   const apps = useConnectApps(true);
   const picked = usePicked(apps, true);
   const [last, setLast] = useState<Jump | null>(null);
   const busy = last?.state === 'busy';
+  const ahead = addSpot(picked.platform, picked.app, url, brand);
+  useEffect(() => (ahead ? keepReady(subscription, ahead) : undefined), [subscription, ahead?.platform, ahead?.app, ahead?.step]);
 
   const openApp = async (link: string, spot: Spot) => {
     if (!needsJump(link)) {
@@ -49,12 +59,18 @@ export function MiniSteps({ subscription, url, brand, copied, onCopy, qr, onQr, 
       return;
     }
     const at = `${subscription}-${spot.platform}-${spot.app}-${spot.step}`;
-    setLast({ at, state: 'busy', text: '' });
     try {
-      await jump(subscription, spot);
-      setLast({ at, state: 'sent', text: '' });
+      if (!jumpNow(subscription, spot)) {
+        setLast({ at, state: 'busy', text: '' });
+        await jump(subscription, spot);
+      }
     } catch (err) {
       setLast({ at, state: 'failed', text: err instanceof ApiError ? err.message : t('Telegram не открыл браузер. Попробуйте ещё раз') });
+      return;
+    }
+    setLast({ at, state: 'sent', text: '' });
+    if (readyAhead()) {
+      void prepare(subscription, spot);
     }
   };
 
