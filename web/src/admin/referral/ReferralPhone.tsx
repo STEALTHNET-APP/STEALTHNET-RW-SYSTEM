@@ -293,7 +293,8 @@ export function ReferralPhone() {
                       <strong className="num">{money(r.earned)}</strong>
                     </span>
                     <span className="hp-note muted">
-                      {count(r.invited, 'друг', 'друга', 'друзей')} · на балансе {money(r.balance)} · {percent.text}
+                      {count(r.invited, 'друг', 'друга', 'друзей')} · на балансе {money(r.balance)}
+                      {r.transferred?.minor ? ` · переведено ${money(r.transferred)}` : ''} · {percent.text}
                       {percent.own ? ' личный' : ''}
                     </span>
                   </Link>

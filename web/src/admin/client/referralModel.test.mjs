@@ -100,6 +100,16 @@ test('бонусы из старого бота видны в итогах от�
   assert.equal(leadText(fresh, fmt), '1 приглашённый, у 1 есть оплаты. Бонусов начислено 30 ₽: на реферальном балансе 30 ₽.');
 });
 
+test('перевод на основной баланс виден в итогах и не уменьшает начисленное', () => {
+  const moved = section({ invited_count: 3, money: { invited_paid: 2, earned: rub(72000), withdrawn: rub(25000), transferred: rub(15000), pending: rub(0), balance: rub(32000) } });
+  assert.equal(
+    leadText(moved, fmt),
+    '3 приглашённых, у 2 есть оплаты. Бонусов начислено 720 ₽: выведено 250 ₽, переведено на основной баланс 150 ₽, на реферальном балансе 320 ₽.',
+  );
+  const all = section({ invited_count: 1, money: { invited_paid: 1, earned: rub(9000), withdrawn: rub(0), transferred: rub(9000), pending: rub(0), balance: rub(0) } });
+  assert.equal(leadText(all, fmt), '1 приглашённый, у 1 есть оплаты. Бонусов начислено 90 ₽: переведено на основной баланс 90 ₽.');
+});
+
 test('пустой раздел сжимается, а выключенный модуль без данных прячет раздел', () => {
   assert.equal(emptyText(section({ invited_count: 0 })), 'Пригласившего нет, приглашённых нет.');
   assert.equal(emptyText(section()), null);

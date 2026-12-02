@@ -35,6 +35,7 @@ pub const UNIQUE_FIELDS: &[(&str, Option<&str>)] = &[
     ("referral_codes_code_key", None),
     ("referral_credits_payment_level_key", None),
     ("referral_withdrawals_public_id_key", None),
+    ("referral_transfers_request_key", None),
     ("broadcast_recipients_chat_key", None),
     ("broadcast_images_public_key", None),
     ("broadcast_recipients_email_key", None),

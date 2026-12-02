@@ -78,16 +78,21 @@ export function FriendsCard({ referral, heading, part }: { referral: Referral; h
         {copied === 'site' ? t('Скопировано') : t('Скопировать ссылку')}
       </button>
       <span className="mn-muted small">{t('Пришли по ссылке: {count} · заработано {amount}', { count: referral.invited, amount: money(referral.earned) })}</span>
-      {referral.withdrawals_enabled && referral.balance && referral.balance.minor > 0 ? (
-        <Link to="/app/withdraw" className="mn-btn2 press mn-btn-link">
-          {t('Вывести {amount}', { amount: money(referral.balance) })}
-        </Link>
-      ) : (referral.withdrawals?.length ?? 0) > 0 ? (
-        <Link to="/app/withdraw" className="mn-link press">
-          {t('Заявки на вывод')}
-        </Link>
-      ) : null}
+      <RefMoney referral={referral} />
     </div>
+  );
+}
+
+function RefMoney({ referral }: { referral: Referral }) {
+  const balance = referral.balance && referral.balance.minor > 0 ? referral.balance : null;
+  const history = (referral.withdrawals?.length ?? 0) + (referral.transfers?.length ?? 0);
+  if (!balance && history === 0) {
+    return null;
+  }
+  return (
+    <Link to="/app/withdraw" className="mn-btn2 press mn-btn-link">
+      {balance ? t('Реферальный баланс {amount}', { amount: money(balance) }) : t('Реферальный баланс')}
+    </Link>
   );
 }
 

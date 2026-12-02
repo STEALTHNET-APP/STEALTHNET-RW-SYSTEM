@@ -15,6 +15,7 @@ pub enum Awaiting {
     SupportMessage,
     WithdrawalAmount,
     WithdrawalDetails,
+    TransferAmount,
     GiftCode,
     EmailAddress,
     EmailProof,
@@ -71,6 +72,8 @@ pub struct Session {
     pub topup_minor: Option<i64>,
     #[serde(default)]
     pub withdrawal: Option<WithdrawalDraft>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transfer: Option<String>,
     #[serde(default)]
     pub support_ticket: Option<i64>,
     #[serde(default)]

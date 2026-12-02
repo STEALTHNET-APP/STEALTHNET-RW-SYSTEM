@@ -1839,3 +1839,486 @@ async fn клиентский_api_отдаёт_способы_вывода_и_н
     assert_eq!(me["payout_methods"], serde_json::json!([]));
     db.cleanup().await;
 }
+
+fn transfer_ask(amount: Option<&str>, request_id: Uuid) -> TransferRequest {
+    TransferRequest {
+        amount: amount.map(str::to_string),
+        request_id,
+    }
+}
+
+async fn wallets(store: &Store, client_id: ClientId) -> (i64, i64) {
+    let mut conn = store.conn().await.unwrap();
+    let main = conn
+        .ledger()
+        .balance(client_id, Wallet::Main, Currency::Usd)
+        .await
+        .unwrap();
+    let referral = conn
+        .ledger()
+        .balance(client_id, Wallet::Referral, Currency::Usd)
+        .await
+        .unwrap();
+    (main.minor, referral.minor)
+}
+
+async fn transfer_rows(
+    store: &Store,
+    client_id: ClientId,
+) -> Vec<(String, String, i64, Option<String>)> {
+    let mut conn = store.conn().await.unwrap();
+    sqlx::query_as(
+        "SELECT wallet, kind, delta_minor, comment FROM balance_entries \
+         WHERE client_id = $1 AND kind IN ('referral_transfer_out', 'referral_transfer_in') ORDER BY id",
+    )
+    .bind(client_id.0)
+    .fetch_all(conn.conn())
+    .await
+    .unwrap()
+}
+
+async fn transfer_events(store: &Store, client_id: ClientId) -> Vec<serde_json::Value> {
+    let mut conn = store.conn().await.unwrap();
+    let rows: Vec<sqlx::types::Json<serde_json::Value>> = sqlx::query_scalar(
+        "SELECT payload FROM domain_events WHERE client_id = $1 AND kind = 'balance_changed' \
+         AND payload ->> 'kind' IN ('referral_transfer_out', 'referral_transfer_in') ORDER BY id",
+    )
+    .bind(client_id.0)
+    .fetch_all(conn.conn())
+    .await
+    .unwrap();
+    rows.into_iter().map(|row| row.0).collect()
+}
+
+#[tokio::test]
+async fn перевод_переносит_деньги_на_основной_баланс_один_раз() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    let referrer = client(&db.store).await;
+    move_referral(&db.store, referrer, 1000, "test:transfer:prize").await;
+    let first = Uuid::new_v4();
+
+    let done = transfer_to_balance(&ctx, referrer, &transfer_ask(Some(" 4 "), first))
+        .await
+        .unwrap();
+    assert_eq!(done.transfer.amount, usd(400));
+    assert_eq!((done.balance, done.referral_balance), (usd(400), usd(600)));
+    assert!(!done.repeated);
+    assert_eq!(wallets(&db.store, referrer).await, (400, 600));
+
+    let again = transfer_to_balance(&ctx, referrer, &transfer_ask(Some("5"), first))
+        .await
+        .unwrap();
+    assert!(again.repeated);
+    assert_eq!(again.transfer, done.transfer);
+    assert_eq!(
+        (again.balance, again.referral_balance),
+        (usd(400), usd(600))
+    );
+    assert_eq!(wallets(&db.store, referrer).await, (400, 600));
+
+    let id = done.transfer.id;
+    assert_eq!(
+        transfer_rows(&db.store, referrer).await,
+        vec![
+            (
+                "referral".to_string(),
+                "referral_transfer_out".to_string(),
+                -400,
+                Some(format!("Перевод на основной баланс №{id}")),
+            ),
+            (
+                "main".to_string(),
+                "referral_transfer_in".to_string(),
+                400,
+                Some(format!("Перевод с реферального баланса №{id}")),
+            ),
+        ]
+    );
+    let events = transfer_events(&db.store, referrer).await;
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(events[0]["wallet"], "referral");
+    assert_eq!(events[0]["delta"]["minor"], -400);
+    assert_eq!(events[1]["wallet"], "main");
+    assert_eq!(events[1]["kind"], "referral_transfer_in");
+    assert_eq!(events[1]["delta"]["minor"], 400);
+
+    let second = transfer_to_balance(&ctx, referrer, &transfer_ask(Some("1.5"), Uuid::new_v4()))
+        .await
+        .unwrap();
+    assert_eq!(second.transfer.amount, usd(150));
+    assert_eq!(wallets(&db.store, referrer).await, (550, 450));
+    let overview = overview(&ctx, referrer).await.unwrap();
+    assert_eq!(overview.transferred, usd(550));
+    assert_eq!(overview.balance, usd(450));
+    assert_eq!(
+        overview
+            .transfers
+            .iter()
+            .map(|t| t.amount.minor)
+            .collect::<Vec<_>>(),
+        [150, 400]
+    );
+    assert!(core.notifications().is_empty());
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn без_суммы_переводится_весь_свободный_остаток() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    let referrer = client(&db.store).await;
+    assert!(matches!(
+        transfer_to_balance(&ctx, referrer, &transfer_ask(None, Uuid::new_v4())).await,
+        Err(ReferralError::Rejected(
+            ReferralRejection::NothingToTransfer
+        ))
+    ));
+    move_referral(&db.store, referrer, 700, "test:transfer:all").await;
+    let done = transfer_to_balance(&ctx, referrer, &transfer_ask(Some("  "), Uuid::new_v4()))
+        .await
+        .unwrap();
+    assert_eq!(done.transfer.amount, usd(700));
+    assert_eq!(wallets(&db.store, referrer).await, (700, 0));
+    assert!(matches!(
+        transfer_to_balance(&ctx, referrer, &transfer_ask(None, Uuid::new_v4())).await,
+        Err(ReferralError::Rejected(
+            ReferralRejection::NothingToTransfer
+        ))
+    ));
+    match transfer_to_balance(&ctx, referrer, &transfer_ask(Some("1"), Uuid::new_v4())).await {
+        Err(ReferralError::Rejected(ReferralRejection::NotEnough { balance })) => {
+            assert_eq!(balance, usd(0));
+        }
+        other => panic!("{other:?}"),
+    }
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn деньги_из_заявок_на_вывод_не_переводятся() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    let referrer = client(&db.store).await;
+    move_referral(&db.store, referrer, 1000, "test:transfer:held").await;
+    let request = request_withdrawal(
+        &ctx,
+        referrer,
+        &WithdrawalRequest {
+            amount: "6".into(),
+            method: "sbp".into(),
+            details: "+7 900 123-45-67, Т-Банк".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(request.status, WithdrawalStatus::Pending);
+    match transfer_to_balance(&ctx, referrer, &transfer_ask(Some("5"), Uuid::new_v4())).await {
+        Err(ReferralError::Rejected(ReferralRejection::NotEnough { balance })) => {
+            assert_eq!(balance, usd(400));
+            assert_eq!(
+                ReferralRejection::NotEnough { balance }.message(),
+                "На реферальном балансе $4.00, этого не хватает"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    let stale = {
+        let mut conn = db.store.conn().await.unwrap();
+        let method = PayoutMethod::builtin().remove(0);
+        store::insert_withdrawal(&mut conn, referrer, usd(100), &method, "+7 900 123-45-67")
+            .await
+            .unwrap()
+    };
+    assert_eq!(stale.status, WithdrawalStatus::Holding);
+    match transfer_to_balance(&ctx, referrer, &transfer_ask(Some("4"), Uuid::new_v4())).await {
+        Err(ReferralError::Rejected(ReferralRejection::NotEnough { balance })) => {
+            assert_eq!(balance, usd(300));
+        }
+        other => panic!("{other:?}"),
+    }
+    let done = transfer_to_balance(&ctx, referrer, &transfer_ask(None, Uuid::new_v4()))
+        .await
+        .unwrap();
+    assert_eq!(done.transfer.amount, usd(300));
+    assert_eq!(wallets(&db.store, referrer).await, (300, 100));
+    {
+        let mut conn = db.store.conn().await.unwrap();
+        sqlx::query(
+            "UPDATE referral_withdrawals SET created_at = now() - interval '5 minutes' WHERE id = $1",
+        )
+        .bind(stale.id)
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    }
+    let report = settle(&ctx, 10).await.unwrap();
+    assert_eq!(report.holds, 1);
+    let mut conn = db.store.conn().await.unwrap();
+    assert_eq!(
+        store::withdrawal(&mut conn, stale.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        WithdrawalStatus::Pending
+    );
+    drop(conn);
+    assert_eq!(wallets(&db.store, referrer).await, (300, 0));
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn неверная_сумма_и_заблокированный_клиент_не_переводят() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    let referrer = client(&db.store).await;
+    move_referral(&db.store, referrer, 500, "test:transfer:bad").await;
+    for raw in ["0", "-1", "abc", "1.001", "1e2", "0.00"] {
+        assert!(
+            matches!(
+                transfer_to_balance(&ctx, referrer, &transfer_ask(Some(raw), Uuid::new_v4())).await,
+                Err(ReferralError::Rejected(ReferralRejection::BadAmount))
+            ),
+            "{raw}"
+        );
+    }
+    {
+        let mut conn = db.store.conn().await.unwrap();
+        sqlx::query("UPDATE clients SET status = 'blocked' WHERE id = $1")
+            .bind(referrer.0)
+            .execute(conn.conn())
+            .await
+            .unwrap();
+    }
+    assert!(matches!(
+        transfer_to_balance(&ctx, referrer, &transfer_ask(Some("1"), Uuid::new_v4())).await,
+        Err(ReferralError::Rejected(ReferralRejection::Blocked))
+    ));
+    assert_eq!(wallets(&db.store, referrer).await, (0, 500));
+    assert!(transfer_rows(&db.store, referrer).await.is_empty());
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn одновременные_переводы_не_уводят_баланс_в_минус_и_не_повторяются() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let store = pooled(&db, 12, std::time::Duration::from_secs(10)).await;
+    let ctx = context(&store, &core, Currency::Usd);
+    let referrer = client(&db.store).await;
+    move_referral(&db.store, referrer, 1000, "test:transfer:race").await;
+    let mut handles = Vec::new();
+    for _ in 0..5 {
+        let ctx = ctx.clone();
+        handles.push(tokio::spawn(async move {
+            transfer_to_balance(&ctx, referrer, &transfer_ask(Some("3"), Uuid::new_v4())).await
+        }));
+    }
+    let mut moved = 0;
+    let mut refused = 0;
+    for handle in handles {
+        match handle.await.unwrap() {
+            Ok(done) => {
+                assert!(!done.repeated);
+                moved += 1;
+            }
+            Err(ReferralError::Rejected(ReferralRejection::NotEnough { .. })) => refused += 1,
+            Err(err) => panic!("{err:?}"),
+        }
+    }
+    assert_eq!((moved, refused), (3, 2));
+    assert_eq!(wallets(&db.store, referrer).await, (900, 100));
+
+    let same = Uuid::new_v4();
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let ctx = ctx.clone();
+        handles.push(tokio::spawn(async move {
+            transfer_to_balance(&ctx, referrer, &transfer_ask(Some("1"), same)).await
+        }));
+    }
+    let mut ids = Vec::new();
+    for handle in handles {
+        let done = handle.await.unwrap().unwrap();
+        ids.push(done.transfer.id);
+    }
+    ids.dedup();
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    assert_eq!(wallets(&db.store, referrer).await, (1000, 0));
+    assert_eq!(transfer_rows(&db.store, referrer).await.len(), 8);
+    store.close().await;
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn переводы_видны_в_итогах_и_не_уменьшают_заработанное() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    let referrer = client(&db.store).await;
+    let buyer = client(&db.store).await;
+    invite(&ctx, referrer, buyer).await;
+    let (payment, event) = pay(
+        &db.store,
+        buyer,
+        "heleket",
+        Amount::new(5000, PayCurrency::Usd),
+    )
+    .await;
+    ReferralModule.on_event(&ctx, &event).await.unwrap();
+    assert_eq!(referral_balance(&db.store, referrer).await, usd(1500));
+    transfer_to_balance(&ctx, referrer, &transfer_ask(Some("5"), Uuid::new_v4()))
+        .await
+        .unwrap();
+    {
+        let mut conn = db.store.conn().await.unwrap();
+        let totals = store::totals(&mut conn, Currency::Usd).await.unwrap();
+        assert_eq!(totals.earned, usd(1500));
+        assert_eq!(totals.transferred, usd(500));
+        assert_eq!(totals.balance, usd(1000));
+        let page = store::referrers(&mut conn, Currency::Usd, PageRequest::new(Some(10), None))
+            .await
+            .unwrap();
+        let row = page.items.iter().find(|r| r.client_id == referrer).unwrap();
+        assert_eq!(
+            (row.earned, row.transferred, row.balance),
+            (usd(1500), usd(500), usd(1000))
+        );
+        let card = conn
+            .referrals()
+            .totals(referrer, Currency::Usd)
+            .await
+            .unwrap();
+        assert_eq!((card.earned, card.transferred), (usd(1500), usd(500)));
+        assert_eq!(
+            store::earned(&mut conn, referrer, Currency::Usd)
+                .await
+                .unwrap(),
+            usd(1500)
+        );
+    }
+    let refunded = refund(&db.store, payment, buyer, 5000).await;
+    ReferralModule.on_event(&ctx, &refunded).await.unwrap();
+    assert_eq!(wallets(&db.store, referrer).await, (500, 0));
+    let credit = the_credit(&db.store, payment).await;
+    assert_eq!(
+        (credit.reversal_target_minor, credit.reversed_minor),
+        (1500, 1000)
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn клиентский_api_переводит_на_основной_баланс() {
+    use axum::http::{Request, StatusCode};
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    let registry =
+        std::sync::Arc::new(crate::registry::ModuleRegistry::new(crate::catalog::all()).unwrap());
+    let router = registry.client_router(ctx.clone());
+    let referrer = client(&db.store).await;
+    move_referral(&db.store, referrer, 1000, "test:transfer:api").await;
+    let principal = sn_domain::access::ClientPrincipal {
+        client_id: referrer,
+        channel: sn_domain::access::ClientChannel::Miniapp,
+        full_access: true,
+        session_id: Some(1),
+    };
+    let request_id = Uuid::new_v4().to_string();
+    let body = serde_json::json!({ "amount": "2.5", "request_id": request_id });
+
+    let (status, done) = client_call(
+        &router,
+        Request::post("/referral/transfers"),
+        Some(body.clone()),
+        &principal,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(
+        done["transfer"]["amount"],
+        serde_json::json!({ "minor": 250, "currency": "USD" })
+    );
+    assert_eq!(done["balance"]["minor"], 250);
+    assert_eq!(done["referral_balance"]["minor"], 750);
+    assert_eq!(done["repeated"], false);
+
+    let (status, again) = client_call(
+        &router,
+        Request::post("/referral/transfers"),
+        Some(body),
+        &principal,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(again["repeated"], true);
+    assert_eq!(again["transfer"]["id"], done["transfer"]["id"]);
+
+    let (status, low) = client_call(
+        &router,
+        Request::post("/referral/transfers"),
+        Some(serde_json::json!({ "amount": "100", "request_id": Uuid::new_v4() })),
+        &principal,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(low["error"]["code"], "referral.not_enough");
+
+    let limited = sn_domain::access::ClientPrincipal {
+        full_access: false,
+        ..principal.clone()
+    };
+    let (status, _) = client_call(
+        &router,
+        Request::post("/referral/transfers"),
+        Some(serde_json::json!({ "amount": "1", "request_id": Uuid::new_v4() })),
+        &limited,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (_, me) = client_call(&router, Request::get("/referral/me"), None, &principal).await;
+    assert_eq!(me["transferred"]["minor"], 250);
+    assert_eq!(me["transfers"][0]["amount"]["minor"], 250);
+    assert_eq!(me["balance"]["minor"], 750);
+
+    {
+        let mut conn = db.store.conn().await.unwrap();
+        sqlx::query("UPDATE clients SET status = 'blocked' WHERE id = $1")
+            .bind(referrer.0)
+            .execute(conn.conn())
+            .await
+            .unwrap();
+    }
+    let (status, blocked) = client_call(
+        &router,
+        Request::post("/referral/transfers"),
+        Some(serde_json::json!({ "amount": "1", "request_id": Uuid::new_v4() })),
+        &principal,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(blocked["error"]["code"], "referral.blocked");
+    assert_eq!(wallets(&db.store, referrer).await, (250, 750));
+    db.cleanup().await;
+}

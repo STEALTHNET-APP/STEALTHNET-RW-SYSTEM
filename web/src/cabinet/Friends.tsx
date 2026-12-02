@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError } from '../lib/api';
-import { dateLong, money } from '../lib/format';
+import { dateLong, money, type Money } from '../lib/format';
 import { t } from '../lib/i18n';
 import { levelRows, siteInviteLink } from '../lib/referral';
 import { Card, useCabinet } from './CabinetApp';
-import type { Referral, Withdrawal } from './model';
+import type { PayoutOption, Referral, TransferDone, Withdrawal } from './model';
+import { amountBody, refHistory, requestId, TRANSFER_NOTE, wholeAmount } from './transfers';
 import { firstPayout, payoutDetails, payoutLabel as methodLabel, WITHDRAWAL_STATUS as STATUS } from './withdrawals';
+
+type Status = { text: string; bad: boolean } | null;
 
 function failText(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
@@ -16,16 +19,172 @@ function shareUrl(link: string, brand: string): string {
   return `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`;
 }
 
-export function FriendsPage() {
-  const { site, me } = useCabinet();
-  const [data, setData] = useState<Referral | null | undefined>(undefined);
-  const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState<string | null>(null);
+function StatusLine({ status }: { status: Status }) {
+  if (!status) {
+    return null;
+  }
+  return (
+    <p className={status.bad ? 'cb-error' : 'cb-small cb-muted'} role={status.bad ? 'alert' : 'status'}>
+      {status.text}
+    </p>
+  );
+}
+
+function TransferForm({ balance, onDone }: { balance: Money; onDone: (text: string) => Promise<void> }) {
+  const [amount, setAmount] = useState('');
+  const [key, setKey] = useState(requestId);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<Status>(null);
+
+  const submit = async () => {
+    if (busy) {
+      return;
+    }
+    if (!amount.trim()) {
+      setStatus({ text: t('Укажите сумму'), bad: true });
+      return;
+    }
+    setBusy(true);
+    setStatus(null);
+    try {
+      const done = await api<TransferDone>('/api/client/m/referral/transfers', { method: 'POST', body: { amount: amountBody(amount), request_id: key } });
+      setAmount('');
+      setKey(requestId());
+      await onDone(t('Готово: {amount} на основном балансе, теперь там {balance}.', { amount: money(done.transfer.amount), balance: money(done.balance) }));
+    } catch (err) {
+      setStatus({ text: failText(err, t('Перевод не прошёл')), bad: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <p className="cb-small cb-muted">{t(TRANSFER_NOTE)}</p>
+      <label className="cb-field">
+        {t('Сумма')}
+        <span className="cb-wamount">
+          <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" disabled={busy} />
+          <button type="button" className="cb-text" onClick={() => setAmount(wholeAmount(balance))} disabled={busy || balance.minor <= 0}>
+            {t('Всё')}
+          </button>
+        </span>
+      </label>
+      <StatusLine status={status} />
+      <div className="cb-btns">
+        <button type="button" className="cb-main" onClick={() => void submit()} disabled={busy}>
+          {busy ? t('Переводим…') : t('Перевести на баланс')}
+        </button>
+      </div>
+    </>
+  );
+}
+
+function WithdrawForm({ balance, methods, onDone }: { balance: Money; methods: PayoutOption[]; onDone: (text: string) => Promise<void> }) {
+  const { me } = useCabinet();
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('');
   const [details, setDetails] = useState('');
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState<{ text: string; bad: boolean } | null>(null);
+  const [status, setStatus] = useState<Status>(null);
+  const chosen = methods.find((m) => m.id === method) ?? methods.find((m) => m.id === firstPayout(methods, me.currency)) ?? null;
+
+  const submit = async () => {
+    if (busy) {
+      return;
+    }
+    if (!chosen) {
+      setStatus({ text: t('Выберите, куда вывести'), bad: true });
+      return;
+    }
+    if (!amount.trim() || !details.trim()) {
+      setStatus({ text: t('Укажите сумму и реквизиты'), bad: true });
+      return;
+    }
+    setBusy(true);
+    setStatus(null);
+    try {
+      await api('/api/client/m/referral/withdrawals', { method: 'POST', body: { amount: amountBody(amount), method: chosen.id, details: details.trim() } });
+      setAmount('');
+      setDetails('');
+      await onDone(t('Заявка отправлена. Деньги придут после проверки, статус виден ниже.'));
+    } catch (err) {
+      setStatus({ text: failText(err, t('Заявка не отправилась')), bad: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      {chosen?.min ? <p className="cb-small cb-muted">{t('От {amount}. Заявку проверяют вручную, обычно за день-два.', { amount: money(chosen.min) })}</p> : null}
+      <label className="cb-field">
+        {t('Сумма')}
+        <span className="cb-wamount">
+          <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" disabled={busy} />
+          <button type="button" className="cb-text" onClick={() => setAmount(wholeAmount(balance))} disabled={busy || balance.minor <= 0}>
+            {t('Всё')}
+          </button>
+        </span>
+      </label>
+      <span className="cb-field">
+        {t('Куда')}
+        <span role="group" aria-label={t('Способ вывода')} className="cb-seg cb-seg-wrap">
+          {methods.map((m) => (
+            <button key={m.id} type="button" aria-pressed={chosen?.id === m.id} onClick={() => setMethod(m.id)} disabled={busy}>
+              {m.title}
+            </button>
+          ))}
+        </span>
+      </span>
+      <label className="cb-field">
+        {t('Реквизиты')}
+        <input value={details} onChange={(e) => setDetails(e.target.value)} placeholder={chosen?.hint ?? ''} maxLength={200} disabled={busy} />
+      </label>
+      <StatusLine status={status} />
+      <div className="cb-btns">
+        <button type="button" className="cb-main" onClick={() => void submit()} disabled={busy}>
+          {busy ? t('Отправляем…') : t('Отправить заявку')}
+        </button>
+      </div>
+    </>
+  );
+}
+
+function MoneyCard({ balance, methods, canWithdraw, onDone }: { balance: Money; methods: PayoutOption[]; canWithdraw: boolean; onDone: (text: string) => Promise<void> }) {
+  const [mode, setMode] = useState<'transfer' | 'withdraw'>('transfer');
+  if (balance.minor <= 0) {
+    return null;
+  }
+  const shown = canWithdraw ? mode : 'transfer';
+  return (
+    <Card className="cb-withdraw" label={t('Реферальный баланс')}>
+      <div className="cb-rbal">
+        <h2 className="cb-h2">{t('Реферальный баланс')}</h2>
+        <strong className="num">{money(balance)}</strong>
+      </div>
+      {canWithdraw ? (
+        <span role="group" aria-label={t('Что сделать с деньгами')} className="cb-seg">
+          <button type="button" aria-pressed={shown === 'transfer'} onClick={() => setMode('transfer')}>
+            {t('На основной баланс')}
+          </button>
+          <button type="button" aria-pressed={shown === 'withdraw'} onClick={() => setMode('withdraw')}>
+            {t('Вывести')}
+          </button>
+        </span>
+      ) : null}
+      {shown === 'transfer' ? <TransferForm balance={balance} onDone={onDone} /> : <WithdrawForm balance={balance} methods={methods} onDone={onDone} />}
+    </Card>
+  );
+}
+
+export function FriendsPage() {
+  const { site, me, reload } = useCabinet();
+  const [data, setData] = useState<Referral | null | undefined>(undefined);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -44,6 +203,14 @@ export function FriendsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const refresh = useCallback(
+    async (text: string) => {
+      setNotice(text);
+      await Promise.all([load(), reload().catch(() => undefined)]);
+    },
+    [load, reload],
+  );
 
   const copy = async (text: string, key: string) => {
     try {
@@ -82,36 +249,9 @@ export function FriendsPage() {
   const siteLink = siteInviteLink(data.code);
   const balance = data.balance ?? me.referral_balance;
   const methods = data.payout_methods ?? [];
-  const chosen = methods.find((m) => m.id === method) ?? methods.find((m) => m.id === firstPayout(methods, me.currency)) ?? null;
   const canWithdraw = data.withdrawals_enabled === true && methods.length > 0;
-  const withdrawals = data.withdrawals ?? [];
-
-  const submit = async () => {
-    if (busy) {
-      return;
-    }
-    if (!chosen) {
-      setStatus({ text: t('Выберите, куда вывести'), bad: true });
-      return;
-    }
-    if (!amount.trim() || !details.trim()) {
-      setStatus({ text: t('Укажите сумму и реквизиты'), bad: true });
-      return;
-    }
-    setBusy(true);
-    setStatus(null);
-    try {
-      await api('/api/client/m/referral/withdrawals', { method: 'POST', body: { amount: amount.trim().replace(',', '.'), method: chosen.id, details: details.trim() } });
-      setAmount('');
-      setDetails('');
-      setStatus({ text: t('Заявка отправлена. Деньги придут после проверки, статус виден ниже.'), bad: false });
-      await load();
-    } catch (err) {
-      setStatus({ text: failText(err, t('Заявка не отправилась')), bad: true });
-    } finally {
-      setBusy(false);
-    }
-  };
+  const history = refHistory(data);
+  const transferred = data.transferred && data.transferred.minor > 0 ? data.transferred : null;
 
   const cancel = async (item: Withdrawal) => {
     setBusy(true);
@@ -189,62 +329,44 @@ export function FriendsPage() {
             <dd className="num">{money(data.earned)}</dd>
           </div>
           <div>
-            <dt>{t('Можно вывести')}</dt>
+            <dt>{t('На реферальном балансе')}</dt>
             <dd className="num">{money(balance)}</dd>
           </div>
         </dl>
+        {transferred ? <p className="cb-small cb-muted">{t('Переведено на основной баланс: {amount}', { amount: money(transferred) })}</p> : null}
       </Card>
 
-      {canWithdraw && balance.minor > 0 ? (
-        <Card className="cb-withdraw" label={t('Вывод')}>
-          <h2 className="cb-h2">{t('Вывести заработанное')}</h2>
-          {chosen?.min ? <p className="cb-small cb-muted">{t('От {amount}. Заявку проверяют вручную, обычно за день-два.', { amount: money(chosen.min) })}</p> : null}
-          <label className="cb-field">
-            {t('Сумма')}
-            <span className="cb-wamount">
-              <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" disabled={busy} />
-              <button type="button" className="cb-text" onClick={() => setAmount(String(balance.minor / 100))} disabled={busy || balance.minor <= 0}>
-                {t('Всё')}
-              </button>
-            </span>
-          </label>
-          <span className="cb-field">
-            {t('Куда')}
-            <span role="group" aria-label={t('Способ вывода')} className="cb-seg cb-seg-wrap">
-              {methods.map((m) => (
-                <button key={m.id} type="button" aria-pressed={chosen?.id === m.id} onClick={() => setMethod(m.id)} disabled={busy}>
-                  {m.title}
-                </button>
-              ))}
-            </span>
-          </span>
-          <label className="cb-field">
-            {t('Реквизиты')}
-            <input value={details} onChange={(e) => setDetails(e.target.value)} placeholder={chosen?.hint ?? ''} maxLength={200} disabled={busy} />
-          </label>
-          {status ? (
-            <p className={status.bad ? 'cb-error' : 'cb-small cb-muted'} role={status.bad ? 'alert' : 'status'}>
-              {status.text}
-            </p>
-          ) : null}
-          <div className="cb-btns">
-            <button type="button" className="cb-main" onClick={() => void submit()} disabled={busy}>
-              {busy ? t('Отправляем…') : t('Отправить заявку')}
-            </button>
-          </div>
-        </Card>
-      ) : balance.minor > 0 ? (
-        <p className="cb-small cb-muted">{t('Вывод заработанного сейчас не принимается.')}</p>
+      <MoneyCard balance={balance} methods={methods} canWithdraw={canWithdraw} onDone={refresh} />
+      {notice ? (
+        <p className="cb-small cb-muted" role="status">
+          {notice}
+        </p>
       ) : null}
 
-      {withdrawals.length > 0 ? (
-        <Card className="cb-paylist" label={t('Заявки на вывод')}>
+      {history.length > 0 ? (
+        <Card className="cb-paylist" label={t('История')}>
+          <h2 className="cb-h2 cb-refhist-h">{t('История')}</h2>
           <ul className="cb-payrows">
-            {withdrawals.map((w) => {
+            {history.map((item) => {
+              if (item.kind === 'transfer') {
+                return (
+                  <li key={`t${item.transfer.id}`} className="cb-payrow">
+                    <span className="cb-payrow-main">
+                      <strong>{t('На основной баланс')}</strong>
+                      <span className="cb-small cb-muted">{dateLong(item.transfer.created_at, true)}</span>
+                    </span>
+                    <span className="cb-payrow-side">
+                      <strong className="num">{money(item.transfer.amount)}</strong>
+                      <span className="cb-small cb-status ok">{t('Переведено')}</span>
+                    </span>
+                  </li>
+                );
+              }
+              const w = item.withdrawal;
               const st = STATUS[w.status];
               const open = w.status === 'holding' || w.status === 'pending';
               return (
-                <li key={w.id} className="cb-payrow">
+                <li key={`w${w.id}`} className="cb-payrow">
                   <span className="cb-payrow-main">
                     <strong>
                       {methodLabel(w)} · {payoutDetails(w.details)}

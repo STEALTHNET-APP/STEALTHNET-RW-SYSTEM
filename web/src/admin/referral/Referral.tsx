@@ -440,6 +440,9 @@ function ReferralDesk() {
               <span role="columnheader" className="pr-right">
                 Выплачено
               </span>
+              <span role="columnheader" className="pr-right" title="Переведено на основной баланс">
+                Переведено
+              </span>
               <span role="columnheader" className="pr-right">
                 На балансе
               </span>
@@ -462,6 +465,9 @@ function ReferralDesk() {
                     </span>
                     <span role="cell" className={r.paid_out.minor ? 'pr-cell pr-right num' : 'pr-cell pr-right num muted'}>
                       {money(r.paid_out)}
+                    </span>
+                    <span role="cell" className={r.transferred?.minor ? 'pr-cell pr-right num' : 'pr-cell pr-right num muted'}>
+                      {money(r.transferred ?? { minor: 0, currency: r.balance.currency })}
                     </span>
                     <span role="cell" className={r.balance.minor ? 'pr-cell pr-right num' : 'pr-cell pr-right num muted'}>
                       {money(r.balance)}

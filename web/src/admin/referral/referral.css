@@ -35,7 +35,7 @@
 }
 
 .rf-rrow {
-  grid-template-columns: minmax(200px, 1.8fr) 100px 120px 120px 120px 170px;
+  grid-template-columns: minmax(200px, 1.8fr) 100px 120px 120px 120px 120px 170px;
 }
 
 .rf-who {
@@ -324,7 +324,7 @@
   }
 
   .rf-rrow {
-    grid-template-columns: minmax(150px, 1.8fr) repeat(4, minmax(70px, 0.8fr)) minmax(120px, 1.1fr);
+    grid-template-columns: minmax(150px, 1.8fr) repeat(5, minmax(70px, 0.8fr)) minmax(120px, 1.1fr);
   }
 }
 
@@ -333,7 +333,8 @@
     grid-template-columns: minmax(140px, 1.8fr) repeat(3, minmax(64px, 0.8fr)) minmax(110px, 1.1fr);
   }
 
-  .rf-rrow > :nth-child(4) {
+  .rf-rrow > :nth-child(4),
+  .rf-rrow > :nth-child(5) {
     display: none;
   }
 }

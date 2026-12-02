@@ -10,6 +10,7 @@ use sn_domain::client::{Client, Locale};
 use sn_domain::ids::{SubscriptionId, TicketId};
 use sn_domain::lang;
 use sn_domain::ledger::Wallet;
+use sn_domain::module::ModuleId;
 use sn_domain::money::{Currency, Money, PayCurrency, parse_units};
 use sn_domain::pricing::{BonusTerms, topup_presets, topup_quote};
 use sn_domain::settings::{TRIAL_NAME_MAX, TrialVariant};
@@ -614,10 +615,13 @@ pub async fn balance(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
             &[("amount", Text(&text::money(referral)))],
         ));
     }
+    let transfer = (referral.minor > 0 && services.modules().is_enabled(ModuleId::Referral))
+        .then(|| ui::button(c, "bal.btn.transfer", &[], "ref:t"))
+        .flatten();
     if !services.payments().balance_enabled() {
         lines.add(ui::text(c, "bal.off_note", &[]));
         return Ok(Screen::new(lines.text())
-            .keyboard(Keyboard::new().push(ui::menu(c)))
+            .keyboard(Keyboard::new().push(transfer).push(ui::menu(c)))
             .section(Section::Balance));
     }
     lines.add(ui::text(c, "bal.note", &[]));
@@ -637,6 +641,7 @@ pub async fn balance(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
             Keyboard::new()
                 .grid(buttons, 2)
                 .push(ui::button(c, "bal.btn.custom", &[], "topx"))
+                .push(transfer)
                 .push(ui::menu(c)),
         )
         .section(Section::Balance))

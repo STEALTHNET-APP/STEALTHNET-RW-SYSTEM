@@ -1,9 +1,13 @@
 use super::store::{self, AdminWithdrawal, Referrer, Totals, Withdrawal, WithdrawalFilter};
-use super::{Decision, LEVELS, PayoutOption, ReferralError, ReferralOverview, WithdrawalRequest};
+use super::{
+    Decision, LEVELS, PayoutOption, ReferralError, ReferralOverview, ReferralRejection,
+    TransferDone, TransferRequest, WithdrawalRequest,
+};
 use crate::catalog::installation_currency;
 use crate::catalog::web::{Admin, Customer, WebError};
 use crate::context::ModuleContext;
 use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
@@ -17,6 +21,9 @@ use sn_store::Db;
 impl From<ReferralError> for WebError {
     fn from(err: ReferralError) -> Self {
         match err {
+            ReferralError::Rejected(rejection @ ReferralRejection::Blocked) => {
+                WebError::new(StatusCode::FORBIDDEN, rejection.code(), rejection.message())
+            }
             ReferralError::Rejected(rejection) => {
                 WebError::rejected(rejection.code(), rejection.message())
             }
@@ -41,6 +48,7 @@ pub fn client(ctx: ModuleContext) -> Router {
         .route("/me", get(me))
         .route("/withdrawals", post(request_withdrawal))
         .route("/withdrawals/{id}/cancel", post(cancel))
+        .route("/transfers", post(transfer))
         .with_state(ctx)
 }
 
@@ -150,6 +158,7 @@ struct ClientStats {
     referrer_id: Option<ClientId>,
     invited: u32,
     earned: Money,
+    transferred: Money,
     balance: Money,
 }
 
@@ -168,6 +177,7 @@ async fn client_stats(
         referrer_id: store::referrer_of(&mut conn, client_id).await?,
         invited: store::invited_count(&mut conn, client_id).await?,
         earned: store::earned(&mut conn, client_id, currency).await?,
+        transferred: store::transferred(&mut conn, client_id, currency).await?,
         balance: conn
             .ledger()
             .balance(client_id, Wallet::Referral, currency)
@@ -228,5 +238,16 @@ async fn cancel(
     customer.require_full()?;
     Ok(Json(
         super::cancel_withdrawal(&ctx, customer.0.client_id, id).await?,
+    ))
+}
+
+async fn transfer(
+    State(ctx): State<ModuleContext>,
+    customer: Customer,
+    Json(body): Json<TransferRequest>,
+) -> Result<Json<TransferDone>, WebError> {
+    customer.require_full()?;
+    Ok(Json(
+        super::transfer_to_balance(&ctx, customer.0.client_id, &body).await?,
     ))
 }

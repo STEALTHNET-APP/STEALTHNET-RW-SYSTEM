@@ -234,7 +234,9 @@ pub fn default(key: &str) -> Option<&'static str> {
         "pay.btn.write_support" => "Contact support",
         "pay.btn.support_bot" => "Support in the bot",
         "bal.amount" => "Balance: <b>{amount}</b>",
-        "bal.referral" => "Referral balance: {amount} (withdraw it under “Invite a friend”)",
+        "bal.referral" => {
+            "Referral balance: {amount} (move it here or withdraw it under “Invite a friend”)"
+        }
         "bal.note" => {
             "The balance covers the whole amount at once and can't be combined with a card."
         }
@@ -243,6 +245,7 @@ pub fn default(key: &str) -> Option<&'static str> {
         }
         "bal.btn.preset" => "+{amount}",
         "bal.btn.custom" => "Other amount",
+        "bal.btn.transfer" => "Move from referral balance",
         "bal.bad_amount" => "{error} Enter a different amount.",
         "bal.no_methods" => "Top-ups are unavailable: no payment system is connected.",
         "bal.choose_method" => "Top-up of {amount}. Choose a payment method:",
@@ -282,8 +285,10 @@ pub fn default(key: &str) -> Option<&'static str> {
         "ref.invited" => "\nInvited: {count}",
         "ref.earned" => "Earned: {amount}",
         "ref.balance" => "Referral balance: {amount}",
+        "ref.transferred" => "Moved to main balance: {amount}",
         "ref.withdrawal" => "Request #{id} for {amount}: {status}",
         "ref.btn.cancel_withdrawal" => "Cancel request #{id}",
+        "ref.btn.transfer" => "Move to main balance",
         "ref.btn.withdraw" => "Withdraw money",
         "ref.btn.share" => "Share the link",
         "ref.how" => "How would you like to get the money?",
@@ -295,6 +300,13 @@ pub fn default(key: &str) -> Option<&'static str> {
             "Request #{id} for {amount} accepted. The amount is taken from your referral balance and comes back if the request is declined."
         }
         "ref.btn.retry" => "Try again",
+        "ref.transfer_amount" => {
+            "How much should go to your main balance? Available: {amount}.\nYou can pay for a subscription from the main balance. Money moved there can't be withdrawn.\n\nType an amount or tap the button."
+        }
+        "ref.btn.transfer_all" => "Move all — {amount}",
+        "ref.transfer_done" => {
+            "Done: {amount} is on your main balance. You now have {balance} there to pay for a subscription."
+        }
         "contest.list" => "<b>Giveaways</b>\nChoose one:",
         "contest.none" => "No giveaways right now. The bot will message you when a new one starts.",
         "contest.title" => "<b>{title}</b>",

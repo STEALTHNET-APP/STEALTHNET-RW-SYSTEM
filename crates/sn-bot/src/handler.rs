@@ -667,6 +667,7 @@ async fn input(
         Awaiting::SupportMessage => account::support_entered(turn, client, text).await,
         Awaiting::WithdrawalAmount => extras::withdrawal_amount(turn, client, text).await,
         Awaiting::WithdrawalDetails => extras::withdrawal_details(turn, client, text).await,
+        Awaiting::TransferAmount => extras::transfer_amount(turn, client, text).await,
         Awaiting::GiftCode => gifts::code_entered(turn, client, text).await,
         Awaiting::EmailAddress => email::address_entered(turn, client, text).await,
         Awaiting::EmailProof => email::proof_entered(turn, client, text).await,

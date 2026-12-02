@@ -22,11 +22,13 @@ use sn_modules::catalog::options::{
 };
 use sn_modules::catalog::promo::{self, PromoError, PromoRejection, Purpose};
 use sn_modules::catalog::referral::{
-    self, PayoutOption, ReferralError, ReferralRejection, WithdrawalRequest, WithdrawalStatus,
+    self, PayoutOption, ReferralError, ReferralRejection, TransferRequest, WithdrawalRequest,
+    WithdrawalStatus,
 };
 use sn_payments::Unavailable;
 use sn_services::ServiceError;
 use sn_services::checkout::{Channel, CheckoutResult, ItemCheckoutRequest, ItemRequest};
+use uuid::Uuid;
 
 fn module_error(err: ModuleError) -> String {
     text::user_error(&ServiceError::Module(err))
@@ -228,6 +230,13 @@ async fn referral_screen(turn: &mut Turn<'_>, client: &Client) -> Result<Screen,
         "ref.balance",
         &[("amount", Text(&text::money(overview.balance)))],
     ));
+    if overview.transferred.minor > 0 {
+        lines.add(ui::text(
+            c,
+            "ref.transferred",
+            &[("amount", Text(&text::money(overview.transferred)))],
+        ));
+    }
     let mut keyboard = Keyboard::new();
     let pending: Vec<_> = overview
         .withdrawals
@@ -262,6 +271,9 @@ async fn referral_screen(turn: &mut Turn<'_>, client: &Client) -> Result<Screen,
                 ));
             }
         }
+    }
+    if overview.balance.minor > 0 {
+        keyboard = keyboard.push(ui::button(c, "ref.btn.transfer", &[], "ref:t"));
     }
     if overview.withdrawals_enabled && overview.balance.minor > 0 {
         keyboard = keyboard.push(ui::button(c, "ref.btn.withdraw", &[], "ref:w"));
@@ -353,7 +365,103 @@ pub async fn referral_action(
                 Err(err) => Ok(Screen::notice(referral_error(err))),
             }
         }
+        "t" => transfer_prompt(turn, client).await,
+        "ta" => match Uuid::try_parse(arg) {
+            Ok(request_id) => make_transfer(turn, client, None, request_id).await,
+            Err(_) => referral_screen(turn, client).await,
+        },
         _ => referral_screen(turn, client).await,
+    }
+}
+
+async fn transfer_prompt(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> {
+    let ctx = turn.services().module_context();
+    let overview = referral::overview(&ctx, client.id).await?;
+    if overview.balance.minor <= 0 {
+        return Ok(
+            Screen::notice(ReferralRejection::NothingToTransfer.message())
+                .section(Section::Referral),
+        );
+    }
+    let key = Uuid::new_v4().simple().to_string();
+    turn.session.transfer = Some(key.clone());
+    turn.session.wait_for(Awaiting::TransferAmount);
+    let content = turn.content();
+    let c = &*content;
+    let amount = text::money(overview.balance);
+    Ok(Screen::new(ui::text(
+        c,
+        "ref.transfer_amount",
+        &[("amount", Text(&amount))],
+    ))
+    .keyboard(
+        Keyboard::new()
+            .push(ui::button(
+                c,
+                "ref.btn.transfer_all",
+                &[("amount", Text(&amount))],
+                format!("ref:ta:{key}"),
+            ))
+            .push(ui::cancel(c, format!("x:{}", referral::BOT_ENTRY))),
+    )
+    .section(Section::Referral))
+}
+
+fn typed_amount(raw: &str) -> String {
+    raw.trim()
+        .trim_start_matches('$')
+        .trim_end_matches(['$', '₽'])
+        .replace(',', ".")
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '\u{a0}')
+        .collect()
+}
+
+pub async fn transfer_amount(
+    turn: &mut Turn<'_>,
+    client: &Client,
+    raw: &str,
+) -> Result<Screen, BotError> {
+    let request_id = turn
+        .session
+        .transfer
+        .take()
+        .and_then(|key| Uuid::try_parse(&key).ok())
+        .unwrap_or_else(Uuid::new_v4);
+    make_transfer(turn, client, Some(typed_amount(raw)), request_id).await
+}
+
+async fn make_transfer(
+    turn: &mut Turn<'_>,
+    client: &Client,
+    amount: Option<String>,
+    request_id: Uuid,
+) -> Result<Screen, BotError> {
+    let ctx = turn.services().module_context();
+    let done =
+        referral::transfer_to_balance(&ctx, client.id, &TransferRequest { amount, request_id })
+            .await;
+    turn.session.transfer = None;
+    let content = turn.content();
+    let c = &*content;
+    match done {
+        Ok(done) => Ok(Screen::new(ui::text(
+            c,
+            "ref.transfer_done",
+            &[
+                ("amount", Text(&text::money(done.transfer.amount))),
+                ("balance", Text(&text::money(done.balance))),
+            ],
+        ))
+        .keyboard(back_to_referral(turn, "common.btn.back").push(ui::menu(c)))
+        .section(Section::Referral)),
+        Err(err) => Ok(Screen::new(referral_error(err))
+            .keyboard(
+                Keyboard::new()
+                    .push(ui::button(c, "ref.btn.retry", &[], "ref:t"))
+                    .push(ui::menu(c)),
+            )
+            .section(Section::Referral)),
     }
 }
 
@@ -407,14 +515,7 @@ pub async fn withdrawal_amount(
             ReferralRejection::MethodUnavailable.message(),
         ));
     };
-    let amount = raw
-        .trim()
-        .trim_start_matches('$')
-        .trim_end_matches(['$', '₽'])
-        .replace(',', ".")
-        .chars()
-        .filter(|c| !c.is_whitespace() && *c != '\u{a0}')
-        .collect::<String>();
+    let amount = typed_amount(raw);
     turn.session.withdrawal = Some(WithdrawalDraft {
         method: Some(method.id),
         amount: Some(amount),

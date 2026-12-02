@@ -287,6 +287,8 @@ export function demoOf(site: Site, lang: Lang, state: PreviewState): Demo {
     withdrawals_enabled: true,
     payout_methods: [{ id: 'card', title: names.card, hint: '', min: null }],
     withdrawals: [],
+    transferred: sum(120, 15_000),
+    transfers: [{ id: 1, amount: sum(120, 15_000), created_at: ago(6 * DAY) }],
   };
   const gifts: GiftOffers = {
     offers: catalog.tariffs.map((item) => ({ tariff: { id: item.tariff.id, category_id: 1, name: item.tariff.name, description: item.tariff.description }, periods: item.periods })),

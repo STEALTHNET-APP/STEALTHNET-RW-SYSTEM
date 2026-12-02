@@ -70,6 +70,7 @@ pub struct ReferralTotals {
     pub earned: Money,
     pub imported: Money,
     pub withdrawn: Money,
+    pub transferred: Money,
     pub pending: Money,
 }
 
@@ -80,6 +81,7 @@ struct TotalsRow {
     earned: i64,
     imported: i64,
     withdrawn: i64,
+    transferred: i64,
     pending: i64,
 }
 
@@ -208,6 +210,8 @@ impl<'c> ReferralsRepo<'c> {
                  WHERE g.referrer_id = $1 AND g.currency = $2), 0)::bigint AS imported, \
              COALESCE((SELECT sum(w.amount_minor) FROM referral_withdrawals w \
                  WHERE w.client_id = $1 AND w.currency = $2 AND w.status = 'paid'), 0)::bigint AS withdrawn, \
+             COALESCE((SELECT sum(t.amount_minor) FROM referral_transfers t \
+                 WHERE t.client_id = $1 AND t.currency = $2), 0)::bigint AS transferred, \
              COALESCE((SELECT sum(w.amount_minor) FROM referral_withdrawals w \
                  WHERE w.client_id = $1 AND w.currency = $2 AND w.status IN ('holding', 'pending')), 0)::bigint AS pending"
         ))
@@ -221,6 +225,7 @@ impl<'c> ReferralsRepo<'c> {
             earned: Money::new(row.earned, currency),
             imported: Money::new(row.imported, currency),
             withdrawn: Money::new(row.withdrawn, currency),
+            transferred: Money::new(row.transferred, currency),
             pending: Money::new(row.pending, currency),
         })
     }

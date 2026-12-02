@@ -197,3 +197,99 @@ async fn экран_приглашения_называет_второй_и_тр
     );
     db.cleanup().await;
 }
+
+async fn wallet(services: &Services, client: ClientId, wallet: Wallet) -> i64 {
+    let mut conn = services.store().conn().await.unwrap();
+    conn.ledger()
+        .balance(client, wallet, Currency::Usd)
+        .await
+        .unwrap()
+        .minor
+}
+
+#[tokio::test]
+async fn перевод_с_реферального_баланса_на_основной_из_бота() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    handle_update(&ctx, text_update(1, 751, "/start")).await;
+    let client = client_of(&services, 751).await.unwrap();
+
+    handle_update(&ctx, callback_update(2, 751, "x:referral")).await;
+    assert!(!last_buttons(&server).await.contains(&"ref:t".to_string()));
+    handle_update(&ctx, callback_update(3, 751, "ref:t")).await;
+    assert!(
+        last_text(&server)
+            .await
+            .contains("Переводить нечего: реферальный баланс пуст")
+    );
+
+    referral_money(&services, client.id, 1000).await;
+    handle_update(&ctx, callback_update(4, 751, "bal")).await;
+    let text = last_text(&server).await;
+    assert!(
+        text.contains("Реферальный баланс: $10.00 (его можно перевести сюда или вывести"),
+        "{text}"
+    );
+    assert!(last_buttons(&server).await.contains(&"ref:t".to_string()));
+
+    handle_update(&ctx, callback_update(5, 751, "x:referral")).await;
+    let buttons = last_buttons(&server).await;
+    let transfer_at = buttons.iter().position(|b| b == "ref:t").unwrap();
+    let withdraw_at = buttons.iter().position(|b| b == "ref:w").unwrap();
+    assert!(transfer_at < withdraw_at, "{buttons:?}");
+
+    handle_update(&ctx, callback_update(6, 751, "ref:t")).await;
+    let text = last_text(&server).await;
+    assert!(
+        text.contains("Сколько перевести на основной баланс? Свободно $10.00."),
+        "{text}"
+    );
+    let first_all = last_buttons(&server).await[0].clone();
+    assert!(first_all.starts_with("ref:ta:"), "{first_all}");
+    assert_eq!(last_labels(&server).await[0], "Перевести всё — $10.00");
+
+    handle_update(&ctx, text_update(7, 751, " 3,5$ ")).await;
+    let text = last_text(&server).await;
+    assert!(
+        text.contains("Готово: $3.50 на основном балансе. Теперь там $3.50"),
+        "{text}"
+    );
+    assert_eq!(wallet(&services, client.id, Wallet::Main).await, 350);
+    assert_eq!(wallet(&services, client.id, Wallet::Referral).await, 650);
+
+    handle_update(&ctx, callback_update(8, 751, &first_all)).await;
+    assert!(last_text(&server).await.contains("Готово: $3.50"));
+    assert_eq!(wallet(&services, client.id, Wallet::Main).await, 350);
+
+    handle_update(&ctx, callback_update(9, 751, "ref:t")).await;
+    handle_update(&ctx, text_update(10, 751, "100")).await;
+    let text = last_text(&server).await;
+    assert!(
+        text.contains("На реферальном балансе $6.50, этого не хватает"),
+        "{text}"
+    );
+    assert!(last_buttons(&server).await.contains(&"ref:t".to_string()));
+
+    handle_update(&ctx, callback_update(11, 751, "ref:t")).await;
+    let second_all = last_buttons(&server).await[0].clone();
+    assert_ne!(second_all, first_all);
+    handle_update(&ctx, callback_update(12, 751, &second_all)).await;
+    handle_update(&ctx, callback_update(13, 751, &second_all)).await;
+    let text = last_text(&server).await;
+    assert!(
+        text.contains("Готово: $6.50 на основном балансе. Теперь там $10.00"),
+        "{text}"
+    );
+    assert_eq!(wallet(&services, client.id, Wallet::Main).await, 1000);
+    assert_eq!(wallet(&services, client.id, Wallet::Referral).await, 0);
+
+    handle_update(&ctx, callback_update(14, 751, "x:referral")).await;
+    let text = last_text(&server).await;
+    assert!(
+        text.contains("Переведено на основной баланс: $10.00"),
+        "{text}"
+    );
+    assert!(!last_buttons(&server).await.contains(&"ref:t".to_string()));
+    db.cleanup().await;
+}

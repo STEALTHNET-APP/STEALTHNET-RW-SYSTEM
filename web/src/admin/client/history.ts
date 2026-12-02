@@ -267,6 +267,9 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
           const delta = event.delta as Money | undefined;
           const plus = (delta?.minor ?? 0) >= 0;
           const kind = String(event.kind);
+          if (kind === 'referral_transfer_out' || kind === 'referral_transfer_in') {
+            return { ...base, what: 'Перевод на основной баланс', note: 'С реферального баланса', sum: delta ? money({ ...delta, minor: Math.abs(delta.minor) }) : '' };
+          }
           const sum = delta ? `${plus ? '+' : ''}${kind.startsWith('topup_bonus') ? moneyExact(delta) : money(delta)}` : '';
           const what =
             kind === 'admin_adjust'

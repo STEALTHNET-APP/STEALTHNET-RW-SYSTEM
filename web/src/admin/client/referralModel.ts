@@ -28,7 +28,7 @@ export type InvitedRow = {
   bonus?: Money;
 };
 
-export type ReferralMoney = { invited_paid: number; earned: Money; imported?: Money; withdrawn: Money; pending: Money; balance: Money };
+export type ReferralMoney = { invited_paid: number; earned: Money; imported?: Money; withdrawn: Money; transferred?: Money; pending: Money; balance: Money };
 
 export type InvitedPage = { items: InvitedRow[]; next: number | null };
 
@@ -168,6 +168,9 @@ export function leadText(section: ReferralSection, fmt: Fmt): string {
   const tail: string[] = [];
   if (money.withdrawn.minor > 0) {
     tail.push(`выведено ${fmt.money(money.withdrawn)}`);
+  }
+  if (money.transferred && money.transferred.minor > 0) {
+    tail.push(`переведено на основной баланс ${fmt.money(money.transferred)}`);
   }
   if (money.pending.minor > 0) {
     tail.push(`ждёт выплаты ${fmt.money(money.pending)}`);

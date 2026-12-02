@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sn_domain::client::Locale;
 use sn_domain::events::DomainEvent;
 use sn_domain::ids::{AdminId, ClientId, PaymentId};
-use sn_domain::ledger::{LedgerKind, Wallet};
+use sn_domain::ledger::{LedgerKind, NewLedgerEntry, Wallet};
 use sn_domain::module::ModuleId;
 use sn_domain::money::{Amount, Currency, Money, PayCurrency, parse_units};
 use sn_domain::payment::{PaymentStatus, ProviderId, providers};
@@ -24,7 +24,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 use uuid::Uuid;
 
-pub use store::{Withdrawal, WithdrawalFilter, WithdrawalStatus};
+pub use store::{Transfer, Withdrawal, WithdrawalFilter, WithdrawalStatus};
 
 pub const BOT_ENTRY: &str = "referral";
 pub const LEVELS: usize = 3;
@@ -469,6 +469,8 @@ pub enum ReferralRejection {
     BadDetails,
     AlreadyDecided,
     NeedComment,
+    NothingToTransfer,
+    Blocked,
 }
 
 impl ReferralRejection {
@@ -482,6 +484,8 @@ impl ReferralRejection {
             ReferralRejection::BadDetails => "referral.bad_details",
             ReferralRejection::AlreadyDecided => "referral.already_decided",
             ReferralRejection::NeedComment => "referral.need_comment",
+            ReferralRejection::NothingToTransfer => "referral.nothing_to_transfer",
+            ReferralRejection::Blocked => "referral.blocked",
         }
     }
 
@@ -507,6 +511,10 @@ impl ReferralRejection {
                     "This request has already been processed".into()
                 }
                 ReferralRejection::NeedComment => "Give a reason for declining".into(),
+                ReferralRejection::NothingToTransfer => {
+                    "There's nothing to transfer: your referral balance is empty".into()
+                }
+                ReferralRejection::Blocked => "Your account is blocked".into(),
             };
         }
         match self {
@@ -525,6 +533,10 @@ impl ReferralRejection {
             ReferralRejection::BadDetails => "Реквизиты указаны неверно".into(),
             ReferralRejection::AlreadyDecided => "Заявка уже обработана".into(),
             ReferralRejection::NeedComment => "Укажите причину отказа".into(),
+            ReferralRejection::NothingToTransfer => {
+                "Переводить нечего: реферальный баланс пуст".into()
+            }
+            ReferralRejection::Blocked => "Аккаунт заблокирован".into(),
         }
     }
 }
@@ -555,6 +567,8 @@ pub struct ReferralOverview {
     pub withdrawals_enabled: bool,
     pub payout_methods: Vec<PayoutOption>,
     pub withdrawals: Vec<Withdrawal>,
+    pub transferred: Money,
+    pub transfers: Vec<Transfer>,
 }
 
 pub async fn ensure_code(db: &mut impl Db, client_id: ClientId) -> Result<String, StoreError> {
@@ -598,6 +612,8 @@ pub async fn overview(
         .balance(client_id, Wallet::Referral, currency)
         .await?;
     let withdrawals = store::client_withdrawals(&mut conn, client_id, 10).await?;
+    let transferred = store::transferred(&mut conn, client_id, currency).await?;
+    let transfers = store::client_transfers(&mut conn, client_id, 10).await?;
     let mut levels = settings.levels;
     if let Some(personal) = personal {
         levels[0] = personal;
@@ -614,6 +630,8 @@ pub async fn overview(
         withdrawals_enabled: settings.withdrawals && !payout_methods.is_empty(),
         payout_methods,
         withdrawals,
+        transferred,
+        transfers,
     })
 }
 
@@ -1012,6 +1030,150 @@ async fn release(ctx: &ModuleContext, withdrawal: &Withdrawal) -> Result<(), Mod
     let mut conn = ctx.store.conn().await?;
     store::mark_released(&mut conn, withdrawal.id).await?;
     Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TransferRequest {
+    #[serde(default)]
+    pub amount: Option<String>,
+    pub request_id: Uuid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TransferDone {
+    pub transfer: Transfer,
+    pub balance: Money,
+    pub referral_balance: Money,
+    pub repeated: bool,
+}
+
+fn transfer_amount(
+    raw: Option<&str>,
+    free: i64,
+    currency: Currency,
+) -> Result<i64, ReferralRejection> {
+    let wanted = match raw.map(str::trim).filter(|a| !a.is_empty()) {
+        Some(raw) => parse_units(raw, PayCurrency::from(currency))
+            .filter(|m| *m > 0)
+            .ok_or(ReferralRejection::BadAmount)?,
+        None if free > 0 => free,
+        None => return Err(ReferralRejection::NothingToTransfer),
+    };
+    if wanted > free {
+        return Err(ReferralRejection::NotEnough {
+            balance: Money::new(free.max(0), currency),
+        });
+    }
+    Ok(wanted)
+}
+
+async fn transfer_result(
+    db: &mut impl Db,
+    client_id: ClientId,
+    currency: Currency,
+    transfer: Transfer,
+    repeated: bool,
+) -> Result<TransferDone, ReferralError> {
+    let balance = db
+        .ledger()
+        .balance(client_id, Wallet::Main, currency)
+        .await?;
+    let referral_balance = db
+        .ledger()
+        .balance(client_id, Wallet::Referral, currency)
+        .await?;
+    Ok(TransferDone {
+        transfer,
+        balance,
+        referral_balance,
+        repeated,
+    })
+}
+
+fn ledger_error(err: StoreError, free: i64, currency: Currency) -> ReferralError {
+    match err {
+        StoreError::InsufficientFunds => ReferralError::Rejected(ReferralRejection::NotEnough {
+            balance: Money::new(free.max(0), currency),
+        }),
+        other => other.into(),
+    }
+}
+
+pub async fn transfer_to_balance(
+    ctx: &ModuleContext,
+    client_id: ClientId,
+    request: &TransferRequest,
+) -> Result<TransferDone, ReferralError> {
+    let rejected = ReferralError::Rejected;
+    let mut tx = ctx.store.begin().await?;
+    let currency = installation_currency(&mut tx).await?;
+    match store::client_state(&mut tx, client_id).await? {
+        Some((status, false)) if status == "active" => {}
+        Some(_) => return Err(rejected(ReferralRejection::Blocked)),
+        None => return Err(ModuleError::NotFound("клиент").into()),
+    }
+    let wallet = store::lock_referral_balance(&mut tx, client_id, currency).await?;
+    if let Some(found) = store::transfer_by_request(&mut tx, client_id, request.request_id).await? {
+        let done = transfer_result(&mut tx, client_id, currency, found, true).await?;
+        tx.commit().await?;
+        return Ok(done);
+    }
+    let free = wallet - store::unheld_minor(&mut tx, client_id, currency).await?;
+    let minor = transfer_amount(request.amount.as_deref(), free, currency).map_err(rejected)?;
+    let amount = Money::new(minor, currency);
+    let Some(transfer) =
+        store::insert_transfer(&mut tx, client_id, amount, request.request_id).await?
+    else {
+        let found = store::transfer_by_request(&mut tx, client_id, request.request_id)
+            .await?
+            .ok_or(ModuleError::NotFound("перевод"))?;
+        let done = transfer_result(&mut tx, client_id, currency, found, true).await?;
+        tx.commit().await?;
+        return Ok(done);
+    };
+    let outgoing = Money::new(-minor, currency);
+    for (wallet, delta, kind, side, comment) in [
+        (
+            Wallet::Referral,
+            outgoing,
+            LedgerKind::ReferralTransferOut,
+            "out",
+            format!("Перевод на основной баланс №{}", transfer.id),
+        ),
+        (
+            Wallet::Main,
+            amount,
+            LedgerKind::ReferralTransferIn,
+            "in",
+            format!("Перевод с реферального баланса №{}", transfer.id),
+        ),
+    ] {
+        tx.ledger()
+            .append(&NewLedgerEntry {
+                client_id,
+                wallet,
+                amount: delta,
+                kind,
+                order_id: None,
+                payment_id: None,
+                admin_id: None,
+                comment: Some(comment),
+                idempotency_key: Some(format!("referral_transfer:{}:{side}", transfer.id)),
+            })
+            .await
+            .map_err(|err| ledger_error(err, free, currency))?;
+        tx.events()
+            .push(&DomainEvent::BalanceChanged {
+                client_id,
+                wallet,
+                kind,
+                delta,
+            })
+            .await?;
+    }
+    let done = transfer_result(&mut tx, client_id, currency, transfer, false).await?;
+    tx.commit().await?;
+    Ok(done)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

@@ -182,6 +182,7 @@ pub struct Totals {
     pub earned: Money,
     pub imported: Money,
     pub paid_out: Money,
+    pub transferred: Money,
     pub pending_count: u32,
     pub pending: Money,
     pub holders: u32,
@@ -197,6 +198,7 @@ pub struct Referrer {
     pub invited: u32,
     pub earned: Money,
     pub paid_out: Money,
+    pub transferred: Money,
     pub balance: Money,
 }
 
@@ -208,7 +210,37 @@ struct ReferrerRow {
     invited: i64,
     earned: i64,
     paid_out: i64,
+    transferred: i64,
     balance: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Transfer {
+    pub id: i64,
+    pub amount: Money,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(sqlx::FromRow)]
+struct TransferRow {
+    id: i64,
+    amount_minor: i64,
+    currency: String,
+    created_at: DateTime<Utc>,
+}
+
+const T_COLUMNS: &str = "id, amount_minor, currency, created_at";
+
+impl TryFrom<TransferRow> for Transfer {
+    type Error = StoreError;
+
+    fn try_from(row: TransferRow) -> Result<Self, Self::Error> {
+        Ok(Transfer {
+            id: row.id,
+            amount: Money::new(row.amount_minor, Currency::parse(&row.currency)?),
+            created_at: row.created_at,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -680,6 +712,114 @@ pub async fn client_withdrawals(
     rows(found)
 }
 
+pub async fn client_state(
+    db: &mut impl Db,
+    client_id: ClientId,
+) -> StoreResult<Option<(String, bool)>> {
+    Ok(
+        sqlx::query_as("SELECT status, deleted_at IS NOT NULL FROM clients WHERE id = $1")
+            .bind(client_id.0)
+            .fetch_optional(db.conn())
+            .await?,
+    )
+}
+
+pub async fn lock_referral_balance(
+    db: &mut impl Db,
+    client_id: ClientId,
+    currency: Currency,
+) -> StoreResult<i64> {
+    let amount: Option<i64> = sqlx::query_scalar(
+        "SELECT amount_minor FROM client_balances WHERE client_id = $1 AND wallet = 'referral' \
+         AND currency = $2 FOR UPDATE",
+    )
+    .bind(client_id.0)
+    .bind(currency.code())
+    .fetch_optional(db.conn())
+    .await?;
+    Ok(amount.unwrap_or(0))
+}
+
+pub async fn unheld_minor(
+    db: &mut impl Db,
+    client_id: ClientId,
+    currency: Currency,
+) -> StoreResult<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT COALESCE(sum(amount_minor), 0)::bigint FROM referral_withdrawals \
+         WHERE client_id = $1 AND currency = $2 AND status = 'holding' AND held_at IS NULL",
+    )
+    .bind(client_id.0)
+    .bind(currency.code())
+    .fetch_one(db.conn())
+    .await?)
+}
+
+pub async fn transfer_by_request(
+    db: &mut impl Db,
+    client_id: ClientId,
+    request_id: Uuid,
+) -> StoreResult<Option<Transfer>> {
+    let row: Option<TransferRow> = sqlx::query_as(&format!(
+        "SELECT {T_COLUMNS} FROM referral_transfers WHERE client_id = $1 AND request_id = $2"
+    ))
+    .bind(client_id.0)
+    .bind(request_id)
+    .fetch_optional(db.conn())
+    .await?;
+    row.map(TryInto::try_into).transpose()
+}
+
+pub async fn insert_transfer(
+    db: &mut impl Db,
+    client_id: ClientId,
+    amount: Money,
+    request_id: Uuid,
+) -> StoreResult<Option<Transfer>> {
+    let row: Option<TransferRow> = sqlx::query_as(&format!(
+        "INSERT INTO referral_transfers (client_id, amount_minor, currency, request_id) \
+         VALUES ($1, $2, $3, $4) ON CONFLICT (client_id, request_id) DO NOTHING RETURNING {T_COLUMNS}"
+    ))
+    .bind(client_id.0)
+    .bind(amount.minor)
+    .bind(amount.currency.code())
+    .bind(request_id)
+    .fetch_optional(db.conn())
+    .await?;
+    row.map(TryInto::try_into).transpose()
+}
+
+pub async fn client_transfers(
+    db: &mut impl Db,
+    client_id: ClientId,
+    limit: i64,
+) -> StoreResult<Vec<Transfer>> {
+    let rows: Vec<TransferRow> = sqlx::query_as(&format!(
+        "SELECT {T_COLUMNS} FROM referral_transfers WHERE client_id = $1 ORDER BY id DESC LIMIT $2"
+    ))
+    .bind(client_id.0)
+    .bind(limit)
+    .fetch_all(db.conn())
+    .await?;
+    rows.into_iter().map(TryInto::try_into).collect()
+}
+
+pub async fn transferred(
+    db: &mut impl Db,
+    client_id: ClientId,
+    currency: Currency,
+) -> StoreResult<Money> {
+    let total: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(sum(amount_minor), 0)::bigint FROM referral_transfers \
+         WHERE client_id = $1 AND currency = $2",
+    )
+    .bind(client_id.0)
+    .bind(currency.code())
+    .fetch_one(db.conn())
+    .await?;
+    Ok(Money::new(total, currency))
+}
+
 pub async fn list_withdrawals(
     db: &mut impl Db,
     filter: WithdrawalFilter,
@@ -720,7 +860,8 @@ pub async fn list_withdrawals(
 }
 
 pub async fn totals(db: &mut impl Db, currency: Currency) -> StoreResult<Totals> {
-    let (invited, referrers, earned, imported, paid_out, pending_count, pending): (
+    let (invited, referrers, earned, imported, paid_out, transferred, pending_count, pending): (
+        i64,
         i64,
         i64,
         i64,
@@ -737,6 +878,7 @@ pub async fn totals(db: &mut impl Db, currency: Currency) -> StoreResult<Totals>
                (SELECT COALESCE(sum(amount_minor), 0)::bigint FROM legacy_referral_credits WHERE currency = $1), \
                (SELECT COALESCE(sum(amount_minor), 0)::bigint FROM referral_withdrawals \
                 WHERE currency = $1 AND status = 'paid'), \
+               (SELECT COALESCE(sum(amount_minor), 0)::bigint FROM referral_transfers WHERE currency = $1), \
                (SELECT count(*) FROM referral_withdrawals WHERE currency = $1 AND status = 'pending'), \
                (SELECT COALESCE(sum(amount_minor), 0)::bigint FROM referral_withdrawals \
                 WHERE currency = $1 AND status = 'pending')",
@@ -751,6 +893,7 @@ pub async fn totals(db: &mut impl Db, currency: Currency) -> StoreResult<Totals>
         earned: Money::new(earned, currency),
         imported: Money::new(imported, currency),
         paid_out: Money::new(paid_out, currency),
+        transferred: Money::new(transferred, currency),
         pending_count: count(pending_count),
         pending: Money::new(pending, currency),
         holders: count(holders),
@@ -769,6 +912,7 @@ pub async fn referrers(
              SELECT referrer_id AS client_id FROM referral_links \
              UNION SELECT referrer_id FROM referral_credits \
              UNION SELECT referrer_id FROM legacy_referral_credits \
+             UNION SELECT client_id FROM referral_transfers \
              UNION SELECT client_id FROM referral_codes WHERE percent IS NOT NULL), \
          inv AS (SELECT referrer_id AS client_id, count(*) AS invited FROM referral_links GROUP BY referrer_id), \
          earn AS (SELECT client_id, sum(earned)::bigint AS earned FROM ( \
@@ -777,14 +921,18 @@ pub async fn referrers(
              UNION ALL SELECT referrer_id, amount_minor FROM legacy_referral_credits WHERE currency = $1 \
          ) e GROUP BY client_id), \
          paid AS (SELECT client_id, sum(amount_minor)::bigint AS paid_out FROM referral_withdrawals \
-             WHERE status = 'paid' AND currency = $1 GROUP BY client_id) \
+             WHERE status = 'paid' AND currency = $1 GROUP BY client_id), \
+         moved AS (SELECT client_id, sum(amount_minor)::bigint AS transferred FROM referral_transfers \
+             WHERE currency = $1 GROUP BY client_id) \
          SELECT ids.client_id, rc.code, rc.percent, COALESCE(inv.invited, 0) AS invited, \
              COALESCE(earn.earned, 0)::bigint AS earned, COALESCE(paid.paid_out, 0)::bigint AS paid_out, \
+             COALESCE(moved.transferred, 0)::bigint AS transferred, \
              COALESCE(b.amount_minor, 0) AS balance \
          FROM ids JOIN clients c ON c.id = ids.client_id AND c.deleted_at IS NULL \
          LEFT JOIN inv ON inv.client_id = ids.client_id \
          LEFT JOIN earn ON earn.client_id = ids.client_id \
          LEFT JOIN paid ON paid.client_id = ids.client_id \
+         LEFT JOIN moved ON moved.client_id = ids.client_id \
          LEFT JOIN referral_codes rc ON rc.client_id = ids.client_id \
          LEFT JOIN client_balances b ON b.client_id = ids.client_id AND b.wallet = 'referral' AND b.currency = $1 \
          ORDER BY earned DESC, invited DESC, ids.client_id DESC OFFSET $2 LIMIT $3",
@@ -806,6 +954,7 @@ pub async fn referrers(
             invited: count(row.invited),
             earned: Money::new(row.earned, currency),
             paid_out: Money::new(row.paid_out, currency),
+            transferred: Money::new(row.transferred, currency),
             balance: Money::new(row.balance, currency),
         })
         .collect();

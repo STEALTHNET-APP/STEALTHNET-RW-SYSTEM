@@ -49,7 +49,7 @@ fn feed_sql(money: bool) -> String {
     };
     let balance_events = if money {
         "AND NOT (e.kind = 'balance_changed' \
-         AND COALESCE(e.payload ->> 'kind', '') IN ('top_up', 'purchase', 'auto_renew'))"
+         AND COALESCE(e.payload ->> 'kind', '') IN ('top_up', 'purchase', 'auto_renew', 'referral_transfer_in'))"
     } else {
         "AND e.kind <> 'balance_changed'"
     };

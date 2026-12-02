@@ -158,6 +158,19 @@ export type Withdrawal = {
   decided_at: string | null;
 };
 
+export type ReferralTransfer = {
+  id: number;
+  amount: Money;
+  created_at: string;
+};
+
+export type TransferDone = {
+  transfer: ReferralTransfer;
+  balance: Money;
+  referral_balance: Money;
+  repeated: boolean;
+};
+
 export type Referral = {
   code: string;
   bot_link: string | null;
@@ -169,6 +182,8 @@ export type Referral = {
   withdrawals_enabled?: boolean;
   payout_methods?: PayoutOption[];
   withdrawals?: Withdrawal[];
+  transferred?: Money;
+  transfers?: ReferralTransfer[];
 };
 
 export const GB = 1024 ** 3;

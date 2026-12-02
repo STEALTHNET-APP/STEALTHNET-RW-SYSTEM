@@ -61,6 +61,7 @@ pub struct ReferralMoney {
     pub earned: Money,
     pub imported: Money,
     pub withdrawn: Money,
+    pub transferred: Money,
     pub pending: Money,
     pub balance: Money,
 }
@@ -185,6 +186,7 @@ impl<'a> ReferralLinkOps<'a> {
                 earned: totals.earned,
                 imported: totals.imported,
                 withdrawn: totals.withdrawn,
+                transferred: totals.transferred,
                 pending: totals.pending,
                 balance: conn
                     .ledger()
