@@ -51,6 +51,7 @@ export type ClientMe = {
   email_unconfirmed?: boolean;
   has_password?: boolean;
   must_change_password?: boolean;
+  must_link_login?: boolean;
   photo?: string | null;
   support_unread?: number;
 };

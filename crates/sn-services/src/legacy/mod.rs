@@ -4,6 +4,7 @@ pub mod bedolaga;
 pub mod check;
 pub mod chill;
 pub mod chill_file;
+pub mod codes;
 pub mod extras;
 pub mod invoices;
 pub mod json_dump;
@@ -16,11 +17,14 @@ pub mod pgcustom;
 pub mod pgdump;
 pub mod remnashop;
 pub mod runs;
+pub mod software;
 pub mod sqlite;
 pub mod stealthnet;
 pub mod table;
 pub mod telegram_shop;
 
+#[cfg(test)]
+mod code_tests;
 #[cfg(test)]
 mod go_tests;
 #[cfg(test)]
@@ -57,6 +61,7 @@ pub fn wanted(table: &str) -> bool {
         || chill::TABLES.contains(&table)
         || remnashop::TABLES.contains(&table)
         || minishop::TABLES.contains(&table)
+        || software::TABLES.contains(&table)
 }
 
 pub fn free_space(path: &Path) -> Option<u64> {
@@ -99,6 +104,8 @@ pub fn map_dump(dump: &Dump) -> Result<Legacy, OpenError> {
         Ok(telegram_shop::map(dump))
     } else if chill::looks_like(dump) {
         Ok(chill::map(dump))
+    } else if software::looks_like(dump) {
+        Ok(software::map(dump))
     } else {
         Err(OpenError::Unsupported(
             "В файле нет клиентов ни одного из ботов, из которых умеет переносить панель. Нужна резервная копия базы старого бота".into(),
@@ -191,6 +198,7 @@ pub struct ImportView {
     pub currency: Currency,
     pub clients: i64,
     pub bot: BotLink,
+    pub access_codes: bool,
     pub run: Option<RunView>,
     pub history: Vec<RunView>,
 }
@@ -254,6 +262,7 @@ impl LegacyOps<'_> {
                 .fetch_one(sn_store::Db::conn(&mut conn))
                 .await?;
         Ok(ImportView {
+            access_codes: self.services.settings().client_access.access_codes,
             remna: self.services.remna().is_ok(),
             currency: self.services.settings().currency,
             clients,
@@ -535,7 +544,7 @@ impl LegacyOps<'_> {
         notify: Notify,
         out: &dyn Fn(&str),
     ) -> ServiceResult<Option<Outcome>> {
-        let remna = check::fetch_remna(self.services).await;
+        let remna = remna_for(self.services, &legacy).await;
         let remna_error = remna.as_ref().err().cloned();
         let checked = check::preview(self.services, &legacy, remna).await?;
         print_preview(&checked.preview, out);
@@ -674,6 +683,12 @@ fn print_preview(preview: &runs::Preview, out: &dyn Fn(&str)) {
         out(&format!(
             "Реферальных начислений для «Заработано»: {}.",
             c.referral_credits
+        ));
+    }
+    if let Some(codes) = &preview.codes {
+        out(&format!(
+            "Коды доступа: {} в копии, владельцы нашлись у {}, уже в панели {}, не нашлись {}, неоднозначных {}.",
+            codes.total, codes.found, codes.known, codes.missing, codes.conflicts
         ));
     }
     out(&format!(
@@ -822,7 +837,7 @@ async fn check_run(
         runs::set_source(&mut conn, run_id, legacy.source).await?;
     }
     drop(conn);
-    let remna = check::fetch_remna(services).await;
+    let remna = remna_for(services, &legacy).await;
     let checked = check::preview(services, &legacy, remna).await?;
     let mut tx = services.store().begin().await?;
     runs::clear_issues(&mut tx, run_id, "check").await?;
@@ -873,7 +888,7 @@ pub async fn apply_legacy(
     admin: Option<AdminId>,
     notify: Option<Notify>,
 ) -> ServiceResult<Outcome> {
-    let index = match check::fetch_remna(services).await {
+    let index = match remna_for(services, legacy).await {
         Ok(Some(index)) => index,
         Ok(None) => {
             return Err(ServiceError::rejected(
@@ -889,11 +904,22 @@ pub async fn apply_legacy(
         }
     };
     let matched = matcher::match_all(legacy, &index, &HashSet::new());
-    let plan = check_currency(services, legacy.currency).await?;
+    let plan = legacy.source != Source::StealthnetSoftware
+        && check_currency(services, legacy.currency).await?;
     let applier = apply::Applier::new(
         services, legacy, &index, matched, run_id, run_key, admin, plan, notify,
     );
     applier.run().await
+}
+
+async fn remna_for(
+    services: &Services,
+    legacy: &Legacy,
+) -> Result<Option<matcher::RemnaIndex>, String> {
+    if legacy.source == Source::StealthnetSoftware {
+        return Ok(Some(matcher::RemnaIndex::new(Vec::new())));
+    }
+    check::fetch_remna(services).await
 }
 
 async fn check_currency(services: &Services, source: Currency) -> ServiceResult<bool> {

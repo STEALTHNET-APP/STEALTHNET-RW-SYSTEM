@@ -222,6 +222,16 @@ pub const ACTIONS: &[ActionLabel] = &[
     ),
     a("client.telegram_linked", "Привязан Telegram", Area::Clients),
     a(
+        "client.access_code_login",
+        "Вход по коду доступа со старого сайта",
+        Area::Clients,
+    ),
+    a(
+        "client.access_code_spent",
+        "Код доступа со старого сайта больше не действует",
+        Area::Clients,
+    ),
+    a(
         "client.oauth_linked",
         "Привязан вход через Google или Apple",
         Area::Clients,
@@ -1553,6 +1563,11 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
         "settings.client_access",
         "locations",
         "Показывать доступные локации",
+    ),
+    (
+        "settings.client_access",
+        "access_codes",
+        "Вход по коду доступа",
     ),
     ("settings.miniapp", "screens", "Экраны"),
     ("settings.miniapp", "blocks", "Изменены блоки"),

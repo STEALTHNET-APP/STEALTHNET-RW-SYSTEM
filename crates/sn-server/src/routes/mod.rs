@@ -1,5 +1,6 @@
 pub mod admin;
 pub mod client;
+pub mod client_code;
 mod client_email;
 mod client_oauth;
 mod client_photo;
@@ -165,6 +166,7 @@ pub fn router(state: AppState) -> Router {
         .nest(
             "/api/client",
             client::routes()
+                .merge(client_code::routes())
                 .merge(client_photo::routes())
                 .merge(client_oauth::routes())
                 .merge(client_email::routes())

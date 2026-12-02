@@ -198,6 +198,7 @@ async fn site(State(state): State<AppState>, headers: HeaderMap) -> Response {
             "captcha": captcha,
             "captcha_spare": captcha_spare,
             "oauth": state.services.oauth().availability(),
+            "access_codes": state.services.auth().access_codes_offered().await.unwrap_or(false),
             "client_access": {
                 "miniapp": access.miniapp,
                 "miniapp_fullscreen": access.miniapp_fullscreen,

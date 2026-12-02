@@ -236,7 +236,12 @@ pub(crate) async fn issue_session_scoped(
     scope: SessionScope,
 ) -> ServiceResult<ClientLogin> {
     let (token, hash) = crate::auth::new_token();
-    let expires_at = now + Duration::days(CLIENT_SESSION_DAYS);
+    let expires_at = match scope {
+        SessionScope::LinkLogin => {
+            now + Duration::minutes(crate::access_code::LINK_SESSION_MINUTES)
+        }
+        _ => now + Duration::days(CLIENT_SESSION_DAYS),
+    };
     let session_id = tx
         .sessions()
         .create_client(
@@ -257,7 +262,7 @@ pub(crate) async fn issue_session_scoped(
         principal: ClientPrincipal {
             client_id,
             channel: ClientChannel::Cabinet,
-            full_access: true,
+            full_access: scope != SessionScope::LinkLogin,
             session_id: Some(session_id),
         },
         created,
@@ -1366,7 +1371,7 @@ async fn drop_unproven_access(tx: &mut Tx, client_id: ClientId) -> ServiceResult
     Ok(())
 }
 
-async fn store_password(
+pub(crate) async fn store_password(
     tx: &mut Tx,
     client_id: ClientId,
     hash: &str,

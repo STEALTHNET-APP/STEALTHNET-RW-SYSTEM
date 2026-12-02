@@ -35,6 +35,7 @@ export type Site = {
   captcha?: { provider: 'turnstile' | 'yandex'; site_key: string } | null;
   captcha_spare?: { provider: 'turnstile' | 'yandex'; site_key: string } | null;
   oauth?: { google: boolean; apple: boolean };
+  access_codes?: boolean;
   client_access?: { miniapp: boolean; miniapp_fullscreen?: boolean; site_login: boolean; devices: boolean; reissue: boolean; locations?: boolean };
   languages?: { list: Array<'ru' | 'en'>; default: 'ru' | 'en' };
   miniapp?: unknown;

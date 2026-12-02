@@ -517,15 +517,15 @@ async fn me(
         .await?;
     let photo = photo_version(&state, client.0.client_id).await?;
     let support_unread = state.services.support().unread(client.0.client_id).await?;
-    let must_change_password = match client.0.session_id {
+    let (must_change_password, must_link_login) = match client.0.session_id {
         Some(session) if client.0.channel == sn_domain::access::ClientChannel::Cabinet => {
-            state
-                .services
-                .auth()
-                .password_change_pending(session)
-                .await?
+            let auth = state.services.auth();
+            (
+                auth.password_change_pending(session).await?,
+                auth.link_login_pending(session).await?,
+            )
         }
-        _ => false,
+        _ => (false, false),
     };
     Ok(Json(serde_json::json!({
         "locale": state.services.locale_of(card.client.locale),
@@ -555,6 +555,7 @@ async fn me(
         "email_unconfirmed": email_unconfirmed && state.services.mail().available(),
         "has_password": has_password,
         "must_change_password": must_change_password,
+        "must_link_login": must_link_login,
         "photo": photo,
         "support_unread": support_unread,
     })))

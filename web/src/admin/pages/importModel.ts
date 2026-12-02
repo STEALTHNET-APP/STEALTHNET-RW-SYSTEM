@@ -1,6 +1,6 @@
 import type { Currency } from '../../lib/types';
 
-export type Source = 'stealthnet' | 'bedolaga' | 'telegram_shop' | 'chill' | 'remnashop' | 'minishop';
+export type Source = 'stealthnet' | 'bedolaga' | 'telegram_shop' | 'chill' | 'remnashop' | 'minishop' | 'stealthnet_software';
 
 export type RunState =
   | 'uploaded'
@@ -27,6 +27,7 @@ export type Counts = {
   withdrawals?: number;
   settings?: number;
   referral_credits?: number;
+  access_codes?: number;
 };
 
 export type Skip = { code: string; count: number; text: string };
@@ -63,7 +64,10 @@ export type Preview = {
   skipped: Skip[];
   mail?: MailPlan | null;
   multi?: MultiPlan | null;
+  codes?: CodesPlan | null;
 };
+
+export type CodesPlan = { total: number; found: number; known: number; missing: number; conflicts: number };
 
 export type Stage = 'read' | 'tariffs' | 'clients' | 'subscriptions' | 'payments' | 'promo' | 'referrals' | 'tickets' | 'extras' | 'finish';
 
@@ -105,6 +109,7 @@ export type ImportView = {
   currency: Currency;
   clients: number;
   bot: BotLink;
+  access_codes?: boolean;
   run: Run | null;
   history: Run[];
 };
@@ -116,6 +121,7 @@ export const SOURCES: Array<{ id: Source; name: string; what: string; of: string
   { id: 'chill', name: 'Chill Remna bot', what: 'chill-remna-bot', of: 'Chill Remna bot' },
   { id: 'remnashop', name: 'Remnashop', what: 'Бот remnashop от snoups', of: 'Remnashop' },
   { id: 'minishop', name: 'Minishop', what: 'remnawave-minishop', of: 'Minishop' },
+  { id: 'stealthnet_software', name: 'STEALTHNET SOFTWARE', what: 'Коды доступа SN-… для входа на сайт', of: 'STEALTHNET SOFTWARE' },
 ];
 
 export const STAGES: Array<{ key: Stage; label: string }> = [
@@ -144,10 +150,25 @@ export const COUNT_LABELS: Array<{ key: keyof Counts; label: string; optional?: 
   { key: 'gifts', label: 'Подарочные коды', optional: true },
   { key: 'withdrawals', label: 'Заявки на вывод', optional: true },
   { key: 'auto_rules', label: 'Авторассылки', optional: true },
+  { key: 'access_codes', label: 'Коды доступа', optional: true },
 ];
 
-export function countLabels(counts: Counts) {
+export function countLabels(counts: Counts, source?: Source) {
+  if (source === 'stealthnet_software') {
+    return COUNT_LABELS.filter((c) => c.key === 'access_codes');
+  }
   return COUNT_LABELS.filter((c) => !c.optional || (counts[c.key] ?? 0) > 0);
+}
+
+export function stagesOf(source: Source) {
+  if (source !== 'stealthnet_software') {
+    return STAGES;
+  }
+  return [
+    { key: 'read' as const, label: 'Чтение файла' },
+    { key: 'clients' as const, label: 'Коды доступа' },
+    { key: 'finish' as const, label: 'Сверка' },
+  ];
 }
 
 export const MAX_UPLOAD = 20 * 1024 * 1024 * 1024;
@@ -159,6 +180,7 @@ export const ACCEPT: Record<Source, string> = {
   chill: '.bak,.db,.sqlite,.sql,.gz,.tgz,.tar,.zip',
   remnashop: '.sql,.gz,.dump',
   minishop: '.zip,.dump,.sql,.gz',
+  stealthnet_software: '.dump,.sql,.gz',
 };
 
 export const FILES: Record<Source, string> = {
@@ -168,6 +190,7 @@ export const FILES: Record<Source, string> = {
   chill: 'Файл .bak, файл базы .db или .sql',
   remnashop: 'Файл .sql',
   minishop: 'Файл .zip',
+  stealthnet_software: 'Файл database.dump или .sql',
 };
 
 export const ACTIVE: RunState[] = ['checking', 'running'];

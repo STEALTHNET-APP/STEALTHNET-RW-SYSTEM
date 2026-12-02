@@ -152,6 +152,8 @@ const AUDIT_TEXT: Record<string, string> = {
   'client.password_issued': 'Выдан новый пароль для сайта',
   'client.password_reset': 'Пароль восстановлен по коду из письма',
   'client.password_changed': 'Пароль изменён в кабинете',
+  'client.access_code_login': 'Вход по коду доступа со старого сайта',
+  'client.access_code_spent': 'Код доступа со старого сайта больше не действует',
   'subscription.reset_traffic': 'Сброшен трафик',
   'subscription.reissue_link': 'Выпущена новая ссылка подписки',
   'subscription.disconnect_all_devices': 'Отключены все устройства',

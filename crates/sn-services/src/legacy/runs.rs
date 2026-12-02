@@ -73,6 +73,8 @@ pub struct Counts {
     pub settings: u64,
     #[serde(default)]
     pub referral_credits: u64,
+    #[serde(default)]
+    pub access_codes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +113,15 @@ pub struct RemnaPlan {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodesPlan {
+    pub total: u64,
+    pub found: u64,
+    pub known: u64,
+    pub missing: u64,
+    pub conflicts: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Existing {
     pub clients: u64,
     pub matched: u64,
@@ -132,6 +143,8 @@ pub struct Preview {
     pub mail: Option<super::mail::MailPlan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multi: Option<super::multi::MultiPlan>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codes: Option<CodesPlan>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -16,8 +16,16 @@ function passing(err: unknown): boolean {
   return !(err instanceof ApiError) || err.status === 0 || err.status === 429 || err.status >= 500;
 }
 
-export function TelegramLink({ onLinked, onStart }: { onLinked: (account: string) => void; onStart: () => void }) {
-  const { phone } = useCabinet();
+export type TelegramLinking = {
+  wait: Start | null;
+  over: 'rejected' | 'expired' | null;
+  busy: boolean;
+  error: string | null;
+  begin: () => Promise<void>;
+  stop: () => void;
+};
+
+export function useTelegramLink(path: string, onLinked: (account: string) => void, onStart?: () => void): TelegramLinking {
   const [wait, setWait] = useState<Start | null>(null);
   const [over, setOver] = useState<'rejected' | 'expired' | null>(null);
   const [busy, setBusy] = useState(false);
@@ -52,7 +60,7 @@ export function TelegramLink({ onLinked, onStart }: { onLinked: (account: string
     };
     timer.current = window.setTimeout(async () => {
       try {
-        const res = await api<Status>(`${PATH}/status`, { method: 'POST', body: { poll_token: start.poll_token } });
+        const res = await api<Status>(`${path}/status`, { method: 'POST', body: { poll_token: start.poll_token } });
         if (current.current !== start.poll_token) {
           return;
         }
@@ -86,9 +94,9 @@ export function TelegramLink({ onLinked, onStart }: { onLinked: (account: string
     setBusy(true);
     setError(null);
     setOver(null);
-    onStart();
+    onStart?.();
     try {
-      const start = await api<Start>(PATH, { method: 'POST', body: {} });
+      const start = await api<Start>(path, { method: 'POST', body: {} });
       current.current = start.poll_token;
       setWait(start);
       poll(start);
@@ -103,45 +111,60 @@ export function TelegramLink({ onLinked, onStart }: { onLinked: (account: string
     const token = current.current;
     settle();
     if (token) {
-      void api(`${PATH}/cancel`, { method: 'POST', body: { poll_token: token } }).catch(() => undefined);
+      void api(`${path}/cancel`, { method: 'POST', body: { poll_token: token } }).catch(() => undefined);
     }
   };
 
-  if (wait) {
-    return (
-      <div className="cb-tglink">
-        <p role="status">{t('Откройте бота и нажмите «Привязать». Страница обновится сама.')}</p>
-        <span className="cb-btns">
-          <a className="cb-main" href={wait.link} target="_blank" rel="noreferrer">
-            {t('Открыть Telegram')}
-          </a>
-          <button type="button" className="cb-cancel" onClick={stop}>
-            {t('Отменить')}
-          </button>
-        </span>
-        {phone ? null : (
-          <>
-            <QrCode text={wait.link} size={168} label={t('QR-код для привязки Telegram')} />
-            <span className="cb-small cb-muted">{t('Если Telegram только на телефоне, отсканируйте код.')}</span>
-          </>
-        )}
-        <span className="cb-small cb-muted">{t('Ссылка действует до {time}.', { time: timeHM(wait.expires_at) })}</span>
-      </div>
-    );
+  return { wait, over, busy, error, begin, stop };
+}
+
+export function TelegramWait({ linking, phone }: { linking: TelegramLinking; phone: boolean }) {
+  const wait = linking.wait;
+  if (!wait) {
+    return null;
+  }
+  return (
+    <div className="cb-tglink">
+      <p role="status">{t('Откройте бота и нажмите «Привязать». Страница обновится сама.')}</p>
+      <span className="cb-btns">
+        <a className="cb-main" href={wait.link} target="_blank" rel="noreferrer">
+          {t('Открыть Telegram')}
+        </a>
+        <button type="button" className="cb-cancel" onClick={linking.stop}>
+          {t('Отменить')}
+        </button>
+      </span>
+      {phone ? null : (
+        <>
+          <QrCode text={wait.link} size={168} label={t('QR-код для привязки Telegram')} />
+          <span className="cb-small cb-muted">{t('Если Telegram только на телефоне, отсканируйте код.')}</span>
+        </>
+      )}
+      <span className="cb-small cb-muted">{t('Ссылка действует до {time}.', { time: timeHM(wait.expires_at) })}</span>
+    </div>
+  );
+}
+
+export function TelegramLink({ onLinked, onStart }: { onLinked: (account: string) => void; onStart: () => void }) {
+  const { phone } = useCabinet();
+  const linking = useTelegramLink(PATH, onLinked, onStart);
+
+  if (linking.wait) {
+    return <TelegramWait linking={linking} phone={phone} />;
   }
 
   return (
     <div className="cb-tglink">
       <p className="cb-note">{t('С Telegram можно входить без почты и пароля, а подписка откроется и в боте.')}</p>
-      {over === 'rejected' ? <p className="cb-note">{t('Привязка отменена в боте.')}</p> : null}
-      {over === 'expired' ? <p className="cb-note">{t('Время на подтверждение вышло, начните заново.')}</p> : null}
-      {error ? (
+      {linking.over === 'rejected' ? <p className="cb-note">{t('Привязка отменена в боте.')}</p> : null}
+      {linking.over === 'expired' ? <p className="cb-note">{t('Время на подтверждение вышло, начните заново.')}</p> : null}
+      {linking.error ? (
         <p className="cb-error" role="alert">
-          {error}
+          {linking.error}
         </p>
       ) : null}
       <span className="cb-btns">
-        <button type="button" className="cb-second cb-oauth-btn" onClick={() => void begin()} disabled={busy}>
+        <button type="button" className="cb-second cb-oauth-btn" onClick={() => void linking.begin()} disabled={linking.busy}>
           <Icon name="send" size={20} />
           {t('Привязать {provider}', { provider: 'Telegram' })}
         </button>

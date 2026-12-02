@@ -25,6 +25,7 @@ import { partOf, type Part } from './parts';
 import { photoUrl, type ClientMe } from './model';
 import { Pay } from './Pay';
 import { ForcedPassword } from './ForcedPassword';
+import { LinkLogin } from './LinkLogin';
 import { PaymentsHistory } from './PaymentHistory';
 import { SecurityPage } from './Security';
 import { SubscriptionPage } from './Subscription';
@@ -73,7 +74,7 @@ export function CabinetApp() {
   const { pathname } = useLocation();
   const [state, setState] = useState<State>({ kind: 'loading' });
   const maintenance = maintenanceOf(loadedSite);
-  const [unread, setUnread] = useSupportUnread(state.kind === 'in' && !maintenance && supportTickets(site), pathname);
+  const [unread, setUnread] = useSupportUnread(state.kind === 'in' && !state.me.must_link_login && !maintenance && supportTickets(site), pathname);
   const [personal, setPersonal] = useState<Theme | null>(storedTheme);
   const [picked, setPicked] = useState<Lang | null>(null);
   const langs = siteLangs(loadedSite);
@@ -178,6 +179,9 @@ export function CabinetApp() {
         </div>
       </div>
     );
+  }
+  if (state.kind === 'in' && state.me.must_link_login) {
+    return <LinkLogin site={site} phone={phone} onDone={() => void load()} onLogout={() => void logout()} />;
   }
   if (state.kind === 'in' && state.me.must_change_password) {
     return <ForcedPassword onDone={() => void load()} onLogout={() => void logout()} />;

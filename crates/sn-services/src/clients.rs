@@ -275,6 +275,7 @@ pub struct ClientCard {
     pub stats: CardStats,
     pub bot_available: bool,
     pub two_factor: crate::two_factor::TwoFactor,
+    pub access_code: bool,
     pub multi_subscriptions: bool,
     pub receipt_email: Option<String>,
 }
@@ -518,6 +519,7 @@ impl<'a> ClientOps<'a> {
         let stats = conn.clients().card_stats(id, currency).await?;
         let two_factor = crate::two_factor::TwoFactor::of(conn.clients().totp(id).await?.as_ref());
         let receipt_email = conn.clients().receipt_email(id).await?;
+        let access_code = crate::access_code::waiting(&mut conn, id).await?;
         Ok(ClientCard {
             receipt_email,
             client,
@@ -538,6 +540,7 @@ impl<'a> ClientOps<'a> {
             },
             bot_available: self.services.bot_token().is_some(),
             two_factor,
+            access_code,
             multi_subscriptions: self.services.settings().multi_subscriptions,
         })
     }

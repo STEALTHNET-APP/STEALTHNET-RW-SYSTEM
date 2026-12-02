@@ -171,7 +171,7 @@ fn masked_account(identities: &[Identity]) -> String {
 async fn session_alive(db: &mut impl Db, row: &LinkRow, now: DateTime<Utc>) -> ServiceResult<bool> {
     Ok(sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM client_sessions WHERE id = $1 AND client_id = $2 \
-         AND channel = 'cabinet' AND scope = 'full' AND revoked_at IS NULL AND expires_at > $3)",
+         AND channel = 'cabinet' AND scope IN ('full', 'link_login') AND revoked_at IS NULL AND expires_at > $3)",
     )
     .bind(row.session_id)
     .bind(row.client_id)
@@ -310,7 +310,7 @@ impl<'a> TelegramLinks<'a> {
         TelegramLinks { services }
     }
 
-    async fn bot(&self, db: &mut impl Db) -> ServiceResult<Option<String>> {
+    pub(crate) async fn bot(&self, db: &mut impl Db) -> ServiceResult<Option<String>> {
         if !self.services.settings().client_access.site_login || self.services.bot_token().is_none()
         {
             return Ok(None);
@@ -356,6 +356,28 @@ impl<'a> TelegramLinks<'a> {
         if principal.channel != ClientChannel::Cabinet || !principal.full_access {
             return Err(ServiceError::Forbidden);
         }
+        self.begin(principal, meta).await
+    }
+
+    pub async fn start_linking(
+        &self,
+        principal: &ClientPrincipal,
+        meta: &RequestMeta,
+    ) -> ServiceResult<TelegramLinkStart> {
+        let session = principal.session_id.ok_or(ServiceError::Forbidden)?;
+        if principal.channel != ClientChannel::Cabinet
+            || !self.services.auth().link_login_pending(session).await?
+        {
+            return Err(ServiceError::Forbidden);
+        }
+        self.begin(principal, meta).await
+    }
+
+    async fn begin(
+        &self,
+        principal: &ClientPrincipal,
+        meta: &RequestMeta,
+    ) -> ServiceResult<TelegramLinkStart> {
         let session = principal.session_id.ok_or(ServiceError::Forbidden)?;
         let bot = {
             let mut conn = self.services.store().conn().await?;
@@ -652,6 +674,7 @@ impl<'a> TelegramLinks<'a> {
                 })
                 .await?;
         }
+        crate::access_code::spend(&mut tx, client_id, now, "telegram").await?;
         sqlx::query(
             "UPDATE client_login_requests SET status = 'confirmed', confirmed_at = $2 WHERE id = $1",
         )

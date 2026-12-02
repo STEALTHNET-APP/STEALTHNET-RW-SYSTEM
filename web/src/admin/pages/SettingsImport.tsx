@@ -5,7 +5,7 @@ import { count, dateTime, groupDigits, money, NBSP } from '../../lib/format';
 import { usePhone } from '../../lib/media';
 import '../form.css';
 import './import.css';
-import { ACCEPT, ACTIVE, FILES, MAX_UPLOAD, SOURCES, STAGES, countLabels, type ImportView, type MailPlan, type MultiPlan, type Outcome, type Run, type Source } from './importModel';
+import { ACCEPT, ACTIVE, FILES, MAX_UPLOAD, SOURCES, countLabels, stagesOf, type CodesPlan, type ImportView, type MailPlan, type MultiPlan, type Outcome, type Run, type Source } from './importModel';
 import { SettingsLayout } from './SettingsLayout';
 
 function size(bytes: number): string {
@@ -53,6 +53,25 @@ type Ctx = {
 };
 
 function HowTo({ source }: { source: Source }) {
+  if (source === 'stealthnet_software') {
+    return (
+      <ol className="imp-how">
+        <li>
+          Сначала перенесите клиентов и подписки. Отсюда переносятся только коды доступа <span className="mono">SN-…</span>, с которыми клиенты
+          входили на старый сайт.
+        </li>
+        <li>
+          На сервере старой панели снимите копию базы:
+          <pre className="code mono">runuser -u postgres -- pg_dump -Fc stealthnet &gt; database.dump</pre>
+          Подойдёт и копия, которую панель сама сохраняет перед обновлением.
+        </li>
+        <li>
+          Скачайте файл <span className="mono">database.dump</span> и перетащите сюда. Владельца кода панель найдёт по Telegram, почте или коду
+          ссылки подписки. Сами коды в панель не попадают — только их хеши.
+        </li>
+      </ol>
+    );
+  }
   if (source === 'stealthnet') {
     return (
       <ol className="imp-how">
@@ -404,7 +423,7 @@ function CheckView({ ctx, run }: { ctx: Ctx; run: Run }) {
         </div>
       ) : null}
       <dl className="imp-counts">
-        {countLabels(p.counts).map((c) => (
+        {countLabels(p.counts, p.detected).map((c) => (
           <div key={c.key}>
             <dt>{c.label}</dt>
             <dd>{groupDigits(p.counts[c.key] ?? 0)}</dd>
@@ -412,11 +431,14 @@ function CheckView({ ctx, run }: { ctx: Ctx; run: Run }) {
         ))}
       </dl>
       <ul className="imp-facts">
+        {p.codes ? <CodesFact plan={p.codes} /> : null}
+        {p.detected === 'stealthnet_software' ? null : (
         <li>
           {p.balances.clients > 0
             ? `На балансах ${money({ minor: p.balances.total_minor, currency: p.balances.currency })} у ${count(p.balances.clients, 'клиента', 'клиентов', 'клиентов')}. Перенесутся одной записью на каждого клиента.`
             : 'Денег на балансах нет.'}
         </li>
+        )}
         {p.balances.large_clients && p.balances.large_from_minor ? (
           <li className="imp-warn-line">
             Проверьте до запуска: у {count(p.balances.large_clients, 'клиента', 'клиентов', 'клиентов')} баланс больше{' '}
@@ -434,7 +456,7 @@ function CheckView({ ctx, run }: { ctx: Ctx; run: Run }) {
             — похоже, это не та панель, что у старого бота. Проверьте <Link to="/admin/settings/remnawave">«Настройки → Remnawave»</Link>: если
             перенести сейчас, клиенты перейдут без подписок.
           </li>
-        ) : p.remna.connected ? (
+        ) : p.remna.connected && total > 0 ? (
           <li>
             Подписки привязываются к пользователям Remnawave, которые уже есть: нашлись {groupDigits(p.remna.found)} из {groupDigits(total)}. Ссылки у
             клиентов не меняются.
@@ -495,12 +517,34 @@ function CheckView({ ctx, run }: { ctx: Ctx; run: Run }) {
   );
 }
 
+function CodesFact({ plan }: { plan: CodesPlan }) {
+  const parts = [`Кодов доступа в файле: ${groupDigits(plan.total)}.`];
+  if (plan.found > 0) {
+    parts.push(`Привяжутся к клиентам панели: ${groupDigits(plan.found)}.`);
+  }
+  if (plan.known > 0) {
+    parts.push(`Уже в панели: ${groupDigits(plan.known)}.`);
+  }
+  if (plan.missing > 0) {
+    parts.push(`Владелец не нашёлся: ${groupDigits(plan.missing)}.`);
+  }
+  if (plan.conflicts > 0) {
+    parts.push(`Подходят разные клиенты: ${groupDigits(plan.conflicts)}.`);
+  }
+  parts.push('Клиент с кодом войдёт один раз и привяжет Telegram или почту, после этого код перестанет действовать.');
+  if (plan.missing + plan.conflicts > 0) {
+    parts.push('Коды без владельца перечислены в отчёте.');
+  }
+  return <li>{parts.join(' ')}</li>;
+}
+
 function RunningView({ run }: { run: Run }) {
-  const at = STAGES.findIndex((s) => s.key === run.progress?.stage);
+  const stages = stagesOf(run.source);
+  const at = stages.findIndex((s) => s.key === run.progress?.stage);
   return (
     <div className="imp-run">
       <ol className="imp-stages">
-        {STAGES.map((s, i) => (
+        {stages.map((s, i) => (
           <li key={s.key} className={i < at ? 'is-done' : i === at ? 'is-now' : undefined}>
             <span>{s.label}</span>
             {i === at && run.progress && run.progress.total > 1 ? (
@@ -635,7 +679,7 @@ function DoneView({ ctx, run }: { ctx: Ctx; run: Run }) {
   return (
     <div className="imp-check">
       <dl className="imp-counts">
-        {countLabels(o.counts).map((c) => (
+        {countLabels(o.counts, run.source).map((c) => (
           <div key={c.key}>
             <dt>{c.label}</dt>
             <dd>{groupDigits(o.counts[c.key] ?? 0)}</dd>
@@ -660,7 +704,28 @@ function DoneView({ ctx, run }: { ctx: Ctx; run: Run }) {
         </li>
       </ul>
       <h3 className="strong">Что сделать дальше</h3>
-      <NextSteps ctx={ctx} outcome={o} />
+      {run.source === 'stealthnet_software' ? (
+        <ol className="imp-next">
+          {ctx.view.access_codes ? null : (
+            <li>
+              <span className="strong">Включите вход по коду.</span>
+              <span>
+                Пока он выключен, строки «Войти по коду» на сайте нет и коды не принимаются. Включите его в{' '}
+                <Link to="/admin/settings/client">«Настройки → Кабинет и мини-приложение»</Link>.
+              </span>
+            </li>
+          )}
+          <li>
+            <span className="strong">Расскажите клиентам про вход по коду.</span>
+            <span>
+              На странице входа в кабинет {ctx.view.access_codes ? 'есть' : 'появится'} строка «Войти по коду». Клиент вводит сохранённый код,
+              привязывает Telegram или почту и дальше входит через них.
+            </span>
+          </li>
+        </ol>
+      ) : (
+        <NextSteps ctx={ctx} outcome={o} />
+      )}
       <p className="cap">Перед самым переключением можно загрузить свежую выгрузку: перенесётся только новое, дублей не будет.</p>
     </div>
   );

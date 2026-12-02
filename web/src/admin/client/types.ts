@@ -49,6 +49,7 @@ export type ClientCard = {
   stats: CardStats;
   bot_available: boolean;
   two_factor: { enabled: boolean; enabled_at: string | null };
+  access_code?: boolean;
   multi_subscriptions?: boolean;
   receipt_email?: string | null;
 };

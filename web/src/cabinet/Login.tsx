@@ -10,6 +10,7 @@ import type { Site } from '../lib/types';
 import { botLink, storedReferral } from '../lib/referral';
 import { reportVisit, storedUtm } from '../lib/utm';
 import { startParam } from '../lib/utmTags';
+import { accessCode } from './accessCode';
 import { finishOauth, leaveFor, PROVIDER_TITLE, ProviderMark, returnedProvider, type OauthProvider } from './oauth';
 
 type Tg = { poll_token: string; link: string; expires_at: string };
@@ -46,6 +47,8 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
   const [signup, setSignup] = useState<Signup | null>(null);
   const [reset, setReset] = useState<'off' | 'email' | 'code'>('off');
   const [fresh, setFresh] = useState('');
+  const [byCode, setByCode] = useState(false);
+  const [access, setAccess] = useState('');
   const emailAuth = site.email_auth === undefined ? 'code' : site.email_auth;
   const confirmJoin = site.email_confirm === true;
   const [human, setHuman] = useState<string | null>(null);
@@ -392,12 +395,37 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
 
   const restart = () => {
     setChallenge(null);
+    setByCode(false);
     setTotp('');
     setTg(null);
     setTgState('idle');
     setSent(null);
     setCode('');
     setError(null);
+  };
+
+  const sendAccess = async (event: FormEvent) => {
+    event.preventDefault();
+    const code = accessCode(access);
+    if (!code) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api<Verified>('/api/client/auth/code', { method: 'POST', body: { code } });
+      if (res.status === 'totp_required' && res.challenge) {
+        setChallenge(res.challenge);
+        setTotp('');
+        return;
+      }
+      setAccess('');
+      onDone();
+    } catch (err) {
+      setError(failText(err, t('Код не подошёл')));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const sendTotp = async (event: FormEvent) => {
@@ -455,7 +483,7 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
           <BrandMark name={site.brand_name} logo={site.logo_url} className="cb-mark" />
           <span className="cb-brand-name">{site.brand_name.toUpperCase()}</span>
         </div>
-        <h1>{t('Вход в кабинет')}</h1>
+        <h1>{byCode && !challenge ? t('Вход по коду доступа') : t('Вход в кабинет')}</h1>
         {!siteOpen ? (
           <div className="cb-login-wait">
             <p>{t('Вход на сайт сейчас выключен. Подписка, оплата и поддержка доступны в Telegram-боте.')}</p>
@@ -499,7 +527,7 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
             {help}
           </form>
         ) : null}
-        {!siteOpen || challenge || finishing || emailAuth === null ? null : (
+        {!siteOpen || challenge || finishing || byCode || emailAuth === null ? null : (
         <div role="group" aria-label={t('Способ входа')} className="cb-seg">
           <button type="button" aria-pressed={mode === 'telegram'} onClick={() => setMode('telegram')}>
             Telegram
@@ -509,7 +537,40 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
           </button>
         </div>
         )}
-        {!siteOpen || challenge || finishing ? null : mode === 'telegram' ? (
+        {!siteOpen || challenge || finishing ? null : byCode ? (
+          <form className="cb-login-form" onSubmit={sendAccess}>
+            <p className="cb-login-note">{t('Введите код доступа, который вы сохранили на прежнем сайте. Он начинается с SN-.')}</p>
+            <label className="cb-field cb-access">
+              <span>{t('Код доступа')}</span>
+              <input
+                value={access}
+                onChange={(e) => {
+                  setAccess(e.target.value.slice(0, 64));
+                  setError(null);
+                }}
+                autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                placeholder="SN-XXXX-XXXX-XXXX-XXXX-XXXX"
+                autoFocus
+              />
+            </label>
+            <button type="submit" className="cb-main" disabled={busy || accessCode(access) === null}>
+              {busy ? t('Проверяем…') : t('Войти')}
+            </button>
+            <button
+              type="button"
+              className="cb-text"
+              onClick={() => {
+                setByCode(false);
+                setError(null);
+              }}
+              disabled={busy}
+            >
+              {t('Другие способы входа')}
+            </button>
+          </form>
+        ) : mode === 'telegram' ? (
           tg && tgState === 'waiting' ? (
             <div className="cb-login-wait">
               <p>{t('Откройте бота и подтвердите вход. Страница обновится сама.')}</p>
@@ -687,7 +748,7 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
             </button>
           </form>
         )}
-        {!siteOpen || challenge || finishing || providers.length === 0 ? null : (
+        {!siteOpen || challenge || finishing || byCode || providers.length === 0 ? null : (
           <div className="cb-oauth" role="group" aria-label={t('Другие способы входа')}>
             <span className="cb-oauth-or">{t('или')}</span>
             {providers.map((p) => (
@@ -697,6 +758,20 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
               </button>
             ))}
           </div>
+        )}
+        {!siteOpen || challenge || finishing || byCode || !site.access_codes ? null : (
+          <p className="cb-access-ask">
+            {t('Есть код доступа вида SN-…?')}{' '}
+            <button
+              type="button"
+              onClick={() => {
+                setByCode(true);
+                setError(null);
+              }}
+            >
+              {t('Войти по коду')}
+            </button>
+          </p>
         )}
         {error && !challenge ? (
           <p className="cb-error" role="alert">

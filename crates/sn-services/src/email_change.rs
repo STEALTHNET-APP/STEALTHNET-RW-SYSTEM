@@ -53,6 +53,12 @@ pub struct EmailState {
 }
 
 #[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct EmailTake<'r> {
+    pub empty_owner: bool,
+    pub password_hash: Option<&'r str>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
 pub struct EmailProofInput<'r> {
     pub password: Option<&'r str>,
     pub code: Option<&'r str>,
@@ -437,6 +443,18 @@ impl<'a> Auth<'a> {
         proof: EmailProofInput<'_>,
         meta: &RequestMeta,
     ) -> ServiceResult<EmailPending> {
+        self.email_change_start_with(principal, email, proof, meta, false)
+            .await
+    }
+
+    pub(crate) async fn email_change_start_with(
+        &self,
+        principal: &ClientPrincipal,
+        email: &str,
+        proof: EmailProofInput<'_>,
+        meta: &RequestMeta,
+        take_empty: bool,
+    ) -> ServiceResult<EmailPending> {
         let client_id = principal.client_id;
         let mail = self.services.mail();
         if !mail.available() {
@@ -460,11 +478,17 @@ impl<'a> Auth<'a> {
             if same.is_some_and(Identity::takes_letters) {
                 return Err(same_email());
             }
-            if email_owner(&mut conn, &email)
+            if let Some(owner) = email_owner(&mut conn, &email)
                 .await?
-                .is_some_and(|owner| owner != client_id)
+                .filter(|owner| *owner != client_id)
             {
-                return Err(in_use());
+                let other = conn.clients().get(owner).await?;
+                if !take_empty
+                    || !crate::telegram_link::is_empty(&mut conn, &other, IdentityKind::Email)
+                        .await?
+                {
+                    return Err(in_use());
+                }
             }
             same.is_some()
         };
@@ -524,6 +548,18 @@ impl<'a> Auth<'a> {
         code: &str,
         meta: &RequestMeta,
     ) -> ServiceResult<EmailState> {
+        self.email_change_confirm_with(principal, email, code, meta, EmailTake::default())
+            .await
+    }
+
+    pub(crate) async fn email_change_confirm_with(
+        &self,
+        principal: &ClientPrincipal,
+        email: &str,
+        code: &str,
+        meta: &RequestMeta,
+        take: EmailTake<'_>,
+    ) -> ServiceResult<EmailState> {
         let client_id = principal.client_id;
         let email = normalize_identity(IdentityKind::Email, email)?;
         let limits = self.services.limits();
@@ -567,16 +603,25 @@ impl<'a> Auth<'a> {
         if client.is_blocked() {
             return Err(ServiceError::Forbidden);
         }
-        if email_owner(&mut tx, &email)
+        let mut closed = None;
+        if let Some(owner) = email_owner(&mut tx, &email)
             .await?
-            .is_some_and(|owner| owner != client_id)
+            .filter(|owner| *owner != client_id)
         {
-            sqlx::query("UPDATE client_login_requests SET status = 'rejected' WHERE id = $1")
-                .bind(row.id)
-                .execute(tx.conn())
+            let other = tx.clients().lock(owner).await?;
+            if !take.empty_owner
+                || !crate::telegram_link::is_empty(&mut tx, &other, IdentityKind::Email).await?
+            {
+                sqlx::query("UPDATE client_login_requests SET status = 'rejected' WHERE id = $1")
+                    .bind(row.id)
+                    .execute(tx.conn())
+                    .await?;
+                tx.commit().await?;
+                return Err(in_use());
+            }
+            crate::telegram_link::close_empty(&mut tx, owner, client_id, Actor::Client(client_id))
                 .await?;
-            tx.commit().await?;
-            return Err(in_use());
+            closed = Some(owner);
         }
         let removed = drop_email(&mut tx, client_id).await?;
         let unconfirmed = removed.iter().any(|old| !old.verified && !old.no_code);
@@ -593,6 +638,10 @@ impl<'a> Auth<'a> {
         if unconfirmed {
             crate::oauth::unlink_unconfirmed(&mut tx, client_id).await?;
         }
+        if let Some(hash) = take.password_hash {
+            crate::login::store_password(&mut tx, client_id, hash, false).await?;
+        }
+        crate::access_code::spend(&mut tx, client_id, now, "email").await?;
         sqlx::query(
             "UPDATE client_login_requests SET status = 'consumed', confirmed_at = $2, consumed_at = $2 \
              WHERE id = $1",
@@ -612,6 +661,7 @@ impl<'a> Auth<'a> {
                 "previous": previous.first().map(|old| &old.value),
                 "confirmed": !same.is_empty(),
                 "channel": principal.channel,
+                "closed_client": closed.map(|id: ClientId| id.0),
             }),
         );
         entry.ip = meta.ip.clone();
@@ -669,6 +719,7 @@ impl<'a> Auth<'a> {
         {
             return Err(in_use());
         }
+        crate::access_code::spend(&mut tx, client_id, self.services.now(), "email").await?;
         let mut entry = Actor::Client(client_id).audit(
             EMAIL_LINKED_AUDIT,
             "client",

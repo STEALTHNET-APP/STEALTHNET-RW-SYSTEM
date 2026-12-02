@@ -1,3 +1,4 @@
+pub mod access_code;
 pub mod admin;
 pub mod admins;
 pub mod alerts;

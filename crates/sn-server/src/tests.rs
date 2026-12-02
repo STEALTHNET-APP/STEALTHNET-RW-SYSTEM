@@ -24,6 +24,7 @@ use std::sync::Arc;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+mod access_code;
 mod admins;
 mod alerts;
 mod analytics;

@@ -523,6 +523,12 @@ function ClientDesktop() {
                 <span>{card.receipt_email}</span>
               </div>
             ) : null}
+            {card.access_code ? (
+              <div className="cc-prof">
+                <span className="muted">Код доступа</span>
+                <span>со старого сайта, ещё не использован</span>
+              </div>
+            ) : null}
             {oauthLogins(card).map((login) => (
               <div className="cc-prof" key={login.title}>
                 <span className="muted">{login.title}</span>

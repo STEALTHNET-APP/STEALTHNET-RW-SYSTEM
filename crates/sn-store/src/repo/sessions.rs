@@ -63,6 +63,7 @@ pub enum SessionScope {
     Full,
     SubscriptionView,
     PasswordChange,
+    LinkLogin,
 }
 
 impl SessionScope {
@@ -71,6 +72,7 @@ impl SessionScope {
             SessionScope::Full => "full",
             SessionScope::SubscriptionView => "subscription_view",
             SessionScope::PasswordChange => "password_change",
+            SessionScope::LinkLogin => "link_login",
         }
     }
 
@@ -79,6 +81,7 @@ impl SessionScope {
             "full" => Ok(SessionScope::Full),
             "subscription_view" => Ok(SessionScope::SubscriptionView),
             "password_change" => Ok(SessionScope::PasswordChange),
+            "link_login" => Ok(SessionScope::LinkLogin),
             other => Err(StoreError::Decode(format!("права сессии: {other}"))),
         }
     }

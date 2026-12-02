@@ -719,6 +719,12 @@ export function ClientPhone() {
             <dd>{card.receipt_email}</dd>
           </div>
         ) : null}
+        {card.access_code ? (
+          <div className="pc-fact">
+            <dt>Код доступа</dt>
+            <dd>со старого сайта, ещё не использован</dd>
+          </div>
+        ) : null}
         {utm ? (
           <div className="pc-fact">
             <dt>Метка</dt>

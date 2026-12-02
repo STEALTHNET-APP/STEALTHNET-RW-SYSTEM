@@ -15,6 +15,7 @@ pub enum Source {
     Chill,
     Remnashop,
     Minishop,
+    StealthnetSoftware,
 }
 
 impl Source {
@@ -26,6 +27,7 @@ impl Source {
             Source::Chill => "chill",
             Source::Remnashop => "remnashop",
             Source::Minishop => "minishop",
+            Source::StealthnetSoftware => "stealthnet_software",
         }
     }
 
@@ -37,6 +39,7 @@ impl Source {
             "chill" | "chill-remna-bot" => Some(Source::Chill),
             "remnashop" => Some(Source::Remnashop),
             "minishop" | "remnawave-minishop" => Some(Source::Minishop),
+            "stealthnet_software" | "software" => Some(Source::StealthnetSoftware),
             _ => None,
         }
     }
@@ -49,6 +52,7 @@ impl Source {
             Source::Chill => "chill-remna-bot",
             Source::Remnashop => "Remnashop",
             Source::Minishop => "Minishop",
+            Source::StealthnetSoftware => "STEALTHNET SOFTWARE",
         }
     }
 
@@ -71,6 +75,16 @@ pub struct Utm {
     pub campaign: Option<String>,
     pub content: Option<String>,
     pub term: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct LAccessCode {
+    pub client_old_id: String,
+    pub hash: Vec<u8>,
+    pub telegram_id: Option<i64>,
+    pub email: Option<String>,
+    pub short_link: Option<String>,
+    pub username: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -386,6 +400,7 @@ pub struct Legacy {
     pub gifts: Vec<LGift>,
     pub auto_rules: Vec<LAutoRule>,
     pub invoices: Vec<LInvoice>,
+    pub access_codes: Vec<LAccessCode>,
     pub category_limits: std::collections::HashMap<String, u32>,
     pub device_discounts: std::collections::HashMap<String, Vec<sn_domain::tariff::DeviceDiscount>>,
     pub skipped: Vec<Skip>,
@@ -414,6 +429,7 @@ impl Legacy {
             gifts: Vec::new(),
             auto_rules: Vec::new(),
             invoices: Vec::new(),
+            access_codes: Vec::new(),
             category_limits: std::collections::HashMap::new(),
             device_discounts: std::collections::HashMap::new(),
             skipped: Vec::new(),

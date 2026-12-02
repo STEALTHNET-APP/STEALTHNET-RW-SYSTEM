@@ -89,6 +89,11 @@ pub mod rules {
         limit: 10,
         window_seconds: 900,
     };
+    pub const ACCESS_CODE_IP: RateRule = RateRule {
+        scope: "access_code_ip",
+        limit: 20,
+        window_seconds: 900,
+    };
     pub const EMAIL_START_WIDE: RateRule = RateRule {
         scope: "email_login_wide",
         limit: 15,

@@ -208,12 +208,21 @@ impl<'a> Applier<'a> {
             .execute(conn.conn())
             .await?;
         }
+        if self.source() == Source::StealthnetSoftware {
+            self.access_codes().await?;
+            self.flush_issues().await?;
+            self.finish().await?;
+            self.flush_issues().await?;
+            return Ok(self.outcome);
+        }
         if self.switch_currency {
             self.switch().await?;
         }
         self.tariffs().await?;
         self.flush_issues().await?;
         self.clients().await?;
+        self.flush_issues().await?;
+        self.access_codes().await?;
         self.flush_issues().await?;
         self.subscriptions().await?;
         self.flush_issues().await?;
@@ -1513,6 +1522,49 @@ impl<'a> Applier<'a> {
             .await?;
         }
         Ok(())
+    }
+
+    async fn access_codes(&mut self) -> ServiceResult<()> {
+        let legacy = self.legacy;
+        let codes = &legacy.access_codes;
+        if codes.is_empty() {
+            return Ok(());
+        }
+        self.progress(Stage::Clients, 0, codes.len()).await?;
+        let placed = super::codes::place(self.services, codes, &self.clients).await?;
+        for &at in &placed.missing {
+            let code = &codes[at];
+            self.issue(
+                "access_code_missing",
+                "access_code",
+                Some(&code.client_old_id),
+                super::codes::who(code),
+                "Код доступа не привязан: владельца нет среди клиентов панели. Перенесите клиента и загрузите копию ещё раз",
+            );
+        }
+        for &at in &placed.conflicts {
+            let code = &codes[at];
+            self.issue(
+                "access_code_conflict",
+                "access_code",
+                Some(&code.client_old_id),
+                super::codes::who(code),
+                "Код доступа не привязан: по Telegram, почте и подписке подходят разные клиенты панели",
+            );
+        }
+        let mut tx = self.services.store().begin().await?;
+        let added = super::codes::attach(
+            &mut tx,
+            codes,
+            &placed.found,
+            self.source().as_str(),
+            self.run_id,
+        )
+        .await?;
+        tx.commit().await?;
+        self.outcome.counts.access_codes += added;
+        self.progress(Stage::Clients, codes.len(), codes.len())
+            .await
     }
 
     async fn extras(&mut self) -> ServiceResult<()> {

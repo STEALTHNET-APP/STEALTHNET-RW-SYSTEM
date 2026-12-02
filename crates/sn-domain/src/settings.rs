@@ -792,6 +792,8 @@ pub struct ClientAccess {
     pub self_reissue: bool,
     #[serde(default = "enabled")]
     pub locations: bool,
+    #[serde(default)]
+    pub access_codes: bool,
 }
 
 const fn enabled() -> bool {
@@ -808,6 +810,7 @@ impl Default for ClientAccess {
             self_devices: true,
             self_reissue: true,
             locations: true,
+            access_codes: false,
         }
     }
 }
@@ -1159,6 +1162,7 @@ mod tests {
                 self_devices: true,
                 self_reissue: false,
                 locations: true,
+                access_codes: false,
             }
         );
         let empty: ClientAccess = serde_json::from_value(serde_json::json!({})).unwrap();
@@ -1173,6 +1177,21 @@ mod tests {
             serde_json::to_value(on).unwrap()["miniapp_fullscreen"],
             true
         );
+    }
+
+    #[test]
+    fn вход_по_коду_доступа_выключен_пока_его_не_включат() {
+        assert!(!ClientAccess::default().access_codes);
+        let old: ClientAccess = serde_json::from_value(serde_json::json!({
+            "miniapp": true,
+            "site_login": true,
+        }))
+        .unwrap();
+        assert!(!old.access_codes && old.site_login);
+        let on: ClientAccess =
+            serde_json::from_value(serde_json::json!({ "access_codes": true })).unwrap();
+        assert!(on.access_codes);
+        assert_eq!(serde_json::to_value(on).unwrap()["access_codes"], true);
     }
 
     #[test]

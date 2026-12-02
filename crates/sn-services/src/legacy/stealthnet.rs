@@ -1279,6 +1279,7 @@ pub fn map(dump: &Dump) -> Legacy {
     legacy.dumped_at = dump.dumped_at;
     let option_days = tariffs(dump, &mut legacy);
     clients(dump, &mut legacy, &mixed);
+    super::software::attach_to_clients(dump, &mut legacy);
     subscriptions(dump, &mut legacy);
     payments(dump, &mut legacy, &option_days);
     referral_credits(dump, &mut legacy);

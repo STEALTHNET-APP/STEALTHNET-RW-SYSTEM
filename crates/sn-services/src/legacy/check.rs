@@ -479,7 +479,58 @@ pub async fn preview(
         Ok(None) => {}
         Err(err) => plan.error = Some(err),
     }
-    let currency = currency_plan(services, legacy.currency).await?;
+    let currency = currency_plan(
+        services,
+        if legacy.source == Source::StealthnetSoftware {
+            services.settings().currency
+        } else {
+            legacy.currency
+        },
+    )
+    .await?;
+    let codes = if legacy.access_codes.is_empty() {
+        None
+    } else {
+        let in_run: HashMap<String, i64> = legacy
+            .clients
+            .iter()
+            .map(|c| {
+                (
+                    c.old_id.clone(),
+                    target_client.get(c.old_id.as_str()).copied().unwrap_or(0),
+                )
+            })
+            .collect();
+        let placed = super::codes::place(services, &legacy.access_codes, &in_run).await?;
+        for (code, at) in [
+            ("access_code_missing", &placed.missing),
+            ("access_code_conflict", &placed.conflicts),
+        ] {
+            for &at in at {
+                let item = &legacy.access_codes[at];
+                issues.push(IssueRow {
+                    stage: "check",
+                    code: code.into(),
+                    entity: "access_code".into(),
+                    old_id: Some(item.client_old_id.clone()),
+                    who: super::codes::who(item),
+                    details: if code == "access_code_missing" {
+                        "Владелец кода доступа не найден среди клиентов панели".into()
+                    } else {
+                        "По Telegram, почте и подписке коду доступа подходят разные клиенты панели"
+                            .into()
+                    },
+                });
+            }
+        }
+        Some(super::runs::CodesPlan {
+            total: legacy.access_codes.len() as u64,
+            found: placed.found.len() as u64,
+            known: placed.known,
+            missing: placed.missing.len() as u64,
+            conflicts: placed.conflicts.len() as u64,
+        })
+    };
     let mut positive: Vec<i64> = legacy
         .clients
         .iter()
@@ -532,6 +583,7 @@ pub async fn preview(
             withdrawals: legacy.withdrawals.len() as u64,
             settings: legacy.settings.len() as u64,
             referral_credits: legacy.referral_credits.len() as u64,
+            access_codes: legacy.access_codes.len() as u64,
         },
         balances: Balances {
             clients: positive.len() as u64,
@@ -549,6 +601,7 @@ pub async fn preview(
         skipped,
         mail,
         multi,
+        codes,
     };
     Ok(Checked { preview, issues })
 }

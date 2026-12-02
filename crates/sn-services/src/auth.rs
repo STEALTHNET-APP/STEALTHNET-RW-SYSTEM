@@ -1155,11 +1155,30 @@ impl<'a> Auth<'a> {
     }
 
     pub async fn client_session(&self, token: &str) -> ServiceResult<ClientPrincipal> {
-        self.client_session_with(token, false).await
+        self.client_session_with(token, &[]).await
     }
 
     pub async fn client_session_pending(&self, token: &str) -> ServiceResult<ClientPrincipal> {
-        self.client_session_with(token, true).await
+        self.client_session_with(token, &[SessionScope::PasswordChange])
+            .await
+    }
+
+    pub async fn client_session_allowing(
+        &self,
+        token: &str,
+        pending: &[SessionScope],
+    ) -> ServiceResult<ClientPrincipal> {
+        self.client_session_with(token, pending).await
+    }
+
+    pub async fn link_login_pending(&self, session_id: i64) -> ServiceResult<bool> {
+        let mut conn = self.services.store().conn().await?;
+        let scope: Option<String> =
+            sqlx::query_scalar("SELECT scope FROM client_sessions WHERE id = $1")
+                .bind(session_id)
+                .fetch_optional(conn.conn())
+                .await?;
+        Ok(scope.as_deref() == Some(SessionScope::LinkLogin.as_str()))
     }
 
     pub async fn password_change_pending(&self, session_id: i64) -> ServiceResult<bool> {
@@ -1175,7 +1194,7 @@ impl<'a> Auth<'a> {
     async fn client_session_with(
         &self,
         token: &str,
-        pending_ok: bool,
+        pending: &[SessionScope],
     ) -> ServiceResult<ClientPrincipal> {
         let mut conn = self.services.store().conn().await?;
         let session = conn
@@ -1195,10 +1214,16 @@ impl<'a> Auth<'a> {
         if !open {
             return Err(ServiceError::Unauthorized);
         }
-        if session.scope == SessionScope::PasswordChange && !pending_ok {
+        if session.scope == SessionScope::PasswordChange && !pending.contains(&session.scope) {
             return Err(ServiceError::rejected(
                 PASSWORD_CHANGE_REQUIRED,
                 "Сначала задайте свой пароль: выданный администратором пароль одноразовый",
+            ));
+        }
+        if session.scope == SessionScope::LinkLogin && !pending.contains(&session.scope) {
+            return Err(ServiceError::rejected(
+                crate::access_code::LINK_REQUIRED,
+                "Сначала привяжите Telegram или почту: код доступа действует только один раз",
             ));
         }
         Ok(ClientPrincipal {

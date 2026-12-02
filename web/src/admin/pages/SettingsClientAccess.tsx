@@ -8,7 +8,7 @@ import './admins.css';
 import { SettingsLayout } from './SettingsLayout';
 import { TelegramButtons } from './TelegramButtons';
 
-type Access = { miniapp: boolean; miniapp_fullscreen: boolean; menu_button: boolean; site_login: boolean; self_devices: boolean; self_reissue: boolean; locations: boolean };
+type Access = { miniapp: boolean; miniapp_fullscreen: boolean; menu_button: boolean; site_login: boolean; self_devices: boolean; self_reissue: boolean; locations: boolean; access_codes?: boolean };
 type Core = { settings?: { public_url?: string | null } };
 
 const LOGIN_TEXT: Record<string, string> = {
@@ -191,6 +191,19 @@ export function SettingsClientAccess() {
             busy={busy}
             onToggle={() => void flip('site_login')}
           />
+          {access.site_login ? (
+            <Toggle
+              title="Вход по коду доступа"
+              text={
+                access.access_codes
+                  ? 'Клиенты из STEALTHNET SOFTWARE один раз входят по коду SN-… и привязывают Telegram или почту.'
+                  : 'Выключено: строки «Войти по коду» на сайте нет, коды не принимаются. Нужно только после переноса кодов из STEALTHNET SOFTWARE.'
+              }
+              on={access.access_codes === true}
+              busy={busy}
+              onToggle={() => void flip('access_codes')}
+            />
+          ) : null}
           {access.site_login ? (
             <div className="row">
               <span className="rc">

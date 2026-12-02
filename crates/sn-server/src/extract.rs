@@ -279,12 +279,18 @@ async fn client_principal(
 ) -> ApiResult<ClientPrincipal> {
     let credential = request_credential(state, method, headers, CLIENT_COOKIE)?
         .ok_or_else(ApiError::unauthorized)?;
-    let auth = state.services.auth();
-    let principal = if PASSWORD_CHANGE_PATHS.contains(&path) {
-        auth.client_session_pending(credential.token()).await?
-    } else {
-        auth.client_session(credential.token()).await?
-    };
+    let mut pending = Vec::with_capacity(2);
+    if PASSWORD_CHANGE_PATHS.contains(&path) {
+        pending.push(sn_store::SessionScope::PasswordChange);
+    }
+    if crate::routes::client_code::LINK_PATHS.contains(&path) {
+        pending.push(sn_store::SessionScope::LinkLogin);
+    }
+    let principal = state
+        .services
+        .auth()
+        .client_session_allowing(credential.token(), &pending)
+        .await?;
     if credential.from_cookie() && principal.channel == ClientChannel::Miniapp {
         return Err(ApiError::unauthorized());
     }

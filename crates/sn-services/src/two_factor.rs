@@ -155,24 +155,32 @@ pub(crate) async fn cabinet_session_for(
     created: bool,
     password_change: bool,
 ) -> ServiceResult<CabinetLogin> {
+    let scope = if password_change {
+        SessionScope::PasswordChange
+    } else {
+        SessionScope::Full
+    };
+    cabinet_session_as(tx, client_id, now, meta, created, scope).await
+}
+
+pub(crate) async fn cabinet_session_as(
+    tx: &mut Tx,
+    client_id: ClientId,
+    now: DateTime<Utc>,
+    meta: &RequestMeta,
+    created: bool,
+    scope: SessionScope,
+) -> ServiceResult<CabinetLogin> {
     if tx.clients().totp(client_id).await?.is_none() {
         return Ok(CabinetLogin::Session(
-            issue_session_scoped(
-                tx,
-                client_id,
-                now,
-                meta,
-                created,
-                scope_for(password_change),
-            )
-            .await?,
+            issue_session_scoped(tx, client_id, now, meta, created, scope).await?,
         ));
     }
     let challenge = challenge_token();
     let expires_at = now + Duration::seconds(TOTP_CHALLENGE_TTL_SECONDS);
     sqlx::query(
-        "INSERT INTO client_login_requests (method, code_hash, client_id, ip, user_agent, created_at, expires_at, password_change) \
-         VALUES ('totp', $1, $2, $3, $4, $5, $6, $7)",
+        "INSERT INTO client_login_requests (method, code_hash, client_id, ip, user_agent, created_at, expires_at, password_change, link_login) \
+         VALUES ('totp', $1, $2, $3, $4, $5, $6, $7, $8)",
     )
     .bind(token_hash(&challenge))
     .bind(client_id.0)
@@ -180,7 +188,8 @@ pub(crate) async fn cabinet_session_for(
     .bind(&meta.user_agent)
     .bind(now)
     .bind(expires_at)
-    .bind(password_change)
+    .bind(scope == SessionScope::PasswordChange)
+    .bind(scope == SessionScope::LinkLogin)
     .execute(tx.conn())
     .await?;
     Ok(CabinetLogin::TotpRequired(TotpChallenge {
@@ -197,13 +206,18 @@ struct ChallengeRow {
     attempts: i32,
     expires_at: DateTime<Utc>,
     password_change: bool,
+    link_login: bool,
 }
 
-const fn scope_for(password_change: bool) -> SessionScope {
-    if password_change {
-        SessionScope::PasswordChange
-    } else {
-        SessionScope::Full
+impl ChallengeRow {
+    const fn scope(&self) -> SessionScope {
+        if self.link_login {
+            SessionScope::LinkLogin
+        } else if self.password_change {
+            SessionScope::PasswordChange
+        } else {
+            SessionScope::Full
+        }
     }
 }
 
@@ -422,7 +436,7 @@ impl<'a> Auth<'a> {
         let (row, client_id, totp) = {
             let mut conn = self.services.store().conn().await?;
             let row: Option<ChallengeRow> = sqlx::query_as(
-                "SELECT id, status, client_id, attempts, expires_at, password_change FROM client_login_requests \
+                "SELECT id, status, client_id, attempts, expires_at, password_change, link_login FROM client_login_requests \
                  WHERE method = 'totp' AND code_hash = $1",
             )
             .bind(&hash)
@@ -453,7 +467,7 @@ impl<'a> Auth<'a> {
         let step = totp::verify(&secret, code, now.timestamp());
         let mut tx = self.services.store().begin().await?;
         let locked: ChallengeRow = sqlx::query_as(
-            "SELECT id, status, client_id, attempts, expires_at, password_change FROM client_login_requests \
+            "SELECT id, status, client_id, attempts, expires_at, password_change, link_login FROM client_login_requests \
              WHERE id = $1 FOR UPDATE",
         )
         .bind(row.id)
@@ -496,15 +510,8 @@ impl<'a> Auth<'a> {
         .bind(now)
         .execute(tx.conn())
         .await?;
-        let login = issue_session_scoped(
-            &mut tx,
-            client_id,
-            now,
-            meta,
-            false,
-            scope_for(locked.password_change),
-        )
-        .await?;
+        let login =
+            issue_session_scoped(&mut tx, client_id, now, meta, false, locked.scope()).await?;
         tx.commit().await?;
         self.settle_client_totp(client_id, &attempt, true, meta.ip.as_deref())
             .await?;

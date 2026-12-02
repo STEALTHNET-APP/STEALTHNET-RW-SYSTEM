@@ -31,6 +31,7 @@ use uuid::Uuid;
 
 const PASSWORD: &str = "очень-надёжный-пароль";
 
+mod access_code;
 mod admins;
 mod ai_support;
 mod alerts;
