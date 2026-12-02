@@ -215,7 +215,8 @@ async fn автопродление_списывает_сумму_со_скид�
             due: 1,
             charged: 1,
             reminded: 0,
-            failed: 0
+            failed: 0,
+            graced: 0
         }
     );
     let total = 699 + 594 - 59;

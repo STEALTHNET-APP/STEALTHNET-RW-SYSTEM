@@ -2032,7 +2032,7 @@ impl<'a> Fulfillment<'a> {
         );
         let state = current.as_ref().map(RemnaUser::state);
         let tag = matches!(context.order.intent, PurchaseIntent::Trial).then_some(TRIAL_TAG);
-        let (extra_traffic, grace) = {
+        let (extra_traffic, grace, grace_shift) = {
             let mut conn = self.services.store().conn().await?;
             let extra = conn
                 .subscriptions()
@@ -2041,7 +2041,19 @@ impl<'a> Fulfillment<'a> {
                 .map_or(0, |extra| extra.bytes);
             let grace =
                 crate::renewals::grace_for(self.services, &mut conn, context.order.id).await?;
-            (extra, grace)
+            let shift = match (kind, state.as_ref()) {
+                (PlanKind::Renewal, Some(current)) => {
+                    crate::autorenew::grace_shift_for(
+                        &mut conn,
+                        context.subscription.id,
+                        current.expire_at,
+                        paid_at,
+                    )
+                    .await?
+                }
+                _ => None,
+            };
+            (extra, grace, shift)
         };
         let computed = plan(&PlanInput {
             grace,
@@ -2058,10 +2070,14 @@ impl<'a> Fulfillment<'a> {
             manual_devices,
         })
         .map_err(|e| Halt::Review(format!("план выдачи не построен: {e}")))?;
-        let computed = FulfillmentPlan {
+        let mut computed = FulfillmentPlan {
             devices: Some(devices),
             ..computed
         };
+        if let Some(shift) = grace_shift {
+            computed.target.expire_at =
+                sn_domain::plan::whole_seconds(computed.target.expire_at - shift);
+        }
         let squads = remna
             .internal_squads()
             .await

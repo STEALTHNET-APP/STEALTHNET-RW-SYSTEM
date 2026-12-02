@@ -70,6 +70,7 @@ pub enum LetterId {
     RenewalShort,
     RenewalFailed,
     RenewalManual,
+    SubscriptionGrace,
     RenewalOff,
     RenewalCancelled,
     RenewalPastDue,
@@ -317,7 +318,7 @@ const NEW_EMAIL: Var = var(
     Sample::Text("n***@example.com", "n***@example.com"),
 );
 
-pub const CATALOG: [Spec; 31] = [
+pub const CATALOG: [Spec; 32] = [
     Spec {
         id: LetterId::LoginCode,
         group: Group::Login,
@@ -723,6 +724,29 @@ pub const CATALOG: [Spec; 31] = [
         },
     },
     Spec {
+        id: LetterId::SubscriptionGrace,
+        group: Group::Renewal,
+        title: "Отсрочка после окончания",
+        when: "Подписка закончилась, и клиенту выдана отсрочка",
+        vars: &[DATE],
+        required: &[],
+        path: &["/cabinet/pay"],
+        ru: Texts {
+            subject: &["Подписка закончилась — доступ продлён на несколько дней"],
+            text: &[
+                "Срок подписки закончился, но мы продлили доступ до {date}. Продлите подписку, чтобы VPN не отключился. Дни отсрочки войдут в новый срок.",
+            ],
+            button: "Продлить",
+        },
+        en: Texts {
+            subject: &["Your subscription ended — access extended for a few days"],
+            text: &[
+                "Your subscription has ended, but we've kept the VPN on until {date}. Renew to stay connected — the extra days count toward the new term.",
+            ],
+            button: "Renew",
+        },
+    },
+    Spec {
         id: LetterId::RenewalOff,
         group: Group::Renewal,
         title: "Автопродление выключено",
@@ -1038,6 +1062,7 @@ impl LetterId {
             LetterId::RenewalShort => "renewal_short",
             LetterId::RenewalFailed => "renewal_failed",
             LetterId::RenewalManual => "renewal_manual",
+            LetterId::SubscriptionGrace => "subscription_grace",
             LetterId::RenewalOff => "renewal_off",
             LetterId::RenewalCancelled => "renewal_cancelled",
             LetterId::RenewalPastDue => "renewal_past_due",

@@ -46,6 +46,7 @@ pub mod templates {
     pub const REFUNDED_BLOCKED: &str = sn_services::inbox::BLOCKED_REFUND_TEMPLATE;
     pub const STARS_REFUNDED: &str = sn_services::stars_ledger::REFUNDED_TEMPLATE;
     pub const AUTORENEW_AFTER_OFF: &str = sn_services::autorenew::CHARGED_AFTER_OFF_TEMPLATE;
+    pub const SUBSCRIPTION_GRACE: &str = sn_services::autorenew::GRACE_TEMPLATE;
     pub const RENEWAL_CANCELLED: &str = sn_services::renewals::CANCELLED_TEMPLATE;
     pub const RENEWAL_PAST_DUE: &str = sn_services::renewals::PAST_DUE_TEMPLATE;
     pub const PAYMENT_CREDITED: &str = sn_services::inbox::PAYMENT_CREDITED_TEMPLATE;
@@ -315,6 +316,13 @@ pub fn render(
                 None => t("notify.subscription_renewed_plain", &[]),
             },
             Some(("notify.btn.subscription", "subs")),
+        ),
+        templates::SUBSCRIPTION_GRACE => (
+            match &date {
+                Some(date) => t("notify.subscription_grace", &[("date", Text(date))]),
+                None => t("notify.subscription_expiring_plain", &[]),
+            },
+            Some(("notify.btn.extend", "buy")),
         ),
         templates::SUBSCRIPTION_EXPIRING => (
             match &date {
@@ -1001,6 +1009,10 @@ pub fn letter_of(
                     "provider",
                     raw(params, "provider_title").or_else(|| raw(params, "provider")),
                 ),
+        ),
+        templates::SUBSCRIPTION_GRACE => (
+            LetterId::SubscriptionGrace,
+            Values::new().maybe("date", date),
         ),
         templates::RENEWAL_CANCELLED => (
             LetterId::RenewalCancelled,

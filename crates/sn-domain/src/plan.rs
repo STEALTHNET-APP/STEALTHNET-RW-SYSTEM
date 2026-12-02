@@ -217,6 +217,17 @@ pub fn renewal_base(current_expire_at: DateTime<Utc>, paid_at: DateTime<Utc>) ->
     current_expire_at.max(paid_at)
 }
 
+pub fn grace_shift(
+    original_expire_at: DateTime<Utc>,
+    grace_until: DateTime<Utc>,
+    current_expire_at: DateTime<Utc>,
+    paid_at: DateTime<Utc>,
+) -> Option<Duration> {
+    let on_grace = (current_expire_at - grace_until).num_seconds().abs() <= 60;
+    (on_grace && paid_at < grace_until && grace_until > original_expire_at)
+        .then(|| grace_until - original_expire_at)
+}
+
 pub fn whole_seconds(at: DateTime<Utc>) -> DateTime<Utc> {
     if at.timestamp_subsec_nanos() == 0 {
         return at;
@@ -1289,5 +1300,28 @@ mod tests {
             noon(2027, 7, 1) + Duration::hours(48),
             "срок считается от списания, а не от того, когда панель о нём узнала"
         );
+    }
+
+    #[test]
+    fn продление_во_время_отсрочки_идёт_от_исходного_окончания() {
+        let end = Utc.with_ymd_and_hms(2026, 12, 1, 10, 0, 0).unwrap();
+        let grace = end + Duration::days(2) + Duration::minutes(1);
+        let paid = end + Duration::hours(20);
+        assert_eq!(grace_shift(end, grace, grace, paid), Some(grace - end));
+        assert_eq!(
+            grace_shift(end, grace, grace + Duration::seconds(30), paid),
+            Some(grace - end)
+        );
+        assert_eq!(
+            grace_shift(end, grace, grace, grace + Duration::hours(1)),
+            None,
+            "после отсрочки — обычное продление"
+        );
+        assert_eq!(
+            grace_shift(end, grace, end + Duration::days(30), paid),
+            None,
+            "уже продлено"
+        );
+        assert_eq!(grace_shift(end, end, end, paid), None);
     }
 }

@@ -210,6 +210,7 @@ pub struct AutoRenewSettings {
     pub retry_days: u32,
     pub enable_for_new: bool,
     pub use_saved_card: bool,
+    pub grace_days: u32,
 }
 
 impl Default for AutoRenewSettings {
@@ -219,6 +220,7 @@ impl Default for AutoRenewSettings {
             retry_days: 3,
             enable_for_new: true,
             use_saved_card: true,
+            grace_days: 0,
         }
     }
 }

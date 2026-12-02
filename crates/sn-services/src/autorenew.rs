@@ -8,7 +8,7 @@ use serde::Serialize;
 use sn_domain::client::Client;
 use sn_domain::devices::{CurrentDevices, DeviceChoice};
 use sn_domain::format;
-use sn_domain::ids::{ClientId, OrderId, PaymentId};
+use sn_domain::ids::{ClientId, OrderId, PaymentId, SubscriptionId};
 use sn_domain::jobs::JobPayload;
 use sn_domain::ledger::{LedgerKind, Wallet};
 use sn_domain::module::ModuleId;
@@ -35,6 +35,7 @@ pub const AUTORENEW_METHOD: &str = sn_domain::payment::AUTORENEW_METHOD;
 pub const CHARGE_UNCLEAR_AUDIT: &str = "payment.autorenew_unclear";
 pub const CHARGE_BLOCKED_AUDIT: &str = "payment.autorenew_blocked";
 pub const CHARGED_AFTER_OFF_TEMPLATE: &str = "autorenew.charged_after_off";
+pub const GRACE_TEMPLATE: &str = "subscription.grace";
 pub const ENDED_AFTER_DAYS: i64 = 90;
 const DUE_BATCH: i64 = 500;
 const DUE_MARGIN_DAYS: i64 = 7;
@@ -50,6 +51,7 @@ pub struct AutoRenewReport {
     pub charged: usize,
     pub reminded: usize,
     pub failed: usize,
+    pub graced: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -249,6 +251,10 @@ impl<'a> AutoRenew<'a> {
         if self.services.remna().is_err() {
             return Ok(report);
         }
+        match self.grant_grace(now).await {
+            Ok(graced) => report.graced = graced,
+            Err(err) => tracing::warn!(error = %err, "отсрочка после окончания не выдана"),
+        }
         let page = page.max(1);
         let mut cursor = None;
         loop {
@@ -274,6 +280,82 @@ impl<'a> AutoRenew<'a> {
             }
         }
         Ok(report)
+    }
+
+    pub async fn grant_grace(&self, now: DateTime<Utc>) -> ServiceResult<usize> {
+        let days = self.services.settings().autorenew.grace_days;
+        if days == 0 {
+            return Ok(0);
+        }
+        let due: Vec<(i64, DateTime<Utc>, i64)> = {
+            let mut conn = self.services.store().conn().await?;
+            sqlx::query_as(
+                "SELECT s.id, s.expire_at, s.client_id FROM subscriptions s JOIN clients c ON c.id = s.client_id \
+                 WHERE s.kind = 'paid' AND s.ended_at IS NULL AND s.remna_user_id IS NOT NULL \
+                   AND s.status <> 'disabled' AND c.status <> 'blocked' \
+                   AND s.expire_at <= $1 AND s.expire_at > $1 - interval '12 hours' \
+                   AND NOT EXISTS (SELECT 1 FROM subscription_grace g WHERE g.subscription_id = s.id \
+                       AND (g.original_expire_at = s.expire_at \
+                            OR g.grace_until >= s.expire_at - interval '1 minute')) \
+                 ORDER BY s.id LIMIT 100",
+            )
+            .bind(now)
+            .fetch_all(conn.conn())
+            .await?
+        };
+        let mut granted = 0;
+        for (id, original, client_id) in due {
+            let note = serde_json::json!({ "reason": "grace", "grace_days": days });
+            let view = match self
+                .services
+                .subscriptions()
+                .add_days_noted(SubscriptionId(id), days, Actor::System, Some(&note))
+                .await
+            {
+                Ok(view) => view,
+                Err(err) => {
+                    tracing::warn!(subscription = id, error = %err, "отсрочка не выдана");
+                    continue;
+                }
+            };
+            let until = view
+                .subscription
+                .mirror
+                .expire_at
+                .unwrap_or(original + Duration::days(i64::from(days)));
+            let mut conn = self.services.store().conn().await?;
+            sqlx::query(
+                "INSERT INTO subscription_grace (subscription_id, original_expire_at, grace_until) \
+                 VALUES ($1, $2, $3) ON CONFLICT (subscription_id) DO UPDATE SET \
+                 original_expire_at = EXCLUDED.original_expire_at, grace_until = EXCLUDED.grace_until, \
+                 created_at = now()",
+            )
+            .bind(id)
+            .bind(original)
+            .bind(until)
+            .execute(conn.conn())
+            .await?;
+            conn.jobs()
+                .enqueue(
+                    &JobPayload::Notify {
+                        client_id: ClientId(client_id),
+                        template: GRACE_TEMPLATE.into(),
+                        params: serde_json::json!({
+                            "subscription_id": id,
+                            "expire_at": until,
+                            "original_expire_at": original,
+                            "days": days,
+                        }),
+                    },
+                    None,
+                )
+                .await?;
+            granted += 1;
+        }
+        if granted > 0 {
+            tracing::info!(granted, days, "выдана отсрочка после окончания подписки");
+        }
+        Ok(granted)
     }
 
     pub async fn end_expired(&self, now: DateTime<Utc>) -> ServiceResult<EndReport> {
@@ -1199,4 +1281,21 @@ impl<'a> AutoRenew<'a> {
         tx.commit().await?;
         Ok(())
     }
+}
+
+pub(crate) async fn grace_shift_for(
+    db: &mut impl Db,
+    subscription: SubscriptionId,
+    current_expire_at: DateTime<Utc>,
+    paid_at: DateTime<Utc>,
+) -> ServiceResult<Option<Duration>> {
+    let row: Option<(DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT original_expire_at, grace_until FROM subscription_grace WHERE subscription_id = $1",
+    )
+    .bind(subscription.0)
+    .fetch_optional(db.conn())
+    .await?;
+    Ok(row.and_then(|(original, until)| {
+        sn_domain::plan::grace_shift(original, until, current_expire_at, paid_at)
+    }))
 }

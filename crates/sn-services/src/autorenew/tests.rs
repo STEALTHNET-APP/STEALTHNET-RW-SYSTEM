@@ -263,7 +263,8 @@ async fn автопродление_списывает_с_баланса_оди�
             due: 1,
             charged: 1,
             reminded: 0,
-            failed: 0
+            failed: 0,
+            graced: 0
         }
     );
     assert_eq!(
@@ -272,7 +273,8 @@ async fn автопродление_списывает_с_баланса_оди�
             due: 1,
             charged: 0,
             reminded: 0,
-            failed: 0
+            failed: 0,
+            graced: 0
         }
     );
     assert_eq!(balance(&kit.services, client_id).await, before - 699);
@@ -327,7 +329,8 @@ async fn без_полной_суммы_списания_нет_только_н�
             due: 1,
             charged: 0,
             reminded: 1,
-            failed: 0
+            failed: 0,
+            graced: 0
         }
     );
     assert_eq!(autorenew.run_due(now).await.unwrap().reminded, 0);
@@ -503,7 +506,8 @@ async fn десять_тысяч_старых_истёкших_подписок_
             due: 1,
             charged: 1,
             reminded: 0,
-            failed: 0
+            failed: 0,
+            graced: 0
         }
     );
     assert_eq!(balance(&kit.services, client_id).await, before - 699);
@@ -1143,7 +1147,8 @@ async fn автопродление_проходит_все_страницы_в�
             due: 3,
             charged: 3,
             reminded: 0,
-            failed: 0
+            failed: 0,
+            graced: 0
         }
     );
     kit.db.cleanup().await;
@@ -1593,6 +1598,164 @@ async fn автопродление_во_время_технических_ра�
     assert_eq!(
         remna_user(&kit, &subscription).await.expire_at,
         expire + Days::days(90)
+    );
+    kit.db.cleanup().await;
+}
+
+async fn set_grace(kit: &Kit, days: u32) {
+    let mut settings = kit.services.settings().autorenew;
+    settings.grace_days = days;
+    let mut conn = kit.services.store().conn().await.unwrap();
+    conn.settings()
+        .set(
+            keys::AUTORENEW,
+            &serde_json::to_value(settings).unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+    drop(conn);
+    kit.services.reload().await.unwrap();
+    kit.services.set_remna(Some(kit.remna.clone()));
+}
+
+#[tokio::test]
+async fn отсрочка_продлевает_только_что_истёкшую_подписку_один_раз() {
+    let Some(kit) = kit().await else { return };
+    set_grace(&kit, 2).await;
+    let client_id = client(&kit.services, 305).await;
+    let subscription = due_subscription(
+        &kit,
+        client_id,
+        Days::minutes(-5),
+        SubscriptionStatus::Expired,
+    )
+    .await;
+    let original = subscription.mirror.expire_at.unwrap();
+    let report = kit
+        .services
+        .autorenew()
+        .run_due(kit.services.now())
+        .await
+        .unwrap();
+    assert_eq!(report.graced, 1);
+    let notices: Vec<JobPayload> = crate::checkout::testkit::jobs(&kit.services)
+        .await
+        .into_iter()
+        .filter(|job| matches!(job, JobPayload::Notify { template, .. } if template == crate::autorenew::GRACE_TEMPLATE))
+        .collect();
+    assert_eq!(notices.len(), 1, "клиенту уходит сообщение об отсрочке");
+    let mut conn = kit.services.store().conn().await.unwrap();
+    let current = conn.subscriptions().get(subscription.id).await.unwrap();
+    let until = current.mirror.expire_at.unwrap();
+    assert!(until > kit.services.now() + Days::days(1), "{until}");
+    let row: (DateTime<Utc>, DateTime<Utc>) = sqlx::query_as(
+        "SELECT original_expire_at, grace_until FROM subscription_grace WHERE subscription_id = $1",
+    )
+    .bind(subscription.id.0)
+    .fetch_one(conn.conn())
+    .await
+    .unwrap();
+    assert_eq!(row.0.timestamp(), original.timestamp());
+    assert_eq!(row.1.timestamp(), until.timestamp());
+    let shift = grace_shift_for(&mut conn, subscription.id, until, kit.services.now())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(shift.num_seconds(), (row.1 - row.0).num_seconds());
+    drop(conn);
+    assert_eq!(
+        kit.services
+            .autorenew()
+            .grant_grace(kit.services.now())
+            .await
+            .unwrap(),
+        0,
+        "за одно окончание отсрочка выдаётся один раз"
+    );
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn без_настройки_и_давно_истёкшим_отсрочки_нет() {
+    let Some(kit) = kit().await else { return };
+    let client_id = client(&kit.services, 306).await;
+    due_subscription(
+        &kit,
+        client_id,
+        Days::minutes(-5),
+        SubscriptionStatus::Expired,
+    )
+    .await;
+    assert_eq!(
+        kit.services
+            .autorenew()
+            .grant_grace(kit.services.now())
+            .await
+            .unwrap(),
+        0,
+        "по умолчанию отсрочка выключена"
+    );
+    set_grace(&kit, 2).await;
+    let other = client(&kit.services, 307).await;
+    due_subscription(&kit, other, Days::days(-3), SubscriptionStatus::Expired).await;
+    assert_eq!(
+        kit.services
+            .autorenew()
+            .grant_grace(kit.services.now())
+            .await
+            .unwrap(),
+        1,
+        "только что истёкшая получает, истёкшая три дня назад — нет"
+    );
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn продление_во_время_отсрочки_считается_от_исходного_окончания() {
+    let Some(kit) = kit().await else { return };
+    set_grace(&kit, 2).await;
+    let client_id = client(&kit.services, 308).await;
+    let tariff = standard(&kit.services).await;
+    let provisioned = provision(&kit, client_id, &tariff, 90).await;
+    let subscription = expire_in(
+        &kit,
+        &provisioned,
+        moment(Days::minutes(-5)),
+        SubscriptionStatus::Expired,
+    )
+    .await;
+    let original = subscription.mirror.expire_at.unwrap();
+    assert_eq!(
+        kit.services
+            .autorenew()
+            .grant_grace(kit.services.now())
+            .await
+            .unwrap(),
+        1
+    );
+    let on_grace = remna_user(&kit, &subscription).await;
+    assert!(on_grace.expire_at > original + Days::days(1));
+    credit(&kit.services, client_id, 100_000).await;
+    let order = buy_with_balance(
+        &kit.services,
+        client_id,
+        cart(&tariff, 30, Some(&subscription)),
+    )
+    .await;
+    let outcome = kit.services.fulfillment().run(order.id).await.unwrap();
+    assert!(
+        matches!(outcome, crate::fulfillment::FulfillmentOutcome::Done { .. }),
+        "{outcome:?}"
+    );
+    let renewed = remna_user(&kit, &subscription).await;
+    let expected = original + Days::days(30);
+    assert!(
+        (renewed.expire_at - expected).num_seconds().abs() <= 2,
+        "продление от исходного окончания {expected}, а не от конца отсрочки: {} (заказ {:?}, на отсрочке {})",
+        renewed.expire_at,
+        order.kind,
+        on_grace.expire_at
     );
     kit.db.cleanup().await;
 }

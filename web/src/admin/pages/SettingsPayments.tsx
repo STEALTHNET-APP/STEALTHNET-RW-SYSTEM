@@ -235,7 +235,7 @@ const CHANNELS: Array<[keyof Channels, string]> = [
 
 type Holders = { clients: number; total: Money };
 
-type Renew = { charge_days_before: number; retry_days: number; enable_for_new: boolean; use_saved_card: boolean };
+type Renew = { charge_days_before: number; retry_days: number; enable_for_new: boolean; use_saved_card: boolean; grace_days?: number };
 
 type Core = { settings: { currency: Currency; public_url: string | null; payment_order: { usd: string[]; rub: string[] } } };
 
@@ -246,6 +246,7 @@ type Work = {
   order: { usd: string[]; rub: string[] };
   charge: string;
   retry: string;
+  grace: string;
   forNew: boolean;
   savedCard: boolean;
 };
@@ -376,6 +377,7 @@ export function SettingsPayments() {
         order: { usd: fullOrder(core.settings.payment_order.usd, list, 'USD'), rub: fullOrder(core.settings.payment_order.rub, list, 'RUB') },
         charge: String(renew.charge_days_before),
         retry: String(renew.retry_days),
+        grace: String(renew.grace_days ?? 0),
         forNew: renew.enable_for_new,
         savedCard: renew.use_saved_card,
       };
@@ -447,7 +449,7 @@ export function SettingsPayments() {
     if (!dirty || busy) {
       return;
     }
-    if (!numberOk(work.charge) || !numberOk(work.retry)) {
+    if (!numberOk(work.charge) || !numberOk(work.retry) || !numberOk(work.grace)) {
       setStatus({ text: 'Дни автопродления: число от 0 до 30', bad: true });
       return;
     }
@@ -485,10 +487,10 @@ export function SettingsPayments() {
           await api(`/api/admin/payments/providers/${p.id}`, { method: 'PUT', body });
         }
       }
-      if (work.charge !== base.charge || work.retry !== base.retry || work.forNew !== base.forNew || work.savedCard !== base.savedCard) {
+      if (work.charge !== base.charge || work.retry !== base.retry || work.grace !== base.grace || work.forNew !== base.forNew || work.savedCard !== base.savedCard) {
         await api('/api/admin/settings/autorenew', {
           method: 'PUT',
-          body: { charge_days_before: Number(work.charge), retry_days: Number(work.retry), enable_for_new: work.forNew, use_saved_card: work.savedCard },
+          body: { charge_days_before: Number(work.charge), retry_days: Number(work.retry), grace_days: Number(work.grace), enable_for_new: work.forNew, use_saved_card: work.savedCard },
         });
       }
       const currencyChanged = work.currency !== base.currency;
@@ -723,6 +725,14 @@ export function SettingsPayments() {
               <span className="pay-lbl">{daysWord(work.retry)}</span>
             </label>
             <span className="cap">Потом автопродление выключится</span>
+          </div>
+          <div className="pay-renew">
+            <label className="pay-line">
+              <span className="pay-lbl">Отсрочка после окончания</span>
+              <input className="fld num" inputMode="numeric" value={work.grace} onChange={(e) => edit({ grace: digits(e.target.value) })} aria-label="Сколько дней подписка работает после окончания" disabled={busy} />
+              <span className="pay-lbl">{daysWord(work.grace)}</span>
+            </label>
+            <span className="cap">Платная подписка продолжает работать после окончания, пока клиент не продлит. Продление в эти дни считается от даты окончания. 0 — без отсрочки</span>
           </div>
           <div className="pay-renew pay-toggle">
             <span className="sf-text">

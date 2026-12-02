@@ -3357,6 +3357,13 @@ pub static CATALOG: &[Entry] = &[
         &[DATE],
     ),
     text(
+        "notify.subscription_grace",
+        Notify,
+        "Отсрочка после окончания подписки",
+        "⏳ Срок подписки закончился, но мы продлили доступ до {date}. Продлите подписку, чтобы VPN не отключился. Дни отсрочки войдут в новый срок.",
+        &[DATE],
+    ),
+    text(
         "notify.subscription_expiring_plain",
         Notify,
         "Подписка заканчивается, без даты",

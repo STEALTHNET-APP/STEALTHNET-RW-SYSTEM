@@ -1268,12 +1268,26 @@ impl<'a> Checkout<'a> {
         let prepared = self
             .prepare(client_id, cart, &QuoteOrigin { address }, channel, true)
             .await?;
-        let expire_preview = new_expire_at(
+        let mut expire_preview = new_expire_at(
             prepared.kind,
             prepared.current.as_ref().and_then(|s| s.mirror.expire_at),
             self.services.now(),
             prepared.quote.days,
         );
+        if prepared.kind == PlanKind::Renewal
+            && let Some((sub, current)) = prepared
+                .current
+                .as_ref()
+                .and_then(|s| s.mirror.expire_at.map(|at| (s.id, at)))
+        {
+            let mut conn = self.services.store().conn().await?;
+            if let Some(shift) =
+                crate::autorenew::grace_shift_for(&mut conn, sub, current, self.services.now())
+                    .await?
+            {
+                expire_preview = sn_domain::plan::whole_seconds(expire_preview - shift);
+            }
+        }
         let current = prepared.current.as_ref().map(|s| CurrentSubscription {
             subscription_id: s.id,
             tariff: prepared.current_tariff.as_ref().map(|t| t.name.clone()),
