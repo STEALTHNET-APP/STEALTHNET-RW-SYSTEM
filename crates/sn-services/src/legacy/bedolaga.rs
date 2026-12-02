@@ -565,11 +565,8 @@ fn promos(dump: &Dump, legacy: &mut Legacy) {
         let (Some(old_id), Some(raw)) = (row.string("id"), row.string("code")) else {
             continue;
         };
-        let code = raw.trim().to_ascii_uppercase();
-        let valid = (3..=32).contains(&code.len())
-            && code
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+        let code = promo_code(&raw);
+        let valid = code.is_some();
         let kind = row.text("type").unwrap_or("").to_ascii_lowercase();
         let days = u32_of(&row, "subscription_days").filter(|d| (1..=3650).contains(d));
         let value = match kind.as_str() {
@@ -582,22 +579,23 @@ fn promos(dump: &Dump, legacy: &mut Legacy) {
                 .map(|p| PromoValue::Percent(p as u8)),
             _ => None,
         };
-        let Some(value) = value.filter(|_| valid) else {
+        let (Some(code), Some(value)) = (code, value) else {
             unsupported += 1;
             legacy.problem(
                 "promo_unsupported",
                 "promo",
                 Some(old_id),
-                Some(code),
+                Some(raw.trim().to_string()),
                 match kind.as_str() {
                     "balance" => {
                         "Промокод пополнял баланс — в новой системе промокоды дают скидку или дни"
+                            .into()
                     }
-                    "promo_group" => "Промокод включал промогруппу — в новой системе таких нет",
-                    _ if !valid => {
-                        "Код промокода должен быть из латинских букв и цифр, от 3 до 32 знаков"
+                    "promo_group" => {
+                        "Промокод включал промогруппу — в новой системе таких нет".into()
                     }
-                    _ => "Промокод без скидки и без дней",
+                    _ if !valid => promo_code_problem(),
+                    _ => "Промокод без скидки и без дней".into(),
                 },
             );
             continue;
@@ -606,6 +604,7 @@ fn promos(dump: &Dump, legacy: &mut Legacy) {
             .then(|| "бонус на баланс из старого промокода не переносится".to_string());
         legacy.promos.push(LPromo {
             code,
+            raw_code: raw.trim().to_string(),
             value,
             max_uses: u32_of(&row, "max_uses").filter(|v| *v > 0),
             per_client: 1,

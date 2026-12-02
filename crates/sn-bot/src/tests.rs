@@ -408,6 +408,42 @@ async fn промокод_вводится_диалогом_и_запомина�
 }
 
 #[tokio::test]
+async fn русский_промокод_вводится_в_боте_в_любом_регистре() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    sn_modules::catalog::promo::create(
+        &services.module_context(),
+        &NewPromo {
+            code: "ЛЁТО20".into(),
+            value: NewPromoValue::Percent { percent: 20 },
+            max_uses: None,
+            per_client: 1,
+            valid_from: None,
+            valid_until: None,
+            first_purchase_only: false,
+            tariff_ids: Vec::new(),
+            note: None,
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    handle_update(&ctx, text_update(1, 506, "/start")).await;
+    handle_update(&ctx, callback_update(2, 506, "x:promo")).await;
+    handle_update(&ctx, text_update(3, 506, "лето20")).await;
+    assert!(last_text(&server).await.contains("Такого промокода нет"));
+    handle_update(&ctx, callback_update(4, 506, "x:promo")).await;
+    handle_update(&ctx, text_update(5, 506, " лёто20 ")).await;
+    let saved_text = last_text(&server).await;
+    assert!(saved_text.contains("сохранён"), "{saved_text}");
+    assert!(saved_text.contains("ЛЁТО20"), "{saved_text}");
+    let saved = Session::load(&services, 506).await.unwrap();
+    assert_eq!(saved.promo.as_deref(), Some("ЛЁТО20"));
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn обращение_в_поддержку_из_бота() {
     let Some((db, services, server, ctx)) = setup().await else {
         return;

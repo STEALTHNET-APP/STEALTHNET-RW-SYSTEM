@@ -1,5 +1,6 @@
 import { ApiError } from '../../lib/api';
 import { count, dateLong, days, groupDigits, MINUS, money, NBSP, plural, timeHM, type Money } from '../../lib/format';
+import { cleanPromoCode, PROMO_CODE_RULE } from '../../lib/promoCode';
 import type { Currency } from '../../lib/types';
 
 export type PromoKind = { type: 'percent'; percent: number } | { type: 'fixed'; amount: Money } | { type: 'days'; days: number };
@@ -183,8 +184,6 @@ export function inventCode(): string {
   return Array.from(bytes, (b) => ALPHABET[b % ALPHABET.length]).join('');
 }
 
-const CODE = /^[A-Z0-9_-]{3,32}$/;
-
 function wholeNumber(raw: string): number | null {
   const clean = raw.trim();
   if (!/^\d+$/.test(clean)) {
@@ -224,8 +223,8 @@ export type Built = { body: Record<string, unknown>; errors: DraftErrors };
 export function buildBody(draft: Draft, currency: Currency, today = new Date()): Built {
   const errors: DraftErrors = {};
   const code = draft.code.trim().toUpperCase();
-  if (!CODE.test(code)) {
-    errors.code = 'От 3 до 32 латинских букв, цифр, «-» или «_»';
+  if (!cleanPromoCode(code)) {
+    errors.code = PROMO_CODE_RULE;
   }
   const body: Record<string, unknown> = { code, kind: draft.kind };
   if (draft.kind === 'percent') {

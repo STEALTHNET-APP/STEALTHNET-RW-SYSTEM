@@ -178,15 +178,6 @@ fn gateway_title(raw: &str) -> String {
     }
 }
 
-fn promo_code(raw: &str) -> Option<String> {
-    let code = raw.trim().to_ascii_uppercase();
-    let valid = (3..=32).contains(&code.len())
-        && code
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
-    valid.then_some(code)
-}
-
 fn days_word(days: &[i64]) -> String {
     days.iter()
         .map(i64::to_string)
@@ -712,7 +703,7 @@ fn promos(dump: &Dump, legacy: &mut Legacy, users: &Users, devices: &HashMap<Str
                 "promo",
                 Some(old_id),
                 Some(raw),
-                "Код промокода должен быть из латинских букв и цифр, от 3 до 32 знаков — не перенесён",
+                promo_code_problem(),
             );
             continue;
         };
@@ -786,6 +777,7 @@ fn promos(dump: &Dump, legacy: &mut Legacy, users: &Users, devices: &HashMap<Str
             .filter(|v| *v > 0);
         legacy.promos.push(LPromo {
             code,
+            raw_code: raw.trim().to_string(),
             value,
             max_uses,
             per_client: if row.flag("is_reusable") { 1000 } else { 1 },

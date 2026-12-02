@@ -4,6 +4,7 @@ use sn_domain::client::Locale;
 use sn_domain::money::Currency;
 use sn_domain::subscription::SubscriptionKind;
 use sn_domain::traffic::TrafficReset;
+use sn_modules::catalog::promo;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -232,6 +233,7 @@ pub enum PromoValue {
 pub struct LPromo {
     pub old_id: String,
     pub code: String,
+    pub raw_code: String,
     pub value: PromoValue,
     pub max_uses: Option<u32>,
     pub per_client: u32,
@@ -475,6 +477,14 @@ impl Legacy {
             .filter(|c| c.referrer_old_id.is_some())
             .count()
     }
+}
+
+pub fn promo_code(raw: &str) -> Option<String> {
+    promo::normalize_code(raw)
+}
+
+pub fn promo_code_problem() -> String {
+    format!("Код промокода — {} — не перенесён", promo::CODE_RULE)
 }
 
 pub fn locale_of(raw: Option<&str>) -> Locale {

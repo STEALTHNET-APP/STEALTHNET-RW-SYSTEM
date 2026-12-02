@@ -161,7 +161,7 @@ async fn remnashop_проверка_без_записи_сходится_с_ко
     assert_eq!(preview.counts.clients, 4);
     assert_eq!(preview.counts.subscriptions, 3);
     assert_eq!(preview.counts.tariffs, 3);
-    assert_eq!(preview.counts.promo_codes, 4);
+    assert_eq!(preview.counts.promo_codes, 5);
     assert_eq!(preview.counts.referrals, 1);
     assert_eq!(preview.counts.payments, 5);
     assert_eq!(preview.counts.tickets, 0);
@@ -223,7 +223,7 @@ async fn remnashop_переносится_и_повтор_не_даёт_дубл
     assert_eq!(outcome.counts.subscriptions, 3);
     assert_eq!(outcome.counts.tariffs, 3);
     assert_eq!(outcome.counts.payments, 5);
-    assert_eq!(outcome.counts.promo_codes, 4);
+    assert_eq!(outcome.counts.promo_codes, 5);
     assert_eq!(outcome.counts.referrals, 1);
     let s = &env.services;
     assert_eq!(s.settings().currency, Currency::Rub);
@@ -308,6 +308,14 @@ async fn remnashop_переносится_и_повтор_не_даёт_дубл
         scalar(s, "SELECT count(*) FROM promo_codes WHERE code = 'SALE20' AND kind = 'percent' AND first_purchase_only").await,
         1
     );
+    assert_eq!(
+        scalar(
+            s,
+            "SELECT count(*) FROM promo_codes WHERE code = 'ЛЕТО' AND kind = 'days' AND days = 3"
+        )
+        .await,
+        1
+    );
     assert_eq!(scalar(s, "SELECT count(*) FROM promo_redemptions").await, 2);
     assert_eq!(scalar(s, "SELECT count(*) FROM referral_links").await, 1);
     assert_eq!(
@@ -350,7 +358,7 @@ async fn remnashop_переносится_и_повтор_не_даёт_дубл
         ("tariffs", 3),
         ("payments", 5),
         ("orders", 5),
-        ("promo_codes", 4),
+        ("promo_codes", 5),
         ("promo_redemptions", 2),
         ("referral_links", 1),
     ] {

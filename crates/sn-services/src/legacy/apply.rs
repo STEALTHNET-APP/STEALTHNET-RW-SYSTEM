@@ -1176,6 +1176,7 @@ impl<'a> Applier<'a> {
         let currency = self.legacy.currency;
         let mut tx = self.services.store().begin().await?;
         let mut ids: HashMap<String, i64> = HashMap::new();
+        let mut made: HashMap<String, String> = HashMap::new();
         let mut rows = Vec::new();
         let legacy = self.legacy;
         for promo in &legacy.promos {
@@ -1191,16 +1192,28 @@ impl<'a> Applier<'a> {
                     .fetch_optional(tx.conn())
                     .await?;
             if let Some(id) = existing {
-                self.issue(
-                    "promo_exists",
-                    "promo",
-                    Some(&promo.old_id),
-                    Some(promo.code.clone()),
-                    format!(
-                        "Промокод {} уже есть в этой установке — оставили ваш",
-                        promo.code
+                match made.get(&promo.code) {
+                    Some(first) => self.issue(
+                        "promo_same_code",
+                        "promo",
+                        Some(&promo.old_id),
+                        Some(promo.raw_code.clone()),
+                        format!(
+                            "Промокод «{}» без учёта регистра совпал с «{first}» из этой же выгрузки — применения засчитаны промокоду {}",
+                            promo.raw_code, promo.code
+                        ),
                     ),
-                );
+                    None => self.issue(
+                        "promo_exists",
+                        "promo",
+                        Some(&promo.old_id),
+                        Some(promo.code.clone()),
+                        format!(
+                            "Промокод {} уже есть в этой установке — оставили ваш",
+                            promo.code
+                        ),
+                    ),
+                }
                 ids.insert(promo.old_id.clone(), id);
                 rows.push((promo.old_id.clone(), id, serde_json::json!({})));
                 continue;
@@ -1251,6 +1264,7 @@ impl<'a> Applier<'a> {
             .fetch_one(tx.conn())
             .await?;
             ids.insert(promo.old_id.clone(), id);
+            made.insert(promo.code.clone(), promo.raw_code.clone());
             rows.push((promo.old_id.clone(), id, serde_json::json!({})));
             self.outcome.counts.promo_codes += 1;
         }

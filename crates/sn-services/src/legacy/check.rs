@@ -1,5 +1,5 @@
 use super::matcher::{Matched, Method, RemnaIndex, match_all};
-use super::model::{LClient, Legacy, Source};
+use super::model::{LClient, LPromo, Legacy, Source};
 use super::runs::{Balances, Counts, CurrencyPlan, Existing, IssueRow, Preview, RemnaPlan};
 use crate::Services;
 use crate::error::ServiceResult;
@@ -184,7 +184,37 @@ pub fn problem_issues(legacy: &Legacy) -> Vec<IssueRow> {
         }
     }
     issues.extend(legacy.clients.iter().filter_map(referral_code_issue));
+    issues.extend(same_promo_codes(&legacy.promos));
     issues
+}
+
+fn same_promo_codes(promos: &[LPromo]) -> Vec<IssueRow> {
+    let mut groups: HashMap<&str, Vec<&LPromo>> = HashMap::new();
+    for promo in promos {
+        groups.entry(promo.code.as_str()).or_default().push(promo);
+    }
+    promos
+        .iter()
+        .filter_map(|promo| {
+            let group = groups.get(promo.code.as_str()).filter(|g| g.len() > 1)?;
+            let spellings = group
+                .iter()
+                .map(|p| format!("«{}»", p.raw_code))
+                .collect::<Vec<_>>()
+                .join(", ");
+            Some(IssueRow {
+                stage: "check",
+                code: "promo_same_code".into(),
+                entity: "promo".into(),
+                old_id: Some(promo.old_id.clone()),
+                who: Some(promo.raw_code.clone()),
+                details: format!(
+                    "Промокоды {spellings} в старом боте разные, а здесь регистр букв не важен, и это один код {}. Перенесётся «{}», применения остальных засчитаются ему. Чтобы перенести их отдельно, переименуйте лишние в старом боте до переноса",
+                    promo.code, group[0].raw_code
+                ),
+            })
+        })
+        .collect()
 }
 
 fn referral_code_issue(client: &LClient) -> Option<IssueRow> {

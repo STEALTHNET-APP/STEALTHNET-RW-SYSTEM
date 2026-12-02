@@ -88,6 +88,74 @@ async fn promo(h: &Http, body: Value) {
 }
 
 #[tokio::test]
+async fn русский_промокод_вводится_в_кабинете_и_мини_приложении_в_любом_регистре() {
+    let Some(h) = with_promo().await else { return };
+    promo(
+        &h,
+        json!({ "code": "ЛЁТО20", "kind": "percent", "percent": 20 }),
+    )
+    .await;
+    let tariff = h.tariff().await;
+    let client = h.client(5_093_118_911).await;
+    let cabinet = h.client_token(client).await;
+    let mini = h
+        .services()
+        .auth()
+        .client_session_for(
+            client,
+            sn_store::SessionChannel::Miniapp,
+            &Default::default(),
+            false,
+        )
+        .await
+        .unwrap()
+        .token;
+    let cart = |code: &str| {
+        json!({
+            "tariff_id": tariff.id.0,
+            "period_id": tariff.periods[0].id.0,
+            "extra_devices": 0,
+            "promo_code": code,
+        })
+    };
+    for (token, typed) in [(&cabinet, "лёто20"), (&mini, " Лёто20 ")] {
+        let (status, found) = h
+            .write(
+                Method::POST,
+                "/api/client/m/promo/check",
+                token,
+                json!({ "code": typed, "tariff_id": tariff.id.0 }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{typed}: {found}");
+        assert_eq!(found["code"], "ЛЁТО20");
+        assert_eq!(found["percent"], 20);
+        let (status, quote) = h
+            .write(Method::POST, "/api/client/quote", token, cart(typed))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{typed}: {quote}");
+        assert_eq!(quote["quote"]["subtotal"]["minor"], 699, "{quote}");
+        assert_eq!(quote["quote"]["discount"]["minor"], 140, "{quote}");
+        assert_eq!(quote["quote"]["total"]["minor"], 559, "{quote}");
+        assert_eq!(
+            quote["quote"]["lines"][1]["kind"]["source"]["code"],
+            "ЛЁТО20"
+        );
+    }
+    let (status, other) = h
+        .write(
+            Method::POST,
+            "/api/client/m/promo/check",
+            &cabinet,
+            json!({ "code": "лето20" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{other}");
+    assert_eq!(other["error"]["code"], "promo.not_found");
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn кабинет_активирует_промокод_на_дни_и_видит_новый_срок() {
     let Some(h) = with_promo().await else { return };
     let client = h.client(5_093_118_901).await;

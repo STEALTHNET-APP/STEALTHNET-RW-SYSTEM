@@ -772,15 +772,6 @@ fn payments(
     );
 }
 
-fn promo_code(raw: &str) -> Option<String> {
-    let code = raw.trim().to_ascii_uppercase();
-    let valid = (3..=32).contains(&code.len())
-        && code
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
-    valid.then_some(code)
-}
-
 fn promos(dump: &Dump, legacy: &mut Legacy, tariffs: &HashMap<String, (String, u32)>) {
     let mut unsupported = 0u64;
     for row in dump.rows("promo_codes") {
@@ -797,7 +788,7 @@ fn promos(dump: &Dump, legacy: &mut Legacy, tariffs: &HashMap<String, (String, u
                 "promo",
                 Some(old_id),
                 Some(raw),
-                "Код промокода должен быть из латинских букв и цифр, от 3 до 32 знаков — не перенесён",
+                promo_code_problem(),
             );
             continue;
         };
@@ -848,6 +839,7 @@ fn promos(dump: &Dump, legacy: &mut Legacy, tariffs: &HashMap<String, (String, u
             .map(|(key, _)| key.clone());
         legacy.promos.push(LPromo {
             code,
+            raw_code: raw.trim().to_string(),
             value,
             max_uses: row
                 .i64("max_activations")

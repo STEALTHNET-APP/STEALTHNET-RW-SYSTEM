@@ -137,10 +137,37 @@ fn код_приводится_к_верхнему_регистру_без_ли�
         normalize_code("Winter-2026_x").as_deref(),
         Some("WINTER-2026_X")
     );
-    assert_eq!(normalize_code("ЗИМА"), None);
     assert_eq!(normalize_code("AB"), None);
     assert_eq!(normalize_code("%ZIMA%"), None);
     assert_eq!(normalize_code(&"A".repeat(33)), None);
+}
+
+#[test]
+fn русские_буквы_с_ё_принимаются_без_учёта_регистра() {
+    assert_eq!(normalize_code("ЛЁТО20").as_deref(), Some("ЛЁТО20"));
+    assert_eq!(normalize_code(" лёто20 ").as_deref(), Some("ЛЁТО20"));
+    assert_eq!(normalize_code("Лёто20").as_deref(), Some("ЛЁТО20"));
+    assert_eq!(normalize_code("лето20").as_deref(), Some("ЛЕТО20"));
+    assert_ne!(normalize_code("лёто20"), normalize_code("лето20"));
+    assert_eq!(
+        normalize_code("абвгдеёжзийклмнопрстуфхцчшщъыьэюя").as_deref(),
+        None
+    );
+    assert_eq!(
+        normalize_code("абвгдеёжзийклмнопрстуфхцчшщъыь").as_deref(),
+        Some("АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬ")
+    );
+    assert_eq!(normalize_code("эюя").as_deref(), Some("ЭЮЯ"));
+    assert_eq!(
+        normalize_code("vpn-Лето_2026").as_deref(),
+        Some("VPN-ЛЕТО_2026")
+    );
+    assert_eq!(normalize_code(&"Ж".repeat(32)), Some("Ж".repeat(32)));
+    assert_eq!(normalize_code(&"ж".repeat(33)), None);
+    assert_eq!(normalize_code("ЁЖ"), None);
+    assert_eq!(normalize_code("ЛЕТО 20"), None);
+    assert_eq!(normalize_code("ЇЖАК"), None);
+    assert_eq!(normalize_code("straße"), None);
 }
 
 #[test]
@@ -396,6 +423,92 @@ async fn последний_промокод_резервирует_только
         .await
         .is_ok()
     );
+    db.cleanup().await;
+}
+
+fn rub_priced(adjustments: &[PriceAdjustment]) -> Quote {
+    let mut tariff = tariff();
+    tariff.periods[0].prices = CurrencyPrices {
+        usd: Some(699),
+        rub: Some(17_500),
+    };
+    quote(&QuoteRequest {
+        currency: Currency::Rub,
+        tariff: &tariff,
+        period_id: PeriodId(12),
+        extra_devices: 0,
+        sell_extra_devices: false,
+        adjustments,
+        promotion: None,
+    })
+    .unwrap()
+}
+
+#[tokio::test]
+async fn русский_промокод_в_любом_регистре_один_с_общим_лимитом() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Rub);
+    let summer = create(&ctx, &percent("ЛЁТО20", 20, Some(1)), None)
+        .await
+        .unwrap();
+    assert_eq!(summer.code, "ЛЁТО20");
+    let again = create(&ctx, &percent("лёто20", 10, None), None).await;
+    assert!(
+        matches!(&again, Err(ModuleError::Invalid(m)) if m.contains("уже есть")),
+        "{again:?}"
+    );
+    let plain = create(&ctx, &percent("лето20", 5, None), None)
+        .await
+        .unwrap();
+    assert_eq!(plain.code, "ЛЕТО20");
+    let rub_check = || Purpose::Check {
+        tariff: None,
+        currency: Currency::Rub,
+    };
+    let buyer = client(&db.store).await;
+    for typed in ["ЛЁТО20", " лёто20 ", "Лёто20"] {
+        let found = check(&ctx, buyer, typed, rub_check()).await.unwrap();
+        assert_eq!(found.id, summer.id, "{typed}");
+    }
+    assert_eq!(
+        check(&ctx, buyer, "лето20", rub_check()).await.unwrap().id,
+        plain.id
+    );
+    let adjustments = PromoModule
+        .quote_adjustments(
+            &ctx,
+            &QuoteHook {
+                currency: Currency::Rub,
+                ..hook(buyer, "лёто20")
+            },
+        )
+        .await
+        .unwrap();
+    let full = rub_priced(&[]);
+    let discounted = rub_priced(&adjustments);
+    assert_eq!(full.total, Money::new(17_500, Currency::Rub));
+    assert_eq!(discounted.total, Money::new(14_000, Currency::Rub));
+    assert_eq!(
+        promo_in_quote(&discounted).map(|(_, c)| c).as_deref(),
+        Some("ЛЁТО20")
+    );
+    let bought = order(&db.store, buyer, OrderKind::New, intent(), discounted).await;
+    let until = Utc::now() + Duration::minutes(60);
+    assert!(matches!(reserve(&ctx, &bought, until).await, Ok(Some(_))));
+    let second = client(&db.store).await;
+    for typed in ["ЛЁТО20", "лёто20", "лЁтО20"] {
+        assert!(
+            matches!(
+                check(&ctx, second, typed, rub_check()).await,
+                Err(PromoError::Rejected(PromoRejection::Exhausted))
+            ),
+            "{typed}"
+        );
+    }
+    assert!(check(&ctx, second, "ЛЕТО20", rub_check()).await.is_ok());
     db.cleanup().await;
 }
 
@@ -1442,7 +1555,7 @@ async fn код_неверного_формата_отклоняется_без_
     let core = TestCore::new(&store);
     let ctx = context(&store, &core, Currency::Usd);
     let started = Instant::now();
-    for raw in ["", "AB", "%ZIMA%", "ЗИМА", "ZIMA 2026"] {
+    for raw in ["", "AB", "%ZIMA%", "ЗИМА%", "ZIMA 2026"] {
         assert!(
             matches!(
                 check(&ctx, ClientId(1), raw, checkout()).await,
@@ -1482,7 +1595,7 @@ async fn маршруты_отклоняют_код_неверного_форм�
         ("/promo/check", serde_json::json!({"code": "%ZIMA%"})),
         (
             "/promo/activate",
-            serde_json::json!({"code": "ЗИМА", "subscription_id": 1}),
+            serde_json::json!({"code": "ЗИМА!", "subscription_id": 1}),
         ),
     ] {
         let (status, answer) =

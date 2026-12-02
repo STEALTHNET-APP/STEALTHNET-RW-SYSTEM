@@ -596,15 +596,6 @@ fn payments(dump: &Dump, legacy: &mut Legacy) {
     );
 }
 
-fn promo_code(raw: &str) -> Option<String> {
-    let code = raw.trim().to_ascii_uppercase();
-    ((3..=32).contains(&code.len())
-        && code
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
-    .then_some(code)
-}
-
 fn promos(dump: &Dump, legacy: &mut Legacy) {
     let mut unsupported = 0u64;
     for row in dump.rows("promo_codes") {
@@ -625,19 +616,22 @@ fn promos(dump: &Dump, legacy: &mut Legacy) {
                 Some(raw.clone()),
                 Some(raw),
                 match kind.as_str() {
-                    _ if code.is_none() => {
-                        "Код промокода должен быть из латинских букв и цифр, от 3 до 32 знаков — не перенесён"
+                    _ if code.is_none() => promo_code_problem(),
+                    "balance" => {
+                        "Промокод пополнял баланс — в новой системе промокоды дают скидку или дни"
+                            .into()
                     }
-                    "balance" => "Промокод пополнял баланс — в новой системе промокоды дают скидку или дни",
                     "traffic" | "traffic_period" => {
                         "Промокод давал трафик — в новой системе промокоды дают скидку или дни"
+                            .into()
                     }
-                    _ => "Промокод без дней — не перенесён",
+                    _ => "Промокод без дней — не перенесён".into(),
                 },
             );
             continue;
         };
         legacy.promos.push(LPromo {
+            raw_code: raw.trim().to_string(),
             old_id: raw,
             code,
             value: PromoValue::Days(days),

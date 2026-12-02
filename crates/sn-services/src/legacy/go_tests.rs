@@ -201,7 +201,9 @@ fn копия_chill_читается_из_всех_трёх_видов() {
         assert_eq!(legacy.clients.len(), 6);
         assert_eq!(legacy.tariffs.len(), 3);
         assert_eq!(legacy.payments.len(), 10);
-        assert_eq!(legacy.promos.len(), 1);
+        assert_eq!(legacy.promos.len(), 2);
+        assert_eq!(legacy.promos[1].code, "СКИДКА");
+        assert_eq!(legacy.promos[1].raw_code, "Скидка");
         assert_eq!(legacy.promo_uses.len(), 1);
         assert_eq!(legacy.referrals(), 3);
         let mut names: Vec<&str> = legacy
@@ -257,7 +259,7 @@ async fn chill_переносится_с_доп_подпиской_и_повто
     assert_eq!(preview.counts.subscriptions, 6);
     assert_eq!(preview.counts.tariffs, 3);
     assert_eq!(preview.counts.payments, 10);
-    assert_eq!(preview.counts.promo_codes, 1);
+    assert_eq!(preview.counts.promo_codes, 2);
     assert_eq!(preview.counts.referrals, 3);
     assert_eq!(preview.remna.found, 6);
     assert_eq!(preview.balances.total_minor, 27_200);
@@ -269,7 +271,7 @@ async fn chill_переносится_с_доп_подпиской_и_повто
         ("plan_access", 1),
         ("payments_unpaid", 1),
         ("payments_free", 1),
-        ("promo_unsupported", 3),
+        ("promo_unsupported", 2),
     ] {
         assert_eq!(skipped(&preview, code), count, "{code}");
     }
@@ -346,6 +348,14 @@ async fn chill_переносится_с_доп_подпиской_и_повто
         .await,
         1
     );
+    assert_eq!(
+        scalar(
+            s,
+            "SELECT count(*) FROM promo_codes WHERE code = 'СКИДКА' AND kind = 'days' AND days = 3"
+        )
+        .await,
+        1
+    );
     assert_eq!(scalar(s, "SELECT count(*) FROM promo_redemptions").await, 1);
     assert_eq!(
         scalar(s, "SELECT count(*) FROM referral_codes WHERE code = '5001'").await,
@@ -360,7 +370,7 @@ async fn chill_переносится_с_доп_подпиской_и_повто
     assert_eq!(scalar(s, "SELECT count(*) FROM subscriptions").await, 6);
     assert_eq!(scalar(s, "SELECT count(*) FROM payments").await, 10);
     assert_eq!(scalar(s, "SELECT count(*) FROM tariffs").await, 3);
-    assert_eq!(scalar(s, "SELECT count(*) FROM promo_codes").await, 1);
+    assert_eq!(scalar(s, "SELECT count(*) FROM promo_codes").await, 2);
     assert_eq!(
         scalar(s, "SELECT COALESCE(sum(amount_minor), 0)::bigint FROM client_balances WHERE currency = 'RUB'").await,
         27_200

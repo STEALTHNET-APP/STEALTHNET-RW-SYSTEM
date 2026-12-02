@@ -267,12 +267,31 @@ pub struct Usage {
     pub client_has_purchases: bool,
 }
 
+pub const CODE_MIN_CHARS: usize = 3;
+pub const CODE_MAX_CHARS: usize = 32;
+pub const CODE_RULE: &str = "от 3 до 32 знаков: латинские или русские буквы, цифры, «-» и «_»";
+
+fn code_upper(c: char) -> char {
+    match c {
+        'a'..='z' => c.to_ascii_uppercase(),
+        'а'..='я' | 'ё' => c.to_uppercase().next().unwrap_or(c),
+        _ => c,
+    }
+}
+
+fn code_char(c: char) -> bool {
+    c.is_ascii_uppercase()
+        || c.is_ascii_digit()
+        || c == '_'
+        || c == '-'
+        || ('А'..='Я').contains(&c)
+        || c == 'Ё'
+}
+
 pub fn normalize_code(raw: &str) -> Option<String> {
-    let code = raw.trim().to_ascii_uppercase();
-    let valid = (3..=32).contains(&code.len())
-        && code
-            .bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_' || b == b'-');
+    let code: String = raw.trim().chars().map(code_upper).collect();
+    let valid = (CODE_MIN_CHARS..=CODE_MAX_CHARS).contains(&code.chars().count())
+        && code.chars().all(code_char);
     valid.then_some(code)
 }
 
@@ -899,8 +918,7 @@ pub fn validate_new(
     new: &NewPromo,
     currency: Currency,
 ) -> Result<(String, PromoKind), ModuleError> {
-    let code = normalize_code(&new.code)
-        .ok_or_else(|| invalid("код — от 3 до 32 латинских букв, цифр, «-» или «_»"))?;
+    let code = normalize_code(&new.code).ok_or_else(|| invalid(format!("код — {CODE_RULE}")))?;
     let kind = match &new.value {
         NewPromoValue::Percent { percent } if (1..=100).contains(percent) => {
             PromoKind::Percent { percent: *percent }

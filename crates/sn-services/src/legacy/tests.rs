@@ -3568,3 +3568,131 @@ fn при_запуске_из_папки_переноса_удаляются_т�
         assert!(!super::own_temp_file(&foreign), "{foreign}");
     }
 }
+
+fn stealthnet_promos(rows: &[&[Option<&str>]]) -> Vec<u8> {
+    let mut sql = String::from("--\n-- PostgreSQL database dump\n--\n\n");
+    sql += &copy("clients", &["id", "telegram_id", "balance"], &[]);
+    sql += &copy(
+        "promo_codes",
+        &[
+            "id",
+            "code",
+            "name",
+            "type",
+            "discount_percent",
+            "discount_fixed",
+            "tariff_id",
+            "duration_days",
+            "max_uses",
+            "max_uses_per_client",
+            "is_active",
+            "expires_at",
+        ],
+        rows,
+    );
+    sql.into_bytes()
+}
+
+#[tokio::test]
+async fn промокоды_с_русскими_буквами_переносятся_а_совпавшие_без_учёта_регистра_видны_в_проверке()
+{
+    let Some(env) = env().await else { return };
+    let admin = owner(&env.services).await;
+    let row = |id, code, percent| -> [Option<&str>; 12] {
+        [
+            Some(id),
+            Some(code),
+            None,
+            Some("DISCOUNT"),
+            Some(percent),
+            None,
+            None,
+            None,
+            Some("100"),
+            Some("1"),
+            Some("t"),
+            None,
+        ]
+    };
+    let rows = [
+        row("pr1", "ЛЁТО20", "20"),
+        row("pr2", "Осень10", "10"),
+        row("pr3", "ОСЕНЬ10", "15"),
+        row("pr4", "лето20", "5"),
+        row("pr5", "ЛЕТО 20!", "5"),
+    ];
+    let refs: Vec<&[Option<&str>]> = rows.iter().map(|r| r.as_slice()).collect();
+    let dump = archive::open_bytes(&stealthnet_promos(&refs), &wanted).unwrap();
+    let legacy = map_dump(&dump).unwrap();
+    assert_eq!(legacy.source, Source::Stealthnet);
+    let codes: Vec<&str> = legacy.promos.iter().map(|p| p.code.as_str()).collect();
+    assert_eq!(codes, ["ЛЁТО20", "ОСЕНЬ10", "ОСЕНЬ10", "ЛЕТО20"]);
+    assert!(
+        legacy
+            .problems
+            .iter()
+            .any(|p| p.code == "promo_code_format" && p.old_id.as_deref() == Some("pr5"))
+    );
+    let same: Vec<_> = check::problem_issues(&legacy)
+        .into_iter()
+        .filter(|i| i.code == "promo_same_code")
+        .collect();
+    assert_eq!(
+        same.iter()
+            .map(|i| (i.old_id.as_deref(), i.who.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            (Some("pr2"), Some("Осень10")),
+            (Some("pr3"), Some("ОСЕНЬ10"))
+        ]
+    );
+    for issue in &same {
+        assert!(
+            issue.details.contains("«Осень10», «ОСЕНЬ10»")
+                && issue.details.contains("один код ОСЕНЬ10")
+                && issue.details.contains("Перенесётся «Осень10»"),
+            "{}",
+            issue.details
+        );
+    }
+
+    let (_, outcome) = import_legacy(&env, &legacy, Some(admin), Default::default()).await;
+    assert_eq!(outcome.counts.promo_codes, 3);
+    let s = &env.services;
+    assert_eq!(
+        scalar(
+            s,
+            "SELECT count(*) FROM promo_codes WHERE code IN ('ЛЁТО20', 'ЛЕТО20', 'ОСЕНЬ10')"
+        )
+        .await,
+        3
+    );
+    assert_eq!(
+        scalar(s, "SELECT percent FROM promo_codes WHERE code = 'ОСЕНЬ10'").await,
+        10
+    );
+    assert_eq!(
+        scalar(
+            s,
+            "SELECT count(*) FROM import_issues WHERE code = 'promo_same_code' AND stage = 'check'"
+        )
+        .await,
+        2
+    );
+    assert_eq!(
+        scalar(
+            s,
+            "SELECT count(*) FROM import_issues WHERE code = 'promo_same_code' AND stage = 'apply' AND old_id = 'pr3'"
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        scalar(
+            s,
+            "SELECT count(*) FROM import_issues WHERE code = 'promo_exists'"
+        )
+        .await,
+        0
+    );
+}

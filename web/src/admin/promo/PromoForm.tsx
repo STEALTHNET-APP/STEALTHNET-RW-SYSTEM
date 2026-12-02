@@ -106,7 +106,7 @@ export function PromoForm({ phone = false, currency, tariffs, onCancel, onCreate
       }}
     >
       <div className="pf-grid">
-        <Field id={ids.code} label="Код" error={errors.code} hint="Латинские буквы и цифры, регистр не важен" className="pf-code">
+        <Field id={ids.code} label="Код" error={errors.code} hint="Латинские или русские буквы и цифры, регистр не важен" className="pf-code">
           <span className="pf-inline">
             <input
               id={ids.code}
