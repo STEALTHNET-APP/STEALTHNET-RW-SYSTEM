@@ -10,6 +10,7 @@ pub mod public_app;
 mod public_pay;
 mod public_verify;
 pub mod support_files;
+pub mod support_live;
 pub mod system;
 pub mod webhooks;
 
@@ -161,6 +162,7 @@ pub fn router(state: AppState) -> Router {
             "/api/admin",
             admin::routes()
                 .merge(support_files::admin_routes())
+                .merge(support_live::admin_routes())
                 .layer(from_fn_with_state(state.clone(), api_key_scope)),
         )
         .nest(
@@ -170,7 +172,8 @@ pub fn router(state: AppState) -> Router {
                 .merge(client_photo::routes())
                 .merge(client_oauth::routes())
                 .merge(client_email::routes())
-                .merge(support_files::client_routes()),
+                .merge(support_files::client_routes())
+                .merge(support_live::client_routes()),
         )
         .nest_service("/api/admin/m", admin_modules)
         .nest_service("/api/client/m", client_modules)

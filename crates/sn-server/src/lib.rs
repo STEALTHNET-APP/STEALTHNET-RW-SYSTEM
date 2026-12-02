@@ -20,6 +20,18 @@ use tokio_util::sync::CancellationToken;
 pub async fn serve(state: AppState, cancel: CancellationToken) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(state.config.bind).await?;
     tracing::info!(addr = %state.config.bind, "HTTP-сервер запущен");
+    serve_on(listener, state, cancel).await
+}
+
+pub async fn serve_on(
+    listener: tokio::net::TcpListener,
+    state: AppState,
+    cancel: CancellationToken,
+) -> std::io::Result<()> {
+    let state = AppState {
+        shutdown: cancel.clone(),
+        ..state
+    };
     axum::serve(
         listener,
         router(state).into_make_service_with_connect_info::<SocketAddr>(),

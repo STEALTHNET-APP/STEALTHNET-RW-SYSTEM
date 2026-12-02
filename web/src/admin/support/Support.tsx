@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router';
 import { api, ApiError } from '../../lib/api';
 import { count, dateLong, dateNumeric, days, daysLeft, groupDigits, money, NBSP, timeHM, traffic, trafficPair } from '../../lib/format';
 import { Icon } from '../../lib/icons';
+import { ADMIN_LIVE, useEvery, useLive, usePoke, useSerial } from '../../lib/live';
 import { useMedia, usePhone } from '../../lib/media';
 import { PhoneHeader } from '../phone';
 import { useSession } from '../session';
@@ -20,6 +21,9 @@ import { appendPage, collect, cursorOf, DAYS_MAX, listPath, PAGE, PICK_MAX, read
 const FILES = '/api/admin/support/files';
 const CLOSE_MANY = '/api/admin/support/tickets/close-many';
 const NARROW = '(max-width: 760px)';
+const LIST_REFRESH = 30_000;
+const THREAD_REFRESH = 5_000;
+const FEED_SLACK = 80;
 
 type Ticket = {
   id: number;
@@ -175,14 +179,26 @@ export function Support() {
   const cursorRef = useRef<Cursor | null>(null);
   const generation = useRef(0);
   const busy = useRef<symbol | null>(null);
+  const again = useRef(false);
+  const held = useRef(false);
+  const stick = useRef(true);
+  const shownTicket = useRef<number | null>(null);
+  const pokeList = useRef<() => void>(() => undefined);
   const listScroll = useRef(0);
-  const live = useRef({ single, selected, setParams });
+  const live = useRef({ single, selected, setParams, picking });
   const showList = !single || selected === null;
   const showThread = !single || selected !== null;
 
   useEffect(() => {
-    live.current = { single, selected, setParams };
+    live.current = { single, selected, setParams, picking };
   });
+
+  const followUp = useCallback(() => {
+    if (again.current && !busy.current) {
+      again.current = false;
+      pokeList.current();
+    }
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(q.trim()), 300);
@@ -190,7 +206,9 @@ export function Support() {
   }, [q]);
 
   const apply = useCallback(
-    (page: ListPage, list: ListItem[], next: Cursor | null) => {
+    (page: ListPage, found: ListItem[], next: Cursor | null) => {
+      const open = document.visibilityState === 'visible' ? live.current.selected : null;
+      const list = open === null ? found : found.map((item) => (item.ticket.id === open && item.unread ? { ...item, unread: false } : item));
       itemsRef.current = list;
       cursorRef.current = next;
       setItems(list);
@@ -245,11 +263,17 @@ export function Support() {
         if (busy.current === token) {
           busy.current = null;
         }
+        followUp();
       });
-  }, [fetchPage, apply, round]);
+  }, [fetchPage, apply, round, followUp]);
 
   const refresh = useCallback(async () => {
+    if (live.current.picking) {
+      held.current = true;
+      return;
+    }
     if (busy.current) {
+      again.current = true;
       return;
     }
     const mine = generation.current;
@@ -266,8 +290,9 @@ export function Support() {
       if (busy.current === token) {
         busy.current = null;
       }
+      followUp();
     }
-  }, [fetchPage, apply]);
+  }, [fetchPage, apply, followUp]);
 
   const loadMore = useCallback(async () => {
     const after = cursorRef.current;
@@ -293,17 +318,9 @@ export function Support() {
         busy.current = null;
       }
       setLoadingMore(false);
+      followUp();
     }
-  }, [fetchPage, apply]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void refresh();
-      }
-    }, 30_000);
-    return () => window.clearInterval(timer);
-  }, [refresh]);
+  }, [fetchPage, apply, followUp]);
 
   useEffect(() => {
     const target = moreRef.current;
@@ -332,20 +349,76 @@ export function Support() {
     setItems(next);
   }, []);
 
+  const rememberFeed = useCallback(() => {
+    const feed = feedRef.current;
+    stick.current = !feed || feed.scrollHeight - feed.scrollTop - feed.clientHeight <= FEED_SLACK;
+  }, []);
+
   const loadThread = useCallback(
     async (id: number) => {
       try {
         const data = await api<Thread>(`/api/admin/support/tickets/${id}`);
+        if (live.current.selected !== id) {
+          return;
+        }
+        rememberFeed();
         setThread(data);
         setThreadError(null);
         patch(id, (item) => ({ ...item, unread: false }));
       } catch (err) {
+        if (live.current.selected !== id) {
+          return;
+        }
         setThread(null);
         setThreadError(failText(err, 'Обращение не загрузилось'));
       }
     },
-    [patch],
+    [patch, rememberFeed],
   );
+
+  const reloadThread = useSerial(async () => {
+    const id = live.current.selected;
+    if (id === null) {
+      return;
+    }
+    try {
+      const data = await api<Thread>(`/api/admin/support/tickets/${id}`);
+      if (live.current.selected !== id) {
+        return;
+      }
+      rememberFeed();
+      setThread(data);
+      setThreadError(null);
+      patch(id, (item) => ({ ...item, unread: false }));
+    } catch (err) {
+      if (live.current.selected === id && err instanceof ApiError && err.status === 404) {
+        setThread(null);
+        setThreadError('Обращение удалено');
+      }
+    }
+  });
+
+  const listPoke = usePoke(() => void refresh(), 300);
+  const threadPoke = usePoke(() => void reloadThread(), 200);
+  useEffect(() => {
+    pokeList.current = listPoke;
+  }, [listPoke]);
+  const stream = useLive(ADMIN_LIVE, (event) => {
+    listPoke();
+    const id = live.current.selected;
+    if (event.type === 'resync' || (id !== null && event.changes.some((change) => change.id === id))) {
+      threadPoke();
+    }
+  });
+  useEvery(stream !== 'live', LIST_REFRESH, () => void refresh());
+  useEvery(stream === 'down' && selected !== null, THREAD_REFRESH, () => void reloadThread());
+
+  useEffect(() => {
+    if (!picking && held.current) {
+      held.current = false;
+      void refresh();
+    }
+  }, [picking, refresh]);
 
   useEffect(() => {
     setReply('');
@@ -364,8 +437,16 @@ export function Support() {
     }
   }, [selected, loadThread, resetFiles]);
 
-  useEffect(() => {
-    feedRef.current?.scrollTo({ top: feedRef.current.scrollHeight });
+  useLayoutEffect(() => {
+    const feed = feedRef.current;
+    if (!feed || !thread) {
+      return;
+    }
+    const fresh = shownTicket.current !== thread.ticket.id;
+    shownTicket.current = thread.ticket.id;
+    if (fresh || stick.current) {
+      feed.scrollTo({ top: feed.scrollHeight });
+    }
   }, [thread]);
 
   useLayoutEffect(() => {
@@ -445,11 +526,14 @@ export function Support() {
         method: 'POST',
         body: { body: reply.trim(), close: closeAfter && thread.ticket.status === 'open', files: files.ids },
       });
+      stick.current = true;
       setThread(data);
       setReply('');
       setCloseAfter(false);
       files.reset();
-      void refresh();
+      if (stream !== 'live') {
+        void refresh();
+      }
     } catch (err) {
       setSendError(failText(err, 'Ответ не отправился'));
     } finally {
@@ -465,7 +549,9 @@ export function Support() {
     try {
       await api(`/api/admin/support/tickets/${thread.ticket.id}/${action}`, { method: 'POST', body: {} });
       await loadThread(thread.ticket.id);
-      void refresh();
+      if (stream !== 'live') {
+        void refresh();
+      }
     } catch (err) {
       setSendError(failText(err, 'Статус не изменился'));
     }
@@ -487,7 +573,9 @@ export function Support() {
       const next = new URLSearchParams(params);
       next.delete('ticket');
       setParams(next);
-      void refresh();
+      if (stream !== 'live') {
+        void refresh();
+      }
     } catch (err) {
       setSendError(failText(err, 'Обращение не удалилось'));
     } finally {

@@ -2,6 +2,7 @@ use sn_services::Services;
 use sn_services::bot_webhook::UPDATES_CHANNEL;
 use sn_services::server_clock::REPORT_EVERY;
 use sn_services::settings::SETTINGS_CHANNEL;
+use sn_services::support::live;
 use sqlx::postgres::PgListener;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -61,16 +62,23 @@ async fn reload(services: &Services) {
 
 async fn listen(services: &Services, cancel: &CancellationToken) -> Result<(), sqlx::Error> {
     let mut listener = PgListener::connect_with(services.store().pool()).await?;
+    let support: String = sqlx::query_scalar(live::CHANNEL_QUERY)
+        .fetch_one(&mut listener)
+        .await?;
     listener
-        .listen_all([SETTINGS_CHANNEL, UPDATES_CHANNEL])
+        .listen_all([SETTINGS_CHANNEL, UPDATES_CHANNEL, support.as_str()])
         .await?;
     reload(services).await;
     services.bot_updates_signal().notify_one();
+    services.support_live().resync();
     let own = services.instance_id().to_string();
     loop {
         tokio::select! {
             _ = cancel.cancelled() => return Ok(()),
             message = listener.try_recv() => match message? {
+                Some(notification) if notification.channel() == support => {
+                    services.support_live().notified(notification.payload());
+                }
                 Some(notification) if notification.channel() == UPDATES_CHANNEL => {
                     if notification.payload() != own {
                         services.bot_updates_signal().notify_one();
@@ -85,6 +93,7 @@ async fn listen(services: &Services, cancel: &CancellationToken) -> Result<(), s
                     tracing::warn!("связь с базой для уведомлений о настройках восстановлена");
                     reload(services).await;
                     services.bot_updates_signal().notify_one();
+                    services.support_live().resync();
                 }
             }
         }
@@ -251,6 +260,62 @@ mod tests {
             },
         )
         .await;
+        cancel.cancel();
+        watcher.await.unwrap();
+        db.cleanup().await;
+    }
+
+    #[tokio::test]
+    async fn события_поддержки_из_базы_доходят_до_открытых_потоков() {
+        let Some(db) = sn_store::testing::test_store().await else {
+            return;
+        };
+        let services = process(&db.store, &SecretBox::generate_key_base64());
+        services.reload().await.unwrap();
+        let (client, _) = services
+            .clients()
+            .ensure_telegram(
+                &sn_domain::client::TelegramProfile {
+                    id: 9_404,
+                    username: None,
+                    first_name: Some("Вера".into()),
+                    last_name: None,
+                    language_code: Some("ru".into()),
+                    is_premium: false,
+                },
+                sn_domain::client::RegistrationSource::Bot,
+                None,
+            )
+            .await
+            .unwrap();
+        let mut stream = services.support_live().client(client.id).unwrap();
+        let cancel = CancellationToken::new();
+        let watcher = tokio::spawn(settings_changes(services.clone(), cancel.clone()));
+        let next = async |stream: &mut live::LiveStream| {
+            tokio::time::timeout(Duration::from_secs(6), stream.next())
+                .await
+                .expect("событие не пришло")
+        };
+        assert_eq!(next(&mut stream).await, live::Delivery::Resync);
+        let id = services
+            .support()
+            .from_telegram(client.id, "Не открывается приложение", None)
+            .await
+            .unwrap();
+        let sn_services::support::Delivered::Opened(id) = id else {
+            panic!("обращение должно открыться");
+        };
+        let mut kinds = Vec::new();
+        while kinds.len() < 2 {
+            let live::Delivery::Changes(changes) = next(&mut stream).await else {
+                panic!("ждали изменения обращения");
+            };
+            kinds.extend(changes.into_iter().map(|change| {
+                assert_eq!(change.id, id);
+                change.kind
+            }));
+        }
+        assert_eq!(kinds, [live::LiveKind::New, live::LiveKind::Message]);
         cancel.cancel();
         watcher.await.unwrap();
         db.cleanup().await;

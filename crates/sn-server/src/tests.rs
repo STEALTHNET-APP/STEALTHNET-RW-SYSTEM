@@ -88,6 +88,7 @@ mod server_clock;
 mod site_limits;
 mod support_files;
 mod support_list;
+mod support_live;
 mod support_mode;
 mod support_role;
 mod telegram_link;
@@ -4024,6 +4025,7 @@ async fn описание_сайта_настраивается_и_попада�
             ..ServerConfig::default()
         }),
         services: h.state.services.clone(),
+        shutdown: Default::default(),
     };
     let (status, _, page) = fetch(&state, Method::GET, "/").await;
     assert_eq!(status, StatusCode::OK);
@@ -4178,6 +4180,7 @@ async fn фавикон_загружается_отдельно_и_подмен�
             ..ServerConfig::default()
         }),
         services: h.state.services.clone(),
+        shutdown: Default::default(),
     };
     for path in ["/", "/cabinet", "/app", "/admin/clients"] {
         let (_, _, page) = fetch(&state, Method::GET, path).await;

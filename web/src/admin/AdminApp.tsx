@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useSt
 import { Navigate, Route, Routes } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { applyLang } from '../lib/i18n';
+import { ADMIN_LIVE, useLive, usePoke } from '../lib/live';
 import { usePhone } from '../lib/media';
 import { DEFAULT_SITE, useSite } from '../lib/site';
 import { readStored, useSurface, useSystemTheme, writeStored, type Theme } from '../lib/theme';
@@ -139,6 +140,8 @@ export function AdminApp() {
   const refreshBadges = useCallback(() => setBadgeTick((n) => n + 1), []);
 
   const canSupport = state.kind === 'in' && state.me.permissions.includes('support');
+  const pokeBadges = usePoke(refreshBadges, 400);
+  useLive(canSupport ? ADMIN_LIVE : null, pokeBadges);
   const supportWaiting = useCallback(
     (count: number) => {
       if (canSupport) {

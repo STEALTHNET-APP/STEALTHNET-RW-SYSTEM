@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, ApiError } from '../lib/api';
+import { useChatEnd } from '../lib/chatScroll';
 import { dateLong, dateTime } from '../lib/format';
 import { msg, t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
+import { CLIENT_LIVE, useEvery, useLive, usePoke, useSerial } from '../lib/live';
 import { supportLink, supportTickets } from '../lib/support';
 import { aiAnswering, aiName, aiTyping, authorName, handoffAfter, MAX_BODY, ticketTitle, visibleMessages, type ChatThread, type TicketBrief } from '../lib/supportChat';
 import { AttachButton, DraftList, MessageFiles, useAttachments, type FileLimits } from '../lib/ticketFiles';
@@ -13,6 +15,8 @@ import { Card, useCabinet } from './CabinetApp';
 const FILES = '/api/client/support/files';
 const TICKETS = '/api/client/support/tickets';
 const LIST_REFRESH = 20_000;
+const THREAD_REFRESH = 5_000;
+const TYPING_REFRESH = 2_500;
 
 const MARKS: Record<TicketMark, { text: string; tone: string }> = {
   fresh: { text: msg('Новый ответ'), tone: 'accent' },
@@ -48,7 +52,7 @@ export function HelpPage() {
   const { id } = useParams();
   const ticketId = id ? Number.parseInt(id, 10) : null;
   if (ticketId && Number.isFinite(ticketId)) {
-    return <TicketPage id={ticketId} />;
+    return <TicketPage key={ticketId} id={ticketId} />;
   }
   const link = supportLink(site);
   const tickets = supportTickets(site);
@@ -66,36 +70,23 @@ function TicketsPage({ link, tickets, ai, limits }: { link: string | null; ticke
   const files = useAttachments(FILES, limits);
   const canSend = (body.trim() !== '' || files.ids.length > 0) && files.ready;
 
+  const load = useSerial(async () => {
+    try {
+      const found = await api<TicketBrief[]>(TICKETS);
+      setList(found);
+      setUnread(unreadCount(found));
+      setLost(null);
+    } catch (err) {
+      setLost(failText(err, t('Обращения не загрузились')));
+    }
+  });
+  const poke = usePoke(() => void load());
+  const live = useLive(CLIENT_LIVE, poke);
+  useEvery(live === 'down', LIST_REFRESH, () => void load());
+
   useEffect(() => {
-    let alive = true;
-    const load = async () => {
-      try {
-        const found = await api<TicketBrief[]>(TICKETS);
-        if (alive) {
-          setList(found);
-          setUnread(unreadCount(found));
-          setLost(null);
-        }
-      } catch (err) {
-        if (alive) {
-          setLost(failText(err, t('Обращения не загрузились')));
-        }
-      }
-    };
-    const refresh = () => {
-      if (document.visibilityState === 'visible') {
-        void load();
-      }
-    };
     void load();
-    const timer = window.setInterval(refresh, LIST_REFRESH);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      alive = false;
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, [setUnread]);
+  }, [load]);
 
   const send = async () => {
     const text = body.trim();
@@ -208,58 +199,55 @@ function TicketsPage({ link, tickets, ai, limits }: { link: string | null; ticke
 function TicketPage({ id }: { id: number }) {
   const { site, setUnread } = useCabinet();
   const [thread, setThread] = useState<ChatThread | null>(null);
+  const [lost, setLost] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
   const [ask, setAsk] = useState(false);
   const files = useAttachments(FILES, site.support_files ?? null);
   const canSend = (body.trim() !== '' || files.ids.length > 0) && files.ready;
+  const list = useRef<HTMLOListElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
-  const seen = useRef(0);
+  const remember = useChatEnd(list, bottom, thread);
   const typing = aiTyping(thread);
 
   const show = useCallback(
     (next: ChatThread) => {
+      remember();
       setThread(next);
       setUnread(next.unread ?? 0);
     },
-    [setUnread],
+    [setUnread, remember],
   );
 
-  const load = useCallback(async () => {
+  const load = useSerial(async () => {
     try {
       show(await api<ChatThread>(`${TICKETS}/${id}`));
-      setError(null);
+      setLost(null);
     } catch (err) {
-      setError(failText(err, t('Обращение не загрузилось')));
+      setLost(err instanceof ApiError && err.status === 404 ? t('Обращение не найдено') : failText(err, t('Обращение не загрузилось')));
     }
-  }, [id, show]);
+  });
+  const poke = usePoke(() => void load());
+  const live = useLive(CLIENT_LIVE, (event) => {
+    if (event.type === 'resync') {
+      poke();
+      return;
+    }
+    for (const change of event.changes) {
+      if (change.id === id) {
+        if (change.kind === 'deleted') {
+          setThread(null);
+        }
+        poke();
+      }
+    }
+  });
+  useEvery(live === 'down', typing ? TYPING_REFRESH : THREAD_REFRESH, () => void load());
 
   useEffect(() => {
     void load();
   }, [load]);
-
-  useEffect(() => {
-    const refresh = () => {
-      if (document.visibilityState === 'visible') {
-        void load();
-      }
-    };
-    const timer = window.setInterval(refresh, typing ? 2_500 : 15_000);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, [load, typing]);
-
-  useEffect(() => {
-    const count = (thread?.messages.length ?? 0) + (typing ? 1 : 0);
-    if (count > seen.current) {
-      seen.current = count;
-      bottom.current?.scrollIntoView({ block: 'end' });
-    }
-  }, [thread, typing]);
 
   const reply = async () => {
     const text = body.trim();
@@ -305,6 +293,7 @@ function TicketPage({ id }: { id: number }) {
   };
 
   const ticket = thread?.ticket ?? null;
+  const problem = error ?? (thread ? null : lost);
   const st = ticket ? ticketState(ticket) : null;
   const closed = ticket?.status === 'closed';
   const messages = visibleMessages(thread);
@@ -331,15 +320,15 @@ function TicketPage({ id }: { id: number }) {
           </p>
         ) : null}
       </header>
-      {error ? (
+      {problem ? (
         <p className="cb-error" role="alert">
-          {error}
+          {problem}
         </p>
       ) : null}
-      {!thread && !error ? <p className="cb-muted">{t('Загружаем переписку…')}</p> : null}
+      {!thread && !problem ? <p className="cb-muted">{t('Загружаем переписку…')}</p> : null}
       {thread ? (
         <Card className="cb-thread" label={t('Переписка')}>
-          <ol className="cb-msgs">
+          <ol className="cb-msgs" ref={list}>
             {messages.map((m, i) => {
               const mine = m.author === 'client';
               return [

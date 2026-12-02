@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router';
 import { api, ApiError } from '../lib/api';
+import { useChatEnd } from '../lib/chatScroll';
 import { dateLong, dateTime, dayLabel, timeHM } from '../lib/format';
 import { msg, t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
+import { CLIENT_LIVE, useEvery, useLive, usePoke, useSerial } from '../lib/live';
 import { supportLink, supportTickets } from '../lib/support';
 import { aiAnswering, aiName, aiTyping, authorName, handoffAfter, MAX_BODY, ticketTitle, visibleMessages, type ChatThread, type TicketBrief } from '../lib/supportChat';
 import { AttachButton, DraftList, MessageFiles, useAttachments, type Attachment, type Attachments } from '../lib/ticketFiles';
@@ -15,6 +17,8 @@ const FILES = '/api/client/support/files';
 const TICKETS = '/api/client/support/tickets';
 const LIST = '/app/support';
 const REFRESH = 20_000;
+const THREAD_REFRESH = 5_000;
+const TYPING_REFRESH = 2_500;
 
 const MARKS: Record<TicketMark, { text: string; tone: string }> = {
   fresh: { text: msg('Новый ответ'), tone: 'fresh' },
@@ -211,7 +215,7 @@ export function MiniSupport() {
   const tickets = supportTickets(site);
   const link = supportLink(site);
 
-  const load = useCallback(async () => {
+  const load = useSerial(async () => {
     try {
       const found = await api<TicketBrief[]>(TICKETS);
       setList(found);
@@ -220,21 +224,13 @@ export function MiniSupport() {
     } catch (err) {
       setError(failText(err, t('Обращения не загрузились')));
     }
-  }, [setUnread]);
+  });
+  const poke = usePoke(() => void load());
+  const live = useLive(CLIENT_LIVE, poke);
+  useEvery(live === 'down', REFRESH, () => void load());
 
   useEffect(() => {
     void load();
-    const refresh = () => {
-      if (document.visibilityState === 'visible') {
-        void load();
-      }
-    };
-    const timer = window.setInterval(refresh, REFRESH);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
-    };
   }, [load]);
 
   const { open, closed } = ticketGroups(list ?? []);
@@ -320,21 +316,23 @@ export function MiniTicket() {
   const [busy, setBusy] = useState(false);
   const [ask, setAsk] = useState(false);
   const files = useAttachments(FILES, site.support_files ?? null);
+  const chat = useRef<HTMLOListElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
-  const seen = useRef(0);
+  const remember = useChatEnd(chat, bottom, thread, ticket);
   const typing = aiTyping(thread);
   const tickets = supportTickets(site);
   const link = supportLink(site);
 
   const show = useCallback(
     (next: ChatThread) => {
+      remember();
       setThread(next);
       setUnread(next.unread ?? 0);
     },
-    [setUnread],
+    [setUnread, remember],
   );
 
-  const load = useCallback(async () => {
+  const load = useSerial(async () => {
     if (ticket === null) {
       setLost(t('Обращение не найдено'));
       return;
@@ -345,33 +343,27 @@ export function MiniTicket() {
     } catch (err) {
       setLost(err instanceof ApiError && err.status === 404 ? t('Обращение не найдено') : failText(err, t('Обращение не загрузилось')));
     }
-  }, [ticket, show]);
+  });
+  const poke = usePoke(() => void load());
+  const live = useLive(CLIENT_LIVE, (event) => {
+    if (event.type === 'resync') {
+      poke();
+      return;
+    }
+    for (const change of event.changes) {
+      if (change.id === ticket) {
+        if (change.kind === 'deleted') {
+          setThread(null);
+        }
+        poke();
+      }
+    }
+  });
+  useEvery(live === 'down', typing ? TYPING_REFRESH : THREAD_REFRESH, () => void load());
 
   useEffect(() => {
     void load();
-  }, [load]);
-
-  useEffect(() => {
-    const refresh = () => {
-      if (document.visibilityState === 'visible') {
-        void load();
-      }
-    };
-    const timer = window.setInterval(refresh, typing ? 2_500 : 15_000);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, [load, typing]);
-
-  useEffect(() => {
-    const count = (thread?.messages.length ?? 0) + (typing ? 1 : 0);
-    if (count > seen.current) {
-      seen.current = count;
-      bottom.current?.scrollIntoView({ block: 'end' });
-    }
-  }, [thread, typing]);
+  }, [load, ticket]);
 
   useEffect(() => {
     if (ask) {
@@ -430,7 +422,7 @@ export function MiniTicket() {
       {thread ? <p className="mn-tk-sub">{stateLine(thread.ticket)}</p> : null}
       {!thread && !lost ? <p className="mn-muted">{t('Загружаем переписку…')}</p> : null}
       {thread ? (
-        <ol className="mn-chat" aria-label={t('Переписка')}>
+        <ol className="mn-chat" aria-label={t('Переписка')} ref={chat}>
           {messages.map((m, i) => {
             const mine = m.author === 'client';
             return [

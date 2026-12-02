@@ -149,6 +149,7 @@ async fn модули_на_этом_же_сервере_открываются_�
     let loopback = AppState {
         config: state.config.clone(),
         services,
+        shutdown: Default::default(),
     };
     let (_, after) = fetch_with(&loopback, Method::GET, "/admin/m/ext/7", &[], Body::empty()).await;
     assert!(csp(&after).contains(

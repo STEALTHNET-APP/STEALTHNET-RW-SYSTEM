@@ -124,6 +124,7 @@ struct Inner {
     egress: sn_egress::Egress,
     captcha_http: sn_egress::Http,
     server_clock: Arc<ServerClock>,
+    support_live: crate::support::live::SupportLive,
 }
 
 #[derive(Clone)]
@@ -187,6 +188,7 @@ impl Services {
                 egress,
                 captcha_http,
                 server_clock,
+                support_live: crate::support::live::SupportLive::default(),
             }),
         }
     }
@@ -713,6 +715,10 @@ impl Services {
 
     pub fn support(&self) -> SupportOps<'_> {
         SupportOps::new(self)
+    }
+
+    pub fn support_live(&self) -> &crate::support::live::SupportLive {
+        &self.inner.support_live
     }
 
     pub fn limits(&self) -> RateLimits<'_> {

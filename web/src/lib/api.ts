@@ -178,6 +178,19 @@ export function uploadWithProgress<T>(path: string, file: Blob, onProgress: (pro
   });
 }
 
+export async function openStream(path: string, signal: AbortSignal): Promise<Response | null> {
+  checkPath(path);
+  if (answer) {
+    return null;
+  }
+  return fetch(path, {
+    headers: clientHeaders(path, { accept: 'text/event-stream' }),
+    credentials: 'same-origin',
+    cache: 'no-store',
+    signal,
+  });
+}
+
 export async function fetchBlob(path: string): Promise<Blob> {
   checkPath(path);
   if (answer) {
