@@ -24,6 +24,7 @@ pub enum ModuleId {
     Landing,
     Oauth,
     TicketFiles,
+    Nalogo,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -117,7 +118,7 @@ const fn with_menu(
     module
 }
 
-pub static CATALOG: [ModuleInfo; 17] = [
+pub static CATALOG: [ModuleInfo; 18] = [
     with_menu(
         info(
             ModuleId::Promo,
@@ -299,10 +300,18 @@ pub static CATALOG: [ModuleInfo; 17] = [
         "Поддержка · бот · кабинет · мини-приложение",
         true,
     ),
+    info(
+        ModuleId::Nalogo,
+        ModuleGroup::Accounting,
+        "Чеки «Мой налог»",
+        "Чек самозанятого на каждую оплату в рублях: выбивается в «Мой налог» и уходит клиенту",
+        "Платежи · бот · почта",
+        false,
+    ),
 ];
 
 impl ModuleId {
-    pub const ALL: [ModuleId; 17] = [
+    pub const ALL: [ModuleId; 18] = [
         ModuleId::Promo,
         ModuleId::Gifts,
         ModuleId::Options,
@@ -320,6 +329,7 @@ impl ModuleId {
         ModuleId::Landing,
         ModuleId::Oauth,
         ModuleId::TicketFiles,
+        ModuleId::Nalogo,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -341,6 +351,7 @@ impl ModuleId {
             ModuleId::Landing => "landing",
             ModuleId::Oauth => "oauth",
             ModuleId::TicketFiles => "ticket_files",
+            ModuleId::Nalogo => "nalogo",
         }
     }
 

@@ -39,6 +39,7 @@ pub struct WorkerConfig {
     pub chain_watch_interval: Duration,
     pub node_watch_interval: Duration,
     pub renewals_interval: Duration,
+    pub nalogo_interval: Duration,
     pub session_sweep_delay: Duration,
     pub reconcile_batch: usize,
 }
@@ -59,6 +60,7 @@ impl Default for WorkerConfig {
             chain_watch_interval: Duration::from_secs(20),
             node_watch_interval: Duration::from_secs(15),
             renewals_interval: Duration::from_secs(300),
+            nalogo_interval: Duration::from_secs(60),
             session_sweep_delay: START_DELAY,
             reconcile_batch: 500,
         }
@@ -76,10 +78,11 @@ pub enum Periodic {
     ChainWatch,
     NodeWatch,
     Renewals,
+    Nalogo,
 }
 
 impl Periodic {
-    pub const ALL: [Periodic; 9] = [
+    pub const ALL: [Periodic; 10] = [
         Periodic::Housekeeping,
         Periodic::AutoRenew,
         Periodic::Reconcile,
@@ -89,6 +92,7 @@ impl Periodic {
         Periodic::ChainWatch,
         Periodic::NodeWatch,
         Periodic::Renewals,
+        Periodic::Nalogo,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -102,6 +106,7 @@ impl Periodic {
             Periodic::ChainWatch => "chain_watch",
             Periodic::NodeWatch => "node_watch",
             Periodic::Renewals => "renewals",
+            Periodic::Nalogo => "nalogo",
         }
     }
 
@@ -120,6 +125,7 @@ impl Periodic {
             Periodic::ChainWatch => 7,
             Periodic::NodeWatch => 8,
             Periodic::Renewals => 9,
+            Periodic::Nalogo => 90,
         }
     }
 }
@@ -402,6 +408,7 @@ impl Worker {
             Periodic::ChainWatch => self.config.chain_watch_interval,
             Periodic::NodeWatch => self.config.node_watch_interval,
             Periodic::Renewals => self.config.renewals_interval,
+            Periodic::Nalogo => self.config.nalogo_interval,
         }
     }
 
@@ -470,6 +477,12 @@ impl Worker {
         }
         let result = match periodic {
             Periodic::Housekeeping => self.housekeeping().await,
+            Periodic::Nalogo => self
+                .services
+                .nalogo()
+                .run(self.services.now())
+                .await
+                .and_then(|report| serde_json::to_value(report).map_err(json_error)),
             Periodic::AutoRenew => self
                 .services
                 .autorenew()

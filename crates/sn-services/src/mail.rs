@@ -64,6 +64,14 @@ pub struct RichLetter {
     pub text: String,
     pub html: String,
     pub unsubscribe: Option<String>,
+    pub attachments: Vec<MailAttachment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MailAttachment {
+    pub name: String,
+    pub content_type: String,
+    pub bytes: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -263,11 +271,23 @@ impl<'a> MailOps<'a> {
                     UNSUBSCRIBE_POST.to_string(),
                 ));
         }
+        let body = MultiPart::alternative_plain_html(letter.text.clone(), letter.html.clone());
+        let body = if letter.attachments.is_empty() {
+            body
+        } else {
+            let mut mixed = MultiPart::mixed().multipart(body);
+            for file in &letter.attachments {
+                let kind = ContentType::parse(&file.content_type)
+                    .unwrap_or(ContentType::parse("application/octet-stream").expect("тип"));
+                mixed = mixed.singlepart(
+                    lettre::message::Attachment::new(file.name.clone())
+                        .body(file.bytes.clone(), kind),
+                );
+            }
+            mixed
+        };
         let message = builder
-            .multipart(MultiPart::alternative_plain_html(
-                letter.text.clone(),
-                letter.html.clone(),
-            ))
+            .multipart(body)
             .map_err(|err| Undelivered::Failed(format!("Письмо не собралось: {err}")))?;
         let transport = transport(smtp).map_err(|err| Undelivered::Off(err.to_string()))?;
         match tokio::time::timeout(SEND_TIMEOUT, transport.send(message)).await {
@@ -298,6 +318,19 @@ impl<'a> MailOps<'a> {
             "text": letter.text,
             "html": letter.html,
         });
+        if !letter.attachments.is_empty() {
+            use base64::Engine as _;
+            body["attachments"] = letter
+                .attachments
+                .iter()
+                .map(|file| {
+                    serde_json::json!({
+                        "filename": file.name,
+                        "content": base64::engine::general_purpose::STANDARD.encode(&file.bytes),
+                    })
+                })
+                .collect();
+        }
         if let Some(url) = &letter.unsubscribe {
             body["headers"] = serde_json::json!({
                 "List-Unsubscribe": format!("<{url}>"),
@@ -518,6 +551,7 @@ impl MailSender for MailBridge {
             text: mail.text.to_string(),
             html: mail.html.to_string(),
             unsubscribe: mail.unsubscribe.map(str::to_string),
+            attachments: Vec::new(),
         };
         match self.ops().deliver(&letter).await {
             Ok(()) => MailDelivery::Sent,

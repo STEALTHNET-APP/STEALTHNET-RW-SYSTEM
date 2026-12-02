@@ -6,6 +6,7 @@ pub mod contests;
 pub mod gifts;
 pub mod limits;
 pub mod mail;
+pub mod nalogo;
 pub mod oauth;
 pub mod options;
 pub mod prize;
@@ -47,6 +48,7 @@ pub fn all() -> Vec<Arc<dyn Module>> {
         Arc::new(oauth::OauthModule),
         Arc::new(ai::AiModule),
         Arc::new(ticket_files::TicketFilesModule),
+        Arc::new(nalogo::NalogoModule),
     ]
 }
 
@@ -123,7 +125,8 @@ mod tests {
                 ModuleId::Analytics,
                 ModuleId::Oauth,
                 ModuleId::Ai,
-                ModuleId::TicketFiles
+                ModuleId::TicketFiles,
+                ModuleId::Nalogo
             ]
         );
         let registry = ModuleRegistry::new(modules).unwrap();

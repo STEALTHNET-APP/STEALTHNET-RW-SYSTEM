@@ -619,6 +619,7 @@ impl<'a> LettersOps<'a> {
                 text: composed.text,
                 html: composed.html,
                 unsubscribe: None,
+                attachments: Vec::new(),
             }))
     }
 
@@ -892,6 +893,7 @@ impl<'a> LettersOps<'a> {
                 text: composed.text,
                 html: composed.html,
                 unsubscribe: None,
+                attachments: Vec::new(),
             })
             .await
             .map_err(mail_error)

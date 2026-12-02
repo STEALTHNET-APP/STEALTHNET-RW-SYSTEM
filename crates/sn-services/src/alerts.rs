@@ -35,6 +35,7 @@ const AI_HANDOFF_CURSOR: &str = "alerts.cursor.ai_handoffs";
 const AUTO_REFUND_CURSOR: &str = "alerts.cursor.auto_refunds";
 const PROMO_OVERUSE_CURSOR: &str = "alerts.cursor.promo_overuse";
 const PAYMENTS_CURSOR: &str = "alerts.cursor.payments";
+const NALOGO_CURSOR: &str = "alerts.cursor.nalogo";
 const TRAFFIC_CURSOR: &str = "alerts.cursor.traffic";
 const TRAFFIC_SETTLE_SECONDS: i64 = 60;
 const BODY_MAX: usize = 300;
@@ -1013,6 +1014,7 @@ impl<'a> AlertsOps<'a> {
         let mut out = self.support(&config).await?;
         out.extend(self.ai_handoffs(&config).await?);
         out.extend(self.payments(&config).await?);
+        out.extend(self.nalogo(&config).await?);
         for kind in [
             AlertKind::Orders,
             AlertKind::Stars,
@@ -1727,6 +1729,67 @@ impl<'a> AlertsOps<'a> {
         }
         drop(conn);
         self.put_state(PAYMENTS_CURSOR, &serde_json::json!(newest))
+            .await?;
+        Ok(out)
+    }
+
+    async fn nalogo(&self, config: &AlertsConfig) -> ServiceResult<Vec<Alert>> {
+        let cursor = self.state(NALOGO_CURSOR).await?.and_then(|v| v.as_i64());
+        let mut conn = self.services.store().conn().await?;
+        let newest: i64 = sqlx::query_scalar("SELECT COALESCE(max(id), 0) FROM nalogo_notices")
+            .fetch_one(conn.conn())
+            .await?;
+        let Some(cursor) = cursor else {
+            drop(conn);
+            self.put_state(NALOGO_CURSOR, &serde_json::json!(newest))
+                .await?;
+            return Ok(Vec::new());
+        };
+        if newest <= cursor {
+            return Ok(Vec::new());
+        }
+        let notices: Vec<(i64, i64, bool, i64, String)> = sqlx::query_as(
+            "SELECT payment_id, client_id, issued, amount_minor, text FROM nalogo_notices \
+             WHERE id > $1 AND id <= $2 ORDER BY id LIMIT $3",
+        )
+        .bind(cursor)
+        .bind(newest)
+        .bind(SCAN_LIMIT)
+        .fetch_all(conn.conn())
+        .await?;
+        let mut out = Vec::new();
+        if config.route(AlertKind::Payments).on {
+            for (payment_id, client_id, issued, amount, text) in notices.iter().take(PER_KIND) {
+                let mut lines = vec![if *issued {
+                    "🧾 <b>Чек «Мой налог» выбит</b>".to_string()
+                } else {
+                    "⚠️ <b>Чек «Мой налог» не выбит</b>".to_string()
+                }];
+                lines.push(format!(
+                    "Клиент: {}",
+                    escape(&client_label(&mut conn, *client_id).await)
+                ));
+                lines.push(format!(
+                    "Сумма: {} · платёж №{payment_id}",
+                    escape(&crate::nalogo::rub_text(*amount))
+                ));
+                if *issued {
+                    lines.push(format!("<a href=\"{}\">Открыть чек</a>", escape(text)));
+                } else {
+                    lines.push(escape(&cut(text, NOTICE_MAX)));
+                }
+                out.push(Alert {
+                    kind: AlertKind::Payments,
+                    html: lines.join("\n"),
+                    path: format!("/admin/clients/{client_id}"),
+                });
+            }
+            if notices.len() > PER_KIND {
+                out.push(summary(AlertKind::Payments, notices.len() - PER_KIND));
+            }
+        }
+        drop(conn);
+        self.put_state(NALOGO_CURSOR, &serde_json::json!(newest))
             .await?;
         Ok(out)
     }

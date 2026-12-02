@@ -699,6 +699,10 @@ impl Services {
         crate::node_watch::NodeWatch::new(self)
     }
 
+    pub fn nalogo(&self) -> crate::nalogo::NalogoOps<'_> {
+        crate::nalogo::NalogoOps::new(self)
+    }
+
     pub fn autorenew(&self) -> AutoRenew<'_> {
         AutoRenew::new(self)
     }
