@@ -263,7 +263,8 @@ async fn автопродление_списывает_с_баланса_оди�
             due: 1,
             charged: 1,
             reminded: 0,
-            failed: 0
+            failed: 0,
+            graced: 0
         }
     );
     assert_eq!(
@@ -272,7 +273,8 @@ async fn автопродление_списывает_с_баланса_оди�
             due: 1,
             charged: 0,
             reminded: 0,
-            failed: 0
+            failed: 0,
+            graced: 0
         }
     );
     assert_eq!(balance(&kit.services, client_id).await, before - 699);
@@ -327,7 +329,8 @@ async fn без_полной_суммы_списания_нет_только_н�
             due: 1,
             charged: 0,
             reminded: 1,
-            failed: 0
+            failed: 0,
+            graced: 0
         }
     );
     assert_eq!(autorenew.run_due(now).await.unwrap().reminded, 0);
@@ -503,7 +506,8 @@ async fn десять_тысяч_старых_истёкших_подписок_
             due: 1,
             charged: 1,
             reminded: 0,
-            failed: 0
+            failed: 0,
+            graced: 0
         }
     );
     assert_eq!(balance(&kit.services, client_id).await, before - 699);
@@ -1143,7 +1147,8 @@ async fn автопродление_проходит_все_страницы_в�
             due: 3,
             charged: 3,
             reminded: 0,
-            failed: 0
+            failed: 0,
+            graced: 0
         }
     );
     kit.db.cleanup().await;
@@ -1593,6 +1598,47 @@ async fn автопродление_во_время_технических_ра�
     assert_eq!(
         remna_user(&kit, &subscription).await.expire_at,
         expire + Days::days(90)
+    );
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn после_отсрочки_повтор_списания_с_карты_идёт_по_исходному_сроку() {
+    let Some((kit, pay, subscription, payment)) = flaky_unknown_charge(355).await else {
+        return;
+    };
+    crate::grace::tests::set_grace(&kit, 3).await;
+    let ended = subscription.mirror.expire_at.unwrap();
+    expire_in(&kit, &subscription, ended, SubscriptionStatus::Expired).await;
+    let autorenew = kit.services.autorenew();
+    assert_eq!(
+        autorenew
+            .grant_grace(ended + Days::minutes(5))
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        remna_user(&kit, &subscription).await.expire_at,
+        ended + Days::days(3)
+    );
+    assert_eq!(
+        autorenew.check_charge(payment.id).await.unwrap(),
+        Some(ChargeCheck::Settled)
+    );
+    assert_eq!(pay.requests().len(), 2, "повтор с тем же ключом отправлен");
+    let renewals = renewals(&kit, &subscription).await;
+    let (order, payments) = &renewals[0];
+    assert_eq!(order.status, OrderStatus::Paid);
+    assert_eq!(payments[0].status, PaymentStatus::Paid);
+    let outcome = kit.services.fulfillment().run(order.id).await.unwrap();
+    assert!(
+        matches!(outcome, crate::fulfillment::FulfillmentOutcome::Done { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        remna_user(&kit, &subscription).await.expire_at,
+        ended + Days::days(90)
     );
     kit.db.cleanup().await;
 }

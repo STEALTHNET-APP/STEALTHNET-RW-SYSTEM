@@ -138,9 +138,34 @@ impl Grace {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lapse {
+    pub ended_at: DateTime<Utc>,
+    pub until: DateTime<Utc>,
+}
+
+impl Lapse {
+    pub fn owed(self, kind: PlanKind, current: DateTime<Utc>, paid_at: DateTime<Utc>) -> Duration {
+        let reach = match kind {
+            PlanKind::Renewal => current,
+            PlanKind::New | PlanKind::Change => current.min(paid_at),
+        };
+        (reach.min(self.until) - self.ended_at).max(Duration::zero())
+    }
+
+    pub fn paid_until(self, expire_at: DateTime<Utc>) -> DateTime<Utc> {
+        if (expire_at - self.until).num_milliseconds().abs() < 1000 {
+            self.ended_at
+        } else {
+            expire_at
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct PlanInput<'a> {
     pub grace: Option<Grace>,
+    pub lapse: Option<Lapse>,
     pub kind: PlanKind,
     pub snapshot: &'a TariffSnapshot,
     pub extra_devices: u32,
@@ -198,6 +223,8 @@ pub struct FulfillmentPlan {
     pub keep_traffic_window: bool,
     #[serde(default)]
     pub devices: Option<PlannedDevices>,
+    #[serde(default)]
+    pub lapse: Option<Lapse>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -230,11 +257,7 @@ pub fn new_expire_at(
     paid_at: DateTime<Utc>,
     days: u32,
 ) -> DateTime<Utc> {
-    let base = match (kind, current_expire_at) {
-        (PlanKind::Renewal, Some(current)) => renewal_base(current, paid_at),
-        _ => paid_at,
-    };
-    whole_seconds(base + Duration::days(days as i64))
+    lapsed_expire_at(kind, current_expire_at, paid_at, days, None, None)
 }
 
 pub fn graced_expire_at(
@@ -244,8 +267,28 @@ pub fn graced_expire_at(
     days: u32,
     grace: Option<Grace>,
 ) -> DateTime<Utc> {
+    lapsed_expire_at(kind, current_expire_at, paid_at, days, grace, None)
+}
+
+pub fn lapsed_expire_at(
+    kind: PlanKind,
+    current_expire_at: Option<DateTime<Utc>>,
+    paid_at: DateTime<Utc>,
+    days: u32,
+    grace: Option<Grace>,
+    lapse: Option<Lapse>,
+) -> DateTime<Utc> {
+    let owed = match (lapse, current_expire_at) {
+        (Some(lapse), Some(current)) => lapse.owed(kind, current, paid_at),
+        _ => Duration::zero(),
+    };
     let Some(grace) = grace else {
-        return new_expire_at(kind, current_expire_at, paid_at, days);
+        let base = match (kind, current_expire_at) {
+            (PlanKind::Renewal, Some(current)) => renewal_base(current, paid_at),
+            _ => paid_at,
+        };
+        let term = Duration::days(i64::from(days));
+        return whole_seconds(base + term - owed.min(term / 2));
     };
     let buffer = Duration::hours(i64::from(grace.hours));
     let at = grace
@@ -256,7 +299,7 @@ pub fn graced_expire_at(
         None => Duration::days(i64::from(days)),
     };
     let current = match kind {
-        PlanKind::Renewal => current_expire_at,
+        PlanKind::Renewal => current_expire_at.map(|current| current - owed),
         _ => None,
     };
     let end = match current {
@@ -330,16 +373,21 @@ pub fn plan(input: &PlanInput<'_>) -> Result<FulfillmentPlan, DomainError> {
             extra_traffic_bytes: 0,
             keep_traffic_window: false,
             devices: None,
+            lapse: None,
         });
     };
 
     let renewal = input.kind == PlanKind::Renewal;
-    let expire_at = graced_expire_at(
+    let lapse = input
+        .lapse
+        .filter(|_| matches!(input.kind, PlanKind::Renewal | PlanKind::Change));
+    let expire_at = lapsed_expire_at(
         input.kind,
         Some(current.expire_at),
         input.paid_at,
         snapshot.days,
         input.grace,
+        lapse,
     );
     let squads = if renewal {
         merge_squads(&snapshot.squads, input.keep_squads)
@@ -439,6 +487,7 @@ pub fn plan(input: &PlanInput<'_>) -> Result<FulfillmentPlan, DomainError> {
         extra_traffic_bytes,
         keep_traffic_window,
         devices: None,
+        lapse,
     })
 }
 
@@ -527,6 +576,7 @@ mod tests {
         let state = current(SubscriptionStatus::Active, expire);
         let p = plan(&PlanInput {
             grace: None,
+            lapse: None,
             extra_traffic: 0,
             kind: PlanKind::Renewal,
             snapshot: &snapshot,
@@ -558,6 +608,7 @@ mod tests {
         let state = current(SubscriptionStatus::Expired, expired);
         let p = plan(&PlanInput {
             grace: None,
+            lapse: None,
             extra_traffic: 0,
             kind: PlanKind::Renewal,
             snapshot: &snapshot,
@@ -583,6 +634,7 @@ mod tests {
         let state = current(SubscriptionStatus::Limited, expire);
         let p = plan(&PlanInput {
             grace: None,
+            lapse: None,
             extra_traffic: 0,
             kind: PlanKind::Change,
             snapshot: &snapshot,
@@ -610,6 +662,7 @@ mod tests {
         let snapshot = tariff.snapshot(tariff.period(PeriodId(12)).unwrap());
         let p = plan(&PlanInput {
             grace: None,
+            lapse: None,
             extra_traffic: 0,
             kind: PlanKind::New,
             snapshot: &snapshot,
@@ -631,6 +684,7 @@ mod tests {
     fn renewal(snapshot: &TariffSnapshot, state: &RemnaUserState) -> FulfillmentPlan {
         plan(&PlanInput {
             grace: None,
+            lapse: None,
             extra_traffic: 0,
             kind: PlanKind::Renewal,
             snapshot,
@@ -754,6 +808,7 @@ mod tests {
         let state = current(SubscriptionStatus::Active, expire);
         plan(&PlanInput {
             grace: None,
+            lapse: None,
             extra_traffic: 0,
             kind: PlanKind::Renewal,
             snapshot: &snapshot,
@@ -822,6 +877,7 @@ mod tests {
         });
         let change = plan(&PlanInput {
             grace: None,
+            lapse: None,
             extra_traffic: 0,
             kind: PlanKind::Change,
             snapshot: &snapshot,
@@ -840,6 +896,7 @@ mod tests {
         assert_eq!(change.base_expire_at, Some(expire));
         let fresh = plan(&PlanInput {
             grace: None,
+            lapse: None,
             extra_traffic: 0,
             kind: PlanKind::New,
             snapshot: &snapshot,
@@ -915,6 +972,7 @@ mod tests {
         let target = paid_at() + Duration::seconds(1) + Duration::days(30);
         let fresh = plan(&PlanInput {
             grace: None,
+            lapse: None,
             extra_traffic: 0,
             kind: PlanKind::New,
             snapshot: &snapshot,
@@ -938,6 +996,7 @@ mod tests {
         for kind in [PlanKind::Renewal, PlanKind::Change] {
             let p = plan(&PlanInput {
                 grace: None,
+                lapse: None,
                 extra_traffic: 0,
                 kind,
                 snapshot: &snapshot,
@@ -966,6 +1025,7 @@ mod tests {
         assert!(
             plan(&PlanInput {
                 grace: None,
+                lapse: None,
                 extra_traffic: 0,
                 kind: PlanKind::New,
                 snapshot: &snapshot,
@@ -999,6 +1059,7 @@ mod tests {
         state.traffic_used_bytes = used * GIB;
         plan(&PlanInput {
             grace: None,
+            lapse: None,
             kind,
             snapshot: &snapshot,
             extra_devices: 0,
@@ -1077,6 +1138,7 @@ mod tests {
         let owner = profile();
         let input = |manual_devices: Option<u32>, held_devices: Option<HeldDevices>| PlanInput {
             grace: None,
+            lapse: None,
             extra_traffic: 0,
             kind: PlanKind::Renewal,
             snapshot: &snapshot,
@@ -1289,5 +1351,223 @@ mod tests {
             noon(2027, 7, 1) + Duration::hours(48),
             "срок считается от списания, а не от того, когда панель о нём узнала"
         );
+    }
+
+    fn lapse(ended_at: DateTime<Utc>, days: i64) -> Lapse {
+        Lapse {
+            ended_at,
+            until: ended_at + Duration::days(days),
+        }
+    }
+
+    #[test]
+    fn продление_в_дни_отсрочки_идёт_от_исходного_окончания() {
+        let ended = noon(2026, 12, 1);
+        let grace = lapse(ended, 3);
+        let renew = |current: DateTime<Utc>, paid: DateTime<Utc>, lapse: Option<Lapse>| {
+            lapsed_expire_at(PlanKind::Renewal, Some(current), paid, 30, None, lapse)
+        };
+        assert_eq!(
+            renew(grace.until, ended + Duration::days(2), Some(grace)),
+            ended + Duration::days(30)
+        );
+        assert_eq!(
+            renew(grace.until, grace.until - Duration::minutes(1), Some(grace)),
+            ended + Duration::days(30)
+        );
+        let right_after = grace.until + Duration::minutes(1);
+        assert_eq!(
+            renew(grace.until, right_after, Some(grace)),
+            right_after + Duration::days(27),
+            "оплата сразу после отсрочки тоже не даёт бесплатных дней"
+        );
+        let month_later = grace.until + Duration::days(30);
+        assert_eq!(
+            renew(grace.until, month_later, Some(grace)),
+            month_later + Duration::days(27)
+        );
+        assert_eq!(
+            renew(grace.until, ended + Duration::days(2), None),
+            grace.until + Duration::days(30)
+        );
+    }
+
+    #[test]
+    fn дни_администратора_сохраняются_а_убранные_дни_отсрочки_не_вычитаются() {
+        let ended = noon(2026, 12, 1);
+        let grace = lapse(ended, 3);
+        let paid = ended + Duration::days(1);
+        let renew = |current: DateTime<Utc>, paid: DateTime<Utc>| {
+            lapsed_expire_at(
+                PlanKind::Renewal,
+                Some(current),
+                paid,
+                30,
+                None,
+                Some(grace),
+            )
+        };
+        assert_eq!(
+            renew(grace.until + Duration::days(5), paid),
+            ended + Duration::days(35)
+        );
+        assert_eq!(
+            renew(ended + Duration::days(2), paid),
+            ended + Duration::days(30)
+        );
+        assert_eq!(
+            renew(ended, ended + Duration::days(4)),
+            ended + Duration::days(34)
+        );
+        assert_eq!(
+            grace.owed(PlanKind::Renewal, ended - Duration::days(1), paid),
+            Duration::zero()
+        );
+    }
+
+    #[test]
+    fn смена_тарифа_в_отсрочке_вычитает_прожитые_дни_отсрочки() {
+        let ended = noon(2026, 12, 1);
+        let grace = lapse(ended, 3);
+        let change = |paid: DateTime<Utc>| {
+            lapsed_expire_at(
+                PlanKind::Change,
+                Some(grace.until),
+                paid,
+                30,
+                None,
+                Some(grace),
+            )
+        };
+        assert_eq!(
+            change(ended + Duration::days(1)),
+            ended + Duration::days(30)
+        );
+        let later = ended + Duration::days(10);
+        assert_eq!(change(later), later + Duration::days(27));
+    }
+
+    #[test]
+    fn из_короткого_срока_вычитается_не_больше_половины() {
+        let ended = noon(2026, 12, 1);
+        let grace = lapse(ended, 7);
+        let paid = ended + Duration::days(8);
+        assert_eq!(
+            lapsed_expire_at(
+                PlanKind::Renewal,
+                Some(grace.until),
+                paid,
+                7,
+                None,
+                Some(grace)
+            ),
+            paid + Duration::hours(84)
+        );
+        assert_eq!(
+            lapsed_expire_at(
+                PlanKind::Renewal,
+                Some(grace.until),
+                paid,
+                1,
+                None,
+                Some(grace)
+            ),
+            paid + Duration::hours(12)
+        );
+    }
+
+    #[test]
+    fn оплата_подпиской_платёжки_в_отсрочке_не_кончается_раньше_списания() {
+        let ended = noon(2026, 12, 1);
+        let grace = lapse(ended, 5);
+        let paid = ended + Duration::days(2);
+        let after_next = paid + Duration::days(30) + Duration::hours(48);
+        for every in [Grace::first(), Grace::renewal()] {
+            let every = every.every(Some(Cycle::Days(30)), Some(paid));
+            assert_eq!(
+                lapsed_expire_at(
+                    PlanKind::Renewal,
+                    Some(grace.until),
+                    paid,
+                    30,
+                    Some(every),
+                    Some(grace)
+                ),
+                after_next,
+                "{every:?}"
+            );
+        }
+        let early = ended + Duration::hours(1);
+        let every = Grace::renewal().every(Some(Cycle::Days(30)), Some(early));
+        assert_eq!(
+            lapsed_expire_at(
+                PlanKind::Renewal,
+                Some(grace.until),
+                early,
+                30,
+                Some(every),
+                Some(grace)
+            ),
+            early + Duration::days(30) + Duration::hours(48)
+        );
+        assert_eq!(
+            lapsed_expire_at(
+                PlanKind::Change,
+                Some(grace.until),
+                paid,
+                30,
+                Some(Grace::first()),
+                Some(grace)
+            ),
+            after_next
+        );
+    }
+
+    #[test]
+    fn план_продления_в_отсрочке_запоминает_отсрочку() {
+        let tariff = standard();
+        let snapshot = tariff.snapshot(tariff.period(PeriodId(11)).unwrap());
+        let ended = paid_at() - Duration::days(1);
+        let grace = lapse(ended, 3);
+        let state = current(SubscriptionStatus::Active, grace.until);
+        let planned = |kind: PlanKind, lapse: Option<Lapse>| {
+            plan(&PlanInput {
+                grace: None,
+                lapse,
+                extra_traffic: 0,
+                kind,
+                snapshot: &snapshot,
+                extra_devices: 0,
+                held_devices: None,
+                paid_at: paid_at(),
+                current: Some(&state),
+                keep_squads: &[],
+                profile: &profile(),
+                tag: None,
+                manual_devices: None,
+            })
+            .unwrap()
+        };
+        let renewal = planned(PlanKind::Renewal, Some(grace));
+        assert_eq!(renewal.target.expire_at, ended + Duration::days(30));
+        assert_eq!(renewal.lapse, Some(grace));
+        assert_eq!(renewal.base_expire_at, Some(grace.until));
+        assert_eq!(renewal.period_days, 29);
+        assert_eq!(planned(PlanKind::Change, Some(grace)).lapse, Some(grace));
+        assert_eq!(planned(PlanKind::New, Some(grace)).lapse, None);
+        assert_eq!(planned(PlanKind::Renewal, None).lapse, None);
+    }
+
+    #[test]
+    fn срок_после_отсрочки_для_попыток_списания_исходный() {
+        let ended = noon(2026, 12, 1);
+        let grace = lapse(ended, 3);
+        assert_eq!(grace.paid_until(grace.until), ended);
+        assert_eq!(
+            grace.paid_until(grace.until + Duration::milliseconds(400)),
+            ended
+        );
+        let extended = grace.until + Duration::days(7);
+        assert_eq!(grace.paid_until(extended), extended);
     }
 }

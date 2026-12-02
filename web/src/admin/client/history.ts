@@ -358,6 +358,10 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
           const n = num(details.days);
           return { ...base, what: n ? `Отменено добавление ${days(n)}` : 'Отменено добавление дней', note: actor, sum: '' };
         }
+        case 'subscription.grace': {
+          const n = num(details.days);
+          return { ...base, what: n ? `Отсрочка после окончания: ${days(n)}` : 'Отсрочка после окончания', note: 'дни войдут в следующее продление', sum: '' };
+        }
         case 'client.block': {
           const reason = str(details.reason);
           return { ...base, what: 'Блокировка', note: reason ? `${actor}: ${cut(reason, 70)}` : actor, sum: '' };

@@ -18,7 +18,7 @@ use sn_domain::money::{Amount, Currency, Money, PayCurrency};
 use sn_domain::order::{NewOrder, Order, OrderChannel, OrderKind, OrderStatus, PurchaseIntent};
 use sn_domain::payment::{NewPayment, Payment, PaymentStatus, ProviderId, providers};
 use sn_domain::plan::{
-    CurrentTariff, HeldSubscription, PlanKind, classify, new_expire_at, single_target,
+    CurrentTariff, HeldSubscription, PlanKind, classify, lapsed_expire_at, single_target,
 };
 use sn_domain::pricing::{Quote, QuoteRequest, quote, topup_quote};
 use sn_domain::promotion::running_for;
@@ -1268,11 +1268,20 @@ impl<'a> Checkout<'a> {
         let prepared = self
             .prepare(client_id, cart, &QuoteOrigin { address }, channel, true)
             .await?;
-        let expire_preview = new_expire_at(
+        let lapse = match (prepared.kind, prepared.current.as_ref()) {
+            (PlanKind::Renewal | PlanKind::Change, Some(current)) => {
+                let mut conn = self.services.store().conn().await?;
+                crate::grace::open(&mut conn, current.id).await?
+            }
+            _ => None,
+        };
+        let expire_preview = lapsed_expire_at(
             prepared.kind,
             prepared.current.as_ref().and_then(|s| s.mirror.expire_at),
             self.services.now(),
             prepared.quote.days,
+            None,
+            lapse,
         );
         let current = prepared.current.as_ref().map(|s| CurrentSubscription {
             subscription_id: s.id,

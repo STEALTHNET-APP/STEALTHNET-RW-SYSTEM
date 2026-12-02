@@ -236,6 +236,12 @@ fn cases() -> Vec<Case> {
             Some("/plans"),
         ),
         case(
+            templates::SUBSCRIPTION_GRACE,
+            json!({"expire_at": "2026-12-05T10:00:00Z"}),
+            "buy",
+            Some("/plans"),
+        ),
+        case(
             templates::AUTORENEW_CHARGE_FAILED,
             json!({"balance_off": true}),
             "buy",

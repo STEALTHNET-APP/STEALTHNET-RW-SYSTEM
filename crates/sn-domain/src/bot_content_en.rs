@@ -582,6 +582,12 @@ pub fn default(key: &str) -> Option<&'static str> {
         "notify.subscription_expiring_plain" => {
             "Your subscription ends soon. Renew it to keep the VPN on."
         }
+        "notify.subscription_grace" => {
+            "Your subscription has ended, but the VPN keeps working until {date}. Renew it to keep the VPN on. The grace days count toward the new term."
+        }
+        "notify.subscription_grace_plain" => {
+            "Your subscription has ended, but the VPN keeps working for a few more days. Renew it to keep the VPN on. The grace days count toward the new term."
+        }
         "notify.autorenew_upcoming" => {
             "On {date} we'll charge {amount} to renew your subscription. If your balance is short, top it up in advance."
         }

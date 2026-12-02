@@ -2454,3 +2454,23 @@ async fn сохранение_настроек_оповещает_другие_�
     drop(listener);
     env.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn отсрочка_после_окончания_не_дольше_семи_дней() {
+    let Some(env) = env().await else { return };
+    let services = &env.services;
+    let admin = owner(services).await;
+    let ops = services.settings_ops();
+    let with = |grace_days| sn_domain::settings::AutoRenewSettings {
+        grace_days,
+        ..Default::default()
+    };
+    assert_eq!(
+        code(ops.update_autorenew(&with(8), admin).await),
+        "settings.invalid_field"
+    );
+    assert_eq!(services.settings().autorenew.grace_days, 0);
+    ops.update_autorenew(&with(7), admin).await.unwrap();
+    assert_eq!(services.settings().autorenew.grace_days, 7);
+    env.db.cleanup().await;
+}

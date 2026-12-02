@@ -16,7 +16,7 @@ use sn_domain::money::{Currency, Money};
 use sn_domain::order::{NewOrder, Order, OrderChannel, OrderStatus, PurchaseIntent};
 use sn_domain::paging::PageRequest;
 use sn_domain::payment::{NewPayment, Payment, PaymentStatus, ProviderId, providers};
-use sn_domain::plan::{CurrentTariff, classify};
+use sn_domain::plan::{CurrentTariff, Lapse, classify};
 use sn_domain::pricing::{QuoteRequest, quote};
 use sn_domain::subscription::{AutoRenewState, Subscription, SubscriptionStatus};
 use sn_domain::tariff::{Tariff, TariffPeriod, TariffSnapshot};
@@ -26,6 +26,7 @@ use sn_payments::{
     ProviderKind, ProviderStatus, WebhookOutcome, WebhookReply,
 };
 use sn_store::{AttemptResult, Db, DueCursor, InvoiceUpdate, LockSpace, Tx, audit_entity};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -50,6 +51,7 @@ pub struct AutoRenewReport {
     pub charged: usize,
     pub reminded: usize,
     pub failed: usize,
+    pub graced: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -89,6 +91,7 @@ struct Slot<'s> {
     subscription: &'s Subscription,
     cycle: String,
     number: u32,
+    paid_until: DateTime<Utc>,
 }
 
 struct Card {
@@ -182,7 +185,12 @@ async fn renewal_obstacle(
     let Some(cycle) = cycle else {
         return Ok(Some("попытка автопродления по этому заказу не найдена"));
     };
-    if subscription.mirror.expire_at.map(cycle_key).as_deref() != Some(cycle.as_str()) {
+    let lapse = crate::grace::open(db, subscription.id).await?;
+    let paid_until = subscription
+        .mirror
+        .expire_at
+        .map(|at| lapse.map_or(at, |lapse| lapse.paid_until(at)));
+    if paid_until.map(cycle_key).as_deref() != Some(cycle.as_str()) {
         return Ok(Some("срок подписки уже изменился"));
     }
     let undelivered: Vec<i64> = sqlx::query_scalar(
@@ -249,22 +257,55 @@ impl<'a> AutoRenew<'a> {
         if self.services.remna().is_err() {
             return Ok(report);
         }
+        match self.grant_grace(now).await {
+            Ok(graced) => report.graced = graced,
+            Err(err) => tracing::warn!(error = %err, "отсрочка после окончания не выдана"),
+        }
         let page = page.max(1);
+        let (until, since) = self.due_window(now);
+        let mut seen = HashSet::new();
+        let mut after = None;
+        loop {
+            let (lapsed, subscriptions) = {
+                let mut conn = self.services.store().conn().await?;
+                let lapsed = crate::grace::due(&mut conn, until, since, after, page).await?;
+                let ids: Vec<_> = lapsed.iter().map(|(id, _)| *id).collect();
+                (lapsed, conn.subscriptions().by_ids(&ids).await?)
+            };
+            let lapses: HashMap<_, _> = lapsed.iter().copied().collect();
+            for subscription in &subscriptions {
+                seen.insert(subscription.id);
+                self.attempt(
+                    &mut report,
+                    subscription,
+                    lapses.get(&subscription.id).copied(),
+                    now,
+                )
+                .await;
+            }
+            match lapsed.last() {
+                Some((id, lapse)) if i64::try_from(lapsed.len()).unwrap_or(i64::MAX) >= page => {
+                    after = Some((lapse.ended_at, *id));
+                }
+                _ => break,
+            }
+        }
         let mut cursor = None;
         loop {
             let due = self.due_after(now, cursor, page).await?;
-            report.due += due.len();
-            for subscription in &due {
-                match self.renew(subscription, now).await {
-                    Ok(Attempt::Charged) => report.charged += 1,
-                    Ok(Attempt::Reminded) => report.reminded += 1,
-                    Ok(Attempt::Skipped) => {}
-                    Ok(Attempt::Failed) => report.failed += 1,
-                    Err(err) => {
-                        report.failed += 1;
-                        tracing::warn!(subscription = %subscription.id, error = %err, "автопродление не выполнено");
-                    }
-                }
+            let lapses = {
+                let mut conn = self.services.store().conn().await?;
+                let ids: Vec<_> = due.iter().map(|s| s.id).collect();
+                crate::grace::open_for(&mut conn, &ids).await?
+            };
+            for subscription in due.iter().filter(|s| !seen.contains(&s.id)) {
+                self.attempt(
+                    &mut report,
+                    subscription,
+                    lapses.get(&subscription.id).copied(),
+                    now,
+                )
+                .await;
             }
             match due.last().and_then(DueCursor::of) {
                 Some(next) if i64::try_from(due.len()).unwrap_or(i64::MAX) >= page => {
@@ -274,6 +315,30 @@ impl<'a> AutoRenew<'a> {
             }
         }
         Ok(report)
+    }
+
+    async fn attempt(
+        &self,
+        report: &mut AutoRenewReport,
+        subscription: &Subscription,
+        lapse: Option<Lapse>,
+        now: DateTime<Utc>,
+    ) {
+        report.due += 1;
+        match self.renew(subscription, lapse, now).await {
+            Ok(Attempt::Charged) => report.charged += 1,
+            Ok(Attempt::Reminded) => report.reminded += 1,
+            Ok(Attempt::Skipped) => {}
+            Ok(Attempt::Failed) => report.failed += 1,
+            Err(err) => {
+                report.failed += 1;
+                tracing::warn!(subscription = %subscription.id, error = %err, "автопродление не выполнено");
+            }
+        }
+    }
+
+    pub async fn grant_grace(&self, now: DateTime<Utc>) -> ServiceResult<usize> {
+        crate::grace::grant_due(self.services, now).await
     }
 
     pub async fn end_expired(&self, now: DateTime<Utc>) -> ServiceResult<EndReport> {
@@ -287,6 +352,8 @@ impl<'a> AutoRenew<'a> {
                 .subscriptions()
                 .end_expired(cutoff, now, END_BATCH)
                 .await?;
+            let ids: Vec<_> = ended.iter().map(|item| item.id).collect();
+            crate::grace::close(&mut tx, &ids).await?;
             for item in &ended {
                 tx.audit()
                     .record(&Actor::System.audit(
@@ -319,19 +386,21 @@ impl<'a> AutoRenew<'a> {
     async fn renew(
         &self,
         subscription: &Subscription,
+        lapse: Option<Lapse>,
         now: DateTime<Utc>,
     ) -> ServiceResult<Attempt> {
         let settings = self.services.settings();
         let Some(expire_at) = subscription.mirror.expire_at else {
             return Ok(Attempt::Skipped);
         };
-        let cycle = cycle_key(expire_at);
-        if now > expire_at + Duration::days(i64::from(settings.autorenew.retry_days)) {
+        let paid_until = lapse.map_or(expire_at, |lapse| lapse.paid_until(expire_at));
+        let cycle = cycle_key(paid_until);
+        if now > paid_until + Duration::days(i64::from(settings.autorenew.retry_days)) {
             self.disable(subscription, &cycle).await?;
             return Ok(Attempt::Skipped);
         }
         let window_start =
-            expire_at - Duration::days(i64::from(settings.autorenew.charge_days_before));
+            paid_until - Duration::days(i64::from(settings.autorenew.charge_days_before));
         let day = u32::try_from((now - window_start).num_days().max(0)).unwrap_or(u32::MAX - 1);
         let number = day + 1;
         let mut tx = self.services.store().begin().await?;
@@ -366,6 +435,7 @@ impl<'a> AutoRenew<'a> {
             subscription: &current,
             cycle,
             number,
+            paid_until,
         };
         let client = tx.clients().get(current.client_id).await?;
         if client.is_blocked() {
@@ -723,14 +793,10 @@ impl<'a> AutoRenew<'a> {
         Ok(None)
     }
 
-    fn hold_until(&self, subscription: &Subscription, now: DateTime<Utc>) -> DateTime<Utc> {
+    fn hold_until(&self, paid_until: DateTime<Utc>, now: DateTime<Utc>) -> DateTime<Utc> {
         let retry_days = i64::from(self.services.settings().autorenew.retry_days);
         let floor = now + Duration::days(HOLD_AFTER_RETRY_DAYS);
-        subscription
-            .mirror
-            .expire_at
-            .map(|at| at + Duration::days(retry_days + HOLD_AFTER_RETRY_DAYS))
-            .map_or(floor, |hold| hold.max(floor))
+        (paid_until + Duration::days(retry_days + HOLD_AFTER_RETRY_DAYS)).max(floor)
     }
 
     fn charge_request(
@@ -789,7 +855,7 @@ impl<'a> AutoRenew<'a> {
                 provider: ProviderId::from(card.provider.id()),
                 method: Some(AUTORENEW_METHOD.into()),
                 amount: total.into(),
-                expires_at: Some(self.hold_until(subscription, now)),
+                expires_at: Some(self.hold_until(slot.paid_until, now)),
             })
             .await?;
         if !tx

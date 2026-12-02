@@ -596,6 +596,14 @@ pub fn title_for(action: &str, details: &Value) -> String {
                 None => labels::title_of(action).into(),
             }
         }
+        "subscription.grace" => match details
+            .get("days")
+            .and_then(Value::as_u64)
+            .and_then(|d| u32::try_from(d).ok())
+        {
+            Some(days) => format!("Отсрочка после окончания подписки: {}", format::days(days)),
+            None => labels::title_of(action).into(),
+        },
         _ => labels::title_of(action).into(),
     }
 }

@@ -935,3 +935,100 @@ async fn отмеченная_вручную_первая_оплата_прин�
         0
     );
 }
+
+#[tokio::test]
+async fn оплата_подпиской_platega_в_отсрочке_даёт_доступ_до_следующего_списания() {
+    use sn_modules::CoreApi;
+    let server = MockServer::start().await;
+    let Some(kit) = platega_kit(&server).await else {
+        return;
+    };
+    crate::grace::tests::set_grace(&kit, 3).await;
+    let tariff = standard(&kit.services).await;
+    let client = client(&kit.services, TELEGRAM).await;
+    kit.services
+        .change_balance(sn_modules::BalanceChange {
+            client_id: client,
+            wallet: sn_domain::ledger::Wallet::Main,
+            amount: Money::new(100_000, Currency::Rub),
+            kind: sn_domain::ledger::LedgerKind::TopUp,
+            comment: None,
+            idempotency_key: format!("grace:{}", Uuid::new_v4()),
+            order_id: None,
+            payment_id: None,
+        })
+        .await
+        .unwrap();
+    let bought = buy_with_balance(&kit.services, client, cart(&tariff, 90, None)).await;
+    let bought = fulfil(&kit, bought.id).await;
+    let held = self::subscription(&kit.services, &bought).await;
+    let held = expire_in(
+        &kit,
+        &held,
+        moment(Duration::minutes(-5)),
+        SubscriptionStatus::Expired,
+    )
+    .await;
+    let ended = held.mirror.expire_at.unwrap();
+    let autorenew = kit.services.autorenew();
+    assert_eq!(autorenew.grant_grace(kit.services.now()).await.unwrap(), 1);
+    assert_eq!(
+        remna_user(&kit, &held).await.expire_at,
+        ended + Duration::days(3)
+    );
+    mount_create(&server).await;
+    let result = kit
+        .services
+        .checkout()
+        .start(
+            client,
+            &CheckoutRequest {
+                cart: cart(&tariff, 30, Some(&held)),
+                provider: providers::PLATEGA.into(),
+                method: Some(RECURRING_METHOD.into()),
+                channel: crate::checkout::Channel::Cabinet,
+                return_url: None,
+            },
+        )
+        .await
+        .unwrap();
+    let CheckoutResult::Redirect { order_id, .. } = result else {
+        panic!("ожидалась форма Platega: {result:?}");
+    };
+    let first = charge(1);
+    mount_tx(&server, &first, "CONFIRMED").await;
+    let next = Utc::now() + Duration::days(30);
+    assert_eq!(
+        deliver(&kit, charge_event(&first, "CONFIRMED", next)).await,
+        200
+    );
+    let order = order_by_public_id(&kit.services, order_id).await;
+    let order = fulfil(&kit, order.id).await;
+    let expire = remna_user(&kit, &held).await.expire_at;
+    let expected = next + Duration::hours(48);
+    assert!(
+        (expire - expected).num_seconds().abs() < 120,
+        "срок до следующего списания и двое суток запаса, дни отсрочки его не укорачивают: {expire} против {expected}"
+    );
+    let link = link_of(&kit).await;
+    assert_eq!(link.status(), LinkStatus::Active);
+    assert_eq!(link.subscription_id, Some(held.id.0));
+    let rows = crate::grace::tests::rows(&kit, held.id).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, "settled");
+    assert_eq!(rows[0].3, Some(order.id.0));
+
+    expire_in(
+        &kit,
+        &held,
+        moment(Duration::minutes(-5)),
+        SubscriptionStatus::Expired,
+    )
+    .await;
+    assert_eq!(
+        autorenew.grant_grace(kit.services.now()).await.unwrap(),
+        0,
+        "подписку с автопродлением через Platega продлевает сама Platega"
+    );
+    assert_eq!(crate::grace::tests::rows(&kit, held.id).await.len(), 1);
+}

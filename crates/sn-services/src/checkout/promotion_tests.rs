@@ -486,7 +486,8 @@ async fn автопродление_в_акцию_по_цене_акции_а_п
             due: 1,
             charged: 1,
             reminded: 0,
-            failed: 0
+            failed: 0,
+            graced: 0
         }
     );
     assert_eq!(balance(&kit.services, client_id).await, before - 224);

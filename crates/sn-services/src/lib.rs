@@ -30,6 +30,7 @@ pub mod error;
 pub mod events;
 pub mod ext_modules;
 pub mod fulfillment;
+pub mod grace;
 pub mod grants;
 pub mod inbox;
 pub mod infra;

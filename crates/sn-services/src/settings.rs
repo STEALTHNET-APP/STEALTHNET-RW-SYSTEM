@@ -2140,6 +2140,9 @@ impl<'a> SettingsOps<'a> {
         if settings.retry_days > 14 {
             return Err(field_error("retry_days", "повторять не дольше 14 дней"));
         }
+        if settings.grace_days > crate::grace::MAX_DAYS {
+            return Err(field_error("grace_days", "отсрочка не дольше 7 дней"));
+        }
         let mut tx = self.services.store().begin().await?;
         tx.settings()
             .set_as(keys::AUTORENEW, settings, Some(admin))

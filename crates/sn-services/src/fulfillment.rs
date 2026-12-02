@@ -1156,6 +1156,12 @@ impl<'a> Fulfillment<'a> {
                     fulfilled.subscription_id,
                 ))
                 .await?;
+            if let (Some(subscription), Some(lapse)) = (
+                fulfilled.subscription_id,
+                order.plan.as_ref().and_then(|plan| plan.lapse),
+            ) {
+                crate::grace::settle(&mut tx, subscription, lapse, fulfilled.id).await?;
+            }
         }
         let mut notified = false;
         if let Panel::Found { subscription, user } = &panel {
@@ -2032,7 +2038,7 @@ impl<'a> Fulfillment<'a> {
         );
         let state = current.as_ref().map(RemnaUser::state);
         let tag = matches!(context.order.intent, PurchaseIntent::Trial).then_some(TRIAL_TAG);
-        let (extra_traffic, grace) = {
+        let (extra_traffic, grace, lapse) = {
             let mut conn = self.services.store().conn().await?;
             let extra = conn
                 .subscriptions()
@@ -2041,10 +2047,17 @@ impl<'a> Fulfillment<'a> {
                 .map_or(0, |extra| extra.bytes);
             let grace =
                 crate::renewals::grace_for(self.services, &mut conn, context.order.id).await?;
-            (extra, grace)
+            let lapse = match (kind, &current) {
+                (PlanKind::Renewal | PlanKind::Change, Some(_)) => {
+                    crate::grace::open(&mut conn, context.subscription.id).await?
+                }
+                _ => None,
+            };
+            (extra, grace, lapse)
         };
         let computed = plan(&PlanInput {
             grace,
+            lapse,
             extra_traffic,
             kind,
             snapshot: &context.snapshot,
@@ -2378,6 +2391,9 @@ impl<'a> Fulfillment<'a> {
             .await?;
         if changed {
             crate::renewals::after_fulfilled(&mut tx, &fulfilled, self.services.now()).await?;
+            if let Some(lapse) = plan.lapse {
+                crate::grace::settle(&mut tx, subscription.id, lapse, fulfilled.id).await?;
+            }
             let event = match (order.kind, subscription.remna.is_some()) {
                 (OrderKind::New | OrderKind::Trial, _)
                 | (OrderKind::AdminGrant | OrderKind::ModuleGrant, false) => {

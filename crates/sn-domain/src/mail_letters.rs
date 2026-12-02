@@ -70,6 +70,7 @@ pub enum LetterId {
     RenewalShort,
     RenewalFailed,
     RenewalManual,
+    SubscriptionGrace,
     RenewalOff,
     RenewalCancelled,
     RenewalPastDue,
@@ -317,7 +318,7 @@ const NEW_EMAIL: Var = var(
     Sample::Text("n***@example.com", "n***@example.com"),
 );
 
-pub const CATALOG: [Spec; 31] = [
+pub const CATALOG: [Spec; 32] = [
     Spec {
         id: LetterId::LoginCode,
         group: Group::Login,
@@ -723,6 +724,29 @@ pub const CATALOG: [Spec; 31] = [
         },
     },
     Spec {
+        id: LetterId::SubscriptionGrace,
+        group: Group::Renewal,
+        title: "Отсрочка после окончания",
+        when: "Платная подписка закончилась, и панель продлила её на дни отсрочки",
+        vars: &[DATE],
+        required: &[],
+        path: &["/cabinet/pay"],
+        ru: Texts {
+            subject: &["Подписка закончилась, продлите её"],
+            text: &[
+                "Подписка закончилась, но VPN продолжит работать до {date}. Продлите её, чтобы VPN не отключился. Дни отсрочки войдут в новый срок.",
+            ],
+            button: "Продлить",
+        },
+        en: Texts {
+            subject: &["Your subscription has ended, renew it"],
+            text: &[
+                "Your subscription has ended, but the VPN keeps working until {date}. Renew it to keep the VPN on. The grace days count toward the new term.",
+            ],
+            button: "Renew",
+        },
+    },
+    Spec {
         id: LetterId::RenewalOff,
         group: Group::Renewal,
         title: "Автопродление выключено",
@@ -1038,6 +1062,7 @@ impl LetterId {
             LetterId::RenewalShort => "renewal_short",
             LetterId::RenewalFailed => "renewal_failed",
             LetterId::RenewalManual => "renewal_manual",
+            LetterId::SubscriptionGrace => "subscription_grace",
             LetterId::RenewalOff => "renewal_off",
             LetterId::RenewalCancelled => "renewal_cancelled",
             LetterId::RenewalPastDue => "renewal_past_due",

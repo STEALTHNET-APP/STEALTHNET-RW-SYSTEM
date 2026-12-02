@@ -2399,3 +2399,112 @@ async fn без_ключа_lava_сверка_договоров_пишет_пр�
     assert_eq!(report.legacy_skipped, Some("no_api_key"));
     assert_eq!(report.legacy_checked, 0);
 }
+
+#[tokio::test]
+async fn оплата_подпиской_lava_в_отсрочке_даёт_доступ_до_следующего_списания() {
+    let server = MockServer::start().await;
+    let Some(kit) = lava_kit(&server).await else {
+        return;
+    };
+    crate::grace::tests::set_grace(&kit, 3).await;
+    let tariff = standard(&kit.services).await;
+    configure(&kit, true, json!([plan(&tariff, 30, 299, "MONTHLY")])).await;
+    let client = with_email(&kit, 5_093_118_422).await;
+    let held = provision(&kit, client, &tariff, 90).await;
+    let held = expire_in(
+        &kit,
+        &held,
+        moment(Duration::minutes(-5)),
+        sn_domain::subscription::SubscriptionStatus::Expired,
+    )
+    .await;
+    let ended = held.mirror.expire_at.unwrap();
+    let autorenew = kit.services.autorenew();
+    assert_eq!(autorenew.grant_grace(kit.services.now()).await.unwrap(), 1);
+    assert_eq!(
+        remna_user(&kit, &held).await.expire_at,
+        ended + Duration::days(3)
+    );
+    mount_invoice(
+        &server,
+        json!({"id": PARENT, "status": "in-progress", "amountTotal": {"currency": "USD", "amount": 2.99}, "paymentUrl": "https://app.lava.top/payment/c5a0cacc"}),
+    )
+    .await;
+    mount_first_paid(&server).await;
+    let result = kit
+        .services
+        .checkout()
+        .start(
+            client,
+            &CheckoutRequest {
+                cart: cart(&tariff, 30, Some(&held)),
+                provider: providers::LAVA.into(),
+                method: Some(RECURRING_METHOD.into()),
+                channel: Channel::Cabinet,
+                return_url: None,
+            },
+        )
+        .await
+        .unwrap();
+    let CheckoutResult::Redirect { order_id, .. } = result else {
+        panic!("ожидался счёт Lava.top: {result:?}");
+    };
+    assert_eq!(
+        deliver(
+            &kit,
+            json!({
+                "eventType": "payment.success", "product": {"id": SUB_PRODUCT, "title": "VPN Стандарт"},
+                "buyer": {"email": EMAIL}, "contractId": PARENT, "amount": 2.99, "currency": "USD",
+                "timestamp": Utc::now().to_rfc3339(), "status": "subscription-active"
+            })
+        )
+        .await,
+        200
+    );
+    let order = order_by_public_id(&kit.services, order_id).await;
+    let outcome = kit.services.fulfillment().run(order.id).await.unwrap();
+    assert!(
+        matches!(outcome, FulfillmentOutcome::Done { .. }),
+        "{outcome:?}"
+    );
+    let order = self::order(&kit.services, order.id).await;
+    let paid_at = order.paid_at.unwrap();
+    let expire = remna_user(&kit, &held).await.expire_at;
+    assert_eq!(
+        expire,
+        sn_domain::plan::graced_expire_at(
+            sn_domain::plan::PlanKind::New,
+            None,
+            paid_at,
+            30,
+            Some(Grace::first())
+        ),
+        "срок до следующего списания и двое суток запаса, дни отсрочки его не укорачивают"
+    );
+    let link = link_of(&kit).await;
+    assert_eq!(link.status(), LinkStatus::Active);
+    assert_eq!(link.subscription_id, Some(held.id.0));
+    let next = link.next_charge_at.expect("следующее списание");
+    assert!(
+        expire >= next + Duration::hours(47),
+        "доступ кончается {expire}, а следующее списание {next}"
+    );
+    let rows = crate::grace::tests::rows(&kit, held.id).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, "settled");
+    assert_eq!(rows[0].3, Some(order.id.0));
+
+    expire_in(
+        &kit,
+        &held,
+        moment(Duration::minutes(-5)),
+        sn_domain::subscription::SubscriptionStatus::Expired,
+    )
+    .await;
+    assert_eq!(
+        autorenew.grant_grace(kit.services.now()).await.unwrap(),
+        0,
+        "подписку с автопродлением через Lava.top продлевает сама Lava.top"
+    );
+    assert_eq!(crate::grace::tests::rows(&kit, held.id).await.len(), 1);
+}
