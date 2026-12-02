@@ -18,10 +18,11 @@ const VAT_CODES: RangeInclusive<i64> = 1..=12;
 const MISS_TTL: Duration = Duration::from_secs(60);
 const MISS_CAPACITY: usize = 4096;
 const PAGE: &str = "page";
+const BANK_CARD: &str = "bank_card";
 const SBER_LOAN: &str = "sber_loan";
 const METHODS: [PayMethod; 7] = [
     PayMethod::new(PAGE, "Все способы", "Выбор способа на странице ЮKassa"),
-    PayMethod::new("bank_card", "Карта", "Карты российских банков"),
+    PayMethod::new(BANK_CARD, "Карта", "Карты российских банков"),
     PayMethod::new("sbp", "СБП", "Через приложение банка"),
     PayMethod::new("sberbank", "SberPay", "Через СберБанк Онлайн"),
     PayMethod::new("tinkoff_bank", "T-Pay", "Через приложение Т-Банка"),
@@ -369,6 +370,14 @@ fn chosen(code: Option<&str>) -> PaymentResult<Option<PayMethod>> {
     }
 }
 
+fn saves_method(config: &ProviderConfig, method: Option<PayMethod>) -> bool {
+    match method {
+        None => true,
+        Some(m) if m.code == SBER_LOAN => false,
+        Some(m) => m.code == BANK_CARD || !config.flag("autopayments_cards_only"),
+    }
+}
+
 fn saved_method(payment: &Json) -> Option<SavedMethod> {
     let method = payment.get("payment_method")?;
     if method.get("saved").and_then(Json::as_bool) != Some(true)
@@ -487,6 +496,11 @@ impl PaymentProvider for YooKassa {
                 "Автоплатежи",
                 "Сохранять способ оплаты для автопродления. Включайте, только если ЮKassa подключила магазину автоплатежи, иначе оплата не пройдёт",
             ),
+            SettingField::flag(
+                "autopayments_cards_only",
+                "Автоплатежи только по картам",
+                "Вместе с «Автоплатежами»: сохранять только банковскую карту, а СБП, SberPay, T-Pay и ЮMoney принимать без сохранения. Включайте, если ЮKassa подключила автоплатежи только для карт, иначе оплата этими способами не пройдёт",
+            ),
             SettingField::number(
                 "tax_system_code",
                 "Система налогообложения",
@@ -598,7 +612,7 @@ impl PaymentProvider for YooKassa {
         }
         if config.flag("autopayments")
             && request.save_payment_method
-            && method.is_none_or(|m| m.code != SBER_LOAN)
+            && saves_method(config, method)
         {
             body.push("save_payment_method", Json::from(true));
         }
@@ -1470,6 +1484,71 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn с_автоплатежами_только_по_картам_сохраняется_только_карта() {
+        let server = accepting_payments().await;
+        let kassa = YooKassa::with_api_base(server.uri());
+        let mut request = invoice(rub(499_000), None);
+        request.save_payment_method = true;
+        let cards = settings(&[
+            ("autopayments", json!(true)),
+            ("autopayments_cards_only", json!(true)),
+        ]);
+        let cards_off = settings(&[
+            ("autopayments", json!(false)),
+            ("autopayments_cards_only", json!(true)),
+        ]);
+        let cases: [(&ProviderConfig, Option<&str>, bool); 10] = [
+            (&cards, None, true),
+            (&cards, Some("page"), true),
+            (&cards, Some("bank_card"), true),
+            (&cards, Some("sbp"), false),
+            (&cards, Some("sberbank"), false),
+            (&cards, Some("tinkoff_bank"), false),
+            (&cards, Some("yoo_money"), false),
+            (&cards, Some("sber_loan"), false),
+            (&cards_off, None, false),
+            (&cards_off, Some("bank_card"), false),
+        ];
+        for (config, code, expected) in cases {
+            request.method = code.map(str::to_string);
+            kassa.create_invoice(config, &request).await.unwrap();
+            let sent = sent_bodies(&server, "/v3/payments").await;
+            let body = sent.last().unwrap();
+            assert_eq!(
+                body.get("save_payment_method"),
+                expected.then_some(&json!(true)),
+                "{code:?}"
+            );
+            assert_eq!(
+                body.pointer("/payment_method_data/type")
+                    .and_then(serde_json::Value::as_str),
+                code.filter(|c| *c != "page"),
+                "{code:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn оплата_сбп_без_сохранения_не_даёт_способа_для_автопродления() {
+        let mut body = payment("succeeded", "499.00", "RUB");
+        body["payment_method"] =
+            json!({"type": "sbp", "id": ID, "saved": false, "status": "inactive"});
+        let server = api(body).await;
+        let outcome = YooKassa::with_api_base(server.uri())
+            .parse_webhook(
+                &settings(&[
+                    ("autopayments", json!(true)),
+                    ("autopayments_cards_only", json!(true)),
+                ]),
+                &hook(&[], notification("payment.succeeded", ID)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(outcome.status, ProviderStatus::Paid);
+        assert_eq!(outcome.saved_method, None);
+    }
+
+    #[tokio::test]
     async fn выбранный_способ_уходит_в_payment_method_data() {
         let server = accepting_payments().await;
         let kassa = YooKassa::with_api_base(server.uri());
@@ -1919,5 +1998,11 @@ mod tests {
         let autopayments = schema.iter().find(|f| f.key == "autopayments").unwrap();
         assert_eq!(autopayments.kind, sn_domain::settings::FieldKind::Flag);
         assert!(!autopayments.required && autopayments.default.is_none());
+        let cards_only = schema
+            .iter()
+            .find(|f| f.key == "autopayments_cards_only")
+            .unwrap();
+        assert_eq!(cards_only.kind, sn_domain::settings::FieldKind::Flag);
+        assert!(!cards_only.required && cards_only.default.is_none());
     }
 }
