@@ -16,16 +16,20 @@ use sn_domain::pricing::Quote;
 use sn_domain::subscription::{AutoRenewState, Subscription};
 use sn_domain::tariff::Tariff;
 use sn_payments::{
-    CheckoutMethod, Invoice, PaymentError, PaymentProvider, RenewalCancel, RenewalStatus,
+    CheckoutMethod, Invoice, PaymentError, PaymentProvider, RenewalCancel, RenewalRef,
+    RenewalState, RenewalStatus,
 };
 use sn_store::{Db, NewPaymentNotice, Tx, audit_entity};
 use std::sync::Arc;
 
 pub(crate) mod legacy;
 #[cfg(test)]
+mod platega_tests;
+#[cfg(test)]
 mod tests;
 
 pub const CANCELLED_TEMPLATE: &str = "renewal.cancelled";
+pub const PAST_DUE_TEMPLATE: &str = "renewal.past_due";
 pub const TURNED_OFF_TEMPLATE: &str = "autorenew.disabled";
 pub const QUICK_REPEAT_DAYS: i64 = 7;
 const CHECK_AFTER_CHARGE_HOURS: i64 = 30;
@@ -35,11 +39,15 @@ const SWEEP_BATCH: i64 = 200;
 const NOTICE_TEXT_LIMIT: usize = 1000;
 const ENDED_SHOWN_DAYS: i64 = 45;
 const CANCEL_RETRY_MINUTES: [i64; 6] = [1, 5, 15, 60, 180, 360];
+const PENDING_RECHECK_MINUTES: i64 = 30;
+const PENDING_GIVE_UP_DAYS: i64 = 1;
+pub(crate) const ACTIVATED_CHECK_MINUTES: i64 = 5;
 
 pub(crate) const LINK_COLUMNS: &str = "id, provider, external_id, client_id, subscription_id, \
      first_payment_id, tariff_id, period_id, days, periodicity, every_text, name, \
      amount_minor, currency, email, status, cancel_source, cancel_attempts, cancel_error, \
-     ended_at, paid_until, next_charge_at, created_at, legacy_invoice_id, charges_since, started_at";
+     ended_at, paid_until, next_charge_at, created_at, legacy_invoice_id, charges_since, started_at, \
+     past_due_at";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -88,6 +96,7 @@ pub enum CancelSource {
     Block,
     Chargeback,
     Gone,
+    PastDue,
 }
 
 impl CancelSource {
@@ -101,6 +110,7 @@ impl CancelSource {
             CancelSource::Block => "block",
             CancelSource::Chargeback => "chargeback",
             CancelSource::Gone => "gone",
+            CancelSource::PastDue => "past_due",
         }
     }
 
@@ -140,6 +150,7 @@ pub(crate) struct Link {
     pub legacy_invoice_id: Option<i64>,
     pub charges_since: Option<DateTime<Utc>>,
     pub started_at: Option<DateTime<Utc>>,
+    pub past_due_at: Option<DateTime<Utc>>,
 }
 
 impl Link {
@@ -166,6 +177,28 @@ pub(crate) fn cycle_of(services: &Services, provider: &str, periodicity: &str, d
         .unwrap_or_else(|| Cycle::Days(u32::try_from(days.max(1)).unwrap_or(30)))
 }
 
+pub(crate) fn told_next(
+    next: Option<DateTime<Utc>>,
+    cycle: Cycle,
+    charged_at: DateTime<Utc>,
+) -> Option<DateTime<Utc>> {
+    let nominal = (cycle.after(charged_at) - charged_at).num_seconds();
+    next.filter(|next| {
+        let gap = (*next - charged_at).num_seconds();
+        gap * 2 >= nominal && gap * 2 <= nominal * 3
+    })
+}
+
+fn told_cycle(next: Option<DateTime<Utc>>, cycle: Cycle, charged_at: DateTime<Utc>) -> Cycle {
+    match told_next(next, cycle, charged_at) {
+        Some(next) => {
+            let days = ((next - charged_at).num_seconds() + 43_200) / 86_400;
+            Cycle::Days(u32::try_from(days.max(1)).unwrap_or(1))
+        }
+        None => cycle,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RenewalView {
     pub provider: String,
@@ -185,6 +218,7 @@ pub struct RenewalView {
     pub paid_until: Option<DateTime<Utc>>,
     pub problem: Option<String>,
     pub legacy: bool,
+    pub past_due_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -302,26 +336,34 @@ async fn charges_of(db: &mut impl Db, link: i64) -> ServiceResult<i64> {
     .await?)
 }
 
+pub(crate) struct ChargeNote<'c> {
+    pub external_id: &'c str,
+    pub first: bool,
+    pub at: DateTime<Utc>,
+    pub next: Option<DateTime<Utc>>,
+    pub found: bool,
+}
+
 pub(crate) async fn record_charge(
     tx: &mut Tx,
     link: i64,
     payment: PaymentId,
     order: OrderId,
-    external_id: &str,
-    first: bool,
-    at: DateTime<Utc>,
+    note: &ChargeNote<'_>,
 ) -> ServiceResult<()> {
     sqlx::query(
         "INSERT INTO provider_subscription_charges \
-         (provider_subscription_id, payment_id, order_id, external_id, first, charged_at) \
-         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
+         (provider_subscription_id, payment_id, order_id, external_id, first, charged_at, next_charge_at, found) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING",
     )
     .bind(link)
     .bind(payment.0)
     .bind(order.0)
-    .bind(external_id)
-    .bind(first)
-    .bind(at)
+    .bind(note.external_id)
+    .bind(note.first)
+    .bind(note.at)
+    .bind(note.next)
+    .bind(note.found)
     .execute(tx.conn())
     .await?;
     Ok(())
@@ -341,12 +383,14 @@ pub(crate) async fn note_charge(
     link: &Link,
     cycle: Cycle,
     charged_at: DateTime<Utc>,
+    told: Option<DateTime<Utc>>,
     now: DateTime<Utc>,
 ) -> ServiceResult<()> {
-    let next = cycle.after(charged_at.min(now));
+    let at = charged_at.min(now);
+    let next = told_next(told, cycle, at).unwrap_or_else(|| cycle.after(at));
     sqlx::query(
-        "UPDATE provider_subscriptions SET next_charge_at = $2, check_at = $3, updated_at = now() \
-         WHERE id = $1",
+        "UPDATE provider_subscriptions SET next_charge_at = $2, check_at = $3, past_due_at = NULL, \
+         updated_at = now() WHERE id = $1",
     )
     .bind(link.id)
     .bind(next)
@@ -435,15 +479,27 @@ async fn expire_of(db: &mut impl Db, link: &Link) -> ServiceResult<Option<DateTi
     })
 }
 
+pub(crate) struct Closing {
+    pub status: LinkStatus,
+    pub source: Option<CancelSource>,
+    pub actor: Actor,
+    pub until: Option<DateTime<Utc>>,
+    pub now: DateTime<Utc>,
+}
+
 pub(crate) async fn close(
+    services: &Services,
     tx: &mut Tx,
     link: &Link,
-    status: LinkStatus,
-    source: Option<CancelSource>,
-    actor: Actor,
-    until: Option<DateTime<Utc>>,
-    now: DateTime<Utc>,
+    closing: Closing,
 ) -> ServiceResult<bool> {
+    let Closing {
+        status,
+        source,
+        actor,
+        until,
+        now,
+    } = closing;
     if !link.status().live() && link.status() != LinkStatus::Pending {
         return Ok(false);
     }
@@ -485,7 +541,8 @@ pub(crate) async fn close(
         Some(at) => Some(at),
         None => until,
     };
-    if status == LinkStatus::Failed {
+    let past_due = source.as_deref() == Some(CancelSource::PastDue.as_str());
+    if status == LinkStatus::Failed || past_due {
         notify(
             tx,
             link.client_id,
@@ -506,6 +563,7 @@ pub(crate) async fn close(
                 "subscription_id": link.subscription_id,
                 "expire_at": date,
                 "provider": link.provider,
+                "provider_title": title_of(services, &link.provider),
             }),
         )
         .await?;
@@ -523,6 +581,7 @@ fn source_of(raw: &str) -> Option<CancelSource> {
         "block" => CancelSource::Block,
         "chargeback" => CancelSource::Chargeback,
         "gone" => CancelSource::Gone,
+        "past_due" => CancelSource::PastDue,
         _ => return None,
     })
 }
@@ -563,17 +622,24 @@ pub(crate) async fn note_invoice(
     payment: PaymentId,
     order: &Order,
     invoice: &Invoice,
+    now: DateTime<Utc>,
 ) -> ServiceResult<()> {
     let Some(recurring) = invoice.payload.get("recurring") else {
         return Ok(());
     };
-    let Some(external) = invoice
-        .external_id
-        .as_deref()
+    let Some(external) = recurring
+        .get("series")
+        .and_then(serde_json::Value::as_str)
+        .or(invoice.external_id.as_deref())
         .filter(|e| !e.trim().is_empty())
     else {
         return Ok(());
     };
+    let check_at = recurring
+        .get("check_minutes")
+        .and_then(serde_json::Value::as_i64)
+        .filter(|minutes| *minutes > 0)
+        .map(|minutes| now + Duration::minutes(minutes));
     let (tariff, period) = match &order.intent {
         PurchaseIntent::Subscription {
             tariff_id,
@@ -599,8 +665,8 @@ pub(crate) async fn note_invoice(
     sqlx::query(
         "INSERT INTO provider_subscriptions (provider, external_id, client_id, subscription_id, \
          first_payment_id, tariff_id, period_id, days, offer_id, product_id, periodicity, \
-         every_text, name, amount_minor, currency, email) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) \
+         every_text, name, amount_minor, currency, email, check_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) \
          ON CONFLICT (provider, external_id) DO NOTHING",
     )
     .bind(provider)
@@ -619,6 +685,7 @@ pub(crate) async fn note_invoice(
     .bind(amount)
     .bind(text("currency"))
     .bind(text("email"))
+    .bind(check_at)
     .execute(db.conn())
     .await?;
     Ok(())
@@ -664,14 +731,29 @@ pub(crate) async fn activate(
     .bind(taken.then_some(now))
     .execute(tx.conn())
     .await?;
+    let charge = paid
+        .provider_txid
+        .as_deref()
+        .map(str::trim)
+        .filter(|txid| !txid.is_empty())
+        .unwrap_or(&link.external_id)
+        .to_string();
+    let provisional = services
+        .payments()
+        .get(&link.provider)
+        .is_some_and(|p| p.first_charge_is_renewal());
     record_charge(
         tx,
         link.id,
         paid.id,
         order.id,
-        &link.external_id,
-        true,
-        paid_at,
+        &ChargeNote {
+            external_id: &charge,
+            first: true,
+            at: paid_at,
+            next: None,
+            found: provisional,
+        },
     )
     .await?;
     let fresh = Link {
@@ -740,8 +822,16 @@ pub(crate) async fn grace_for(
     db: &mut impl Db,
     order: OrderId,
 ) -> ServiceResult<Option<Grace>> {
-    let found: Option<(bool, DateTime<Utc>, String, String, i32)> = sqlx::query_as(
-        "SELECT c.first, c.charged_at, ps.provider, ps.periodicity, ps.days \
+    type Row = (
+        bool,
+        DateTime<Utc>,
+        Option<DateTime<Utc>>,
+        String,
+        String,
+        i32,
+    );
+    let found: Option<Row> = sqlx::query_as(
+        "SELECT c.first, c.charged_at, c.next_charge_at, ps.provider, ps.periodicity, ps.days \
          FROM provider_subscription_charges c \
          JOIN provider_subscriptions ps ON ps.id = c.provider_subscription_id \
          WHERE c.order_id = $1 LIMIT 1",
@@ -750,16 +840,14 @@ pub(crate) async fn grace_for(
     .fetch_optional(db.conn())
     .await?;
     Ok(
-        found.map(|(first, charged_at, provider, periodicity, days)| {
+        found.map(|(first, charged_at, next, provider, periodicity, days)| {
             let grace = if first {
                 Grace::first()
             } else {
                 Grace::renewal()
             };
-            grace.every(
-                Some(cycle_of(services, &provider, &periodicity, days)),
-                Some(charged_at),
-            )
+            let cycle = cycle_of(services, &provider, &periodicity, days);
+            grace.every(Some(told_cycle(next, cycle, charged_at)), Some(charged_at))
         }),
     )
 }
@@ -892,27 +980,39 @@ impl<'a> Renewals<'a> {
                 if !provider.renewals_enabled(&config) {
                     return None;
                 }
-                let plan = provider.renewal_plans(&config).into_iter().find(|plan| {
+                let days = days?;
+                let bound = provider.renewal_plans(&config).into_iter().find(|plan| {
                     plan.binding.tariff_id == cart.tariff.id.0
                         && plan.binding.period_id == cart.period.0
                         && plan.amount.currency == cart.currency
-                })?;
-                let days = days?;
-                let fits = Some(plan.amount) == price
-                    && cart.quote.total == plan.amount
-                    && (plan.min_days..=plan.max_days).contains(&days);
-                if !fits {
-                    return None;
-                }
-                let every = sn_payments::english::shown(plan.every);
+                });
+                let (amount, every) = match bound {
+                    Some(plan) => {
+                        let fits = Some(plan.amount) == price
+                            && cart.quote.total == plan.amount
+                            && (plan.min_days..=plan.max_days).contains(&days);
+                        if !fits {
+                            return None;
+                        }
+                        (plan.amount, sn_payments::english::shown(plan.every))
+                    }
+                    None => {
+                        let price = price?;
+                        let term = provider.renewal_term(&config, days, price)?;
+                        if cart.quote.total != price {
+                            return None;
+                        }
+                        (price, sn_payments::english::shown(&term.every))
+                    }
+                };
                 method.hint = match lang::current() {
                     Locale::En => format!(
                         "{} now and {every} until you turn it off",
-                        format::money(plan.amount)
+                        format::money(amount)
                     ),
                     Locale::Ru => format!(
                         "{} сейчас и {every}, пока не отключите",
-                        format::money(plan.amount)
+                        format::money(amount)
                     ),
                 };
                 Some(method)
@@ -945,8 +1045,11 @@ impl<'a> Renewals<'a> {
         };
         let charges = charges_of(db, link.id).await?;
         let title = title_of(self.services, &link.provider);
+        let by_email = self
+            .provider(&link.provider)
+            .is_none_or(|p| p.cancels_by_email());
         let problem = link.cancel_error.clone().or_else(|| {
-            (link.status().live() && link.email.trim().is_empty())
+            (link.status().live() && by_email && link.email.trim().is_empty())
                 .then(|| no_email(&title, lang::current()))
         });
         Ok(Some(RenewalView {
@@ -969,6 +1072,9 @@ impl<'a> Renewals<'a> {
             paid_until: link.paid_until,
             problem,
             legacy: link.charges_since.is_some(),
+            past_due_at: link
+                .past_due_at
+                .filter(|_| link.status() == LinkStatus::Active),
         }))
     }
 
@@ -1070,13 +1176,16 @@ impl<'a> Renewals<'a> {
                 }
                 LinkStatus::Pending => {
                     close(
+                        self.services,
                         &mut tx,
                         &link,
-                        LinkStatus::Cancelled,
-                        Some(source),
-                        actor,
-                        None,
-                        now,
+                        Closing {
+                            status: LinkStatus::Cancelled,
+                            source: Some(source),
+                            actor,
+                            until: None,
+                            now,
+                        },
                     )
                     .await?;
                     tx.commit().await?;
@@ -1099,7 +1208,7 @@ impl<'a> Renewals<'a> {
         };
         let config = self.services.payments().config(&link.provider);
         let title = title_of(self.services, &link.provider);
-        let blind = link.email.trim().is_empty();
+        let blind = provider.cancels_by_email() && link.email.trim().is_empty();
         let answer = if blind {
             match provider.fetch_renewal(&config, &link.external_id).await {
                 Ok(state)
@@ -1128,13 +1237,16 @@ impl<'a> Renewals<'a> {
             Ok(RenewalCancel::Cancelled | RenewalCancel::Missing) => {
                 let source = current.cancel_source.as_deref().and_then(source_of);
                 close(
+                    self.services,
                     &mut tx,
                     &current,
-                    LinkStatus::Cancelled,
-                    source,
-                    actor,
-                    None,
-                    now,
+                    Closing {
+                        status: LinkStatus::Cancelled,
+                        source,
+                        actor,
+                        until: None,
+                        now,
+                    },
                 )
                 .await?;
             }
@@ -1217,8 +1329,8 @@ impl<'a> Renewals<'a> {
             let mut conn = self.services.store().conn().await?;
             sqlx::query_as(&format!(
                 "SELECT {LINK_COLUMNS} FROM provider_subscriptions \
-                 WHERE status IN ('active', 'cancelling') AND check_at IS NOT NULL AND check_at <= $1 \
-                 ORDER BY check_at LIMIT $2"
+                 WHERE status IN ('pending', 'active', 'cancelling') AND check_at IS NOT NULL \
+                 AND check_at <= $1 ORDER BY check_at LIMIT $2"
             ))
             .bind(now)
             .bind(SWEEP_BATCH)
@@ -1229,10 +1341,10 @@ impl<'a> Renewals<'a> {
             report.checked += 1;
             let id = link.id;
             let cancelling = link.status() == LinkStatus::Cancelling;
-            let result = if cancelling {
-                self.push_cancel(link, Actor::System).await.map(|_| 0)
-            } else {
-                self.reconcile_counted(link).await
+            let result = match link.status() {
+                LinkStatus::Cancelling => self.push_cancel(link, Actor::System).await.map(|_| 0),
+                LinkStatus::Pending => self.check_pending(link).await,
+                _ => self.reconcile_counted(link).await,
             };
             match result {
                 Ok(found) => report.charges += found,
@@ -1258,14 +1370,14 @@ impl<'a> Renewals<'a> {
         self.reconcile_counted(link).await.map(|_| ())
     }
 
-    async fn reconcile_counted(&self, link: Link) -> ServiceResult<usize> {
+    async fn state_of(&self, link: &Link) -> ServiceResult<Option<RenewalState>> {
         let now = self.services.now();
         let Some(provider) = self.provider(&link.provider) else {
-            return Ok(0);
+            return Ok(None);
         };
         let config = self.services.payments().config(&link.provider);
-        let state = match provider.fetch_renewal(&config, &link.external_id).await {
-            Ok(state) => state,
+        match provider.fetch_renewal(&config, &link.external_id).await {
+            Ok(state) => Ok(Some(state)),
             Err(err) => {
                 let wait = if err.is_retryable() {
                     1
@@ -1280,10 +1392,175 @@ impl<'a> Renewals<'a> {
                 .bind(now + Duration::hours(wait))
                 .execute(conn.conn())
                 .await?;
-                return Err(err.into());
+                Err(err.into())
             }
+        }
+    }
+
+    async fn found_charge(
+        &self,
+        link: &Link,
+        state: &RenewalState,
+        number: u32,
+    ) -> ServiceResult<usize> {
+        let Some(amount) = link
+            .amount()
+            .map(Amount::from)
+            .or(state.amount)
+            .filter(|a| a.minor > 0)
+        else {
+            return Ok(0);
+        };
+        let renewal = RenewalRef {
+            series: link.external_id.clone(),
+            txid: format!("{}#{number}", link.external_id),
+            charged_at: state.last_charge_at,
+            next_charge_at: state.paid_until,
+        };
+        let result = self
+            .services
+            .inbox()
+            .accept_found(&link.provider, &renewal, amount)
+            .await?;
+        let accepted = matches!(result, crate::inbox::AcceptResult::Accepted { .. });
+        if accepted {
+            let mut conn = self.services.store().conn().await?;
+            audit(
+                &mut conn,
+                Actor::System,
+                "subscription.renewal_charge_found",
+                link,
+                serde_json::json!({ "charge": renewal.txid, "at": state.last_charge_at, "count": number }),
+            )
+            .await?;
+        }
+        Ok(usize::from(accepted))
+    }
+
+    async fn check_pending(&self, link: Link) -> ServiceResult<usize> {
+        let now = self.services.now();
+        let stale = now - link.created_at > Duration::days(PENDING_GIVE_UP_DAYS);
+        let state = match self.state_of(&link).await {
+            Ok(Some(state)) => state,
+            Ok(None) => return Ok(0),
+            Err(err) if stale => {
+                tracing::warn!(link = link.id, error = %err, "неподтверждённая подписка платёжной системы не нашлась, закрываем");
+                RenewalState {
+                    status: RenewalStatus::Failed,
+                    paid_until: None,
+                    cancelled_at: None,
+                    charges: Vec::new(),
+                    buyer_email: None,
+                    periodicity: None,
+                    every: None,
+                    name: None,
+                    amount: None,
+                    started_at: None,
+                    paid_count: None,
+                    last_charge_at: None,
+                }
+            }
+            Err(err) => return Err(err),
+        };
+        let paid = state.paid_count.unwrap_or(0);
+        if paid >= 1
+            && matches!(
+                state.status,
+                RenewalStatus::Active | RenewalStatus::PastDue | RenewalStatus::Cancelled
+            )
+        {
+            return self.found_charge(&link, &state, 1).await;
+        }
+        let mut tx = self.services.store().begin().await?;
+        let Some(current) = lock_link(&mut tx, link.id).await? else {
+            return Ok(0);
+        };
+        if current.status() != LinkStatus::Pending {
+            return Ok(0);
+        }
+        match state.status {
+            RenewalStatus::Failed | RenewalStatus::Cancelled => {
+                close(
+                    self.services,
+                    &mut tx,
+                    &current,
+                    Closing {
+                        status: LinkStatus::Failed,
+                        source: Some(CancelSource::Provider),
+                        actor: Actor::System,
+                        until: None,
+                        now,
+                    },
+                )
+                .await?;
+            }
+            _ if stale => {
+                close(
+                    self.services,
+                    &mut tx,
+                    &current,
+                    Closing {
+                        status: LinkStatus::Failed,
+                        source: None,
+                        actor: Actor::System,
+                        until: None,
+                        now,
+                    },
+                )
+                .await?;
+            }
+            _ => {
+                sqlx::query(
+                    "UPDATE provider_subscriptions SET check_at = $2, checked_at = $3, updated_at = now() \
+                     WHERE id = $1",
+                )
+                .bind(current.id)
+                .bind(now + Duration::minutes(PENDING_RECHECK_MINUTES))
+                .bind(now)
+                .execute(tx.conn())
+                .await?;
+            }
+        }
+        tx.commit().await?;
+        Ok(0)
+    }
+
+    async fn reconcile_counted(&self, link: Link) -> ServiceResult<usize> {
+        let now = self.services.now();
+        let Some(provider) = self.provider(&link.provider) else {
+            return Ok(0);
+        };
+        let config = self.services.payments().config(&link.provider);
+        let Some(state) = self.state_of(&link).await? else {
+            return Ok(0);
         };
         let mut found = 0usize;
+        if let Some(paid) = state.paid_count {
+            let recorded = {
+                let mut conn = self.services.store().conn().await?;
+                charges_of(&mut conn, link.id).await?
+            };
+            let paid_count = i64::from(paid);
+            if paid_count == recorded + 1 {
+                found += self.found_charge(&link, &state, paid).await?;
+            } else if paid_count > recorded + 1 {
+                let title = title_of(self.services, &link.provider);
+                let mut conn = self.services.store().conn().await?;
+                notice(
+                    &mut conn,
+                    &link,
+                    format!("renewal_missing:{}:{paid}", link.external_id),
+                    NoticeKind::ManualCredit,
+                    None,
+                    format!(
+                        "{title} показывает {paid} успешных списаний по автопродлению клиента, а в панели \
+                         их {recorded}. Подписка сама не продлена: сверьте списания в кабинете {title} и \
+                         продлите подписку или зачислите деньги вручную"
+                    ),
+                )
+                .await?;
+            }
+        }
         for charge in state.charges.iter().filter(|c| c.paid) {
             if charge.id.eq_ignore_ascii_case(&link.external_id) {
                 continue;
@@ -1350,6 +1627,7 @@ impl<'a> Renewals<'a> {
         let Some(current) = lock_link(&mut tx, link.id).await? else {
             return Ok(found);
         };
+        let mut cancel = false;
         match state.status {
             RenewalStatus::Cancelled | RenewalStatus::Failed if current.status().live() => {
                 let status = if state.status == RenewalStatus::Failed {
@@ -1358,15 +1636,44 @@ impl<'a> Renewals<'a> {
                     LinkStatus::Cancelled
                 };
                 close(
+                    self.services,
                     &mut tx,
                     &current,
-                    status,
-                    Some(CancelSource::Provider),
-                    Actor::System,
-                    state.paid_until,
-                    now,
+                    Closing {
+                        status,
+                        source: Some(CancelSource::Provider),
+                        actor: Actor::System,
+                        until: state.paid_until,
+                        now,
+                    },
                 )
                 .await?;
+            }
+            RenewalStatus::PastDue if current.status() == LinkStatus::Active && found == 0 => {
+                mark_past_due(self.services, &mut tx, &current, now).await?;
+                let expire = expire_of(&mut tx, &current).await?;
+                if expire.is_some_and(|at| at <= now) {
+                    cancel = request_cancel(
+                        &mut tx,
+                        &current,
+                        CancelSource::PastDue,
+                        Actor::System,
+                        now,
+                    )
+                    .await?;
+                } else {
+                    let wait = now + Duration::hours(OVERDUE_RETRY_HOURS);
+                    let at = expire.map_or(wait, |at| at.min(wait));
+                    sqlx::query(
+                        "UPDATE provider_subscriptions SET checked_at = $2, check_at = $3, updated_at = now() \
+                         WHERE id = $1",
+                    )
+                    .bind(current.id)
+                    .bind(now)
+                    .bind(at)
+                    .execute(tx.conn())
+                    .await?;
+                }
             }
             _ => {
                 let next = match (state.status, state.paid_until, current.next_charge_at) {
@@ -1378,22 +1685,81 @@ impl<'a> Renewals<'a> {
                     (_, _, Some(next)) => next,
                     _ => current.cycle(self.services).after(now),
                 };
+                let recovered = state.status == RenewalStatus::Active;
                 sqlx::query(
                     "UPDATE provider_subscriptions SET checked_at = $2, check_at = $3, \
-                     next_charge_at = $4, paid_until = COALESCE($5, paid_until), updated_at = now() WHERE id = $1",
+                     next_charge_at = $4, paid_until = COALESCE($5, paid_until), \
+                     past_due_at = CASE WHEN $6 THEN NULL ELSE past_due_at END, \
+                     email = CASE WHEN email = '' THEN COALESCE($7, email) ELSE email END, \
+                     updated_at = now() WHERE id = $1",
                 )
                 .bind(current.id)
                 .bind(now)
                 .bind(next_check(next, now))
                 .bind(next)
                 .bind(state.paid_until)
+                .bind(recovered)
+                .bind(state.buyer_email.as_deref())
                 .execute(tx.conn())
                 .await?;
             }
         }
         tx.commit().await?;
+        if cancel {
+            let mut conn = self.services.store().conn().await?;
+            if let Some(fresh) = link_by_id(&mut conn, link.id).await? {
+                drop(conn);
+                self.push_cancel(fresh, Actor::System).await?;
+            }
+        }
         Ok(found)
     }
+}
+
+pub(crate) async fn mark_past_due(
+    services: &Services,
+    tx: &mut Tx,
+    link: &Link,
+    now: DateTime<Utc>,
+) -> ServiceResult<bool> {
+    if link.status() != LinkStatus::Active || link.past_due_at.is_some() {
+        return Ok(false);
+    }
+    let expire = expire_of(tx, link).await?;
+    let check = expire.map_or(now + Duration::hours(OVERDUE_RETRY_HOURS), |at| {
+        at.max(now + Duration::minutes(PENDING_RECHECK_MINUTES))
+    });
+    sqlx::query(
+        "UPDATE provider_subscriptions SET past_due_at = $2, check_at = $3, updated_at = now() \
+         WHERE id = $1",
+    )
+    .bind(link.id)
+    .bind(now)
+    .bind(check)
+    .execute(tx.conn())
+    .await?;
+    audit(
+        tx,
+        Actor::System,
+        "subscription.renewal_past_due",
+        link,
+        serde_json::json!({ "until": expire }),
+    )
+    .await?;
+    notify(
+        tx,
+        link.client_id,
+        PAST_DUE_TEMPLATE,
+        serde_json::json!({
+            "subscription_id": link.subscription_id,
+            "expire_at": expire,
+            "amount": link.amount().map(format::money),
+            "provider": link.provider,
+            "provider_title": title_of(services, &link.provider),
+        }),
+    )
+    .await?;
+    Ok(true)
 }
 
 async fn charge_known(db: &mut impl Db, link: i64, external: &str) -> ServiceResult<bool> {
@@ -1412,17 +1778,36 @@ fn refusal_is_transient(err: &PaymentError) -> bool {
     err.is_retryable() || matches!(err, PaymentError::Http { status: 408 | 429 })
 }
 
-pub(crate) fn quick_repeat(last: Option<DateTime<Utc>>, at: DateTime<Utc>) -> bool {
-    last.is_some_and(|last| {
-        (at - last).num_seconds().abs() < Duration::days(QUICK_REPEAT_DAYS).num_seconds()
-    })
+pub(crate) fn repeat_window(cycle: Cycle) -> Duration {
+    let at = DateTime::<Utc>::UNIX_EPOCH;
+    ((cycle.after(at) - at) / 2).min(Duration::days(QUICK_REPEAT_DAYS))
 }
 
-pub(crate) fn devices_refusal() -> ServiceError {
+pub(crate) fn quick_repeat(last: Option<DateTime<Utc>>, at: DateTime<Utc>, cycle: Cycle) -> bool {
+    last.is_some_and(|last| (at - last).num_seconds().abs() < repeat_window(cycle).num_seconds())
+}
+
+pub(crate) fn window_text(window: Duration) -> String {
+    let days = window.num_days();
+    if days >= 1 && window == Duration::days(days) {
+        let n = u64::try_from(days).unwrap_or(1);
+        format!("{n} {}", format::plural_ru(n, "день", "дня", "дней"))
+    } else {
+        let hours = u64::try_from(window.num_hours().max(1)).unwrap_or(1);
+        format!(
+            "{hours} {}",
+            format::plural_ru(hours, "час", "часа", "часов")
+        )
+    }
+}
+
+pub(crate) fn devices_refusal(title: &str) -> ServiceError {
     ServiceError::rejected(
         "renewal.devices",
-        "Пока у подписки включено автопродление через Lava.top, доп. устройства не докупить: \
-         отключите автопродление или выберите тариф с нужным числом устройств",
+        format!(
+            "Пока у подписки включено автопродление через {title}, доп. устройства не докупить: \
+             отключите автопродление или выберите тариф с нужным числом устройств"
+        ),
     )
 }
 
@@ -1460,6 +1845,53 @@ pub fn bound_terms(services: &Services) -> Vec<BoundTerm> {
                 .collect()
         })
         .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TermView {
+    pub tariff_id: i64,
+    pub tariff: String,
+    pub period_id: i64,
+    pub days: u32,
+    pub amount: Option<Money>,
+    pub every: Option<String>,
+}
+
+impl Renewals<'_> {
+    pub async fn terms(&self, provider: &str) -> ServiceResult<Vec<TermView>> {
+        let Some(found) = self.provider(provider) else {
+            return Err(ServiceError::NotFound("платёжная система"));
+        };
+        let config = self.services.payments().config(provider);
+        let currency = self.services.settings().currency;
+        let tariffs = {
+            let mut conn = self.services.store().conn().await?;
+            conn.tariffs().list(false).await?
+        };
+        Ok(tariffs
+            .into_iter()
+            .flat_map(|tariff| {
+                let mut periods: Vec<_> = tariff.periods.iter().filter(|p| p.active).collect();
+                periods.sort_by_key(|p| (p.days, p.sort));
+                periods
+                    .into_iter()
+                    .map(|period| {
+                        let amount = period.price(currency);
+                        TermView {
+                            tariff_id: tariff.id.0,
+                            tariff: tariff.name.clone(),
+                            period_id: period.id.0,
+                            days: period.days,
+                            amount,
+                            every: amount
+                                .and_then(|price| found.renewal_term(&config, period.days, price))
+                                .map(|term| term.every),
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect())
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]

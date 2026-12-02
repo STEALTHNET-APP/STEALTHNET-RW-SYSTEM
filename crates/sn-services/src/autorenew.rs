@@ -747,6 +747,7 @@ impl<'a> AutoRenew<'a> {
             .filter(|u| !u.is_empty());
         InvoiceRequest {
             plan: None,
+            term_days: None,
             payment_id: payment.id,
             payment_public_id: payment.public_id,
             order_public_id: order.public_id,

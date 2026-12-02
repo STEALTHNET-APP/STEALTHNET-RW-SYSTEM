@@ -11,6 +11,7 @@ import { Switch } from '../ui';
 import '../form.css';
 import { needText, SettingsLayout } from './SettingsLayout';
 import { LavaSetup, lavaPlans, type LavaPlan } from './LavaSetup';
+import { PlategaSetup } from './PlategaSetup';
 import { TributeSetup, tributeValue, type TributeValue } from './TributeSetup';
 
 type Channels = { cabinet: boolean; bot: boolean; miniapp: boolean };
@@ -311,6 +312,19 @@ const HOOK_HINTS: Record<string, string> = {
   antilopay:
     'У Antilopay это адрес для Callback в настройках проекта. Каждое уведомление панель сверяет запросом статуса к Antilopay. Уведомления приходят с адресов 81.177.221.226 и 87.228.9.243. Если Antilopay не пускает к API по IP, разрешите в ней адрес сервера панели.',
 };
+
+function renewNote(lava: boolean, platega: boolean): string | null {
+  if (lava && platega) {
+    return 'Через Lava.top (картой) и Platega (по СБП) клиент может включить автопродление у подходящих сроков: это настраивается в строках этих платёжек, кнопка «Настроить». Такие подписки продлевает сама платёжка, с баланса за них не списывается.';
+  }
+  if (lava) {
+    return 'Через Lava.top клиент может включить автопродление картой у сроков с подпиской Lava.top: это настраивается в строке Lava.top, кнопка «Настроить». Такие подписки продлевает Lava.top, с баланса за них не списывается.';
+  }
+  if (platega) {
+    return 'Через Platega клиент может включить автопродление по СБП у сроков, которые Platega умеет списывать: это настраивается в строке Platega, кнопка «Настроить». Такие подписки продлевает Platega, с баланса за них не списывается.';
+  }
+  return null;
+}
 
 function failText(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
@@ -732,12 +746,9 @@ export function SettingsPayments() {
               </span>
             </div>
           ) : null}
-          {visible.some((p) => p.id === 'lava') ? (
+          {renewNote(visible.some((p) => p.id === 'lava'), visible.some((p) => p.id === 'platega')) ? (
             <div className="pay-renew">
-              <span className="cap">
-                Через Lava.top клиент может включить автопродление картой у сроков с подпиской Lava.top: это настраивается в строке Lava.top, кнопка «Настроить». Такие
-                подписки продлевает Lava.top, с баланса за них не списывается.
-              </span>
+              <span className="cap">{renewNote(visible.some((p) => p.id === 'lava'), visible.some((p) => p.id === 'platega'))}</span>
             </div>
           ) : null}
         </section>
@@ -822,6 +833,8 @@ function ProviderSetup({ provider, currency, publicUrl, onClose, onSaved, onChec
   const [lava, setLava] = useState<LavaPlan[]>([]);
   const [savedLava, setSavedLava] = useState('[]');
   const withLava = provider.id === 'lava';
+  const withPlatega = provider.id === 'platega';
+  const withRenewals = withLava || withPlatega;
   const withBonus = provider.kind === 'external';
   const percent = bonusPercent(bonus);
   const minLimit = bonusLimit(bonus.min);
@@ -1035,6 +1048,7 @@ function ProviderSetup({ provider, currency, publicUrl, onClose, onSaved, onChec
       {schema && withLava ? (
         <LavaSetup value={lava} onChange={setLava} busy={busy} connected={connected} currency={currency} switchedOff={values.recurring !== true} />
       ) : null}
+      {schema && withPlatega ? <PlategaSetup switchedOff={values.recurring !== true} methodOn={rows.some((r) => r.code === 'subscription' && r.on)} /> : null}
       {rows.length ? (
         <div className="sf-field" style={{ maxWidth: 'none' }} role="group" aria-labelledby={`pay-m-${provider.id}`}>
           <span className="sf-label" id={`pay-m-${provider.id}`}>
@@ -1049,8 +1063,8 @@ function ProviderSetup({ provider, currency, publicUrl, onClose, onSaved, onChec
                 <input type="checkbox" checked={r.on} onChange={() => toggle(r.code)} disabled={busy} />
                 {r.title}
               </label>
-              {withLava && r.code === 'subscription' && r.on && values.recurring !== true ? (
-                <span className="pay-mhint warn-line">Не появится у клиентов, пока «Автопродление через Lava.top» выключено</span>
+              {withRenewals && r.code === 'subscription' && r.on && values.recurring !== true ? (
+                <span className="pay-mhint warn-line">Не появится у клиентов, пока «Автопродление через {provider.title}» выключено</span>
               ) : (
                 <span className="pay-mhint muted">
                   {r.hint}

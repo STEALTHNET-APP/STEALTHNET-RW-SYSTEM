@@ -33,6 +33,7 @@ export type Renewal = {
   paid_until: string | null;
   problem: string | null;
   legacy: boolean;
+  past_due_at?: string | null;
 };
 
 export type Subscription = {

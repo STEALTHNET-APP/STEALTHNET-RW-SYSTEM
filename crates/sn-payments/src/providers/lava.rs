@@ -668,6 +668,8 @@ fn renewal_state(parsed: &Json) -> RenewalState {
         name: product_title(parsed).map(|name| util::clip(&name, 120)),
         amount: invoice_total(parsed).and_then(|total| total_amount(total).ok()),
         started_at: time_of(parsed, "datetime"),
+        paid_count: None,
+        last_charge_at: None,
     }
 }
 
@@ -724,6 +726,7 @@ impl Lava {
                 series: series.to_string(),
                 txid: id.to_string(),
                 charged_at: time_of(&invoice, "datetime"),
+                next_charge_at: None,
             })),
             provider_txid: Some(id.to_string()),
             status: ProviderStatus::Paid,

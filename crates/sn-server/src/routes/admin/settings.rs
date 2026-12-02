@@ -61,6 +61,10 @@ pub fn routes() -> Router<AppState> {
         .route("/payments/providers/{id}/check", post(check_provider))
         .route("/payments/providers/{id}/catalog", get(provider_catalog))
         .route("/payments/providers/{id}/renewals", get(provider_renewals))
+        .route(
+            "/payments/providers/{id}/renewal-terms",
+            get(provider_renewal_terms),
+        )
         .route("/modules", get(modules))
         .route("/modules/{id}", patch(toggle_module))
         .route(
@@ -478,6 +482,15 @@ async fn provider_renewals(
 ) -> ApiResult<Json<sn_services::renewals::RenewalStats>> {
     admin.require(Permission::Settings)?;
     Ok(Json(state.services.renewals().stats(&id).await?))
+}
+
+async fn provider_renewal_terms(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Vec<sn_services::renewals::TermView>>> {
+    admin.require(Permission::Settings)?;
+    Ok(Json(state.services.renewals().terms(&id).await?))
 }
 
 async fn check_provider(

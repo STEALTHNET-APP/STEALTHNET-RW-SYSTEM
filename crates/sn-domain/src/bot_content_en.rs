@@ -71,6 +71,9 @@ pub fn default(key: &str) -> Option<&'static str> {
         "sub.btn.reissue_yes" => "Get a new link",
         "sub.reissued" => "New subscription link:\n<code>{url}</code>\nAdd it to your app again.",
         "sub.renewal_on" => "Auto-renewal: {provider} will charge {amount} around {date}",
+        "sub.renewal_past_due" => {
+            "Auto-renewal: {provider} couldn't charge {amount}. If the charge doesn't go through before the subscription ends, auto-renewal turns off"
+        }
         "sub.renewal_cancelling" => "Auto-renewal: turning it off in {provider}",
         "sub.btn.renewal_off" => "Turn off auto-renewal",
         "sub.renewal_confirm" => {
@@ -593,6 +596,12 @@ pub fn default(key: &str) -> Option<&'static str> {
         }
         "notify.renewal_cancelled_plain" => {
             "Auto-renewal via {provider} is off, there will be no more charges."
+        }
+        "notify.renewal_past_due" => {
+            "{provider} couldn't charge {amount} for the renewal. Your subscription runs until {date}: if the charge goes through before then, it renews by itself, otherwise auto-renewal turns off. Check that your account has enough money, or renew by hand."
+        }
+        "notify.renewal_past_due_plain" => {
+            "{provider} couldn't charge {amount} for the renewal. If the charge doesn't go through before the subscription ends, auto-renewal turns off. Check that your account has enough money, or renew by hand."
         }
         "notify.autorenew_after_off" => {
             "The {amount} renewal charge went through before auto-renewal was turned off, so your subscription is renewed until {date}. If you don't need it, contact support and we'll refund you."

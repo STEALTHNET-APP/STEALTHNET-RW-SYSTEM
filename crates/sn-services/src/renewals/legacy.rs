@@ -377,7 +377,10 @@ impl Renewals<'_> {
         let mut tx = self.services.store().begin().await?;
         let outcome = match state.status {
             RenewalStatus::Cancelled | RenewalStatus::Failed => State::Ended,
-            RenewalStatus::Active | RenewalStatus::Unknown => {
+            RenewalStatus::Active
+            | RenewalStatus::Unknown
+            | RenewalStatus::Pending
+            | RenewalStatus::PastDue => {
                 if lock_series(&mut tx, LAVA, &series).await?.is_some() {
                     State::Known
                 } else {

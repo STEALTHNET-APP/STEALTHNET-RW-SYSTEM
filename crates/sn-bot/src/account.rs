@@ -205,6 +205,19 @@ pub async fn subscription(
     }
     let renewal = view.renewal.as_ref().filter(|r| r.status.live());
     match renewal {
+        Some(renewal) if renewal.status == LinkStatus::Active && renewal.past_due_at.is_some() => {
+            lines.add(ui::text(
+                c,
+                "sub.renewal_past_due",
+                &[
+                    ("provider", Text(&renewal.title)),
+                    (
+                        "amount",
+                        Html(&renewal.amount.map(text::money).unwrap_or_default()),
+                    ),
+                ],
+            ))
+        }
         Some(renewal) if renewal.status == LinkStatus::Active => lines.add(ui::text(
             c,
             "sub.renewal_on",

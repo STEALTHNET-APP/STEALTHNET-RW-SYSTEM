@@ -148,6 +148,8 @@ pub struct InvoiceRequest {
     pub method: Option<String>,
     #[serde(default)]
     pub plan: Option<PlanBinding>,
+    #[serde(default)]
+    pub term_days: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -202,6 +204,8 @@ pub struct RenewalRef {
     pub txid: String,
     #[serde(default)]
     pub charged_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub next_charge_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -255,6 +259,12 @@ pub enum RenewalEvent {
         contract: String,
         at: Option<DateTime<Utc>>,
         until: Option<DateTime<Utc>>,
+    },
+    Activated {
+        series: String,
+    },
+    PastDue {
+        series: String,
     },
 }
 
@@ -381,6 +391,8 @@ pub enum RenewalStatus {
     Cancelled,
     Failed,
     Unknown,
+    Pending,
+    PastDue,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -408,6 +420,16 @@ pub struct RenewalState {
     pub amount: Option<Amount>,
     #[serde(default)]
     pub started_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub paid_count: Option<u32>,
+    #[serde(default)]
+    pub last_charge_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RenewalTerm {
+    pub periodicity: String,
+    pub every: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -708,6 +730,23 @@ pub trait PaymentProvider: Send + Sync + 'static {
 
     fn renewal_cycle(&self, _periodicity: &str) -> Option<Cycle> {
         None
+    }
+
+    fn renewal_term(
+        &self,
+        _config: &ProviderConfig,
+        _days: u32,
+        _price: Money,
+    ) -> Option<RenewalTerm> {
+        None
+    }
+
+    fn cancels_by_email(&self) -> bool {
+        true
+    }
+
+    fn first_charge_is_renewal(&self) -> bool {
+        false
     }
 
     fn method_ready(&self, _config: &ProviderConfig, _method: Option<&str>) -> bool {

@@ -36,13 +36,14 @@ const CANCEL_SOURCES: Record<string, string> = {
   block: 'при блокировке клиента',
   chargeback: 'после чарджбэка',
   gone: 'панелью: подписки уже нет',
+  past_due: 'панелью: списание так и не прошло',
 };
 
 export function renewalLine(renewal: Renewal): string {
   const price = renewal.amount ? `${money(renewal.amount)} ${renewal.every}` : renewal.every;
   switch (renewal.status) {
     case 'active':
-      return `${renewal.title}, ${price}`;
+      return renewal.past_due_at ? `${renewal.title}: не удалось списать` : `${renewal.title}, ${price}`;
     case 'cancelling':
       return `${renewal.title}: отключается`;
     case 'failed':
@@ -59,7 +60,11 @@ export function renewalNote(renewal: Renewal): string {
   switch (renewal.status) {
     case 'active':
       return [
-        renewal.next_charge_at ? `следующее списание около ${dateLong(renewal.next_charge_at)}` : null,
+        renewal.past_due_at
+          ? `${dateLong(renewal.past_due_at)} списание не прошло, ждём до конца срока, потом автопродление отключится`
+          : renewal.next_charge_at
+            ? `следующее списание около ${dateLong(renewal.next_charge_at)}`
+            : null,
         since,
         renewal.email ? `почта в ${renewal.title} ${renewal.email}` : renewal.problem,
       ]

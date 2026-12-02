@@ -33,6 +33,7 @@ export function amountText(amount: Amount): string {
   return money({ minor: amount.minor, currency: amount.currency });
 }
 
+const PROVIDER_TITLES: Record<string, string> = { lava: 'Lava.top', platega: 'Platega' };
 const CRYPTO = new Set(['cryptopay', 'heleket']);
 const CARD = new Set(['bank_card', 'card']);
 
@@ -308,8 +309,11 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
         case 'subscription.renewal_cancel_requested':
         case 'subscription.renewal_cancelled':
         case 'subscription.renewal_failed':
-        case 'subscription.renewal_charge_found': {
-          const provider = str(details.provider) === 'lava' ? 'Lava.top' : (str(details.provider) ?? 'платёжную систему');
+        case 'subscription.renewal_charge_found':
+        case 'subscription.renewal_charge_confirmed':
+        case 'subscription.renewal_past_due': {
+          const code = str(details.provider);
+          const provider = code ? (PROVIDER_TITLES[code] ?? code) : 'платёжную систему';
           const source = str(details.source);
           const sources: Record<string, string> = {
             client: 'отменил клиент',
@@ -320,6 +324,7 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
             block: 'отменено при блокировке клиента',
             chargeback: 'отменено после чарджбэка',
             gone: 'подписки в панели уже нет',
+            past_due: 'списание так и не прошло',
           };
           const what: Record<string, string> = {
             'subscription.renewal_started': `Оформлено автопродление через ${provider}`,
@@ -328,6 +333,8 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
             'subscription.renewal_cancelled': `Автопродление через ${provider} отменено`,
             'subscription.renewal_failed': `${provider} не смогла списать за продление, автопродление закрыто`,
             'subscription.renewal_charge_found': `Сверка с ${provider} нашла продление без уведомления`,
+            'subscription.renewal_charge_confirmed': `${provider} прислала уведомление о списании, которое нашла сверка`,
+            'subscription.renewal_past_due': `${provider} не смогла списать за продление, ждём до конца срока`,
           };
           const note = source && sources[source] ? sources[source] : actor;
           return { ...base, what: what[item.action] ?? item.action, note, sum: '' };

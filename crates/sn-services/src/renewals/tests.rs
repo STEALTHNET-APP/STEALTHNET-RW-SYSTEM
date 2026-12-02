@@ -1275,9 +1275,23 @@ fn проверка_после_списания_не_чаще_раза_в_сут
         next_check(now - Duration::hours(40), now),
         now + Duration::hours(6)
     );
-    assert!(quick_repeat(Some(now), now + Duration::days(6)));
-    assert!(!quick_repeat(Some(now), now + Duration::days(28)));
-    assert!(!quick_repeat(None, now));
+    let month = Cycle::Days(30);
+    assert!(quick_repeat(Some(now), now + Duration::days(6), month));
+    assert!(!quick_repeat(Some(now), now + Duration::days(28), month));
+    assert!(!quick_repeat(None, now, month));
+    assert!(quick_repeat(
+        Some(now),
+        now + Duration::hours(11),
+        Cycle::Days(1)
+    ));
+    assert!(!quick_repeat(
+        Some(now),
+        now + Duration::hours(13),
+        Cycle::Days(1)
+    ));
+    assert_eq!(window_text(repeat_window(month)), "7 дней");
+    assert_eq!(window_text(repeat_window(Cycle::Days(1))), "12 часов");
+    assert_eq!(window_text(repeat_window(Cycle::Days(4))), "2 дня");
     assert_eq!(mask_email("alex@example.com"), "a***@example.com");
 }
 

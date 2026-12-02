@@ -471,6 +471,18 @@ impl<'c> PaymentsRepo<'c> {
         row.map(TryInto::try_into).transpose()
     }
 
+    pub async fn replace_txid(&mut self, id: PaymentId, from: &str, to: &str) -> StoreResult<bool> {
+        let done = sqlx::query(
+            "UPDATE payments SET provider_txid = $3 WHERE id = $1 AND provider_txid = $2",
+        )
+        .bind(id.0)
+        .bind(from)
+        .bind(to)
+        .execute(&mut *self.conn)
+        .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
     pub async fn attach_invoice(
         &mut self,
         id: PaymentId,

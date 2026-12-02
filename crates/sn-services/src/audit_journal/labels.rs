@@ -312,6 +312,16 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Subscriptions,
     ),
     a(
+        "subscription.renewal_charge_confirmed",
+        "Платёжная система подтвердила списание, найденное сверкой",
+        Area::Subscriptions,
+    ),
+    a(
+        "subscription.renewal_past_due",
+        "Платёжная система не смогла списать очередной платёж",
+        Area::Subscriptions,
+    ),
+    a(
         "subscription.disconnect_all_devices",
         "Отключены все устройства",
         Area::Subscriptions,

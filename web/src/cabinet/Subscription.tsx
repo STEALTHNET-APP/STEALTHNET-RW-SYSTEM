@@ -249,6 +249,11 @@ export function SubscriptionPage() {
     : renewal
       ? renewal.status === 'cancelling'
         ? t('Отключаем автопродление в {provider}', { provider: renewal.title })
+        : renewal.past_due_at && renewal.amount
+          ? t('{provider} не смогла списать {amount}. Если не спишет до конца срока, автопродление отключится', {
+              provider: renewal.title,
+              amount: money(renewal.amount),
+            })
         : renewal.amount && renewal.next_charge_at
           ? t('{provider} спишет {amount} около {date}', {
               provider: renewal.title,

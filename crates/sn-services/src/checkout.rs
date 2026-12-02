@@ -1121,11 +1121,10 @@ impl<'a> Checkout<'a> {
             && current.tariff_id == Some(tariff.id)
         {
             let mut conn = self.services.store().conn().await?;
-            if crate::renewals::live_link(&mut conn, current.id)
-                .await?
-                .is_some()
-            {
-                return Err(crate::renewals::devices_refusal());
+            if let Some(link) = crate::renewals::live_link(&mut conn, current.id).await? {
+                return Err(crate::renewals::devices_refusal(
+                    &crate::renewals::title_of(self.services, &link.provider),
+                ));
             }
         }
         let adjustments = modules
@@ -1789,9 +1788,11 @@ impl<'a> Checkout<'a> {
                 }
                 if item.module == ModuleId::Options
                     && item.kind == sn_modules::catalog::options::ITEM_DEVICES
-                    && crate::renewals::live_link(&mut conn, id).await?.is_some()
+                    && let Some(link) = crate::renewals::live_link(&mut conn, id).await?
                 {
-                    return Err(crate::renewals::devices_refusal());
+                    return Err(crate::renewals::devices_refusal(
+                        &crate::renewals::title_of(self.services, &link.provider),
+                    ));
                 }
             }
             let balance = conn
@@ -2067,8 +2068,10 @@ impl<'a> Checkout<'a> {
             }),
             _ => None,
         };
+        let term_days = plan.and(order.snapshot.as_ref().map(|s| s.days));
         let request = InvoiceRequest {
             plan,
+            term_days,
             payment_id: payment.id,
             payment_public_id: payment.public_id,
             order_public_id: created.public_id,
@@ -2132,6 +2135,7 @@ impl<'a> Checkout<'a> {
                     payment.id,
                     &created,
                     &invoice,
+                    self.services.now(),
                 )
                 .await?;
                 drop(conn);

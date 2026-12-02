@@ -3,13 +3,25 @@ use crate::json::Json;
 use crate::provider::*;
 use crate::util;
 use async_trait::async_trait;
-use chrono::{Duration, Utc};
-use sn_domain::money::{Amount, Currency, PayCurrency};
-use sn_domain::payment::{NoticeKind, providers};
+use chrono::{DateTime, Duration, NaiveDateTime, Utc};
+use sn_domain::format::plural_ru;
+use sn_domain::money::{Amount, Currency, Money, PayCurrency};
+use sn_domain::payment::{NoticeKind, RECURRING_METHOD, providers};
+use sn_domain::plan::Cycle;
 use sn_domain::settings::SettingField;
 use uuid::Uuid;
 
 const API: &str = "https://app.platega.io";
+const RECURRING: &str = "recurring";
+const SUBSCRIPTION_METHOD: i64 = 6;
+const SUB_PREFIX: &str = "sub:";
+const PENDING_CHECK_MINUTES: i64 = 45;
+const RENEWAL: PayMethod = PayMethod::new(
+    RECURRING_METHOD,
+    "СБП с автопродлением",
+    "Только у сроков с автопродлением",
+);
+const NO_RENEWAL: &str = "у этого срока нет автопродления через Platega";
 const METHODS: &[&str] = &["2", "3", "11", "12", "13", "14"];
 const DEFAULT_METHOD: i64 = 2;
 const ERIP: i64 = 3;
@@ -92,6 +104,177 @@ impl Platega {
             return Err(util::bad("Platega вернула другую транзакцию"));
         }
         Ok(Some(parsed))
+    }
+
+    async fn subscription(
+        &self,
+        config: &ProviderConfig,
+        id: &str,
+    ) -> PaymentResult<Option<RenewalState>> {
+        let id = util::safe_id(id)?;
+        let reply = util::send(self.request(
+            config,
+            reqwest::Method::GET,
+            &format!("/subscription/{id}"),
+        )?)
+        .await?;
+        if reply.status == 404 {
+            return Ok(None);
+        }
+        let parsed = reply.json()?;
+        if !reply.is_success() {
+            return Err(reply.failure(message(&parsed)));
+        }
+        Ok(Some(subscription_state(&parsed)))
+    }
+
+    async fn create_subscription(
+        &self,
+        config: &ProviderConfig,
+        request: &InvoiceRequest,
+    ) -> PaymentResult<Invoice> {
+        if !config.flag(RECURRING) {
+            return Err(PaymentError::Rejected(NO_RENEWAL.into()));
+        }
+        let every = request
+            .term_days
+            .and_then(Every::for_days)
+            .ok_or_else(|| PaymentError::Rejected(NO_RENEWAL.into()))?;
+        if request.amount.minor <= 0 || request.amount.minor % 100 != 0 {
+            return Err(PaymentError::Rejected(
+                "Platega списывает по подписке только целые рубли".into(),
+            ));
+        }
+        let email = util::client_email(request);
+        let buyer = email
+            .map(str::to_string)
+            .or_else(|| {
+                request
+                    .client
+                    .telegram_id
+                    .map(|id| format!("{id}@telegram.org"))
+            })
+            .ok_or(PaymentError::EmailRequired)?;
+        let body = Json::object([
+            ("paymentMethod", Json::from(SUBSCRIPTION_METHOD)),
+            (
+                "paymentDetails",
+                Json::object([
+                    (
+                        "amount",
+                        Json::number((request.amount.minor / 100).to_string()),
+                    ),
+                    ("currency", Json::from("RUB")),
+                    ("interval", Json::from(every.interval())),
+                    ("intervalCount", Json::from(i64::from(every.count))),
+                ]),
+            ),
+            (
+                "description",
+                Json::from(util::clip(&request.description, 255)),
+            ),
+            (
+                "metadata",
+                Json::object([
+                    ("user_email", Json::from(buyer)),
+                    ("userId", Json::from(request.client.public_id.to_string())),
+                ]),
+            ),
+        ]);
+        let reply = util::send(
+            self.request(config, reqwest::Method::POST, "/transaction/process")?
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(body.to_bytes()),
+        )
+        .await?;
+        let parsed = reply.json()?;
+        if !reply.is_success() {
+            return Err(reply.failure(message(&parsed)));
+        }
+        let id = parsed
+            .get("transactionId")
+            .or_else(|| parsed.get("id"))
+            .and_then(Json::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| util::bad("Platega не вернула id подписки"))?;
+        let id = util::safe_id(id)?;
+        let pay_url = ["redirect", "url"]
+            .iter()
+            .filter_map(|key| parsed.get(key).and_then(Json::as_str))
+            .find(|u| util::is_https(u))
+            .ok_or_else(|| util::bad("Platega не вернула ссылку на оформление подписки"))?;
+        Ok(Invoice {
+            pay_url: pay_url.to_string(),
+            external_id: Some(format!("{SUB_PREFIX}{id}")),
+            expires_at: None,
+            payload: serde_json::json!({
+                "subscriptionId": id,
+                "status": parsed.get("status").and_then(Json::as_str),
+                "recurring": {
+                    "series": id,
+                    "periodicity": every.code(),
+                    "every": every.text(),
+                    "name": util::clip(&request.description, 255),
+                    "email": email.unwrap_or_default(),
+                    "amount": request.amount.minor,
+                    "currency": "RUB",
+                    "check_minutes": PENDING_CHECK_MINUTES,
+                },
+            }),
+        })
+    }
+
+    async fn charge(
+        &self,
+        config: &ProviderConfig,
+        body: &Json,
+        id: &str,
+        series: &str,
+    ) -> PaymentResult<WebhookOutcome> {
+        let series = util::safe_id(series)?;
+        let found = self.transaction(config, id).await?;
+        let tx = match found {
+            Some(tx) => tx,
+            None => {
+                if self.subscription(config, series).await?.is_none() {
+                    return Err(PaymentError::BadSignature);
+                }
+                plain_callback(body)
+            }
+        };
+        let status = text(&tx, "status").unwrap_or_default().to_string();
+        match status.as_str() {
+            "CONFIRMED" => Ok(WebhookOutcome {
+                event_key: format!("{id}:CONFIRMED"),
+                payment: Some(PaymentRef::Renewal(RenewalRef {
+                    series: series.to_string(),
+                    txid: id.to_string(),
+                    charged_at: None,
+                    next_charge_at: moment(field(body, "nextChargeAt")),
+                })),
+                provider_txid: Some(id.to_string()),
+                status: ProviderStatus::Paid,
+                amount: Some(transaction_amount(&tx)?),
+                saved_method: None,
+                reply: WebhookReply::ok(),
+                signal: None,
+            }),
+            "CANCELED" | "PENDING" => Ok(util::skipped(
+                format!("{id}:{status}"),
+                None,
+                Some(id.to_string()),
+                WebhookReply::ok(),
+            )),
+            "CHARGEBACKED" => Ok(transaction_outcome(&tx, id)?.with_notice(
+                NoticeKind::Chargeback,
+                format!(
+                    "Platega вернула плательщику списание {id} по автопродлению подписки {series}. \
+                     Панель отменяет это автопродление. Решите, оставить ли клиенту оплаченные дни"
+                ),
+            )),
+            _ => transaction_outcome(&tx, id),
+        }
     }
 
     async fn refund_check(
@@ -183,18 +366,241 @@ fn label(code: i64) -> ClientLabel {
 enum Route {
     Method(i64),
     Page,
+    Subscription,
 }
 
 fn route(config: &ProviderConfig, chosen: Option<&str>) -> PaymentResult<Route> {
     match chosen {
         None => legacy_method(config).map(Route::Method),
         Some(code) if code == PAGE.code => Ok(Route::Page),
+        Some(code) if code == RECURRING_METHOD => Ok(Route::Subscription),
         Some(code) => CHANNELS
             .iter()
             .find(|(method, _)| method.code == code)
             .map(|(_, number)| Route::Method(*number))
             .ok_or_else(|| PaymentError::Rejected("этот способ оплаты недоступен".into())),
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unit {
+    Day,
+    Week,
+    Month,
+    Year,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Every {
+    unit: Unit,
+    count: u32,
+}
+
+impl Every {
+    fn for_days(days: u32) -> Option<Every> {
+        match days {
+            1..=31 => Some(Every {
+                unit: Unit::Day,
+                count: days,
+            }),
+            60..=360 if days.is_multiple_of(30) => Some(Every {
+                unit: Unit::Month,
+                count: days / 30,
+            }),
+            365 | 366 => Some(Every {
+                unit: Unit::Year,
+                count: 1,
+            }),
+            _ => None,
+        }
+    }
+
+    fn new(unit: Unit, count: u32) -> Option<Every> {
+        let limit = match unit {
+            Unit::Day => 730,
+            Unit::Week => 4,
+            Unit::Month => 12,
+            Unit::Year => 99,
+        };
+        (1..=limit)
+            .contains(&count)
+            .then_some(Every { unit, count })
+    }
+
+    fn parse(raw: &str) -> Option<Every> {
+        let (unit, count) = raw.trim().split_once(':')?;
+        let unit = match unit {
+            "day" => Unit::Day,
+            "week" => Unit::Week,
+            "month" => Unit::Month,
+            "year" => Unit::Year,
+            _ => return None,
+        };
+        Every::new(unit, count.parse().ok()?)
+    }
+
+    fn from_api(unit: Option<&Json>, count: Option<&Json>) -> Option<Every> {
+        let unit = match unit?.scalar_text()?.trim().to_ascii_lowercase().as_str() {
+            "1" | "day" | "daily" => Unit::Day,
+            "2" | "week" | "weekly" => Unit::Week,
+            "3" | "month" | "monthly" => Unit::Month,
+            "4" | "year" | "yearly" => Unit::Year,
+            _ => return None,
+        };
+        let count = match count {
+            Some(count) => count.scalar_text()?.trim().parse().ok()?,
+            None => 1,
+        };
+        Every::new(unit, count)
+    }
+
+    fn code(self) -> String {
+        let unit = match self.unit {
+            Unit::Day => "day",
+            Unit::Week => "week",
+            Unit::Month => "month",
+            Unit::Year => "year",
+        };
+        format!("{unit}:{}", self.count)
+    }
+
+    fn interval(self) -> i64 {
+        match self.unit {
+            Unit::Day => 1,
+            Unit::Week => 2,
+            Unit::Month => 3,
+            Unit::Year => 4,
+        }
+    }
+
+    fn cycle(self) -> Cycle {
+        match self.unit {
+            Unit::Day => Cycle::Days(self.count),
+            Unit::Week => Cycle::Days(self.count * 7),
+            Unit::Month => Cycle::Months(self.count),
+            Unit::Year => Cycle::Months(self.count * 12),
+        }
+    }
+
+    fn text(self) -> String {
+        let n = u64::from(self.count);
+        match (self.unit, self.count) {
+            (Unit::Day, 1) => "каждый день".into(),
+            (Unit::Week, 1) => "раз в неделю".into(),
+            (Unit::Month, 1) => "раз в месяц".into(),
+            (Unit::Year, 1) => "раз в год".into(),
+            (Unit::Day, _) => format!("раз в {n} {}", plural_ru(n, "день", "дня", "дней")),
+            (Unit::Week, _) => format!("раз в {n} {}", plural_ru(n, "неделю", "недели", "недель")),
+            (Unit::Month, _) => format!("раз в {n} {}", plural_ru(n, "месяц", "месяца", "месяцев")),
+            (Unit::Year, _) => format!("раз в {n} {}", plural_ru(n, "год", "года", "лет")),
+        }
+    }
+}
+
+fn field<'a>(body: &'a Json, key: &str) -> Option<&'a Json> {
+    body.get(key).or_else(|| match body {
+        Json::Object(members) => members
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(key))
+            .map(|(_, v)| v),
+        _ => None,
+    })
+}
+
+fn text<'a>(body: &'a Json, key: &str) -> Option<&'a str> {
+    field(body, key)
+        .and_then(Json::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn moment(value: Option<&Json>) -> Option<DateTime<Utc>> {
+    let raw = value?.as_str()?.trim();
+    DateTime::parse_from_rfc3339(raw)
+        .map(|at| at.with_timezone(&Utc))
+        .ok()
+        .or_else(|| {
+            NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f")
+                .ok()
+                .map(|at| at.and_utc())
+        })
+}
+
+fn count_of(value: Option<&Json>) -> Option<u32> {
+    value?.scalar_text()?.trim().parse().ok()
+}
+
+fn renewal_status(raw: Option<&str>) -> RenewalStatus {
+    let normalized: String = raw
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    match normalized.as_str() {
+        "active" => RenewalStatus::Active,
+        "pastdue" => RenewalStatus::PastDue,
+        "cancelled" | "canceled" => RenewalStatus::Cancelled,
+        "failed" => RenewalStatus::Failed,
+        "pendingagreement" | "pending" => RenewalStatus::Pending,
+        _ => RenewalStatus::Unknown,
+    }
+}
+
+fn subscription_state(body: &Json) -> RenewalState {
+    let metrics = field(body, "chargeMetrics");
+    let metric = |key: &str| metrics.and_then(|m| field(m, key));
+    let every = Every::from_api(field(body, "intervalUnit"), field(body, "intervalCount"));
+    let currency = field(body, "currencyCode").or_else(|| field(body, "currency"));
+    RenewalState {
+        status: renewal_status(text(body, "status")),
+        paid_until: moment(field(body, "nextChargeAt")).or_else(|| moment(metric("nextChargeAt"))),
+        cancelled_at: None,
+        charges: Vec::new(),
+        buyer_email: text(body, "customerEmail")
+            .filter(|e| e.contains('@'))
+            .map(str::to_string),
+        periodicity: every.map(Every::code),
+        every: every.map(Every::text),
+        name: text(body, "description").map(str::to_string),
+        amount: util::json_amount(field(body, "amount"), currency).ok(),
+        started_at: moment(field(body, "startAt")).or_else(|| moment(field(body, "createdAt"))),
+        paid_count: count_of(metric("chargesSuccess")),
+        last_charge_at: moment(field(body, "lastChargeAt"))
+            .or_else(|| moment(metric("lastChargeAt"))),
+    }
+}
+
+fn subscription_event(id: &str, status: &str, series: &str) -> WebhookOutcome {
+    let series = series.to_string();
+    let event = match status {
+        "SUBSCRIPTION_ACTIVATED" => Some(RenewalEvent::Activated { series }),
+        "SUBSCRIPTION_PAST_DUE" => Some(RenewalEvent::PastDue { series }),
+        "SUBSCRIPTION_CANCELLED" => Some(RenewalEvent::Cancelled {
+            contract: series,
+            at: None,
+            until: None,
+        }),
+        "SUBSCRIPTION_FAILED" => Some(RenewalEvent::Failed {
+            series,
+            reason: None,
+        }),
+        _ => None,
+    };
+    WebhookOutcome {
+        signal: event.map(|event| OutcomeSignal::Renewal { event }),
+        ..util::skipped(format!("{id}:{status}"), None, None, WebhookReply::ok())
+    }
+}
+
+fn plain_callback(body: &Json) -> Json {
+    let mut plain = Json::object(Vec::<(String, Json)>::new());
+    for key in ["status", "amount", "currency", "payload"] {
+        if let Some(value) = field(body, key) {
+            plain.push(key, value.clone());
+        }
+    }
+    plain
 }
 
 fn lifetime(raw: &str) -> Option<Duration> {
@@ -329,7 +735,7 @@ impl PaymentProvider for Platega {
         CHANNELS
             .iter()
             .map(|(method, _)| *method)
-            .chain([PAGE])
+            .chain([PAGE, RENEWAL])
             .collect()
     }
 
@@ -337,7 +743,93 @@ impl PaymentProvider for Platega {
         vec![
             SettingField::text("merchant_id", "MerchantId", "Кабинет Platega → Настройки"),
             SettingField::secret("secret", "Секрет", "Кабинет Platega → Настройки"),
+            SettingField::flag(
+                RECURRING,
+                "Автопродление через Platega",
+                "Клиент выбирает «СБП с автопродлением» и один раз подтверждает подписку в приложении банка. Дальше Platega сама списывает цену срока каждый период, а панель продлевает подписку по её уведомлению. Если выключить, кнопка пропадёт, а оформленные подписки продолжат продлеваться, пока их не отменят",
+            ),
         ]
+    }
+
+    fn renewals_enabled(&self, config: &ProviderConfig) -> bool {
+        config.flag(RECURRING)
+    }
+
+    fn renewal_term(
+        &self,
+        _config: &ProviderConfig,
+        days: u32,
+        price: Money,
+    ) -> Option<RenewalTerm> {
+        if price.currency != Currency::Rub || price.minor <= 0 || price.minor % 100 != 0 {
+            return None;
+        }
+        Every::for_days(days).map(|every| RenewalTerm {
+            periodicity: every.code(),
+            every: every.text(),
+        })
+    }
+
+    fn renewal_cycle(&self, periodicity: &str) -> Option<Cycle> {
+        Every::parse(periodicity).map(Every::cycle)
+    }
+
+    fn cancels_by_email(&self) -> bool {
+        false
+    }
+
+    fn first_charge_is_renewal(&self) -> bool {
+        true
+    }
+
+    async fn cancel_renewal(
+        &self,
+        config: &ProviderConfig,
+        series: &str,
+        _email: &str,
+    ) -> PaymentResult<RenewalCancel> {
+        let id = util::safe_id(series)?;
+        let reply = util::send(self.request(
+            config,
+            reqwest::Method::POST,
+            &format!("/subscription/{id}/cancel"),
+        )?)
+        .await?;
+        if reply.is_success() {
+            return Ok(RenewalCancel::Cancelled);
+        }
+        if reply.status == 404 {
+            return Ok(RenewalCancel::Missing);
+        }
+        if reply.status == 400
+            && let Some(state) = self.subscription(config, id).await?
+            && matches!(
+                state.status,
+                RenewalStatus::Cancelled | RenewalStatus::Failed
+            )
+        {
+            return Ok(RenewalCancel::Cancelled);
+        }
+        let parsed = reply.json().ok();
+        Err(reply.failure(parsed.as_ref().and_then(message)))
+    }
+
+    async fn fetch_renewal(
+        &self,
+        config: &ProviderConfig,
+        series: &str,
+    ) -> PaymentResult<RenewalState> {
+        self.subscription(config, series)
+            .await?
+            .ok_or_else(|| PaymentError::Rejected("такой подписки в Platega нет".into()))
+    }
+
+    async fn find_renewal(
+        &self,
+        config: &ProviderConfig,
+        series: &str,
+    ) -> PaymentResult<Option<RenewalState>> {
+        self.subscription(config, series).await
     }
 
     fn is_configured(&self, config: &ProviderConfig) -> bool {
@@ -379,6 +871,9 @@ impl PaymentProvider for Platega {
     ) -> PaymentResult<Invoice> {
         util::require_currency(request.amount, PayCurrency::Rub)?;
         let route = route(config, request.method.as_deref())?;
+        if route == Route::Subscription {
+            return self.create_subscription(config, request).await;
+        }
         let return_url = util::return_url(request)
             .ok_or_else(|| PaymentError::NotConfigured("не задан адрес панели".into()))?;
         let mut metadata =
@@ -409,7 +904,7 @@ impl PaymentProvider for Platega {
                 body.push("paymentMethod", Json::from(code));
                 ("/transaction/process", ["redirect", "url"])
             }
-            Route::Page => ("/v2/transaction/process", ["url", "redirect"]),
+            Route::Page | Route::Subscription => ("/v2/transaction/process", ["url", "redirect"]),
         };
         let reply = util::send(
             self.request(config, reqwest::Method::POST, path)?
@@ -463,29 +958,21 @@ impl PaymentProvider for Platega {
             return Err(PaymentError::BadSignature);
         }
         let body = Json::parse(&request.body).ok_or_else(|| util::bad("тело не JSON"))?;
-        let id = body
-            .get("id")
-            .and_then(Json::as_str)
-            .ok_or_else(|| util::bad("нет id"))?;
+        let id = text(&body, "id").ok_or_else(|| util::bad("нет id"))?;
         let id = util::safe_id(id)?;
-        let status = body
-            .get("status")
-            .and_then(Json::as_str)
-            .ok_or_else(|| util::bad("нет status"))?;
+        let status = text(&body, "status").ok_or_else(|| util::bad("нет status"))?;
+        let series = text(&body, "subscriptionId");
         if status.starts_with("SUBSCRIPTION_") {
-            return Ok(util::skipped(
-                format!("{id}:{status}"),
-                None,
-                None,
-                WebhookReply::ok(),
-            ));
+            let series = util::safe_id(series.unwrap_or(id))?;
+            return Ok(subscription_event(id, status, series));
         }
-        let payload = body.get("payload").and_then(Json::as_str);
-        if let Some(refund_id) = body.get("refundId").and_then(Json::as_str) {
+        let payload = field(&body, "payload").and_then(Json::as_str);
+        if let Some(refund_id) = text(&body, "refundId") {
             let event_key = format!("{id}:refund:{refund_id}");
-            let refunded = || util::json_amount(body.get("refundAmount"), body.get("currency"));
+            let refunded =
+                || util::json_amount(field(&body, "refundAmount"), field(&body, "currency"));
             let (refund_status, amount) =
-                match refund_state(body.get("refundStatus").and_then(Json::as_str)) {
+                match refund_state(field(&body, "refundStatus").and_then(Json::as_str)) {
                     RefundState::InProgress => {
                         return Ok(util::skipped(
                             event_key,
@@ -517,6 +1004,9 @@ impl PaymentProvider for Platega {
                 signal: None,
             });
         }
+        if let Some(series) = series {
+            return self.charge(config, &body, id, series).await;
+        }
         let tx = self
             .transaction(config, id)
             .await?
@@ -535,6 +1025,9 @@ impl PaymentProvider for Platega {
         config: &ProviderConfig,
         external_id: &str,
     ) -> PaymentResult<Option<WebhookOutcome>> {
+        if external_id.starts_with(SUB_PREFIX) {
+            return Ok(None);
+        }
         match self.transaction(config, external_id).await? {
             Some(tx) => transaction_outcome(&tx, external_id).map(Some),
             None => Err(PaymentError::Rejected(
@@ -1275,6 +1768,433 @@ mod tests {
         assert!(created.expires_at.is_some());
     }
 
+    const SUB: &str = "9f1c2b7e-4d3a-4b5c-8e7f-1a2b3c4d5e6f";
+    const CHARGE: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+
+    fn recurring_settings() -> ProviderConfig {
+        let mut stored = settings();
+        stored.set(RECURRING, json!(true));
+        stored
+    }
+
+    fn subscription_request(minor: i64, days: u32, email: Option<&str>) -> InvoiceRequest {
+        InvoiceRequest {
+            method: Some(RECURRING_METHOD.into()),
+            plan: Some(PlanBinding {
+                tariff_id: 3,
+                period_id: 9,
+            }),
+            term_days: Some(days),
+            ..invoice(rub(minor), email)
+        }
+    }
+
+    fn subscription_body(status: &str, success: u32) -> serde_json::Value {
+        json!({
+            "id": SUB, "status": status, "amount": 299, "currencyCode": "RUB",
+            "intervalUnit": "Day", "intervalCount": 30,
+            "startAt": "2026-12-02T09:00:00Z", "nextChargeAt": "2027-01-01T09:10:00Z",
+            "lastChargeAt": "2026-12-02T09:10:00Z", "description": "Стандарт · 30 дней",
+            "createdAt": "2026-12-02T09:00:00Z", "customerEmail": "payer@example.com",
+            "cancelUrl": "https://pay.example.com/subscription/cancel/abc",
+            "chargeMetrics": {
+                "chargesTotal": success, "chargesSuccess": success, "chargesFailed": 0,
+                "totalAmount": 299 * success, "lastChargeAt": "2026-12-02T09:10:00Z",
+                "nextChargeAt": "2027-01-01T09:10:00Z"
+            },
+            "trialPeriodDays": 0, "trialAmount": 0
+        })
+    }
+
+    async fn mount_subscription(server: &MockServer, body: serde_json::Value) {
+        Mock::given(method("GET"))
+            .and(path(format!("/subscription/{SUB}")))
+            .and(header("X-MerchantId", MERCHANT))
+            .and(header("X-Secret", "platega-secret"))
+            .respond_with(reply(body))
+            .mount(server)
+            .await;
+    }
+
+    fn charge_callback(status: &str) -> Vec<u8> {
+        serde_json::to_vec(&json!({
+            "id": CHARGE, "subscriptionId": SUB, "amount": 299, "currency": "RUB",
+            "status": status, "paymentMethod": 6, "payload": "",
+            "nextChargeAt": "2027-01-01T09:10:00Z"
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn сроки_platega_ложатся_на_её_периоды() {
+        let platega = Platega::new();
+        let price = Money::new(29_900, Currency::Rub);
+        let every = |days: u32| {
+            platega
+                .renewal_term(&settings(), days, price)
+                .map(|term| (term.periodicity, term.every))
+        };
+        for (days, periodicity, text) in [
+            (1, "day:1", "каждый день"),
+            (7, "day:7", "раз в 7 дней"),
+            (21, "day:21", "раз в 21 день"),
+            (30, "day:30", "раз в 30 дней"),
+            (31, "day:31", "раз в 31 день"),
+            (60, "month:2", "раз в 2 месяца"),
+            (90, "month:3", "раз в 3 месяца"),
+            (180, "month:6", "раз в 6 месяцев"),
+            (360, "month:12", "раз в 12 месяцев"),
+            (365, "year:1", "раз в год"),
+            (366, "year:1", "раз в год"),
+        ] {
+            assert_eq!(
+                every(days),
+                Some((periodicity.to_string(), text.to_string())),
+                "{days}"
+            );
+        }
+        for days in [0, 32, 45, 59, 100, 200, 364, 367, 400, 730] {
+            assert_eq!(every(days), None, "{days}");
+        }
+        assert_eq!(
+            platega.renewal_term(&settings(), 30, Money::new(29_950, Currency::Rub)),
+            None
+        );
+        assert_eq!(
+            platega.renewal_term(&settings(), 30, Money::new(299, Currency::Usd)),
+            None
+        );
+        assert_eq!(platega.renewal_cycle("day:30"), Some(Cycle::Days(30)));
+        assert_eq!(platega.renewal_cycle("week:2"), Some(Cycle::Days(14)));
+        assert_eq!(platega.renewal_cycle("month:3"), Some(Cycle::Months(3)));
+        assert_eq!(platega.renewal_cycle("year:1"), Some(Cycle::Months(12)));
+        assert_eq!(platega.renewal_cycle("month:13"), None);
+        assert_eq!(platega.renewal_cycle("MONTHLY"), None);
+        assert!(!platega.renewals_enabled(&settings()));
+        assert!(platega.renewals_enabled(&recurring_settings()));
+        assert!(!platega.cancels_by_email());
+        assert!(platega.first_charge_is_renewal());
+        assert!(
+            platega
+                .settings_schema()
+                .iter()
+                .any(|field| field.key == RECURRING)
+        );
+    }
+
+    #[tokio::test]
+    async fn подписка_platega_оформляется_через_форму() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/transaction/process"))
+            .and(header("X-MerchantId", MERCHANT))
+            .and(header("X-Secret", "platega-secret"))
+            .and(body_partial_json(json!({"paymentMethod": 6})))
+            .respond_with(reply(json!({
+                "paymentMethod": "Subscription", "transactionId": SUB,
+                "redirect": "https://pay.example.com/subscription/9f1c2b7e",
+                "status": "PENDING", "merchantId": MERCHANT
+            })))
+            .mount(&server)
+            .await;
+        let platega = Platega::with_api_base(server.uri());
+        let invoice = platega
+            .create_invoice(
+                &recurring_settings(),
+                &subscription_request(29_900, 30, Some("alex@example.com")),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            invoice.pay_url,
+            "https://pay.example.com/subscription/9f1c2b7e"
+        );
+        assert_eq!(invoice.external_id.as_deref(), Some(&*format!("sub:{SUB}")));
+        assert_eq!(
+            invoice.payload["recurring"],
+            json!({
+                "series": SUB, "periodicity": "day:30", "every": "раз в 30 дней",
+                "name": "Стандарт · 3 месяца", "email": "alex@example.com", "amount": 29_900,
+                "currency": "RUB", "check_minutes": 45
+            })
+        );
+        let telegram = platega
+            .create_invoice(
+                &recurring_settings(),
+                &subscription_request(79_900, 90, None),
+            )
+            .await
+            .unwrap();
+        assert_eq!(telegram.payload["recurring"]["email"], json!(""));
+        assert_eq!(
+            telegram.payload["recurring"]["periodicity"],
+            json!("month:3")
+        );
+        let sent = server.received_requests().await.unwrap();
+        let bodies: Vec<serde_json::Value> = sent
+            .iter()
+            .map(|r| serde_json::from_slice(&r.body).unwrap())
+            .collect();
+        assert_eq!(
+            bodies[0],
+            json!({
+                "paymentMethod": 6,
+                "paymentDetails": {"amount": 299, "currency": "RUB", "interval": 1, "intervalCount": 30},
+                "description": "Стандарт · 3 месяца",
+                "metadata": {"user_email": "alex@example.com", "userId": CLIENT.to_string()}
+            })
+        );
+        assert_eq!(
+            bodies[1]["paymentDetails"],
+            json!({"amount": 799, "currency": "RUB", "interval": 3, "intervalCount": 3})
+        );
+        assert_eq!(
+            bodies[1]["metadata"]["user_email"],
+            json!("5093118422@telegram.org")
+        );
+        for (config, request) in [
+            (settings(), subscription_request(29_900, 30, None)),
+            (recurring_settings(), subscription_request(29_900, 45, None)),
+            (recurring_settings(), subscription_request(29_950, 30, None)),
+        ] {
+            assert!(matches!(
+                platega.create_invoice(&config, &request).await,
+                Err(PaymentError::Rejected(_))
+            ));
+        }
+        let mut anonymous = subscription_request(29_900, 30, None);
+        anonymous.client.telegram_id = None;
+        assert_eq!(
+            platega
+                .create_invoice(&recurring_settings(), &anonymous)
+                .await,
+            Err(PaymentError::EmailRequired)
+        );
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
+        assert_eq!(
+            platega
+                .fetch_status(&settings(), &format!("sub:{SUB}"))
+                .await,
+            Ok(None)
+        );
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn колбэки_статуса_подписки_platega() {
+        let server = MockServer::start().await;
+        for (status, expected) in [
+            (
+                "SUBSCRIPTION_ACTIVATED",
+                RenewalEvent::Activated { series: SUB.into() },
+            ),
+            (
+                "SUBSCRIPTION_PAST_DUE",
+                RenewalEvent::PastDue { series: SUB.into() },
+            ),
+            (
+                "SUBSCRIPTION_CANCELLED",
+                RenewalEvent::Cancelled {
+                    contract: SUB.into(),
+                    at: None,
+                    until: None,
+                },
+            ),
+            (
+                "SUBSCRIPTION_FAILED",
+                RenewalEvent::Failed {
+                    series: SUB.into(),
+                    reason: None,
+                },
+            ),
+        ] {
+            let camel = serde_json::to_vec(&json!({
+                "id": SUB, "subscriptionId": SUB, "amount": 299, "currency": "RUB", "status": status
+            }))
+            .unwrap();
+            let pascal = serde_json::to_vec(&json!({
+                "Id": SUB, "SubscriptionId": SUB, "Amount": 299, "Currency": "RUB", "Status": status
+            }))
+            .unwrap();
+            for body in [camel, pascal] {
+                let outcome = parse(&server, &headers(), body).await.unwrap();
+                assert_eq!(outcome.renewal_event(), Some(&expected), "{status}");
+                assert_eq!(outcome.payment, None);
+                assert_eq!(outcome.event_key, format!("{SUB}:{status}"));
+            }
+        }
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn списание_по_подписке_platega_продлевает() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(format!("/transaction/{CHARGE}")))
+            .respond_with(reply(json!({
+                "id": CHARGE, "status": "CONFIRMED",
+                "paymentDetails": {"amount": 299, "currency": "RUB"}, "payload": ""
+            })))
+            .mount(&server)
+            .await;
+        let outcome = parse(&server, &headers(), charge_callback("CONFIRMED"))
+            .await
+            .unwrap();
+        assert_eq!(outcome.status, ProviderStatus::Paid);
+        assert_eq!(outcome.amount, Some(rub(29_900)));
+        assert_eq!(outcome.provider_txid.as_deref(), Some(CHARGE));
+        assert_eq!(
+            outcome.payment,
+            Some(PaymentRef::Renewal(RenewalRef {
+                series: SUB.into(),
+                txid: CHARGE.into(),
+                charged_at: None,
+                next_charge_at: Some("2027-01-01T09:10:00Z".parse().unwrap()),
+            }))
+        );
+        let hidden = MockServer::start().await;
+        mount_subscription(&hidden, subscription_body("Active", 2)).await;
+        let trusted = parse(&hidden, &headers(), charge_callback("CONFIRMED"))
+            .await
+            .unwrap();
+        assert_eq!(trusted.status, ProviderStatus::Paid);
+        assert_eq!(trusted.amount, Some(rub(29_900)));
+        let canceled = parse(&hidden, &headers(), charge_callback("CANCELED"))
+            .await
+            .unwrap();
+        assert_eq!(canceled.status, ProviderStatus::Pending);
+        assert_eq!(canceled.payment, None);
+        let empty = MockServer::start().await;
+        assert_eq!(
+            parse(&empty, &headers(), charge_callback("CONFIRMED")).await,
+            Err(PaymentError::BadSignature)
+        );
+    }
+
+    #[tokio::test]
+    async fn чарджбэк_списания_по_подписке_отменяет_автопродление() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(format!("/transaction/{CHARGE}")))
+            .respond_with(reply(json!({
+                "id": CHARGE, "status": "CHARGEBACKED",
+                "paymentDetails": {"amount": 299, "currency": "RUB"}, "payload": ""
+            })))
+            .mount(&server)
+            .await;
+        let outcome = parse(&server, &headers(), charge_callback("CHARGEBACKED"))
+            .await
+            .unwrap();
+        assert_eq!(outcome.status, ProviderStatus::Refunded);
+        assert_eq!(
+            outcome.payment,
+            Some(PaymentRef::ProviderTxid(CHARGE.into()))
+        );
+        assert_eq!(
+            outcome.notice().map(|n| n.kind),
+            Some(NoticeKind::Chargeback)
+        );
+        let plain = parse(
+            &api("CHARGEBACKED", json!(499), "RUB").await,
+            &headers(),
+            callback("CHARGEBACKED"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(plain.notice(), None);
+    }
+
+    #[tokio::test]
+    async fn сверка_и_отмена_подписки_platega() {
+        let server = MockServer::start().await;
+        mount_subscription(&server, subscription_body("Active", 3)).await;
+        let platega = Platega::with_api_base(server.uri());
+        let state = platega.fetch_renewal(&settings(), SUB).await.unwrap();
+        assert_eq!(state.status, RenewalStatus::Active);
+        assert_eq!(state.paid_count, Some(3));
+        assert_eq!(state.periodicity.as_deref(), Some("day:30"));
+        assert_eq!(state.every.as_deref(), Some("раз в 30 дней"));
+        assert_eq!(state.amount, Some(rub(29_900)));
+        assert_eq!(state.buyer_email.as_deref(), Some("payer@example.com"));
+        assert_eq!(
+            state.paid_until,
+            Some("2027-01-01T09:10:00Z".parse().unwrap())
+        );
+        assert_eq!(
+            state.last_charge_at,
+            Some("2026-12-02T09:10:00Z".parse().unwrap())
+        );
+        assert!(state.charges.is_empty());
+        for (raw, status) in [
+            ("PastDue", RenewalStatus::PastDue),
+            ("Cancelled", RenewalStatus::Cancelled),
+            ("Failed", RenewalStatus::Failed),
+            ("PendingAgreement", RenewalStatus::Pending),
+            ("Something", RenewalStatus::Unknown),
+        ] {
+            let other = MockServer::start().await;
+            mount_subscription(&other, subscription_body(raw, 0)).await;
+            let found = Platega::with_api_base(other.uri())
+                .fetch_renewal(&settings(), SUB)
+                .await
+                .unwrap();
+            assert_eq!(found.status, status, "{raw}");
+        }
+        let missing = MockServer::start().await;
+        assert!(matches!(
+            Platega::with_api_base(missing.uri())
+                .fetch_renewal(&settings(), SUB)
+                .await,
+            Err(PaymentError::Rejected(_))
+        ));
+        Mock::given(method("POST"))
+            .and(path(format!("/subscription/{SUB}/cancel")))
+            .and(header("X-Secret", "platega-secret"))
+            .respond_with(reply(json!({"subscriptionId": SUB, "status": "cancelled"})))
+            .mount(&server)
+            .await;
+        assert_eq!(
+            platega.cancel_renewal(&settings(), SUB, "").await,
+            Ok(RenewalCancel::Cancelled)
+        );
+        assert_eq!(
+            Platega::with_api_base(missing.uri())
+                .cancel_renewal(&settings(), SUB, "")
+                .await,
+            Ok(RenewalCancel::Missing)
+        );
+        let refused = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path(format!("/subscription/{SUB}/cancel")))
+            .respond_with(problem(
+                400,
+                "WRONG_INPUT_PARAMETERS",
+                "Subscription is cancelled",
+            ))
+            .mount(&refused)
+            .await;
+        mount_subscription(&refused, subscription_body("Cancelled", 1)).await;
+        assert_eq!(
+            Platega::with_api_base(refused.uri())
+                .cancel_renewal(&settings(), SUB, "")
+                .await,
+            Ok(RenewalCancel::Cancelled)
+        );
+        let busy = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path(format!("/subscription/{SUB}/cancel")))
+            .respond_with(problem(400, "WRONG_INPUT_PARAMETERS", "Charge in progress"))
+            .mount(&busy)
+            .await;
+        mount_subscription(&busy, subscription_body("Active", 1)).await;
+        assert!(
+            Platega::with_api_base(busy.uri())
+                .cancel_renewal(&settings(), SUB, "")
+                .await
+                .is_err()
+        );
+    }
+
     #[test]
     fn способы_оплаты_platega() {
         let platega = Platega::new();
@@ -1292,6 +2212,7 @@ mod tests {
                 ("crypto", "Криптовалюта"),
                 ("sberpay", "SberPay"),
                 ("page", "Все способы"),
+                ("subscription", "СБП с автопродлением"),
             ]
         );
         assert!(platega.methods(Currency::Usd).is_empty());

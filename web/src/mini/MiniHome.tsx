@@ -346,6 +346,8 @@ function RenewalRow() {
   const text =
     renewal.status === 'cancelling'
       ? t('Отключаем автопродление в {provider}', { provider: renewal.title })
+      : renewal.past_due_at && renewal.amount
+        ? t('{provider} не смогла списать {amount}. Если не спишет до конца срока, автопродление отключится', { provider: renewal.title, amount: money(renewal.amount) })
       : renewal.amount && renewal.next_charge_at
         ? t('{provider} спишет {amount} около {date}', { provider: renewal.title, amount: money(renewal.amount), date: dateLong(renewal.next_charge_at, false) })
         : t('Продлевает {provider}', { provider: renewal.title });

@@ -47,6 +47,7 @@ pub mod templates {
     pub const STARS_REFUNDED: &str = sn_services::stars_ledger::REFUNDED_TEMPLATE;
     pub const AUTORENEW_AFTER_OFF: &str = sn_services::autorenew::CHARGED_AFTER_OFF_TEMPLATE;
     pub const RENEWAL_CANCELLED: &str = sn_services::renewals::CANCELLED_TEMPLATE;
+    pub const RENEWAL_PAST_DUE: &str = sn_services::renewals::PAST_DUE_TEMPLATE;
     pub const PAYMENT_CREDITED: &str = sn_services::inbox::PAYMENT_CREDITED_TEMPLATE;
     pub const PAYMENT_REVIEW: &str = sn_services::inbox::PAYMENT_REVIEW_TEMPLATE;
     pub const SUBSCRIPTION_LINK: &str = sn_services::remna_transfer::LINK_TEMPLATE;
@@ -363,6 +364,29 @@ pub fn render(
                     None => t(
                         "notify.renewal_cancelled_plain",
                         &[("provider", Text(&provider))],
+                    ),
+                },
+                Some(("notify.btn.extend", "buy")),
+            )
+        }
+        templates::RENEWAL_PAST_DUE => {
+            let provider = param(params, "provider_title")
+                .or_else(|| param(params, "provider"))
+                .unwrap_or_default();
+            let amount = amount.clone().unwrap_or_default();
+            (
+                match &date {
+                    Some(date) => t(
+                        "notify.renewal_past_due",
+                        &[
+                            ("provider", Text(&provider)),
+                            ("amount", Html(&amount)),
+                            ("date", Text(date)),
+                        ],
+                    ),
+                    None => t(
+                        "notify.renewal_past_due_plain",
+                        &[("provider", Text(&provider)), ("amount", Html(&amount))],
                     ),
                 },
                 Some(("notify.btn.extend", "buy")),
@@ -968,6 +992,16 @@ pub fn letter_of(
         templates::AUTORENEW_TURNED_OFF | templates::AUTORENEW_DISABLED => {
             (LetterId::RenewalOff, Values::new().maybe("date", date))
         }
+        templates::RENEWAL_PAST_DUE => (
+            LetterId::RenewalPastDue,
+            Values::new()
+                .maybe("date", date)
+                .maybe("amount", amount())
+                .maybe(
+                    "provider",
+                    raw(params, "provider_title").or_else(|| raw(params, "provider")),
+                ),
+        ),
         templates::RENEWAL_CANCELLED => (
             LetterId::RenewalCancelled,
             Values::new().maybe("date", date).maybe(

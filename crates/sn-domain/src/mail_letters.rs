@@ -72,6 +72,7 @@ pub enum LetterId {
     RenewalManual,
     RenewalOff,
     RenewalCancelled,
+    RenewalPastDue,
     SupportReply,
     LoginLinked,
     LoginUnlinked,
@@ -316,7 +317,7 @@ const NEW_EMAIL: Var = var(
     Sample::Text("n***@example.com", "n***@example.com"),
 );
 
-pub const CATALOG: [Spec; 30] = [
+pub const CATALOG: [Spec; 31] = [
     Spec {
         id: LetterId::LoginCode,
         group: Group::Login,
@@ -768,6 +769,31 @@ pub const CATALOG: [Spec; 30] = [
         },
     },
     Spec {
+        id: LetterId::RenewalPastDue,
+        group: Group::Renewal,
+        title: "Платёжка не смогла списать продление",
+        when: "Платёжная система не смогла списать очередной платёж по автопродлению и может повторить попытку до конца оплаченного срока",
+        vars: &[PAY_PROVIDER, AMOUNT, DATE],
+        required: &[],
+        path: &["/cabinet/pay"],
+        ru: Texts {
+            subject: &["Не получилось списать оплату"],
+            text: &[
+                "{provider} не смогла списать {amount} за продление. Подписка действует до {date}: если списание пройдёт раньше, она продлится сама, иначе автопродление отключится.",
+                "Проверьте, хватает ли денег на счёте, или продлите подписку вручную.",
+            ],
+            button: "Продлить",
+        },
+        en: Texts {
+            subject: &["The renewal payment didn't go through"],
+            text: &[
+                "{provider} couldn't charge {amount} for the renewal. Your subscription runs until {date}: if the charge goes through before then, it renews by itself, otherwise auto-renewal turns off.",
+                "Check that your account has enough money, or renew by hand.",
+            ],
+            button: "Renew",
+        },
+    },
+    Spec {
         id: LetterId::SupportReply,
         group: Group::Support,
         title: "Ответ поддержки",
@@ -1014,6 +1040,7 @@ impl LetterId {
             LetterId::RenewalManual => "renewal_manual",
             LetterId::RenewalOff => "renewal_off",
             LetterId::RenewalCancelled => "renewal_cancelled",
+            LetterId::RenewalPastDue => "renewal_past_due",
             LetterId::SupportReply => "support_reply",
             LetterId::LoginLinked => "login_linked",
             LetterId::LoginUnlinked => "login_unlinked",

@@ -114,6 +114,7 @@ impl PaymentInbox<'_> {
         amount: Money,
         renewal: &RenewalRef,
         charged_at: DateTime<Utc>,
+        found: bool,
     ) -> ServiceResult<AcceptResult> {
         let created = tx.orders().create(&order).await?;
         tx.orders()
@@ -140,9 +141,13 @@ impl PaymentInbox<'_> {
             link.id,
             payment.id,
             created.id,
-            &renewal.txid,
-            false,
-            charged_at,
+            &renewals::ChargeNote {
+                external_id: &renewal.txid,
+                first: false,
+                at: charged_at,
+                next: renewal.next_charge_at,
+                found,
+            },
         )
         .await?;
         renewals::note_charge(
@@ -150,6 +155,7 @@ impl PaymentInbox<'_> {
             link,
             link.cycle(self.services),
             charged_at,
+            renewal.next_charge_at,
             self.services.now(),
         )
         .await?;
@@ -163,12 +169,199 @@ impl PaymentInbox<'_> {
         renewal: &RenewalRef,
         outcome: &WebhookOutcome,
     ) -> ServiceResult<AcceptResult> {
-        let amount = outcome.amount.and_then(Amount::as_money).ok_or_else(|| {
+        self.accept_charge(provider, renewal, outcome, false).await
+    }
+
+    pub(crate) async fn accept_found(
+        &self,
+        provider: &str,
+        renewal: &RenewalRef,
+        amount: Amount,
+    ) -> ServiceResult<AcceptResult> {
+        let outcome = WebhookOutcome {
+            event_key: format!("found:{}", renewal.txid),
+            payment: Some(PaymentRef::Renewal(renewal.clone())),
+            provider_txid: Some(renewal.txid.clone()),
+            status: ProviderStatus::Paid,
+            amount: Some(amount),
+            saved_method: None,
+            reply: sn_payments::WebhookReply::ok(),
+            signal: None,
+        };
+        self.accept_charge(provider, renewal, &outcome, true).await
+    }
+
+    async fn claimable(&self, provider: &str, renewal: &RenewalRef) -> ServiceResult<Option<u32>> {
+        let waiting: Option<i64> = {
+            let mut conn = self.services.store().conn().await?;
+            if conn
+                .payments()
+                .by_provider_txid(provider, &renewal.txid)
+                .await?
+                .is_some()
+            {
+                return Ok(None);
+            }
+            sqlx::query_scalar(
+                "SELECT ps.id FROM provider_subscriptions ps WHERE ps.provider = $1 \
+                 AND lower(ps.external_id) = lower($2) AND EXISTS (SELECT 1 FROM \
+                 provider_subscription_charges c WHERE c.provider_subscription_id = ps.id AND c.found)",
+            )
+            .bind(provider)
+            .bind(renewal.series.trim())
+            .fetch_optional(conn.conn())
+            .await?
+        };
+        if waiting.is_none() {
+            return Ok(None);
+        }
+        let registry = self.services.payments();
+        let Some(found) = registry.get(provider) else {
+            return Ok(None);
+        };
+        let state = found
+            .fetch_renewal(&registry.config(provider), &renewal.series)
+            .await?;
+        Ok(state.paid_count)
+    }
+
+    async fn claim(
+        &self,
+        tx: &mut Tx,
+        link: &Link,
+        paid: u32,
+        txid: &str,
+    ) -> ServiceResult<Option<PaymentId>> {
+        let recorded: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM provider_subscription_charges WHERE provider_subscription_id = $1",
+        )
+        .bind(link.id)
+        .fetch_one(tx.conn())
+        .await?;
+        if i64::from(paid) > recorded {
+            return Ok(None);
+        }
+        let waiting: Option<(i64, i64, String)> = sqlx::query_as(
+            "SELECT id, payment_id, external_id FROM provider_subscription_charges \
+             WHERE provider_subscription_id = $1 AND found ORDER BY charged_at, id LIMIT 1 FOR UPDATE",
+        )
+        .bind(link.id)
+        .fetch_optional(tx.conn())
+        .await?;
+        let Some((charge, payment, placeholder)) = waiting else {
+            return Ok(None);
+        };
+        sqlx::query(
+            "UPDATE provider_subscription_charges SET external_id = $2, found = false WHERE id = $1",
+        )
+        .bind(charge)
+        .bind(txid)
+        .execute(tx.conn())
+        .await?;
+        tx.payments()
+            .replace_txid(PaymentId(payment), &placeholder, txid)
+            .await?;
+        renewals::audit(
+            tx,
+            Actor::System,
+            "subscription.renewal_charge_confirmed",
+            link,
+            serde_json::json!({ "charge": txid, "found_as": placeholder, "payment_id": payment }),
+        )
+        .await?;
+        Ok(Some(PaymentId(payment)))
+    }
+
+    async fn first_charge(
+        &self,
+        tx: &mut Tx,
+        provider: &str,
+        link: &Link,
+        renewal: &RenewalRef,
+        amount: Amount,
+        found: bool,
+    ) -> ServiceResult<AcceptResult> {
+        let Some(first) = link.first_payment_id else {
+            return Ok(AcceptResult::Ignored {
+                reason: "у подписки платёжной системы нет первого платежа".into(),
+            });
+        };
+        let payment = tx.payments().lock(PaymentId(first)).await?;
+        if payment.provider.as_str() != provider {
+            return Err(ServiceError::rejected(
+                "payment.provider_mismatch",
+                "платёж выставлен другой платёжной системой",
+            ));
+        }
+        let check = check_paid_amount(payment.amount, Some(amount));
+        if !check.accepts() {
+            tracing::warn!(payment = %payment.id, ?check, "сумма первого списания не сошлась");
+            return Err(ServiceError::rejected(
+                "payment.amount_mismatch",
+                format!("сумма не сошлась: {check:?}"),
+            ));
+        }
+        if let Some(known) = payment.provider_txid.clone()
+            && known != renewal.txid
+        {
+            tx.payments()
+                .replace_txid(payment.id, &known, &renewal.txid)
+                .await?;
+        }
+        let payment = tx.payments().lock(payment.id).await?;
+        let result = self
+            .settle_paid(tx, payment, Some(&renewal.txid), None)
+            .await?;
+        let now = self.services.now();
+        let paid_at = renewal.charged_at.unwrap_or(now);
+        let next = renewals::told_next(renewal.next_charge_at, link.cycle(self.services), paid_at);
+        sqlx::query(
+            "UPDATE provider_subscription_charges SET found = $2, next_charge_at = $3 \
+             WHERE provider_subscription_id = $1 AND first",
+        )
+        .bind(link.id)
+        .bind(found)
+        .bind(next)
+        .execute(tx.conn())
+        .await?;
+        if let Some(next) = next {
+            sqlx::query(
+                "UPDATE provider_subscriptions SET next_charge_at = $2, check_at = $3, updated_at = now() \
+                 WHERE id = $1 AND status IN ('active', 'cancelling')",
+            )
+            .bind(link.id)
+            .bind(next)
+            .bind(renewals::next_check(next, now))
+            .execute(tx.conn())
+            .await?;
+        }
+        Ok(result)
+    }
+
+    async fn accept_charge(
+        &self,
+        provider: &str,
+        renewal: &RenewalRef,
+        outcome: &WebhookOutcome,
+        found: bool,
+    ) -> ServiceResult<AcceptResult> {
+        let charged = outcome.amount.ok_or_else(|| {
             ServiceError::rejected(
                 "payment.amount_mismatch",
                 "провайдер не подтвердил сумму продления",
             )
         })?;
+        let amount = charged.as_money().ok_or_else(|| {
+            ServiceError::rejected(
+                "payment.amount_mismatch",
+                "провайдер не подтвердил сумму продления",
+            )
+        })?;
+        let paid_count = if found {
+            None
+        } else {
+            self.claimable(provider, renewal).await?
+        };
         let now = self.services.now();
         let charged_at = renewal.charged_at.unwrap_or(now);
         let title = title_of(self.services, provider);
@@ -207,6 +400,29 @@ impl PaymentInbox<'_> {
                 payment_id: existing.id,
             });
         }
+        let first_by_renewal = self
+            .services
+            .payments()
+            .get(provider)
+            .is_some_and(|p| p.first_charge_is_renewal());
+        if link.status() == LinkStatus::Pending && first_by_renewal {
+            let result = self
+                .first_charge(&mut tx, provider, &link, renewal, charged, found)
+                .await?;
+            tx.commit().await?;
+            return Ok(result);
+        }
+        if let Some(paid) = paid_count
+            && let Some(payment_id) = self.claim(&mut tx, &link, paid, &renewal.txid).await?
+        {
+            tx.commit().await?;
+            return Ok(AcceptResult::AlreadyApplied { payment_id });
+        }
+        let amount = match link.amount() {
+            Some(price) if price.currency == amount.currency && amount.minor > price.minor => price,
+            _ => amount,
+        };
+        let shown = format::money(amount);
         let service = self.services.settings().currency;
         if link.amount().map(|a| a.currency) != Some(amount.currency)
             || amount.currency != service
@@ -230,7 +446,8 @@ impl PaymentInbox<'_> {
             });
         }
         let last = renewals::last_charge(&mut tx, link.id).await?;
-        if renewals::quick_repeat(last, charged_at) {
+        let cycle = link.cycle(self.services);
+        if renewals::quick_repeat(last, charged_at, cycle) {
             renewals::notice(
                 &mut tx,
                 &link,
@@ -238,17 +455,17 @@ impl PaymentInbox<'_> {
                 NoticeKind::ManualCredit,
                 Some(amount.into()),
                 format!(
-                    "{title} прислала второе списание {shown} по одной подписке меньше чем через {} дней \
+                    "{title} прислала второе списание {shown} по одной подписке меньше чем через {} \
                      после прошлого (№{}). Подписка не продлена автоматически: сверьте списание в кабинете {title} \
                      и продлите подписку или зачислите деньги вручную",
-                    renewals::QUICK_REPEAT_DAYS,
+                    renewals::window_text(renewals::repeat_window(cycle)),
                     renewal.txid
                 ),
             )
             .await?;
             tx.commit().await?;
             return Ok(AcceptResult::Ignored {
-                reason: "второе списание за неделю ждёт проверки".into(),
+                reason: "второе списание раньше обычного ждёт проверки".into(),
             });
         }
         let after_off = !link.status().live();
@@ -256,7 +473,9 @@ impl PaymentInbox<'_> {
             Some((subscription, tariff)) => {
                 let order = renewal_order(&link, &subscription, tariff, amount)?;
                 let result = self
-                    .record_renewal(&mut tx, provider, &link, order, amount, renewal, charged_at)
+                    .record_renewal(
+                        &mut tx, provider, &link, order, amount, renewal, charged_at, found,
+                    )
                     .await?;
                 if after_off && let AcceptResult::Accepted { payment_id, .. } = &result {
                     renewals::notify(
@@ -276,7 +495,9 @@ impl PaymentInbox<'_> {
             None => {
                 let order = buyer::topup_order(ClientId(link.client_id), amount)?;
                 let result = self
-                    .record_renewal(&mut tx, provider, &link, order, amount, renewal, charged_at)
+                    .record_renewal(
+                        &mut tx, provider, &link, order, amount, renewal, charged_at, found,
+                    )
                     .await?;
                 renewals::notice(
                     &mut tx,
@@ -322,6 +543,9 @@ impl PaymentInbox<'_> {
         event: &RenewalEvent,
     ) -> ServiceResult<AcceptResult> {
         let now = self.services.now();
+        let missing = || AcceptResult::Ignored {
+            reason: "подписки платёжной системы нет в панели".into(),
+        };
         let (id, status, until) = {
             let mut conn = self.services.store().conn().await?;
             match event {
@@ -337,27 +561,64 @@ impl PaymentInbox<'_> {
                     LinkStatus::Cancelled,
                     *until,
                 ),
+                RenewalEvent::Activated { series } | RenewalEvent::PastDue { series } => (
+                    renewals::series_of_contract(&mut conn, provider, series).await?,
+                    LinkStatus::Active,
+                    None,
+                ),
             }
         };
         let Some(id) = id else {
-            return Ok(AcceptResult::Ignored {
-                reason: "подписки платёжной системы нет в панели".into(),
-            });
+            return Ok(missing());
         };
         let mut tx = self.services.store().begin().await?;
         let Some(link) = renewals::lock_link(&mut tx, id).await? else {
-            return Ok(AcceptResult::Ignored {
-                reason: "подписки платёжной системы нет в панели".into(),
-            });
+            return Ok(missing());
         };
+        match event {
+            RenewalEvent::Activated { .. } => {
+                let soon = now + Duration::minutes(renewals::ACTIVATED_CHECK_MINUTES);
+                let updated = sqlx::query(
+                    "UPDATE provider_subscriptions SET check_at = $2, updated_at = now() \
+                     WHERE id = $1 AND status = 'pending' AND (check_at IS NULL OR check_at > $2)",
+                )
+                .bind(link.id)
+                .bind(soon)
+                .execute(tx.conn())
+                .await?;
+                tx.commit().await?;
+                return Ok(AcceptResult::Ignored {
+                    reason: if updated.rows_affected() > 0 {
+                        "подписка подтверждена, ждём первое списание".into()
+                    } else {
+                        "подтверждение подписки уже учтено".into()
+                    },
+                });
+            }
+            RenewalEvent::PastDue { .. } => {
+                let marked = renewals::mark_past_due(self.services, &mut tx, &link, now).await?;
+                tx.commit().await?;
+                return Ok(AcceptResult::Ignored {
+                    reason: if marked {
+                        "списание не прошло, клиент предупреждён".into()
+                    } else {
+                        "неудачное списание уже учтено".into()
+                    },
+                });
+            }
+            RenewalEvent::Failed { .. } | RenewalEvent::Cancelled { .. } => {}
+        }
         let closed = renewals::close(
+            self.services,
             &mut tx,
             &link,
-            status,
-            Some(CancelSource::Provider),
-            Actor::System,
-            until,
-            now,
+            renewals::Closing {
+                status,
+                source: Some(CancelSource::Provider),
+                actor: Actor::System,
+                until,
+                now,
+            },
         )
         .await?;
         tx.commit().await?;

@@ -40,6 +40,7 @@ pub fn text(russian: &str) -> Option<&'static str> {
         "Перевод с криптокошелька" => "Transfer from a crypto wallet",
         "С баланса" => "From balance",
         "СБП" => "SBP",
+        "СБП с автопродлением" => "SBP with auto-renewal",
         "Со счёта PayPal" => "From a PayPal account",
         "Списывается вся сумма сразу" => {
             "The whole amount is charged at once"
@@ -50,25 +51,51 @@ pub fn text(russian: &str) -> Option<&'static str> {
         "Только у сроков с подпиской Lava.top" => {
             "Only for terms with a Lava.top subscription"
         }
+        "Только у сроков с автопродлением" => {
+            "Only for terms with auto-renewal"
+        }
         "Через СберБанк Онлайн" => "Via SberBank Online",
         "Через ЮMoney" => "Via YooMoney",
         "Через интернет-банк" => "Via online banking",
         "Через приложение Т-Банка" => "Via the T-Bank app",
         "Через приложение банка" => "Via your bank's app",
         "ЮMoney" => "YooMoney",
+        "каждый день" => "every day",
         "каждый месяц" => "every month",
         "криптовалюта TON" => "TON crypto",
         "раз в 180 дней" => "every 180 days",
         "раз в 90 дней" => "every 90 days",
         "раз в год" => "every year",
+        "раз в месяц" => "every month",
+        "раз в неделю" => "every week",
         _ => return None,
+    })
+}
+
+fn every(russian: &str) -> Option<String> {
+    let rest = russian.strip_prefix("раз в ")?;
+    let (count, unit) = rest.split_once(' ')?;
+    let count: u32 = count.parse().ok()?;
+    let unit = match unit {
+        "день" | "дня" | "дней" => "day",
+        "неделю" | "недели" | "недель" => "week",
+        "месяц" | "месяца" | "месяцев" => "month",
+        "год" | "года" | "лет" => "year",
+        _ => return None,
+    };
+    Some(match count {
+        1 => format!("every {unit}"),
+        n => format!("every {n} {unit}s"),
     })
 }
 
 pub fn shown(russian: &str) -> String {
     match lang::current() {
         Locale::Ru => russian.to_string(),
-        Locale::En => text(russian).unwrap_or(russian).to_string(),
+        Locale::En => text(russian)
+            .map(str::to_string)
+            .or_else(|| every(russian))
+            .unwrap_or_else(|| russian.to_string()),
     }
 }
 
@@ -82,6 +109,13 @@ mod tests {
         lang::sync_scope(Locale::En, || {
             assert_eq!(shown("Банковская карта"), "Bank card");
             assert_eq!(shown("Мой способ"), "Мой способ");
+            assert_eq!(shown("раз в 30 дней"), "every 30 days");
+            assert_eq!(shown("раз в 21 день"), "every 21 days");
+            assert_eq!(shown("раз в 3 месяца"), "every 3 months");
+            assert_eq!(shown("раз в 12 месяцев"), "every 12 months");
+            assert_eq!(shown("раз в год"), "every year");
+            assert_eq!(shown("каждый день"), "every day");
+            assert_eq!(shown("СБП с автопродлением"), "SBP with auto-renewal");
         });
     }
 }
