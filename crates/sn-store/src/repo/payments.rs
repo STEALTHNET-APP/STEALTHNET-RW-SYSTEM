@@ -483,6 +483,15 @@ impl<'c> PaymentsRepo<'c> {
         Ok(done.rows_affected() > 0)
     }
 
+    pub async fn invoice_payload(&mut self, id: PaymentId) -> StoreResult<serde_json::Value> {
+        let payload: Option<serde_json::Value> =
+            sqlx::query_scalar("SELECT provider_payload FROM payments WHERE id = $1")
+                .bind(id.0)
+                .fetch_optional(&mut *self.conn)
+                .await?;
+        payload.ok_or(StoreError::NotFound("платёж"))
+    }
+
     pub async fn attach_invoice(
         &mut self,
         id: PaymentId,

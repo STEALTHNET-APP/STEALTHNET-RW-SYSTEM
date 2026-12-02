@@ -57,6 +57,7 @@ mod freekassa;
 mod gram;
 mod heleket;
 mod hosts;
+mod hotpay;
 mod import;
 mod landing;
 mod languages;

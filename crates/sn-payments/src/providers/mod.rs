@@ -8,6 +8,7 @@ mod cryptopay;
 mod freekassa;
 mod gram;
 mod heleket;
+mod hotpay;
 mod kassaai;
 mod lava;
 mod merchant;
@@ -40,6 +41,7 @@ pub use freekassa::{
 };
 pub use gram::{Gram, GramInvoice, comment_payload, format_grams, friendly_address};
 pub use heleket::{Heleket, signature as heleket_signature};
+pub use hotpay::HotPay;
 pub use kassaai::{KassaAi, notice_signature as kassaai_notice_signature};
 pub use lava::Lava;
 pub use mulenpay::MulenPay;
@@ -75,6 +77,7 @@ pub fn with_telegram_api(telegram_api: &str) -> Vec<Arc<dyn PaymentProvider>> {
         Arc::new(Gram::new()),
         Arc::new(Heleket::new()),
         Arc::new(Cryptomus::new()),
+        Arc::new(HotPay::new()),
         Arc::new(Lava::new()),
         Arc::new(YooKassa::new()),
         Arc::new(Platega::new()),
@@ -192,6 +195,17 @@ mod tests {
                 ("secret_key", json!(antilopay::tests::MERCHANT)),
                 ("callback_key", json!(antilopay::tests::PROJECT_PUBLIC)),
             ]),
+            providers::HOTPAY => config(&[
+                (
+                    "api_token",
+                    json!("eyJhbGciOiJIUzI1NiJ9.eyJrZXlfaWQiOjF9.c2ln"),
+                ),
+                (
+                    "item_id",
+                    json!("b9d04a8f868d5c5a1e8b3ce432e9ec74af643a69c053a3fec13a99ac1dee599d"),
+                ),
+                ("token", json!("usdc")),
+            ]),
             providers::STARS => config(&[(STARS_TOKEN_FIELD, json!("1:abc"))]),
             providers::TRIBUTE => config(&[
                 ("api_key", json!("k")),
@@ -236,6 +250,7 @@ mod tests {
                     providers::LAVA,
                     providers::STARS,
                     providers::CRYPTOMUS,
+                    providers::HOTPAY,
                     providers::TRIBUTE,
                     providers::WATA,
                     providers::CISPAY,
@@ -323,6 +338,9 @@ mod tests {
             assert!(registry.is_available(providers::ANTILOPAY, Currency::Rub));
             assert!(!registry.is_available(providers::ANTILOPAY, Currency::Usd));
             assert!(registry.accepts_webhooks(providers::ANTILOPAY));
+            assert!(registry.is_available(providers::HOTPAY, Currency::Usd));
+            assert!(registry.is_available(providers::HOTPAY, Currency::Rub));
+            assert!(registry.accepts_webhooks(providers::HOTPAY));
         }
     }
 
@@ -356,6 +374,7 @@ mod tests {
             providers::CISPAY,
             providers::PARITYPAY,
             providers::ANTILOPAY,
+            providers::HOTPAY,
             providers::STARS,
             providers::BALANCE,
         ] {

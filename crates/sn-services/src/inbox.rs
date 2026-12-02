@@ -27,6 +27,7 @@ use sn_store::{
     NewProviderRefund, NewRefund, ProviderRefund, ProviderRefundStatus, RepeatAction, StatusChange,
     StoreError, Tx, audit_entity,
 };
+use std::borrow::Cow;
 use std::net::IpAddr;
 use uuid::Uuid;
 
@@ -1661,6 +1662,34 @@ impl<'a> PaymentInbox<'a> {
         Ok(())
     }
 
+    async fn in_invoice_currency<'o>(
+        &self,
+        tx: &mut Tx,
+        provider: &str,
+        payment: &Payment,
+        outcome: &'o WebhookOutcome,
+    ) -> ServiceResult<Cow<'o, WebhookOutcome>> {
+        let Some(reported) = outcome
+            .amount
+            .filter(|amount| amount.currency != payment.amount.currency)
+        else {
+            return Ok(Cow::Borrowed(outcome));
+        };
+        let Some(found) = self.services.payments().get(provider) else {
+            return Ok(Cow::Borrowed(outcome));
+        };
+        let invoice = tx.payments().invoice_payload(payment.id).await?;
+        Ok(
+            match found.invoice_amount(&invoice, payment.amount, reported) {
+                Some(amount) => Cow::Owned(WebhookOutcome {
+                    amount: Some(amount),
+                    ..outcome.clone()
+                }),
+                None => Cow::Borrowed(outcome),
+            },
+        )
+    }
+
     async fn accept_paid(
         &self,
         provider: &str,
@@ -1670,6 +1699,10 @@ impl<'a> PaymentInbox<'a> {
     ) -> ServiceResult<AcceptResult> {
         let mut tx = self.services.store().begin().await?;
         let payment = locate(&mut tx, provider, reference).await?;
+        let outcome = self
+            .in_invoice_currency(&mut tx, provider, &payment, outcome)
+            .await?;
+        let outcome = outcome.as_ref();
         if let Some(txid) = repeat_txid(&payment, outcome.provider_txid.as_deref()) {
             if !self.repeat_confirmed(provider, outcome).await? {
                 tracing::warn!(payment = %payment.id, provider, "платёжка не подтвердила повторную оплату");

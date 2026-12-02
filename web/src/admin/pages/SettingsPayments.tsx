@@ -274,6 +274,7 @@ const ACCEPTS: Record<string, string> = {
   cispay: 'СБП, карты, криптовалюта',
   paritypay: 'Карты и СБП',
   antilopay: 'Карты, СБП, SberPay, ЕРИП',
+  hotpay: 'Любая монета из 30+ сетей, приходит USDC или USDT',
 };
 
 const HOOK_KINDS: Record<string, string[]> = { cloudpayments: ['check', 'pay', 'fail', 'refund'], pal24: ['', 'refund', 'chargeback'] };
@@ -311,7 +312,22 @@ const HOOK_HINTS: Record<string, string> = {
     'Панель передаёт этот адрес с каждым счётом. Если в настройках кассы ParityPay стоит адрес старого бота, замените его этим. Возвратов через API у ParityPay нет: деньги возвращает её поддержка, а в панели возврат отмечается вручную.',
   antilopay:
     'У Antilopay это адрес для Callback в настройках проекта. Каждое уведомление панель сверяет запросом статуса к Antilopay. Уведомления приходят с адресов 81.177.221.226 и 87.228.9.243. Если Antilopay не пускает к API по IP, разрешите в ней адрес сервера панели.',
+  hotpay:
+    'У HOT Pay это Webhook URL платёжной ссылки: Payment links → ссылка → Edit. Подписи у уведомлений HOT Pay нет, поэтому панель каждое сверяет запросом к API HOT Pay. Если уведомление не пришло, панель сама спрашивает HOT Pay, пока счёт открыт.',
 };
+
+const RETURN_DOMAIN: Record<string, string> = {
+  hotpay:
+    'Впишите в поле Redirect Domain той же платёжной ссылки — только домен, без https:// и пути. Тогда после оплаты HOT Pay вернёт клиента в панель. Если в ссылке будет другой домен, HOT Pay не даст оплатить.',
+};
+
+function hostOf(origin: string): string {
+  try {
+    return new URL(origin).hostname;
+  } catch {
+    return origin;
+  }
+}
 
 function renewNote(lava: boolean, platega: boolean): string | null {
   if (lava && platega) {
@@ -1211,6 +1227,18 @@ function ProviderSetup({ provider, currency, publicUrl, onClose, onSaved, onChec
           ))}
           <span className="cap">Укажите в кабинете {provider.title}, чтобы оплаты засчитывались сразу</span>
           {HOOK_HINTS[provider.id] ? <span className="cap">{HOOK_HINTS[provider.id]}</span> : null}
+        </div>
+      ) : null}
+      {RETURN_DOMAIN[provider.id] ? (
+        <div className="sf-field" style={{ maxWidth: 'none' }}>
+          <span className="sf-label">Домен для возврата клиента</span>
+          <span className="pay-hook">
+            <code className="mono">{hostOf(origin)}</code>
+            <button type="button" className="b34 hov" onClick={() => void copy(hostOf(origin))}>
+              {copied === hostOf(origin) ? 'Скопировано' : 'Скопировать'}
+            </button>
+          </span>
+          <span className="cap">{RETURN_DOMAIN[provider.id]}</span>
         </div>
       ) : null}
       {ownHooks ? (

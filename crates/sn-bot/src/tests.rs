@@ -33,6 +33,7 @@ mod email_link;
 mod flood;
 mod gifts;
 mod gram_wallet;
+mod hotpay;
 mod languages;
 mod layout;
 mod locations;

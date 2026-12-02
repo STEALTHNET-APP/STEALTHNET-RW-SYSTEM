@@ -716,6 +716,15 @@ pub trait PaymentProvider: Send + Sync + 'static {
         None
     }
 
+    fn invoice_amount(
+        &self,
+        _invoice: &serde_json::Value,
+        _expected: Amount,
+        _reported: Amount,
+    ) -> Option<Amount> {
+        None
+    }
+
     fn plan_binding(&self, _config: &ProviderConfig, _plan: &str) -> Option<PlanBinding> {
         None
     }

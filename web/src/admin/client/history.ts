@@ -34,7 +34,7 @@ export function amountText(amount: Amount): string {
 }
 
 const PROVIDER_TITLES: Record<string, string> = { lava: 'Lava.top', platega: 'Platega' };
-const CRYPTO = new Set(['cryptopay', 'heleket']);
+const CRYPTO = new Set(['cryptopay', 'heleket', 'hotpay']);
 const CARD = new Set(['bank_card', 'card']);
 
 export function lowerFirst(text: string): string {
