@@ -50,7 +50,7 @@ fn provider(raw: &str) -> ApiResult<Provider> {
 
 fn same_site(provider: Provider) -> SameSite {
     match provider {
-        Provider::Google => SameSite::Lax,
+        Provider::Google | Provider::Yandex => SameSite::Lax,
         Provider::Apple => SameSite::None,
     }
 }

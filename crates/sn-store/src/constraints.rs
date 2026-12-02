@@ -70,7 +70,7 @@ pub const UNIQUE_FIELDS: &[(&str, Option<&str>)] = &[
     ("antibot_checks_token_key", None),
     (
         "client_identities_one_oauth_idx",
-        Some("Вход через Google или Apple"),
+        Some("Вход через Google, Apple или Яндекс"),
     ),
     ("backup_runs_slot_key", None),
     ("provider_subscriptions_external_key", None),

@@ -11,7 +11,8 @@ import { botLink, storedReferral } from '../lib/referral';
 import { reportVisit, storedUtm } from '../lib/utm';
 import { startParam } from '../lib/utmTags';
 import { accessCode } from './accessCode';
-import { finishOauth, leaveFor, PROVIDER_TITLE, ProviderMark, returnedProvider, type OauthProvider } from './oauth';
+import { finishOauth, leaveFor, providerTitle, ProviderMark, returnedProvider, type OauthProvider } from './oauth';
+import { shownProviders } from './oauthProviders';
 
 type Tg = { poll_token: string; link: string; expires_at: string };
 type Status = { status: 'pending' | 'confirmed' | 'rejected' | 'expired' | 'totp_required'; challenge?: string };
@@ -78,7 +79,7 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
   const [finishing, setFinishing] = useState(back !== null);
   const [leaving, setLeaving] = useState<OauthProvider | null>(null);
   const finished = useRef(false);
-  const providers = (['google', 'apple'] as const).filter((p) => site.oauth?.[p]);
+  const providers = shownProviders(site.oauth);
 
   useEffect(() => {
     reportVisit();
@@ -496,7 +497,7 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
         ) : null}
         {siteOpen && finishing && back ? (
           <div className="cb-login-wait" aria-busy={spare ? undefined : true}>
-            {spare ? humanAsk((token) => void completeOauth(token)) : <p>{t('Завершаем вход через {provider}…', { provider: PROVIDER_TITLE[back] })}</p>}
+            {spare ? humanAsk((token) => void completeOauth(token)) : <p>{t('Завершаем вход через {provider}…', { provider: providerTitle(back) })}</p>}
           </div>
         ) : null}
         {siteOpen && challenge ? (
@@ -754,7 +755,7 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
             {providers.map((p) => (
               <button key={p} type="button" className="cb-second cb-oauth-btn" onClick={() => void startOauth(p)} disabled={busy || leaving !== null}>
                 <ProviderMark provider={p} />
-                {leaving === p ? t('Переходим…') : t('Войти через {provider}', { provider: PROVIDER_TITLE[p] })}
+                {leaving === p ? t('Переходим…') : t('Войти через {provider}', { provider: providerTitle(p) })}
               </button>
             ))}
           </div>

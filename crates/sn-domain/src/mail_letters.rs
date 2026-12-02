@@ -271,7 +271,7 @@ const REPLY: Var = var(
 );
 const PROVIDER: Var = var(
     "provider",
-    "Google или Apple",
+    "Google, Apple, Яндекс или Telegram",
     Sample::Text("Google", "Google"),
 );
 const PAY_PROVIDER: Var = var(
@@ -815,7 +815,7 @@ pub const CATALOG: [Spec; 31] = [
     Spec {
         id: LetterId::LoginLinked,
         group: Group::Service,
-        title: "Привязан вход через Google, Apple или Telegram",
+        title: "Привязан вход через Google, Apple, Яндекс или Telegram",
         when: "К аккаунту добавили новый способ входа",
         vars: &[PROVIDER, ACCOUNT],
         required: &[],
@@ -861,22 +861,22 @@ pub const CATALOG: [Spec; 31] = [
     Spec {
         id: LetterId::LoginsUnlinked,
         group: Group::Service,
-        title: "Отвязан вход через Google или Apple",
+        title: "Отвязан вход через Google, Apple или Яндекс",
         when: "Клиент подтвердил почту кодом, и способы входа, привязанные до подтверждения, отвязаны",
         vars: &[],
         required: &[],
         path: &["/cabinet/security"],
         ru: Texts {
-            subject: &["Мы отвязали вход через Google или Apple"],
+            subject: &["Мы отвязали вход через Google, Apple или Яндекс"],
             text: &[
-                "Вы подтвердили почту кодом, поэтому мы отвязали вход через Google или Apple, привязанный до подтверждения, и завершили все сеансы. Если этот вход привязывали вы, привяжите его снова в разделе «Безопасность».",
+                "Вы подтвердили почту кодом, поэтому мы отвязали вход через Google, Apple или Яндекс, привязанный до подтверждения, и завершили все сеансы. Если этот вход привязывали вы, привяжите его снова в разделе «Безопасность».",
             ],
             button: "Безопасность",
         },
         en: Texts {
-            subject: &["We unlinked sign-in with Google or Apple"],
+            subject: &["We unlinked sign-in with Google, Apple or Yandex"],
             text: &[
-                "You confirmed your email with a code, so we unlinked the Google or Apple sign-in that was added before the confirmation and signed out all sessions. If you added it yourself, link it again under Security.",
+                "You confirmed your email with a code, so we unlinked the Google, Apple or Yandex sign-in that was added before the confirmation and signed out all sessions. If you added it yourself, link it again under Security.",
             ],
             button: "Security",
         },

@@ -30,13 +30,13 @@ export function emailOf(card: ClientCard): Identity | undefined {
   return card.identities.find((i) => i.kind === 'email');
 }
 
+const OAUTH_TITLES: Partial<Record<Identity['kind'], string>> = { google: 'Google', apple: 'Apple', yandex: 'Яндекс' };
+
 export function oauthLogins(card: ClientCard): Array<{ title: string; account: string }> {
-  return card.identities
-    .filter((i) => i.kind === 'google' || i.kind === 'apple')
-    .map((i) => ({
-      title: i.kind === 'google' ? 'Google' : 'Apple',
-      account: i.meta?.private_email ? 'почта скрыта' : (i.meta?.email ?? 'привязан'),
-    }));
+  return card.identities.flatMap((i) => {
+    const title = OAUTH_TITLES[i.kind];
+    return title ? [{ title, account: i.meta?.private_email ? 'почта скрыта' : (i.meta?.email ?? 'привязан') }] : [];
+  });
 }
 
 export function personName(card: ClientCard): string {

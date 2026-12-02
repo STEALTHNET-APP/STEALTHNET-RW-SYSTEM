@@ -309,6 +309,7 @@ export const CABINET2: Record<string, string> = {
   'или': 'or',
   'Переходим…': 'Redirecting…',
   'Войти через {provider}': 'Sign in with {provider}',
+  'Яндекс': 'Yandex',
   'Опишите вопрос — сначала ответит {ai}. Если он не справится или вы попросите, подключится оператор.': 'Describe your question. {ai} replies first; if it can\'t help or you ask, an operator joins in.',
   'Вопрос передан оператору. Ответ придёт сюда.': 'Passed to an operator. The reply will show up here.',
   'Скидка за доп. устройства: {steps}': 'Discount on extra devices: {steps}',

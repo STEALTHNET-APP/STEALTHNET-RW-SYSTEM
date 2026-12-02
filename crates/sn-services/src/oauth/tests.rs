@@ -1,4 +1,5 @@
 mod exchange;
+mod yandex;
 
 use super::*;
 use crate::settings::ModuleConfigUpdate;
@@ -30,6 +31,8 @@ const GOOGLE_SECRET: &str = "GOCSPX-test-secret";
 const SERVICES_ID: &str = "com.example.signin";
 const TEAM_ID: &str = "TEAM123456";
 const KEY_ID: &str = "KEY1234567";
+const YANDEX_ID: &str = "test-yandex-app";
+const YANDEX_SECRET: &str = "test-yandex-secret";
 const PANEL: &str = "https://panel.example.com";
 const KID: &str = "idp-1";
 const PASSWORD: &str = "очень-надёжный-пароль";
@@ -44,6 +47,7 @@ struct Harness {
     clock: Arc<FixedClock>,
     google: MockServer,
     apple: MockServer,
+    yandex: MockServer,
     admin: AdminId,
 }
 
@@ -102,6 +106,7 @@ async fn harness_with(extra: Vec<Arc<dyn sn_modules::Module>>) -> Option<Harness
     services.reload().await.unwrap();
     let google = MockServer::start().await;
     let apple = MockServer::start().await;
+    let yandex = MockServer::start().await;
     jwks(&google).await;
     jwks(&apple).await;
     let unique = |server: &MockServer| Endpoints {
@@ -111,6 +116,7 @@ async fn harness_with(extra: Vec<Arc<dyn sn_modules::Module>>) -> Option<Harness
     services.set_oauth_endpoints(OauthEndpoints {
         google: unique(&google),
         apple: unique(&apple),
+        yandex: YandexEndpoints::at(&yandex.uri()),
     });
     let admin = services
         .auth()
@@ -138,6 +144,7 @@ async fn harness_with(extra: Vec<Arc<dyn sn_modules::Module>>) -> Option<Harness
         clock,
         google,
         apple,
+        yandex,
         admin,
     })
 }
@@ -205,6 +212,7 @@ impl Harness {
         match provider {
             Provider::Google => &self.google,
             Provider::Apple => &self.apple,
+            Provider::Yandex => &self.yandex,
         }
     }
 
@@ -267,6 +275,7 @@ impl Harness {
         let audience = match provider {
             Provider::Google => GOOGLE_ID,
             Provider::Apple => SERVICES_ID,
+            Provider::Yandex => YANDEX_ID,
         };
         sign(
             IDP_KEY,
@@ -1285,7 +1294,8 @@ async fn кнопки_есть_только_у_включённого_и_нас�
         h.ops().availability(),
         Availability {
             google: true,
-            apple: true
+            apple: true,
+            yandex: false,
         }
     );
     let ops = h.services.settings_ops();
@@ -1307,7 +1317,8 @@ async fn кнопки_есть_только_у_включённого_и_нас�
         h.ops().availability(),
         Availability {
             google: true,
-            apple: false
+            apple: false,
+            yandex: false,
         }
     );
     assert_eq!(
@@ -1347,7 +1358,8 @@ async fn кнопки_есть_только_у_включённого_и_нас�
         h.ops().availability(),
         Availability {
             google: true,
-            apple: false
+            apple: false,
+            yandex: false,
         }
     );
     let start = h

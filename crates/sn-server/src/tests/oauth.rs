@@ -1,7 +1,8 @@
 use super::*;
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
+use sn_domain::client::{IdentityKind, NewIdentity};
 use sn_modules::catalog::oauth::OauthModule;
-use sn_services::oauth::{Endpoints, OauthEndpoints, protocol};
+use sn_services::oauth::{Endpoints, OauthEndpoints, YandexEndpoints, protocol};
 use std::sync::atomic::{AtomicU32, Ordering};
 use wiremock::matchers::{body_string_contains, method, path, path_regex};
 use wiremock::{Mock, MockServer};
@@ -11,15 +12,349 @@ const IDP_N: &str = include_str!("../../../sn-services/src/oauth/testdata/idp_ke
 const APPLE_KEY: &str = include_str!("../../../sn-services/src/oauth/testdata/apple_key.p8");
 const GOOGLE_ID: &str = "1234-test.apps.googleusercontent.com";
 const SERVICES_ID: &str = "com.example.signin";
+const YANDEX_ID: &str = "test-yandex-app";
+const YANDEX_SECRET: &str = "test-yandex-secret";
 const PANEL: &str = "https://panel.example.com";
 const KID: &str = "idp-1";
 
 static CODES: AtomicU32 = AtomicU32::new(0);
 
+async fn legacy_client(h: &OauthHttp, telegram_id: i64, old_id: &str) -> ClientId {
+    let client = h.http.client(telegram_id).await;
+    let mut conn = h.http.services().store().conn().await.unwrap();
+    sqlx::query(
+        "INSERT INTO legacy_ids (entity, old_id, new_id) VALUES ('bedolaga:client', $1, $2)",
+    )
+    .bind(old_id)
+    .bind(client.0)
+    .execute(conn.conn())
+    .await
+    .unwrap();
+    client
+}
+
+const YANDEX_IMPORT: &str = "/api/admin/import/yandex-identity";
+
+#[tokio::test]
+async fn перенос_связи_яндекса_повторяется_без_изменений() {
+    let Some(h) = oauth_http().await else { return };
+    let token = h.http.owner().await;
+    let client = legacy_client(&h, 790100, "legacy-77").await;
+    let payload = json!({
+        "source": "bedolaga",
+        "legacy_user_id": "legacy-77",
+        "namespace": "id",
+        "subject": "12345",
+        "verified": true,
+        "provenance": "users.yandex_id из копии базы прежней панели",
+    });
+    for expected in [true, false] {
+        let (status, body) = h
+            .http
+            .write(Method::POST, YANDEX_IMPORT, &token, payload.clone())
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["client_id"], client.0);
+        assert_eq!(body["imported"], expected);
+    }
+    let mut conn = h.http.services().store().conn().await.unwrap();
+    let identities = conn.clients().identities(client).await.unwrap();
+    let yandex: Vec<_> = identities
+        .iter()
+        .filter(|i| i.kind == IdentityKind::Yandex)
+        .collect();
+    assert_eq!(yandex.len(), 1);
+    assert_eq!(yandex[0].value, "id:12345");
+    assert!(yandex[0].verified);
+    assert_eq!(yandex[0].meta["source"], "bedolaga");
+    assert_eq!(yandex[0].meta["legacy_user_id"], "legacy-77");
+    let audits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE action = 'client.yandex_identity_imported' AND entity_id = $1",
+    )
+    .bind(client.0)
+    .fetch_one(conn.conn())
+    .await
+    .unwrap();
+    assert_eq!(audits, 1);
+}
+
+#[tokio::test]
+async fn перенос_связи_яндекса_только_владельцу() {
+    let Some(h) = oauth_http().await else { return };
+    let owner = h.http.owner().await;
+    let client = legacy_client(&h, 790109, "solo").await;
+    let payload = json!({
+        "source": "bedolaga",
+        "legacy_user_id": "solo",
+        "namespace": "id",
+        "subject": "424242",
+        "verified": true,
+        "provenance": "users.yandex_id",
+    });
+    let (status, _, _) = h
+        .http
+        .send(Method::POST, YANDEX_IMPORT, None, Some(payload.clone()))
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    for (email, role) in [
+        ("admin@example.com", AdminRole::Admin),
+        ("support@example.com", AdminRole::Support),
+        ("readonly@example.com", AdminRole::ReadOnly),
+    ] {
+        let token = h.http.admin(email, role).await;
+        let (status, body) = h
+            .http
+            .write(Method::POST, YANDEX_IMPORT, &token, payload.clone())
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{email}: {body}");
+    }
+    let (status, created) = h
+        .http
+        .write(
+            Method::POST,
+            "/api/admin/api-keys",
+            &owner,
+            json!({
+                "name": "Перенос",
+                "permissions": ["settings", "money", "clients_write"],
+                "expires_in_days": 30,
+                "password": PASSWORD,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let key = created["token"].as_str().unwrap().to_string();
+    let (status, _) = h
+        .http
+        .write(Method::POST, YANDEX_IMPORT, &key, payload.clone())
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let mut conn = h.http.services().store().conn().await.unwrap();
+    assert!(
+        conn.clients()
+            .identities(client)
+            .await
+            .unwrap()
+            .iter()
+            .all(|i| i.kind != IdentityKind::Yandex)
+    );
+    drop(conn);
+    let (status, body) = h
+        .http
+        .write(Method::POST, YANDEX_IMPORT, &owner, payload)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["imported"], true);
+}
+
+#[tokio::test]
+async fn перенос_связи_яндекса_отвергает_непроверенное_и_конфликты() {
+    let Some(h) = oauth_http().await else { return };
+    let owner = h.http.owner().await;
+    legacy_client(&h, 790101, "a").await;
+    let b = legacy_client(&h, 790102, "b").await;
+    let base = json!({
+        "source": "bedolaga",
+        "legacy_user_id": "a",
+        "namespace": "psuid",
+        "subject": "pair-123",
+        "oauth_client_id": "old-app",
+        "verified": true,
+        "provenance": "user_oauth_providers.provider_id, приложение прежней панели",
+    });
+    for (field, bad) in [
+        ("verified", json!(false)),
+        ("oauth_client_id", Value::Null),
+        ("provenance", json!("")),
+        ("subject", json!(" pair-123")),
+        ("legacy_user_id", json!("a\n")),
+    ] {
+        let mut payload = base.clone();
+        payload[field] = bad;
+        let (status, body) = h
+            .http
+            .write(Method::POST, YANDEX_IMPORT, &owner, payload)
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{field}: {body}");
+        assert_eq!(body["error"]["code"], "import.yandex_invalid", "{body}");
+    }
+    let mut extra = base.clone();
+    extra["email"] = json!("someone@example.com");
+    let (status, _) = h
+        .http
+        .write(Method::POST, YANDEX_IMPORT, &owner, extra)
+        .await;
+    assert!(status.is_client_error());
+    let mut unknown = base.clone();
+    unknown["legacy_user_id"] = json!("missing");
+    let (_, body) = h
+        .http
+        .write(Method::POST, YANDEX_IMPORT, &owner, unknown)
+        .await;
+    assert_eq!(body["error"]["code"], "import.yandex_unmapped");
+    let (status, body) = h
+        .http
+        .write(Method::POST, YANDEX_IMPORT, &owner, base.clone())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let mut conflict = base.clone();
+    conflict["legacy_user_id"] = json!("b");
+    let (_, body) = h
+        .http
+        .write(Method::POST, YANDEX_IMPORT, &owner, conflict)
+        .await;
+    assert_eq!(body["error"]["code"], "import.yandex_conflict");
+    let mut changed = base;
+    changed["subject"] = json!("pair-456");
+    let (_, body) = h
+        .http
+        .write(Method::POST, YANDEX_IMPORT, &owner, changed)
+        .await;
+    assert_eq!(body["error"]["code"], "import.yandex_conflict");
+    let mut conn = h.http.services().store().conn().await.unwrap();
+    assert!(
+        conn.clients()
+            .identities(b)
+            .await
+            .unwrap()
+            .iter()
+            .all(|i| i.kind != IdentityKind::Yandex)
+    );
+}
+
+#[tokio::test]
+async fn вход_через_яндекс_по_http_с_кукой_и_редиректом() {
+    let Some(h) = oauth_http().await else { return };
+    let owner = h.http.owner().await;
+    let client = h.http.client(790103).await;
+    let (_, _, site) = h
+        .http
+        .send(Method::GET, "/api/public/site", None, None)
+        .await;
+    assert_eq!(site["oauth"]["yandex"], false);
+    let (status, body) = h
+        .http
+        .write(
+            Method::PUT,
+            "/api/admin/modules/oauth/config",
+            &owner,
+            json!({
+                "config": { "yandex_client_id": YANDEX_ID, "yandex_client_secret": YANDEX_SECRET },
+                "clear": [],
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.to_string().contains(YANDEX_SECRET));
+    let mut tx = h.http.services().store().begin().await.unwrap();
+    tx.clients()
+        .add_identity(
+            client,
+            &NewIdentity::new(IdentityKind::Yandex, "id:12345", true).unwrap(),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let (_, _, site) = h
+        .http
+        .send(Method::GET, "/api/public/site", None, None)
+        .await;
+    assert_eq!(site["oauth"]["yandex"], true);
+    let start = h
+        .raw(
+            Method::POST,
+            "/api/client/auth/oauth/yandex",
+            &[("origin", PANEL.into())],
+            None,
+        )
+        .await;
+    assert_eq!(start.status, StatusCode::OK, "{}", start.body);
+    let cookie = start.cookie("sn_oauth").unwrap();
+    for part in [
+        "HttpOnly",
+        "Secure",
+        "SameSite=Lax",
+        "Max-Age=600",
+        "Path=/api/client/auth/oauth",
+    ] {
+        assert!(cookie.contains(part), "{cookie}");
+    }
+    let browser = value_of(&cookie);
+    let url = start.body["url"].as_str().unwrap();
+    assert!(url.starts_with(&format!("{}/authorize?", h.yandex.uri())));
+    let state = query(url, "state").unwrap();
+    assert_eq!(query(url, "code_challenge_method").as_deref(), Some("S256"));
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .and(body_string_contains(format!(
+            "code_verifier={}",
+            protocol::code_verifier(&browser)
+        )))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200)
+                .set_body_json(json!({ "access_token": "test-access" })),
+        )
+        .expect(1)
+        .mount(&h.yandex)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/info"))
+        .and(wiremock::matchers::header(
+            "Authorization",
+            "OAuth test-access",
+        ))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200)
+                .set_body_json(json!({ "id": "12345", "client_id": YANDEX_ID })),
+        )
+        .expect(1)
+        .mount(&h.yandex)
+        .await;
+    let back = h
+        .raw(
+            Method::GET,
+            &format!(
+                "/api/client/auth/oauth/yandex/callback?state={state}&code=local-code&redirect=https://evil.example"
+            ),
+            &[("cookie", format!("sn_oauth={browser}"))],
+            None,
+        )
+        .await;
+    assert_eq!(back.status, StatusCode::SEE_OTHER);
+    assert_eq!(back.location(), Some("/cabinet/login?oauth=yandex"));
+    let done = h
+        .raw(
+            Method::POST,
+            "/api/client/auth/oauth/finish",
+            &[
+                ("cookie", format!("sn_oauth={browser}")),
+                ("origin", PANEL.into()),
+            ],
+            None,
+        )
+        .await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    assert_eq!(done.body["login"]["created"], false);
+    assert!(done.cookie("sn_client").is_some());
+    assert!(done.cookie("sn_oauth").unwrap().contains("Max-Age=0"));
+    assert!(!done.body.to_string().contains("test-access"));
+    let session = value_of(&done.cookie("sn_client").unwrap());
+    let (status, logins) = h.http.get("/api/client/security/logins", &session).await;
+    assert_eq!(status, StatusCode::OK, "{logins}");
+    assert!(
+        logins["methods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["kind"] == "yandex" && m["account"] == "аккаунт Яндекс")
+    );
+}
+
 struct OauthHttp {
     http: Http,
     google: MockServer,
     apple: MockServer,
+    yandex: MockServer,
 }
 
 async fn jwks(server: &MockServer) -> Endpoints {
@@ -59,9 +394,11 @@ async fn oauth_http() -> Option<OauthHttp> {
     services.reload().await.unwrap();
     let google = MockServer::start().await;
     let apple = MockServer::start().await;
+    let yandex = MockServer::start().await;
     services.set_oauth_endpoints(OauthEndpoints {
         google: jwks(&google).await,
         apple: jwks(&apple).await,
+        yandex: YandexEndpoints::at(&yandex.uri()),
     });
     let remna = Arc::new(FakeRemnawave::new());
     services.set_remna(Some(remna.clone()));
@@ -115,6 +452,7 @@ async fn oauth_http() -> Option<OauthHttp> {
         http,
         google,
         apple,
+        yandex,
     })
 }
 
@@ -243,7 +581,10 @@ async fn вход_через_google_и_apple_по_http_с_куками_и_пер
         .http
         .send(Method::GET, "/api/public/site", None, None)
         .await;
-    assert_eq!(site["oauth"], json!({ "google": true, "apple": true }));
+    assert_eq!(
+        site["oauth"],
+        json!({ "google": true, "apple": true, "yandex": false })
+    );
     let started = h
         .raw(
             Method::POST,
@@ -501,7 +842,10 @@ async fn ответ_без_куки_и_выключенный_модуль_не_
         .http
         .send(Method::GET, "/api/public/site", None, None)
         .await;
-    assert_eq!(site["oauth"], json!({ "google": false, "apple": false }));
+    assert_eq!(
+        site["oauth"],
+        json!({ "google": false, "apple": false, "yandex": false })
+    );
     let refused = h
         .raw(Method::POST, "/api/client/auth/oauth/google", &[], None)
         .await;

@@ -9,16 +9,18 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::StreamExt;
 use serde::Deserialize;
-use sn_domain::access::Permission;
+use sn_domain::access::{AdminRole, Permission};
 use sn_services::ServiceError;
 use sn_services::legacy::runs::{RunView, StartOptions};
 use sn_services::legacy::{ImportView, MAX_UPLOAD, Source, UPLOAD_RESERVE, free_space, import_dir};
+use sn_services::oauth::{YandexIdentityImport, YandexIdentityImported};
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/import", get(view))
+        .route("/import/yandex-identity", post(yandex_identity))
         .route(
             "/import/upload",
             post(upload).layer(DefaultBodyLimit::disable()),
@@ -43,6 +45,25 @@ fn mapped(err: ServiceError) -> ApiError {
         api.status = StatusCode::CONFLICT;
     }
     api
+}
+
+async fn yandex_identity(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    ApiJson(mapping): ApiJson<YandexIdentityImport>,
+) -> ApiResult<Json<YandexIdentityImported>> {
+    allowed(&admin)?;
+    if admin.0.role != AdminRole::Owner {
+        return Err(ApiError::forbidden());
+    }
+    Ok(Json(
+        state
+            .services
+            .oauth()
+            .import_yandex_identity(&admin.actor(), &mapping)
+            .await
+            .map_err(mapped)?,
+    ))
 }
 
 async fn view(admin: CurrentAdmin, State(state): State<AppState>) -> ApiResult<Json<ImportView>> {

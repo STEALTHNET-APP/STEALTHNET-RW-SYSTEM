@@ -644,7 +644,7 @@ pub fn default(key: &str) -> Option<&'static str> {
             "Sign-in with {provider} is now linked to your account: {account}. If this wasn't you, contact support right away."
         }
         "notify.oauth_unlinked" => {
-            "You confirmed your email with a code, so we unlinked the Google or Apple sign-in that was added before the confirmation and signed out all website sessions. If you added it yourself, link it again under Security."
+            "You confirmed your email with a code, so we unlinked the Google, Apple or Yandex sign-in that was added before the confirmation and signed out all website sessions. If you added it yourself, link it again under Security."
         }
         "notify.email_set" => {
             "An administrator set the email {email} on your account. If you didn't ask for this, contact support right away."

@@ -215,7 +215,7 @@ export function SettingsClientAccess() {
                   </Link>
                 </span>
                 <span className="cap">
-                  Через Google и Apple: {oauthOn ? 'включено' : 'выключено'}.{' '}
+                  Через Google, Apple и Яндекс: {oauthOn ? 'включено' : 'выключено'}.{' '}
                   <Link className="link" to="/admin/modules/oauth">
                     {oauthOn ? 'Настроить' : 'Включить'}
                   </Link>

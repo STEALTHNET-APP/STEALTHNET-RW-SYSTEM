@@ -1,8 +1,14 @@
 import { api } from '../lib/api';
+import { msg, t } from '../lib/i18n';
+import { providerOf, type OauthProvider } from './oauthProviders';
 
-export type OauthProvider = 'google' | 'apple';
+export type { OauthProvider } from './oauthProviders';
 
-export const PROVIDER_TITLE: Record<OauthProvider, string> = { google: 'Google', apple: 'Apple' };
+export const PROVIDER_TITLE: Record<OauthProvider, string> = { google: 'Google', apple: 'Apple', yandex: msg('Яндекс') };
+
+export function providerTitle(provider: OauthProvider): string {
+  return t(PROVIDER_TITLE[provider]);
+}
 
 export type OauthDone =
   | { status: 'confirmed' }
@@ -10,8 +16,7 @@ export type OauthDone =
   | { status: 'linked'; provider: OauthProvider };
 
 export function returnedProvider(): OauthProvider | null {
-  const value = new URLSearchParams(window.location.search).get('oauth');
-  return value === 'google' || value === 'apple' ? value : null;
+  return providerOf(new URLSearchParams(window.location.search).get('oauth'));
 }
 
 export async function leaveFor(path: string, body: unknown = {}): Promise<void> {
@@ -45,6 +50,17 @@ function AppleMark() {
   );
 }
 
+function YandexMark() {
+  return (
+    <span className="cb-oauth-mark cb-oauth-yandex" aria-hidden="true">
+      Я
+    </span>
+  );
+}
+
 export function ProviderMark({ provider }: { provider: OauthProvider }) {
+  if (provider === 'yandex') {
+    return <YandexMark />;
+  }
   return provider === 'google' ? <GoogleMark /> : <AppleMark />;
 }

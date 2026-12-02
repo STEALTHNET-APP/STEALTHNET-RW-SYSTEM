@@ -1,5 +1,6 @@
 use super::*;
 use crate::registry::ModuleRegistry;
+use sn_domain::settings::FieldKind;
 use sn_store::ModuleStateRow;
 use std::sync::Arc;
 
@@ -19,6 +20,53 @@ fn full() -> serde_json::Value {
         "apple_key_id": "KEY1234567",
         "apple_private_key": KEY,
     })
+}
+
+#[test]
+fn настройки_яндекса_необязательны_и_секрет_скрыт() {
+    let provider = Provider::parse("yandex").unwrap();
+    assert_eq!(provider.title(), "Яндекс");
+    assert_eq!(provider.identity(), IdentityKind::Yandex);
+    assert_eq!(Provider::of(IdentityKind::Yandex), Some(provider));
+    assert!(!OauthSettings::default().has(provider));
+    let settings = OauthSettings::parse(&config(serde_json::json!({
+        "yandex_client_id": "test-yandex-app",
+        "yandex_client_secret": "test-only-secret"
+    })))
+    .unwrap();
+    assert_eq!(
+        settings.yandex,
+        Some(YandexSettings {
+            client_id: "test-yandex-app".into(),
+            client_secret: "test-only-secret".into(),
+        })
+    );
+    assert!(settings.has(provider));
+    assert!(settings.any());
+    assert!(!settings.has(Provider::Google));
+    assert_eq!(
+        OauthModule.config_warning(&config(serde_json::json!({
+            "yandex_client_id": "test-yandex-app",
+            "yandex_client_secret": "test-only-secret"
+        }))),
+        None
+    );
+    for half in [
+        serde_json::json!({ "yandex_client_id": "only-id" }),
+        serde_json::json!({ "yandex_client_secret": "only-secret" }),
+        serde_json::json!({ "yandex_client_id": "with space", "yandex_client_secret": "s" }),
+    ] {
+        assert!(
+            OauthSettings::parse(&config(half.clone())).is_err(),
+            "{half}"
+        );
+    }
+    let fields = OauthModule.settings_schema();
+    let field = |key: &str| fields.iter().find(|f| f.key == key).unwrap();
+    assert_eq!(field("yandex_client_id").kind, FieldKind::Text);
+    assert_eq!(field("yandex_client_secret").kind, FieldKind::Secret);
+    assert!(!field("yandex_client_id").required);
+    assert!(!field("yandex_client_secret").required);
 }
 
 #[test]

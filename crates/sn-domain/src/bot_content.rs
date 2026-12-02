@@ -572,11 +572,11 @@ const PRIZE: Var = Var {
 };
 const PROVIDER: Var = Var {
     name: "provider",
-    hint: "Google или Apple",
+    hint: "Google, Apple или Яндекс",
 };
 const ACCOUNT: Var = Var {
     name: "account",
-    hint: "почта аккаунта Google или Apple",
+    hint: "почта аккаунта Google, Apple или Яндекс",
 };
 const SITE: Var = Var {
     name: "site",
@@ -3617,15 +3617,15 @@ pub static CATALOG: &[Entry] = &[
     text(
         "notify.oauth_linked",
         Notify,
-        "Привязан вход через Google или Apple",
+        "Привязан вход через Google, Apple или Яндекс",
         "К вашему аккаунту привязан вход через {provider}: {account}. Если это сделали не вы, сразу напишите в поддержку.",
         &[PROVIDER, ACCOUNT],
     ),
     text(
         "notify.oauth_unlinked",
         Notify,
-        "Отвязан вход через Google или Apple",
-        "Вы подтвердили почту кодом, поэтому мы отвязали вход через Google или Apple, привязанный до подтверждения, и завершили все сеансы на сайте. Если этот вход привязывали вы, привяжите его снова в разделе «Безопасность».",
+        "Отвязан вход через Google, Apple или Яндекс",
+        "Вы подтвердили почту кодом, поэтому мы отвязали вход через Google, Apple или Яндекс, привязанный до подтверждения, и завершили все сеансы на сайте. Если этот вход привязывали вы, привяжите его снова в разделе «Безопасность».",
         &[],
     ),
     text(

@@ -1,8 +1,10 @@
+mod import;
 pub mod protocol;
+pub use import::{YandexIdentityImport, YandexIdentityImported, YandexNamespace};
 #[cfg(test)]
 mod tests;
 
-pub use protocol::{Endpoints, IdClaims, OauthEndpoints, ProtocolError};
+pub use protocol::{Endpoints, IdClaims, OauthEndpoints, ProtocolError, YandexEndpoints};
 
 use crate::Actor;
 use crate::auth::{ClientLogin, RequestMeta, token_hash};
@@ -52,7 +54,8 @@ pub const EMAIL_UNVERIFIED: &str = "oauth.email_unverified";
 pub const UNFINISHED: &str = "oauth.unfinished";
 pub const UNLINKED_ON_CONFIRM_AUDIT: &str = "client.oauth_unlinked_on_confirm";
 
-const CODES: [&str; 18] = [
+const CODES: [&str; 19] = [
+    "oauth.link_required",
     "oauth.canceled",
     "oauth.expired",
     "oauth.refused",
@@ -77,7 +80,10 @@ fn unconfirmed_only(identities: &[Identity]) -> bool {
     let other = identities.iter().any(|i| {
         matches!(
             i.kind,
-            IdentityKind::Telegram | IdentityKind::Google | IdentityKind::Apple
+            IdentityKind::Telegram
+                | IdentityKind::Google
+                | IdentityKind::Apple
+                | IdentityKind::Yandex
         )
     });
     !other
@@ -95,7 +101,7 @@ fn unconfirmed_text(provider: Provider) -> String {
 
 pub(crate) async fn unlink_unconfirmed(tx: &mut Tx, client_id: ClientId) -> ServiceResult<usize> {
     let removed: Vec<String> = sqlx::query_scalar(
-        "DELETE FROM client_identities WHERE client_id = $1 AND kind IN ('google', 'apple') RETURNING kind",
+        "DELETE FROM client_identities WHERE client_id = $1 AND kind IN ('google', 'apple', 'yandex') RETURNING kind",
     )
     .bind(client_id.0)
     .fetch_all(tx.conn())
@@ -122,7 +128,7 @@ pub(crate) async fn unlink_unconfirmed(tx: &mut Tx, client_id: ClientId) -> Serv
             serde_json::json!({ "providers": removed, "revoked_sessions": revoked }),
         ))
         .await?;
-    tracing::warn!(client = %client_id, providers = ?removed, "почту подтвердили кодом: вход через Google или Apple, привязанный до этого, отвязан");
+    tracing::warn!(client = %client_id, providers = ?removed, "почту подтвердили кодом: вход через Google, Apple или Яндекс, привязанный до этого, отвязан");
     Ok(removed.len())
 }
 
@@ -202,6 +208,7 @@ pub enum OauthFinish {
 pub struct Availability {
     pub google: bool,
     pub apple: bool,
+    pub yandex: bool,
 }
 
 impl Availability {
@@ -209,6 +216,7 @@ impl Availability {
         match provider {
             Provider::Google => self.google,
             Provider::Apple => self.apple,
+            Provider::Yandex => self.yandex,
         }
     }
 }
@@ -398,6 +406,21 @@ fn identity_meta(
     name: &AppleName,
     previous: Option<&serde_json::Value>,
 ) -> serde_json::Value {
+    if claims.provider == Provider::Yandex {
+        let mut meta = previous
+            .and_then(serde_json::Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        meta.insert(
+            "namespace".into(),
+            serde_json::json!(if claims.sub.starts_with("psuid:") {
+                "psuid"
+            } else {
+                "id"
+            }),
+        );
+        return serde_json::Value::Object(meta);
+    }
     let keep = |key: &str| {
         previous
             .and_then(|meta| meta.get(key))
@@ -470,6 +493,7 @@ pub(crate) fn account_title(identity: &Identity) -> String {
             })
             .unwrap_or_else(|| format!("Telegram {}", identity.value)),
         IdentityKind::Email => identity.value.clone(),
+        IdentityKind::Yandex => "аккаунт Яндекс".into(),
         IdentityKind::Google => {
             meta("email").map_or_else(|| "аккаунт Google".into(), str::to_string)
         }
@@ -614,6 +638,39 @@ async fn has_password(db: &mut impl Db, client_id: ClientId) -> ServiceResult<bo
     )
 }
 
+async fn resolve_subject(
+    tx: &mut Tx,
+    claims: &IdClaims,
+) -> ServiceResult<Result<IdClaims, Refusal>> {
+    if claims.provider != Provider::Yandex {
+        return Ok(Ok(claims.clone()));
+    }
+    let mut subjects = vec![claims.sub.clone()];
+    subjects.extend(claims.subject_alias.iter().cloned());
+    subjects.sort();
+    for subject in &subjects {
+        lock_subject(tx, Provider::Yandex, subject).await?;
+    }
+    let rows: Vec<(i64, String, bool)> = sqlx::query_as(
+        "SELECT client_id, value, verified FROM client_identities \
+         WHERE kind = 'yandex' AND value = ANY($1) ORDER BY value FOR UPDATE",
+    )
+    .bind(&subjects)
+    .fetch_all(tx.conn())
+    .await?;
+    if rows.iter().any(|row| !row.2) || rows.windows(2).any(|pair| pair[0].0 != pair[1].0) {
+        return Ok(Err(Refusal::new(
+            "oauth.taken",
+            "Вход через этот Яндекс нужно проверить в поддержке. Войдите прежним способом, аккаунты не объединены.",
+        )));
+    }
+    let mut resolved = claims.clone();
+    if let Some((_, value, _)) = rows.first() {
+        resolved.sub = value.clone();
+    }
+    Ok(Ok(resolved))
+}
+
 pub struct OauthOps<'a> {
     services: &'a Services,
 }
@@ -641,6 +698,7 @@ impl<'a> OauthOps<'a> {
             Some((settings, _, https)) => Availability {
                 google: settings.google.is_some(),
                 apple: settings.apple.is_some() && https,
+                yandex: settings.yandex.is_some(),
             },
             None => Availability::default(),
         }
@@ -670,6 +728,7 @@ impl<'a> OauthOps<'a> {
         let client_id = match provider {
             Provider::Google => settings.google.as_ref().map(|g| g.client_id.clone()),
             Provider::Apple => settings.apple.as_ref().map(|a| a.services_id.clone()),
+            Provider::Yandex => settings.yandex.as_ref().map(|y| y.client_id.clone()),
         }
         .ok_or_else(|| not_configured(provider))?;
         let state = random_hex();
@@ -678,7 +737,7 @@ impl<'a> OauthOps<'a> {
         let redirect_uri = Self::redirect_uri(&base, provider);
         let url = protocol::authorize_url(&AuthorizeRequest {
             provider,
-            endpoints: endpoints.of(provider),
+            authorize: endpoints.authorize(provider),
             client_id: &client_id,
             redirect_uri: &redirect_uri,
             state: &state,
@@ -913,40 +972,53 @@ impl<'a> OauthOps<'a> {
                 format!("Вход через {} сейчас недоступен", provider.title()),
             )
         };
-        let (settings, base, _) = self.configured().ok_or_else(not_configured)?;
-        let (credentials, audience) = match provider {
-            Provider::Google => settings
-                .google
-                .as_ref()
-                .map(|google| (Credentials::Google(google), google.client_id.as_str())),
-            Provider::Apple => settings
-                .apple
-                .as_ref()
-                .map(|apple| (Credentials::Apple(apple), apple.services_id.as_str())),
-        }
-        .ok_or_else(not_configured)?;
-        let endpoints = self.services.oauth_endpoints();
-        let endpoints = endpoints.of(provider);
-        let redirect_uri = Self::redirect_uri(&base, provider);
-        let claims = match protocol::exchange_code(
-            endpoints,
-            credentials,
-            code,
-            &redirect_uri,
-            browser,
-            now,
-        )
-        .await
-        {
-            Ok(token) => {
-                protocol::verify_id_token(provider, endpoints, &token, audience, browser).await
-            }
-            Err(err) => Err(err),
-        };
-        claims.map_err(|err| {
+        let refused = |err: ProtocolError| {
             tracing::warn!(request, provider = provider.as_str(), error = %err, "вход через провайдера не прошёл");
             protocol_refusal(provider, &err)
-        })
+        };
+        let (settings, base, _) = self.configured().ok_or_else(not_configured)?;
+        let endpoints = self.services.oauth_endpoints();
+        let redirect_uri = Self::redirect_uri(&base, provider);
+        if provider == Provider::Yandex {
+            let yandex = settings.yandex.as_ref().ok_or_else(not_configured)?;
+            return protocol::exchange_yandex(
+                &endpoints.yandex,
+                yandex,
+                code,
+                &redirect_uri,
+                browser,
+            )
+            .await
+            .map_err(refused);
+        }
+        let (credentials, audience, openid) = match provider {
+            Provider::Google => settings.google.as_ref().map(|google| {
+                (
+                    Credentials::Google(google),
+                    google.client_id.as_str(),
+                    &endpoints.google,
+                )
+            }),
+            Provider::Apple => settings.apple.as_ref().map(|apple| {
+                (
+                    Credentials::Apple(apple),
+                    apple.services_id.as_str(),
+                    &endpoints.apple,
+                )
+            }),
+            Provider::Yandex => None,
+        }
+        .ok_or_else(not_configured)?;
+        let claims =
+            match protocol::exchange_code(openid, credentials, code, &redirect_uri, browser, now)
+                .await
+            {
+                Ok(token) => {
+                    protocol::verify_id_token(provider, openid, &token, audience, browser).await
+                }
+                Err(err) => Err(err),
+            };
+        claims.map_err(refused)
     }
 
     async fn complete(
@@ -978,7 +1050,7 @@ impl<'a> OauthOps<'a> {
             Ok(claims) => {
                 let name = match provider {
                     Provider::Apple => protocol::apple_name(user),
-                    Provider::Google => AppleName {
+                    Provider::Google | Provider::Yandex => AppleName {
                         first_name: claims.first_name.clone(),
                         last_name: claims.last_name.clone(),
                     },
@@ -1047,6 +1119,11 @@ impl<'a> OauthOps<'a> {
         utm: Option<&str>,
         arrived: Arrived<'_>,
     ) -> ServiceResult<Result<Done, Refusal>> {
+        let resolved = match resolve_subject(tx, claims).await? {
+            Ok(resolved) => resolved,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        let claims = &resolved;
         let provider = claims.provider;
         let kind = provider.identity();
         lock_subject(tx, provider, &claims.sub).await?;
@@ -1080,6 +1157,22 @@ impl<'a> OauthOps<'a> {
                 client_id: client.id,
                 created: false,
             }));
+        }
+        if provider == Provider::Yandex
+            && let Some(address) = claims
+                .email
+                .as_deref()
+                .and_then(|e| normalize_identity(IdentityKind::Email, e).ok())
+            && tx
+                .clients()
+                .find_by_identity(IdentityKind::Email, &address)
+                .await?
+                .is_some()
+        {
+            return Ok(Err(Refusal::new(
+                "oauth.link_required",
+                "Почта этого Яндекса уже есть в другом аккаунте. Войдите в него прежним способом и привяжите Яндекс в разделе «Безопасность». Аккаунты не объединены, новый не создан.",
+            )));
         }
         let email = claims
             .verified_email()
@@ -1157,6 +1250,7 @@ impl<'a> OauthOps<'a> {
         let via = match provider {
             Provider::Google => Via::Google,
             Provider::Apple => Via::Apple,
+            Provider::Yandex => Via::Yandex,
         };
         signups::record(tx, admission, client.id, via).await?;
         if let Some(email) = &email {
@@ -1196,6 +1290,11 @@ impl<'a> OauthOps<'a> {
         name: &AppleName,
         now: DateTime<Utc>,
     ) -> ServiceResult<Result<Done, Refusal>> {
+        let resolved = match resolve_subject(tx, claims).await? {
+            Ok(resolved) => resolved,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        let claims = &resolved;
         let provider = claims.provider;
         let kind = provider.identity();
         let (Some(client_id), Some(session_id)) = (row.client_id.map(ClientId), row.session_id)
@@ -1488,6 +1587,7 @@ impl<'a> OauthOps<'a> {
             IdentityKind::Email => email_login,
             IdentityKind::Google => available.google,
             IdentityKind::Apple => available.apple,
+            IdentityKind::Yandex => available.yandex,
         };
         let methods = identities
             .iter()

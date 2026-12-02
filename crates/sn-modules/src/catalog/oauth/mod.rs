@@ -10,7 +10,8 @@ use sn_domain::client::IdentityKind;
 use sn_domain::module::ModuleId;
 use sn_domain::settings::SettingField;
 
-pub const NOT_CONFIGURED: &str = "Не заданы ключи Google или Apple: кнопок входа в кабинете нет";
+pub const NOT_CONFIGURED: &str =
+    "Не заданы ключи Google, Apple или Яндекс: кнопок входа в кабинете нет";
 pub const TEMPLATE_LINKED: &str = "oauth_linked";
 pub const TEMPLATE_UNLINKED: &str = "oauth_unlinked";
 pub const TEMPLATE_PASSWORD_ISSUED: &str = "password_issued";
@@ -25,15 +26,17 @@ const KEY_MAX: usize = 4000;
 pub enum Provider {
     Google,
     Apple,
+    Yandex,
 }
 
 impl Provider {
-    pub const ALL: [Provider; 2] = [Provider::Google, Provider::Apple];
+    pub const ALL: [Provider; 3] = [Provider::Google, Provider::Apple, Provider::Yandex];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Provider::Google => "google",
             Provider::Apple => "apple",
+            Provider::Yandex => "yandex",
         }
     }
 
@@ -41,6 +44,7 @@ impl Provider {
         match self {
             Provider::Google => "Google",
             Provider::Apple => "Apple",
+            Provider::Yandex => "Яндекс",
         }
     }
 
@@ -54,6 +58,7 @@ impl Provider {
         match self {
             Provider::Google => IdentityKind::Google,
             Provider::Apple => IdentityKind::Apple,
+            Provider::Yandex => IdentityKind::Yandex,
         }
     }
 
@@ -61,6 +66,7 @@ impl Provider {
         match kind {
             IdentityKind::Google => Some(Provider::Google),
             IdentityKind::Apple => Some(Provider::Apple),
+            IdentityKind::Yandex => Some(Provider::Yandex),
             IdentityKind::Telegram | IdentityKind::Email => None,
         }
     }
@@ -84,10 +90,17 @@ pub struct AppleSettings {
     pub private_key: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct YandexSettings {
+    pub client_id: String,
+    pub client_secret: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OauthSettings {
     pub google: Option<GoogleSettings>,
     pub apple: Option<AppleSettings>,
+    pub yandex: Option<YandexSettings>,
 }
 
 fn field<'a>(config: &'a ModuleConfig, key: &str) -> Option<&'a str> {
@@ -153,6 +166,7 @@ impl OauthSettings {
         Ok(OauthSettings {
             google: Self::google(config)?,
             apple: Self::apple(config)?,
+            yandex: Self::yandex(config)?,
         })
     }
 
@@ -211,15 +225,30 @@ impl OauthSettings {
         }))
     }
 
+    fn yandex(config: &ModuleConfig) -> Result<Option<YandexSettings>, String> {
+        match (
+            field(config, "yandex_client_id"),
+            field(config, "yandex_client_secret"),
+        ) {
+            (None, None) => Ok(None),
+            (Some(id), Some(secret)) => Ok(Some(YandexSettings {
+                client_id: plain(id, "Яндекс Client ID")?,
+                client_secret: plain(secret, "Яндекс Client secret")?,
+            })),
+            _ => Err("Яндекс: укажите и Client ID, и Client secret".into()),
+        }
+    }
+
     pub fn has(&self, provider: Provider) -> bool {
         match provider {
             Provider::Google => self.google.is_some(),
             Provider::Apple => self.apple.is_some(),
+            Provider::Yandex => self.yandex.is_some(),
         }
     }
 
     pub fn any(&self) -> bool {
-        self.google.is_some() || self.apple.is_some()
+        self.google.is_some() || self.apple.is_some() || self.yandex.is_some()
     }
 }
 
@@ -270,6 +299,18 @@ impl Module for OauthModule {
             )
             .optional()
             .large(),
+            SettingField::text(
+                "yandex_client_id",
+                "Яндекс: Client ID",
+                "oauth.yandex.ru → ваше приложение, поле ClientID",
+            )
+            .optional(),
+            SettingField::secret(
+                "yandex_client_secret",
+                "Яндекс: Client secret",
+                "Там же, поле Client secret",
+            )
+            .optional(),
         ]
     }
 

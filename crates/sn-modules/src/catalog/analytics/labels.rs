@@ -43,6 +43,7 @@ pub fn login(code: &str) -> &'static str {
         "email" => "Почта",
         "google" => "Google",
         "apple" => "Apple",
+        "yandex" => "Яндекс",
         _ => "Без входа",
     }
 }

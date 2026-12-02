@@ -2486,6 +2486,18 @@ a.cb-card[id] {
   flex: 0 0 auto;
 }
 
+.cb-oauth-yandex {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  color: #fc3f1d;
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1;
+}
+
 .cb-logins {
   gap: 6px;
 }

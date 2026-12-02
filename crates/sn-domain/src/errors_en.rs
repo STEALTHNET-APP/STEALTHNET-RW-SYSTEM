@@ -72,6 +72,9 @@ pub fn by_code(code: &str) -> Option<&'static str> {
         "oauth.email_taken" => {
             "This email already belongs to another account. Sign in to it the usual way and link this sign-in under Security."
         }
+        "oauth.link_required" => {
+            "The email of this Yandex account already belongs to another account. Sign in to it the usual way and link Yandex under Security. The accounts weren't merged and no new account was created."
+        }
         "oauth.other_account" => {
             "Another account of this kind is already linked to the account with this email. Sign in with it or the usual way."
         }
@@ -256,6 +259,7 @@ mod tests {
             "antibot.denied",
             "signup.limit",
             "signup.busy",
+            "oauth.link_required",
             "payment.error",
             "receipt.email_invalid",
             "support.closed",

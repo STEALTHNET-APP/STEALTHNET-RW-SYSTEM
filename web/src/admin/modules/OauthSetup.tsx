@@ -51,7 +51,7 @@ export function OauthSetup() {
       </h2>
       {https ? null : (
         <p className="md-oauth-warn">
-          Нужен адрес сайта с https: Google и Apple возвращают клиента только на него. Адрес задаётся на сервере командой{' '}
+          Нужен адрес сайта с https: Google, Apple и Яндекс возвращают клиента только на него. Адрес задаётся на сервере командой{' '}
           <code className="mono">stealthnet domain</code>, текущий виден в{' '}
           <Link className="link" to="/admin/settings/general">
             «Общих»
@@ -83,6 +83,18 @@ export function OauthSetup() {
           </li>
           <li>В Keys создайте ключ с Sign in with Apple и скачайте файл .p8 — его дают один раз. Key ID виден у ключа, Team ID — справа вверху страницы.</li>
           <li>Клиент может скрыть почту. Чтобы письма доходили, в Services → Sign in with Apple for Email Communication добавьте адрес отправителя из модуля «Почта».</li>
+        </ol>
+      </div>
+      <div className="md-oauth-part">
+        <h3>Яндекс</h3>
+        <ol>
+          <li>На oauth.yandex.ru создайте приложение с платформой «Веб-сервисы». В доступах отметьте логин, имя и фамилию (login:info) и адрес почты (login:email).</li>
+          <li>
+            В Redirect URI впишите адрес:
+            {https ? value(`${base}/api/client/auth/oauth/yandex/callback`) : null}
+          </li>
+          <li>Скопируйте ClientID и Client secret со страницы приложения в поля ниже.</li>
+          <li>Если переносите клиентов из панели, где уже был вход через Яндекс, возьмите её приложение: перенесённые связи будут работать.</li>
         </ol>
       </div>
       {error ? (

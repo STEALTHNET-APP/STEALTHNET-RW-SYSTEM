@@ -207,12 +207,12 @@ pub const ACTIONS: &[ActionLabel] = &[
     ),
     a(
         "client.oauth_login",
-        "Вход через Google или Apple",
+        "Вход через Google, Apple или Яндекс",
         Area::Clients,
     ),
     a(
         "client.oauth_registered",
-        "Регистрация через Google или Apple",
+        "Регистрация через Google, Apple или Яндекс",
         Area::Clients,
     ),
     a(
@@ -232,18 +232,23 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Clients,
     ),
     a(
+        "client.yandex_identity_imported",
+        "Перенесена связь с Яндексом из прежней панели",
+        Area::Clients,
+    ),
+    a(
         "client.oauth_linked",
-        "Привязан вход через Google или Apple",
+        "Привязан вход через Google, Apple или Яндекс",
         Area::Clients,
     ),
     a(
         "client.oauth_unlinked",
-        "Отвязан вход через Google или Apple",
+        "Отвязан вход через Google, Apple или Яндекс",
         Area::Clients,
     ),
     a(
         "client.oauth_unlinked_on_confirm",
-        "Вход через Google или Apple отвязан при подтверждении почты",
+        "Вход через Google, Apple или Яндекс отвязан при подтверждении почты",
         Area::Clients,
     ),
     a(

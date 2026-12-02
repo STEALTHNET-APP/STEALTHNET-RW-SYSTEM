@@ -10,7 +10,8 @@ import { Card, useCabinet } from './CabinetApp';
 import { aboutEmail, closedText, doneText, sixDigits, unconfirmedText, useEmailChange, withoutCodeText } from './email';
 import type { TwoFactor } from './model';
 import { TelegramLink } from './TelegramLink';
-import { finishOauth, leaveFor, PROVIDER_TITLE, ProviderMark, returnedProvider, type OauthProvider } from './oauth';
+import { finishOauth, leaveFor, PROVIDER_TITLE, providerTitle, ProviderMark, returnedProvider, type OauthProvider } from './oauth';
+import { providerOf } from './oauthProviders';
 
 type Setup = { secret: string; uri: string };
 
@@ -493,14 +494,14 @@ function PasswordCard() {
   );
 }
 
-type LoginKind = 'telegram' | 'email' | 'google' | 'apple';
+type LoginKind = 'telegram' | 'email' | OauthProvider;
 type LoginMethod = { kind: LoginKind; account: string; linked_at: string; removable: boolean };
 type Logins = { methods: LoginMethod[]; can_link: OauthProvider[]; can_link_telegram?: boolean };
 
-const KIND_TITLE: Record<LoginKind, string> = { telegram: 'Telegram', email: msg('Почта'), google: 'Google', apple: 'Apple' };
+const KIND_TITLE: Record<LoginKind, string> = { telegram: 'Telegram', email: msg('Почта'), ...PROVIDER_TITLE };
 
 function isProvider(kind: LoginKind): kind is OauthProvider {
-  return kind === 'google' || kind === 'apple';
+  return providerOf(kind) !== null;
 }
 
 function KindMark({ kind }: { kind: LoginKind }) {
@@ -539,7 +540,7 @@ function LoginsCard() {
       .then(
         (res) => {
           if (res.status === 'linked') {
-            setNotice(t('Вход через {provider} привязан. Теперь им можно входить в кабинет.', { provider: PROVIDER_TITLE[res.provider] }));
+            setNotice(t('Вход через {provider} привязан. Теперь им можно входить в кабинет.', { provider: providerTitle(res.provider) }));
           }
         },
         (err) => setError(failText(err, t('Привязка не завершилась, попробуйте ещё раз'))),
@@ -569,7 +570,7 @@ function LoginsCard() {
     try {
       setData(await api<Logins>(`/api/client/security/logins/${provider}`, { method: 'DELETE' }));
       setAsk(null);
-      setNotice(t('Вход через {provider} отвязан.', { provider: PROVIDER_TITLE[provider] }));
+      setNotice(t('Вход через {provider} отвязан.', { provider: providerTitle(provider) }));
     } catch (err) {
       setError(failText(err, t('Не получилось отвязать')));
     } finally {
@@ -621,8 +622,8 @@ function LoginsCard() {
           {ask === m.kind ? (
             <div className="cb-ask">
               <p>
-                <strong>{t('Отвязать вход через {provider}?', { provider: PROVIDER_TITLE[ask] })}</strong>{' '}
-                {t('Входить через этот аккаунт {provider} больше не получится. Привязать его можно снова.', { provider: PROVIDER_TITLE[ask] })}
+                <strong>{t('Отвязать вход через {provider}?', { provider: providerTitle(ask) })}</strong>{' '}
+                {t('Входить через этот аккаунт {provider} больше не получится. Привязать его можно снова.', { provider: providerTitle(ask) })}
               </p>
               <span className="cb-ask-btns">
                 <button type="button" className="cb-main sm" onClick={() => void unlink(ask)} disabled={busy}>
@@ -641,7 +642,7 @@ function LoginsCard() {
           {data.can_link.map((p) => (
             <button key={p} type="button" className="cb-second cb-oauth-btn" onClick={() => void link(p)} disabled={busy}>
               <ProviderMark provider={p} />
-              {t('Привязать {provider}', { provider: PROVIDER_TITLE[p] })}
+              {t('Привязать {provider}', { provider: providerTitle(p) })}
             </button>
           ))}
         </span>

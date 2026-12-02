@@ -153,7 +153,12 @@ fn masked_account(identities: &[Identity]) -> String {
     let provider = || {
         identities
             .iter()
-            .find(|i| matches!(i.kind, IdentityKind::Google | IdentityKind::Apple))
+            .find(|i| {
+                matches!(
+                    i.kind,
+                    IdentityKind::Google | IdentityKind::Apple | IdentityKind::Yandex
+                )
+            })
             .map(|i| {
                 let title = account_title(i);
                 if title.contains('@') {
