@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sn_domain::bot_content::{self as catalog, ButtonStyle, Content, ContentConfig};
 use sn_domain::bot_layout::{
-    self as layout, AppSection, Audience, MenuFacts, MenuMode, ROW_MAX, Rows, Screen,
-    SubscriptionFacts,
+    self as layout, AppSection, Audience, LINK_URL_MAX, LINKS_MAX, LinkButton, MenuFacts, MenuMode,
+    ROW_MAX, Rows, Screen, SubscriptionFacts,
 };
 use sn_domain::client::Locale;
 use sn_domain::ids::AdminId;
@@ -312,6 +312,7 @@ pub struct ScreenView {
     pub packed: Option<usize>,
     pub states: Vec<ClientState>,
     pub slots: Vec<SlotView>,
+    pub links: Vec<LinkButton>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -320,6 +321,9 @@ pub struct LayoutView {
     pub menu_mode: MenuMode,
     pub web_off: Option<&'static str>,
     pub row_max: usize,
+    pub links_max: usize,
+    pub link_text_max: usize,
+    pub link_url_max: usize,
     pub english: bool,
     pub balance: bool,
     pub brand: String,
@@ -335,6 +339,8 @@ pub struct LayoutUpdate {
     pub hidden: BTreeMap<String, bool>,
     #[serde(default)]
     pub menu_mode: Option<MenuMode>,
+    #[serde(default)]
+    pub links: Option<Vec<LinkButton>>,
 }
 
 const PREVIEW_TEXTS: [&str; 20] = [
@@ -381,6 +387,13 @@ fn shown_in(screen: Screen, install: &Install, key: &str) -> Vec<ClientState> {
     }
 }
 
+fn states_of(screen: Screen) -> Vec<ClientState> {
+    match screen {
+        Screen::Menu => vec![ClientState::New, ClientState::Active, ClientState::Ended],
+        Screen::Subscription => vec![ClientState::Active, ClientState::Ended],
+    }
+}
+
 fn screen_view(
     screen: Screen,
     content: &Content,
@@ -390,21 +403,20 @@ fn screen_view(
 ) -> ScreenView {
     let config = content.config();
     let custom = config.layouts.get(screen.as_str());
-    let standard = screen.standard(content.menu_columns());
+    let own = layout::link_keys(&config.links, screen);
+    let standard = layout::standard_with(screen, content.menu_columns(), &own);
     ScreenView {
         key: screen,
         title: screen.title(),
         rows: match custom {
-            Some(rows) => layout::normalize(screen, rows),
+            Some(rows) => layout::normalize(screen, rows, &own),
             None => standard.clone(),
         },
         custom: custom.is_some(),
         packed: (custom.is_none() && screen == Screen::Menu).then(|| content.menu_columns()),
         standard,
-        states: match screen {
-            Screen::Menu => vec![ClientState::New, ClientState::Active, ClientState::Ended],
-            Screen::Subscription => vec![ClientState::Active, ClientState::Ended],
-        },
+        states: states_of(screen),
+        links: content.links(screen).cloned().collect(),
         slots: screen
             .slots()
             .iter()
@@ -473,6 +485,9 @@ impl<'a> BotLayoutOps<'a> {
             menu_mode: content.menu_mode(),
             web_off: miniapp_off(self.services),
             row_max: ROW_MAX,
+            links_max: LINKS_MAX,
+            link_text_max: catalog::BUTTON_MAX,
+            link_url_max: LINK_URL_MAX,
             english: install.english,
             balance: install.balance,
             brand: self.services.settings().brand_name.clone(),
@@ -490,11 +505,32 @@ impl<'a> BotLayoutOps<'a> {
     pub async fn update(&self, update: &LayoutUpdate, admin: AdminId) -> ServiceResult<LayoutView> {
         let current = self.services.bot_content().content.config().clone();
         let mut next = current.clone();
+        let mut added = Vec::new();
+        let mut changed = Vec::new();
+        let mut removed = Vec::new();
+        if let Some(links) = &update.links {
+            let links = layout::clean_links(links).map_err(invalid)?;
+            for link in &links {
+                match current.links.iter().find(|old| old.key == link.key) {
+                    None => added.push(link.text.clone()),
+                    Some(old) if old != link => changed.push(link.text.clone()),
+                    Some(_) => {}
+                }
+            }
+            for old in &current.links {
+                if !links.iter().any(|link| link.key == old.key) {
+                    removed.push(old.text.clone());
+                }
+            }
+            next.links = links;
+        }
         let mut screens = Vec::new();
         let mut reset = Vec::new();
+        let mut touched = Vec::new();
         for (raw, rows) in &update.layouts {
             let screen = Screen::parse(raw)
                 .ok_or_else(|| invalid(format!("Экрана {raw} нет в раскладке бота")))?;
+            touched.push(screen);
             match rows {
                 None => {
                     if next.layouts.remove(screen.as_str()).is_some() {
@@ -502,12 +538,25 @@ impl<'a> BotLayoutOps<'a> {
                     }
                 }
                 Some(rows) => {
-                    let clean =
-                        layout::clean(screen, rows).map_err(|p| invalid(p.message(screen)))?;
+                    let own = layout::link_keys(&next.links, screen);
+                    let clean = layout::clean(screen, rows, &own)
+                        .map_err(|p| invalid(p.message(screen)))?;
                     if next.layouts.get(screen.as_str()) != Some(&clean) {
                         screens.push(screen.as_str());
                     }
                     next.layouts.insert(screen.as_str().to_string(), clean);
+                }
+            }
+        }
+        if next.links != current.links {
+            for screen in Screen::ALL {
+                if touched.contains(&screen) {
+                    continue;
+                }
+                let own = layout::link_keys(&next.links, screen);
+                if let Some(saved) = next.layouts.get(screen.as_str()) {
+                    let fresh = layout::normalize(screen, saved, &own);
+                    next.layouts.insert(screen.as_str().to_string(), fresh);
                 }
             }
         }
@@ -557,6 +606,15 @@ impl<'a> BotLayoutOps<'a> {
         });
         if let Some(mode) = mode {
             details["menu_mode"] = json!(mode);
+        }
+        for (field, texts) in [
+            ("links_added", &added),
+            ("links_changed", &changed),
+            ("links_removed", &removed),
+        ] {
+            if !texts.is_empty() {
+                details[field] = json!(texts);
+            }
         }
         let mut tx = self.services.store().begin().await?;
         tx.settings()

@@ -23,6 +23,18 @@ export type Slot = {
   web: string | null;
   web_note: string | null;
   shown: ClientState[];
+  own?: boolean;
+  url?: string;
+};
+
+export type LinkButton = {
+  key: string;
+  screen: ScreenKey;
+  text: string;
+  text_en: string;
+  url: string;
+  style: Style | null;
+  hidden: boolean;
 };
 
 export type ScreenView = {
@@ -34,6 +46,7 @@ export type ScreenView = {
   packed: number | null;
   states: ClientState[];
   slots: Slot[];
+  links: LinkButton[];
 };
 
 export type LayoutView = {
@@ -41,6 +54,9 @@ export type LayoutView = {
   menu_mode: MenuMode;
   web_off: string | null;
   row_max: number;
+  links_max: number;
+  link_text_max: number;
+  link_url_max: number;
   english: boolean;
   balance: boolean;
   brand: string;
@@ -103,6 +119,109 @@ export const MENU_MODES: Array<{ mode: MenuMode; label: string; text: string }> 
     text: 'Кнопки главного меню открывают свои разделы мини-приложения: «Купить» — тарифы, «Баланс» — пополнение, «Пригласить друга» — профиль. Кнопки, у которых в мини-приложении нет раздела, работают в чате, как раньше.',
   },
 ];
+
+export const LINK_PREFIX = 'link.';
+
+export const LINK_STYLES: Array<{ value: Style | null; label: string }> = [
+  { value: null, label: 'Обычная' },
+  { value: 'primary', label: 'Синяя' },
+  { value: 'success', label: 'Зелёная' },
+  { value: 'danger', label: 'Красная' },
+];
+
+export function newLinkKey(taken: string[], random: () => number = Math.random): string {
+  for (;;) {
+    const key = `${LINK_PREFIX}${Math.floor(random() * 36 ** 8)
+      .toString(36)
+      .padStart(8, '0')}`;
+    if (!taken.includes(key)) {
+      return key;
+    }
+  }
+}
+
+export function blankLink(key: string, screen: ScreenKey): LinkButton {
+  return { key, screen, text: '', text_en: '', url: '', style: null, hidden: false };
+}
+
+export function filledView(view: LayoutView): LayoutView {
+  return {
+    ...view,
+    screens: view.screens.map((screen) => ({
+      ...screen,
+      links: (screen.links ?? []).map((link) => ({ ...blankLink(link.key, link.screen), ...link })),
+    })),
+  };
+}
+
+export function linkSlot(link: LinkButton, states: ClientState[]): Slot {
+  const text = link.text.trim() || 'Новая кнопка';
+  return {
+    key: link.key,
+    label: 'Своя кнопка',
+    text,
+    text_en: link.text_en.trim() || text,
+    audience: 'all',
+    when: 'Всегда',
+    off: null,
+    hidden: link.hidden,
+    hideable: true,
+    style: link.style,
+    emoji: false,
+    kind: 'link',
+    web: null,
+    web_note: null,
+    shown: states,
+    own: true,
+    url: link.url.trim(),
+  };
+}
+
+export function withLinks(screen: ScreenView, links: LinkButton[]): ScreenView {
+  const own = links.filter((link) => link.screen === screen.key);
+  return { ...screen, slots: [...screen.slots, ...own.map((link) => linkSlot(link, screen.states))], links: own };
+}
+
+const URL_START = /^(https:\/\/|tg:\/\/|t\.me\/|@)/i;
+
+export function linkProblem(link: LinkButton, textMax: number): string | null {
+  const text = link.text.trim();
+  if (!text) {
+    return 'Напишите надпись на кнопке';
+  }
+  if ([...text].length > textMax || [...link.text_en.trim()].length > textMax) {
+    return `Надпись не длиннее ${textMax} символов`;
+  }
+  const url = link.url.trim();
+  if (!url) {
+    return 'Укажите ссылку';
+  }
+  if (!URL_START.test(url) || /\s/.test(url)) {
+    return 'Нужна ссылка https://… или tg://…, подойдут и t.me/… и @канал';
+  }
+  return null;
+}
+
+export function sameLinks(a: LinkButton[], b: LinkButton[]): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+export function linkChanges(before: LinkButton[], after: LinkButton[]): number {
+  const keys = new Set([...before, ...after].map((link) => link.key));
+  let count = 0;
+  for (const key of keys) {
+    const was = before.find((link) => link.key === key);
+    const now = after.find((link) => link.key === key);
+    if (!was || !now || JSON.stringify(was) !== JSON.stringify(now)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+export function removeKey(rows: Rows, key: string): Rows {
+  return rows.map((row) => row.filter((k) => k !== key)).filter((row) => row.length > 0);
+}
 
 export function webOn(view: LayoutView, mode: MenuMode): boolean {
   return mode === 'web' && view.web_off === null;

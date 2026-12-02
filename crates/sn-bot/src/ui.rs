@@ -1,4 +1,5 @@
 use crate::telegram::{Button, Keyboard, WebApp};
+use sn_domain::bot_layout::Screen as LayoutScreen;
 use sn_modules::catalog::{gifts, options, promo, referral};
 use sn_services::bot_content::BotContent;
 use sn_services::bot_layout::Install;
@@ -47,6 +48,20 @@ pub fn copy(content: &BotContent, key: &str, value: &str) -> Option<Button> {
 pub fn web_app(content: &BotContent, key: &str, url: impl Into<String>) -> Option<Button> {
     let label = content.content.button(key, &[])?;
     Some(Button::web_app(label.text, url).look(label.emoji_id, label.style.map(|s| s.as_str())))
+}
+
+pub fn links(content: &BotContent, screen: LayoutScreen) -> Vec<(&str, Button)> {
+    let locale = content.content.locale();
+    content
+        .content
+        .links(screen)
+        .filter(|link| !link.hidden)
+        .map(|link| {
+            let button = Button::url(link.label(locale), &link.url)
+                .look(None, link.style.map(|s| s.as_str()));
+            (link.key.as_str(), button)
+        })
+        .collect()
 }
 
 pub fn menu(content: &BotContent) -> Option<Button> {

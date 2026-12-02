@@ -497,3 +497,73 @@ async fn порядок_кнопок_бота_правится_из_админк
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn свои_кнопки_меню_бота_правятся_из_админки() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let support = h.admin("support@example.com", AdminRole::Support).await;
+    let site = json!({
+        "key": "link.site", "screen": "menu", "text": "Наш сайт", "text_en": "Our site",
+        "url": "t.me/stealth_news", "style": "success"
+    });
+    let (status, _) = h
+        .write(
+            Method::PUT,
+            "/api/admin/bot/layout",
+            &support,
+            json!({ "links": [site.clone()] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, saved) = h
+        .write(
+            Method::PUT,
+            "/api/admin/bot/layout",
+            &owner,
+            json!({
+                "links": [site],
+                "layouts": { "menu": [["link.site", "menu.btn.support"]] }
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["links_max"], 8);
+    let menu = &saved["screens"][0];
+    assert_eq!(menu["rows"][0], json!(["link.site", "menu.btn.support"]));
+    assert_eq!(menu["links"][0]["url"], "https://t.me/stealth_news");
+    assert_eq!(menu["links"][0]["text_en"], "Our site");
+    assert_eq!(saved["screens"][1]["links"], json!([]));
+    let (_, again) = h.get("/api/admin/bot/layout", &owner).await;
+    assert_eq!(again["screens"][0]["links"], menu["links"]);
+
+    let (status, refused) = h
+        .write(
+            Method::PUT,
+            "/api/admin/bot/layout",
+            &owner,
+            json!({ "links": [{
+                "key": "link.bad", "screen": "menu", "text": "Сайт", "url": "javascript:alert(1)"
+            }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert_eq!(refused["error"]["code"], "bot_layout.invalid");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Кнопка «Сайт»"),
+        "{refused}"
+    );
+    let (status, _) = h
+        .write(
+            Method::PUT,
+            "/api/admin/bot/layout",
+            &owner,
+            json!({ "links": [{ "key": "link.x", "screen": "chat", "text": "Сайт", "url": "https://example.com" }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}

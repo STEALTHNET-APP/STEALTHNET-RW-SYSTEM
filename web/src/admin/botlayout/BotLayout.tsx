@@ -13,6 +13,8 @@ import {
   gapTarget,
   keyboardFor,
   kindIn,
+  LINK_STYLES,
+  linkProblem,
   MENU_MODES,
   messageFor,
   moveTarget,
@@ -27,12 +29,15 @@ import {
   type ClientState,
   type Draft,
   type Lang,
+  type LayoutView,
+  type LinkButton,
   type Move,
   type ScreenKey,
   type ScreenView,
   type Slot,
   type Target,
   webOn,
+  withLinks,
 } from './model';
 import { labelOf, TgPreview } from './TgPreview';
 import { useLayoutEditor } from './useLayoutEditor';
@@ -60,6 +65,60 @@ const SPREAD = [
 function allKeys(screen: ScreenView, draft: Draft): Slot[][] {
   const present: Array<[string, Slot]> = screen.slots.map((slot) => [slot.key, slot]);
   return draft.custom || screen.packed === null ? arrange(draft.rows, present) : pack(present, screen.packed);
+}
+
+function LinkFields({ link, view, english, onChange }: { link: LinkButton; view: LayoutView; english: boolean; onChange: (patch: Partial<Pick<LinkButton, 'text' | 'text_en' | 'url' | 'style'>>) => void }) {
+  const problem = linkProblem(link, view.link_text_max);
+  return (
+    <div className="kb-own">
+      <label className="kb-field">
+        <span className="cap">Надпись</span>
+        <input
+          className="field"
+          value={link.text}
+          maxLength={view.link_text_max}
+          placeholder="Например, Наш сайт"
+          autoFocus={link.text === '' && link.url === ''}
+          onChange={(e) => onChange({ text: e.target.value })}
+        />
+      </label>
+      {english ? (
+        <label className="kb-field">
+          <span className="cap">Надпись на английском</span>
+          <input
+            className="field"
+            value={link.text_en}
+            maxLength={view.link_text_max}
+            placeholder={link.text.trim() ? `Пусто — «${link.text.trim()}»` : 'Пусто — как по-русски'}
+            onChange={(e) => onChange({ text_en: e.target.value })}
+          />
+        </label>
+      ) : null}
+      <label className="kb-field">
+        <span className="cap">Ссылка</span>
+        <input
+          className="field mono"
+          value={link.url}
+          inputMode="url"
+          maxLength={view.link_url_max}
+          placeholder="https://… или tg://proxy?…"
+          onChange={(e) => onChange({ url: e.target.value })}
+        />
+        <span className="cap">Сайт, канал, прокси Telegram или документ. Подойдут и t.me/… и @канал</span>
+      </label>
+      <div className="kb-field">
+        <span className="cap">Цвет</span>
+        <span className="segs" role="group" aria-label="Цвет кнопки">
+          {LINK_STYLES.map((style) => (
+            <button key={style.label} type="button" aria-pressed={link.style === style.value} onClick={() => onChange({ style: style.value })}>
+              {style.label}
+            </button>
+          ))}
+        </span>
+      </div>
+      {problem && (link.text.trim() || link.url.trim()) ? <span className="err">{problem}</span> : null}
+    </div>
+  );
 }
 
 function hiddenWhy(slot: Slot, hidden: boolean, state: ClientState): string {
@@ -93,7 +152,8 @@ export function SettingsBotLayout() {
   const sheet = useRef<HTMLDivElement>(null);
 
   const { view, drafts } = editor;
-  const screen = view?.screens.find((s) => s.key === screenKey) ?? null;
+  const saved = view?.screens.find((s) => s.key === screenKey) ?? null;
+  const screen = saved ? withLinks(saved, editor.links) : null;
   const draft = drafts?.[screenKey] ?? null;
 
   useEffect(() => {
@@ -156,7 +216,17 @@ export function SettingsBotLayout() {
     draft.custom !== screen.custom ||
     !sameRows(draft.rows, screen.rows) ||
     editor.modeChanged ||
+    JSON.stringify(screen.links) !== JSON.stringify(saved?.links ?? []) ||
     screen.slots.some((slot) => editor.hidden[slot.key] !== undefined && editor.hidden[slot.key] !== slot.hidden);
+  const pickLink = pick?.own ? (editor.links.find((link) => link.key === pick.key) ?? null) : null;
+  const canAdd = screen.links.length < view.links_max;
+  const addOwn = () => {
+    const key = editor.addLink(screenKey);
+    if (key) {
+      setSelected(key);
+      setSaid(`Своя кнопка добавлена в конец экрана «${screen.title}»`);
+    }
+  };
   const standardNow = !draft.custom && sameRows(draft.rows, screen.standard);
   const text = messageFor(view, screenKey, mode === 'all' ? 'active' : mode, shownLang);
 
@@ -271,7 +341,72 @@ export function SettingsBotLayout() {
   const partial = (slot: Slot) => mode === 'all' && slot.shown.length > 0 && slot.shown.length < screen.states.length;
   const faded = (slot: Slot) => mode === 'all' && (slot.shown.length === 0 || isHidden(slot));
 
-  const card = pick ? (
+  const moves = (slot: Slot) =>
+    pickShown ? (
+      <div className="kb-moves" role="group" aria-label={`Переставить «${labelOf(slot, shownLang)}»`}>
+        {MOVES.map((item) => (
+          <button
+            key={item.move}
+            type="button"
+            className={item.move === 'own' ? 'b40 hov wide' : 'b40 hov'}
+            disabled={!can(item.move)}
+            onClick={() => move(slot.key, item.move)}
+          >
+            {item.icon && !item.after ? <Icon name={item.icon} size={18} /> : null}
+            {item.label}
+            {item.icon && item.after ? <Icon name={item.icon} size={18} /> : null}
+          </button>
+        ))}
+      </div>
+    ) : (
+      <button type="button" className="b40 hov kb-all" onClick={() => setMode('all')}>
+        Показать среди всех кнопок
+      </button>
+    );
+
+  const ownCard =
+    pick && pickLink ? (
+      <>
+        <div className="kb-card-head">
+          <span className="cap kb-kind">Своя кнопка</span>
+          <span className="kb-card-title">
+            <strong>{labelOf(pick, shownLang)}</strong>
+            {phone ? (
+              <button type="button" className="bt-reset hov" onClick={() => setSelected(null)}>
+                Готово
+              </button>
+            ) : null}
+          </span>
+          <span className="cap">{pickShown ? placeText(shownKeys, pick.key) : 'Этому клиенту не видна'}</span>
+        </div>
+        <LinkFields key={pickLink.key} link={pickLink} view={view} english={english} onChange={(patch) => editor.changeLink(pickLink.key, patch)} />
+        {moves(pick)}
+        <label className="kb-show">
+          <Switch
+            on={!pickLink.hidden}
+            onToggle={() => editor.changeLink(pickLink.key, { hidden: !pickLink.hidden })}
+            label={`Показывать кнопку «${pick.text}» в боте`}
+          />
+          <span>Показывать в боте</span>
+        </label>
+        <div className="kb-when">
+          <span className="cap">Что открывает</span>
+          <span>Ссылку, в обоих режимах меню</span>
+        </div>
+        <button
+          type="button"
+          className="bt-reset hov kb-remove"
+          onClick={() => {
+            editor.removeLink(pickLink.key);
+            setSelected(null);
+          }}
+        >
+          Удалить кнопку
+        </button>
+      </>
+    ) : null;
+
+  const card = ownCard ?? (pick ? (
     <>
       <div className="kb-card-head">
         <span className="cap kb-kind">Кнопка</span>
@@ -285,27 +420,7 @@ export function SettingsBotLayout() {
         </span>
         <span className="cap">{pickShown ? placeText(shownKeys, pick.key) : 'Этому клиенту не видна'}</span>
       </div>
-      {pickShown ? (
-        <div className="kb-moves" role="group" aria-label={`Переставить «${labelOf(pick, shownLang)}»`}>
-          {MOVES.map((item) => (
-            <button
-              key={item.move}
-              type="button"
-              className={item.move === 'own' ? 'b40 hov wide' : 'b40 hov'}
-              disabled={!can(item.move)}
-              onClick={() => move(pick.key, item.move)}
-            >
-              {item.icon && !item.after ? <Icon name={item.icon} size={18} /> : null}
-              {item.label}
-              {item.icon && item.after ? <Icon name={item.icon} size={18} /> : null}
-            </button>
-          ))}
-        </div>
-      ) : (
-        <button type="button" className="b40 hov kb-all" onClick={() => setMode('all')}>
-          Показать среди всех кнопок
-        </button>
-      )}
+      {moves(pick)}
       {pick.hideable ? (
         <label className="kb-show">
           <Switch on={!isHidden(pick)} onToggle={() => editor.toggleHidden(pick.key, !isHidden(pick))} label={`Показывать кнопку «${pick.text}» в боте`} />
@@ -336,7 +451,7 @@ export function SettingsBotLayout() {
         ? 'Нажмите кнопку в предпросмотре, чтобы переставить её, вынести в отдельный ряд или скрыть.'
         : 'Нажмите кнопку в предпросмотре, чтобы переставить её стрелками, вынести в отдельный ряд или скрыть. Нажатую кнопку двигают и клавишами со стрелками.'}
     </p>
-  );
+  ));
 
   const dirty = editor.unsaved > 0;
 
@@ -442,6 +557,16 @@ export function SettingsBotLayout() {
                 {gap(index + 1)}
               </>
             )}
+            after={
+              canAdd ? (
+                <button type="button" className="kb-add" onClick={addOwn}>
+                  <Icon name="plus" size={16} />
+                  Своя кнопка-ссылка
+                </button>
+              ) : (
+                <span className="tg-empty">На экране уже {view.links_max} своих кнопок</span>
+              )
+            }
           />
           {mode === 'all' ? (
             <div className="kb-legend">

@@ -1200,6 +1200,7 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
                 .into_iter()
                 .collect()
         })
+        .chain(ui::links(c, LayoutScreen::Menu))
         .collect();
     let rows = if c.content.has_own_layout(LayoutScreen::Menu) {
         arrange(&c.content.layout(LayoutScreen::Menu), present)

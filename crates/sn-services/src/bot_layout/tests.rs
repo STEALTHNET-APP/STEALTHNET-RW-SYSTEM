@@ -41,6 +41,7 @@ fn update(screen: &str, layout: Option<Rows>) -> LayoutUpdate {
         layouts: BTreeMap::from([(screen.to_string(), layout)]),
         hidden: BTreeMap::new(),
         menu_mode: None,
+        links: None,
     }
 }
 
@@ -213,6 +214,7 @@ async fn кнопку_можно_скрыть_и_вернуть_из_раскл�
         layouts: BTreeMap::new(),
         hidden: BTreeMap::from([("menu.btn.support".to_string(), true)]),
         menu_mode: None,
+        links: None,
     };
     let view = ops.update(&hide, admin).await.unwrap();
     let support = screen(&view, Screen::Menu)
@@ -233,6 +235,7 @@ async fn кнопку_можно_скрыть_и_вернуть_из_раскл�
         layouts: BTreeMap::new(),
         hidden: BTreeMap::from([("menu.btn.support".to_string(), false)]),
         menu_mode: None,
+        links: None,
     };
     ops.update(&show, admin).await.unwrap();
     assert!(
@@ -247,6 +250,7 @@ async fn кнопку_можно_скрыть_и_вернуть_из_раскл�
         layouts: BTreeMap::new(),
         hidden: BTreeMap::from([("sub.btn.extend".to_string(), true)]),
         menu_mode: None,
+        links: None,
     };
     assert_eq!(
         ops.update(&fixed, admin).await.unwrap_err().code(),
@@ -666,5 +670,195 @@ async fn тексты_и_кнопки_не_стирают_раскладку() {
         services.bot_content().content.layout(Screen::Menu)[0],
         wanted[0]
     );
+    db.cleanup().await;
+}
+
+fn own(key: &str, screen: Screen, text: &str, url: &str) -> LinkButton {
+    LinkButton {
+        key: key.into(),
+        screen,
+        text: text.into(),
+        text_en: String::new(),
+        url: url.into(),
+        style: None,
+        hidden: false,
+    }
+}
+
+fn with_links(links: Vec<LinkButton>, layouts: &[(&str, Rows)]) -> LayoutUpdate {
+    LayoutUpdate {
+        layouts: layouts
+            .iter()
+            .map(|(screen, rows)| (screen.to_string(), Some(rows.clone())))
+            .collect(),
+        links: Some(links),
+        ..LayoutUpdate::default()
+    }
+}
+
+#[tokio::test]
+async fn свои_кнопки_добавляются_правятся_и_удаляются_с_записью_в_журнал() {
+    let Some((db, services, admin)) = setup().await else {
+        return;
+    };
+    let ops = services.bot_layout();
+    let fresh = ops.view().await.unwrap();
+    assert_eq!(fresh.links_max, 8);
+    assert_eq!(fresh.link_text_max, 64);
+    assert!(fresh.screens.iter().all(|s| s.links.is_empty()));
+
+    let mut site = own(
+        "link.site",
+        Screen::Menu,
+        " Наш  сайт ",
+        "t.me/stealth_news",
+    );
+    site.text_en = "Our site".into();
+    let proxy = own(
+        "link.proxy",
+        Screen::Menu,
+        "Прокси Telegram",
+        "tg://proxy?server=1.2.3.4&port=443&secret=dd00ff",
+    );
+    let help = own(
+        "link.help",
+        Screen::Subscription,
+        "Инструкция",
+        "https://vpn.example.com/help",
+    );
+    let menu = rows(&[&["link.site", "menu.btn.support"], &["menu.btn.app"]]);
+    let view = ops
+        .update(
+            &with_links(vec![site, proxy.clone(), help.clone()], &[("menu", menu)]),
+            admin,
+        )
+        .await
+        .unwrap();
+    let main = screen(&view, Screen::Menu);
+    assert!(main.custom);
+    assert_eq!(main.rows[0], vec!["link.site", "menu.btn.support"]);
+    assert_eq!(main.rows.last(), Some(&vec!["link.proxy".to_string()]));
+    assert_eq!(main.links.len(), 2);
+    assert_eq!(main.links[0].text, "Наш сайт");
+    assert_eq!(main.links[0].url, "https://t.me/stealth_news");
+    let sub = screen(&view, Screen::Subscription);
+    assert!(!sub.custom);
+    assert_eq!(sub.links, vec![help.clone()]);
+    assert_eq!(sub.rows.last(), Some(&vec!["link.help".to_string()]));
+    assert_eq!(sub.standard.last(), Some(&vec!["link.help".to_string()]));
+    let (action, details) = last_audit(&services).await;
+    assert_eq!(action, "settings.bot_layout");
+    assert_eq!(
+        details["links_added"],
+        json!(["Наш сайт", "Прокси Telegram", "Инструкция"])
+    );
+    assert!(details.get("links_removed").is_none(), "{details}");
+    assert_eq!(details["screens"], json!(["menu"]));
+
+    let mut renamed = screen(&view, Screen::Menu).links[0].clone();
+    renamed.text = "Сайт".into();
+    let mut hidden = proxy.clone();
+    hidden.hidden = true;
+    ops.update(&with_links(vec![renamed, hidden, help.clone()], &[]), admin)
+        .await
+        .unwrap();
+    let (_, details) = last_audit(&services).await;
+    assert_eq!(details["links_changed"], json!(["Сайт", "Прокси Telegram"]));
+    assert!(details.get("links_added").is_none(), "{details}");
+
+    let view = ops
+        .update(&with_links(vec![help.clone()], &[]), admin)
+        .await
+        .unwrap();
+    let (_, details) = last_audit(&services).await;
+    assert_eq!(details["links_removed"], json!(["Сайт", "Прокси Telegram"]));
+    let main = screen(&view, Screen::Menu);
+    assert!(main.links.is_empty());
+    assert!(
+        !main
+            .rows
+            .concat()
+            .iter()
+            .any(|key| key.starts_with("link."))
+    );
+    let stored = services.bot_content().content.layout(Screen::Menu);
+    assert_eq!(stored[0], vec!["menu.btn.support"]);
+    assert!(!stored.concat().iter().any(|key| key.starts_with("link.")));
+
+    let refused = |link: LinkButton| with_links(vec![link], &[]);
+    for (wrong, why) in [
+        (
+            refused(own("link.x", Screen::Menu, "Сайт", "http://example.com")),
+            "Кнопка «Сайт»: нужна ссылка https://",
+        ),
+        (
+            refused(own("link.x", Screen::Menu, "", "https://example.com")),
+            "нет надписи",
+        ),
+        (
+            refused(own(
+                "menu.btn.buy",
+                Screen::Menu,
+                "Сайт",
+                "https://example.com",
+            )),
+            "неверный ключ",
+        ),
+        (
+            with_links(
+                (0..9)
+                    .map(|n| {
+                        own(
+                            &format!("link.n{n}"),
+                            Screen::Menu,
+                            "Ссылка",
+                            "https://example.com",
+                        )
+                    })
+                    .collect(),
+                &[],
+            ),
+            "не больше 8 своих кнопок",
+        ),
+        (
+            with_links(
+                vec![help.clone()],
+                &[("menu", rows(&[&["link.help", "menu.btn.support"]]))],
+            ),
+            "нет кнопки link.help",
+        ),
+    ] {
+        let err = ops.update(&wrong, admin).await.unwrap_err();
+        assert_eq!(err.code(), "bot_layout.invalid");
+        assert!(err.to_string().contains(why), "{err}");
+    }
+    assert_eq!(services.bot_content().content.config().links, vec![help]);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn тексты_и_кнопки_не_стирают_свои_кнопки() {
+    let Some((db, services, admin)) = setup().await else {
+        return;
+    };
+    let site = own("link.site", Screen::Menu, "Сайт", "https://vpn.example.com");
+    services
+        .bot_layout()
+        .update(&with_links(vec![site.clone()], &[]), admin)
+        .await
+        .unwrap();
+    let texts = crate::bot_content::ContentUpdate {
+        texts: BTreeMap::from([(
+            "menu.no_subscription".to_string(),
+            Some("Пока пусто.".to_string()),
+        )]),
+        ..Default::default()
+    };
+    services
+        .bot_content_ops()
+        .update_content(&texts, admin)
+        .await
+        .unwrap();
+    assert_eq!(services.bot_content().content.config().links, vec![site]);
     db.cleanup().await;
 }

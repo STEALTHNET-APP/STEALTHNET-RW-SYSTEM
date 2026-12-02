@@ -34,6 +34,7 @@ async fn save(services: &Services, admin: AdminId, screen: &str, layout: Option<
                 layouts: BTreeMap::from([(screen.to_string(), layout)]),
                 hidden: BTreeMap::new(),
                 menu_mode: None,
+                links: None,
             },
             admin,
         )
@@ -280,6 +281,7 @@ async fn в_ряду_бота_не_больше_трёх_кнопок() {
                 )]),
                 hidden: BTreeMap::new(),
                 menu_mode: None,
+                links: None,
             },
             admin,
         )
@@ -397,5 +399,200 @@ async fn предпросмотр_в_админке_совпадает_с_кно
         last_labels(&server).await[..2],
         ["Подарить подписку".to_string(), "Поддержка".to_string()]
     );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn свои_кнопки_видны_в_меню_и_на_экране_подписки_и_остаются_ссылками() {
+    use sn_domain::bot_content::ButtonStyle;
+    use sn_domain::bot_layout::{LinkButton, MenuMode, Screen as LayoutScreen};
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    let admin = owner(&services).await;
+    let link = |key: &str, screen: LayoutScreen, text: &str, url: &str| LinkButton {
+        key: key.into(),
+        screen,
+        text: text.into(),
+        text_en: String::new(),
+        url: url.into(),
+        style: None,
+        hidden: false,
+    };
+    let proxy_url = "tg://proxy?server=1.2.3.4&port=443&secret=dd00ff";
+    let mut site = link(
+        "link.site",
+        LayoutScreen::Menu,
+        "Наш сайт",
+        "https://vpn.example.com",
+    );
+    site.text_en = "Our site".into();
+    site.style = Some(ButtonStyle::Success);
+    let proxy = link("link.proxy", LayoutScreen::Menu, "Прокси", proxy_url);
+    let mut old = link(
+        "link.old",
+        LayoutScreen::Menu,
+        "Старый сайт",
+        "https://old.example.com",
+    );
+    old.hidden = true;
+    let help = link(
+        "link.help",
+        LayoutScreen::Subscription,
+        "Инструкция",
+        "https://vpn.example.com/help",
+    );
+    services
+        .bot_layout()
+        .update(
+            &LayoutUpdate {
+                layouts: BTreeMap::from([(
+                    "menu".to_string(),
+                    Some(rows(&[&["link.proxy", "menu.btn.support"]])),
+                )]),
+                links: Some(vec![site, proxy, old, help]),
+                ..LayoutUpdate::default()
+            },
+            admin,
+        )
+        .await
+        .unwrap();
+    let buttons = async |server: &MockServer| -> Vec<serde_json::Value> {
+        sent(server)
+            .await
+            .last()
+            .and_then(|b| b["reply_markup"]["inline_keyboard"].as_array().cloned())
+            .unwrap_or_default()
+            .into_iter()
+            .flat_map(|row| row.as_array().cloned().unwrap_or_default())
+            .collect()
+    };
+    let by_url = |all: &[serde_json::Value], url: &str| {
+        all.iter()
+            .find(|b| b["url"] == url)
+            .cloned()
+            .unwrap_or_else(|| panic!("нет кнопки {url}: {all:?}"))
+    };
+
+    handle_update(&ctx, text_update(1, 615, "/start")).await;
+    let menu = keyboard(&server).await;
+    assert_eq!(menu[0], vec![proxy_url, "sup"]);
+    let flat = menu.concat();
+    assert!(
+        flat.contains(&"https://vpn.example.com".to_string()),
+        "{flat:?}"
+    );
+    assert!(
+        !flat.contains(&"https://old.example.com".to_string()),
+        "{flat:?}"
+    );
+    let all = buttons(&server).await;
+    let shown = by_url(&all, "https://vpn.example.com");
+    assert_eq!(shown["text"], "Наш сайт");
+    assert_eq!(shown["style"], "success");
+    assert_eq!(by_url(&all, proxy_url)["text"], "Прокси");
+    services
+        .settings_ops()
+        .update_languages(
+            &sn_domain::client::Languages {
+                english: true,
+                default: sn_domain::client::Locale::Ru,
+            },
+            admin,
+        )
+        .await
+        .unwrap();
+    let english = services.bot_content_in(sn_domain::client::Locale::En);
+    let labels: Vec<String> = crate::ui::links(&english, LayoutScreen::Menu)
+        .into_iter()
+        .map(|(_, button)| button.text)
+        .collect();
+    assert_eq!(labels, ["Our site", "Прокси"]);
+
+    super::notify_web::menu_mode(&services, MenuMode::Web).await;
+    handle_update(&ctx, callback_update(2, 615, "m")).await;
+    let all = buttons(&server).await;
+    for url in ["https://vpn.example.com", proxy_url] {
+        let button = by_url(&all, url);
+        assert!(button.get("web_app").is_none(), "{button}");
+        assert!(button.get("callback_data").is_none(), "{button}");
+    }
+    assert!(
+        all.iter()
+            .any(|b| b["web_app"]["url"] == "https://vpn.example.com/app/support"),
+        "{all:?}"
+    );
+
+    let client = client_of(&services, 615).await.unwrap();
+    let id = subscribe(&db, client.id).await;
+    handle_update(&ctx, callback_update(3, 615, &format!("sub:{id}"))).await;
+    let subscription = keyboard(&server).await;
+    assert_eq!(
+        subscription.last(),
+        Some(&vec!["https://vpn.example.com/help".to_string()])
+    );
+    assert!(!subscription.concat().contains(&proxy_url.to_string()));
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn если_telegram_не_принял_свою_кнопку_меню_уходит_без_своих_кнопок() {
+    use sn_domain::bot_layout::{LinkButton, Screen as LayoutScreen};
+    use wiremock::matchers::body_string_contains;
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    Mock::given(method("POST"))
+        .and(path_regex(r"/sendMessage$"))
+        .and(body_string_contains("tg://broken"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(serde_json::json!({
+            "ok": false, "error_code": 400,
+            "description": "Bad Request: inline keyboard button URL 'tg://broken?x=1' is invalid: Wrong HTTP URL"
+        })))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let admin = owner(&services).await;
+    let link = |key: &str, text: &str, url: &str| LinkButton {
+        key: key.into(),
+        screen: LayoutScreen::Menu,
+        text: text.into(),
+        text_en: String::new(),
+        url: url.into(),
+        style: None,
+        hidden: false,
+    };
+    services
+        .bot_layout()
+        .update(
+            &LayoutUpdate {
+                links: Some(vec![
+                    link("link.site", "Сайт", "https://vpn.example.com"),
+                    link("link.broken", "Сломанная", "tg://broken?x=1"),
+                ]),
+                ..LayoutUpdate::default()
+            },
+            admin,
+        )
+        .await
+        .unwrap();
+    handle_update(&ctx, text_update(1, 616, "/start")).await;
+    let attempts: Vec<String> = server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.url.path().ends_with("/sendMessage"))
+        .map(|r| String::from_utf8_lossy(&r.body).to_string())
+        .collect();
+    assert_eq!(attempts.len(), 2, "{attempts:?}");
+    assert!(attempts[0].contains("tg://broken"));
+    let menu = keyboard(&server).await.concat();
+    assert!(!menu.contains(&"tg://broken?x=1".to_string()), "{menu:?}");
+    assert!(
+        !menu.contains(&"https://vpn.example.com".to_string()),
+        "{menu:?}"
+    );
+    assert!(menu.contains(&"sup".to_string()), "{menu:?}");
     db.cleanup().await;
 }

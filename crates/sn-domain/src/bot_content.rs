@@ -3798,6 +3798,8 @@ pub struct ContentConfig {
     pub menu_columns: Option<u8>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub layouts: BTreeMap<String, crate::bot_layout::Rows>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<crate::bot_layout::LinkButton>,
     #[serde(
         default,
         skip_serializing_if = "crate::bot_layout::MenuMode::is_classic"
@@ -3974,6 +3976,16 @@ impl Content {
 
     pub fn has_own_layout(&self, screen: crate::bot_layout::Screen) -> bool {
         self.config.layouts.contains_key(screen.as_str())
+    }
+
+    pub fn links(
+        &self,
+        screen: crate::bot_layout::Screen,
+    ) -> impl Iterator<Item = &crate::bot_layout::LinkButton> {
+        self.config
+            .links
+            .iter()
+            .filter(move |link| link.screen == screen)
     }
 
     pub fn menu_mode(&self) -> crate::bot_layout::MenuMode {

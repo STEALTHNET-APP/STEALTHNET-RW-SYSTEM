@@ -17,6 +17,14 @@ import {
   sameRows,
   spread,
   webOn,
+  blankLink,
+  filledView,
+  linkChanges,
+  linkProblem,
+  linkSlot,
+  newLinkKey,
+  removeKey,
+  withLinks,
 } from './model.ts';
 
 const slot = (key, shown, extra = {}) => ({
@@ -173,4 +181,63 @@ test('в веб-режиме кнопки с разделом мини-прил�
   assert.equal(opensText(docs, true), 'Экран бота в чате');
   assert.equal(opensText(support, true), 'Ссылку');
   assert.equal(opensText(app, false), 'Мини-приложение, раздел «Главная»');
+});
+
+test('своя кнопка получает ключ link. и не повторяет занятые', () => {
+  const values = [0, 0, 0.5];
+  const random = () => values.shift() ?? 0.25;
+  const first = newLinkKey([], () => 0);
+  assert.equal(first, 'link.00000000');
+  assert.match(newLinkKey([first], random), /^link\.[0-9a-z]{8}$/);
+  assert.notEqual(newLinkKey([first], random), first);
+});
+
+test('своя кнопка в предпросмотре — ссылка, видна всем и с надписью-заглушкой', () => {
+  const link = { ...blankLink('link.site', 'menu'), text: ' Наш сайт ', url: 'https://example.com' };
+  const view = linkSlot(link, ['new', 'active', 'ended']);
+  assert.equal(view.kind, 'link');
+  assert.equal(view.text, 'Наш сайт');
+  assert.equal(view.text_en, 'Наш сайт');
+  assert.equal(view.own, true);
+  assert.deepEqual(view.shown, ['new', 'active', 'ended']);
+  assert.equal(linkSlot(blankLink('link.x', 'menu'), ['new']).text, 'Новая кнопка');
+  assert.equal(linkSlot({ ...link, text_en: 'Our site' }, ['new']).text_en, 'Our site');
+  assert.equal(opensText(view, true), 'Ссылку');
+  const screen = { key: 'menu', states: ['new', 'active'], slots: [slot('menu.btn.buy', ['new'])], links: [] };
+  const other = { ...blankLink('link.help', 'subscription'), text: 'Инструкция' };
+  const merged = withLinks(screen, [link, other]);
+  assert.deepEqual(
+    merged.slots.map((s) => s.key),
+    ['menu.btn.buy', 'link.site'],
+  );
+  assert.deepEqual(merged.links, [link]);
+});
+
+test('своя кнопка без надписи или с чужой ссылкой не сохраняется', () => {
+  const ok = { ...blankLink('link.site', 'menu'), text: 'Сайт', url: 'https://example.com' };
+  assert.equal(linkProblem(ok, 64), null);
+  for (const url of ['t.me/stealth_news', '@stealth_news', 'tg://proxy?server=1.2.3.4&port=443&secret=dd00', 'HTTPS://Example.com']) {
+    assert.equal(linkProblem({ ...ok, url }, 64), null, url);
+  }
+  assert.equal(linkProblem({ ...ok, text: '  ' }, 64), 'Напишите надпись на кнопке');
+  assert.equal(linkProblem({ ...ok, url: '' }, 64), 'Укажите ссылку');
+  assert.match(linkProblem({ ...ok, url: 'http://example.com' }, 64), /https/);
+  assert.match(linkProblem({ ...ok, url: 'https://exa mple.com' }, 64), /https/);
+  assert.match(linkProblem({ ...ok, text: 'я'.repeat(65) }, 64), /64/);
+  assert.match(linkProblem({ ...ok, text_en: 'x'.repeat(65) }, 64), /64/);
+});
+
+test('изменения своих кнопок считаются по каждой кнопке', () => {
+  const a = { ...blankLink('link.a', 'menu'), text: 'А', url: 'https://a.example.com' };
+  const b = { ...blankLink('link.b', 'menu'), text: 'Б', url: 'https://b.example.com' };
+  assert.equal(linkChanges([a, b], [a, b]), 0);
+  assert.equal(linkChanges([a], [a, b]), 1);
+  assert.equal(linkChanges([a, b], [{ ...a, hidden: true }]), 2);
+  assert.deepEqual(removeKey([['link.a', 'menu.btn.buy'], ['link.a'], ['menu.btn.app']], 'link.a'), [['menu.btn.buy'], ['menu.btn.app']]);
+});
+
+test('пустые поля своей кнопки из ответа сервера заполняются', () => {
+  const view = filledView({ screens: [{ key: 'menu', links: [{ key: 'link.site', screen: 'menu', text: 'Сайт', url: 'https://example.com' }] }, { key: 'subscription' }] });
+  assert.deepEqual(view.screens[0].links[0], { key: 'link.site', screen: 'menu', text: 'Сайт', text_en: '', url: 'https://example.com', style: null, hidden: false });
+  assert.deepEqual(view.screens[1].links, []);
 });

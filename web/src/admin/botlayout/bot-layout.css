@@ -574,3 +574,43 @@
   font-weight: 600;
   text-decoration: none;
 }
+
+.kb-add {
+  height: 40px;
+  border: 1.5px dashed var(--tg-dash);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--tg-ink);
+  font: 500 14px/1 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui, sans-serif;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.kb-add:hover {
+  background: color-mix(in srgb, var(--tg-key) 35%, transparent);
+}
+
+.kb-own {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.kb-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.kb-field .field {
+  width: 100%;
+}
+
+.kb-remove {
+  align-self: flex-start;
+  color: var(--bad);
+  font-weight: 600;
+}

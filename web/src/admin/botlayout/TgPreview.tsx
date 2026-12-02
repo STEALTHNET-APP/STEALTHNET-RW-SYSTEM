@@ -30,6 +30,7 @@ type Props = {
   events?: KeyEvents;
   renderRow?: (row: Slot[], index: number, keys: ReactNode) => ReactNode;
   empty?: string;
+  after?: ReactNode;
 };
 
 export function labelOf(slot: Slot, lang: Lang): string {
@@ -74,7 +75,7 @@ function TgKey({ slot, lang, marks, events }: { slot: Slot; lang: Lang; marks?: 
   );
 }
 
-export function TgPreview({ html, rows, lang, brand, compact, marks, events, renderRow, empty }: Props) {
+export function TgPreview({ html, rows, lang, brand, compact, marks, events, renderRow, empty, after }: Props) {
   return (
     <div className={compact ? 'tg-win compact' : 'tg-win'} lang={lang}>
       <div className="tg-head">
@@ -104,6 +105,7 @@ export function TgPreview({ html, rows, lang, brand, compact, marks, events, ren
               );
               return <Fragment key={row.map((s) => s.key).join(' ')}>{renderRow ? renderRow(row, index, keys) : keys}</Fragment>;
             })}
+            {after}
           </div>
         </div>
       </div>

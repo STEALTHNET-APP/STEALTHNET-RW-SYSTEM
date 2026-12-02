@@ -297,6 +297,7 @@ pub async fn subscription(
             };
             button.map(|button| (key, button))
         })
+        .chain(ui::links(c, LayoutScreen::Subscription))
         .collect();
     let keyboard = Keyboard::new().rows(arrange(
         &c.content.layout(LayoutScreen::Subscription),

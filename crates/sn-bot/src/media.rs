@@ -34,7 +34,7 @@ pub async fn show(ctx: &BotCtx, target: Target, screen: &Screen) -> Result<(), B
     }
     let image = picture(&content, screen);
     let custom = screen.text.contains("<tg-emoji") || keyboard.has_custom_emoji();
-    match deliver(ctx, target, &screen.text, &keyboard, image.as_ref()).await {
+    let sent = match deliver(ctx, target, &screen.text, &keyboard, image.as_ref()).await {
         Err(BotError::Telegram(err)) if custom && rejected(&err) => {
             tracing::info!(error = %err, "Telegram не принял премиум-эмодзи, отправляем без них");
             remember_emoji(ctx, false).await;
@@ -54,7 +54,61 @@ pub async fn show(ctx: &BotCtx, target: Target, screen: &Screen) -> Result<(), B
             Ok(())
         }
         other => other,
+    };
+    let own: Vec<&str> = content
+        .content
+        .config()
+        .links
+        .iter()
+        .map(|link| link.url.as_str())
+        .collect();
+    match sent {
+        Err(BotError::Telegram(err)) if button_refused(&err) && carries(&keyboard, &own) => {
+            tracing::warn!(error = %err, "Telegram не принял свою кнопку-ссылку, экран отправлен без своих кнопок");
+            deliver(
+                ctx,
+                target,
+                &strip_custom_emoji(&screen.text),
+                &without(&keyboard.plain(), &own),
+                image.as_ref(),
+            )
+            .await
+        }
+        other => other,
     }
+}
+
+fn own_button(button: &crate::telegram::Button, own: &[&str]) -> bool {
+    button.url.as_deref().is_some_and(|url| own.contains(&url))
+}
+
+fn carries(keyboard: &Keyboard, own: &[&str]) -> bool {
+    keyboard
+        .inline_keyboard
+        .iter()
+        .flatten()
+        .any(|button| own_button(button, own))
+}
+
+fn without(keyboard: &Keyboard, own: &[&str]) -> Keyboard {
+    Keyboard {
+        inline_keyboard: keyboard
+            .inline_keyboard
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .filter(|button| !own_button(button, own))
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+            .filter(|row| !row.is_empty())
+            .collect(),
+    }
+}
+
+fn button_refused(err: &TelegramError) -> bool {
+    matches!(err, TelegramError::Api { code: 400, description, .. }
+        if description.to_ascii_lowercase().contains("button"))
 }
 
 fn rejected(err: &TelegramError) -> bool {

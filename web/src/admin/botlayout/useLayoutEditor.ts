@@ -1,6 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, ApiError } from '../../lib/api';
-import { sameRows, type Draft, type LayoutView, type MenuMode, type Rows, type ScreenKey, type ScreenView } from './model';
+import {
+  blankLink,
+  filledView,
+  linkChanges,
+  linkProblem,
+  newLinkKey,
+  removeKey,
+  sameLinks,
+  sameRows,
+  type Draft,
+  type LayoutView,
+  type LinkButton,
+  type MenuMode,
+  type Rows,
+  type ScreenKey,
+  type ScreenView,
+} from './model';
 
 type Drafts = Record<ScreenKey, Draft>;
 type Status = { text: string; bad: boolean } | null;
@@ -17,20 +33,27 @@ function changedScreen(screen: ScreenView, draft: Draft | undefined): boolean {
   return draft !== undefined && (draft.custom !== screen.custom || !sameRows(draft.rows, screen.rows));
 }
 
+function linksOf(view: LayoutView): LinkButton[] {
+  return view.screens.flatMap((screen) => screen.links);
+}
+
 export function useLayoutEditor() {
   const [view, setView] = useState<LayoutView | null>(null);
   const [drafts, setDrafts] = useState<Drafts | null>(null);
   const [hidden, setHidden] = useState<Record<string, boolean>>({});
   const [mode, setMode] = useState<MenuMode | null>(null);
+  const [links, setLinks] = useState<LinkButton[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<Status>(null);
 
-  const apply = useCallback((data: LayoutView) => {
+  const apply = useCallback((raw: LayoutView) => {
+    const data = filledView(raw);
     setView(data);
     setDrafts(draftsOf(data));
     setHidden({});
     setMode(null);
+    setLinks(linksOf(data));
   }, []);
 
   useEffect(() => {
@@ -76,7 +99,11 @@ export function useLayoutEditor() {
   const menuMode: MenuMode = mode ?? view?.menu_mode ?? 'classic';
   const modeChanged = view !== null && menuMode !== view.menu_mode;
 
-  const unsaved = changedScreens.length + Object.keys(hiddenChanges).length + (modeChanged ? 1 : 0);
+  const savedLinks = useMemo(() => (view ? linksOf(view) : []), [view]);
+  const linksChanged = !sameLinks(links, savedLinks);
+
+  const unsaved =
+    changedScreens.length + Object.keys(hiddenChanges).length + (modeChanged ? 1 : 0) + linkChanges(savedLinks, links);
 
   const setRows = useCallback((key: ScreenKey, rows: Rows) => {
     setDrafts((current) => (current ? { ...current, [key]: { rows, custom: true } } : current));
@@ -113,6 +140,44 @@ export function useLayoutEditor() {
     [hidden],
   );
 
+  const addLink = useCallback(
+    (screen: ScreenKey): string | null => {
+      const draft = drafts?.[screen];
+      if (!draft) {
+        return null;
+      }
+      const key = newLinkKey(links.map((link) => link.key));
+      setLinks((current) => [...current, blankLink(key, screen)]);
+      setDrafts((current) => (current ? { ...current, [screen]: { rows: [...current[screen].rows, [key]], custom: true } } : current));
+      setStatus(null);
+      return key;
+    },
+    [drafts, links],
+  );
+
+  const changeLink = useCallback((key: string, patch: Partial<Pick<LinkButton, 'text' | 'text_en' | 'url' | 'style' | 'hidden'>>) => {
+    setLinks((current) => current.map((link) => (link.key === key ? { ...link, ...patch } : link)));
+    setStatus(null);
+  }, []);
+
+  const removeLink = useCallback((key: string) => {
+    setLinks((current) => current.filter((link) => link.key !== key));
+    setDrafts((current) => {
+      if (!current) {
+        return current;
+      }
+      const out = { ...current };
+      for (const screen of Object.keys(out) as ScreenKey[]) {
+        const draft = out[screen];
+        if (draft.rows.some((row) => row.includes(key))) {
+          out[screen] = { rows: removeKey(draft.rows, key), custom: true };
+        }
+      }
+      return out;
+    });
+    setStatus(null);
+  }, []);
+
   const cancel = useCallback(() => {
     if (view) {
       apply(view);
@@ -124,6 +189,12 @@ export function useLayoutEditor() {
     if (!view || !drafts || unsaved === 0 || busy) {
       return;
     }
+    const broken = links.find((link) => linkProblem(link, view.link_text_max) !== null);
+    if (broken) {
+      const name = broken.text.trim() ? `«${broken.text.trim()}»` : 'без надписи';
+      setStatus({ text: `Своя кнопка ${name}: ${linkProblem(broken, view.link_text_max)?.toLowerCase()}`, bad: true });
+      return;
+    }
     const layouts: Record<string, Rows | null> = {};
     for (const screen of changedScreens) {
       const draft = drafts[screen.key];
@@ -132,7 +203,12 @@ export function useLayoutEditor() {
     setBusy(true);
     setStatus(null);
     try {
-      const body = modeChanged ? { layouts, hidden: hiddenChanges, menu_mode: menuMode } : { layouts, hidden: hiddenChanges };
+      const body = {
+        layouts,
+        hidden: hiddenChanges,
+        ...(modeChanged ? { menu_mode: menuMode } : {}),
+        ...(linksChanged ? { links } : {}),
+      };
       const saved = await api<LayoutView>('/api/admin/bot/layout', { method: 'PUT', body });
       apply(saved);
       setStatus({ text: 'Сохранено: бот уже показывает кнопки по-новому', bad: false });
@@ -141,7 +217,29 @@ export function useLayoutEditor() {
     } finally {
       setBusy(false);
     }
-  }, [view, drafts, unsaved, busy, changedScreens, hiddenChanges, modeChanged, menuMode, apply]);
+  }, [view, drafts, unsaved, busy, changedScreens, hiddenChanges, modeChanged, menuMode, links, linksChanged, apply]);
 
-  return { view, drafts, error, busy, status, unsaved, menuMode, modeChanged, setMenuMode, setRows, resetScreen, toggleHidden, isHidden, hidden, cancel, save };
+  return {
+    view,
+    drafts,
+    error,
+    busy,
+    status,
+    unsaved,
+    menuMode,
+    modeChanged,
+    links,
+    linksChanged,
+    setMenuMode,
+    setRows,
+    resetScreen,
+    toggleHidden,
+    isHidden,
+    hidden,
+    addLink,
+    changeLink,
+    removeLink,
+    cancel,
+    save,
+  };
 }

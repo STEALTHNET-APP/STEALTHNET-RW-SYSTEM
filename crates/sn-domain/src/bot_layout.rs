@@ -1,7 +1,13 @@
+use crate::bot_content::{BUTTON_MAX, ButtonStyle};
+use crate::client::Locale;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 pub const ROW_MAX: usize = 3;
+pub const LINKS_MAX: usize = 8;
+pub const LINK_PREFIX: &str = "link.";
+pub const LINK_ID_MAX: usize = 16;
+pub const LINK_URL_MAX: usize = 512;
 
 pub type Rows = Vec<Vec<String>>;
 
@@ -321,6 +327,164 @@ pub fn app_section(key: &str) -> Option<AppSection> {
     })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkButton {
+    pub key: String,
+    pub screen: Screen,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text_en: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<ButtonStyle>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+}
+
+impl LinkButton {
+    pub fn label(&self, locale: Locale) -> &str {
+        match locale {
+            Locale::En if !self.text_en.is_empty() => &self.text_en,
+            _ => &self.text,
+        }
+    }
+}
+
+pub fn is_link_key(key: &str) -> bool {
+    key.strip_prefix(LINK_PREFIX).is_some_and(|id| {
+        !id.is_empty()
+            && id.len() <= LINK_ID_MAX
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    })
+}
+
+fn starts_with_ignore_case(text: &str, prefix: &str) -> bool {
+    text.get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+}
+
+pub fn link_url(raw: &str) -> Result<String, String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err("укажите ссылку".into());
+    }
+    let url = if let Some(name) = raw.strip_prefix('@') {
+        format!("https://t.me/{name}")
+    } else if starts_with_ignore_case(raw, "t.me/") {
+        format!("https://{raw}")
+    } else {
+        raw.to_string()
+    };
+    if url.chars().count() > LINK_URL_MAX {
+        return Err(format!("ссылка длиннее {LINK_URL_MAX} символов"));
+    }
+    let forbidden = |c: char| {
+        c.is_whitespace()
+            || c.is_control()
+            || matches!(
+                c,
+                '"' | '\'' | '<' | '>' | '`' | '\\' | '{' | '}' | '|' | '^'
+            )
+    };
+    if url.chars().any(forbidden) {
+        return Err("в ссылке не должно быть пробелов, кавычек и скобок".into());
+    }
+    if starts_with_ignore_case(&url, "https://") {
+        let rest = &url["https://".len()..];
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let authority = &rest[..end];
+        let (host, port) = match authority.rsplit_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        };
+        let host_ok = host.contains('.')
+            && host
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '.' || c == '-')
+            && !host.starts_with(['.', '-'])
+            && !host.ends_with(['.', '-']);
+        let port_ok = port.is_none_or(|p| {
+            p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u16>().is_ok_and(|n| n > 0)
+        });
+        if !host_ok || !port_ok {
+            return Err("в ссылке нет адреса сайта".into());
+        }
+        return Ok(format!("https://{rest}"));
+    }
+    if starts_with_ignore_case(&url, "tg://") {
+        let rest = &url["tg://".len()..];
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let command = &rest[..end];
+        if command.is_empty()
+            || !command
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return Err("после tg:// нужна команда Telegram, например tg://proxy?…".into());
+        }
+        return Ok(format!("tg://{rest}"));
+    }
+    Err("нужна ссылка https://… или tg://…, подойдут и t.me/… и @канал".into())
+}
+
+fn one_line(raw: &str) -> String {
+    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub fn clean_links(raw: &[LinkButton]) -> Result<Vec<LinkButton>, String> {
+    for screen in Screen::ALL {
+        if raw.iter().filter(|link| link.screen == screen).count() > LINKS_MAX {
+            return Err(format!(
+                "На экране «{}» не больше {LINKS_MAX} своих кнопок",
+                screen.title()
+            ));
+        }
+    }
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::with_capacity(raw.len());
+    for (index, link) in raw.iter().enumerate() {
+        let key = link.key.trim().to_string();
+        if !is_link_key(&key) {
+            return Err(format!("У своей кнопки {} неверный ключ", index + 1));
+        }
+        if !seen.insert(key.clone()) {
+            return Err(format!("Своя кнопка {key} указана дважды"));
+        }
+        let text = one_line(&link.text);
+        if text.is_empty() {
+            return Err(format!("У своей кнопки {} нет надписи", index + 1));
+        }
+        let name = format!("Кнопка «{text}»");
+        let text_en = one_line(&link.text_en);
+        for label in [&text, &text_en] {
+            if label.chars().count() > BUTTON_MAX {
+                return Err(format!("{name}: надпись длиннее {BUTTON_MAX} символов"));
+            }
+        }
+        let url = link_url(&link.url).map_err(|why| format!("{name}: {why}"))?;
+        out.push(LinkButton {
+            key,
+            screen: link.screen,
+            text,
+            text_en,
+            url,
+            style: link.style,
+            hidden: link.hidden,
+        });
+    }
+    Ok(out)
+}
+
+pub fn link_keys(links: &[LinkButton], screen: Screen) -> Vec<&str> {
+    links
+        .iter()
+        .filter(|link| link.screen == screen)
+        .map(|link| link.key.as_str())
+        .collect()
+}
+
 pub fn arrange<'a, T>(rows: &[Vec<String>], present: Vec<(&'a str, T)>) -> Vec<Vec<T>> {
     let mut left: Vec<Option<(&'a str, T)>> = present.into_iter().map(Some).collect();
     let mut out = Vec::new();
@@ -355,26 +519,56 @@ pub fn pack<T>(present: Vec<(&str, T)>, columns: usize) -> Vec<Vec<T>> {
     out
 }
 
-pub fn normalize(screen: Screen, rows: &[Vec<String>]) -> Rows {
+fn known<'a>(screen: Screen, own: &[&'a str], key: &str) -> Option<&'a str> {
+    screen
+        .slot(key)
+        .map(|s| s.key)
+        .or_else(|| own.iter().copied().find(|k| *k == key))
+}
+
+fn every<'a>(screen: Screen, own: &[&'a str]) -> impl Iterator<Item = &'a str> {
+    screen
+        .slots()
+        .iter()
+        .map(|s| s.key)
+        .chain(own.iter().copied())
+}
+
+pub fn normalize(screen: Screen, rows: &[Vec<String>], own: &[&str]) -> Rows {
     let mut seen = BTreeSet::new();
     let mut out: Rows = Vec::new();
     for row in rows {
         let line: Vec<String> = row
             .iter()
-            .filter_map(|key| screen.slot(key))
-            .filter(|s| seen.insert(s.key))
-            .map(|s| s.key.to_string())
+            .filter_map(|key| known(screen, own, key))
+            .filter(|key| seen.insert(*key))
+            .map(str::to_string)
             .collect();
         for chunk in line.chunks(ROW_MAX) {
             out.push(chunk.to_vec());
         }
     }
-    for s in screen.slots() {
-        if !seen.contains(s.key) {
-            out.push(vec![s.key.to_string()]);
+    for key in every(screen, own) {
+        if !seen.contains(key) {
+            out.push(vec![key.to_string()]);
         }
     }
     out
+}
+
+pub fn standard_with(screen: Screen, columns: usize, own: &[&str]) -> Rows {
+    match screen {
+        Screen::Menu => every(screen, own)
+            .collect::<Vec<_>>()
+            .chunks(columns.clamp(1, ROW_MAX))
+            .map(|chunk| chunk.iter().map(|key| key.to_string()).collect())
+            .collect(),
+        Screen::Subscription => {
+            let mut rows = screen.standard(columns);
+            rows.extend(own.iter().map(|key| vec![key.to_string()]));
+            rows
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -401,7 +595,7 @@ impl LayoutProblem {
     }
 }
 
-pub fn clean(screen: Screen, rows: &[Vec<String>]) -> Result<Rows, LayoutProblem> {
+pub fn clean(screen: Screen, rows: &[Vec<String>], own: &[&str]) -> Result<Rows, LayoutProblem> {
     let mut seen = BTreeSet::new();
     let mut out: Rows = Vec::new();
     for (index, row) in rows.iter().enumerate() {
@@ -411,21 +605,20 @@ pub fn clean(screen: Screen, rows: &[Vec<String>]) -> Result<Rows, LayoutProblem
         let mut line = Vec::new();
         for raw in row {
             let key = raw.trim();
-            let found = screen
-                .slot(key)
-                .ok_or_else(|| LayoutProblem::Unknown(key.to_string()))?;
-            if !seen.insert(found.key) {
+            let found =
+                known(screen, own, key).ok_or_else(|| LayoutProblem::Unknown(key.to_string()))?;
+            if !seen.insert(found) {
                 return Err(LayoutProblem::Twice(key.to_string()));
             }
-            line.push(found.key.to_string());
+            line.push(found.to_string());
         }
         if !line.is_empty() {
             out.push(line);
         }
     }
-    for s in screen.slots() {
-        if !seen.contains(s.key) {
-            out.push(vec![s.key.to_string()]);
+    for key in every(screen, own) {
+        if !seen.contains(key) {
+            out.push(vec![key.to_string()]);
         }
     }
     Ok(out)
@@ -532,7 +725,7 @@ mod tests {
             "menu.btn.support",
         ]]);
         assert_eq!(
-            clean(Screen::Menu, &crowded),
+            clean(Screen::Menu, &crowded, &[]),
             Err(LayoutProblem::Crowded(1))
         );
         assert!(
@@ -541,16 +734,25 @@ mod tests {
                 .contains("не больше 3")
         );
         assert_eq!(
-            clean(Screen::Menu, &rows(&[&["menu.btn.app", "sub.btn.all"]])),
+            clean(
+                Screen::Menu,
+                &rows(&[&["menu.btn.app", "sub.btn.all"]]),
+                &[]
+            ),
             Err(LayoutProblem::Unknown("sub.btn.all".into()))
         );
         assert_eq!(
-            clean(Screen::Menu, &rows(&[&["menu.btn.app"], &["menu.btn.app"]])),
+            clean(
+                Screen::Menu,
+                &rows(&[&["menu.btn.app"], &["menu.btn.app"]]),
+                &[]
+            ),
             Err(LayoutProblem::Twice("menu.btn.app".into()))
         );
         let cleaned = clean(
             Screen::Subscription,
             &rows(&[&[], &["common.btn.menu", " sub.btn.extend "]]),
+            &[],
         )
         .unwrap();
         assert_eq!(cleaned[0], vec!["common.btn.menu", "sub.btn.extend"]);
@@ -569,7 +771,7 @@ mod tests {
                 "menu.btn.email",
             ],
         ]);
-        let view = normalize(Screen::Menu, &saved);
+        let view = normalize(Screen::Menu, &saved, &[]);
         assert_eq!(view[0], vec!["menu.btn.support"]);
         assert_eq!(
             view[1],
@@ -699,5 +901,237 @@ mod tests {
                 assert!(!s.when.is_empty());
             }
         }
+    }
+
+    fn link(key: &str, screen: Screen, text: &str, url: &str) -> LinkButton {
+        LinkButton {
+            key: key.into(),
+            screen,
+            text: text.into(),
+            text_en: String::new(),
+            url: url.into(),
+            style: None,
+            hidden: false,
+        }
+    }
+
+    #[test]
+    fn ссылка_своей_кнопки_только_https_или_tg() {
+        let proxy = "tg://proxy?server=1.2.3.4&port=443&secret=dd0123456789abcdef0123456789abcdef";
+        for (raw, wanted) in [
+            (
+                "https://vpn.example.com/docs",
+                "https://vpn.example.com/docs",
+            ),
+            (
+                " HTTPS://Example.com:8443/a?b=c#d ",
+                "https://Example.com:8443/a?b=c#d",
+            ),
+            (
+                "t.me/proxy?server=1.2.3.4&port=443&secret=ee00",
+                "https://t.me/proxy?server=1.2.3.4&port=443&secret=ee00",
+            ),
+            ("@stealth_news", "https://t.me/stealth_news"),
+            (proxy, proxy),
+            (
+                "TG://resolve?domain=stealth_news",
+                "tg://resolve?domain=stealth_news",
+            ),
+            ("https://сайт.рф/правила", "https://сайт.рф/правила"),
+        ] {
+            assert_eq!(link_url(raw).as_deref(), Ok(wanted), "{raw}");
+        }
+        let long = format!("https://example.com/{}", "a".repeat(LINK_URL_MAX));
+        for raw in [
+            "",
+            "http://example.com",
+            "ftp://example.com",
+            "javascript:alert(1)",
+            "example.com",
+            "https://",
+            "https://example",
+            "https://exa mple.com",
+            "https://example.com/\"x\"",
+            "https://example.com:99999",
+            "tg://",
+            "tg://?server=1",
+            long.as_str(),
+        ] {
+            assert!(link_url(raw).is_err(), "{raw}");
+        }
+    }
+
+    #[test]
+    fn свои_кнопки_проверяются_и_приводятся_к_одной_строке() {
+        let mut site = link(
+            "link.site",
+            Screen::Menu,
+            "  Наш   сайт ",
+            "t.me/stealth_news",
+        );
+        site.text_en = " Our site ".into();
+        site.style = Some(ButtonStyle::Success);
+        let cleaned = clean_links(&[site]).unwrap();
+        assert_eq!(cleaned[0].text, "Наш сайт");
+        assert_eq!(cleaned[0].text_en, "Our site");
+        assert_eq!(cleaned[0].url, "https://t.me/stealth_news");
+        assert_eq!(cleaned[0].style, Some(ButtonStyle::Success));
+        assert_eq!(cleaned[0].label(Locale::En), "Our site");
+        let plain = link(
+            "link.docs",
+            Screen::Menu,
+            "Документы",
+            "https://example.com",
+        );
+        assert_eq!(plain.label(Locale::En), "Документы");
+        assert_eq!(plain.label(Locale::Ru), "Документы");
+
+        let broken = [
+            (
+                link("menu.btn.buy", Screen::Menu, "Сайт", "https://example.com"),
+                "неверный ключ",
+            ),
+            (
+                link("link.Site", Screen::Menu, "Сайт", "https://example.com"),
+                "неверный ключ",
+            ),
+            (
+                link("link.site", Screen::Menu, "  ", "https://example.com"),
+                "нет надписи",
+            ),
+            (
+                link(
+                    "link.site",
+                    Screen::Menu,
+                    &"я".repeat(BUTTON_MAX + 1),
+                    "https://example.com",
+                ),
+                "длиннее 64",
+            ),
+            (
+                link("link.site", Screen::Menu, "Сайт", "http://example.com"),
+                "Кнопка «Сайт»: нужна ссылка",
+            ),
+        ];
+        for (button, why) in broken {
+            let err = clean_links(&[button]).unwrap_err();
+            assert!(err.contains(why), "{err}");
+        }
+        let twice = [
+            link("link.site", Screen::Menu, "Сайт", "https://example.com"),
+            link(
+                "link.site",
+                Screen::Subscription,
+                "Сайт",
+                "https://example.com",
+            ),
+        ];
+        assert!(clean_links(&twice).unwrap_err().contains("дважды"));
+
+        let many = |screen: Screen, from: usize, count: usize| -> Vec<LinkButton> {
+            (from..from + count)
+                .map(|n| {
+                    link(
+                        &format!("link.n{n}"),
+                        screen,
+                        "Ссылка",
+                        "https://example.com",
+                    )
+                })
+                .collect()
+        };
+        let full = [
+            many(Screen::Menu, 0, LINKS_MAX),
+            many(Screen::Subscription, 100, LINKS_MAX),
+        ]
+        .concat();
+        assert_eq!(clean_links(&full).unwrap().len(), 2 * LINKS_MAX);
+        let crowded = many(Screen::Menu, 0, LINKS_MAX + 1);
+        assert!(clean_links(&crowded).unwrap_err().contains("не больше 8"));
+    }
+
+    #[test]
+    fn свои_кнопки_встают_в_раскладку_своего_экрана() {
+        let own = ["link.site", "link.proxy"];
+        let saved = rows(&[&["link.proxy", "menu.btn.support"], &["menu.btn.app"]]);
+        let cleaned = clean(Screen::Menu, &saved, &own).unwrap();
+        assert_eq!(cleaned[0], vec!["link.proxy", "menu.btn.support"]);
+        assert_eq!(cleaned.last(), Some(&vec!["link.site".to_string()]));
+        assert_eq!(cleaned.concat().len(), MENU.len() + own.len());
+        assert_eq!(
+            clean(Screen::Menu, &rows(&[&["link.gone"]]), &own),
+            Err(LayoutProblem::Unknown("link.gone".into()))
+        );
+        assert_eq!(
+            clean(Screen::Subscription, &rows(&[&["link.site"]]), &[]),
+            Err(LayoutProblem::Unknown("link.site".into()))
+        );
+        assert_eq!(
+            clean(Screen::Menu, &rows(&[&["link.site", "link.site"]]), &own),
+            Err(LayoutProblem::Twice("link.site".into()))
+        );
+
+        let old = rows(&[&["link.gone", "link.site"], &["menu.btn.buy"]]);
+        let view = normalize(Screen::Menu, &old, &["link.site", "link.new"]);
+        assert_eq!(view[0], vec!["link.site"]);
+        assert_eq!(view[1], vec!["menu.btn.buy"]);
+        assert_eq!(view.last(), Some(&vec!["link.new".to_string()]));
+        assert!(!view.concat().contains(&"link.gone".to_string()));
+
+        let menu = standard_with(Screen::Menu, 2, &own);
+        assert_eq!(menu.concat().len(), MENU.len() + own.len());
+        assert_eq!(menu.last(), Some(&vec!["link.proxy".to_string()]));
+        assert_eq!(
+            menu[menu.len() - 2],
+            vec!["menu.btn.language".to_string(), "link.site".to_string()]
+        );
+        let sub = standard_with(Screen::Subscription, 1, &own);
+        assert_eq!(
+            &sub[..sub.len() - 2],
+            Screen::Subscription.standard(1).as_slice()
+        );
+        assert_eq!(sub[sub.len() - 2], vec!["link.site"]);
+        assert_eq!(
+            standard_with(Screen::Menu, 1, &[]),
+            Screen::Menu.standard(1)
+        );
+        let links = [
+            link("link.site", Screen::Menu, "Сайт", "https://example.com"),
+            link(
+                "link.help",
+                Screen::Subscription,
+                "Инструкция",
+                "https://example.com",
+            ),
+        ];
+        assert_eq!(link_keys(&links, Screen::Menu), vec!["link.site"]);
+        assert_eq!(link_keys(&links, Screen::Subscription), vec!["link.help"]);
+    }
+
+    #[test]
+    fn свои_кнопки_хранятся_в_настройке_бота_и_не_пишутся_пустыми() {
+        use crate::bot_content::{Content, ContentConfig};
+        let empty = serde_json::to_value(ContentConfig::default()).unwrap();
+        assert!(empty.get("links").is_none(), "{empty}");
+        let config: ContentConfig = serde_json::from_value(serde_json::json!({
+            "links": [
+                { "key": "link.site", "screen": "menu", "text": "Сайт", "url": "https://example.com" },
+                { "key": "link.help", "screen": "subscription", "text": "Инструкция",
+                  "text_en": "How to connect", "url": "https://example.com/help",
+                  "style": "primary", "hidden": true }
+            ]
+        }))
+        .unwrap();
+        let stored = serde_json::to_value(&config).unwrap();
+        assert!(stored["links"][0].get("text_en").is_none(), "{stored}");
+        assert!(stored["links"][0].get("hidden").is_none(), "{stored}");
+        assert_eq!(stored["links"][1]["style"], "primary");
+        let content = Content::new(config);
+        let menu: Vec<&str> = content
+            .links(Screen::Menu)
+            .map(|l| l.key.as_str())
+            .collect();
+        assert_eq!(menu, vec!["link.site"]);
+        assert!(content.links(Screen::Subscription).all(|l| l.hidden));
     }
 }
