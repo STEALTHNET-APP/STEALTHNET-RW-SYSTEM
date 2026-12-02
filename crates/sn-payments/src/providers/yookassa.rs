@@ -20,6 +20,8 @@ const MISS_CAPACITY: usize = 4096;
 const PAGE: &str = "page";
 const BANK_CARD: &str = "bank_card";
 const SBER_LOAN: &str = "sber_loan";
+const DESCRIPTION: &str = "description";
+const DESCRIPTION_MAX: usize = 128;
 const METHODS: [PayMethod; 7] = [
     PayMethod::new(PAGE, "Все способы", "Выбор способа на странице ЮKassa"),
     PayMethod::new(BANK_CARD, "Карта", "Карты российских банков"),
@@ -273,14 +275,12 @@ impl YooKassa {
             .ok_or_else(|| {
                 PaymentError::Rejected("для чека частичного возврата нужна почта клиента".into())
             })?;
-        receipt_for(
-            config,
-            vat,
-            email,
-            request.description.as_deref().unwrap_or_default(),
-            request.amount,
-        )
-        .map(Some)
+        let description = payment
+            .get(DESCRIPTION)
+            .and_then(Json::as_str)
+            .or(request.description.as_deref())
+            .unwrap_or_default();
+        receipt_for(config, vat, email, description, request.amount).map(Some)
     }
 }
 
@@ -321,7 +321,7 @@ fn receipt_for(
     description: &str,
     amount: Amount,
 ) -> PaymentResult<Json> {
-    let description = util::clip(description.trim(), 128);
+    let description = util::clip(description.trim(), DESCRIPTION_MAX);
     let mut receipt = Json::object([
         ("customer", Json::object([("email", Json::from(email))])),
         (
@@ -355,7 +355,36 @@ fn receipt(config: &ProviderConfig, request: &InvoiceRequest) -> PaymentResult<O
         return Ok(None);
     };
     let email = util::client_email(request).ok_or(PaymentError::EmailRequired)?;
-    receipt_for(config, vat, email, &request.description, request.amount).map(Some)
+    receipt_for(
+        config,
+        vat,
+        email,
+        &shown_description(config, request),
+        request.amount,
+    )
+    .map(Some)
+}
+
+fn rubles(amount: Amount) -> String {
+    let minor = amount.minor.unsigned_abs();
+    let whole = format::group_digits(minor / 100);
+    match minor % 100 {
+        0 => format!("{whole}{}₽", format::NBSP),
+        kopecks => format!("{whole},{kopecks:02}{}₽", format::NBSP),
+    }
+}
+
+fn shown_description(config: &ProviderConfig, request: &InvoiceRequest) -> String {
+    let Some(template) = config.get(DESCRIPTION) else {
+        return request.description.clone();
+    };
+    let id = match request.client.telegram_id {
+        Some(telegram) => telegram.to_string(),
+        None => format!("U{}", request.client.client_id.0),
+    };
+    template
+        .replace("{amount}", &rubles(request.amount))
+        .replace("{id}", &id)
 }
 
 fn chosen(code: Option<&str>) -> PaymentResult<Option<PayMethod>> {
@@ -511,6 +540,12 @@ impl PaymentProvider for YooKassa {
                 "Ставка НДС",
                 "Код ставки для чеков 54-ФЗ; пусто — без чека",
             ),
+            SettingField::text(
+                DESCRIPTION,
+                "Описание платежа",
+                "Что клиент видит при оплате в ЮKassa и в строке чека, для всех оплат через ЮKassa, включая автопродление. {amount} — сумма, {id} — Telegram ID клиента, без Telegram — U и номер клиента. До 128 знаков. Пусто — как раньше: название сервиса и что оплачено",
+            )
+            .optional(),
         ]
     }
 
@@ -527,6 +562,22 @@ impl PaymentProvider for YooKassa {
             return Err(PaymentError::NotConfigured(
                 "shopId ЮKassa состоит из цифр".into(),
             ));
+        }
+        if let Some(template) = config.get(DESCRIPTION) {
+            if template.chars().count() > DESCRIPTION_MAX {
+                return Err(PaymentError::NotConfigured(format!(
+                    "описание платежа — не длиннее {DESCRIPTION_MAX} знаков"
+                )));
+            }
+            if template
+                .replace("{amount}", "")
+                .replace("{id}", "")
+                .contains(['{', '}'])
+            {
+                return Err(PaymentError::NotConfigured(
+                    "в описании платежа можно подставить только {amount} и {id}".into(),
+                ));
+            }
         }
         let tax = code(config, "tax_system_code", TAX_SYSTEMS)?;
         let vat = code(config, "vat_code", VAT_CODES)?;
@@ -590,8 +641,11 @@ impl PaymentProvider for YooKassa {
                 ]),
             ),
             (
-                "description",
-                Json::from(util::clip(&request.description, 128)),
+                DESCRIPTION,
+                Json::from(util::clip(
+                    &shown_description(config, request),
+                    DESCRIPTION_MAX,
+                )),
             ),
             (
                 "metadata",
@@ -711,8 +765,11 @@ impl PaymentProvider for YooKassa {
             ("capture", Json::from(true)),
             ("payment_method_id", Json::from(token)),
             (
-                "description",
-                Json::from(util::clip(&request.description, 128)),
+                DESCRIPTION,
+                Json::from(util::clip(
+                    &shown_description(config, request),
+                    DESCRIPTION_MAX,
+                )),
             ),
             (
                 "metadata",
@@ -2004,5 +2061,142 @@ mod tests {
             .unwrap();
         assert_eq!(cards_only.kind, sn_domain::settings::FieldKind::Flag);
         assert!(!cards_only.required && cards_only.default.is_none());
+    }
+
+    #[tokio::test]
+    async fn описание_платежа_из_настроек_вместо_названия_тарифа() {
+        let server = accepting_payments().await;
+        let kassa = YooKassa::with_api_base(server.uri());
+        let custom = settings(&[(
+            "description",
+            json!(" Сервис - Пополнение баланса на {amount} (ID {id}) "),
+        )]);
+        assert!(kassa.validate_settings(&custom).is_ok());
+        let mut request = invoice(rub(49_900), None);
+        request.client.telegram_id = Some(777);
+        kassa.create_invoice(&custom, &request).await.unwrap();
+        request.client.telegram_id = None;
+        request.amount = rub(1_234_505);
+        kassa.create_invoice(&custom, &request).await.unwrap();
+        for empty in [json!(""), json!("   "), serde_json::Value::Null] {
+            kassa
+                .create_invoice(&settings(&[("description", empty)]), &request)
+                .await
+                .unwrap();
+        }
+        kassa
+            .create_invoice(&settings(&[]), &request)
+            .await
+            .unwrap();
+        let sent: Vec<String> = sent_bodies(&server, "/v3/payments")
+            .await
+            .iter()
+            .map(|b| b["description"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                "Сервис - Пополнение баланса на 499\u{a0}₽ (ID 777)",
+                "Сервис - Пополнение баланса на 12\u{a0}345,05\u{a0}₽ (ID U7)",
+                "Стандарт · 3 месяца",
+                "Стандарт · 3 месяца",
+                "Стандарт · 3 месяца",
+                "Стандарт · 3 месяца",
+            ]
+        );
+    }
+
+    #[test]
+    fn в_описании_платежа_только_известные_подстановки_и_до_128_знаков() {
+        let kassa = YooKassa::new();
+        for good in [
+            "Оплата {amount}",
+            "{id}",
+            "Без подстановок",
+            "",
+            &"я".repeat(128),
+            &format!("{}{{amount}}", "я".repeat(120)),
+        ] {
+            assert!(
+                kassa
+                    .validate_settings(&settings(&[("description", json!(good))]))
+                    .is_ok(),
+                "{good}"
+            );
+        }
+        for bad in [
+            "Оплата {sum}",
+            "Оплата {amount",
+            "Оплата amount}",
+            "{ amount }",
+            "{{amount}}",
+            "{ID}",
+            &"я".repeat(129),
+        ] {
+            let config = settings(&[("description", json!(bad))]);
+            assert!(
+                matches!(
+                    kassa.validate_settings(&config),
+                    Err(PaymentError::NotConfigured(_))
+                ),
+                "{bad}"
+            );
+            assert!(!kassa.is_configured(&config), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn описание_платежа_в_чеке_и_в_автопродлении_не_длиннее_128_знаков() {
+        let server = accepting_payments().await;
+        let kassa = YooKassa::with_api_base(server.uri());
+        let long = format!("{}{{amount}} {{id}}", "Пополнение ".repeat(10));
+        assert!(long.chars().count() <= 128);
+        let custom = settings(&[("description", json!(long)), ("vat_code", json!(11))]);
+        assert!(kassa.validate_settings(&custom).is_ok());
+        let request = invoice(rub(1_000_000_000), Some("client@example.com"));
+        let expected: String = format!(
+            "{}10\u{a0}000\u{a0}000\u{a0}₽ 5093118422",
+            "Пополнение ".repeat(10)
+        )
+        .chars()
+        .take(128)
+        .collect();
+        assert!(shown_description(&custom, &request).chars().count() > 128);
+        kassa.create_invoice(&custom, &request).await.unwrap();
+        let _ = kassa.charge_saved(&custom, &request, "pm-1").await;
+        let sent = sent_bodies(&server, "/v3/payments").await;
+        assert_eq!(sent.len(), 2);
+        for body in &sent {
+            assert_eq!(body["description"], json!(expected));
+            assert_eq!(body["receipt"]["items"][0]["description"], json!(expected));
+        }
+        assert_eq!(sent[1]["payment_method_id"], json!("pm-1"));
+    }
+
+    #[tokio::test]
+    async fn чек_частичного_возврата_повторяет_описание_платежа() {
+        let mut paid = payment("succeeded", "499.00", "RUB");
+        paid["description"] = json!("Пополнение баланса на 499\u{a0}₽ (ID 777)");
+        let server = api(paid).await;
+        Mock::given(method("POST"))
+            .and(path("/v3/refunds"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "rf-2", "status": "succeeded", "payment_id": ID,
+                "amount": {"value": "100.00", "currency": "RUB"}
+            })))
+            .mount(&server)
+            .await;
+        YooKassa::with_api_base(server.uri())
+            .refund(
+                &settings(&[("vat_code", json!(11))]),
+                &refund_request(10_000, 13, Some("client@example.com")),
+            )
+            .await
+            .unwrap();
+        let sent = sent_bodies(&server, "/v3/refunds").await;
+        assert_eq!(
+            sent[0]["receipt"]["items"][0]["description"],
+            json!("Пополнение баланса на 499\u{a0}₽ (ID 777)")
+        );
     }
 }
