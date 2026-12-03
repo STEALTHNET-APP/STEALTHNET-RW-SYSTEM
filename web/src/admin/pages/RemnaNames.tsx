@@ -7,7 +7,7 @@ import './remna-names.css';
 export const NAMES_PATH = '/api/admin/settings/username_template';
 
 export type NameExample = {
-  client: 'nick' | 'no_nick' | 'email';
+  client: 'nick' | 'no_nick' | 'email' | 'other';
   telegram_id: number | null;
   telegram_username: string | null;
   email: string | null;
@@ -19,20 +19,23 @@ export type NameExample = {
 
 export type NamesView = { template: string; max: number; examples: NameExample[] };
 
-export const NO_NAMES: NamesView = { template: '', max: 64, examples: [] };
+export const NO_NAMES: NamesView = { template: '', max: 160, examples: [] };
 
 type Preview = { template: string; error: string | null; examples: NameExample[]; failed?: boolean };
 
-const VARS: Array<[string, string]> = [
-  ['telegram_id', 'Telegram ID'],
-  ['telegram_username', 'ник без @'],
-  ['client_id', 'номер клиента'],
+const VARS: Array<[string, string, string]> = [
+  ['{telegram_id}', '{telegram_id}', 'Telegram ID'],
+  ['{telegram_username}', '{telegram_username}', 'ник без @'],
+  ['{email}', '{email}', 'почта до @'],
+  ['{client_id}', '{client_id}', 'номер клиента'],
+  [' | ', '|', 'или следующий вариант'],
 ];
 
 const FALLBACK: Record<NameExample['client'], string> = {
   nick: 'Имя как при пустом шаблоне',
   no_nick: 'Ника нет, имя как при пустом шаблоне',
   email: 'Telegram нет, имя как при пустом шаблоне',
+  other: 'Ни Telegram, ни почты, имя как при пустом шаблоне',
 };
 
 function about(example: NameExample): string {
@@ -44,6 +47,8 @@ function about(example: NameExample): string {
   }
   if (example.email) {
     parts.push(`${example.email}, без${NBSP}Telegram`);
+  } else if (example.telegram_id === null) {
+    parts.push(`без Telegram и${NBSP}почты, например вход через Яндекс`);
   }
   if (example.telegram_id !== null) {
     parts.push(`Telegram ID ${example.telegram_id}`);
@@ -104,8 +109,7 @@ export function RemnaNames({ value, saved, preview, pending, onChange }: Props) 
   const bad = !!error && !pending;
   const first = preview.examples[0];
 
-  const insert = (name: string) => {
-    const token = `{${name}}`;
+  const insert = (token: string) => {
     const field = input.current;
     const start = field?.selectionStart ?? value.length;
     const end = field?.selectionEnd ?? value.length;
@@ -148,9 +152,9 @@ export function RemnaNames({ value, saved, preview, pending, onChange }: Props) 
             onChange={(e) => onChange(e.target.value)}
           />
           <span className="bt-vars" aria-label="Подстановки">
-            {VARS.map(([name, hint]) => (
-              <button key={name} type="button" className="bt-chip hov" onClick={() => insert(name)}>
-                {`{${name}}`}
+            {VARS.map(([token, label, hint]) => (
+              <button key={label} type="button" className="bt-chip hov" onClick={() => insert(token)}>
+                {label}
                 <span className="bt-chip-hint">{hint}</span>
               </button>
             ))}
@@ -161,8 +165,10 @@ export function RemnaNames({ value, saved, preview, pending, onChange }: Props) 
             </span>
           ) : null}
           <span id="nm-d" className="cap">
-            Латиница, цифры, «_» и «-», в итоге до 36 символов. Если подставить нечего, например у клиента нет ника, имя будет как при пустом шаблоне:
-            ник Telegram, часть почты до @, tg и Telegram ID или id и номер клиента
+            Латиница, цифры, «_» и «-», в итоге до 36 символов. Через «|» можно дать до 4 вариантов, например{' '}
+            <code>user_{'{telegram_username}'} | user_{'{telegram_id}'} | user_email_{'{email}'} | user_{'{client_id}'}</code>: берётся
+            первый, которому есть что подставить. Если не подошёл ни один, имя будет как при пустом шаблоне: ник Telegram, часть почты до
+            @, tg и Telegram ID или id и номер клиента
           </span>
           <span id="nm-only" className="cap rn-only">
             Действует только на новые подписки: у уже выданных имя в Remnawave не меняется

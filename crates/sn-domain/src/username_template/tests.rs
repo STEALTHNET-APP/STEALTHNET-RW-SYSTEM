@@ -186,7 +186,7 @@ fn в_шаблоне_только_допустимые_символы() {
 fn в_шаблоне_только_известные_подстановки() {
     assert_eq!(
         error("ID_{telegram}"),
-        "Подстановки {telegram} нет, можно: {telegram_id}, {telegram_username}, {client_id}"
+        "Подстановки {telegram} нет, можно: {telegram_id}, {telegram_username}, {email}, {client_id}"
     );
     assert!(error("{Telegram_ID}").starts_with("Подстановки {Telegram_ID} нет"));
     assert!(error("x{}").starts_with("Подстановки {} нет"));
@@ -212,9 +212,14 @@ fn длина_шаблона_ограничена() {
     );
     assert_eq!(
         error(&"{telegram_username}".repeat(4)),
-        format!("Шаблон длиннее {TEMPLATE_MAX} символов")
+        format!("Вариант длиннее {VARIANT_MAX} символов")
     );
     assert!(UsernameTemplate::parse(&"{telegram_username}".repeat(3)).is_ok());
+    let variant = "{telegram_username}".repeat(3);
+    assert_eq!(
+        error(&[variant.as_str(); 3].join("|")),
+        format!("Шаблон длиннее {TEMPLATE_MAX} символов")
+    );
 }
 
 #[test]
@@ -245,6 +250,7 @@ fn примеры_показывают_имена_и_возврат_к_преж�
             owned("ivan_petrov", "ivan_petrov_2", false),
             owned("tg5093118423", "tg5093118423_2", false),
             owned("anna_k", "anna_k_2", false),
+            owned("id1027", "id1027_2", false),
         ]
     );
     assert_eq!(
@@ -253,6 +259,7 @@ fn примеры_показывают_имена_и_возврат_к_преж�
             owned("ID_5093118422", "ID_5093118422_2", false),
             owned("ID_5093118423", "ID_5093118423_2", false),
             owned("anna_k", "anna_k_2", true),
+            owned("id1027", "id1027_2", true),
         ]
     );
     assert_eq!(
@@ -261,6 +268,18 @@ fn примеры_показывают_имена_и_возврат_к_преж�
             owned("USER_ivan_petrov", "USER_ivan_petrov_2", false),
             owned("tg5093118423", "tg5093118423_2", true),
             owned("anna_k", "anna_k_2", true),
+            owned("id1027", "id1027_2", true),
+        ]
+    );
+    assert_eq!(
+        names(
+            "user_{telegram_username} | user_{telegram_id} | user_email_{email} | user_{client_id}"
+        ),
+        [
+            owned("user_ivan_petrov", "user_ivan_petrov_2", false),
+            owned("user_5093118423", "user_5093118423_2", false),
+            owned("user_email_anna_k", "user_email_anna_k_2", false),
+            owned("user_1027", "user_1027_2", false),
         ]
     );
     let examples = template("{client_id}").examples();
@@ -275,6 +294,125 @@ fn примеры_показывают_имена_и_возврат_к_преж�
     assert_eq!(examples[2].email.as_deref(), Some("anna.k@mail.ru"));
     assert_eq!(
         examples.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
-        ["1024", "1025", "1026"]
+        ["1024", "1025", "1026", "1027"]
     );
+}
+
+#[test]
+fn имя_по_почте() {
+    let mail = template("mail_{email}");
+    assert_eq!(
+        mail.name_base(&source(None, Some("anna.k@mail.ru"), None, 7)),
+        "mail_anna_k"
+    );
+    assert_eq!(
+        mail.name_base(&source(
+            Some("ivan"),
+            Some("Ivan.Petrov+vpn@gmail.com"),
+            Some(5),
+            7
+        )),
+        "mail_Ivan_Petrov_vpn"
+    );
+    let no_mail = source(Some("ivan"), None, Some(5), 7);
+    assert_eq!(mail.render(&no_mail), None);
+    assert_eq!(mail.name_base(&no_mail), "ivan");
+    let cyrillic = source(None, Some("иван@почта.рф"), None, 7);
+    assert_eq!(mail.render(&cyrillic), None);
+    assert_eq!(mail.name_base(&cyrillic), "id7");
+}
+
+#[test]
+fn варианты_пробуются_по_порядку() {
+    let chain = template(
+        "user_{telegram_username} | user_{telegram_id} | user_email_{email} | user_{client_id}",
+    );
+    assert_eq!(
+        chain.as_str(),
+        "user_{telegram_username} | user_{telegram_id} | user_email_{email} | user_{client_id}"
+    );
+    assert_eq!(
+        chain.name_base(&source(
+            Some("ivan"),
+            Some("i@x.ru"),
+            Some(5_093_118_422),
+            1
+        )),
+        "user_ivan"
+    );
+    assert_eq!(
+        chain.name_base(&source(None, Some("i@x.ru"), Some(5_093_118_422), 1)),
+        "user_5093118422"
+    );
+    assert_eq!(
+        chain.name_base(&source(None, Some("anna.k@mail.ru"), None, 1)),
+        "user_email_anna_k"
+    );
+    assert_eq!(chain.name_base(&source(None, None, None, 140)), "user_140");
+    let short = template("{telegram_username}|{client_id}");
+    assert_eq!(short.as_str(), "{telegram_username} | {client_id}");
+    assert_eq!(
+        short.name_base(&source(Some("ab"), None, Some(1), 4096)),
+        "4096"
+    );
+}
+
+#[test]
+fn если_ни_один_вариант_не_подошёл_действует_прежнее_правило() {
+    let chain = template("USER_{telegram_username}|MAIL_{email}");
+    let only_telegram = source(None, None, Some(5_093_118_422), 9);
+    assert_eq!(chain.render(&only_telegram), None);
+    assert_eq!(chain.name_base(&only_telegram), "tg5093118422");
+}
+
+#[test]
+fn каждый_вариант_проверяется_отдельно() {
+    assert_eq!(
+        error("user_{telegram_username} | vpn"),
+        "В варианте «vpn»: Добавьте подстановку, можно: {telegram_id}, {telegram_username}, {email}, {client_id}. Без неё у всех клиентов будет одно имя"
+    );
+    assert!(
+        error("ID_{telegram_id} | ID {client_id}")
+            .starts_with("В варианте «ID {client_id}»: Пробелы нельзя")
+    );
+    assert_eq!(
+        error("ID_{telegram_id} || {client_id}"),
+        "Пустой вариант: между «|» нужен шаблон"
+    );
+    assert_eq!(
+        error("| {client_id}"),
+        "Пустой вариант: между «|» нужен шаблон"
+    );
+    assert_eq!(
+        error("{telegram_username|telegram_id}"),
+        "«|» ставится между вариантами целиком, не внутри скобок: USER_{telegram_username} | ID_{telegram_id}"
+    );
+    assert_eq!(
+        error("a{client_id}|b{client_id}|c{client_id}|d{client_id}|e{client_id}"),
+        format!("Вариантов через «|» больше {VARIANTS_MAX}")
+    );
+    assert!(
+        serde_json::from_value::<UsernameTemplate>(serde_json::json!("a{client_id}||b")).is_err()
+    );
+}
+
+#[test]
+fn имена_по_вариантам_допустимы_в_remnawave() {
+    let long = "c".repeat(40);
+    let mail = format!("{long}@mail.ru");
+    let chain = template(
+        "user_{telegram_username} | user_{telegram_id} | user_email_{email} | user_{client_id}",
+    );
+    for client in [
+        source(Some(&long), None, Some(1), 1),
+        source(None, None, Some(9_999_999_999_999), 1),
+        source(None, Some(&mail), None, 1),
+        source(None, None, None, 123_456_789),
+    ] {
+        let base = chain.name_base(&client);
+        assert!(valid(&base), "{base}");
+        for ordinal in [1, 2, 125] {
+            assert!(valid(&remna_name(&base, ordinal)));
+        }
+    }
 }

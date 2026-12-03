@@ -31,19 +31,21 @@ async fn шаблон_имени_проверяется_показывается
     let (status, view) = h.get(PATH, &owner).await;
     assert_eq!(status, StatusCode::OK, "{view}");
     assert_eq!(view["template"], "");
-    assert_eq!(view["max"], 64);
+    assert_eq!(view["max"], 160);
     assert_eq!(
         names(&view["examples"]),
         owned(&[
             ("ivan_petrov", false),
             ("tg5093118423", false),
-            ("anna_k", false)
+            ("anna_k", false),
+            ("id1027", false)
         ])
     );
     assert_eq!(view["examples"][0]["client"], "nick");
     assert_eq!(view["examples"][0]["second"], "ivan_petrov_2");
     assert_eq!(view["examples"][0]["telegram_id"], 5_093_118_422_i64);
     assert_eq!(view["examples"][2]["email"], "anna.k@mail.ru");
+    assert_eq!(view["examples"][3]["client"], "other");
 
     assert_eq!(h.get(PATH, &help).await.0, StatusCode::FORBIDDEN);
     let (status, _) = h
@@ -80,7 +82,27 @@ async fn шаблон_имени_проверяется_показывается
         owned(&[
             ("USER_ivan_petrov", false),
             ("tg5093118423", true),
-            ("anna_k", true)
+            ("anna_k", true),
+            ("id1027", true)
+        ])
+    );
+    let (status, preview) = h
+        .write(
+            Method::POST,
+            PREVIEW,
+            &anna,
+            json!({ "template": "user_{telegram_username}|user_{telegram_id}|user_email_{email}|user_{client_id}" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["error"], serde_json::Value::Null);
+    assert_eq!(
+        names(&preview["examples"]),
+        owned(&[
+            ("user_ivan_petrov", false),
+            ("user_5093118423", false),
+            ("user_email_anna_k", false),
+            ("user_1027", false)
         ])
     );
     let (status, preview) = h
@@ -113,7 +135,7 @@ async fn шаблон_имени_проверяется_показывается
     assert_eq!(body["error"]["code"], "settings.username_template_invalid");
     assert_eq!(
         body["error"]["message"],
-        "Подстановки {telegram} нет, можно: {telegram_id}, {telegram_username}, {client_id}"
+        "Подстановки {telegram} нет, можно: {telegram_id}, {telegram_username}, {email}, {client_id}"
     );
     assert_eq!(h.get(PATH, &owner).await.1["template"], "");
 
@@ -132,7 +154,8 @@ async fn шаблон_имени_проверяется_показывается
         owned(&[
             ("ID_5093118422", false),
             ("ID_5093118423", false),
-            ("anna_k", true)
+            ("anna_k", true),
+            ("id1027", true)
         ])
     );
     assert_eq!(
