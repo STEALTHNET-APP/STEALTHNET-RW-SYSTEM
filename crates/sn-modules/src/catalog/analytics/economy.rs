@@ -94,6 +94,7 @@ struct MoneySide {
     prizes: f64,
     paying: f64,
     bonuses: f64,
+    email_bonuses: f64,
 }
 
 async fn money_side(c: &Ctx<'_>) -> StoreResult<MoneySide> {
@@ -115,20 +116,23 @@ async fn money_side(c: &Ctx<'_>) -> StoreResult<MoneySide> {
               WHERE sp.starts_at < {e} AND sp.ends_at > {s} AND {fs})::float8, \
            (SELECT COALESCE(sum(b.delta_minor), 0) FROM balance_entries b \
               WHERE b.kind IN ('topup_bonus', 'topup_bonus_reversal') \
+              AND b.currency = {cur} AND b.created_at >= {s} AND b.created_at < {e})::float8, \
+           (SELECT COALESCE(sum(b.delta_minor), 0) FROM balance_entries b WHERE b.kind = 'email_bonus' \
               AND b.currency = {cur} AND b.created_at >= {s} AND b.created_at < {e})::float8"
     );
     let mut conn = c.store.conn().await?;
-    let r = grid(&mut conn, &sql, &text, 5).await?;
+    let r = grid(&mut conn, &sql, &text, 6).await?;
     let v = r
         .first()
         .map(|r| r.1.clone())
-        .unwrap_or_else(|| vec![0.0; 5]);
+        .unwrap_or_else(|| vec![0.0; 6]);
     Ok(MoneySide {
         net: v[0],
         referral: v[1],
         prizes: v[2],
         paying: v[3],
         bonuses: v[4],
+        email_bonuses: v[5],
     })
 }
 
@@ -141,6 +145,7 @@ pub async fn build(c: &Ctx<'_>, core: &dyn CoreApi) -> StoreResult<Vec<Group>> {
         prizes,
         paying,
         bonuses,
+        email_bonuses,
     } = side;
     let online: Result<Vec<NodeOnline>, _> = core.nodes_online().await;
     let traffic: Result<Vec<NodeTraffic>, _> = core
@@ -316,7 +321,7 @@ pub async fn build(c: &Ctx<'_>, core: &dyn CoreApi) -> StoreResult<Vec<Group>> {
         (Some(h), Some(t)) if t > 0.0 => Some((h / (t / TB)).round()),
         _ => None,
     };
-    let margin = net - hosting_sum.unwrap_or(0.0) - referral - prizes - bonuses;
+    let margin = net - hosting_sum.unwrap_or(0.0) - referral - prizes - bonuses - email_bonuses;
     let mut margin_rows = vec![
         row("Выручка без возвратов".into(), None, vec![Some(net)]),
         row("Хостинг".into(), None, vec![hosting_sum.map(|h| -h)]),
@@ -328,6 +333,13 @@ pub async fn build(c: &Ctx<'_>, core: &dyn CoreApi) -> StoreResult<Vec<Group>> {
             "Бонусы за пополнения".into(),
             None,
             vec![Some(-bonuses)],
+        ));
+    }
+    if email_bonuses != 0.0 {
+        margin_rows.push(row(
+            "Бонусы за привязку почты".into(),
+            None,
+            vec![Some(-email_bonuses)],
         ));
     }
     margin_rows.push(row("Маржа".into(), None, vec![Some(margin)]));

@@ -2,7 +2,8 @@ use crate::error::ApiResult;
 use crate::extract::{ApiJson, CurrentClient, Meta};
 use crate::state::AppState;
 use axum::extract::State;
-use axum::routing::{get, post};
+use axum::http::StatusCode;
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use sn_services::email_change::{EmailPending, EmailProofInput, EmailState};
@@ -14,6 +15,20 @@ pub fn routes() -> Router<AppState> {
         .route("/security/email/proof", post(proof))
         .route("/security/email/confirm", post(confirm))
         .route("/security/email/link", post(link))
+        .route("/security/email/reminder", delete(hide_reminder))
+}
+
+async fn hide_reminder(
+    client: CurrentClient,
+    State(state): State<AppState>,
+) -> ApiResult<StatusCode> {
+    client.require_full()?;
+    state
+        .services
+        .auth()
+        .hide_email_reminder(client.0.client_id)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn email_state(

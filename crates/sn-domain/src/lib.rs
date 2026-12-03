@@ -10,6 +10,7 @@ pub mod connect;
 pub mod css;
 pub mod devices;
 pub mod documents;
+pub mod email_bonus;
 pub mod error;
 pub mod errors_en;
 pub mod events;

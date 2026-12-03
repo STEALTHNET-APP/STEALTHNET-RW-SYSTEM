@@ -60,4 +60,9 @@ export const ACCOUNT: Record<string, string> = {
   'С почтой и паролем можно войти в кабинет на сайте, если Telegram не работает.': 'With your email and password you can sign in to your account on the website when Telegram doesn\'t work.',
   'Теперь на сайт можно входить по этой почте: код для входа придёт в письме.': 'You can now sign in on the website with this email: a sign-in code will come by email.',
   'Теперь задайте пароль: с почтой и паролем можно войти в кабинет, если Telegram не работает.': 'Now set a password: with your email and password you can sign in to your account when Telegram doesn\'t work.',
+  'С почтой можно войти в кабинет, даже если Telegram недоступен, и получать письма о подписке.': 'With an email, you can sign in to your account even if Telegram is unavailable and get emails about your subscription.',
+  'За привязку начислим {amount} на баланс.': 'Link an email and we\'ll add {amount} to your balance.',
+  'На баланс начислено {amount}.': '{amount} has been added to your balance.',
+  'За этот адрес бонус уже получали, поэтому второй раз он не начисляется.': 'A bonus has already been given for this address, so it isn\'t added again.',
+  'Скрыть на 30 дней': 'Hide for 30 days',
 };

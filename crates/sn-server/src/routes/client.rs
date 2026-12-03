@@ -505,6 +505,15 @@ async fn me(
     let email_change = state.services.auth().email_editable(&card.identities);
     let email_unconfirmed = email.is_some_and(|i| i.linked_without_code());
     let email = email.map(|i| i.value.clone());
+    let email_reminder = if client.0.full_access {
+        state
+            .services
+            .auth()
+            .email_reminder(client.0.client_id, &card.identities)
+            .await?
+    } else {
+        None
+    };
     let has_password = state
         .services
         .auth()
@@ -553,6 +562,7 @@ async fn me(
         "receipt_email": card.receipt_email,
         "email_change": email_change,
         "email_unconfirmed": email_unconfirmed && state.services.mail().available(),
+        "email_reminder": email_reminder,
         "has_password": has_password,
         "must_change_password": must_change_password,
         "must_link_login": must_link_login,

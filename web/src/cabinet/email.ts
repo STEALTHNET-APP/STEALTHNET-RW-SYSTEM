@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError } from '../lib/api';
+import type { Money } from '../lib/format';
 import { t } from '../lib/i18n';
 import type { Site } from '../lib/types';
+import { bonusDoneText, bonusMissedText } from './emailBonus';
 
 export type EmailProof = 'totp' | 'password';
 export type EmailPending = { email: string; expires_at: string };
@@ -13,8 +15,10 @@ export type EmailState = {
   proof: EmailProof | null;
   confirm_current?: boolean;
   pending: EmailPending | null;
+  offer?: Money | null;
+  bonus?: Money | null;
 };
-export type EmailDone = { email: string; previous: string | null; how: 'code' | 'no_code' | 'confirmed' };
+export type EmailDone = { email: string; previous: string | null; how: 'code' | 'no_code' | 'confirmed'; bonus?: Money | null; missed?: boolean };
 
 function failText(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
@@ -46,7 +50,7 @@ export function withoutCodeText(): string {
   return t('Письма сейчас не отправляются, поэтому адрес сохранится без проверки. Проверьте его: по этой почте и паролю вы будете входить на сайт.');
 }
 
-export function doneText(done: EmailDone): string {
+function savedText(done: EmailDone): string {
   if (done.how === 'confirmed') {
     return t('Почта подтверждена: {email}.', { email: done.email });
   }
@@ -56,6 +60,12 @@ export function doneText(done: EmailDone): string {
   return done.previous
     ? t('Почта изменена: {email}. На прежний адрес отправлено уведомление.', { email: done.email })
     : t('Почта добавлена: {email}.', { email: done.email });
+}
+
+export function doneText(done: EmailDone): string {
+  const saved = savedText(done);
+  const bonus = done.bonus ? bonusDoneText(done.bonus) : done.missed ? bonusMissedText() : '';
+  return bonus ? `${saved} ${bonus}` : saved;
 }
 
 export function useEmailChange(onChanged: () => Promise<void> | void) {
@@ -175,7 +185,13 @@ export function useEmailChange(onChanged: () => Promise<void> | void) {
       setAddress('');
       const email = next.email ?? sent.email;
       const previous = before?.unconfirmed ? null : (before?.email ?? null);
-      setDone({ email, previous, how: before?.unconfirmed && before.email === email ? 'confirmed' : 'code' });
+      setDone({
+        email,
+        previous,
+        how: before?.unconfirmed && before.email === email ? 'confirmed' : 'code',
+        bonus: next.bonus ?? null,
+        missed: !!before?.offer && !next.bonus,
+      });
       await onChanged();
     } catch (err) {
       setError(failText(err, t('Код не подошёл')));

@@ -6,6 +6,8 @@ import { useSession } from '../session';
 import { Switch } from '../ui';
 import '../form.css';
 import './admins.css';
+import { bonusMinor, loadReminder, reminderChanged, reminderForm, saveReminder, type EmailReminderView, type ReminderForm } from './emailReminder';
+import { ReminderSection } from './MailReminder';
 import { MailTabs } from './MailTabs';
 import { SettingsLayout } from './SettingsLayout';
 
@@ -66,6 +68,8 @@ export function SettingsMail() {
   const [to, setTo] = useState(me.email ?? '');
   const [test, setTest] = useState<{ text: string; bad: boolean } | null>(null);
   const [testing, setTesting] = useState(false);
+  const [remind, setRemind] = useState<EmailReminderView | null>(null);
+  const [remindForm, setRemindForm] = useState<ReminderForm>({ on: false, bonus: '' });
 
   const apply = (next: ModuleConfig) => {
     setCfg(next);
@@ -77,9 +81,11 @@ export function SettingsMail() {
 
   const load = useCallback(async () => {
     try {
-      const [list, config] = await Promise.all([api<ModulesData>('/api/admin/modules'), api<ModuleConfig>('/api/admin/modules/mail/config')]);
+      const [list, config, reminder] = await Promise.all([api<ModulesData>('/api/admin/modules'), api<ModuleConfig>('/api/admin/modules/mail/config'), loadReminder()]);
       setView(list.modules.find((m) => m.info.id === 'mail') ?? null);
       apply(config);
+      setRemind(reminder);
+      setRemindForm(reminderForm(reminder));
       setError(null);
     } catch (err) {
       setError(failText(err, 'Настройки почты не загрузились'));
@@ -139,6 +145,10 @@ export function SettingsMail() {
       setStatus({ text: `Заполните: ${lacking.map((f) => f.label).join(', ')}`, bad: true });
       return;
     }
+    if (remind && remindForm.on && bonusMinor(remindForm, remind.currency) === 'bad') {
+      setStatus({ text: 'Бонус за привязку записан неверно', bad: true });
+      return;
+    }
     setBusy(true);
     setStatus(null);
     try {
@@ -152,6 +162,11 @@ export function SettingsMail() {
           body: { config, clear: secrets.clear },
         }),
       );
+      if (remind && reminderChanged(remind, remindForm)) {
+        const saved = await saveReminder(remindForm, remind.currency);
+        setRemind(saved);
+        setRemindForm(reminderForm(saved));
+      }
       setStatus({ text: 'Сохранено', bad: false });
       setTest(null);
     } catch (err) {
@@ -310,6 +325,19 @@ export function SettingsMail() {
             </div>
           ) : null}
         </section>
+
+        {remind ? (
+          <ReminderSection
+            view={remind}
+            form={remindForm}
+            onChange={(next) => {
+              setRemindForm(next);
+              setStatus(null);
+            }}
+            busy={busy}
+            mail={mailReady}
+          />
+        ) : null}
 
         <div className="save-row">
           <button type="button" className="btn-main btn" onClick={() => void save()} disabled={busy}>

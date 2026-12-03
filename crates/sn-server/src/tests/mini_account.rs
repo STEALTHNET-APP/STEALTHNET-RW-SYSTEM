@@ -204,6 +204,8 @@ async fn мини_приложение_меняет_почту_пароль_и_�
             "proof": null,
             "confirm_current": false,
             "pending": null,
+            "offer": null,
+            "bonus": null,
         })
     );
 

@@ -14,6 +14,7 @@ use sn_domain::client::{
 };
 use sn_domain::ids::ClientId;
 use sn_domain::mail_letters::{LetterId, Values};
+use sn_domain::money::Money;
 use sn_store::{Db, Tx};
 
 pub const EMAIL_CHANGE_OFF: &str = "auth.email_change_off";
@@ -50,6 +51,8 @@ pub struct EmailState {
     pub proof: Option<EmailProof>,
     pub confirm_current: bool,
     pub pending: Option<EmailPending>,
+    pub offer: Option<Money>,
+    pub bonus: Option<Money>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -214,6 +217,8 @@ impl<'a> Auth<'a> {
         let identities = conn.clients().identities(client_id).await?;
         let without_code = self.links_without_code(&identities);
         let unconfirmed = identities.iter().any(Identity::linked_without_code);
+        let offer =
+            crate::email_bonus::offer(&mut conn, self.services, client_id, &identities).await?;
         let email = identities
             .into_iter()
             .find(|i| i.kind == IdentityKind::Email)
@@ -241,6 +246,8 @@ impl<'a> Auth<'a> {
             proof,
             confirm_current,
             pending: pending.map(|(email, expires_at)| EmailPending { email, expires_at }),
+            offer,
+            bonus: None,
         })
     }
 
@@ -625,6 +632,7 @@ impl<'a> Auth<'a> {
         }
         let removed = drop_email(&mut tx, client_id).await?;
         let unconfirmed = removed.iter().any(|old| !old.verified && !old.no_code);
+        let had_letters = removed.iter().any(|old| old.verified || !old.no_code);
         if !tx
             .clients()
             .add_identity_if_free(
@@ -638,6 +646,12 @@ impl<'a> Auth<'a> {
         if unconfirmed {
             crate::oauth::unlink_unconfirmed(&mut tx, client_id).await?;
         }
+        let bonus = if had_letters {
+            None
+        } else {
+            crate::email_bonus::grant(&mut tx, self.services, client_id, &email, principal.channel)
+                .await?
+        };
         if let Some(hash) = take.password_hash {
             crate::login::store_password(&mut tx, client_id, hash, false).await?;
         }
@@ -670,7 +684,9 @@ impl<'a> Auth<'a> {
         for old in previous.iter().filter(|old| old.verified || !old.no_code) {
             self.notify_email_changed(&old.value, &email).await;
         }
-        self.email_state(client_id).await
+        let mut state = self.email_state(client_id).await?;
+        state.bonus = bonus;
+        Ok(state)
     }
 
     pub async fn email_link(

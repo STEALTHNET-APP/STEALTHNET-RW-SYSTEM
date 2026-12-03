@@ -31,6 +31,7 @@ import { EMPTY_TEXTS } from './labels';
 import { MiniSubSwitch, ThemeCirc, useMini } from './MiniApp';
 import { actionLabel, Row, rowLabel, supportTarget, useExtras, useLinkTarget, useRows, useTargets, type Extras, type Target } from './sections';
 import { openExternal } from './telegram';
+import { MiniEmailReminder } from './MiniEmailReminder';
 import { useClientPhoto } from './useClientPhoto';
 
 const R = 90;
@@ -479,7 +480,12 @@ export function MiniHome() {
       case 'greeting':
         return <Greeting block={block} />;
       case 'subscription':
-        return <Subscription block={block} extras={extras} />;
+        return (
+          <>
+            <Subscription block={block} extras={extras} />
+            <MiniEmailReminder />
+          </>
+        );
       case 'actions':
         return <Actions block={block} extras={extras} />;
       case 'sections':

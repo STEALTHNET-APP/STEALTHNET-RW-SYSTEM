@@ -2617,3 +2617,42 @@ a.cb-card[id] {
   text-underline-offset: 3px;
   cursor: pointer;
 }
+
+.cb-x {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  margin: -8px -10px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.cb-x:hover {
+  color: var(--ink);
+}
+
+.cb-remind {
+  gap: 14px;
+}
+
+.cb-remind p {
+  margin: 0;
+}
+
+.cb-remind .cb-row {
+  align-items: flex-start;
+}
+
+.cb-remind-bonus {
+  font-weight: 700;
+}
+
+.cb-remind .cb-main {
+  align-self: flex-start;
+}

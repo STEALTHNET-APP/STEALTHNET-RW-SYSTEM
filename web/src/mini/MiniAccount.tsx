@@ -6,6 +6,7 @@ import { NATIVE, siteLangs, t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
 import { QrCode } from '../lib/qr';
 import { aboutEmail, closedText, doneText, sixDigits, unconfirmedText, useEmailChange, withoutCodeText } from '../cabinet/email';
+import { bonusText } from '../cabinet/emailBonus';
 import type { TwoFactor } from '../cabinet/model';
 import { BackHead, useMini } from './MiniApp';
 
@@ -110,6 +111,7 @@ export function MiniEmail() {
         <span className="mn-muted">{t('Текущая почта')}</span>
         <strong className="mn-big mn-wrap">{info.email ?? t('Почта не указана')}</strong>
         {about ? <span className="mn-muted small">{about}</span> : null}
+        {info.offer && !flow.done ? <span className="mn-remind-bonus">{bonusText(info.offer)}</span> : null}
       </div>
       {info.available && info.unconfirmed && !sent ? (
         <div className="mn-card mn-pad">

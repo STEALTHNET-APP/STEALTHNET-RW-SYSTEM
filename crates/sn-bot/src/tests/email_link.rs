@@ -556,3 +556,65 @@ fn уведомления_о_почте_от_администратора() {
         .is_none()
     );
 }
+
+#[tokio::test]
+async fn бот_напоминает_привязать_почту_и_пишет_про_бонус() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    site(&services).await;
+    let (port, letters) = fake_smtp().await;
+    mail_on(&services, port, serde_json::json!({})).await;
+    handle_update(&ctx, text_update(1, USER, "/start")).await;
+    assert!(!last_text(&server).await.contains("Привяжите почту"));
+
+    let (owner, _) = services
+        .auth()
+        .upsert_owner("owner@example.com", "очень-надёжный-пароль")
+        .await
+        .unwrap();
+    services
+        .settings_ops()
+        .update_email_reminder(
+            &sn_services::settings::EmailReminderUpdate {
+                enabled: true,
+                bonus_minor: Some(5_000),
+            },
+            owner,
+        )
+        .await
+        .unwrap();
+    let bonus = sn_domain::format::money_exact(sn_domain::money::Money::new(
+        5_000,
+        services.settings().currency,
+    ));
+    handle_update(&ctx, text_update(2, USER, "/start")).await;
+    let text = last_text(&server).await;
+    assert!(
+        text.contains(&format!(
+            "Привяжите почту в разделе «Вход по почте» — начислим {bonus} на баланс."
+        )),
+        "{text}"
+    );
+
+    handle_update(&ctx, callback_update(3, USER, "em")).await;
+    let text = last_text(&server).await;
+    assert!(
+        text.contains(&format!("За привязку почты начислим {bonus} на баланс.")),
+        "{text}"
+    );
+
+    link(&ctx, &server, &letters, 4).await;
+    let text = last_text(&server).await;
+    assert!(text.contains("Почта alex@example.com привязана."), "{text}");
+    assert!(
+        text.contains(&format!(
+            "На баланс начислено {bonus} — бонус за привязку почты."
+        )),
+        "{text}"
+    );
+
+    handle_update(&ctx, text_update(10, USER, "/start")).await;
+    assert!(!last_text(&server).await.contains("Привяжите почту"));
+    db.cleanup().await;
+}

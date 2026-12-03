@@ -41,6 +41,7 @@ mod app_links;
 mod client_access;
 mod client_rebind;
 mod digest;
+mod email_bonus;
 mod email_change;
 mod email_link;
 mod ext_modules;

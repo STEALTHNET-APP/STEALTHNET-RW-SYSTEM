@@ -52,6 +52,7 @@ mod config_warnings;
 mod connect_apps;
 mod cryptomus;
 mod documents;
+mod email_reminder;
 mod email_signup;
 mod ext_modules;
 mod freekassa;

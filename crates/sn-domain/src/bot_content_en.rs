@@ -17,6 +17,12 @@ pub fn default(key: &str) -> Option<&'static str> {
         "menu.single_devices" => "Devices: {count} of {limit}",
         "menu.single_devices_limit" => "Devices allowed: {limit}",
         "menu.balance" => "Balance: {balance}",
+        "menu.email_reminder" => {
+            "\nLink an email under “Sign in by email”: with it, you can sign in on the website even if Telegram is unavailable."
+        }
+        "menu.email_reminder_bonus" => {
+            "\nLink an email under “Sign in by email” and we'll add {bonus} to your balance. With an email, you can sign in on the website even if Telegram is unavailable."
+        }
         "menu.subscription" => "{mark} {n}. {tariff}: {status}, until {date}",
         "menu.subscription_open" => "{mark} {n}. {tariff}: {status}",
         "menu.btn.subscription" => "Subscription",
@@ -462,6 +468,10 @@ pub fn default(key: &str) -> Option<&'static str> {
             "No email is linked. Link one to sign in to your account on the website when Telegram doesn't work."
         }
         "email.current" => "Email: {email}",
+        "email.bonus_offer" => "Link an email and we'll add {bonus} to your balance.",
+        "email.bonus_done" => {
+            "{bonus} has been added to your balance as a bonus for linking an email."
+        }
         "email.unconfirmed" => {
             "The email isn't confirmed. Confirm it with a code from an email to be able to restore the password."
         }
@@ -673,6 +683,7 @@ pub fn default(key: &str) -> Option<&'static str> {
         "notify.email_set" => {
             "An administrator set the email {email} on your account. If you didn't ask for this, contact support right away."
         }
+        "notify.email_bonus" => "{amount} has been added to your balance for linking an email.",
         "notify.email_removed" => {
             "An administrator removed the email {email} from your account, so you can no longer sign in to the website with it. If you didn't ask for this, contact support right away."
         }

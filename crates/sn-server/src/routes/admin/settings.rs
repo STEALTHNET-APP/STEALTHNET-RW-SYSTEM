@@ -21,9 +21,9 @@ use sn_services::egress::{CheckView, ProxyCheckRequest, ProxyUpdate, ProxyView};
 use sn_services::maintenance::MaintenanceUpdate;
 use sn_services::remna_shared::{MoveView, SharedInput, SharedView};
 use sn_services::settings::{
-    BotUpdate, CoreUpdate, ModuleConfigUpdate, ModuleConfigView, PaymentsUpdate, ProviderDetails,
-    ProviderUpdate, RemnaCheck, RemnaCheckRequest, RemnaUpdate, SubscriptionSettingsUpdate,
-    UsernamePreview, UsernameTemplateUpdate, WebhookSecret,
+    BotUpdate, CoreUpdate, EmailReminderUpdate, ModuleConfigUpdate, ModuleConfigView,
+    PaymentsUpdate, ProviderDetails, ProviderUpdate, RemnaCheck, RemnaCheckRequest, RemnaUpdate,
+    SubscriptionSettingsUpdate, UsernamePreview, UsernameTemplateUpdate, WebhookSecret,
 };
 
 pub fn routes() -> Router<AppState> {
@@ -98,6 +98,7 @@ async fn read(
         "trial" => json(&ops.trial())?,
         "autorenew" => json(&ops.autorenew())?,
         "multi_subscriptions" => json(&ops.multi_subscriptions())?,
+        "email_reminder" => json(&ops.email_reminder())?,
         "client_access" => json(&ops.client_access())?,
         "languages" => json(&ops.languages())?,
         "remnawave" => json(&ops.remnawave().await?)?,
@@ -145,6 +146,10 @@ async fn write(
         )?,
         "multi_subscriptions" => json(
             &ops.update_multi_subscriptions(&decode::<MultiSubscriptions>(body)?, by)
+                .await?,
+        )?,
+        "email_reminder" => json(
+            &ops.update_email_reminder(&decode::<EmailReminderUpdate>(body)?, by)
                 .await?,
         )?,
         "client_access" => json(

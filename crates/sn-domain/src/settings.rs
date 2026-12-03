@@ -635,6 +635,8 @@ pub struct CoreSettings {
     pub maintenance: crate::maintenance::Maintenance,
     #[serde(default)]
     pub shared_remna: SharedRemna,
+    #[serde(default)]
+    pub email_reminder: EmailReminder,
 }
 
 pub const LINK_DOMAIN_MAX: usize = 200;
@@ -940,6 +942,24 @@ pub struct MultiSubscriptions {
     pub enabled: bool,
 }
 
+pub const EMAIL_BONUS_LIMIT: i64 = 100_000;
+pub const EMAIL_REMINDER_PAUSE_DAYS: i64 = 30;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmailReminder {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub bonus: Option<Money>,
+}
+
+impl EmailReminder {
+    pub fn bonus_in(&self, currency: Currency) -> Option<Money> {
+        self.bonus
+            .filter(|bonus| self.enabled && bonus.currency == currency && bonus.minor > 0)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClientAccess {
     #[serde(default = "enabled")]
@@ -1011,6 +1031,7 @@ impl Default for CoreSettings {
             bot_channel: crate::channel::ChannelSettings::default(),
             maintenance: crate::maintenance::Maintenance::default(),
             shared_remna: SharedRemna::default(),
+            email_reminder: EmailReminder::default(),
         }
     }
 }
@@ -1104,6 +1125,7 @@ pub mod keys {
     pub const BOT_FLOOD: &str = "bot.flood";
     pub const BOT_CHANNEL: &str = "bot.channel";
     pub const MAINTENANCE: &str = "core.maintenance";
+    pub const EMAIL_REMINDER: &str = "core.email_reminder";
 
     pub fn provider(id: &str) -> String {
         format!("payments.{id}")

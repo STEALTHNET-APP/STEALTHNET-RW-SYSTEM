@@ -31,6 +31,7 @@ use sn_services::bot_content::{BotContent, Document};
 use sn_services::bot_flood::Signup;
 use sn_services::bot_layout::{Install, link_button};
 use sn_services::clients::Entered;
+use sn_services::email_bonus::EmailReminderView;
 use sn_services::ext_modules::bot as ext_bot;
 use sn_services::subscriptions::SubscriptionView;
 use sn_store::Db;
@@ -1104,6 +1105,33 @@ async fn balance_of(services: &Services, client: &Client) -> Result<Money, BotEr
         .await?)
 }
 
+async fn email_reminder_line(
+    services: &Services,
+    c: &BotContent,
+    client: &Client,
+) -> Result<String, BotError> {
+    if !services.settings().email_reminder.enabled || !email::offered(services) {
+        return Ok(String::new());
+    }
+    let identities = {
+        let mut conn = services.store().conn().await?;
+        conn.clients().identities(client.id).await?
+    };
+    let reminder = services
+        .auth()
+        .email_reminder(client.id, &identities)
+        .await?;
+    Ok(match reminder {
+        Some(EmailReminderView { bonus: Some(bonus) }) => ui::text(
+            c,
+            "menu.email_reminder_bonus",
+            &[("bonus", Text(&text::money_exact(bonus)))],
+        ),
+        Some(EmailReminderView { bonus: None }) => ui::text(c, "menu.email_reminder", &[]),
+        None => String::new(),
+    })
+}
+
 async fn has_balance(services: &Services, client: &Client) -> Result<bool, BotError> {
     Ok(balance_of(services, client).await?.minor > 0)
 }
@@ -1261,6 +1289,7 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
             }
         }
     }
+    lines.add(email_reminder_line(services, c, client).await?);
     let install = Install::load(services).await;
     let subscribed = !subscriptions.is_empty();
     let trial_left = !subscribed && install.trial && trial_available(services, client).await?;

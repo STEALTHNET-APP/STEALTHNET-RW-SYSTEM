@@ -727,6 +727,7 @@ fn settings_place(action: &str) -> Option<TargetView> {
         | "remna.squad_move.finished"
         | "settings.username_template" => ("Remnawave", "/admin/settings/remnawave"),
         "mail.letters" => ("Письма", "/admin/settings/mail/letters"),
+        "settings.email_reminder" => ("Отправка писем", "/admin/settings/mail"),
         _ => return None,
     };
     place("settings", label, link)

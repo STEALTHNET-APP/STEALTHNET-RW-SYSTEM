@@ -9,6 +9,7 @@ use sn_domain::bot_content::Section;
 use sn_domain::client::{Client, IdentityKind, normalize_identity};
 use sn_domain::format;
 use sn_domain::lang;
+use sn_domain::money::Money;
 use sn_services::ServiceError;
 use sn_services::Services;
 use sn_services::auth::RequestMeta;
@@ -49,6 +50,13 @@ fn minutes() -> String {
         ["минуту", "минуты", "минут"],
         ["minute", "minutes"],
     )
+}
+
+fn bonus_line(c: &BotContent, key: &str, bonus: Option<Money>) -> String {
+    match bonus {
+        Some(bonus) => ui::text(c, key, &[("bonus", Text(&text::money_exact(bonus)))]),
+        None => String::new(),
+    }
 }
 
 fn screen(lines: Lines, keyboard: Keyboard) -> Screen {
@@ -143,6 +151,7 @@ pub async fn open(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotErr
             lines.add(ui::text(c, "email.current", &[("email", Text(email))]));
             if confirmable(&state) {
                 lines.add(ui::text(c, "email.unconfirmed", &[]));
+                lines.add(bonus_line(c, "email.bonus_offer", state.offer));
                 keyboard = keyboard.push(ui::button(
                     c,
                     "email.btn.confirm",
@@ -179,6 +188,7 @@ pub async fn open(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotErr
         }
         None => {
             lines.add(ui::text(c, "email.none", &[]));
+            lines.add(bonus_line(c, "email.bonus_offer", state.offer));
             keyboard = keyboard.push(ui::button(
                 c,
                 "email.btn.link",
@@ -333,7 +343,7 @@ async fn submit(
             Ok(saved) => {
                 turn.session.email = None;
                 let email = saved.email.unwrap_or_else(|| address.to_string());
-                return linked(turn, client, "email.linked_no_code", &email).await;
+                return linked(turn, client, "email.linked_no_code", &email, None).await;
             }
             Err(err) => Err(err),
         }
@@ -441,7 +451,8 @@ pub async fn code_entered(
     match confirmed {
         Ok(state) => {
             turn.session.email = None;
-            linked(turn, client, key, &state.email.unwrap_or(address)).await
+            let email = state.email.unwrap_or(address);
+            linked(turn, client, key, &email, state.bonus).await
         }
         Err(err) => {
             turn.session.wait_for(Awaiting::EmailCode);
@@ -462,6 +473,7 @@ async fn linked(
     client: &Client,
     key: &'static str,
     email: &str,
+    bonus: Option<Money>,
 ) -> Result<Screen, BotError> {
     let services = turn.services().clone();
     let content = turn.content();
@@ -471,6 +483,7 @@ async fn linked(
         lines.add(ui::text(c, "email.secret_left", &[]));
     }
     lines.add(ui::text(c, key, &[("email", Text(email))]));
+    lines.add(bonus_line(c, "email.bonus_done", bonus));
     let password = by_password(&services);
     let has_password = password && services.auth().has_password(client.id).await?;
     let mut keyboard = Keyboard::new();

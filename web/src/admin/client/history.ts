@@ -272,7 +272,8 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
           if (kind === 'referral_transfer_out' || kind === 'referral_transfer_in') {
             return { ...base, what: 'Перевод на основной баланс', note: 'С реферального баланса', sum: delta ? money({ ...delta, minor: Math.abs(delta.minor) }) : '' };
           }
-          const sum = delta ? `${plus ? '+' : ''}${kind.startsWith('topup_bonus') ? moneyExact(delta) : money(delta)}` : '';
+          const exact = kind.startsWith('topup_bonus') || kind === 'email_bonus';
+          const sum = delta ? `${plus ? '+' : ''}${exact ? moneyExact(delta) : money(delta)}` : '';
           const what =
             kind === 'admin_adjust'
               ? plus
@@ -286,7 +287,9 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
                     ? 'Бонус за пополнение'
                     : kind === 'topup_bonus_reversal'
                       ? 'Бонус за пополнение снят'
-                      : 'Изменение баланса';
+                      : kind === 'email_bonus'
+                        ? 'Бонус за привязку почты'
+                        : 'Изменение баланса';
           return { ...base, what, note: event.wallet === 'referral' ? 'Реферальный баланс' : '', sum };
         }
         default:

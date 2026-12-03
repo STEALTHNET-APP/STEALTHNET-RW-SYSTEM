@@ -146,6 +146,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Clients,
     ),
     a(
+        "client.email_bonus",
+        "Начислен бонус за привязку почты",
+        Area::Clients,
+    ),
+    a(
         "client.email_removed",
         "Почта клиента отвязана",
         Area::Clients,
@@ -662,6 +667,11 @@ pub const ACTIONS: &[ActionLabel] = &[
     a(
         "settings.multi_subscriptions",
         "Изменена настройка нескольких подписок",
+        Area::Settings,
+    ),
+    a(
+        "settings.email_reminder",
+        "Изменено напоминание о почте",
         Area::Settings,
     ),
     a(
@@ -1537,6 +1547,17 @@ const FIELDS: &[(&str, &str)] = &[
 ];
 
 const ACTION_FIELDS: &[(&str, &str, &str)] = &[
+    (
+        "settings.email_reminder",
+        "enabled",
+        "Напоминать привязать почту",
+    ),
+    (
+        "settings.email_reminder",
+        "bonus",
+        "Бонус за привязку почты",
+    ),
+    ("client.email_bonus", "amount", "Начислено"),
     (
         "client.deleted",
         "bulk",

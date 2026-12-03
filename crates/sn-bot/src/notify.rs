@@ -54,6 +54,7 @@ pub mod templates {
     pub const PAYMENT_REVIEW: &str = sn_services::inbox::PAYMENT_REVIEW_TEMPLATE;
     pub const SUBSCRIPTION_LINK: &str = sn_services::remna_transfer::LINK_TEMPLATE;
     pub const EMAIL_SET: &str = sn_services::email_admin::TEMPLATE_EMAIL_SET;
+    pub const EMAIL_BONUS: &str = sn_services::email_bonus::TEMPLATE;
     pub const TELEGRAM_LINKED: &str = sn_services::telegram_link::TEMPLATE_LINKED;
     pub const EMAIL_REMOVED: &str = sn_services::email_admin::TEMPLATE_EMAIL_REMOVED;
     pub const TELEGRAM_SET: &str = sn_services::login_admin::TEMPLATE_TELEGRAM_SET;
@@ -554,6 +555,13 @@ pub fn render(
                 &[("email", Text(params.get("email")?.as_str()?))],
             ),
             Some(("notify.btn.email", "em")),
+        ),
+        templates::EMAIL_BONUS => (
+            t(
+                "notify.email_bonus",
+                &[("amount", Text(&exact(params, "amount")?))],
+            ),
+            Some(("notify.btn.balance", "bal")),
         ),
         templates::EMAIL_REMOVED => (
             t(

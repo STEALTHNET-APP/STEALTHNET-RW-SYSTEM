@@ -399,6 +399,10 @@ const TOTAL_BONUS: Var = Var {
     name: "total",
     hint: "сумма вместе с бонусом",
 };
+const EMAIL_BONUS: Var = Var {
+    name: "bonus",
+    hint: "бонус за привязку почты",
+};
 const PRICE: Var = Var {
     name: "price",
     hint: "цена",
@@ -730,6 +734,20 @@ pub static CATALOG: &[Entry] = &[
         "Баланс, если оплата с баланса включена",
         "Баланс: {balance}",
         &[BALANCE],
+    ),
+    line(
+        "menu.email_reminder",
+        Menu,
+        "Напоминание привязать почту",
+        "\nПривяжите почту в разделе «Вход по почте»: с ней можно войти на сайт, даже если Telegram недоступен.",
+        &[],
+    ),
+    line(
+        "menu.email_reminder_bonus",
+        Menu,
+        "Напоминание привязать почту, с бонусом",
+        "\nПривяжите почту в разделе «Вход по почте» — начислим {bonus} на баланс. С почтой можно войти на сайт, даже если Telegram недоступен.",
+        &[EMAIL_BONUS],
     ),
     text(
         "menu.module_unavailable",
@@ -3071,6 +3089,20 @@ pub static CATALOG: &[Entry] = &[
         "Почта не подтверждена. Подтвердите её кодом из письма, чтобы восстанавливать по ней пароль.",
         &[],
     ),
+    line(
+        "email.bonus_offer",
+        Login,
+        "Вход по почте: бонус за привязку",
+        "За привязку почты начислим {bonus} на баланс.",
+        &[EMAIL_BONUS],
+    ),
+    line(
+        "email.bonus_done",
+        Login,
+        "Почта привязана: бонус начислен",
+        "На баланс начислено {bonus} — бонус за привязку почты.",
+        &[EMAIL_BONUS],
+    ),
     text(
         "email.password_yes",
         Login,
@@ -3726,6 +3758,13 @@ pub static CATALOG: &[Entry] = &[
         "Почта отвязана в админке",
         "Через поддержку от вашего аккаунта отвязана почта {email}: входить по ней на сайт больше нельзя. Если вы об этом не просили, сразу напишите в поддержку.",
         &[EMAIL],
+    ),
+    text(
+        "notify.email_bonus",
+        Notify,
+        "Бонус за привязку почты",
+        "За привязку почты на баланс начислено {amount}.",
+        &[AMOUNT],
     ),
     text(
         "notify.telegram_set",

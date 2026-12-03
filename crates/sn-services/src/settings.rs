@@ -23,10 +23,10 @@ use sn_domain::payment::{
 };
 use sn_domain::pricing::TOPUP_BONUS_MAX;
 use sn_domain::settings::{
-    Appearance, AutoRenewSettings, ClientAccess, ConnectSettings, CoreSettings, FieldKind,
-    ImageMeta, MultiSubscriptions, PaymentOrder, SettingField, SiteSettings, SupportMode,
-    TRIAL_NAME_MAX, TRIAL_VARIANTS_MAX, TopUpSettings, TrialSettings, TrialVariant, keys,
-    secret_keys,
+    Appearance, AutoRenewSettings, ClientAccess, ConnectSettings, CoreSettings, EMAIL_BONUS_LIMIT,
+    EmailReminder, FieldKind, ImageMeta, MultiSubscriptions, PaymentOrder, SettingField,
+    SiteSettings, SupportMode, TRIAL_NAME_MAX, TRIAL_VARIANTS_MAX, TopUpSettings, TrialSettings,
+    TrialVariant, keys, secret_keys,
 };
 use sn_domain::username_template::{NameExample, TEMPLATE_MAX, UsernameTemplate};
 use sn_modules::catalog::antibot::{AntibotSettings, captcha};
@@ -58,6 +58,23 @@ pub const FIELD_FORBIDDEN: &str = "settings.field_forbidden";
 pub const TOPUP_BONUS_LIMIT: i64 = 100_000_000;
 pub const INBOX_TRACE_DAYS: i64 = 30;
 pub const USERNAME_TEMPLATE_INVALID: &str = "settings.username_template_invalid";
+pub const EMAIL_BONUS_INVALID: &str = "settings.email_bonus_invalid";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct EmailReminderSettings {
+    pub enabled: bool,
+    pub bonus: Option<Money>,
+    pub currency: Currency,
+    pub mail: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct EmailReminderUpdate {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub bonus_minor: Option<i64>,
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ProviderSettings {
@@ -217,6 +234,11 @@ pub async fn load_core(db: &mut impl Db) -> ServiceResult<CoreSettings> {
             keys::REMNA_SHARED => {
                 if let Some(v) = parse::<sn_domain::settings::SharedRemna>(&key, value) {
                     settings.shared_remna = v;
+                }
+            }
+            keys::EMAIL_REMINDER => {
+                if let Some(v) = parse::<sn_domain::settings::EmailReminder>(&key, value) {
+                    settings.email_reminder = v;
                 }
             }
             _ => {}
@@ -2103,6 +2125,67 @@ impl<'a> SettingsOps<'a> {
         tx.commit().await?;
         self.saved().await?;
         Ok(self.multi_subscriptions())
+    }
+
+    pub fn email_reminder(&self) -> EmailReminderSettings {
+        let settings = self.services.settings();
+        EmailReminderSettings {
+            enabled: settings.email_reminder.enabled,
+            bonus: settings.email_reminder.bonus,
+            currency: settings.currency,
+            mail: self.services.mail().available(),
+        }
+    }
+
+    pub async fn update_email_reminder(
+        &self,
+        update: &EmailReminderUpdate,
+        admin: AdminId,
+    ) -> ServiceResult<EmailReminderSettings> {
+        let currency = self.services.settings().currency;
+        let bonus = match update.bonus_minor {
+            None | Some(0) => None,
+            Some(minor) if (1..=EMAIL_BONUS_LIMIT).contains(&minor) => {
+                Some(Money::new(minor, currency))
+            }
+            Some(_) => {
+                return Err(ServiceError::rejected(
+                    EMAIL_BONUS_INVALID,
+                    format!(
+                        "Бонус за привязку почты — от 0 до {}, пустое поле — без бонуса",
+                        format::money(Money::new(EMAIL_BONUS_LIMIT, currency))
+                    ),
+                ));
+            }
+        };
+        let value = EmailReminder {
+            enabled: update.enabled,
+            bonus,
+        };
+        let before = self.services.settings().email_reminder;
+        if before == value {
+            return Ok(self.email_reminder());
+        }
+        let mut tx = self.services.store().begin().await?;
+        tx.settings()
+            .set_as(keys::EMAIL_REMINDER, &value, Some(admin))
+            .await?;
+        tx.audit()
+            .record(&Actor::Admin(admin).audit(
+                "settings.email_reminder",
+                "settings",
+                None,
+                serde_json::json!({
+                    "enabled": value.enabled,
+                    "enabled_before": before.enabled,
+                    "bonus": value.bonus,
+                    "bonus_before": before.bonus,
+                }),
+            ))
+            .await?;
+        tx.commit().await?;
+        self.saved().await?;
+        Ok(self.email_reminder())
     }
 
     pub fn username_template(&self) -> UsernameTemplateView {

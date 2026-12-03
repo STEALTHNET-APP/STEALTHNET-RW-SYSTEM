@@ -26,6 +26,7 @@ pub mod decisions;
 pub mod documents;
 pub mod egress;
 pub mod email_admin;
+pub mod email_bonus;
 pub mod email_change;
 pub mod error;
 pub mod events;

@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { dateLong, timeHM } from '../lib/format';
 import { msg, t } from '../lib/i18n';
@@ -8,6 +8,7 @@ import { QrCode } from '../lib/qr';
 import { supportTickets } from '../lib/support';
 import { Card, useCabinet } from './CabinetApp';
 import { aboutEmail, closedText, doneText, sixDigits, unconfirmedText, useEmailChange, withoutCodeText } from './email';
+import { bonusText } from './emailBonus';
 import type { TwoFactor } from './model';
 import { TelegramLink } from './TelegramLink';
 import { finishOauth, leaveFor, PROVIDER_TITLE, providerTitle, ProviderMark, returnedProvider, type OauthProvider } from './oauth';
@@ -267,9 +268,16 @@ function EmailCard() {
   const flow = useEmailChange(reload);
   const [open, setOpen] = useState(false);
   const { info, sent } = flow;
+  const location = useLocation();
+  const loaded = info !== null;
+  useEffect(() => {
+    if (loaded && location.hash === '#email') {
+      document.getElementById('email')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }
+  }, [loaded, location.hash]);
   if (!info) {
     return flow.failed ? (
-      <Card label={t('Почта')}>
+      <Card id="email" label={t('Почта')}>
         <h2 className="cb-h2">{t('Почта')}</h2>
         <p className="cb-error" role="alert">
           {flow.failed}
@@ -297,12 +305,13 @@ function EmailCard() {
   ) : null;
 
   return (
-    <Card label={t('Почта')}>
+    <Card id="email" label={t('Почта')}>
       <div className="cb-row wrap">
         <h2 className="cb-h2">{t('Почта')}</h2>
         <span className="cb-status muted">{info.email ?? t('не указана')}</span>
       </div>
       {about ? <p className="cb-note">{about}</p> : null}
+      {info.offer && !flow.done ? <p className="cb-note cb-remind-bonus">{bonusText(info.offer)}</p> : null}
       {info.available && info.unconfirmed && !sent ? (
         <>
           <p className="cb-note">
