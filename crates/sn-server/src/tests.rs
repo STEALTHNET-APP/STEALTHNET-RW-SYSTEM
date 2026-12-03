@@ -37,6 +37,7 @@ mod balance_off;
 mod bot_content;
 mod broadcast;
 mod cabinet;
+mod cabinet_roulette;
 mod captcha;
 mod channel_gate;
 mod channels;

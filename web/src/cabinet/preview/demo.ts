@@ -1,6 +1,7 @@
 import { ApiError, type Answer } from '../../lib/api';
-import type { Money } from '../../lib/format';
+import { money as moneyText, type Money } from '../../lib/format';
 import type { Lang } from '../../lib/i18n';
+import type { HistoryItem, Prize, RouletteState, Sector, SpinResult } from '../../lib/roulette';
 import type { ChatThread } from '../../lib/supportChat';
 import type { Site } from '../../lib/types';
 import { ALL_PLATFORMS, type ClientApp, type ClientApps } from '../connect';
@@ -322,6 +323,60 @@ export function demoOf(site: Site, lang: Lang, state: PreviewState): Demo {
     unread: 0,
   };
   const trial: TrialOffer = { available: state === 'new' && site.trial?.enabled !== false, variants: [] };
+  const en = lang === 'en';
+  const prizeTitle = (prize: Prize): string => {
+    switch (prize.kind) {
+      case 'days':
+        return en ? `+${prize.days} days of subscription` : `+${prize.days} ${prize.days < 5 ? 'дня' : 'дней'} к подписке`;
+      case 'balance':
+        return en ? `${moneyText(prize.amount)} to your balance` : `${moneyText(prize.amount)} на баланс`;
+      case 'promo':
+        return en ? `A ${prize.percent}% discount code` : `Промокод на скидку ${prize.percent}%`;
+      default:
+        return en ? 'Nothing' : 'Пусто';
+    }
+  };
+  const prizes: Array<[Prize, number]> = [
+    [{ kind: 'days', days: 3 }, 15],
+    [{ kind: 'empty' }, 30],
+    [{ kind: 'balance', amount: sum(100, 5_000) }, 10],
+    [{ kind: 'promo', percent: 10, valid_days: 14 }, 20],
+    [{ kind: 'days', days: 7 }, 5],
+    [{ kind: 'empty' }, 30],
+  ];
+  const weights = prizes.reduce((all, [, weight]) => all + weight, 0);
+  const sectors: Sector[] = prizes.map(([prize, weight], index) => ({ index, prize, kind: prize.kind, title: prizeTitle(prize), custom: false, weight, chance: Math.round((weight * 1000) / weights) / 10 }));
+  const spun = (id: number, sector: number, days: number, code: string | null = null): HistoryItem => {
+    const prize = prizes[sector]?.[0] ?? { kind: 'empty' };
+    const note = prize.kind === 'days' ? (en ? 'The days are already added to your subscription' : 'Дни уже добавлены к подписке') : prize.kind === 'promo' ? (en ? 'The promo code works for 14 days' : 'Промокод действует 14 дней') : null;
+    return { id, sector, title: prizeTitle(prize), prize, state: prize.kind === 'empty' ? 'empty' : 'issued', note, code, at: ago(days * DAY) };
+  };
+  const roulette: RouletteState = {
+    ready: true,
+    version: 1,
+    sectors,
+    spins:
+      state === 'new'
+        ? { free_ready: false, free_next_at: null, free_blocked: en ? 'Free spins are for clients with a subscription they bought or received as a gift' : 'Бесплатно крутить можно клиентам с купленной или подаренной подпиской', purchase: 0, total: 0 }
+        : state === 'ended'
+          ? { free_ready: false, free_next_at: new Date(Date.now() + 3 * DAY + 5 * HOUR).toISOString(), free_blocked: null, purchase: 0, total: 0 }
+          : { free_ready: true, free_next_at: null, free_blocked: null, purchase: 1, total: 2 },
+    free_every_days: 7,
+    free_for: 'paid',
+    per_purchase: true,
+    purchase_min: null,
+    history: state === 'new' ? [] : [spun(3, 3, 6, 'WIN-7Q2M4K9D'), spun(2, 1, 13), spun(1, 0, 20)],
+  };
+  let turns = 0;
+  const spinNow = (): SpinResult => {
+    turns += 1;
+    const total = Math.max(roulette.spins.total - turns, 0);
+    const result = spun(100 + turns, turns % 2 ? 4 : 1, 0);
+    return {
+      spin: result,
+      state: { ...roulette, spins: { ...roulette.spins, free_ready: false, purchase: total, total, free_next_at: total ? null : new Date(Date.now() + 7 * DAY).toISOString() }, history: [result, ...roulette.history] },
+    };
+  };
   const apps = Object.fromEntries(ALL_PLATFORMS.map((platform) => [platform, [APP]])) as ClientApps;
 
   const answers: Array<[RegExp, (body: unknown, path: string) => unknown]> = [
@@ -338,6 +393,8 @@ export function demoOf(site: Site, lang: Lang, state: PreviewState): Demo {
     [/^\/api\/client\/m\/referral\/me$/, () => referral],
     [/^\/api\/client\/m\/gifts\/offers$/, () => gifts],
     [/^\/api\/client\/m\/gifts\/mine$/, () => mine],
+    [/^\/api\/client\/m\/roulette\/state$/, () => roulette],
+    [/^\/api\/client\/m\/roulette\/spin$/, () => spinNow()],
     [/^\/api\/client\/support\/unread$/, () => ({ tickets: 1 })],
     [/^\/api\/client\/support\/tickets$/, () => (state === 'new' ? [] : [ticket])],
     [/^\/api\/client\/support\/tickets\/\d+$/, () => thread],

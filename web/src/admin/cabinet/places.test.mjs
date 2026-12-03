@@ -22,7 +22,7 @@ const markup = readdirSync(new URL('../../cabinet/', import.meta.url))
 
 test('у каждого места есть разметка в кабинете', () => {
   assert.deepEqual(CABINET_PLACES, ['page', ...PARTS]);
-  const routed = new Set(['/cabinet', '/cabinet/pay', '/cabinet/addons', '/cabinet/topup', '/cabinet/payments', '/cabinet/devices', '/cabinet/friends', '/cabinet/gifts', '/cabinet/help/2', '/cabinet/security'].map(partOf));
+  const routed = new Set(['/cabinet', '/cabinet/pay', '/cabinet/addons', '/cabinet/topup', '/cabinet/payments', '/cabinet/devices', '/cabinet/friends', '/cabinet/gifts', '/cabinet/roulette', '/cabinet/help/2', '/cabinet/security'].map(partOf));
   for (const part of PARTS) {
     assert.ok(routed.has(part) || markup.includes(`data-part="${part}"`) || markup.includes(`part="${part}"`), part);
   }

@@ -9,7 +9,7 @@ export const PREVIEW_STATES = ['new', 'active', 'ended'] as const;
 
 export type PreviewState = (typeof PREVIEW_STATES)[number];
 
-export const PREVIEW_SCREENS = ['login', 'subscription', 'pay', 'addons', 'devices', 'topup', 'payments', 'friends', 'gifts', 'help', 'ticket', 'security'] as const;
+export const PREVIEW_SCREENS = ['login', 'subscription', 'pay', 'addons', 'devices', 'topup', 'payments', 'friends', 'gifts', 'roulette', 'help', 'ticket', 'security'] as const;
 
 export type PreviewScreen = (typeof PREVIEW_SCREENS)[number];
 
@@ -22,6 +22,7 @@ export const SCREEN_PATHS: Record<Exclude<PreviewScreen, 'login'>, string> = {
   payments: '/cabinet/payments',
   friends: '/cabinet/friends',
   gifts: '/cabinet/gifts',
+  roulette: '/cabinet/roulette',
   help: '/cabinet/help',
   ticket: '/cabinet/help/1',
   security: '/cabinet/security',

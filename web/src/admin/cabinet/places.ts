@@ -4,7 +4,7 @@ import { snippet, type Snippet } from '../css/cssText';
 
 export type CabinetPlace = 'page' | Part;
 
-export const CABINET_PLACES: CabinetPlace[] = ['page', 'header', 'login', 'subscription', 'connect', 'pay', 'devices', 'money', 'friends', 'gifts', 'help', 'security', 'footer'];
+export const CABINET_PLACES: CabinetPlace[] = ['page', 'header', 'login', 'subscription', 'connect', 'pay', 'devices', 'money', 'friends', 'gifts', 'roulette', 'help', 'security', 'footer'];
 
 export const CSS_PATH = '/api/admin/settings/cabinet/css';
 
@@ -19,6 +19,7 @@ export const PLACE_NAMES: Record<CabinetPlace, string> = {
   money: 'Пополнение и история оплат',
   friends: 'Друзья',
   gifts: 'Подарки',
+  roulette: 'Рулетка',
   help: 'Помощь',
   security: 'Безопасность',
   footer: 'Ссылки внизу',
@@ -35,6 +36,7 @@ export const PLACE_ABOUT: Record<CabinetPlace, string> = {
   money: 'Суммы, способы, список платежей',
   friends: 'Ссылки, итоги, вывод',
   gifts: 'Покупка, коды, активация',
+  roulette: 'Лента призов, вращения, история',
   help: 'Новое обращение и переписка',
   security: 'Способы входа, почта, пароль, код',
   footer: 'Помощь и документы под страницей',
@@ -62,6 +64,7 @@ export const SCREEN_NAMES: Array<{ key: PreviewScreen; name: string }> = [
   { key: 'payments', name: 'История оплат' },
   { key: 'friends', name: 'Друзья' },
   { key: 'gifts', name: 'Подарки' },
+  { key: 'roulette', name: 'Рулетка' },
   { key: 'help', name: 'Помощь' },
   { key: 'ticket', name: 'Обращение' },
   { key: 'security', name: 'Безопасность' },
@@ -118,6 +121,7 @@ const SAMPLES: Record<CabinetPlace, string> = {
   money: '.cb-amount {\n  border-radius: 20px;\n}',
   friends: '.cb-link {\n  font-size: 14px;\n}',
   gifts: '.cb-gift-code {\n  color: #0f766e;\n}',
+  roulette: '.cb-rl-tile {\n  border-radius: 20px;\n}',
   help: '.cb-msg {\n  background: #e6f4f1;\n}',
   security: '.cb-card {\n  border-radius: 22px;\n}',
   footer: 'a {\n  color: #0f766e;\n}',
@@ -220,6 +224,17 @@ export const SNIPPETS: Record<CabinetPlace, Snippet[]> = {
   ],
   friends: [...COMMON, snippet('Ссылка', '.cb-link'), snippet('Итоги', '.cb-facts'), snippet('Вывод', '.cb-withdraw')],
   gifts: [...COMMON, snippet('Срок', '.cb-term-card'), snippet('Способ оплаты', '.cb-method'), snippet('Мои подарки', '.cb-giftrow'), snippet('Код подарка', '.cb-gift-code')],
+  roulette: [
+    ...COMMON,
+    snippet('Число вращений', '.cb-rl-count'),
+    snippet('Лента призов', '.cb-rl-reel'),
+    snippet('Приз на ленте', '.cb-rl-tile'),
+    snippet('Выпавший приз', '.cb-rl-tile.lit'),
+    snippet('Стрелки', '.cb-rl-mark'),
+    snippet('Выигрыш', '.cb-rl-won'),
+    snippet('Правила', '.cb-rl-rules'),
+    snippet('Строка истории', '.cb-payrow'),
+  ],
   help: [...COMMON, snippet('Обращение в списке', '.cb-payrow'), snippet('Сообщение', '.cb-msg'), snippet('Своё сообщение', '.cb-msg.mine'), snippet('Поле ответа', '.cb-field textarea')],
   security: [...COMMON, snippet('Способ входа', '.cb-device'), snippet('Поля ввода', '.cb-field input'), snippet('Состояние', '.cb-status')],
   footer: [snippet('Вся полоса', '&'), snippet('Ссылки', 'a')],

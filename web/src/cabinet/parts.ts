@@ -1,4 +1,4 @@
-export const PARTS = ['header', 'login', 'subscription', 'connect', 'pay', 'devices', 'money', 'friends', 'gifts', 'help', 'security', 'footer'] as const;
+export const PARTS = ['header', 'login', 'subscription', 'connect', 'pay', 'devices', 'money', 'friends', 'gifts', 'roulette', 'help', 'security', 'footer'] as const;
 
 export type Part = (typeof PARTS)[number];
 
@@ -15,6 +15,7 @@ const PATHS: Array<[string, Part]> = [
   ['/cabinet/devices', 'devices'],
   ['/cabinet/friends', 'friends'],
   ['/cabinet/gifts', 'gifts'],
+  ['/cabinet/roulette', 'roulette'],
   ['/cabinet/help', 'help'],
 ];
 

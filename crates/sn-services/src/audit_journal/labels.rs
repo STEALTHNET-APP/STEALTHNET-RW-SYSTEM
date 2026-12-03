@@ -1732,6 +1732,7 @@ const VALUES: &[(&str, &str, &str)] = &[
     ("css", "money", "пополнение и история оплат"),
     ("css", "friends", "друзья"),
     ("css", "gifts", "подарки"),
+    ("css", "roulette", "рулетка"),
     ("css", "help", "помощь"),
     ("css", "security", "безопасность"),
     ("screens", "home", "Главная"),

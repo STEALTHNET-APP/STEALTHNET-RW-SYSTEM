@@ -27,6 +27,7 @@ import { Pay } from './Pay';
 import { ForcedPassword } from './ForcedPassword';
 import { LinkLogin } from './LinkLogin';
 import { PaymentsHistory } from './PaymentHistory';
+import { RoulettePage } from './Roulette';
 import { SecurityPage } from './Security';
 import { SubscriptionPage } from './Subscription';
 import { TopUpPage } from './TopUp';
@@ -220,6 +221,7 @@ export function CabinetShell({ ctx }: { ctx: CabinetCtx }) {
             <Route path="devices" element={<DevicesPage />} />
             <Route path="friends" element={<FriendsPage />} />
             <Route path="gifts" element={<GiftsPage />} />
+            <Route path="roulette" element={<RoulettePage />} />
             <Route path="help" element={<HelpPage />} />
             <Route path="help/:id" element={<HelpPage />} />
             <Route path="*" element={<SubscriptionPage />} />
@@ -236,14 +238,18 @@ const TABS: Array<{ key: string; label: string; to: string }> = [
   { key: 'pay', label: msg('Тарифы'), to: '/cabinet/pay' },
   { key: 'devices', label: msg('Устройства'), to: '/cabinet/devices' },
   { key: 'friends', label: msg('Друзья'), to: '/cabinet/friends' },
+  { key: 'roulette', label: msg('Рулетка'), to: '/cabinet/roulette' },
   { key: 'gifts', label: msg('Подарки'), to: '/cabinet/gifts' },
   { key: 'help', label: msg('Помощь'), to: '/cabinet/help' },
 ];
 
 let referralKnown: boolean | null = null;
 let giftsKnown: boolean | null = null;
+let rouletteKnown: boolean | null = null;
 
-function useProbe(path: string, known: () => boolean | null, remember: (value: boolean) => void): boolean | null {
+const anyAnswer = () => true;
+
+function useProbe(path: string, known: () => boolean | null, remember: (value: boolean) => void, accept: (body: unknown) => boolean = anyAnswer): boolean | null {
   const [value, setValue] = useState<boolean | null>(known());
   useEffect(() => {
     if (known() !== null) {
@@ -251,10 +257,11 @@ function useProbe(path: string, known: () => boolean | null, remember: (value: b
     }
     let alive = true;
     api(path)
-      .then(() => {
-        remember(true);
+      .then((body) => {
+        const ok = accept(body);
+        remember(ok);
         if (alive) {
-          setValue(true);
+          setValue(ok);
         }
       })
       .catch(() => {
@@ -266,7 +273,7 @@ function useProbe(path: string, known: () => boolean | null, remember: (value: b
     return () => {
       alive = false;
     };
-  }, [path, known, remember]);
+  }, [path, known, remember, accept]);
   return value;
 }
 
@@ -278,13 +285,20 @@ const knowGifts = () => giftsKnown;
 const rememberGifts = (value: boolean) => {
   giftsKnown = value;
 };
+const knowRoulette = () => rouletteKnown;
+const rememberRoulette = (value: boolean) => {
+  rouletteKnown = value;
+};
+const rouletteReady = (body: unknown) => (body as { ready?: unknown } | null)?.ready === true;
 
 function useTabs() {
   const { site } = useCabinet();
   const referral = useProbe('/api/client/m/referral/me', knowReferral, rememberReferral);
   const gifts = useProbe('/api/client/m/gifts/offers', knowGifts, rememberGifts);
+  const roulette = useProbe('/api/client/m/roulette/state', knowRoulette, rememberRoulette, rouletteReady);
   const help = supportTickets(site) || supportLink(site) !== null;
-  return TABS.filter((t) => (t.key === 'friends' ? referral === true : t.key === 'gifts' ? gifts === true : t.key === 'help' ? help : true));
+  const shown: Record<string, boolean> = { friends: referral === true, gifts: gifts === true, roulette: roulette === true, help };
+  return TABS.filter((t) => shown[t.key] ?? true);
 }
 
 function useAnswered(): number {
@@ -322,6 +336,9 @@ function currentTab(path: string): string {
   }
   if (path.startsWith('/cabinet/gifts')) {
     return 'gifts';
+  }
+  if (path.startsWith('/cabinet/roulette')) {
+    return 'roulette';
   }
   if (path.startsWith('/cabinet/help')) {
     return 'help';
