@@ -533,17 +533,38 @@ impl<'a> EgressOps<'a> {
     }
 
     async fn candidate(&self, request: &ProxyCheckRequest) -> ServiceResult<Plan> {
-        if request.current {
-            let plan = self.services.egress().plan();
-            if !plan.active() {
-                return Err(ServiceError::rejected(
-                    "settings.proxy_off",
-                    "Прокси не задан или выключен: проверять нечего",
-                ));
-            }
+        if !request.current {
+            return self.form_plan(&request.form).await;
+        }
+        let plan = self.services.egress().plan();
+        if plan.active() {
             return Ok(plan.as_ref().clone());
         }
-        let settings = self.clean(&request.form)?;
+        let mut conn = self.services.store().conn().await?;
+        let saved = stored(&mut conn).await?;
+        drop(conn);
+        match saved.filter(|settings| settings.server().is_some()) {
+            Some(settings) => {
+                self.form_plan(&ProxyUpdate {
+                    enabled: settings.enabled,
+                    server: settings.server,
+                    username: settings.username,
+                    password: None,
+                    clear_password: false,
+                    routes: settings.routes,
+                    providers: settings.providers,
+                })
+                .await
+            }
+            None => Err(ServiceError::rejected(
+                "settings.proxy_off",
+                "Адрес прокси не задан: проверять нечего. Укажите адрес, и прокси можно будет проверить, даже пока он выключен",
+            )),
+        }
+    }
+
+    async fn form_plan(&self, form: &ProxyUpdate) -> ServiceResult<Plan> {
+        let settings = self.clean(form)?;
         let Some(server) = settings.server().and_then(Result::ok) else {
             return Err(field("server", "укажите адрес прокси"));
         };
@@ -553,10 +574,10 @@ impl<'a> EgressOps<'a> {
                 "выберите, что пойдёт через прокси: Telegram, платёжки, ИИ, почта, обновления или капча",
             ));
         }
-        let given = request.form.password.as_deref().filter(|p| !p.is_empty());
+        let given = form.password.as_deref().filter(|p| !p.is_empty());
         let password = match given {
             Some(given) => Some(given.to_string()),
-            None if request.form.clear_password || settings.username.is_none() => None,
+            None if form.clear_password || settings.username.is_none() => None,
             None => {
                 let mut conn = self.services.store().conn().await?;
                 let before = stored(&mut conn).await?;

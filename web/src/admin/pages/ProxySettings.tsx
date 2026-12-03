@@ -163,14 +163,27 @@ export async function saveProxy(form: ProxyForm): Promise<ProxyView> {
   return api<ProxyView>('/api/admin/settings/proxy', { method: 'PUT', body: body(form) });
 }
 
+function checkMissing(form: ProxyForm): string | null {
+  if (form.server.trim() === '') {
+    return 'Укажите адрес прокси, и его можно будет проверить, даже пока он выключен';
+  }
+  if (form.routes.length === 0) {
+    return 'Отметьте, что пойдёт через прокси: проверка обращается к этим сервисам';
+  }
+  return null;
+}
+
 function failText(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
 }
 
-function healthLine(view: ProxyView, edited: boolean): { text: string; tone: 'ok' | 'bad' | 'muted' } {
+function healthLine(view: ProxyView, form: ProxyForm, edited: boolean): { text: string; tone: 'ok' | 'bad' | 'muted' } {
   const active = view.source !== 'none' && view.enabled && view.routes.length > 0;
   if (!active) {
     return { text: 'Прокси не используется: все запросы идут напрямую', tone: 'muted' };
+  }
+  if (edited && !form.enabled) {
+    return { text: 'После сохранения прокси выключится и все запросы пойдут напрямую', tone: 'muted' };
   }
   if (edited) {
     return { text: 'Сохраните изменения, и панель начнёт проверять новый прокси раз в минуту', tone: 'muted' };
@@ -201,7 +214,7 @@ type Props = {
 export function ProxySection({ view, form, onChange, onReset, busy }: Props) {
   const [check, setCheck] = useState<CheckView | null>(null);
   const [checking, setChecking] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null);
   const edited = proxyChanged(form, view);
   const problem = proxyProblem(form);
   const edit = (patch: Partial<ProxyForm>) => {
@@ -216,22 +229,28 @@ export function ProxySection({ view, form, onChange, onReset, busy }: Props) {
     edit({ providers: form.providers.includes(id) ? form.providers.filter((p) => p !== id) : [...form.providers, id] });
   };
   const keepsPassword = view.password_set && !form.replacing && !form.clear && !moved(form, view) && view.source === 'panel';
-  const health = healthLine(view, edited);
+  const health = healthLine(view, form, edited);
   const options = [...view.payment_options].sort((a, b) => Number(b.enabled) - Number(a.enabled));
 
   const run = async () => {
     if (problem && edited) {
-      setNote(problem);
+      setNote({ text: problem, bad: true });
+      return;
+    }
+    const missing = checkMissing(form);
+    if (missing) {
+      setCheck(null);
+      setNote({ text: missing, bad: false });
       return;
     }
     setChecking(true);
     setNote(null);
     setCheck(null);
     try {
-      const request = edited || view.source === 'none' ? body(form) : { current: true };
+      const request = edited || !view.enabled ? body(form) : { current: true };
       setCheck(await api<CheckView>('/api/admin/settings/proxy/check', { method: 'POST', body: request }));
     } catch (err) {
-      setNote(failText(err, 'Проверка не запустилась'));
+      setNote({ text: failText(err, 'Проверка не запустилась'), bad: true });
     } finally {
       setChecking(false);
     }
@@ -413,8 +432,8 @@ export function ProxySection({ view, form, onChange, onReset, busy }: Props) {
             </button>
           </span>
           {note ? (
-            <span className="err" role="alert">
-              {note}
+            <span className={note.bad ? 'err' : 'cap'} role={note.bad ? 'alert' : 'status'}>
+              {note.text}
             </span>
           ) : null}
           {check ? (
@@ -430,6 +449,7 @@ export function ProxySection({ view, form, onChange, onReset, busy }: Props) {
               ))}
             </ul>
           ) : null}
+          {check && !form.enabled && !view.enabled ? <span className="cap">Прокси выключен. Чтобы запросы пошли через него, включите прокси и сохраните</span> : null}
         </div>
       </div>
     </section>

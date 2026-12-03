@@ -399,6 +399,102 @@ async fn проверка_прокси_объясняет_ошибку_и_не_�
     assert_eq!(body["items"][0]["problem"], "proxy_unreachable", "{body}");
 }
 
+#[tokio::test]
+async fn выключенный_прокси_можно_проверить_до_включения() {
+    let Some(h) = with_env(None).await else {
+        return;
+    };
+    let owner = h.owner().await;
+    let fake = socks().await;
+    let check = |body: Value| {
+        let h = &h;
+        let owner = &owner;
+        async move {
+            h.write(Method::POST, "/api/admin/settings/proxy/check", owner, body)
+                .await
+        }
+    };
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            "/api/admin/settings/proxy",
+            &owner,
+            json!({ "enabled": false, "server": "", "routes": ["telegram"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = check(json!({ "current": true })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"]["code"], "settings.proxy_off");
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Адрес прокси не задан")
+    );
+
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            "/api/admin/settings/proxy",
+            &owner,
+            json!({
+                "enabled": false,
+                "server": fake.server(),
+                "username": USER,
+                "password": SECRET_PASS,
+                "routes": ["telegram"],
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["enabled"], false);
+    assert_eq!(body["password_set"], true);
+    assert!(
+        h.services()
+            .egress()
+            .proxy_for(Route::Telegram, None)
+            .is_none()
+    );
+
+    let (status, body) = check(json!({ "current": true })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["items"][0]["route"], "telegram");
+    assert_eq!(body["items"][0]["direct"], false);
+    assert_eq!(
+        body["items"][0]["problem"], "proxy_refused_target",
+        "{body}"
+    );
+    assert!(!body.to_string().contains(SECRET_PASS));
+    assert_eq!(fake.seen(), vec!["api.telegram.org:443".to_string()]);
+
+    let (status, body) = check(json!({
+        "enabled": false,
+        "server": fake.server(),
+        "username": USER,
+        "routes": ["telegram"],
+    }))
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["items"][0]["problem"], "proxy_refused_target",
+        "{body}"
+    );
+    assert_eq!(fake.seen().len(), 2);
+    assert_eq!(fake.seen()[1], "api.telegram.org:443");
+
+    assert!(
+        h.services()
+            .egress()
+            .proxy_for(Route::Telegram, None)
+            .is_none()
+    );
+    assert!(audit_details(&h, "settings.proxy_down").await.is_empty());
+    let (_, view) = h.get("/api/admin/settings/proxy", &owner).await;
+    assert_eq!(view["enabled"], false);
+    assert_eq!(view["health"]["state"], "unknown", "{view}");
+}
+
 async fn closed_port() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     listener.local_addr().unwrap().port()
