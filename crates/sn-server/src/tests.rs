@@ -75,6 +75,7 @@ mod multi_bots;
 mod multi_subscriptions;
 mod oauth;
 mod password_reset;
+mod payhot;
 mod payment_journal;
 mod photos;
 mod promo_days;

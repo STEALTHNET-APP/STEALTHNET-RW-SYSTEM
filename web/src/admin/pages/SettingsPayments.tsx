@@ -276,6 +276,7 @@ const ACCEPTS: Record<string, string> = {
   paritypay: 'Карты и СБП',
   antilopay: 'Карты, СБП, SberPay, ЕРИП',
   hotpay: 'Любая монета из 30+ сетей, приходит USDC или USDT',
+  payhot: 'СБП, карты, криптовалюта, Apple Pay и Google Pay',
 };
 
 const HOOK_KINDS: Record<string, string[]> = { cloudpayments: ['check', 'pay', 'fail', 'refund'], pal24: ['', 'refund', 'chargeback'] };
@@ -315,6 +316,8 @@ const HOOK_HINTS: Record<string, string> = {
     'У Antilopay это адрес для Callback в настройках проекта. Каждое уведомление панель сверяет запросом статуса к Antilopay. Уведомления приходят с адресов 81.177.221.226 и 87.228.9.243. Если Antilopay не пускает к API по IP, разрешите в ней адрес сервера панели.',
   hotpay:
     'У HOT Pay это Webhook URL платёжной ссылки: Payment links → ссылка → Edit. Подписи у уведомлений HOT Pay нет, поэтому панель каждое сверяет запросом к API HOT Pay. Если уведомление не пришло, панель сама спрашивает HOT Pay, пока счёт открыт.',
+  payhot:
+    'В кабинете PayHot это раздел Webhook: добавьте этот адрес и вставьте Webhook signing secret в поле «Секрет уведомлений», PayHot показывает его один раз. Список событий можно оставить пустым. С тестовым ключом отметьте события sandbox.payment.*. Возвраты делают менеджеры PayHot: полный возврат панель отметит сама, о частичном предупредит.',
 };
 
 const RETURN_DOMAIN: Record<string, string> = {

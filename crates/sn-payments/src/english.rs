@@ -38,7 +38,9 @@ pub fn text(russian: &str) -> Option<&'static str> {
         }
         "Оплата в Telegram" => "Pay in Telegram",
         "Перевод с криптокошелька" => "Transfer from a crypto wallet",
+        "С iPhone, iPad или Mac" => "From iPhone, iPad or Mac",
         "С баланса" => "From balance",
+        "С телефона на Android" => "From an Android phone",
         "СБП" => "SBP",
         "СБП с автопродлением" => "SBP with auto-renewal",
         "Со счёта PayPal" => "From a PayPal account",
