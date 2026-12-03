@@ -4,8 +4,12 @@ use crate::subscription::{
 };
 use serde::{Deserialize, Serialize};
 
-pub const TEMPLATE_MAX: usize = 64;
+pub const TEMPLATE_MAX: usize = 160;
+pub const VARIANT_MAX: usize = 64;
+pub const VARIANTS_MAX: usize = 4;
 pub const TEMPLATE_TEXT_MAX: usize = REMNA_USERNAME_MAX - 12;
+
+const OR: char = '|';
 
 const ALLOWED_CHARS: &str = "в имени Remnawave только латиница, цифры, «_» и «-»";
 
@@ -14,13 +18,15 @@ const ALLOWED_CHARS: &str = "в имени Remnawave только латиниц
 pub enum NameVar {
     TelegramId,
     TelegramUsername,
+    Email,
     ClientId,
 }
 
 impl NameVar {
-    pub const ALL: [NameVar; 3] = [
+    pub const ALL: [NameVar; 4] = [
         NameVar::TelegramId,
         NameVar::TelegramUsername,
+        NameVar::Email,
         NameVar::ClientId,
     ];
 
@@ -28,6 +34,7 @@ impl NameVar {
         match self {
             NameVar::TelegramId => "telegram_id",
             NameVar::TelegramUsername => "telegram_username",
+            NameVar::Email => "email",
             NameVar::ClientId => "client_id",
         }
     }
@@ -46,6 +53,11 @@ impl NameVar {
                 .telegram_username
                 .map(name_part)
                 .filter(|nick| !nick.is_empty()),
+            NameVar::Email => source
+                .email
+                .and_then(|email| email.split('@').next())
+                .map(name_part)
+                .filter(|local| !local.is_empty()),
             NameVar::ClientId => Some(source.client_id.0.to_string()),
         }
     }
@@ -102,6 +114,58 @@ fn check_text(text: &str) -> Result<(), String> {
     }
 }
 
+fn or_inside_braces(raw: &str) -> bool {
+    let mut open = false;
+    for ch in raw.chars() {
+        match ch {
+            '{' => open = true,
+            '}' => open = false,
+            OR if open => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+fn check_variant(variant: &str) -> Result<(), String> {
+    let pieces = pieces(variant)?;
+    let mut text = 0;
+    let mut vars = 0;
+    for piece in &pieces {
+        match piece {
+            Piece::Text(part) => {
+                check_text(part)?;
+                text += part.len();
+            }
+            Piece::Var(_) => vars += 1,
+        }
+    }
+    if vars == 0 {
+        return Err(format!(
+            "Добавьте подстановку, можно: {}. Без неё у всех клиентов будет одно имя",
+            allowed_vars()
+        ));
+    }
+    if text > TEMPLATE_TEXT_MAX {
+        return Err(format!(
+            "Без подстановок шаблон длиннее {TEMPLATE_TEXT_MAX} символов: имя в Remnawave не длиннее {REMNA_USERNAME_MAX}, остальное место нужно под значения"
+        ));
+    }
+    Ok(())
+}
+
+fn render_variant(variant: &str, source: &NameSource<'_>) -> Option<String> {
+    let mut raw = String::new();
+    for piece in pieces(variant).ok()? {
+        match piece {
+            Piece::Text(text) => raw.push_str(text),
+            Piece::Var(var) => raw.push_str(&var.value(source)?),
+        }
+    }
+    let name = name_part(&raw);
+    (name.len() >= REMNA_USERNAME_MIN).then_some(name)
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct UsernameTemplate(String);
@@ -126,33 +190,43 @@ impl UsernameTemplate {
         if raw.is_empty() {
             return Ok(Self::default());
         }
-        if raw.chars().count() > TEMPLATE_MAX {
+        if or_inside_braces(raw) {
+            return Err(format!(
+                "«{OR}» ставится между вариантами целиком, не внутри скобок: USER_{{telegram_username}} {OR} ID_{{telegram_id}}"
+            ));
+        }
+        let variants: Vec<&str> = raw.split(OR).map(str::trim).collect();
+        if variants.len() > VARIANTS_MAX {
+            return Err(format!("Вариантов через «{OR}» больше {VARIANTS_MAX}"));
+        }
+        if variants.iter().any(|variant| variant.is_empty()) {
+            return Err(format!("Пустой вариант: между «{OR}» нужен шаблон"));
+        }
+        let several = variants.len() > 1;
+        if let Some(long) = variants
+            .iter()
+            .find(|variant| variant.chars().count() > VARIANT_MAX)
+        {
+            return Err(if several {
+                format!("Вариант «{long}» длиннее {VARIANT_MAX} символов")
+            } else {
+                format!("Шаблон длиннее {VARIANT_MAX} символов")
+            });
+        }
+        let template = variants.join(" | ");
+        if template.chars().count() > TEMPLATE_MAX {
             return Err(format!("Шаблон длиннее {TEMPLATE_MAX} символов"));
         }
-        let pieces = pieces(raw)?;
-        let mut text = 0;
-        let mut vars = 0;
-        for piece in &pieces {
-            match piece {
-                Piece::Text(part) => {
-                    check_text(part)?;
-                    text += part.len();
+        for variant in &variants {
+            check_variant(variant).map_err(|error| {
+                if several {
+                    format!("В варианте «{variant}»: {error}")
+                } else {
+                    error
                 }
-                Piece::Var(_) => vars += 1,
-            }
+            })?;
         }
-        if vars == 0 {
-            return Err(format!(
-                "Добавьте подстановку, можно: {}. Без неё у всех клиентов будет одно имя",
-                allowed_vars()
-            ));
-        }
-        if text > TEMPLATE_TEXT_MAX {
-            return Err(format!(
-                "Без подстановок шаблон длиннее {TEMPLATE_TEXT_MAX} символов: имя в Remnawave не длиннее {REMNA_USERNAME_MAX}, остальное место нужно под значения"
-            ));
-        }
-        Ok(Self(raw.to_string()))
+        Ok(Self(template))
     }
 
     pub fn as_str(&self) -> &str {
@@ -167,15 +241,10 @@ impl UsernameTemplate {
         if self.is_empty() {
             return None;
         }
-        let mut raw = String::new();
-        for piece in pieces(&self.0).ok()? {
-            match piece {
-                Piece::Text(text) => raw.push_str(text),
-                Piece::Var(var) => raw.push_str(&var.value(source)?),
-            }
-        }
-        let name = name_part(&raw);
-        (name.len() >= REMNA_USERNAME_MIN).then_some(name)
+        self.0
+            .split(OR)
+            .map(str::trim)
+            .find_map(|variant| render_variant(variant, source))
     }
 
     pub fn name_base(&self, source: &NameSource<'_>) -> String {
@@ -212,13 +281,15 @@ pub enum ExampleClient {
     Nick,
     NoNick,
     Email,
+    Other,
 }
 
 impl ExampleClient {
-    pub const ALL: [ExampleClient; 3] = [
+    pub const ALL: [ExampleClient; 4] = [
         ExampleClient::Nick,
         ExampleClient::NoNick,
         ExampleClient::Email,
+        ExampleClient::Other,
     ];
 
     fn source(self) -> NameSource<'static> {
@@ -240,6 +311,12 @@ impl ExampleClient {
                 email: Some("anna.k@mail.ru"),
                 telegram_id: None,
                 client_id: ClientId(1026),
+            },
+            ExampleClient::Other => NameSource {
+                telegram_username: None,
+                email: None,
+                telegram_id: None,
+                client_id: ClientId(1027),
             },
         }
     }

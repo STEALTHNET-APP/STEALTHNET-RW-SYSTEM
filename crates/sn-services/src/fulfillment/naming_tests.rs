@@ -337,6 +337,56 @@ async fn шаблон_действует_только_на_новые_подпи
 }
 
 #[tokio::test]
+async fn имя_по_первому_варианту_шаблона_которому_есть_что_подставить() {
+    let Some(kit) = kit().await else { return };
+    assert_eq!(
+        set_template(
+            &kit,
+            "user_{telegram_username}|user_{telegram_id}|mail_{email}|user_{client_id}"
+        )
+        .await
+        .unwrap(),
+        "user_{telegram_username} | user_{telegram_id} | mail_{email} | user_{client_id}"
+    );
+    let tariff = standard(&kit.services).await;
+    let with_nick = client(&kit.services, 316).await;
+    assert_eq!(name_of(&kit, with_nick, &tariff).await, "user_user316");
+    let no_nick = telegram_only(&kit, 5_000_000_317).await;
+    assert_eq!(name_of(&kit, no_nick, &tariff).await, "user_5000000317");
+    let site = email_client(&kit, "Anna.K+vpn@mail.ru").await;
+    assert_eq!(name_of(&kit, site, &tariff).await, "mail_anna_k_vpn");
+    let nobody = bare_client(&kit).await;
+    assert_eq!(
+        name_of(&kit, nobody, &tariff).await,
+        format!("user_{}", nobody.0)
+    );
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn длинный_шаблон_с_вариантами_не_пропадает_после_перечитывания_настроек() {
+    let Some(kit) = kit().await else { return };
+    let variant = |text: usize| format!("{}{{telegram_username}}", "a".repeat(text));
+    let fits = [variant(19), variant(19), variant(19), variant(18)].join("|");
+    let saved = set_template(&kit, &fits).await.unwrap();
+    assert_eq!(saved.chars().count(), 160);
+    let over = [variant(19), variant(19), variant(19), variant(19)].join("|");
+    match set_template(&kit, &over).await {
+        Err(ServiceError::Rejected { code, message }) => {
+            assert_eq!(code, USERNAME_TEMPLATE_INVALID);
+            assert_eq!(message, "Шаблон длиннее 160 символов");
+        }
+        other => panic!("{other:?}"),
+    }
+    kit.services.reload().await.unwrap();
+    assert_eq!(
+        kit.services.settings_ops().username_template().template,
+        saved
+    );
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn имя_по_шаблону_занятое_чужим_заменяется_следующим() {
     let Some(kit) = kit().await else { return };
     set_template(&kit, "ID_{telegram_id}").await.unwrap();
