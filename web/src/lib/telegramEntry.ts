@@ -9,10 +9,13 @@ export function servedApp(page: Page | null): string | null {
   return /^\/[a-z]/.test(path) ? path : null;
 }
 
-export function telegramEntry(place: Place, app: string | null): string | null {
+export function telegramEntry(place: Place, app: string | null, remembered = false): string | null {
   if (!app || !SITE.test(place.pathname)) {
     return null;
   }
   const launch = new URLSearchParams(place.hash.replace(/^#/, '').replace(/^[^=?]*\?/, ''));
-  return launch.get('tgWebAppData') ? `${app}${place.search}${place.hash}` : null;
+  if (launch.get('tgWebAppData')) {
+    return `${app}${place.search}${place.hash}`;
+  }
+  return remembered ? `${app}${place.search}` : null;
 }

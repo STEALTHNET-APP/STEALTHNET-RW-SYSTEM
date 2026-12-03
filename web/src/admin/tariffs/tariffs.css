@@ -650,6 +650,7 @@
 
 .tf-desc-visual a {
   color: var(--accent-ink);
+  font-weight: inherit;
   text-decoration: underline;
 }
 

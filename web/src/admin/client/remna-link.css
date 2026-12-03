@@ -114,6 +114,7 @@
 
 .rlink-item .warn-line a {
   color: inherit;
+  font-weight: inherit;
   text-decoration: underline;
   text-underline-offset: 2px;
 }

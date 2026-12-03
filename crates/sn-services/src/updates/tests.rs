@@ -29,6 +29,7 @@ fn config_at(registry: String, arch: &str) -> UpdateConfig {
         checks_allowed: true,
         helper_why: None,
         modules_host: None,
+        releases: None,
     }
 }
 
@@ -672,4 +673,127 @@ fn в_ходе_по_заявке_видна_запрошенная_версия(
     assert_eq!(run.to.as_deref(), Some(found));
     assert_eq!(run.to_version.as_deref(), Some("0.1.61"));
     assert_eq!(requested(done, None).to.as_deref(), Some(COMMIT));
+}
+
+const RELEASES: &str = "/repos/stealthnet-app/stealthnet-rw-system";
+
+async fn mount_release(server: &MockServer, tag: &str, reply: ResponseTemplate, times: u64) {
+    Mock::given(method("GET"))
+        .and(path(format!("{RELEASES}/releases/tags/{tag}")))
+        .and(header("accept", "application/vnd.github+json"))
+        .respond_with(reply)
+        .expect(times)
+        .mount(server)
+        .await;
+}
+
+fn release_json(target: &str, draft: bool) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        "tag_name": "v0.1.60",
+        "target_commitish": target,
+        "draft": draft,
+        "body": "заметки"
+    }))
+}
+
+#[tokio::test]
+async fn релиз_сборки_ищется_по_номеру_и_коммиту() {
+    let server = MockServer::start().await;
+    let base = format!("{}{RELEASES}", server.uri());
+    mount_release(
+        &server,
+        "v0.1.60",
+        release_json(&COMMIT.to_uppercase(), false),
+        1,
+    )
+    .await;
+    mount_release(&server, "v0.1.61", ResponseTemplate::new(404), 1).await;
+    mount_release(&server, "v0.1.62", release_json(COMMIT, true), 1).await;
+    mount_release(&server, "v0.1.63", ResponseTemplate::new(403), 1).await;
+    mount_release(
+        &server,
+        "v0.1.64",
+        ResponseTemplate::new(200).set_body_string("<html>"),
+        1,
+    )
+    .await;
+    assert_eq!(
+        fetch_release(&http(), &base, "0.1.60")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some(COMMIT)
+    );
+    assert_eq!(fetch_release(&http(), &base, "0.1.61").await.unwrap(), None);
+    assert_eq!(fetch_release(&http(), &base, "0.1.62").await.unwrap(), None);
+    assert!(fetch_release(&http(), &base, "0.1.63").await.is_err());
+    assert!(fetch_release(&http(), &base, "0.1.64").await.is_err());
+}
+
+#[tokio::test]
+async fn известные_релизы_не_спрашиваются_повторно_а_чужие_не_засчитываются() {
+    let server = MockServer::start().await;
+    let mut config = config(&server, "amd64");
+    config.releases = Some(format!("{}{RELEASES}", server.uri()));
+    mount_release(&server, "v0.1.59", release_json(COMMIT, false), 1).await;
+    mount_release(&server, "v0.1.60", release_json(COMMIT, false), 0).await;
+    let latest = PublishedBuild {
+        label: Some("0.1.60".into()),
+        commit: Some(COMMIT.into()),
+        built_at: parse_time("2026-11-17T13:05:00Z").unwrap(),
+        arch: "amd64".into(),
+        digest: None,
+    };
+    let mut state = CheckState {
+        latest: Some(latest),
+        releases: vec![
+            Release {
+                label: "0.1.60".into(),
+                commit: COMMIT.into(),
+            },
+            Release {
+                label: "0.1.58".into(),
+                commit: OLD.into(),
+            },
+        ],
+        ..CheckState::default()
+    };
+    find_releases(
+        &http(),
+        config.releases.as_deref().unwrap(),
+        &config,
+        &mut state,
+    )
+    .await;
+    assert_eq!(
+        state.releases,
+        vec![Release {
+            label: "0.1.60".into(),
+            commit: COMMIT.into(),
+        }]
+    );
+}
+
+#[test]
+fn ссылка_ведёт_на_релиз_только_если_он_этой_сборки() {
+    let releases = [Release {
+        label: "0.1.60".into(),
+        commit: COMMIT.into(),
+    }];
+    assert_eq!(
+        source_url(COMMIT, Some("0.1.60"), &releases),
+        format!("{SOURCE_URL}/releases/tag/v0.1.60")
+    );
+    assert_eq!(
+        source_url(OLD, Some("0.1.60"), &releases),
+        format!("{SOURCE_URL}/tree/{OLD}")
+    );
+    assert_eq!(
+        source_url(COMMIT, Some("0.1.61"), &releases),
+        format!("{SOURCE_URL}/tree/{COMMIT}")
+    );
+    assert_eq!(
+        source_url(COMMIT, None, &releases),
+        format!("{SOURCE_URL}/tree/{COMMIT}")
+    );
 }

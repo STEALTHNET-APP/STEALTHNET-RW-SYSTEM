@@ -8,7 +8,7 @@ import { BACKUPS_PATH, buildName } from '../version';
 import '../form.css';
 import './updates.css';
 import { SettingsLayout } from './SettingsLayout';
-import { ACTIVE, checkFailedNote, checkLabel, readyAt, secondsLeft, shown, statusKind, type CheckState, type StatusKind, type UpdateState } from './updatesView';
+import { ACTIVE, CHECK_GAP, checkFailedNote, checkLabel, readyAt, secondsLeft, shown, statusKind, type CheckState, type StatusKind, type UpdateState } from './updatesView';
 
 type StepKey = 'check' | 'download' | 'backup' | 'migrate' | 'start' | 'verify';
 type Step = { key: StepKey; state: 'pending' | 'running' | 'done' | 'failed'; seconds: number | null };
@@ -167,6 +167,17 @@ function Command({ text }: { text: string }) {
         {copied ? 'Скопировано' : 'Скопировать'}
       </button>
     </span>
+  );
+}
+
+function CheckButton({ checking, left, disabled, onClick }: { checking: boolean; left: number; disabled: boolean; onClick: () => void }) {
+  return (
+    <button type="button" className="btn-line hov upd-check" onClick={onClick} disabled={disabled}>
+      <span className="upd-check-room" aria-hidden="true">
+        {checkLabel(false, CHECK_GAP)}
+      </span>
+      <span>{checkLabel(checking, left)}</span>
+    </button>
   );
 }
 
@@ -473,9 +484,7 @@ export function SettingsUpdates() {
               </button>
             ) : null}
             {why.retry === 'check' ? (
-              <button type="button" className="btn-line hov" onClick={() => void checkNow()} disabled={checking || !check.allowed || left > 0}>
-                {checkLabel(checking, left)}
-              </button>
+              <CheckButton checking={checking} left={left} disabled={checking || !check.allowed || left > 0} onClick={() => void checkNow()} />
             ) : null}
             <button type="button" className="btn-line hov" onClick={hide}>
               Скрыть
@@ -589,9 +598,7 @@ export function SettingsUpdates() {
                   Обновить до {latestName}
                 </button>
               ) : null}
-              <button type="button" className="btn-line hov" onClick={() => void checkNow()} disabled={checking || !check.allowed || left > 0}>
-                {checkLabel(checking, left)}
-              </button>
+              <CheckButton checking={checking} left={left} disabled={checking || !check.allowed || left > 0} onClick={() => void checkNow()} />
             </div>
           ) : null}
         </div>

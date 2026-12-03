@@ -2,7 +2,9 @@ use anyhow::{Context, Result, anyhow, bail};
 use sn_server::ServerConfig;
 use sn_server::extract::parse_proxy_list;
 use sn_server::security::{CspMode, HSTS_MAX_AGE};
-use sn_services::updates::{BuildInfo, UpdateConfig};
+use sn_services::updates::{
+    BuildInfo, DEFAULT_REGISTRY, DEFAULT_RELEASES, DEFAULT_REPOSITORY, UpdateConfig,
+};
 use sn_services::{EnvFallbacks, RemnaConnection};
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -82,6 +84,14 @@ fn updates(vars: &HashMap<String, String>) -> Result<UpdateConfig> {
     if let Some(tag) = text(vars, "SN_UPDATE_TAG") {
         config.tag = tag;
     }
+    let official = config.registry == DEFAULT_REGISTRY && config.repository == DEFAULT_REPOSITORY;
+    config.releases = match text(vars, "SN_UPDATE_RELEASES") {
+        Some(releases) if releases.starts_with("https://") || releases.starts_with("http://") => {
+            Some(releases)
+        }
+        Some(_) => bail!("SN_UPDATE_RELEASES должен начинаться с https://"),
+        None => official.then(|| DEFAULT_RELEASES.to_string()),
+    };
     config.checks_allowed = flag(vars, "SN_UPDATE_CHECK", true)?;
     config.helper_why = text(vars, "SN_HELPER_WHY");
     config.modules_host = text(vars, "SN_MODULES_HOST");
@@ -506,6 +516,35 @@ mod tests {
                 ("SN_PUBLIC_URL", "panel.example.com")
             ]))
             .is_err()
+        );
+    }
+
+    #[test]
+    fn релизы_спрашиваются_только_у_своего_реестра() {
+        let base = [("DATABASE_URL", "postgres://sn@db/sn")];
+        let config = Config::from_vars(&vars(&base)).unwrap();
+        assert_eq!(config.updates.releases.as_deref(), Some(DEFAULT_RELEASES));
+        let fork = Config::from_vars(&vars(&[
+            base[0],
+            ("SN_UPDATE_REGISTRY", "http://10.0.0.5:5000"),
+        ]))
+        .unwrap();
+        assert_eq!(fork.updates.releases, None);
+        let other =
+            Config::from_vars(&vars(&[base[0], ("SN_UPDATE_REPOSITORY", "me/fork")])).unwrap();
+        assert_eq!(other.updates.releases, None);
+        let stand = Config::from_vars(&vars(&[
+            base[0],
+            ("SN_UPDATE_REGISTRY", "http://127.0.0.1:5000"),
+            ("SN_UPDATE_RELEASES", "http://127.0.0.1:5001/repos/a/b"),
+        ]))
+        .unwrap();
+        assert_eq!(
+            stand.updates.releases.as_deref(),
+            Some("http://127.0.0.1:5001/repos/a/b")
+        );
+        assert!(
+            Config::from_vars(&vars(&[base[0], ("SN_UPDATE_RELEASES", "api.github.com")])).is_err()
         );
     }
 

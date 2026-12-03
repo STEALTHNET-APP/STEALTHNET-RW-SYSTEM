@@ -24,6 +24,8 @@ pub const DEFAULT_REGISTRY: &str = "https://ghcr.io";
 pub const DEFAULT_REPOSITORY: &str = "stealthnet-app/stealthnet-rw-system";
 pub const DEFAULT_TAG: &str = "main";
 pub const SOURCE_URL: &str = "https://github.com/STEALTHNET-APP/STEALTHNET-RW-SYSTEM";
+pub const DEFAULT_RELEASES: &str =
+    "https://api.github.com/repos/STEALTHNET-APP/STEALTHNET-RW-SYSTEM";
 
 pub const HELPER_MISSING: &str = "system.helper_missing";
 pub const UPDATE_IN_PROGRESS: &str = "system.update_in_progress";
@@ -41,6 +43,8 @@ application/vnd.docker.distribution.manifest.v2+json";
 const MANIFEST_LIMIT: usize = 64 * 1024;
 const CONFIG_LIMIT: usize = 512 * 1024;
 const TOKEN_LIMIT: usize = 16 * 1024;
+const RELEASE_LIMIT: usize = 512 * 1024;
+const RELEASE_BUDGET_SECONDS: u64 = 15;
 const FILE_LIMIT: usize = 64 * 1024;
 const HISTORY_SHOWN: usize = 5;
 const SILENT_SECONDS: i64 = 30;
@@ -102,6 +106,7 @@ pub struct UpdateConfig {
     pub checks_allowed: bool,
     pub helper_why: Option<String>,
     pub modules_host: Option<String>,
+    pub releases: Option<String>,
 }
 
 impl UpdateConfig {
@@ -115,6 +120,7 @@ impl UpdateConfig {
             checks_allowed: true,
             helper_why: None,
             modules_host: None,
+            releases: None,
         }
     }
 }
@@ -520,6 +526,36 @@ pub async fn fetch_latest(
     })
 }
 
+pub async fn fetch_release(
+    http: &reqwest::Client,
+    base: &str,
+    label: &str,
+) -> Result<Option<String>, CheckFailure> {
+    let url = format!("{}/releases/tags/v{label}", base.trim_end_matches('/'));
+    let reply = fetch(
+        || http.get(&url).header(ACCEPT, "application/vnd.github+json"),
+        RELEASE_LIMIT,
+    )
+    .await?;
+    if reply.status == StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !reply.status.is_success() {
+        return Err(CheckFailure::Unreachable(format!(
+            "ответ {}",
+            reply.status.as_u16()
+        )));
+    }
+    let release = parse_json(&reply.body)?;
+    if release.get("draft").and_then(Value::as_bool) == Some(true) {
+        return Ok(None);
+    }
+    Ok(release
+        .get("target_commitish")
+        .and_then(Value::as_str)
+        .and_then(clean_commit))
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CheckOutcome {
@@ -545,6 +581,21 @@ pub struct CheckState {
     pub failures: u32,
     #[serde(default)]
     pub checked_build: Option<String>,
+    #[serde(default)]
+    pub releases: Vec<Release>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Release {
+    pub label: String,
+    pub commit: String,
+}
+
+fn release_of(label: Option<&String>, commit: Option<&String>) -> Option<Release> {
+    Some(Release {
+        label: label?.clone(),
+        commit: commit?.clone(),
+    })
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -765,8 +816,17 @@ pub struct SummaryView {
     pub update: Option<LatestView>,
 }
 
-fn source_url(commit: &str) -> String {
-    format!("{SOURCE_URL}/tree/{commit}")
+fn source_url(commit: &str, label: Option<&str>, releases: &[Release]) -> String {
+    match label {
+        Some(label)
+            if releases
+                .iter()
+                .any(|r| r.label == label && r.commit == commit) =>
+        {
+            format!("{SOURCE_URL}/releases/tag/v{label}")
+        }
+        _ => format!("{SOURCE_URL}/tree/{commit}"),
+    }
 }
 
 pub(crate) fn read_small(path: &Path) -> Option<String> {
@@ -984,7 +1044,7 @@ impl<'a> Updates<'a> {
                 .filter(|b| b.commit != blocked)
                 .and_then(|b| {
                     b.commit.map(|commit| LatestView {
-                        source_url: source_url(&commit),
+                        source_url: source_url(&commit, b.label.as_deref(), &check.releases),
                         label: b.label,
                         commit,
                         built_at: b.built_at,
@@ -1066,7 +1126,7 @@ impl<'a> Updates<'a> {
                     label: b.label.clone(),
                     commit: commit.clone(),
                     built_at: b.built_at,
-                    source_url: source_url(commit),
+                    source_url: source_url(commit, b.label.as_deref(), &check.releases),
                 })
             });
         let active = update
@@ -1088,7 +1148,9 @@ impl<'a> Updates<'a> {
         };
         Ok(SystemView {
             current: CurrentView {
-                source_url: config.build.commit.as_deref().map(source_url),
+                source_url: config.build.commit.as_deref().map(|commit| {
+                    source_url(commit, config.build.label.as_deref(), &check.releases)
+                }),
                 version: config.build.version.clone(),
                 label: config.build.label.clone(),
                 commit: config.build.commit.clone(),
@@ -1323,6 +1385,15 @@ impl<'a> Updates<'a> {
                     _ => CheckOutcome::Unreachable,
                 };
                 state.failures = state.failures.saturating_add(1);
+            }
+        }
+        if let Some(base) = config.releases.as_deref() {
+            let budget = std::time::Duration::from_secs(RELEASE_BUDGET_SECONDS);
+            if tokio::time::timeout(budget, find_releases(&http, base, config, &mut state))
+                .await
+                .is_err()
+            {
+                tracing::debug!("релизы на GitHub не проверены за {RELEASE_BUDGET_SECONDS} с");
             }
         }
         self.save(CHECK_KEY, &state).await?;
@@ -1579,6 +1650,35 @@ impl<'a> Updates<'a> {
             .await?;
         }
         Ok(())
+    }
+}
+
+async fn find_releases(
+    http: &reqwest::Client,
+    base: &str,
+    config: &UpdateConfig,
+    state: &mut CheckState,
+) {
+    let latest = state.latest.as_ref();
+    let wanted: Vec<Release> = [
+        release_of(config.build.label.as_ref(), config.build.commit.as_ref()),
+        latest.and_then(|b| release_of(b.label.as_ref(), b.commit.as_ref())),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    state.releases.retain(|known| wanted.contains(known));
+    for release in wanted {
+        if state.releases.contains(&release) {
+            continue;
+        }
+        match fetch_release(http, base, &release.label).await {
+            Ok(Some(target)) if target == release.commit => state.releases.push(release),
+            Ok(_) => {}
+            Err(err) => {
+                tracing::debug!(error = %err, label = %release.label, "релиз на GitHub не проверен")
+            }
+        }
     }
 }
 

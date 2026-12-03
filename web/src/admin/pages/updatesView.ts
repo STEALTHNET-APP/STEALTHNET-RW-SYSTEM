@@ -16,6 +16,8 @@ export type StatusInput = {
 
 const NBSP = ' ';
 
+export const CHECK_GAP = 60;
+
 export function shown<T extends { id: string }>(update: T | null, hidden: string | null): T | null {
   return update && update.id !== hidden ? update : null;
 }

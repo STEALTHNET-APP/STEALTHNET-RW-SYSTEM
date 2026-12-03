@@ -414,6 +414,7 @@
 
 .dce-text a {
   color: var(--accent-ink);
+  font-weight: inherit;
   text-decoration: underline;
   text-underline-offset: 2px;
 }

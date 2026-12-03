@@ -13,6 +13,16 @@
   flex-direction: column;
 }
 
+:where(.adm) a:where(:not([class])) {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+:where(.adm) a:where(:not([class]):hover) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .rail-hold {
   flex: 0 0 68px;
   position: sticky;

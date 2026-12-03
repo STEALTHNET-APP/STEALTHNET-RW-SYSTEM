@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { checkFailedNote, checkLabel, readyAt, secondsLeft, shown, statusKind } from './updatesView.ts';
+import { CHECK_GAP, checkFailedNote, checkLabel, readyAt, secondsLeft, shown, statusKind } from './updatesView.ts';
 
 const base = {
   owner: true,
@@ -46,6 +46,11 @@ test('«Проверить сейчас» снова доступна через
   assert.equal(checkLabel(false, 0), 'Проверить сейчас');
   assert.equal(checkLabel(false, 42), 'Проверить через 42 с');
   assert.equal(checkLabel(true, 42), 'Проверяю…');
+  const room = checkLabel(false, CHECK_GAP).length;
+  for (const left of [0, 1, 9, 10, CHECK_GAP]) {
+    assert.ok(checkLabel(false, left).length <= room, String(left));
+  }
+  assert.ok(checkLabel(true, 0).length <= room);
 });
 
 test('если реестр не ответил на проверку из окна ошибки, это сказано отдельно', () => {

@@ -115,6 +115,7 @@
 
 .tg-bubble a {
   color: #4ea4f6;
+  font-weight: inherit;
 }
 
 .tg-time {

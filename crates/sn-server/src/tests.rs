@@ -2285,6 +2285,7 @@ async fn служебный_скрипт_старой_панели_снимае�
         assert!(body.contains("skipWaiting"));
         assert!(body.contains("caches.delete"));
         assert!(body.contains("registration.unregister()"));
+        assert!(body.contains(".navigate("));
         assert!(!body.contains("STEALTHNET"));
     }
     std::fs::write(dir.join("sw.js"), "own()").unwrap();

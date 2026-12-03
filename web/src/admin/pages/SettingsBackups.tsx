@@ -261,6 +261,7 @@ function ConfirmFields({
           className="field"
           type="password"
           autoComplete="current-password"
+          data-lpignore="true"
           value={value.password}
           onChange={(e) => onChange({ ...value, password: e.target.value })}
           disabled={busy}

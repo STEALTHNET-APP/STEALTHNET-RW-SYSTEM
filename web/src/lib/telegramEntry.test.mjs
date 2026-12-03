@@ -34,6 +34,16 @@ test('обычный браузер остаётся на сайте и в ка�
   }
 });
 
+test('после перезагрузки внутри Telegram приложение открывается по запомненному запуску', () => {
+  for (const path of ['/', '/index.html', '/cabinet', '/cabinet/dashboard']) {
+    assert.equal(telegramEntry(at(path, { hash: '' }), '/app', true), '/app', path);
+  }
+  assert.equal(telegramEntry(at('/cabinet/dashboard', { hash: '#pricing', search: '?ref=ABCD1234' }), '/app', true), '/app?ref=ABCD1234');
+  assert.equal(telegramEntry(at('/admin', { hash: '' }), '/app', true), null);
+  assert.equal(telegramEntry(at('/', { hash: '' }), null, true), null);
+  assert.equal(telegramEntry(at('/', { hash: '' }), '/app'), null);
+});
+
 test('остальные страницы не переходят', () => {
   for (const path of ['/app', '/app/plans', '/admin', '/admin/settings', '/pay/5', '/verify/abc', '/open-app', '/privacy', '/cabinets', '/cabinet-old']) {
     assert.equal(telegramEntry(at(path), '/app'), null, path);

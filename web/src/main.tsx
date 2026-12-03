@@ -11,6 +11,7 @@ import { useSiteData } from './lib/site';
 import { servedApp, telegramEntry } from './lib/telegramEntry';
 import type { Site } from './lib/types';
 import { captureUtm } from './lib/utm';
+import { rememberedLaunch } from './mini/bridge';
 
 const AdminApp = lazy(() => import('./admin/AdminApp').then((m) => ({ default: m.AdminApp })));
 const PageMissing = lazy(() => import('./site/Soon').then((m) => ({ default: m.PageMissing })));
@@ -86,7 +87,7 @@ captureReferral();
 captureUtm();
 
 const root = document.getElementById('root');
-const app = telegramEntry(window.location, servedApp(document));
+const app = telegramEntry(window.location, servedApp(document), rememberedLaunch(window));
 if (app) {
   window.location.replace(app);
 } else if (root) {

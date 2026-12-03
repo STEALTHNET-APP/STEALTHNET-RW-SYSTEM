@@ -53,6 +53,14 @@ export function savedLaunch(store: Store): Launch {
   return launch;
 }
 
+export function rememberedLaunch(host: { TelegramWebviewProxy?: unknown; sessionStorage: Store }): boolean {
+  try {
+    return Boolean(host.TelegramWebviewProxy) && Boolean(savedLaunch(host.sessionStorage).tgWebAppData);
+  } catch {
+    return false;
+  }
+}
+
 export function versionAtLeast(version: string, wanted: string): boolean {
   const have = version.split('.');
   const need = wanted.split('.');

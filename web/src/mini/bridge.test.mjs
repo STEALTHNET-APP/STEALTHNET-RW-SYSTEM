@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bridgeApp, launchFrom, saveLaunch, savedLaunch, versionAtLeast } from './bridge.ts';
+import { bridgeApp, launchFrom, rememberedLaunch, saveLaunch, savedLaunch, versionAtLeast } from './bridge.ts';
 import { holdFullscreen, holdScreen } from './screen.ts';
 import { insetVars, watchInsets } from './insets.ts';
 
@@ -58,6 +58,25 @@ test('параметры запуска переживают перезагру�
   };
   assert.deepEqual(savedLaunch(closed), {});
   assert.doesNotThrow(() => saveLaunch(closed, { tgWebAppVersion: '8.0' }));
+});
+
+test('запомненный запуск засчитывается только внутри Telegram', () => {
+  const proxy = { postEvent: () => {} };
+  const store = fakeStore();
+  saveLaunch(store, launchFrom(HASH));
+  assert.equal(rememberedLaunch({ TelegramWebviewProxy: proxy, sessionStorage: store }), true);
+  assert.equal(rememberedLaunch({ sessionStorage: store }), false);
+  assert.equal(rememberedLaunch({ TelegramWebviewProxy: proxy, sessionStorage: fakeStore() }), false);
+  const partial = fakeStore();
+  saveLaunch(partial, { tgWebAppVersion: '8.0' });
+  assert.equal(rememberedLaunch({ TelegramWebviewProxy: proxy, sessionStorage: partial }), false);
+  const blocked = {
+    TelegramWebviewProxy: proxy,
+    get sessionStorage() {
+      throw new Error('SecurityError');
+    },
+  };
+  assert.equal(rememberedLaunch(blocked), false);
 });
 
 test('версии сравниваются по частям, а не как дроби', () => {

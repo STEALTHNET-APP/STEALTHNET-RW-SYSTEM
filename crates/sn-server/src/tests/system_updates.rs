@@ -628,3 +628,49 @@ async fn без_ответа_реестра_обновить_нельзя_а_о�
     assert_eq!(body["can_update"], false);
     http.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn исходный_код_ведёт_на_релиз_сборки_а_без_релиза_на_коммит() {
+    let Some(http) = http().await else { return };
+    let owner = http.owner().await;
+    let dir = folder(None);
+    let server = registry(NEW, "2026-11-17T13:05:00Z").await;
+    let releases = "/repos/stealthnet-app/stealthnet-rw-system/releases/tags";
+    Mock::given(method("GET"))
+        .and(path(format!("{releases}/v0.1.60")))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "target_commitish": NEW, "draft": false })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{releases}/v0.1.59")))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    let mut config = UpdateConfig::new(
+        BuildInfo::new(Some(OLD), Some("2026-11-16T10:00:00Z")).with_label(Some("0.1.59")),
+    );
+    config.dir = Some(dir.0.clone());
+    config.registry = server.uri();
+    config.releases = Some(format!(
+        "{}/repos/stealthnet-app/stealthnet-rw-system",
+        server.uri()
+    ));
+    http.services().set_update_config(Some(config));
+    let (status, body) = http
+        .write(Method::POST, "/api/admin/system/check", &owner, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["latest"]["source_url"],
+        "https://github.com/STEALTHNET-APP/STEALTHNET-RW-SYSTEM/releases/tag/v0.1.60"
+    );
+    assert_eq!(
+        body["current"]["source_url"],
+        format!("https://github.com/STEALTHNET-APP/STEALTHNET-RW-SYSTEM/tree/{OLD}")
+    );
+    http.db.cleanup().await;
+}

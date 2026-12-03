@@ -262,6 +262,7 @@
 
 .bt-bubble a {
   color: var(--accent-ink);
+  font-weight: inherit;
   text-decoration: underline;
 }
 
