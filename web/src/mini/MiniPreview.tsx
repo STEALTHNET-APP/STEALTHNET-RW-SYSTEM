@@ -182,17 +182,17 @@ export function MiniPreview() {
       }
     }
     for (const node of found) {
-      node.classList.add('mn-picked');
+      node.classList.add('mn-spot');
     }
     const timer = window.setTimeout(() => {
       for (const node of found) {
-        node.classList.remove('mn-picked');
+        node.classList.remove('mn-spot');
       }
     }, 1400);
     return () => {
       window.clearTimeout(timer);
       for (const node of found) {
-        node.classList.remove('mn-picked');
+        node.classList.remove('mn-spot');
       }
     };
   }, [focus]);

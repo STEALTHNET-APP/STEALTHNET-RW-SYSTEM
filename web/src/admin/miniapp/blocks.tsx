@@ -417,6 +417,24 @@ function FriendsBody({ block, change, kit, percent }: BodyProps<Extract<ProfileB
   );
 }
 
+function PersonBody({ block, change }: BodyProps<Extract<ProfileBlock, { kind: 'person' }>>) {
+  const buttons = block.buttons !== false;
+  return (
+    <>
+      <span className="cap">Квадратное фото клиента из Telegram, под ним имя и @username. Шапка всегда сверху экрана. Если фото нет или клиент его скрыл, видна первая буква имени. Без шапки сверху будет заголовок «Профиль»</span>
+      {block.on === false ? null : (
+        <>
+          <label className="mce-toggle">
+            <Switch on={buttons} onToggle={() => change({ ...block, buttons: buttons ? false : undefined })} label="Показывать кнопки под именем" />
+            <span>Кнопки под именем</span>
+          </label>
+          <span className="cap">«Пополнить», «Друзья», «Поддержка» и «Оплаты» — те, что клиенту доступны. Без кнопок поддержка, оплаты и «Друзья» видны ниже строками</span>
+        </>
+      )}
+    </>
+  );
+}
+
 function HelpBody({ block, change, kit }: BodyProps<Extract<ProfileBlock, { kind: 'help' }>>) {
   const gifts = block.gifts === true;
   const off = sectionOff(kit.sections, 'gifts');
@@ -459,9 +477,9 @@ function LinksBody({ block, change, kit }: BodyProps<Extract<ProfileBlock, { kin
 export function ProfileBody({ block, change, kit, percent }: BodyProps<ProfileBlock> & { percent: number }) {
   switch (block.kind) {
     case 'person':
-      return <span className="cap">Квадратное фото клиента из Telegram, под ним имя и @username. Шапка всегда сверху экрана. Если фото нет или клиент его скрыл, видна первая буква имени. Без шапки сверху будет заголовок «Профиль»</span>;
+      return <PersonBody block={block} change={change} kit={kit} />;
     case 'balance':
-      return <span className="cap">Срок подписки с кнопкой «Продлить» и баланс с кнопкой «Пополнить». Клиент с деньгами на балансе видит баланс, даже если блок скрыт</span>;
+      return <span className="cap">Строки «Подписка» со сроком и «Баланс» с суммой. Клиент с деньгами на балансе видит баланс, даже если блок скрыт</span>;
     case 'friends':
       return <FriendsBody block={block} change={change} kit={kit} percent={percent} />;
     case 'links':
@@ -471,7 +489,7 @@ export function ProfileBody({ block, change, kit, percent }: BodyProps<ProfileBl
     case 'documents':
       return (
         <span className="cap">
-          Мелкие ссылки. Список берётся из раздела{' '}
+          Список берётся из раздела{' '}
           <Link className="link" to="/admin/settings/documents">
             «Документы»
           </Link>

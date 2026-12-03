@@ -7,8 +7,7 @@ import { Icon } from '../lib/icons';
 import { supportLink, supportTickets } from '../lib/support';
 import { heldBalance, photoUrl } from '../cabinet/model';
 import { subState } from '../cabinet/subs';
-import { audienceOf, homeBlock, pick, profileBlock, profileOn, SECTION_ICONS, sectionPath, type FriendsBlock, type HelpBlock, type LinksBlock, type ProfileBlock } from './config';
-import { EMPTY_TEXTS } from './labels';
+import { audienceOf, profileBlock, profileButtons, profileOn, SECTION_ICONS, sectionPath, type FriendsBlock, type HelpBlock, type LinksBlock, type ProfileBlock } from './config';
 import { AccountCard } from './MiniAccount';
 import { BackHead, ThemeCirc, useMini } from './MiniApp';
 import { FriendsCard, useFriendsText, useReferral } from './MiniFriends';
@@ -47,49 +46,129 @@ function Person() {
   );
 }
 
-function Money({ shown }: { shown: boolean }) {
-  const { me, view, config, lang } = useMini();
+function useMoney(shown: boolean) {
+  const { me } = useMini();
   const held = heldBalance(me);
   const kept = me.balance.minor > 0 || !!held;
   const open = me.balance_enabled !== false;
-  const balance = open ? shown || kept : kept;
-  if (!shown && !balance) {
+  return { held, open, visible: open ? shown || kept : kept };
+}
+
+function FriendsButton() {
+  const referral = useReferral();
+  if (referral === null) {
+    return null;
+  }
+  return (
+    <Link to={sectionPath('friends')} className="mn-quick-btn press">
+      <Icon name={SECTION_ICONS.friends} size={22} />
+      <span className="mn-quick-name">{t('Друзья')}</span>
+    </Link>
+  );
+}
+
+function Buttons() {
+  const { config, site, unread } = useMini();
+  const cash = useMoney(profileOn(profileBlock(config, 'balance')));
+  const friends = profileBlock(config, 'friends');
+  const link = supportLink(site);
+  const tickets = supportTickets(site);
+  return (
+    <nav className="mn-quick" aria-label={t('Быстрые действия')} data-part="person">
+      {cash.open && cash.visible ? (
+        <Link to="/app/topup" className="mn-quick-btn press">
+          <Icon name={SECTION_ICONS.topup} size={22} />
+          <span className="mn-quick-name">{t('Пополнить')}</span>
+        </Link>
+      ) : null}
+      {profileOn(friends) && friends.place !== 'card' ? <FriendsButton /> : null}
+      {tickets ? (
+        <Link to={sectionPath('support')} className="mn-quick-btn press">
+          <Icon name={SECTION_ICONS.support} size={22} />
+          <span className="mn-quick-name">{t('Поддержка')}</span>
+          {unread > 0 ? (
+            <span className="mn-quick-dot">
+              <span className="sr-only">{unreadText(unread)}</span>
+            </span>
+          ) : null}
+        </Link>
+      ) : link ? (
+        <button type="button" className="mn-quick-btn press" onClick={() => openExternal(link)}>
+          <Icon name={SECTION_ICONS.support} size={22} />
+          <span className="mn-quick-name">{t('Поддержка')}</span>
+        </button>
+      ) : null}
+      <Link to="/app/payments" className="mn-quick-btn press">
+        <Icon name={SECTION_ICONS.payments} size={22} />
+        <span className="mn-quick-name">{t('Оплаты')}</span>
+      </Link>
+    </nav>
+  );
+}
+
+function Money({ shown }: { shown: boolean }) {
+  const { me, view } = useMini();
+  const { held, open, visible } = useMoney(shown);
+  if (!shown && !visible) {
     return null;
   }
   const blocked = me.client.status === 'blocked' || view?.status === 'blocked';
   const state = view ? subState(view, me.client.status === 'blocked') : null;
-  const empty = homeBlock(config, 'subscription').empty;
+  const tone = state && (state.tone === 'warn' || state.tone === 'bad') ? ` mn-tone ${state.tone}` : '';
+  const notes = [
+    held ? t('Удержано до ответа платёжной системы: {amount}', { amount: money(held) }) : '',
+    open ? '' : t('Пополнить баланс нельзя. Остатком можно оплатить подписку, если его хватает на всю сумму'),
+  ].filter(Boolean);
+  const label = open ? t('Баланс') : t('Остаток на балансе');
+  const sub = (
+    <>
+      <Icon name="zap" size={21} />
+      <span className="mn-row-name">{view?.subscription.kind === 'trial' ? t('Пробный период') : t('Подписка')}</span>
+      <span className={`mn-row-val${tone}`}>{state ? state.text.replace(/(\d) /g, '$1\u00a0') : t('Нет подписки')}</span>
+    </>
+  );
+  const cash = (
+    <>
+      <Icon name="wallet" size={21} />
+      {notes.length > 0 ? (
+        <span className="mn-ticket-text">
+          <span className="mn-row-name">{label}</span>
+          {notes.map((note) => (
+            <span key={note} className="mn-tone muted">
+              {note}
+            </span>
+          ))}
+        </span>
+      ) : (
+        <span className="mn-row-name">{label}</span>
+      )}
+      <span className="mn-row-val num">{money(me.balance)}</span>
+    </>
+  );
+  const tall = notes.length > 0 ? ' mn-ticket' : '';
   return (
-    <section className="mn-card mn-money" aria-label={shown ? t('Подписка и баланс') : t('Баланс')} data-part="balance">
+    <div className="mn-list" aria-label={shown ? t('Подписка и баланс') : t('Баланс')} data-part="balance">
       {shown ? (
-        <div className="mn-money-row">
-          <span className="mn-money-text">
-            <span className="mn-muted small">{view?.subscription.kind === 'trial' ? t('Пробный период') : t('Подписка')}</span>
-            <strong>{state ? state.text : t('Нет подписки')}</strong>
-          </span>
-          {blocked ? null : (
-            <Link to="/app/plans" className="mn-btn2 press mn-btn-link">
-              {view ? t('Продлить') : pick(empty?.button, lang, t(EMPTY_TEXTS.button))}
-            </Link>
-          )}
-        </div>
+        blocked ? (
+          <div className="mn-row still term">{sub}</div>
+        ) : (
+          <Link to="/app/plans" className="mn-row press term">
+            {sub}
+            <Icon name="chevron-right" size={16} />
+          </Link>
+        )
       ) : null}
-      {balance ? (
-        <div className="mn-money-row">
-          <span className="mn-money-text">
-            <span className="mn-muted small">{open ? t('Баланс') : t('Остаток на балансе')}</span>
-            <strong className="mn-big num">{money(me.balance)}</strong>
-            {held ? <span className="mn-muted small">{t('Удержано до ответа платёжной системы: {amount}', { amount: money(held) })}</span> : null}
-            {open ? null : <span className="mn-muted small">{t('Пополнить баланс нельзя. Остатком можно оплатить подписку, если его хватает на всю сумму')}</span>}
-          </span>
-          {open ? (
-            <Link to="/app/topup" className="mn-btn2 press mn-btn-link">
-              {t('Пополнить')}
-            </Link>
-          ) : null}
-        </div>
+      {visible ? (
+        open ? (
+          <Link to="/app/topup" className={`mn-row press${tall}`}>
+            {cash}
+            <Icon name="chevron-right" size={16} />
+          </Link>
+        ) : (
+          <div className={`mn-row still${tall}`}>{cash}</div>
+        )
       ) : null}
-    </section>
+    </div>
   );
 }
 
@@ -117,14 +196,18 @@ function Friends({ block }: { block: FriendsBlock }) {
   );
 }
 
-function Help({ block }: { block: HelpBlock }) {
+function Help({ block, buttons }: { block: HelpBlock; buttons: boolean }) {
   const { me, site, unread } = useMini();
   const gifts = useGifts(block.gifts === true);
   const link = supportLink(site);
   const tickets = supportTickets(site);
+  const chat = !!link && (!buttons || tickets);
+  if (buttons && !chat && !gifts) {
+    return null;
+  }
   return (
     <div className="mn-list" data-part="help">
-      {tickets ? (
+      {tickets && !buttons ? (
         <Link to={sectionPath('support')} className="mn-row press">
           <Icon name="chat" size={21} />
           <span className="mn-row-name">{link ? t('Написать в поддержку') : t('Поддержка')}</span>
@@ -132,19 +215,21 @@ function Help({ block }: { block: HelpBlock }) {
           <Icon name="chevron-right" size={16} />
         </Link>
       ) : null}
-      {link ? (
+      {link && chat ? (
         <button type="button" className="mn-row press" onClick={() => openExternal(link)}>
           <Icon name="chat" size={21} />
           <span className="mn-row-name">{tickets ? t('Чат поддержки') : t('Поддержка')}</span>
           <Icon name="chevron-right" size={16} />
         </button>
       ) : null}
-      <Link to="/app/payments" className="mn-row press">
-        <Icon name="receipt" size={21} />
-        <span className="mn-row-name">{t('История оплат')}</span>
-        {me.payments_count ? <span className="mn-row-val num">{me.payments_count}</span> : null}
-        <Icon name="chevron-right" size={16} />
-      </Link>
+      {buttons ? null : (
+        <Link to="/app/payments" className="mn-row press">
+          <Icon name="receipt" size={21} />
+          <span className="mn-row-name">{t('История оплат')}</span>
+          {me.payments_count ? <span className="mn-row-val num">{me.payments_count}</span> : null}
+          <Icon name="chevron-right" size={16} />
+        </Link>
+      )}
       {gifts ? <Row row={{ key: 'gifts', label: rowLabel('gifts'), icon: SECTION_ICONS.gifts, target: { to: sectionPath('gifts') }, away: false }} /> : null}
     </div>
   );
@@ -174,29 +259,42 @@ function Documents() {
     return null;
   }
   return (
-    <nav className="mn-docs" aria-label={t('Документы')} data-part="documents">
-      {documents.map((doc) => (
-        <button key={doc.url} type="button" onClick={() => openExternal(documentUrl(doc))}>
-          {documentTitle(doc)}
-        </button>
-      ))}
-    </nav>
+    <section className="mn-devsec" aria-label={t('Документы')} data-part="documents">
+      <div className="mn-devsec-head">
+        <h2>{t('Документы')}</h2>
+      </div>
+      <div className="mn-list">
+        {documents.map((doc) => (
+          <button key={doc.url} type="button" className="mn-row press" onClick={() => openExternal(documentUrl(doc))}>
+            <Icon name="file" size={21} />
+            <span className="mn-row-name">{documentTitle(doc)}</span>
+            <Icon name="external" size={16} />
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }
 
 export function MiniProfile() {
   const { config } = useMini();
   const cover = profileOn(profileBlock(config, 'person'));
+  const buttons = profileButtons(config);
   const blocks = (block: ProfileBlock): ReactNode => {
     switch (block.kind) {
       case 'person':
-        return profileOn(block) ? <Person /> : null;
+        return profileOn(block) ? (
+          <>
+            <Person />
+            {buttons ? <Buttons /> : null}
+          </>
+        ) : null;
       case 'balance':
         return <Money shown={profileOn(block)} />;
       case 'friends':
-        return profileOn(block) ? <Friends block={block} /> : null;
+        return profileOn(block) && (block.place === 'card' || !buttons) ? <Friends block={block} /> : null;
       case 'help':
-        return <Help block={block} />;
+        return <Help block={block} buttons={buttons} />;
       case 'links':
         return profileOn(block) ? <Links block={block} /> : null;
       case 'documents':

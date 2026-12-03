@@ -249,37 +249,60 @@ html[data-tg-swipes='css'] body {
   font-size: 15px;
 }
 
-.mn-money {
-  display: flex;
-  flex-direction: column;
+.mn-quick {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 8px;
+  flex-shrink: 0;
 }
 
-.mn-money-row {
+.mn-quick-btn {
+  position: relative;
+  min-height: 64px;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 12px;
-  padding: 14px 14px 14px 16px;
+  justify-content: center;
+  gap: 5px;
+  padding: 10px 2px 9px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  cursor: pointer;
 }
 
-.mn-money-row + .mn-money-row {
-  border-top: 1px solid var(--line);
+.mn-quick-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.mn-money-text {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.mn-quick-dot {
+  position: absolute;
+  top: 9px;
+  left: calc(50% + 7px);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
 }
 
-.mn-money-text strong {
-  font-size: 16px;
-  font-weight: 700;
-}
+@media (max-width: 359px) {
+  .mn-quick {
+    gap: 6px;
+  }
 
-.mn-money-text .mn-big {
-  font-size: 22px;
+  .mn-quick-btn {
+    font-size: 11px;
+  }
 }
 
 .mn-invite {
@@ -316,24 +339,6 @@ html[data-tg-swipes='css'] body {
 .mn-invite > svg:last-child {
   flex-shrink: 0;
   color: var(--muted);
-}
-
-.mn-docs {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 0 18px;
-  padding: 0 8px;
-}
-
-.mn-docs button {
-  padding: 9px 2px;
-  border: 0;
-  background: none;
-  color: var(--muted);
-  font: inherit;
-  font-size: 13px;
-  cursor: pointer;
 }
 
 .mn-head.with-avatar .mn-brand {
@@ -593,8 +598,8 @@ html:has(.mn-preview) {
   }
 }
 
-.mn-preview .mn-picked,
-.mn-preview .mn-picked:hover {
+.mn-preview .mn-spot,
+.mn-preview .mn-spot:hover {
   outline: 2px solid var(--acc-b);
   outline-offset: 3px;
 }
@@ -867,6 +872,25 @@ html:has(.mn-preview) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.mn-row.term {
+  padding-block: 8px;
+}
+
+.mn-row.term .mn-row-name {
+  flex: 0 1 auto;
+}
+
+.mn-row.term .mn-row-val {
+  flex: 1 1 0;
+  text-align: right;
+}
+
+@media (max-width: 359px) {
+  .mn-row.term .mn-row-name {
+    width: min-content;
+  }
 }
 
 .mn-wrap {

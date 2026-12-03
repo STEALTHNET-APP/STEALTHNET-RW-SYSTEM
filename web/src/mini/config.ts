@@ -51,7 +51,7 @@ export type SectionsBlock = { kind: 'sections'; on?: boolean; items?: Item[] };
 export type HomeBlock = BannersBlock | GreetingBlock | SubscriptionBlock | ActionsBlock | SectionsBlock;
 export type HomeKind = HomeBlock['kind'];
 
-export type PersonBlock = { kind: 'person'; on?: boolean };
+export type PersonBlock = { kind: 'person'; on?: boolean; buttons?: boolean };
 export type BalanceBlock = { kind: 'balance'; on?: boolean };
 export type FriendsBlock = { kind: 'friends'; on?: boolean; place?: 'card' | 'screen'; title?: Phrase; text?: Phrase };
 export type HelpBlock = { kind: 'help'; gifts?: boolean };
@@ -304,6 +304,11 @@ export function profileOn(block: ProfileBlock): boolean {
     default:
       return true;
   }
+}
+
+export function profileButtons(config: MiniConfig): boolean {
+  const person = profileBlock(config, 'person');
+  return person.on !== false && person.buttons !== false;
 }
 
 export function friendsPath(config: MiniConfig): string {

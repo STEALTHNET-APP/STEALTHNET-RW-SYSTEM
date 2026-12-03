@@ -144,4 +144,5 @@ export const MINI: Record<string, string> = {
   'Скопировать ссылку на сайт': 'Copy the website link',
   'Ссылка на сайт скопирована': 'Website link copied',
   'Проценты': 'Your share',
+  'Быстрые действия': 'Quick actions',
 };

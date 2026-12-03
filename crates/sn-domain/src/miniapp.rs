@@ -736,6 +736,23 @@ impl Default for Shown {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Person {
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub on: bool,
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub buttons: bool,
+}
+
+impl Default for Person {
+    fn default() -> Self {
+        Person {
+            on: true,
+            buttons: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FriendsPlace {
@@ -802,7 +819,7 @@ impl Default for Links {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProfileBlock {
-    Person(Shown),
+    Person(Person),
     Balance(Shown),
     Friends(Friends),
     Help(Help),
@@ -814,7 +831,7 @@ pub enum ProfileBlock {
 impl ProfileBlock {
     pub fn standard(kind: ProfileKind) -> ProfileBlock {
         match kind {
-            ProfileKind::Person => ProfileBlock::Person(Shown::default()),
+            ProfileKind::Person => ProfileBlock::Person(Person::default()),
             ProfileKind::Balance => ProfileBlock::Balance(Shown::default()),
             ProfileKind::Friends => ProfileBlock::Friends(Friends::default()),
             ProfileKind::Help => ProfileBlock::Help(Help::default()),
@@ -838,7 +855,8 @@ impl ProfileBlock {
 
     pub const fn on(&self) -> bool {
         match self {
-            ProfileBlock::Person(shown) | ProfileBlock::Balance(shown) => shown.on,
+            ProfileBlock::Person(person) => person.on,
+            ProfileBlock::Balance(shown) => shown.on,
             ProfileBlock::Friends(friends) => friends.on,
             ProfileBlock::Links(links) => links.on,
             ProfileBlock::Help(_) | ProfileBlock::Documents(_) | ProfileBlock::Account(_) => true,
@@ -2514,7 +2532,7 @@ mod tests {
     }
 
     #[test]
-    fn фото_с_именем_видно_пока_его_не_выключили_а_подарок_ждёт_включения() {
+    fn фото_с_именем_и_кнопками_видно_пока_его_не_выключили_а_подарок_ждёт_включения() {
         let blocks = |config: &MiniAppConfig| {
             config
                 .profile
@@ -2562,6 +2580,16 @@ mod tests {
         assert!(blocks(&off).contains(&json!({ "kind": "help" })));
         assert_eq!(off.hidden(), ["person"]);
         assert_eq!(stored(serde_json::to_value(&off).unwrap()), off);
+        let ProfileBlock::Person(person) = &standard.profile[0] else {
+            unreachable!()
+        };
+        assert!(person.buttons);
+        let plain = parse(json!({ "profile": [{ "kind": "person", "buttons": false }] })).unwrap();
+        assert!(blocks(&plain).contains(&json!({ "kind": "person", "buttons": false })));
+        assert!(plain.profile[0].on());
+        assert!(plain.hidden().is_empty());
+        assert_eq!(stored(serde_json::to_value(&plain).unwrap()), plain);
+        assert!(parse(json!({ "profile": [{ "kind": "person", "buttons": "нет" }] })).is_err());
         assert!(parse(json!({ "profile": [{ "kind": "person", "on": "да" }] })).is_err());
         assert!(parse(json!({ "profile": [{ "kind": "help", "gifts": 1 }] })).is_err());
     }

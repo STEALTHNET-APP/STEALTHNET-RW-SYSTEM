@@ -88,6 +88,12 @@ test('в запрос уходят только заданные поля', () =
     screen.profile.find((item) => item.kind === 'friends'),
     { kind: 'friends' },
   );
+  const plain = model.canonical(normalizeConfig({ profile: [{ kind: 'person', buttons: false }] }));
+  assert.deepEqual(plain.profile[0], { kind: 'person', buttons: false });
+  const shown = model.canonical(normalizeConfig({ profile: [{ kind: 'person', buttons: true }, { kind: 'help' }] }));
+  assert.deepEqual(shown.profile[0], { kind: 'person' });
+  assert.ok(model.isStandard(normalizeConfig({ profile: [{ kind: 'person', buttons: true }] })));
+  assert.ok(!model.isStandard(normalizeConfig({ profile: [{ kind: 'person', buttons: false }] })));
 });
 
 test('порядок меняется перетаскиванием и стрелками', () => {
@@ -189,11 +195,13 @@ test('подписи блоков показывают, что внутри', ()
   assert.equal(summary({ kind: 'actions', items: [] }), 'Без кнопок');
   assert.equal(summary({ kind: 'actions', items: [{ std: 'renew', label: { ru: 'Оплатить' } }, { label: {}, to: 'plans' }] }), 'Оплатить, Без названия');
   assert.equal(summary({ kind: 'sections', items: [{ std: 'gifts', on: false }] }), '8 пунктов, скрыто 1');
-  assert.equal(model.profileSummary({ kind: 'friends' }), 'Кнопка, ссылка на отдельном экране');
+  assert.equal(model.profileSummary({ kind: 'friends' }), 'Ссылка и проценты на отдельном экране');
   assert.equal(model.profileSummary({ kind: 'friends', place: 'card' }), 'Карточка со ссылками');
-  assert.equal(model.profileSummary({ kind: 'balance' }), 'Срок подписки, баланс и пополнение');
+  assert.equal(model.profileSummary({ kind: 'balance' }), 'Подписка и баланс строками');
   assert.equal(model.profileSummary({ kind: 'balance', on: false }), 'Баланс видят только клиенты с деньгами');
-  assert.equal(model.profileSummary({ kind: 'person' }), 'Фото, имя и @username из Telegram');
+  assert.equal(model.profileSummary({ kind: 'person' }), 'Фото, имя и кнопки под ним');
+  assert.equal(model.profileSummary({ kind: 'person', buttons: false }), 'Фото, имя и @username из Telegram');
+  assert.equal(model.profileSummary({ kind: 'documents' }), 'Из раздела «Документы»');
   assert.equal(model.profileSummary({ kind: 'person', on: false }), 'Скрыто, сверху заголовок «Профиль»');
   assert.equal(model.profileSummary({ kind: 'help', gifts: true }), 'Подарок, история оплат и поддержка');
   assert.equal(model.audienceText(['ended', 'new']), 'новые, закончилась');

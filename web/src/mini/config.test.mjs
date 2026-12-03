@@ -16,6 +16,7 @@ import {
   personFirst,
   pick,
   profileBlock,
+  profileButtons,
   profileOn,
   say,
   shownTo,
@@ -136,6 +137,16 @@ test('профиль: шапка с фото видна, пока её не вы
   assert.deepEqual(kinds(personFirst(list)), ['person', 'help', 'account']);
   const first = [{ kind: 'person' }, { kind: 'help' }];
   assert.equal(personFirst(first), first);
+});
+
+test('профиль: кнопки под именем есть, пока их или шапку не выключат', () => {
+  const buttons = (person) => profileButtons(normalizeConfig({ profile: [{ kind: 'person', ...person }] }));
+  assert.equal(profileButtons(standardConfig()), true);
+  assert.equal(buttons({}), true);
+  assert.equal(buttons({ buttons: 'нет' }), true);
+  assert.equal(buttons({ buttons: false }), false);
+  assert.equal(buttons({ on: false }), false);
+  assert.equal(buttons({ on: false, buttons: true }), false);
 });
 
 test('«Друзья» по умолчанию на своём экране, карточкой — в профиле', () => {
