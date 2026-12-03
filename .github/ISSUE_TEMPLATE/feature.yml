@@ -1,0 +1,40 @@
+name: Feature request / Предложение
+description: An idea for a new feature or a change / Идея новой функции или изменения
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The repository is public: do not post client data, keys or server addresses.
+
+        Репозиторий открытый: не выкладывайте данные клиентов, ключи и адреса серверов.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do / Что хотите сделать
+      description: "The task for you or your clients and how you solve it now / Задача для вас или клиентов и как вы решаете её сейчас"
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How it could work / Как это может работать
+      description: "Where it appears and what the operator and clients see / Где это появится, что увидят оператор и клиенты"
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where / Где
+      multiple: true
+      options:
+        - Bot / Бот
+        - Mini app / Мини-приложение
+        - Web cabinet / Кабинет на сайте
+        - Admin panel / Админка
+        - Landing page / Лендинг
+        - Installer or stealthnet command / Установщик или команда stealthnet
+        - Other / Другое
+  - type: textarea
+    id: examples
+    attributes:
+      label: Examples or screenshots / Примеры или скриншоты
+      description: "Similar features in other panels, sketches. Cover client data. / Похожее в других панелях, наброски. Закройте данные клиентов."

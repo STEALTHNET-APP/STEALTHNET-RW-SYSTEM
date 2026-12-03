@@ -1,0 +1,64 @@
+name: Bug / Ошибка
+description: Something in the panel does not work as it should / Что-то в панели работает не так, как должно
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The repository is public. Hide client data, keys, tokens, subscription links and server addresses in the text and on screenshots. Vulnerabilities are reported privately, see [SECURITY.md](https://github.com/STEALTHNET-APP/STEALTHNET-RW-SYSTEM/blob/main/SECURITY.md).
+
+        Репозиторий открытый. Закройте в тексте и на скриншотах данные клиентов, ключи, токены, ссылки подписок и адреса серверов. Об уязвимостях сообщают приватно, см. [SECURITY.md](https://github.com/STEALTHNET-APP/STEALTHNET-RW-SYSTEM/blob/main/SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: Panel version / Версия панели
+      description: "«Настройки → Обновления» (Settings → Updates), the «Версия» row / строка «Версия»"
+      placeholder: "0.1.512"
+    validations:
+      required: true
+  - type: input
+    id: remnawave
+    attributes:
+      label: Remnawave version / Версия Remnawave
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where / Где
+      multiple: true
+      options:
+        - Bot / Бот
+        - Mini app / Мини-приложение
+        - Web cabinet / Кабинет на сайте
+        - Admin panel / Админка
+        - Landing page / Лендинг
+        - Installer or stealthnet command / Установщик или команда stealthnet
+        - Other / Другое
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / Как повторить
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result / Что ожидали
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: Actual result / Что получилось
+    validations:
+      required: true
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots / Скриншоты
+      description: "Before uploading, cover client data (names, Telegram IDs, emails), keys, tokens, subscription links and server addresses. / Перед загрузкой закройте данные клиентов (имена, Telegram ID, почты), ключи, токены, ссылки подписок и адреса серверов."

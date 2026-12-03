@@ -226,3 +226,5 @@ cd web && npm test && npm run build
 <p align="center"><a href="https://t.me/stealthnet_admin_panel"><img src="docs/media/navigation/button-community.svg" width="174" height="58" alt="Присоединиться к группе STEALTHNET в Telegram" /></a></p>
 
 Часть экосистемы [STEALTHNET](https://github.com/STEALTHNET-APP). Лицензия [AGPL-3.0](LICENSE).
+
+[Как участвовать](CONTRIBUTING.md) · [Кодекс поведения](CODE_OF_CONDUCT.md) · [Сообщить об уязвимости](SECURITY.md)
