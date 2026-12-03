@@ -16,7 +16,9 @@ use sn_store::Db;
 pub const CODE: &str = "maintenance";
 pub const INVALID: &str = "maintenance.invalid";
 pub const TELEGRAM_INVALID: &str = "admins.telegram_invalid";
+pub const TELEGRAM_TOO_MANY: &str = "admins.telegram_too_many";
 pub const TELEGRAM_MAX: i64 = 1 << 52;
+pub const TELEGRAM_IDS_MAX: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MaintenanceView {
@@ -26,6 +28,8 @@ pub struct MaintenanceView {
     pub notice_minutes: i32,
     pub english: bool,
     pub telegram_id: Option<i64>,
+    pub telegram_ids: Vec<i64>,
+    pub telegram_ids_max: usize,
     pub testers: i64,
 }
 
@@ -41,10 +45,49 @@ pub struct MaintenanceUpdate {
     pub until: Option<DateTime<FixedOffset>>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct TelegramUpdate {
     #[serde(default)]
+    pub telegram_ids: Option<Vec<i64>>,
+    #[serde(default)]
     pub telegram_id: Option<i64>,
+}
+
+impl TelegramUpdate {
+    pub fn ids(ids: impl IntoIterator<Item = i64>) -> Self {
+        TelegramUpdate {
+            telegram_ids: Some(ids.into_iter().collect()),
+            telegram_id: None,
+        }
+    }
+}
+
+pub fn telegram_ids(update: &TelegramUpdate) -> ServiceResult<Vec<i64>> {
+    let given = match &update.telegram_ids {
+        Some(ids) => ids.clone(),
+        None => update.telegram_id.into_iter().collect(),
+    };
+    let mut ids: Vec<i64> = Vec::with_capacity(given.len());
+    for id in given {
+        if id <= 0 || id >= TELEGRAM_MAX {
+            return Err(ServiceError::rejected(
+                TELEGRAM_INVALID,
+                format!(
+                    "«{id}» не подходит: Telegram ID — это число из профиля Telegram, например 123456789"
+                ),
+            ));
+        }
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if ids.len() > TELEGRAM_IDS_MAX {
+        return Err(ServiceError::rejected(
+            TELEGRAM_TOO_MANY,
+            format!("Не больше {TELEGRAM_IDS_MAX} Telegram ID"),
+        ));
+    }
+    Ok(ids)
 }
 
 fn snapshot(mode: &Maintenance) -> Value {
@@ -106,7 +149,7 @@ impl<'a> MaintenanceOps<'a> {
 
     pub async fn view(&self, admin: AdminId) -> ServiceResult<MaintenanceView> {
         let mut conn = self.services.store().conn().await?;
-        let telegram_id = conn.admins().get(admin).await?.telegram_id;
+        let telegram_ids = conn.admins().get(admin).await?.telegram_ids;
         let testers = conn.admins().count_telegram_besides(admin).await?;
         let settings = self.services.settings();
         Ok(MaintenanceView {
@@ -115,7 +158,9 @@ impl<'a> MaintenanceOps<'a> {
             message_max: MESSAGE_MAX,
             notice_minutes: NOTICE_EVERY_MINUTES,
             english: settings.languages.several(),
-            telegram_id,
+            telegram_id: telegram_ids.first().copied(),
+            telegram_ids,
+            telegram_ids_max: TELEGRAM_IDS_MAX,
             testers,
         })
     }
@@ -186,27 +231,21 @@ impl<'a> MaintenanceOps<'a> {
         &self,
         admin: AdminId,
         update: &TelegramUpdate,
-    ) -> ServiceResult<Option<i64>> {
-        let next = update.telegram_id;
-        if next.is_some_and(|id| id <= 0 || id >= TELEGRAM_MAX) {
-            return Err(ServiceError::rejected(
-                TELEGRAM_INVALID,
-                "Telegram ID — это число из профиля Telegram, например 123456789",
-            ));
-        }
+    ) -> ServiceResult<Vec<i64>> {
+        let next = telegram_ids(update)?;
         let mut tx = self.services.store().begin().await?;
-        let before = tx.admins().get(admin).await?.telegram_id;
+        let before = tx.admins().get(admin).await?.telegram_ids;
         if before == next {
             tx.commit().await?;
             return Ok(next);
         }
-        tx.admins().set_telegram(admin, next).await?;
+        tx.admins().set_telegram(admin, &next).await?;
         tx.audit()
             .record(&Actor::Admin(admin).audit(
                 "admin.telegram",
                 "admin",
                 Some(admin.0),
-                json!({ "from": { "telegram_id": before }, "to": { "telegram_id": next } }),
+                json!({ "from": { "telegram_ids": before }, "to": { "telegram_ids": next } }),
             ))
             .await?;
         tx.commit().await?;

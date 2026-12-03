@@ -1,7 +1,8 @@
 use super::*;
 use crate::admins::NewAdminRequest;
-use crate::maintenance::{MaintenanceUpdate, TelegramUpdate};
+use crate::maintenance::{MaintenanceUpdate, TELEGRAM_IDS_MAX, TelegramUpdate};
 use chrono::FixedOffset;
+use serde_json::json;
 use sn_domain::access::AdminRole;
 use sn_domain::client::Locale;
 use sn_domain::maintenance::{MESSAGE_MAX, standard};
@@ -249,12 +250,7 @@ async fn telegram_id_администратора_пускает_в_бот_во_
     let ops = services.maintenance();
     for wrong in [0, -5, 1 << 52] {
         let refused = ops
-            .set_telegram(
-                admin,
-                &TelegramUpdate {
-                    telegram_id: Some(wrong),
-                },
-            )
+            .set_telegram(admin, &TelegramUpdate::ids([700_100, wrong]))
             .await;
         assert_eq!(code(refused), "admins.telegram_invalid");
     }
@@ -263,12 +259,13 @@ async fn telegram_id_администратора_пускает_в_бот_во_
         ops.set_telegram(
             admin,
             &TelegramUpdate {
-                telegram_id: Some(700_100)
+                telegram_id: Some(700_100),
+                ..TelegramUpdate::default()
             }
         )
         .await
         .unwrap(),
-        Some(700_100)
+        vec![700_100]
     );
     assert!(ops.lets_through(700_100).await.unwrap());
     assert!(!ops.lets_through(700_101).await.unwrap());
@@ -285,15 +282,11 @@ async fn telegram_id_администратора_пускает_в_бот_во_
         .await
         .unwrap();
     let helper = issued.admin.id;
-    ops.set_telegram(
-        helper,
-        &TelegramUpdate {
-            telegram_id: Some(700_200),
-        },
-    )
-    .await
-    .unwrap();
+    ops.set_telegram(helper, &TelegramUpdate::ids([700_200]))
+        .await
+        .unwrap();
     let view = ops.view(admin).await.unwrap();
+    assert_eq!(view.telegram_ids, vec![700_100]);
     assert_eq!(view.telegram_id, Some(700_100));
     assert_eq!(view.testers, 1);
     assert!(ops.lets_through(700_200).await.unwrap());
@@ -302,16 +295,102 @@ async fn telegram_id_администратора_пускает_в_бот_во_
     assert_eq!(ops.view(admin).await.unwrap().testers, 0);
 
     assert_eq!(
-        ops.set_telegram(admin, &TelegramUpdate { telegram_id: None })
+        ops.set_telegram(admin, &TelegramUpdate::default())
             .await
             .unwrap(),
-        None
+        Vec::<i64>::new()
     );
     assert!(!ops.lets_through(700_100).await.unwrap());
     let entries = journal(&env).await;
     assert_eq!(entries.len(), 3);
     assert!(entries.iter().all(|(action, _)| action == "admin.telegram"));
-    assert_eq!(entries[0].1["to"]["telegram_id"], 700_100);
-    assert_eq!(entries[2].1["from"]["telegram_id"], 700_100);
-    assert_eq!(entries[2].1["to"]["telegram_id"], serde_json::Value::Null);
+    assert_eq!(entries[0].1["to"]["telegram_ids"], json!([700_100]));
+    assert_eq!(entries[2].1["from"]["telegram_ids"], json!([700_100]));
+    assert_eq!(entries[2].1["to"]["telegram_ids"], json!([]));
+}
+
+async fn stored_first(env: &Env, admin: AdminId) -> Option<i64> {
+    let mut conn = env.db.store.conn().await.unwrap();
+    sqlx::query_scalar("SELECT telegram_id FROM admins WHERE id = $1")
+        .bind(admin.0)
+        .fetch_one(conn.conn())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn несколько_telegram_id_у_администратора_без_дублей_и_с_пределом() {
+    let Some(env) = env().await else { return };
+    let services = &env.services;
+    let admin = owner(services).await;
+    let ops = services.maintenance();
+
+    let saved = ops
+        .set_telegram(
+            admin,
+            &TelegramUpdate::ids([700_301, 700_302, 700_301, 700_303, 700_302]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(saved, vec![700_301, 700_302, 700_303]);
+    for id in [700_301, 700_302, 700_303] {
+        assert!(ops.lets_through(id).await.unwrap(), "{id}");
+    }
+    assert!(!ops.lets_through(700_304).await.unwrap());
+    let view = ops.view(admin).await.unwrap();
+    assert_eq!(view.telegram_ids, vec![700_301, 700_302, 700_303]);
+    assert_eq!(view.telegram_id, Some(700_301));
+    assert_eq!(view.telegram_ids_max, TELEGRAM_IDS_MAX);
+    assert_eq!(stored_first(&env, admin).await, Some(700_301));
+
+    let many: Vec<i64> = (1..=TELEGRAM_IDS_MAX as i64 + 1)
+        .map(|n| 800_000 + n)
+        .collect();
+    assert_eq!(
+        code(
+            ops.set_telegram(admin, &TelegramUpdate::ids(many.clone()))
+                .await
+        ),
+        "admins.telegram_too_many"
+    );
+    let mut full = many[..TELEGRAM_IDS_MAX].to_vec();
+    full.extend_from_slice(&many[..3]);
+    assert_eq!(
+        ops.set_telegram(admin, &TelegramUpdate::ids(full))
+            .await
+            .unwrap()
+            .len(),
+        TELEGRAM_IDS_MAX
+    );
+    assert!(!ops.lets_through(700_301).await.unwrap());
+    assert!(ops.lets_through(800_001).await.unwrap());
+
+    let again = ops
+        .set_telegram(
+            admin,
+            &TelegramUpdate::ids(many[..TELEGRAM_IDS_MAX].to_vec()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(again.len(), TELEGRAM_IDS_MAX);
+    assert_eq!(journal(&env).await.len(), 2);
+
+    ops.set_telegram(
+        admin,
+        &TelegramUpdate {
+            telegram_ids: Some(Vec::new()),
+            telegram_id: Some(700_301),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(!ops.lets_through(700_301).await.unwrap());
+    assert_eq!(stored_first(&env, admin).await, None);
+    let entries = journal(&env).await;
+    assert_eq!(entries.len(), 3);
+    assert_eq!(
+        entries[0].1["to"]["telegram_ids"],
+        json!([700_301, 700_302, 700_303])
+    );
+    assert_eq!(entries[2].1["to"]["telegram_ids"], json!([]));
 }

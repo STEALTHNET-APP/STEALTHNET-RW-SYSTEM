@@ -1446,6 +1446,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("tickets", "Обращения"),
     ("telegram", "Telegram"),
     ("telegram_id", "ID в Telegram"),
+    ("telegram_ids", "ID в Telegram"),
     ("closed_client", "Закрытый пустой аккаунт"),
     ("into", "Присоединён к аккаунту"),
     ("from_client", "Перенесено от клиента №"),

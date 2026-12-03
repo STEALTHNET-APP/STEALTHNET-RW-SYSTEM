@@ -76,6 +76,8 @@ async fn режим_работ_включается_в_настройках_и_�
     assert_eq!(status, StatusCode::OK, "{view}");
     assert_eq!(view["settings"]["enabled"], false);
     assert_eq!(view["telegram_id"], Value::Null);
+    assert_eq!(view["telegram_ids"], json!([]));
+    assert_eq!(view["telegram_ids_max"], 20);
     assert!(
         view["standard"]["ru"]
             .as_str()
@@ -110,8 +112,45 @@ async fn режим_работ_включается_в_настройках_и_�
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["telegram_id"], 700_300);
+    assert_eq!(body["telegram_ids"], json!([700_300]));
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            "/api/admin/auth/telegram",
+            &owner,
+            json!({ "telegram_ids": [700_301, 700_300, 700_301] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["telegram_ids"], json!([700_301, 700_300]));
+    assert_eq!(body["telegram_id"], 700_301);
     let (_, view) = h.get("/api/admin/settings/maintenance", &owner).await;
-    assert_eq!(view["telegram_id"], 700_300);
+    assert_eq!(view["telegram_ids"], json!([700_301, 700_300]));
+    assert_eq!(view["telegram_id"], 700_301);
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            "/api/admin/auth/telegram",
+            &owner,
+            json!({ "telegram_ids": [700_302, 0] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"]["code"], "admins.telegram_invalid");
+    assert!(body["error"]["message"].as_str().unwrap().contains("«0»"));
+    let too_many: Vec<i64> = (1..=21).map(|n| 700_400 + n).collect();
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            "/api/admin/auth/telegram",
+            &owner,
+            json!({ "telegram_ids": too_many }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"]["code"], "admins.telegram_too_many");
+    let (_, view) = h.get("/api/admin/settings/maintenance", &owner).await;
+    assert_eq!(view["telegram_ids"], json!([700_301, 700_300]));
 
     let support = h.admin("help@example.com", AdminRole::Support).await;
     assert_eq!(
@@ -167,8 +206,26 @@ async fn режим_работ_включается_в_настройках_и_�
     let (_, page) = h
         .get("/api/admin/audit?action=admin.telegram", &owner)
         .await;
-    assert_eq!(page["items"][0]["changes"][0]["label"], "ID в Telegram");
-    assert_eq!(page["items"][0]["changes"][0]["after"], "700300");
+    let changes: Vec<(&str, &str, &str)> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            let change = &item["changes"][0];
+            (
+                change["label"].as_str().unwrap(),
+                change["before"].as_str().unwrap(),
+                change["after"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        changes,
+        vec![
+            ("ID в Telegram", "700300", "700301, 700300"),
+            ("ID в Telegram", "—", "700300"),
+        ]
+    );
 }
 
 #[tokio::test]

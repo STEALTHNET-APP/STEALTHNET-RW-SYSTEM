@@ -162,12 +162,7 @@ async fn администратор_с_telegram_id_пользуется_бото
     let admin = owner(&services).await;
     services
         .maintenance()
-        .set_telegram(
-            admin,
-            &TelegramUpdate {
-                telegram_id: Some(9301),
-            },
-        )
+        .set_telegram(admin, &TelegramUpdate::ids([9301, 9303]))
         .await
         .unwrap();
     maintenance_on(&services, admin).await;
@@ -189,6 +184,11 @@ async fn администратор_с_telegram_id_пользуется_бото
 
     handle_update(&ctx, text_update(3, 9302, "/start")).await;
     assert_eq!(sent(&server).await.last().unwrap()["text"], TEXT);
+    handle_update(&ctx, text_update(4, 9303, "/start")).await;
+    let shown = sent(&server).await;
+    assert_eq!(shown.len(), 4);
+    assert_ne!(shown[3]["text"], TEXT);
+    assert!(client_of(&services, 9303).await.is_some());
     db.cleanup().await;
 }
 
@@ -200,12 +200,7 @@ async fn во_время_работ_новые_оплаты_звёздами_о�
     let admin = owner(&services).await;
     services
         .maintenance()
-        .set_telegram(
-            admin,
-            &TelegramUpdate {
-                telegram_id: Some(9402),
-            },
-        )
+        .set_telegram(admin, &TelegramUpdate::ids([9402]))
         .await
         .unwrap();
     let payment = stars_invoice(&db, &services, 9401).await;

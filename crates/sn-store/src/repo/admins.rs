@@ -16,7 +16,7 @@ pub struct AdminRecord {
     pub permissions: Vec<Permission>,
     pub totp: Option<SealedSecret>,
     pub totp_last_step: Option<i64>,
-    pub telegram_id: Option<i64>,
+    pub telegram_ids: Vec<i64>,
     pub must_change_password: bool,
     pub disabled_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
@@ -40,14 +40,14 @@ struct AdminRow {
     totp_secret: Option<Vec<u8>>,
     totp_nonce: Option<Vec<u8>>,
     totp_last_step: Option<i64>,
-    telegram_id: Option<i64>,
+    telegram_ids: Vec<i64>,
     must_change_password: bool,
     disabled_at: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
 }
 
 const COLUMNS: &str = "id, email, password_hash, role, permissions, totp_secret, totp_nonce, totp_last_step, \
-                       telegram_id, must_change_password, disabled_at, created_at";
+                       telegram_ids, must_change_password, disabled_at, created_at";
 
 impl TryFrom<AdminRow> for AdminRecord {
     type Error = StoreError;
@@ -70,7 +70,7 @@ impl TryFrom<AdminRow> for AdminRecord {
             permissions,
             totp,
             totp_last_step: row.totp_last_step,
-            telegram_id: row.telegram_id,
+            telegram_ids: row.telegram_ids,
             must_change_password: row.must_change_password,
             disabled_at: row.disabled_at,
             created_at: row.created_at,
@@ -135,12 +135,14 @@ impl<'c> AdminsRepo<'c> {
         )
     }
 
-    pub async fn set_telegram(&mut self, id: AdminId, telegram_id: Option<i64>) -> StoreResult<()> {
-        let done = sqlx::query("UPDATE admins SET telegram_id = $2 WHERE id = $1")
-            .bind(id.0)
-            .bind(telegram_id)
-            .execute(&mut *self.conn)
-            .await?;
+    pub async fn set_telegram(&mut self, id: AdminId, telegram_ids: &[i64]) -> StoreResult<()> {
+        let done = sqlx::query(
+            "UPDATE admins SET telegram_ids = $2, telegram_id = ($2::bigint[])[1] WHERE id = $1",
+        )
+        .bind(id.0)
+        .bind(telegram_ids)
+        .execute(&mut *self.conn)
+        .await?;
         if done.rows_affected() == 0 {
             return Err(StoreError::NotFound("администратор"));
         }
@@ -149,7 +151,7 @@ impl<'c> AdminsRepo<'c> {
 
     pub async fn is_active_telegram(&mut self, telegram_id: i64) -> StoreResult<bool> {
         Ok(sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM admins WHERE telegram_id = $1 AND disabled_at IS NULL)",
+            "SELECT EXISTS (SELECT 1 FROM admins WHERE $1 = ANY (telegram_ids) AND disabled_at IS NULL)",
         )
         .bind(telegram_id)
         .fetch_one(&mut *self.conn)
@@ -158,7 +160,7 @@ impl<'c> AdminsRepo<'c> {
 
     pub async fn count_telegram_besides(&mut self, id: AdminId) -> StoreResult<i64> {
         Ok(sqlx::query_scalar(
-            "SELECT count(*) FROM admins WHERE telegram_id IS NOT NULL AND disabled_at IS NULL AND id <> $1",
+            "SELECT count(*) FROM admins WHERE cardinality(telegram_ids) > 0 AND disabled_at IS NULL AND id <> $1",
         )
         .bind(id.0)
         .fetch_one(&mut *self.conn)

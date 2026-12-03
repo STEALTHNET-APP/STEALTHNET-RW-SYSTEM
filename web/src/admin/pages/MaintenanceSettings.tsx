@@ -2,6 +2,7 @@ import { api } from '../../lib/api';
 import { count, dateLong, timeHM } from '../../lib/format';
 import { Switch } from '../ui';
 import { localInput, withOffset, zoneLabel } from './maintenanceTime';
+import { sameTelegram, telegramIds, telegramProblem, telegramText } from './telegramIds';
 
 export type MaintenanceView = {
   settings: {
@@ -16,13 +17,12 @@ export type MaintenanceView = {
   message_max: number;
   notice_minutes: number;
   english: boolean;
-  telegram_id: number | null;
+  telegram_ids: number[];
+  telegram_ids_max: number;
   testers: number;
 };
 
 export type MaintenanceForm = { enabled: boolean; ru: string; en: string; until: string; telegram: string };
-
-const TELEGRAM = /^\d{1,16}$/;
 
 function chars(text: string): number {
   return [...text.trim()].length;
@@ -34,7 +34,7 @@ export function maintenanceForm(view: MaintenanceView): MaintenanceForm {
     ru: view.settings.message_ru ?? '',
     en: view.settings.message_en ?? '',
     until: localInput(view.settings.until),
-    telegram: view.telegram_id === null ? '' : String(view.telegram_id),
+    telegram: telegramText(view.telegram_ids),
   };
 }
 
@@ -43,7 +43,7 @@ function settingsChanged(form: MaintenanceForm, base: MaintenanceForm): boolean 
 }
 
 function telegramChanged(form: MaintenanceForm, base: MaintenanceForm): boolean {
-  return form.telegram.trim() !== base.telegram.trim();
+  return !sameTelegram(form.telegram, base.telegram);
 }
 
 export function maintenanceChanged(form: MaintenanceForm, base: MaintenanceForm): boolean {
@@ -63,10 +63,7 @@ export function maintenanceProblem(form: MaintenanceForm, base: MaintenanceForm,
       return 'Время окончания уже прошло. Укажите время в будущем или очистите поле';
     }
   }
-  if (form.telegram.trim() && !TELEGRAM.test(form.telegram.trim())) {
-    return 'Telegram ID — только цифры, например 123456789';
-  }
-  return null;
+  return telegramProblem(form.telegram, view.telegram_ids_max);
 }
 
 export async function saveMaintenance(form: MaintenanceForm, base: MaintenanceForm): Promise<boolean> {
@@ -77,8 +74,7 @@ export async function saveMaintenance(form: MaintenanceForm, base: MaintenanceFo
     });
   }
   if (telegramChanged(form, base)) {
-    const value = form.telegram.trim();
-    await api('/api/admin/auth/telegram', { method: 'PUT', body: { telegram_id: value ? Number(value) : null } });
+    await api('/api/admin/auth/telegram', { method: 'PUT', body: { telegram_ids: telegramIds(form.telegram).ids } });
   }
   return form.enabled !== base.enabled;
 }
@@ -95,7 +91,7 @@ export function MaintenanceSection({ view, form, onChange, busy }: Props) {
   const max = view.message_max;
   const ruLen = chars(form.ru);
   const enLen = chars(form.en);
-  const telegramBad = form.telegram.trim() !== '' && !TELEGRAM.test(form.telegram.trim());
+  const telegramBad = telegramProblem(form.telegram, view.telegram_ids_max);
   const saved = view.settings;
   const state = saved.enabled
     ? `Включены${saved.since ? ` ${dateLong(saved.since)} в ${timeHM(saved.since)}` : ''}. Бот отвечает клиенту сообщением не чаще раза в ${view.notice_minutes} минут, на кнопки показывает окно с тем же текстом`
@@ -203,25 +199,26 @@ export function MaintenanceSection({ view, form, onChange, busy }: Props) {
       </div>
       <div className="row">
         <label htmlFor="maint-tg" className="rl">
-          Ваш Telegram ID
+          Telegram ID
         </label>
         <div className="rc">
           <input
             id="maint-tg"
-            className="fld num"
-            inputMode="numeric"
-            style={{ width: 180 }}
+            className="field num"
+            autoComplete="off"
+            spellCheck={false}
+            style={{ maxWidth: 420 }}
+            maxLength={view.telegram_ids_max * 20}
             value={form.telegram}
-            placeholder="123456789"
-            aria-invalid={telegramBad}
+            placeholder="123456789, 987654321"
+            aria-invalid={telegramBad !== null}
             aria-describedby="maint-tg-hint"
-            onChange={(e) => edit({ telegram: e.target.value.replace(/\s/g, '').slice(0, 16) })}
+            onChange={(e) => edit({ telegram: e.target.value })}
             disabled={busy}
           />
           <span id="maint-tg-hint" className={telegramBad ? 'err' : 'cap'}>
-            {telegramBad
-              ? 'Только цифры, например 123456789'
-              : `Администраторам с указанным Telegram ID бот отвечает как обычно, чтобы проверить работу.${view.testers > 0 ? ` ID указан ещё у ${count(view.testers, 'администратора', 'администраторов', 'администраторов')}` : ''}`}
+            {telegramBad ??
+              `Этим людям бот во время работ отвечает как обычно, чтобы можно было проверить покупку и кнопки. Несколько ID — через запятую, до ${view.telegram_ids_max}.${view.testers > 0 ? ` Свои ID указаны ещё у ${count(view.testers, 'администратора', 'администраторов', 'администраторов')}` : ''}`}
           </span>
         </div>
       </div>

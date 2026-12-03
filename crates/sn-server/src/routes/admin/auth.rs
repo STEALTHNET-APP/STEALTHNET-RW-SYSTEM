@@ -30,12 +30,15 @@ async fn set_telegram(
     ApiJson(body): ApiJson<TelegramUpdate>,
 ) -> ApiResult<Json<serde_json::Value>> {
     admin.require_session()?;
-    let telegram_id = state
+    let telegram_ids = state
         .services
         .maintenance()
         .set_telegram(admin.0.admin_id, &body)
         .await?;
-    Ok(Json(serde_json::json!({ "telegram_id": telegram_id })))
+    Ok(Json(serde_json::json!({
+        "telegram_ids": telegram_ids,
+        "telegram_id": telegram_ids.first(),
+    })))
 }
 
 #[derive(Deserialize)]
