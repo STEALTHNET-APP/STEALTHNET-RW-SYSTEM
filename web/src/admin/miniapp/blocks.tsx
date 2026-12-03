@@ -385,7 +385,7 @@ export function HomeBody({ block, change, kit }: BodyProps<HomeBlock>) {
 }
 
 function FriendsBody({ block, change, kit, percent }: BodyProps<Extract<ProfileBlock, { kind: 'friends' }>> & { percent: number }) {
-  const place = block.place ?? 'card';
+  const place = block.place === 'card' ? 'card' : 'screen';
   const off = sectionOff(kit.sections, 'friends');
   return (
     <>
@@ -393,14 +393,14 @@ function FriendsBody({ block, change, kit, percent }: BodyProps<Extract<ProfileB
       <div className="mce-field">
         <span className="mce-label">Где показывать</span>
         <div role="group" aria-label="Где показывать друзей" className="segs mce-segs">
-          <button type="button" aria-pressed={place === 'card'} onClick={() => change({ ...block, place: undefined })}>
-            В профиле
-          </button>
-          <button type="button" aria-pressed={place === 'screen'} onClick={() => change({ ...block, place: 'screen' })}>
+          <button type="button" aria-pressed={place === 'screen'} onClick={() => change({ ...block, place: undefined })}>
             Отдельным экраном
           </button>
+          <button type="button" aria-pressed={place === 'card'} onClick={() => change({ ...block, place: 'card' })}>
+            В профиле
+          </button>
         </div>
-        <span className="cap">{place === 'screen' ? 'В профиле останется строка, которая ведёт на экран' : 'Карточка с текстом и ссылками прямо в профиле'}</span>
+        <span className="cap">{place === 'screen' ? 'В профиле кнопка «Друзья», ссылка и проценты на отдельном экране' : 'Ссылка, итоги и проценты прямо в профиле'}</span>
       </div>
       <PhraseField label="Заголовок" value={block.title} lang={kit.lang} max={kit.limits.friends_title} standard={kit.text(FRIENDS_TEXTS.title)} onChange={(title) => change({ ...block, title })} />
       <PhraseField
@@ -459,9 +459,9 @@ function LinksBody({ block, change, kit }: BodyProps<Extract<ProfileBlock, { kin
 export function ProfileBody({ block, change, kit, percent }: BodyProps<ProfileBlock> & { percent: number }) {
   switch (block.kind) {
     case 'person':
-      return <span className="cap">Фото, имя и @username клиента из Telegram. Если фото нет или клиент его скрыл, виден значок</span>;
+      return <span className="cap">Квадратное фото клиента из Telegram, под ним имя и @username. Шапка всегда сверху экрана. Если фото нет или клиент его скрыл, видна первая буква имени. Без шапки сверху будет заголовок «Профиль»</span>;
     case 'balance':
-      return <span className="cap">Сумма и кнопка «Пополнить». Клиент с деньгами на балансе видит карточку, даже если она скрыта</span>;
+      return <span className="cap">Срок подписки с кнопкой «Продлить» и баланс с кнопкой «Пополнить». Клиент с деньгами на балансе видит баланс, даже если блок скрыт</span>;
     case 'friends':
       return <FriendsBody block={block} change={change} kit={kit} percent={percent} />;
     case 'links':
@@ -471,7 +471,7 @@ export function ProfileBody({ block, change, kit, percent }: BodyProps<ProfileBl
     case 'documents':
       return (
         <span className="cap">
-          Список берётся из раздела{' '}
+          Мелкие ссылки. Список берётся из раздела{' '}
           <Link className="link" to="/admin/settings/documents">
             «Документы»
           </Link>

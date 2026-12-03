@@ -68,7 +68,7 @@ export type Header = { balance: boolean; avatar: boolean };
 export type MiniConfig = { header: Header; home: HomeBlock[]; tabs: Tab[]; profile: ProfileBlock[] };
 
 export const HOME_KINDS: HomeKind[] = ['banners', 'greeting', 'subscription', 'actions', 'sections'];
-export const PROFILE_KINDS: ProfileKind[] = ['person', 'balance', 'friends', 'help', 'links', 'documents', 'account'];
+export const PROFILE_KINDS: ProfileKind[] = ['person', 'balance', 'friends', 'help', 'links', 'account', 'documents'];
 
 export const ROW_KEYS: SectionKey[] = ['friends', 'roulette', 'addons', 'gifts', 'promo', 'payments', 'guide', 'support'];
 export const ACTION_KEYS: SectionKey[] = ['renew', 'devices', 'addons', 'topup', 'friends', 'gifts', 'promo', 'roulette', 'payments', 'guide', 'support'];
@@ -149,8 +149,6 @@ export function standardHome(kind: HomeKind): HomeBlock {
 
 export function standardProfile(kind: ProfileKind): ProfileBlock {
   switch (kind) {
-    case 'person':
-      return { kind, on: false };
     case 'links':
       return { kind, items: [] };
     default:
@@ -242,6 +240,11 @@ function tabsOf(raw: unknown): Tab[] {
   return complete && out.length <= TABS_MAX ? out : standardTabs();
 }
 
+export function personFirst(profile: ProfileBlock[]): ProfileBlock[] {
+  const person = profile.find((block) => block.kind === 'person');
+  return person && profile[0] !== person ? [person, ...profile.filter((block) => block !== person)] : profile;
+}
+
 export function normalizeConfig(raw: unknown): MiniConfig {
   const source = record(raw);
   if (!source) {
@@ -259,8 +262,10 @@ export function normalizeConfig(raw: unknown): MiniConfig {
         return block;
     }
   });
-  const profile = blocksOf<ProfileKind, ProfileBlock>(source.profile, PROFILE_KINDS, standardProfile).map(
-    (block): ProfileBlock => (block.kind === 'links' ? { ...block, items: itemsOf(block.items, []) } : block),
+  const profile = personFirst(
+    blocksOf<ProfileKind, ProfileBlock>(source.profile, PROFILE_KINDS, standardProfile).map((block): ProfileBlock =>
+      block.kind === 'links' ? { ...block, items: itemsOf(block.items, []) } : block,
+    ),
   );
   return {
     header: { balance: record(source.header)?.balance !== false, avatar: record(source.header)?.avatar === true },
@@ -292,7 +297,6 @@ export function homeOn(block: HomeBlock): boolean {
 export function profileOn(block: ProfileBlock): boolean {
   switch (block.kind) {
     case 'person':
-      return block.on === true;
     case 'balance':
     case 'friends':
     case 'links':
@@ -304,7 +308,7 @@ export function profileOn(block: ProfileBlock): boolean {
 
 export function friendsPath(config: MiniConfig): string {
   const block = profileBlock(config, 'friends');
-  return block.on !== false && block.place !== 'screen' ? PATHS.profile : PATHS.friends;
+  return block.on !== false && block.place === 'card' ? PATHS.profile : PATHS.friends;
 }
 
 export function say(phrase: Phrase | null | undefined, lang: Lang): string {

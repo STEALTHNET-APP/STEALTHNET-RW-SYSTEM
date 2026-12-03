@@ -137,4 +137,10 @@ export const MINI: Record<string, string> = {
   'Подписка пока не видна. Подпишитесь на канал и нажмите «Проверить подписку» ещё раз.': 'We can\'t see your subscription yet. Subscribe to the channel and tap “Check subscription” again.',
   'Подписаться на канал': 'Subscribe to the channel',
   'Проверить подписку': 'Check subscription',
+  'Подписка и баланс': 'Subscription and balance',
+  'Ссылка для друзей и {percent}% с их оплат': 'A link for friends and {percent}% of what they pay',
+  'Ссылка для друзей': 'A link for friends',
+  'Скопировать ссылку на сайт': 'Copy the website link',
+  'Ссылка на сайт скопирована': 'Website link copied',
+  'Проценты': 'Your share',
 };

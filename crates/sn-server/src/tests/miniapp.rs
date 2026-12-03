@@ -82,8 +82,8 @@ async fn мини_приложение_правится_в_настройках_
             "friends",
             "help",
             "links",
-            "documents",
-            "account"
+            "account",
+            "documents"
         ]
     );
     assert_eq!(tabs(&view["tabs"]), ["home", "plans", "connect", "profile"]);

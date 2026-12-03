@@ -327,13 +327,13 @@ fn cases() -> Vec<Case> {
             templates::REFERRAL_CREDIT,
             json!({"amount": "50 ₽"}),
             "x:referral",
-            Some("/profile"),
+            Some("/friends"),
         ),
         case(
             templates::WITHDRAWAL_REJECTED,
             json!({"amount": "500 ₽", "comment": "Неверные реквизиты"}),
             "x:referral",
-            Some("/profile"),
+            Some("/friends"),
         ),
         case(contests::TEMPLATE_WON, contest.clone(), "x:contests", None),
         case(contests::TEMPLATE_WAITING, contest, "x:contests", None),
@@ -463,7 +463,7 @@ async fn кнопка_уведомления_остаётся_в_чате_ког
 
     switch(&services, &[ModuleId::Gifts, ModuleId::Referral], true).await;
     email_without_code(&services, admin).await;
-    for ((template, params, _), path) in off.iter().zip(["/gifts", "/profile", "/profile/email"]) {
+    for ((template, params, _), path) in off.iter().zip(["/gifts", "/friends", "/profile/email"]) {
         let shown = delivered(&services, &server, template, params).await;
         assert_eq!(targets(&shown), [app(path)], "{template}");
     }

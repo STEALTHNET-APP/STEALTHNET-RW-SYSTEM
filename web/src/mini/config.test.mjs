@@ -13,6 +13,7 @@ import {
   linkIcon,
   linkUrl,
   normalizeConfig,
+  personFirst,
   pick,
   profileBlock,
   profileOn,
@@ -35,12 +36,13 @@ test('без настроек мини-приложение выглядит к�
   assert.deepEqual(kinds(config.home), ['banners', 'greeting', 'subscription', 'actions', 'sections']);
   assert.deepEqual(kinds(config.home.filter(homeOn)), ['banners', 'subscription', 'actions', 'sections']);
   assert.deepEqual(keys(config.tabs), ['home', 'plans', 'connect', 'profile']);
-  assert.deepEqual(kinds(config.profile), ['person', 'balance', 'friends', 'help', 'links', 'documents', 'account']);
+  assert.deepEqual(kinds(config.profile), ['person', 'balance', 'friends', 'help', 'links', 'account', 'documents']);
+  assert.deepEqual(kinds(config.profile.filter(profileOn)), ['person', 'balance', 'friends', 'help', 'links', 'account', 'documents']);
   assert.deepEqual(rowNames(homeBlock(config, 'sections').items), ['friends', 'roulette', 'addons', 'gifts', 'promo', 'payments', 'guide', 'support']);
   assert.deepEqual(homeBlock(config, 'actions').items, [{ std: 'renew' }, { std: 'devices' }]);
   assert.equal(config.header.balance, true);
   assert.equal(config.header.avatar, false);
-  assert.equal(friendsPath(config), '/app/profile');
+  assert.equal(friendsPath(config), '/app/friends');
 });
 
 test('порядок и показ блоков главной берутся из настроек', () => {
@@ -115,26 +117,34 @@ test('профиль: обязательные блоки видны всегд�
       { kind: 'links', items: [{ std: 'promo' }, { label: { ru: 'Сайт' }, to: 'https://example.com' }] },
     ],
   });
-  assert.deepEqual(kinds(config.profile), ['person', 'account', 'help', 'balance', 'friends', 'links', 'documents']);
-  assert.deepEqual(kinds(config.profile.filter(profileOn)), ['account', 'help', 'friends', 'links', 'documents']);
+  assert.deepEqual(kinds(config.profile), ['person', 'account', 'documents', 'help', 'balance', 'friends', 'links']);
+  assert.deepEqual(kinds(config.profile.filter(profileOn)), ['person', 'account', 'documents', 'help', 'friends', 'links']);
   assert.deepEqual(profileBlock(config, 'links').items, [{ label: { ru: 'Сайт' }, to: 'https://example.com' }]);
 });
 
-test('профиль: фото с именем и подарок видны только включёнными', () => {
+test('профиль: шапка с фото видна, пока её не выключат, и всегда стоит первой', () => {
   const old = normalizeConfig({ profile: [{ kind: 'account' }, { kind: 'person' }] });
-  assert.equal(profileOn(profileBlock(old, 'person')), false);
+  assert.equal(profileOn(profileBlock(old, 'person')), true);
+  assert.equal(kinds(old.profile)[0], 'person');
   assert.equal(profileBlock(old, 'help').gifts, undefined);
-  assert.equal(profileOn(profileBlock(normalizeConfig({ profile: [{ kind: 'person', on: 'да' }] }), 'person')), false);
-  const on = normalizeConfig({ profile: [{ kind: 'person', on: true }, { kind: 'help', gifts: true }] });
-  assert.equal(profileOn(profileBlock(on, 'person')), true);
-  assert.equal(profileBlock(on, 'help').gifts, true);
+  assert.equal(profileOn(profileBlock(normalizeConfig({ profile: [{ kind: 'person', on: 'да' }] }), 'person')), true);
+  const off = normalizeConfig({ profile: [{ kind: 'balance' }, { kind: 'person', on: false }, { kind: 'help', gifts: true }] });
+  assert.equal(profileOn(profileBlock(off, 'person')), false);
+  assert.deepEqual(kinds(off.profile), ['person', 'balance', 'friends', 'help', 'links', 'account', 'documents']);
+  assert.equal(profileBlock(off, 'help').gifts, true);
+  const list = [{ kind: 'help' }, { kind: 'person' }, { kind: 'account' }];
+  assert.deepEqual(kinds(personFirst(list)), ['person', 'help', 'account']);
+  const first = [{ kind: 'person' }, { kind: 'help' }];
+  assert.equal(personFirst(first), first);
 });
 
-test('«Друзья» ведут в профиль, на свой экран или остаются без карточки', () => {
+test('«Друзья» по умолчанию на своём экране, карточкой — в профиле', () => {
   const path = (block) => friendsPath(normalizeConfig({ profile: [{ kind: 'friends', ...block }] }));
-  assert.equal(path({}), '/app/profile');
+  assert.equal(path({}), '/app/friends');
   assert.equal(path({ place: 'screen' }), '/app/friends');
+  assert.equal(path({ place: 'card' }), '/app/profile');
   assert.equal(path({ on: false }), '/app/friends');
+  assert.equal(path({ on: false, place: 'card' }), '/app/friends');
 });
 
 test('текст берётся по языку клиента', () => {

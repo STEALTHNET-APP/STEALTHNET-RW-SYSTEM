@@ -515,7 +515,7 @@ mod tests {
                         { "std": "home" }, { "std": "plans", "label": { "ru": "Купить" } },
                         { "std": "support" }, { "std": "profile" }
                     ],
-                    "profile": [{ "kind": "friends", "place": "screen" }]
+                    "profile": [{ "kind": "friends", "place": "card" }]
                 }),
                 env.admin,
             )

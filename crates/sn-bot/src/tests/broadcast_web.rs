@@ -307,7 +307,7 @@ async fn в_веб_режиме_кнопки_разделов_рассылки_�
             app("/plans"),
             app("/topup"),
             app("/promo"),
-            app("/profile"),
+            app("/friends"),
             cb("n:m"),
             "url https://t.me/stealth_news".to_string(),
         ]
@@ -385,7 +385,7 @@ async fn каждый_раздел_рассылки_в_обоих_режимах
             app("/topup"),
             app("/support"),
             app("/promo"),
-            app("/profile"),
+            app("/friends"),
             app("/addons"),
             cb("n:x:contests"),
             cb("n:docs"),

@@ -689,8 +689,8 @@ impl ProfileKind {
         ProfileKind::Friends,
         ProfileKind::Help,
         ProfileKind::Links,
-        ProfileKind::Documents,
         ProfileKind::Account,
+        ProfileKind::Documents,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -714,7 +714,7 @@ impl ProfileKind {
     pub const fn title(self) -> &'static str {
         match self {
             ProfileKind::Person => "Фото и имя",
-            ProfileKind::Balance => "Баланс",
+            ProfileKind::Balance => "Подписка и баланс",
             ProfileKind::Friends => "Друзья",
             ProfileKind::Help => "Оплаты и поддержка",
             ProfileKind::Links => "Свои ссылки",
@@ -722,12 +722,6 @@ impl ProfileKind {
             ProfileKind::Account => "Аккаунт",
         }
     }
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Person {
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub on: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -745,8 +739,8 @@ impl Default for Shown {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FriendsPlace {
-    #[default]
     Card,
+    #[default]
     Screen,
 }
 
@@ -808,7 +802,7 @@ impl Default for Links {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProfileBlock {
-    Person(Person),
+    Person(Shown),
     Balance(Shown),
     Friends(Friends),
     Help(Help),
@@ -820,7 +814,7 @@ pub enum ProfileBlock {
 impl ProfileBlock {
     pub fn standard(kind: ProfileKind) -> ProfileBlock {
         match kind {
-            ProfileKind::Person => ProfileBlock::Person(Person::default()),
+            ProfileKind::Person => ProfileBlock::Person(Shown::default()),
             ProfileKind::Balance => ProfileBlock::Balance(Shown::default()),
             ProfileKind::Friends => ProfileBlock::Friends(Friends::default()),
             ProfileKind::Help => ProfileBlock::Help(Help::default()),
@@ -844,8 +838,7 @@ impl ProfileBlock {
 
     pub const fn on(&self) -> bool {
         match self {
-            ProfileBlock::Person(person) => person.on,
-            ProfileBlock::Balance(shown) => shown.on,
+            ProfileBlock::Person(shown) | ProfileBlock::Balance(shown) => shown.on,
             ProfileBlock::Friends(friends) => friends.on,
             ProfileBlock::Links(links) => links.on,
             ProfileBlock::Help(_) | ProfileBlock::Documents(_) | ProfileBlock::Account(_) => true,
@@ -1193,7 +1186,7 @@ impl MiniAppConfig {
         let profile = self
             .profile
             .iter()
-            .filter(|block| !block.on() && block.kind() != ProfileKind::Person)
+            .filter(|block| !block.on())
             .map(|block| block.kind().as_str());
         home.chain(profile).collect()
     }
@@ -1852,8 +1845,8 @@ mod tests {
                 "friends",
                 "help",
                 "links",
-                "documents",
-                "account"
+                "account",
+                "documents"
             ]
         );
         assert!(standard.header.balance);
@@ -1879,7 +1872,7 @@ mod tests {
             .collect();
         assert_eq!(off, [HomeKind::Greeting]);
         assert!(standard.hidden().is_empty());
-        assert!(standard.friends_in_profile());
+        assert!(!standard.friends_in_profile());
         assert_eq!(MiniAppConfig::default(), standard);
         assert_eq!(parse(json!({})).unwrap(), standard);
         assert_eq!(
@@ -1977,13 +1970,7 @@ mod tests {
             { "kind": "account", "on": false }
         ] }))
         .unwrap();
-        assert!(
-            hidden
-                .profile
-                .iter()
-                .filter(|block| block.kind() != ProfileKind::Person)
-                .all(ProfileBlock::on)
-        );
+        assert!(hidden.profile.iter().all(ProfileBlock::on));
     }
 
     #[test]
@@ -2381,11 +2368,11 @@ mod tests {
             [
                 "person",
                 "account",
+                "documents",
                 "friends",
                 "help",
                 "balance",
-                "links",
-                "documents"
+                "links"
             ]
         );
         assert_eq!(config.hidden(), ["balance"]);
@@ -2394,6 +2381,13 @@ mod tests {
         assert_eq!(config.friends().text.ru.as_deref(), Some(""));
         let off = parse(json!({ "profile": [{ "kind": "friends", "on": false }] })).unwrap();
         assert!(!off.friends_in_profile());
+        let card = parse(json!({ "profile": [{ "kind": "friends", "place": "card" }] })).unwrap();
+        assert!(card.friends_in_profile());
+        assert_eq!(
+            serde_json::to_value(card.friends()).unwrap(),
+            json!({ "place": "card" })
+        );
+        assert_eq!(stored(serde_json::to_value(&card).unwrap()), card);
 
         assert_eq!(
             message(parse(json!({ "profile": [{ "kind": "links", "items": [
@@ -2520,7 +2514,7 @@ mod tests {
     }
 
     #[test]
-    fn фото_с_именем_и_подарок_в_профиле_выключены_пока_их_не_включили() {
+    fn фото_с_именем_видно_пока_его_не_выключили_а_подарок_ждёт_включения() {
         let blocks = |config: &MiniAppConfig| {
             config
                 .profile
@@ -2538,11 +2532,11 @@ mod tests {
                 json!({ "kind": "help" }),
             ]
         );
-        assert!(!standard.profile[0].on());
+        assert!(standard.profile[0].on());
         assert!(standard.hidden().is_empty());
         let old = stored(json!({ "profile": [{ "kind": "account" }, { "kind": "help" }] }));
         assert_eq!(blocks(&old)[0], json!({ "kind": "person" }));
-        assert!(!old.profile[0].on());
+        assert!(old.profile[0].on());
         assert_eq!(
             profile(&old)
                 .into_iter()
@@ -2556,7 +2550,7 @@ mod tests {
         ] }))
         .unwrap();
         assert!(blocks(&on).contains(&json!({ "kind": "help", "gifts": true })));
-        assert!(blocks(&on).contains(&json!({ "kind": "person", "on": true })));
+        assert!(blocks(&on).contains(&json!({ "kind": "person" })));
         assert_eq!(stored(serde_json::to_value(&on).unwrap()), on);
         assert_eq!(on.published().profile, on.profile);
         let off = parse(json!({ "profile": [
@@ -2564,8 +2558,10 @@ mod tests {
             { "kind": "help", "gifts": false }
         ] }))
         .unwrap();
-        assert!(blocks(&off).contains(&json!({ "kind": "person" })));
+        assert!(blocks(&off).contains(&json!({ "kind": "person", "on": false })));
         assert!(blocks(&off).contains(&json!({ "kind": "help" })));
+        assert_eq!(off.hidden(), ["person"]);
+        assert_eq!(stored(serde_json::to_value(&off).unwrap()), off);
         assert!(parse(json!({ "profile": [{ "kind": "person", "on": "да" }] })).is_err());
         assert!(parse(json!({ "profile": [{ "kind": "help", "gifts": 1 }] })).is_err());
     }
@@ -2668,16 +2664,16 @@ mod tests {
                 "person",
                 "balance",
                 "account",
+                "documents",
                 "friends",
                 "help",
-                "links",
-                "documents"
+                "links"
             ]
         );
         assert!(config.profile.iter().any(|block| matches!(
             block,
             ProfileBlock::Friends(friends)
-                if friends.place == FriendsPlace::Card
+                if friends.place == FriendsPlace::Screen
                     && friends.title.ru.as_deref() == Some("Зовите друзей")
         )));
         assert!(config.profile.iter().any(|block| matches!(

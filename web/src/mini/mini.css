@@ -159,38 +159,181 @@ html[data-tg-swipes='css'] body {
   object-fit: cover;
 }
 
-.mn-person {
-  display: grid;
-  justify-items: center;
-  gap: 4px;
-  text-align: center;
-  overflow-wrap: anywhere;
+.mn-page.profile.cover {
+  padding-top: var(--mn-top);
 }
 
-.mn-person strong {
-  font-size: 22px;
-  line-height: 1.2;
-}
-
-.mn-person-photo {
+.mn-hero {
   position: relative;
-  width: 88px;
-  height: 88px;
-  display: grid;
-  place-items: center;
-  margin-bottom: 4px;
-  overflow: hidden;
-  border-radius: 50%;
-  background: var(--surface-2);
-  color: var(--ink-2);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  margin: 0 calc(-16px - var(--mn-right)) 0 calc(-16px - var(--mn-left));
 }
 
-.mn-person-photo img {
+.mn-hero-art {
+  position: relative;
+}
+
+.mn-hero-photo {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  max-height: 460px;
+  overflow: hidden;
+  background: var(--surface-2);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 42%, rgb(0 0 0 / 0.9) 52%, rgb(0 0 0 / 0.7) 63%, rgb(0 0 0 / 0.45) 74%, rgb(0 0 0 / 0.2) 85%, rgb(0 0 0 / 0.05) 94%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 42%, rgb(0 0 0 / 0.9) 52%, rgb(0 0 0 / 0.7) 63%, rgb(0 0 0 / 0.45) 74%, rgb(0 0 0 / 0.2) 85%, rgb(0 0 0 / 0.05) 94%, transparent 100%);
+}
+
+.mn-hero-photo img {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: 50% 30%;
+}
+
+.mn-hero-mark {
+  position: absolute;
+  inset: 0 0 13%;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 120px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.04em;
+}
+
+.mn-hero-top {
+  position: absolute;
+  top: 12px;
+  left: calc(16px + var(--mn-left));
+  right: calc(16px + var(--mn-right));
+  display: flex;
+  justify-content: space-between;
+}
+
+.mn-hero-top .mn-circ {
+  flex-basis: 40px;
+  width: 40px;
+  height: 40px;
+  margin: 2px;
+  padding: 0;
+  background: var(--surface);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
+}
+
+.mn-hero-name {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: -58px;
+  padding: 0 calc(16px + var(--mn-right)) 0 calc(16px + var(--mn-left));
+  overflow-wrap: anywhere;
+}
+
+.mn-hero-name h1 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+}
+
+.mn-hero-name span {
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.mn-money {
+  display: flex;
+  flex-direction: column;
+}
+
+.mn-money-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 14px 14px 16px;
+}
+
+.mn-money-row + .mn-money-row {
+  border-top: 1px solid var(--line);
+}
+
+.mn-money-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mn-money-text strong {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.mn-money-text .mn-big {
+  font-size: 22px;
+}
+
+.mn-invite {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 14px 14px 16px;
+  color: var(--ink);
+}
+
+.mn-invite-icon {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.mn-invite-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mn-invite-text strong {
+  font-size: 17px;
+}
+
+.mn-invite > svg:last-child {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.mn-docs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 18px;
+  padding: 0 8px;
+}
+
+.mn-docs button {
+  padding: 9px 2px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
 }
 
 .mn-head.with-avatar .mn-brand {
@@ -1385,10 +1528,83 @@ button.mn-tab {
   white-space: nowrap;
 }
 
+.mn-url.open {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-user-select: all;
+  user-select: all;
+}
+
+.mn-share {
+  gap: 12px;
+}
+
+.mn-two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.mn-btn2.mn-send {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: var(--btn);
+  color: var(--btn-ink);
+}
+
+.mn-textbtn {
+  align-self: flex-start;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--line);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.mn-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.mn-stats > div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 16px;
+}
+
+.mn-stats > div + div {
+  border-left: 1px solid var(--line);
+}
+
+.mn-stats strong {
+  font-size: 20px;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+
+.mn-stats-more {
+  grid-column: 1 / -1;
+  margin: 0 16px 16px;
+}
+
 .mn-devsec {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.mn-devsec.mn-friends {
+  gap: 10px;
 }
 
 .mn-devsec-head {

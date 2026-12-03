@@ -31,7 +31,7 @@ test('стандартная настройка не считается изме
   assert.deepEqual(out.home[2], { kind: 'subscription' });
   assert.deepEqual(out.home[3], { kind: 'actions', items: [{ std: 'renew' }, { std: 'devices' }] });
   assert.deepEqual(out.tabs, [{ std: 'home' }, { std: 'plans' }, { std: 'connect' }, { std: 'profile' }]);
-  assert.deepEqual(out.profile[0], { kind: 'person', on: false });
+  assert.deepEqual(out.profile[0], { kind: 'person' });
   assert.deepEqual(out.profile[2], { kind: 'friends' });
   assert.deepEqual(out.profile[3], { kind: 'help' });
   for (const block of config.home) {
@@ -80,7 +80,13 @@ test('в запрос уходят только заданные поля', () =
   assert.deepEqual(out.tabs, [{ std: 'home' }, { std: 'plans', label: { ru: 'Купить' } }, { std: 'profile' }]);
   assert.deepEqual(
     out.profile.find((item) => item.kind === 'friends'),
-    { kind: 'friends', text: { ru: '' } },
+    { kind: 'friends', place: 'card', text: { ru: '' } },
+  );
+  const screen = model.canonical(normalizeConfig({ profile: [{ kind: 'friends', place: 'screen' }, { kind: 'person', on: false }] }));
+  assert.deepEqual(screen.profile[0], { kind: 'person', on: false });
+  assert.deepEqual(
+    screen.profile.find((item) => item.kind === 'friends'),
+    { kind: 'friends' },
   );
 });
 
@@ -114,6 +120,9 @@ test('правка текста и возврат к стандартному', 
   assert.deepEqual(model.resetHome(changed), { kind: 'subscription' });
   assert.deepEqual(model.resetHome({ kind: 'actions', on: false, items: [] }), { ...standardHome('actions'), on: false });
   assert.deepEqual(model.resetProfile({ kind: 'friends', on: false, place: 'screen' }), { kind: 'friends', on: false });
+  assert.ok(model.profileChanged({ kind: 'friends', place: 'card' }));
+  assert.ok(!model.profileChanged({ kind: 'friends', place: 'screen' }));
+  assert.deepEqual(model.resetProfile({ kind: 'friends', place: 'card' }), { kind: 'friends' });
   assert.deepEqual(model.resetProfile({ kind: 'help' }), { kind: 'help' });
   assert.ok(model.profileChanged({ kind: 'help', gifts: true }));
   assert.deepEqual(model.resetProfile({ kind: 'help', gifts: true }), { kind: 'help' });
@@ -123,6 +132,7 @@ test('скрытие блока само по себе не «свой вид б
   assert.ok(!model.homeChanged({ ...standardHome('sections'), on: false }));
   assert.ok(!model.profileChanged({ kind: 'balance', on: false }));
   assert.ok(!model.profileChanged({ kind: 'person', on: true }));
+  assert.ok(!model.profileChanged({ kind: 'person', on: false }));
 });
 
 test('ссылки: разделы, https и t.me', () => {
@@ -179,10 +189,12 @@ test('подписи блоков показывают, что внутри', ()
   assert.equal(summary({ kind: 'actions', items: [] }), 'Без кнопок');
   assert.equal(summary({ kind: 'actions', items: [{ std: 'renew', label: { ru: 'Оплатить' } }, { label: {}, to: 'plans' }] }), 'Оплатить, Без названия');
   assert.equal(summary({ kind: 'sections', items: [{ std: 'gifts', on: false }] }), '8 пунктов, скрыто 1');
-  assert.equal(model.profileSummary({ kind: 'friends', place: 'screen' }), 'Отдельный экран');
-  assert.equal(model.profileSummary({ kind: 'balance', on: false }), 'Видят только клиенты с деньгами');
-  assert.equal(model.profileSummary({ kind: 'person' }), 'Скрыто');
-  assert.equal(model.profileSummary({ kind: 'person', on: true }), 'Фото, имя и @username из Telegram');
+  assert.equal(model.profileSummary({ kind: 'friends' }), 'Кнопка, ссылка на отдельном экране');
+  assert.equal(model.profileSummary({ kind: 'friends', place: 'card' }), 'Карточка со ссылками');
+  assert.equal(model.profileSummary({ kind: 'balance' }), 'Срок подписки, баланс и пополнение');
+  assert.equal(model.profileSummary({ kind: 'balance', on: false }), 'Баланс видят только клиенты с деньгами');
+  assert.equal(model.profileSummary({ kind: 'person' }), 'Фото, имя и @username из Telegram');
+  assert.equal(model.profileSummary({ kind: 'person', on: false }), 'Скрыто, сверху заголовок «Профиль»');
   assert.equal(model.profileSummary({ kind: 'help', gifts: true }), 'Подарок, история оплат и поддержка');
   assert.equal(model.audienceText(['ended', 'new']), 'новые, закончилась');
   assert.equal(model.audienceText(undefined), 'всем');

@@ -234,7 +234,7 @@ async fn веб_режим_открывает_разделы_мини_прило
             ("Промокод", format!("app {APP}/promo")),
             ("Докупить", format!("app {APP}/addons")),
             ("Подарить подписку", format!("app {APP}/gifts")),
-            ("Пригласить друга", format!("app {APP}/profile")),
+            ("Пригласить друга", format!("app {APP}/friends")),
             ("Поддержка", format!("app {APP}/support")),
         ])
     );

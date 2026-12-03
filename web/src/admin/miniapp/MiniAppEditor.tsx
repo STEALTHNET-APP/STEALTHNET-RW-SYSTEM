@@ -10,6 +10,7 @@ import { useSite } from '../../lib/site';
 import type { Theme } from '../../lib/theme';
 import {
   homeOn,
+  personFirst,
   profileBlock,
   profileOn,
   standardConfig,
@@ -241,9 +242,14 @@ export function SettingsMiniApp() {
   }, []);
 
   const changeHome = (block: HomeBlock) => patch((config) => ({ ...config, home: config.home.map((other) => (other.kind === block.kind ? block : other)) }));
-  const changeProfile = (block: ProfileBlock) => patch((config) => ({ ...config, profile: config.profile.map((other) => (other.kind === block.kind ? block : other)) }));
+  const changeProfile = (block: ProfileBlock) => {
+    if (draft && block.kind === 'friends' && block.place !== profileBlock(draft, 'friends').place) {
+      jump('friends');
+    }
+    patch((config) => ({ ...config, profile: config.profile.map((other) => (other.kind === block.kind ? block : other)) }));
+  };
   const moveHome = (from: number, to: number) => patch((config) => ({ ...config, home: moved(config.home, from, to) }));
-  const moveProfile = (from: number, to: number) => patch((config) => ({ ...config, profile: moved(config.profile, from, to) }));
+  const moveProfile = (from: number, to: number) => patch((config) => ({ ...config, profile: personFirst(moved(config.profile, from, to)) }));
   const homeOrder = useDragOrder('home', moveHome);
   const profileOrder = useDragOrder('profile', moveProfile);
 
@@ -453,6 +459,8 @@ export function SettingsMiniApp() {
         const on = profileOn(block);
         const name = PROFILE_NAMES[kind];
         const always = kind === 'help' || kind === 'documents' || kind === 'account';
+        const pinned = kind === 'person';
+        const top = draft.profile[0]?.kind === 'person' ? 1 : 0;
         return (
           <Block
             key={kind}
@@ -463,9 +471,9 @@ export function SettingsMiniApp() {
             open={open === kind}
             off={!on}
             onOpen={() => expand(kind)}
-            grip={phone ? undefined : <Grip order={profileOrder} index={index} phone={phone} name={name} />}
-            drag={profileOrder.row(index)}
-            mark={profileOrder.mark(index)}
+            grip={phone || pinned ? undefined : <Grip order={profileOrder} index={index} phone={phone} name={name} />}
+            drag={pinned ? undefined : profileOrder.row(index)}
+            mark={pinned ? '' : profileOrder.mark(index)}
             end={
               always ? (
                 <span className="mce-pin">Всегда есть</span>
@@ -475,14 +483,16 @@ export function SettingsMiniApp() {
             }
           >
             <ProfileBody block={block} change={changeProfile} kit={kit} percent={meta.percent} />
-            <div className="mce-foot">
-              <MoveButtons name={name} first={index === 0} last={index === draft.profile.length - 1} onUp={() => moveProfile(index, index - 1)} onDown={() => moveProfile(index, index + 1)} />
-              {profileChanged(block) ? (
-                <button type="button" className="mce-reset" onClick={() => changeProfile(resetProfile(block))}>
-                  Вернуть стандартный блок
-                </button>
-              ) : null}
-            </div>
+            {pinned ? null : (
+              <div className="mce-foot">
+                <MoveButtons name={name} first={index <= top} last={index === draft.profile.length - 1} onUp={() => moveProfile(index, index - 1)} onDown={() => moveProfile(index, index + 1)} />
+                {profileChanged(block) ? (
+                  <button type="button" className="mce-reset" onClick={() => changeProfile(resetProfile(block))}>
+                    Вернуть стандартный блок
+                  </button>
+                ) : null}
+              </div>
+            )}
           </Block>
         );
       })}
@@ -502,7 +512,7 @@ export function SettingsMiniApp() {
   );
 
   const left = screen === 'home' ? homeList : screen === 'profile' ? profileList : tabsList;
-  const friendsScreen = screen === 'profile' && open === 'friends' && profileBlock(draft, 'friends').place === 'screen';
+  const friendsScreen = screen === 'profile' && open === 'friends' && profileBlock(draft, 'friends').place !== 'card';
   const previewScreen: PreviewScreen = friendsScreen ? 'friends' : screen === 'profile' ? 'profile' : 'home';
   const previewHeight = Math.max(400, Math.min(844, viewport - gridTop - CHROME));
   const frame = (height: number, pick: (part: Part) => void) => (

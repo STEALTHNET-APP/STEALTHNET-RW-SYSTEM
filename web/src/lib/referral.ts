@@ -42,6 +42,11 @@ export function siteInviteLink(code: string): string {
   return `${window.location.origin}/?ref=${encodeURIComponent(code)}`;
 }
 
+export function inviteShareUrl(link: string, brand: string): string {
+  const text = t('Пользуюсь {brand} — подключайся по моей ссылке', { brand });
+  return `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`;
+}
+
 export function botLink(username: string, start?: string | null): string {
   const base = `https://t.me/${username.replace(/^@/, '')}`;
   return start ? `${base}?start=${encodeURIComponent(start)}` : base;

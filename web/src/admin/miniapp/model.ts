@@ -115,7 +115,7 @@ export const HOME_NAMES: Record<HomeKind, string> = {
 
 export const PROFILE_NAMES: Record<ProfileKind, string> = {
   person: 'Фото и имя',
-  balance: 'Баланс',
+  balance: 'Подписка и баланс',
   friends: 'Друзья',
   help: 'Оплаты и поддержка',
   links: 'Свои ссылки',
@@ -279,7 +279,7 @@ function homeOut(block: HomeBlock): HomeBlock {
 function profileOut(block: ProfileBlock): ProfileBlock {
   switch (block.kind) {
     case 'person':
-      return { kind: block.kind, on: block.on === true };
+      return compact({ kind: block.kind, on: shown(block.on) });
     case 'help':
       return compact({ kind: block.kind, gifts: block.gifts === true ? block.gifts : undefined });
     case 'balance':
@@ -288,7 +288,7 @@ function profileOut(block: ProfileBlock): ProfileBlock {
       return compact({
         kind: block.kind,
         on: shown(block.on),
-        place: block.place === 'screen' ? block.place : undefined,
+        place: block.place === 'card' ? block.place : undefined,
         title: phraseOut(block.title),
         text: phraseOut(block.text, true),
       });
@@ -552,11 +552,11 @@ export function homeSummary(block: HomeBlock, standard: (key: SectionKey) => str
 export function profileSummary(block: ProfileBlock): string {
   switch (block.kind) {
     case 'person':
-      return block.on === true ? 'Фото, имя и @username из Telegram' : 'Скрыто';
+      return block.on === false ? 'Скрыто, сверху заголовок «Профиль»' : 'Фото, имя и @username из Telegram';
     case 'balance':
-      return block.on === false ? 'Видят только клиенты с деньгами' : 'Сумма и пополнение';
+      return block.on === false ? 'Баланс видят только клиенты с деньгами' : 'Срок подписки, баланс и пополнение';
     case 'friends':
-      return block.on === false ? 'Скрыты' : block.place === 'screen' ? 'Отдельный экран' : 'Карточка со ссылками';
+      return block.on === false ? 'Скрыты' : block.place === 'card' ? 'Карточка со ссылками' : 'Кнопка, ссылка на отдельном экране';
     case 'help':
       return block.gifts === true ? 'Подарок, история оплат и поддержка' : 'История оплат и поддержка';
     case 'links': {
@@ -564,7 +564,7 @@ export function profileSummary(block: ProfileBlock): string {
       return n ? count(n, 'ссылка', 'ссылки', 'ссылок') : 'Пока нет';
     }
     case 'documents':
-      return 'Из раздела «Документы»';
+      return 'Мелкие ссылки из раздела «Документы»';
     case 'account':
       return 'Почта, пароль, вход по коду, язык';
   }

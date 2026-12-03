@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError } from '../lib/api';
 import { dateLong, money, type Money } from '../lib/format';
 import { t } from '../lib/i18n';
-import { levelRows, siteInviteLink } from '../lib/referral';
+import { inviteShareUrl, levelRows, siteInviteLink } from '../lib/referral';
 import { Card, useCabinet } from './CabinetApp';
 import type { PayoutOption, Referral, TransferDone, Withdrawal } from './model';
 import { amountBody, refHistory, requestId, TRANSFER_NOTE, wholeAmount } from './transfers';
@@ -12,11 +12,6 @@ type Status = { text: string; bad: boolean } | null;
 
 function failText(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
-}
-
-function shareUrl(link: string, brand: string): string {
-  const text = t('Пользуюсь {brand} — подключайся по моей ссылке', { brand });
-  return `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`;
 }
 
 function StatusLine({ status }: { status: Status }) {
@@ -312,7 +307,7 @@ export function FriendsPage() {
           </>
         ) : null}
         <div className="cb-btns">
-          <a className="cb-second" href={shareUrl(data.bot_link ?? siteLink, site.brand_name)} target="_blank" rel="noreferrer">
+          <a className="cb-second" href={inviteShareUrl(data.bot_link ?? siteLink, site.brand_name)} target="_blank" rel="noreferrer">
             {t('Отправить в Telegram')}
           </a>
         </div>

@@ -1744,7 +1744,7 @@ const VALUES: &[(&str, &str, &str)] = &[
     ("blocks", "actions", "Кнопки под подпиской"),
     ("blocks", "sections", "Разделы"),
     ("blocks", "person", "Фото и имя"),
-    ("blocks", "balance", "Баланс"),
+    ("blocks", "balance", "Подписка и баланс"),
     ("blocks", "friends", "Друзья"),
     ("blocks", "links", "Свои ссылки"),
     ("blocks", "documents", "Документы"),
@@ -1754,7 +1754,8 @@ const VALUES: &[(&str, &str, &str)] = &[
     ("hidden", "greeting", "Приветствие"),
     ("hidden", "actions", "Кнопки под подпиской"),
     ("hidden", "sections", "Разделы"),
-    ("hidden", "balance", "Баланс"),
+    ("hidden", "person", "Фото и имя"),
+    ("hidden", "balance", "Подписка и баланс"),
     ("hidden", "friends", "Друзья"),
     ("hidden", "links", "Свои ссылки"),
 ];

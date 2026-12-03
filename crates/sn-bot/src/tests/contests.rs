@@ -471,7 +471,7 @@ async fn в_веб_режиме_карточка_конкурса_открыва
     handle_update(&ctx, callback_update(3, 611, &open)).await;
     assert_eq!(
         targets(&shown_to(&server, 611).await),
-        [join, app("/plans"), app("/profile"), cb("m")]
+        [join, app("/plans"), app("/friends"), cb("m")]
     );
     miniapp_off(&services, admin).await;
     handle_update(&ctx, callback_update(4, 611, &open)).await;

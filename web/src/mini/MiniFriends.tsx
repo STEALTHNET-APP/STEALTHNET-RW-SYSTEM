@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../lib/api';
-import { money } from '../lib/format';
+import { count, money } from '../lib/format';
 import { t } from '../lib/i18n';
+import { Icon } from '../lib/icons';
 import type { Referral } from '../cabinet/model';
-import { levelRows, siteInviteLink } from '../lib/referral';
+import { inviteShareUrl, levelRows, siteInviteLink } from '../lib/referral';
 import { pick, profileBlock, profileOn, sectionPath, withPercent } from './config';
 import { FRIENDS_TEXTS } from './labels';
 import { BackHead, useMini } from './MiniApp';
+import { openExternal } from './telegram';
 
 export function useReferral(): Referral | null | undefined {
   const { demo } = useMini();
@@ -32,55 +34,22 @@ export function useFriendsText(): { title: string; text: (percent: number) => st
   };
 }
 
-export function FriendsCard({ referral, heading, part }: { referral: Referral; heading: boolean; part?: string }) {
+function useCopy() {
   const [copied, setCopied] = useState<string | null>(null);
-  const { title, text } = useFriendsText();
-  const rows = levelRows(referral.levels);
-  const line = rows.length ? text(referral.levels[0] ?? 0) : '';
-  const site = siteInviteLink(referral.code);
-
+  const [failed, setFailed] = useState<string | null>(null);
   const copy = async (value: string, key: string) => {
     try {
       await navigator.clipboard.writeText(value);
-      setCopied(key);
-      window.setTimeout(() => setCopied(null), 2000);
     } catch {
+      setCopied(null);
+      setFailed(value);
       return;
     }
+    setFailed(null);
+    setCopied(key);
+    window.setTimeout(() => setCopied(null), 2000);
   };
-
-  return (
-    <div className="mn-card mn-pad" data-part={part}>
-      {heading ? <strong>{title}</strong> : null}
-      {line ? <span className="mn-muted small mn-lines-text">{line}</span> : null}
-      {rows.length ? (
-        <dl className="mn-levels">
-          {rows.map((row) => (
-            <div key={row.label}>
-              <dt>{row.label}</dt>
-              <dd>{row.percent}%</dd>
-            </div>
-          ))}
-        </dl>
-      ) : null}
-      {referral.bot_link ? (
-        <>
-          <span className="mn-muted small">{t('Ссылка на Telegram-бота')}</span>
-          <span className="mn-url mono">{referral.bot_link.replace(/^https:\/\//, '')}</span>
-          <button type="button" className="mn-btn2 press" onClick={() => void copy(referral.bot_link ?? '', 'bot')}>
-            {copied === 'bot' ? t('Скопировано') : t('Скопировать ссылку')}
-          </button>
-        </>
-      ) : null}
-      <span className="mn-muted small">{t('Ссылка на сайт')}</span>
-      <span className="mn-url mono">{site.replace(/^https?:\/\//, '')}</span>
-      <button type="button" className="mn-btn2 press" onClick={() => void copy(site, 'site')}>
-        {copied === 'site' ? t('Скопировано') : t('Скопировать ссылку')}
-      </button>
-      <span className="mn-muted small">{t('Пришли по ссылке: {count} · заработано {amount}', { count: referral.invited, amount: money(referral.earned) })}</span>
-      <RefMoney referral={referral} />
-    </div>
-  );
+  return { copied, failed, copy };
 }
 
 function RefMoney({ referral }: { referral: Referral }) {
@@ -90,9 +59,85 @@ function RefMoney({ referral }: { referral: Referral }) {
     return null;
   }
   return (
-    <Link to="/app/withdraw" className="mn-btn2 press mn-btn-link">
+    <Link to="/app/withdraw" className="mn-btn2 press mn-btn-link mn-stats-more">
       {balance ? t('Реферальный баланс {amount}', { amount: money(balance) }) : t('Реферальный баланс')}
     </Link>
+  );
+}
+
+function FriendsParts({ referral, part }: { referral: Referral; part?: string }) {
+  const { site } = useMini();
+  const { text } = useFriendsText();
+  const { copied, failed, copy } = useCopy();
+  const siteLink = siteInviteLink(referral.code);
+  const link = referral.bot_link ?? siteLink;
+  const rows = levelRows(referral.levels);
+  const line = rows.length ? text(referral.levels[0] ?? 0) : '';
+  return (
+    <>
+      <section className="mn-card mn-pad mn-share" aria-label={t('Ваша ссылка')} data-part={part}>
+        <span className="mn-muted small">{referral.bot_link ? t('Ссылка на Telegram-бота') : t('Ссылка на сайт')}</span>
+        <span className="mn-url mono">{link.replace(/^https?:\/\//, '')}</span>
+        <div className="mn-two">
+          <button type="button" className="mn-btn2 press" onClick={() => void copy(link, 'main')}>
+            {copied === 'main' ? t('Скопировано') : t('Скопировать')}
+          </button>
+          <button type="button" className="mn-btn2 press mn-send" onClick={() => openExternal(inviteShareUrl(link, site.brand_name))}>
+            <Icon name="send" size={17} />
+            {t('Отправить')}
+          </button>
+        </div>
+        {referral.bot_link ? (
+          <button type="button" className="mn-textbtn" onClick={() => void copy(siteLink, 'site')}>
+            {copied === 'site' ? t('Ссылка на сайт скопирована') : t('Скопировать ссылку на сайт')}
+          </button>
+        ) : null}
+        {failed ? (
+          <>
+            <span className="mn-muted small" role="alert">
+              {t('Не получилось скопировать: выделите ссылку вручную')}
+            </span>
+            <span className="mn-url mono open">{failed}</span>
+          </>
+        ) : null}
+      </section>
+      <section className="mn-card mn-stats" aria-label={t('Итоги')} data-part={part}>
+        <div>
+          <span className="mn-muted small">{t('Пришли по ссылке')}</span>
+          <strong className="num">{count(referral.invited, 'друг', 'друга', 'друзей')}</strong>
+        </div>
+        <div>
+          <span className="mn-muted small">{t('Заработано')}</span>
+          <strong className="num">{money(referral.earned)}</strong>
+        </div>
+        <RefMoney referral={referral} />
+      </section>
+      {rows.length ? (
+        <section className="mn-card mn-pad" aria-label={t('Проценты')} data-part={part}>
+          {line ? <span className="mn-muted small mn-lines-text">{line}</span> : null}
+          <dl className="mn-levels">
+            {rows.map((row) => (
+              <div key={row.label}>
+                <dt>{row.label}</dt>
+                <dd>{row.percent}%</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      ) : null}
+    </>
+  );
+}
+
+export function FriendsCard({ referral, part }: { referral: Referral; part?: string }) {
+  const { title } = useFriendsText();
+  return (
+    <section className="mn-devsec mn-friends" aria-label={title} data-part={part}>
+      <div className="mn-devsec-head">
+        <h2>{title}</h2>
+      </div>
+      <FriendsParts referral={referral} />
+    </section>
   );
 }
 
@@ -103,11 +148,11 @@ export function MiniFriends() {
   const tab = config.tabs.some((item) => item.std === 'friends');
   const back = !tab && profileOn(profileBlock(config, 'friends')) ? sectionPath('profile') : sectionPath('home');
   return (
-    <main className="mn-page">
+    <main className="mn-page friends">
       <BackHead title={title} to={back} />
       {referral === undefined ? <p className="mn-muted">{t('Загружаем…')}</p> : null}
       {referral === null ? <p className="mn-note">{t('Приглашать друзей сейчас нельзя.')}</p> : null}
-      {referral ? <FriendsCard referral={referral} heading={false} part="friends" /> : null}
+      {referral ? <FriendsParts referral={referral} part="friends" /> : null}
     </main>
   );
 }
