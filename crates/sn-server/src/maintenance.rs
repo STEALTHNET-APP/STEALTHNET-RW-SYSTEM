@@ -1,22 +1,25 @@
 use crate::error::ApiError;
+use crate::extract::{CLIENT_COOKIE, request_credential};
 use crate::state::AppState;
 use axum::body::Body;
 use axum::extract::State;
-use axum::http::{HeaderValue, Method, Request, StatusCode, header};
+use axum::http::{Method, Request, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use sn_domain::access::ClientChannel;
 use sn_domain::lang;
 
 const CLIENT: &str = "/api/client/";
 const LOGOUT: &str = "/api/client/auth/logout";
+const MINIAPP_LOGIN: &str = "/api/client/auth/miniapp";
 const VERIFY: &str = "/api/public/verify";
-const RETRY_SECONDS: &str = "300";
+pub const RETRY_SECONDS: &str = "300";
 
 pub fn closed(method: &Method, path: &str) -> bool {
     if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
         return false;
     }
-    if path == LOGOUT {
+    if path == LOGOUT || path == MINIAPP_LOGIN {
         return false;
     }
     path.starts_with(CLIENT)
@@ -30,17 +33,37 @@ pub async fn gate(State(state): State<AppState>, request: Request<Body>, next: N
     if !ops.active() || !closed(request.method(), request.uri().path()) {
         return next.run(request).await;
     }
+    let credential = request_credential(&state, request.method(), request.headers(), CLIENT_COOKIE)
+        .ok()
+        .flatten()
+        .filter(|credential| !credential.from_cookie());
+    if let Some(credential) = credential
+        && tester(&state, credential.token()).await
+    {
+        return next.run(request).await;
+    }
     let locale = state.services.settings().languages.pick(lang::hint());
-    let mut response = ApiError::new(
+    ApiError::new(
         StatusCode::SERVICE_UNAVAILABLE,
         sn_services::maintenance::CODE,
         ops.text(locale),
     )
-    .into_response();
-    response
-        .headers_mut()
-        .insert(header::RETRY_AFTER, HeaderValue::from_static(RETRY_SECONDS));
-    response
+    .into_response()
+}
+
+async fn tester(state: &AppState, token: &str) -> bool {
+    let Ok(principal) = state.services.auth().client_session(token).await else {
+        return false;
+    };
+    match principal.session_id {
+        Some(session) if principal.channel == ClientChannel::Miniapp => state
+            .services
+            .maintenance()
+            .lets_session_through(session)
+            .await
+            .unwrap_or(false),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -56,7 +79,6 @@ mod tests {
             (Method::POST, "/api/client/trial"),
             (Method::PUT, "/api/client/subscriptions/7/autorenew"),
             (Method::DELETE, "/api/client/subscriptions/7/devices/abc"),
-            (Method::POST, "/api/client/auth/miniapp"),
             (Method::POST, "/api/client/m/promo/apply"),
             (Method::POST, "/api/client/m/gifts/buy"),
             (Method::POST, "/api/public/verify"),
@@ -70,6 +92,7 @@ mod tests {
             (Method::HEAD, "/api/client/me"),
             (Method::OPTIONS, "/api/client/checkout"),
             (Method::POST, "/api/client/auth/logout"),
+            (Method::POST, "/api/client/auth/miniapp"),
             (Method::POST, "/api/webhooks/pay/cryptopay"),
             (Method::POST, "/api/public/pay/5/check"),
             (Method::POST, "/api/public/app-link"),

@@ -57,6 +57,7 @@ export type ClientMe = {
   photo?: string | null;
   support_unread?: number;
   email_reminder?: { bonus: Money | null } | null;
+  maintenance_pass?: boolean;
 };
 
 export function photoUrl(me: ClientMe): string | null {

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Route, Routes, useLocation, useNavigate } from 'react-router';
-import { api, ApiError, setBearer } from '../lib/api';
+import { api, ApiError, MAINTENANCE_EVENT, setBearer } from '../lib/api';
 import { BrandMark } from '../lib/brand';
 import { applyLang, guessLang, likelyLang, otherLang, rememberLang, siteLangs, t, useApplied, useLang, type Lang } from '../lib/i18n';
 import { Icon } from '../lib/icons';
@@ -119,7 +119,8 @@ export function MiniApp() {
   const [chosenId, setChosenId] = useState<number | null>(null);
   const cache = useRef(new Map<number, Detail>());
   const [, setTick] = useState(0);
-  const maintenance = maintenanceOf(loadedSite);
+  const passed = state.kind === 'in' && state.me.maintenance_pass === true;
+  const maintenance = passed ? null : maintenanceOf(loadedSite);
   const [unread, setUnread] = useSupportUnread(state.kind === 'in' && !maintenance && supportTickets(site));
   const [tg, setTg] = useState<WebApp | null>(null);
   const [tgScheme, setTgScheme] = useState<Theme | null>(null);
@@ -274,6 +275,15 @@ export function MiniApp() {
       return;
     }
   }, [loadData]);
+
+  useEffect(() => {
+    if (!passed) {
+      return;
+    }
+    const recheck = () => void reload();
+    window.addEventListener(MAINTENANCE_EVENT, recheck);
+    return () => window.removeEventListener(MAINTENANCE_EVENT, recheck);
+  }, [passed, reload]);
 
   const switchLang = useCallback(
     (next: Lang) => {

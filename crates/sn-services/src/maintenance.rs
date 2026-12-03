@@ -257,6 +257,20 @@ impl<'a> MaintenanceOps<'a> {
         Ok(conn.admins().is_active_telegram(telegram_id).await?)
     }
 
+    pub async fn lets_session_through(&self, session_id: i64) -> ServiceResult<bool> {
+        let mut conn = self.services.store().conn().await?;
+        Ok(conn.admins().is_active_telegram_session(session_id).await?)
+    }
+
+    pub fn refusal(&self) -> ServiceError {
+        let locale = self
+            .services
+            .settings()
+            .languages
+            .pick(sn_domain::lang::hint());
+        ServiceError::rejected(CODE, self.text(locale))
+    }
+
     pub async fn release_notice(&self, chat_id: i64) -> ServiceResult<()> {
         let mut conn = self.services.store().conn().await?;
         sqlx::query("DELETE FROM bot_maintenance_notices WHERE chat_id = $1")

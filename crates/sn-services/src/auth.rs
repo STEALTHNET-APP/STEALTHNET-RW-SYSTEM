@@ -1051,6 +1051,10 @@ impl<'a> Auth<'a> {
         }
         let data = verified.map_err(|err| self.miniapp_refused(err, now))?;
         self.services.server_clock().admitted();
+        let maintenance = self.services.maintenance();
+        if maintenance.active() && !maintenance.lets_through(data.user.id).await? {
+            return Err(maintenance.refusal());
+        }
         let services = match via {
             Some(bot) => self.services.scoped_to(bot),
             None => self.services.primary(),
@@ -1084,6 +1088,7 @@ impl<'a> Auth<'a> {
                 meta,
                 created,
                 via.map(|bot| bot.bot_id),
+                Some(data.user.id),
             )
             .await?;
         self.services
@@ -1119,7 +1124,7 @@ impl<'a> Auth<'a> {
         meta: &RequestMeta,
         created: bool,
     ) -> ServiceResult<ClientLogin> {
-        self.client_session_via(client_id, channel, meta, created, None)
+        self.client_session_via(client_id, channel, meta, created, None, None)
             .await
     }
 
@@ -1130,6 +1135,7 @@ impl<'a> Auth<'a> {
         meta: &RequestMeta,
         created: bool,
         bot_id: Option<i64>,
+        telegram_id: Option<i64>,
     ) -> ServiceResult<ClientLogin> {
         let (token, hash) = new_token();
         let expires_at = self.services.now() + Duration::days(CLIENT_SESSION_DAYS);
@@ -1147,6 +1153,7 @@ impl<'a> Auth<'a> {
                     user_agent: meta.user_agent.clone(),
                 },
                 bot_id,
+                telegram_id,
             )
             .await?;
         Ok(ClientLogin {

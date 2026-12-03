@@ -218,7 +218,7 @@ export function MaintenanceSection({ view, form, onChange, busy }: Props) {
           />
           <span id="maint-tg-hint" className={telegramBad ? 'err' : 'cap'}>
             {telegramBad ??
-              `Этим людям бот во время работ отвечает как обычно, чтобы можно было проверить покупку и кнопки. Несколько ID — через запятую, до ${view.telegram_ids_max}.${view.testers > 0 ? ` Свои ID указаны ещё у ${count(view.testers, 'администратора', 'администраторов', 'администраторов')}` : ''}`}
+              `Этим людям во время работ бот и мини-приложение работают как обычно, чтобы можно было проверить покупку и кнопки. Кабинет на сайте закрыт для всех. Несколько ID — через запятую, до ${view.telegram_ids_max}.${view.testers > 0 ? ` Свои ID указаны ещё у ${count(view.testers, 'администратора', 'администраторов', 'администраторов')}` : ''}`}
           </span>
         </div>
       </div>

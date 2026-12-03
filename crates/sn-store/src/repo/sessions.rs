@@ -262,7 +262,7 @@ impl<'c> SessionsRepo<'c> {
         scope: SessionScope,
         session: &NewSession,
     ) -> StoreResult<i64> {
-        self.create_client_via(client_id, channel, scope, session, None)
+        self.create_client_via(client_id, channel, scope, session, None, None)
             .await
     }
 
@@ -273,10 +273,11 @@ impl<'c> SessionsRepo<'c> {
         scope: SessionScope,
         session: &NewSession,
         bot_id: Option<i64>,
+        telegram_id: Option<i64>,
     ) -> StoreResult<i64> {
         Ok(sqlx::query_scalar(
-            "INSERT INTO client_sessions (client_id, token_hash, channel, scope, expires_at, ip, user_agent, bot_id) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+            "INSERT INTO client_sessions (client_id, token_hash, channel, scope, expires_at, ip, user_agent, bot_id, telegram_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
         )
         .bind(client_id.0)
         .bind(&session.token_hash)
@@ -286,6 +287,7 @@ impl<'c> SessionsRepo<'c> {
         .bind(&session.ip)
         .bind(&session.user_agent)
         .bind(bot_id)
+        .bind(telegram_id)
         .fetch_one(&mut *self.conn)
         .await?)
     }

@@ -1,8 +1,11 @@
 use super::*;
 use sn_domain::payment::PaymentStatus;
 use sn_payments::providers::cryptopay_signature;
+use sn_services::auth::sign_init_data;
 
 const CRYPTO_TOKEN: &str = "4321:TEST";
+const BOT: &str = "123456:TEST-token";
+const MINIAPP: &str = "/api/client/auth/miniapp";
 
 async fn turn(h: &Http, owner: &str, body: Value) -> Value {
     let (status, view) = h
@@ -243,7 +246,6 @@ async fn во_время_работ_api_клиента_отказывает_в_�
         "/api/client/checkout",
         "/api/client/m/promo/activate",
         "/api/client/m/gifts/buy",
-        "/api/client/auth/miniapp",
         "/api/public/verify/pass",
     ] {
         let (status, headers, body) =
@@ -306,6 +308,167 @@ async fn во_время_работ_api_клиента_отказывает_в_�
     let (status, _, body) =
         client_call(&h, Method::POST, "/api/client/trial", Some(&token), None).await;
     assert_ne!(body["error"]["code"], "maintenance", "{status} {body}");
+}
+
+fn init_data(h: &Http, telegram: i64) -> String {
+    let user = format!(r#"{{"id":{telegram},"first_name":"Тест"}}"#);
+    let auth_date = h.services().now().timestamp().to_string();
+    let hash = sign_init_data(&[("auth_date", &auth_date), ("user", &user)], BOT);
+    let encoded: String = user
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() {
+                char::from(b).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect();
+    format!("auth_date={auth_date}&user={encoded}&hash={hash}")
+}
+
+async fn mini(h: &Http, telegram: i64) -> (StatusCode, HeaderMap, Value) {
+    h.send(
+        Method::POST,
+        MINIAPP,
+        None,
+        Some(json!({ "init_data": init_data(h, telegram) })),
+    )
+    .await
+}
+
+async fn passes(h: &Http, token: &str) -> (bool, StatusCode) {
+    let (status, _, me) = h
+        .send(Method::GET, "/api/client/me", Some(token), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    let (status, _, _) = h
+        .send(
+            Method::PUT,
+            "/api/client/locale",
+            Some(token),
+            Some(json!({ "locale": "ru" })),
+        )
+        .await;
+    (me["maintenance_pass"] == true, status)
+}
+
+async fn telegram_clients(h: &Http, telegram: i64) -> i64 {
+    let mut conn = h.services().store().conn().await.unwrap();
+    sqlx::query_scalar(
+        "SELECT count(*) FROM client_identities WHERE kind = 'telegram' AND value = $1",
+    )
+    .bind(telegram.to_string())
+    .fetch_one(conn.conn())
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn во_время_работ_мини_приложение_пускает_только_проверенные_id_из_списка() {
+    let Some(h) = super::mini_account::mini_http().await else {
+        return;
+    };
+    let owner = h.owner().await;
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            "/api/admin/auth/telegram",
+            &owner,
+            json!({ "telegram_ids": [700_401, 700_402] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _, earlier) = mini(&h, 700_403).await;
+    assert_eq!(status, StatusCode::OK, "{earlier}");
+    let stranger = earlier["token"].as_str().unwrap().to_string();
+    assert_eq!(passes(&h, &stranger).await, (false, StatusCode::OK));
+    on(&h, &owner).await;
+
+    let (status, headers, body) = mini(&h, 700_404).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["error"]["code"], "maintenance");
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Переезжаем на новый сервер")
+    );
+    assert_eq!(
+        headers
+            .get(header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok()),
+        Some("300")
+    );
+    assert_eq!(telegram_clients(&h, 700_404).await, 0);
+
+    let (status, _, tester) = mini(&h, 700_402).await;
+    assert_eq!(status, StatusCode::OK, "{tester}");
+    assert_eq!(telegram_clients(&h, 700_402).await, 1);
+    let token = tester["token"].as_str().unwrap().to_string();
+    assert_eq!(passes(&h, &token).await, (true, StatusCode::OK));
+    assert_eq!(
+        passes(&h, &stranger).await,
+        (false, StatusCode::SERVICE_UNAVAILABLE)
+    );
+
+    let request = Request::builder()
+        .method(Method::PUT)
+        .uri("/api/client/locale?telegram_id=700402")
+        .header(header::AUTHORIZATION, format!("Bearer {stranger}"))
+        .header("x-telegram-id", "700402")
+        .header("x-telegram-init-data", init_data(&h, 700_402))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({ "locale": "ru", "init_data": init_data(&h, 700_402) }).to_string(),
+        ))
+        .unwrap();
+    let response = router(h.state.clone()).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+    let client = ClientId(tester["principal"]["client_id"].as_i64().unwrap());
+    let cabinet = h.client_token(client).await;
+    assert_eq!(
+        passes(&h, &cabinet).await,
+        (false, StatusCode::SERVICE_UNAVAILABLE)
+    );
+    let unsigned = h
+        .services()
+        .auth()
+        .client_session_for(
+            client,
+            sn_store::SessionChannel::Miniapp,
+            &Default::default(),
+            false,
+        )
+        .await
+        .unwrap()
+        .token;
+    assert_eq!(
+        passes(&h, &unsigned).await,
+        (false, StatusCode::SERVICE_UNAVAILABLE)
+    );
+
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            "/api/admin/auth/telegram",
+            &owner,
+            json!({ "telegram_ids": [700_401] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        passes(&h, &token).await,
+        (false, StatusCode::SERVICE_UNAVAILABLE)
+    );
+    let (status, _, body) = mini(&h, 700_402).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+
+    turn(&h, &owner, json!({ "enabled": false })).await;
+    assert_eq!(passes(&h, &token).await, (false, StatusCode::OK));
+    let (status, _, body) = mini(&h, 700_404).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }
 
 #[tokio::test]

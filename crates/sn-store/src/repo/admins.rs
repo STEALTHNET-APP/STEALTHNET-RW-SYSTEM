@@ -158,6 +158,16 @@ impl<'c> AdminsRepo<'c> {
         .await?)
     }
 
+    pub async fn is_active_telegram_session(&mut self, session_id: i64) -> StoreResult<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM client_sessions s JOIN admins a ON s.telegram_id = ANY (a.telegram_ids) \
+             WHERE s.id = $1 AND s.channel = 'miniapp' AND a.disabled_at IS NULL)",
+        )
+        .bind(session_id)
+        .fetch_one(&mut *self.conn)
+        .await?)
+    }
+
     pub async fn count_telegram_besides(&mut self, id: AdminId) -> StoreResult<i64> {
         Ok(sqlx::query_scalar(
             "SELECT count(*) FROM admins WHERE cardinality(telegram_ids) > 0 AND disabled_at IS NULL AND id <> $1",

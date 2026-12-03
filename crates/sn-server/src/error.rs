@@ -1,5 +1,5 @@
 use axum::Json;
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use sn_modules::ModuleError;
 use sn_remnawave::RemnaError;
@@ -7,6 +7,7 @@ use sn_services::ServiceError;
 use sn_services::auth::{TOTP_INVALID, TOTP_REQUIRED};
 use sn_services::channel::REQUIRED as CHANNEL_REQUIRED;
 use sn_services::limits::RATE_LIMITED;
+use sn_services::maintenance::CODE as MAINTENANCE;
 use sn_services::settings::BOT_TAKEOVER_NOT_NEEDED;
 use sn_store::StoreError;
 
@@ -104,6 +105,9 @@ impl From<ServiceError> for ApiError {
             ServiceError::Rejected { code, .. } if *code == CHANNEL_REQUIRED => {
                 StatusCode::FORBIDDEN
             }
+            ServiceError::Rejected { code, .. } if *code == MAINTENANCE => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
             ServiceError::NotFound(_)
             | ServiceError::Store(StoreError::NotFound(_))
             | ServiceError::Remna(RemnaError::NotFound { .. }) => StatusCode::NOT_FOUND,
@@ -157,13 +161,20 @@ impl IntoResponse for ApiError {
                 .map(str::to_string)
                 .unwrap_or(self.message),
         };
-        (
+        let mut response = (
             self.status,
             Json(serde_json::json!({
                 "error": { "code": self.code, "message": message }
             })),
         )
-            .into_response()
+            .into_response();
+        if self.code == MAINTENANCE {
+            response.headers_mut().insert(
+                header::RETRY_AFTER,
+                HeaderValue::from_static(crate::maintenance::RETRY_SECONDS),
+            );
+        }
+        response
     }
 }
 

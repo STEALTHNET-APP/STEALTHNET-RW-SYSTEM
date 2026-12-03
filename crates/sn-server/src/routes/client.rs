@@ -536,6 +536,16 @@ async fn me(
         }
         _ => (false, false),
     };
+    let maintenance = state.services.maintenance();
+    let maintenance_pass = match client.0.session_id {
+        Some(session)
+            if maintenance.active()
+                && client.0.channel == sn_domain::access::ClientChannel::Miniapp =>
+        {
+            maintenance.lets_session_through(session).await?
+        }
+        _ => false,
+    };
     Ok(Json(serde_json::json!({
         "locale": state.services.locale_of(card.client.locale),
         "client": card.client,
@@ -568,6 +578,7 @@ async fn me(
         "must_link_login": must_link_login,
         "photo": photo,
         "support_unread": support_unread,
+        "maintenance_pass": maintenance_pass,
     })))
 }
 
