@@ -5,13 +5,16 @@ import './tgText.css';
 
 type LinkHandler = (href: string) => void;
 
-function renderTg(nodes: TgNode[], prefix: string, onLink?: LinkHandler): ReactNode[] {
+function renderTg(nodes: TgNode[], prefix: string, onLink?: LinkHandler | false): ReactNode[] {
   return nodes.map((node, index) => {
     const key = `${prefix}.${index}`;
     if (typeof node === 'string') {
       return <Fragment key={key}>{node}</Fragment>;
     }
     const inner = renderTg(node.children, key, onLink);
+    if (onLink === false && node.tag === 'a') {
+      return <Fragment key={key}>{inner}</Fragment>;
+    }
     switch (node.tag) {
       case 'b':
         return <strong key={key}>{inner}</strong>;
@@ -37,7 +40,7 @@ function renderTg(nodes: TgNode[], prefix: string, onLink?: LinkHandler): ReactN
         );
       case 'a': {
         const href = node.href ?? '';
-        const click = onLink
+        const click = typeof onLink === 'function'
           ? (event: MouseEvent<HTMLAnchorElement>) => {
               event.preventDefault();
               onLink(href);
@@ -60,6 +63,11 @@ type TextProps = { html: string; className?: string; onLink?: LinkHandler };
 export function TgText({ html, className, onLink }: TextProps) {
   const nodes = useMemo(() => parseTg(html).nodes, [html]);
   return <div className={className ? `tgh ${className}` : 'tgh'}>{renderTg(nodes, 'n', onLink)}</div>;
+}
+
+export function TgSpan({ html, className }: { html: string; className?: string }) {
+  const nodes = useMemo(() => parseTg(html.trim()).nodes, [html]);
+  return <span className={className ? `tgh ${className}` : 'tgh'}>{renderTg(nodes, 'n', false)}</span>;
 }
 
 type NoteProps = TextProps & { toggleClass?: string };

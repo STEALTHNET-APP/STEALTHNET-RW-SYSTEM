@@ -494,15 +494,19 @@ fn picture(out: &mut String, image: &LandingImage) {
     out.push_str(">\n");
 }
 
-fn description(out: &mut String, html: &str) {
-    let lines: Vec<String> = html
-        .lines()
+fn note_lines(html: &str) -> String {
+    html.lines()
         .map(|line| plain_text(line).trim().to_string())
         .filter(|line| !line.is_empty())
         .map(|line| escape_html(&line))
-        .collect();
+        .collect::<Vec<_>>()
+        .join("<br>")
+}
+
+fn description(out: &mut String, html: &str) {
+    let lines = note_lines(html);
     if !lines.is_empty() {
-        out.push_str(&format!("<p>{}</p>\n", lines.join("<br>")));
+        out.push_str(&format!("<p>{lines}</p>\n"));
     }
 }
 
@@ -544,6 +548,7 @@ struct Standard {
 struct Page<'a> {
     view: &'a View<'a>,
     lang: Locale,
+    flat: bool,
     offer: Option<&'a PublicOffer>,
     extra: Option<Money>,
     from: Option<Money>,
@@ -555,7 +560,8 @@ impl<'a> Page<'a> {
     fn new(view: &'a View<'a>) -> Page<'a> {
         let lang = view.lang;
         let featured = featured_term(view.blocks);
-        let offer = if flat(view.offers, lang) {
+        let flat = flat(view.offers, lang);
+        let offer = if flat {
             featured
                 .and_then(|term| {
                     view.offers.iter().find(|offer| {
@@ -594,6 +600,7 @@ impl<'a> Page<'a> {
         Page {
             view,
             lang,
+            flat,
             offer,
             extra,
             from,
@@ -867,6 +874,11 @@ impl<'a> Page<'a> {
         );
         let label =
             words_in(&plans.featured_label, lang, false).filter(|label| !label.trim().is_empty());
+        if self.flat {
+            self.terms(plans, label.as_deref(), out);
+            out.push_str("</section>\n");
+            return;
+        }
         let grouped = offers
             .iter()
             .any(|offer| offer.category.id != offers[0].category.id);
@@ -903,6 +915,40 @@ impl<'a> Page<'a> {
             }
         }
         out.push_str("</section>\n");
+    }
+
+    fn terms(&self, plans: &Plans, label: Option<&str>, out: &mut String) {
+        let offers = self.view.offers;
+        let notes: Vec<&str> = offers
+            .iter()
+            .map(|offer| offer.tariff.description.as_deref().map_or("", str::trim))
+            .collect();
+        let shared = notes.iter().all(|note| *note == notes[0]);
+        if shared {
+            description(out, notes[0]);
+        }
+        element(out, "p", &everywhere(&offers[0], self.lang));
+        let featured = plans.featured.and_then(|term| {
+            offers.iter().position(|offer| {
+                offer
+                    .periods
+                    .first()
+                    .is_some_and(|period| Term::of(period.days, period.months) == term)
+            })
+        });
+        out.push_str("<ul>\n");
+        for (index, (offer, note)) in offers.iter().zip(&notes).enumerate() {
+            let Some(period) = offer.periods.first() else {
+                continue;
+            };
+            let mut line = self.period(period, label.filter(|_| featured == Some(index)));
+            let note = note_lines(note);
+            if !shared && !note.is_empty() {
+                line.push_str(&format!("<br>{note}"));
+            }
+            out.push_str(&format!("<li>{line}</li>\n"));
+        }
+        out.push_str("</ul>\n");
     }
 
     fn period(&self, period: &PeriodOffer, tag: Option<&str>) -> String {
@@ -1488,6 +1534,54 @@ mod tests {
             ],
         );
         assert!(!html.contains("Семья</h"), "{html}");
+    }
+
+    #[test]
+    fn у_тарифов_с_одним_сроком_описание_стоит_у_своего_срока() {
+        let blocks = LandingConfig {
+            blocks: vec![Block::Plans(Plans {
+                featured: Some(Term::Months(12)),
+                featured_label: Text {
+                    ru: Some("Выгоднее всего".into()),
+                    en: None,
+                },
+                ..Plans::default()
+            })],
+            css: Default::default(),
+        }
+        .arranged()
+        .blocks;
+        let mut offers = vec![
+            offer(1, "Месяц", &[], vec![period(1, 30, 1, 15_000, 15_000)]),
+            offer(2, "Два месяца", &[], vec![period(2, 60, 2, 28_000, 14_000)]),
+            offer(3, "Год", &[], vec![period(3, 365, 12, 144_000, 12_000)]),
+            offer(4, "Год+", &[], vec![period(4, 366, 12, 144_000, 12_000)]),
+        ];
+        offers[1].tariff.description = Some(" Скидка -5% ".into());
+        offers[2].tariff.description = Some(
+            "<b>Скидка -20%</b>\n\nПлюс <a href=\"https://example.com/promo\">2 недели</a> в подарок"
+                .into(),
+        );
+        let documents = Vec::new();
+        let html = readable(render(&view(Locale::Ru, &blocks, &offers, &documents)));
+        assert_has(
+            &html,
+            &[
+                "<section id=\"plans\">\n<h2>Тарифы</h2>\n<p>Во всех вариантах: 3 устройства, трафик без лимита.</p>\n<ul>\n<li>1 месяц — 150 ₽, 150 ₽ в месяц</li>\n<li>2 месяца — 280 ₽, 140 ₽ в месяц<br>Скидка -5%</li>\n<li>12 месяцев (Выгоднее всего) — 1 440 ₽, 120 ₽ в месяц<br>Скидка -20%<br>Плюс 2 недели в подарок</li>\n<li>12 месяцев — 1 440 ₽, 120 ₽ в месяц</li>\n</ul>\n</section>",
+            ],
+        );
+        for offer in &mut offers {
+            offer.tariff.description = Some("Одно описание на всех\n".into());
+        }
+        offers[0].tariff.description = Some(" Одно описание на всех".into());
+        let html = readable(render(&view(Locale::Ru, &blocks, &offers, &documents)));
+        assert_has(
+            &html,
+            &[
+                "<section id=\"plans\">\n<h2>Тарифы</h2>\n<p>Одно описание на всех</p>\n<p>Во всех вариантах: 3 устройства, трафик без лимита.</p>\n<ul>\n<li>1 месяц — 150 ₽, 150 ₽ в месяц</li>\n<li>2 месяца — 280 ₽, 140 ₽ в месяц</li>\n",
+            ],
+        );
+        assert_eq!(html.matches("Одно описание на всех").count(), 1, "{html}");
     }
 
     #[test]

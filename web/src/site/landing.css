@@ -599,6 +599,12 @@
   line-height: 1.1;
 }
 
+.ld-card-note {
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
 .ld-save {
   font-weight: 600;
   color: var(--ink-2);
@@ -989,6 +995,21 @@
   grid-column: 2 / 4;
   font-size: 14px;
   color: var(--muted);
+}
+
+.ld-term.noted .ld-dot {
+  grid-row: span 3;
+}
+
+.ld-term-note {
+  grid-column: 2 / 4;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--ink-2);
 }
 
 .ld-btn.full {

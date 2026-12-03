@@ -7,7 +7,7 @@ import { money } from '../lib/format';
 import { joinAnd } from '../lib/geo';
 import { applyLang, guessLang, otherLang, rememberLang, siteLangs, t, useApplied, useLang, type Lang } from '../lib/i18n';
 import { Icon } from '../lib/icons';
-import { TariffNote, TgText } from '../lib/TgText';
+import { TariffNote, TgSpan, TgText } from '../lib/TgText';
 import { usePhone } from '../lib/media';
 import { styleFile, useOwnStyles, usePreviewStyles } from '../lib/ownStyles';
 import { maintenanceOf, maintenanceText, untilText } from '../lib/maintenance';
@@ -42,6 +42,7 @@ import {
   localize,
   menuLinks,
   normalizeBlocks,
+  plansNote,
   PREVIEW_MESSAGES,
   resolveLinks,
   serverLines,
@@ -49,6 +50,7 @@ import {
   serversNote,
   shownItems,
   termName,
+  termNote,
   text,
   trialWord,
   visibleSections,
@@ -452,11 +454,11 @@ function LandingPage({ mode }: { mode: Mode }) {
           return null;
         }
         const plansText = text(block.text, '');
-        const cards = (flat ?? [offer]).flatMap((o) => (flat ? o.periods.slice(0, 1) : o.periods).map((p) => ({ offer: o, period: p })));
+        const cards = (flat ?? [offer]).flatMap((o) => (flat ? o.periods.slice(0, 1) : o.periods).map((p) => ({ offer: o, period: p, note: termNote(flat, o) })));
         const marked = featuredAt(cards.map((c) => c.period), block.featured);
         const tag = text(block.featured_label, '').trim();
         const head = flat?.[0] ?? offer;
-        const description = flat ? (flat.every((o) => o.tariff.description === head.tariff.description) ? head.tariff.description : '') : offer.tariff.description;
+        const description = plansNote(flat, offer);
         const chosen = flat ? (cards.find((c) => c.offer.tariff.id === offer.tariff.id) ?? null) : selected ? { offer, period: selected } : null;
         const salePromo = promoOf(cards.map((c) => c.period));
         return (
@@ -490,11 +492,11 @@ function LandingPage({ mode }: { mode: Mode }) {
                 </div>
               ) : null}
             </div>
-            {phone && description && description.trim().includes('\n') ? <TariffNote html={description} className="ld-ink2 ld-desc" toggleClass="ld-more" /> : null}
+            {phone && description.includes('\n') ? <TariffNote html={description} className="ld-ink2 ld-desc" toggleClass="ld-more" /> : null}
             <p className={phone ? 'ld-ink2' : 'ld-strong'}>
-              {phone && description && !description.trim().includes('\n') ? (
+              {phone && description && !description.includes('\n') ? (
                 <>
-                  <TgText html={description.trim()} className="tgh-inline" />
+                  <TgText html={description} className="tgh-inline" />
                   {'. '}
                 </>
               ) : null}
@@ -504,13 +506,13 @@ function LandingPage({ mode }: { mode: Mode }) {
             {phone ? (
               <>
                 <div role="radiogroup" aria-label={t('Срок подписки')} className="ld-terms">
-                  {cards.map(({ offer: o, period: p }, i) => (
+                  {cards.map(({ offer: o, period: p, note }, i) => (
                     <button
                       key={`${o.tariff.id}:${p.period_id}`}
                       type="button"
                       role="radio"
                       aria-checked={chosen?.offer.tariff.id === o.tariff.id && chosen.period.period_id === p.period_id}
-                      className={i === marked ? 'ld-term featured' : 'ld-term'}
+                      className={`${i === marked ? 'ld-term featured' : 'ld-term'}${note ? ' noted' : ''}`}
                       onClick={() => (flat ? showPick({ tariffId: o.tariff.id, periodId: p.period_id, devices: o.tariff.devices.included }) : setTerm(p.period_id))}
                     >
                       <span className="ld-dot" aria-hidden="true" />
@@ -532,6 +534,7 @@ function LandingPage({ mode }: { mode: Mode }) {
                         ) : null}
                         {p.savings_percent && !p.promotion ? <span className="ld-save"> · {t('выгоднее на {n}%', { n: p.savings_percent })}</span> : null}
                       </span>
+                      {note ? <TgSpan html={note} className="ld-term-note" /> : null}
                     </button>
                   ))}
                 </div>
@@ -543,7 +546,7 @@ function LandingPage({ mode }: { mode: Mode }) {
               </>
             ) : (
               <div className={cards.length > 2 ? 'ld-grid cards' : 'ld-grid cards few'}>
-                {cards.map(({ offer: o, period: p }, i) => (
+                {cards.map(({ offer: o, period: p, note }, i) => (
                   <div key={`${o.tariff.id}:${p.period_id}`} className={i === marked ? 'ld-card featured' : 'ld-card'}>
                     <span className="ld-card-name">
                       {termName(p.months, p.days)}
@@ -561,6 +564,7 @@ function LandingPage({ mode }: { mode: Mode }) {
                         {p.savings_percent && !p.promotion ? <span className="ld-save"> · {t('выгоднее на {n}%', { n: p.savings_percent })}</span> : null}
                       </span>
                     ) : null}
+                    {note ? <TariffNote html={note} className="ld-card-note" toggleClass="ld-more" /> : null}
                     <Link
                       to={`/cabinet/pay?tariff=${o.tariff.id}&period=${p.period_id}`}
                       className={i === marked ? 'ld-btn mid' : 'ld-btn2 mid'}

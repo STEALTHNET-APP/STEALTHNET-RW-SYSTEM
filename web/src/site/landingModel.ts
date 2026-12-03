@@ -270,6 +270,19 @@ export function everywhere(offer: Offer): string {
   return t('Во всех вариантах: {list}.', { list: [devices, trafficText(offer), serversWhere(offer.countries)].filter(Boolean).join(', ') });
 }
 
+function tariffNote(offer: Offer): string {
+  return (offer.tariff.description ?? '').trim();
+}
+
+export function plansNote(flat: Offer[] | null, offer: Offer): string {
+  const notes = (flat ?? [offer]).map(tariffNote);
+  return notes.every((note) => note === notes[0]) ? (notes[0] ?? '') : '';
+}
+
+export function termNote(flat: Offer[] | null, offer: Offer): string {
+  return flat && !plansNote(flat, offer) ? tariffNote(offer) : '';
+}
+
 type StdItem = { title: string; text: string; link?: LandingLink<string> };
 
 export function stdItem(kind: ItemKind, key: string, ctx: LandingContext): StdItem | null {

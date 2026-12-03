@@ -216,6 +216,28 @@ test('выделенный срок на сервере совпадает с с
   assert.deepEqual(model.termOf({ days: 28, months: 1 }), { months: 1 });
 });
 
+test('описание тарифа на сервере стоит там же, где на сайте', () => {
+  const noted = (id, description) => {
+    const base = offer(3, { limit_bytes: null, reset: 'no_reset' }, []);
+    return { ...base, tariff: { ...base.tariff, id, description } };
+  };
+  const flat = [noted(1, null), noted(2, ' Скидка -5% '), noted(3, '<b>Скидка -20%</b>\n\nПлюс 2 недели'), noted(4, null)];
+  assert.equal(model.plansNote(flat, flat[0]), '');
+  assert.deepEqual(
+    flat.map((o) => model.termNote(flat, o)),
+    ['', 'Скидка -5%', '<b>Скидка -20%</b>\n\nПлюс 2 недели', ''],
+  );
+  const same = [noted(1, ' Одно описание на всех'), noted(2, 'Одно описание на всех\n')];
+  assert.equal(model.plansNote(same, same[1]), 'Одно описание на всех');
+  assert.deepEqual(same.map((o) => model.termNote(same, o)), ['', '']);
+  const empty = [noted(1, null), noted(2, '  ')];
+  assert.equal(model.plansNote(empty, empty[0]), '');
+  assert.deepEqual(empty.map((o) => model.termNote(empty, o)), ['', '']);
+  const single = noted(5, ' Тариф с несколькими сроками ');
+  assert.equal(model.plansNote(null, single), 'Тариф с несколькими сроками');
+  assert.equal(model.termNote(null, single), '');
+});
+
 test('страны и приложения на сервере совпадают с сайтом', () => {
   assert.deepEqual(texts.apps, model.DEFAULT_APPS);
   for (const [code, country] of Object.entries(texts.countries)) {
