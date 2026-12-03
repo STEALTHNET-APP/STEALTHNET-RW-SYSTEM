@@ -521,6 +521,14 @@ impl Services {
         self.inner.squad_countries.forget();
     }
 
+    pub fn squad_countries_epoch(&self) -> u64 {
+        self.inner.squad_countries.epoch()
+    }
+
+    pub fn watch_country_nodes(&self, nodes: &[sn_remnawave::Node]) -> bool {
+        self.inner.squad_countries.watch_nodes(nodes)
+    }
+
     pub fn module_context(&self) -> ModuleContext {
         ModuleContext {
             store: self.inner.store.clone(),

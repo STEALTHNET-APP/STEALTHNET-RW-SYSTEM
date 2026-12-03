@@ -2983,6 +2983,19 @@ pub(crate) mod tests {
             details.push(detail);
         }
         env.fake.set_node_details(details);
+        let mut hosts = env.fake.host_list();
+        hosts.push(sn_remnawave::Host {
+            uuid: Uuid::from_u128(squad.as_u128() ^ 0xB),
+            remark: format!("host-{squad}"),
+            address: "vpn.example.com".into(),
+            port: 443,
+            inbound: sn_remnawave::HostInbound {
+                config_profile_uuid: None,
+                config_profile_inbound_uuid: Some(inbound.uuid),
+            },
+            ..sn_remnawave::Host::default()
+        });
+        env.fake.set_hosts(hosts);
     }
 
     fn in_squad(mut user: RemnaUser, squad: Uuid) -> RemnaUser {
@@ -3099,7 +3112,7 @@ pub(crate) mod tests {
             view.subscription_url.as_deref(),
             Some("https://sub.example.com/short6")
         );
-        assert!(env.fake.calls_of("squad_accessible_nodes").is_empty());
+        assert!(env.fake.calls_of("hosts").is_empty());
         let card = ops.admin_view(subscription.id, ADMIN).await.unwrap();
         assert_eq!(
             card.view.countries,

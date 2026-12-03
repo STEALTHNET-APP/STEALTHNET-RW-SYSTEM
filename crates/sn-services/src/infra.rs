@@ -205,6 +205,23 @@ pub struct HostNodeView {
     pub inbounds: Vec<Uuid>,
 }
 
+impl From<&NodeDetails> for HostNodeView {
+    fn from(detail: &NodeDetails) -> Self {
+        HostNodeView {
+            uuid: detail.node.uuid,
+            name: detail.node.name.clone(),
+            country_code: detail.node.country_code.clone(),
+            address: detail.node.address.clone(),
+            state: detail.node.state(),
+            inbounds: detail
+                .config_profile
+                .as_ref()
+                .map(|p| p.active_inbounds.iter().map(|i| i.uuid).collect())
+                .unwrap_or_default(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HostInboundView {
     #[serde(flatten)]
@@ -952,21 +969,7 @@ impl<'a> InfraOps<'a> {
                 Vec::new()
             }
         };
-        let nodes: Vec<HostNodeView> = details
-            .iter()
-            .map(|d| HostNodeView {
-                uuid: d.node.uuid,
-                name: d.node.name.clone(),
-                country_code: d.node.country_code.clone(),
-                address: d.node.address.clone(),
-                state: d.node.state(),
-                inbounds: d
-                    .config_profile
-                    .as_ref()
-                    .map(|p| p.active_inbounds.iter().map(|i| i.uuid).collect())
-                    .unwrap_or_default(),
-            })
-            .collect();
+        let nodes: Vec<HostNodeView> = details.iter().map(HostNodeView::from).collect();
         let serving = |inbound: Uuid| -> Vec<Uuid> {
             nodes
                 .iter()
@@ -1060,6 +1063,7 @@ impl<'a> InfraOps<'a> {
         request.fingerprint = fields.fingerprint;
         request.security_layer = Some(fields.security_layer);
         let host = remna.create_host(&request).await?;
+        self.services.forget_squad_countries();
         let mut conn = self.services.store().conn().await?;
         conn.audit()
             .record(&Actor::Admin(admin).audit(
@@ -1111,6 +1115,7 @@ impl<'a> InfraOps<'a> {
         .filter_map(|(name, set)| set.then_some(name))
         .collect();
         let updated = remna.update_host(&request).await?;
+        self.services.forget_squad_countries();
         let mut conn = self.services.store().conn().await?;
         conn.audit()
             .record(&Actor::Admin(admin).audit(
@@ -1132,6 +1137,7 @@ impl<'a> InfraOps<'a> {
         let mut request = UpdateHostRequest::new(uuid);
         request.is_disabled = Some(action == HostAction::Disable);
         let host = self.services.remna()?.update_host(&request).await?;
+        self.services.forget_squad_countries();
         let mut conn = self.services.store().conn().await?;
         conn.audit()
             .record(&Actor::Admin(admin).audit(
@@ -1149,6 +1155,7 @@ impl<'a> InfraOps<'a> {
 
     pub async fn delete_host(&self, uuid: Uuid, admin: AdminId) -> ServiceResult<()> {
         self.services.remna()?.delete_host(uuid).await?;
+        self.services.forget_squad_countries();
         let mut conn = self.services.store().conn().await?;
         conn.audit()
             .record(&Actor::Admin(admin).audit(
@@ -1305,6 +1312,9 @@ impl<'a> InfraOps<'a> {
                 remna.update_host(&request).await?;
                 changed_hosts.push(host.uuid);
             }
+        }
+        if !changed_hosts.is_empty() {
+            self.services.forget_squad_countries();
         }
         let mut conn = self.services.store().conn().await?;
         conn.audit()
@@ -2079,19 +2089,29 @@ mod tests {
         assert_eq!(actions, ["host.delete"]);
         drop(conn);
 
-        let asked = || remna.calls_of("squad_accessible_nodes").len();
+        let asked = || remna.calls_of("hosts").len();
+        let both = services.client_countries(&[MAIN, RESERVE]).await;
+        assert_eq!(both[&MAIN], ["DE"]);
+        assert_eq!(both[&RESERVE], ["DE", "NL"]);
         let before = asked();
-        assert_eq!(
-            services.client_countries(&[MAIN]).await[&MAIN],
-            vec!["DE".to_string(), "NL".to_string()]
-        );
         services.client_countries(&[MAIN]).await;
+        assert_eq!(asked(), before);
+        infra
+            .host_action(Uuid::from_u128(1), HostAction::Disable, ADMIN)
+            .await
+            .unwrap();
+        let both = services.client_countries(&[MAIN, RESERVE]).await;
+        assert!(both[&MAIN].is_empty());
+        assert_eq!(both[&RESERVE], ["DE", "NL"]);
         assert_eq!(asked(), before + 1);
         infra
             .node_action(NL, NodeAction::Disable, ADMIN)
             .await
             .unwrap();
-        services.client_countries(&[MAIN]).await;
+        assert_eq!(
+            services.client_countries(&[RESERVE]).await[&RESERVE],
+            ["DE"]
+        );
         assert_eq!(asked(), before + 2);
         db.cleanup().await;
     }

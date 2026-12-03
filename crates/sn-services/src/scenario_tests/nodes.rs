@@ -607,3 +607,31 @@ fn сколько_лежала_нода_пишется_по_русски() {
     assert_eq!(text(25 * 3600), "1 день 1 ч");
     assert_eq!(text(48 * 3600), "2 дня");
 }
+
+#[tokio::test]
+async fn вебхуки_о_выключении_и_правке_нод_сбрасывают_страны_серверов() {
+    let Some(env) = env().await else { return };
+    let epoch = env.services.squad_countries_epoch();
+    hook(&env, events::NODE_CONNECTION_LOST, &germany(), at(10)).await;
+    hook(&env, events::NODE_CONNECTION_RESTORED, &germany(), at(20)).await;
+    hook(&env, events::NODE_TRAFFIC_NOTIFY, &germany(), at(30)).await;
+    assert_eq!(env.services.squad_countries_epoch(), epoch);
+    hook(&env, events::NODE_DISABLED, &disabled(germany()), at(40)).await;
+    assert_eq!(env.services.squad_countries_epoch(), epoch + 1);
+    for (step, event) in [
+        events::NODE_ENABLED,
+        events::NODE_MODIFIED,
+        events::NODE_CREATED,
+        events::NODE_DELETED,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        hook(&env, event, &germany(), at(50 + step as i64 * 10)).await;
+        assert_eq!(
+            env.services.squad_countries_epoch(),
+            epoch + 2 + step as u64,
+            "{event}"
+        );
+    }
+}

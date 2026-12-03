@@ -264,6 +264,17 @@ fn squad_in_netherlands(h: &Http, squad: Uuid) {
         "NL-1",
         "NL",
     ));
+    h.remna.set_hosts(vec![sn_remnawave::Host {
+        uuid: Uuid::from_u128(0x3d),
+        remark: "Нидерланды".into(),
+        address: "nl.example.com".into(),
+        port: 443,
+        inbound: sn_remnawave::HostInbound {
+            config_profile_uuid: None,
+            config_profile_inbound_uuid: Some(inbound.uuid),
+        },
+        ..sn_remnawave::Host::default()
+    }]);
     node.config_profile = Some(sn_remnawave::NodeConfigProfile {
         active_config_profile_uuid: None,
         active_inbounds: vec![inbound],
@@ -369,12 +380,12 @@ async fn скрытые_локации_не_уходят_клиентам_чер
     assert_eq!(saved["locations"], false);
     h.services().set_remna(Some(h.remna.clone()));
     h.services().forget_squad_countries();
-    let asked = h.remna.calls_of("squad_accessible_nodes").len();
+    let asked = h.remna.calls_of("hosts").len();
     assert_eq!(
         places(&h, sub, &sub_token, &new_token).await,
         (json!(false), json!([]), json!([]), json!([]))
     );
-    assert_eq!(h.remna.calls_of("squad_accessible_nodes").len(), asked);
+    assert_eq!(h.remna.calls_of("hosts").len(), asked);
     let (_, _, catalog) = h.send(Method::GET, "/api/public/catalog", None, None).await;
     assert!(!catalog.to_string().contains("\"NL\""), "{catalog}");
     let (_, page) = h
@@ -400,5 +411,179 @@ async fn скрытые_локации_не_уходят_клиентам_чер
         page["items"][0]["changes"],
         json!([{ "label": "Показывать доступные локации", "before": "нет", "after": "да" }])
     );
+    h.db.cleanup().await;
+}
+
+const NL_NODE: Uuid = Uuid::from_u128(0x21);
+const FI_NODE: Uuid = Uuid::from_u128(0x22);
+const DE_NODE: Uuid = Uuid::from_u128(0x23);
+const DE_HOSTS: [Uuid; 3] = [
+    Uuid::from_u128(0x33),
+    Uuid::from_u128(0x34),
+    Uuid::from_u128(0x35),
+];
+
+fn europe_in_remnawave(h: &Http, squad: Uuid) {
+    let inbound = sn_remnawave::Inbound {
+        uuid: Uuid::from_u128(0x1b),
+        profile_uuid: None,
+        tag: "IN".into(),
+        kind: "vless".into(),
+        network: Some("tcp".into()),
+        security: Some("reality".into()),
+        port: Some(443),
+    };
+    h.remna.set_squads(vec![InternalSquad {
+        uuid: squad,
+        name: "Default-Squad".into(),
+        view_position: 0,
+        info: SquadInfo::default(),
+        inbounds: vec![inbound.clone()],
+    }]);
+    h.remna.set_node_details(
+        [(NL_NODE, "NL"), (FI_NODE, "FI"), (DE_NODE, "DE")]
+            .into_iter()
+            .enumerate()
+            .map(|(place, (uuid, code))| {
+                let mut node = sn_remnawave::NodeDetails::from(sn_remnawave::fake::sample_node(
+                    uuid,
+                    &format!("{code}-1"),
+                    code,
+                ));
+                node.view_position = place as i64;
+                node.config_profile = Some(sn_remnawave::NodeConfigProfile {
+                    active_config_profile_uuid: None,
+                    active_inbounds: vec![inbound.clone()],
+                });
+                node
+            })
+            .collect(),
+    );
+    h.remna.set_hosts(
+        [
+            (Uuid::from_u128(0x31), "Нидерланды", NL_NODE),
+            (Uuid::from_u128(0x32), "Финляндия", FI_NODE),
+            (DE_HOSTS[0], "Германия [стандарт]", DE_NODE),
+            (DE_HOSTS[1], "Германия [расширенный]", DE_NODE),
+            (DE_HOSTS[2], "Германия [максимальный]", DE_NODE),
+        ]
+        .into_iter()
+        .map(|(uuid, remark, node)| sn_remnawave::Host {
+            uuid,
+            remark: remark.into(),
+            address: format!("{}.example.com", uuid.simple()),
+            port: 443,
+            inbound: sn_remnawave::HostInbound {
+                config_profile_uuid: None,
+                config_profile_inbound_uuid: Some(inbound.uuid),
+            },
+            nodes: vec![node],
+            ..sn_remnawave::Host::default()
+        })
+        .collect(),
+    );
+}
+
+async fn countries_everywhere(h: &Http, sub: i64, sub_token: &str, new_token: &str) -> [Value; 4] {
+    let (_, catalog, trial, view) = places(h, sub, sub_token, new_token).await;
+    let (status, _, html) = fetch_file(h, "/", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let landing: Vec<&str> = [("NL", "Нидерланд"), ("FI", "Финлянди"), ("DE", "Германи")]
+        .into_iter()
+        .filter(|(_, name)| html.contains(name))
+        .map(|(code, _)| code)
+        .collect();
+    [catalog, trial, view, json!(landing)]
+}
+
+fn same_everywhere(codes: &[&str]) -> [Value; 4] {
+    std::array::from_fn(|_| json!(codes))
+}
+
+async fn infra_action(h: &Http, token: &str, what: &str, uuid: Uuid, action: &str) {
+    let path = format!("/api/admin/infra/{what}/{uuid}/actions/{action}");
+    let (status, body) = h.write(Method::POST, &path, token, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{path}: {body}");
+}
+
+fn node_in_remnawave(h: &Http, uuid: Uuid, connected: bool, disabled: bool) {
+    let mut nodes = h.remna.node_details();
+    let node = nodes
+        .iter_mut()
+        .find(|node| node.node.uuid == uuid)
+        .unwrap();
+    node.node.is_connected = connected;
+    node.node.is_disabled = disabled;
+    h.remna.set_node_details(nodes);
+}
+
+#[tokio::test]
+async fn выключенные_ноды_и_хосты_не_показываются_клиентам_через_http() {
+    let Some(mut h) = http().await else { return };
+    let owner = h.owner().await;
+    let squad = Uuid::from_u128(1);
+    europe_in_remnawave(&h, squad);
+    h.tariff().await;
+    let (status, trial) = h
+        .write(
+            Method::PUT,
+            "/api/admin/settings/trial",
+            &owner,
+            json!({
+                "enabled": true,
+                "variants": [{ "id": 1, "name": "Европа", "enabled": true, "days": 3, "devices": 1,
+                    "squads": [squad.to_string()], "traffic": { "limit_bytes": null, "reset": "no_reset" } }]
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{trial}");
+    h.services().set_remna(Some(h.remna.clone()));
+    let subscribed = h.client(5_093_118_741).await;
+    let sub = subscription_in(&h, subscribed, squad).await;
+    let sub_token = h.client_token(subscribed).await;
+    let newcomer = h.client(5_093_118_742).await;
+    let new_token = h.client_token(newcomer).await;
+    let dir = std::env::temp_dir().join(format!("sn-static-{}", Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("index.html"),
+        "<!doctype html><html lang=\"ru\"><head><title>S</title></head><body><div id=\"root\"></div></body></html>",
+    )
+    .unwrap();
+    h.state.config = Arc::new(ServerConfig {
+        web_dir: Some(dir.clone()),
+        ..ServerConfig::default()
+    });
+    let seen = async |h: &Http| countries_everywhere(h, sub, &sub_token, &new_token).await;
+
+    assert_eq!(seen(&h).await, same_everywhere(&["NL", "FI", "DE"]));
+
+    infra_action(&h, &owner, "nodes", DE_NODE, "disable").await;
+    assert_eq!(seen(&h).await, same_everywhere(&["NL", "FI"]));
+    infra_action(&h, &owner, "nodes", DE_NODE, "enable").await;
+    assert_eq!(seen(&h).await, same_everywhere(&["NL", "FI", "DE"]));
+
+    infra_action(&h, &owner, "hosts", DE_HOSTS[0], "disable").await;
+    infra_action(&h, &owner, "hosts", DE_HOSTS[1], "disable").await;
+    assert_eq!(seen(&h).await, same_everywhere(&["NL", "FI", "DE"]));
+    infra_action(&h, &owner, "hosts", DE_HOSTS[2], "disable").await;
+    assert_eq!(seen(&h).await, same_everywhere(&["NL", "FI"]));
+    infra_action(&h, &owner, "hosts", DE_HOSTS[1], "enable").await;
+    assert_eq!(seen(&h).await, same_everywhere(&["NL", "FI", "DE"]));
+
+    h.services().node_watch().poll().await.unwrap();
+    node_in_remnawave(&h, NL_NODE, false, false);
+    h.services().node_watch().poll().await.unwrap();
+    assert_eq!(seen(&h).await, same_everywhere(&["NL", "FI", "DE"]));
+    node_in_remnawave(&h, DE_NODE, false, true);
+    assert_eq!(seen(&h).await, same_everywhere(&["NL", "FI", "DE"]));
+    h.services().node_watch().poll().await.unwrap();
+    assert_eq!(seen(&h).await, same_everywhere(&["NL", "FI"]));
+
+    node_in_remnawave(&h, NL_NODE, false, true);
+    node_in_remnawave(&h, FI_NODE, false, true);
+    h.services().node_watch().poll().await.unwrap();
+    assert_eq!(seen(&h).await, same_everywhere(&[]));
+    std::fs::remove_dir_all(dir).unwrap();
     h.db.cleanup().await;
 }

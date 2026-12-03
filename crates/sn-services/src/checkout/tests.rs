@@ -391,9 +391,12 @@ async fn пробный_период_один_раз_и_с_тегом() {
 
 fn place_squads(kit: &Kit, places: &[(u128, &str)]) {
     use sn_remnawave::fake::sample_node;
-    use sn_remnawave::{Inbound, InternalSquad, NodeConfigProfile, NodeDetails, SquadInfo};
+    use sn_remnawave::{
+        Host, HostInbound, Inbound, InternalSquad, NodeConfigProfile, NodeDetails, SquadInfo,
+    };
     let mut squads = Vec::new();
     let mut nodes = Vec::new();
+    let mut hosts = Vec::new();
     for n in [1u128, 2, 3, 9] {
         let place = places.iter().find(|(id, _)| *id == n);
         let inbound = Inbound {
@@ -422,6 +425,15 @@ fn place_squads(kit: &Kit, places: &[(u128, &str)]) {
                 &format!("N-{n}"),
                 country,
             ));
+            hosts.push(Host {
+                uuid: Uuid::from_u128(0x300 + n),
+                remark: format!("H-{n}"),
+                inbound: HostInbound {
+                    config_profile_uuid: None,
+                    config_profile_inbound_uuid: Some(inbound.uuid),
+                },
+                ..Host::default()
+            });
             node.config_profile = Some(NodeConfigProfile {
                 active_config_profile_uuid: None,
                 active_inbounds: vec![inbound],
@@ -431,6 +443,7 @@ fn place_squads(kit: &Kit, places: &[(u128, &str)]) {
     }
     kit.remna.set_squads(squads);
     kit.remna.set_node_details(nodes);
+    kit.remna.set_hosts(hosts);
 }
 
 #[tokio::test]
@@ -577,13 +590,13 @@ async fn скрытые_локации_не_уходят_в_открытый_к�
     settings.client_access.locations = false;
     kit.services.replace_settings(settings);
     kit.services.forget_squad_countries();
-    let asked = kit.remna.calls_of("squad_accessible_nodes").len();
+    let asked = kit.remna.calls_of("hosts").len();
     assert!(places(checkout.public_catalog().await.unwrap()).is_empty());
     let trial = checkout.trial_offer(first).await.unwrap();
     assert!(trial.available);
     assert_eq!(trial.variants[0].name, "Европа");
     assert!(trial.variants[0].countries.is_empty());
-    assert_eq!(kit.remna.calls_of("squad_accessible_nodes").len(), asked);
+    assert_eq!(kit.remna.calls_of("hosts").len(), asked);
     kit.db.cleanup().await;
 }
 

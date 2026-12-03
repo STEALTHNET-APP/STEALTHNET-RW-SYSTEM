@@ -181,6 +181,18 @@ fn remna_down(err: &ServiceError) -> bool {
     }
 }
 
+fn moves_countries(parsed: &ParsedWebhook) -> bool {
+    parsed.scope == scopes::NODE
+        && matches!(
+            parsed.event.as_str(),
+            events::NODE_CREATED
+                | events::NODE_MODIFIED
+                | events::NODE_DISABLED
+                | events::NODE_ENABLED
+                | events::NODE_DELETED
+        )
+}
+
 pub struct RemnaSync<'a> {
     services: &'a Services,
 }
@@ -211,6 +223,9 @@ impl<'a> RemnaSync<'a> {
             && self.foreign_event(&own, &parsed).await?
         {
             return Ok(RemnaWebhookResult::Foreign);
+        }
+        if moves_countries(&parsed) {
+            self.services.forget_squad_countries();
         }
         let subject = parsed.subject();
         let mut tx = self.services.store().begin().await?;

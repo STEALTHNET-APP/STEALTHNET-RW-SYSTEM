@@ -28,6 +28,17 @@ fn netherlands(fake: &FakeRemnawave) {
         "Амстердам",
         "NL",
     ));
+    fake.set_hosts(vec![sn_remnawave::Host {
+        uuid: Uuid::from_u128(0x4f),
+        remark: "Амстердам".into(),
+        address: "nl.example.com".into(),
+        port: 443,
+        inbound: sn_remnawave::HostInbound {
+            config_profile_uuid: None,
+            config_profile_inbound_uuid: Some(inbound.uuid),
+        },
+        ..sn_remnawave::Host::default()
+    }]);
     node.config_profile = Some(sn_remnawave::NodeConfigProfile {
         active_config_profile_uuid: None,
         active_inbounds: vec![inbound],
@@ -159,7 +170,14 @@ async fn скрытые_локации_бот_не_называет_и_не_за
             assert!(!text.contains(place), "{place}: {text}");
         }
     }
-    assert!(fake.calls_of("squad_accessible_nodes").is_empty());
+    for method in [
+        "squad_accessible_nodes",
+        "hosts",
+        "nodes_detailed",
+        "internal_squads",
+    ] {
+        assert!(fake.calls_of(method).is_empty(), "{method}");
+    }
     assert!(fake.calls_of("user_accessible_nodes").is_empty());
     db.cleanup().await;
 }

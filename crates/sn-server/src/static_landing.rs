@@ -69,7 +69,7 @@ static KNOWN: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| {
 
 #[derive(Default)]
 pub struct StaticLanding {
-    inputs: Mutex<Option<(Instant, Arc<Inputs>)>>,
+    inputs: Mutex<Option<(Instant, u64, Arc<Inputs>)>>,
 }
 
 #[derive(Default)]
@@ -108,9 +108,11 @@ impl StaticLanding {
     }
 
     async fn inputs(&self, state: &AppState) -> Arc<Inputs> {
+        let epoch = state.services.squad_countries_epoch();
         let mut cached = self.inputs.lock().await;
-        if let Some((at, inputs)) = cached.as_ref()
+        if let Some((at, seen, inputs)) = cached.as_ref()
             && at.elapsed() < FRESH
+            && *seen == epoch
         {
             return inputs.clone();
         }
@@ -119,7 +121,7 @@ impl StaticLanding {
                 .await
                 .unwrap_or_default(),
         );
-        *cached = Some((Instant::now(), fresh.clone()));
+        *cached = Some((Instant::now(), epoch, fresh.clone()));
         fresh
     }
 }

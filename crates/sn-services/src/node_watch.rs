@@ -337,6 +337,7 @@ impl<'a> NodeWatch<'a> {
                 return Ok(WatchReport::skipped("unavailable"));
             }
         };
+        self.services.watch_country_nodes(&nodes);
         let now = self.services.now();
         let mut report = WatchReport {
             nodes: nodes.len(),

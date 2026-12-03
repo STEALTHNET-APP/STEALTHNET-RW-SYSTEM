@@ -22,6 +22,7 @@ pub enum Fault {
     Unauthorized,
     RateLimited,
     Redirected,
+    Decode,
 }
 
 impl Fault {
@@ -38,6 +39,7 @@ impl Fault {
             Fault::Redirected => {
                 RemnaError::Redirected("https://panel.internal.example/login".into())
             }
+            Fault::Decode => RemnaError::Decode("fake".into()),
         }
     }
 
