@@ -274,3 +274,26 @@
   flex: 1 1 260px;
   min-width: 0;
 }
+
+.link-secret {
+  font-size: 14px;
+  letter-spacing: 0;
+  font-weight: 600;
+}
+
+.adm-ask .field.link-pass {
+  flex: 0 1 240px;
+  width: 240px;
+  min-width: 0;
+}
+
+.adm-ask .field.tf-code {
+  flex: 0 1 170px;
+  width: 170px;
+  min-width: 0;
+  letter-spacing: 0.12em;
+}
+
+.adm-ask .field.tf-code:placeholder-shown {
+  letter-spacing: normal;
+}

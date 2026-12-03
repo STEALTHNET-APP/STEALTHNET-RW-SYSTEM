@@ -657,6 +657,17 @@ pub struct CoreSettings {
     pub shared_remna: SharedRemna,
     #[serde(default)]
     pub email_reminder: EmailReminder,
+    #[serde(skip)]
+    pub admin_link: Option<AdminLink>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdminLink {
+    pub name: String,
+    pub hash: String,
+    pub since: DateTime<Utc>,
+    #[serde(default)]
+    pub by: Option<String>,
 }
 
 pub const LINK_DOMAIN_MAX: usize = 200;
@@ -1053,6 +1064,7 @@ impl Default for CoreSettings {
             maintenance: crate::maintenance::Maintenance::default(),
             shared_remna: SharedRemna::default(),
             email_reminder: EmailReminder::default(),
+            admin_link: None,
         }
     }
 }
@@ -1152,6 +1164,7 @@ pub mod keys {
     pub const BOT_CHANNEL: &str = "bot.channel";
     pub const MAINTENANCE: &str = "core.maintenance";
     pub const EMAIL_REMINDER: &str = "core.email_reminder";
+    pub const ADMIN_LINK: &str = "core.admin_link";
 
     pub fn provider(id: &str) -> String {
         format!("payments.{id}")

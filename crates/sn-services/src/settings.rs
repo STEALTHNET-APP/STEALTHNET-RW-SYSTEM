@@ -120,6 +120,7 @@ pub async fn load_core(db: &mut impl Db) -> ServiceResult<CoreSettings> {
                 }
             }
             keys::PUBLIC_URL => settings.public_url = parse(&key, value),
+            keys::ADMIN_LINK => settings.admin_link = parse(&key, value),
             keys::BOT_UPDATES => {
                 if let Some(v) = parse::<sn_domain::settings::BotDelivery>(&key, value) {
                     settings.bot_updates = v;

@@ -319,6 +319,15 @@ case "$*" in
         [ "${FAKE_UNLOCK_EXIT:-0}" -eq 0 ] || exit "${FAKE_UNLOCK_EXIT}"
         echo "Вход для $(cat "$STATE/owner.txt") с новых адресов был закрыт из-за подбора пароля. Блокировка снята."
         exit 0 ;;
+    "compose exec -T app stealthnet admin-link new")
+        [ "${FAKE_LINK_EXIT:-0}" -eq 0 ] || exit "${FAKE_LINK_EXIT}"
+        echo "Ссылка на админку: https://panel.test/admin?abcdefghij=VALUE"
+        echo "Откройте её в браузере: админка откроется, а браузер запомнит доступ на год."
+        exit 0 ;;
+    "compose exec -T app stealthnet admin-link off")
+        [ "${FAKE_LINK_EXIT:-0}" -eq 0 ] || exit "${FAKE_LINK_EXIT}"
+        echo "Вход по секретной ссылке выключен: админка снова открывается по обычному адресу."
+        exit 0 ;;
     "compose exec -T app stealthnet backup")
         [ "${FAKE_BACKUP_EXIT:-0}" -eq 0 ] || exit "${FAKE_BACKUP_EXIT}"
         echo "Копия сохранена: /var/lib/stealthnet/backups/stealthnet-backup-20261118-040000-manual.tar.gz"

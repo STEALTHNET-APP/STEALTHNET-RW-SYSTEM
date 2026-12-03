@@ -137,6 +137,7 @@ usage() {
     printf '  %s\n      сменить почту владельца\n' "$(command_for owner-email)"
     printf '  %s\n      выдать владельцу новый пароль\n' "$(command_for reset-password)"
     printf '  %s\n      снять блокировку входа владельца, если его почту подбирают;\n      с --ip вход с этого адреса не закроется, даже пока подбор идёт\n' "$(command_for 'unlock-login [--ip адрес]')"
+    printf '  %s\n      выдать новую секретную ссылку на админку, если прежнюю потеряли;\n      off — выключить вход по ссылке\n' "$(command_for 'admin-link new|off')"
     printf '  %s\n      скачать новую версию и обновить систему\n' "$(command_for update)"
     printf '  %s\n      сделать резервную копию сейчас\n' "$(command_for backup)"
     printf '  %s\n      восстановить базу из резервной копии; части из Telegram (.part001…)\n      соберутся сами, пароль копии спросит или возьмёт из SN_BACKUP_PASSWORD\n' "$(command_for 'restore файл')"
@@ -1158,6 +1159,26 @@ unlock_login() {
     fi
     if ! report=$(compose exec -T app stealthnet unlock-login --email "$EXISTING_OWNER" "$@"); then
         die "не удалось снять блокировку" "Журнал: cd $DEPLOY && docker compose logs app"
+    fi
+    printf '%s\n' "$report" | while IFS= read -r line; do
+        printf '  %s\n' "$line"
+    done
+}
+
+admin_link_command() {
+    printf '%sSTEALTHNET RW SYSTEM — секретная ссылка на админку%s\n\n' "$BOLD" "$RESET"
+    need_installed
+    case "${1:-}" in
+        new|off) ;;
+        *)
+            die "после admin-link нужно new или off" \
+                "Новая ссылка: $(command_for 'admin-link new')" \
+                "Выключить вход по ссылке: $(command_for 'admin-link off')"
+            ;;
+    esac
+    wait_healthy
+    if ! report=$(compose exec -T app stealthnet admin-link "$1"); then
+        die "не удалось изменить вход по ссылке" "Журнал: cd $DEPLOY && docker compose logs app"
     fi
     printf '%s\n' "$report" | while IFS= read -r line; do
         printf '  %s\n' "$line"
@@ -3417,6 +3438,7 @@ case "${1:-}" in
     owner-email|--owner-email) change_owner_email ;;
     reset-password|--reset-password) reset_password ;;
     unlock-login|--unlock-login) shift; unlock_login "$@" ;;
+    admin-link|--admin-link) admin_link_command "${2:-}" ;;
     update|--update) update ;;
     status|--status) show_status ;;
     backup|--backup) backup_command ;;

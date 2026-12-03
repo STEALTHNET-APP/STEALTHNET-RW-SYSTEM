@@ -25,6 +25,7 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 mod access_code;
+mod admin_link;
 mod admins;
 mod alerts;
 mod analytics;

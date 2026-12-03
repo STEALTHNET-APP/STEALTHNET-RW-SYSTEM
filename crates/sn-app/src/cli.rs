@@ -13,6 +13,9 @@ pub enum Command {
         email: String,
         addresses: Vec<IpAddr>,
     },
+    AdminLink {
+        off: bool,
+    },
     ImportLegacy {
         dry_run: bool,
         file: Option<String>,
@@ -59,6 +62,11 @@ pub const USAGE: &str = "stealthnet — панель продажи VPN пове
                                 или неверных кодов из приложения; с --ip ваш адрес 30 дней
                                 считается привычным и вход с него не закроется, даже пока
                                 подбор продолжается; --ip можно повторить
+  admin-link new                выдать новую секретную ссылку на админку, если прежнюю
+                                потеряли: прежняя перестаёт работать; если вход по ссылке
+                                был выключен, команда его включит
+  admin-link off                выключить вход по секретной ссылке: админка снова
+                                открывается по обычному адресу
   import-legacy [--dry-run] [файл]
                                 перенести клиентов из STEALTHNET 7.x или бота Бедолаги:
                                 файл резервной копии старой панели или бота;
@@ -214,6 +222,12 @@ pub fn parse(args: &[String]) -> Result<Command> {
                 addresses,
             }
         }
+        "admin-link" => match rest.next().map(String::as_str) {
+            Some("new") => Command::AdminLink { off: false },
+            Some("off") => Command::AdminLink { off: true },
+            Some(other) => bail!("после admin-link нужно new или off, а не {other}"),
+            None => bail!("после admin-link нужно new или off"),
+        },
         "module" => match rest.next().map(String::as_str) {
             Some("keygen") => {
                 let file = rest.next().cloned().ok_or_else(|| {
@@ -315,6 +329,39 @@ pub fn unlock_report(unlock: &LoginUnlock) -> Vec<String> {
         );
     }
     lines
+}
+
+pub fn link_report(path: &str, site: Option<&str>, replaced: bool) -> Vec<String> {
+    let site = site
+        .map(|url| url.trim().trim_end_matches('/'))
+        .filter(|url| !url.is_empty());
+    let mut lines = vec![match site {
+        Some(site) => format!("Ссылка на админку: {site}{path}"),
+        None => format!("Ссылка на админку: {path}"),
+    }];
+    if site.is_none() {
+        lines.push(
+            "Адрес панели не задан: допишите перед ссылкой свой домен, например https://vpn.example.com"
+                .to_string(),
+        );
+    }
+    lines.push(
+        "Откройте её в браузере: админка откроется, а браузер запомнит доступ на год.".to_string(),
+    );
+    lines.push(if replaced {
+        "Прежняя ссылка больше не работает. Сохраните новую: панель хранит только её отпечаток и показать ссылку ещё раз не сможет.".to_string()
+    } else {
+        "Теперь админка открывается только по этой ссылке. Сохраните её: панель хранит только её отпечаток и показать ссылку ещё раз не сможет.".to_string()
+    });
+    lines
+}
+
+pub fn link_off_report(was_on: bool) -> &'static str {
+    if was_on {
+        "Вход по секретной ссылке выключен: админка снова открывается по обычному адресу."
+    } else {
+        "Вход по секретной ссылке и так выключен: админка открывается по обычному адресу."
+    }
 }
 
 #[cfg(test)]
@@ -520,5 +567,50 @@ mod tests {
         unlock.totp_locked = false;
         let lines = unlock_report(&unlock);
         assert!(lines[0].contains("не был закрыт"), "{lines:?}");
+    }
+
+    #[test]
+    fn ссылку_на_админку_выдаёт_и_выключает_команда_на_сервере() {
+        assert_eq!(
+            parse(&args(&["admin-link", "new"])).unwrap(),
+            Command::AdminLink { off: false }
+        );
+        assert_eq!(
+            parse(&args(&["admin-link", "off"])).unwrap(),
+            Command::AdminLink { off: true }
+        );
+        assert!(parse(&args(&["admin-link"])).is_err());
+        assert!(parse(&args(&["admin-link", "show"])).is_err());
+        assert!(parse(&args(&["admin-link", "new", "--force"])).is_err());
+        assert!(USAGE.contains("admin-link new"));
+        assert!(USAGE.contains("admin-link off"));
+    }
+
+    #[test]
+    fn отчёт_о_новой_ссылке_собирает_полный_адрес() {
+        let lines = link_report(
+            "/admin?abcdefghij=VALUE",
+            Some("https://vpn.example.com/"),
+            true,
+        );
+        assert_eq!(
+            lines[0],
+            "Ссылка на админку: https://vpn.example.com/admin?abcdefghij=VALUE"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("Прежняя ссылка больше не работает"))
+        );
+        let lines = link_report("/admin?abcdefghij=VALUE", None, false);
+        assert_eq!(lines[0], "Ссылка на админку: /admin?abcdefghij=VALUE");
+        assert!(lines[1].contains("допишите перед ссылкой свой домен"));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("Теперь админка открывается только"))
+        );
+        assert!(link_off_report(true).starts_with("Вход по секретной ссылке выключен"));
+        assert!(link_off_report(false).contains("и так выключен"));
     }
 }

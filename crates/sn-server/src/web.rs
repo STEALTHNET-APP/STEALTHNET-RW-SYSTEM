@@ -102,6 +102,7 @@ const ICON: &str = "/api/public/icon.svg";
 const MINI_APP: &str = "/app";
 const CABINET: &str = "/cabinet";
 const ROOT: &str = "<div id=\"root\">";
+pub const ADMIN_MARK: &str = "sn-admin";
 
 fn is_api(path: &str) -> bool {
     path == "/api" || path.starts_with("/api/")
@@ -357,6 +358,7 @@ fn head(settings: &CoreSettings, page: Page, locale: Locale) -> String {
     ];
     tags.extend(icon_tags(settings));
     if page == Page::Admin {
+        tags.push(format!("<meta name=\"{ADMIN_MARK}\" content=\"1\">"));
         return tags.join("\n    ");
     }
     if opens_app(settings, page) {
@@ -464,7 +466,7 @@ pub async fn fallback(State(state): State<AppState>, request: Request<Body>) -> 
     if retired_worker(&dir, &path) {
         return retired_worker_script();
     }
-    if renders_page(&path) {
+    if renders_page(&path) || Page::of(&path) == Page::Admin {
         let wanted = crate::lang::from_cookie(request.headers());
         if let Some(response) = document(&state, &dir, &path, request.uri().query(), wanted).await {
             return response;

@@ -776,6 +776,30 @@ run FAKE_UNLOCK_EXIT=1 "$SHELL_BIN" "$R/install.sh" unlock-login > "$WORK/unlock
 env FAKE_STATE="$S" SN_BIN_DIR="$WORK/bin" PATH="$HERE/bin:$WORK/bin:$PATH" stealthnet help > "$WORK/help.txt" 2>&1 </dev/null
 grep -q '^  stealthnet unlock-login \[--ip адрес\]$' "$WORK/help.txt" && check ok "команда есть в справке" || check no "в справке нет команды"
 
+echo "=== AU2. секретная ссылка на админку командой на сервере"
+fresh
+run "$SHELL_BIN" "$R/install.sh" admin-link new > "$WORK/out.txt" 2>&1 </dev/null
+[ $? -eq 1 ] && grep -q 'ещё не установлена' "$WORK/out.txt" && check ok "до установки ссылку выдавать нечему" || check no "ссылка до установки"
+run SN_OWNER_EMAIL=owner@example.com SN_DOMAIN=panel.test "$SHELL_BIN" "$R/install.sh" > "$WORK/out.txt" 2>&1 </dev/null
+: > "$S/calls.log"
+run "$SHELL_BIN" "$R/install.sh" admin-link new > "$WORK/link.txt" 2>&1 </dev/null
+code=$?
+if [ "$code" -eq 0 ] && grep -q '^compose exec -T app stealthnet admin-link new$' "$S/calls.log" && grep -q '^  Ссылка на админку: https://panel.test/admin?' "$WORK/link.txt"; then check ok "новая ссылка выдана и показана"; else check no "новая ссылка: код $code, $(tail -2 "$WORK/link.txt")"; fi
+: > "$S/calls.log"
+run "$SHELL_BIN" "$R/install.sh" admin-link off > "$WORK/link2.txt" 2>&1 </dev/null
+code=$?
+if [ "$code" -eq 0 ] && grep -q '^compose exec -T app stealthnet admin-link off$' "$S/calls.log" && grep -q 'Вход по секретной ссылке выключен' "$WORK/link2.txt"; then check ok "вход по ссылке выключен командой"; else check no "выключение: код $code, $(tail -2 "$WORK/link2.txt")"; fi
+: > "$S/calls.log"
+run "$SHELL_BIN" "$R/install.sh" admin-link > "$WORK/link3.txt" 2>&1 </dev/null
+code=$?
+if [ "$code" -eq 1 ] && grep -q 'после admin-link нужно new или off' "$WORK/link3.txt" && ! grep -q 'admin-link' "$S/calls.log"; then check ok "без слова команда объясняет, что указать"; else check no "без слова: код $code"; fi
+run "$SHELL_BIN" "$R/install.sh" admin-link show > "$WORK/link4.txt" 2>&1 </dev/null
+[ $? -eq 1 ] && grep -q 'после admin-link нужно new или off' "$WORK/link4.txt" && check ok "неизвестное слово отклонено" || check no "неизвестное слово"
+run FAKE_LINK_EXIT=1 "$SHELL_BIN" "$R/install.sh" admin-link new > "$WORK/link5.txt" 2>&1 </dev/null
+[ $? -eq 1 ] && grep -q 'не удалось изменить вход по ссылке' "$WORK/link5.txt" && check ok "сбой команды объяснён" || check no "сбой команды"
+env FAKE_STATE="$S" SN_BIN_DIR="$WORK/bin" PATH="$HERE/bin:$WORK/bin:$PATH" stealthnet help > "$WORK/help.txt" 2>&1 </dev/null
+grep -q '^  stealthnet admin-link new|off$' "$WORK/help.txt" && check ok "команда есть в справке" || check no "в справке нет команды"
+
 echo "=== AV. резервная копия и восстановление командой"
 fresh
 run "$SHELL_BIN" "$R/install.sh" backup > "$WORK/out.txt" 2>&1 </dev/null

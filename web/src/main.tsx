@@ -4,6 +4,7 @@ import './styles/base.css';
 import { lazy, StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router';
+import { servedAdmin } from './lib/adminPage';
 import { reloadOnStaleChunks } from './lib/chunks';
 import { guessLang, useApplied } from './lib/i18n';
 import { captureReferral } from './lib/referral';
@@ -53,8 +54,10 @@ function SiteNote({ site, failed, loading, onRetry }: { site: Site | null; faile
 
 const CABINET_PREVIEW_PATH = '/admin/cabinet-preview';
 
+const ADMIN = servedAdmin(document, import.meta.env.DEV);
+
 function App() {
-  if (window.location.pathname === CABINET_PREVIEW_PATH) {
+  if (ADMIN && window.location.pathname === CABINET_PREVIEW_PATH) {
     return (
       <Suspense fallback={<Blank />}>
         <CabinetPreview />
@@ -65,10 +68,14 @@ function App() {
     <BrowserRouter>
       <Suspense fallback={<Blank />}>
         <Routes>
-          <Route path="/admin/landing-preview" element={<LandingPreview />} />
-          <Route path="/admin/document-preview" element={<DocumentPreview />} />
-          <Route path="/admin/mini-preview" element={<MiniPreview />} />
-          <Route path="/admin/*" element={<AdminApp />} />
+          {ADMIN ? (
+            <>
+              <Route path="/admin/landing-preview" element={<LandingPreview />} />
+              <Route path="/admin/document-preview" element={<DocumentPreview />} />
+              <Route path="/admin/mini-preview" element={<MiniPreview />} />
+              <Route path="/admin/*" element={<AdminApp />} />
+            </>
+          ) : null}
           <Route path="/cabinet/*" element={<CabinetApp />} />
           <Route path="/app/*" element={<MiniApp />} />
           <Route path="/pay/:id" element={<PayPage />} />

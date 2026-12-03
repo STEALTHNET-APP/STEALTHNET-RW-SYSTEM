@@ -297,6 +297,25 @@ async fn run(command: Command) -> Result<()> {
             }
             Ok(())
         }
+        Command::AdminLink { off } => {
+            if store.pending_migrations().await? > 0 {
+                bail!("сначала выполните `stealthnet migrate`");
+            }
+            let services = build_services(&config, store)?;
+            let ops = services.admin_link();
+            if off {
+                println!("{}", cli::link_off_report(ops.disable_on_server().await?));
+            } else {
+                let issued = ops.renew_on_server().await?;
+                let site = ops.site_url().await?;
+                for line in
+                    cli::link_report(&issued.path(), site.as_deref(), issued.replaced.is_some())
+                {
+                    println!("{line}");
+                }
+            }
+            Ok(())
+        }
         Command::Serve => serve(config, store).await,
         Command::ImportLegacy { dry_run, file } => {
             if store.pending_migrations().await? > 0 {

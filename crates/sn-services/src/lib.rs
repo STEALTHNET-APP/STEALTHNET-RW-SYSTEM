@@ -1,5 +1,6 @@
 pub mod access_code;
 pub mod admin;
+pub mod admin_link;
 pub mod admins;
 pub mod alerts;
 pub mod api_keys;

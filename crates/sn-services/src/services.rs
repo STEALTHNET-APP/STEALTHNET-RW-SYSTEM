@@ -645,6 +645,10 @@ impl Services {
         crate::api_keys::ApiKeysOps::new(self)
     }
 
+    pub fn admin_link(&self) -> crate::admin_link::AdminLinkOps<'_> {
+        crate::admin_link::AdminLinkOps::new(self)
+    }
+
     pub fn audit_journal(&self) -> crate::audit_journal::AuditJournalOps<'_> {
         crate::audit_journal::AuditJournalOps::new(self)
     }

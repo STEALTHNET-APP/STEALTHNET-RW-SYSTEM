@@ -60,10 +60,14 @@ pub fn request_span(request: &Request<Body>) -> tracing::Span {
         .and_then(|v| v.to_str().ok())
         .map(|v| v.chars().take(64).collect::<String>())
         .unwrap_or_default();
+    let path = request
+        .extensions()
+        .get::<axum::extract::OriginalUri>()
+        .map_or_else(|| request.uri().path(), |original| original.0.path());
     tracing::info_span!(
         "http",
         method = %request.method(),
-        path = %shown_path(request.uri().path()),
+        path = %shown_path(path),
         request_id = %request_id,
     )
 }
@@ -209,8 +213,10 @@ pub fn router(state: AppState) -> Router {
         .layer(TraceLayer::new_for_http().make_span_with(request_span))
         .layer(SetRequestIdLayer::new(request_id, MakeRequestUuid))
         .layer(CatchPanicLayer::new())
-        .with_state(state);
-    pages.merge(main)
+        .with_state(state.clone());
+    Router::new()
+        .fallback_service(pages.merge(main))
+        .layer(from_fn_with_state(state, crate::admin_gate::gate))
 }
 
 #[cfg(test)]

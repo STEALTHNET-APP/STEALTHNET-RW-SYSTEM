@@ -5,6 +5,7 @@ import { dateTime } from '../../lib/format';
 import type { AdminRole } from '../../lib/types';
 import { ROLE_LABEL, useSession } from '../session';
 import { Switch } from '../ui';
+import { AdminLinkBlock } from './AdminLink';
 import '../form.css';
 import './admins.css';
 import { SettingsLayout } from './SettingsLayout';
@@ -163,6 +164,7 @@ export function SettingsAdmins() {
 
   return (
     <SettingsLayout>
+      <AdminLinkBlock />
       <section className="sec" aria-labelledby="adm-h">
         <div className="sec-head">
           <h2 id="adm-h" className="section-title">

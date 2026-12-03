@@ -728,6 +728,9 @@ fn settings_place(action: &str) -> Option<TargetView> {
         | "settings.username_template" => ("Remnawave", "/admin/settings/remnawave"),
         "mail.letters" => ("Письма", "/admin/settings/mail/letters"),
         "settings.email_reminder" => ("Отправка писем", "/admin/settings/mail"),
+        "settings.admin_link_on" | "settings.admin_link_rotated" | "settings.admin_link_off" => {
+            ("Вход по секретной ссылке", "/admin/settings/admins")
+        }
         _ => return None,
     };
     place("settings", label, link)

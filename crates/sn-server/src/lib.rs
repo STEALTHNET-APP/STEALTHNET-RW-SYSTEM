@@ -1,3 +1,4 @@
+pub mod admin_gate;
 pub mod config;
 pub mod cookies;
 pub mod error;

@@ -1041,6 +1041,21 @@ pub const ACTIONS: &[ActionLabel] = &[
         "Вход администратора разблокирован",
         Area::Admins,
     ),
+    a(
+        "settings.admin_link_on",
+        "Админка закрыта секретной ссылкой",
+        Area::Admins,
+    ),
+    a(
+        "settings.admin_link_rotated",
+        "Ссылка на админку сменена",
+        Area::Admins,
+    ),
+    a(
+        "settings.admin_link_off",
+        "Вход в админку по ссылке выключен",
+        Area::Admins,
+    ),
     a("api_key.created", "Создан ключ API", Area::Keys),
     a("api_key.revoked", "Ключ API отозван", Area::Keys),
     a(
