@@ -1,5 +1,5 @@
 import type { Money } from '../../lib/format';
-import type { Client, Renewal, Subscription } from '../clients/types';
+import type { Client, Grace, Renewal, Subscription } from '../clients/types';
 
 export type Identity = {
   id: number;
@@ -66,6 +66,7 @@ export type SubscriptionDetails = {
   remna_reachable: boolean;
   remna_missing_at: string | null;
   renewal?: Renewal | null;
+  grace?: Grace | null;
 };
 
 export type Device = {

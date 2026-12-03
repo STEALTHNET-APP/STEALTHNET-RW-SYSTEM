@@ -1048,6 +1048,7 @@ fn single_lines(
     c: &BotContent,
     subscription: &Subscription,
     tariff: &str,
+    grace: Option<sn_services::grace::GraceView>,
     now: chrono::DateTime<chrono::Utc>,
     offset: chrono::FixedOffset,
 ) -> Vec<String> {
@@ -1073,6 +1074,13 @@ fn single_lines(
             &[("date", Text(&text::date(at, offset)))],
         )),
         None => {}
+    }
+    if let Some(grace) = grace.filter(|g| g.until > now) {
+        lines.push(ui::text(
+            c,
+            "menu.single_grace",
+            &[("date", Text(&text::date(grace.ended_at, offset)))],
+        ));
     }
     lines.push(
         match mirror.traffic_limit_bytes.filter(|limit| *limit > 0) {
@@ -1116,7 +1124,12 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
     let settings = services.settings();
     let now = services.now();
     let offset = settings.remna_offset();
-    let subscriptions = live(services.subscriptions().list_for_client(client.id).await?);
+    let views = services.subscriptions().list_for_client(client.id).await?;
+    let graces: Vec<_> = views
+        .iter()
+        .filter_map(|v| v.grace.map(|g| (v.subscription.id, g)))
+        .collect();
+    let subscriptions = live(views);
     let wants_name = ["menu.title", "menu.greeting"]
         .iter()
         .any(|key| c.content.template(key).contains("{name}"));
@@ -1136,7 +1149,11 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
         [] => lines.add(ui::text(c, "menu.no_subscription", &[])),
         [only] => {
             let tariff = tariff_name(services, only.tariff_id).await;
-            for line in single_lines(c, only, &tariff, now, offset) {
+            let grace = graces
+                .iter()
+                .find(|(id, _)| *id == only.id)
+                .map(|(_, g)| *g);
+            for line in single_lines(c, only, &tariff, grace, now, offset) {
                 lines.add(line);
             }
             if services.payments().balance_enabled() {

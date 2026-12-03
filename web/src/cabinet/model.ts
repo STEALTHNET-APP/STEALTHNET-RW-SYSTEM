@@ -1,6 +1,7 @@
-import type { Renewal, Subscription } from '../admin/clients/types';
+import type { Grace, Renewal, Subscription } from '../admin/clients/types';
 import { count, dateLong, days, NBSP, type Money } from '../lib/format';
 import { lang, t } from '../lib/i18n';
+import { graceOf } from './grace';
 import type { OfferPromotion, QuotePromotion } from '../lib/promo';
 import type { Currency } from '../lib/types';
 
@@ -27,6 +28,7 @@ export type SubscriptionView = {
   countries: string[];
   tariff: TariffBrief | null;
   renewal?: Renewal | null;
+  grace?: Grace | null;
 };
 
 export type ClientMe = {
@@ -344,6 +346,10 @@ export function explanation(view: SubscriptionView | null, blocked: boolean): st
   }
   if (view.status === 'expired') {
     return t('VPN не работает, пока подписка не продлена. После оплаты обновите подписку в приложении — ссылка останется прежней.');
+  }
+  const grace = graceOf(view);
+  if (grace) {
+    return t('Срок подписки закончился {date}, VPN работает в дни отсрочки. Продлите подписку: дни отсрочки войдут в новый срок.', { date: dateLong(grace.ended_at, false) });
   }
   return null;
 }

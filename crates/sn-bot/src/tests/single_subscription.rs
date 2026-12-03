@@ -472,3 +472,50 @@ fn без_имени_в_remnawave_подписки_одного_тарифа_н�
         ["Подписка 1", "Подписка 2", "Премиум"]
     );
 }
+
+#[tokio::test]
+async fn меню_и_экран_подписки_показывают_отсрочку() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    let standard = tariff_in(&db, "Обычный", "Базовый").await;
+    handle_update(&ctx, text_update(1, 706, "/start")).await;
+    let client = client_of(&services, 706).await.unwrap();
+    let ended = Utc::now() - Duration::hours(20);
+    let until = ended + Duration::days(3);
+    let id = give_mirror(&db, client.id, &standard, 82, detailed(until)).await;
+    sqlx::query(
+        "INSERT INTO subscription_grace (subscription_id, expired_at, grace_until, days, status, granted_at) \
+         VALUES ($1, $2, $3, 3, 'granted', now())",
+    )
+    .bind(id.0)
+    .bind(ended)
+    .bind(until)
+    .execute(db.store.pool())
+    .await
+    .unwrap();
+    let offset = services.settings().remna_offset();
+    let line = format!(
+        "Отсрочка: срок закончился {}. Продлите подписку, дни отсрочки войдут в новый срок",
+        crate::text::date(ended, offset)
+    );
+    handle_update(&ctx, callback_update(2, 706, "m")).await;
+    let menu = last_text(&server).await;
+    assert!(menu.contains(&line), "{line:?} нет в меню:\n{menu}");
+    handle_update(&ctx, callback_update(3, 706, &format!("sub:{}", id.0))).await;
+    let screen = last_text(&server).await;
+    assert!(
+        screen.contains(&line),
+        "{line:?} нет на экране подписки:\n{screen}"
+    );
+
+    sqlx::query("UPDATE subscription_grace SET status = 'settled' WHERE subscription_id = $1")
+        .bind(id.0)
+        .execute(db.store.pool())
+        .await
+        .unwrap();
+    handle_update(&ctx, callback_update(4, 706, "m")).await;
+    let menu = last_text(&server).await;
+    assert!(!menu.contains("Отсрочка"), "{menu}");
+    db.cleanup().await;
+}

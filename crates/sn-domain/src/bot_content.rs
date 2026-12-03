@@ -680,6 +680,13 @@ pub static CATALOG: &[Entry] = &[
         "Закончилась {date}",
         &[DATE],
     ),
+    text(
+        "menu.single_grace",
+        Menu,
+        "Одна подписка: идёт отсрочка",
+        "Отсрочка: срок закончился {date}. Продлите подписку, дни отсрочки войдут в новый срок",
+        &[DATE],
+    ),
     line(
         "menu.single_traffic",
         Menu,
@@ -910,6 +917,13 @@ pub static CATALOG: &[Entry] = &[
         Subscription,
         "Срок закончился",
         "Закончилась {date}",
+        &[DATE],
+    ),
+    text(
+        "sub.grace",
+        Subscription,
+        "Идёт отсрочка",
+        "Отсрочка: срок закончился {date}. Продлите подписку, дни отсрочки войдут в новый срок",
         &[DATE],
     ),
     line(

@@ -9,6 +9,9 @@ pub fn default(key: &str) -> Option<&'static str> {
         "menu.single" => "\n<b>{tariff}</b> · {status}",
         "menu.single_until" => "Until {date}, {days} left",
         "menu.single_ended" => "Ended {date}",
+        "menu.single_grace" => {
+            "Grace period: the term ended {date}. Renew the subscription, the grace days count toward the new term"
+        }
         "menu.single_traffic" => "Traffic: {used} of {limit}",
         "menu.single_traffic_unlimited" => "Traffic: unlimited",
         "menu.single_devices" => "Devices: {count} of {limit}",
@@ -48,6 +51,9 @@ pub fn default(key: &str) -> Option<&'static str> {
         "sub.title" => "<b>{tariff}</b> · {status}",
         "sub.until" => "Until {date}, {days} left",
         "sub.ended" => "Ended {date}",
+        "sub.grace" => {
+            "Grace period: the term ended {date}. Renew the subscription, the grace days count toward the new term"
+        }
         "sub.traffic" => "Traffic: {used} of {limit}{reset}",
         "sub.traffic_reset_date" => ", resets {date}",
         "sub.traffic_reset_payment" => ", resets on renewal",

@@ -15,6 +15,8 @@ export type Mirror = {
   last_node: string | null;
 };
 
+export type Grace = { ended_at: string; until: string; days: number };
+
 export type Renewal = {
   provider: string;
   title: string;

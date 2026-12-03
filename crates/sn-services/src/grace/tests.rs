@@ -170,6 +170,27 @@ async fn отсрочка_выдаётся_один_раз_за_окончани
     assert_eq!(grants.len(), 1);
     assert_eq!(grants[0].details["days"], json!(2));
     assert_eq!(grants[0].actor_kind, "system");
+    let view = kit
+        .services
+        .subscriptions()
+        .view(subscription.id, crate::Actor::Client(client_id), false)
+        .await
+        .unwrap();
+    assert_eq!(
+        view.grace,
+        Some(GraceView {
+            ended_at: ended,
+            until,
+            days: 2
+        })
+    );
+    let listed = kit
+        .services
+        .subscriptions()
+        .list_for_client(client_id)
+        .await
+        .unwrap();
+    assert_eq!(listed[0].grace, view.grace);
     let updates = kit.remna.calls_of("update_user").len();
 
     let autorenew = kit.services.autorenew();
@@ -403,6 +424,13 @@ async fn продление_в_отсрочке_и_после_неё_не_даё
         ended + Days::days(60),
         "отсрочка вычитается один раз"
     );
+    let view = kit
+        .services
+        .subscriptions()
+        .view(subscription.id, crate::Actor::Client(client_id), false)
+        .await
+        .unwrap();
+    assert_eq!(view.grace, None, "погашенная отсрочка не показывается");
 
     let (late_client, late) = lapsed(&kit, &tariff, 9_522).await;
     assert_eq!(autorenew.grant_grace(kit.services.now()).await.unwrap(), 1);

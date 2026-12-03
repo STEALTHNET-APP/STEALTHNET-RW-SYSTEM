@@ -5,6 +5,7 @@ import { BrandMark } from '../lib/brand';
 import { dateLong, money, plural } from '../lib/format';
 import { t } from '../lib/i18n';
 import { Icon, type IconName } from '../lib/icons';
+import { graceOf } from '../cabinet/grace';
 import { photoUrl, resetWhen, trafficMeter } from '../cabinet/model';
 import {
   audienceOf,
@@ -243,10 +244,12 @@ function Subscription({ block, extras }: { block: SubscriptionBlock; extras: Ext
         ? { text: reset !== 'no_reset' ? t('Трафик закончился, {when}', { when: resetWhen(reset, view.subscription).tail }) : t('Трафик закончился'), tone: 'warn' }
         : expired
           ? { text: t('Истекла'), tone: 'muted' }
-          : {
-              text: view.subscription.autorenew.enabled || view.renewal?.status === 'active' ? t('Активна, автопродление включено') : t('Активна'),
-              tone: 'ink2',
-            };
+          : graceOf(view)
+            ? { text: t('Отсрочка: продлите, чтобы VPN не отключился'), tone: 'warn' }
+            : {
+                text: view.subscription.autorenew.enabled || view.renewal?.status === 'active' ? t('Активна, автопродление включено') : t('Активна'),
+                tone: 'ink2',
+              };
 
   const main: Btn = !view
     ? { label: pick(block.empty?.button, lang, t(EMPTY_TEXTS.button)), icon: 'tag', target: { to: '/app/plans' } }

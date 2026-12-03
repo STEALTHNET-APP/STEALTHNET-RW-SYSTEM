@@ -15,6 +15,7 @@ import { ConnectSteps } from './ConnectSteps';
 import { DevicesCard } from './DevicesCard';
 import { PromoBox } from './PromoBox';
 import { SubSwitch, useSubDetail, useSubs } from './SubSwitch';
+import { graceOf, paidUntil } from './grace';
 import { explanation, heldBalance, periodTitle, statusWord, trafficLine, type Catalog, type Referral } from './model';
 import { loadTrial, NO_TRIAL, requestTrial, trialFacts, trialPlaces, trialTitle, type TrialCheck, type TrialOffer } from './trial';
 
@@ -234,7 +235,9 @@ export function SubscriptionPage() {
   const url = view?.subscription_url ?? null;
   const offer = view && catalog ? catalog.tariffs.find((t) => t.tariff.id === view.subscription.tariff_id) : null;
   const renewPeriod = offer?.periods.find((p) => p.period_id === view?.subscription.autorenew.period_id) ?? offer?.periods.find((p) => p.days === view?.subscription.period_days) ?? null;
-  const chargeDate = expire ? new Date(Date.parse(expire) - (site.autorenew_days_before ?? 1) * 86_400_000).toISOString() : null;
+  const chargeBase = paidUntil(view, expire);
+  const chargeDate = chargeBase ? new Date(Date.parse(chargeBase) - (site.autorenew_days_before ?? 1) * 86_400_000).toISOString() : null;
+  const lapsed = expired || graceOf(view) !== null;
   const renewPromo = renewPeriod?.promotion ?? null;
   const promoOver = renewPromo !== null && Math.max(Date.now(), chargeDate ? Date.parse(chargeDate) : 0) >= Date.parse(renewPromo.ends_at);
   const renewPrice: Money | null = renewPeriod ? (renewPromo && promoOver ? renewPromo.full_price : renewPeriod.price) : null;
@@ -266,16 +269,16 @@ export function SubscriptionPage() {
         ? t('На время блокировки не списываем')
         : t('Выключено')
       : !autoOn
-        ? expired
+        ? lapsed
           ? t('Выключено')
           : t('Выключено, напомним за 3 дня')
         : !canCharge
-          ? expired
+          ? lapsed
             ? t('Продлите подписку вручную')
             : chargeDate
               ? t('Напомним продлить {date}', { date: dateLong(chargeDate, false) })
               : t('Напомним продлить перед окончанием')
-          : expired
+          : lapsed
             ? balanceOff
               ? renewPrice
                 ? t('Спишем {amount} при следующей попытке', { amount: money(renewPrice) })

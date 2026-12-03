@@ -130,4 +130,5 @@ export const MINI: Record<string, string> = {
   'Далее': 'Next',
   'Далее · {amount}': 'Next · {amount}',
   'Изменить': 'Change',
+  'Отсрочка: продлите, чтобы VPN не отключился': 'Grace period: renew to keep the VPN on',
 };

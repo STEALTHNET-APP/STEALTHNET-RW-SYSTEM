@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../../lib/api';
 import { dateLong, days, daysLeft, money, NBSP, periodLabel, timeHM, traffic, trafficPair } from '../../lib/format';
 import { Icon } from '../../lib/icons';
-import type { Renewal, Subscription } from '../clients/types';
+import type { Grace, Renewal, Subscription } from '../clients/types';
 import { LimitsDialog, QrDialog } from './dialogs';
 import { historyWhen } from './history';
 import { devicesWord, nextReset, platformName, responseText } from './model';
@@ -79,6 +79,10 @@ export function renewalNote(renewal: Renewal): string {
       return [renewal.ended_at ? `отменено ${dateLong(renewal.ended_at)}${who ? ` ${who}` : ''}` : null, since].filter(Boolean).join(' · ');
     }
   }
+}
+
+export function graceLine(grace: Grace, now: number): string {
+  return Date.parse(grace.until) > now ? `${days(grace.days)}, до ${dateLong(grace.until, true)}` : `${days(grace.days)}, закончилась ${dateLong(grace.until)}`;
 }
 
 function failText(err: unknown, fallback: string): string {
@@ -350,6 +354,15 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
             <span className="muted">Устройства</span>
             <span className="cc-fact-v">{devicesText}</span>
           </div>
+          {details?.grace ? (
+            <div className="cc-fact">
+              <span className="muted">Отсрочка</span>
+              <span className="cc-fact-v cc-renewal">
+                <span>{graceLine(details.grace, now)}</span>
+                <span className="muted cc-renewal-note">срок закончился {dateLong(details.grace.ended_at)}, дни отсрочки войдут в следующее продление</span>
+              </span>
+            </div>
+          ) : null}
           {renewal ? (
             <div className="cc-fact">
               <span className="muted">Автопродление</span>

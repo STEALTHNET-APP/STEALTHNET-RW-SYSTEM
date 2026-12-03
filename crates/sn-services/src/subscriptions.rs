@@ -99,6 +99,7 @@ pub struct SubscriptionView {
     pub countries: Vec<String>,
     pub tariff: Option<crate::clients::TariffBrief>,
     pub renewal: Option<crate::renewals::RenewalView>,
+    pub grace: Option<crate::grace::GraceView>,
 }
 
 async fn tariff_brief(
@@ -548,6 +549,12 @@ impl<'a> SubscriptionOps<'a> {
             .renewals()
             .view_in(&mut conn, subscription.id)
             .await?;
+        let grace = crate::grace::view_at(
+            &mut conn,
+            subscription.id,
+            user.map(|u| u.expire_at).or(subscription.mirror.expire_at),
+        )
+        .await?;
         Ok(SubscriptionView {
             status: admin_status(Some(&subscription), client.is_blocked(), now),
             progress: period_progress(&subscription, now),
@@ -557,6 +564,7 @@ impl<'a> SubscriptionOps<'a> {
             countries,
             tariff,
             renewal,
+            grace,
             subscription,
         })
     }
@@ -595,6 +603,7 @@ impl<'a> SubscriptionOps<'a> {
                 .renewals()
                 .view_in(&mut conn, subscription.id)
                 .await?;
+            let grace = crate::grace::view_of(&mut conn, &subscription).await?;
             views.push(SubscriptionView {
                 status: admin_status(Some(&subscription), client.is_blocked(), now),
                 progress: period_progress(&subscription, now),
@@ -602,6 +611,7 @@ impl<'a> SubscriptionOps<'a> {
                 countries: Vec::new(),
                 tariff,
                 renewal,
+                grace,
                 subscription,
             });
         }

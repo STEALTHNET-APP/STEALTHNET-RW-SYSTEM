@@ -351,4 +351,5 @@ export const CABINET2: Record<string, string> = {
   'Код доступа': 'Access code',
   'Есть код доступа вида SN-…?': 'Have an access code like SN-…?',
   'Войти по коду': 'Sign in with the code',
+  'Срок подписки закончился {date}, VPN работает в дни отсрочки. Продлите подписку: дни отсрочки войдут в новый срок.': 'Your subscription term ended on {date}, the VPN is running on grace days. Renew the subscription: the grace days count toward the new term.',
 };

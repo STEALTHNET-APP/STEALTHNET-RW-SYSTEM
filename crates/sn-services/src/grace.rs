@@ -4,6 +4,7 @@ use crate::remna_sync::store_user;
 use crate::services::Services;
 use crate::subscriptions::with_subscription_lock;
 use chrono::{DateTime, Duration, Utc};
+use serde::Serialize;
 use sn_domain::ids::{OrderId, SubscriptionId};
 use sn_domain::jobs::JobPayload;
 use sn_domain::plan::Lapse;
@@ -23,6 +24,13 @@ const BATCH: i64 = 200;
 const RUN_LIMIT: usize = 2_000;
 const ROW: &str = "id, subscription_id, expired_at, grace_until, days";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct GraceView {
+    pub ended_at: DateTime<Utc>,
+    pub until: DateTime<Utc>,
+    pub days: i32,
+}
+
 #[derive(Debug, Clone, sqlx::FromRow)]
 struct Row {
     id: i64,
@@ -38,6 +46,37 @@ fn same(a: DateTime<Utc>, b: DateTime<Utc>) -> bool {
 
 fn lapse_of((ended_at, until): (DateTime<Utc>, DateTime<Utc>)) -> Lapse {
     Lapse { ended_at, until }
+}
+
+pub(crate) async fn view_of(
+    db: &mut impl Db,
+    subscription: &Subscription,
+) -> ServiceResult<Option<GraceView>> {
+    view_at(db, subscription.id, subscription.mirror.expire_at).await
+}
+
+pub(crate) async fn view_at(
+    db: &mut impl Db,
+    subscription: SubscriptionId,
+    expire_at: Option<DateTime<Utc>>,
+) -> ServiceResult<Option<GraceView>> {
+    let Some(expire_at) = expire_at else {
+        return Ok(None);
+    };
+    let row: Option<(DateTime<Utc>, DateTime<Utc>, i32)> = sqlx::query_as(
+        "SELECT expired_at, grace_until, days FROM subscription_grace \
+         WHERE subscription_id = $1 AND status = 'granted' ORDER BY expired_at DESC LIMIT 1",
+    )
+    .bind(subscription.0)
+    .fetch_optional(db.conn())
+    .await?;
+    Ok(row
+        .filter(|(_, until, _)| same(*until, expire_at))
+        .map(|(ended_at, until, days)| GraceView {
+            ended_at,
+            until,
+            days,
+        }))
 }
 
 pub(crate) async fn open(
