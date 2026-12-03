@@ -1,6 +1,8 @@
+use crate::money::{Currency, Money};
 use serde::{Deserialize, Serialize};
 
 pub const REMIND_DAYS: (u32, u32) = (1, 90);
+pub const BONUS_LIMIT: i64 = 100_000;
 pub const LINK_MAX: usize = 200;
 pub const CHAT_MAX: usize = 64;
 pub const TITLE_MAX: usize = 128;
@@ -38,6 +40,8 @@ pub struct ChannelSettings {
     pub link: Option<String>,
     #[serde(default = "ChannelSettings::default_remind")]
     pub remind_days: u32,
+    #[serde(default)]
+    pub bonus: Option<Money>,
 }
 
 impl Default for ChannelSettings {
@@ -49,6 +53,7 @@ impl Default for ChannelSettings {
             username: None,
             link: None,
             remind_days: Self::default_remind(),
+            bonus: None,
         }
     }
 }
@@ -95,6 +100,11 @@ impl ChannelSettings {
 
     pub fn remind_valid(&self) -> bool {
         (REMIND_DAYS.0..=REMIND_DAYS.1).contains(&self.remind_days)
+    }
+
+    pub fn bonus_in(&self, currency: Currency) -> Option<Money> {
+        self.bonus
+            .filter(|bonus| self.enabled() && bonus.currency == currency && bonus.minor > 0)
     }
 }
 
@@ -329,6 +339,31 @@ mod tests {
             ..ChannelSettings::default()
         };
         assert!(!wrong.remind_valid());
+    }
+
+    #[test]
+    fn бонус_действует_только_при_включённом_канале_и_своей_валюте() {
+        let mut settings = ChannelSettings {
+            mode: ChannelMode::Suggest,
+            chat_id: Some(-1001),
+            username: Some("news".into()),
+            bonus: Some(Money::new(5_000, Currency::Rub)),
+            ..ChannelSettings::default()
+        };
+        assert_eq!(
+            settings.bonus_in(Currency::Rub),
+            Some(Money::new(5_000, Currency::Rub))
+        );
+        assert_eq!(settings.bonus_in(Currency::Usd), None);
+        settings.mode = ChannelMode::Require;
+        assert!(settings.bonus_in(Currency::Rub).is_some());
+        settings.mode = ChannelMode::Off;
+        assert_eq!(settings.bonus_in(Currency::Rub), None);
+        settings.mode = ChannelMode::Suggest;
+        settings.bonus = Some(Money::new(0, Currency::Rub));
+        assert_eq!(settings.bonus_in(Currency::Rub), None);
+        settings.bonus = None;
+        assert_eq!(settings.bonus_in(Currency::Rub), None);
     }
 
     #[test]

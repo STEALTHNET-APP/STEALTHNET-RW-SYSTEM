@@ -41,7 +41,7 @@ export type Site = {
   miniapp?: unknown;
   cabinet?: { css?: string | null } | null;
   maintenance?: Maintenance | null;
-  channel?: { name: string; url: string } | null;
+  channel?: { name: string; url: string; bonus?: { minor: number; currency: Currency } | null } | null;
 };
 
 export type Maintenance = { message: { ru: string; en: string }; until: string | null };

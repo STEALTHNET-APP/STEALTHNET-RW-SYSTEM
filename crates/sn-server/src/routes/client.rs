@@ -514,6 +514,15 @@ async fn me(
     } else {
         None
     };
+    let channel_bonus = if client.0.full_access {
+        state
+            .services
+            .channel_bonus()
+            .offer(&card.client, &card.identities)
+            .await?
+    } else {
+        None
+    };
     let has_password = state
         .services
         .auth()
@@ -573,6 +582,7 @@ async fn me(
         "email_change": email_change,
         "email_unconfirmed": email_unconfirmed && state.services.mail().available(),
         "email_reminder": email_reminder,
+        "channel_bonus": channel_bonus,
         "has_password": has_password,
         "must_change_password": must_change_password,
         "must_link_login": must_link_login,

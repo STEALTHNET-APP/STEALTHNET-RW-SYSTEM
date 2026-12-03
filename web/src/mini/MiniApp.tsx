@@ -6,6 +6,7 @@ import { applyLang, guessLang, likelyLang, otherLang, rememberLang, siteLangs, t
 import { Icon } from '../lib/icons';
 import { styleFile, useOwnStyles } from '../lib/ownStyles';
 import { maintenanceOf, maintenanceText, untilText, useMaintenanceWatch } from '../lib/maintenance';
+import { moneyExact } from '../lib/format';
 import { DEFAULT_SITE, useSite } from '../lib/site';
 import { supportTickets } from '../lib/support';
 import { useSupportUnread } from '../lib/supportUnread';
@@ -109,6 +110,19 @@ type State =
   | { kind: 'in'; me: ClientMe };
 
 const CHANNEL_REQUIRED = 'channel.required';
+
+function gateText(channel: Site['channel']): string {
+  if (!channel?.name) {
+    return t('Чтобы пользоваться приложением, подпишитесь на наш канал. Потом вернитесь сюда и нажмите «Проверить подписку».');
+  }
+  if (channel.bonus) {
+    return t('Чтобы пользоваться приложением, подпишитесь на наш канал «{name}». За подписку начисляем {amount} на баланс, один раз на аккаунт. Потом вернитесь сюда и нажмите «Проверить подписку».', {
+      name: channel.name,
+      amount: moneyExact(channel.bonus),
+    });
+  }
+  return t('Чтобы пользоваться приложением, подпишитесь на наш канал «{name}». Потом вернитесь сюда и нажмите «Проверить подписку».', { name: channel.name });
+}
 
 export function MiniApp() {
   const loadedSite = useSite();
@@ -336,11 +350,7 @@ export function MiniApp() {
     const channel = site.channel ?? null;
     const bot = site.bot_username?.replace(/^@/, '');
     const support = site.support_url ?? (bot ? `https://t.me/${bot}?start=support` : null);
-    const text = state.again
-      ? t('Подписка пока не видна. Подпишитесь на канал и нажмите «Проверить подписку» ещё раз.')
-      : channel?.name
-        ? t('Чтобы пользоваться приложением, подпишитесь на наш канал «{name}». Потом вернитесь сюда и нажмите «Проверить подписку».', { name: channel.name })
-        : t('Чтобы пользоваться приложением, подпишитесь на наш канал. Потом вернитесь сюда и нажмите «Проверить подписку».');
+    const text = state.again ? t('Подписка пока не видна. Подпишитесь на канал и нажмите «Проверить подписку» ещё раз.') : gateText(channel);
     return (
       <div className="mn mn-solo mn-maint">
         <BrandMark name={site.brand_name} logo={site.logo_url} className="mn-logo" />

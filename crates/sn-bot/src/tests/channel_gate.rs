@@ -113,12 +113,17 @@ async fn channel_setup() -> Option<(TestDb, Services, MockServer, BotCtx, Member
 }
 
 async fn channel(services: &Services, admin: AdminId, mode: ChannelMode) {
+    channel_bonus(services, admin, mode, None).await;
+}
+
+async fn channel_bonus(services: &Services, admin: AdminId, mode: ChannelMode, bonus: Option<i64>) {
     let update = BotUpdate {
         channel: Some(ChannelUpdate {
             mode,
             chat: Some("@service_news".into()),
             link: None,
             remind_days: Some(7),
+            bonus_minor: bonus,
         }),
         ..BotUpdate::default()
     };
@@ -498,5 +503,200 @@ async fn без_прав_в_канале_бот_пропускает_всех_и
     assert_eq!(view.channel.problem, None);
     handle_update(&ctx, text_update(2, 806, "/start")).await;
     assert!(last_text(&server).await.contains(GATE));
+    db.cleanup().await;
+}
+
+const REWARD: i64 = 5_000;
+
+async fn rubles(services: &Services) {
+    {
+        let mut conn = services.store().conn().await.unwrap();
+        conn.settings()
+            .set(sn_domain::settings::keys::CURRENCY, &json!("RUB"), None)
+            .await
+            .unwrap();
+    }
+    services.reload().await.unwrap();
+}
+
+fn reward() -> String {
+    sn_domain::format::money_exact(sn_domain::money::Money::new(
+        REWARD,
+        sn_domain::money::Currency::Rub,
+    ))
+}
+
+async fn rewards(db: &TestDb, client: ClientId) -> Vec<(i64, String)> {
+    let mut conn = db.store.conn().await.unwrap();
+    sqlx::query_as(
+        "SELECT delta_minor, idempotency_key FROM balance_entries \
+         WHERE client_id = $1 AND kind = 'channel_bonus' ORDER BY id",
+    )
+    .bind(client.0)
+    .fetch_all(conn.conn())
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn бонус_из_напоминания_начисляется_по_кнопке_один_раз() {
+    let Some((db, services, server, ctx, members, admin)) = channel_setup().await else {
+        return;
+    };
+    rubles(&services).await;
+    channel_bonus(&services, admin, ChannelMode::Suggest, Some(REWARD)).await;
+    handle_update(&ctx, text_update(1, 811, "/start")).await;
+    let text = last_text(&server).await;
+    assert_eq!(
+        text,
+        format!(
+            "{SUGGEST}\n\nЗа подписку начислим <b>{}</b> на баланс — подпишитесь и нажмите «Получить {}».",
+            reward(),
+            reward()
+        )
+    );
+    assert_eq!(
+        last_labels(&server).await,
+        vec![
+            "Подписаться на канал".to_string(),
+            format!("Получить {}", reward())
+        ]
+    );
+    assert_eq!(last_buttons(&server).await, vec![crate::channel::BONUS]);
+    let client = client_of(&services, 811).await.unwrap();
+
+    handle_update(&ctx, callback_update(2, 811, crate::channel::BONUS)).await;
+    assert_eq!(
+        alerts(&server).await,
+        vec![format!(
+            "Подписка пока не видна. Подпишитесь на канал и нажмите «Получить {}» ещё раз.",
+            reward()
+        )]
+    );
+    assert!(rewards(&db, client.id).await.is_empty());
+
+    members.status(811, "member");
+    handle_update(&ctx, callback_update(3, 811, crate::channel::BONUS)).await;
+    assert_eq!(alerts(&server).await.len(), 1);
+    assert_eq!(
+        last_text(&server).await,
+        format!(
+            "Подписка на канал «Новости сервиса» подтверждена, на баланс начислено <b>{}</b>.",
+            reward()
+        )
+    );
+    assert_eq!(last_buttons(&server).await, vec!["bal"]);
+    assert_eq!(
+        rewards(&db, client.id).await,
+        vec![(REWARD, format!("channel_bonus:client:{}", client.id.0))]
+    );
+
+    handle_update(&ctx, callback_update(4, 811, crate::channel::BONUS)).await;
+    assert_eq!(
+        alerts(&server).await.last().map(String::as_str),
+        Some("Бонус за подписку уже начислен.")
+    );
+    handle_update(&ctx, text_update(5, 811, "/start")).await;
+    assert!(last_text(&server).await.contains(MENU));
+    assert_eq!(rewards(&db, client.id).await.len(), 1);
+    {
+        let mut conn = db.store.conn().await.unwrap();
+        let jobs: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM jobs WHERE payload ->> 'template' = 'channel_bonus'",
+        )
+        .fetch_one(conn.conn())
+        .await
+        .unwrap();
+        assert_eq!(jobs, 0, "в боте сумма уже в ответе, уведомление не нужно");
+    }
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn требование_с_бонусом_начисляет_после_проверки_подписки() {
+    let Some((db, services, server, ctx, members, admin)) = channel_setup().await else {
+        return;
+    };
+    rubles(&services).await;
+    channel_bonus(&services, admin, ChannelMode::Require, Some(REWARD)).await;
+    handle_update(&ctx, text_update(1, 812, "/start")).await;
+    let text = last_text(&server).await;
+    assert!(
+        text.contains(&format!(
+            "«Новости сервиса». За подписку начислим <b>{}</b> на баланс.",
+            reward()
+        )),
+        "{text}"
+    );
+    let client = client_of(&services, 812).await.unwrap();
+    members.status(812, "member");
+    let before = sent(&server).await.len();
+    handle_update(&ctx, callback_update(2, 812, CHECK)).await;
+    let messages = sent(&server).await;
+    assert_eq!(messages.len(), before + 2, "меню и сообщение о бонусе");
+    assert!(
+        messages[before]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(MENU)
+    );
+    assert_eq!(
+        messages[before + 1]["text"],
+        format!(
+            "Подписка на канал «Новости сервиса» подтверждена, на баланс начислено <b>{}</b>.",
+            reward()
+        )
+    );
+    assert_eq!(rewards(&db, client.id).await.len(), 1);
+    let before = sent(&server).await.len();
+    handle_update(&ctx, text_update(3, 812, "/start")).await;
+    assert_eq!(
+        sent(&server).await.len(),
+        before + 1,
+        "второй раз бонуса нет"
+    );
+    assert_eq!(rewards(&db, client.id).await.len(), 1);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn подписчику_бонус_начисляется_при_старте_а_без_суммы_ничего_не_меняется() {
+    let Some((db, services, server, ctx, members, admin)) = channel_setup().await else {
+        return;
+    };
+    rubles(&services).await;
+    channel(&services, admin, ChannelMode::Suggest).await;
+    members.status(813, "member");
+    let before = sent(&server).await.len();
+    handle_update(&ctx, text_update(1, 813, "/start")).await;
+    assert_eq!(
+        sent(&server).await.len(),
+        before + 1,
+        "без суммы только меню"
+    );
+    let client = client_of(&services, 813).await.unwrap();
+    assert!(rewards(&db, client.id).await.is_empty());
+
+    channel_bonus(&services, admin, ChannelMode::Suggest, Some(REWARD)).await;
+    handle_update(&ctx, text_update(2, 813, "/start")).await;
+    assert_eq!(
+        last_text(&server).await,
+        format!(
+            "Подписка на канал «Новости сервиса» подтверждена, на баланс начислено <b>{}</b>.",
+            reward()
+        )
+    );
+    assert_eq!(rewards(&db, client.id).await.len(), 1);
+
+    channel_bonus(&services, admin, ChannelMode::Off, Some(REWARD)).await;
+    members.status(814, "member");
+    let before = sent(&server).await.len();
+    handle_update(&ctx, text_update(3, 814, "/start")).await;
+    assert_eq!(sent(&server).await.len(), before + 1);
+    let other = client_of(&services, 814).await.unwrap();
+    assert!(
+        rewards(&db, other.id).await.is_empty(),
+        "при выключенной подписке бонуса нет"
+    );
     db.cleanup().await;
 }

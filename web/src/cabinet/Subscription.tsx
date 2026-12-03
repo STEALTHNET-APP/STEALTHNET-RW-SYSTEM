@@ -13,6 +13,7 @@ import { supportLink, supportTickets } from '../lib/support';
 import { Card, useCabinet } from './CabinetApp';
 import { ConnectSteps } from './ConnectSteps';
 import { DevicesCard } from './DevicesCard';
+import { ChannelBonusBlock } from './ChannelBonus';
 import { EmailReminderBlock } from './EmailReminder';
 import { PromoBox } from './PromoBox';
 import { SubSwitch, useSubDetail, useSubs } from './SubSwitch';
@@ -586,6 +587,7 @@ export function SubscriptionPage() {
         {errorLine}
         {subCard}
         <EmailReminderBlock />
+        <ChannelBonusBlock />
         {connectCard}
         {devicesCard}
         {view ? (
@@ -613,6 +615,7 @@ export function SubscriptionPage() {
       </div>
       <div className="cb-col right">
         <EmailReminderBlock />
+        <ChannelBonusBlock />
         {showBalance || view ? (
           <Card className="cb-balance-card" label={showBalance ? t('Баланс') : t('Автопродление')}>
             {showBalance ? (

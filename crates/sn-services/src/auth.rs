@@ -1081,6 +1081,13 @@ impl<'a> Auth<'a> {
                 "Подпишитесь на наш канал, чтобы пользоваться приложением.",
             ));
         }
+        if let Err(err) = services
+            .channel_bonus()
+            .welcome(client.id, data.user.id, ClientChannel::Miniapp)
+            .await
+        {
+            tracing::warn!(error = %err, "бонус за подписку на канал при входе в мини-приложение не начислен");
+        }
         let login = self
             .client_session_via(
                 client.id,

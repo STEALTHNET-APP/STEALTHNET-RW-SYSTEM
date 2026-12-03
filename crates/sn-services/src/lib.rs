@@ -18,6 +18,7 @@ pub mod bot_webhook;
 pub mod branding;
 pub mod cabinet;
 pub mod channel;
+pub mod channel_bonus;
 pub mod checkout;
 pub mod clients;
 pub mod clock;

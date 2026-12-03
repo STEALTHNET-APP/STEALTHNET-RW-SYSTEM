@@ -212,6 +212,12 @@ fn cases() -> Vec<Case> {
             Some("/topup"),
         ),
         case(
+            templates::CHANNEL_BONUS,
+            json!({"amount": {"minor": 5000, "currency": "RUB"}}),
+            "bal",
+            Some("/topup"),
+        ),
+        case(
             templates::AUTORENEW_FAILED,
             json!({"missing": "50 ₽"}),
             "bal",

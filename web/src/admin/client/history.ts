@@ -272,7 +272,7 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
           if (kind === 'referral_transfer_out' || kind === 'referral_transfer_in') {
             return { ...base, what: 'Перевод на основной баланс', note: 'С реферального баланса', sum: delta ? money({ ...delta, minor: Math.abs(delta.minor) }) : '' };
           }
-          const exact = kind.startsWith('topup_bonus') || kind === 'email_bonus';
+          const exact = kind.startsWith('topup_bonus') || kind === 'email_bonus' || kind === 'channel_bonus';
           const sum = delta ? `${plus ? '+' : ''}${exact ? moneyExact(delta) : money(delta)}` : '';
           const what =
             kind === 'admin_adjust'
@@ -289,7 +289,9 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
                       ? 'Бонус за пополнение снят'
                       : kind === 'email_bonus'
                         ? 'Бонус за привязку почты'
-                        : 'Изменение баланса';
+                        : kind === 'channel_bonus'
+                          ? 'Бонус за подписку на канал'
+                          : 'Изменение баланса';
           return { ...base, what, note: event.wallet === 'referral' ? 'Реферальный баланс' : '', sum };
         }
         default:
@@ -451,6 +453,10 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
         case 'client.message': {
           const text = str(details.text);
           return { ...base, what: 'Отправлено сообщение в бот', note: text ? `${actor}: «${cut(text, 70)}»` : actor, sum: '' };
+        }
+        case 'client.channel_bonus': {
+          const chat = str(details.chat);
+          return { ...base, what: chat ? `Подтверждена подписка на канал ${chat}` : 'Подтверждена подписка на канал', note: actor, sum: '' };
         }
         default:
           return { ...base, what: AUDIT_TEXT[item.action] ?? `Действие: ${item.action}`, note: actor, sum: '' };

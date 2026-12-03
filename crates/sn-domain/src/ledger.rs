@@ -50,6 +50,7 @@ pub enum LedgerKind {
     ReferralTransferOut,
     ReferralTransferIn,
     EmailBonus,
+    ChannelBonus,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,7 +61,7 @@ pub enum Direction {
 }
 
 impl LedgerKind {
-    pub const ALL: [LedgerKind; 19] = [
+    pub const ALL: [LedgerKind; 20] = [
         LedgerKind::TopUp,
         LedgerKind::Purchase,
         LedgerKind::AutoRenew,
@@ -80,6 +81,7 @@ impl LedgerKind {
         LedgerKind::ReferralTransferOut,
         LedgerKind::ReferralTransferIn,
         LedgerKind::EmailBonus,
+        LedgerKind::ChannelBonus,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -103,6 +105,7 @@ impl LedgerKind {
             LedgerKind::ReferralTransferOut => "referral_transfer_out",
             LedgerKind::ReferralTransferIn => "referral_transfer_in",
             LedgerKind::EmailBonus => "email_bonus",
+            LedgerKind::ChannelBonus => "channel_bonus",
         }
     }
 
@@ -123,7 +126,8 @@ impl LedgerKind {
             | LedgerKind::RefundRelease
             | LedgerKind::TopupBonus
             | LedgerKind::ReferralTransferIn
-            | LedgerKind::EmailBonus => Direction::Credit,
+            | LedgerKind::EmailBonus
+            | LedgerKind::ChannelBonus => Direction::Credit,
             LedgerKind::Purchase
             | LedgerKind::AutoRenew
             | LedgerKind::ReferralReversal
@@ -153,7 +157,8 @@ impl LedgerKind {
             | LedgerKind::TopupBonus
             | LedgerKind::TopupBonusReversal
             | LedgerKind::ReferralTransferIn
-            | LedgerKind::EmailBonus => matches!(wallet, Wallet::Main),
+            | LedgerKind::EmailBonus
+            | LedgerKind::ChannelBonus => matches!(wallet, Wallet::Main),
             LedgerKind::Contest
             | LedgerKind::Roulette
             | LedgerKind::AdminAdjust
@@ -348,6 +353,16 @@ mod tests {
         assert!(entry(kind, Wallet::Referral, 5_000).validate().is_err());
         assert_eq!(kind.as_str(), "email_bonus");
         assert_eq!(LedgerKind::parse("email_bonus").unwrap(), kind);
+    }
+
+    #[test]
+    fn бонус_за_подписку_на_канал_только_зачисляется_на_основной_кошелёк() {
+        let kind = LedgerKind::ChannelBonus;
+        assert!(entry(kind, Wallet::Main, 5_000).validate().is_ok());
+        assert!(entry(kind, Wallet::Main, -5_000).validate().is_err());
+        assert!(entry(kind, Wallet::Referral, 5_000).validate().is_err());
+        assert_eq!(kind.as_str(), "channel_bonus");
+        assert_eq!(LedgerKind::parse("channel_bonus").unwrap(), kind);
     }
 
     #[test]

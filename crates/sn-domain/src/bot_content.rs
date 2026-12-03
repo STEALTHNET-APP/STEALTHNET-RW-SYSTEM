@@ -403,6 +403,10 @@ const EMAIL_BONUS: Var = Var {
     name: "bonus",
     hint: "бонус за привязку почты",
 };
+const CHANNEL_BONUS: Var = Var {
+    name: "bonus",
+    hint: "бонус за подписку на канал",
+};
 const PRICE: Var = Var {
     name: "price",
     hint: "цена",
@@ -3383,6 +3387,62 @@ pub static CATALOG: &[Entry] = &[
         "Поддержка",
     ),
     text(
+        "channel.gate_bonus",
+        Channel,
+        "Просьба подписаться, с бонусом",
+        "Чтобы пользоваться ботом, подпишитесь на наш канал «{channel}». За подписку начислим <b>{bonus}</b> на баланс.\n\nПотом вернитесь сюда и нажмите «Проверить подписку».",
+        &[CHANNEL, CHANNEL_BONUS],
+    ),
+    text(
+        "channel.suggest_bonus",
+        Channel,
+        "Напоминание о канале, с бонусом",
+        "Подпишитесь на наш канал «{channel}»: там новости сервиса и акции.\n\nЗа подписку начислим <b>{bonus}</b> на баланс — подпишитесь и нажмите «Получить {bonus}».",
+        &[CHANNEL, CHANNEL_BONUS],
+    ),
+    button(
+        "channel.btn.bonus",
+        Channel,
+        "Кнопка «Получить бонус»",
+        "Получить {bonus}",
+        &[CHANNEL_BONUS],
+    ),
+    text(
+        "channel.bonus_done",
+        Channel,
+        "Бонус за подписку начислен",
+        "Подписка на канал «{channel}» подтверждена, на баланс начислено <b>{bonus}</b>.",
+        &[CHANNEL, CHANNEL_BONUS],
+    ),
+    text(
+        "channel.bonus_not_yet",
+        Channel,
+        "Бонус: подписка ещё не видна (всплывающее окно)",
+        "Подписка пока не видна. Подпишитесь на канал и нажмите «Получить {bonus}» ещё раз.",
+        &[CHANNEL_BONUS],
+    ),
+    text(
+        "channel.bonus_unknown",
+        Channel,
+        "Бонус: подписку не удалось проверить (всплывающее окно)",
+        "Сейчас не получается проверить подписку. Попробуйте ещё раз через несколько минут.",
+        &[],
+    ),
+    text(
+        "channel.bonus_taken",
+        Channel,
+        "Бонус уже начислен (всплывающее окно)",
+        "Бонус за подписку уже начислен.",
+        &[],
+    ),
+    text(
+        "channel.bonus_off",
+        Channel,
+        "Бонус больше не начисляется (всплывающее окно)",
+        "Бонус за подписку сейчас не начисляется.",
+        &[],
+    ),
+    text(
         "notify.payment_paid",
         Notify,
         "Оплата получена",
@@ -3764,6 +3824,13 @@ pub static CATALOG: &[Entry] = &[
         Notify,
         "Бонус за привязку почты",
         "За привязку почты на баланс начислено {amount}.",
+        &[AMOUNT],
+    ),
+    text(
+        "notify.channel_bonus",
+        Notify,
+        "Бонус за подписку на канал",
+        "За подписку на канал на баланс начислено {amount}.",
         &[AMOUNT],
     ),
     text(

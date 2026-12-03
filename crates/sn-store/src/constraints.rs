@@ -80,6 +80,8 @@ pub const UNIQUE_FIELDS: &[(&str, Option<&str>)] = &[
     ("subscription_grace_lapse_key", None),
     ("email_bonuses_client_key", None),
     ("email_bonuses_address_key", None),
+    ("channel_bonuses_client_key", None),
+    ("channel_bonuses_telegram_key", None),
 ];
 
 pub fn field_for(constraint: &str) -> Option<&'static str> {

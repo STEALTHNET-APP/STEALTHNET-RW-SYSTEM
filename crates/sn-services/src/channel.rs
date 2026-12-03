@@ -6,10 +6,12 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sn_domain::channel::{
-    ChannelMode, ChannelSettings, ChatProblem, ChatRef, REMIND_DAYS, clean_link, clean_title,
-    username_valid,
+    BONUS_LIMIT, ChannelMode, ChannelSettings, ChatProblem, ChatRef, REMIND_DAYS, clean_link,
+    clean_title, username_valid,
 };
+use sn_domain::format;
 use sn_domain::ids::{AdminId, ClientId};
+use sn_domain::money::{Currency, Money};
 use sn_domain::settings::keys;
 use sn_store::{Db, KnownMember};
 
@@ -77,6 +79,9 @@ pub struct ChannelView {
     pub member_hours: i64,
     pub remind_min: u32,
     pub remind_max: u32,
+    pub bonus: Option<Money>,
+    pub currency: Currency,
+    pub bonus_given: crate::channel_bonus::BonusGiven,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -89,6 +94,8 @@ pub struct ChannelUpdate {
     pub link: Option<String>,
     #[serde(default)]
     pub remind_days: Option<u32>,
+    #[serde(default)]
+    pub bonus_minor: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,7 +194,7 @@ pub fn reason(err: &TgError) -> String {
     }
 }
 
-fn fresh_member(known: &KnownMember) -> bool {
+pub(crate) fn fresh_member(known: &KnownMember) -> bool {
     known.member && known.age_seconds < MEMBER_HOURS * 3_600
 }
 
@@ -205,6 +212,7 @@ fn snapshot(settings: &ChannelSettings) -> Map<String, Value> {
     map.insert("channel".into(), json!(settings.chat_label()));
     map.insert("invite_link".into(), json!(settings.link));
     map.insert("remind_days".into(), json!(settings.remind_days));
+    map.insert("bonus".into(), json!(settings.bonus));
     map
 }
 
@@ -367,6 +375,9 @@ impl<'a> ChannelOps<'a> {
             member_hours: MEMBER_HOURS,
             remind_min: REMIND_DAYS.0,
             remind_max: REMIND_DAYS.1,
+            bonus: settings.bonus,
+            currency: self.services.settings().currency,
+            bonus_given: self.services.channel_bonus().given().await?,
         })
     }
 
@@ -381,10 +392,12 @@ impl<'a> ChannelOps<'a> {
         }
         let link = clean_link(update.link.as_deref())
             .map_err(|reason| invalid(format!("Ссылка для кнопки: {reason}")))?;
+        let bonus = self.bonus(update.bonus_minor)?;
         let mut next = ChannelSettings {
             mode: update.mode,
             link,
             remind_days,
+            bonus,
             ..current.clone()
         };
         let raw = update.chat.as_deref().map(str::trim).unwrap_or_default();
@@ -413,6 +426,20 @@ impl<'a> ChannelOps<'a> {
             ));
         }
         Ok((next != current).then_some(next))
+    }
+
+    fn bonus(&self, minor: Option<i64>) -> ServiceResult<Option<Money>> {
+        let currency = self.services.settings().currency;
+        match minor {
+            None | Some(0) => Ok(None),
+            Some(minor) if (1..=BONUS_LIMIT).contains(&minor) => {
+                Ok(Some(Money::new(minor, currency)))
+            }
+            Some(_) => Err(invalid(format!(
+                "Бонус за подписку: от 0 до {}, пустое поле — без бонуса",
+                format::money(Money::new(BONUS_LIMIT, currency))
+            ))),
+        }
     }
 
     pub async fn save(

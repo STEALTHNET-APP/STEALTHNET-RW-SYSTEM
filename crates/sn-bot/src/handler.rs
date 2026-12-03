@@ -301,6 +301,15 @@ async fn on_callback(ctx: &BotCtx, callback: CallbackQuery) -> Result<(), BotErr
         }
         return Ok(());
     }
+    if private
+        && callback.data.as_deref() == Some(crate::channel::BONUS)
+        && let Some(text) = crate::channel::bonus_alert(ctx, &callback.from).await?
+    {
+        if let Err(err) = ctx.api.answer_alert(&callback.id, &text).await {
+            tracing::debug!(error = %err, "окно о бонусе за подписку не показано");
+        }
+        return Ok(());
+    }
     if let Err(err) = ctx.api.answer_callback(&callback.id, None).await {
         tracing::debug!(error = %err, "ответ на нажатие кнопки не отправлен");
     }
@@ -478,8 +487,12 @@ async fn gated_menu(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotE
 }
 
 async fn start_menu(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> {
+    let follow = match crate::channel::reminder(turn, client).await {
+        Some(reminder) => Some(reminder),
+        None => crate::channel::welcome(turn, client).await,
+    };
     let screen = main_menu(turn.ctx, client).await?;
-    turn.follow = crate::channel::reminder(turn).await;
+    turn.follow = follow;
     Ok(screen)
 }
 
@@ -870,6 +883,10 @@ pub(crate) async fn callback(
             &turn.content(),
             turn.services().settings().public_url.as_deref(),
         ),
+        "chan" => match crate::channel::claimed(turn, client).await? {
+            Some(screen) => screen,
+            None => main_menu(turn.ctx, client).await?,
+        },
         "lang" if rest.is_empty() => language_screen(turn, client).await?,
         "lang" => set_language(turn, client, rest).await?,
         _ => main_menu(turn.ctx, client).await?,

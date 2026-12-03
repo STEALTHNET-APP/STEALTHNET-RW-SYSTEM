@@ -1,4 +1,7 @@
-import { NBSP, dateLong, plural, timeHM } from '../../lib/format';
+import { NBSP, dateLong, money, plural, timeHM, type Money } from '../../lib/format';
+import type { Currency } from '../../lib/types';
+import { fromRaw, toRaw } from '../tariffs/model';
+import { BONUS_LIMIT_MINOR, bonusLimitText, unitOf } from './emailReminder';
 
 export type ChannelMode = 'off' | 'suggest' | 'require';
 
@@ -15,11 +18,14 @@ export type ChannelView = {
   member_hours: number;
   remind_min: number;
   remind_max: number;
+  bonus: Money | null;
+  currency: Currency;
+  bonus_given: { clients: number; amount: Money };
 };
 
-export type ChannelForm = { mode: ChannelMode; chat: string; link: string; days: string };
+export type ChannelForm = { mode: ChannelMode; chat: string; link: string; days: string; bonus: string };
 
-export type ChannelBody = { mode: ChannelMode; chat: string; link: string; remind_days: number };
+export type ChannelBody = { mode: ChannelMode; chat: string; link: string; remind_days: number; bonus_minor: number | null };
 
 const MODES: Array<[ChannelMode, string]> = [
   ['off', 'Выключена'],
@@ -31,12 +37,27 @@ const CHAT_RE = /^(?:-\d{5,20}|@?[A-Za-z][A-Za-z0-9_]{3,31}|(?:https?:\/\/)?(?:t
 const LINK_RE = /^(?:https?:\/\/)?(?:t|telegram)\.me\/[A-Za-z0-9+_\-/?=&]+$/;
 
 export function channelForm(view: ChannelView): ChannelForm {
-  return { mode: view.mode, chat: view.chat ?? '', link: view.link ?? '', days: String(view.remind_days) };
+  const bonus = view.bonus && view.bonus.currency === view.currency ? toRaw(view.bonus.minor, view.currency) : '';
+  return { mode: view.mode, chat: view.chat ?? '', link: view.link ?? '', days: String(view.remind_days), bonus };
 }
 
 export function channelChanged(form: ChannelForm, view: ChannelView): boolean {
   const saved = channelForm(view);
-  return form.mode !== saved.mode || form.chat.trim() !== saved.chat || form.link.trim() !== saved.link || form.days !== saved.days;
+  return (
+    form.mode !== saved.mode ||
+    form.chat.trim() !== saved.chat ||
+    form.link.trim() !== saved.link ||
+    form.days !== saved.days ||
+    bonusMinor(form, view.currency) !== bonusMinor(saved, view.currency)
+  );
+}
+
+function bonusMinor(form: ChannelForm, currency: Currency): number | null | 'bad' {
+  const minor = fromRaw(form.bonus, currency);
+  if (minor === 'bad' || (minor !== null && minor > BONUS_LIMIT_MINOR)) {
+    return 'bad';
+  }
+  return minor === 0 ? null : minor;
 }
 
 function chatProblem(form: ChannelForm): string | null {
@@ -61,11 +82,12 @@ function daysBad(form: ChannelForm, view: ChannelView): boolean {
 }
 
 export function channelInvalid(form: ChannelForm, view: ChannelView): boolean {
-  return chatProblem(form) !== null || linkProblem(form) !== null || daysBad(form, view);
+  return chatProblem(form) !== null || linkProblem(form) !== null || daysBad(form, view) || bonusMinor(form, view.currency) === 'bad';
 }
 
-export function channelBody(form: ChannelForm): ChannelBody {
-  return { mode: form.mode, chat: form.chat.trim(), link: form.link.trim(), remind_days: Number(form.days) };
+export function channelBody(form: ChannelForm, currency: Currency): ChannelBody {
+  const bonus = bonusMinor(form, currency);
+  return { mode: form.mode, chat: form.chat.trim(), link: form.link.trim(), remind_days: Number(form.days), bonus_minor: bonus === 'bad' ? null : bonus };
 }
 
 function modeText(mode: ChannelMode): string {
@@ -100,6 +122,44 @@ type Props = {
   onChange: (patch: Partial<ChannelForm>) => void;
   onCheck: () => void;
 };
+
+function givenText(given: { clients: number; amount: Money }): string {
+  return `Получили ${given.clients}${NBSP}${plural(given.clients, 'клиент', 'клиента', 'клиентов')} на ${money(given.amount)}`;
+}
+
+function BonusRow({ view, form, busy, onChange }: Pick<Props, 'view' | 'form' | 'busy' | 'onChange'>) {
+  const bad = bonusMinor(form, view.currency) === 'bad';
+  return (
+    <div className="row">
+      <label htmlFor="channel-bonus" className="rl">
+        Бонус за подписку
+      </label>
+      <div className="rc">
+        <span className="gen-line">
+          <input
+            id="channel-bonus"
+            className="fld num"
+            style={{ width: 110 }}
+            inputMode="decimal"
+            placeholder="0"
+            value={form.bonus}
+            aria-invalid={bad}
+            aria-describedby="channel-bonus-hint"
+            onChange={(e) => onChange({ bonus: e.target.value })}
+            disabled={busy}
+          />
+          <span className="muted">{unitOf(view.currency)}</span>
+        </span>
+        <span id="channel-bonus-hint" className={bad ? 'err' : 'cap'}>
+          {bad
+            ? `Сумма от 0 до ${bonusLimitText(view.currency)}`
+            : 'Пусто — без бонуса. Начисляется на баланс, когда бот видит подписку: один раз на клиента и на Telegram-аккаунт. При отписке не снимается, заблокированным не начисляется'}
+        </span>
+        {view.bonus_given.clients > 0 ? <span className="cap">{givenText(view.bonus_given)}</span> : null}
+      </div>
+    </div>
+  );
+}
 
 export function BotChannel({ view, form, busy, checking, checkError, onChange, onCheck }: Props) {
   const chatError = chatProblem(form);
@@ -197,6 +257,7 @@ export function BotChannel({ view, form, busy, checking, checkError, onChange, o
           </span>
         </div>
       </div>
+      {form.mode !== 'off' ? <BonusRow view={view} form={form} busy={busy} onChange={onChange} /> : null}
       {watched ? (
         <div className="row">
           <span className="rl">Проверка</span>

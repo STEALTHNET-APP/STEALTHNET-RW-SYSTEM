@@ -215,7 +215,11 @@ async fn site(State(state): State<AppState>, headers: HeaderMap) -> Response {
             "miniapp": state.services.miniapp().public().await,
             "cabinet": { "css": state.services.cabinet().style().map(|style| style.path()) },
             "maintenance": state.services.maintenance().public(),
-            "channel": state.services.channel().public(),
+            "channel": state.services.channel().public().map(|gate| serde_json::json!({
+                "name": gate.name,
+                "url": gate.url,
+                "bonus": state.services.channel_bonus().current().map(|(amount, _)| amount),
+            })),
         }),
     )
 }

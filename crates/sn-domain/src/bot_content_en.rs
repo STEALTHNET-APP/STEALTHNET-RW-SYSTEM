@@ -587,6 +587,24 @@ pub fn default(key: &str) -> Option<&'static str> {
         "channel.btn.subscribe" => "Subscribe to the channel",
         "channel.btn.check" => "Check subscription",
         "channel.btn.support" => "Support",
+        "channel.gate_bonus" => {
+            "To use the bot, subscribe to our channel “{channel}”. We'll add <b>{bonus}</b> to your balance for subscribing.\n\nThen come back here and tap “Check subscription”."
+        }
+        "channel.suggest_bonus" => {
+            "Subscribe to our channel “{channel}”: service news and offers are posted there.\n\nWe'll add <b>{bonus}</b> to your balance for subscribing: subscribe and tap “Get {bonus}”."
+        }
+        "channel.btn.bonus" => "Get {bonus}",
+        "channel.bonus_done" => {
+            "Your subscription to “{channel}” is confirmed, <b>{bonus}</b> has been added to your balance."
+        }
+        "channel.bonus_not_yet" => {
+            "We can't see your subscription yet. Subscribe to the channel and tap “Get {bonus}” again."
+        }
+        "channel.bonus_unknown" => {
+            "We can't check your subscription right now. Please try again in a few minutes."
+        }
+        "channel.bonus_taken" => "The subscription bonus has already been added.",
+        "channel.bonus_off" => "The subscription bonus isn't available right now.",
         "notify.payment_paid" => {
             "Payment of {amount} received. The subscription will update within a minute."
         }
@@ -684,6 +702,9 @@ pub fn default(key: &str) -> Option<&'static str> {
             "An administrator set the email {email} on your account. If you didn't ask for this, contact support right away."
         }
         "notify.email_bonus" => "{amount} has been added to your balance for linking an email.",
+        "notify.channel_bonus" => {
+            "{amount} has been added to your balance for subscribing to the channel."
+        }
         "notify.email_removed" => {
             "An administrator removed the email {email} from your account, so you can no longer sign in to the website with it. If you didn't ask for this, contact support right away."
         }

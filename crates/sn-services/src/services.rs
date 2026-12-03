@@ -821,6 +821,10 @@ impl Services {
         crate::channel::ChannelOps::new(self)
     }
 
+    pub fn channel_bonus(&self) -> crate::channel_bonus::ChannelBonusOps<'_> {
+        crate::channel_bonus::ChannelBonusOps::new(self)
+    }
+
     pub fn connect_apps(&self) -> crate::connect_apps::ConnectAppsOps<'_> {
         crate::connect_apps::ConnectAppsOps::new(self)
     }

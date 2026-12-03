@@ -151,6 +151,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Clients,
     ),
     a(
+        "client.channel_bonus",
+        "Начислен бонус за подписку на канал",
+        Area::Clients,
+    ),
+    a(
         "client.email_removed",
         "Почта клиента отвязана",
         Area::Clients,
@@ -1573,6 +1578,10 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
         "Бонус за привязку почты",
     ),
     ("client.email_bonus", "amount", "Начислено"),
+    ("client.channel_bonus", "amount", "Начислено"),
+    ("client.channel_bonus", "chat", "Канал в Telegram"),
+    ("client.channel_bonus", "channel", "Где начислен"),
+    ("settings.bot_channel", "bonus", "Бонус за подписку"),
     (
         "client.deleted",
         "bulk",

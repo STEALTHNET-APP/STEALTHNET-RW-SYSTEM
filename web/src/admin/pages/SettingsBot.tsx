@@ -154,7 +154,7 @@ export function SettingsBot() {
         body.flood = floodSettings(flood);
       }
       if (channel && channelDirty) {
-        body.channel = channelBody(channel);
+        body.channel = channelBody(channel, bot.channel.currency);
       }
       await api('/api/admin/settings/bot', { method: 'PUT', body });
       setFastUntil(Date.now() + FAST_FOR_MS);

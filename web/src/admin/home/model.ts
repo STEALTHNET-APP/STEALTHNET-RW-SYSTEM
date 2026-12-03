@@ -339,8 +339,16 @@ export function feedLine(item: FeedItem, nodes: NodeBrief[]): FeedLine | null {
           return { ...base, who, what: 'перевод с реферального баланса на основной', note: delta ? money({ ...delta, minor: Math.abs(delta.minor) }) : '', tone: 0, icon: 'wallet', action: null };
         }
         const what =
-          kind === 'topup_bonus' ? 'бонус за пополнение' : kind === 'topup_bonus_reversal' ? 'бонус за пополнение снят' : kind === 'email_bonus' ? 'бонус за привязку почты' : 'изменение баланса';
-        const exact = kind.startsWith('topup_bonus') || kind === 'email_bonus';
+          kind === 'topup_bonus'
+            ? 'бонус за пополнение'
+            : kind === 'topup_bonus_reversal'
+              ? 'бонус за пополнение снят'
+              : kind === 'email_bonus'
+                ? 'бонус за привязку почты'
+                : kind === 'channel_bonus'
+                  ? 'бонус за подписку на канал'
+                  : 'изменение баланса';
+        const exact = kind.startsWith('topup_bonus') || kind === 'email_bonus' || kind === 'channel_bonus';
         return { ...base, who, what, note: delta ? (exact ? moneyExact(delta) : money(delta)) : '', tone: 0, icon: 'wallet', action: null };
       }
       default:

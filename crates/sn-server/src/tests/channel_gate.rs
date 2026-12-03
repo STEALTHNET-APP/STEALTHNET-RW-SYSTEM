@@ -251,12 +251,15 @@ async fn канал_сохраняется_только_когда_бот_его
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{view}");
+    let currency = h.services().settings().currency;
     assert_eq!(
         view["channel"],
         json!({
             "mode": "require", "chat": "@service_news", "title": "Новости сервиса", "link": null,
             "url": "https://t.me/service_news", "remind_days": 7, "problem": null,
-            "member_hours": 6, "remind_min": 1, "remind_max": 90
+            "member_hours": 6, "remind_min": 1, "remind_max": 90, "bonus": null,
+            "currency": currency,
+            "bonus_given": { "clients": 0, "amount": { "minor": 0, "currency": currency } }
         })
     );
     let details: Vec<Value> = {
@@ -350,7 +353,7 @@ async fn мини_приложение_ждёт_подписки_кроме_пл
     let (_, _, site) = h.send(Method::GET, "/api/public/site", None, None).await;
     assert_eq!(
         site["channel"],
-        json!({ "name": "Новости сервиса", "url": "https://t.me/service_news" })
+        json!({ "name": "Новости сервиса", "url": "https://t.me/service_news", "bonus": null })
     );
 
     let (status, body) = mini(&h, 903).await;
@@ -411,5 +414,224 @@ async fn мини_приложение_ждёт_подписки_кроме_пл
     let (status, view) = h.get(SETTINGS, &owner).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(view["channel"]["problem"]["reason"], NOT_ADMIN);
+    h.db.cleanup().await;
+}
+
+const BONUS_PATH: &str = "/api/client/channel/bonus";
+
+async fn claim(h: &Http, token: &str) -> (StatusCode, Value) {
+    let (status, _, body) = h.send(Method::POST, BONUS_PATH, Some(token), None).await;
+    (status, body)
+}
+
+async fn offer(h: &Http, token: &str) -> Value {
+    let (status, me) = h.get("/api/client/me", token).await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    me["channel_bonus"].clone()
+}
+
+#[tokio::test]
+async fn бонус_за_подписку_виден_клиенту_и_начисляется_один_раз() {
+    let telegram = MockServer::start().await;
+    let members = serve(&telegram).await;
+    let Some(h) = channel_http(&telegram).await else {
+        return;
+    };
+    let owner = h.owner().await;
+    let currency = h.services().settings().currency;
+    let money = |minor: i64| json!({ "minor": minor, "currency": currency });
+    let client = h.client(921).await;
+    let token = h.client_token(client).await;
+    assert_eq!(offer(&h, &token).await, Value::Null);
+
+    let (status, body) = save(
+        &h,
+        &owner,
+        json!({ "mode": "suggest", "chat": "@service_news", "bonus_minor": 100_001 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(
+        body["error"]["message"],
+        format!(
+            "Бонус за подписку: от 0 до {}, пустое поле — без бонуса",
+            sn_domain::format::money(sn_domain::money::Money::new(100_000, currency))
+        )
+    );
+    let (status, view) = save(
+        &h,
+        &owner,
+        json!({ "mode": "suggest", "chat": "@service_news", "bonus_minor": 5000 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["channel"]["bonus"], money(5000));
+    let details: Value = {
+        let mut conn = h.services().store().conn().await.unwrap();
+        sqlx::query_scalar(
+            "SELECT details FROM audit_log WHERE action = 'settings.bot_channel' ORDER BY id DESC LIMIT 1",
+        )
+        .fetch_one(conn.conn())
+        .await
+        .unwrap()
+    };
+    assert_eq!(details["bonus"], money(5000));
+    assert_eq!(details["bonus_before"], Value::Null);
+
+    assert_eq!(
+        offer(&h, &token).await,
+        json!({ "amount": money(5000), "name": "Новости сервиса", "url": "https://t.me/service_news" })
+    );
+    let (status, body) = claim(&h, &token).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({ "result": "outside" }));
+
+    members.status(921, "member");
+    let (status, body) = claim(&h, &token).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({ "result": "granted", "amount": money(5000) }));
+    let (_, me) = h.get("/api/client/me", &token).await;
+    assert_eq!(me["balance"], money(5000));
+    assert_eq!(me["channel_bonus"], Value::Null);
+    let (_, body) = claim(&h, &token).await;
+    assert_eq!(body, json!({ "result": "received" }));
+    let (_, me) = h.get("/api/client/me", &token).await;
+    assert_eq!(me["balance"], money(5000), "второй раз не начисляется");
+    {
+        let mut conn = h.services().store().conn().await.unwrap();
+        let notices: Vec<Value> = sqlx::query_scalar(
+            "SELECT payload -> 'params' FROM jobs WHERE payload ->> 'template' = 'channel_bonus' \
+             AND (payload ->> 'client_id')::bigint = $1",
+        )
+        .bind(client.0)
+        .fetch_all(conn.conn())
+        .await
+        .unwrap();
+        assert_eq!(notices, vec![json!({ "amount": money(5000) })]);
+        let audit: Value = sqlx::query_scalar(
+            "SELECT details FROM audit_log WHERE action = 'client.channel_bonus' AND entity_id = $1",
+        )
+        .bind(client.0)
+        .fetch_one(conn.conn())
+        .await
+        .unwrap();
+        assert_eq!(
+            audit,
+            json!({ "amount": money(5000), "chat": "@service_news", "telegram_id": 921, "channel": "cabinet" })
+        );
+    }
+    let (_, view) = h.get(SETTINGS, &owner).await;
+    assert_eq!(
+        view["channel"]["bonus_given"],
+        json!({ "clients": 1, "amount": money(5000) })
+    );
+
+    let hidden = h.client(922).await;
+    let hidden_token = h.client_token(hidden).await;
+    assert_ne!(offer(&h, &hidden_token).await, Value::Null);
+    let (status, _, _) = h
+        .send(Method::DELETE, BONUS_PATH, Some(&hidden_token), None)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(offer(&h, &hidden_token).await, Value::Null);
+
+    let busy = h.client(924).await;
+    let busy_token = h.client_token(busy).await;
+    for _ in 0..sn_services::limits::rules::CHANNEL_BONUS_CLIENT.limit {
+        assert_eq!(
+            claim(&h, &busy_token).await.1,
+            json!({ "result": "outside" })
+        );
+    }
+    let (status, body) = claim(&h, &busy_token).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+
+    let blocked = h.client(923).await;
+    members.status(923, "member");
+    sql(
+        &h,
+        "UPDATE clients SET status = 'blocked' WHERE id = $1",
+        blocked.0,
+    )
+    .await;
+    let card = h.services().clients().card(blocked).await.unwrap();
+    let bonus = h.services().channel_bonus();
+    assert_eq!(
+        bonus.offer(&card.client, &card.identities).await.unwrap(),
+        None
+    );
+    assert_eq!(
+        bonus
+            .claim(blocked, 923, sn_domain::access::ClientChannel::Miniapp)
+            .await
+            .unwrap(),
+        sn_services::channel_bonus::Claim::Unavailable
+    );
+
+    let (status, view) = save(
+        &h,
+        &owner,
+        json!({ "mode": "require", "chat": "@service_news", "bonus_minor": 5000 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    let (_, _, site) = h.send(Method::GET, "/api/public/site", None, None).await;
+    assert_eq!(
+        site["channel"],
+        json!({ "name": "Новости сервиса", "url": "https://t.me/service_news", "bonus": money(5000) })
+    );
+    let (status, body) = mini(&h, 926).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    members.status(926, "member");
+    let (status, body) = mini(&h, 926).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let gated = body["principal"]["client_id"].as_i64().unwrap();
+    let mini_token = body["token"].as_str().unwrap().to_string();
+    let (_, me) = h.get("/api/client/me", &mini_token).await;
+    assert_eq!(
+        me["balance"],
+        money(5000),
+        "после проверки подписки бонус уже на балансе"
+    );
+    assert_eq!(me["channel_bonus"], Value::Null);
+    let (status, _) = mini(&h, 926).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, me) = h.get("/api/client/me", &mini_token).await;
+    assert_eq!(me["balance"], money(5000), "повторный вход не начисляет");
+    {
+        let mut conn = h.services().store().conn().await.unwrap();
+        let channels: Vec<String> = sqlx::query_scalar(
+            "SELECT details ->> 'channel' FROM audit_log WHERE action = 'client.channel_bonus' AND entity_id = $1",
+        )
+        .bind(gated)
+        .fetch_all(conn.conn())
+        .await
+        .unwrap();
+        assert_eq!(channels, vec!["miniapp".to_string()]);
+        let notices: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM jobs WHERE payload ->> 'template' = 'channel_bonus' \
+             AND (payload ->> 'client_id')::bigint = $1",
+        )
+        .bind(gated)
+        .fetch_one(conn.conn())
+        .await
+        .unwrap();
+        assert_eq!(notices, 1, "о бонусе из мини-приложения бот пишет клиенту");
+    }
+
+    let (status, _) = save(
+        &h,
+        &owner,
+        json!({ "mode": "off", "chat": "@service_news", "bonus_minor": 5000 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let late = h.client(925).await;
+    let late_token = h.client_token(late).await;
+    assert_eq!(offer(&h, &late_token).await, Value::Null);
+    assert_eq!(
+        claim(&h, &late_token).await.1,
+        json!({ "result": "unavailable" })
+    );
     h.db.cleanup().await;
 }

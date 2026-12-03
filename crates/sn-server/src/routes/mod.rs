@@ -1,5 +1,6 @@
 pub mod admin;
 pub mod client;
+mod client_channel;
 pub mod client_code;
 mod client_email;
 mod client_oauth;
@@ -176,6 +177,7 @@ pub fn router(state: AppState) -> Router {
                 .merge(client_photo::routes())
                 .merge(client_oauth::routes())
                 .merge(client_email::routes())
+                .merge(client_channel::routes())
                 .merge(support_files::client_routes())
                 .merge(support_live::client_routes()),
         )

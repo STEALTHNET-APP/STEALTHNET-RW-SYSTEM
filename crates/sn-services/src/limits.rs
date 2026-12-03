@@ -184,6 +184,11 @@ pub mod rules {
         limit: 30,
         window_seconds: 600,
     };
+    pub const CHANNEL_BONUS_CLIENT: RateRule = RateRule {
+        scope: "channel_bonus_client",
+        limit: 20,
+        window_seconds: 600,
+    };
 }
 
 pub fn ip_key(ip: IpAddr) -> String {

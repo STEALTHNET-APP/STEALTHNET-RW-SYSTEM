@@ -1,6 +1,7 @@
 import type { Grace, Renewal, Subscription } from '../admin/clients/types';
 import { count, dateLong, days, NBSP, type Money } from '../lib/format';
 import { lang, t } from '../lib/i18n';
+import type { ChannelBonusOffer } from './channelOffer';
 import { graceOf } from './grace';
 import type { OfferPromotion, QuotePromotion } from '../lib/promo';
 import type { Currency } from '../lib/types';
@@ -57,6 +58,7 @@ export type ClientMe = {
   photo?: string | null;
   support_unread?: number;
   email_reminder?: { bonus: Money | null } | null;
+  channel_bonus?: ChannelBonusOffer | null;
   maintenance_pass?: boolean;
 };
 
