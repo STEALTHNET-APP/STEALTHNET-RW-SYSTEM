@@ -1,5 +1,9 @@
 use super::*;
+use std::process::Stdio;
 use tokio::task::JoinHandle;
+
+const HANG_PROBE_ENV: &str = "SN_TEST_HANG_PROBE";
+const HANG_PROBE: &str = "testing::tests::тест_который_зависает_по_просьбе";
 
 async fn exists(admin: &mut PgConnection, schema: &str) -> bool {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1)")
@@ -195,4 +199,97 @@ async fn уборка_удаляет_брошенные_схемы_и_не_тр�
     assert!(fresh_left, "свежая схема соседнего прогона");
     assert_eq!(recent_note, Some(format!("{SEEN_NOTE}{recently}")));
     assert!(unmarked_note.is_some_and(|n| n.starts_with(SEEN_NOTE)));
+}
+
+#[tokio::test]
+async fn уборка_не_ждёт_соединение_которое_тест_ещё_держит() {
+    let Some(url) = test_database_url() else {
+        return;
+    };
+    let db = empty_test_store().await.unwrap();
+    let schema = db.schema().to_owned();
+    let held = db.store.conn().await.unwrap();
+    assert_eq!((db.store.pool().size(), db.store.pool().num_idle()), (1, 0));
+    tokio::time::timeout(Duration::from_secs(60), db.cleanup())
+        .await
+        .expect("уборка ждала соединение, которое держит сам тест");
+    drop(held);
+    let mut admin = admin(&url, "10s").await.unwrap();
+    assert!(!exists(&mut admin, &schema).await);
+    admin.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn тест_который_зависает_по_просьбе() {
+    if std::env::var_os(HANG_PROBE_ENV).is_none() {
+        return;
+    }
+    let db = empty_test_store().await.unwrap();
+    let mut setup = admin(&test_database_url().unwrap(), "10s").await.unwrap();
+    let table = format!("{}.probe", quoted(db.schema()));
+    run(
+        &mut setup,
+        &format!("CREATE TABLE {table} (id int PRIMARY KEY)"),
+    )
+    .await;
+    run(&mut setup, &format!("INSERT INTO {table} VALUES (1)")).await;
+    setup.close().await.unwrap();
+    let mut holder = db.store.pool().begin().await.unwrap();
+    sqlx::query("SELECT id FROM probe WHERE id = 1 FOR UPDATE")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE probe SET id = 1 WHERE id = 1")
+        .execute(db.store.pool())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn зависший_тест_с_базой_останавливает_прогон_с_отчётом_и_убирает_схему() {
+    let Some(url) = test_database_url() else {
+        return;
+    };
+    let run = tokio::process::Command::new(std::env::current_exe().unwrap())
+        .args([HANG_PROBE, "--exact"])
+        .env(HANG_ENV, "2")
+        .env(HANG_PROBE_ENV, "1")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .output();
+    let out = tokio::time::timeout(Duration::from_secs(90), run)
+        .await
+        .expect("сторож не остановил зависший тест за 90 с")
+        .unwrap();
+    let report = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(HUNG_EXIT_CODE), "{report}");
+    assert!(
+        report.contains(&format!(
+            "тест {HANG_PROBE} держит тестовую базу дольше 2 с"
+        )),
+        "{report}"
+    );
+    assert!(
+        report.contains("соединений в пуле теста 2, из них свободных 0"),
+        "{report}"
+    );
+    assert!(report.contains(": idle in transaction "), "{report}");
+    assert!(
+        report.contains("ждёт Lock/transactionid, мешают соединения ["),
+        "{report}"
+    );
+    assert!(
+        report.contains("последний запрос: UPDATE probe SET id = 1 WHERE id = 1"),
+        "{report}"
+    );
+    let schema = report
+        .split_whitespace()
+        .map(|word| word.trim_end_matches(','))
+        .find(|word| word.starts_with(SCHEMA_PREFIX))
+        .unwrap_or_else(|| panic!("в отчёте нет схемы теста: {report}"))
+        .to_owned();
+    let mut admin = admin(&url, "10s").await.unwrap();
+    assert!(!exists(&mut admin, &schema).await, "{report}");
+    admin.close().await.unwrap();
 }

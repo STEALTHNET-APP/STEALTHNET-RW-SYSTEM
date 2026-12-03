@@ -2,21 +2,30 @@ use crate::db::{Store, StoreOptions};
 use chrono::{DateTime, Utc};
 use sqlx::Connection;
 use sqlx::postgres::{PgConnectOptions, PgConnection};
+use std::collections::BTreeMap;
 use std::future::Future;
+use std::io::Write;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::{Mutex, MutexGuard, Once, PoisonError};
+use std::time::{Duration, Instant};
 
 pub const TEST_DATABASE_ENV: &str = "SN_TEST_DATABASE_URL";
+pub const HANG_ENV: &str = "SN_TEST_HANG_SECS";
 pub const SCHEMA_PREFIX: &str = "sn_t_";
 pub const STALE_AFTER_SECS: i64 = 6 * 3600;
 pub const UNDATED_STALE_AFTER_SECS: i64 = 24 * 3600;
 pub const DAY: Duration = Duration::from_secs(24 * 3600);
 pub const WINDOW_ROOM: Duration = Duration::from_secs(60);
+pub const HANG_AFTER: Duration = Duration::from_secs(5 * 60);
 
 const SEEN_NOTE: &str = "sn-test seen ";
 const SWEEP_LOCK: i64 = 0x736e_7465_7374;
 const CLEANUP_WAIT: Duration = Duration::from_secs(90);
+const CLOSE_WAIT: Duration = Duration::from_secs(5);
+const WATCH_EVERY: Duration = Duration::from_secs(1);
+const REPORT_WAIT: Duration = Duration::from_secs(15);
+const HUNG_EXIT_CODE: i32 = 101;
 
 const TERMINATE: &str = "SELECT pg_terminate_backend(a.pid) FROM pg_stat_activity a \
      WHERE a.pid <> pg_backend_pid() AND a.datname = current_database() \
@@ -27,12 +36,21 @@ const TERMINATE: &str = "SELECT pg_terminate_backend(a.pid) FROM pg_stat_activit
              AND c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = $1)))";
 
 static SWEPT: AtomicBool = AtomicBool::new(false);
+static WATCHED: Mutex<BTreeMap<String, Watched>> = Mutex::new(BTreeMap::new());
+static WATCHDOG: Once = Once::new();
 
 pub struct TestDb {
     pub store: Store,
     schema: String,
     url: String,
     removed: bool,
+}
+
+struct Watched {
+    test: String,
+    url: String,
+    store: Store,
+    since: Instant,
 }
 
 pub fn test_database_url() -> Option<String> {
@@ -74,6 +92,7 @@ pub async fn empty_test_store() -> Option<TestDb> {
         url,
         removed: false,
     };
+    watch(&db);
     sweep_once(&db.url);
     let mut admin = admin(&db.url, "10s")
         .await
@@ -109,13 +128,14 @@ impl TestDb {
     }
 
     pub async fn cleanup(mut self) {
-        self.store.close().await;
+        let _ = tokio::time::timeout(CLOSE_WAIT, self.store.close()).await;
         self.removed = remove(&self.url, &self.schema).await;
     }
 }
 
 impl Drop for TestDb {
     fn drop(&mut self) {
+        watched().remove(&self.schema);
         if self.removed {
             return;
         }
@@ -123,10 +143,165 @@ impl Drop for TestDb {
         let schema = self.schema.clone();
         if let Ok(worker) = std::thread::Builder::new()
             .name("sn-test-cleanup".into())
-            .spawn(move || on_own_runtime(remove(&url, &schema)))
+            .spawn(move || on_own_runtime(CLEANUP_WAIT, remove(&url, &schema)))
         {
             let _ = worker.join();
         }
+    }
+}
+
+fn hang_limit() -> Option<Duration> {
+    let secs = match std::env::var(HANG_ENV) {
+        Ok(raw) => raw.trim().parse::<u64>().unwrap_or_else(|_| {
+            panic!(
+                "{HANG_ENV} — через сколько секунд тест с базой считается зависшим, 0 — не следить; сейчас: {raw}"
+            )
+        }),
+        Err(_) => HANG_AFTER.as_secs(),
+    };
+    (secs > 0).then(|| Duration::from_secs(secs))
+}
+
+fn watched() -> MutexGuard<'static, BTreeMap<String, Watched>> {
+    WATCHED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn watch(db: &TestDb) {
+    let Some(limit) = hang_limit() else {
+        return;
+    };
+    let test = std::thread::current()
+        .name()
+        .unwrap_or("без имени")
+        .to_owned();
+    watched().insert(
+        db.schema.clone(),
+        Watched {
+            test,
+            url: db.url.clone(),
+            store: db.store.clone(),
+            since: Instant::now(),
+        },
+    );
+    WATCHDOG.call_once(|| {
+        let _ = std::thread::Builder::new()
+            .name("sn-test-watchdog".into())
+            .spawn(move || watchdog(limit));
+    });
+}
+
+fn watchdog(limit: Duration) {
+    loop {
+        std::thread::sleep(WATCH_EVERY);
+        let hung: Vec<(String, Watched)> = {
+            let mut watched = watched();
+            let late: Vec<String> = watched
+                .iter()
+                .filter(|(_, w)| w.since.elapsed() >= limit)
+                .map(|(schema, _)| schema.clone())
+                .collect();
+            late.iter()
+                .filter_map(|schema| watched.remove_entry(schema))
+                .collect()
+        };
+        if !hung.is_empty() {
+            stop(&hung, limit);
+        }
+    }
+}
+
+fn stop(hung: &[(String, Watched)], limit: Duration) -> ! {
+    let report = on_own_runtime(REPORT_WAIT, report(hung, limit)).unwrap_or_else(|| {
+        let names: Vec<&str> = hung.iter().map(|(_, w)| w.test.as_str()).collect();
+        format!(
+            "\nтесты с базой зависли дольше {} с: {}, прогон остановлен\n",
+            limit.as_secs(),
+            names.join(", ")
+        )
+    });
+    {
+        let mut stderr = std::io::stderr().lock();
+        let _ = stderr.write_all(report.as_bytes());
+        let _ = stderr.flush();
+    }
+    on_own_runtime(CLEANUP_WAIT, async {
+        for (schema, w) in hung {
+            remove(&w.url, schema).await;
+        }
+    });
+    std::process::exit(HUNG_EXIT_CODE);
+}
+
+async fn report(hung: &[(String, Watched)], limit: Duration) -> String {
+    let mut out = String::new();
+    for (schema, w) in hung {
+        out += &format!(
+            "\nтест {} держит тестовую базу дольше {} с: похоже, завис, прогон остановлен\n  схема {schema}, соединений в пуле теста {}, из них свободных {}\n",
+            w.test,
+            limit.as_secs(),
+            w.store.pool().size(),
+            w.store.pool().num_idle()
+        );
+        for line in activity(&w.url, schema).await {
+            out += &format!("  {line}\n");
+        }
+    }
+    out += &format!("  предел задаёт {HANG_ENV} в секундах, 0 — не следить\n");
+    out
+}
+
+#[derive(sqlx::FromRow)]
+struct Backend {
+    pid: i32,
+    state: Option<String>,
+    secs: Option<i32>,
+    wait: Option<String>,
+    blockers: Vec<i32>,
+    query: Option<String>,
+}
+
+impl Backend {
+    fn line(self) -> String {
+        let secs = self.secs.map(|s| format!(" {s} с")).unwrap_or_default();
+        let wait = self.wait.map(|w| format!(", ждёт {w}")).unwrap_or_default();
+        let blockers = if self.blockers.is_empty() {
+            String::new()
+        } else {
+            format!(", мешают соединения {:?}", self.blockers)
+        };
+        let query = self
+            .query
+            .filter(|q| !q.is_empty())
+            .map(|q| format!("; последний запрос: {q}"))
+            .unwrap_or_default();
+        format!(
+            "соединение {}: {}{secs}{wait}{blockers}{query}",
+            self.pid,
+            self.state.unwrap_or_default()
+        )
+    }
+}
+
+async fn activity(url: &str, schema: &str) -> Vec<String> {
+    let Ok(mut admin) = admin(url, "2s").await else {
+        return vec!["база не ответила, какие соединения у теста".into()];
+    };
+    let backends = sqlx::query_as::<_, Backend>(
+        "SELECT pid, state, extract(epoch FROM now() - state_change)::int AS secs, \
+                wait_event_type || '/' || wait_event AS wait, pg_blocking_pids(pid) AS blockers, \
+                left(regexp_replace(query, '\\s+', ' ', 'g'), 200) AS query \
+         FROM pg_stat_activity WHERE application_name = $1 ORDER BY pid",
+    )
+    .bind(schema)
+    .fetch_all(&mut admin)
+    .await;
+    let _ = admin.close().await;
+    match backends {
+        Err(e) => vec![format!("соединения теста не прочитать: {e}")],
+        Ok(backends) if backends.is_empty() => {
+            vec!["открытых соединений у теста в базе нет".into()]
+        }
+        Ok(backends) => backends.into_iter().map(Backend::line).collect(),
     }
 }
 
@@ -141,12 +316,12 @@ fn quoted(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
-fn on_own_runtime<F: Future>(work: F) -> Option<F::Output> {
+fn on_own_runtime<F: Future>(wait: Duration, work: F) -> Option<F::Output> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .ok()?;
-    runtime.block_on(async { tokio::time::timeout(CLEANUP_WAIT, work).await.ok() })
+    runtime.block_on(async { tokio::time::timeout(wait, work).await.ok() })
 }
 
 async fn admin(url: &str, lock_timeout: &str) -> Result<PgConnection, sqlx::Error> {
@@ -189,7 +364,7 @@ fn sweep_once(url: &str) {
     let url = url.to_owned();
     let _ = std::thread::Builder::new()
         .name("sn-test-sweep".into())
-        .spawn(move || on_own_runtime(sweep(&url)));
+        .spawn(move || on_own_runtime(CLEANUP_WAIT, sweep(&url)));
 }
 
 async fn sweep(url: &str) {
