@@ -1,3 +1,4 @@
+mod channel;
 mod client_filters;
 mod clients;
 mod conflicts;

@@ -5,6 +5,7 @@ use sn_modules::ModuleError;
 use sn_remnawave::RemnaError;
 use sn_services::ServiceError;
 use sn_services::auth::{TOTP_INVALID, TOTP_REQUIRED};
+use sn_services::channel::REQUIRED as CHANNEL_REQUIRED;
 use sn_services::limits::RATE_LIMITED;
 use sn_services::settings::BOT_TAKEOVER_NOT_NEEDED;
 use sn_store::StoreError;
@@ -99,6 +100,9 @@ impl From<ServiceError> for ApiError {
             }
             ServiceError::Rejected { code, .. } if *code == BOT_TAKEOVER_NOT_NEEDED => {
                 StatusCode::CONFLICT
+            }
+            ServiceError::Rejected { code, .. } if *code == CHANNEL_REQUIRED => {
+                StatusCode::FORBIDDEN
             }
             ServiceError::NotFound(_)
             | ServiceError::Store(StoreError::NotFound(_))

@@ -2308,6 +2308,14 @@ button.mn-tab {
   overflow-wrap: anywhere;
 }
 
+.mn-gate-btns {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  max-width: 420px;
+  margin-top: 8px;
+}
+
 .mn-sale {
   margin: 0;
   font-weight: 700;

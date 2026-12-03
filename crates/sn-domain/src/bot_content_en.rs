@@ -565,6 +565,18 @@ pub fn default(key: &str) -> Option<&'static str> {
         "docs.agree" => "\nBy tapping “I accept”, you agree to them.",
         "docs.btn.accept" => "I accept",
         "docs.list_title" => "<b>Documents</b>",
+        "channel.gate" => {
+            "To use the bot, subscribe to our channel “{channel}”.\n\nThen come back here and tap “Check subscription”."
+        }
+        "channel.not_yet" => {
+            "We can't see your subscription yet. Subscribe to the channel and tap “Check subscription” again."
+        }
+        "channel.suggest" => {
+            "Subscribe to our channel “{channel}”: service news and offers are posted there."
+        }
+        "channel.btn.subscribe" => "Subscribe to the channel",
+        "channel.btn.check" => "Check subscription",
+        "channel.btn.support" => "Support",
         "notify.payment_paid" => {
             "Payment of {amount} received. The subscription will update within a minute."
         }

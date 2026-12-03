@@ -25,12 +25,13 @@ pub enum Section {
     Contests,
     Login,
     Documents,
+    Channel,
     Notify,
     Common,
 }
 
 impl Section {
-    pub const ALL: [Section; 17] = [
+    pub const ALL: [Section; 18] = [
         Section::Menu,
         Section::Subscription,
         Section::Devices,
@@ -46,6 +47,7 @@ impl Section {
         Section::Contests,
         Section::Login,
         Section::Documents,
+        Section::Channel,
         Section::Notify,
         Section::Common,
     ];
@@ -67,6 +69,7 @@ impl Section {
             Section::Contests => "Конкурсы",
             Section::Login => "Вход в кабинет",
             Section::Documents => "Документы",
+            Section::Channel => "Подписка на канал",
             Section::Notify => "Уведомления",
             Section::Common => "Общие кнопки",
         }
@@ -89,6 +92,7 @@ impl Section {
             Section::Contests => "contests",
             Section::Login => "login",
             Section::Documents => "documents",
+            Section::Channel => "channel",
             Section::Notify => "notify",
             Section::Common => "common",
         }
@@ -109,6 +113,7 @@ impl Section {
             Section::Contests
             | Section::Login
             | Section::Documents
+            | Section::Channel
             | Section::Notify
             | Section::Common => None,
         }
@@ -365,6 +370,10 @@ const ERROR: Var = Var {
 const TITLE: Var = Var {
     name: "title",
     hint: "название",
+};
+const CHANNEL: Var = Var {
+    name: "channel",
+    hint: "название канала",
 };
 const NUMBER: Var = Var {
     name: "n",
@@ -3299,6 +3308,47 @@ pub static CATALOG: &[Entry] = &[
         "Заголовок списка документов",
         "<b>Документы</b>",
         &[],
+    ),
+    text(
+        "channel.gate",
+        Channel,
+        "Просьба подписаться",
+        "Чтобы пользоваться ботом, подпишитесь на наш канал «{channel}».\n\nПотом вернитесь сюда и нажмите «Проверить подписку».",
+        &[CHANNEL],
+    ),
+    text(
+        "channel.not_yet",
+        Channel,
+        "Подписка ещё не видна (всплывающее окно)",
+        "Подписка пока не видна. Подпишитесь на канал и нажмите «Проверить подписку» ещё раз.",
+        &[],
+    ),
+    text(
+        "channel.suggest",
+        Channel,
+        "Напоминание о канале",
+        "Подпишитесь на наш канал «{channel}»: там новости сервиса и акции.",
+        &[CHANNEL],
+    ),
+    button(
+        "channel.btn.subscribe",
+        Channel,
+        "Кнопка «Подписаться на канал»",
+        "Подписаться на канал",
+        &[],
+    ),
+    button(
+        "channel.btn.check",
+        Channel,
+        "Кнопка «Проверить подписку»",
+        "Проверить подписку",
+        &[],
+    ),
+    hideable(
+        "channel.btn.support",
+        Channel,
+        "Кнопка «Поддержка»",
+        "Поддержка",
     ),
     text(
         "notify.payment_paid",

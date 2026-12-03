@@ -38,6 +38,7 @@ mod bot_content;
 mod broadcast;
 mod cabinet;
 mod captcha;
+mod channel_gate;
 mod channels;
 mod client_access;
 mod client_bulk_delete;

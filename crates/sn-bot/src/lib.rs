@@ -2,6 +2,7 @@ mod account;
 pub mod alerts;
 pub mod broadcast;
 mod buy;
+pub mod channel;
 pub mod consent;
 pub mod contests;
 mod email;

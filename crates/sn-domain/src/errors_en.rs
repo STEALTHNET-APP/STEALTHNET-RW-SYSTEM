@@ -39,6 +39,7 @@ pub fn by_code(code: &str) -> Option<&'static str> {
         }
         "auth.login_expired" => "The sign-in has expired. Please start again.",
         "auth.miniapp_off" => "The mini app is turned off. Please use the bot.",
+        "channel.required" => "Subscribe to our channel to use the app.",
         "auth.no_email" => {
             "No email is linked to this account, so a website password isn't needed."
         }
@@ -265,6 +266,7 @@ mod tests {
             "support.closed",
             "support.files_quota",
             "remnawave.error",
+            "channel.required",
         ] {
             let text = by_code(code).unwrap();
             assert!(text.ends_with('.'), "{code}");

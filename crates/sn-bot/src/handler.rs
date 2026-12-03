@@ -130,6 +130,7 @@ pub struct Turn<'a> {
     pub secret_left: bool,
     pub repeat: bool,
     pub data: Option<String>,
+    pub follow: Option<Screen>,
 }
 
 impl Turn<'_> {
@@ -290,6 +291,15 @@ async fn on_callback(ctx: &BotCtx, callback: CallbackQuery) -> Result<(), BotErr
         }
         return Ok(());
     }
+    if private
+        && callback.data.as_deref() == Some(crate::channel::CHECK)
+        && let Some(text) = crate::channel::not_yet(ctx, &callback.from).await?
+    {
+        if let Err(err) = ctx.api.answer_alert(&callback.id, &text).await {
+            tracing::debug!(error = %err, "окно о подписке на канал не показано");
+        }
+        return Ok(());
+    }
     if let Err(err) = ctx.api.answer_callback(&callback.id, None).await {
         tracing::debug!(error = %err, "ответ на нажатие кнопки не отправлен");
     }
@@ -347,6 +357,7 @@ async fn run_with(
         secret_left,
         repeat,
         data: None,
+        follow: None,
     };
     let screen = lang::scope(locale, process(&mut turn, action)).await?;
     if screen.spare {
@@ -358,6 +369,16 @@ async fn run_with(
     if !screen.text.is_empty() {
         lang::scope(locale, ctx.show(target, &screen)).await?;
     }
+    if let Some(follow) = turn.follow.take() {
+        let below = Target {
+            message_id: None,
+            photo: false,
+            ..target
+        };
+        if let Err(err) = lang::scope(locale, ctx.show(below, &follow)).await {
+            tracing::debug!(error = %err, "напоминание о канале не отправлено");
+        }
+    }
     turn.session.save(&ctx.services, target.chat_id).await?;
     Ok(())
 }
@@ -367,6 +388,9 @@ async fn process(turn: &mut Turn<'_>, action: Action) -> Result<Screen, BotError
         Action::PaySupport => return Ok(paysupport(turn.ctx)),
         Action::Callback(data) if data == "terms:ok" => {
             accept_documents(turn).await?;
+            (Action::Start(turn.session.pending_start.clone()), true)
+        }
+        Action::Callback(data) if data == crate::channel::CHECK => {
             (Action::Start(turn.session.pending_start.clone()), true)
         }
         other => (other, false),
@@ -391,12 +415,24 @@ async fn process(turn: &mut Turn<'_>, action: Action) -> Result<Screen, BotError
             .count_utm_click(ClickChannel::Bot, start_param.as_deref())
             .await;
     }
+    let kept = turn.session.pending_start.clone();
+    let pending = start_param.clone().or_else(|| kept.clone());
     let client = match enter(turn, start_param.as_deref()).await? {
         Gate::Ready(client) => client,
         Gate::Stop(screen) => return Ok(screen),
     };
+    let consumed = matches!(action, Action::Start(_)) && (guarded(&action) || start_param == kept);
+    if !consumed {
+        turn.session.pending_start = kept;
+    }
+    if guarded(&action)
+        && let Some(screen) = crate::channel::gate(turn, &client).await?
+    {
+        turn.session.pending_start = pending;
+        return Ok(screen);
+    }
     match action {
-        Action::Start(param) => after_start(turn, &client, param.as_deref()).await,
+        Action::Start(_) => after_start(turn, &client, pending.as_deref()).await,
         Action::Menu | Action::PaySupport => {
             turn.session.awaiting = None;
             main_menu(turn.ctx, &client).await
@@ -408,14 +444,42 @@ async fn process(turn: &mut Turn<'_>, action: Action) -> Result<Screen, BotError
         Action::Input(awaiting, text) => input(turn, &client, awaiting, &text).await,
         Action::Text(text) => match account::support_followup(turn, &client, &text).await? {
             Some(screen) => Ok(screen),
-            None => main_menu(turn.ctx, &client).await,
+            None => gated_menu(turn, &client).await,
         },
         Action::Callback(data) => callback(turn, &client, &data).await,
         Action::File(file) => match crate::support_files::receive(turn, &client, file).await? {
             Some(screen) => Ok(screen),
-            None => main_menu(turn.ctx, &client).await,
+            None => gated_menu(turn, &client).await,
         },
     }
+}
+
+fn guarded(action: &Action) -> bool {
+    match action {
+        Action::Start(Some(param)) => !param.starts_with(login::PREFIX) && param != SUPPORT_START,
+        Action::Callback(data) => {
+            let head = data.split_once(':').map_or(data.as_str(), |(head, _)| head);
+            !matches!(head, "sup" | "auth")
+        }
+        Action::Input(Awaiting::SupportMessage, _)
+        | Action::Text(_)
+        | Action::File(_)
+        | Action::PaySupport => false,
+        Action::Start(None) | Action::Menu | Action::Language | Action::Input(..) => true,
+    }
+}
+
+async fn gated_menu(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> {
+    match crate::channel::gate(turn, client).await? {
+        Some(screen) => Ok(screen),
+        None => main_menu(turn.ctx, client).await,
+    }
+}
+
+async fn start_menu(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> {
+    let screen = main_menu(turn.ctx, client).await?;
+    turn.follow = crate::channel::reminder(turn).await;
+    Ok(screen)
 }
 
 pub fn emoji_codes(message: &Message) -> Screen {
@@ -651,9 +715,9 @@ async fn after_start(
             if let Some(code) = promolinks::start_code(param) {
                 return gifts::promo_link(turn, client, &code).await;
             }
-            main_menu(turn.ctx, client).await
+            start_menu(turn, client).await
         }
-        None => main_menu(turn.ctx, client).await,
+        None => start_menu(turn, client).await,
     }
 }
 

@@ -389,6 +389,14 @@ impl<'c> BotStateRepo<'c> {
         Ok(())
     }
 
+    pub async fn remove(&mut self, key: &str) -> StoreResult<bool> {
+        let done = sqlx::query("DELETE FROM bot_state WHERE key = $1")
+            .bind(key)
+            .execute(&mut *self.conn)
+            .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
     pub async fn dialog(&mut self, chat_id: i64) -> StoreResult<Option<serde_json::Value>> {
         Ok(sqlx::query_scalar(
             "SELECT state FROM bot_dialogs WHERE chat_id = $1 AND expires_at > now()",

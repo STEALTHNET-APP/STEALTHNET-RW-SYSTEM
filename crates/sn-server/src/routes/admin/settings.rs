@@ -30,6 +30,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/settings/{section}", get(read).put(write))
         .route("/settings/bot/restart", post(restart_bot))
+        .route("/settings/bot/channel/check", post(check_channel))
         .route("/settings/bot/buttons", get(bot_buttons))
         .route("/settings/bot/buttons/menu", post(put_bot_menu))
         .route(
@@ -230,6 +231,20 @@ async fn restart_bot(
             .services
             .settings_ops()
             .restart_bot(body.take_over, admin.0.admin_id)
+            .await?,
+    ))
+}
+
+async fn check_channel(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+) -> ApiResult<Json<sn_services::settings::BotSettingsView>> {
+    admin.require(Permission::Settings)?;
+    Ok(Json(
+        state
+            .services
+            .settings_ops()
+            .check_channel(admin.0.admin_id)
             .await?,
     ))
 }

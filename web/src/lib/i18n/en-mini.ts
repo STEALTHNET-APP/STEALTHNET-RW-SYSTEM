@@ -131,4 +131,10 @@ export const MINI: Record<string, string> = {
   'Далее · {amount}': 'Next · {amount}',
   'Изменить': 'Change',
   'Отсрочка: продлите, чтобы VPN не отключился': 'Grace period: renew to keep the VPN on',
+  'Подпишитесь на канал': 'Subscribe to our channel',
+  'Чтобы пользоваться приложением, подпишитесь на наш канал «{name}». Потом вернитесь сюда и нажмите «Проверить подписку».': 'To use the app, subscribe to our channel “{name}”. Then come back here and tap “Check subscription”.',
+  'Чтобы пользоваться приложением, подпишитесь на наш канал. Потом вернитесь сюда и нажмите «Проверить подписку».': 'To use the app, subscribe to our channel. Then come back here and tap “Check subscription”.',
+  'Подписка пока не видна. Подпишитесь на канал и нажмите «Проверить подписку» ещё раз.': 'We can\'t see your subscription yet. Subscribe to the channel and tap “Check subscription” again.',
+  'Подписаться на канал': 'Subscribe to the channel',
+  'Проверить подписку': 'Check subscription',
 };

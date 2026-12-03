@@ -100,7 +100,15 @@ function remember(token: string | null) {
   }
 }
 
-type State = { kind: 'loading' } | { kind: 'outside' } | { kind: 'blocked' } | { kind: 'error'; message: string } | { kind: 'in'; me: ClientMe };
+type State =
+  | { kind: 'loading' }
+  | { kind: 'outside' }
+  | { kind: 'blocked' }
+  | { kind: 'channel'; again: boolean }
+  | { kind: 'error'; message: string }
+  | { kind: 'in'; me: ClientMe };
+
+const CHANNEL_REQUIRED = 'channel.required';
 
 export function MiniApp() {
   const loadedSite = useSite();
@@ -187,7 +195,7 @@ export function MiniApp() {
     }
   }, []);
 
-  const start = useCallback(async () => {
+  const start = useCallback(async (again = false) => {
     attach(await loadTelegram(attach));
     try {
       const token = launchData() ? null : stored();
@@ -204,7 +212,9 @@ export function MiniApp() {
       }
       await loadData();
     } catch (err) {
-      if (err instanceof ApiError && err.status === 403) {
+      if (err instanceof ApiError && err.code === CHANNEL_REQUIRED) {
+        setState({ kind: 'channel', again });
+      } else if (err instanceof ApiError && err.status === 403) {
         setState({ kind: 'blocked' });
       } else if (err instanceof ApiError && err.status === 401) {
         remember(null);
@@ -217,6 +227,16 @@ export function MiniApp() {
 
   useEffect(() => {
     void start();
+  }, [start]);
+
+  const [checking, setChecking] = useState(false);
+  const recheck = useCallback(async () => {
+    setChecking(true);
+    try {
+      await start(true);
+    } finally {
+      setChecking(false);
+    }
   }, [start]);
 
   const styled = useOwnStyles(styleFile((site.miniapp as { css?: unknown } | null | undefined)?.css, 'miniapp'));
@@ -294,6 +314,41 @@ export function MiniApp() {
         <h1>{t('Технические работы')}</h1>
         <p className="mn-maint-text">{maintenanceText(maintenance)}</p>
         {until ? <p>{until}</p> : null}
+        {support ? (
+          <button type="button" className="mn-link" onClick={() => openExternal(support)}>
+            {t('Написать в поддержку')}
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+  if (state.kind === 'channel') {
+    const channel = site.channel ?? null;
+    const bot = site.bot_username?.replace(/^@/, '');
+    const support = site.support_url ?? (bot ? `https://t.me/${bot}?start=support` : null);
+    const text = state.again
+      ? t('Подписка пока не видна. Подпишитесь на канал и нажмите «Проверить подписку» ещё раз.')
+      : channel?.name
+        ? t('Чтобы пользоваться приложением, подпишитесь на наш канал «{name}». Потом вернитесь сюда и нажмите «Проверить подписку».', { name: channel.name })
+        : t('Чтобы пользоваться приложением, подпишитесь на наш канал. Потом вернитесь сюда и нажмите «Проверить подписку».');
+    return (
+      <div className="mn mn-solo mn-maint">
+        <BrandMark name={site.brand_name} logo={site.logo_url} className="mn-logo" />
+        <h1>{t('Подпишитесь на канал')}</h1>
+        <p className="mn-maint-text" role="status">
+          {text}
+        </p>
+        <div className="mn-gate-btns">
+          {channel ? (
+            <button type="button" className="mn-main" onClick={() => openExternal(channel.url)}>
+              <Icon name="send" size={20} />
+              {t('Подписаться на канал')}
+            </button>
+          ) : null}
+          <button type="button" className="mn-pairbtn" onClick={() => void recheck()} disabled={checking}>
+            {checking ? t('Проверяем…') : t('Проверить подписку')}
+          </button>
+        </div>
         {support ? (
           <button type="button" className="mn-link" onClick={() => openExternal(support)}>
             {t('Написать в поддержку')}

@@ -150,6 +150,19 @@ impl Bot {
         self.call("getMe", &serde_json::json!({})).await
     }
 
+    pub async fn chat(&self, chat: &Value) -> Result<Value, TgError> {
+        self.call("getChat", &serde_json::json!({ "chat_id": chat }))
+            .await
+    }
+
+    pub async fn member(&self, chat_id: i64, user_id: i64) -> Result<Value, TgError> {
+        self.call(
+            "getChatMember",
+            &serde_json::json!({ "chat_id": chat_id, "user_id": user_id }),
+        )
+        .await
+    }
+
     pub async fn menu_button(&self) -> Result<Value, TgError> {
         self.call("getChatMenuButton", &serde_json::json!({})).await
     }

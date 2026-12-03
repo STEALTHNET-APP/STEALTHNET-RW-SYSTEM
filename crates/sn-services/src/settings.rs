@@ -113,6 +113,11 @@ pub async fn load_core(db: &mut impl Db) -> ServiceResult<CoreSettings> {
                     settings.bot_flood = v;
                 }
             }
+            keys::BOT_CHANNEL => {
+                if let Some(v) = parse::<sn_domain::channel::ChannelSettings>(&key, value) {
+                    settings.bot_channel = v;
+                }
+            }
             keys::SUPPORT_URL => settings.support_url = parse(&key, value),
             keys::SUPPORT_MODE => support_mode = parse(&key, value),
             keys::REMNA_UTC_OFFSET => {
@@ -1538,6 +1543,7 @@ pub struct BotSettingsView {
     pub status: crate::BotState,
     pub updates: crate::bot_webhook::UpdatesView,
     pub flood: FloodView,
+    pub channel: crate::channel::ChannelView,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1556,6 +1562,8 @@ pub struct BotUpdate {
     pub updates: Option<sn_domain::settings::UpdatesMode>,
     #[serde(default)]
     pub flood: Option<sn_domain::settings::FloodSettings>,
+    #[serde(default)]
+    pub channel: Option<crate::channel::ChannelUpdate>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -3131,7 +3139,15 @@ impl<'a> SettingsOps<'a> {
                 settings: self.services.settings().bot_flood,
                 stats,
             },
+            channel: self.services.channel().view().await?,
         })
+    }
+
+    pub async fn check_channel(&self, admin: AdminId) -> ServiceResult<BotSettingsView> {
+        if self.services.channel().recheck(admin).await? {
+            self.saved().await?;
+        }
+        self.bot().await
     }
 
     pub async fn restart_bot(
@@ -3175,6 +3191,10 @@ impl<'a> SettingsOps<'a> {
         update: &BotUpdate,
         admin: AdminId,
     ) -> ServiceResult<BotSettingsView> {
+        let channel = match &update.channel {
+            Some(channel) => self.services.channel().prepare(channel).await?,
+            None => None,
+        };
         let mut tx = self.services.store().begin().await?;
         let mut changed = Vec::new();
         if let Some(token) = optional_text(update.token.as_deref()) {
@@ -3231,8 +3251,14 @@ impl<'a> SettingsOps<'a> {
             Some(flood) => self.save_flood(&mut tx, flood, admin).await?,
             None => false,
         };
+        if let Some(next) = &channel {
+            self.services.channel().save(&mut tx, next, admin).await?;
+        }
         tx.commit().await?;
-        if !changed.is_empty() || switched || guarded {
+        if channel.is_some() {
+            self.services.channel().forget_problem().await?;
+        }
+        if !changed.is_empty() || switched || guarded || channel.is_some() {
             self.saved().await?;
         }
         self.bot().await

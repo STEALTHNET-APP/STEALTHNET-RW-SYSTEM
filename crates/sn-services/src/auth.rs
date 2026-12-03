@@ -1066,6 +1066,17 @@ impl<'a> Auth<'a> {
         if client.is_blocked() {
             return Err(ServiceError::Forbidden);
         }
+        if services
+            .channel()
+            .gate(client.id, data.user.id, crate::channel::Freshness::Fresh)
+            .await?
+            .is_some()
+        {
+            return Err(ServiceError::rejected(
+                crate::channel::REQUIRED,
+                "Подпишитесь на наш канал, чтобы пользоваться приложением.",
+            ));
+        }
         let login = self
             .client_session_via(
                 client.id,

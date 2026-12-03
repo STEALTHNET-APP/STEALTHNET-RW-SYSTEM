@@ -26,6 +26,7 @@ mod broadcast;
 mod broadcast_web;
 mod buy_catalog;
 mod captcha;
+mod channel_gate;
 mod client_letters;
 mod content;
 mod contests;

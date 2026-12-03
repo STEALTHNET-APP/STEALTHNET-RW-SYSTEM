@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../../lib/api';
 import '../form.css';
+import { BotChannel, channelBody, channelChanged, channelForm, channelInvalid, type ChannelForm, type ChannelView } from './BotChannel';
 import { BotFlood, floodChanged, floodForm, floodInvalid, floodSettings, type FloodForm, type FloodSettings, type FloodStats } from './BotFlood';
 import { BotTabs } from './BotTabs';
 import { describe, type BotStatus } from './botStatus';
@@ -14,6 +15,7 @@ type Bot = {
   status: BotStatus;
   updates: Updates;
   flood: { settings: FloodSettings; stats: FloodStats | null };
+  channel: ChannelView;
 };
 
 const FAST_MS = 2000;
@@ -32,6 +34,9 @@ export function SettingsBot() {
   const [username, setUsername] = useState('');
   const [mode, setMode] = useState<UpdatesMode>('polling');
   const [flood, setFlood] = useState<FloodForm | null>(null);
+  const [channel, setChannel] = useState<ChannelForm | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
   const [status, setStatus] = useState<{ text: string; bad: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [askTakeOver, setAskTakeOver] = useState(false);
@@ -40,6 +45,7 @@ export function SettingsBot() {
   const touched = useRef(false);
   const modeTouched = useRef(false);
   const floodTouched = useRef(false);
+  const channelTouched = useRef(false);
 
   const apply = useCallback((data: Bot) => {
     setBot(data);
@@ -52,6 +58,9 @@ export function SettingsBot() {
     if (!floodTouched.current) {
       setFlood(floodForm(data.flood.settings));
     }
+    if (!channelTouched.current) {
+      setChannel(channelForm(data.channel));
+    }
   }, []);
 
   const load = useCallback(async () => {
@@ -60,6 +69,7 @@ export function SettingsBot() {
       touched.current = false;
       modeTouched.current = false;
       floodTouched.current = false;
+      channelTouched.current = false;
       apply(data);
       setToken('');
       setReplacing(false);
@@ -113,7 +123,9 @@ export function SettingsBot() {
   const modeChanged = mode !== bot.updates.mode;
   const floodDirty = flood !== null && floodChanged(flood, bot.flood.settings);
   const floodBad = flood !== null && floodInvalid(flood);
-  const dirty = token.trim() !== '' || clean !== (bot.username ?? '') || modeChanged || floodDirty;
+  const channelDirty = channel !== null && channelChanged(channel, bot.channel);
+  const channelBad = channel !== null && channelDirty && channelInvalid(channel, bot.channel);
+  const dirty = token.trim() !== '' || clean !== (bot.username ?? '') || modeChanged || floodDirty || channelDirty;
   const editingToken = !bot.token_set || replacing;
   const shown = describe(bot.status);
 
@@ -121,7 +133,7 @@ export function SettingsBot() {
     if (!dirty || busy) {
       return;
     }
-    if (nameBad || tokenBad || floodBad) {
+    if (nameBad || tokenBad || floodBad || channelBad) {
       setStatus({ text: 'Исправьте поля, отмеченные красным', bad: true });
       return;
     }
@@ -140,6 +152,9 @@ export function SettingsBot() {
       }
       if (flood && floodDirty) {
         body.flood = floodSettings(flood);
+      }
+      if (channel && channelDirty) {
+        body.channel = channelBody(channel);
       }
       await api('/api/admin/settings/bot', { method: 'PUT', body });
       setFastUntil(Date.now() + FAST_FOR_MS);
@@ -168,6 +183,18 @@ export function SettingsBot() {
       setActionError(failText(err, 'Не получилось убрать сообщение'));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const checkChannel = async () => {
+    setChecking(true);
+    setCheckError(null);
+    try {
+      apply(await api<Bot>('/api/admin/settings/bot/channel/check', { method: 'POST' }));
+    } catch (err) {
+      setCheckError(failText(err, 'Проверить канал не получилось'));
+    } finally {
+      setChecking(false);
     }
   };
 
@@ -338,6 +365,22 @@ export function SettingsBot() {
         />
       ) : null}
 
+      {channel ? (
+        <BotChannel
+          view={bot.channel}
+          form={channel}
+          busy={busy}
+          checking={checking}
+          checkError={checkError}
+          onChange={(patch) => {
+            channelTouched.current = true;
+            setChannel((prev) => (prev ? { ...prev, ...patch } : prev));
+            setStatus(null);
+          }}
+          onCheck={() => void checkChannel()}
+        />
+      ) : null}
+
       <div className="save-row">
         <button type="button" className="btn-main btn" onClick={() => void save()} disabled={busy}>
           {busy ? 'Сохраняем…' : 'Сохранить'}
@@ -350,11 +393,13 @@ export function SettingsBot() {
             touched.current = false;
             modeTouched.current = false;
             floodTouched.current = false;
+            channelTouched.current = false;
             setToken('');
             setReplacing(false);
             setUsername(bot.username ?? '');
             setMode(bot.updates.mode);
             setFlood(floodForm(bot.flood.settings));
+            setChannel(channelForm(bot.channel));
             setStatus(null);
           }}
         >

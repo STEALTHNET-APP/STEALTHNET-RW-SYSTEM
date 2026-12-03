@@ -630,6 +630,8 @@ pub struct CoreSettings {
     #[serde(default)]
     pub bot_flood: FloodSettings,
     #[serde(default)]
+    pub bot_channel: crate::channel::ChannelSettings,
+    #[serde(default)]
     pub maintenance: crate::maintenance::Maintenance,
     #[serde(default)]
     pub shared_remna: SharedRemna,
@@ -1006,6 +1008,7 @@ impl Default for CoreSettings {
             languages: Languages::default(),
             bot_updates: BotDelivery::default(),
             bot_flood: FloodSettings::default(),
+            bot_channel: crate::channel::ChannelSettings::default(),
             maintenance: crate::maintenance::Maintenance::default(),
             shared_remna: SharedRemna::default(),
         }
@@ -1099,6 +1102,7 @@ pub mod keys {
     pub const LANGUAGES: &str = "core.languages";
     pub const BOT_UPDATES: &str = "bot.updates";
     pub const BOT_FLOOD: &str = "bot.flood";
+    pub const BOT_CHANNEL: &str = "bot.channel";
     pub const MAINTENANCE: &str = "core.maintenance";
 
     pub fn provider(id: &str) -> String {

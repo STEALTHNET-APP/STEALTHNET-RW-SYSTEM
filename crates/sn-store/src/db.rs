@@ -350,6 +350,10 @@ pub trait Db: Send {
         BotStateRepo::new(self.conn())
     }
 
+    fn channel(&mut self) -> ChannelRepo<'_> {
+        ChannelRepo::new(self.conn())
+    }
+
     fn client_photos(&mut self) -> ClientPhotosRepo<'_> {
         ClientPhotosRepo::new(self.conn())
     }
