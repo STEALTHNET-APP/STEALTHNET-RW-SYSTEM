@@ -4029,10 +4029,11 @@ async fn описание_сайта_настраивается_и_попада�
         services: h.state.services.clone(),
         shutdown: Default::default(),
     };
-    let (status, _, page) = fetch(&state, Method::GET, "/").await;
+    let (status, headers, page) = fetch(&state, Method::GET, "/").await;
     assert_eq!(status, StatusCode::OK);
     assert!(page.contains("<title>Тихий VPN</title>"), "{page}");
-    assert!(page.contains("<meta name=\"robots\" content=\"noindex\">"));
+    assert!(page.contains("<meta name=\"robots\" content=\"noindex, nofollow\">"));
+    assert_eq!(headers["x-robots-tag"], "noindex, nofollow");
     assert!(
         page.contains(
             "<meta name=\"description\" content=\"Быстрый &amp; стабильный &lt;VPN&gt;\">"
@@ -4054,8 +4055,9 @@ async fn описание_сайта_настраивается_и_попада�
     assert_eq!(status, StatusCode::OK);
     let (_, logo) = upload_logo(&h, &owner, "image/png", logo_png(128, 128, 7)).await;
     let logo_url = logo["url"].as_str().unwrap().to_string();
-    let (_, _, page) = fetch(&state, Method::GET, "/").await;
+    let (_, headers, page) = fetch(&state, Method::GET, "/").await;
     assert!(page.contains("<meta name=\"robots\" content=\"index, follow\">"));
+    assert!(!headers.contains_key("x-robots-tag"));
     assert!(page.contains("<link rel=\"canonical\" href=\"https://vpn.example/\">"));
     assert!(page.contains(&format!(
         "<meta property=\"og:image\" content=\"https://vpn.example{logo_url}\">"
@@ -4065,8 +4067,11 @@ async fn описание_сайта_настраивается_и_попада�
     assert!(admin_page.contains("noindex, nofollow"));
     assert!(!admin_page.contains("description"));
     assert_eq!(headers[header::X_FRAME_OPTIONS], "DENY");
-    let (_, _, cabinet) = fetch(&state, Method::GET, "/cabinet").await;
+    assert_eq!(headers["x-robots-tag"], "noindex, nofollow");
+    let (_, headers, cabinet) = fetch(&state, Method::GET, "/cabinet").await;
     assert!(cabinet.contains("<title>Личный кабинет — STEALTHNET</title>"));
+    assert!(cabinet.contains("<meta name=\"robots\" content=\"noindex, nofollow\">"));
+    assert_eq!(headers["x-robots-tag"], "noindex, nofollow");
     let (status, headers, icon) = fetch(&state, Method::GET, "/api/public/icon.svg").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers[header::CONTENT_TYPE], "image/svg+xml");

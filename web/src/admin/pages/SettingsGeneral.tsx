@@ -135,7 +135,7 @@ export function SettingsGeneral() {
 
   useEffect(() => {
     const target = window.location.hash.slice(1);
-    if (proxyView && maintView && !scrolled.current && (target === 'proxy' || target === 'maintenance')) {
+    if (proxyView && maintView && !scrolled.current && (target === 'proxy' || target === 'maintenance' || target === 'seo')) {
       scrolled.current = true;
       document.getElementById(target)?.scrollIntoView({ block: 'start' });
     }
@@ -364,7 +364,7 @@ export function SettingsGeneral() {
         ) : null}
       </section>
 
-      <section className="sec" aria-labelledby="seo-h">
+      <section className="sec" id="seo" aria-labelledby="seo-h">
         <div className="sec-head">
           <h2 id="seo-h" className="section-title">
             Сайт в поиске и в превью ссылок
@@ -427,14 +427,14 @@ export function SettingsGeneral() {
               <Switch
                 on={work.indexing}
                 onToggle={() => edit({ indexing: !work.indexing })}
-                label="Показывать главную страницу в поиске"
+                label="Показывать лендинг и документы в поиске"
                 describedBy="seo-index-hint"
                 disabled={busy}
               />
-              <span>Показывать главную страницу в поиске</span>
+              <span>Показывать лендинг и документы в поиске</span>
             </span>
             <span id="seo-index-hint" className="cap">
-              Кабинет, мини-приложение и админка в поиск не попадают никогда
+              Тот же переключатель есть на странице «Лендинг». Кабинет, мини-приложение и админка в поиск не попадают никогда
             </span>
           </div>
         </div>

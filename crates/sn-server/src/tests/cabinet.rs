@@ -436,6 +436,7 @@ async fn превью_кабинета_встраивается_только_в_
     let (status, headers, body) = fetch(&state, Method::GET, "/admin/cabinet-preview").await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("noindex"));
+    assert_eq!(headers["x-robots-tag"], "noindex, nofollow");
     assert_eq!(headers[header::X_FRAME_OPTIONS], "SAMEORIGIN");
     assert!(
         headers[header::CONTENT_SECURITY_POLICY]

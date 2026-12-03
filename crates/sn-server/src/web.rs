@@ -36,21 +36,34 @@ pub fn preview_bot(user_agent: &str) -> Option<&'static str> {
         .find(|bot| lower.contains(&bot.to_ascii_lowercase()))
 }
 
-pub fn robots_txt(indexing: bool) -> String {
+pub fn robots_txt() -> String {
     let mut out = String::new();
     for bot in PREVIEW_BOTS {
         out.push_str(&format!("User-agent: {bot}\n"));
     }
     out.push_str("Allow: /\n\n");
-    out.push_str("User-agent: *\n");
-    if indexing {
-        out.push_str(
-            "Disallow: /admin\nDisallow: /cabinet\nDisallow: /app\nDisallow: /api/\nAllow: /\n",
-        );
-    } else {
-        out.push_str("Disallow: /\n");
-    }
+    out.push_str("User-agent: *\nDisallow: /api/\n");
     out
+}
+
+pub const SEARCHABLE: &str = "index, follow";
+pub const UNSEARCHABLE: &str = "noindex, nofollow";
+const ROBOTS_HEADER: &str = "x-robots-tag";
+
+fn searchable(open: bool) -> &'static str {
+    if open { SEARCHABLE } else { UNSEARCHABLE }
+}
+
+fn page_robots(settings: &CoreSettings, page: Page) -> &'static str {
+    searchable(page == Page::Landing && settings.site.indexing)
+}
+
+pub fn robots_header(headers: &mut HeaderMap, robots: &'static str) {
+    if robots == SEARCHABLE {
+        headers.remove(ROBOTS_HEADER);
+    } else {
+        headers.insert(ROBOTS_HEADER, HeaderValue::from_static(robots));
+    }
 }
 const REVALIDATE: &str = "no-cache";
 const ICON: &str = "/api/public/icon.svg";
@@ -204,11 +217,7 @@ fn icon_tags(settings: &CoreSettings) -> Vec<String> {
 
 fn document_head(settings: &CoreSettings, page: &PublicPage) -> String {
     let brand = settings.brand_name.as_str();
-    let robots = if settings.site.indexing {
-        "index, follow"
-    } else {
-        "noindex"
-    };
+    let robots = searchable(settings.site.indexing);
     let mut tags = vec![
         format!(
             "<title>{}</title>",
@@ -302,11 +311,7 @@ fn head(settings: &CoreSettings, page: Page, locale: Locale) -> String {
         Page::MiniApp => brand.to_string(),
         Page::Admin => format!("Админка — {brand}"),
     };
-    let robots = match page {
-        Page::Landing if settings.site.indexing => "index, follow",
-        Page::Admin => "noindex, nofollow",
-        _ => "noindex",
-    };
+    let robots = page_robots(settings, page);
     let base = settings
         .public_url
         .as_deref()
@@ -504,6 +509,7 @@ async fn document(
     );
     let mut response = Html(html).into_response();
     protect(&mut response, state, path, REVALIDATE);
+    robots_header(response.headers_mut(), searchable(settings.site.indexing));
     Some(response)
 }
 
@@ -536,6 +542,7 @@ async fn page(state: &AppState, dir: &Path, path: &str, wanted: Option<Locale>) 
     );
     let mut response = Html(html).into_response();
     protect(&mut response, state, path, REVALIDATE);
+    robots_header(response.headers_mut(), page_robots(&settings, page));
     response
 }
 
@@ -582,6 +589,9 @@ async fn serve(state: &AppState, dir: &Path, path: &str, request: Request<Body>)
         REVALIDATE
     };
     protect(&mut response, state, path, cache);
+    if !hashed_asset(path) {
+        robots_header(response.headers_mut(), UNSEARCHABLE);
+    }
     response
 }
 
@@ -607,13 +617,40 @@ mod tests {
             preview_bot("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X)"),
             None
         );
-        let open = robots_txt(true);
-        assert!(open.starts_with("User-agent: TelegramBot\n"));
-        assert!(open.contains("User-agent: *\nDisallow: /admin\n"));
-        assert!(open.ends_with("Allow: /\n"));
-        let closed = robots_txt(false);
-        assert!(closed.contains("User-agent: TelegramBot\n"));
-        assert!(closed.ends_with("User-agent: *\nDisallow: /\n"));
+        let text = robots_txt();
+        assert!(text.starts_with("User-agent: TelegramBot\n"));
+        assert!(text.contains("User-agent: vkShare\n"));
+        assert!(text.contains("User-agent: WhatsApp\n"));
+        assert!(text.contains("Allow: /\n\nUser-agent: *\n"));
+        assert!(text.ends_with("User-agent: *\nDisallow: /api/\n"));
+        for closed in ["/admin", "/cabinet", "/app"] {
+            assert!(!text.contains(&format!("Disallow: {closed}\n")), "{text}");
+        }
+        assert!(!text.contains("Disallow: /\n"), "{text}");
+    }
+
+    #[test]
+    fn в_поиск_открыта_только_главная_при_включённой_индексации() {
+        let mut site = settings();
+        assert_eq!(page_robots(&site, Page::Landing), "index, follow");
+        for page in [Page::Cabinet, Page::MiniApp, Page::Admin, Page::Other] {
+            assert_eq!(page_robots(&site, page), "noindex, nofollow", "{page:?}");
+        }
+        site.site.indexing = false;
+        for page in [
+            Page::Landing,
+            Page::Cabinet,
+            Page::MiniApp,
+            Page::Admin,
+            Page::Other,
+        ] {
+            assert_eq!(page_robots(&site, page), "noindex, nofollow", "{page:?}");
+        }
+        let mut headers = HeaderMap::new();
+        robots_header(&mut headers, UNSEARCHABLE);
+        assert_eq!(headers["x-robots-tag"], "noindex, nofollow");
+        robots_header(&mut headers, SEARCHABLE);
+        assert!(!headers.contains_key("x-robots-tag"));
     }
 
     #[test]
@@ -744,7 +781,7 @@ mod tests {
         assert!(!admin.contains("og:"));
         let cabinet = head(&settings(), Page::Cabinet, Locale::Ru);
         assert!(cabinet.contains("<title>Личный кабинет — Тихий VPN</title>"));
-        assert!(cabinet.contains("<meta name=\"robots\" content=\"noindex\">"));
+        assert!(cabinet.contains("<meta name=\"robots\" content=\"noindex, nofollow\">"));
         assert!(cabinet.contains("og:url\" content=\"https://vpn.example/cabinet\""));
         assert!(!cabinet.contains("canonical"));
         let mut hidden = settings();
@@ -752,7 +789,7 @@ mod tests {
         hidden.logo = None;
         hidden.public_url = None;
         let landing = head(&hidden, Page::Landing, Locale::Ru);
-        assert!(landing.contains("<meta name=\"robots\" content=\"noindex\">"));
+        assert!(landing.contains("<meta name=\"robots\" content=\"noindex, nofollow\">"));
         assert!(
             landing.contains(
                 "<link rel=\"icon\" type=\"image/svg+xml\" href=\"/api/public/icon.svg\">"

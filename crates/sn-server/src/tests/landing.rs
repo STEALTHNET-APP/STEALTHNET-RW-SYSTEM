@@ -337,10 +337,13 @@ async fn превью_лендинга_встраивается_только_в_
     assert!(body.contains("STEALTHNET"));
     assert_eq!(headers[header::X_FRAME_OPTIONS], "SAMEORIGIN");
     assert!(body.contains("noindex"));
+    assert_eq!(headers["x-robots-tag"], "noindex, nofollow");
     let (_, headers, _) = fetch(&state, Method::GET, "/admin/settings/landing").await;
     assert_eq!(headers[header::X_FRAME_OPTIONS], "DENY");
+    assert_eq!(headers["x-robots-tag"], "noindex, nofollow");
     let (_, headers, _) = fetch(&state, Method::GET, "/").await;
     assert_eq!(headers[header::X_FRAME_OPTIONS], "DENY");
+    assert!(!headers.contains_key("x-robots-tag"));
     std::fs::remove_dir_all(dir).ok();
 }
 

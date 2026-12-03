@@ -258,6 +258,48 @@ async fn страница_документа_чистится_и_отдаётс�
 }
 
 #[tokio::test]
+async fn страница_документа_скрывается_от_поиска_вместе_с_главной() {
+    let Some((h, dir)) = with_web().await else {
+        return;
+    };
+    let owner = h.owner().await;
+    let (status, doc) = h
+        .write(
+            Method::POST,
+            LIST,
+            &owner,
+            json!({ "kind": "page", "title": "Оферта", "path": "offer", "body_ru": "<p>Условия.</p>" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{doc}");
+    let (status, headers, html) = page_with(&h, "/offer", &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        html.contains("<meta name=\"robots\" content=\"index, follow\">"),
+        "{html}"
+    );
+    assert!(!headers.contains_key("x-robots-tag"));
+    let (status, _) = h
+        .write(
+            Method::PUT,
+            "/api/admin/settings/site",
+            &owner,
+            json!({ "indexing": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, headers, html) = page_with(&h, "/offer", &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        html.contains("<meta name=\"robots\" content=\"noindex, nofollow\">"),
+        "{html}"
+    );
+    assert_eq!(headers["x-robots-tag"], "noindex, nofollow");
+    std::fs::remove_dir_all(dir).unwrap();
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn адрес_страницы_не_пересекается_с_путями_панели() {
     let Some((h, dir)) = with_web().await else {
         return;

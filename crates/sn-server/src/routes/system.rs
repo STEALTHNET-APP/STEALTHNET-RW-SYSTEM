@@ -43,13 +43,13 @@ pub fn routes() -> Router<AppState> {
         .route("/robots.txt", get(robots))
 }
 
-async fn robots(State(state): State<AppState>) -> Response {
+async fn robots() -> Response {
     (
         [
             (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
             (header::CACHE_CONTROL, "no-cache"),
         ],
-        crate::web::robots_txt(state.services.settings().site.indexing),
+        crate::web::robots_txt(),
     )
         .into_response()
 }

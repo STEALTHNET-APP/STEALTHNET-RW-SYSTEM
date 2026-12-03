@@ -34,6 +34,34 @@
   font-weight: 700;
 }
 
+.lde-seo {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 14px 18px;
+}
+
+.lde-seo .sw {
+  flex: none;
+  margin-top: 2px;
+}
+
+.lde-seo-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.lde-seo-title {
+  font-weight: 600;
+}
+
+.lde-seo-text a {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
 .lde-head-acts {
   display: inline-flex;
   flex-wrap: wrap;

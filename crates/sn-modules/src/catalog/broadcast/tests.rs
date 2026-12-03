@@ -2255,8 +2255,10 @@ async fn отписка_по_ссылке_из_письма_и_картинка_
             .unwrap()
             .contains("default-src 'none'")
     );
+    assert_eq!(page.headers()["x-robots-tag"], "noindex, nofollow");
     let page = text_of(page).await;
     assert!(page.contains("Отписаться от рассылок?") && page.contains("reader@example.com"));
+    assert!(page.contains("<meta name=\"robots\" content=\"noindex, nofollow\">"));
     assert_eq!(reach(&ctx, Audience::All).await.unwrap().unsubscribed, 0);
     let done = router
         .clone()

@@ -632,7 +632,7 @@ pub const ACTIONS: &[ActionLabel] = &[
     a("settings.appearance", "Изменено оформление", Area::Settings),
     a(
         "settings.site",
-        "Изменены название и описание сайта",
+        "Изменён показ сайта в поиске и превью",
         Area::Settings,
     ),
     a("settings.logo", "Изменён логотип", Area::Settings),

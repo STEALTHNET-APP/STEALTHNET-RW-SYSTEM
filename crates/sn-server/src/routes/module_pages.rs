@@ -31,6 +31,7 @@ fn guarded(mut response: Response) -> Response {
         HeaderName::from_static("cross-origin-opener-policy"),
         HeaderValue::from_static("same-origin"),
     );
+    crate::web::robots_header(headers, crate::web::UNSEARCHABLE);
     response
 }
 

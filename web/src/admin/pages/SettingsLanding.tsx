@@ -79,6 +79,7 @@ import '../form.css';
 import './landing-editor.css';
 
 type AdminLanding = { blocks?: unknown; css?: unknown; styles?: unknown; limits?: Partial<Limits>; image?: ImageRules; english?: boolean };
+type SiteSearch = { indexing: boolean };
 type Device = 'desktop' | 'phone';
 type PreviewTheme = 'light' | 'dark';
 type Focus = { kind: BlockKind; n: number };
@@ -810,6 +811,9 @@ export function SettingsLanding() {
   const [module, setModule] = useState<ModuleView | null>(null);
   const [enabling, setEnabling] = useState(false);
   const [enableError, setEnableError] = useState<string | null>(null);
+  const [indexing, setIndexing] = useState<boolean | null>(null);
+  const [indexBusy, setIndexBusy] = useState(false);
+  const [indexError, setIndexError] = useState<string | null>(null);
   const { width } = useSize(wrap);
   const sheetSize = useSize(sheetBody);
   const wide = !phone && width >= 860;
@@ -855,7 +859,27 @@ export function SettingsLanding() {
     api<ModulesData>('/api/admin/modules')
       .then((list) => setModule(list.modules.find((m) => m.info.id === 'landing') ?? null))
       .catch(() => setModule(null));
+    api<SiteSearch>('/api/admin/settings/site')
+      .then((view) => setIndexing(view.indexing))
+      .catch(() => setIndexing(null));
   }, [apply]);
+
+  const toggleIndexing = async () => {
+    if (indexing === null) {
+      return;
+    }
+    const next = !indexing;
+    setIndexBusy(true);
+    setIndexError(null);
+    try {
+      const view = await api<SiteSearch>('/api/admin/settings/site', { method: 'PUT', body: { indexing: next } });
+      setIndexing(view.indexing);
+    } catch (err) {
+      setIndexError(err instanceof ApiError ? err.message : next ? 'Показ в поиске не включился' : 'Показ в поиске не выключился');
+    } finally {
+      setIndexBusy(false);
+    }
+  };
 
   const toggleModule = async () => {
     if (!module) {
@@ -1293,6 +1317,23 @@ export function SettingsLanding() {
         {enableError ? (
           <span className="err" role="alert">
             {enableError}
+          </span>
+        ) : null}
+        {indexing !== null ? (
+          <div className="card lde-seo">
+            <Switch on={indexing} onToggle={() => void toggleIndexing()} label="Показывать в поиске Яндекса и Google" describedBy="lde-seo-hint" disabled={indexBusy} />
+            <span className="lde-seo-text">
+              <span className="lde-seo-title">Показывать в поиске Яндекса и Google</span>
+              <span id="lde-seo-hint" className="muted">
+                {indexing ? 'Поисковики показывают лендинг и страницы документов.' : 'Лендинг и страницы документов скрыты от поиска, превью ссылок в мессенджерах работают.'} Кабинет, мини-приложение и админка закрыты от поиска всегда. Заголовок и описание —{' '}
+                <Link to="/admin/settings/general#seo">в&nbsp;«Общих»</Link>
+              </span>
+            </span>
+          </div>
+        ) : null}
+        {indexError ? (
+          <span className="err" role="alert">
+            {indexError}
           </span>
         ) : null}
         {bilingual && !wide ? (

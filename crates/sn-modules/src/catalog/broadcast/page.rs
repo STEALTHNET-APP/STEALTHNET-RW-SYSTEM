@@ -21,7 +21,7 @@ pub fn page(brand: &str, title: &str, text: &str, form: Option<Form<'_>>) -> Str
     format!(
         "<!doctype html><html lang=\"{lang}\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-         <meta name=\"robots\" content=\"noindex\"><title>{title} — {brand}</title><style>\
+         <meta name=\"robots\" content=\"noindex, nofollow\"><title>{title} — {brand}</title><style>\
          :root{{color-scheme:light dark;--bg:#f2f4f7;--card:#ffffff;--ink:#151a22;--muted:#626b78;--line:#e5e8ed;--btn:#151a22;--btn-ink:#ffffff}}\
          @media (prefers-color-scheme:dark){{:root{{--bg:#0f1013;--card:#17191d;--ink:#edeef0;--muted:#8c929c;--line:#262a30;--btn:#edeef0;--btn-ink:#0f1013}}}}\
          *{{box-sizing:border-box}}\
