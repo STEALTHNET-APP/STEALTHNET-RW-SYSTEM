@@ -30,8 +30,17 @@ impl TgError {
     pub fn thread_missing(&self) -> bool {
         matches!(self, TgError::Api { code: 400, description, .. }
             if description.to_ascii_lowercase().contains("thread not found")
-                || description.to_ascii_lowercase().contains("topic_deleted")
-                || description.to_ascii_lowercase().contains("topic_closed"))
+                || description.to_ascii_lowercase().contains("topic_deleted"))
+    }
+
+    pub fn topic_closed(&self) -> bool {
+        matches!(self, TgError::Api { code: 400, description, .. }
+            if description.to_ascii_lowercase().contains("topic_closed"))
+    }
+
+    pub fn topic_not_modified(&self) -> bool {
+        matches!(self, TgError::Api { code: 400, description, .. }
+            if description.to_ascii_lowercase().contains("topic_not_modified"))
     }
 
     pub fn readable(&self) -> String {
@@ -194,6 +203,15 @@ impl Bot {
         self.call("sendMessage", &body).await.map(|_| ())
     }
 
+    pub async fn reopen_topic(&self, chat_id: i64, thread: i64) -> Result<(), TgError> {
+        self.call(
+            "reopenForumTopic",
+            &serde_json::json!({ "chat_id": chat_id, "message_thread_id": thread }),
+        )
+        .await
+        .map(|_| ())
+    }
+
     pub async fn create_topic(&self, chat_id: i64, name: &str) -> Result<i64, TgError> {
         let result = self
             .call(
@@ -311,6 +329,14 @@ mod tests {
             migrate_to: None,
         };
         assert!(thread.thread_missing());
+        let closed = TgError::Api {
+            code: 400,
+            description: "Bad Request: TOPIC_CLOSED".into(),
+            retry_after: None,
+            migrate_to: None,
+        };
+        assert!(closed.topic_closed());
+        assert!(!closed.thread_missing());
         assert!(
             TgError::Transport("x".into())
                 .readable()

@@ -165,10 +165,38 @@ impl AlertsConfig {
         if !self.forum {
             return None;
         }
+        self.topic_name(kind)
+    }
+
+    fn topic_name(&self, kind: AlertKind) -> Option<String> {
         self.route(kind)
             .topic
             .map(|t| clean_topic(&t))
             .filter(|t| !t.is_empty())
+    }
+
+    fn uses_topic(&self, name: &str) -> bool {
+        AlertKind::ALL
+            .into_iter()
+            .any(|kind| self.topic_name(kind).as_deref() == Some(name))
+    }
+
+    pub fn topic_renames(&self, next: &AlertsConfig) -> Vec<(String, String)> {
+        let mut renames: Vec<(String, String)> = Vec::new();
+        for kind in AlertKind::ALL {
+            let (Some(old), Some(new)) = (self.topic_name(kind), next.topic_name(kind)) else {
+                continue;
+            };
+            if old == new
+                || next.uses_topic(&old)
+                || self.uses_topic(&new)
+                || renames.iter().any(|(from, to)| *from == old || *to == new)
+            {
+                continue;
+            }
+            renames.push((old, new));
+        }
+        renames
     }
 
     pub fn topic_kind(&self, name: &str, kinds: &[AlertKind]) -> Option<AlertKind> {
@@ -350,5 +378,91 @@ mod tests {
         assert_eq!(config.topic_kind("Чужая тема", &all), None);
         config.forum = false;
         assert_eq!(config.topic_kind("Деньги", &all), None);
+    }
+
+    fn with_topics(pairs: &[(AlertKind, Option<&str>)]) -> AlertsConfig {
+        let mut config = AlertsConfig {
+            forum: true,
+            ..AlertsConfig::default()
+        };
+        for (kind, topic) in pairs {
+            config.routes.insert(
+                *kind,
+                AlertRoute {
+                    on: true,
+                    topic: topic.map(str::to_string),
+                },
+            );
+        }
+        config
+    }
+
+    #[test]
+    fn переименование_темы_в_настройках_узнаётся() {
+        let before = with_topics(&[
+            (AlertKind::Sales, Some("Оплаты")),
+            (AlertKind::Stars, Some("Деньги")),
+            (AlertKind::Refunds, Some("Деньги")),
+        ]);
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+
+        let after = with_topics(&[
+            (AlertKind::Sales, Some("  Продажи ")),
+            (AlertKind::Stars, Some("Деньги")),
+            (AlertKind::Refunds, Some("Деньги")),
+        ]);
+        assert_eq!(
+            before.topic_renames(&after),
+            vec![pair("Оплаты", "Продажи")]
+        );
+
+        let one_left = with_topics(&[
+            (AlertKind::Sales, Some("Оплаты")),
+            (AlertKind::Stars, Some("Звёзды")),
+            (AlertKind::Refunds, Some("Деньги")),
+        ]);
+        assert!(before.topic_renames(&one_left).is_empty());
+
+        let both_moved = with_topics(&[
+            (AlertKind::Sales, Some("Оплаты")),
+            (AlertKind::Stars, Some("Касса")),
+            (AlertKind::Refunds, Some("Касса")),
+        ]);
+        assert_eq!(
+            before.topic_renames(&both_moved),
+            vec![pair("Деньги", "Касса")]
+        );
+
+        let split = with_topics(&[
+            (AlertKind::Sales, Some("Оплаты")),
+            (AlertKind::Stars, Some("Звёзды")),
+            (AlertKind::Refunds, Some("Возвраты")),
+        ]);
+        assert_eq!(before.topic_renames(&split), vec![pair("Деньги", "Звёзды")]);
+
+        let merged = with_topics(&[
+            (AlertKind::Sales, Some("Деньги")),
+            (AlertKind::Stars, Some("Деньги")),
+            (AlertKind::Refunds, Some("Деньги")),
+        ]);
+        assert!(before.topic_renames(&merged).is_empty());
+
+        let swapped = with_topics(&[
+            (AlertKind::Sales, Some("Деньги")),
+            (AlertKind::Stars, Some("Оплаты")),
+            (AlertKind::Refunds, Some("Оплаты")),
+        ]);
+        assert!(before.topic_renames(&swapped).is_empty());
+
+        let general = with_topics(&[
+            (AlertKind::Sales, None),
+            (AlertKind::Stars, Some("Деньги")),
+            (AlertKind::Refunds, Some("Деньги")),
+        ]);
+        assert!(before.topic_renames(&general).is_empty());
+
+        let mut off = after.clone();
+        off.forum = false;
+        assert_eq!(before.topic_renames(&off), vec![pair("Оплаты", "Продажи")]);
     }
 }

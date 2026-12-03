@@ -61,7 +61,11 @@ impl TelegramError {
 
     pub fn is_thread_missing(&self) -> bool {
         matches!(self, TelegramError::Api { code: 400, description, .. }
-            if description.contains("thread not found") || description.contains("TOPIC_DELETED") || description.contains("TOPIC_CLOSED"))
+            if description.contains("thread not found") || description.contains("TOPIC_DELETED"))
+    }
+
+    pub fn is_topic_closed(&self) -> bool {
+        matches!(self, TelegramError::Api { code: 400, description, .. } if description.contains("TOPIC_CLOSED"))
     }
 
     pub fn is_chat_missing(&self) -> bool {
@@ -1307,6 +1311,37 @@ impl TelegramApi {
                 "message_thread_id": thread_id,
                 "icon_custom_emoji_id": icon,
             }),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    pub async fn edit_forum_topic_name(
+        &self,
+        chat_id: i64,
+        thread_id: i64,
+        name: &str,
+    ) -> Result<(), TelegramError> {
+        self.request::<serde_json::Value>(
+            "editForumTopic",
+            &serde_json::json!({
+                "chat_id": chat_id,
+                "message_thread_id": thread_id,
+                "name": name,
+            }),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    pub async fn reopen_forum_topic(
+        &self,
+        chat_id: i64,
+        thread_id: i64,
+    ) -> Result<(), TelegramError> {
+        self.request::<serde_json::Value>(
+            "reopenForumTopic",
+            &serde_json::json!({ "chat_id": chat_id, "message_thread_id": thread_id }),
         )
         .await
         .map(|_| ())

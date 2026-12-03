@@ -692,6 +692,125 @@ async fn копия_уходит_в_тему_группы_уведомлений
     env.cleanup().await;
 }
 
+async fn mount_closed_topic(server: &MockServer, reopen: ResponseTemplate) {
+    Mock::given(method("POST"))
+        .and(path(format!("/bot{BOT}/sendMessage")))
+        .respond_with(ResponseTemplate::new(400).set_body_json(serde_json::json!({
+            "ok": false,
+            "error_code": 400,
+            "description": "Bad Request: TOPIC_CLOSED"
+        })))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/bot{BOT}/sendMessage")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok": true,
+            "result": {"message_id": 9}
+        })))
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/bot{BOT}/reopenForumTopic")))
+        .respond_with(reopen)
+        .mount(server)
+        .await;
+}
+
+async fn bodies(server: &MockServer, name: &str) -> Vec<serde_json::Value> {
+    let tail = format!("/{name}");
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path().ends_with(&tail))
+        .map(|r| serde_json::from_slice(&r.body).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn закрытую_тему_для_копий_бот_открывает_а_не_создаёт_новую() {
+    let server = MockServer::start().await;
+    mount_closed_topic(
+        &server,
+        ResponseTemplate::new(200).set_body_json(serde_json::json!({"ok": true, "result": true})),
+    )
+    .await;
+    let Some(env) = env_with(&SecretBox::generate_key_base64(), &server.uri()).await else {
+        return;
+    };
+    {
+        let mut conn = env.store.conn().await.unwrap();
+        conn.settings()
+            .set_as(
+                sn_domain::alerts::SETTING_KEY,
+                &AlertsConfig {
+                    chat_id: Some(-100_500),
+                    title: Some("Админы".into()),
+                    forum: true,
+                    ..AlertsConfig::default()
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        conn.settings()
+            .set_as(
+                CONFIG_KEY,
+                &BackupConfig {
+                    telegram: TelegramTarget::Alerts,
+                    ..BackupConfig::default()
+                },
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    let alerts = env.services.alerts();
+    alerts.remember_topic("Резервные копии", 77).await.unwrap();
+
+    env.ops().check_telegram().await.unwrap();
+    assert!(bodies(&server, "createForumTopic").await.is_empty());
+    let reopened = bodies(&server, "reopenForumTopic").await;
+    assert_eq!(reopened.len(), 1);
+    assert_eq!(reopened[0]["message_thread_id"], 77);
+    let sent = bodies(&server, "sendMessage").await;
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1]["message_thread_id"], 77);
+    assert_eq!(
+        alerts.topics().await.unwrap().get("Резервные копии"),
+        Some(&77)
+    );
+    assert_eq!(alerts.topics_problem().await.unwrap(), None);
+
+    server.reset().await;
+    mount_closed_topic(
+        &server,
+        ResponseTemplate::new(400).set_body_json(serde_json::json!({
+            "ok": false,
+            "error_code": 400,
+            "description": "Bad Request: not enough rights to manage topics"
+        })),
+    )
+    .await;
+    env.ops().check_telegram().await.unwrap();
+    assert!(bodies(&server, "createForumTopic").await.is_empty());
+    let sent = bodies(&server, "sendMessage").await;
+    assert_eq!(sent.len(), 2);
+    assert!(sent[1].get("message_thread_id").is_none());
+    let problem = alerts.topics_problem().await.unwrap().unwrap();
+    assert_eq!(problem.closed.as_deref(), Some("Резервные копии"));
+    assert!(problem.rights);
+    assert_eq!(
+        alerts.topics().await.unwrap().get("Резервные копии"),
+        Some(&77)
+    );
+    env.cleanup().await;
+}
+
 #[tokio::test]
 async fn неудачная_отправка_в_telegram_приходит_уведомлением_админам() {
     let server = MockServer::start().await;

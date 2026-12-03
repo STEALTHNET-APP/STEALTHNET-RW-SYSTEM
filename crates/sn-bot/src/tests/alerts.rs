@@ -893,3 +893,290 @@ async fn после_переподключения_той_же_группы_те
     assert!(services.alerts().topics().await.unwrap().is_empty());
     db.cleanup().await;
 }
+
+async fn close_topic(server: &MockServer, thread: i64, times: u64) {
+    Mock::given(method("POST"))
+        .and(path_regex(r"/sendMessage$"))
+        .and(body_partial_json(
+            serde_json::json!({ "message_thread_id": thread }),
+        ))
+        .respond_with(ResponseTemplate::new(400).set_body_json(serde_json::json!({
+            "ok": false, "error_code": 400, "description": "Bad Request: TOPIC_CLOSED"
+        })))
+        .up_to_n_times(times)
+        .with_priority(1)
+        .mount(server)
+        .await;
+}
+
+async fn rename_topics(services: &Services, routes: &[(sn_domain::alerts::AlertKind, bool, &str)]) {
+    let admin = services
+        .auth()
+        .upsert_owner("owner@example.com", "пароль-владельца-тем-уведомлений")
+        .await
+        .unwrap()
+        .0;
+    services
+        .alerts()
+        .update(
+            &sn_services::alerts::AlertsUpdate {
+                routes: routes
+                    .iter()
+                    .map(|(kind, on, topic)| sn_services::alerts::RouteInput {
+                        kind: *kind,
+                        on: *on,
+                        topic: Some((*topic).into()),
+                    })
+                    .collect(),
+            },
+            admin,
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn закрытую_тему_бот_открывает_а_не_создаёт_рядом_новую() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    topics_api(&server, None).await;
+    Mock::given(method("POST"))
+        .and(path_regex(r"/reopenForumTopic$"))
+        .respond_with(ok(serde_json::json!(true)))
+        .mount(&server)
+        .await;
+    let keeper = bound(&services, &ctx).await;
+    keeper.step(true).await.unwrap();
+    open(&services, 7_451, "Не приходит код").await;
+    keeper.step(true).await.unwrap();
+    let support = services.alerts().topics().await.unwrap()["Поддержка"];
+
+    close_topic(&server, support, 1).await;
+    open(&services, 7_452, "Слетела подписка").await;
+    keeper.step(true).await.unwrap();
+    let reopened = requests(&server, "reopenForumTopic").await;
+    assert_eq!(reopened.len(), 1);
+    assert_eq!(reopened[0]["message_thread_id"], support);
+    assert_eq!(requests(&server, "createForumTopic").await.len(), 1);
+    let tries: Vec<(Option<i64>, String)> = texts(&server)
+        .await
+        .into_iter()
+        .filter(|(_, t)| t.contains("Слетела подписка"))
+        .collect();
+    assert_eq!(tries.len(), 2, "{tries:?}");
+    assert!(tries.iter().all(|(thread, _)| *thread == Some(support)));
+    assert_eq!(services.alerts().view().await.unwrap().topics_problem, None);
+
+    Mock::given(method("POST"))
+        .and(path_regex(r"/reopenForumTopic$"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(serde_json::json!({
+            "ok": false, "error_code": 400,
+            "description": "Bad Request: not enough rights to manage topics"
+        })))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    close_topic(&server, support, 1).await;
+    open(&services, 7_453, "Не открывается кабинет").await;
+    keeper.step(true).await.unwrap();
+    let all = texts(&server).await;
+    let tries: Vec<&(Option<i64>, String)> = all
+        .iter()
+        .filter(|(_, t)| t.contains("Не открывается кабинет"))
+        .collect();
+    assert_eq!(tries.len(), 2, "{tries:?}");
+    assert_eq!(tries[1].0, None);
+    let told: Vec<&(Option<i64>, String)> = all
+        .iter()
+        .filter(|(_, t)| t.contains("Тема «Поддержка» закрыта"))
+        .collect();
+    assert_eq!(told.len(), 1, "{all:?}");
+    assert_eq!(told[0].0, None);
+    assert!(told[0].1.contains("Управление темами"));
+    let problem = services
+        .alerts()
+        .view()
+        .await
+        .unwrap()
+        .topics_problem
+        .unwrap();
+    assert_eq!(problem.closed.as_deref(), Some("Поддержка"));
+    assert!(problem.rights);
+    assert_eq!(requests(&server, "createForumTopic").await.len(), 1);
+
+    open(&services, 7_454, "Всё снова работает").await;
+    keeper.step(true).await.unwrap();
+    assert!(
+        texts(&server)
+            .await
+            .iter()
+            .any(|(thread, t)| *thread == Some(support) && t.contains("Всё снова работает"))
+    );
+    assert_eq!(services.alerts().view().await.unwrap().topics_problem, None);
+    assert_eq!(requests(&server, "createForumTopic").await.len(), 1);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn переименованная_в_панели_тема_меняет_название_а_не_создаётся_заново() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    topics_api(&server, None).await;
+    Mock::given(method("POST"))
+        .and(path_regex(r"/editForumTopic$"))
+        .respond_with(ok(serde_json::json!(true)))
+        .mount(&server)
+        .await;
+    let keeper = bound(&services, &ctx).await;
+    keeper.step(true).await.unwrap();
+    open(&services, 7_461, "Не работает на телевизоре").await;
+    keeper.step(true).await.unwrap();
+    let alerts = services.alerts();
+    let support = alerts.topics().await.unwrap()["Поддержка"];
+    alerts
+        .remember_icon("Поддержка", "icon-support")
+        .await
+        .unwrap();
+
+    rename_topics(
+        &services,
+        &[(sn_domain::alerts::AlertKind::Support, true, "Обращения")],
+    )
+    .await;
+    let topics = alerts.topics().await.unwrap();
+    assert_eq!(topics.get("Обращения"), Some(&support));
+    assert!(!topics.contains_key("Поддержка"));
+    assert_eq!(
+        alerts
+            .topic_icons()
+            .await
+            .unwrap()
+            .get("Обращения")
+            .map(String::as_str),
+        Some("icon-support")
+    );
+
+    keeper.step(true).await.unwrap();
+    let renames: Vec<serde_json::Value> = requests(&server, "editForumTopic")
+        .await
+        .into_iter()
+        .filter(|b| b.get("name").is_some())
+        .collect();
+    assert_eq!(renames.len(), 1, "{renames:?}");
+    assert_eq!(renames[0]["message_thread_id"], support);
+    assert_eq!(renames[0]["name"], "Обращения");
+    assert!(renames[0].get("icon_custom_emoji_id").is_none());
+    assert!(alerts.topic_renames().await.unwrap().is_empty());
+
+    open(&services, 7_462, "Пропал интернет").await;
+    keeper.step(true).await.unwrap();
+    assert_eq!(requests(&server, "createForumTopic").await.len(), 1);
+    assert!(
+        texts(&server)
+            .await
+            .iter()
+            .any(|(thread, t)| *thread == Some(support) && t.contains("Пропал интернет"))
+    );
+    assert_eq!(
+        requests(&server, "editForumTopic")
+            .await
+            .iter()
+            .filter(|b| b.get("name").is_some())
+            .count(),
+        1
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn открытие_и_переименование_тем_ждут_паузу_и_лимит_telegram() {
+    use sn_domain::alerts::AlertKind;
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    topics_api(&server, None).await;
+    for name in ["editForumTopic", "reopenForumTopic"] {
+        Mock::given(method("POST"))
+            .and(path_regex(format!("/{name}$")))
+            .respond_with(ok(serde_json::json!(true)))
+            .mount(&server)
+            .await;
+    }
+    let keeper = bound(&services, &ctx)
+        .await
+        .with_group_limit(4, Duration::from_secs(2));
+    let alerts = services.alerts();
+    let old = [
+        ("Поддержка", 41),
+        ("Заказы", 42),
+        ("Звёзды", 43),
+        ("Возвраты", 44),
+        ("Выводы", 45),
+    ];
+    for (name, thread) in old {
+        alerts.remember_topic(name, thread).await.unwrap();
+    }
+    rename_topics(
+        &services,
+        &[
+            (AlertKind::Support, true, "Обращения"),
+            (AlertKind::Orders, true, "Ручные заказы"),
+            (AlertKind::Stars, true, "Оплаты звёздами"),
+            (AlertKind::Refunds, true, "Возвраты денег"),
+            (AlertKind::Withdrawals, true, "Вывод денег"),
+            (AlertKind::Clients, false, "Клиенты"),
+        ],
+    )
+    .await;
+    let edits = || async {
+        requests(&server, "editForumTopic")
+            .await
+            .into_iter()
+            .filter(|b| b.get("name").is_some())
+            .count()
+    };
+
+    alerts.topics_wait(1).await.unwrap();
+    keeper.step(true).await.unwrap();
+    assert_eq!(edits().await, 0);
+
+    tokio::time::sleep(Duration::from_millis(2_200)).await;
+    keeper.step(true).await.unwrap();
+    assert_eq!(edits().await, 4);
+    assert_eq!(alerts.topic_renames().await.unwrap().len(), 1);
+
+    close_topic(&server, 41, 2).await;
+    open(&services, 7_471, "Не грузится приложение").await;
+    keeper.step(true).await.unwrap();
+    assert!(requests(&server, "reopenForumTopic").await.is_empty());
+    assert_eq!(alerts.pending().await.unwrap().len(), 1);
+
+    tokio::time::sleep(Duration::from_millis(2_100)).await;
+    keeper.step(true).await.unwrap();
+    assert_eq!(requests(&server, "reopenForumTopic").await.len(), 1);
+    assert!(alerts.pending().await.unwrap().is_empty());
+    assert_eq!(edits().await, 5);
+    assert!(alerts.topic_renames().await.unwrap().is_empty());
+
+    tokio::time::sleep(Duration::from_millis(2_100)).await;
+    close_topic(&server, 41, 1).await;
+    alerts.topics_wait(1).await.unwrap();
+    open(&services, 7_472, "Снова не грузится").await;
+    keeper.step(true).await.unwrap();
+    assert_eq!(requests(&server, "reopenForumTopic").await.len(), 1);
+    assert_eq!(alerts.pending().await.unwrap().len(), 1);
+
+    tokio::time::sleep(Duration::from_millis(2_200)).await;
+    keeper.step(true).await.unwrap();
+    assert!(alerts.pending().await.unwrap().is_empty());
+    assert!(
+        texts(&server)
+            .await
+            .iter()
+            .any(|(thread, t)| *thread == Some(41) && t.contains("Снова не грузится"))
+    );
+    assert_eq!(requests(&server, "createForumTopic").await.len(), 0);
+    db.cleanup().await;
+}

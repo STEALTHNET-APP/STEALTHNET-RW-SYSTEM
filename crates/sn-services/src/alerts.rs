@@ -32,6 +32,7 @@ const TOPICS_PROBLEM_KEY: &str = "alerts.topics_problem";
 const TOPIC_QUEUE_KEY: &str = "alerts.topics_queue";
 const TOPIC_ICONS_KEY: &str = "alerts.topic_icons";
 const TOPICS_KEPT_KEY: &str = "alerts.topics_kept";
+const TOPIC_RENAMES_KEY: &str = "alerts.topic_renames";
 const TOPIC_WAIT_MAX_SECONDS: u64 = 86_400;
 const OUTBOX_KEY: &str = "alerts.outbox";
 const SUPPORT_CURSOR: &str = "alerts.cursor.support";
@@ -90,6 +91,8 @@ pub struct KindView {
 pub struct TopicsProblem {
     pub rights: bool,
     pub reason: String,
+    #[serde(default)]
+    pub closed: Option<String>,
 }
 
 impl TopicsProblem {
@@ -105,6 +108,14 @@ impl TopicsProblem {
             .iter()
             .any(|sign| lower.contains(sign)),
             reason,
+            closed: None,
+        }
+    }
+
+    pub fn closed(name: &str, description: &str) -> Self {
+        TopicsProblem {
+            closed: Some(name.to_string()),
+            ..TopicsProblem::of(description)
         }
     }
 
@@ -148,6 +159,8 @@ struct KeptTopics {
     topics: TopicMap,
     #[serde(default)]
     icons: BTreeMap<String, String>,
+    #[serde(default)]
+    renames: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -847,7 +860,8 @@ impl<'a> AlertsOps<'a> {
     }
 
     pub async fn update(&self, update: &AlertsUpdate, admin: AdminId) -> ServiceResult<AlertsView> {
-        let mut config = self.config().await?;
+        let before = self.config().await?;
+        let mut config = before.clone();
         for input in &update.routes {
             let topic = input
                 .topic
@@ -863,7 +877,61 @@ impl<'a> AlertsOps<'a> {
             );
         }
         self.save(&config, Some(admin)).await?;
+        self.move_topics(&before.topic_renames(&config)).await?;
         self.view().await
+    }
+
+    async fn move_topics(&self, renames: &[(String, String)]) -> ServiceResult<()> {
+        if renames.is_empty() {
+            return Ok(());
+        }
+        let mut topics = self.topics().await?;
+        let mut icons = self.topic_icons().await?;
+        let mut shown = self.topic_renames().await?;
+        let mut moved = false;
+        for (old, new) in renames {
+            if topics.contains_key(new) {
+                continue;
+            }
+            let Some(thread) = topics.remove(old) else {
+                continue;
+            };
+            topics.insert(new.clone(), thread);
+            if let Some(icon) = icons.remove(old) {
+                icons.insert(new.clone(), icon);
+            }
+            let title = shown.remove(old).unwrap_or_else(|| old.clone());
+            if title != *new {
+                shown.insert(new.clone(), title);
+            }
+            moved = true;
+        }
+        if !moved {
+            return Ok(());
+        }
+        self.put_state(TOPICS_KEY, &serde_json::json!(topics))
+            .await?;
+        self.put_state(TOPIC_ICONS_KEY, &serde_json::json!(icons))
+            .await?;
+        self.put_state(TOPIC_RENAMES_KEY, &serde_json::json!(shown))
+            .await
+    }
+
+    pub async fn topic_renames(&self) -> ServiceResult<BTreeMap<String, String>> {
+        Ok(self
+            .state(TOPIC_RENAMES_KEY)
+            .await?
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default())
+    }
+
+    pub async fn renamed(&self, name: &str) -> ServiceResult<()> {
+        let mut shown = self.topic_renames().await?;
+        if shown.remove(name).is_some() {
+            self.put_state(TOPIC_RENAMES_KEY, &serde_json::json!(shown))
+                .await?;
+        }
+        Ok(())
     }
 
     pub async fn link(&self) -> ServiceResult<AlertLink> {
@@ -994,6 +1062,7 @@ impl<'a> AlertsOps<'a> {
                         chat_id,
                         topics,
                         icons: self.topic_icons().await?,
+                        renames: self.topic_renames().await?,
                     }),
                 }
             }
@@ -1005,10 +1074,14 @@ impl<'a> AlertsOps<'a> {
             &serde_json::to_value(&stash).map_err(|e| ServiceError::Internal(e.to_string()))?,
         )
         .await?;
-        let (topics, icons) = back.map(|b| (b.topics, b.icons)).unwrap_or_default();
+        let (topics, icons, renames) = back
+            .map(|b| (b.topics, b.icons, b.renames))
+            .unwrap_or_default();
         self.put_state(TOPICS_KEY, &serde_json::json!(topics))
             .await?;
         self.put_state(TOPIC_ICONS_KEY, &serde_json::json!(icons))
+            .await?;
+        self.put_state(TOPIC_RENAMES_KEY, &serde_json::json!(renames))
             .await?;
         self.put_state(TOPIC_QUEUE_KEY, &serde_json::Value::Null)
             .await?;
@@ -1040,12 +1113,32 @@ impl<'a> AlertsOps<'a> {
     }
 
     pub async fn topics_refused(&self, description: &str) -> ServiceResult<()> {
-        let problem = TopicsProblem::of(description);
+        self.keep_problem(TopicsProblem::of(description)).await
+    }
+
+    pub async fn topic_closed(&self, name: &str, description: &str) -> ServiceResult<()> {
+        self.keep_problem(TopicsProblem::closed(name, description))
+            .await
+    }
+
+    async fn keep_problem(&self, problem: TopicsProblem) -> ServiceResult<()> {
         if problem.flood() || self.topics_problem().await?.as_ref() == Some(&problem) {
             return Ok(());
         }
         self.put_state(TOPICS_PROBLEM_KEY, &serde_json::json!(problem))
             .await
+    }
+
+    pub async fn topic_open(&self, name: &str) -> ServiceResult<()> {
+        let closed = self
+            .topics_problem()
+            .await?
+            .is_some_and(|problem| problem.closed.as_deref() == Some(name));
+        if closed {
+            self.put_state(TOPICS_PROBLEM_KEY, &serde_json::Value::Null)
+                .await?;
+        }
+        Ok(())
     }
 
     pub async fn topic_queue(&self) -> ServiceResult<TopicQueue> {
@@ -1175,7 +1268,7 @@ impl<'a> AlertsOps<'a> {
             self.put_state(TOPIC_ICONS_KEY, &serde_json::json!(icons))
                 .await?;
         }
-        Ok(())
+        self.renamed(name).await
     }
 
     pub async fn request_test(&self) -> ServiceResult<()> {

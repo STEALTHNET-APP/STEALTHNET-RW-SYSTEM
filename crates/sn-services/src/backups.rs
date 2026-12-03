@@ -1271,6 +1271,38 @@ impl<'a> BackupOps<'a> {
         }
     }
 
+    async fn reopen(
+        &self,
+        bot: &telegram::Bot,
+        chat: i64,
+        thread: i64,
+        topic: Option<&str>,
+    ) -> ServiceResult<Option<i64>> {
+        let alerts = self.services.alerts();
+        if alerts.topic_wait_left().await?.is_some() {
+            return Ok(None);
+        }
+        match bot.reopen_topic(chat, thread).await {
+            Ok(()) => {}
+            Err(err) if err.topic_not_modified() => {}
+            Err(err) => {
+                tracing::warn!(error = ?err, "закрытая тема для копий не открылась, пишем в общий чат");
+                match (&err, err.retry_after(), topic) {
+                    (_, Some(wait), _) => alerts.topics_wait(wait).await?,
+                    (telegram::TgError::Api { description, .. }, None, Some(name)) => {
+                        alerts.topic_closed(name, description).await?
+                    }
+                    _ => {}
+                }
+                return Ok(None);
+            }
+        }
+        if let Some(name) = topic {
+            alerts.topic_open(name).await?;
+        }
+        Ok(Some(thread))
+    }
+
     pub async fn check_telegram(&self) -> ServiceResult<String> {
         let config = self.config().await?;
         let (chat, topic) = self.telegram_place(&config.telegram).await?;
@@ -1284,6 +1316,16 @@ impl<'a> BackupOps<'a> {
         let sent = bot.send_message(chat, thread, &text).await;
         match sent {
             Ok(()) => Ok("Проверочное сообщение отправлено".into()),
+            Err(err) if err.topic_closed() && thread.is_some() => {
+                let thread = match thread {
+                    Some(current) => self.reopen(&bot, chat, current, topic.as_deref()).await?,
+                    None => None,
+                };
+                bot.send_message(chat, thread, &text)
+                    .await
+                    .map_err(|e| rejected("backups.telegram_failed", e.readable()))?;
+                Ok("Проверочное сообщение отправлено".into())
+            }
             Err(err) if thread.is_some() && err.thread_missing() => {
                 if let Some(name) = topic.as_deref() {
                     self.services.alerts().forget_topic(name).await?;
@@ -2010,6 +2052,16 @@ impl<'a> BackupOps<'a> {
                     .await
                 {
                     Ok(()) => break,
+                    Err(err)
+                        if err.topic_closed() && thread.is_some() && tries < TELEGRAM_TRIES =>
+                    {
+                        thread = match thread {
+                            Some(current) => {
+                                self.reopen(&bot, chat, current, topic.as_deref()).await?
+                            }
+                            None => None,
+                        };
+                    }
                     Err(err)
                         if err.thread_missing() && thread.is_some() && tries < TELEGRAM_TRIES =>
                     {

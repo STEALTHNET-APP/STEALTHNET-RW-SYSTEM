@@ -6,17 +6,19 @@ import '../form.css';
 import './admins.css';
 import { SettingsLayout } from './SettingsLayout';
 
-type Kind = 'support' | 'orders' | 'stars' | 'refunds' | 'withdrawals' | 'payments' | 'traffic' | 'nodes' | 'clients' | 'sales' | 'security' | 'sync' | 'bot' | 'proxy' | 'captcha';
+type Kind = 'support' | 'orders' | 'stars' | 'refunds' | 'withdrawals' | 'payments' | 'traffic' | 'nodes' | 'clients' | 'sales' | 'security' | 'sync' | 'backups' | 'bot' | 'proxy' | 'captcha';
 
 type KindView = { kind: Kind; title: string; default_topic: string; on: boolean; topic: string | null };
 
 type Pending = { topics: number; checks: number; wait_secs: number | null };
 
+type Problem = { rights: boolean; reason: string; closed: string | null };
+
 type View = {
   chat_id: number | null;
   title: string | null;
   forum: boolean;
-  topics_problem: { rights: boolean; reason: string } | null;
+  topics_problem: Problem | null;
   topics_pending: Pending | null;
   bot_username: string | null;
   kinds: KindView[];
@@ -38,6 +40,7 @@ const ABOUT: Record<Kind, string> = {
   sales: 'Оплачена покупка, продление, смена тарифа, дополнение или пополнение баланса. Новые за минуту приходят одним сообщением',
   security: 'Вход администратора по коду из приложения закрылся после неверных кодов: 5 за 15 минут или 20 за сутки. Пароль при этом ввели верно',
   sync: 'Закончился или остановился перенос клиентов и подписок в Remnawave или забор из неё: сколько создано, исправлено и пропущено',
+  backups: 'Резервная копия не сделана или не ушла в Telegram или S3, панель восстановлена из копии или восстановление не прошло. Файлы копий бот кладёт в эту же тему, если в «Резервных копиях» выбрана отправка в группу уведомлений',
   bot: 'Telegram дольше 5 минут не может доставить обновления на вебхук бота, бот сам вернулся к опросу или вебхук снова работает; бот заблокировал аккаунты за флуд или отложил регистрации из-за наплыва новых аккаунтов',
   proxy: 'Исходящий прокси из «Настройки → Общие» две минуты не отвечает или снова заработал. Если Telegram идёт через этот прокси, сообщение о сбое бот пробует отправить напрямую',
   captcha: 'Сервис капчи из «Антибота» не отвечает, не принял ключ или капчу прошли на домене не из списка. Не чаще одного сообщения в час',
@@ -57,6 +60,21 @@ function failText(err: unknown, fallback: string): string {
 
 function waitText(secs: number): string {
   return secs < 60 ? `${secs}${NBSP}с` : `${Math.ceil(secs / 60)}${NBSP}мин`;
+}
+
+function problemText(problem: Problem): string {
+  if (problem.closed) {
+    return problem.rights
+      ? `Тема «${problem.closed}» закрыта в Telegram, а открыть её бот не может: у него нет права «Управление темами». Пока её уведомления приходят в общий чат. Откройте тему или дайте право и нажмите «Отправить проверку».`
+      : `Тема «${problem.closed}» закрыта в Telegram, открыть её не получилось, Telegram ответил: ${problem.reason}. Пока её уведомления приходят в общий чат.`;
+  }
+  return problem.rights
+    ? 'Темы не создались: бот не администратор группы или у него нет права «Управление темами». Пока всё приходит в общий чат. Дайте право и нажмите «Отправить проверку».'
+    : `Темы не создались, Telegram ответил: ${problem.reason}. Пока всё приходит в общий чат.`;
+}
+
+function checkedText(problem: Problem): string {
+  return problem.closed ? `Тема «${problem.closed}» закрыта, проверка для неё пришла в общий чат` : 'Проверка пришла в общий чат: темы не создались';
 }
 
 function pendingText(pending: Pending): string {
@@ -174,7 +192,7 @@ export function SettingsAlerts() {
       setView((old) => (old ? { ...old, chat_id: next.chat_id, title: next.title, forum: next.forum, topics_problem: next.topics_problem, topics_pending: next.topics_pending } : next));
       if (next.topics_problem || !next.topics_pending) {
         if (report) {
-          setStatus(next.topics_problem ? { text: 'Проверка пришла в общий чат: темы не создались', bad: true } : { text: 'Проверка отправлена в группу', bad: false });
+          setStatus(next.topics_problem ? { text: checkedText(next.topics_problem), bad: true } : { text: 'Проверка отправлена в группу', bad: false });
         }
         return;
       }
@@ -271,9 +289,7 @@ export function SettingsAlerts() {
                 <span className="adm-email">{view.title ?? 'Группа без названия'}</span>
                 {problem ? (
                   <span className="adm-status warn" role="status">
-                    {problem.rights
-                      ? 'Темы не создались: бот не администратор группы или у него нет права «Управление темами». Пока всё приходит в общий чат. Дайте право и нажмите «Отправить проверку».'
-                      : `Темы не создались, Telegram ответил: ${problem.reason}. Пока всё приходит в общий чат.`}
+                    {problemText(problem)}
                   </span>
                 ) : view.topics_pending ? (
                   <span className="adm-status" role="status">

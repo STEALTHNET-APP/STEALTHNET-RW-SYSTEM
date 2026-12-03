@@ -348,10 +348,17 @@ impl Keeper {
         let Some(problem) = self.services.alerts().topics_problem().await? else {
             return Ok(());
         };
-        let text = format!(
-            "<b>Уведомления не раскладываются по темам</b>\nТемы не создались: {}. Пока всё приходит сюда.",
-            escape(&problem.advice())
-        );
+        let text = match &problem.closed {
+            Some(name) => format!(
+                "<b>Тема «{}» закрыта</b>\nБот не может открыть её заново: {}. Пока её уведомления приходят сюда.",
+                escape(name),
+                escape(&problem.advice())
+            ),
+            None => format!(
+                "<b>Уведомления не раскладываются по темам</b>\nТемы не создались: {}. Пока всё приходит сюда.",
+                escape(&problem.advice())
+            ),
+        };
         if let Err(err) = self.post(chat_id, None, &text, None).await {
             report(&err);
         }
@@ -614,10 +621,13 @@ impl Keeper {
             return Ok(());
         }
         let alerts = self.services.alerts();
-        let topics = alerts.topics().await?;
-        if topics.is_empty() || alerts.topic_wait_left().await?.is_some() {
+        if alerts.topics().await?.is_empty() || alerts.topic_wait_left().await?.is_some() {
             return Ok(());
         }
+        if !self.rename(chat_id).await? {
+            return Ok(());
+        }
+        let topics = alerts.topics().await?;
         let dressed = alerts.topic_icons().await?;
         for (name, thread) in topics {
             let Some(icon) = self.icon_for(config, &name).await else {
@@ -651,6 +661,110 @@ impl Keeper {
             alerts.remember_icon(&name, &icon).await?;
         }
         Ok(())
+    }
+
+    async fn rename(&self, chat_id: i64) -> Result<bool, BotError> {
+        let alerts = self.services.alerts();
+        let topics = alerts.topics().await?;
+        for name in alerts.topic_renames().await?.into_keys() {
+            let Some(thread) = topics.get(&name).copied() else {
+                alerts.renamed(&name).await?;
+                continue;
+            };
+            if !self.room(1) {
+                return Ok(false);
+            }
+            self.mark();
+            let err = match self.api.edit_forum_topic_name(chat_id, thread, &name).await {
+                Ok(()) => {
+                    alerts.renamed(&name).await?;
+                    continue;
+                }
+                Err(err) => err,
+            };
+            if let Some(wait) = err.retry_after() {
+                alerts.topics_wait(wait).await?;
+                return Ok(false);
+            }
+            if err.is_retryable() {
+                tracing::debug!(error = %err, topic = %name, "тему переименуем позже");
+                return Ok(false);
+            }
+            if err.is_thread_missing() {
+                alerts.forget_topic(&name).await?;
+                continue;
+            }
+            if !err.is_topic_not_modified() {
+                tracing::info!(error = %err, topic = %name, "Telegram не дал переименовать тему, уведомления идут в неё под прежним названием");
+            }
+            alerts.renamed(&name).await?;
+        }
+        Ok(true)
+    }
+
+    async fn reopen(
+        &self,
+        config: &AlertsConfig,
+        chat_id: i64,
+        name: &str,
+        thread: i64,
+        text: &str,
+        keyboard: Option<&Keyboard>,
+    ) -> Result<Sent, BotError> {
+        let alerts = self.services.alerts();
+        if let Some(left) = alerts.topic_wait_left().await? {
+            let wait = Topic::Wait(left.to_std().unwrap_or_default());
+            return self.aside(wait, chat_id, text, keyboard).await;
+        }
+        if !self.room(2) {
+            return Ok(Sent::Held);
+        }
+        self.mark();
+        match self.api.reopen_forum_topic(chat_id, thread).await {
+            Ok(()) => {}
+            Err(err) if err.is_topic_not_modified() => {}
+            Err(err) => {
+                if let Some(wait) = err.retry_after() {
+                    alerts.topics_wait(wait).await?;
+                    let wait = Topic::Wait(Duration::from_secs(wait));
+                    return self.aside(wait, chat_id, text, keyboard).await;
+                }
+                if err.is_retryable() {
+                    return Err(err.into());
+                }
+                if err.is_thread_missing() {
+                    alerts.forget_topic(name).await?;
+                    let topic = self.topic(config, chat_id, name).await?;
+                    return self.aside(topic, chat_id, text, keyboard).await;
+                }
+                tracing::warn!(error = %err, topic = name, "закрытая тема не открылась, пишем в общий чат");
+                if let TelegramError::Api { description, .. } = &err {
+                    alerts.topic_closed(name, description).await?;
+                }
+                return self.aside(Topic::Refused, chat_id, text, keyboard).await;
+            }
+        }
+        alerts.topic_open(name).await?;
+        self.post(chat_id, Some(thread), text, keyboard)
+            .await
+            .map(|_| Sent::Delivered)
+            .map_err(BotError::from)
+    }
+
+    async fn aside(
+        &self,
+        topic: Topic,
+        chat_id: i64,
+        text: &str,
+        keyboard: Option<&Keyboard>,
+    ) -> Result<Sent, BotError> {
+        let Some(thread) = topic.thread() else {
+            return Ok(Sent::Held);
+        };
+        self.post(chat_id, thread, text, keyboard)
+            .await
+            .map(|_| Sent::Delivered)
+            .map_err(BotError::from)
     }
 
     async fn post(
@@ -695,27 +809,31 @@ impl Keeper {
         keyboard: Option<&Keyboard>,
     ) -> Result<Sent, BotError> {
         let err = match self.post(chat_id, thread, text, keyboard).await {
-            Ok(_) => return Ok(Sent::Delivered),
+            Ok(_) => {
+                if let (Some(name), Some(_)) = (topic, thread) {
+                    self.services.alerts().topic_open(name).await?;
+                }
+                return Ok(Sent::Delivered);
+            }
             Err(err) => err,
         };
-        match (topic, &err) {
-            (Some(name), err) if thread.is_some() && err.is_thread_missing() => {
-                self.services.alerts().forget_topic(name).await?;
-                let Some(thread) = self.topic(config, chat_id, name).await?.thread() else {
-                    return Ok(Sent::Held);
-                };
-                self.post(chat_id, thread, text, keyboard)
+        match (topic, thread, &err) {
+            (Some(name), Some(current), err) if err.is_topic_closed() => {
+                self.reopen(config, chat_id, name, current, text, keyboard)
                     .await
-                    .map(|_| Sent::Delivered)
-                    .map_err(BotError::from)
             }
-            (_, err) if err.migrated_to().is_some() => {
+            (Some(name), Some(_), err) if err.is_thread_missing() => {
+                self.services.alerts().forget_topic(name).await?;
+                let topic = self.topic(config, chat_id, name).await?;
+                self.aside(topic, chat_id, text, keyboard).await
+            }
+            (_, _, err) if err.migrated_to().is_some() => {
                 if let Some(next) = err.migrated_to() {
                     self.migrate(chat_id, next).await?;
                 }
                 Ok(Sent::Gone)
             }
-            (_, err) if err.is_forbidden() || err.is_chat_missing() => {
+            (_, _, err) if err.is_forbidden() || err.is_chat_missing() => {
                 tracing::info!("бот не может писать в группу уведомлений, группа отключена");
                 self.services.alerts().drop_chat(chat_id).await?;
                 Ok(Sent::Gone)
