@@ -109,6 +109,27 @@ impl AlertKind {
             AlertKind::Captcha => "Капча",
         }
     }
+
+    pub const fn icons(self) -> &'static [&'static str] {
+        match self {
+            AlertKind::Support => &["💬", "🗣"],
+            AlertKind::Orders => &["🛒", "🛍"],
+            AlertKind::Stars => &["⭐", "🏆"],
+            AlertKind::Refunds => &["💸", "💱"],
+            AlertKind::Withdrawals => &["🪙", "💼"],
+            AlertKind::Payments => &["⁉", "❗"],
+            AlertKind::Traffic => &["📈"],
+            AlertKind::Nodes => &["💻", "⚡"],
+            AlertKind::Clients => &["🎉", "👀"],
+            AlertKind::Sales => &["💰"],
+            AlertKind::Security => &["👮‍♂", "🪪"],
+            AlertKind::Sync => &["🏁"],
+            AlertKind::Backups => &["📁", "🗳"],
+            AlertKind::Bot => &["🤖"],
+            AlertKind::Proxy => &["✈", "🛃"],
+            AlertKind::Captcha => &["✅"],
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,6 +170,19 @@ impl AlertsConfig {
             .map(|t| clean_topic(&t))
             .filter(|t| !t.is_empty())
     }
+
+    pub fn topic_kind(&self, name: &str, kinds: &[AlertKind]) -> Option<AlertKind> {
+        let here = |kind: &AlertKind| self.topic_for(*kind).as_deref() == Some(name);
+        kinds
+            .iter()
+            .copied()
+            .find(|kind| self.route(*kind).on && here(kind))
+            .or_else(|| AlertKind::ALL.into_iter().find(here))
+    }
+}
+
+pub fn emoji_key(raw: &str) -> String {
+    raw.chars().filter(|c| *c != '\u{fe0f}').collect()
 }
 
 pub fn clean_topic(raw: &str) -> String {
@@ -268,5 +302,53 @@ mod tests {
         );
         assert!(AlertKind::ALL.contains(&AlertKind::Captcha));
         assert_eq!(AlertKind::Captcha.as_str(), "captcha");
+    }
+
+    #[test]
+    fn у_каждой_темы_своя_иконка() {
+        let first: Vec<&str> = AlertKind::ALL
+            .iter()
+            .map(|kind| kind.icons().first().copied().unwrap_or_default())
+            .collect();
+        assert!(first.iter().all(|icon| !icon.is_empty()));
+        let unique: std::collections::BTreeSet<&str> = first.iter().copied().collect();
+        assert_eq!(unique.len(), first.len());
+        assert_eq!(AlertKind::Sales.icons()[0], "💰");
+        assert_eq!(emoji_key("⭐️"), emoji_key("⭐"));
+        assert_eq!(emoji_key("👮‍♂️"), "👮\u{200d}♂");
+    }
+
+    #[test]
+    fn иконку_общей_темы_даёт_первый_включённый_вид() {
+        let mut config = AlertsConfig {
+            forum: true,
+            ..AlertsConfig::default()
+        };
+        for kind in [AlertKind::Orders, AlertKind::Sales] {
+            config.routes.insert(
+                kind,
+                AlertRoute {
+                    on: true,
+                    topic: Some("Деньги".into()),
+                },
+            );
+        }
+        let all = AlertKind::ALL.to_vec();
+        assert_eq!(config.topic_kind("Деньги", &all), Some(AlertKind::Orders));
+        config.routes.insert(
+            AlertKind::Orders,
+            AlertRoute {
+                on: false,
+                topic: Some("Деньги".into()),
+            },
+        );
+        assert_eq!(config.topic_kind("Деньги", &all), Some(AlertKind::Sales));
+        assert_eq!(
+            config.topic_kind("Резервные копии", &[AlertKind::Support]),
+            Some(AlertKind::Backups)
+        );
+        assert_eq!(config.topic_kind("Чужая тема", &all), None);
+        config.forum = false;
+        assert_eq!(config.topic_kind("Деньги", &all), None);
     }
 }

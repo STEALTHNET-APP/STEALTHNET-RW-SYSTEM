@@ -118,7 +118,8 @@ async fn уведомления_уходят_в_группу_по_темам() {
         ctx.api.clone(),
         Duration::from_millis(10),
         Duration::from_millis(10),
-    );
+    )
+    .with_group_limit(1_000, Duration::from_secs(60));
     keeper.step(true).await.unwrap();
     open(&services, 7_401, "Не подключается iPhone").await;
     keeper.step(true).await.unwrap();
@@ -224,7 +225,8 @@ async fn нода_которая_лежит_уходит_в_группу_без_
         ctx.api.clone(),
         Duration::from_millis(10),
         Duration::from_millis(10),
-    );
+    )
+    .with_group_limit(1_000, Duration::from_secs(60));
     keeper.nodes_step().await.unwrap();
     let texts: Vec<String> = sent(&server)
         .await
@@ -272,7 +274,8 @@ async fn ошибка_отправки_не_теряет_остаток_пачк
         ctx.api.clone(),
         Duration::from_millis(10),
         Duration::from_millis(10),
-    );
+    )
+    .with_group_limit(1_000, Duration::from_secs(60));
     keeper.step(true).await.unwrap();
     open(&services, 7_411, "Не подключается iPhone").await;
     open(&services, 7_412, "Медленно работает ночью").await;
@@ -395,6 +398,7 @@ async fn bound(services: &Services, ctx: &BotCtx) -> Keeper {
         Duration::from_millis(10),
         Duration::from_millis(10),
     )
+    .with_group_limit(1_000, Duration::from_secs(60))
 }
 
 async fn texts(server: &MockServer) -> Vec<(Option<i64>, String)> {
@@ -545,4 +549,347 @@ fn болтовня_в_группе_не_доходит_до_защиты_от_�
     assert!(!chatter("/start alerts_0123"));
     assert!(!crate::group_chatter(&text_update(2, 9_002, "привет")));
     assert!(!crate::group_chatter(&callback_update(3, 9_002, "buy")));
+}
+
+struct Topics {
+    calls: std::sync::atomic::AtomicUsize,
+    flood_at: Option<usize>,
+}
+
+impl wiremock::Respond for Topics {
+    fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+        let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if Some(call) == self.flood_at {
+            return ResponseTemplate::new(429).set_body_json(serde_json::json!({
+                "ok": false, "error_code": 429, "description": "Too Many Requests: retry after 1",
+                "parameters": {"retry_after": 1}
+            }));
+        }
+        let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap_or_default();
+        ok(serde_json::json!({
+            "message_thread_id": 300 + i64::try_from(call).unwrap_or_default(),
+            "name": body["name"],
+            "icon_color": 7_322_096
+        }))
+    }
+}
+
+async fn topics_api(server: &MockServer, flood_at: Option<usize>) {
+    Mock::given(method("POST"))
+        .and(path_regex(r"/createForumTopic$"))
+        .respond_with(Topics {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+            flood_at,
+        })
+        .with_priority(2)
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path_regex(r"/getChat$"))
+        .respond_with(ok(serde_json::json!({
+            "id": -100_500, "type": "supergroup", "title": "Админы", "is_forum": true
+        })))
+        .with_priority(1)
+        .mount(server)
+        .await;
+}
+
+async fn requests(server: &MockServer, name: &str) -> Vec<serde_json::Value> {
+    let tail = format!("/{name}");
+    server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.url.path().ends_with(&tail))
+        .filter_map(|r| serde_json::from_slice(&r.body).ok())
+        .collect()
+}
+
+async fn checks(server: &MockServer) -> Vec<(Option<i64>, String)> {
+    texts(server)
+        .await
+        .into_iter()
+        .filter(|(_, t)| t.contains("Проверка уведомлений"))
+        .collect()
+}
+
+#[tokio::test]
+async fn темы_досоздаются_после_паузы_telegram_без_дублей() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    topics_api(&server, Some(3)).await;
+    let keeper = bound(&services, &ctx).await;
+    {
+        let mut conn = services.store().conn().await.unwrap();
+        conn.bot_state()
+            .set(
+                "alerts.topics_problem",
+                &serde_json::json!({"rights": false, "reason": "Too Many Requests: retry after 39"}),
+            )
+            .await
+            .unwrap();
+    }
+    assert_eq!(services.alerts().view().await.unwrap().topics_problem, None);
+    keeper.step(true).await.unwrap();
+
+    services.alerts().request_test().await.unwrap();
+    keeper.step(false).await.unwrap();
+    assert_eq!(checks(&server).await.len(), 3);
+    let view = services.alerts().view().await.unwrap();
+    assert_eq!(view.topics_problem, None);
+    let pending = view.topics_pending.unwrap();
+    assert_eq!(pending.topics, 10);
+    assert!(pending.wait_secs.is_some());
+
+    open(&services, 7_431, "Не приходит ссылка").await;
+    services.alerts().request_test().await.unwrap();
+    keeper.step(true).await.unwrap();
+    assert_eq!(requests(&server, "createForumTopic").await.len(), 4);
+    assert_eq!(checks(&server).await.len(), 3);
+    assert!(
+        texts(&server)
+            .await
+            .iter()
+            .all(|(_, t)| !t.contains("Не приходит ссылка"))
+    );
+    assert_eq!(services.alerts().pending().await.unwrap().len(), 1);
+
+    tokio::time::sleep(Duration::from_millis(2_200)).await;
+    keeper.step(true).await.unwrap();
+    let created = requests(&server, "createForumTopic").await;
+    assert_eq!(created.len(), 14);
+    let names: std::collections::BTreeSet<String> = created
+        .iter()
+        .filter_map(|b| b["name"].as_str().map(str::to_string))
+        .collect();
+    assert_eq!(names.len(), 13);
+    let topics = services.alerts().topics().await.unwrap();
+    assert_eq!(topics.len(), 13);
+    let all = checks(&server).await;
+    assert_eq!(all.len(), 16, "{all:?}");
+    for id in topics.values() {
+        assert!(all.iter().any(|(thread, _)| *thread == Some(*id)));
+    }
+    let support = topics["Поддержка"];
+    assert!(
+        texts(&server)
+            .await
+            .iter()
+            .any(|(thread, t)| *thread == Some(support) && t.contains("Не приходит ссылка"))
+    );
+    assert!(services.alerts().pending().await.unwrap().is_empty());
+    let view = services.alerts().view().await.unwrap();
+    assert_eq!(view.topics_pending, None);
+    assert_eq!(view.topics_problem, None);
+    assert!(
+        texts(&server)
+            .await
+            .iter()
+            .all(|(_, t)| !t.contains("Темы не создались"))
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn темы_получают_иконки_и_старые_тоже() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    topics_api(&server, None).await;
+    Mock::given(method("POST"))
+        .and(path_regex(r"/getForumTopicIconStickers$"))
+        .respond_with(ok(serde_json::json!([
+            {"emoji": "💬", "custom_emoji_id": "icon-support", "type": "custom_emoji"},
+            {"emoji": "💰", "custom_emoji_id": "icon-sales", "type": "custom_emoji"},
+            {"emoji": "⭐️", "custom_emoji_id": "icon-stars", "type": "custom_emoji"},
+            {"emoji": "🛒", "custom_emoji_id": "icon-orders", "type": "custom_emoji"}
+        ])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path_regex(r"/editForumTopic$"))
+        .and(body_partial_json(serde_json::json!({"message_thread_id": 42})))
+        .respond_with(ResponseTemplate::new(400).set_body_json(serde_json::json!({
+            "ok": false, "error_code": 400, "description": "Bad Request: not enough rights to edit the topic"
+        })))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path_regex(r"/editForumTopic$"))
+        .respond_with(ok(serde_json::json!(true)))
+        .with_priority(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path_regex(r"/createForumTopic$"))
+        .and(body_partial_json(
+            serde_json::json!({"icon_custom_emoji_id": "icon-stars"}),
+        ))
+        .respond_with(ResponseTemplate::new(400).set_body_json(serde_json::json!({
+            "ok": false, "error_code": 400, "description": "Bad Request: ICON_EMOJI_INVALID"
+        })))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let keeper = bound(&services, &ctx).await;
+    for (name, id) in [("Поддержка", 41), ("Оплаты", 42), ("Ноды", 43)] {
+        services.alerts().remember_topic(name, id).await.unwrap();
+    }
+    keeper.step(true).await.unwrap();
+    let edits = requests(&server, "editForumTopic").await;
+    assert_eq!(edits.len(), 2, "{edits:?}");
+    assert!(
+        edits
+            .iter()
+            .any(|b| b["message_thread_id"] == 41 && b["icon_custom_emoji_id"] == "icon-support")
+    );
+    assert!(
+        edits
+            .iter()
+            .any(|b| b["message_thread_id"] == 42 && b["icon_custom_emoji_id"] == "icon-sales")
+    );
+    keeper.step(true).await.unwrap();
+    assert_eq!(requests(&server, "editForumTopic").await.len(), 2);
+    let icons = services.alerts().topic_icons().await.unwrap();
+    assert_eq!(
+        icons.get("Поддержка").map(String::as_str),
+        Some("icon-support")
+    );
+    assert_eq!(icons.get("Оплаты").map(String::as_str), Some("icon-sales"));
+
+    services.alerts().request_test().await.unwrap();
+    keeper.step(false).await.unwrap();
+    let created = requests(&server, "createForumTopic").await;
+    let named = |name: &str| -> Vec<serde_json::Value> {
+        created
+            .iter()
+            .filter(|b| b["name"] == name)
+            .cloned()
+            .collect()
+    };
+    assert_eq!(named("Заказы")[0]["icon_custom_emoji_id"], "icon-orders");
+    assert!(named("Бот")[0].get("icon_custom_emoji_id").is_none());
+    let stars = named("Звёзды");
+    assert_eq!(stars.len(), 2);
+    assert_eq!(stars[0]["icon_custom_emoji_id"], "icon-stars");
+    assert!(stars[1].get("icon_custom_emoji_id").is_none());
+    assert!(
+        services
+            .alerts()
+            .topics()
+            .await
+            .unwrap()
+            .contains_key("Звёзды")
+    );
+    assert_eq!(checks(&server).await.len(), 13);
+    assert_eq!(services.alerts().view().await.unwrap().topics_problem, None);
+    keeper.step(true).await.unwrap();
+    assert_eq!(requests(&server, "editForumTopic").await.len(), 2);
+    assert_eq!(
+        requests(&server, "getForumTopicIconStickers").await.len(),
+        1
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn проверка_идёт_в_пределах_лимита_группы() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    topics_api(&server, None).await;
+    let keeper = bound(&services, &ctx)
+        .await
+        .with_group_limit(10, Duration::from_secs(2));
+    services.alerts().request_test().await.unwrap();
+    keeper.step(false).await.unwrap();
+    assert_eq!(checks(&server).await.len(), 5);
+    assert_eq!(requests(&server, "createForumTopic").await.len(), 5);
+    let pending = services
+        .alerts()
+        .view()
+        .await
+        .unwrap()
+        .topics_pending
+        .unwrap();
+    assert_eq!(pending.topics, 8);
+    assert_eq!(pending.checks, 8);
+    assert_eq!(pending.wait_secs, None);
+    for _ in 0..4 {
+        if services
+            .alerts()
+            .view()
+            .await
+            .unwrap()
+            .topics_pending
+            .is_none()
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(2_100)).await;
+        keeper.step(false).await.unwrap();
+    }
+    assert_eq!(checks(&server).await.len(), 13);
+    assert_eq!(requests(&server, "createForumTopic").await.len(), 13);
+    assert_eq!(services.alerts().view().await.unwrap().topics_pending, None);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn после_переподключения_той_же_группы_темы_не_дублируются() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    topics_api(&server, None).await;
+    let keeper = bound(&services, &ctx).await;
+    keeper.step(true).await.unwrap();
+    open(&services, 7_441, "Не подключается роутер").await;
+    keeper.step(true).await.unwrap();
+    let before = services.alerts().topics().await.unwrap();
+    assert_eq!(before.len(), 1);
+    services.alerts().drop_chat(-100_500).await.unwrap();
+    assert!(services.alerts().topics().await.unwrap().is_empty());
+
+    let link = services.alerts().link().await.unwrap();
+    handle_update(
+        &ctx,
+        group_update(
+            5,
+            -100_500,
+            &format!("/start@stealth_test_bot {}", start_of(&link.link)),
+        ),
+    )
+    .await;
+    assert_eq!(services.alerts().topics().await.unwrap(), before);
+    open(&services, 7_442, "Медленно работает вечером").await;
+    keeper.step(true).await.unwrap();
+    assert_eq!(requests(&server, "createForumTopic").await.len(), 1);
+    let support = before["Поддержка"];
+    assert!(
+        texts(&server)
+            .await
+            .iter()
+            .any(|(thread, t)| *thread == Some(support) && t.contains("Медленно работает вечером"))
+    );
+
+    services.alerts().drop_chat(-100_500).await.unwrap();
+    let link = services.alerts().link().await.unwrap();
+    handle_update(
+        &ctx,
+        group_update(
+            6,
+            -100_777,
+            &format!("/start@stealth_test_bot {}", start_of(&link.link)),
+        ),
+    )
+    .await;
+    assert_eq!(
+        services.alerts().config().await.unwrap().chat_id,
+        Some(-100_777)
+    );
+    assert!(services.alerts().topics().await.unwrap().is_empty());
+    db.cleanup().await;
 }

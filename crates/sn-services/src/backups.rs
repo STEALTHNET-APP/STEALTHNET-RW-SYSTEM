@@ -1249,6 +1249,9 @@ impl<'a> BackupOps<'a> {
         if let Some(id) = alerts.topics().await?.get(name) {
             return Ok(Some(*id));
         }
+        if alerts.topic_wait_left().await?.is_some() {
+            return Ok(None);
+        }
         match bot.create_topic(chat, name).await {
             Ok(id) => {
                 alerts.remember_topic(name, id).await?;
@@ -1256,8 +1259,12 @@ impl<'a> BackupOps<'a> {
             }
             Err(err) => {
                 tracing::warn!(error = ?err, "тема для копий не создана, пишем в общий чат");
-                if let telegram::TgError::Api { description, .. } = &err {
-                    alerts.topics_refused(description).await?;
+                match (&err, err.retry_after()) {
+                    (_, Some(wait)) => alerts.topics_wait(wait).await?,
+                    (telegram::TgError::Api { description, .. }, None) => {
+                        alerts.topics_refused(description).await?
+                    }
+                    _ => {}
                 }
                 Ok(None)
             }

@@ -1,16 +1,50 @@
 use crate::BotError;
 use crate::telegram::{Keyboard, Message, TelegramApi, TelegramError};
 use crate::text::{escape, lowercase_first};
-use sn_domain::alerts::{AlertKind, AlertsConfig, START_PREFIX};
+use sn_domain::alerts::{AlertKind, AlertsConfig, START_PREFIX, emoji_key};
 use sn_services::Services;
 use sn_services::alerts::Alert;
-use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::time::Duration;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
 const NODES_EVERY: Duration = Duration::from_secs(15);
 const OUTBOX_MAX: usize = 200;
+const GROUP_WINDOW: Duration = Duration::from_secs(60);
+const GROUP_BUDGET: usize = 18;
+const HOLD_MAX: Duration = Duration::from_secs(300);
+const ICONS_RETRY: Duration = Duration::from_secs(600);
+
+enum Icons {
+    Ready(Arc<HashMap<String, String>>),
+    Missing(Instant),
+}
+
+enum Topic {
+    Ready(i64),
+    Wait(Duration),
+    Refused,
+}
+
+impl Topic {
+    fn thread(self) -> Option<Option<i64>> {
+        match self {
+            Topic::Ready(id) => Some(Some(id)),
+            Topic::Wait(left) if left <= HOLD_MAX => None,
+            Topic::Wait(_) | Topic::Refused => Some(None),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sent {
+    Delivered,
+    Held,
+    Gone,
+}
+
+type Places = BTreeMap<Option<String>, Vec<&'static str>>;
 
 pub struct Keeper {
     services: Services,
@@ -19,6 +53,17 @@ pub struct Keeper {
     sweep_every: u32,
     nodes_every: u32,
     direct: Option<Arc<TelegramApi>>,
+    budget: usize,
+    window: Duration,
+    sent: Arc<Mutex<VecDeque<Instant>>>,
+    icons: Arc<Mutex<Option<Icons>>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
 }
 
 impl Keeper {
@@ -32,11 +77,21 @@ impl Keeper {
             sweep_every: u32::try_from(ticks).unwrap_or(u32::MAX),
             nodes_every: u32::try_from(nodes).unwrap_or(u32::MAX),
             direct: None,
+            budget: GROUP_BUDGET,
+            window: GROUP_WINDOW,
+            sent: Arc::default(),
+            icons: Arc::default(),
         }
     }
 
     pub fn with_direct(mut self, direct: Option<Arc<TelegramApi>>) -> Self {
         self.direct = direct;
+        self
+    }
+
+    pub fn with_group_limit(mut self, budget: usize, window: Duration) -> Self {
+        self.budget = budget.max(2);
+        self.window = window;
         self
     }
 
@@ -48,7 +103,27 @@ impl Keeper {
             sweep_every: self.sweep_every,
             nodes_every: self.nodes_every,
             direct: None,
+            budget: self.budget,
+            window: self.window,
+            sent: self.sent.clone(),
+            icons: self.icons.clone(),
         })
+    }
+
+    fn mark(&self) {
+        lock(&self.sent).push_back(Instant::now());
+    }
+
+    fn room(&self, actions: usize) -> bool {
+        let mut sent = lock(&self.sent);
+        let now = Instant::now();
+        while sent
+            .front()
+            .is_some_and(|at| now.saturating_duration_since(*at) >= self.window)
+        {
+            sent.pop_front();
+        }
+        sent.len() + actions <= self.budget
     }
 
     async fn proxy_only(&self) -> Result<(), BotError> {
@@ -68,7 +143,10 @@ impl Keeper {
         let mut rest = Vec::with_capacity(queue.len());
         for alert in queue {
             if alert.kind == AlertKind::Proxy
-                && self.deliver(&config, chat_id, &alert).await.is_ok()
+                && matches!(
+                    self.deliver(&config, chat_id, &alert).await,
+                    Ok(Sent::Delivered | Sent::Gone)
+                )
             {
                 continue;
             }
@@ -120,9 +198,11 @@ impl Keeper {
         if alerts.take_test().await? {
             self.test(&config, chat_id).await?;
         }
+        self.provision(&config, chat_id).await?;
         if sweep {
             let fresh = alerts.collect().await?;
             self.deliver_all(&config, chat_id, fresh).await?;
+            self.dress(&config, chat_id).await?;
         }
         Ok(())
     }
@@ -164,16 +244,22 @@ impl Keeper {
         if added {
             alerts.keep_pending(&queue).await?;
         }
-        while let Some(alert) = queue.first() {
-            match self.deliver(config, chat_id, alert).await {
-                Ok(()) => {}
+        let mut held: Vec<Alert> = Vec::new();
+        let mut queue = VecDeque::from(queue);
+        while let Some(alert) = queue.pop_front() {
+            match self.deliver(config, chat_id, &alert).await {
+                Ok(Sent::Delivered | Sent::Gone) => {}
+                Ok(Sent::Held) => {
+                    held.push(alert);
+                    continue;
+                }
                 Err(err) if later(&err) => return Err(err),
                 Err(err) => {
                     tracing::warn!(error = %err, kind = alert.kind.as_str(), "уведомление администраторам отклонено Telegram и пропущено");
                 }
             }
-            queue.remove(0);
-            alerts.keep_pending(&queue).await?;
+            let rest: Vec<Alert> = held.iter().chain(queue.iter()).cloned().collect();
+            alerts.keep_pending(&rest).await?;
         }
         Ok(())
     }
@@ -224,12 +310,18 @@ impl Keeper {
         config: &AlertsConfig,
         chat_id: i64,
         alert: &Alert,
-    ) -> Result<(), BotError> {
+    ) -> Result<Sent, BotError> {
         let topic = config.topic_for(alert.kind);
         let keyboard = self.open_button(&alert.path);
         let known = self.services.alerts().topics_problem().await?.is_some();
         let sent = self
-            .send(chat_id, topic.as_deref(), &alert.html, keyboard.as_ref())
+            .send(
+                config,
+                chat_id,
+                topic.as_deref(),
+                &alert.html,
+                keyboard.as_ref(),
+            )
             .await;
         if topic.is_some() && !known && sent.is_ok() {
             self.tell_topics_problem(chat_id).await?;
@@ -238,7 +330,13 @@ impl Keeper {
             (Err(err), Some(direct)) if later(&err) && alert.kind == AlertKind::Proxy => {
                 tracing::info!("уведомление о сбое прокси отправляем в Telegram напрямую");
                 direct
-                    .send(chat_id, topic.as_deref(), &alert.html, keyboard.as_ref())
+                    .send(
+                        config,
+                        chat_id,
+                        topic.as_deref(),
+                        &alert.html,
+                        keyboard.as_ref(),
+                    )
                     .await
                     .map_err(|_| err)
             }
@@ -254,14 +352,14 @@ impl Keeper {
             "<b>Уведомления не раскладываются по темам</b>\nТемы не создались: {}. Пока всё приходит сюда.",
             escape(&problem.advice())
         );
-        if let Err(err) = self.api.send_to_thread(chat_id, None, &text, None).await {
+        if let Err(err) = self.post(chat_id, None, &text, None).await {
             report(&err);
         }
         Ok(())
     }
 
-    async fn test(&self, config: &AlertsConfig, chat_id: i64) -> Result<(), BotError> {
-        let mut places: BTreeMap<Option<String>, Vec<&'static str>> = BTreeMap::new();
+    fn places(&self, config: &AlertsConfig) -> Places {
+        let mut places = Places::new();
         for kind in self.services.alerts().kinds() {
             if config.route(kind).on {
                 places
@@ -270,34 +368,129 @@ impl Keeper {
                     .push(kind.title_ru());
             }
         }
+        places
+    }
+
+    async fn test(&self, config: &AlertsConfig, chat_id: i64) -> Result<(), BotError> {
+        let places = self.places(config);
         if places.is_empty() {
             return self
                 .send(
+                    config,
                     chat_id,
                     None,
                     "<b>Проверка уведомлений</b>\nВсе уведомления сейчас выключены.",
                     None,
                 )
-                .await;
+                .await
+                .map(|_| ());
         }
-        let mut general = places.remove(&None).unwrap_or_default();
-        let mut refused = false;
-        for (topic, titles) in places {
-            let Some(name) = topic else { continue };
-            if self.thread(chat_id, &name).await?.is_none() {
-                refused = true;
-                general.extend(titles);
-                continue;
-            }
-            self.send(chat_id, Some(&name), &check_text(titles), None)
-                .await?;
-        }
-        if general.is_empty() {
+        self.services
+            .alerts()
+            .queue_checks(places.into_keys().collect())
+            .await?;
+        Ok(())
+    }
+
+    async fn provision(&self, config: &AlertsConfig, chat_id: i64) -> Result<(), BotError> {
+        let alerts = self.services.alerts();
+        let mut queue = alerts.topic_queue().await?;
+        if queue.jobs.is_empty() {
             return Ok(());
         }
-        let mut text = check_text(general);
+        let places = self.places(config);
+        while let Some(job) = queue.jobs.first().cloned() {
+            if !self.room(2) {
+                break;
+            }
+            let sent = match job {
+                Some(name) => {
+                    let Some(titles) = places.get(&Some(name.clone())) else {
+                        queue.jobs.remove(0);
+                        alerts.keep_topic_jobs(&queue.jobs, queue.refused).await?;
+                        continue;
+                    };
+                    let thread = match self.topic(config, chat_id, &name).await? {
+                        Topic::Ready(id) => id,
+                        Topic::Wait(_) => break,
+                        Topic::Refused => {
+                            let known = alerts.topics().await?;
+                            queue
+                                .jobs
+                                .retain(|job| job.as_ref().is_none_or(|n| known.contains_key(n)));
+                            if !queue.jobs.contains(&None) {
+                                queue.jobs.push(None);
+                            }
+                            queue.refused = true;
+                            alerts.keep_topic_jobs(&queue.jobs, queue.refused).await?;
+                            continue;
+                        }
+                    };
+                    self.send_to(
+                        config,
+                        chat_id,
+                        Some(&name),
+                        Some(thread),
+                        &check_text(titles),
+                        None,
+                    )
+                    .await
+                }
+                None => {
+                    let Some(text) = self.general_check(&places, queue.refused).await? else {
+                        queue.jobs.remove(0);
+                        alerts.keep_topic_jobs(&queue.jobs, queue.refused).await?;
+                        continue;
+                    };
+                    self.send_to(config, chat_id, None, None, &text, None).await
+                }
+            };
+            match sent {
+                Ok(Sent::Delivered) => {
+                    if queue.jobs.remove(0).is_none() {
+                        queue.refused = false;
+                    }
+                }
+                Ok(Sent::Held) => break,
+                Ok(Sent::Gone) => return Ok(()),
+                Err(err) if later(&err) => {
+                    tracing::debug!(error = %err, "проверка уведомлений отложена");
+                    break;
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "проверка уведомлений не отправлена");
+                    queue.jobs.remove(0);
+                }
+            }
+            alerts.keep_topic_jobs(&queue.jobs, queue.refused).await?;
+        }
+        alerts.keep_topic_jobs(&queue.jobs, queue.refused).await?;
+        Ok(())
+    }
+
+    async fn general_check(
+        &self,
+        places: &Places,
+        refused: bool,
+    ) -> Result<Option<String>, BotError> {
+        let alerts = self.services.alerts();
+        let mut titles = places.get(&None).cloned().unwrap_or_default();
         if refused {
-            let advice = self.services.alerts().topics_problem().await?.map_or_else(
+            let known = alerts.topics().await?;
+            for (place, list) in places {
+                if let Some(name) = place
+                    && !known.contains_key(name)
+                {
+                    titles.extend(list);
+                }
+            }
+        }
+        if titles.is_empty() {
+            return Ok(None);
+        }
+        let mut text = check_text(&titles);
+        if refused {
+            let advice = alerts.topics_problem().await?.map_or_else(
                 || "Telegram не ответил".to_string(),
                 |problem| problem.advice(),
             );
@@ -306,77 +499,234 @@ impl Keeper {
                 escape(&advice)
             ));
         }
-        self.send(chat_id, None, &text, None).await?;
+        Ok(Some(text))
+    }
+
+    async fn topic(
+        &self,
+        config: &AlertsConfig,
+        chat_id: i64,
+        name: &str,
+    ) -> Result<Topic, BotError> {
+        let alerts = self.services.alerts();
+        if let Some(id) = alerts.topics().await?.get(name) {
+            return Ok(Topic::Ready(*id));
+        }
+        if let Some(left) = alerts.topic_wait_left().await? {
+            return Ok(Topic::Wait(left.to_std().unwrap_or_default()));
+        }
+        if !self.room(2) {
+            return Ok(Topic::Wait(Duration::ZERO));
+        }
+        let icon = self.icon_for(config, name).await;
+        match self.create(chat_id, name, icon.as_deref()).await {
+            Ok(id) => {
+                alerts.remember_topic(name, id).await?;
+                alerts
+                    .remember_icon(name, icon.as_deref().unwrap_or_default())
+                    .await?;
+                Ok(Topic::Ready(id))
+            }
+            Err(err) => match err.retry_after() {
+                Some(wait) => {
+                    tracing::info!(
+                        topic = name,
+                        wait_secs = wait,
+                        "Telegram попросил подождать с темами, остальные бот создаст позже"
+                    );
+                    alerts.topics_wait(wait).await?;
+                    Ok(Topic::Wait(Duration::from_secs(wait)))
+                }
+                None if err.is_retryable() => {
+                    tracing::debug!(error = %err, topic = name, "тема не создана, попробуем позже");
+                    Ok(Topic::Wait(Duration::ZERO))
+                }
+                None => {
+                    tracing::warn!(error = %err, topic = name, "тема для уведомлений не создана, пишем в общий чат");
+                    if let TelegramError::Api { description, .. } = &err {
+                        alerts.topics_refused(description).await?;
+                    }
+                    Ok(Topic::Refused)
+                }
+            },
+        }
+    }
+
+    async fn create(
+        &self,
+        chat_id: i64,
+        name: &str,
+        icon: Option<&str>,
+    ) -> Result<i64, TelegramError> {
+        self.mark();
+        match self.api.create_forum_topic(chat_id, name, icon).await {
+            Ok(topic) => Ok(topic.message_thread_id),
+            Err(err) if icon.is_some() && !err.is_retryable() && !err.is_forbidden() => {
+                tracing::info!(error = %err, topic = name, "тема с иконкой не создалась, создаём без иконки");
+                self.mark();
+                self.api
+                    .create_forum_topic(chat_id, name, None)
+                    .await
+                    .map(|topic| topic.message_thread_id)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    async fn icon_set(&self) -> Option<Arc<HashMap<String, String>>> {
+        match &*lock(&self.icons) {
+            Some(Icons::Ready(set)) => return Some(set.clone()),
+            Some(Icons::Missing(at)) if at.elapsed() < ICONS_RETRY => return None,
+            _ => {}
+        }
+        let loaded = match self.api.forum_topic_icons().await {
+            Ok(list) => {
+                let set: HashMap<String, String> = list
+                    .into_iter()
+                    .filter_map(|icon| {
+                        Some((emoji_key(icon.emoji.as_deref()?), icon.custom_emoji_id?))
+                    })
+                    .collect();
+                (!set.is_empty()).then(|| Arc::new(set))
+            }
+            Err(err) => {
+                tracing::debug!(error = %err, "иконки тем Telegram не получены, темы будут без иконок");
+                None
+            }
+        };
+        *lock(&self.icons) = Some(match &loaded {
+            Some(set) => Icons::Ready(set.clone()),
+            None => Icons::Missing(Instant::now()),
+        });
+        loaded
+    }
+
+    async fn icon_for(&self, config: &AlertsConfig, name: &str) -> Option<String> {
+        let kind = config.topic_kind(name, &self.services.alerts().kinds())?;
+        let set = self.icon_set().await?;
+        kind.icons()
+            .iter()
+            .find_map(|emoji| set.get(&emoji_key(emoji)).cloned())
+    }
+
+    async fn dress(&self, config: &AlertsConfig, chat_id: i64) -> Result<(), BotError> {
+        if !config.forum {
+            return Ok(());
+        }
+        let alerts = self.services.alerts();
+        let topics = alerts.topics().await?;
+        if topics.is_empty() || alerts.topic_wait_left().await?.is_some() {
+            return Ok(());
+        }
+        let dressed = alerts.topic_icons().await?;
+        for (name, thread) in topics {
+            let Some(icon) = self.icon_for(config, &name).await else {
+                continue;
+            };
+            if dressed.get(&name) == Some(&icon) {
+                continue;
+            }
+            if !self.room(1) {
+                break;
+            }
+            self.mark();
+            let err = match self.api.edit_forum_topic_icon(chat_id, thread, &icon).await {
+                Ok(()) => {
+                    alerts.remember_icon(&name, &icon).await?;
+                    continue;
+                }
+                Err(err) => err,
+            };
+            if let Some(wait) = err.retry_after() {
+                alerts.topics_wait(wait).await?;
+                break;
+            }
+            if err.is_retryable() {
+                tracing::debug!(error = %err, topic = %name, "иконку темы поставим позже");
+                break;
+            }
+            if !err.is_topic_not_modified() {
+                tracing::info!(error = %err, topic = %name, "Telegram не дал поставить иконку, тема остаётся без неё");
+            }
+            alerts.remember_icon(&name, &icon).await?;
+        }
         Ok(())
     }
 
-    async fn thread(&self, chat_id: i64, name: &str) -> Result<Option<i64>, BotError> {
-        let alerts = self.services.alerts();
-        if let Some(id) = alerts.topics().await?.get(name) {
-            return Ok(Some(*id));
-        }
-        match self.api.create_forum_topic(chat_id, name).await {
-            Ok(topic) => {
-                alerts.remember_topic(name, topic.message_thread_id).await?;
-                Ok(Some(topic.message_thread_id))
-            }
-            Err(err) => {
-                tracing::warn!(error = %err, topic = name, "тема для уведомлений не создана, пишем в общий чат");
-                if let TelegramError::Api { description, .. } = &err {
-                    alerts.topics_refused(description).await?;
-                }
-                Ok(None)
-            }
-        }
+    async fn post(
+        &self,
+        chat_id: i64,
+        thread: Option<i64>,
+        text: &str,
+        keyboard: Option<&Keyboard>,
+    ) -> Result<Message, TelegramError> {
+        self.mark();
+        self.api
+            .send_to_thread(chat_id, thread, text, keyboard)
+            .await
     }
 
     async fn send(
         &self,
+        config: &AlertsConfig,
         chat_id: i64,
         topic: Option<&str>,
         text: &str,
         keyboard: Option<&Keyboard>,
-    ) -> Result<(), BotError> {
+    ) -> Result<Sent, BotError> {
         let thread = match topic {
-            Some(name) => self.thread(chat_id, name).await?,
+            Some(name) => match self.topic(config, chat_id, name).await?.thread() {
+                Some(thread) => thread,
+                None => return Ok(Sent::Held),
+            },
             None => None,
         };
-        let first = self
-            .api
-            .send_to_thread(chat_id, thread, text, keyboard)
-            .await;
-        let err = match first {
-            Ok(_) => return Ok(()),
+        self.send_to(config, chat_id, topic, thread, text, keyboard)
+            .await
+    }
+
+    async fn send_to(
+        &self,
+        config: &AlertsConfig,
+        chat_id: i64,
+        topic: Option<&str>,
+        thread: Option<i64>,
+        text: &str,
+        keyboard: Option<&Keyboard>,
+    ) -> Result<Sent, BotError> {
+        let err = match self.post(chat_id, thread, text, keyboard).await {
+            Ok(_) => return Ok(Sent::Delivered),
             Err(err) => err,
         };
         match (topic, &err) {
             (Some(name), err) if thread.is_some() && err.is_thread_missing() => {
                 self.services.alerts().forget_topic(name).await?;
-                let thread = self.thread(chat_id, name).await?;
-                self.api
-                    .send_to_thread(chat_id, thread, text, keyboard)
+                let Some(thread) = self.topic(config, chat_id, name).await?.thread() else {
+                    return Ok(Sent::Held);
+                };
+                self.post(chat_id, thread, text, keyboard)
                     .await
-                    .map(|_| ())
+                    .map(|_| Sent::Delivered)
                     .map_err(BotError::from)
             }
             (_, err) if err.migrated_to().is_some() => {
                 if let Some(next) = err.migrated_to() {
                     self.migrate(chat_id, next).await?;
                 }
-                Ok(())
+                Ok(Sent::Gone)
             }
             (_, err) if err.is_forbidden() || err.is_chat_missing() => {
                 tracing::info!("бот не может писать в группу уведомлений, группа отключена");
                 self.services.alerts().drop_chat(chat_id).await?;
-                Ok(())
+                Ok(Sent::Gone)
             }
             _ => Err(err.into()),
         }
     }
 }
 
-fn check_text(titles: Vec<&'static str>) -> String {
-    let listed: Vec<String> = titles.into_iter().map(lowercase_first).collect();
+fn check_text(titles: &[&'static str]) -> String {
+    let listed: Vec<String> = titles.iter().map(|t| lowercase_first(t)).collect();
     format!(
         "<b>Проверка уведомлений</b>\nСюда будут приходить: {}.",
         escape(&listed.join(", "))

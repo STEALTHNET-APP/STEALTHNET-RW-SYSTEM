@@ -29,6 +29,10 @@ const LINK_KEY: &str = "alerts.link";
 const TEST_KEY: &str = "alerts.test";
 const TOPICS_KEY: &str = "alerts.topics";
 const TOPICS_PROBLEM_KEY: &str = "alerts.topics_problem";
+const TOPIC_QUEUE_KEY: &str = "alerts.topics_queue";
+const TOPIC_ICONS_KEY: &str = "alerts.topic_icons";
+const TOPICS_KEPT_KEY: &str = "alerts.topics_kept";
+const TOPIC_WAIT_MAX_SECONDS: u64 = 86_400;
 const OUTBOX_KEY: &str = "alerts.outbox";
 const SUPPORT_CURSOR: &str = "alerts.cursor.support";
 const AI_HANDOFF_CURSOR: &str = "alerts.cursor.ai_handoffs";
@@ -112,6 +116,38 @@ impl TopicsProblem {
             self.reason.clone()
         }
     }
+
+    fn flood(&self) -> bool {
+        self.reason
+            .to_ascii_lowercase()
+            .contains("too many requests")
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TopicQueue {
+    #[serde(default)]
+    pub wait_until: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub jobs: Vec<Option<String>>,
+    #[serde(default)]
+    pub refused: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TopicsPending {
+    pub topics: usize,
+    pub checks: usize,
+    pub wait_secs: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct KeptTopics {
+    chat_id: i64,
+    #[serde(default)]
+    topics: TopicMap,
+    #[serde(default)]
+    icons: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -120,6 +156,7 @@ pub struct AlertsView {
     pub title: Option<String>,
     pub forum: bool,
     pub topics_problem: Option<TopicsProblem>,
+    pub topics_pending: Option<TopicsPending>,
     pub bot_username: Option<String>,
     pub kinds: Vec<KindView>,
     pub test_pending: bool,
@@ -799,6 +836,10 @@ impl<'a> AlertsOps<'a> {
                 true => self.topics_problem().await?,
                 false => None,
             },
+            topics_pending: match config.chat_id {
+                Some(_) => self.topics_pending().await?,
+                None => None,
+            },
             bot_username: self.bot_username().await?,
             kinds,
             test_pending: self.state(TEST_KEY).await?.is_some(),
@@ -855,11 +896,11 @@ impl<'a> AlertsOps<'a> {
 
     pub async fn unlink(&self, admin: AdminId) -> ServiceResult<AlertsView> {
         let mut config = self.config().await?;
-        config.chat_id = None;
+        let from = config.chat_id.take();
         config.title = None;
         config.forum = false;
         self.save(&config, Some(admin)).await?;
-        self.forget_topics().await?;
+        self.switch_topics(from, None).await?;
         self.put_state(LINK_KEY, &serde_json::Value::Null).await?;
         self.view().await
     }
@@ -882,11 +923,7 @@ impl<'a> AlertsOps<'a> {
             return Ok(false);
         }
         let mut config = self.config().await?;
-        if config.chat_id == Some(chat_id) {
-            self.topics_fine().await?;
-        } else {
-            self.forget_topics().await?;
-        }
+        self.switch_topics(config.chat_id, Some(chat_id)).await?;
         config.chat_id = Some(chat_id);
         config.title = title;
         config.forum = forum;
@@ -917,6 +954,7 @@ impl<'a> AlertsOps<'a> {
         forum: bool,
     ) -> ServiceResult<()> {
         let mut config = self.config().await?;
+        self.switch_topics(config.chat_id, Some(chat_id)).await?;
         config.chat_id = Some(chat_id);
         config.title = title;
         config.forum = forum;
@@ -932,11 +970,48 @@ impl<'a> AlertsOps<'a> {
         config.title = None;
         config.forum = false;
         self.save(&config, None).await?;
-        self.forget_topics().await
+        self.switch_topics(Some(chat_id), None).await
     }
 
-    async fn forget_topics(&self) -> ServiceResult<()> {
-        self.put_state(TOPICS_KEY, &serde_json::json!({})).await?;
+    async fn switch_topics(&self, from: Option<i64>, to: Option<i64>) -> ServiceResult<()> {
+        if from == to {
+            return self.topics_fine().await;
+        }
+        let kept: Option<KeptTopics> = self
+            .state(TOPICS_KEPT_KEY)
+            .await?
+            .and_then(|v| serde_json::from_value(v).ok());
+        let (back, rest) = match kept {
+            Some(kept) if Some(kept.chat_id) == to => (Some(kept), None),
+            other => (None, other),
+        };
+        let leaving = match from {
+            Some(chat_id) => {
+                let topics = self.topics().await?;
+                match topics.is_empty() {
+                    true => None,
+                    false => Some(KeptTopics {
+                        chat_id,
+                        topics,
+                        icons: self.topic_icons().await?,
+                    }),
+                }
+            }
+            None => None,
+        };
+        let stash = leaving.or(rest);
+        self.put_state(
+            TOPICS_KEPT_KEY,
+            &serde_json::to_value(&stash).map_err(|e| ServiceError::Internal(e.to_string()))?,
+        )
+        .await?;
+        let (topics, icons) = back.map(|b| (b.topics, b.icons)).unwrap_or_default();
+        self.put_state(TOPICS_KEY, &serde_json::json!(topics))
+            .await?;
+        self.put_state(TOPIC_ICONS_KEY, &serde_json::json!(icons))
+            .await?;
+        self.put_state(TOPIC_QUEUE_KEY, &serde_json::Value::Null)
+            .await?;
         self.topics_fine().await
     }
 
@@ -960,15 +1035,124 @@ impl<'a> AlertsOps<'a> {
         Ok(self
             .state(TOPICS_PROBLEM_KEY)
             .await?
-            .and_then(|v| serde_json::from_value(v).ok()))
+            .and_then(|v| serde_json::from_value::<TopicsProblem>(v).ok())
+            .filter(|problem| !problem.flood()))
     }
 
     pub async fn topics_refused(&self, description: &str) -> ServiceResult<()> {
         let problem = TopicsProblem::of(description);
-        if self.topics_problem().await?.as_ref() == Some(&problem) {
+        if problem.flood() || self.topics_problem().await?.as_ref() == Some(&problem) {
             return Ok(());
         }
         self.put_state(TOPICS_PROBLEM_KEY, &serde_json::json!(problem))
+            .await
+    }
+
+    pub async fn topic_queue(&self) -> ServiceResult<TopicQueue> {
+        Ok(self
+            .state(TOPIC_QUEUE_KEY)
+            .await?
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default())
+    }
+
+    pub async fn keep_topic_jobs(
+        &self,
+        jobs: &[Option<String>],
+        refused: bool,
+    ) -> ServiceResult<()> {
+        let mut queue = self.topic_queue().await?;
+        queue.jobs = jobs.to_vec();
+        queue.refused = refused;
+        self.keep_topic_queue(queue).await
+    }
+
+    async fn keep_topic_queue(&self, mut queue: TopicQueue) -> ServiceResult<()> {
+        let now = self.services.now();
+        queue.wait_until = queue.wait_until.filter(|until| *until > now);
+        if queue.jobs.is_empty() {
+            queue.refused = false;
+        }
+        let value = match queue == TopicQueue::default() {
+            true => serde_json::Value::Null,
+            false => {
+                serde_json::to_value(&queue).map_err(|e| ServiceError::Internal(e.to_string()))?
+            }
+        };
+        self.put_state(TOPIC_QUEUE_KEY, &value).await
+    }
+
+    pub async fn queue_checks(&self, jobs: Vec<Option<String>>) -> ServiceResult<()> {
+        let mut queue = self.topic_queue().await?;
+        for job in jobs {
+            if !queue.jobs.contains(&job) {
+                queue.jobs.push(job);
+            }
+        }
+        queue.jobs.sort_by_key(Option::is_none);
+        self.keep_topic_queue(queue).await
+    }
+
+    pub async fn topics_wait(&self, retry_after: u64) -> ServiceResult<()> {
+        let mut queue = self.topic_queue().await?;
+        let seconds = i64::try_from(retry_after.clamp(1, TOPIC_WAIT_MAX_SECONDS)).unwrap_or(1);
+        let until = self.services.now() + Duration::seconds(seconds + 1);
+        if queue.wait_until.is_some_and(|current| current >= until) {
+            return Ok(());
+        }
+        queue.wait_until = Some(until);
+        self.keep_topic_queue(queue).await
+    }
+
+    pub async fn topic_wait_left(&self) -> ServiceResult<Option<Duration>> {
+        let now = self.services.now();
+        Ok(self
+            .topic_queue()
+            .await?
+            .wait_until
+            .filter(|until| *until > now)
+            .map(|until| until - now))
+    }
+
+    async fn topics_pending(&self) -> ServiceResult<Option<TopicsPending>> {
+        let queue = self.topic_queue().await?;
+        let now = self.services.now();
+        let wait_secs = queue
+            .wait_until
+            .filter(|until| *until > now)
+            .map(|until| (until - now).num_seconds().max(1));
+        if queue.jobs.is_empty() && wait_secs.is_none() {
+            return Ok(None);
+        }
+        let known = self.topics().await?;
+        let topics = queue
+            .jobs
+            .iter()
+            .flatten()
+            .filter(|name| !known.contains_key(*name))
+            .count();
+        Ok(Some(TopicsPending {
+            topics,
+            checks: queue.jobs.len(),
+            wait_secs,
+        }))
+    }
+
+    pub async fn topic_icons(&self) -> ServiceResult<BTreeMap<String, String>> {
+        Ok(self
+            .state(TOPIC_ICONS_KEY)
+            .await?
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default())
+    }
+
+    pub async fn remember_icon(&self, name: &str, icon: &str) -> ServiceResult<()> {
+        let mut icons = self.topic_icons().await?;
+        if icons.get(name).map(String::as_str) == Some(icon) {
+            return Ok(());
+        }
+        icons.insert(name.to_string(), icon.to_string());
+        self.put_state(TOPIC_ICONS_KEY, &serde_json::json!(icons))
             .await
     }
 
@@ -984,6 +1168,11 @@ impl<'a> AlertsOps<'a> {
         let mut topics = self.topics().await?;
         if topics.remove(name).is_some() {
             self.put_state(TOPICS_KEY, &serde_json::json!(topics))
+                .await?;
+        }
+        let mut icons = self.topic_icons().await?;
+        if icons.remove(name).is_some() {
+            self.put_state(TOPIC_ICONS_KEY, &serde_json::json!(icons))
                 .await?;
         }
         Ok(())

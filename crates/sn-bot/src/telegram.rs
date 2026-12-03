@@ -73,6 +73,10 @@ impl TelegramError {
         matches!(self, TelegramError::Api { code: 400, description, .. } if description.contains("message is not modified"))
     }
 
+    pub fn is_topic_not_modified(&self) -> bool {
+        matches!(self, TelegramError::Api { code: 400, description, .. } if description.contains("TOPIC_NOT_MODIFIED"))
+    }
+
     pub fn is_parse_error(&self) -> bool {
         matches!(self, TelegramError::Api { code: 400, description, .. } if description.contains("can't parse entities"))
     }
@@ -128,6 +132,14 @@ pub struct ForumTopic {
     pub message_thread_id: i64,
     #[serde(default)]
     pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TopicIcon {
+    #[serde(default)]
+    pub emoji: Option<String>,
+    #[serde(default)]
+    pub custom_emoji_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1273,12 +1285,36 @@ impl TelegramApi {
         &self,
         chat_id: i64,
         name: &str,
+        icon: Option<&str>,
     ) -> Result<ForumTopic, TelegramError> {
-        self.call(
-            "createForumTopic",
-            &serde_json::json!({ "chat_id": chat_id, "name": name }),
+        let mut body = serde_json::json!({ "chat_id": chat_id, "name": name });
+        if let Some(icon) = icon {
+            body["icon_custom_emoji_id"] = serde_json::json!(icon);
+        }
+        self.request("createForumTopic", &body).await
+    }
+
+    pub async fn edit_forum_topic_icon(
+        &self,
+        chat_id: i64,
+        thread_id: i64,
+        icon: &str,
+    ) -> Result<(), TelegramError> {
+        self.request::<serde_json::Value>(
+            "editForumTopic",
+            &serde_json::json!({
+                "chat_id": chat_id,
+                "message_thread_id": thread_id,
+                "icon_custom_emoji_id": icon,
+            }),
         )
         .await
+        .map(|_| ())
+    }
+
+    pub async fn forum_topic_icons(&self) -> Result<Vec<TopicIcon>, TelegramError> {
+        self.request("getForumTopicIconStickers", &serde_json::json!({}))
+            .await
     }
 
     pub async fn get_chat(&self, chat_id: i64) -> Result<Chat, TelegramError> {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../../lib/api';
+import { NBSP } from '../../lib/format';
 import { Switch } from '../ui';
 import '../form.css';
 import './admins.css';
@@ -9,11 +10,14 @@ type Kind = 'support' | 'orders' | 'stars' | 'refunds' | 'withdrawals' | 'paymen
 
 type KindView = { kind: Kind; title: string; default_topic: string; on: boolean; topic: string | null };
 
+type Pending = { topics: number; checks: number; wait_secs: number | null };
+
 type View = {
   chat_id: number | null;
   title: string | null;
   forum: boolean;
   topics_problem: { rights: boolean; reason: string } | null;
+  topics_pending: Pending | null;
   bot_username: string | null;
   kinds: KindView[];
   test_pending: boolean;
@@ -41,11 +45,30 @@ const ABOUT: Record<Kind, string> = {
 
 const CHECKS = 10;
 const CHECK_EVERY = 2000;
+const WATCH = 120;
+const WATCH_EVERY = 5000;
+const HOLD_SECS = 300;
 
 const pause = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
 function failText(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
+}
+
+function waitText(secs: number): string {
+  return secs < 60 ? `${secs}${NBSP}с` : `${Math.ceil(secs / 60)}${NBSP}мин`;
+}
+
+function pendingText(pending: Pending): string {
+  if (pending.topics === 0) {
+    return `Бот отправляет проверку по темам, осталось: ${pending.checks}.`;
+  }
+  const left = `Темы ещё создаются, осталось: ${pending.topics}.`;
+  if (pending.wait_secs === null) {
+    return `${left} Бот создаёт их по очереди, чтобы не упереться в лимит Telegram.`;
+  }
+  const meanwhile = pending.wait_secs > HOLD_SECS ? 'Пока уведомления для них приходят в общий чат.' : 'Уведомления для них придут, когда темы появятся.';
+  return `${left} Telegram попросил паузу, бот продолжит через ${waitText(pending.wait_secs)}. ${meanwhile}`;
 }
 
 function routesOf(view: View): Record<string, Route> {
@@ -77,7 +100,12 @@ export function SettingsAlerts() {
   }, []);
 
   useEffect(() => {
-    void load();
+    const mine = round.current;
+    void load().then((next) => {
+      if (next?.topics_pending && mine === round.current) {
+        void watch(mine, false);
+      }
+    });
     return () => {
       round.current += 1;
       if (waiting.current) {
@@ -133,6 +161,29 @@ export function SettingsAlerts() {
     }
   };
 
+  const watch = async (mine: number, report: boolean) => {
+    for (let step = 0; step < WATCH; step += 1) {
+      await pause(step === 0 ? CHECK_EVERY : WATCH_EVERY);
+      const next = await api<View>('/api/admin/alerts').catch(() => null);
+      if (mine !== round.current) {
+        return;
+      }
+      if (!next) {
+        continue;
+      }
+      setView((old) => (old ? { ...old, chat_id: next.chat_id, title: next.title, forum: next.forum, topics_problem: next.topics_problem, topics_pending: next.topics_pending } : next));
+      if (next.topics_problem || !next.topics_pending) {
+        if (report) {
+          setStatus(next.topics_problem ? { text: 'Проверка пришла в общий чат: темы не создались', bad: true } : { text: 'Проверка отправлена в группу', bad: false });
+        }
+        return;
+      }
+      if (report) {
+        setStatus({ text: 'Проверка уходит в группу по мере создания тем', bad: false });
+      }
+    }
+  };
+
   const follow = async () => {
     const mine = (round.current += 1);
     for (let step = 0; step < CHECKS; step += 1) {
@@ -141,17 +192,10 @@ export function SettingsAlerts() {
       if (mine !== round.current) {
         return;
       }
-      if (!seen || seen.test_pending) {
-        continue;
-      }
-      await pause(CHECK_EVERY * 2);
-      const next = (await api<View>('/api/admin/alerts').catch(() => null)) ?? seen;
-      if (mine !== round.current) {
+      if (seen && !seen.test_pending) {
+        await watch(mine, true);
         return;
       }
-      setView((old) => (old ? { ...old, chat_id: next.chat_id, title: next.title, forum: next.forum, topics_problem: next.topics_problem } : next));
-      setStatus(next.topics_problem ? { text: 'Проверка пришла в общий чат: темы не создались', bad: true } : { text: 'Проверка отправлена в группу', bad: false });
-      return;
     }
     setStatus({ text: 'Бот пока не отправил проверку. Посмотрите, работает ли он: «Настройки → Бот»', bad: true });
   };
@@ -230,6 +274,10 @@ export function SettingsAlerts() {
                     {problem.rights
                       ? 'Темы не создались: бот не администратор группы или у него нет права «Управление темами». Пока всё приходит в общий чат. Дайте право и нажмите «Отправить проверку».'
                       : `Темы не создались, Telegram ответил: ${problem.reason}. Пока всё приходит в общий чат.`}
+                  </span>
+                ) : view.topics_pending ? (
+                  <span className="adm-status" role="status">
+                    {pendingText(view.topics_pending)}
                   </span>
                 ) : (
                   <span className="adm-status">{view.forum ? 'Темы включены: уведомления раскладываются по темам' : 'Темы выключены: все уведомления приходят в общий чат'}</span>
