@@ -150,6 +150,7 @@ async fn модули_на_этом_же_сервере_открываются_�
         config: state.config.clone(),
         services,
         shutdown: Default::default(),
+        static_landing: Default::default(),
     };
     let (_, after) = fetch_with(&loopback, Method::GET, "/admin/m/ext/7", &[], Body::empty()).await;
     assert!(csp(&after).contains(

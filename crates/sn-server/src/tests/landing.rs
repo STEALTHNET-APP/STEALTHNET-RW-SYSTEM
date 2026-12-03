@@ -710,3 +710,82 @@ async fn английские_тексты_лендинга_сохраняютс
     );
     h.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn главная_без_javascript_показывает_тарифы_и_картинки_лендинга() {
+    let Some(mut h) = http().await else { return };
+    let owner = h.owner().await;
+    let tariff = h.tariff().await;
+    let (status, image) = upload(&h, &owner, "image/png", logo_png(800, 600, 1)).await;
+    assert_eq!(status, StatusCode::OK, "{image}");
+    let tag = image["tag"].as_str().unwrap().to_string();
+    let (status, saved) = h
+        .write(
+            Method::PUT,
+            ADMIN_PATH,
+            &owner,
+            json!({ "blocks": [
+                { "kind": "hero", "title": "Тихий <VPN>", "art": "image", "image": { "tag": tag } },
+                { "kind": "features", "items": [
+                    { "std": "cabinet" },
+                    { "title": "Своё приложение", "text": "Ставится за минуту", "image": { "tag": tag } }
+                ] },
+                { "kind": "steps", "on": false }
+            ] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let dir = std::env::temp_dir().join(format!("sn-static-{}", Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("index.html"),
+        "<!doctype html><html lang=\"ru\"><head><title>S</title></head><body><div id=\"root\"></div></body></html>",
+    )
+    .unwrap();
+    h.state.config = Arc::new(ServerConfig {
+        web_dir: Some(dir.clone()),
+        ..ServerConfig::default()
+    });
+
+    let (status, headers, html) = fetch_file(&h, "/", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.get("x-robots-tag").is_none());
+    let html = html.replace('\u{a0}', " ");
+    assert!(
+        html.find("<div class=\"sn-static\">").unwrap() < html.find("<div id=\"root\">").unwrap()
+    );
+    let url = format!("/api/public/landing/{tag}.png");
+    for part in [
+        "<h1>Тихий &lt;VPN&gt;</h1>".to_string(),
+        format!(
+            "<img src=\"{url}\" alt=\"\" loading=\"lazy\" width=\"800\" height=\"600\">\n</section>"
+        ),
+        format!(
+            "<img src=\"{url}\" alt=\"\" loading=\"lazy\" width=\"800\" height=\"600\">\n<h3>Своё приложение</h3>\n<p>Ставится за минуту</p>"
+        ),
+        "<h3>Личный кабинет в браузере</h3>".to_string(),
+        "<section id=\"plans\">\n<h2>Тарифы</h2>\n<p>".to_string(),
+        "<li>3 месяца — $6.99, ".to_string(),
+        "<p>В тариф входят 3 устройства.</p>".to_string(),
+    ] {
+        assert!(html.contains(&part), "{part}\n{html}");
+    }
+    assert!(!html.contains("id=\"steps\""), "{html}");
+    assert!(
+        !html.contains(&format!("<h3>{}</h3>", tariff.name)),
+        "{html}"
+    );
+
+    {
+        let mut conn = h.services().store().conn().await.unwrap();
+        sqlx::query("UPDATE tariff_periods SET price_usd_minor = 799 WHERE tariff_id = $1")
+            .bind(tariff.id.0)
+            .execute(conn.conn())
+            .await
+            .unwrap();
+    }
+    let (_, _, cached) = fetch_file(&h, "/", None).await;
+    assert!(cached.contains("$6.99"), "{cached}");
+    std::fs::remove_dir_all(dir).unwrap();
+    h.db.cleanup().await;
+}

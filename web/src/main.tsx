@@ -91,6 +91,7 @@ const app = telegramEntry(window.location, servedApp(document), rememberedLaunch
 if (app) {
   window.location.replace(app);
 } else if (root) {
+  document.querySelectorAll('.sn-static').forEach((node) => node.remove());
   createRoot(root).render(
     <StrictMode>
       <App />

@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { BrandMark } from '../lib/brand';
 import { documentTitle } from '../lib/documents';
-import { count, money, NBSP } from '../lib/format';
+import { money } from '../lib/format';
 import { joinAnd } from '../lib/geo';
 import { applyLang, guessLang, otherLang, rememberLang, siteLangs, t, useApplied, useLang, type Lang } from '../lib/i18n';
 import { Icon } from '../lib/icons';
@@ -28,6 +28,7 @@ import {
   DEFAULT_APPS,
   DEFAULT_TEXT,
   defaultBlocks,
+  everywhere,
   findBlock,
   FOOTER_LINKS,
   footerText,
@@ -45,8 +46,8 @@ import {
   serverLines,
   serversLabel,
   serversNote,
-  serversWhere,
   shownItems,
+  termName,
   text,
   trialWord,
   visibleSections,
@@ -59,40 +60,11 @@ import {
   type PreviewDraft,
   type PublicCatalog,
   type PublicLanding,
-  type Reset,
   type ResolvedLink,
   type ShownBlock,
 } from './landingModel';
 
 const THEME_KEY = 'sn.site.theme';
-const GB = 1024 ** 3;
-
-function termName(months: number, daysCount: number): string {
-  return daysCount >= 28 ? count(months, 'месяц', 'месяца', 'месяцев') : count(daysCount, 'день', 'дня', 'дней');
-}
-
-function trafficText(offer: Offer): string {
-  const limit = offer.tariff.traffic.limit_bytes ?? 0;
-  if (!limit) {
-    return t('трафик без лимита');
-  }
-  const traffic = `${Math.round(limit / GB)}${NBSP}${t('ГБ')}`;
-  const per: Record<Reset, string> = {
-    month: t('{traffic} в месяц', { traffic }),
-    month_rolling: t('{traffic} в месяц', { traffic }),
-    week: t('{traffic} в неделю', { traffic }),
-    day: t('{traffic} в день', { traffic }),
-    on_payment: t('{traffic} на оплаченный срок', { traffic }),
-    no_reset: t('{traffic} на весь срок', { traffic }),
-  };
-  return per[offer.tariff.traffic.reset];
-}
-
-function everywhere(offer: Offer): string {
-  const devices = count(offer.tariff.devices.included, 'устройство', 'устройства', 'устройств');
-  return t('Во всех вариантах: {list}.', { list: [devices, trafficText(offer), serversWhere(offer.countries)].filter(Boolean).join(', ') });
-}
-
 function Go({ link, className, label }: { link: ResolvedLink; className?: string; label?: string }) {
   return link.route ? (
     <Link to={link.href} className={className} aria-label={label}>

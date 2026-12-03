@@ -1,4 +1,4 @@
-import { count, money, type Money } from '../lib/format';
+import { count, money, NBSP, type Money } from '../lib/format';
 import { countriesIn, countryName, joinAnd } from '../lib/geo';
 import { known, msg, t, type Lang } from '../lib/i18n';
 import type { OfferPromotion } from '../lib/promo';
@@ -206,6 +206,34 @@ export function payText(currency: Currency): string {
   return currency === 'RUB'
     ? t('Через СБП, картой российского банка, ЮMoney или звёздами Telegram.')
     : t('Криптовалютой (USDT, TON, BTC), картой Visa или Mastercard любой страны или звёздами Telegram.');
+}
+
+const GB = 1024 ** 3;
+
+export function termName(months: number, daysCount: number): string {
+  return daysCount >= 28 ? count(months, 'месяц', 'месяца', 'месяцев') : count(daysCount, 'день', 'дня', 'дней');
+}
+
+export function trafficText(offer: Offer): string {
+  const limit = offer.tariff.traffic.limit_bytes ?? 0;
+  if (!limit) {
+    return t('трафик без лимита');
+  }
+  const traffic = `${Math.round(limit / GB)}${NBSP}${t('ГБ')}`;
+  const per: Record<Reset, string> = {
+    month: t('{traffic} в месяц', { traffic }),
+    month_rolling: t('{traffic} в месяц', { traffic }),
+    week: t('{traffic} в неделю', { traffic }),
+    day: t('{traffic} в день', { traffic }),
+    on_payment: t('{traffic} на оплаченный срок', { traffic }),
+    no_reset: t('{traffic} на весь срок', { traffic }),
+  };
+  return per[offer.tariff.traffic.reset];
+}
+
+export function everywhere(offer: Offer): string {
+  const devices = count(offer.tariff.devices.included, 'устройство', 'устройства', 'устройств');
+  return t('Во всех вариантах: {list}.', { list: [devices, trafficText(offer), serversWhere(offer.countries)].filter(Boolean).join(', ') });
 }
 
 type StdItem = { title: string; text: string; link?: LandingLink<string> };

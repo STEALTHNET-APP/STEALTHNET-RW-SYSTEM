@@ -119,9 +119,7 @@ async fn страница_документа_чистится_и_отдаётс�
     assert!(html.contains("<meta property=\"og:type\" content=\"article\">"));
     assert!(html.contains("<meta name=\"application-name\" content=\"STEALTHNET\">"));
     assert!(
-        html.contains(
-            "<noscript><article class=\"dp-noscript\"><h1>Политика конфиденциальности</h1>"
-        )
+        html.contains("<div class=\"sn-static\"><article><h1>Политика конфиденциальности</h1>")
     );
     assert!(html.contains("<html lang=\"ru\">"));
     assert_eq!(html.matches("<title>").count(), 1);
@@ -131,7 +129,10 @@ async fn страница_документа_чистится_и_отдаётс�
         "<script type=\"module\" src=\"/assets/index-1a2b.js\"></script>",
         "",
     ));
-    assert!(html.find("<noscript>").unwrap() < html.find("<div id=\"root\">").unwrap());
+    assert!(
+        html.find("<div class=\"sn-static\">").unwrap() < html.find("<div id=\"root\">").unwrap()
+    );
+    assert!(!html.contains("<noscript><article"));
     assert_eq!(headers[header::X_FRAME_OPTIONS], "DENY");
     assert_eq!(headers[header::CACHE_CONTROL], "no-cache");
     let policy = headers
@@ -175,9 +176,7 @@ async fn страница_документа_чистится_и_отдаётс�
     let (status, _, html) = page_with(&h, "/privacy-policy", &[]).await;
     assert_eq!(status, StatusCode::OK);
     assert!(
-        html.contains(
-            "<noscript><article class=\"dp-noscript\"><h1>Политика конфиденциальности</h1>"
-        )
+        html.contains("<div class=\"sn-static\"><article><h1>Политика конфиденциальности</h1>")
     );
     let (status, headers, _) = page_with(&h, "/", &[]).await;
     assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
@@ -245,7 +244,7 @@ async fn страница_документа_чистится_и_отдаётс�
     assert_eq!(status, StatusCode::OK);
     let (status, _, html) = page_with(&h, "/privacy-policy", &[]).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(!html.contains("dp-noscript"));
+    assert!(!html.contains("<article>"));
     let (status, _, _) = h
         .send(Method::GET, "/api/public/pages/privacy-policy", None, None)
         .await;

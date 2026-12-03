@@ -4032,6 +4032,7 @@ async fn описание_сайта_настраивается_и_попада�
         }),
         services: h.state.services.clone(),
         shutdown: Default::default(),
+        static_landing: Default::default(),
     };
     let (status, headers, page) = fetch(&state, Method::GET, "/").await;
     assert_eq!(status, StatusCode::OK);
@@ -4192,6 +4193,7 @@ async fn фавикон_загружается_отдельно_и_подмен�
         }),
         services: h.state.services.clone(),
         shutdown: Default::default(),
+        static_landing: Default::default(),
     };
     for path in ["/", "/cabinet", "/app", "/admin/clients"] {
         let (_, _, page) = fetch(&state, Method::GET, path).await;

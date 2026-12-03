@@ -121,3 +121,28 @@ img.country-flag {
   vertical-align: -1px;
   box-shadow: 0 0 0 1px var(--line);
 }
+
+.sn-static {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 24px 16px 48px;
+}
+
+.sn-static :is(h1, h2, h3, h4, p, ul, ol) {
+  margin: 0 0 12px;
+}
+
+.sn-static a {
+  text-decoration: underline;
+}
+
+.sn-static img {
+  max-width: 100%;
+  height: auto;
+}
+
+@media (scripting: enabled) {
+  .sn-static {
+    display: none;
+  }
+}

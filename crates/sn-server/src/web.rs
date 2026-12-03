@@ -4,6 +4,7 @@ use crate::state::AppState;
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header};
+use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use sn_domain::client::Locale;
 use sn_domain::format;
@@ -36,13 +37,31 @@ pub fn preview_bot(user_agent: &str) -> Option<&'static str> {
         .find(|bot| lower.contains(&bot.to_ascii_lowercase()))
 }
 
+const CRAWLED_API: [&str; 7] = [
+    "/api/public/site",
+    "/api/public/catalog",
+    "/api/public/landing",
+    "/api/public/pages/",
+    "/api/public/logo/",
+    "/api/public/favicon/",
+    "/api/public/icon.svg",
+];
+
+pub fn crawled_api(path: &str) -> bool {
+    CRAWLED_API.iter().any(|prefix| path.starts_with(prefix))
+}
+
 pub fn robots_txt() -> String {
     let mut out = String::new();
     for bot in PREVIEW_BOTS {
         out.push_str(&format!("User-agent: {bot}\n"));
     }
     out.push_str("Allow: /\n\n");
-    out.push_str("User-agent: *\nDisallow: /api/\n");
+    out.push_str("User-agent: *\n");
+    for path in CRAWLED_API {
+        out.push_str(&format!("Allow: {path}\n"));
+    }
+    out.push_str("Disallow: /api/\n");
     out
 }
 
@@ -64,6 +83,19 @@ pub fn robots_header(headers: &mut HeaderMap, robots: &'static str) {
     } else {
         headers.insert(ROBOTS_HEADER, HeaderValue::from_static(robots));
     }
+}
+
+pub async fn hidden_api(
+    State(state): State<AppState>,
+    request: Request<Body>,
+    next: Next,
+) -> Response {
+    let hidden = crawled_api(request.uri().path()) && !state.services.settings().site.indexing;
+    let mut response = next.run(request).await;
+    if hidden {
+        robots_header(response.headers_mut(), UNSEARCHABLE);
+    }
+    response
 }
 const REVALIDATE: &str = "no-cache";
 const ICON: &str = "/api/public/icon.svg";
@@ -273,7 +305,7 @@ fn document_body(page: &PublicPage) -> String {
         Locale::En => "Updated",
     };
     format!(
-        "<noscript><article class=\"dp-noscript\"><h1>{}</h1><p>{updated} {}</p>{}</article></noscript>",
+        "<div class=\"sn-static\"><article><h1>{}</h1><p>{updated} {}</p>{}</article></div>",
         escape_html(&page.title),
         format::date_in(page.updated_at.date_naive(), page.lang),
         page.html
@@ -536,10 +568,11 @@ async fn page(state: &AppState, dir: &Path, path: &str, wanted: Option<Locale>) 
             escape_html(&style.path())
         ));
     }
-    let html = with_lang(
-        with_body(inject(&template, &tags), script_needed(locale)),
-        locale,
-    );
+    let mut body = script_needed(locale).to_string();
+    if page == Page::Landing {
+        body.push_str(&state.static_landing.html(state, locale).await);
+    }
+    let html = with_lang(with_body(inject(&template, &tags), &body), locale);
     let mut response = Html(html).into_response();
     protect(&mut response, state, path, REVALIDATE);
     robots_header(response.headers_mut(), page_robots(&settings, page));
@@ -622,11 +655,47 @@ mod tests {
         assert!(text.contains("User-agent: vkShare\n"));
         assert!(text.contains("User-agent: WhatsApp\n"));
         assert!(text.contains("Allow: /\n\nUser-agent: *\n"));
-        assert!(text.ends_with("User-agent: *\nDisallow: /api/\n"));
+        assert!(
+            text.ends_with(
+                "User-agent: *\n\
+                 Allow: /api/public/site\n\
+                 Allow: /api/public/catalog\n\
+                 Allow: /api/public/landing\n\
+                 Allow: /api/public/pages/\n\
+                 Allow: /api/public/logo/\n\
+                 Allow: /api/public/favicon/\n\
+                 Allow: /api/public/icon.svg\n\
+                 Disallow: /api/\n"
+            ),
+            "{text}"
+        );
         for closed in ["/admin", "/cabinet", "/app"] {
             assert!(!text.contains(&format!("Disallow: {closed}\n")), "{text}");
         }
         assert!(!text.contains("Disallow: /\n"), "{text}");
+        for open in [
+            "/api/public/site",
+            "/api/public/catalog",
+            "/api/public/landing",
+            "/api/public/landing/0123456789abcdef.png",
+            "/api/public/landing/0123456789abcdef.css",
+            "/api/public/pages/offer",
+            "/api/public/logo/abcd.png",
+            "/api/public/favicon/abcd.png",
+            "/api/public/icon.svg",
+        ] {
+            assert!(crawled_api(open), "{open}");
+        }
+        for closed in [
+            "/api/public/pay/5",
+            "/api/public/support-files/abc",
+            "/api/public/m/broadcast/unsubscribe/abc",
+            "/api/public/verify",
+            "/api/client/me",
+            "/api/admin/settings",
+        ] {
+            assert!(!crawled_api(closed), "{closed}");
+        }
     }
 
     #[test]

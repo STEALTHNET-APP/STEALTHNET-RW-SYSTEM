@@ -18,7 +18,15 @@ async fn robots_txt_отдаётся_текстом_и_пускает_сборщ
     let Some(h) = http().await else { return };
     let text = robots_text(&h.state).await;
     assert!(text.contains("User-agent: TelegramBot"), "{text}");
-    assert!(text.ends_with("User-agent: *\nDisallow: /api/\n"), "{text}");
+    assert!(
+        text.contains("User-agent: *\nAllow: /api/public/site\n"),
+        "{text}"
+    );
+    assert!(text.contains("Allow: /api/public/landing\n"), "{text}");
+    assert!(
+        text.ends_with("Allow: /api/public/icon.svg\nDisallow: /api/\n"),
+        "{text}"
+    );
     assert!(!text.contains("Disallow: /admin"), "{text}");
     let owner = h.owner().await;
     let (status, _) = h
@@ -126,5 +134,68 @@ async fn сборщик_превью_получает_главную_и_каби
         );
         assert!(html.contains("<meta name=\"robots\" content=\"noindex, nofollow\">"));
     }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn главная_без_javascript_содержит_тексты_лендинга() {
+    let (state, dir) = web_state().await;
+    let (status, headers, html) = fetch(&state, Method::GET, "/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.get("x-robots-tag").is_none());
+    for part in [
+        "<noscript><p>Для работы сайта включите JavaScript в настройках браузера.</p></noscript><div class=\"sn-static\">",
+        "<h1>Подключение за минуту</h1>",
+        "<a href=\"/cabinet\">Начать в браузере</a>",
+        "<h2>Где удобнее, там и пользуйтесь</h2>",
+        "<h3>Чем кабинет отличается от бота?</h3>",
+        "<h2>Приложения</h2>",
+    ] {
+        assert!(html.contains(part), "{part}\n{html}");
+    }
+    assert_eq!(html.matches("<div class=\"sn-static\">").count(), 1);
+    for path in ["/cabinet", "/admin", "/app", "/no-such-page"] {
+        let (_, _, page) = fetch(&state, Method::GET, path).await;
+        assert!(!page.contains("sn-static"), "{path}");
+    }
+
+    hidden_from_search(&state);
+    let (status, headers, html) = fetch(&state, Method::GET, "/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["x-robots-tag"], "noindex, nofollow");
+    assert!(html.contains("<meta name=\"robots\" content=\"noindex, nofollow\">"));
+    assert!(html.contains("<h1>Подключение за минуту</h1>"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn данные_лендинга_открыты_поисковику_и_закрываются_вместе_с_сайтом() {
+    let (state, dir) = web_state().await;
+    let robots = |headers: &HeaderMap| {
+        headers
+            .get("x-robots-tag")
+            .map(|value| value.to_str().unwrap().to_string())
+    };
+    for path in ["/api/public/landing", "/api/public/icon.svg"] {
+        let (status, headers, _) = fetch(&state, Method::GET, path).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(robots(&headers), None, "{path}");
+    }
+    hidden_from_search(&state);
+    for path in [
+        "/api/public/landing",
+        "/api/public/icon.svg",
+        "/api/public/landing/0123456789abcdef.png",
+        "/api/public/site",
+    ] {
+        let (_, headers, _) = fetch(&state, Method::GET, path).await;
+        assert_eq!(
+            robots(&headers).as_deref(),
+            Some("noindex, nofollow"),
+            "{path}"
+        );
+    }
+    let (_, headers, _) = fetch(&state, Method::GET, "/api/public/verify").await;
+    assert_eq!(robots(&headers), None);
     std::fs::remove_dir_all(dir).unwrap();
 }

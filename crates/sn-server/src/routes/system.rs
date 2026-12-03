@@ -121,18 +121,19 @@ async fn catalog(State(state): State<AppState>, headers: HeaderMap) -> Response 
     }
 }
 
+pub(crate) async fn bot_username(state: &AppState) -> Option<String> {
+    let mut conn = state.services.store().conn().await.ok()?;
+    conn.settings()
+        .get(sn_domain::settings::keys::BOT_USERNAME)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|value: serde_json::Value| value.as_str().map(str::to_string))
+}
+
 async fn site(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let settings = state.services.settings();
-    let bot_username = match state.services.store().conn().await {
-        Ok(mut conn) => conn
-            .settings()
-            .get(sn_domain::settings::keys::BOT_USERNAME)
-            .await
-            .ok()
-            .flatten()
-            .and_then(|value: serde_json::Value| value.as_str().map(str::to_string)),
-        Err(_) => None,
-    };
+    let bot_username = bot_username(&state).await;
     let access = settings.client_access;
     let mail = state.services.mail();
     let email_auth = if !access.site_login {

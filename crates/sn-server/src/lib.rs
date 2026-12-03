@@ -7,6 +7,7 @@ pub mod maintenance;
 pub mod routes;
 pub mod security;
 pub mod state;
+pub mod static_landing;
 pub mod web;
 
 pub use config::ServerConfig;
