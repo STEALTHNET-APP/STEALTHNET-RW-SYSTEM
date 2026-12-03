@@ -7,11 +7,12 @@ use crate::landing::LandingConfig;
 use crate::miniapp::MiniAppConfig;
 use crate::money::{Currency, Money};
 use crate::payment::providers;
-use crate::pricing::TopUpLimits;
+use crate::pricing::{TopUpLimits, topup_presets};
 use crate::traffic::TrafficPolicy;
 use crate::username_template::UsernameTemplate;
 use chrono::{DateTime, FixedOffset, Offset, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -405,6 +406,23 @@ impl TopUpSettings {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TopUpAmounts(pub BTreeMap<Currency, Vec<i64>>);
+
+impl TopUpAmounts {
+    pub fn get(&self, currency: Currency) -> &[i64] {
+        self.0.get(&currency).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn set(&mut self, currency: Currency, amounts: Vec<i64>) {
+        if amounts.is_empty() {
+            self.0.remove(&currency);
+        } else {
+            self.0.insert(currency, amounts);
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PaymentOrder {
@@ -599,6 +617,8 @@ pub struct CoreSettings {
     pub autorenew: AutoRenewSettings,
     pub trial: TrialSettings,
     pub topup: TopUpSettings,
+    #[serde(default)]
+    pub topup_amounts: TopUpAmounts,
     pub payment_order: PaymentOrder,
     pub invoice_ttl_minutes: u32,
     #[serde(default)]
@@ -1012,6 +1032,7 @@ impl Default for CoreSettings {
             autorenew: AutoRenewSettings::default(),
             trial: TrialSettings::default(),
             topup: TopUpSettings::default_for(Currency::Usd),
+            topup_amounts: TopUpAmounts::default(),
             payment_order: PaymentOrder::default(),
             invoice_ttl_minutes: 60,
             appearance: Appearance::default(),
@@ -1089,6 +1110,10 @@ impl CoreSettings {
             max: Money::new(self.topup.max_minor, self.currency),
         }
     }
+
+    pub fn topup_presets(&self) -> Vec<Money> {
+        topup_presets(self.topup_limits(), self.topup_amounts.get(self.currency))
+    }
 }
 
 pub mod keys {
@@ -1106,6 +1131,7 @@ pub mod keys {
     pub const AUTORENEW: &str = "billing.autorenew";
     pub const TRIAL: &str = "billing.trial";
     pub const TOPUP: &str = "billing.topup";
+    pub const TOPUP_AMOUNTS: &str = "billing.topup_amounts";
     pub const PAYMENT_ORDER: &str = "billing.payment_order";
     pub const INVOICE_TTL: &str = "billing.invoice_ttl_minutes";
     pub const MULTI_SUBSCRIPTIONS: &str = "billing.multi_subscriptions";

@@ -4,7 +4,7 @@ use serde::Serialize;
 use sn_domain::ids::ClientId;
 use sn_domain::ledger::Wallet;
 use sn_domain::money::{Currency, Money};
-use sn_domain::pricing::{BonusTerms, topup_presets};
+use sn_domain::pricing::BonusTerms;
 use sn_payments::{MethodsContext, ProviderKind};
 use sn_store::Db;
 
@@ -133,7 +133,7 @@ impl Checkout<'_> {
             balance,
             min: limits.min,
             max: limits.max,
-            presets: topup_presets(limits),
+            presets: settings.topup_presets(),
             methods,
         })
     }

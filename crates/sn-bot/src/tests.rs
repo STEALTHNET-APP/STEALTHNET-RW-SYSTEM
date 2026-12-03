@@ -61,6 +61,7 @@ mod support_followup;
 mod support_mode;
 mod tariff_description;
 mod telegram_link;
+mod topup_amounts;
 mod trial_variants;
 mod utm_clicks;
 mod webhook;

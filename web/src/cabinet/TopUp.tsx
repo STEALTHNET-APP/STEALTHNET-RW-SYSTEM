@@ -8,6 +8,7 @@ import { Card, useCabinet } from './CabinetApp';
 import { heldBalance } from './model';
 import { bonusMark, bonusText, finished, limitsText, parseAmount, topUpBonus, wireAmount, type PaymentProgress, type TopUpOptions } from './payments';
 import { methodKey } from '../lib/methods';
+import { rememberAmount, startAmount } from './topupChoice';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 
 const TOPUP_KEY = 'sn.cabinet.topup';
@@ -63,7 +64,7 @@ export function TopUpPage() {
         if (wanted !== null) {
           setCustom(wireAmount(wanted, next.currency));
         } else {
-          setPreset(next.presets[Math.min(1, next.presets.length - 1)]?.minor ?? null);
+          setPreset(startAmount(next.presets, next.currency));
         }
       })
       .catch((err) => {
@@ -278,6 +279,7 @@ export function TopUpPage() {
                     onClick={() => {
                       setPreset(p.minor);
                       setCustom('');
+                      rememberAmount(p.minor, currency);
                     }}
                   >
                     {money(p)}

@@ -8,6 +8,7 @@ import { bonusMark, bonusText, finished, limitsText, parseAmount, wireAmount, ty
 import { BackHead, useMini } from './MiniApp';
 import { openExternal, webApp } from './telegram';
 import { methodKey } from '../lib/methods';
+import { rememberAmount, startAmount } from '../cabinet/topupChoice';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 
 function failText(err: unknown, fallback: string): string {
@@ -39,7 +40,7 @@ export function MiniTopUp() {
       .then((next) => {
         if (alive) {
           setOptions(next);
-          setPreset(next.presets[Math.min(1, next.presets.length - 1)]?.minor ?? null);
+          setPreset(startAmount(next.presets, next.currency));
         }
       })
       .catch((err) => {
@@ -205,6 +206,7 @@ export function MiniTopUp() {
               onClick={() => {
                 setPreset(p.minor);
                 setCustom('');
+                rememberAmount(p.minor, currency);
               }}
             >
               {money(p)}

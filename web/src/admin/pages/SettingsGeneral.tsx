@@ -10,6 +10,7 @@ import '../form.css';
 import { MaintenanceSection, maintenanceChanged, maintenanceForm, maintenanceProblem, saveMaintenance, type MaintenanceForm, type MaintenanceView } from './MaintenanceSettings';
 import { ProxySection, proxyChanged, proxyForm, proxyProblem, saveProxy, type ProxyForm, type ProxyView } from './ProxySettings';
 import { SettingsLayout } from './SettingsLayout';
+import { AmountsRow, amountsForm, amountsKey, amountsProblem, amountsValue, type AmountsForm } from './TopupAmounts';
 
 type Core = {
   settings: {
@@ -21,7 +22,9 @@ type Core = {
     remna_utc_offset_minutes: number;
     currency: Currency;
     topup: { min_minor: number; max_minor: number };
+    topup_amounts: Partial<Record<Currency, number[]>>;
   };
+  topup_steps: number[];
 };
 
 type SupportMode = 'tickets' | 'link' | 'both';
@@ -48,6 +51,7 @@ type Work = {
   offset: number;
   min: string;
   max: string;
+  amounts: AmountsForm;
   title: string;
   desc: string;
   indexing: boolean;
@@ -82,6 +86,7 @@ function failText(err: unknown, fallback: string): string {
 export function SettingsGeneral() {
   const { me, reload } = useSession();
   const [core, setCore] = useState<Core['settings'] | null>(null);
+  const [steps, setSteps] = useState<number[]>([]);
   const [limits, setLimits] = useState<{ title: number; desc: number }>({ title: 70, desc: 300 });
   const [base, setBase] = useState<Work | null>(null);
   const [work, setWork] = useState<Work | null>(null);
@@ -111,6 +116,7 @@ export function SettingsGeneral() {
         offset: s.remna_utc_offset_minutes,
         min: toRaw(s.topup.min_minor, s.currency),
         max: toRaw(s.topup.max_minor, s.currency),
+        amounts: amountsForm(s.topup_amounts[s.currency], s.currency),
         title: site.title ?? '',
         desc: site.description ?? '',
         indexing: site.indexing,
@@ -121,6 +127,7 @@ export function SettingsGeneral() {
       setMaintView(works);
       setMaint(maintenanceForm(works));
       setCore(s);
+      setSteps(data.topup_steps);
       setBase(next);
       setWork(next);
       setError(null);
@@ -161,7 +168,8 @@ export function SettingsGeneral() {
   const maintBase = maintenanceForm(maintView);
   const maintDirty = maintenanceChanged(maint, maintBase);
   const maintBad = maintDirty ? maintenanceProblem(maint, maintBase, maintView) : null;
-  const dirty = JSON.stringify(work) !== JSON.stringify(base) || proxyDirty || maintDirty;
+  const plain = (w: Work) => JSON.stringify({ ...w, amounts: amountsKey(w.amounts) });
+  const dirty = plain(work) !== plain(base) || proxyDirty || maintDirty;
   const edit = (patch: Partial<Work>) => {
     setWork({ ...work, ...patch });
     setStatus(null);
@@ -175,6 +183,7 @@ export function SettingsGeneral() {
   const min = fromRaw(work.min, currency);
   const max = fromRaw(work.max, currency);
   const topupBad = min === 'bad' || max === 'bad' || min === null || max === null || min <= 0 || max < min;
+  const amountsBad = amountsProblem(work.amounts, currency, typeof min === 'number' ? min : null, typeof max === 'number' ? max : null);
   const titleLen = chars(work.title);
   const descLen = chars(work.desc);
   const titleBad = titleLen > limits.title;
@@ -185,7 +194,7 @@ export function SettingsGeneral() {
     if (!dirty || busy) {
       return;
     }
-    if (brandBad || supportBad || ttlBad || topupBad || titleBad || descBad) {
+    if (brandBad || supportBad || ttlBad || topupBad || amountsBad || titleBad || descBad) {
       setStatus({ text: 'Исправьте поля, отмеченные красным', bad: true });
       return;
     }
@@ -218,6 +227,9 @@ export function SettingsGeneral() {
       }
       if (work.min !== base.min || work.max !== base.max) {
         body.topup = { min_minor: min, max_minor: max };
+      }
+      if (amountsKey(work.amounts) !== amountsKey(base.amounts)) {
+        body.topup_amounts = amountsValue(work.amounts, currency);
       }
       if (Object.keys(body).length > 0) {
         await api('/api/admin/settings/core', { method: 'PUT', body });
@@ -486,6 +498,16 @@ export function SettingsGeneral() {
             {topupBad ? <span className="err">Минимум больше нуля и не больше максимума</span> : null}
           </div>
         </div>
+        <AmountsRow
+          form={work.amounts}
+          steps={steps}
+          currency={currency}
+          min={typeof min === 'number' ? min : null}
+          max={typeof max === 'number' ? max : null}
+          problem={amountsBad}
+          busy={busy}
+          onChange={(next) => edit({ amounts: next })}
+        />
       </section>
 
       <section className="sec" aria-labelledby="tz-h">

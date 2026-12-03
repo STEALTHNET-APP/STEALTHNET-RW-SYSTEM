@@ -12,7 +12,7 @@ use sn_domain::lang;
 use sn_domain::ledger::Wallet;
 use sn_domain::module::ModuleId;
 use sn_domain::money::{Currency, Money, PayCurrency, parse_units};
-use sn_domain::pricing::{BonusTerms, topup_presets, topup_quote};
+use sn_domain::pricing::{BonusTerms, topup_quote};
 use sn_domain::settings::{TRIAL_NAME_MAX, TrialVariant};
 use sn_domain::traffic::{NextReset, next_reset};
 use sn_modules::catalog::antibot;
@@ -634,7 +634,8 @@ pub async fn balance(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
             .section(Section::Balance));
     }
     lines.add(ui::text(c, "bal.note", &[]));
-    let buttons: Vec<_> = topup_presets(settings.topup_limits())
+    let buttons: Vec<_> = settings
+        .topup_presets()
         .into_iter()
         .filter_map(|amount| {
             ui::button(

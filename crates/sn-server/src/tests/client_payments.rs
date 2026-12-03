@@ -218,6 +218,162 @@ async fn история_оплат_только_свои_постранично_
     h.db.cleanup().await;
 }
 
+async fn shown_presets(h: &Http, token: &str) -> Vec<i64> {
+    let (status, options) = h.get("/api/client/topup", token).await;
+    assert_eq!(status, StatusCode::OK, "{options}");
+    options["presets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["minor"].as_i64().unwrap())
+        .collect()
+}
+
+async fn put_core(h: &Http, owner: &str, body: Value) -> (StatusCode, Value) {
+    h.write(Method::PUT, "/api/admin/settings/core", owner, body)
+        .await
+}
+
+#[tokio::test]
+async fn свои_суммы_пополнения_видны_клиенту_и_вне_пределов_не_сохраняются() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let client = h.client(5_093_118_504).await;
+    let cabinet = h.client_token(client).await;
+    let mini = miniapp_token(&h, client).await;
+
+    let (status, core) = h.get("/api/admin/settings/core", &owner).await;
+    assert_eq!(status, StatusCode::OK, "{core}");
+    assert_eq!(core["topup_steps"], json!([500, 1000, 2000, 5000]));
+    assert_eq!(core["settings"]["topup_amounts"], json!({}));
+    assert_eq!(
+        shown_presets(&h, &cabinet).await,
+        [500, 1_000, 2_000, 5_000]
+    );
+
+    let (status, body) = put_core(&h, &owner, json!({"topup_amounts": [5_000, 300, 1_500]})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["settings"]["topup_amounts"],
+        json!({"USD": [5000, 300, 1500]})
+    );
+    for token in [&cabinet, &mini] {
+        assert_eq!(shown_presets(&h, token).await, [5_000, 300, 1_500]);
+    }
+
+    for (amounts, message) in [
+        (json!([50, 300]), "$0.50 меньше минимума $1.00"),
+        (
+            json!([300, 200_000]),
+            "$2\u{a0}000.00 больше максимума $1\u{a0}000.00",
+        ),
+        (json!([300, 300]), "$3.00 указана дважды"),
+        (json!([0]), "Сумма должна быть больше нуля"),
+        (
+            json!([200, 300, 400, 500, 600, 700, 800]),
+            "Сумм не может быть больше 6",
+        ),
+    ] {
+        let (status, refused) = put_core(&h, &owner, json!({"topup_amounts": amounts})).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+        assert_eq!(refused["error"]["code"], "settings.topup_amounts");
+        assert_eq!(refused["error"]["message"], message);
+    }
+    let (status, refused) = put_core(
+        &h,
+        &owner,
+        json!({"topup": {"min_minor": 1_000, "max_minor": 3_000}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert_eq!(
+        refused["error"]["message"],
+        "$50.00 больше максимума $30.00"
+    );
+    assert_eq!(shown_presets(&h, &cabinet).await, [5_000, 300, 1_500]);
+
+    let (status, body) = put_core(
+        &h,
+        &owner,
+        json!({"topup": {"min_minor": 1_000, "max_minor": 3_000}, "topup_amounts": [1_500, 3_000]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(shown_presets(&h, &cabinet).await, [1_500, 3_000]);
+    let (status, body) = put_core(
+        &h,
+        &owner,
+        json!({"topup": {"min_minor": 100, "max_minor": 100_000}, "topup_amounts": [700, 1_500]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = put_core(&h, &owner, json!({"currency": "RUB"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["topup_steps"], json!([30000, 50000, 100000, 200000]));
+    let (status, body) = put_core(
+        &h,
+        &owner,
+        json!({"topup": {"min_minor": 10_000, "max_minor": 10_000_000}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        shown_presets(&h, &cabinet).await,
+        [30_000, 50_000, 100_000, 200_000]
+    );
+    let (status, refused) = put_core(&h, &owner, json!({"topup_amounts": [15_050]})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert_eq!(
+        refused["error"]["message"],
+        "Суммы в рублях — целые, без копеек"
+    );
+    let (status, refused) = put_core(&h, &owner, json!({"topup_amounts": [5_000]})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert_eq!(
+        refused["error"]["message"],
+        "50\u{a0}₽ меньше минимума 100\u{a0}₽"
+    );
+    let (status, body) = put_core(&h, &owner, json!({"topup_amounts": [15_000, 30_000]})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["settings"]["topup_amounts"],
+        json!({"USD": [700, 1500], "RUB": [15000, 30000]})
+    );
+    assert_eq!(shown_presets(&h, &mini).await, [15_000, 30_000]);
+
+    let (status, body) = put_core(&h, &owner, json!({"currency": "USD"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(shown_presets(&h, &cabinet).await, Vec::<i64>::new());
+    let (status, body) = put_core(
+        &h,
+        &owner,
+        json!({"topup": {"min_minor": 100, "max_minor": 100_000}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(shown_presets(&h, &cabinet).await, [700, 1_500]);
+    let (status, body) = put_core(&h, &owner, json!({"topup_amounts": []})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["settings"]["topup_amounts"],
+        json!({"RUB": [15000, 30000]})
+    );
+    assert_eq!(
+        shown_presets(&h, &cabinet).await,
+        [500, 1_000, 2_000, 5_000]
+    );
+
+    let (status, journal) = h.get("/api/admin/audit?action=settings.core", &owner).await;
+    assert_eq!(status, StatusCode::OK, "{journal}");
+    let latest = journal["items"][0].to_string();
+    assert!(
+        latest.contains("Кнопки сумм пополнения") && latest.contains("автоматически"),
+        "{latest}"
+    );
+    h.db.cleanup().await;
+}
+
 #[tokio::test]
 async fn пополнение_отдаёт_суммы_и_способы_своего_канала_и_прячется_с_выключенным_балансом() {
     let Some(h) = http().await else { return };

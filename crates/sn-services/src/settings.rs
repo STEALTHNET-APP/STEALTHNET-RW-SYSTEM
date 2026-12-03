@@ -21,12 +21,12 @@ use sn_domain::payment::{
     ButtonLabel, LABEL_HINT_MAX, METHOD_TITLE_MAX, MethodChoice, PaymentChannels, TopupBonus,
     TopupBonuses, providers,
 };
-use sn_domain::pricing::TOPUP_BONUS_MAX;
+use sn_domain::pricing::{TOPUP_BONUS_MAX, TopUpLimits, check_topup_amounts, topup_steps};
 use sn_domain::settings::{
     Appearance, AutoRenewSettings, ClientAccess, ConnectSettings, CoreSettings, EMAIL_BONUS_LIMIT,
     EmailReminder, FieldKind, ImageMeta, MultiSubscriptions, PaymentOrder, SettingField,
-    SiteSettings, SupportMode, TRIAL_NAME_MAX, TRIAL_VARIANTS_MAX, TopUpSettings, TrialSettings,
-    TrialVariant, keys, secret_keys,
+    SiteSettings, SupportMode, TRIAL_NAME_MAX, TRIAL_VARIANTS_MAX, TopUpAmounts, TopUpSettings,
+    TrialSettings, TrialVariant, keys, secret_keys,
 };
 use sn_domain::username_template::{NameExample, TEMPLATE_MAX, UsernameTemplate};
 use sn_modules::catalog::antibot::{AntibotSettings, captcha};
@@ -158,6 +158,11 @@ pub async fn load_core(db: &mut impl Db) -> ServiceResult<CoreSettings> {
                 }
             }
             keys::TOPUP => topup = parse(&key, value),
+            keys::TOPUP_AMOUNTS => {
+                if let Some(v) = parse::<TopUpAmounts>(&key, value) {
+                    settings.topup_amounts = v;
+                }
+            }
             keys::PAYMENT_ORDER => {
                 if let Some(v) = parse::<PaymentOrder>(&key, value) {
                     settings.payment_order = v;
@@ -1332,6 +1337,17 @@ pub fn webhook_env(public_url: Option<&str>, secret: &str) -> String {
     format!("WEBHOOK_ENABLED=true\nWEBHOOK_URL={url}\nWEBHOOK_SECRET_HEADER={secret}")
 }
 
+fn amounts_text(amounts: &[i64], currency: Currency) -> String {
+    if amounts.is_empty() {
+        return "автоматически".into();
+    }
+    amounts
+        .iter()
+        .map(|&minor| format::money(Money::new(minor, currency)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn optional_text(value: Option<&str>) -> Option<String> {
     value
         .map(str::trim)
@@ -1343,6 +1359,7 @@ fn optional_text(value: Option<&str>) -> Option<String> {
 pub struct CoreSettingsView {
     pub settings: CoreSettings,
     pub currencies: [Currency; 2],
+    pub topup_steps: [i64; 4],
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -1363,6 +1380,8 @@ pub struct CoreUpdate {
     pub remna_utc_offset_minutes: Option<i32>,
     #[serde(default)]
     pub topup: Option<TopUpSettings>,
+    #[serde(default)]
+    pub topup_amounts: Option<Vec<i64>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -1720,9 +1739,12 @@ impl<'a> SettingsOps<'a> {
     }
 
     pub fn core(&self) -> CoreSettingsView {
+        let settings = self.services.settings().as_ref().clone();
+        let topup_steps = topup_steps(settings.currency);
         CoreSettingsView {
-            settings: self.services.settings().as_ref().clone(),
+            settings,
             currencies: Currency::ALL,
+            topup_steps,
         }
     }
 
@@ -1893,6 +1915,31 @@ impl<'a> SettingsOps<'a> {
                 .set_as(keys::TOPUP, &topup, Some(admin))
                 .await?;
             changed.insert("topup".into(), Value::Bool(true));
+        }
+        if update.topup.is_some() || update.topup_amounts.is_some() {
+            let currency = update.currency.unwrap_or(current.currency);
+            let limits = update.topup.unwrap_or(current.topup);
+            let saved = current.topup_amounts.get(currency);
+            let amounts = update.topup_amounts.as_deref().unwrap_or(saved);
+            check_topup_amounts(
+                amounts,
+                TopUpLimits {
+                    min: Money::new(limits.min_minor, currency),
+                    max: Money::new(limits.max_minor, currency),
+                },
+            )
+            .map_err(|e| ServiceError::rejected("settings.topup_amounts", e.to_string()))?;
+            if amounts != saved {
+                let mut next = current.topup_amounts.clone();
+                next.set(currency, amounts.to_vec());
+                tx.settings()
+                    .set_as(keys::TOPUP_AMOUNTS, &next, Some(admin))
+                    .await?;
+                changed.insert(
+                    "topup_amounts".into(),
+                    Value::String(amounts_text(amounts, currency)),
+                );
+            }
         }
         if changed.is_empty() {
             tx.commit().await?;

@@ -449,17 +449,96 @@ pub struct TopUpLimits {
     pub max: Money,
 }
 
-pub fn topup_presets(limits: TopUpLimits) -> Vec<Money> {
-    let currency = limits.min.currency;
-    let steps: [i64; 4] = match currency {
+pub const TOPUP_AMOUNTS_MAX: usize = 6;
+
+pub const fn topup_steps(currency: Currency) -> [i64; 4] {
+    match currency {
         Currency::Usd => [500, 1_000, 2_000, 5_000],
         Currency::Rub => [30_000, 50_000, 100_000, 200_000],
-    };
-    steps
-        .into_iter()
-        .filter(|minor| (limits.min.minor..=limits.max.minor).contains(minor))
-        .map(|minor| Money::new(minor, currency))
-        .collect()
+    }
+}
+
+pub fn topup_presets(limits: TopUpLimits, own: &[i64]) -> Vec<Money> {
+    let currency = limits.min.currency;
+    let steps = topup_steps(currency);
+    let list = if own.is_empty() { &steps[..] } else { own };
+    let mut shown: Vec<Money> = Vec::with_capacity(list.len());
+    for &minor in list {
+        let fits = (limits.min.minor..=limits.max.minor).contains(&minor);
+        if fits && shown.len() < TOPUP_AMOUNTS_MAX && shown.iter().all(|m| m.minor != minor) {
+            shown.push(Money::new(minor, currency));
+        }
+    }
+    shown
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TopUpAmountsError {
+    TooMany,
+    NotPositive,
+    Kopecks,
+    BelowMin { amount: Money, min: Money },
+    AboveMax { amount: Money, max: Money },
+    Twice(Money),
+}
+
+impl std::fmt::Display for TopUpAmountsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TopUpAmountsError::TooMany => {
+                write!(f, "Сумм не может быть больше {TOPUP_AMOUNTS_MAX}")
+            }
+            TopUpAmountsError::NotPositive => write!(f, "Сумма должна быть больше нуля"),
+            TopUpAmountsError::Kopecks => write!(f, "Суммы в рублях — целые, без копеек"),
+            TopUpAmountsError::BelowMin { amount, min } => write!(
+                f,
+                "{} меньше минимума {}",
+                format::money(*amount),
+                format::money(*min)
+            ),
+            TopUpAmountsError::AboveMax { amount, max } => write!(
+                f,
+                "{} больше максимума {}",
+                format::money(*amount),
+                format::money(*max)
+            ),
+            TopUpAmountsError::Twice(amount) => {
+                write!(f, "{} указана дважды", format::money(*amount))
+            }
+        }
+    }
+}
+
+pub fn check_topup_amounts(amounts: &[i64], limits: TopUpLimits) -> Result<(), TopUpAmountsError> {
+    if amounts.len() > TOPUP_AMOUNTS_MAX {
+        return Err(TopUpAmountsError::TooMany);
+    }
+    let currency = limits.min.currency;
+    for (index, &minor) in amounts.iter().enumerate() {
+        let amount = Money::new(minor, currency);
+        if minor <= 0 {
+            return Err(TopUpAmountsError::NotPositive);
+        }
+        if currency == Currency::Rub && minor % 100 != 0 {
+            return Err(TopUpAmountsError::Kopecks);
+        }
+        if minor < limits.min.minor {
+            return Err(TopUpAmountsError::BelowMin {
+                amount,
+                min: limits.min,
+            });
+        }
+        if minor > limits.max.minor {
+            return Err(TopUpAmountsError::AboveMax {
+                amount,
+                max: limits.max,
+            });
+        }
+        if amounts[..index].contains(&minor) {
+            return Err(TopUpAmountsError::Twice(amount));
+        }
+    }
+    Ok(())
 }
 
 pub const TOPUP_BONUS_MAX: u8 = 100;
@@ -1003,7 +1082,7 @@ mod tests {
             max: Money::new(max, Currency::Usd),
         };
         let minors = |limits| -> Vec<i64> {
-            topup_presets(limits)
+            topup_presets(limits, &[])
                 .into_iter()
                 .map(|money| money.minor)
                 .collect()
@@ -1011,13 +1090,118 @@ mod tests {
         assert_eq!(minors(usd(100, 100_000)), [500, 1_000, 2_000, 5_000]);
         assert_eq!(minors(usd(1_000, 2_000)), [1_000, 2_000]);
         assert!(minors(usd(6_000, 9_000)).is_empty());
-        let rub = topup_presets(TopUpLimits {
-            min: Money::new(10_000, Currency::Rub),
-            max: Money::new(10_000_000, Currency::Rub),
-        });
+        let rub = topup_presets(
+            TopUpLimits {
+                min: Money::new(10_000, Currency::Rub),
+                max: Money::new(10_000_000, Currency::Rub),
+            },
+            &[],
+        );
         assert_eq!(rub.len(), 4);
         assert!(rub.iter().all(|money| money.currency == Currency::Rub));
         assert_eq!(rub[0].minor, 30_000);
+    }
+
+    fn limits(currency: Currency, min: i64, max: i64) -> TopUpLimits {
+        TopUpLimits {
+            min: Money::new(min, currency),
+            max: Money::new(max, currency),
+        }
+    }
+
+    fn shown(limits: TopUpLimits, own: &[i64]) -> Vec<i64> {
+        topup_presets(limits, own)
+            .into_iter()
+            .map(|money| {
+                assert_eq!(money.currency, limits.min.currency);
+                money.minor
+            })
+            .collect()
+    }
+
+    #[test]
+    fn свои_суммы_пополнения_в_порядке_оператора() {
+        let rub = limits(Currency::Rub, 10_000, 10_000_000);
+        let own = [100_000, 15_000, 30_000, 50_000, 200_000, 500_000];
+        assert_eq!(shown(rub, &own), own);
+        let usd = limits(Currency::Usd, 100, 100_000);
+        assert_eq!(shown(usd, &[250, 1_250, 10_000]), [250, 1_250, 10_000]);
+    }
+
+    #[test]
+    fn без_своих_сумм_пополнения_остаются_автоматические() {
+        assert_eq!(
+            shown(limits(Currency::Rub, 10_000, 10_000_000), &[]),
+            [30_000, 50_000, 100_000, 200_000]
+        );
+        assert_eq!(
+            shown(limits(Currency::Usd, 100, 100_000), &[]),
+            [500, 1_000, 2_000, 5_000]
+        );
+        assert_eq!(
+            topup_steps(Currency::Rub),
+            [30_000, 50_000, 100_000, 200_000]
+        );
+        assert_eq!(topup_steps(Currency::Usd), [500, 1_000, 2_000, 5_000]);
+    }
+
+    #[test]
+    fn свои_суммы_вне_пределов_клиенту_не_видны() {
+        let rub = limits(Currency::Rub, 10_000, 300_000);
+        assert_eq!(
+            shown(rub, &[5_000, 30_000, 500_000, 100_000]),
+            [30_000, 100_000]
+        );
+        assert!(shown(rub, &[5_000, 500_000]).is_empty());
+        let usd = limits(Currency::Usd, 500, 2_000);
+        assert_eq!(shown(usd, &[100, 500, 2_000, 2_001]), [500, 2_000]);
+    }
+
+    #[test]
+    fn свои_суммы_без_повторов_и_не_больше_шести() {
+        let rub = limits(Currency::Rub, 100, 10_000_000);
+        assert_eq!(shown(rub, &[30_000, 30_000, 50_000]), [30_000, 50_000]);
+        let many: Vec<i64> = (1..=8).map(|n| n * 10_000).collect();
+        assert_eq!(shown(rub, &many), many[..TOPUP_AMOUNTS_MAX]);
+    }
+
+    #[test]
+    fn проверка_своих_сумм_при_сохранении() {
+        let rub = limits(Currency::Rub, 10_000, 10_000_000);
+        assert_eq!(check_topup_amounts(&[], rub), Ok(()));
+        assert_eq!(
+            check_topup_amounts(&[15_000, 30_000, 50_000, 100_000, 200_000, 500_000], rub),
+            Ok(())
+        );
+        assert_eq!(
+            check_topup_amounts(&[10_000; 7], rub),
+            Err(TopUpAmountsError::TooMany)
+        );
+        assert_eq!(
+            check_topup_amounts(&[0], rub),
+            Err(TopUpAmountsError::NotPositive)
+        );
+        assert_eq!(
+            check_topup_amounts(&[30_050], rub),
+            Err(TopUpAmountsError::Kopecks)
+        );
+        let below = check_topup_amounts(&[30_000, 5_000], rub).unwrap_err();
+        assert_eq!(below.to_string(), "50\u{a0}₽ меньше минимума 100\u{a0}₽");
+        let above = check_topup_amounts(&[20_000_000], rub).unwrap_err();
+        assert_eq!(
+            above.to_string(),
+            "200\u{a0}000\u{a0}₽ больше максимума 100\u{a0}000\u{a0}₽"
+        );
+        assert_eq!(
+            check_topup_amounts(&[30_000, 50_000, 30_000], rub),
+            Err(TopUpAmountsError::Twice(Money::new(30_000, Currency::Rub)))
+        );
+        let usd = limits(Currency::Usd, 100, 100_000);
+        assert_eq!(check_topup_amounts(&[250, 1_250], usd), Ok(()));
+        assert_eq!(
+            check_topup_amounts(&[50], usd).unwrap_err().to_string(),
+            "$0.50 меньше минимума $1.00"
+        );
     }
 }
 

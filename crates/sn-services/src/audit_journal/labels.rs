@@ -1564,6 +1564,7 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
         "Удалён вместе с другими отмеченными",
     ),
     ("settings.username_template", "template", "Шаблон имени"),
+    ("settings.core", "topup_amounts", "Кнопки сумм пополнения"),
     ("tariff.promotion_created", "percent", "Скидка, %"),
     ("tariff.promotion_updated", "percent", "Скидка, %"),
     ("tariff.promotion_enabled", "percent", "Скидка, %"),
