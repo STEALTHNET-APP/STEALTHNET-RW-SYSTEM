@@ -4,6 +4,7 @@ import { api } from '../lib/api';
 import { money } from '../lib/format';
 import { t } from '../lib/i18n';
 import { methodKey } from '../lib/methods';
+import { defaultPeriod } from '../lib/offers';
 import { promoCut, promoOf, promoTitle } from '../lib/promo';
 import type { ItemQuote, PayResult } from '../cabinet/extras';
 import { codeDaysText, failText, firstTarget, giftItem, giftState, GIFTS, limitNote, planText, targetBody, term, type GiftOffers, type GiftTarget, type MyGift, type RedeemPreview, type Redeemed } from '../cabinet/gifting';
@@ -184,7 +185,7 @@ export function MiniGifts() {
         const first = o.offers[0];
         if (first) {
           setTariff(first.tariff.id);
-          setPeriod(first.periods[Math.min(1, first.periods.length - 1)]?.period_id ?? null);
+          setPeriod(defaultPeriod(first.periods, o.featured)?.period_id ?? null);
         }
       })
       .catch((err) => setLoadError(failText(err, t('Подарки сейчас недоступны'))));
@@ -322,7 +323,7 @@ export function MiniGifts() {
               aria-pressed={tariff === o.tariff.id}
               onClick={() => {
                 setTariff(o.tariff.id);
-                const keep = o.periods.find((p) => p.months === periodOffer?.months) ?? o.periods[Math.min(1, o.periods.length - 1)];
+                const keep = o.periods.find((p) => p.months === periodOffer?.months) ?? defaultPeriod(o.periods, offers?.featured);
                 setPeriod(keep?.period_id ?? null);
               }}
             >

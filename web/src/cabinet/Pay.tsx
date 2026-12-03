@@ -91,6 +91,7 @@ export function Pay() {
   const categories = useMemo(() => offerCategories(offers), [offers]);
   const siblings = useMemo(() => categoryOffers(offers, picked?.category.id), [offers, picked]);
   const flat = useMemo(() => (catalog ? flatPlans(offers, catalog.currency) : null), [catalog, offers]);
+  const featured = catalog?.featured ?? null;
 
   const current = live ? offerById(offers, live.subscription.tariff_id) : null;
   const own = ownOf(live);
@@ -100,14 +101,14 @@ export function Pay() {
       return;
     }
     const link = { tariffId: Number(params.get('tariff')), periodId: Number(params.get('period')) };
-    const start = flat ? flatFirst(flat, ownOf(live), link) : firstPick(offers, ownOf(live), link);
+    const start = flat ? flatFirst(flat, ownOf(live), link, featured) : firstPick(offers, ownOf(live), link, featured);
     if (!start) {
       return;
     }
     setTariffId(start.tariffId);
     setPeriod(start.periodId);
     setDevices(start.devices);
-  }, [catalog, flat, live, tariffId, offers, params]);
+  }, [catalog, flat, live, tariffId, offers, params, featured]);
 
   const offer: TariffOffer | null = picked;
   const included = offer?.tariff.devices.included ?? 0;
@@ -137,7 +138,7 @@ export function Pay() {
       return;
     }
     setTarget(next);
-    apply(targetPick(offers, ownOf(targetView(list, next, multi)), choice));
+    apply(targetPick(offers, ownOf(targetView(list, next, multi)), choice, featured));
     if (typeof next === 'number') {
       remember(CABINET_SUB_KEY, next);
     }
@@ -472,7 +473,7 @@ export function Pay() {
               {!flat && categories.length > 1 ? (
                 <div role="group" aria-label={t('Тип тарифа')} className={categories.length > 3 ? 'cb-cats many' : 'cb-cats'}>
                   {categories.map((c) => (
-                    <button key={c.id} type="button" aria-pressed={offer?.category.id === c.id} onClick={() => apply(categoryPick(offers, c.id, own, choice))}>
+                    <button key={c.id} type="button" aria-pressed={offer?.category.id === c.id} onClick={() => apply(categoryPick(offers, c.id, own, choice, featured))}>
                       {c.name}
                     </button>
                   ))}
@@ -482,7 +483,7 @@ export function Pay() {
             {!flat && siblings.length > 1 ? (
               <div role="group" aria-label={t('Тариф')} className={siblings.length > 3 ? 'cb-cats cb-tariffs many' : 'cb-cats cb-tariffs'}>
                 {siblings.map((o) => (
-                  <button key={o.tariff.id} type="button" aria-pressed={offer?.tariff.id === o.tariff.id} onClick={() => apply(tariffPick(offers, o.tariff.id, own, choice))}>
+                  <button key={o.tariff.id} type="button" aria-pressed={offer?.tariff.id === o.tariff.id} onClick={() => apply(tariffPick(offers, o.tariff.id, own, choice, featured))}>
                     {o.tariff.name}
                   </button>
                 ))}

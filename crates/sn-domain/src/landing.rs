@@ -665,6 +665,10 @@ impl LandingConfig {
         }
     }
 
+    pub fn featured(&self) -> Option<Term> {
+        featured_term(&self.blocks)
+    }
+
     pub fn images(&self) -> Vec<&LandingImage> {
         let mut found = Vec::new();
         for block in &self.blocks {
@@ -727,6 +731,13 @@ impl LandingConfig {
         }
         copy
     }
+}
+
+pub fn featured_term(blocks: &[Block]) -> Option<Term> {
+    blocks.iter().find_map(|block| match block {
+        Block::Plans(plans) => plans.featured,
+        _ => None,
+    })
 }
 
 pub fn image_path(tag: &str, kind: ImageKind) -> String {
@@ -1874,6 +1885,8 @@ mod tests {
     #[test]
     fn выделенный_срок_и_подпись_хранятся_только_если_заданы() {
         let config = parse(json!([{ "kind": "plans" }])).unwrap();
+        assert_eq!(config.featured(), None);
+        assert_eq!(LandingConfig::standard().featured(), None);
         let stored = serde_json::to_value(&config).unwrap();
         let plans = &stored["blocks"][3];
         assert_eq!(plans["kind"], "plans");
@@ -1888,6 +1901,7 @@ mod tests {
             unreachable!()
         };
         assert_eq!(plans.featured, Some(Term::Months(12)));
+        assert_eq!(config.featured(), Some(Term::Months(12)));
         assert_eq!(plans.featured_label.ru.as_deref(), Some("Выгоднее всего"));
         assert_eq!(plans.featured_label.en.as_deref(), Some("Best value"));
         let stored = serde_json::to_value(&config).unwrap();
@@ -1897,6 +1911,7 @@ mod tests {
             unreachable!()
         };
         assert_eq!(plans.featured, Some(Term::Days(7)));
+        assert_eq!(featured_term(&config.blocks), Some(Term::Days(7)));
         assert_eq!(Term::of(7, 1), Term::Days(7));
         assert_eq!(Term::of(27, 1), Term::Days(27));
         assert_eq!(Term::of(28, 1), Term::Months(1));

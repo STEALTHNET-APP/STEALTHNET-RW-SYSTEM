@@ -642,9 +642,11 @@ async fn catalog(
         .checkout()
         .catalog_in(Some(client.0.channel))
         .await?;
+    let settings = state.services.settings();
     Ok(Json(serde_json::json!({
-        "currency": state.services.settings().currency,
+        "currency": settings.currency,
         "tariffs": offers,
+        "featured": settings.landing.featured(),
     })))
 }
 

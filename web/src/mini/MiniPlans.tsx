@@ -97,6 +97,7 @@ export function MiniPlans() {
   const categories = useMemo(() => offerCategories(offers), [offers]);
   const siblings = useMemo(() => categoryOffers(offers, chosenOffer?.category.id), [offers, chosenOffer]);
   const flat = useMemo(() => (catalog ? flatPlans(offers, catalog.currency) : null), [catalog, offers]);
+  const featured = catalog?.featured ?? null;
   const current = view ? offerById(offers, view.subscription.tariff_id) : null;
   const own = ownOf(view);
 
@@ -105,14 +106,14 @@ export function MiniPlans() {
       return;
     }
     const held = ownOf(view);
-    const start = flat ? flatFirst(flat, held) : firstPick(offers, held);
+    const start = flat ? flatFirst(flat, held, {}, featured) : firstPick(offers, held, {}, featured);
     if (!start) {
       return;
     }
     setTariffId(start.tariffId);
     setPeriod(start.periodId);
     setDevices(start.devices);
-  }, [catalog, flat, offers, tariffId, view]);
+  }, [catalog, flat, offers, tariffId, view, featured]);
 
   const toTerms = () => {
     if (fromTerms(location.state)) {
@@ -184,7 +185,7 @@ export function MiniPlans() {
       return;
     }
     setPicked(next);
-    apply(targetPick(offers, ownOf(targetView(subs, next, multi)), choice));
+    apply(targetPick(offers, ownOf(targetView(subs, next, multi)), choice, featured));
     if (typeof next === 'number') {
       choose(next);
     }
@@ -482,7 +483,7 @@ export function MiniPlans() {
       {!flat && categories.length > 1 ? (
         <div role="group" aria-label={t('Тип тарифа')} className={categories.length > 3 ? 'mn-seg flow many' : 'mn-seg flow'}>
           {categories.map((c) => (
-            <button key={c.id} type="button" aria-pressed={offer?.category.id === c.id} onClick={() => apply(categoryPick(offers, c.id, own, choice))}>
+            <button key={c.id} type="button" aria-pressed={offer?.category.id === c.id} onClick={() => apply(categoryPick(offers, c.id, own, choice, featured))}>
               {c.name}
             </button>
           ))}
@@ -491,7 +492,7 @@ export function MiniPlans() {
       {!flat && siblings.length > 1 ? (
         <div role="group" aria-label={t('Тариф')} className={siblings.length > 3 ? 'mn-seg flow many' : 'mn-seg flow'}>
           {siblings.map((o) => (
-            <button key={o.tariff.id} type="button" aria-pressed={offer?.tariff.id === o.tariff.id} onClick={() => apply(tariffPick(offers, o.tariff.id, own, choice))}>
+            <button key={o.tariff.id} type="button" aria-pressed={offer?.tariff.id === o.tariff.id} onClick={() => apply(tariffPick(offers, o.tariff.id, own, choice, featured))}>
               {o.tariff.name}
             </button>
           ))}

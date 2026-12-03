@@ -1,6 +1,7 @@
 import { ApiError } from '../lib/api';
 import { count, dateLong, type Money } from '../lib/format';
 import { t } from '../lib/i18n';
+import type { Term } from '../lib/offers';
 import type { PeriodOffer } from './model';
 
 export const GIFTS = '/api/client/m/gifts';
@@ -10,7 +11,7 @@ export type GiftOffer = {
   periods: PeriodOffer[];
 };
 
-export type GiftOffers = { offers: GiftOffer[]; code_days: number };
+export type GiftOffers = { offers: GiftOffer[]; code_days: number; featured?: Term | null };
 
 export type GiftStatus = 'active' | 'redeemed' | 'expired' | 'canceled';
 

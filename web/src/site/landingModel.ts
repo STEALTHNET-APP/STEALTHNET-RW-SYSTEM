@@ -1,6 +1,7 @@
 import { count, money, NBSP, type Money } from '../lib/format';
 import { countriesIn, countryName, joinAnd } from '../lib/geo';
 import { known, msg, t, type Lang } from '../lib/i18n';
+import { termOf, type Term } from '../lib/offers';
 import type { OfferPromotion } from '../lib/promo';
 import { parseTg, problemText, type TgNode } from '../lib/tgMarkup';
 import type { Currency } from '../lib/types';
@@ -8,6 +9,7 @@ import { withBotStart } from '../lib/utmTags';
 import { localizeBlocks, localizeItem, type Words } from './landingWords';
 
 export type { Phrase, Words } from './landingWords';
+export { featuredAt, sameTerm, termOf, type Term } from '../lib/offers';
 
 export type Reset = 'no_reset' | 'day' | 'week' | 'month' | 'month_rolling' | 'on_payment';
 
@@ -42,7 +44,6 @@ export type LandingItem<T = Words> = { std?: string; title?: T; text?: T; link?:
 export type HeroBlock<T = Words> = { kind: 'hero'; title?: T; lead?: T; note?: T; buttons?: LandingLink<T>[] | null; art?: Art | null; image?: LandingImage | null };
 export type FeaturesBlock<T = Words> = { kind: 'features'; on?: boolean; title?: T; menu?: T; items?: LandingItem<T>[] | null };
 export type StepsBlock<T = Words> = { kind: 'steps'; on?: boolean; title?: T; menu?: T; items?: LandingItem<T>[] | null };
-export type Term = { months: number } | { days: number };
 export type PlansBlock<T = Words> = { kind: 'plans'; on?: boolean; title?: T; menu?: T; text?: T; featured?: Term | null; featured_label?: T };
 export type ServersBlock<T = Words> = {
   kind: 'servers';
@@ -239,29 +240,12 @@ export function payText(currency: Currency): string {
 
 const GB = 1024 ** 3;
 
-const MONTH_DAYS = 28;
-
 export function termName(months: number, daysCount: number): string {
   return termLabel(termOf({ days: daysCount, months }));
 }
 
 export function termLabel(term: Term): string {
   return 'months' in term ? count(term.months, 'месяц', 'месяца', 'месяцев') : count(term.days, 'день', 'дня', 'дней');
-}
-
-export function termOf(period: { days: number; months: number }): Term {
-  return period.days >= MONTH_DAYS ? { months: period.months } : { days: period.days };
-}
-
-export function sameTerm(a: Term | null | undefined, b: Term | null | undefined): boolean {
-  if (!a || !b) {
-    return false;
-  }
-  return 'months' in a ? 'months' in b && a.months === b.months : 'days' in b && a.days === b.days;
-}
-
-export function featuredAt(periods: Array<{ days: number; months: number }>, featured: Term | null | undefined): number {
-  return featured ? periods.findIndex((period) => sameTerm(termOf(period), featured)) : -1;
 }
 
 export function trafficText(offer: Offer): string {

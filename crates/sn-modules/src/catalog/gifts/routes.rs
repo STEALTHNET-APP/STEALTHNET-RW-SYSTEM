@@ -11,6 +11,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use sn_domain::access::Permission;
 use sn_domain::ids::SubscriptionId;
+use sn_domain::landing::Term;
 use sn_domain::paging::{Page, PageRequest};
 
 impl From<GiftError> for WebError {
@@ -107,6 +108,7 @@ async fn save_settings(
 struct OffersView {
     offers: Vec<GiftOffer>,
     code_days: u32,
+    featured: Option<Term>,
 }
 
 async fn offers(
@@ -116,15 +118,11 @@ async fn offers(
     let mut conn = ctx.store.conn().await?;
     let currency = installation_currency(&mut conn).await?;
     let settings = super::settings(&mut conn).await?;
+    let core = ctx.core.core_settings();
     Ok(Json(OffersView {
-        offers: super::offers(
-            &mut conn,
-            currency,
-            ctx.core.now(),
-            ctx.core.core_settings().remna_offset(),
-        )
-        .await?,
+        offers: super::offers(&mut conn, currency, ctx.core.now(), core.remna_offset()).await?,
         code_days: settings.code_days,
+        featured: core.landing.featured(),
     }))
 }
 

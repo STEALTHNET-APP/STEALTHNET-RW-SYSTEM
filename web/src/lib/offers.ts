@@ -1,6 +1,33 @@
 type Period = { period_id: number; months: number; days: number };
 
+type Length = { days: number; months: number };
+
 export const SHORT_PERIOD_DAYS = 28;
+
+export type Term = { months: number } | { days: number };
+
+export function termOf(period: Length): Term {
+  return period.days >= SHORT_PERIOD_DAYS ? { months: period.months } : { days: period.days };
+}
+
+export function sameTerm(a: Term | null | undefined, b: Term | null | undefined): boolean {
+  if (!a || !b) {
+    return false;
+  }
+  return 'months' in a ? 'months' in b && a.months === b.months : 'days' in b && a.days === b.days;
+}
+
+export function featuredAt(periods: Length[], featured: Term | null | undefined): number {
+  return featured ? periods.findIndex((period) => sameTerm(termOf(period), featured)) : -1;
+}
+
+export function defaultPeriod<P extends Length>(periods: P[], featured: Term | null | undefined): P | undefined {
+  return periods[featuredAt(periods, featured)] ?? periods[0];
+}
+
+export function flatDefault<T extends { periods: Length[] }>(flat: T[], featured: Term | null | undefined): T | undefined {
+  return flat.find((offer) => featuredAt(offer.periods, featured) === 0) ?? flat[0];
+}
 
 export type OfferLike = {
   category: { id: number; sort: number };
@@ -158,8 +185,8 @@ export function renewsCurrent(current: OfferLike | null, offer: OfferLike | null
   return current && offer ? current.category.id === offer.category.id : null;
 }
 
-function standard(offer: OfferLike): Period | undefined {
-  return offer.periods[Math.min(1, offer.periods.length - 1)];
+function standard(offer: OfferLike, featured: Term | null): Period | undefined {
+  return defaultPeriod(offer.periods, featured);
 }
 
 function ownPeriod(offer: OfferLike, own: OwnTariff | null): Period | undefined {
@@ -180,17 +207,17 @@ export function pickedMonths(offers: OfferLike[], pick: OfferPick | null): numbe
   return offer?.periods.find((p) => p.period_id === pick?.periodId)?.months ?? null;
 }
 
-export function firstPick<T extends OfferLike>(offers: T[], own: OwnTariff | null, link: OfferLink = {}): OfferPick | null {
+export function firstPick<T extends OfferLike>(offers: T[], own: OwnTariff | null, link: OfferLink = {}, featured: Term | null = null): OfferPick | null {
   const offer = offerById(offers, link.tariffId) ?? offerById(offers, own?.tariff_id) ?? offers[0] ?? null;
   if (!offer) {
     return null;
   }
   const linked = offer.periods.find((p) => p.period_id === link.periodId);
-  return made(offer, linked ?? ownPeriod(offer, own) ?? standard(offer), own);
+  return made(offer, linked ?? ownPeriod(offer, own) ?? standard(offer, featured), own);
 }
 
-export function flatFirst<T extends OfferLike>(flat: T[], own: OwnTariff | null, link: OfferLink = {}): OfferPick | null {
-  const offer = offerById(flat, link.tariffId) ?? offerById(flat, own?.tariff_id) ?? flat[Math.min(1, flat.length - 1)];
+export function flatFirst<T extends OfferLike>(flat: T[], own: OwnTariff | null, link: OfferLink = {}, featured: Term | null = null): OfferPick | null {
+  const offer = offerById(flat, link.tariffId) ?? offerById(flat, own?.tariff_id) ?? flatDefault(flat, featured);
   return offer ? made(offer, offer.periods[0], own) : null;
 }
 
@@ -204,35 +231,35 @@ export function flatTerm<T extends OfferLike>(flat: T[], tariffId: number, curre
   return { tariffId: offer.tariff.id, periodId: offer.periods[0]?.period_id ?? null, devices };
 }
 
-export function targetPick<T extends OfferLike>(offers: T[], own: OwnTariff | null, current: OfferPick | null): OfferPick | null {
+export function targetPick<T extends OfferLike>(offers: T[], own: OwnTariff | null, current: OfferPick | null, featured: Term | null = null): OfferPick | null {
   const offer = offerById(offers, own?.tariff_id);
   if (offer) {
-    return made(offer, ownPeriod(offer, own) ?? sameMonths(offer, pickedMonths(offers, current)) ?? standard(offer), own);
+    return made(offer, ownPeriod(offer, own) ?? sameMonths(offer, pickedMonths(offers, current)) ?? standard(offer, featured), own);
   }
   const kept = offerById(offers, current?.tariffId);
   if (!kept) {
-    return firstPick(offers, own);
+    return firstPick(offers, own, {}, featured);
   }
-  return made(kept, kept.periods.find((p) => p.period_id === current?.periodId) ?? standard(kept), own);
+  return made(kept, kept.periods.find((p) => p.period_id === current?.periodId) ?? standard(kept, featured), own);
 }
 
-function switchTo(offer: OfferLike, own: OwnTariff | null, months: number | null): OfferPick {
-  return made(offer, sameMonths(offer, months) ?? ownPeriod(offer, own) ?? standard(offer), own);
+function switchTo(offer: OfferLike, own: OwnTariff | null, months: number | null, featured: Term | null): OfferPick {
+  return made(offer, sameMonths(offer, months) ?? ownPeriod(offer, own) ?? standard(offer, featured), own);
 }
 
-export function categoryPick<T extends OfferLike>(offers: T[], categoryId: number, own: OwnTariff | null, current: OfferPick | null): OfferPick | null {
+export function categoryPick<T extends OfferLike>(offers: T[], categoryId: number, own: OwnTariff | null, current: OfferPick | null, featured: Term | null = null): OfferPick | null {
   if (current && offerById(offers, current.tariffId)?.category.id === categoryId) {
     return current;
   }
   const inside = categoryOffers(offers, categoryId);
   const offer = inside.find((o) => o.tariff.id === own?.tariff_id) ?? inside[0];
-  return offer ? switchTo(offer, own, pickedMonths(offers, current)) : current;
+  return offer ? switchTo(offer, own, pickedMonths(offers, current), featured) : current;
 }
 
-export function tariffPick<T extends OfferLike>(offers: T[], tariffId: number, own: OwnTariff | null, current: OfferPick | null): OfferPick | null {
+export function tariffPick<T extends OfferLike>(offers: T[], tariffId: number, own: OwnTariff | null, current: OfferPick | null, featured: Term | null = null): OfferPick | null {
   if (current?.tariffId === tariffId) {
     return current;
   }
   const offer = offerById(offers, tariffId);
-  return offer ? switchTo(offer, own, pickedMonths(offers, current)) : current;
+  return offer ? switchTo(offer, own, pickedMonths(offers, current), featured) : current;
 }

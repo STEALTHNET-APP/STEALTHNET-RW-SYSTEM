@@ -3,6 +3,7 @@ import { count, dateLong, days, NBSP, type Money } from '../lib/format';
 import { lang, t } from '../lib/i18n';
 import type { ChannelBonusOffer } from './channelOffer';
 import { graceOf } from './grace';
+import type { Term } from '../lib/offers';
 import type { OfferPromotion, QuotePromotion } from '../lib/promo';
 import type { Currency } from '../lib/types';
 
@@ -107,7 +108,7 @@ export function linesOf(lines: QuoteLineView[], type: string): QuoteLineView[] {
   return lines.filter((line) => line.kind.type === type);
 }
 
-export type Catalog = { currency: Currency; tariffs: TariffOffer[] };
+export type Catalog = { currency: Currency; tariffs: TariffOffer[]; featured?: Term | null };
 
 export type CheckoutMethod = {
   provider: string;

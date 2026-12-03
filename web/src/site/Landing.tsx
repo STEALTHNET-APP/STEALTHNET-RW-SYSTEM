@@ -20,7 +20,7 @@ import { SiteHeader } from './SiteHeader';
 import { botLink, storedReferral } from '../lib/referral';
 import { reportVisit, storedUtm } from '../lib/utm';
 import { startParam } from '../lib/utmTags';
-import { categoryOffers, categoryPick, flatOffers, offerById, offerCategories, SHORT_PERIOD_DAYS, tariffPick, type OfferPick } from '../lib/offers';
+import { categoryOffers, categoryPick, defaultPeriod, flatDefault, flatOffers, offerById, offerCategories, SHORT_PERIOD_DAYS, tariffPick, type OfferPick } from '../lib/offers';
 import {
   appsNote,
   CTA_BUTTONS,
@@ -290,14 +290,14 @@ function LandingPage({ mode }: { mode: Mode }) {
   const flat = useMemo(() => flatOffers(offers, everywhere), [offers]);
   const categories = useMemo(() => offerCategories(offers), [offers]);
   const featured = local ? (findBlock(local, 'plans').featured ?? null) : null;
-  const flatPick = flat ? flat[Math.max(0, featuredAt(flat.flatMap((o) => o.periods.slice(0, 1)), featured))] : undefined;
+  const flatPick = flat ? flatDefault(flat, featured) : undefined;
   const offer = offerById(offers, tariffId) ?? (flat ? flatPick : offers[0]) ?? null;
   const siblings = useMemo(() => categoryOffers(offers, offer?.category.id), [offers, offer]);
   const currency = catalog?.currency ?? site.currency;
   const start = startParam(storedUtm(), storedReferral());
   const bot = site.bot_username ? botLink(site.bot_username, start) : null;
   const trial = site.trial?.enabled ? site.trial.days : 0;
-  const selected = offer ? (offer.periods.find((p) => p.period_id === term) ?? offer.periods[featuredAt(offer.periods, featured)] ?? offer.periods[0] ?? null) : null;
+  const selected = offer ? (offer.periods.find((p) => p.period_id === term) ?? defaultPeriod(offer.periods, featured) ?? null) : null;
   const shown: OfferPick | null = offer ? { tariffId: offer.tariff.id, periodId: selected?.period_id ?? null, devices: offer.tariff.devices.included } : null;
   const showPick = (next: OfferPick | null) => {
     if (next) {
@@ -472,7 +472,7 @@ function LandingPage({ mode }: { mode: Mode }) {
                   {categories.length > 1 ? (
                     <div role="group" aria-label={t('Тип тарифа')} className={categories.length > 3 ? 'ld-seg many' : 'ld-seg'}>
                       {categories.map((c) => (
-                        <button key={c.id} type="button" aria-pressed={offer.category.id === c.id} onClick={() => showPick(categoryPick(offers, c.id, null, shown))}>
+                        <button key={c.id} type="button" aria-pressed={offer.category.id === c.id} onClick={() => showPick(categoryPick(offers, c.id, null, shown, featured))}>
                           {c.name}
                         </button>
                       ))}
@@ -481,7 +481,7 @@ function LandingPage({ mode }: { mode: Mode }) {
                   {siblings.length > 1 ? (
                     <div role="group" aria-label={t('Тариф')} className={siblings.length > 3 ? 'ld-seg many' : 'ld-seg'}>
                       {siblings.map((o) => (
-                        <button key={o.tariff.id} type="button" aria-pressed={offer.tariff.id === o.tariff.id} onClick={() => showPick(tariffPick(offers, o.tariff.id, null, shown))}>
+                        <button key={o.tariff.id} type="button" aria-pressed={offer.tariff.id === o.tariff.id} onClick={() => showPick(tariffPick(offers, o.tariff.id, null, shown, featured))}>
                           {o.tariff.name}
                         </button>
                       ))}

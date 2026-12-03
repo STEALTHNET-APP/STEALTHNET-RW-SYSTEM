@@ -57,6 +57,7 @@ mod documents;
 mod email_reminder;
 mod email_signup;
 mod ext_modules;
+mod featured_term;
 mod freekassa;
 mod gram;
 mod heleket;

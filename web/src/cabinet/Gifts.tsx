@@ -4,6 +4,7 @@ import { api } from '../lib/api';
 import { money, MINUS } from '../lib/format';
 import { t } from '../lib/i18n';
 import { methodKey } from '../lib/methods';
+import { defaultPeriod } from '../lib/offers';
 import { promoCut, promoOf, promoTitle } from '../lib/promo';
 import { Card, useCabinet } from './CabinetApp';
 import type { ItemQuote, PayResult } from './extras';
@@ -357,7 +358,7 @@ export function GiftsPage() {
         const first = o.offers[0];
         if (first) {
           setTariff(first.tariff.id);
-          setPeriod(first.periods[Math.min(1, first.periods.length - 1)]?.period_id ?? null);
+          setPeriod(defaultPeriod(first.periods, o.featured)?.period_id ?? null);
         }
       })
       .catch((err) => setOffersError(failText(err, t('Тарифы для подарка не загрузились'))));
@@ -539,7 +540,7 @@ export function GiftsPage() {
                             aria-pressed={tariff === o.tariff.id}
                             onClick={() => {
                               setTariff(o.tariff.id);
-                              const keep = o.periods.find((p) => p.months === periodOffer?.months) ?? o.periods[Math.min(1, o.periods.length - 1)];
+                              const keep = o.periods.find((p) => p.months === periodOffer?.months) ?? defaultPeriod(o.periods, offers?.featured);
                               setPeriod(keep?.period_id ?? null);
                             }}
                           >

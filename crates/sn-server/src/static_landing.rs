@@ -7,7 +7,7 @@ use sn_domain::documents::plain_text;
 use sn_domain::image::ImageKind;
 use sn_domain::landing::{
     Art, Block, BlockKind, Cta, Footer, Hero, Item, LandingImage, Link, ListBlock, Plans, Servers,
-    TARGET_BOT, TARGET_CABINET, TARGET_SUPPORT, Term, Text, image_path,
+    TARGET_BOT, TARGET_CABINET, TARGET_SUPPORT, Term, Text, featured_term, image_path,
 };
 use sn_domain::landing_markup;
 use sn_domain::money::{Currency, Money};
@@ -554,10 +554,7 @@ struct Page<'a> {
 impl<'a> Page<'a> {
     fn new(view: &'a View<'a>) -> Page<'a> {
         let lang = view.lang;
-        let featured = view.blocks.iter().find_map(|block| match block {
-            Block::Plans(plans) => plans.featured,
-            _ => None,
-        });
+        let featured = featured_term(view.blocks);
         let offer = if flat(view.offers, lang) {
             featured
                 .and_then(|term| {
