@@ -202,12 +202,14 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
         .detail(Detail::Bars {
             bars: to_bars(&st.reply_bars),
             note: Some("От первого сообщения клиента до первого ответа поддержки или ИИ, без учёта рабочих часов".into()),
+            list: None,
         });
     let close = Metric::new("close_time", "До закрытия", Unit::Seconds, st.close)
         .note("медиана")
         .detail(Detail::Bars {
             bars: to_bars(&st.close_bars),
             note: None,
+            list: None,
         });
     let ai_share = Metric::new(
         "ai_share",

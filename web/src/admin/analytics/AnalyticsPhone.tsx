@@ -6,7 +6,7 @@ import { Chips, CompareSelect, CustomDates, FilterFields, Off, PREPARING, Period
 import { downloadRows, metricRows } from './csv';
 import { MetricDetail } from './detail';
 import { ListDrawer } from './ListDrawer';
-import { format, periodText, TABS } from './model';
+import { format, metricList, periodText, TABS } from './model';
 import '../home/phone.css';
 import './analytics.css';
 
@@ -20,6 +20,8 @@ export function AnalyticsPhone({ page }: { page: Page }) {
   }
   if (detail && metric && report) {
     const sentence = comparison(metric, report);
+    const list = metricList(metric);
+    const big = <strong className="axp-big num">{format(metric.value, metric.unit, report.currency)}</strong>;
     return (
       <div className="an anp">
         <header className="ph-head">
@@ -36,7 +38,13 @@ export function AnalyticsPhone({ page }: { page: Page }) {
         </header>
         <section className="hp-card axp-card">
           <span className="hp-cap">{periodText(report.range.from, report.range.to)}</span>
-          {metric.detail.type !== 'cohorts' ? <strong className="axp-big num">{format(metric.value, metric.unit, report.currency)}</strong> : null}
+          {metric.detail.type === 'cohorts' ? null : list ? (
+            <button type="button" className="ax-num axp-num" onClick={() => page.open({ ref: list, title: metric.title })}>
+              {big}
+            </button>
+          ) : (
+            big
+          )}
           {metric.detail.type === 'cohorts' ? null : sentence ? (
             <span className="axp-vs">{sentence}</span>
           ) : metric.note ? (

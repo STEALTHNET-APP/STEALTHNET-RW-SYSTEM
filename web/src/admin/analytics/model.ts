@@ -11,7 +11,7 @@ export type Unit = 'money' | 'stars' | 'count' | 'percent' | 'seconds' | 'bytes'
 export type Step = 'day' | 'week' | 'month';
 export type Compare = 'prev' | 'year' | 'none';
 
-export type ListRef = { kind: 'payments' | 'clients'; set: string; slice?: string; from?: string; to?: string };
+export type ListRef = { kind: 'payments' | 'clients'; set: string; slice?: string; from?: string; to?: string; title?: string };
 export type Point = { at: string; value: number };
 export type BRow = { key: string; label: string; value: number; count?: number; prev?: number; list?: ListRef };
 export type Breakdown = { key: string; title: string; rows: BRow[] };
@@ -24,7 +24,7 @@ export type Detail =
   | { type: 'none' }
   | { type: 'series'; points: Point[]; prev: Point[]; breakdowns: Breakdown[]; list?: ListRef }
   | { type: 'table'; columns: Column[]; rows: Row[]; note?: string }
-  | { type: 'bars'; bars: Bar[]; note?: string }
+  | { type: 'bars'; bars: Bar[]; note?: string; list?: ListRef }
   | { type: 'cohorts'; columns: number; rows: CohortRow[] };
 
 export type Metric = {
@@ -60,7 +60,9 @@ export type Options = {
   methods: Choice[];
 };
 
-export type ListItem = { client_id: number; name: string; what: string; amount?: number; stars: boolean; at?: string };
+export type Devices = { count: number | null; limit: number | null };
+
+export type ListItem = { client_id: number; name: string; what: string; amount?: number; stars: boolean; at?: string; devices?: Devices };
 export type ListPage = { kind: 'payments' | 'clients'; total: number; page: number; more: boolean; items: ListItem[] };
 
 export const TABS: Array<[string, string]> = [
@@ -354,6 +356,10 @@ export async function loadList(ref: ListRef, q: Query, page: number): Promise<Li
   const extra: Record<string, string | undefined> = { set: ref.set, slice: ref.slice, page: String(page) };
   const base: Query = { ...q, from: ref.from ?? q.from, to: ref.to ?? q.to };
   return api<ListPage>(`/api/admin/m/analytics/list?${queryString(base, extra)}`);
+}
+
+export function metricList(metric: Metric): ListRef | undefined {
+  return metric.detail.type === 'series' || metric.detail.type === 'bars' ? metric.detail.list : undefined;
 }
 
 export function amountText(item: ListItem, currency: Currency): string {

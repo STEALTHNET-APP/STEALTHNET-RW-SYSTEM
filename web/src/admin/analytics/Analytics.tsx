@@ -21,6 +21,7 @@ import {
   useQueryState,
   useSelected,
   useTab,
+  metricList,
   type Compare,
   type FilterKey,
   type Metric,
@@ -397,6 +398,7 @@ function AnalyticsDesk({ page }: { page: Page }) {
 
 function DeskDetail({ page, metric, report }: { page: Page; metric: Metric; report: TabReport }) {
   const sentence = comparison(metric, report);
+  const list = metricList(metric);
   return (
     <div className="ax-detail">
       <div className="ax-dhead">
@@ -410,7 +412,13 @@ function DeskDetail({ page, metric, report }: { page: Page; metric: Metric; repo
       </div>
       {metric.detail.type !== 'cohorts' ? (
         <div className="ax-sum">
-          <strong className="ax-big num">{format(metric.value, metric.unit, report.currency)}</strong>
+          {list ? (
+            <button type="button" className="ax-num" onClick={() => page.open({ ref: list, title: metric.title })}>
+              <strong className="ax-big num">{format(metric.value, metric.unit, report.currency)}</strong>
+            </button>
+          ) : (
+            <strong className="ax-big num">{format(metric.value, metric.unit, report.currency)}</strong>
+          )}
           {sentence ? <span className="ax-vs">{sentence}</span> : metric.note ? <span className="ax-vs">{metric.note}</span> : null}
         </div>
       ) : null}

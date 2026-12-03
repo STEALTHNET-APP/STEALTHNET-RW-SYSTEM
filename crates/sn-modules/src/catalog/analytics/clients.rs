@@ -10,6 +10,57 @@ use sn_store::StoreResult;
 
 const GB: i64 = 1_073_741_824;
 
+pub const DEVICES_SET: &str = "devices";
+pub const DEVICES_FULL: &str = "full";
+
+pub const DEVICES_FULL_COND: &str = "s.hwid_limit > 0 AND s.devices_count >= s.hwid_limit";
+
+pub struct DeviceSlot {
+    pub slice: &'static str,
+    pub label: &'static str,
+    pub title: &'static str,
+    pub cond: &'static str,
+}
+
+pub const DEVICE_SLOTS: [DeviceSlot; 6] = [
+    DeviceSlot {
+        slice: "none",
+        label: "Нет данных",
+        title: "Нет данных об устройствах",
+        cond: "COALESCE(s.devices_count, 0) <= 0",
+    },
+    DeviceSlot {
+        slice: "1",
+        label: "1 устройство",
+        title: "Подключено 1 устройство",
+        cond: "s.devices_count = 1",
+    },
+    DeviceSlot {
+        slice: "2",
+        label: "2",
+        title: "Подключено 2 устройства",
+        cond: "s.devices_count = 2",
+    },
+    DeviceSlot {
+        slice: "3",
+        label: "3",
+        title: "Подключено 3 устройства",
+        cond: "s.devices_count = 3",
+    },
+    DeviceSlot {
+        slice: "4-5",
+        label: "4–5",
+        title: "Подключено 4–5 устройств",
+        cond: "s.devices_count IN (4, 5)",
+    },
+    DeviceSlot {
+        slice: "6",
+        label: "6 и больше",
+        title: "Подключено 6 и больше устройств",
+        cond: "s.devices_count >= 6",
+    },
+];
+
 type GroupRow = (i32, Option<String>, Option<String>, Option<String>, i64);
 
 async fn reg_groups(c: &Ctx<'_>, w: &Window) -> StoreResult<Vec<GroupRow>> {
@@ -357,6 +408,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
     .detail(Detail::Bars {
         bars: wait_bars(&trial.bars),
         note: Some("Сколько прошло от пробного периода до первой покупки".into()),
+        list: None,
     });
     let wait = Metric::new("trial_wait", "Время до покупки", Unit::Seconds, trial.wait)
         .prev(trial_before.as_ref().and_then(|t| t.wait))
@@ -365,6 +417,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
         .detail(Detail::Bars {
             bars: wait_bars(&trial.bars),
             note: Some("Сколько прошло от пробного периода до первой покупки".into()),
+            list: None,
         });
     let mut by_kind: Vec<(String, f64)> = Vec::new();
     let mut by_tariff: Vec<(Option<i64>, f64, f64)> = Vec::new();
@@ -392,7 +445,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
         *per_client.entry(*client).or_insert(0) += 1;
         let d = dev.unwrap_or(0);
         let slot = match d {
-            0 => 0,
+            i32::MIN..=0 => 0,
             1 => 1,
             2 => 2,
             3 => 3,
@@ -522,6 +575,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
                 c,
             ),
             note: None,
+            list: None,
         });
     let devices_metric = Metric::new(
         "devices",
@@ -531,21 +585,23 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
     )
     .note(format!("из {}", total_subs as i64))
     .detail(Detail::Bars {
-        bars: bars(
-            &[
-                ("Нет данных", devices[0]),
-                ("1 устройство", devices[1]),
-                ("2", devices[2]),
-                ("3", devices[3]),
-                ("4–5", devices[4]),
-                ("6 и больше", devices[5]),
-            ],
-            "devices",
-            c,
-        ),
+        bars: DEVICE_SLOTS
+            .iter()
+            .zip(devices)
+            .map(|(slot, value)| Bar {
+                label: slot.label.into(),
+                value,
+                list: Some(
+                    ListRef::clients(DEVICES_SET)
+                        .slice(slot.slice)
+                        .title(slot.title),
+                ),
+            })
+            .collect(),
         note: Some(
             "Сколько устройств подключено к активным подпискам — по данным Remnawave".into(),
         ),
+        list: Some(ListRef::clients(DEVICES_SET).slice(DEVICES_FULL)),
     });
     let traffic_metric = Metric::new(
         "traffic",
@@ -567,6 +623,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
             c,
         ),
         note: Some("Расход за текущий цикл сброса трафика, как его считает Remnawave".into()),
+        list: None,
     });
     let never_metric = Metric::new("never", "Ни разу не подключались", Unit::Count, Some(never))
         .note_opt(Some(format!(
@@ -584,6 +641,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
                 c,
             ),
             note: None,
+            list: None,
         });
     let mut balance_rows = vec![
         Row {
@@ -654,6 +712,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
             c,
         ),
         note: None,
+        list: None,
     });
     let bot = Metric::new(
         "bot_blocked",
@@ -679,6 +738,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
                 },
             ],
             note: None,
+            list: None,
         });
     Ok(vec![
         Group::new(None, vec![registrations]),

@@ -32,6 +32,8 @@ pub struct ListRef {
     pub from: Option<NaiveDate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub to: Option<NaiveDate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 impl ListRef {
@@ -42,6 +44,7 @@ impl ListRef {
             slice: None,
             from: None,
             to: None,
+            title: None,
         }
     }
 
@@ -52,6 +55,7 @@ impl ListRef {
             slice: None,
             from: None,
             to: None,
+            title: None,
         }
     }
 
@@ -63,6 +67,11 @@ impl ListRef {
     pub fn dates(mut self, from: NaiveDate, to: NaiveDate) -> ListRef {
         self.from = Some(from);
         self.to = Some(to);
+        self
+    }
+
+    pub fn title(mut self, title: impl Into<String>) -> ListRef {
+        self.title = Some(title.into());
         self
     }
 }
@@ -165,6 +174,8 @@ pub enum Detail {
         bars: Vec<Bar>,
         #[serde(skip_serializing_if = "Option::is_none")]
         note: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        list: Option<ListRef>,
     },
     Cohorts {
         columns: usize,
@@ -291,6 +302,42 @@ impl TabReport {
             .iter()
             .flat_map(|g| g.metrics.iter())
             .find(|m| m.key == key)
+    }
+
+    pub fn hide_lists(&mut self, hidden: impl Fn(&ListRef) -> bool) {
+        let clear = |list: &mut Option<ListRef>| {
+            if list.as_ref().is_some_and(&hidden) {
+                *list = None;
+            }
+        };
+        fn rows(items: &mut [Row], clear: &dyn Fn(&mut Option<ListRef>)) {
+            for row in items {
+                clear(&mut row.list);
+                rows(&mut row.children, clear);
+            }
+        }
+        for metric in self.groups.iter_mut().flat_map(|g| g.metrics.iter_mut()) {
+            match &mut metric.detail {
+                Detail::Series {
+                    breakdowns, list, ..
+                } => {
+                    clear(list);
+                    for b in breakdowns {
+                        for row in &mut b.rows {
+                            clear(&mut row.list);
+                        }
+                    }
+                }
+                Detail::Table { rows: items, .. } => rows(items, &clear),
+                Detail::Bars { bars, list, .. } => {
+                    clear(list);
+                    for bar in bars {
+                        clear(&mut bar.list);
+                    }
+                }
+                Detail::None | Detail::Cohorts { .. } => {}
+            }
+        }
     }
 }
 

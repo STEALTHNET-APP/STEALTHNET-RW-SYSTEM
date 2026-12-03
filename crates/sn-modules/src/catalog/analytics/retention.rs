@@ -358,6 +358,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
             Bar { label: "После перерыва".into(), value: ren.back, list: Some(ListRef::clients("returned").dates(from, to)) },
         ],
         note: Some("Продления, оплаченные в периоде: до конца подписки, с опозданием до трёх дней или после перерыва".into()),
+        list: None,
     };
     let on_time = Metric::new(
         "on_time",
@@ -429,6 +430,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
             })
             .collect(),
         note: Some("Попытки автопродления за период".into()),
+        list: None,
     };
     let auto_on = Metric::new(
         "autorenew_on",
@@ -452,6 +454,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
             },
         ],
         note: None,
+        list: None,
     });
     let auto_ok = Metric::new(
         "autorenew_ok",

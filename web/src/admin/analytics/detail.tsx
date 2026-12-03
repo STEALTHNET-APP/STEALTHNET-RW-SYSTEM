@@ -440,7 +440,7 @@ function BarsDetail({ metric, report, onList, compact }: Props) {
       <div className={compact ? 'hp-card ax-bars phone' : 'ax-bars'}>
         {d.bars.map((b) =>
           b.list ? (
-            <button key={b.label} type="button" className="ax-bar-row" onClick={() => onList(b.list as ListRef, `${metric.title} · ${b.label}`)}>
+            <button key={b.label} type="button" className="ax-bar-row" onClick={() => onList(b.list as ListRef, b.list?.title ?? `${metric.title} · ${b.label}`)}>
               {line(b)}
             </button>
           ) : (
@@ -451,6 +451,11 @@ function BarsDetail({ metric, report, onList, compact }: Props) {
         )}
       </div>
       {d.note ? <p className={compact ? 'anp-note' : 'ax-note muted'}>{d.note}</p> : null}
+      {d.list ? (
+        <button type="button" className={compact ? 'axp-open' : 'b36 hov ax-open'} onClick={() => onList(d.list as ListRef, metric.title)}>
+          {listLabel(d.list)}
+        </button>
+      ) : null}
     </>
   );
 }

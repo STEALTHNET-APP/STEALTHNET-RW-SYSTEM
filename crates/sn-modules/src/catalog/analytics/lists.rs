@@ -1,3 +1,4 @@
+use super::clients::{DEVICE_SLOTS, DEVICES_FULL, DEVICES_FULL_COND, DEVICES_SET};
 use super::facts::crypto_cond;
 use super::labels;
 use super::query::{Filters, SourceFilter, Sql, bound_after, midnight, rows};
@@ -5,8 +6,9 @@ use super::spans::GRACE_DAYS;
 use super::{TabQuery, offset};
 use crate::catalog::web::WebError;
 use crate::context::ModuleContext;
-use chrono::{DateTime, Duration, NaiveDate, Utc};
+use chrono::{DateTime, Duration, FixedOffset, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
+use sn_domain::access::{AdminPrincipal, Permission};
 use sn_store::Db;
 
 const PAGE: i64 = 50;
@@ -61,6 +63,14 @@ pub struct ListItem {
     pub stars: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub devices: Option<Devices>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Devices {
+    pub count: Option<i32>,
+    pub limit: Option<i32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -228,6 +238,7 @@ async fn payments(
                 amount: Some(r.9),
                 stars: r.10,
                 at: Some(r.2),
+                devices: None,
             })
             .collect(),
     })
@@ -325,6 +336,7 @@ async fn invoices(
                         amount: Some(amount),
                         stars: currency == "XTR",
                         at: Some(at),
+                        devices: None,
                     }
                 },
             )
@@ -542,16 +554,111 @@ async fn clients(
                 amount: if money { amount } else { None },
                 stars: false,
                 at,
+                devices: None,
             })
             .collect(),
     })
 }
 
-pub async fn page(
+type DeviceRow = (
+    i64,
+    String,
+    Option<i64>,
+    i32,
+    Option<i32>,
+    Option<i32>,
+    Option<DateTime<Utc>>,
+    Option<DateTime<Utc>>,
+    i64,
+);
+
+fn device_cond(slice: &str) -> Option<&'static str> {
+    if slice == DEVICES_FULL {
+        return Some(DEVICES_FULL_COND);
+    }
+    DEVICE_SLOTS
+        .iter()
+        .find(|slot| slot.slice == slice)
+        .map(|slot| slot.cond)
+}
+
+async fn devices(
     ctx: &ModuleContext,
     q: &ListQuery,
     now: DateTime<Utc>,
+    offset: FixedOffset,
 ) -> Result<ListPage, WebError> {
+    let page = q.page.unwrap_or(0).max(0);
+    let cond = device_cond(q.slice.as_deref().unwrap_or(DEVICES_FULL))
+        .ok_or_else(|| bad("Такого разреза нет"))?;
+    let filters = q.filters();
+    let mut sql = Sql::default();
+    let n = sql.time(now);
+    let t = filters.tariff_cond(&mut sql, "s.tariff_id");
+    let f = filters.client(&mut sql, "s.client_id");
+    let limit = sql.int(PAGE);
+    let skip = sql.int(page * PAGE);
+    let found_in = format!(
+        "subscriptions s WHERE s.ended_at IS NULL AND COALESCE(s.status, 'active') IN ('active', 'limited') \
+           AND (s.expire_at IS NULL OR s.expire_at > {n}) AND {t} AND {f} AND {cond}"
+    );
+    let text = format!(
+        "WITH x AS (SELECT s.id, s.client_id, s.tariff_id, s.extra_devices, s.devices_count, s.hwid_limit, \
+             s.expire_at, s.online_at FROM {found_in} \
+           ORDER BY s.online_at DESC NULLS LAST, s.id DESC LIMIT {limit} OFFSET {skip}) \
+         SELECT x.client_id, {NAME}, x.tariff_id, x.extra_devices, x.devices_count, x.hwid_limit, \
+           x.expire_at, x.online_at, (SELECT count(*) FROM {found_in})::bigint \
+         FROM x {NAME_JOIN} ORDER BY x.online_at DESC NULLS LAST, x.id DESC"
+    );
+    let mut conn = ctx.store.conn().await?;
+    let names = labels::names(&mut conn).await?;
+    let found: Vec<DeviceRow> = rows(&mut conn, &sql, &text).await?;
+    let total = found.first().map_or(0, |r| r.8);
+    Ok(ListPage {
+        kind: "clients",
+        total,
+        page,
+        more: (page + 1) * PAGE < total,
+        items: found
+            .into_iter()
+            .map(
+                |(client_id, name, tariff, extra, count, limit, expire, online, _)| {
+                    let mut what = vec![names.tariff(tariff)];
+                    if extra > 0 {
+                        what.push(format!("докуплено {extra}"));
+                    }
+                    what.push(match expire {
+                        Some(at) => format!("до {}", at.with_timezone(&offset).format("%d.%m.%Y")),
+                        None => "без срока".into(),
+                    });
+                    ListItem {
+                        client_id,
+                        name,
+                        what: what.join(" · "),
+                        amount: None,
+                        stars: false,
+                        at: online,
+                        devices: Some(Devices { count, limit }),
+                    }
+                },
+            )
+            .collect(),
+    })
+}
+
+pub fn needs_clients(set: &str) -> bool {
+    set == DEVICES_SET
+}
+
+pub async fn page(
+    ctx: &ModuleContext,
+    who: &AdminPrincipal,
+    q: &ListQuery,
+    now: DateTime<Utc>,
+) -> Result<ListPage, WebError> {
+    if needs_clients(&q.set) && !who.can(Permission::ClientsRead) {
+        return Err(WebError::forbidden());
+    }
     let offset = {
         let mut conn = ctx.store.conn().await?;
         offset(&mut conn).await?
@@ -569,6 +676,7 @@ pub async fn page(
             payments(ctx, q, start, end).await
         }
         "invoices" | "abandoned" => invoices(ctx, q, start, end).await,
+        DEVICES_SET => devices(ctx, q, now, offset).await,
         _ => clients(ctx, q, start, end, now).await,
     }
 }

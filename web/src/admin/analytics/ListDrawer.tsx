@@ -5,9 +5,27 @@ import { dateTime, groupDigits } from '../../lib/format';
 import { Icon } from '../../lib/icons';
 import type { Currency } from '../../lib/types';
 import { downloadRows } from './csv';
-import { amountText, loadList, type ListItem, type ListPage, type ListRef, type Query } from './model';
+import { amountText, loadList, type Devices, type ListItem, type ListPage, type ListRef, type Query } from './model';
 
 export type Opened = { ref: ListRef; title: string };
+
+function devicesText(d: Devices): string {
+  if (d.count === null) {
+    return 'нет данных';
+  }
+  return d.limit ? `${d.count}\u00a0из\u00a0${d.limit}` : `${d.count}, без лимита`;
+}
+
+function whenText(i: ListItem): string {
+  if (!i.devices) {
+    return i.at ? dateTime(i.at) : '';
+  }
+  if (!i.at) {
+    return 'не подключались';
+  }
+  const at = dateTime(i.at);
+  return `в сети ${at.charAt(0).toLowerCase()}${at.slice(1)}`;
+}
 
 type Props = {
   opened: Opened | null;
@@ -92,10 +110,22 @@ export function ListDrawer({ opened, q, load, currency, onClose, phone }: Props)
   const csv = () =>
     downloadRows(
       opened.title,
-      [
-        ['Клиент', 'ID', 'Что', 'Сумма', 'Когда'],
-        ...items.map((i) => [i.name, String(i.client_id), i.what, amountText(i, currency), i.at ? dateTime(i.at) : '']),
-      ],
+      items.some((i) => i.devices)
+        ? [
+            ['Клиент', 'ID', 'Устройств', 'Лимит', 'Подписка', 'В сети'],
+            ...items.map((i) => [
+              i.name,
+              String(i.client_id),
+              i.devices?.count == null ? '' : String(i.devices.count),
+              i.devices?.limit ? String(i.devices.limit) : '',
+              i.what,
+              i.at ? dateTime(i.at) : '',
+            ]),
+          ]
+        : [
+            ['Клиент', 'ID', 'Что', 'Сумма', 'Когда'],
+            ...items.map((i) => [i.name, String(i.client_id), i.what, amountText(i, currency), i.at ? dateTime(i.at) : '']),
+          ],
     );
 
   const list = (
@@ -104,9 +134,9 @@ export function ListDrawer({ opened, q, load, currency, onClose, phone }: Props)
       {items.map((i, n) => (
         <Link key={`${i.client_id}-${n}`} to={`/admin/clients/${i.client_id}`} className="dr-row hov">
           <span className="dr-who">{i.name}</span>
-          <span className="dr-sum num">{amountText(i, currency)}</span>
+          <span className={i.devices?.count === null ? 'dr-sum num muted' : 'dr-sum num'}>{i.devices ? devicesText(i.devices) : amountText(i, currency)}</span>
           <span className="dr-what">{i.what}</span>
-          <span className="dr-when">{i.at ? dateTime(i.at) : ''}</span>
+          <span className="dr-when">{whenText(i)}</span>
         </Link>
       ))}
       {!busy && !error && items.length === 0 ? <p className="dr-say muted">Здесь пусто</p> : null}

@@ -278,3 +278,100 @@ async fn ссылки_меток_создаются_и_не_повторяютс
     assert!(body["links"].as_array().unwrap().is_empty());
     h.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn кто_упёрся_в_лимит_устройств_видят_только_с_правом_смотреть_клиентов() {
+    let Some(h) = with_modules().await else {
+        return;
+    };
+    let owner = h.owner().await;
+    let support = h.admin("support@example.com", AdminRole::Support).await;
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            "/api/admin/settings/core",
+            &owner,
+            json!({ "currency": "RUB" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = h
+        .write(
+            Method::PATCH,
+            "/api/admin/modules/analytics",
+            &owner,
+            json!({ "enabled": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let full = h.client(5_093_118_640).await;
+    let free = h.client(5_093_118_641).await;
+    {
+        let mut conn = h.services().store().conn().await.unwrap();
+        sqlx::query(
+            "INSERT INTO subscriptions (client_id, kind, devices_count, hwid_limit) \
+             VALUES ($1, 'manual', 3, 3), ($2, 'manual', 1, 3)",
+        )
+        .bind(full.0)
+        .bind(free.0)
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    }
+    let mut keys = Vec::new();
+    for permissions in [json!(["money"]), json!(["money", "clients_read"])] {
+        let (status, created) = h
+            .write(
+                Method::POST,
+                "/api/admin/api-keys",
+                &owner,
+                json!({ "name": "Отчёты", "permissions": permissions, "expires_in_days": 30, "password": PASSWORD }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{created}");
+        keys.push(created["token"].as_str().unwrap().to_string());
+    }
+    let (money, reader) = (&keys[0], &keys[1]);
+    let path = "/api/admin/m/analytics/list?set=devices&slice=full";
+
+    let body = ready_tab(&h, "/api/admin/m/analytics/tab/clients", money).await;
+    let devices = metric(&body, "devices");
+    assert_eq!(devices["value"], 1.0, "{devices}");
+    assert!(devices["detail"].get("list").is_none(), "{devices}");
+    assert!(
+        devices["detail"]["bars"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|b| b.get("list").is_none()),
+        "{devices}"
+    );
+    assert_eq!(
+        metric(&body, "active_subs")["detail"]["list"]["set"],
+        "active"
+    );
+    let (status, body) = h.get(path, money).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, _) = h.get(path, &support).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let body = ready_tab(&h, "/api/admin/m/analytics/tab/clients", reader).await;
+    let devices = metric(&body, "devices");
+    assert_eq!(devices["detail"]["list"]["slice"], "full", "{devices}");
+    assert_eq!(
+        devices["detail"]["bars"][1]["list"]["slice"], "1",
+        "{devices}"
+    );
+    for who in [reader.as_str(), owner.as_str()] {
+        let (status, list) = h.get(path, who).await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        assert_eq!(list["total"], 1, "{list}");
+        assert_eq!(list["items"][0]["client_id"], full.0, "{list}");
+        assert_eq!(
+            list["items"][0]["devices"],
+            json!({ "count": 3, "limit": 3 }),
+            "{list}"
+        );
+    }
+    h.db.cleanup().await;
+}

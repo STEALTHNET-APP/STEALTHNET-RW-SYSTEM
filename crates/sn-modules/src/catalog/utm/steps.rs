@@ -195,6 +195,7 @@ pub async fn page(
                 amount: (with_money && q.step == Step::Paid && r.8 > 0).then_some(r.8),
                 stars: false,
                 at: Some(r.2),
+                devices: None,
             })
             .collect(),
     })

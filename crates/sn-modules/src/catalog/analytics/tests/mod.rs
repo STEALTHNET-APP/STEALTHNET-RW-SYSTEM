@@ -17,11 +17,31 @@ use super::{TabQuery, range, spans};
 use crate::context::{MethodTitle, PaymentTitle};
 use chrono::{DateTime, FixedOffset, NaiveDate, TimeZone, Utc};
 use serde_json::{Value, json};
+use sn_domain::access::{AdminPrincipal, AdminRole, Permission};
+use sn_domain::ids::AdminId;
 use sn_domain::money::Currency;
 use sn_store::{Db, Store};
 
 pub fn utc(y: i32, mo: u32, d: u32, h: u32) -> DateTime<Utc> {
     Utc.with_ymd_and_hms(y, mo, d, h, 0, 0).unwrap()
+}
+
+pub fn principal(
+    role: AdminRole,
+    api_key: Option<i64>,
+    permissions: &[Permission],
+) -> AdminPrincipal {
+    AdminPrincipal {
+        admin_id: AdminId::from(1),
+        role,
+        permissions: permissions.to_vec(),
+        session_id: 1,
+        api_key,
+    }
+}
+
+pub fn owner() -> AdminPrincipal {
+    principal(AdminRole::Owner, None, &[])
 }
 
 pub fn day(y: i32, m: u32, d: u32) -> NaiveDate {

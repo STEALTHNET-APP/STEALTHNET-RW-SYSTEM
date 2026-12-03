@@ -1083,6 +1083,10 @@ button.anp-row {
   letter-spacing: -0.02em;
 }
 
+.axp-num {
+  align-self: flex-start;
+}
+
 .axp-vs {
   color: var(--ink-2);
   font-size: 14.5px;

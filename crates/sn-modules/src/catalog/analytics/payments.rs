@@ -380,6 +380,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
         .detail(Detail::Bars {
             bars: wait_bars,
             note: Some("От создания счёта до оплаты".into()),
+            list: None,
         });
     let rejected_total: f64 = rej.iter().map(|r| num(r.2)).sum();
     let rejected_metric = Metric::new(

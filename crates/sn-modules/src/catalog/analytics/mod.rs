@@ -271,7 +271,11 @@ async fn tab_route(
 ) -> Result<Json<TabReport>, WebError> {
     admin.require(Permission::Money)?;
     let now = db_now(&ctx).await?;
-    Ok(Json(report(&ctx, &tab, &query, now).await?))
+    let mut found = report(&ctx, &tab, &query, now).await?;
+    if !admin.0.can(Permission::ClientsRead) {
+        found.hide_lists(|list| lists::needs_clients(&list.set));
+    }
+    Ok(Json(found))
 }
 
 async fn list_route(
@@ -280,8 +284,11 @@ async fn list_route(
     Query(query): Query<lists::ListQuery>,
 ) -> Result<Json<lists::ListPage>, WebError> {
     admin.require(Permission::Money)?;
+    if lists::needs_clients(&query.set) {
+        admin.require(Permission::ClientsRead)?;
+    }
     let now = db_now(&ctx).await?;
-    Ok(Json(lists::page(&ctx, &query, now).await?))
+    Ok(Json(lists::page(&ctx, &admin.0, &query, now).await?))
 }
 
 async fn options_route(
