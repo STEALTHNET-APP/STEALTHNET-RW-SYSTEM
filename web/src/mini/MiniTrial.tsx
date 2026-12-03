@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { ApiError } from '../lib/api';
 import { Captcha } from '../lib/captcha';
+import { Countries } from '../lib/Countries';
 import { days } from '../lib/format';
 import { answerOf, captchaOf, startWork, type CheckAnswer } from '../lib/humanCheck';
 import { t } from '../lib/i18n';
@@ -95,7 +96,7 @@ export function MiniTrial() {
   const choices = offer?.available ? offer.variants : [];
   const single = choices.length === 1 ? choices[0] : null;
   const picked = choices.find((choice) => choice.id === pick) ?? null;
-  const singlePlaces = single ? trialPlaces(single) : null;
+  const singlePlaces = single ? trialPlaces(single) : [];
 
   return (
     <main className="mn-page trial">
@@ -113,7 +114,11 @@ export function MiniTrial() {
         <div className="mn-card mn-pad">
           <strong className="mn-big">{t('{days} бесплатно', { days: days(single.days) })}</strong>
           <span className="mn-muted">{trialFacts(single, false)}</span>
-          {singlePlaces ? <span className="mn-muted">{singlePlaces}</span> : null}
+          {singlePlaces.length ? (
+            <span className="mn-muted">
+              {t('Серверы:')} <Countries codes={singlePlaces} />
+            </span>
+          ) : null}
         </div>
       ) : null}
       {choices.length > 1 ? (
@@ -133,7 +138,11 @@ export function MiniTrial() {
                       <strong className="num">{days(choice.days)}</strong>
                     </span>
                     <span className="mn-term-sub">{trialFacts(choice, false)}</span>
-                    {places ? <span className="mn-term-sub">{places}</span> : null}
+                    {places.length ? (
+                      <span className="mn-term-sub">
+                        {t('Серверы:')} <Countries codes={places} />
+                      </span>
+                    ) : null}
                   </span>
                 </button>
               );

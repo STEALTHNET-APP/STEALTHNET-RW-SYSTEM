@@ -46,12 +46,18 @@ import './bot-layout.css';
 type Mode = 'all' | ClientState;
 type Drop = { key: string; after: boolean } | { gap: number } | null;
 
-const MOVES: Array<{ move: Move; label: string; icon?: 'chevron-left' | 'chevron-right' | 'arrow-up' | 'arrow-down'; after?: boolean }> = [
-  { move: 'left', label: 'Левее', icon: 'chevron-left' },
-  { move: 'right', label: 'Правее', icon: 'chevron-right', after: true },
-  { move: 'up', label: 'В ряд выше', icon: 'arrow-up' },
-  { move: 'down', label: 'В ряд ниже', icon: 'arrow-down' },
-  { move: 'own', label: 'Отдельным рядом' },
+type MoveButton = { move: Move; label: string; icon?: 'chevron-left' | 'chevron-right' | 'arrow-up' | 'arrow-down'; after?: boolean };
+
+const MOVES: MoveButton[][] = [
+  [
+    { move: 'left', label: 'Левее', icon: 'chevron-left' },
+    { move: 'right', label: 'Правее', icon: 'chevron-right', after: true },
+  ],
+  [
+    { move: 'up', label: 'В ряд выше', icon: 'arrow-up' },
+    { move: 'down', label: 'В ряд ниже', icon: 'arrow-down' },
+  ],
+  [{ move: 'own', label: 'Отдельным рядом' }],
 ];
 
 const KEY_MOVES: Record<string, Move> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
@@ -344,18 +350,16 @@ export function SettingsBotLayout() {
   const moves = (slot: Slot) =>
     pickShown ? (
       <div className="kb-moves" role="group" aria-label={`Переставить «${labelOf(slot, shownLang)}»`}>
-        {MOVES.map((item) => (
-          <button
-            key={item.move}
-            type="button"
-            className={item.move === 'own' ? 'b40 hov wide' : 'b40 hov'}
-            disabled={!can(item.move)}
-            onClick={() => move(slot.key, item.move)}
-          >
-            {item.icon && !item.after ? <Icon name={item.icon} size={18} /> : null}
-            {item.label}
-            {item.icon && item.after ? <Icon name={item.icon} size={18} /> : null}
-          </button>
+        {MOVES.map((pair, index) => (
+          <div key={index} className={pair.length > 1 ? 'kb-pair' : 'kb-pair wide'}>
+            {pair.map((item) => (
+              <button key={item.move} type="button" className="b40 hov" disabled={!can(item.move)} onClick={() => move(slot.key, item.move)}>
+                {item.icon && !item.after ? <Icon name={item.icon} size={18} /> : null}
+                {item.label}
+                {item.icon && item.after ? <Icon name={item.icon} size={18} /> : null}
+              </button>
+            ))}
+          </div>
         ))}
       </div>
     ) : (

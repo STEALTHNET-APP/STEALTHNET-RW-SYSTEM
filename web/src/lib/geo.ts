@@ -25,6 +25,10 @@ export function countryName(code: string): string {
   }
 }
 
+export function namedCountries(codes: string[]): string[] {
+  return codes.filter((code) => countryName(code));
+}
+
 export function joinAnd(items: string[]): string {
   if (items.length < 2) {
     return items[0] ?? '';

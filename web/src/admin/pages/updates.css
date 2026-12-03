@@ -328,3 +328,12 @@ div.upd-why {
   font-size: 12px;
   color: var(--muted);
 }
+
+a.upd-hash {
+  color: var(--accent-ink);
+}
+
+a.upd-hash:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

@@ -672,5 +672,13 @@ async fn исходный_код_ведёт_на_релиз_сборки_а_бе
         body["current"]["source_url"],
         format!("https://github.com/STEALTHNET-APP/STEALTHNET-RW-SYSTEM/tree/{OLD}")
     );
+    assert_eq!(
+        body["latest"]["commit_url"],
+        format!("https://github.com/STEALTHNET-APP/STEALTHNET-RW-SYSTEM/commit/{NEW}")
+    );
+    assert_eq!(
+        body["current"]["commit_url"],
+        format!("https://github.com/STEALTHNET-APP/STEALTHNET-RW-SYSTEM/commit/{OLD}")
+    );
     http.db.cleanup().await;
 }

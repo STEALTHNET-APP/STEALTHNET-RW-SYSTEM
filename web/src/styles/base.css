@@ -122,6 +122,10 @@ img.country-flag {
   box-shadow: 0 0 0 1px var(--line);
 }
 
+.country {
+  white-space: nowrap;
+}
+
 .sn-static {
   max-width: 760px;
   margin: 0 auto;

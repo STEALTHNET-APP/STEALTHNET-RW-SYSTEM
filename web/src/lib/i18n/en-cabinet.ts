@@ -33,7 +33,6 @@ export const CABINET: Record<string, string> = {
   'Выберите вариант': 'Choose an option',
   'Вариант {n}': 'Option {n}',
   'трафик {amount}': 'traffic {amount}',
-  'Серверы: {list}': 'Servers: {list}',
   'Проверка перед пробным периодом': 'Check before your free trial',
   'Я не робот': 'I\'m not a robot',
   'закончилась {date}': 'ended {date}',

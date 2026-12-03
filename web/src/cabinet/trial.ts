@@ -1,7 +1,7 @@
 import { api } from '../lib/api';
 import type { CheckAnswer, CheckPrompt } from '../lib/humanCheck';
 import { count, days } from '../lib/format';
-import { countryName } from '../lib/geo';
+import { namedCountries } from '../lib/geo';
 import { t } from '../lib/i18n';
 import { gbText } from './model';
 
@@ -39,9 +39,8 @@ export function trialFacts(choice: TrialChoice, withDays = true): string {
   return (withDays ? [days(choice.days), ...facts] : facts).join(' · ');
 }
 
-export function trialPlaces(choice: TrialChoice): string | null {
-  const names = choice.countries.map(countryName).filter(Boolean);
-  return names.length ? t('Серверы: {list}', { list: names.join(', ') }) : null;
+export function trialPlaces(choice: TrialChoice): string[] {
+  return namedCountries(choice.countries);
 }
 
 export function trialTitle(choice: TrialChoice, index: number): string {

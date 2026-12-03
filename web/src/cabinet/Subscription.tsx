@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { Captcha } from '../lib/captcha';
+import { Countries } from '../lib/Countries';
 import { dateLong, days, money, type Money } from '../lib/format';
-import { countryName } from '../lib/geo';
+import { namedCountries } from '../lib/geo';
 import { answerOf, captchaOf, startWork, type CheckAnswer } from '../lib/humanCheck';
 import { t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
@@ -352,7 +353,11 @@ export function SubscriptionPage() {
                   <span className="cb-method-text">
                     <strong>{trialTitle(choice, index)}</strong>
                     <span>{trialFacts(choice)}</span>
-                    {places ? <span>{places}</span> : null}
+                    {places.length ? (
+                      <span>
+                        {t('Серверы:')} <Countries codes={places} />
+                      </span>
+                    ) : null}
                   </span>
                 </button>
               );
@@ -443,9 +448,12 @@ export function SubscriptionPage() {
                 <strong>{t('без лимита')}</strong>
               )}
             </span>
-            {view.countries.length ? (
+            {namedCountries(view.countries).length ? (
               <span>
-                {t('Серверы:')} <strong>{view.countries.map(countryName).filter(Boolean).join(', ')}</strong>
+                {t('Серверы:')}{' '}
+                <strong>
+                  <Countries codes={view.countries} />
+                </strong>
               </span>
             ) : null}
           </div>

@@ -44,10 +44,10 @@ type History = {
   by: string | null;
 };
 type System = {
-  current: { version: string; label: string | null; commit: string | null; built_at: string | null; arch: string; source_url: string | null };
+  current: { version: string; label: string | null; commit: string | null; built_at: string | null; arch: string; source_url: string | null; commit_url: string | null };
   components: { remnawave: string; postgres: string | null };
   check: { enabled: boolean; allowed: boolean; state: CheckState; last_checked_at: string | null; last_ok_at: string | null; ready_in: number };
-  latest: { label: string | null; commit: string; built_at: string; source_url: string } | null;
+  latest: { label: string | null; commit: string; built_at: string; source_url: string; commit_url: string } | null;
   helper: { installed: boolean; panel_updates: boolean; blocked: string | null };
   update: Update | null;
   history: History[];
@@ -74,6 +74,17 @@ type Explain = { what: string; todo: string | null; command?: string; retry: Ret
 
 function short(commit: string | null | undefined): string {
   return commit ? commit.slice(0, 7) : '';
+}
+
+function CommitHash({ commit, url }: { commit: string; url: string | null | undefined }) {
+  if (!url) {
+    return <code className="mono upd-hash">{short(commit)}</code>;
+  }
+  return (
+    <a className="mono upd-hash" href={url} target="_blank" rel="noreferrer">
+      {short(commit)}
+    </a>
+  );
 }
 
 function seconds(n: number): string {
@@ -503,7 +514,7 @@ export function SettingsUpdates() {
           {check.last_checked_at ? <span className="muted"> · проверено {when(check.last_checked_at)}</span> : null}
         </p>
         <p className="cap">
-          Сборку проверили автоматические тесты, прежде чем выложить. Номер для поддержки: <code className="mono upd-hash">{short(latest.commit)}</code>.{' '}
+          Сборку проверили автоматические тесты, прежде чем выложить. Номер для поддержки: <CommitHash commit={latest.commit} url={latest.commit_url} />.{' '}
           <a href={latest.source_url} target="_blank" rel="noreferrer">
             Исходный код новой сборки
           </a>
@@ -667,7 +678,7 @@ export function SettingsUpdates() {
             {current.commit ? (
               <span>
                 {current.label ?? 'без номера'}
-                {current.built_at ? ` от ${dateLong(current.built_at, true)}` : ''} · <code className="mono upd-hash">{short(current.commit)}</code>
+                {current.built_at ? ` от ${dateLong(current.built_at, true)}` : ''} · <CommitHash commit={current.commit} url={current.commit_url} />
                 {current.source_url ? (
                   <>
                     {' · '}

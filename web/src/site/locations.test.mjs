@@ -61,8 +61,9 @@ test('блок серверов без локаций остаётся с при
 
 test('у варианта пробного периода без локаций нет строки про серверы', () => {
   const choice = { id: 1, name: 'Европа', days: 3, devices: 1, traffic: { limit_bytes: null, reset: 'no_reset' }, countries: [] };
-  assert.equal(trialPlaces(choice), null);
-  assert.match(trialPlaces({ ...choice, countries: ['NL'] }) ?? '', /^Серверы: /);
+  assert.deepEqual(trialPlaces(choice), []);
+  assert.deepEqual(trialPlaces({ ...choice, countries: ['XX'] }), []);
+  assert.deepEqual(trialPlaces({ ...choice, countries: ['NL', 'XX', 'FI'] }), ['NL', 'FI']);
 });
 
 test('превью кабинета прячет страны, когда локации скрыты', async () => {

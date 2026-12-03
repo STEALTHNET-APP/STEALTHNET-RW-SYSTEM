@@ -323,13 +323,15 @@
 }
 
 .kb-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 430px) minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: 20px;
-  align-items: start;
+  align-items: flex-start;
 }
 
 .kb-stage {
+  flex: 2 1 300px;
+  max-width: 430px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -337,6 +339,7 @@
 }
 
 .kb-side {
+  flex: 1 1 300px;
   position: sticky;
   top: 20px;
   display: flex;
@@ -380,9 +383,21 @@
 }
 
 .kb-moves {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+}
+
+.kb-pair {
+  flex: 1 1 0;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 8px;
+}
+
+.kb-pair.wide {
+  flex-basis: 100%;
 }
 
 .kb-moves .b40 {
@@ -396,10 +411,6 @@
 
 .kb-moves svg {
   flex: none;
-}
-
-.kb-moves .wide {
-  grid-column: 1 / -1;
 }
 
 .kb-all {
@@ -507,15 +518,9 @@
   background: transparent !important;
 }
 
-@media (max-width: 1180px) {
-  .kb-moves {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
 @media (max-width: 600px) {
-  .kb-grid {
-    grid-template-columns: minmax(0, 1fr);
+  .kb-stage {
+    max-width: none;
   }
 
   .kb-side {
@@ -558,6 +563,7 @@
 
   .kb-sheet .kb-moves .b40 {
     height: 40px;
+    padding: 0 8px;
   }
 
   .kb-sheet .kb-when {

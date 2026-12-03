@@ -725,6 +725,7 @@ pub struct CurrentView {
     pub built_at: Option<DateTime<Utc>>,
     pub arch: String,
     pub source_url: Option<String>,
+    pub commit_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -749,6 +750,7 @@ pub struct LatestView {
     pub commit: String,
     pub built_at: DateTime<Utc>,
     pub source_url: String,
+    pub commit_url: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -827,6 +829,10 @@ fn source_url(commit: &str, label: Option<&str>, releases: &[Release]) -> String
         }
         _ => format!("{SOURCE_URL}/tree/{commit}"),
     }
+}
+
+fn commit_url(commit: &str) -> String {
+    format!("{SOURCE_URL}/commit/{commit}")
 }
 
 pub(crate) fn read_small(path: &Path) -> Option<String> {
@@ -1045,6 +1051,7 @@ impl<'a> Updates<'a> {
                 .and_then(|b| {
                     b.commit.map(|commit| LatestView {
                         source_url: source_url(&commit, b.label.as_deref(), &check.releases),
+                        commit_url: commit_url(&commit),
                         label: b.label,
                         commit,
                         built_at: b.built_at,
@@ -1127,6 +1134,7 @@ impl<'a> Updates<'a> {
                     commit: commit.clone(),
                     built_at: b.built_at,
                     source_url: source_url(commit, b.label.as_deref(), &check.releases),
+                    commit_url: commit_url(commit),
                 })
             });
         let active = update
@@ -1151,6 +1159,7 @@ impl<'a> Updates<'a> {
                 source_url: config.build.commit.as_deref().map(|commit| {
                     source_url(commit, config.build.label.as_deref(), &check.releases)
                 }),
+                commit_url: config.build.commit.as_deref().map(commit_url),
                 version: config.build.version.clone(),
                 label: config.build.label.clone(),
                 commit: config.build.commit.clone(),

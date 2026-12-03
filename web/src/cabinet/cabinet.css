@@ -1904,14 +1904,14 @@ a.cb-card[id] {
   align-items: center;
 }
 
-.cb-facts {
+.cb-facts:where(dl) {
   margin: 0;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
 }
 
-.cb-facts div {
+.cb-facts:where(dl) div {
   display: flex;
   flex-direction: column;
   gap: 4px;
