@@ -124,6 +124,7 @@ pub struct ApplyReport {
     pub squads: bool,
     pub traffic: bool,
     pub devices: bool,
+    pub external: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -487,14 +488,19 @@ impl<'a> TariffAdmin<'a> {
         let squads = old_squads != new_squads;
         let traffic = before.traffic != after.traffic;
         let devices = before.devices.included != after.devices.included;
+        let shared = self.services.settings().shared_remna.clone();
+        let new_external = shared.squad_for(after.external_squad);
+        let external = shared.external_squad.is_some()
+            && shared.squad_for(before.external_squad) != new_external;
         let mut report = ApplyReport {
             users: 0,
             failed: 0,
             squads,
             traffic,
             devices,
+            external,
         };
-        if !(squads || traffic || devices) {
+        if !(squads || traffic || devices || external) {
             return Ok(report);
         }
         let users = {
@@ -521,7 +527,7 @@ impl<'a> TariffAdmin<'a> {
                 }
             }
         }
-        if traffic || devices {
+        if traffic || devices || external {
             let mut groups: BTreeMap<u32, Vec<RemnaUserId>> = BTreeMap::new();
             for (user, extra, manual) in &users {
                 let total = manual.unwrap_or_else(|| after.devices.included.saturating_add(*extra));
@@ -538,6 +544,7 @@ impl<'a> TariffAdmin<'a> {
                         expire_at: None,
                         hwid_device_limit: devices.then(|| (total > 0).then_some(i64::from(total))),
                         tag: None,
+                        external_squad_uuid: external.then(|| new_external.map(|s| s.0)),
                     };
                     let request = BulkUpdateRequest {
                         user_ids: chunk.to_vec(),
@@ -559,7 +566,12 @@ impl<'a> TariffAdmin<'a> {
         Ok(conn.tariffs().get(id).await?)
     }
 
-    async fn check_references(&self, db: &mut impl Db, input: &TariffInput) -> ServiceResult<()> {
+    async fn check_references(
+        &self,
+        db: &mut impl Db,
+        input: &TariffInput,
+        previous: Option<SquadId>,
+    ) -> ServiceResult<()> {
         if !db
             .tariffs()
             .categories(true)
@@ -572,6 +584,20 @@ impl<'a> TariffAdmin<'a> {
         let Ok(remna) = self.services.remna() else {
             return Ok(());
         };
+        if let Some(external) = input.external_squad.filter(|s| Some(*s) != previous) {
+            match remna.external_squads().await {
+                Ok(known) if !known.external_squads.iter().any(|k| k.uuid == external.0) => {
+                    return Err(invalid(
+                        "Внешний сквад",
+                        format!("в Remnawave нет внешнего сквада {external}"),
+                    ));
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    tracing::warn!(error = %err, "внешний сквад тарифа не сверен с Remnawave");
+                }
+            }
+        }
         match remna.internal_squads().await {
             Ok(known) => {
                 let missing: Vec<String> = input
@@ -599,7 +625,7 @@ impl<'a> TariffAdmin<'a> {
     pub async fn create(&self, input: &TariffInput, admin: AdminId) -> ServiceResult<Tariff> {
         input.validate()?;
         let mut tx = self.services.store().begin().await?;
-        self.check_references(&mut tx, input).await?;
+        self.check_references(&mut tx, input, None).await?;
         let created = tx.tariffs().create(&input.to_new()).await?;
         tx.tariffs()
             .set_device_discounts(created.id, &input.discounts())
@@ -625,8 +651,9 @@ impl<'a> TariffAdmin<'a> {
     ) -> ServiceResult<Tariff> {
         input.validate()?;
         let mut tx = self.services.store().begin().await?;
-        tx.tariffs().get(id).await?;
-        self.check_references(&mut tx, input).await?;
+        let current = tx.tariffs().get(id).await?;
+        self.check_references(&mut tx, input, current.external_squad)
+            .await?;
         tx.tariffs().update(id, &input.to_new()).await?;
         tx.tariffs()
             .set_device_discounts(id, &input.discounts())

@@ -260,9 +260,9 @@ async fn remnawave_webhook(
         .accept_webhook(signature, &body)
         .await?;
     Ok(match result {
-        RemnaWebhookResult::Accepted { .. } | RemnaWebhookResult::Duplicate => {
-            Json(serde_json::json!({ "ok": true })).into_response()
-        }
+        RemnaWebhookResult::Accepted { .. }
+        | RemnaWebhookResult::Duplicate
+        | RemnaWebhookResult::Foreign => Json(serde_json::json!({ "ok": true })).into_response(),
         RemnaWebhookResult::NotConfigured => ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "remnawave.webhook_secret",

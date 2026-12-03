@@ -4,10 +4,11 @@ use super::runs::NoteRow;
 use super::snapshot;
 use super::{Control, Direction, Example, Plan, Progress, RunEnd, merge_progress, text};
 use crate::error::ServiceResult;
+use crate::remna_shared::OwnSquads;
 use crate::services::Services;
 use chrono::{DateTime, FixedOffset, Utc};
 use sn_domain::client::{IdentityKind, normalize_identity};
-use sn_domain::ids::{RemnaUserId, SubscriptionId};
+use sn_domain::ids::{RemnaUserId, SquadId, SubscriptionId};
 use sn_domain::subscription::{RemnaLink, SubscriptionKind, TRIAL_TAG};
 use sn_domain::tariff::Tariff;
 use sn_remnawave::RemnaUser;
@@ -208,7 +209,11 @@ fn tariff_hwid(tariff: &Tariff, extra: u32) -> Option<i64> {
     (devices > 0).then_some(i64::from(devices))
 }
 
-pub(crate) fn match_tariff(user: &RemnaUser, tariffs: &[Tariff]) -> TariffMatch {
+pub(crate) fn match_tariff(
+    user: &RemnaUser,
+    tariffs: &[Tariff],
+    panel: Option<SquadId>,
+) -> TariffMatch {
     let squads: BTreeSet<Uuid> = user.active_internal_squads.iter().map(|s| s.uuid).collect();
     let mut found: Vec<(&Tariff, u32)> = Vec::new();
     for tariff in tariffs {
@@ -216,7 +221,7 @@ pub(crate) fn match_tariff(user: &RemnaUser, tariffs: &[Tariff]) -> TariffMatch 
         if own != squads || own.is_empty() {
             continue;
         }
-        if tariff.external_squad.map(|s| s.0) != user.external_squad_uuid {
+        if tariff.external_squad.or(panel).map(|s| s.0) != user.external_squad_uuid {
             continue;
         }
         let limit = i64::try_from(tariff.traffic.remna_limit_bytes()).unwrap_or(i64::MAX);
@@ -253,11 +258,15 @@ enum Pull {
     Already,
     Relink(SubRef),
     Skip(&'static str, &'static str, String),
+    Foreign,
     Attach { client: i64, by: By },
     Create,
 }
 
-fn decide(user: &RemnaUser, found: &Lookups, index: &RemnaIndex) -> Pull {
+const FOREIGN: &str = "foreign_squad";
+const FOREIGN_TEXT: &str = "пользователь не из внешних сквадов этой панели";
+
+fn decide(user: &RemnaUser, found: &Lookups, index: &RemnaIndex, own: Option<&OwnSquads>) -> Pull {
     if let Some(sub) = found.by_user.get(&user.id.0)
         && sub
             .link()
@@ -318,6 +327,9 @@ fn decide(user: &RemnaUser, found: &Lookups, index: &RemnaIndex) -> Pull {
             client: *client,
             by: By::Marker,
         };
+    }
+    if own.is_some_and(|own| !own.owns(user)) {
+        return Pull::Foreign;
     }
     if let Some(client) = user.telegram_id.and_then(|tg| found.by_telegram.get(&tg)) {
         return Pull::Attach {
@@ -406,6 +418,8 @@ async fn load(services: &Services, pace: &Pace) -> ServiceResult<RemnaIndex> {
 pub(crate) async fn plan(services: &Services, pace: &Pace) -> ServiceResult<(Plan, Vec<NoteRow>)> {
     let index = load(services, pace).await?;
     let tariffs = tariffs(services).await?;
+    let own = OwnSquads::load(services).await?;
+    let panel = services.settings().shared_remna.external_squad;
     let offset = services.settings().remna_offset();
     let mut plan = Plan {
         direction: Direction::Pull,
@@ -420,7 +434,7 @@ pub(crate) async fn plan(services: &Services, pace: &Pace) -> ServiceResult<(Pla
         let found = lookups(&mut conn, chunk).await?;
         for user in chunk {
             plan.scanned += 1;
-            match decide(user, &found, &index) {
+            match decide(user, &found, &index, own.as_ref()) {
                 Pull::Already => plan.same += 1,
                 Pull::Relink(sub) => plan.relink.add(|| Example {
                     who: who(user),
@@ -430,8 +444,9 @@ pub(crate) async fn plan(services: &Services, pace: &Pace) -> ServiceResult<(Pla
                     notes.push(note(user, code, details.clone()));
                     plan.skip(code, title, Some(format!("{}: {details}", who(user))));
                 }
+                Pull::Foreign => plan.skip(FOREIGN, FOREIGN_TEXT, Some(who(user))),
                 Pull::Attach { client, by } => {
-                    let tariff = match_tariff(user, &tariffs);
+                    let tariff = match_tariff(user, &tariffs, panel);
                     count_tariff(&mut plan, &tariff);
                     *plan.matched_by.entry(by.key().into()).or_default() += 1;
                     let had = found.live.get(&client).copied().unwrap_or(0)
@@ -451,7 +466,7 @@ pub(crate) async fn plan(services: &Services, pace: &Pace) -> ServiceResult<(Pla
                     });
                 }
                 Pull::Create => {
-                    let tariff = match_tariff(user, &tariffs);
+                    let tariff = match_tariff(user, &tariffs, panel);
                     count_tariff(&mut plan, &tariff);
                     if user.telegram_id.is_none() && email_of(user).is_none() {
                         plan.no_contact += 1;
@@ -605,6 +620,8 @@ pub(crate) async fn apply(
         Err(err) => return Err(err),
     };
     let tariffs = tariffs(services).await?;
+    let own = OwnSquads::load(services).await?;
+    let panel = services.settings().shared_remna.external_squad;
     let mut pass = Progress {
         total: index.len() as u64,
         ..Progress::default()
@@ -618,7 +635,7 @@ pub(crate) async fn apply(
         let mut notes: Vec<NoteRow> = Vec::new();
         for user in chunk {
             pass.done += 1;
-            match decide(user, &found, &index) {
+            match decide(user, &found, &index, own.as_ref()) {
                 Pull::Already => pass.same += 1,
                 Pull::Relink(sub) => match bind(services, SubscriptionId(sub.id), user).await? {
                     None => {
@@ -645,8 +662,9 @@ pub(crate) async fn apply(
                         ..note(user, code, details)
                     });
                 }
+                Pull::Foreign => pass.skipped += 1,
                 Pull::Attach { client, .. } => {
-                    let tariff = match_tariff(user, &tariffs);
+                    let tariff = match_tariff(user, &tariffs, panel);
                     record(
                         services,
                         user,
@@ -659,7 +677,7 @@ pub(crate) async fn apply(
                     .await?;
                 }
                 Pull::Create => {
-                    let tariff = match_tariff(user, &tariffs);
+                    let tariff = match_tariff(user, &tariffs, panel);
                     record(
                         services,
                         user,

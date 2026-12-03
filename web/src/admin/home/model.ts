@@ -33,7 +33,7 @@ export type Dashboard = {
   support_waiting: number;
   webhooks?: Attention | null;
   decisions?: Decisions;
-  remna: { online_now: number; users_total: number; nodes_total: number; nodes_online: number; nodes: NodeBrief[] } | null;
+  remna: { online_now: number; shared?: boolean; users_total: number; nodes_total: number; nodes_online: number; nodes: NodeBrief[] } | null;
   remna_error: string | null;
   server?: ServerLoad | null;
   setup?: Setup;

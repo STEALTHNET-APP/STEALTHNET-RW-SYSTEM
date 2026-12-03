@@ -435,6 +435,8 @@ pub struct BulkUserFields {
     pub hwid_device_limit: Option<Option<i64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tag: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub external_squad_uuid: Option<Option<Uuid>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1488,6 +1490,19 @@ pub struct ExternalSquadInfo {
     pub members_count: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SquadSubscriptionSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_show_custom_remarks: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serve_json_at_base_subscription: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub randomize_hosts: Option<bool>,
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExternalSquad {
@@ -1497,12 +1512,37 @@ pub struct ExternalSquad {
     pub view_position: i64,
     #[serde(default, deserialize_with = "nullable")]
     pub info: ExternalSquadInfo,
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(default, deserialize_with = "lenient_option")]
+    pub subscription_settings: Option<SquadSubscriptionSettings>,
+    #[serde(default, deserialize_with = "lenient_option")]
     pub hwid_settings: Option<HwidSettings>,
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(default, deserialize_with = "lenient_option")]
     pub custom_remarks: Option<CustomRemarks>,
     #[serde(default, deserialize_with = "nullable")]
     pub subpage_config_uuid: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateExternalSquadRequest {
+    pub uuid: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subscription_settings: Option<SquadSubscriptionSettings>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hwid_settings: Option<Option<HwidSettings>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_remarks: Option<Option<CustomRemarks>>,
+}
+
+impl UpdateExternalSquadRequest {
+    pub const fn new(uuid: Uuid) -> Self {
+        UpdateExternalSquadRequest {
+            uuid,
+            subscription_settings: None,
+            hwid_settings: None,
+            custom_remarks: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1921,6 +1961,17 @@ where
     T: Default + Deserialize<'de>,
 {
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+fn lenient_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value
+        .filter(|v| !v.is_null())
+        .and_then(|v| serde_json::from_value(v).ok()))
 }
 
 fn lenient_datetime<'de, D: Deserializer<'de>>(

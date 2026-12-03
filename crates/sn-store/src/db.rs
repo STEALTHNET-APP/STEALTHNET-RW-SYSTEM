@@ -63,6 +63,7 @@ pub enum LockSpace {
     Documents = 8,
     SiteSignup = 9,
     Referrals = 10,
+    RemnaShared = 11,
 }
 
 impl LockSpace {

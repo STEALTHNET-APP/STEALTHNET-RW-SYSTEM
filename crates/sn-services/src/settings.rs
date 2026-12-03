@@ -39,7 +39,8 @@ use sn_payments::{
 use sn_remnawave::client::{normalize_api_key, normalize_cookie};
 use sn_remnawave::{
     CustomRemarks, HwidSettings, RemnaError, RemnaResult, RemnawaveApi, RemnawaveClient,
-    SubscriptionSettings, UpdateSubscriptionSettingsRequest,
+    SquadSubscriptionSettings, SubscriptionSettings, UpdateExternalSquadRequest,
+    UpdateSubscriptionSettingsRequest,
 };
 use sn_store::{Db, ModuleStateRow, SecretBox};
 use std::collections::HashMap;
@@ -206,6 +207,11 @@ pub async fn load_core(db: &mut impl Db) -> ServiceResult<CoreSettings> {
             keys::MAINTENANCE => {
                 if let Some(v) = parse::<Maintenance>(&key, value) {
                     settings.maintenance = v;
+                }
+            }
+            keys::REMNA_SHARED => {
+                if let Some(v) = parse::<sn_domain::settings::SharedRemna>(&key, value) {
+                    settings.shared_remna = v;
                 }
             }
             _ => {}
@@ -1098,6 +1104,15 @@ pub(crate) fn checked_trial(
     })
 }
 
+fn shared_squad_gone(squad: sn_domain::ids::SquadId) -> ServiceError {
+    ServiceError::rejected(
+        crate::remna_shared::SQUAD_GONE,
+        format!(
+            "Внешнего сквада панели {squad} нет в Remnawave. Выберите сквад заново в блоке «Общая Remnawave»"
+        ),
+    )
+}
+
 fn field_error(field: &str, reason: &str) -> ServiceError {
     ServiceError::rejected(
         "settings.invalid_field",
@@ -1566,6 +1581,23 @@ pub struct SubscriptionSettingsUpdate {
     pub show_custom_remarks: Option<bool>,
     #[serde(default)]
     pub custom_remarks: Option<CustomRemarks>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SubscriptionSettingsView {
+    #[serde(flatten)]
+    pub settings: SubscriptionSettings,
+    pub squad: Option<SquadScope>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SquadScope {
+    pub uuid: sn_domain::ids::SquadId,
+    pub name: String,
+    pub own_hwid: bool,
+    pub own_remarks: bool,
+    pub own_show_remarks: bool,
 }
 
 fn validate_remarks(remarks: &CustomRemarks) -> ServiceResult<()> {
@@ -2948,15 +2980,53 @@ impl<'a> SettingsOps<'a> {
         }
     }
 
-    pub async fn subscription_settings(&self) -> ServiceResult<SubscriptionSettings> {
-        Ok(self.services.remna()?.subscription_settings().await?)
+    pub async fn subscription_settings(&self) -> ServiceResult<SubscriptionSettingsView> {
+        let remna = self.services.remna()?;
+        let mut settings = remna.subscription_settings().await?;
+        let Some(squad_id) = self.services.settings().shared_remna.external_squad else {
+            return Ok(SubscriptionSettingsView {
+                settings,
+                squad: None,
+            });
+        };
+        let known = remna.external_squads().await?;
+        let Some(squad) = known
+            .external_squads
+            .into_iter()
+            .find(|s| s.uuid == squad_id.0)
+        else {
+            return Err(shared_squad_gone(squad_id));
+        };
+        let show = squad
+            .subscription_settings
+            .and_then(|s| s.is_show_custom_remarks);
+        let scope = SquadScope {
+            uuid: squad_id,
+            name: squad.name,
+            own_hwid: squad.hwid_settings.is_some(),
+            own_remarks: squad.custom_remarks.is_some(),
+            own_show_remarks: show.is_some(),
+        };
+        if let Some(hwid) = squad.hwid_settings {
+            settings.hwid_settings = Some(hwid);
+        }
+        if let Some(remarks) = squad.custom_remarks {
+            settings.custom_remarks = remarks;
+        }
+        if let Some(show) = show {
+            settings.is_show_custom_remarks = show;
+        }
+        Ok(SubscriptionSettingsView {
+            settings,
+            squad: Some(scope),
+        })
     }
 
     pub async fn update_subscription_settings(
         &self,
         update: &SubscriptionSettingsUpdate,
         admin: AdminId,
-    ) -> ServiceResult<SubscriptionSettings> {
+    ) -> ServiceResult<SubscriptionSettingsView> {
         let remna = self.services.remna()?;
         if let Some(hwid) = &update.hwid {
             if !(0..=100).contains(&hwid.fallback_device_limit) {
@@ -2973,15 +3043,43 @@ impl<'a> SettingsOps<'a> {
         if let Some(remarks) = &update.custom_remarks {
             validate_remarks(remarks)?;
         }
-        let current = remna.subscription_settings().await?;
-        let updated = remna
-            .update_subscription_settings(&UpdateSubscriptionSettingsRequest {
-                uuid: current.uuid,
-                is_show_custom_remarks: update.show_custom_remarks,
-                custom_remarks: update.custom_remarks.clone(),
-                hwid_settings: update.hwid.clone(),
-            })
-            .await?;
+        let squad = self.services.settings().shared_remna.external_squad;
+        let updated = match squad {
+            Some(squad) => {
+                let gone = |err: RemnaError| -> ServiceError {
+                    if err.is_not_found() {
+                        shared_squad_gone(squad)
+                    } else {
+                        err.into()
+                    }
+                };
+                let mut request = UpdateExternalSquadRequest::new(squad.0);
+                request.hwid_settings = update.hwid.clone().map(Some);
+                request.custom_remarks = update.custom_remarks.clone().map(Some);
+                if let Some(show) = update.show_custom_remarks {
+                    let current = remna.external_squad(squad.0).await.map_err(gone)?;
+                    request.subscription_settings = Some(SquadSubscriptionSettings {
+                        is_show_custom_remarks: Some(show),
+                        ..current.subscription_settings.unwrap_or_default()
+                    });
+                }
+                remna.update_external_squad(&request).await.map_err(gone)?;
+                None
+            }
+            None => {
+                let current = remna.subscription_settings().await?;
+                Some(
+                    remna
+                        .update_subscription_settings(&UpdateSubscriptionSettingsRequest {
+                            uuid: current.uuid,
+                            is_show_custom_remarks: update.show_custom_remarks,
+                            custom_remarks: update.custom_remarks.clone(),
+                            hwid_settings: update.hwid.clone(),
+                        })
+                        .await?,
+                )
+            }
+        };
         let mut conn = self.services.store().conn().await?;
         conn.audit()
             .record(&Actor::Admin(admin).audit(
@@ -2992,10 +3090,18 @@ impl<'a> SettingsOps<'a> {
                     "hwid": update.hwid.is_some(),
                     "remarks": update.custom_remarks.is_some(),
                     "show_remarks": update.show_custom_remarks,
+                    "squad": squad,
                 }),
             ))
             .await?;
-        Ok(updated)
+        drop(conn);
+        match updated {
+            Some(settings) => Ok(SubscriptionSettingsView {
+                settings,
+                squad: None,
+            }),
+            None => self.subscription_settings().await,
+        }
     }
 
     pub async fn bot(&self) -> ServiceResult<BotSettingsView> {

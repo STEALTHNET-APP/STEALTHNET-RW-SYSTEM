@@ -631,6 +631,166 @@ pub struct CoreSettings {
     pub bot_flood: FloodSettings,
     #[serde(default)]
     pub maintenance: crate::maintenance::Maintenance,
+    #[serde(default)]
+    pub shared_remna: SharedRemna,
+}
+
+pub const LINK_DOMAIN_MAX: usize = 200;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedRemna {
+    #[serde(default)]
+    pub external_squad: Option<SquadId>,
+    #[serde(default)]
+    pub link_domain: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub former: Vec<SquadId>,
+}
+
+pub const FORMER_SQUADS_MAX: usize = 10;
+
+impl SharedRemna {
+    pub const fn shared(&self) -> bool {
+        self.external_squad.is_some()
+    }
+
+    pub fn same_choice(&self, other: &SharedRemna) -> bool {
+        self.external_squad == other.external_squad && self.link_domain == other.link_domain
+    }
+
+    pub fn switched(&self, squad: Option<SquadId>, link_domain: Option<String>) -> SharedRemna {
+        let mut former = self.former.clone();
+        if let Some(old) = self.external_squad
+            && squad != Some(old)
+            && !former.contains(&old)
+        {
+            former.push(old);
+        }
+        former.retain(|s| Some(*s) != squad);
+        if former.len() > FORMER_SQUADS_MAX {
+            let extra = former.len() - FORMER_SQUADS_MAX;
+            former.drain(..extra);
+        }
+        SharedRemna {
+            external_squad: squad,
+            link_domain,
+            former,
+        }
+    }
+
+    pub fn squad_for(&self, tariff_squad: Option<SquadId>) -> Option<SquadId> {
+        tariff_squad.or(self.external_squad)
+    }
+
+    pub fn client_link(&self, remna_url: &str, short_uuid: &str) -> String {
+        let Some(domain) = self.link_domain.as_deref().filter(|d| !d.is_empty()) else {
+            return remna_url.to_string();
+        };
+        if remna_url.trim().is_empty() {
+            return remna_url.to_string();
+        }
+        let short = Some(short_uuid.trim())
+            .filter(|s| !s.is_empty())
+            .or_else(|| short_from_url(remna_url));
+        match short {
+            Some(short) => format!("https://{domain}/{short}"),
+            None => remna_url.to_string(),
+        }
+    }
+}
+
+fn short_from_url(url: &str) -> Option<&str> {
+    let path = url.split(['?', '#']).next()?;
+    let (_, rest) = path.split_once("://")?;
+    let (_, path) = rest.split_once('/')?;
+    path.trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .filter(|s| !s.is_empty())
+}
+
+fn host_ok(name: &str) -> bool {
+    let labels: Vec<&str> = name.split('.').collect();
+    name.len() <= 253
+        && labels.len() >= 2
+        && labels.iter().all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
+        && labels
+            .last()
+            .is_some_and(|tld| tld.chars().any(|c| c.is_ascii_alphabetic()))
+}
+
+fn segment_ok(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment != "."
+        && segment != ".."
+        && segment
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '~'))
+}
+
+pub fn link_domain(raw: &str) -> Result<Option<String>, String> {
+    let value = raw.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let lower = value.to_ascii_lowercase();
+    let rest = if lower.starts_with("https://") {
+        &value["https://".len()..]
+    } else if lower.starts_with("http://") {
+        return Err("Remnawave отдаёт подписку только по https: укажите домен без http://".into());
+    } else if value.contains("://") {
+        return Err("Укажите домен, например sub2.example.com".into());
+    } else {
+        value
+    };
+    let rest = rest.trim_end_matches('/');
+    if rest.chars().count() > LINK_DOMAIN_MAX {
+        return Err(format!("Адрес длиннее {LINK_DOMAIN_MAX} символов"));
+    }
+    let (host, path) = match rest.split_once('/') {
+        Some((host, path)) => (host, Some(path)),
+        None => (rest, None),
+    };
+    let (name, port) = match host.rsplit_once(':') {
+        Some((name, port)) => (name, Some(port)),
+        None => (host, None),
+    };
+    let name = name.to_ascii_lowercase();
+    if !host_ok(&name) {
+        return Err(
+            "Укажите домен, например sub2.example.com: латинские буквы, цифры, точки и дефисы"
+                .into(),
+        );
+    }
+    let port = match port {
+        None => None,
+        Some(port) => match port.parse::<u16>() {
+            Ok(number) if number > 0 && port.chars().all(|c| c.is_ascii_digit()) => Some(number),
+            _ => return Err("Порт после двоеточия — число от 1 до 65535".into()),
+        },
+    };
+    if let Some(path) = path
+        && !path.split('/').all(segment_ok)
+    {
+        return Err(
+            "В пути после домена допустимы только латинские буквы, цифры и знаки - . _ ~".into(),
+        );
+    }
+    let mut out = name;
+    if let Some(port) = port {
+        out.push_str(&format!(":{port}"));
+    }
+    if let Some(path) = path {
+        out.push('/');
+        out.push_str(path);
+    }
+    Ok(Some(out))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -847,6 +1007,7 @@ impl Default for CoreSettings {
             bot_updates: BotDelivery::default(),
             bot_flood: FloodSettings::default(),
             maintenance: crate::maintenance::Maintenance::default(),
+            shared_remna: SharedRemna::default(),
         }
     }
 }
@@ -917,6 +1078,7 @@ pub mod keys {
     pub const REMNA_GUARD: &str = "remnawave.guard";
     pub const REMNA_UTC_OFFSET: &str = "remnawave.utc_offset_minutes";
     pub const REMNA_USERNAME_TEMPLATE: &str = "remnawave.username_template";
+    pub const REMNA_SHARED: &str = "remnawave.shared";
     pub const AUTORENEW: &str = "billing.autorenew";
     pub const TRIAL: &str = "billing.trial";
     pub const TOPUP: &str = "billing.topup";
@@ -1249,5 +1411,108 @@ mod tests {
             1
         );
         assert_eq!(order.usd[0], providers::CRYPTOPAY);
+    }
+
+    #[test]
+    fn домен_ссылки_приводится_к_виду_remnawave() {
+        let ok = |raw: &str| link_domain(raw).unwrap();
+        assert_eq!(ok(""), None);
+        assert_eq!(ok("   "), None);
+        assert_eq!(ok("Sub2.Example.com"), Some("sub2.example.com".into()));
+        assert_eq!(
+            ok("https://sub2.example.com/"),
+            Some("sub2.example.com".into())
+        );
+        assert_eq!(
+            ok("HTTPS://sub2.example.com/sub/"),
+            Some("sub2.example.com/sub".into())
+        );
+        assert_eq!(
+            ok("sub2.example.com:8443/a-b/c_d"),
+            Some("sub2.example.com:8443/a-b/c_d".into())
+        );
+        for bad in [
+            "http://sub2.example.com",
+            "ftp://sub2.example.com",
+            "localhost",
+            "203.0.113.7",
+            "sub2.example.com:0",
+            "sub2.example.com:99999",
+            "sub2.example.com:абв",
+            "-sub.example.com",
+            "sub..example.com",
+            "sub2.example.com/a?b=1",
+            "sub2.example.com/a#b",
+            "sub2.example.com//a",
+            "sub2.example.com/../a",
+            "user@sub2.example.com",
+            "пример.рф",
+        ] {
+            assert!(link_domain(bad).is_err(), "{bad}");
+        }
+        assert!(link_domain(&format!("{}.com", "a".repeat(LINK_DOMAIN_MAX))).is_err());
+    }
+
+    #[test]
+    fn своя_ссылка_строится_из_короткого_номера() {
+        let off = SharedRemna::default();
+        let url = "https://sub.example.com/sub/AbC123";
+        assert_eq!(off.client_link(url, "AbC123"), url);
+        let on = SharedRemna {
+            link_domain: Some("sub2.example.com/p".into()),
+            ..SharedRemna::default()
+        };
+        assert_eq!(
+            on.client_link(url, "AbC123"),
+            "https://sub2.example.com/p/AbC123"
+        );
+        assert_eq!(on.client_link(url, ""), "https://sub2.example.com/p/AbC123");
+        assert_eq!(on.client_link("", "AbC123"), "");
+        assert_eq!(
+            on.client_link("https://sub.example.com", ""),
+            "https://sub.example.com"
+        );
+    }
+
+    #[test]
+    fn сквад_тарифа_важнее_сквада_панели() {
+        let panel = SquadId(uuid::Uuid::from_u128(1));
+        let tariff = SquadId(uuid::Uuid::from_u128(2));
+        let off = SharedRemna::default();
+        assert_eq!(off.squad_for(None), None);
+        assert_eq!(off.squad_for(Some(tariff)), Some(tariff));
+        assert!(!off.shared());
+        let on = SharedRemna {
+            external_squad: Some(panel),
+            ..SharedRemna::default()
+        };
+        assert!(on.shared());
+        assert_eq!(on.squad_for(None), Some(panel));
+        assert_eq!(on.squad_for(Some(tariff)), Some(tariff));
+    }
+
+    #[test]
+    fn прежние_сквады_панели_запоминаются() {
+        let first = SquadId(uuid::Uuid::from_u128(1));
+        let second = SquadId(uuid::Uuid::from_u128(2));
+        let start = SharedRemna::default().switched(Some(first), None);
+        assert!(start.former.is_empty());
+        let moved = start.switched(Some(second), Some("sub2.example.com".into()));
+        assert_eq!(moved.former, vec![first]);
+        assert!(!moved.same_choice(&start));
+        let back = moved.switched(Some(first), None);
+        assert_eq!(back.former, vec![second]);
+        let off = back.switched(None, None);
+        assert_eq!(off.former, vec![second, first]);
+        assert!(off.switched(None, None).same_choice(&off));
+        let mut many = SharedRemna::default();
+        for n in 0..(FORMER_SQUADS_MAX as u128 + 5) {
+            many = many.switched(Some(SquadId(uuid::Uuid::from_u128(100 + n))), None);
+        }
+        assert_eq!(many.former.len(), FORMER_SQUADS_MAX);
+        assert!(!many.former.contains(&many.external_squad.unwrap()));
+        let parsed: SharedRemna =
+            serde_json::from_str(r#"{"external_squad":null,"link_domain":null}"#).unwrap();
+        assert!(parsed.former.is_empty());
     }
 }

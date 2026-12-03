@@ -29,6 +29,7 @@ import {
   termText,
   trafficText,
   type Applied,
+  type ExternalSquads,
   type Category,
   type Channels,
   type BoundTerm,
@@ -81,6 +82,7 @@ export function Tariffs() {
   const [view, setView] = useState<View | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [squads, setSquads] = useState<Squad[] | null>(null);
+  const [external, setExternal] = useState<ExternalSquads | null>(null);
   const [category, setCategory] = useState<number | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saved, setSaved] = useState<{ id: number; text: string } | null>(null);
@@ -128,6 +130,9 @@ export function Tariffs() {
       api<Squad[]>('/api/admin/tariffs/squads')
         .then(setSquads)
         .catch(() => setSquads([]));
+      api<ExternalSquads>('/api/admin/tariffs/external-squads')
+        .then(setExternal)
+        .catch(() => setExternal(null));
     }
     if (settingsOk) {
       if (!remnaOff) {
@@ -306,7 +311,7 @@ export function Tariffs() {
         await api(`/api/admin/tariffs/${id}/channels`, { method: 'PUT', body: c });
       }
       let text = 'Сохранено.';
-      if (applied && (applied.squads || applied.traffic || applied.devices)) {
+      if (applied && (applied.squads || applied.traffic || applied.devices || applied.external)) {
         if (applied.users === 0) {
           text = 'Сохранено. Текущих подписчиков на тарифе нет';
         } else if (applied.failed > 0) {
@@ -410,6 +415,7 @@ export function Tariffs() {
             draft={draft}
             currency={currency}
             squads={squads}
+            external={external}
             hwidOff={hwidOff}
             busy={busy}
             error={formError}
@@ -538,6 +544,7 @@ export function Tariffs() {
                 draft={draft}
                 currency={currency}
                 squads={squads}
+                external={external}
                 hwidOff={hwidOff}
                 busy={busy}
                 error={formError}
@@ -641,6 +648,7 @@ type FormProps = {
   draft: Draft;
   currency: 'USD' | 'RUB';
   squads: Squad[] | null;
+  external: ExternalSquads | null;
   hwidOff: boolean;
   busy: boolean;
   error: string | null;
@@ -651,7 +659,7 @@ type FormProps = {
   onDelete: (() => void) | null;
 };
 
-function TariffForm({ draft, currency, squads, hwidOff, busy, error, renewals, onEdit, onSave, onCancel, onDelete }: FormProps) {
+function TariffForm({ draft, currency, squads, external, hwidOff, busy, error, renewals, onEdit, onSave, onCancel, onDelete }: FormProps) {
   const ids = useId();
   const sym = currency === 'RUB' ? '₽' : '$';
   const base = draft.periods.find((p) => Number(p.days) === 30);
@@ -1044,6 +1052,39 @@ function TariffForm({ draft, currency, squads, hwidOff, busy, error, renewals, o
         </div>
         {draft.squads.length === 1 ? <span className="cap">Нужен хотя бы один сквад, последний снять нельзя.</span> : null}
       </div>
+
+      {external?.panel ? (
+        <div className="tf-block">
+          <div className="tf-col" style={{ gap: 2 }}>
+            <label htmlFor={`${ids}-ext`} className="tf-bt">
+              Внешний сквад
+            </label>
+            <span className="muted">Remnawave общая с другой панелью: подписки тарифа получат этот сквад при выдаче и продлении</span>
+          </div>
+          <select
+            id={`${ids}-ext`}
+            className="field"
+            value={draft.external_squad ?? ''}
+            style={{ maxWidth: 380 }}
+            aria-describedby={`${ids}-ext-d`}
+            disabled={busy}
+            onChange={(e) => onEdit({ external_squad: e.target.value || null })}
+          >
+            <option value="">Как у панели — «{external.squads.find((s) => s.uuid === external.panel)?.name ?? `${external.panel.slice(0, 8)}…`}»</option>
+            {external.squads.map((s) => (
+              <option key={s.uuid} value={s.uuid}>
+                {s.name}
+              </option>
+            ))}
+            {draft.external_squad && !external.squads.some((s) => s.uuid === draft.external_squad) ? (
+              <option value={draft.external_squad}>{draft.external_squad.slice(0, 8)}… — нет в Remnawave</option>
+            ) : null}
+          </select>
+          <span id={`${ids}-ext-d`} className="cap">
+            Выбирайте только сквады этой панели: пользователей из них панель считает своими
+          </span>
+        </div>
+      ) : null}
 
       <fieldset className="tf-fieldset">
         <legend className="tf-bt">Где показывать</legend>

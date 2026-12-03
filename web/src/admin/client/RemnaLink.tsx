@@ -37,6 +37,7 @@ type Candidate = {
   terms: Terms;
   holder: Holder | null;
   tariff?: TariffPick;
+  foreign?: boolean;
 };
 
 type Search = { panel?: Terms; users: Candidate[] };
@@ -392,6 +393,17 @@ function RemnaDialog({ target, lead, phone, onClose, onDone }: DialogProps) {
                       </a>
                     )}
                   </span>
+                </li>
+              );
+            }
+            if (user.foreign) {
+              return (
+                <li key={user.id} className="rlink-item">
+                  <span className="rlink-name">
+                    {user.username} <span className="muted">№{user.id}</span>
+                  </span>
+                  <span className="cap">{meta}</span>
+                  <span className="warn-line">Во внешнем скваде другой панели, привязать нельзя</span>
                 </li>
               );
             }

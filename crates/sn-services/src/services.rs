@@ -697,6 +697,10 @@ impl Services {
         crate::remna_link::RemnaLinks::new(self)
     }
 
+    pub fn remna_shared(&self) -> crate::remna_shared::RemnaShared<'_> {
+        crate::remna_shared::RemnaShared::new(self)
+    }
+
     pub fn node_watch(&self) -> crate::node_watch::NodeWatch<'_> {
         crate::node_watch::NodeWatch::new(self)
     }

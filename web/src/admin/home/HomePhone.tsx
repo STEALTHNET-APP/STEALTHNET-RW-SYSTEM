@@ -199,7 +199,7 @@ export function HomePhone() {
           ) : null}
           {online !== null ? (
             <div>
-              <dt>Онлайн</dt>
+              <dt>{dashboard?.remna?.shared ? 'Онлайн в Remnawave' : 'Онлайн'}</dt>
               <dd className="num">{groupDigits(online)}</dd>
             </div>
           ) : null}

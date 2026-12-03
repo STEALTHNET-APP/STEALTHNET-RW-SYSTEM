@@ -1,4 +1,5 @@
 use crate::error::{ServiceError, ServiceResult};
+use crate::remna_shared::OwnSquads;
 use crate::remna_transfer::snapshot;
 use crate::services::Services;
 use chrono::{DateTime, Duration, Utc};
@@ -8,7 +9,9 @@ use sn_domain::events::DomainEvent;
 use sn_domain::ids::{RemnaUserId, SubscriptionId};
 use sn_domain::jobs::JobPayload;
 use sn_domain::subscription::{RemnaLink, RemnaMirror, Subscription, remna_description};
-use sn_remnawave::webhook::{RemnaEvent, WebhookError, events, scopes, verify_and_parse};
+use sn_remnawave::webhook::{
+    ParsedWebhook, RemnaEvent, WebhookError, events, scopes, verify_and_parse,
+};
 use sn_remnawave::{RemnaError, RemnaUser};
 use sn_store::{Db, NewRemnaEvent, RemnaEventRecord, Tx};
 use std::collections::HashSet;
@@ -23,6 +26,7 @@ pub const RECONCILE_PARALLEL: usize = 6;
 pub enum RemnaWebhookResult {
     Accepted { event_id: i64 },
     Duplicate,
+    Foreign,
     NotConfigured,
     BadSignature,
     Malformed { reason: String },
@@ -203,6 +207,11 @@ impl<'a> RemnaSync<'a> {
                 });
             }
         };
+        if let Some(own) = OwnSquads::load(self.services).await?
+            && self.foreign_event(&own, &parsed).await?
+        {
+            return Ok(RemnaWebhookResult::Foreign);
+        }
         let subject = parsed.subject();
         let mut tx = self.services.store().begin().await?;
         if !crate::node_watch::accept_webhook(&mut tx, &parsed, self.services.now()).await? {
@@ -235,6 +244,29 @@ impl<'a> RemnaSync<'a> {
             tracing::warn!(remna_user = user.id.0, error = %err, "снимок пользователя Remnawave не сохранён");
         }
         Ok(RemnaWebhookResult::Accepted { event_id })
+    }
+
+    async fn foreign_event(&self, own: &OwnSquads, parsed: &ParsedWebhook) -> ServiceResult<bool> {
+        let Some(("user", id)) = parsed.subject() else {
+            return Ok(false);
+        };
+        let Ok(id) = id.parse::<i64>() else {
+            return Ok(false);
+        };
+        let squad = match &parsed.payload {
+            RemnaEvent::User { user, .. } => Some(user.external_squad_uuid),
+            RemnaEvent::UserHwid(data) => Some(data.user.external_squad_uuid),
+            _ => None,
+        };
+        if squad.is_some_and(|squad| own.holds(squad)) {
+            return Ok(false);
+        }
+        let mut conn = self.services.store().conn().await?;
+        Ok(conn
+            .subscriptions()
+            .by_remna_user(RemnaUserId(id))
+            .await?
+            .is_none())
     }
 
     pub async fn process_event(&self, event_id: i64) -> ServiceResult<()> {
@@ -944,6 +976,115 @@ mod tests {
                 .refresh_user(RemnaUserId(99))
                 .await
                 .is_ok_and(|found| found)
+        );
+        env.finish().await;
+    }
+
+    async fn verdict(env: &Env, body: &[u8]) -> RemnaWebhookResult {
+        env.services.set_remna_webhook_secret(Some(SECRET.into()));
+        env.services
+            .remna_sync()
+            .accept_webhook(Some(&sign(SECRET, body)), body)
+            .await
+            .unwrap()
+    }
+
+    async fn share(env: &Env, squad: uuid::Uuid) {
+        {
+            let mut conn = env.db.store.conn().await.unwrap();
+            conn.settings()
+                .set_as(
+                    sn_domain::settings::keys::REMNA_SHARED,
+                    &sn_domain::settings::SharedRemna {
+                        external_squad: Some(sn_domain::ids::SquadId(squad)),
+                        ..Default::default()
+                    },
+                    None,
+                )
+                .await
+                .unwrap();
+        }
+        env.services.reload().await.unwrap();
+        let api: std::sync::Arc<dyn RemnawaveApi> = env.fake.clone();
+        env.services.set_remna(Some(api));
+    }
+
+    #[tokio::test]
+    async fn с_общей_remnawave_события_чужих_пользователей_не_принимаются() {
+        let Some(env) = env().await else { return };
+        let ours = uuid::Uuid::from_u128(0xe1);
+        let theirs = uuid::Uuid::from_u128(0xe2);
+        let client = env.client().await;
+        let mut moved = sample_user(1, "sn_moved");
+        moved.external_squad_uuid = Some(theirs);
+        let linked = env.linked(client.id, moved.clone()).await;
+        let mut own = sample_user(2, "sn_own");
+        own.external_squad_uuid = Some(ours);
+        env.fake.insert_user(own.clone());
+        let mut stranger = sample_user(3, "b_stranger");
+        stranger.external_squad_uuid = Some(theirs);
+        env.fake.insert_user(stranger.clone());
+        let manual = sample_user(4, "manual");
+        env.fake.insert_user(manual.clone());
+
+        let before = user_webhook(events::USER_MODIFIED, &stranger, Utc::now());
+        assert!(matches!(
+            verdict(&env, &before).await,
+            RemnaWebhookResult::Accepted { .. }
+        ));
+
+        share(&env, ours).await;
+        let events_before = {
+            let mut conn = env.db.store.conn().await.unwrap();
+            conn.remna_events().feed(None, 100).await.unwrap().len()
+        };
+        let at = Utc::now() + Duration::seconds(1);
+        for user in [&stranger, &manual] {
+            let body = user_webhook(events::USER_MODIFIED, user, at);
+            assert_eq!(verdict(&env, &body).await, RemnaWebhookResult::Foreign);
+        }
+        let device = sample_device(RemnaUserId(3), "hw-b", Utc::now());
+        let hwid = webhook_body(
+            scopes::USER_HWID_DEVICES,
+            events::HWID_ADDED,
+            at,
+            serde_json::json!({"user": stranger, "hwidUserDevice": device}),
+        );
+        assert_eq!(verdict(&env, &hwid).await, RemnaWebhookResult::Foreign);
+        {
+            let mut conn = env.db.store.conn().await.unwrap();
+            assert_eq!(
+                conn.remna_events().feed(None, 100).await.unwrap().len(),
+                events_before
+            );
+        }
+
+        for user in [&own, &moved] {
+            let body = user_webhook(events::USER_MODIFIED, user, at);
+            assert!(matches!(
+                verdict(&env, &body).await,
+                RemnaWebhookResult::Accepted { .. }
+            ));
+        }
+        let node = webhook_body(
+            scopes::NODE,
+            events::NODE_CONNECTION_LOST,
+            at,
+            serde_json::json!({"uuid": "00000000-0000-4000-8000-000000000002", "name": "NL-2",
+                               "address": "198.51.100.22", "isConnected": false, "isDisabled": false}),
+        );
+        assert!(matches!(
+            verdict(&env, &node).await,
+            RemnaWebhookResult::Accepted { .. }
+        ));
+
+        let mut disabled = moved.clone();
+        disabled.status = UserStatus::Disabled;
+        disabled.updated_at = Utc::now() + Duration::seconds(5);
+        deliver(&env, &user_webhook(events::USER_DISABLED, &disabled, at)).await;
+        assert_eq!(
+            env.subscription(linked.id).await.mirror.status,
+            Some(SubscriptionStatus::Disabled)
         );
         env.finish().await;
     }

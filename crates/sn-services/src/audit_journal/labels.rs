@@ -850,6 +850,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Settings,
     ),
     a(
+        "settings.remnawave_shared",
+        "Изменены сквад панели и домен ссылки в общей Remnawave",
+        Area::Settings,
+    ),
+    a(
         "settings.username_template",
         "Изменён шаблон имени пользователя в Remnawave",
         Area::Settings,
@@ -1195,6 +1200,16 @@ pub const ACTIONS: &[ActionLabel] = &[
     a(
         "remna.transfer.notified",
         "Клиентам отправлены новые ссылки подписки",
+        Area::Sync,
+    ),
+    a(
+        "remna.squad_move.started",
+        "Начат перевод подписок во внешний сквад",
+        Area::Sync,
+    ),
+    a(
+        "remna.squad_move.finished",
+        "Перевод подписок во внешний сквад закончен",
         Area::Sync,
     ),
 ];

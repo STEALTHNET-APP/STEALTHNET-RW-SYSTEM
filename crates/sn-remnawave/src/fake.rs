@@ -106,6 +106,16 @@ impl State {
             .collect()
     }
 
+    fn counted(&self, squad: &ExternalSquad) -> ExternalSquad {
+        let mut squad = squad.clone();
+        squad.info.members_count = self
+            .users
+            .values()
+            .filter(|u| u.external_squad_uuid == Some(squad.uuid))
+            .count() as i64;
+        squad
+    }
+
     fn history(&self) -> InfraBillingHistory {
         InfraBillingHistory {
             records: self.history.clone(),
@@ -943,6 +953,9 @@ impl RemnawaveApi for FakeRemnawave {
                     if let Some(v) = &request.fields.tag {
                         user.tag = v.clone();
                     }
+                    if let Some(v) = request.fields.external_squad_uuid {
+                        user.external_squad_uuid = v;
+                    }
                 }
             }
             Ok(())
@@ -1489,10 +1502,50 @@ impl RemnawaveApi for FakeRemnawave {
 
     async fn external_squads(&self) -> RemnaResult<ExternalSquads> {
         self.run("external_squads", Value::Null, |state| {
+            let squads: Vec<ExternalSquad> = state
+                .external_squads
+                .iter()
+                .map(|squad| state.counted(squad))
+                .collect();
             Ok(ExternalSquads {
-                total: state.external_squads.len() as i64,
-                external_squads: state.external_squads.clone(),
+                total: squads.len() as i64,
+                external_squads: squads,
             })
+        })
+    }
+
+    async fn external_squad(&self, uuid: Uuid) -> RemnaResult<ExternalSquad> {
+        self.run("external_squad", json!({ "uuid": uuid }), |state| {
+            state
+                .external_squads
+                .iter()
+                .find(|s| s.uuid == uuid)
+                .map(|squad| state.counted(squad))
+                .ok_or_else(|| not_found("External squad"))
+        })
+    }
+
+    async fn update_external_squad(
+        &self,
+        request: &UpdateExternalSquadRequest,
+    ) -> RemnaResult<ExternalSquad> {
+        self.run("update_external_squad", args(request), |state| {
+            let squad = state
+                .external_squads
+                .iter_mut()
+                .find(|s| s.uuid == request.uuid)
+                .ok_or_else(|| not_found("External squad"))?;
+            if let Some(settings) = &request.subscription_settings {
+                squad.subscription_settings = Some(settings.clone());
+            }
+            if let Some(hwid) = &request.hwid_settings {
+                squad.hwid_settings = hwid.clone();
+            }
+            if let Some(remarks) = &request.custom_remarks {
+                squad.custom_remarks = remarks.clone();
+            }
+            let squad = squad.clone();
+            Ok(state.counted(&squad))
         })
     }
 

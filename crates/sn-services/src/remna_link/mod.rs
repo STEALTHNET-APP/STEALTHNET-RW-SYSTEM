@@ -1,5 +1,6 @@
 use crate::Actor;
 use crate::error::{ServiceError, ServiceResult};
+use crate::remna_shared::OwnSquads;
 use crate::remna_sync::same_user;
 use crate::remna_transfer::{TariffMatch, match_tariff, snapshot, tariffs};
 use crate::services::Services;
@@ -31,6 +32,7 @@ pub const USER_CHANGED: &str = "remna_link.user_changed";
 pub const CHANGED: &str = "remna_link.changed";
 pub const QUERY: &str = "remna_link.query";
 pub const SINGLE: &str = "remna_link.single";
+pub const FOREIGN: &str = "remna_link.foreign";
 
 const FOUND_LIMIT: u32 = 20;
 const QUERY_MAX: usize = 200;
@@ -113,6 +115,7 @@ pub struct Candidate {
     pub holder: Option<Holder>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tariff: Option<TariffPick>,
+    pub foreign: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -218,10 +221,12 @@ fn candidate(
     found_by: Vec<FoundBy>,
     holder: Option<Holder>,
     tariff: Option<TariffPick>,
+    own: Option<&OwnSquads>,
 ) -> Candidate {
     Candidate {
         holder,
         tariff,
+        foreign: own.is_some_and(|own| own.foreign(&user)),
         terms: user_terms(&user),
         id: user.id,
         username: user.username,
@@ -589,6 +594,18 @@ impl<'a> RemnaLinks<'a> {
                 ),
             ));
         }
+        if OwnSquads::load(self.services)
+            .await?
+            .is_some_and(|own| own.foreign(&user))
+        {
+            return Err(ServiceError::rejected(
+                FOREIGN,
+                format!(
+                    "Пользователь {} в Remnawave во внешнем скваде другой панели. Привязать можно пользователя без внешнего сквада или из сквада этой панели",
+                    user.username
+                ),
+            ));
+        }
         Ok(user)
     }
 
@@ -727,6 +744,7 @@ impl<'a> RemnaLinks<'a> {
             .holders(Some(id), subscription.client_id, &users)
             .await?;
         let panel = self.panel_terms(&subscription).await?;
+        let own = OwnSquads::load(self.services).await?;
         let state = match (&subscription.remna, missing_since) {
             (None, _) => LinkState::Unlinked,
             (Some(_), Some(_)) => LinkState::Missing,
@@ -741,7 +759,7 @@ impl<'a> RemnaLinks<'a> {
                 .into_iter()
                 .map(|(user, found_by)| {
                     let holder = holders.remove(&user.id);
-                    candidate(user, found_by, holder, None)
+                    candidate(user, found_by, holder, None, own.as_ref())
                 })
                 .collect(),
         })
@@ -870,13 +888,15 @@ impl<'a> RemnaLinks<'a> {
         let users: Vec<RemnaUser> = found.iter().map(|(user, _)| user.clone()).collect();
         let mut holders = self.holders(None, client_id, &users).await?;
         let tariffs = tariffs(self.services).await?;
+        let own = OwnSquads::load(self.services).await?;
+        let panel = self.services.settings().shared_remna.external_squad;
         Ok(AddSearch {
             users: found
                 .into_iter()
                 .map(|(user, found_by)| {
                     let holder = holders.remove(&user.id);
-                    let tariff = TariffPick::from(match_tariff(&user, &tariffs));
-                    candidate(user, found_by, holder, Some(tariff))
+                    let tariff = TariffPick::from(match_tariff(&user, &tariffs, panel));
+                    candidate(user, found_by, holder, Some(tariff), own.as_ref())
                 })
                 .collect(),
         })
@@ -895,7 +915,8 @@ impl<'a> RemnaLinks<'a> {
         let remna = self.services.remna()?;
         let user = self.chosen(&*remna, request).await?;
         let tariffs = tariffs(self.services).await?;
-        let pick = TariffPick::from(match_tariff(&user, &tariffs));
+        let panel = self.services.settings().shared_remna.external_squad;
+        let pick = TariffPick::from(match_tariff(&user, &tariffs, panel));
         let (tariff_id, tariff_name, extra) = match &pick {
             TariffPick::One {
                 id,

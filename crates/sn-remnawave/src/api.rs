@@ -159,6 +159,17 @@ pub trait RemnawaveApi: Send + Sync {
         Err(RemnaError::Unsupported("external_squads.list"))
     }
 
+    async fn external_squad(&self, _uuid: Uuid) -> RemnaResult<ExternalSquad> {
+        Err(RemnaError::Unsupported("external_squads.get"))
+    }
+
+    async fn update_external_squad(
+        &self,
+        _request: &UpdateExternalSquadRequest,
+    ) -> RemnaResult<ExternalSquad> {
+        Err(RemnaError::Unsupported("external_squads.update"))
+    }
+
     async fn infra_providers(&self) -> RemnaResult<InfraProviders> {
         Err(RemnaError::Unsupported("infra_billing.providers"))
     }

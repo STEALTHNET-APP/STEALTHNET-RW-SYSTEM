@@ -404,7 +404,7 @@ function MainBoard() {
           <span className="muted">{today && today.new_clients_paid !== null ? (today.new_clients_paid ? `${groupDigits(today.new_clients_paid)} уже с оплатой` : 'пока без оплат') : ''}</span>
         </div>
         <div className="hm-stat">
-          <span className="hm-cap">Онлайн сейчас</span>
+          <span className="hm-cap">{dashboard?.remna?.shared ? 'Онлайн во всей Remnawave' : 'Онлайн сейчас'}</span>
           <span className="hm-num num">{dashboard?.remna ? groupDigits(dashboard.remna.online_now) : '—'}</span>
           <span style={{ color: dashboard?.remna && seesNodes && summary.tone === 'bad' ? 'var(--bad)' : 'var(--muted)' }}>
             {dashboard?.remna ? (seesNodes ? summary.text : '') : remnaOff ? 'Remnawave не подключена' : 'Remnawave не отвечает'}
@@ -549,7 +549,7 @@ function Daylight() {
           {online !== null ? (
             <>
               {' '}
-              Сейчас онлайн {groupDigits(online)}
+              {dashboard?.remna?.shared ? 'Сейчас во всей Remnawave онлайн' : 'Сейчас онлайн'} {groupDigits(online)}
               {NBSP}
               {plural(online, 'человек', 'человека', 'человек')}
               {flagged ? (

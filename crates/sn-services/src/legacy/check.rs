@@ -35,6 +35,12 @@ pub async fn fetch_remna(services: &Services) -> Result<Option<RemnaIndex>, Stri
             _ => break,
         }
     }
+    if let Some(own) = crate::remna_shared::OwnSquads::load(services)
+        .await
+        .map_err(|err| err.to_string())?
+    {
+        users.retain(|user| !own.foreign(user));
+    }
     Ok(Some(RemnaIndex::new(users)))
 }
 

@@ -102,6 +102,7 @@ pub struct NodeBrief {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RemnaOverview {
     pub online_now: i64,
+    pub shared: bool,
     pub users_total: i64,
     pub status_counts: std::collections::BTreeMap<String, i64>,
     pub nodes_total: usize,
@@ -705,9 +706,11 @@ impl<'a> AdminOps<'a> {
     async fn remna_overview(&self, with_nodes: bool) -> ServiceResult<RemnaOverview> {
         let remna = self.services.remna()?;
         let stats = remna.stats().await?;
+        let shared = self.services.settings().shared_remna.shared();
         if !with_nodes {
             return Ok(RemnaOverview {
                 online_now: stats.online_stats.online_now,
+                shared,
                 users_total: stats.users.total_users,
                 status_counts: stats.users.status_counts.into_iter().collect(),
                 nodes_total: 0,
@@ -744,6 +747,7 @@ impl<'a> AdminOps<'a> {
             .collect();
         Ok(RemnaOverview {
             online_now: stats.online_stats.online_now,
+            shared,
             users_total: stats.users.total_users,
             status_counts: stats.users.status_counts.into_iter().collect(),
             nodes_total: briefs.len(),

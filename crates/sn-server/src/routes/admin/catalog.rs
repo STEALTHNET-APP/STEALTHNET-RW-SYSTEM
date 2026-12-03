@@ -18,6 +18,7 @@ pub fn routes() -> Router<AppState> {
         .route("/tariffs", get(list).post(create))
         .route("/tariffs/order", put(reorder))
         .route("/tariffs/squads", get(squads))
+        .route("/tariffs/external-squads", get(external_squads))
         .route("/tariffs/description/clean", post(clean_description))
         .route(
             "/tariffs/promotions",
@@ -241,6 +242,18 @@ async fn squads(
         admin.require(Permission::Tariffs)?;
     }
     Ok(Json(state.services.tariffs().squads().await?))
+}
+
+async fn external_squads(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+) -> ApiResult<Json<serde_json::Value>> {
+    admin.require(Permission::Tariffs)?;
+    let squads = state.services.remna_shared().squads().await?;
+    let panel = state.services.settings().shared_remna.external_squad;
+    Ok(Json(
+        serde_json::json!({ "squads": squads, "panel": panel }),
+    ))
 }
 
 async fn remove_category(

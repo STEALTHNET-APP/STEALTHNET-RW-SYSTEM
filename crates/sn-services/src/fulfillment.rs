@@ -49,6 +49,8 @@ pub(crate) mod naming_tests;
 #[cfg(test)]
 mod review_tests;
 #[cfg(test)]
+mod shared_tests;
+#[cfg(test)]
 mod tests;
 
 const MIN_RETRY: Duration = Duration::from_secs(15);
@@ -2071,10 +2073,26 @@ impl<'a> Fulfillment<'a> {
             manual_devices,
         })
         .map_err(|e| Halt::Review(format!("план выдачи не построен: {e}")))?;
-        let computed = FulfillmentPlan {
+        let mut computed = FulfillmentPlan {
             devices: Some(devices),
             ..computed
         };
+        let shared = self.services.settings().shared_remna.clone();
+        if shared.shared() {
+            computed.target.external_squad = shared.squad_for(computed.target.external_squad);
+            if let Some(external) = computed.target.external_squad {
+                let known = remna
+                    .external_squads()
+                    .await
+                    .map_err(|e| remna_halt("список внешних сквадов", e))?;
+                if !known.external_squads.iter().any(|s| s.uuid == external.0) {
+                    return Err(Halt::Review(format!(
+                        "внешнего сквада {external} нет в Remnawave: проверьте сквад тарифа «{}» и сквад панели в «Настройки → Remnawave»",
+                        context.snapshot.name
+                    )));
+                }
+            }
+        }
         let squads = remna
             .internal_squads()
             .await

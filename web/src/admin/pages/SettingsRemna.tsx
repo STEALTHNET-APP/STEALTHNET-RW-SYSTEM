@@ -5,6 +5,8 @@ import '../form.css';
 import { Switch } from '../ui';
 import { ConnectAppsEditor, appsProblem, fullApps, sameApps, type Apps, type AppsView } from './ConnectApps';
 import { NAMES_PATH, NO_NAMES, RemnaNames, useNamesPreview, type NamesView } from './RemnaNames';
+import { parseDomain } from './linkDomain';
+import { DomainRow, MoveRow, SHARED_PATH, SquadRow, type MoveView, type SharedView } from './RemnaShared';
 import { SettingsLayout } from './SettingsLayout';
 import { SYNC_PATH } from './SettingsRemnaSync';
 import { Link } from 'react-router';
@@ -47,10 +49,13 @@ type Remarks = {
   emptyHosts: string[];
 };
 
+type SquadScope = { uuid: string; name: string; ownHwid: boolean; ownRemarks: boolean; ownShowRemarks: boolean };
+
 type SubSettings = {
   isShowCustomRemarks: boolean;
   customRemarks: Remarks;
   hwidSettings: { enabled: boolean; fallbackDeviceLimit: number; maxDevicesAnnounce: string | null } | null;
+  squad?: SquadScope | null;
 };
 
 type Connect = { mode: 'ours' | 'remnawave'; page_config: string | null };
@@ -98,6 +103,9 @@ type Work = {
   look: string;
   apps: Apps;
   names: string;
+  squad: string;
+  domain: string;
+  sharedOn: boolean;
 };
 
 type Loaded = {
@@ -108,6 +116,7 @@ type Loaded = {
   configs: PageConfig[];
   apps: AppsView | null;
   names: NamesView;
+  shared: SharedView | null;
 };
 
 function workFrom(data: Loaded): Work {
@@ -133,6 +142,9 @@ function workFrom(data: Loaded): Work {
     look: data.connect.page_config ?? data.configs[0]?.uuid ?? '',
     apps: fullApps(data.apps?.apps),
     names: data.names.template,
+    squad: data.shared?.external_squad ?? '',
+    domain: data.shared?.link_domain ?? '',
+    sharedOn: !!(data.shared?.external_squad || data.shared?.link_domain),
   };
 }
 
@@ -212,6 +224,9 @@ export function SettingsRemna() {
   const [checking, setChecking] = useState(false);
   const [copied, setCopied] = useState(false);
   const [loads, setLoads] = useState(0);
+  const [pasting, setPasting] = useState(false);
+  const [pasted, setPasted] = useState('');
+  const [pasteError, setPasteError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -221,13 +236,14 @@ export function SettingsRemna() {
         api<NamesView>(NAMES_PATH),
       ]);
       const linked = !!remna.url && remna.token_set;
-      const [check, sub, configs, apps] = await Promise.all([
+      const [check, sub, configs, apps, shared] = await Promise.all([
         remna.url ? api<Check>('/api/admin/settings/remnawave/check', { method: 'POST' }).catch(() => null) : Promise.resolve(null),
         linked ? api<SubSettings>('/api/admin/settings/subscription').catch(() => null) : Promise.resolve(null),
         linked ? api<PageConfig[]>('/api/admin/settings/remnawave/page-configs').catch(() => [] as PageConfig[]) : Promise.resolve([] as PageConfig[]),
         api<AppsView>('/api/admin/settings/connect-apps').catch(() => null),
+        linked ? api<SharedView>(SHARED_PATH).catch(() => null) : Promise.resolve(null),
       ]);
-      const loaded = { remna, check, sub, connect, configs, apps, names };
+      const loaded = { remna, check, sub, connect, configs, apps, names, shared };
       setData(loaded);
       setWork(workFrom(loaded));
       setLoads((n) => n + 1);
@@ -246,6 +262,9 @@ export function SettingsRemna() {
 
   const base = useMemo(() => (data ? workFrom(data) : null), [data]);
   const names = useNamesPreview(work?.names ?? '', data?.names ?? NO_NAMES);
+  const onMoving = useCallback((moving: MoveView) => {
+    setData((d) => (d && d.shared ? { ...d, shared: { ...d.shared, moving } } : d));
+  }, []);
 
   if (loadError) {
     return (
@@ -280,11 +299,17 @@ export function SettingsRemna() {
   const appsIssue = appsChanged ? appsProblem(work.apps) : null;
   const namesChanged = work.names.trim() !== base.names;
   const namesBad = namesChanged && !names.pending && !!names.preview.error;
-  const dirty = remChanged || devChanged || linkChanged || connectChanged || appsChanged || namesChanged;
+  const shared = data.shared;
+  const domain = parseDomain(work.domain);
+  const squadChanged = !!shared && work.squad !== base.squad;
+  const sharedChanged = !!shared && (squadChanged || (domain.value ?? '') !== base.domain);
+  const domainBad = !!shared && !!domain.problem;
+  const squadMissing = !!shared && work.sharedOn && !work.squad;
+  const dirty = remChanged || devChanged || linkChanged || connectChanged || appsChanged || namesChanged || sharedChanged;
   const addrBad = noAddr;
   const remBad = work.remOn && REMARKS.some(([key]) => !work.rem[key].trim());
   const limBad = work.devOn && limitBad(work.devLimit);
-  const invalid = addrBad || remBad || limBad || guardBad || !!appsIssue || namesBad;
+  const invalid = addrBad || remBad || limBad || guardBad || !!appsIssue || namesBad || domainBad || squadMissing;
   const blocked = (!linkOk || subMissing) && (remChanged || devChanged) && !linkChanged;
 
   let statusText: string;
@@ -354,6 +379,9 @@ export function SettingsRemna() {
     try {
       if (namesChanged) {
         await api(NAMES_PATH, { method: 'PUT', body: { template: work.names.trim() } });
+      }
+      if (sharedChanged) {
+        await api(SHARED_PATH, { method: 'PUT', body: { external_squad: work.squad || null, link_domain: domain.value } });
       }
       if (linkChanged) {
         const body: Record<string, unknown> = { url: work.addr.trim() };
@@ -430,6 +458,32 @@ export function SettingsRemna() {
     }
   };
 
+  const pasteSecret = async () => {
+    const secret = pasted.trim();
+    if (!/^[A-Za-z0-9]{32,}$/.test(secret)) {
+      setPasteError('Секрет — не меньше 32 латинских букв и цифр');
+      return;
+    }
+    try {
+      await api('/api/admin/settings/remnawave', { method: 'PUT', body: { webhook_secret: secret } });
+      setPasting(false);
+      setPasted('');
+      setPasteError(null);
+      await load();
+    } catch (err) {
+      setPasteError(err instanceof ApiError ? err.message : 'Секрет не сохранился');
+    }
+  };
+
+  const scope = data.sub?.squad ?? null;
+  const scopeText = (own: boolean) =>
+    scope
+      ? own
+        ? `Настройки сквада «${scope.name}»: действуют только для подписок этой панели`
+        : `Сейчас действуют общие настройки Remnawave. После сохранения у сквада «${scope.name}» будут свои, только для этой панели`
+      : '';
+  const sharedHooks = !!shared?.external_squad;
+
   const hooksOn = data.check?.webhooks_enabled;
   const flagState = (value: boolean | null | undefined, on: string, off: string) =>
     value === true ? { text: on, color: 'var(--ink-2)' } : value === false ? { text: off, color: 'var(--warn)' } : { text: 'неизвестно', color: 'var(--muted)' };
@@ -442,18 +496,67 @@ export function SettingsRemna() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: hooksOn === false ? '0 20px 18px' : '14px 20px 18px', borderTop: hooksOn === false ? 'none' : '1px solid var(--line)' }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 12px', justifyContent: 'space-between' }}>
         <h3 style={{ fontSize: 15, fontWeight: 700 }}>Куда Remnawave отправляет события</h3>
-        {data.remna.env ? (
-          <button type="button" className="b2 hov" onClick={() => void copyEnv()}>
-            {copied ? 'Скопировано' : 'Скопировать'}
-          </button>
-        ) : (
-          <button type="button" className="b2 hov" onClick={() => void createSecret()}>
-            Создать секрет
-          </button>
-        )}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          {sharedHooks && !pasting ? (
+            <button type="button" className="b2 hov" onClick={() => setPasting(true)}>
+              Вставить секрет
+            </button>
+          ) : null}
+          {data.remna.env ? (
+            <button type="button" className="b2 hov" onClick={() => void copyEnv()}>
+              {copied ? 'Скопировано' : 'Скопировать'}
+            </button>
+          ) : (
+            <button type="button" className="b2 hov" onClick={() => void createSecret()}>
+              Создать секрет
+            </button>
+          )}
+        </div>
       </div>
       {data.remna.env ? <pre className="code mono">{maskEnv(data.remna.env)}</pre> : <span className="cap">Секрет вебхуков ещё не создан</span>}
       <span className="cap">Вставьте в .env панели Remnawave и перезапустите её</span>
+      {sharedHooks ? (
+        <span className="cap">
+          Remnawave шлёт события всем панелям с одним секретом. В WEBHOOK_URL перечислите адреса панелей через запятую, а во второй панели нажмите «Вставить
+          секрет» и вставьте секрет первой
+        </span>
+      ) : null}
+      {pasting ? (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          <input
+            className="field mono"
+            type="text"
+            value={pasted}
+            maxLength={200}
+            placeholder="WEBHOOK_SECRET_HEADER из .env Remnawave"
+            aria-label="Секрет вебхуков"
+            aria-invalid={!!pasteError}
+            autoComplete="off"
+            spellCheck={false}
+            autoFocus
+            style={{ flex: '1 1 280px' }}
+            onChange={(e) => {
+              setPasted(e.target.value);
+              setPasteError(null);
+            }}
+          />
+          <button type="button" className="b2 hov" onClick={() => void pasteSecret()}>
+            Сохранить секрет
+          </button>
+          <button
+            type="button"
+            className="b2 hov"
+            onClick={() => {
+              setPasting(false);
+              setPasted('');
+              setPasteError(null);
+            }}
+          >
+            Отменить
+          </button>
+          {pasteError ? <span className="err" style={{ flex: '0 0 100%' }}>{pasteError}</span> : null}
+        </div>
+      ) : null}
     </div>
   );
 
@@ -491,7 +594,11 @@ export function SettingsRemna() {
     : invalid
       ? addrBad || remBad || guardBad || (work.devOn && !work.devLimit)
         ? 'Заполните пустые поля'
-        : appsIssue
+        : squadMissing
+          ? 'Выберите внешний сквад панели'
+          : domainBad
+            ? 'Исправьте домен ссылки'
+            : appsIssue
           ? appsIssue
           : namesBad
             ? 'Исправьте шаблон имени'
@@ -746,10 +853,58 @@ export function SettingsRemna() {
             <span className="mono" style={{ fontWeight: 600 }}>
               {data.check?.sub_public_domain ?? '—'}
             </span>
-            <span className="cap">Задаётся в Remnawave. Его видят клиенты в ссылке подписки</span>
+            <span className="cap">
+              {shared?.link_domain
+                ? `Задаётся в Remnawave. Клиенты этой панели видят в ссылке свой домен — ${shared.link_domain}`
+                : 'Задаётся в Remnawave. Его видят клиенты в ссылке подписки'}
+            </span>
           </div>
         </div>
       </section>
+
+      {shared ? (
+        <section aria-labelledby="sh-h" className="sec">
+          <div className="sec-head">
+            <h2 id="sh-h" className="section-title">
+              Несколько панелей на одной Remnawave
+            </h2>
+            <span className="muted" style={{ textWrap: 'pretty' }}>
+              Если к этой Remnawave подключена ещё одна панель STEALTHNET со своими клиентами, у каждой панели свой внешний сквад и свой домен ссылки
+            </span>
+          </div>
+          <div className="toggle-row">
+            <div>
+              <span style={{ fontWeight: 600 }}>Remnawave общая с другой панелью</span>
+              <span id="sh-d" className="cap">
+                Выдача, продление, вебхуки и синхронизация будут работать только с пользователями сквада этой панели
+              </span>
+              {base.sharedOn && !work.sharedOn ? (
+                <span className="warn-line">После сохранения панель снова будет работать со всеми пользователями Remnawave, в том числе с чужими</span>
+              ) : null}
+            </div>
+            <Switch
+              on={work.sharedOn}
+              label="Remnawave общая с другой панелью"
+              describedBy="sh-d"
+              onToggle={() => edit(work.sharedOn ? { sharedOn: false, squad: '', domain: '' } : { sharedOn: true, squad: base.squad, domain: base.domain })}
+            />
+          </div>
+          {work.sharedOn ? (
+            <>
+              <SquadRow
+                view={shared}
+                value={work.squad}
+                saved={base.squad}
+                none="Выберите сквад"
+                hint="Подписки панели получают его при выдаче и продлении, у тарифа можно выбрать свой. Пользователей чужих сквадов панель не трогает"
+                onChange={(squad) => edit({ squad })}
+              />
+              <DomainRow value={work.domain} remna={data.check?.sub_public_domain ?? null} label="Домен ссылки подписки" onChange={(value) => edit({ domain: value })} />
+              {shared.external_squad ? <MoveRow view={shared} pending={squadChanged} onMoving={onMoving} /> : null}
+            </>
+          ) : null}
+        </section>
+      ) : null}
 
       {can('remna_sync') ? (
         <section aria-labelledby="sync-h" className="sec">
@@ -778,6 +933,7 @@ export function SettingsRemna() {
             Устройства
           </h2>
           {subMissing ? <span className="muted">Эти настройки хранятся в Remnawave. Без связи с панелью их не прочитать</span> : null}
+          {scope ? <span className="muted">{scopeText(scope.ownHwid)}</span> : null}
         </div>
         <div className={subMissing ? 'off' : undefined} aria-disabled={subMissing}>
           <div className="toggle-row">
@@ -855,6 +1011,7 @@ export function SettingsRemna() {
           <span className="muted" style={{ textWrap: 'pretty' }}>
             Когда подписка не работает, вместо списка серверов в приложении клиента будут эти строки
           </span>
+          {scope ? <span className="muted">{scopeText(scope.ownRemarks || scope.ownShowRemarks)}</span> : null}
         </div>
         <div className={subMissing ? 'off' : undefined} aria-disabled={subMissing}>
           <div className="toggle-row">

@@ -457,6 +457,18 @@ impl<T: RemnawaveApi> RemnawaveApi for GuardedRemnawave<T> {
         self.read(|| self.inner.external_squads()).await
     }
 
+    async fn external_squad(&self, uuid: Uuid) -> RemnaResult<ExternalSquad> {
+        self.read(|| self.inner.external_squad(uuid)).await
+    }
+
+    async fn update_external_squad(
+        &self,
+        request: &UpdateExternalSquadRequest,
+    ) -> RemnaResult<ExternalSquad> {
+        self.write(|| self.inner.update_external_squad(request))
+            .await
+    }
+
     async fn infra_providers(&self) -> RemnaResult<InfraProviders> {
         self.read(|| self.inner.infra_providers()).await
     }
@@ -969,6 +981,14 @@ mod tests {
                 ),
             ),
             ("external", unsupported(g.external_squads().await)),
+            ("external_one", unsupported(g.external_squad(node).await)),
+            (
+                "external_update",
+                unsupported(
+                    g.update_external_squad(&UpdateExternalSquadRequest::new(node))
+                        .await,
+                ),
+            ),
             ("providers", unsupported(g.infra_providers().await)),
             ("provider", unsupported(g.infra_provider(node).await)),
             (
@@ -1103,7 +1123,7 @@ mod tests {
             .map(|(name, _)| *name)
             .collect();
         assert!(missing.is_empty(), "не проброшены: {missing:?}");
-        assert_eq!(checks.len(), 82);
+        assert_eq!(checks.len(), 84);
         let created = g
             .create_user(&CreateUserRequest {
                 username: "sn_new".into(),

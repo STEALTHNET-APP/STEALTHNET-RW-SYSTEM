@@ -813,6 +813,17 @@ impl RemnawaveApi for RemnawaveClient {
         self.get("/api/external-squads").await
     }
 
+    async fn external_squad(&self, uuid: Uuid) -> RemnaResult<ExternalSquad> {
+        self.get(&format!("/api/external-squads/{uuid}")).await
+    }
+
+    async fn update_external_squad(
+        &self,
+        request: &UpdateExternalSquadRequest,
+    ) -> RemnaResult<ExternalSquad> {
+        self.patch("/api/external-squads", request).await
+    }
+
     async fn infra_providers(&self) -> RemnaResult<InfraProviders> {
         self.get("/api/infra-billing/providers").await
     }
@@ -1879,6 +1890,86 @@ mod tests {
                 .fallback_device_limit,
             3
         );
+    }
+
+    #[tokio::test]
+    async fn внешний_сквад_читается_правится_частично_и_назначается_пользователям() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(format!("/api/external-squads/{SQUAD}")))
+            .respond_with(wrapped(serde_json::json!({
+                "uuid": SQUAD, "viewPosition": 2, "name": "Панель Б",
+                "info": {"membersCount": 7},
+                "subscriptionSettings": {"isShowCustomRemarks": false},
+                "hwidSettings": null,
+                "customRemarks": "старый формат",
+                "subpageConfigUuid": null
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .and(path("/api/external-squads"))
+            .and(body_json(serde_json::json!({
+                "uuid": SQUAD,
+                "subscriptionSettings": {"randomizeHosts": true},
+                "hwidSettings": null
+            })))
+            .respond_with(wrapped(serde_json::json!({
+                "uuid": SQUAD, "name": "Панель Б", "info": {"membersCount": 7},
+                "subscriptionSettings": {"isShowCustomRemarks": false, "randomizeHosts": true}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/users/bulk/update"))
+            .and(body_json(serde_json::json!({
+                "userIds": [41, 42],
+                "fields": {"externalSquadUuid": SQUAD}
+            })))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"response": {"affectedRows": 2}})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let api = client(&server);
+        let squad = api.external_squad(uuid(SQUAD)).await.unwrap();
+        assert_eq!(squad.name, "Панель Б");
+        assert_eq!(squad.info.members_count, 7);
+        assert_eq!(
+            squad.subscription_settings,
+            Some(SquadSubscriptionSettings {
+                is_show_custom_remarks: Some(false),
+                ..SquadSubscriptionSettings::default()
+            })
+        );
+        assert!(squad.hwid_settings.is_none());
+        assert!(squad.custom_remarks.is_none());
+        let mut request = UpdateExternalSquadRequest::new(uuid(SQUAD));
+        request.subscription_settings = Some(SquadSubscriptionSettings {
+            randomize_hosts: Some(true),
+            ..SquadSubscriptionSettings::default()
+        });
+        request.hwid_settings = Some(None);
+        let updated = api.update_external_squad(&request).await.unwrap();
+        assert_eq!(
+            updated
+                .subscription_settings
+                .and_then(|s| s.randomize_hosts),
+            Some(true)
+        );
+        api.bulk_update_users(&BulkUpdateRequest {
+            user_ids: vec![RemnaUserId(41), RemnaUserId(42)],
+            fields: BulkUserFields {
+                external_squad_uuid: Some(Some(uuid(SQUAD))),
+                ..BulkUserFields::default()
+            },
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]

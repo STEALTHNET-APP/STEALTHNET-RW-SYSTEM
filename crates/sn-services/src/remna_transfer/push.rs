@@ -6,6 +6,7 @@ use super::{
     merge_progress, text,
 };
 use crate::error::ServiceResult;
+use crate::remna_shared::OwnSquads;
 use crate::remna_sync::store_user;
 use crate::services::Services;
 use chrono::{DateTime, FixedOffset, Utc};
@@ -130,6 +131,7 @@ pub(crate) struct Wanted {
     pub telegram: Option<i64>,
     pub email: Option<String>,
     pub description: String,
+    pub marker: String,
     pub tag: Option<String>,
     pub keys: UserKeys,
     pub created_at: Option<DateTime<Utc>>,
@@ -177,6 +179,8 @@ pub(crate) struct Ctx<'a> {
     pub secrets: Option<&'a SecretBox>,
     pub squads: Squads,
     pub now: DateTime<Utc>,
+    pub own: Option<OwnSquads>,
+    pub panel: Option<Uuid>,
 }
 
 pub(crate) enum Prepared {
@@ -305,13 +309,14 @@ pub(crate) fn prepare(row: &PushRow, ctx: &Ctx<'_>) -> Prepared {
             .or_else(|| last.hwid_device_limit.map(i64::from)),
         squads: ctx.squads.map(&old_squads),
         old_squads,
-        external: ctx.squads.external(external),
+        external: ctx.squads.external(external).or(ctx.panel),
         telegram,
         email,
         description: snap
             .as_ref()
             .and_then(|s| s.description.clone())
             .unwrap_or_else(|| remna_description(row.client_public_id)),
+        marker: remna_description(row.client_public_id),
         tag,
         keys: snap.as_ref().map(|s| s.keys.clone()).unwrap_or_default(),
         created_at: snap
@@ -494,10 +499,17 @@ pub(crate) enum Decision<'i> {
     },
 }
 
-fn ours_by_name(user: &RemnaUser, wanted: &Wanted) -> bool {
-    user.description.as_deref() == Some(wanted.description.as_str())
-        || (wanted.telegram.is_some() && user.telegram_id == wanted.telegram)
-        || (wanted.email.is_some() && user.email.as_deref().map(str::to_lowercase) == wanted.email)
+fn ours_by_name(user: &RemnaUser, wanted: &Wanted, own: Option<&OwnSquads>) -> bool {
+    let described = user.description.as_deref() == Some(wanted.description.as_str());
+    let contact = (wanted.telegram.is_some() && user.telegram_id == wanted.telegram)
+        || (wanted.email.is_some() && user.email.as_deref().map(str::to_lowercase) == wanted.email);
+    match own {
+        None => described || contact,
+        Some(own) => {
+            user.description.as_deref() == Some(wanted.marker.as_str())
+                || (own.owns(user) && (described || contact))
+        }
+    }
 }
 
 pub(crate) fn decide<'i>(
@@ -512,7 +524,7 @@ pub(crate) fn decide<'i>(
         Some(user) => user,
         None => match index.by_name(&wanted.username) {
             None => return Decision::Create,
-            Some(user) if ours_by_name(user, wanted) => user,
+            Some(user) if ours_by_name(user, wanted, ctx.own.as_ref()) => user,
             Some(user) => {
                 return Decision::Conflict(
                     "name_taken",
@@ -699,11 +711,14 @@ pub(crate) async fn plan(services: &Services, pace: &Pace) -> ServiceResult<(Pla
             }
         }
     }
+    let own = OwnSquads::load(services).await?;
     let ctx = Ctx {
         offset: services.settings().remna_offset(),
         secrets: services.secrets(),
         squads,
         now: services.now(),
+        own,
+        panel: services.settings().shared_remna.external_squad.map(|s| s.0),
     };
     let mut plan = Plan {
         direction: super::Direction::Push,
@@ -1161,11 +1176,14 @@ pub(crate) async fn apply(
             ));
         }
     };
+    let own = OwnSquads::load(services).await?;
     let ctx = Ctx {
         offset: services.settings().remna_offset(),
         secrets: services.secrets(),
         squads,
         now: services.now(),
+        own,
+        panel: services.settings().shared_remna.external_squad.map(|s| s.0),
     };
     let mut index = index;
     pass.total = {

@@ -19,6 +19,7 @@ use sn_services::bot_buttons::ButtonsView;
 use sn_services::branding::{ImageView, SiteUpdate};
 use sn_services::egress::{CheckView, ProxyCheckRequest, ProxyUpdate, ProxyView};
 use sn_services::maintenance::MaintenanceUpdate;
+use sn_services::remna_shared::{MoveView, SharedInput, SharedView};
 use sn_services::settings::{
     BotUpdate, CoreUpdate, ModuleConfigUpdate, ModuleConfigView, PaymentsUpdate, ProviderDetails,
     ProviderUpdate, RemnaCheck, RemnaCheckRequest, RemnaUpdate, SubscriptionSettingsUpdate,
@@ -49,6 +50,14 @@ pub fn routes() -> Router<AppState> {
         .route("/settings/remnawave/webhook-secret", post(webhook_secret))
         .route("/settings/remnawave/page-configs", get(page_configs))
         .route("/settings/remnawave/webhook-env", get(webhook_env))
+        .route(
+            "/settings/remnawave/shared",
+            get(shared_view).put(shared_update),
+        )
+        .route(
+            "/settings/remnawave/shared/move",
+            get(shared_move_status).post(shared_move_start),
+        )
         .route(
             "/settings/username_template/preview",
             post(preview_username_template),
@@ -392,6 +401,51 @@ async fn check_remnawave(
     let body = body.map(|b| b.0).unwrap_or_default();
     Ok(Json(
         state.services.settings_ops().check_remnawave(&body).await?,
+    ))
+}
+
+async fn shared_view(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+) -> ApiResult<Json<SharedView>> {
+    admin.require(Permission::Settings)?;
+    Ok(Json(state.services.remna_shared().view().await?))
+}
+
+async fn shared_update(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<SharedInput>,
+) -> ApiResult<Json<SharedView>> {
+    admin.require(Permission::Settings)?;
+    Ok(Json(
+        state
+            .services
+            .remna_shared()
+            .update(&body, admin.0.admin_id)
+            .await?,
+    ))
+}
+
+async fn shared_move_status(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Option<MoveView>>> {
+    admin.require(Permission::Settings)?;
+    Ok(Json(state.services.remna_shared().move_status().await?))
+}
+
+async fn shared_move_start(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+) -> ApiResult<Json<MoveView>> {
+    admin.require(Permission::Settings)?;
+    Ok(Json(
+        state
+            .services
+            .remna_shared()
+            .start_move(admin.0.admin_id)
+            .await?,
     ))
 }
 

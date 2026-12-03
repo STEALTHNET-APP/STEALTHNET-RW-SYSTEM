@@ -922,3 +922,173 @@ async fn одноимённый_чужой_пользователь_не_при�
     assert!(env.subscription(subscription.id).await.remna.is_none());
     env.db.cleanup().await;
 }
+
+async fn share(env: &Env, squad: Uuid, remna: &Arc<FakeRemnawave>) {
+    {
+        let mut conn = env.db.store.conn().await.unwrap();
+        conn.settings()
+            .set_as(
+                sn_domain::settings::keys::REMNA_SHARED,
+                &sn_domain::settings::SharedRemna {
+                    external_squad: Some(SquadId(squad)),
+                    ..Default::default()
+                },
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    env.services.reload().await.unwrap();
+    env.switch(remna);
+}
+
+#[tokio::test]
+async fn с_общей_remnawave_забор_берёт_только_своих() {
+    let Some(env) = env().await else { return };
+    let ours = uuid(0xe1);
+    let theirs = uuid(0xe2);
+    let ivan = env.client(Some((111, "ivan")), None).await;
+    let olga = env.client(Some((222, "olga")), None).await;
+    let petya = env.client(Some((333, "petya")), None).await;
+    let back = env.client(None, None).await;
+
+    let mut stranger = sample_user(1, "b_ivan");
+    stranger.telegram_id = Some(111);
+    stranger.external_squad_uuid = Some(theirs);
+    let mut own = sample_user(2, "a_olga");
+    own.telegram_id = Some(222);
+    own.external_squad_uuid = Some(ours);
+    let mut manual = sample_user(3, "manual_petya");
+    manual.telegram_id = Some(333);
+    let mut moved = sample_user(4, "a_back");
+    moved.description = Some(remna_description(back.public_id));
+    moved.external_squad_uuid = Some(theirs);
+    let mut newcomer = sample_user(5, "b_new");
+    newcomer.telegram_id = Some(555);
+    newcomer.external_squad_uuid = Some(theirs);
+    for user in [&stranger, &own, &manual, &moved, &newcomer] {
+        env.fake.insert_user((*user).clone());
+    }
+    share(&env, ours, &env.fake).await;
+
+    let checked = env.ops().check_now(Direction::Pull, None).await.unwrap();
+    let plan = checked.plan.clone().unwrap();
+    assert_eq!(plan.attach.count, 2);
+    assert_eq!(plan.create.count, 0);
+    let foreign = plan
+        .skipped
+        .iter()
+        .find(|r| r.code == "foreign_squad")
+        .unwrap_or_else(|| panic!("{:?}", plan.skipped));
+    assert_eq!(foreign.count, 3);
+
+    let progress = done(
+        env.ops()
+            .start_now(checked.id, StartOptions::default(), None)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(progress.attached, 2);
+    assert_eq!(progress.clients, 0);
+    let mut conn = env.db.store.conn().await.unwrap();
+    for (user, client) in [(&own, olga.id), (&moved, back.id)] {
+        let sub = conn
+            .subscriptions()
+            .by_remna_user(user.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(sub.client_id, client, "{}", user.username);
+    }
+    for user in [&stranger, &manual, &newcomer] {
+        assert!(
+            conn.subscriptions()
+                .by_remna_user(user.id)
+                .await
+                .unwrap()
+                .is_none(),
+            "{}",
+            user.username
+        );
+    }
+    assert!(
+        conn.clients()
+            .find_by_identity(IdentityKind::Telegram, "555")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    for client in [&ivan, &petya] {
+        let subs: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM subscriptions WHERE client_id = $1")
+                .bind(client.id.0)
+                .fetch_one(conn.conn())
+                .await
+                .unwrap();
+        assert_eq!(subs, 0);
+    }
+    drop(conn);
+    assert!(
+        env.fake
+            .calls()
+            .iter()
+            .all(|m| !m.contains("update") && !m.contains("delete") && !m.contains("create")),
+        "{:?}",
+        env.fake.calls()
+    );
+    env.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn с_общей_remnawave_перенос_не_присваивает_чужого_по_контакту() {
+    let Some(env) = env().await else { return };
+    let ours = uuid(0xe1);
+    let theirs = uuid(0xe2);
+    let ivan = env.client(Some((111, "ivan")), None).await;
+    let olga = env.client(Some((222, "olga")), None).await;
+    let mut was_ivan = rich_user(1, "ivan", &ivan, &[]);
+    was_ivan.telegram_id = Some(111);
+    let mut was_olga = rich_user(2, "olga", &olga, &[]);
+    was_olga.telegram_id = Some(222);
+    let first = env.linked(&ivan, was_ivan).await;
+    let second = env.linked(&olga, was_olga).await;
+    let mut conn = env.db.store.conn().await.unwrap();
+    sqlx::query(
+        "UPDATE subscriptions SET short_uuid = NULL, remna_user_id = NULL WHERE id = ANY($1)",
+    )
+    .bind(vec![first.id.0, second.id.0])
+    .execute(conn.conn())
+    .await
+    .unwrap();
+    drop(conn);
+    let fresh = Arc::new(FakeRemnawave::new());
+    let mut namesake = sample_user(5, "ivan");
+    namesake.telegram_id = Some(111);
+    namesake.description = Some("клиент другой панели".into());
+    namesake.external_squad_uuid = Some(theirs);
+    fresh.insert_user(namesake);
+    let mut own = sample_user(6, "olga");
+    own.telegram_id = Some(222);
+    own.description = Some("заведён вручную".into());
+    own.external_squad_uuid = Some(ours);
+    fresh.insert_user(own);
+    share(&env, ours, &fresh).await;
+
+    let push = env.ops().check_now(Direction::Push, None).await.unwrap();
+    let plan = push.plan.unwrap();
+    assert_eq!(plan.create.count, 0);
+    let taken = plan
+        .skipped
+        .iter()
+        .find(|r| r.code == "name_taken")
+        .unwrap_or_else(|| panic!("{:?}", plan.skipped));
+    assert_eq!(taken.count, 1);
+    assert!(
+        taken.examples.iter().all(|e| !e.contains("olga")),
+        "{:?}",
+        taken.examples
+    );
+    assert_eq!(plan.same + plan.fix.count, 1);
+    assert!(env.subscription(first.id).await.remna.is_none());
+    env.db.cleanup().await;
+}

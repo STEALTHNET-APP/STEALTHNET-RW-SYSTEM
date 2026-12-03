@@ -720,6 +720,9 @@ fn settings_place(action: &str) -> Option<TargetView> {
         | "settings.remnawave"
         | "settings.remnawave_subscription"
         | "settings.remnawave_webhook_secret"
+        | "settings.remnawave_shared"
+        | "remna.squad_move.started"
+        | "remna.squad_move.finished"
         | "settings.username_template" => ("Remnawave", "/admin/settings/remnawave"),
         "mail.letters" => ("Письма", "/admin/settings/mail/letters"),
         _ => return None,

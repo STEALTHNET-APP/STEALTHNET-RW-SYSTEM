@@ -639,6 +639,7 @@ impl<'a> RemnaTransfer<'a> {
             if !seen.insert(subscription) {
                 continue;
             }
+            let url = self.services.settings().shared_remna.client_link(url, "");
             tx.jobs()
                 .enqueue(
                     &JobPayload::Notify {

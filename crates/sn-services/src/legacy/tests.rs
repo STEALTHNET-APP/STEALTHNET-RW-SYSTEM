@@ -3696,3 +3696,50 @@ async fn промокоды_с_русскими_буквами_перенося�
         0
     );
 }
+
+#[tokio::test]
+async fn с_общей_remnawave_перенос_не_видит_пользователей_другой_панели() {
+    let Some(env) = env().await else { return };
+    let ours = uuid::Uuid::from_u128(0xe1);
+    let theirs = uuid::Uuid::from_u128(0xe2);
+    let mut own = sample_user(1, "a_one");
+    own.external_squad_uuid = Some(ours);
+    let mut foreign = sample_user(2, "b_two");
+    foreign.external_squad_uuid = Some(theirs);
+    for user in [own, foreign, sample_user(3, "old_bot")] {
+        env.remna.insert_user(user);
+    }
+    assert_eq!(
+        check::fetch_remna(&env.services)
+            .await
+            .unwrap()
+            .unwrap()
+            .len(),
+        3
+    );
+    {
+        use sn_store::Db;
+        let mut conn = env.services.store().conn().await.unwrap();
+        conn.settings()
+            .set_as(
+                sn_domain::settings::keys::REMNA_SHARED,
+                &sn_domain::settings::SharedRemna {
+                    external_squad: Some(sn_domain::ids::SquadId(ours)),
+                    ..Default::default()
+                },
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    env.services.reload().await.unwrap();
+    env.services.set_remna(Some(env.remna.clone()));
+    assert_eq!(
+        check::fetch_remna(&env.services)
+            .await
+            .unwrap()
+            .unwrap()
+            .len(),
+        2
+    );
+}

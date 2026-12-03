@@ -816,3 +816,78 @@ async fn одна_подписка_на_клиента_не_даёт_добав�
     assert_eq!(code(&err), "auth.forbidden");
     env.finish().await;
 }
+
+#[tokio::test]
+async fn с_общей_remnawave_чужого_пользователя_не_привязать() {
+    let Some(env) = env().await else { return };
+    let ours = Uuid::from_u128(0xe1);
+    let theirs = Uuid::from_u128(0xe2);
+    let client = env.client().await;
+    let subscription = unlinked(&env, client.id).await;
+    let mut stranger = sample_user(31, "b_client");
+    stranger.telegram_id = Some(7_770_001);
+    stranger.external_squad_uuid = Some(theirs);
+    let mut bare = sample_user(32, "manual_client");
+    bare.telegram_id = Some(7_770_001);
+    let mut own = sample_user(33, "a_client");
+    own.telegram_id = Some(7_770_001);
+    own.external_squad_uuid = Some(ours);
+    for user in [&stranger, &bare, &own] {
+        env.fake.insert_user(user.clone());
+    }
+    {
+        let mut conn = env.db.store.conn().await.unwrap();
+        conn.settings()
+            .set_as(
+                keys::REMNA_SHARED,
+                &sn_domain::settings::SharedRemna {
+                    external_squad: Some(SquadId(ours)),
+                    ..Default::default()
+                },
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    env.services.reload().await.unwrap();
+    let api: Arc<dyn RemnawaveApi> = env.fake.clone();
+    env.services.set_remna(Some(api));
+    let links = env.services.remna_links();
+
+    let found = links.search(subscription.id, "7770001").await.unwrap();
+    let mut flags: Vec<(i64, bool)> = found.users.iter().map(|u| (u.id.0, u.foreign)).collect();
+    flags.sort_unstable();
+    assert_eq!(flags, vec![(31, true), (32, false), (33, false)]);
+    let newcomer = env.client().await;
+    let offered = links.add_search(newcomer.id, "b_client").await.unwrap();
+    assert!(offered.users.iter().all(|u| u.foreign));
+
+    let untouched = env.fake.user(RemnaUserId(31)).unwrap();
+    let writes_before = env.fake.calls().len();
+    let err = links
+        .link(subscription.id, &request(&stranger), ADMIN)
+        .await
+        .unwrap_err();
+    assert_eq!(code(&err), FOREIGN);
+    let err = links
+        .add(newcomer.id, &request(&stranger), ADMIN)
+        .await
+        .unwrap_err();
+    assert_eq!(code(&err), FOREIGN);
+    assert!(env.subscription(subscription.id).await.remna.is_none());
+    assert!(
+        env.fake.calls()[writes_before..]
+            .iter()
+            .all(|m| !m.contains("update") && !m.contains("delete") && !m.contains("create")),
+        "{:?}",
+        env.fake.calls()
+    );
+    assert_eq!(env.fake.user(RemnaUserId(31)).unwrap(), untouched);
+
+    let linked = links
+        .link(subscription.id, &request(&own), ADMIN)
+        .await
+        .unwrap();
+    assert_eq!(linked.user_id, RemnaUserId(33));
+    env.finish().await;
+}

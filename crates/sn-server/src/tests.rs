@@ -81,6 +81,7 @@ mod promo_days;
 mod provider_check;
 mod proxy;
 mod remna_link;
+mod remna_shared;
 mod robokassa;
 mod robots;
 mod rollypay;

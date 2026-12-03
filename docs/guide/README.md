@@ -17,9 +17,10 @@
 13. [Уведомления в Telegram](telegram-alerts.md)
 14. [Администраторы, права, API-ключи и журнал действий](admins.md)
 15. [Синхронизация с Remnawave](remna-sync.md)
-16. [Исходящий прокси для Telegram, платёжек и ИИ](proxy.md)
-17. [Технические работы](maintenance.md)
-18. [Частые вопросы](faq.md)
+16. [Две панели на одной Remnawave](shared-remnawave.md)
+17. [Исходящий прокси для Telegram, платёжек и ИИ](proxy.md)
+18. [Технические работы](maintenance.md)
+19. [Частые вопросы](faq.md)
 
 Для разработчиков: [архитектура](../ARCHITECTURE.md) и [внешние модули](../MODULES.md).
 

@@ -558,9 +558,12 @@ impl<'a> SubscriptionOps<'a> {
         Ok(SubscriptionView {
             status: admin_status(Some(&subscription), client.is_blocked(), now),
             progress: period_progress(&subscription, now),
-            subscription_url: user
-                .map(|u| u.subscription_url.clone())
-                .filter(|url| !url.is_empty()),
+            subscription_url: user.filter(|u| !u.subscription_url.is_empty()).map(|u| {
+                self.services
+                    .settings()
+                    .shared_remna
+                    .client_link(&u.subscription_url, &u.short_uuid)
+            }),
             countries,
             tariff,
             renewal,
@@ -1283,7 +1286,11 @@ impl<'a> SubscriptionOps<'a> {
         if let Some((_, err)) = cut.failed.into_iter().next() {
             return Err(err);
         }
-        Ok(revoked.subscription_url)
+        Ok(self
+            .services
+            .settings()
+            .shared_remna
+            .client_link(&revoked.subscription_url, &revoked.short_uuid))
     }
 
     pub async fn disconnect_all_devices(
