@@ -20,6 +20,7 @@ pub mod image;
 pub mod jobs;
 pub mod landing;
 pub mod landing_css;
+pub mod landing_markup;
 pub mod lang;
 pub mod ledger;
 pub mod mail_letters;

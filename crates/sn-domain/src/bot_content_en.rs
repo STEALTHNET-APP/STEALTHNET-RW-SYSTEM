@@ -570,7 +570,7 @@ pub fn default(key: &str) -> Option<&'static str> {
         "link.same" => "This Telegram is already linked to your account.",
         "link.canceled" => "Linking cancelled, nothing has changed.",
         "link.error" => "Linking Telegram: {error}",
-        "docs.intro" => "Before you start, please read these documents:",
+        "docs.intro" => "Before you start, please read these documents:\n",
         "docs.item" => "• <a href=\"{url}\">{title}</a>",
         "docs.agree" => "\nBy tapping “I accept”, you agree to them.",
         "docs.btn.accept" => "I accept",

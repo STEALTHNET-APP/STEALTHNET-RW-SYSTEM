@@ -200,10 +200,11 @@ type WordsProps = {
   required?: boolean;
   hint?: ReactNode;
   placeholder?: string;
+  check?: (value: string) => string | null;
   onChange: (next: Words) => void;
 };
 
-export function WordsField({ label, value, lang, standard, neutral = false, max, multiline = false, rows = 3, required = false, hint, placeholder, onChange }: WordsProps) {
+export function WordsField({ label, value, lang, standard, neutral = false, max, multiline = false, rows = 3, required = false, hint, placeholder, check, onChange }: WordsProps) {
   const { ru, en } = phraseOf(value);
   if (lang === 'ru') {
     return (
@@ -217,6 +218,7 @@ export function WordsField({ label, value, lang, standard, neutral = false, max,
         required={required}
         hint={hint}
         placeholder={placeholder}
+        check={check}
         onChange={(next) => onChange(withWords(value, 'ru', next))}
       />
     );
@@ -234,6 +236,7 @@ export function WordsField({ label, value, lang, standard, neutral = false, max,
       rows={rows}
       hint={note}
       placeholder={gap.from === 'russian' && en === null ? (ru ?? undefined) : placeholder}
+      check={check}
       onChange={(next) => onChange(withWords(value, 'en', next !== null && !next.trim() && (required || fallback === '') ? null : next))}
     />
   );
@@ -249,13 +252,14 @@ type FieldProps = {
   required?: boolean;
   hint?: ReactNode;
   placeholder?: string;
+  check?: (value: string) => string | null;
   onChange: (next: string | null) => void;
 };
 
-export function TextField({ label, value, fallback, max, multiline = false, rows = 3, required = false, hint, placeholder, onChange }: FieldProps) {
+export function TextField({ label, value, fallback, max, multiline = false, rows = 3, required = false, hint, placeholder, check, onChange }: FieldProps) {
   const id = useId();
   const shown = value ?? fallback;
-  const problem = textProblem(shown, max, required);
+  const problem = textProblem(shown, max, required) ?? (value !== null && value !== undefined && check ? check(value) : null);
   const set = (next: string) => onChange(next === fallback ? null : next);
   const note = problem ? (
     <span id={`${id}-n`} className="err">

@@ -1,6 +1,8 @@
 use crate::css::{BLOCK_CSS_MAX, PAGE_CSS_MAX};
 use crate::image::ImageKind;
 use crate::landing_css::LandingCss;
+use crate::landing_markup;
+use crate::tariff::SHORT_PERIOD_DAYS;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -383,6 +385,10 @@ pub struct Plans {
     pub menu: Text,
     #[serde(default, skip_serializing_if = "Text::is_unset")]
     pub text: Text,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub featured: Option<Term>,
+    #[serde(default, skip_serializing_if = "Text::is_unset")]
+    pub featured_label: Text,
 }
 
 impl Default for Plans {
@@ -392,6 +398,36 @@ impl Default for Plans {
             title: Text::default(),
             menu: Text::default(),
             text: Text::default(),
+            featured: None,
+            featured_label: Text::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Term {
+    Months(u32),
+    Days(u32),
+}
+
+impl Term {
+    pub fn of(days: u32, months: u32) -> Term {
+        if days >= SHORT_PERIOD_DAYS {
+            Term::Months(months)
+        } else {
+            Term::Days(days)
+        }
+    }
+
+    fn clean(self, at: &At) -> Result<Term, LandingError> {
+        match self {
+            Term::Months(0) => Err(at.fail("не меньше 1 месяца")),
+            Term::Days(days) if days == 0 || days >= SHORT_PERIOD_DAYS => Err(at.fail(format!(
+                "в днях — от 1 до {}, срок длиннее задаётся в месяцах",
+                SHORT_PERIOD_DAYS - 1
+            ))),
+            term => Ok(term),
         }
     }
 }
@@ -1066,6 +1102,13 @@ impl Plans {
             text: self
                 .text
                 .optional_paragraph(&at.then("текст"), PLANS_TEXT_MAX)?,
+            featured: self
+                .featured
+                .map(|term| term.clean(&at.then("выделенный срок")))
+                .transpose()?,
+            featured_label: self
+                .featured_label
+                .optional_line(&at.then("подпись к выделенному сроку"), LABEL_MAX)?,
         })
     }
 }
@@ -1124,12 +1167,21 @@ impl Cta {
 
 impl Footer {
     fn clean(self, at: &At) -> Result<Footer, LandingError> {
+        let text_at = at.then("текст");
+        let text = self.text.optional_line(&text_at, FOOTER_TEXT_MAX)?;
+        markup_fits(text.ru.as_deref(), &text_at)?;
+        markup_fits(text.en.as_deref(), &text_at.english())?;
         Ok(Footer {
-            text: self
-                .text
-                .optional_line(&at.then("текст"), FOOTER_TEXT_MAX)?,
+            text,
             links: clean_links(self.links, at, FOOTER_LINKS_MAX, &FOOTER_WORDS)?,
         })
+    }
+}
+
+fn markup_fits(text: Option<&str>, at: &At) -> Result<(), LandingError> {
+    match text.and_then(landing_markup::problem) {
+        Some(problem) => Err(at.fail(problem)),
+        None => Ok(()),
     }
 }
 
@@ -1816,6 +1868,102 @@ mod tests {
         assert!(
             parse(json!([{ "kind": "hero", "title": { "en": "Only English" } }]))
                 .is_ok_and(|config| !config.is_standard())
+        );
+    }
+
+    #[test]
+    fn выделенный_срок_и_подпись_хранятся_только_если_заданы() {
+        let config = parse(json!([{ "kind": "plans" }])).unwrap();
+        let stored = serde_json::to_value(&config).unwrap();
+        let plans = &stored["blocks"][3];
+        assert_eq!(plans["kind"], "plans");
+        assert!(plans.get("featured").is_none() && plans.get("featured_label").is_none());
+        let config = parse(json!([{
+            "kind": "plans",
+            "featured": { "months": 12 },
+            "featured_label": { "ru": "  Выгоднее всего ", "en": "Best value" }
+        }]))
+        .unwrap();
+        let Block::Plans(plans) = block(&config, BlockKind::Plans) else {
+            unreachable!()
+        };
+        assert_eq!(plans.featured, Some(Term::Months(12)));
+        assert_eq!(plans.featured_label.ru.as_deref(), Some("Выгоднее всего"));
+        assert_eq!(plans.featured_label.en.as_deref(), Some("Best value"));
+        let stored = serde_json::to_value(&config).unwrap();
+        assert_eq!(stored["blocks"][3]["featured"], json!({ "months": 12 }));
+        let config = parse(json!([{ "kind": "plans", "featured": { "days": 7 } }])).unwrap();
+        let Block::Plans(plans) = block(&config, BlockKind::Plans) else {
+            unreachable!()
+        };
+        assert_eq!(plans.featured, Some(Term::Days(7)));
+        assert_eq!(Term::of(7, 1), Term::Days(7));
+        assert_eq!(Term::of(27, 1), Term::Days(27));
+        assert_eq!(Term::of(28, 1), Term::Months(1));
+        assert_eq!(Term::of(365, 12), Term::Months(12));
+    }
+
+    #[test]
+    fn выделенный_срок_проверяется() {
+        assert_eq!(
+            message(parse(
+                json!([{ "kind": "plans", "featured": { "months": 0 } }])
+            )),
+            "Тарифы, выделенный срок: не меньше 1 месяца"
+        );
+        for days in [0, 28, 30] {
+            assert_eq!(
+                message(parse(
+                    json!([{ "kind": "plans", "featured": { "days": days } }])
+                )),
+                "Тарифы, выделенный срок: в днях — от 1 до 27, срок длиннее задаётся в месяцах"
+            );
+        }
+        assert!(
+            message(parse(
+                json!([{ "kind": "plans", "featured": { "weeks": 2 } }])
+            ))
+            .starts_with("Тарифы: поля заполнены неверно")
+        );
+        assert_eq!(
+            message(parse(json!([{
+                "kind": "plans",
+                "featured_label": { "en": "Ж".repeat(LABEL_MAX + 1) }
+            }]))),
+            "Тарифы, подпись к выделенному сроку на английском: не длиннее 40 символов"
+        );
+    }
+
+    #[test]
+    fn в_строке_подвала_работает_только_простая_разметка() {
+        let config = parse(json!([{
+            "kind": "footer",
+            "text": { "ru": "© {year} <b>ООО Тихий</b>", "en": "© {year} <a href=\"https://example.com\">Quiet</a>" }
+        }]))
+        .unwrap();
+        let Block::Footer(footer) = block(&config, BlockKind::Footer) else {
+            unreachable!()
+        };
+        assert_eq!(footer.text.ru.as_deref(), Some("© {year} <b>ООО Тихий</b>"));
+        assert!(parse(json!([{ "kind": "footer", "text": "Smith & Co <3" }])).is_ok());
+        assert_eq!(
+            message(parse(
+                json!([{ "kind": "footer", "text": "© {year} <b>Тихий" }])
+            )),
+            "Подвал, текст: тег <b> не закрыт"
+        );
+        assert_eq!(
+            message(parse(
+                json!([{ "kind": "footer", "text": "<div>Тихий</div>" }])
+            )),
+            "Подвал, текст: тег <div> здесь не работает: можно <b>, <i>, <u>, <s> и <a href=\"https://…\">"
+        );
+        assert_eq!(
+            message(parse(json!([{
+                "kind": "footer",
+                "text": { "ru": "Тихий", "en": "<a href=\"javascript:alert(1)\">Quiet</a>" }
+            }]))),
+            "Подвал, текст на английском: у ссылки должен быть адрес вида <a href=\"https://…\">текст</a>"
         );
     }
 }

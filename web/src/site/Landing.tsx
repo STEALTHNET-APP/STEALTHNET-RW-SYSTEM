@@ -15,6 +15,7 @@ import { promoCut, promoOf, promoTitle } from '../lib/promo';
 import { DEFAULT_SITE, showTitle, useSite } from '../lib/site';
 import { readStored, useSurface, useSystemTheme, writeStored, type Theme } from '../lib/theme';
 import './landing.css';
+import { FooterLine } from './FooterLine';
 import { SiteHeader } from './SiteHeader';
 import { botLink, storedReferral } from '../lib/referral';
 import { reportVisit, storedUtm } from '../lib/utm';
@@ -29,9 +30,9 @@ import {
   DEFAULT_TEXT,
   defaultBlocks,
   everywhere,
+  featuredAt,
   findBlock,
   FOOTER_LINKS,
-  footerText,
   HERO_BUTTONS,
   HERO_TITLE,
   heroLead,
@@ -216,11 +217,7 @@ function LandingPage({ mode }: { mode: Mode }) {
 
   useEffect(() => {
     api<PublicCatalog>('/api/public/catalog')
-      .then((c) => {
-        setCatalog(c);
-        const flat = flatOffers(c.tariffs, everywhere);
-        setTariffId((flat ? flat[Math.min(1, flat.length - 1)] : c.tariffs[0])?.tariff.id ?? null);
-      })
+      .then((c) => setCatalog(c))
       .catch(() => setCatalog({ currency: site.currency, tariffs: [] }));
   }, [site.currency]);
 
@@ -290,14 +287,17 @@ function LandingPage({ mode }: { mode: Mode }) {
 
   const local = useMemo(() => (blocks ? localize(blocks, lang) : null), [blocks, lang]);
   const offers = useMemo(() => catalog?.tariffs ?? [], [catalog]);
+  const flat = useMemo(() => flatOffers(offers, everywhere), [offers]);
   const categories = useMemo(() => offerCategories(offers), [offers]);
-  const offer = offerById(offers, tariffId) ?? offers[0] ?? null;
+  const featured = local ? (findBlock(local, 'plans').featured ?? null) : null;
+  const flatPick = flat ? flat[Math.max(0, featuredAt(flat.flatMap((o) => o.periods.slice(0, 1)), featured))] : undefined;
+  const offer = offerById(offers, tariffId) ?? (flat ? flatPick : offers[0]) ?? null;
   const siblings = useMemo(() => categoryOffers(offers, offer?.category.id), [offers, offer]);
   const currency = catalog?.currency ?? site.currency;
   const start = startParam(storedUtm(), storedReferral());
   const bot = site.bot_username ? botLink(site.bot_username, start) : null;
   const trial = site.trial?.enabled ? site.trial.days : 0;
-  const selected = offer?.periods.find((p) => p.period_id === term) ?? offer?.periods[Math.min(1, (offer?.periods.length ?? 1) - 1)] ?? null;
+  const selected = offer ? (offer.periods.find((p) => p.period_id === term) ?? offer.periods[featuredAt(offer.periods, featured)] ?? offer.periods[0] ?? null) : null;
   const shown: OfferPick | null = offer ? { tariffId: offer.tariff.id, periodId: selected?.period_id ?? null, devices: offer.tariff.devices.included } : null;
   const showPick = (next: OfferPick | null) => {
     if (next) {
@@ -452,8 +452,9 @@ function LandingPage({ mode }: { mode: Mode }) {
           return null;
         }
         const plansText = text(block.text, '');
-        const flat = flatOffers(offers, everywhere);
         const cards = (flat ?? [offer]).flatMap((o) => (flat ? o.periods.slice(0, 1) : o.periods).map((p) => ({ offer: o, period: p })));
+        const marked = featuredAt(cards.map((c) => c.period), block.featured);
+        const tag = text(block.featured_label, '').trim();
         const head = flat?.[0] ?? offer;
         const description = flat ? (flat.every((o) => o.tariff.description === head.tariff.description) ? head.tariff.description : '') : offer.tariff.description;
         const chosen = flat ? (cards.find((c) => c.offer.tariff.id === offer.tariff.id) ?? null) : selected ? { offer, period: selected } : null;
@@ -503,17 +504,20 @@ function LandingPage({ mode }: { mode: Mode }) {
             {phone ? (
               <>
                 <div role="radiogroup" aria-label={t('Срок подписки')} className="ld-terms">
-                  {cards.map(({ offer: o, period: p }) => (
+                  {cards.map(({ offer: o, period: p }, i) => (
                     <button
                       key={`${o.tariff.id}:${p.period_id}`}
                       type="button"
                       role="radio"
                       aria-checked={chosen?.offer.tariff.id === o.tariff.id && chosen.period.period_id === p.period_id}
-                      className="ld-term"
+                      className={i === marked ? 'ld-term featured' : 'ld-term'}
                       onClick={() => (flat ? showPick({ tariffId: o.tariff.id, periodId: p.period_id, devices: o.tariff.devices.included }) : setTerm(p.period_id))}
                     >
                       <span className="ld-dot" aria-hidden="true" />
-                      <span className="ld-term-name">{termName(p.months, p.days)}</span>
+                      <span className="ld-term-name">
+                        {termName(p.months, p.days)}
+                        {i === marked && tag ? <span className="ld-term-tag">{tag}</span> : null}
+                      </span>
                       <span className={p.promotion ? 'ld-term-price num sale' : 'ld-term-price num'}>
                         {p.promotion ? <s className="ld-old">{money(p.promotion.full_price)}</s> : null}
                         {money(p.price)}
@@ -540,8 +544,11 @@ function LandingPage({ mode }: { mode: Mode }) {
             ) : (
               <div className={cards.length > 2 ? 'ld-grid cards' : 'ld-grid cards few'}>
                 {cards.map(({ offer: o, period: p }, i) => (
-                  <div key={`${o.tariff.id}:${p.period_id}`} className="ld-card">
-                    <span className="ld-card-name">{termName(p.months, p.days)}</span>
+                  <div key={`${o.tariff.id}:${p.period_id}`} className={i === marked ? 'ld-card featured' : 'ld-card'}>
+                    <span className="ld-card-name">
+                      {termName(p.months, p.days)}
+                      {i === marked && tag ? <span className="ld-card-tag">{tag}</span> : null}
+                    </span>
                     {p.promotion ? (
                       <span className="ld-card-old">
                         <s className="ld-old">{money(p.promotion.full_price)}</s> <strong>{promoCut(p.promotion.percent)}</strong>
@@ -556,7 +563,7 @@ function LandingPage({ mode }: { mode: Mode }) {
                     ) : null}
                     <Link
                       to={`/cabinet/pay?tariff=${o.tariff.id}&period=${p.period_id}`}
-                      className={i === 1 ? 'ld-btn mid' : 'ld-btn2 mid'}
+                      className={i === marked ? 'ld-btn mid' : 'ld-btn2 mid'}
                       aria-label={t('Выбрать: {plan}, {period}', { plan: o.tariff.name, period: termName(p.months, p.days) })}
                     >
                       {t('Выбрать')}
@@ -679,13 +686,7 @@ function LandingPage({ mode }: { mode: Mode }) {
       <footer className="ld-foot" data-block="footer">
         <span className="ld-foot-brand">
           <BrandMark name={site.brand_name} logo={site.logo_url} className="ld-mark sm" />
-          {footer.text === null || footer.text === undefined ? (
-            <>
-              © {ctx.year} {site.brand_name.toUpperCase()}
-            </>
-          ) : (
-            footerText(footer.text, site.brand_name, ctx.year)
-          )}
+          <FooterLine text={footer.text} brand={site.brand_name} year={ctx.year} />
         </span>
         <nav aria-label={t('Ссылки')} className="ld-foot-nav">
           {footerLinks.map((link, i) => (

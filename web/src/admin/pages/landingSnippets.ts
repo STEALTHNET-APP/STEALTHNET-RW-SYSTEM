@@ -45,6 +45,8 @@ export const SNIPPETS: Record<CssPlace, Snippet[]> = {
     snippet('Весь блок', '&'),
     snippet('Заголовок', 'h2'),
     snippet('Карточка срока', '.ld-card'),
+    snippet('Выделенный срок', '.ld-card.featured'),
+    snippet('Подпись к выделенному сроку', '.ld-card-tag'),
     snippet('Цена', '.ld-card-price'),
     snippet('Выделенная кнопка', '.ld-btn'),
     snippet('Обычная кнопка', '.ld-btn2'),
@@ -61,5 +63,5 @@ export const SNIPPETS: Record<CssPlace, Snippet[]> = {
     snippet('Главная кнопка', '.ld-btn'),
     snippet('Обычная кнопка', '.ld-btn2'),
   ],
-  footer: [snippet('Весь подвал', '&'), snippet('Название', '.ld-foot-brand'), snippet('Ссылки', '.ld-foot-nav a')],
+  footer: [snippet('Весь подвал', '&'), snippet('Название', '.ld-foot-brand'), snippet('Ссылка в строке с названием', '.ld-foot-text a'), snippet('Ссылки', '.ld-foot-nav a')],
 };

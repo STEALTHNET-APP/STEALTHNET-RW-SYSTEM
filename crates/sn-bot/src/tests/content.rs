@@ -335,5 +335,14 @@ async fn документы_в_меню_и_согласие_только_есл�
     handle_update(&ctx, text_update(3, 605, "/start")).await;
     assert!(client_of(&services, 605).await.is_none());
     assert_eq!(last_buttons(&server).await, vec!["terms:ok".to_string()]);
+    let text = last_text(&server).await;
+    assert!(
+        text.starts_with("Прежде чем начать, ознакомьтесь с документами:\n\n• <a href="),
+        "{text}"
+    );
+    assert!(
+        text.ends_with("</a>\n\nНажимая «Принимаю», вы соглашаетесь с ними."),
+        "{text}"
+    );
     db.cleanup().await;
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError } from '../../lib/api';
 import { count } from '../../lib/format';
@@ -20,6 +20,7 @@ import {
   defaultBlocks,
   defaultItems,
   FOOTER_LINKS,
+  footerProblem,
   HERO_BUTTONS,
   HERO_TITLE,
   heroLead,
@@ -29,7 +30,10 @@ import {
   localize,
   normalizeBlocks,
   PREVIEW_MESSAGES,
+  sameTerm,
   serversNote,
+  termLabel,
+  termOf,
   text,
   visibleSections,
   type Art,
@@ -46,6 +50,7 @@ import {
   type PublicCatalog,
   type SectionKind,
   type ShownBlock,
+  type Term,
   type Words,
 } from '../../site/landingModel';
 import { phraseOf, sameWords, untranslatedIn } from '../../site/landingWords';
@@ -162,7 +167,15 @@ function canonical(blocks: Block[]): Block[] {
       case 'faq':
         return compact({ kind: block.kind, on: isOn(block), title: block.title, menu: block.menu, items: itemsOut(block.kind, block.items) }) as Block;
       case 'plans':
-        return compact({ kind: 'plans' as const, on: isOn(block), title: block.title, menu: block.menu, text: block.text });
+        return compact({
+          kind: 'plans' as const,
+          on: isOn(block),
+          title: block.title,
+          menu: block.menu,
+          text: block.text,
+          featured: block.featured,
+          featured_label: block.featured ? block.featured_label : undefined,
+        });
       case 'servers':
         return compact({
           kind: 'servers' as const,
@@ -239,6 +252,7 @@ function problemsOf(blocks: Block[], limits: Limits): string[] {
         field('plans', 'заголовок', block.title, limits.title, true);
         field('plans', 'пункт меню', block.menu, limits.menu);
         field('plans', 'текст', block.text, limits.plans_text);
+        field('plans', 'подпись к выделенному сроку', block.featured_label, limits.label);
         break;
       case 'servers':
         field('servers', 'заголовок про серверы', block.servers_title, limits.title, true);
@@ -260,10 +274,14 @@ function problemsOf(blocks: Block[], limits: Limits): string[] {
         field('cta', 'текст', block.text, limits.text);
         links('cta', 'кнопка', block.buttons, limits.cta_buttons);
         break;
-      case 'footer':
+      case 'footer': {
         field('footer', 'строка с годом', block.text, limits.footer_text);
+        const { ru, en } = phraseOf(block.text);
+        add('footer', 'строка с годом', ru ? footerProblem(ru) : null);
+        add('footer', 'строка с годом на английском', en ? footerProblem(en) : null);
         links('footer', 'ссылка', block.links, limits.footer_links);
         break;
+      }
     }
   }
   return out;
@@ -499,6 +517,7 @@ type BodyProps<K extends BlockKind> = {
   rules: ImageRules;
   kit: Kit;
   places: boolean;
+  terms: Term[];
 };
 
 function ownIn(value: Words, lang: Lang): string | null {
@@ -607,7 +626,24 @@ function ItemsFields({ block, change, ctx, sections, limits, rules, kit }: BodyP
   );
 }
 
-function PlansFields({ block, change, limits, kit }: BodyProps<'plans'>) {
+function termKey(term: Term): string {
+  return 'months' in term ? `m${term.months}` : `d${term.days}`;
+}
+
+function footerCheck(value: string): string | null {
+  const problem = footerProblem(value);
+  return problem && `${problem.charAt(0).toUpperCase()}${problem.slice(1)}`;
+}
+
+function PlansFields({ block, change, limits, kit, terms }: BodyProps<'plans'>) {
+  const id = useId();
+  const featured = block.featured ?? null;
+  const missing = featured !== null && !terms.some((term) => sameTerm(term, featured));
+  const options = featured && missing ? [...terms, featured] : terms;
+  const pick = (key: string) => {
+    const next = options.find((term) => termKey(term) === key) ?? null;
+    change(next ? { ...block, featured: next } : { ...block, featured: null, featured_label: undefined });
+  };
   return (
     <>
       <WordsField label="Заголовок" value={block.title} lang={kit.lang} standard={kit.tr(() => t(DEFAULT_TEXT.plansTitle))} max={limits.title} required onChange={(title) => change({ ...block, title })} />
@@ -622,6 +658,33 @@ function PlansFields({ block, change, limits, kit }: BodyProps<'plans'>) {
         hint="Необязательно. Тарифы, цены и сроки берутся из раздела «Тарифы»"
         onChange={(next) => change({ ...block, text: next })}
       />
+      <div className="lde-field">
+        <label htmlFor={id} className="lde-label">
+          Выделенный срок
+        </label>
+        <select id={id} className="field" value={featured ? termKey(featured) : ''} aria-describedby={`${id}-n`} onChange={(e) => pick(e.target.value)}>
+          <option value="">Не выделять</option>
+          {options.map((term) => (
+            <option key={termKey(term)} value={termKey(term)}>
+              {missing && sameTerm(term, featured) ? `${termLabel(term)} — нет в тарифах` : termLabel(term)}
+            </option>
+          ))}
+        </select>
+        <span id={`${id}-n`} className="cap">
+          Кнопка этого срока залита цветом, на телефоне он выбран заранее. Если в тарифе нет такого срока, ничего не выделено
+        </span>
+      </div>
+      {featured ? (
+        <WordsField
+          label="Подпись к выделенному сроку"
+          value={block.featured_label}
+          lang={kit.lang}
+          standard={null}
+          max={limits.label}
+          hint="Необязательно. Пусто — срок выделен без подписи"
+          onChange={(featured_label) => change({ ...block, featured_label })}
+        />
+      ) : null}
     </>
   );
 }
@@ -733,7 +796,8 @@ function FooterFields({ block, change, ctx, sections, limits, kit }: BodyProps<'
         standard={fallback}
         neutral
         max={limits.footer_text}
-        hint="{year} — текущий год, меняется сам"
+        hint={'{year} — текущий год. Можно <b>жирный</b>, <i>курсив</i> и <a href="https://…">ссылку</a>'}
+        check={footerCheck}
         onChange={(next) => change({ ...block, text: next })}
       />
       <div className="lde-field">
@@ -918,6 +982,18 @@ export function SettingsLanding() {
       }),
     [catalog, site],
   );
+  const terms = useMemo(() => {
+    const out: Term[] = [];
+    for (const offer of catalog?.tariffs ?? []) {
+      for (const period of offer.periods) {
+        const term = termOf(period);
+        if (!out.some((seen) => sameTerm(seen, term))) {
+          out.push(term);
+        }
+      }
+    }
+    return out;
+  }, [catalog]);
   const sections = useMemo(() => visibleSections(draft ?? []), [draft]);
   const dirty = useMemo(
     () => (saved && draft ? JSON.stringify(canonical(draft)) !== JSON.stringify(canonical(saved)) || !sameCss(CSS_PLACES, cssDraft, cssSaved) : false),
@@ -1216,7 +1292,7 @@ export function SettingsLanding() {
             </div>
             {isOpen ? (
               <div className="lde-body" id={`lde-${kind}-body`}>
-                <BlockFields block={block} change={(next) => replace(next)} ctx={ctx} sections={sections} limits={limits} rules={rules} kit={kit} places={places} />
+                <BlockFields block={block} change={(next) => replace(next)} ctx={ctx} sections={sections} limits={limits} rules={rules} kit={kit} places={places} terms={terms} />
                 <CssEditor
                   label="CSS блока"
                   value={cssDraft[kind] ?? ''}

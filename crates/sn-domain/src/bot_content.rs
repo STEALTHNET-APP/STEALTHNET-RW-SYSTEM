@@ -3310,7 +3310,7 @@ pub static CATALOG: &[Entry] = &[
         "docs.intro",
         Documents,
         "Перед первым входом",
-        "Прежде чем начать, ознакомьтесь с документами:",
+        "Прежде чем начать, ознакомьтесь с документами:\n",
         &[],
     ),
     text(
@@ -4206,7 +4206,7 @@ impl MarkupProblem {
     }
 }
 
-fn attribute<'a>(raw: &'a str, name: &str) -> Option<&'a str> {
+pub(crate) fn attribute<'a>(raw: &'a str, name: &str) -> Option<&'a str> {
     let at = raw.find(&format!("{name}="))?;
     let value = &raw[at + name.len() + 1..];
     let quote = value.chars().next()?;
@@ -4255,7 +4255,7 @@ enum Markup {
     Lenient,
 }
 
-fn tag_name(body: &str) -> String {
+pub(crate) fn tag_name(body: &str) -> String {
     body.chars()
         .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
         .collect::<String>()

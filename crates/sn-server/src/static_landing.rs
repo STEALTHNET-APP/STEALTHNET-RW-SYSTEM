@@ -7,8 +7,9 @@ use sn_domain::documents::plain_text;
 use sn_domain::image::ImageKind;
 use sn_domain::landing::{
     Art, Block, BlockKind, Cta, Footer, Hero, Item, LandingImage, Link, ListBlock, Plans, Servers,
-    TARGET_BOT, TARGET_CABINET, TARGET_SUPPORT, Text, image_path,
+    TARGET_BOT, TARGET_CABINET, TARGET_SUPPORT, Term, Text, image_path,
 };
+use sn_domain::landing_markup;
 use sn_domain::money::{Currency, Money};
 use sn_domain::tariff::PeriodOffer;
 use sn_domain::traffic::{TrafficPolicy, TrafficReset};
@@ -553,8 +554,21 @@ struct Page<'a> {
 impl<'a> Page<'a> {
     fn new(view: &'a View<'a>) -> Page<'a> {
         let lang = view.lang;
+        let featured = view.blocks.iter().find_map(|block| match block {
+            Block::Plans(plans) => plans.featured,
+            _ => None,
+        });
         let offer = if flat(view.offers, lang) {
-            view.offers.get(1)
+            featured
+                .and_then(|term| {
+                    view.offers.iter().find(|offer| {
+                        offer
+                            .periods
+                            .first()
+                            .is_some_and(|period| Term::of(period.days, period.months) == term)
+                    })
+                })
+                .or_else(|| view.offers.first())
         } else {
             view.offers.first()
         };
@@ -854,6 +868,8 @@ impl<'a> Page<'a> {
             "p",
             &words_in(&plans.text, lang, false).unwrap_or_default(),
         );
+        let label =
+            words_in(&plans.featured_label, lang, false).filter(|label| !label.trim().is_empty());
         let grouped = offers
             .iter()
             .any(|offer| offer.category.id != offers[0].category.id);
@@ -875,9 +891,16 @@ impl<'a> Page<'a> {
             }
             element(out, "p", &everywhere(offer, lang));
             if !offer.periods.is_empty() {
+                let featured = plans.featured.and_then(|term| {
+                    offer
+                        .periods
+                        .iter()
+                        .position(|period| Term::of(period.days, period.months) == term)
+                });
                 out.push_str("<ul>\n");
-                for period in &offer.periods {
-                    out.push_str(&format!("<li>{}</li>\n", self.period(period)));
+                for (index, period) in offer.periods.iter().enumerate() {
+                    let tag = label.as_deref().filter(|_| featured == Some(index));
+                    out.push_str(&format!("<li>{}</li>\n", self.period(period, tag)));
                 }
                 out.push_str("</ul>\n");
             }
@@ -885,9 +908,13 @@ impl<'a> Page<'a> {
         out.push_str("</section>\n");
     }
 
-    fn period(&self, period: &PeriodOffer) -> String {
+    fn period(&self, period: &PeriodOffer, tag: Option<&str>) -> String {
         let lang = self.lang;
-        let mut line = format!("{} — ", escape_html(&term_name(period, lang)));
+        let mut line = escape_html(&term_name(period, lang));
+        if let Some(tag) = tag {
+            line.push_str(&format!(" ({})", escape_html(tag)));
+        }
+        line.push_str(" — ");
         if let Some(promotion) = &period.promotion {
             line.push_str(&format!(
                 "<s>{}</s> ",
@@ -999,12 +1026,19 @@ impl<'a> Page<'a> {
     fn footer(&self, footer: &Footer, out: &mut String) {
         let lang = self.lang;
         let year = self.view.year.to_string();
-        let text = match words_in(&footer.text, lang, false) {
-            Some(text) => text.replace("{year}", &year),
-            None => format!("© {year} {}", self.view.brand.to_uppercase()),
-        };
         out.push_str("<footer>\n");
-        element(out, "p", &text);
+        match words_in(&footer.text, lang, false) {
+            Some(text) if text.trim().is_empty() => {}
+            Some(text) => out.push_str(&format!(
+                "<p>{}</p>\n",
+                landing_markup::html(&text.replace("{year}", &year))
+            )),
+            None => element(
+                out,
+                "p",
+                &format!("© {year} {}", self.view.brand.to_uppercase()),
+            ),
+        }
         let mut all = self.resolve_all(footer.links.as_deref(), &FOOTER_LINKS);
         all.extend(self.view.documents.iter().map(|document| Resolved {
             label: document_title(document, lang),
@@ -1386,8 +1420,8 @@ mod tests {
     }
 
     #[test]
-    fn у_одинаковых_тарифов_с_разными_сроками_ответ_про_устройства_по_второму() {
-        let blocks = LandingConfig::standard().blocks;
+    fn у_одинаковых_тарифов_с_разными_сроками_ответ_про_устройства_по_выделенному_или_первому() {
+        let mut blocks = LandingConfig::standard().blocks;
         let mut second = offer(2, "Квартал", &[], vec![period(2, 90, 3, 49_900, 16_633)]);
         second.tariff.devices.extra = Some(ExtraDevices {
             max: 2,
@@ -1402,6 +1436,16 @@ mod tests {
             second,
         ];
         let documents = Vec::new();
+        let html = readable(render(&view(Locale::Ru, &blocks, &offers, &documents)));
+        assert!(
+            html.contains("<p>В тариф входят 3 устройства.</p>"),
+            "{html}"
+        );
+        for block in &mut blocks {
+            if let Block::Plans(plans) = block {
+                plans.featured = Some(Term::Months(3));
+            }
+        }
         let html = readable(render(&view(Locale::Ru, &blocks, &offers, &documents)));
         assert!(
             html.contains("<p>В тариф входят 3 устройства. Ещё 2 можно докупить в кабинете или в боте, 99 ₽ в месяц за каждое.</p>"),
@@ -1447,6 +1491,76 @@ mod tests {
             ],
         );
         assert!(!html.contains("Семья</h"), "{html}");
+    }
+
+    #[test]
+    fn разметка_подвала_и_подпись_выделенного_срока() {
+        let blocks = LandingConfig {
+            blocks: vec![
+                Block::Plans(Plans {
+                    featured: Some(Term::Months(12)),
+                    featured_label: Text {
+                        ru: Some("Выгоднее <всего>".into()),
+                        en: Some("Best value".into()),
+                    },
+                    ..Plans::default()
+                }),
+                Block::Footer(Footer {
+                    text: Text {
+                        ru: Some(
+                            "© {year} <b>ООО «Тихий»</b> & <a href=\"https://example.com/?a=1&amp;b=2\">сайт</a> <img src=x onerror=alert(1)>"
+                                .into(),
+                        ),
+                        en: Some("<i>Quiet</i> <a href=\"javascript:alert(1)\">x</a>".into()),
+                    },
+                    links: Some(Vec::new()),
+                }),
+            ],
+            css: Default::default(),
+        }
+        .arranged()
+        .blocks;
+        let offers = vec![
+            offer(
+                1,
+                "Стандарт",
+                &[],
+                vec![
+                    period(1, 30, 1, 19_900, 19_900),
+                    period(2, 365, 12, 159_900, 13_325),
+                    period(3, 366, 12, 159_900, 13_325),
+                ],
+            ),
+            offer(2, "Неделя", &[], vec![period(4, 7, 0, 9_900, 9_900)]),
+        ];
+        let documents = Vec::new();
+        let html = readable(render(&view(Locale::Ru, &blocks, &offers, &documents)));
+        assert_has(
+            &html,
+            &[
+                "<li>1 месяц — 199 ₽, 199 ₽ в месяц</li>\n<li>12 месяцев (Выгоднее &lt;всего&gt;) — 1 599 ₽, 133 ₽ в месяц</li>\n<li>12 месяцев — 1 599 ₽",
+                "<li>7 дней — 99 ₽</li>",
+                "<footer>\n<p>© 2026 <b>ООО «Тихий»</b> &amp; <a href=\"https://example.com/?a=1&amp;b=2\">сайт</a> &lt;img src=x onerror=alert(1)&gt;</p>\n</footer>",
+            ],
+        );
+        let html = readable(render(&view(Locale::En, &blocks, &offers, &documents)));
+        assert_has(
+            &html,
+            &[
+                "12 months (Best value) — ",
+                "<footer>\n<p><i>Quiet</i> x</p>\n</footer>",
+            ],
+        );
+        let mut days = blocks.clone();
+        for block in &mut days {
+            if let Block::Plans(plans) = block {
+                plans.featured = Some(Term::Days(7));
+                plans.featured_label = Text::default();
+            }
+        }
+        let html = readable(render(&view(Locale::Ru, &days, &offers, &documents)));
+        assert!(html.contains("<li>7 дней — 99 ₽</li>"), "{html}");
+        assert!(!html.contains(" ("), "{html}");
     }
 
     #[test]

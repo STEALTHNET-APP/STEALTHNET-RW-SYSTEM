@@ -13,10 +13,12 @@ registerHooks({
 });
 
 const texts = JSON.parse(readFileSync(new URL('../../../crates/sn-server/src/landing_texts.json', import.meta.url), 'utf8'));
+const markup = JSON.parse(readFileSync(new URL('../../../crates/sn-domain/src/landing_markup.json', import.meta.url), 'utf8'));
 const { inLang, loadEnglish, t } = await import('../lib/i18n.ts');
 const { groupDigits, money, NBSP } = await import('../lib/format.ts');
 const { countriesIn, countryName, joinAnd } = await import('../lib/geo.ts');
 const model = await import('./landingModel.ts');
+const { tgToHtml } = await import('../lib/tgMarkup.ts');
 await loadEnglish();
 
 const LANGS = ['ru', 'en'];
@@ -188,6 +190,30 @@ test('тарифы на сервере описаны так же, как на �
       assert.equal(t('выгоднее на {n}%', { n: 16 }), word(lang, 'plans.savings', { n: 16 }));
     });
   }
+});
+
+test('строка подвала на сервере разбирается так же, как на сайте', () => {
+  assert.ok(markup.length > 30);
+  for (const { text, html, problem } of markup) {
+    assert.equal(tgToHtml(model.footerNodes(text)), html, text);
+    assert.equal(model.footerProblem(text), problem, text);
+  }
+});
+
+test('выделенный срок на сервере совпадает с сайтом', () => {
+  const periods = [
+    { days: 7, months: 0 },
+    { days: 30, months: 1 },
+    { days: 365, months: 12 },
+    { days: 366, months: 12 },
+  ];
+  assert.equal(model.featuredAt(periods, null), -1);
+  assert.equal(model.featuredAt(periods, { months: 12 }), 2);
+  assert.equal(model.featuredAt(periods, { days: 7 }), 0);
+  assert.equal(model.featuredAt(periods, { months: 6 }), -1);
+  assert.equal(model.featuredAt(periods, { days: 30 }), -1);
+  assert.deepEqual(model.termOf({ days: 27, months: 1 }), { days: 27 });
+  assert.deepEqual(model.termOf({ days: 28, months: 1 }), { months: 1 });
 });
 
 test('страны и приложения на сервере совпадают с сайтом', () => {

@@ -1,0 +1,247 @@
+[
+  {
+    "text": "© 2026 <b>YOUR COMPANY</b>",
+    "html": "© 2026 <b>YOUR COMPANY</b>",
+    "problem": null
+  },
+  {
+    "text": "© {year} <b>YOUR COMPANY</b>",
+    "html": "© {year} <b>YOUR COMPANY</b>",
+    "problem": null
+  },
+  {
+    "text": "<strong>A</strong> <em>B</em> <ins>C</ins> <del>D</del> <strike>E</strike>",
+    "html": "<b>A</b> <i>B</i> <u>C</u> <s>D</s> <s>E</s>",
+    "problem": null
+  },
+  {
+    "text": "<B>x</B> <i>y</I>",
+    "html": "<b>x</b> <i>y</i>",
+    "problem": null
+  },
+  {
+    "text": "<b>жирный <i>и курсив</i></b> и <u>подчёркнутый</u>",
+    "html": "<b>жирный <i>и курсив</i></b> и <u>подчёркнутый</u>",
+    "problem": null
+  },
+  {
+    "text": "<u>a</u><s>b</s>",
+    "html": "<u>a</u><s>b</s>",
+    "problem": null
+  },
+  {
+    "text": "Сайт: <a href=\"https://example.com/?a=1&amp;b=2\">example</a>",
+    "html": "Сайт: <a href=\"https://example.com/?a=1&amp;b=2\">example</a>",
+    "problem": null
+  },
+  {
+    "text": "<a href=\"https://e.com/?a=1&b=2\">x</a>",
+    "html": "<a href=\"https://e.com/?a=1&amp;b=2\">x</a>",
+    "problem": null
+  },
+  {
+    "text": "<a href='tg://resolve?domain=quiet'>бот</a>",
+    "html": "<a href=\"tg://resolve?domain=quiet\">бот</a>",
+    "problem": null
+  },
+  {
+    "text": "<a href=\" https://example.com \">x</a>",
+    "html": "<a href=\"https://example.com\">x</a>",
+    "problem": null
+  },
+  {
+    "text": "<a href=\"﻿https://example.com\">y</a>",
+    "html": "<a href=\"https://example.com\">y</a>",
+    "problem": null
+  },
+  {
+    "text": "<a href=\"https://example.com\">y</a>",
+    "html": "<a href=\"https://example.com\">y</a>",
+    "problem": null
+  },
+  {
+    "text": "<a href=\"HTTPS://Example.com/Path\">x</a>",
+    "html": "<a href=\"HTTPS://Example.com/Path\">x</a>",
+    "problem": null
+  },
+  {
+    "text": "<a href=\"https://example.com\" target=\"_blank\">x</a>",
+    "html": "<a href=\"https://example.com\">x</a>",
+    "problem": null
+  },
+  {
+    "text": "<a href=\"https://example.com/a\"b\">x</a>",
+    "html": "<a href=\"https://example.com/a\">x</a>",
+    "problem": null
+  },
+  {
+    "text": "<a href=\"https://e.com\"><b>x</b></a>",
+    "html": "<a href=\"https://e.com\"><b>x</b></a>",
+    "problem": null
+  },
+  {
+    "text": "<a href=\"https://a\"><a href=\"https://b\">x</a></a>",
+    "html": "<a href=\"https://a\">x</a>",
+    "problem": null
+  },
+  {
+    "text": "<b onclick=\"alert(1)\">x</b>",
+    "html": "<b>x</b>",
+    "problem": null
+  },
+  {
+    "text": "Smith & Co <3",
+    "html": "Smith &amp; Co &lt;3",
+    "problem": null
+  },
+  {
+    "text": "a &lt;b&gt; &#169; &#x41; &quot;кавычки&quot;",
+    "html": "a &lt;b&gt; © A \"кавычки\"",
+    "problem": null
+  },
+  {
+    "text": "&nbsp;&#0;&#xD800;",
+    "html": "&amp;nbsp;",
+    "problem": null
+  },
+  {
+    "text": "Тихий® &copy; 2026",
+    "html": "Тихий® &amp;copy; 2026",
+    "problem": null
+  },
+  {
+    "text": "\"кавычки\" > стрелка",
+    "html": "\"кавычки\" &gt; стрелка",
+    "problem": null
+  },
+  {
+    "text": "1 < 2 > 0",
+    "html": "1 &lt; 2 &gt; 0",
+    "problem": null
+  },
+  {
+    "text": "<<b>x</b>",
+    "html": "&lt;<b>x</b>",
+    "problem": null
+  },
+  {
+    "text": "<b",
+    "html": "&lt;b",
+    "problem": null
+  },
+  {
+    "text": "<Тест>",
+    "html": "&lt;Тест&gt;",
+    "problem": null
+  },
+  {
+    "text": "<b>не закрыт",
+    "html": "<b>не закрыт</b>",
+    "problem": "тег <b> не закрыт"
+  },
+  {
+    "text": "лишний</b>",
+    "html": "лишний",
+    "problem": "лишний закрывающий тег </b>"
+  },
+  {
+    "text": "<b>a</b></i>",
+    "html": "<b>a</b>",
+    "problem": "лишний закрывающий тег </i>"
+  },
+  {
+    "text": "<b><i>x</b>y",
+    "html": "<b><i>x</i></b>y",
+    "problem": "лишний закрывающий тег </b>"
+  },
+  {
+    "text": "<a href=\"javascript:alert(1)\">x</a>",
+    "html": "x",
+    "problem": "у ссылки должен быть адрес вида <a href=\"https://…\">текст</a>"
+  },
+  {
+    "text": "<a href=\"https://a b\">x</a>",
+    "html": "x",
+    "problem": "у ссылки должен быть адрес вида <a href=\"https://…\">текст</a>"
+  },
+  {
+    "text": "<a href=\"https://example.com/ x\">y</a>",
+    "html": "y",
+    "problem": "у ссылки должен быть адрес вида <a href=\"https://…\">текст</a>"
+  },
+  {
+    "text": "<a>x</a>",
+    "html": "x",
+    "problem": "у ссылки должен быть адрес вида <a href=\"https://…\">текст</a>"
+  },
+  {
+    "text": "<A HREF=\"https://example.com\">x</A>",
+    "html": "x",
+    "problem": "у ссылки должен быть адрес вида <a href=\"https://…\">текст</a>"
+  },
+  {
+    "text": "<a href='https://e.com/\"x'>y</a>",
+    "html": "y",
+    "problem": "у ссылки должен быть адрес вида <a href=\"https://…\">текст</a>"
+  },
+  {
+    "text": "<a href=\"https://example.com/&quot;onmouseover=&quot;x\">y</a>",
+    "html": "y",
+    "problem": "у ссылки должен быть адрес вида <a href=\"https://…\">текст</a>"
+  },
+  {
+    "text": "<script>alert(1)</script>",
+    "html": "&lt;script&gt;alert(1)&lt;/script&gt;",
+    "problem": "тег <script> здесь не работает: можно <b>, <i>, <u>, <s> и <a href=\"https://…\">"
+  },
+  {
+    "text": "<img src=x onerror=alert(1)>",
+    "html": "&lt;img src=x onerror=alert(1)&gt;",
+    "problem": "тег <img> здесь не работает: можно <b>, <i>, <u>, <s> и <a href=\"https://…\">"
+  },
+  {
+    "text": "<a href=\"https://example.com/<x\">y</a>",
+    "html": "&lt;a href=\"https://example.com/&lt;x\"&gt;y",
+    "problem": "тег <x> здесь не работает: можно <b>, <i>, <u>, <s> и <a href=\"https://…\">"
+  },
+  {
+    "text": "<b>x</b> <div>y</div>",
+    "html": "<b>x</b> &lt;div&gt;y&lt;/div&gt;",
+    "problem": "тег <div> здесь не работает: можно <b>, <i>, <u>, <s> и <a href=\"https://…\">"
+  },
+  {
+    "text": "<code>x</code> <tg-spoiler>y</tg-spoiler>",
+    "html": "x y",
+    "problem": "тег <code> здесь не работает: можно <b>, <i>, <u>, <s> и <a href=\"https://…\">"
+  },
+  {
+    "text": "<code><b>x</b></code>",
+    "html": "x",
+    "problem": "тег <code> здесь не работает: можно <b>, <i>, <u>, <s> и <a href=\"https://…\">"
+  },
+  {
+    "text": "<pre>x</pre>",
+    "html": "x",
+    "problem": "тег <pre> здесь не работает: можно <b>, <i>, <u>, <s> и <a href=\"https://…\">"
+  },
+  {
+    "text": "<blockquote>q</blockquote>",
+    "html": "q",
+    "problem": "тег <blockquote> здесь не работает: можно <b>, <i>, <u>, <s> и <a href=\"https://…\">"
+  },
+  {
+    "text": "<span class=\"tg-spoiler\">x</span>",
+    "html": "x",
+    "problem": "тег <span> здесь не работает: можно <b>, <i>, <u>, <s> и <a href=\"https://…\">"
+  },
+  {
+    "text": "</span>",
+    "html": "",
+    "problem": "тег <span> здесь не работает: можно <b>, <i>, <u>, <s> и <a href=\"https://…\">"
+  },
+  {
+    "text": "<tg-emoji emoji-id=\"5368324170671202286\">🔥</tg-emoji>",
+    "html": "🔥",
+    "problem": "тег <tg-emoji> здесь не работает: можно <b>, <i>, <u>, <s> и <a href=\"https://…\">"
+  }
+]

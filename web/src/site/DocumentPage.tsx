@@ -13,7 +13,8 @@ import { DEFAULT_SITE, showTitle, useSite } from '../lib/site';
 import type { Site, SiteDocument } from '../lib/types';
 import { storedUtm } from '../lib/utm';
 import { startParam } from '../lib/utmTags';
-import { findBlock, FOOTER_LINKS, footerText, landingContext, localize, normalizeBlocks, resolveLinks, visibleSections, type Block, type PublicLanding } from './landingModel';
+import { FooterLine } from './FooterLine';
+import { findBlock, FOOTER_LINKS, landingContext, localize, normalizeBlocks, resolveLinks, visibleSections, type Block, type PublicLanding } from './landingModel';
 import { DOC_PREVIEW, type DocDraft } from './documentPreview';
 import { wrapLongWords } from './longWords';
 import { SiteHeader } from './SiteHeader';
@@ -91,7 +92,7 @@ function DocumentView({ site, phone, theme, fixed, onTheme, nextLang, onLang, bo
       <footer className="ld-foot">
         <span className="ld-foot-brand">
           <BrandMark name={site.brand_name} logo={site.logo_url} className="ld-mark sm" />
-          {footerText(footer?.text, site.brand_name, ctx.year)}
+          <FooterLine text={footer?.text} brand={site.brand_name} year={ctx.year} />
         </span>
         <nav aria-label={t('Ссылки')} className="ld-foot-nav dp-foot-nav">
           {footerLinks.map((link, i) =>

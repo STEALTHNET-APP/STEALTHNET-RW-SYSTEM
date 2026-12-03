@@ -30,6 +30,7 @@ const FIELDS: Record<string, Field[]> = {
     ['title', true],
     ['menu', true],
     ['text', false],
+    ['featured_label', false],
   ],
   servers: [
     ['menu', false],
