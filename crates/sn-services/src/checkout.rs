@@ -156,11 +156,76 @@ pub enum CheckoutResult {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TariffOffer {
     pub category: Category,
     pub tariff: Tariff,
     pub periods: Vec<PeriodOffer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ClientTariff {
+    pub id: TariffId,
+    pub category_id: CategoryId,
+    pub name: String,
+    pub description: Option<String>,
+    pub on_sale: bool,
+    pub sort: i32,
+    pub periods: Vec<TariffPeriod>,
+    pub devices: sn_domain::tariff::DevicePolicy,
+    pub traffic: sn_domain::traffic::TrafficPolicy,
+    pub traffic_addon: Option<sn_domain::tariff::TrafficAddon>,
+    pub device_discounts: Vec<sn_domain::tariff::DeviceDiscount>,
+}
+
+impl From<Tariff> for ClientTariff {
+    fn from(tariff: Tariff) -> Self {
+        let Tariff {
+            id,
+            category_id,
+            name,
+            description,
+            on_sale,
+            sort,
+            periods,
+            devices,
+            traffic,
+            traffic_addon,
+            squads: _,
+            external_squad: _,
+            device_discounts,
+        } = tariff;
+        ClientTariff {
+            id,
+            category_id,
+            name,
+            description,
+            on_sale,
+            sort,
+            periods: periods.into_iter().filter(|p| p.active).collect(),
+            devices,
+            traffic,
+            traffic_addon,
+            device_discounts,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ClientOffer {
+    pub category: Category,
+    pub tariff: ClientTariff,
+    pub periods: Vec<PeriodOffer>,
+}
+
+impl From<TariffOffer> for ClientOffer {
+    fn from(offer: TariffOffer) -> Self {
+        ClientOffer {
+            category: offer.category,
+            tariff: offer.tariff.into(),
+            periods: offer.periods,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -927,6 +992,11 @@ impl<'a> Checkout<'a> {
 
     pub async fn catalog(&self) -> ServiceResult<Vec<TariffOffer>> {
         self.catalog_in(None).await
+    }
+
+    pub async fn client_catalog(&self, channel: ClientChannel) -> ServiceResult<Vec<ClientOffer>> {
+        let offers = self.catalog_in(Some(channel)).await?;
+        Ok(offers.into_iter().map(ClientOffer::from).collect())
     }
 
     pub async fn public_catalog(&self) -> ServiceResult<Vec<PublicOffer>> {
