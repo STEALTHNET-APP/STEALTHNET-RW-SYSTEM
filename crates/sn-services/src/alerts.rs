@@ -762,10 +762,8 @@ async fn client_label(db: &mut impl Db, client_id: i64) -> String {
             (true, None) => format!("клиент №{client_id}"),
         };
     }
-    identities
-        .iter()
-        .find(|i| i.kind == IdentityKind::Email)
-        .map(|i| i.value.clone())
+    sn_domain::client::shown_email(&identities)
+        .map(str::to_string)
         .unwrap_or_else(|| format!("клиент №{client_id}"))
 }
 

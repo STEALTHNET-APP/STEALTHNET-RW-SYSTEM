@@ -315,6 +315,7 @@ pub async fn exchange_yandex(
         client_id: String,
         psuid: Option<String>,
         default_email: Option<String>,
+        login: Option<String>,
     }
     let response = HTTP
         .post(&endpoints.token)
@@ -365,6 +366,11 @@ pub async fn exchange_yandex(
         .json()
         .await
         .map_err(|_| ProtocolError::BadToken("неверный профиль Яндекс".into()))?;
+    tracing::info!(
+        email = info.default_email.is_some(),
+        login = info.login.is_some(),
+        "профиль Яндекс получен"
+    );
     if info.client_id != settings.client_id
         || info.id.is_empty()
         || info.id.len() > 128
@@ -395,6 +401,12 @@ pub async fn exchange_yandex(
         name: None,
         first_name: None,
         last_name: None,
+        login: info.login.filter(|l| {
+            !l.is_empty()
+                && l.len() <= 64
+                && l.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+        }),
     })
 }
 
@@ -515,6 +527,9 @@ pub struct IdClaims {
     pub name: Option<String>,
     pub first_name: Option<String>,
     pub last_name: Option<String>,
+    /// Логин Яндекса: только для показа и имени в Remnawave.
+    #[serde(default)]
+    pub login: Option<String>,
 }
 
 fn same(a: &str, b: &str) -> bool {
@@ -586,6 +601,7 @@ pub async fn verify_id_token(
         name: clean(claims.name, 120),
         first_name: clean(claims.given_name, 80),
         last_name: clean(claims.family_name, 80),
+        login: None,
     })
 }
 

@@ -235,6 +235,37 @@ impl IdentityKind {
     }
 }
 
+/// Почта клиента для подписей админам и имени в Remnawave: привязанная почта,
+/// иначе адрес, который сообщил Google, Apple или Яндекс, иначе логин Яндекса.
+/// Только для показа: по ней не входят, не объединяют аккаунты и не шлют писем.
+pub fn shown_email(identities: &[Identity]) -> Option<&str> {
+    identities
+        .iter()
+        .find(|i| i.kind == IdentityKind::Email)
+        .map(|i| i.value.as_str())
+        .or_else(|| {
+            identities
+                .iter()
+                .filter(|i| {
+                    matches!(
+                        i.kind,
+                        IdentityKind::Google | IdentityKind::Apple | IdentityKind::Yandex
+                    )
+                })
+                .find_map(|i| i.meta.get("email").and_then(serde_json::Value::as_str))
+                .map(str::trim)
+                .filter(|e| e.contains('@'))
+        })
+        .or_else(|| {
+            identities
+                .iter()
+                .filter(|i| i.kind == IdentityKind::Yandex)
+                .find_map(|i| i.meta.get("login").and_then(serde_json::Value::as_str))
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+        })
+}
+
 pub const LINKED_WITHOUT_CODE: &str = "no_code";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -435,6 +466,49 @@ impl TelegramProfile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn identity(kind: IdentityKind, value: &str, meta: serde_json::Value) -> Identity {
+        Identity {
+            kind,
+            value: value.into(),
+            verified: true,
+            meta,
+            created_at: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn почта_для_показа_берётся_и_от_яндекса() {
+        let yandex = identity(
+            IdentityKind::Yandex,
+            "1130000000000",
+            serde_json::json!({"namespace": "id", "email": "ivan.petrov@yandex.ru"}),
+        );
+        assert_eq!(
+            shown_email(&[yandex.clone()]),
+            Some("ivan.petrov@yandex.ru")
+        );
+        let email = identity(IdentityKind::Email, "anna@mail.ru", serde_json::json!({}));
+        assert_eq!(shown_email(&[yandex, email]), Some("anna@mail.ru"));
+        let bare = identity(
+            IdentityKind::Yandex,
+            "1",
+            serde_json::json!({"namespace": "id"}),
+        );
+        assert_eq!(shown_email(&[bare]), None);
+        let login_only = identity(
+            IdentityKind::Yandex,
+            "2",
+            serde_json::json!({"namespace": "id", "login": "ivan.petrov"}),
+        );
+        assert_eq!(shown_email(&[login_only]), Some("ivan.petrov"));
+        let telegram = identity(
+            IdentityKind::Telegram,
+            "5",
+            serde_json::json!({"email": "x@y.ru"}),
+        );
+        assert_eq!(shown_email(&[telegram]), None);
+    }
 
     #[test]
     fn служебная_почта_не_считается_настоящей() {

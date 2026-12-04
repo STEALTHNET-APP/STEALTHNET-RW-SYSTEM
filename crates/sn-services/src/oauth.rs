@@ -419,6 +419,14 @@ fn identity_meta(
                 "id"
             }),
         );
+        // Яндекс почту не подтверждает: она только для показа и имени в Remnawave,
+        // почтой клиента не становится.
+        if let Some(email) = &claims.email {
+            meta.insert("email".into(), serde_json::json!(email.to_lowercase()));
+        }
+        if let Some(login) = &claims.login {
+            meta.insert("login".into(), serde_json::json!(login.to_lowercase()));
+        }
         return serde_json::Value::Object(meta);
     }
     let keep = |key: &str| {

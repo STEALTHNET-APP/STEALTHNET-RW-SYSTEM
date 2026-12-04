@@ -468,10 +468,7 @@ pub(crate) async fn name_base(
     let telegram_username = telegram
         .and_then(|i| i.meta.get("username"))
         .and_then(|v| v.as_str());
-    let email = identities
-        .iter()
-        .find(|i| i.kind == IdentityKind::Email)
-        .map(|i| i.value.as_str());
+    let email = sn_domain::client::shown_email(&identities);
     Ok(template.name_base(&NameSource {
         telegram_username,
         email,
