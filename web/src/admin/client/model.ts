@@ -1,5 +1,5 @@
 import { dateLong, NBSP, plural, timeHM } from '../../lib/format';
-import type { Subscription } from '../clients/types';
+import { emailName, type Subscription } from '../clients/types';
 import type { ClientCard, Identity, TariffBrief } from './types';
 
 const PRIORITY: Record<string, number> = { active: 0, limited: 1, disabled: 2, expired: 3 };
@@ -55,7 +55,7 @@ export function personName(card: ClientCard): string {
   if (oauthName) {
     return oauthName;
   }
-  return `Клиент ${card.client.id}`;
+  return emailName(card.identities.find((i) => i.kind === 'email')?.value) ?? `Клиент ${card.client.id}`;
 }
 
 export function tariffOf(card: ClientCard, sub: Subscription | null): TariffBrief | null {

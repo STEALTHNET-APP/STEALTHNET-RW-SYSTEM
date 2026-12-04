@@ -31,6 +31,7 @@ test('Telegram ID — только число до 52 бит', () => {
 test('заголовок и строка владельца', () => {
   assert.equal(ownerTitle(owner()), 'Алексей М.');
   assert.equal(ownerTitle(owner({ name: '  ' })), 'Клиент №2817');
+  assert.equal(ownerTitle(owner({ name: null, email: 'kireevigor13@gmail.com' })), 'kireevigor13');
   assert.equal(ownerLine(owner(), NOW), '@alex_new · №2817 · с 28 ноября');
   assert.equal(ownerLine(owner({ telegram_username: null, created_at: '2025-03-02T10:00:00Z', blocked: true }), NOW), '№2817 · с 2 марта 2025 · заблокирован');
 });

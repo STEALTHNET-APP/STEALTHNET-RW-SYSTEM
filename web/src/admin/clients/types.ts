@@ -96,14 +96,19 @@ export type SegmentCounts = {
   blocked: number;
 };
 
-export function displayName(row: { name: string | null; telegram_id: string | null; client: { id: number } }): string {
+export function emailName(email: string | null | undefined): string | null {
+  const local = email?.split('@')[0]?.trim();
+  return local ? local : null;
+}
+
+export function displayName(row: { name: string | null; telegram_id: string | null; email?: string | null; client: { id: number } }): string {
   if (row.name && row.name.trim()) {
     return row.name.trim();
   }
   if (row.telegram_id) {
     return `id ${row.telegram_id}`;
   }
-  return `Клиент ${row.client.id}`;
+  return emailName(row.email) ?? `Клиент ${row.client.id}`;
 }
 
 export const STATUS_WORD: Record<ClientStatus, [string, string]> = {

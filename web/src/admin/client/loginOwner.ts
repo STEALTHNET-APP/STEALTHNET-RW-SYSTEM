@@ -46,7 +46,7 @@ function day(iso: string, now: Date): string {
 }
 
 export function ownerTitle(owner: LoginOwner): string {
-  return owner.name?.trim() || `Клиент №${owner.client_id}`;
+  return owner.name?.trim() || owner.email?.split('@')[0]?.trim() || `Клиент №${owner.client_id}`;
 }
 
 export function ownerLine(owner: LoginOwner, now = new Date()): string {
