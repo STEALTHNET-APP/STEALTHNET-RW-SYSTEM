@@ -48,6 +48,7 @@ mod client_access;
 mod client_bulk_delete;
 mod client_email;
 mod client_errors;
+mod client_fields;
 mod client_payments;
 mod client_rebind;
 mod client_referrals;

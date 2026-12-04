@@ -608,9 +608,8 @@ pub async fn issue(ctx: &ModuleContext, order: &Order) -> Result<Gift, ModuleErr
     ))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MyGift {
-    #[serde(flatten)]
     pub gift: Gift,
     pub term: String,
     pub links: GiftLinks,

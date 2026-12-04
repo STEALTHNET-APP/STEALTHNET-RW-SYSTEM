@@ -566,7 +566,13 @@ async fn me(
     };
     Ok(Json(serde_json::json!({
         "locale": state.services.locale_of(card.client.locale),
-        "client": card.client,
+        "client": {
+            "id": card.client.id,
+            "public_id": card.client.public_id,
+            "status": card.client.status,
+            "locale": card.client.locale,
+            "created_at": card.client.created_at,
+        },
         "balance": card.balance,
         "balance_held": card.balance_held,
         "balance_enabled": state.services.payments().balance_enabled(),

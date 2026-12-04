@@ -1,6 +1,6 @@
 use super::{
-    AdminGift, Counts, GiftError, GiftOffer, ListFilter, MyGift, RedeemPreview, Redeemed,
-    SettingsUpdate, SettingsView,
+    AdminGift, Counts, GiftError, GiftLinks, GiftOffer, GiftStatus, ListFilter, MyGift,
+    RedeemPreview, Redeemed, SettingsUpdate, SettingsView,
 };
 use crate::catalog::installation_currency;
 use crate::catalog::web::{Admin, Customer, WebError, drop_fields, json_value};
@@ -8,11 +8,13 @@ use crate::context::{GrantTarget, ModuleContext};
 use axum::extract::{Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sn_domain::access::Permission;
-use sn_domain::ids::SubscriptionId;
+use sn_domain::ids::{ClientId, PeriodId, SubscriptionId, TariffId};
 use sn_domain::landing::Term;
 use sn_domain::paging::{Page, PageRequest};
+use uuid::Uuid;
 
 impl From<GiftError> for WebError {
     fn from(err: GiftError) -> Self {
@@ -126,11 +128,54 @@ async fn offers(
     }))
 }
 
+#[derive(Serialize)]
+struct OwnGift {
+    id: i64,
+    public_id: Uuid,
+    code: String,
+    giver_id: ClientId,
+    tariff_id: TariffId,
+    period_id: PeriodId,
+    days: u32,
+    tariff_name: String,
+    status: GiftStatus,
+    expires_at: Option<DateTime<Utc>>,
+    redeemed_at: Option<DateTime<Utc>>,
+    canceled_at: Option<DateTime<Utc>>,
+    created_at: DateTime<Utc>,
+    term: String,
+    links: GiftLinks,
+}
+
+impl From<MyGift> for OwnGift {
+    fn from(mine: MyGift) -> Self {
+        let MyGift { gift, term, links } = mine;
+        Self {
+            id: gift.id,
+            public_id: gift.public_id,
+            code: gift.code,
+            giver_id: gift.giver_id,
+            tariff_id: gift.tariff_id,
+            period_id: gift.period_id,
+            days: gift.days,
+            tariff_name: gift.tariff_name,
+            status: gift.status,
+            expires_at: gift.expires_at,
+            redeemed_at: gift.redeemed_at,
+            canceled_at: gift.canceled_at,
+            created_at: gift.created_at,
+            term,
+            links,
+        }
+    }
+}
+
 async fn mine(
     State(ctx): State<ModuleContext>,
     customer: Customer,
-) -> Result<Json<Vec<MyGift>>, WebError> {
-    Ok(Json(super::mine(&ctx, customer.0.client_id).await?))
+) -> Result<Json<Vec<OwnGift>>, WebError> {
+    let gifts = super::mine(&ctx, customer.0.client_id).await?;
+    Ok(Json(gifts.into_iter().map(OwnGift::from).collect()))
 }
 
 #[derive(Deserialize)]

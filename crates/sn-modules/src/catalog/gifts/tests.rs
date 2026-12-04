@@ -849,3 +849,110 @@ async fn подарок_по_тарифу_акции_со_скидкой() {
     drop(conn);
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn в_своих_подарках_нет_данных_получателя_и_служебных_номеров() {
+    use sn_domain::access::{ClientChannel, ClientPrincipal};
+    use tower::ServiceExt;
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    links_settings(&db.store).await;
+    let giver = client(&db.store).await;
+    let friend = client(&db.store).await;
+    let standard = tariff(&db.store, "Стандарт").await;
+    let (_, used) = bought(&db.store, &core, giver, &standard, 90).await;
+    let (_, fresh) = bought(&db.store, &core, giver, &standard, 30).await;
+    redeem(&ctx, friend, &used.code, GrantTarget::Auto)
+        .await
+        .unwrap();
+    let registry =
+        std::sync::Arc::new(crate::registry::ModuleRegistry::new(crate::catalog::all()).unwrap());
+    registry.apply_rows(&[sn_store::ModuleStateRow {
+        module: ModuleId::Gifts.as_str().into(),
+        enabled: true,
+        config: serde_json::json!({}),
+        updated_at: Utc::now(),
+    }]);
+    let response = registry
+        .client_router(ctx.clone())
+        .oneshot(
+            axum::http::Request::get("/gifts/mine")
+                .extension(ClientPrincipal {
+                    client_id: giver,
+                    channel: ClientChannel::Cabinet,
+                    full_access: true,
+                    session_id: None,
+                })
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let items = body.as_array().unwrap();
+    assert_eq!(items.len(), 2, "{body}");
+    for item in items {
+        let mut fields: Vec<&str> = item
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        fields.sort_unstable();
+        assert_eq!(
+            fields,
+            [
+                "canceled_at",
+                "code",
+                "created_at",
+                "days",
+                "expires_at",
+                "giver_id",
+                "id",
+                "links",
+                "period_id",
+                "public_id",
+                "redeemed_at",
+                "status",
+                "tariff_id",
+                "tariff_name",
+                "term",
+            ],
+            "{item}"
+        );
+        assert_eq!(item["giver_id"], giver.0);
+        assert_eq!(item["tariff_id"], standard.id.0);
+        assert_eq!(item["tariff_name"], "Стандарт");
+    }
+    let redeemed = items.iter().find(|g| g["code"] == used.code).unwrap();
+    assert_eq!(redeemed["id"], used.id);
+    assert_eq!(redeemed["public_id"], used.public_id.to_string());
+    assert_eq!(redeemed["status"], "redeemed");
+    assert_eq!(redeemed["days"], 90);
+    assert_eq!(redeemed["term"], used.term());
+    assert!(redeemed["redeemed_at"].is_string(), "{redeemed}");
+    assert!(redeemed["links"]["bot"].is_null(), "{redeemed}");
+    assert!(redeemed["links"]["cabinet"].is_null(), "{redeemed}");
+    let active = items.iter().find(|g| g["code"] == fresh.code).unwrap();
+    assert_eq!(active["status"], "active");
+    assert_eq!(active["days"], 30);
+    assert_eq!(active["period_id"], period(&standard, 30).0);
+    assert!(active["redeemed_at"].is_null(), "{active}");
+    assert!(active["created_at"].is_string(), "{active}");
+    assert_eq!(
+        active["links"]["bot"],
+        bot_link("vpn_test_bot", &fresh.code)
+    );
+    assert_eq!(
+        active["links"]["cabinet"],
+        cabinet_link("https://panel.example.com/", &fresh.code)
+    );
+    db.cleanup().await;
+}
