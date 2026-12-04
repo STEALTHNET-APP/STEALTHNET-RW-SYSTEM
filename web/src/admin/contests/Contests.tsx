@@ -86,7 +86,7 @@ function prizeLine(item: ListItem): string {
 function List() {
   const phone = usePhone();
   const { can } = useSession();
-  const allowed = can('marketing');
+  const allowed = can('contests');
   const [filter, setFilter] = useState<ListFilter>('all');
   const [items, setItems] = useState<ListItem[] | null>(null);
   const [next, setNext] = useState<number | null>(null);
@@ -312,7 +312,7 @@ function Editor() {
     };
   }, [editing, id]);
 
-  if (!can('marketing')) {
+  if (!can('contests')) {
     return <NoAccess phone={phone} />;
   }
 

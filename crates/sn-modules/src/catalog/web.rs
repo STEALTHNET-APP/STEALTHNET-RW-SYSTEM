@@ -119,6 +119,18 @@ impl Admin {
     pub fn sees_money(&self) -> bool {
         self.0.can(Permission::Money)
     }
+
+    pub fn utm_links(&self) -> Option<&[i64]> {
+        self.0.utm_links.as_deref()
+    }
+
+    pub fn require_all_utm_links(&self) -> Result<(), WebError> {
+        if self.0.utm_links.is_some() {
+            Err(WebError::forbidden())
+        } else {
+            Ok(())
+        }
+    }
 }
 
 pub fn json_value<T: serde::Serialize>(value: &T) -> Result<serde_json::Value, WebError> {

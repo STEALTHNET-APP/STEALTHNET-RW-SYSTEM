@@ -59,7 +59,7 @@ async fn list(
     admin: Admin,
     Query(query): Query<ListQuery>,
 ) -> Result<Json<Page<PromoListItem>>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Promo)?;
     let filter = ListFilter::parse(query.status.as_deref()).ok_or_else(|| {
         WebError::rejected(
             "validation.invalid_value",
@@ -76,7 +76,7 @@ async fn create(
     admin: Admin,
     Json(body): Json<NewPromo>,
 ) -> Result<Json<PromoCode>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Promo)?;
     Ok(Json(
         super::create(&ctx, &body, Some(admin.0.admin_id)).await?,
     ))
@@ -87,7 +87,7 @@ async fn disable(
     admin: Admin,
     Path(id): Path<i64>,
 ) -> Result<Json<PromoCode>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Promo)?;
     Ok(Json(super::set_active(&ctx, id, false).await?))
 }
 
@@ -96,7 +96,7 @@ async fn enable(
     admin: Admin,
     Path(id): Path<i64>,
 ) -> Result<Json<PromoCode>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Promo)?;
     Ok(Json(super::set_active(&ctx, id, true).await?))
 }
 

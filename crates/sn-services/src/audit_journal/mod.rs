@@ -316,6 +316,7 @@ fn role_title(role: &str) -> Option<&'static str> {
         "admin" => Some("Администратор"),
         "support" => Some("Поддержка"),
         "readonly" | "read_only" => Some("Только просмотр"),
+        "custom" => Some("Выборочный доступ"),
         _ => None,
     }
 }
@@ -435,10 +436,17 @@ fn changes_of(
                 let before = from.get(key).unwrap_or(&Value::Null);
                 let after = to.get(key).unwrap_or(&Value::Null);
                 if before != after {
+                    let show = |value: &Value| {
+                        if labels::numbered(action, key) {
+                            numbers_of(names, key, value)
+                        } else {
+                            text_of(names, key, value)
+                        }
+                    };
                     changes.push(ChangeView {
                         label: label_of(action, key),
-                        before: text_of(names, key, before),
-                        after: text_of(names, key, after),
+                        before: show(before),
+                        after: show(after),
                     });
                 }
             }

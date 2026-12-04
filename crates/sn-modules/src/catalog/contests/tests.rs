@@ -1118,6 +1118,7 @@ async fn маршруты_конкурсов_под_модулем_и_право
         permissions: Vec::new(),
         session_id: 1,
         api_key: None,
+        utm_links: None,
     };
     let body = serde_json::json!({
         "title": "Розыгрыш через API",
@@ -2030,6 +2031,7 @@ async fn отметка_о_выдаче_своего_приза_через_ма�
         permissions: Vec::new(),
         session_id: 1,
         api_key: None,
+        utm_links: None,
     };
     let body = serde_json::json!({
         "title": "Мерч за первое место",

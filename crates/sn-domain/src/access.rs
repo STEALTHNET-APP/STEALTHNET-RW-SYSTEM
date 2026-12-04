@@ -9,6 +9,7 @@ pub enum AdminRole {
     Admin,
     Support,
     ReadOnly,
+    Custom,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -30,10 +31,17 @@ pub enum Permission {
     Backups,
     AuditLog,
     BotManagement,
+    Broadcast,
+    Promo,
+    Promolinks,
+    Gifts,
+    Contests,
+    Roulette,
+    Utm,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 16] = [
+    pub const ALL: [Permission; 23] = [
         Permission::ClientsRead,
         Permission::ClientsWrite,
         Permission::Money,
@@ -50,6 +58,23 @@ impl Permission {
         Permission::Backups,
         Permission::AuditLog,
         Permission::BotManagement,
+        Permission::Broadcast,
+        Permission::Promo,
+        Permission::Promolinks,
+        Permission::Gifts,
+        Permission::Contests,
+        Permission::Roulette,
+        Permission::Utm,
+    ];
+
+    pub const MARKETING_PARTS: [Permission; 7] = [
+        Permission::Broadcast,
+        Permission::Promo,
+        Permission::Promolinks,
+        Permission::Gifts,
+        Permission::Contests,
+        Permission::Roulette,
+        Permission::Utm,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -70,6 +95,26 @@ impl Permission {
             Permission::Backups => "backups",
             Permission::AuditLog => "audit_log",
             Permission::BotManagement => "bot_management",
+            Permission::Broadcast => "broadcast",
+            Permission::Promo => "promo",
+            Permission::Promolinks => "promolinks",
+            Permission::Gifts => "gifts",
+            Permission::Contests => "contests",
+            Permission::Roulette => "roulette",
+            Permission::Utm => "utm",
+        }
+    }
+
+    pub const fn implied_by(self) -> Option<Permission> {
+        match self {
+            Permission::Broadcast
+            | Permission::Promo
+            | Permission::Promolinks
+            | Permission::Gifts
+            | Permission::Contests
+            | Permission::Roulette
+            | Permission::Utm => Some(Permission::Marketing),
+            _ => None,
         }
     }
 
@@ -82,11 +127,12 @@ impl Permission {
 }
 
 impl AdminRole {
-    pub const ALL: [AdminRole; 4] = [
+    pub const ALL: [AdminRole; 5] = [
         AdminRole::Owner,
         AdminRole::Admin,
         AdminRole::Support,
         AdminRole::ReadOnly,
+        AdminRole::Custom,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -95,6 +141,7 @@ impl AdminRole {
             AdminRole::Admin => "admin",
             AdminRole::Support => "support",
             AdminRole::ReadOnly => "readonly",
+            AdminRole::Custom => "custom",
         }
     }
 
@@ -121,6 +168,7 @@ impl AdminRole {
                 Permission::ClientsRead | Permission::ClientsWrite | Permission::Support
             ),
             AdminRole::ReadOnly => matches!(permission, Permission::ClientsRead),
+            AdminRole::Custom => false,
         }
     }
 }
@@ -133,12 +181,14 @@ pub struct AdminPrincipal {
     pub session_id: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub utm_links: Option<Vec<i64>>,
 }
 
 impl AdminPrincipal {
     pub fn can(&self, permission: Permission) -> bool {
         if self.api_key.is_some() {
-            return self.permissions.contains(&permission);
+            return holds(&self.permissions, permission);
         }
         is_allowed(self.role, &self.permissions, permission)
     }
@@ -160,8 +210,26 @@ pub struct ClientPrincipal {
     pub session_id: Option<i64>,
 }
 
+pub fn holds(list: &[Permission], permission: Permission) -> bool {
+    list.contains(&permission)
+        || permission
+            .implied_by()
+            .is_some_and(|whole| list.contains(&whole))
+        || (permission == Permission::Marketing
+            && Permission::MARKETING_PARTS
+                .iter()
+                .all(|part| list.contains(part)))
+}
+
 pub fn is_allowed(role: AdminRole, extra: &[Permission], permission: Permission) -> bool {
-    role.allows(permission) || extra.contains(&permission)
+    if role == AdminRole::Custom && permission == Permission::Admins {
+        return false;
+    }
+    role.allows(permission)
+        || permission
+            .implied_by()
+            .is_some_and(|whole| role.allows(whole))
+        || holds(extra, permission)
 }
 
 #[cfg(test)]
@@ -224,5 +292,158 @@ mod tests {
             Permission::BotManagement
         );
         assert!(!AdminRole::Admin.allows(Permission::BotManagement));
+    }
+
+    const OLD: [Permission; 16] = [
+        Permission::ClientsRead,
+        Permission::ClientsWrite,
+        Permission::Money,
+        Permission::Refunds,
+        Permission::Tariffs,
+        Permission::Infrastructure,
+        Permission::Support,
+        Permission::Marketing,
+        Permission::Modules,
+        Permission::Settings,
+        Permission::Admins,
+        Permission::ClientsLogin,
+        Permission::RemnaSync,
+        Permission::Backups,
+        Permission::AuditLog,
+        Permission::BotManagement,
+    ];
+
+    fn before(role: AdminRole, extra: &[Permission], permission: Permission) -> bool {
+        let by_role = match role {
+            AdminRole::Owner => true,
+            AdminRole::Admin => !matches!(
+                permission,
+                Permission::Admins
+                    | Permission::RemnaSync
+                    | Permission::Backups
+                    | Permission::AuditLog
+                    | Permission::BotManagement
+            ),
+            AdminRole::Support => matches!(
+                permission,
+                Permission::ClientsRead | Permission::ClientsWrite | Permission::Support
+            ),
+            AdminRole::ReadOnly => matches!(permission, Permission::ClientsRead),
+            AdminRole::Custom => unreachable!(),
+        };
+        by_role || extra.contains(&permission)
+    }
+
+    fn principal(
+        role: AdminRole,
+        permissions: &[Permission],
+        api_key: Option<i64>,
+    ) -> AdminPrincipal {
+        AdminPrincipal {
+            admin_id: AdminId(1),
+            role,
+            permissions: permissions.to_vec(),
+            session_id: 1,
+            api_key,
+            utm_links: None,
+        }
+    }
+
+    #[test]
+    fn прежние_роли_и_добавки_дают_ровно_прежние_права() {
+        let extras: [&[Permission]; 6] = [
+            &[],
+            &[Permission::Marketing],
+            &[Permission::RemnaSync, Permission::AuditLog],
+            &[Permission::Backups, Permission::BotManagement],
+            &[
+                Permission::Money,
+                Permission::Marketing,
+                Permission::Refunds,
+            ],
+            &[Permission::ClientsWrite],
+        ];
+        for role in [
+            AdminRole::Owner,
+            AdminRole::Admin,
+            AdminRole::Support,
+            AdminRole::ReadOnly,
+        ] {
+            for extra in extras {
+                for permission in OLD {
+                    assert_eq!(
+                        is_allowed(role, extra, permission),
+                        before(role, extra, permission),
+                        "{role:?} {extra:?} {permission:?}"
+                    );
+                }
+                for part in Permission::MARKETING_PARTS {
+                    assert_eq!(
+                        is_allowed(role, extra, part),
+                        before(role, extra, Permission::Marketing),
+                        "{role:?} {extra:?} {part:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ключ_с_маркетингом_открывает_все_его_разделы() {
+        let key = principal(AdminRole::Admin, &[Permission::Marketing], Some(7));
+        for part in Permission::MARKETING_PARTS {
+            assert!(key.can(part), "{part:?}");
+        }
+        assert!(!key.can(Permission::Money));
+        let narrow = principal(AdminRole::Admin, &[Permission::Utm], Some(7));
+        assert!(narrow.can(Permission::Utm));
+        assert!(!narrow.can(Permission::Marketing));
+        assert!(!narrow.can(Permission::Promo));
+    }
+
+    #[test]
+    fn выборочный_доступ_только_отмеченное_и_никогда_администраторы() {
+        assert!(
+            Permission::ALL
+                .iter()
+                .all(|p| !AdminRole::Custom.allows(*p))
+        );
+        let advertiser = principal(AdminRole::Custom, &[Permission::Utm], None);
+        assert!(advertiser.can(Permission::Utm));
+        for permission in Permission::ALL {
+            if permission != Permission::Utm {
+                assert!(!advertiser.can(permission), "{permission:?}");
+            }
+        }
+        let greedy = principal(
+            AdminRole::Custom,
+            &[Permission::Admins, Permission::ClientsRead],
+            None,
+        );
+        assert!(!greedy.can(Permission::Admins));
+        assert!(greedy.can(Permission::ClientsRead));
+        let marketer = principal(AdminRole::Custom, &[Permission::Marketing], None);
+        assert!(Permission::MARKETING_PARTS.iter().all(|p| marketer.can(*p)));
+        let parts = principal(AdminRole::Custom, &Permission::MARKETING_PARTS, None);
+        assert!(parts.can(Permission::Marketing));
+        let some = principal(AdminRole::Custom, &Permission::MARKETING_PARTS[1..], None);
+        assert!(!some.can(Permission::Marketing));
+        assert!(some.can(Permission::Utm));
+        let key = principal(AdminRole::Custom, &Permission::MARKETING_PARTS, Some(3));
+        assert!(key.can(Permission::Marketing));
+        assert_eq!(AdminRole::parse("custom").unwrap(), AdminRole::Custom);
+        for permission in Permission::ALL {
+            assert_eq!(Permission::parse(permission.as_str()).unwrap(), permission);
+        }
+        assert_eq!(
+            serde_json::to_value(AdminRole::Custom).unwrap(),
+            serde_json::json!("custom")
+        );
+        for permission in Permission::ALL {
+            assert_eq!(
+                serde_json::to_value(permission).unwrap(),
+                serde_json::json!(permission.as_str())
+            );
+        }
     }
 }

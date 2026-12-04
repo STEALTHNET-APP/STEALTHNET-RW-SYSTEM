@@ -4,10 +4,10 @@ import '../pages/bot.css';
 import './links.css';
 
 export function PromoTabs({ phone = false }: { phone?: boolean }) {
-  const { me } = useSession();
+  const { me, can } = useSession();
   const { pathname } = useLocation();
   const enabled = me.modules ?? [];
-  if (!enabled.includes('promo') || !enabled.includes('promolinks')) {
+  if (!enabled.includes('promo') || !enabled.includes('promolinks') || !can('promo') || !can('promolinks')) {
     return null;
   }
   const links = pathname.startsWith('/admin/m/promolinks');

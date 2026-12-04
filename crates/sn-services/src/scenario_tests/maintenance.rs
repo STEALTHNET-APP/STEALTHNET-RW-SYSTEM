@@ -277,6 +277,8 @@ async fn telegram_id_администратора_пускает_в_бот_во_
             &NewAdminRequest {
                 email: "support@example.com".into(),
                 role: AdminRole::Support,
+                permissions: Vec::new(),
+                utm_links: None,
             },
         )
         .await

@@ -212,6 +212,13 @@ pub const fn permission_title(permission: Permission) -> &'static str {
         Permission::Backups => "Резервные копии",
         Permission::AuditLog => "Журнал действий",
         Permission::BotManagement => "Дополнительные боты",
+        Permission::Broadcast => "Рассылки",
+        Permission::Promo => "Промокоды",
+        Permission::Promolinks => "Промо-ссылки",
+        Permission::Gifts => "Подарки",
+        Permission::Contests => "Конкурсы",
+        Permission::Roulette => "Рулетка",
+        Permission::Utm => "UTM-метки",
     }
 }
 
@@ -241,13 +248,29 @@ pub const fn permission_about(permission: Permission) -> &'static str {
         Permission::BotManagement => {
             "добавлять, включать, выключать и удалять дополнительных ботов"
         }
+        Permission::Broadcast => "отправлять рассылки в бот и на почту",
+        Permission::Promo => "создавать и менять промокоды",
+        Permission::Promolinks => "создавать и менять промо-ссылки",
+        Permission::Gifts => "смотреть подарочные подписки и менять их настройки",
+        Permission::Contests => "проводить конкурсы",
+        Permission::Roulette => "менять призы рулетки и смотреть вращения",
+        Permission::Utm => "ссылки с UTM-метками и цифры по ним",
     }
 }
 
 pub const fn sensitive(permission: Permission) -> bool {
     !matches!(
         permission,
-        Permission::ClientsRead | Permission::Support | Permission::Marketing
+        Permission::ClientsRead
+            | Permission::Support
+            | Permission::Marketing
+            | Permission::Broadcast
+            | Permission::Promo
+            | Permission::Promolinks
+            | Permission::Gifts
+            | Permission::Contests
+            | Permission::Roulette
+            | Permission::Utm
     )
 }
 

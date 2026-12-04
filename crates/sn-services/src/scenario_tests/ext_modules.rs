@@ -19,6 +19,7 @@ fn session(admin_id: AdminId, role: AdminRole, extra: &[Permission]) -> AdminPri
         permissions: extra.to_vec(),
         session_id: 1,
         api_key: None,
+        utm_links: None,
     }
 }
 
@@ -236,6 +237,8 @@ async fn права_модуля_не_шире_прав_установившег
             &NewAdminRequest {
                 email: "support@example.com".into(),
                 role: AdminRole::Support,
+                permissions: Vec::new(),
+                utm_links: None,
             },
         )
         .await
@@ -1024,6 +1027,8 @@ async fn события_не_уходят_модулю_без_действующ
             &NewAdminRequest {
                 email: "money@example.com".into(),
                 role: AdminRole::Support,
+                permissions: Vec::new(),
+                utm_links: None,
             },
         )
         .await

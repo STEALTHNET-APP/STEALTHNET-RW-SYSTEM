@@ -59,7 +59,7 @@ async fn list(
     admin: Admin,
     Query(query): Query<ListQuery>,
 ) -> Result<Json<serde_json::Value>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Gifts)?;
     let filter = ListFilter::parse(query.status.as_deref()).ok_or_else(|| {
         WebError::rejected(
             "validation.invalid_value",
@@ -81,7 +81,7 @@ async fn list(
 }
 
 async fn summary(State(ctx): State<ModuleContext>, admin: Admin) -> Result<Json<Counts>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Gifts)?;
     Ok(Json(super::counts(&ctx).await?))
 }
 
@@ -89,7 +89,7 @@ async fn settings(
     State(ctx): State<ModuleContext>,
     admin: Admin,
 ) -> Result<Json<SettingsView>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Gifts)?;
     Ok(Json(super::settings_view(&ctx).await?))
 }
 
@@ -98,7 +98,7 @@ async fn save_settings(
     admin: Admin,
     Json(body): Json<SettingsUpdate>,
 ) -> Result<Json<SettingsView>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Gifts)?;
     Ok(Json(
         super::save_settings(&ctx, &body, Some(admin.0.admin_id)).await?,
     ))

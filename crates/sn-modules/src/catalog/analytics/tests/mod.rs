@@ -37,6 +37,7 @@ pub fn principal(
         permissions: permissions.to_vec(),
         session_id: 1,
         api_key,
+        utm_links: None,
     }
 }
 

@@ -263,7 +263,7 @@ impl ExtModulesOps<'_> {
         if !principal.can(Permission::ClientsWrite) {
             return Err(ServiceError::Forbidden);
         }
-        if matches!(request.reward, Reward::Promo { .. }) && !principal.can(Permission::Marketing) {
+        if matches!(request.reward, Reward::Promo { .. }) && !principal.can(Permission::Promo) {
             return Err(ServiceError::Forbidden);
         }
         let reference = reference_of(&request.reference)?;

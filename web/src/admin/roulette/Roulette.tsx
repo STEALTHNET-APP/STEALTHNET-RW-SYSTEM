@@ -67,7 +67,7 @@ function Block({ title, lead, phone, children }: { title: string; lead?: string;
 export function Roulette() {
   const phone = usePhone();
   const { can, me } = useSession();
-  const allowed = can('marketing');
+  const allowed = can('roulette');
   const [view, setView] = useState<AdminView | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});

@@ -431,6 +431,7 @@ impl ExtModulesOps<'_> {
             permissions: admin.permissions.clone(),
             session_id: claims.session,
             api_key: None,
+            utm_links: admin.utm_links.clone(),
         };
         if !principal.can(needs) {
             return Ok(None);

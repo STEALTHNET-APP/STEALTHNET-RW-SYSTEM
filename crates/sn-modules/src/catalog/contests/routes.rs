@@ -41,7 +41,7 @@ async fn options(
     State(ctx): State<ModuleContext>,
     admin: Admin,
 ) -> Result<Json<Options>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Contests)?;
     Ok(Json(super::options(&ctx).await?))
 }
 
@@ -50,7 +50,7 @@ async fn list(
     admin: Admin,
     Query(query): Query<ListQuery>,
 ) -> Result<Json<Page<ListItem>>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Contests)?;
     let filter = ListFilter::parse(query.status.as_deref()).ok_or_else(|| {
         WebError::rejected("validation.invalid_value", "фильтр: all, live или done")
     })?;
@@ -64,7 +64,7 @@ async fn create(
     admin: Admin,
     Json(body): Json<ContestDraft>,
 ) -> Result<Json<Contest>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Contests)?;
     Ok(Json(
         super::create(&ctx, &body, Some(admin.0.admin_id)).await?,
     ))
@@ -75,7 +75,7 @@ async fn one(
     admin: Admin,
     Path(id): Path<i64>,
 ) -> Result<Json<Contest>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Contests)?;
     Ok(Json(super::contest(&ctx, id).await?))
 }
 
@@ -85,7 +85,7 @@ async fn update(
     Path(id): Path<i64>,
     Json(body): Json<ContestDraft>,
 ) -> Result<Json<Contest>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Contests)?;
     Ok(Json(
         super::update(&ctx, id, &body, Some(admin.0.admin_id)).await?,
     ))
@@ -96,7 +96,7 @@ async fn remove(
     admin: Admin,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Contests)?;
     super::delete(&ctx, id, Some(admin.0.admin_id)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -106,7 +106,7 @@ async fn cancel(
     admin: Admin,
     Path(id): Path<i64>,
 ) -> Result<Json<Contest>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Contests)?;
     Ok(Json(super::cancel(&ctx, id, Some(admin.0.admin_id)).await?))
 }
 
@@ -126,7 +126,7 @@ async fn entries(
     Path(id): Path<i64>,
     Query(query): Query<EntriesQuery>,
 ) -> Result<Json<Page<EntryItem>>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Contests)?;
     let filter = EntryFilter::parse(query.filter.as_deref()).ok_or_else(|| {
         WebError::rejected(
             "validation.invalid_value",
@@ -143,7 +143,7 @@ async fn csv(
     admin: Admin,
     Path(id): Path<i64>,
 ) -> Result<Response, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Contests)?;
     let body = super::entries_csv(&ctx, id).await?;
     Ok((
         [
@@ -163,7 +163,7 @@ async fn retry(
     admin: Admin,
     Path((id, client)): Path<(i64, i64)>,
 ) -> Result<Json<Contest>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Contests)?;
     Ok(Json(
         super::retry_prize(&ctx, id, ClientId(client), Some(admin.0.admin_id)).await?,
     ))
@@ -174,7 +174,7 @@ async fn handed(
     admin: Admin,
     Path((id, client)): Path<(i64, i64)>,
 ) -> Result<Json<Contest>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Contests)?;
     Ok(Json(
         super::hand_prize(&ctx, id, ClientId(client), true, Some(admin.0.admin_id)).await?,
     ))
@@ -185,7 +185,7 @@ async fn unhanded(
     admin: Admin,
     Path((id, client)): Path<(i64, i64)>,
 ) -> Result<Json<Contest>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Contests)?;
     Ok(Json(
         super::hand_prize(&ctx, id, ClientId(client), false, Some(admin.0.admin_id)).await?,
     ))

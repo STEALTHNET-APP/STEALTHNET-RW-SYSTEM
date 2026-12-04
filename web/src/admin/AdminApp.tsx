@@ -8,10 +8,11 @@ import { DEFAULT_SITE, useSite } from '../lib/site';
 import { readStored, useSurface, useSystemTheme, writeStored, type Theme } from '../lib/theme';
 import type { AdminTheme, Appearance, Me, Permission } from '../lib/types';
 import { Login } from './Login';
+import { navItems } from './nav';
 import { Pending } from './pages/Pending';
 import { ForcedPassword, Security } from './pages/Security';
 import { firstSection } from './pages/settingsAccess';
-import { SessionContext, type Session } from './session';
+import { SessionContext, useSession, type Session } from './session';
 import { Shell } from './Shell';
 const Clients = lazy(() => import('./clients/Clients').then((m) => ({ default: m.Clients })));
 const ClientPage = lazy(() => import('./client/Client').then((m) => ({ default: m.ClientPage })));
@@ -74,6 +75,25 @@ function resolve(choice: AdminTheme, system: Theme): Theme {
 function storedTheme(): Theme | null {
   const value = readStored(THEME_KEY);
   return value === 'dark' || value === 'light' ? value : null;
+}
+
+function Start() {
+  const { me, can } = useSession();
+  if (can('clients_read')) {
+    return <Home />;
+  }
+  const first = navItems(me, can).find((item) => item.key !== 'home');
+  if (first) {
+    return <Navigate to={first.to} replace />;
+  }
+  return (
+    <>
+      <h1 className="page-title">Админка</h1>
+      <section className="card card-pad">
+        <p className="muted">Открытых для вас разделов пока нет. Попросите владельца отметить нужные в «Настройки → Администраторы».</p>
+      </section>
+    </>
+  );
 }
 
 export function AdminApp() {
@@ -252,7 +272,7 @@ export function AdminApp() {
       <Shell theme={theme} onFlipTheme={() => void flipTheme()} supportBadge={supportBadge} moneyBadge={moneyBadge} build={build}>
         <Suspense fallback={<div style={{ minHeight: '60vh' }} aria-busy="true" />}>
         <Routes>
-          <Route index element={<Home />} />
+          <Route index element={<Start />} />
           <Route path="clients" element={<Clients />} />
           <Route path="clients/antibot" element={<Antibot />} />
           <Route path="clients/limits" element={<Limits />} />

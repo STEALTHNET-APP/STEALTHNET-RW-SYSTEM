@@ -56,6 +56,7 @@ type Ctx = {
   phone: boolean;
   canList: boolean;
   seesMoney: boolean;
+  scoped: boolean;
   open: (o: Opened) => void;
 };
 
@@ -432,14 +433,16 @@ function LinkDetail({ row, data, ctx, onEdit, onRemoved }: { row: LinkRow; data:
             <span className="mono">{tags([l.source, l.medium, l.campaign, l.content, l.term])}</span> · создана {dateLong(l.created_at)}
           </span>
         </div>
-        <div className="ut-head-btns">
-          <button type="button" className="b36 hov" onClick={onEdit}>
-            Изменить
-          </button>
-          <button type="button" className="b36 hov" onClick={() => setAsking(true)}>
-            Удалить
-          </button>
-        </div>
+        {ctx.scoped ? null : (
+          <div className="ut-head-btns">
+            <button type="button" className="b36 hov" onClick={onEdit}>
+              Изменить
+            </button>
+            <button type="button" className="b36 hov" onClick={() => setAsking(true)}>
+              Удалить
+            </button>
+          </div>
+        )}
       </div>
       <LinksBox built={built} title={l.title} phone={ctx.phone} />
       <div className="ut-period">
@@ -454,10 +457,15 @@ function LinkDetail({ row, data, ctx, onEdit, onRemoved }: { row: LinkRow; data:
       ) : null}
       <p className="ax-note muted">
         {`Пришли — зарегистрировались по этой ссылке ${all ? 'с запуска' : 'за период'}; остальные шаги — что они сделали потом. Подключились — хотя бы одна подписка уже подключалась к VPN. Перешли — нажали «Старт» в боте, открыли мини-приложение или сайт; считаются с обновления панели.`}
-        {ctx.canList ? ' Нажмите на шаг, чтобы увидеть клиентов.' : ''}{' '}
-        <button type="button" className="ut-more" onClick={() => navigate(analyticsLink(row.stats))}>
-          Подробно по дням, удержание и LTV — в аналитике <Icon name="chevron-right" size={14} stroke={2.4} />
-        </button>
+        {ctx.canList ? ' Нажмите на шаг, чтобы увидеть клиентов.' : ''}
+        {ctx.scoped ? null : (
+          <>
+            {' '}
+            <button type="button" className="ut-more" onClick={() => navigate(analyticsLink(row.stats))}>
+              Подробно по дням, удержание и LTV — в аналитике <Icon name="chevron-right" size={14} stroke={2.4} />
+            </button>
+          </>
+        )}
       </p>
       {asking ? (
         <ConfirmDialog
@@ -592,6 +600,7 @@ export function Utm() {
     phone,
     canList: can('clients_read'),
     seesMoney: can('money'),
+    scoped: me.admin.utm_links != null,
     open: setOpened,
   };
   const page = data.page;
@@ -607,7 +616,7 @@ export function Utm() {
     }
   }, [top, mode, phone]);
   if (!data.allowed) {
-    return <NoAccess title="UTM-метки" text="Раздел доступен администраторам с правом «Маркетинг»." />;
+    return <NoAccess title="UTM-метки" text="Раздел доступен администраторам с правом «UTM-метки»." />;
   }
   if (data.off) {
     return (
@@ -670,7 +679,9 @@ export function Utm() {
     }
     return phone ? null : (
       <div className="ax-detail">
-        <p className="muted">{page?.links.length ? 'Выберите ссылку слева.' : 'Ссылок ещё нет. Сделайте первую — кнопка «Новая ссылка» справа вверху.'}</p>
+        <p className="muted">
+          {page?.links.length ? 'Выберите ссылку слева.' : ctx.scoped ? 'Открытых для вас ссылок пока нет.' : 'Ссылок ещё нет. Сделайте первую — кнопка «Новая ссылка» справа вверху.'}
+        </p>
       </div>
     );
   };
@@ -816,9 +827,11 @@ export function Utm() {
         <PhoneHeader title="UTM-метки" />
         <div className="axp-tools">
           {periodSelect}
-          <button type="button" className="ut-pnew" onClick={() => startNew()}>
-            Новая ссылка
-          </button>
+          {ctx.scoped ? null : (
+            <button type="button" className="ut-pnew" onClick={() => startNew()}>
+              Новая ссылка
+            </button>
+          )}
         </div>
         {notice ? <p className="anp-note">{notice}</p> : <p className="anp-note">{`Справа: пришли → подключились → оплатили ${arrivedNote}, ниже — доля оплативших от пришедших.`}</p>}
         {list}
@@ -836,12 +849,14 @@ export function Utm() {
             <Icon name="arrow-down" size={17} stroke={2.1} />
             CSV
           </button>
-          <button type="button" className="btn-main ut-new" onClick={() => startNew()}>
-            Новая ссылка
-          </button>
+          {ctx.scoped ? null : (
+            <button type="button" className="btn-main ut-new" onClick={() => startNew()}>
+              Новая ссылка
+            </button>
+          )}
         </div>
       </header>
-      {notice ? <p className="ax-note muted">{notice}</p> : null}
+      {notice ? <p className="ax-note muted">{notice}</p> : ctx.scoped ? <p className="ax-note muted">Вам открыты только эти ссылки: цифры видно, создавать и менять ссылки нельзя.</p> : null}
       <section className={data.loading && page ? 'card ax-pane ut-pane busy' : 'card ax-pane ut-pane'}>
         <div className="ut-list">
           {mode?.kind === 'new' ? (

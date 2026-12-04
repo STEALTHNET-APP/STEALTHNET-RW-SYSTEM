@@ -206,8 +206,23 @@ pub async fn list_route(
     admin: Admin,
     Query(q): Query<StepQuery>,
 ) -> Result<Json<ListPage>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Utm)?;
     admin.require(Permission::ClientsRead)?;
+    if let Some(ids) = admin.utm_links() {
+        let mut conn = ctx.store.conn().await?;
+        let open = super::links::list(&mut conn)
+            .await?
+            .into_iter()
+            .any(|link| {
+                ids.contains(&link.id)
+                    && link.source == q.source.trim()
+                    && link.medium.unwrap_or_default() == clean(&q.medium)
+                    && link.campaign.unwrap_or_default() == clean(&q.campaign)
+            });
+        if !open {
+            return Err(WebError::forbidden());
+        }
+    }
     let now = {
         let mut conn = ctx.store.conn().await?;
         crate::catalog::db_now(&mut conn).await?

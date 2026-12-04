@@ -32,6 +32,13 @@ const GRANTS: Array<[Permission, string]> = [
   ['tariffs', 'Тарифы'],
   ['infrastructure', 'Инфраструктура'],
   ['marketing', 'Маркетинг'],
+  ['broadcast', 'Рассылки'],
+  ['promo', 'Промокоды'],
+  ['promolinks', 'Промо-ссылки'],
+  ['gifts', 'Подарки'],
+  ['contests', 'Конкурсы'],
+  ['roulette', 'Рулетка'],
+  ['utm', 'UTM-метки'],
   ['modules', 'Модули'],
   ['settings', 'Настройки'],
 ];

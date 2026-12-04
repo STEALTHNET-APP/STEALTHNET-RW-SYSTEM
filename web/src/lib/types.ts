@@ -62,9 +62,16 @@ export type Permission =
   | 'remna_sync'
   | 'backups'
   | 'audit_log'
-  | 'bot_management';
+  | 'bot_management'
+  | 'broadcast'
+  | 'promo'
+  | 'promolinks'
+  | 'gifts'
+  | 'contests'
+  | 'roulette'
+  | 'utm';
 
-export type AdminRole = 'owner' | 'admin' | 'support' | 'read_only';
+export type AdminRole = 'owner' | 'admin' | 'support' | 'read_only' | 'custom';
 
 export type ModuleMenuItem = {
   module: string;
@@ -76,7 +83,7 @@ export type ModuleMenuItem = {
 export type ExtMenuPage = { id: string; title: string };
 
 export type Me = {
-  admin: { admin_id: number; role: AdminRole; permissions: Permission[]; session_id: number };
+  admin: { admin_id: number; role: AdminRole; permissions: Permission[]; session_id: number; utm_links?: number[] | null };
   email: string | null;
   must_change_password?: boolean;
   permissions: Permission[];

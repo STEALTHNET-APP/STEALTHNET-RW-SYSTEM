@@ -2,10 +2,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError } from '../../lib/api';
 import { dateTime } from '../../lib/format';
-import type { AdminRole } from '../../lib/types';
+import type { AdminRole, Permission } from '../../lib/types';
 import { ROLE_LABEL, useSession } from '../session';
 import { Switch } from '../ui';
 import { AdminLinkBlock } from './AdminLink';
+import { AccessEditor, accessReady, accessSummary, type Access, type UtmLinkBrief } from './AdminAccess';
 import '../form.css';
 import './admins.css';
 import { SettingsLayout } from './SettingsLayout';
@@ -24,19 +25,28 @@ type AdminItem = {
   backups: boolean;
   audit_log: boolean;
   bot_management: boolean;
+  permissions?: Permission[];
+  utm_links?: number[] | null;
 };
 
 type Issued = { admin: AdminItem; password: string };
 
 type Ask = { id: number; kind: 'disable' | 'password' | 'totp' };
 
-const ROLES: AdminRole[] = ['owner', 'admin', 'support', 'read_only'];
+const ROLES: AdminRole[] = ['owner', 'admin', 'support', 'read_only', 'custom'];
+
+const NO_ACCESS: Access = { permissions: [], utm_links: null };
+
+function accessOf(item: AdminItem): Access {
+  return { permissions: item.permissions ?? [], utm_links: item.utm_links ?? null };
+}
 
 const ROLE_NOTE: Record<AdminRole, string> = {
   owner: 'всё, включая администраторов',
   admin: 'всё, кроме администраторов; синхронизацию с Remnawave, копии, журнал действий и дополнительных ботов владелец включает отдельно',
   support: 'клиенты и обращения, без выдачи пароля клиенту',
   read_only: 'только просмотр клиентов',
+  custom: 'только отмеченные разделы; управлять администраторами нельзя',
 };
 
 const ASK_TEXT: Record<Ask['kind'], { text: string; confirm: string }> = {
@@ -109,6 +119,28 @@ export function SettingsAdmins() {
   const [issued, setIssued] = useState<Issued | null>(null);
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<AdminRole>('support');
+  const [editing, setEditing] = useState<{ id: number | 'new'; access: Access } | null>(null);
+  const [links, setLinks] = useState<UtmLinkBrief[] | null>(null);
+  const [newAccess, setNewAccess] = useState<Access>(NO_ACCESS);
+
+  useEffect(() => {
+    api<UtmLinkBrief[]>('/api/admin/admins/utm-links')
+      .then(setLinks)
+      .catch(() => setLinks([]));
+  }, []);
+
+  const saveAccess = async (id: number, access: Access) => {
+    setBusy(id);
+    setRowError(null);
+    try {
+      put(await api<AdminItem>(`/api/admin/admins/${id}/access`, { method: 'PUT', body: access }));
+      setEditing(null);
+    } catch (err) {
+      setRowError({ id, text: failText(err, 'Доступ не сохранился') });
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const load = useCallback(async () => {
     try {
@@ -151,10 +183,14 @@ export function SettingsAdmins() {
     setBusy('new');
     setRowError(null);
     try {
-      const result = await api<Issued>('/api/admin/admins', { method: 'POST', body: { email: email.trim(), role } });
+      const result = await api<Issued>('/api/admin/admins', {
+        method: 'POST',
+        body: role === 'custom' ? { email: email.trim(), role, ...newAccess } : { email: email.trim(), role },
+      });
       setItems((list) => (list ? [...list, result.admin] : [result.admin]));
       setIssued(result);
       setEmail('');
+      setNewAccess(NO_ACCESS);
     } catch (err) {
       setRowError({ id: 'new', text: failText(err, 'Администратор не добавился') });
     } finally {
@@ -205,9 +241,17 @@ export function SettingsAdmins() {
                   <span className="sr-only">Роль {item.email}</span>
                   <select
                     className="field"
-                    value={item.role}
+                    value={editing?.id === item.id ? 'custom' : item.role}
                     disabled={self || busy !== null}
-                    onChange={(e) => void act(item.id, 'role', { role: e.target.value })}
+                    onChange={(e) => {
+                      const next = e.target.value as AdminRole;
+                      if (next === 'custom') {
+                        setEditing({ id: item.id, access: item.role === 'custom' ? accessOf(item) : NO_ACCESS });
+                        return;
+                      }
+                      setEditing(null);
+                      void act(item.id, 'role', { role: next });
+                    }}
                   >
                     {ROLES.map((r) => (
                       <option key={r} value={r}>
@@ -260,6 +304,42 @@ export function SettingsAdmins() {
                   )}
                 </span>
               </div>
+              {item.role === 'custom' && editing?.id !== item.id ? (
+                <div className="row adm-grant">
+                  <span className="cap acc-line">Доступ: {accessSummary(accessOf(item))}</span>
+                  {!self && !item.disabled ? (
+                    <button type="button" className="b34 hov" disabled={busy !== null} onClick={() => setEditing({ id: item.id, access: accessOf(item) })}>
+                      Изменить доступ
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+              {editing?.id === item.id ? (
+                <div className="row acc-row">
+                  <span className="rc">
+                    <AccessEditor
+                      value={editing.access}
+                      onChange={(access) => setEditing({ id: item.id, access })}
+                      links={links}
+                      disabled={busy !== null}
+                      idPrefix={`adm-${item.id}`}
+                    />
+                    <span className="acc-acts">
+                      <button
+                        type="button"
+                        className="btn-main btn"
+                        disabled={busy !== null || !accessReady(editing.access)}
+                        onClick={() => void saveAccess(item.id, editing.access)}
+                      >
+                        {busy === item.id ? 'Сохраняем…' : 'Сохранить доступ'}
+                      </button>
+                      <button type="button" className="btn-line hov" disabled={busy !== null} onClick={() => setEditing(null)}>
+                        Отменить
+                      </button>
+                    </span>
+                  </span>
+                </div>
+              ) : null}
               {item.role === 'admin' && !self && !item.disabled ? (
                 <div className="row adm-grant">
                   <span className="cap">Синхронизация с Remnawave: перенос клиентов и подписок в Remnawave и обратно</span>
@@ -362,13 +442,16 @@ export function SettingsAdmins() {
                   </option>
                 ))}
               </select>
-              <button type="submit" className="btn-main btn" disabled={busy !== null || !email.trim()}>
+              <button type="submit" className="btn-main btn" disabled={busy !== null || !email.trim() || (role === 'custom' && !accessReady(newAccess))}>
                 {busy === 'new' ? 'Добавляем…' : 'Добавить'}
               </button>
             </span>
             <span className="cap">
               {ROLE_LABEL[role]}: {ROLE_NOTE[role]}. Пароль придумает система и покажет один раз.
             </span>
+            {role === 'custom' ? (
+              <AccessEditor value={newAccess} onChange={setNewAccess} links={links} disabled={busy !== null} idPrefix="adm-new" />
+            ) : null}
             {rowError?.id === 'new' ? (
               <span className="err" role="alert">
                 {rowError.text}

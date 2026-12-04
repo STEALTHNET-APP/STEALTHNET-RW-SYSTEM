@@ -5,7 +5,7 @@ import { disabledModule, failText, type Filter, type PromoCode, type PromoPage, 
 
 export function usePromos() {
   const { can } = useSession();
-  const allowed = can('marketing');
+  const allowed = can('promo');
   const [filter, setFilter] = useState<Filter>('all');
   const [items, setItems] = useState<PromoCode[] | null>(null);
   const [next, setNext] = useState<number | null>(null);

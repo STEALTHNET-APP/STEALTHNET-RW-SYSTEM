@@ -1545,6 +1545,7 @@ pub(super) fn admin(role: AdminRole) -> AdminPrincipal {
         permissions: Vec::new(),
         session_id: 1,
         api_key: None,
+        utm_links: None,
     }
 }
 

@@ -207,7 +207,7 @@ function ReferralDesk() {
   const history = data.history ?? [];
   const referrers = data.referrers ?? [];
   const general = data.summary ? data.summary.levels[0] : null;
-  const canPercent = can('marketing');
+  const canPercent = can('money');
 
   return (
     <div className="pr-page">

@@ -10,6 +10,7 @@ fn session(admin_id: AdminId, role: AdminRole) -> AdminPrincipal {
         permissions: Vec::new(),
         session_id: 1,
         api_key: None,
+        utm_links: None,
     }
 }
 
@@ -36,6 +37,8 @@ async fn member(
             &NewAdminRequest {
                 email: email.into(),
                 role,
+                permissions: Vec::new(),
+                utm_links: None,
             },
         )
         .await

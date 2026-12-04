@@ -16,6 +16,8 @@ async fn add(
             &NewAdminRequest {
                 email: email.into(),
                 role,
+                permissions: Vec::new(),
+                utm_links: None,
             },
         )
         .await
@@ -46,6 +48,8 @@ async fn владелец_добавляет_администратора_с_в�
                 &NewAdminRequest {
                     email: "Olga@Example.com".into(),
                     role: AdminRole::Admin,
+                    permissions: Vec::new(),
+                    utm_links: None,
                 },
             )
             .await
@@ -59,6 +63,8 @@ async fn владелец_добавляет_администратора_с_в�
                 &NewAdminRequest {
                     email: "без почты".into(),
                     role: AdminRole::Admin,
+                    permissions: Vec::new(),
+                    utm_links: None,
                 },
             )
             .await

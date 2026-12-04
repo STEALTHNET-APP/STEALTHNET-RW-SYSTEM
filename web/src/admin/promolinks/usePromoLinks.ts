@@ -5,7 +5,7 @@ import { disabledModule, failText, ROOT, type Filter, type LinkPage, type PromoL
 
 export function usePromoLinks() {
   const { can } = useSession();
-  const allowed = can('marketing');
+  const allowed = can('promolinks');
   const [filter, setFilter] = useState<Filter>('all');
   const [items, setItems] = useState<PromoLink[] | null>(null);
   const [next, setNext] = useState<number | null>(null);

@@ -2,17 +2,21 @@ use crate::error::ApiResult;
 use crate::extract::{ApiJson, CurrentAdmin};
 use crate::state::AppState;
 use axum::extract::{Path, State};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use sn_domain::access::{AdminRole, Permission};
 use sn_domain::ids::AdminId;
-use sn_services::admins::{AdminView, IssuedPassword, NewAdminRequest};
+use sn_services::admins::{
+    AccessRequest, AdminView, IssuedPassword, NewAdminRequest, UtmLinkBrief,
+};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/admins", get(list).post(create))
+        .route("/admins/utm-links", get(utm_links))
         .route("/admins/{id}/role", post(set_role))
+        .route("/admins/{id}/access", put(set_access))
         .route("/admins/{id}/remna-sync", post(set_remna_sync))
         .route("/admins/{id}/backups", post(set_backups))
         .route("/admins/{id}/audit-log", post(set_audit_log))
@@ -39,6 +43,31 @@ async fn list(
 ) -> ApiResult<Json<Vec<AdminView>>> {
     admin.require(Permission::Admins)?;
     Ok(Json(state.services.admins().list().await?))
+}
+
+async fn utm_links(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<UtmLinkBrief>>> {
+    admin.require(Permission::Admins)?;
+    Ok(Json(state.services.admins().utm_links().await?))
+}
+
+async fn set_access(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    ApiJson(body): ApiJson<AccessRequest>,
+) -> ApiResult<Json<AdminView>> {
+    admin.require(Permission::Admins)?;
+    admin.require_session()?;
+    Ok(Json(
+        state
+            .services
+            .admins()
+            .set_access(admin.0.admin_id, AdminId(id), &body)
+            .await?,
+    ))
 }
 
 async fn create(

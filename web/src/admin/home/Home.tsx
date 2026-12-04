@@ -495,10 +495,10 @@ function Daylight() {
   if (can('clients_write')) {
     quick.push({ label: 'Выдать подписку', run: () => setPicking(true) });
   }
-  if (modules.has('promo') && can('marketing')) {
+  if (modules.has('promo') && can('promo')) {
     quick.push({ label: 'Создать промокод', to: '/admin/m/promo' });
   }
-  if (modules.has('broadcast') && can('marketing')) {
+  if (modules.has('broadcast') && can('broadcast')) {
     quick.push({ label: 'Написать всем', to: '/admin/m/broadcast/new' });
   }
   if (can('infrastructure')) {

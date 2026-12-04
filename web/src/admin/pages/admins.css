@@ -33,7 +33,7 @@
 }
 
 .adm-role {
-  flex: 0 0 180px;
+  flex: 0 0 220px;
 }
 
 .adm-role select,
@@ -102,7 +102,7 @@
 }
 
 .adm-new-role {
-  flex: 0 0 180px;
+  flex: 0 0 220px;
 }
 
 @media (max-width: 760px) {
@@ -296,4 +296,79 @@
 
 .adm-ask .field.tf-code:placeholder-shown {
   letter-spacing: normal;
+}
+
+.acc-row {
+  background: var(--surface-2);
+}
+
+.acc {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.acc-group {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 6px 16px;
+  align-items: start;
+}
+
+.acc-title {
+  font-size: 14px;
+  font-weight: 700;
+  padding-top: 1px;
+}
+
+.acc-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+}
+
+.acc-sub {
+  flex: 1 1 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.acc-sub-head {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.acc-links {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 25px;
+}
+
+.acc-link .mono {
+  font-size: 12px;
+}
+
+.acc-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.acc-line {
+  flex: 1 1 280px;
+  color: var(--ink-2);
+}
+
+@media (max-width: 760px) {
+  .acc-group {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

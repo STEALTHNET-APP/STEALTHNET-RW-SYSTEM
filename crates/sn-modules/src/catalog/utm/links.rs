@@ -267,11 +267,24 @@ pub async fn page(
     now: DateTime<Utc>,
     with_budget: bool,
 ) -> Result<LinksPage, WebError> {
+    page_for(ctx, q, now, with_budget, None).await
+}
+
+pub async fn page_for(
+    ctx: &ModuleContext,
+    q: &LinksQuery,
+    now: DateTime<Utc>,
+    with_budget: bool,
+    only: Option<&[i64]>,
+) -> Result<LinksPage, WebError> {
     let (currency, offset, links, bot, site) = {
         let mut conn = ctx.store.conn().await?;
         let currency = installation_currency(&mut conn).await?;
         let offset = offset(&mut conn).await?;
-        let links = list(&mut conn).await?;
+        let mut links = list(&mut conn).await?;
+        if let Some(ids) = only {
+            links.retain(|link| ids.contains(&link.id));
+        }
         let bot = setting_text(&mut conn, keys::BOT_USERNAME).await?;
         let site = setting_text(&mut conn, keys::PUBLIC_URL).await?;
         (currency, offset, links, bot, site)
@@ -335,7 +348,10 @@ pub async fn page(
         &Filters::default(),
     )
     .await?;
-    let stray = merge(&mut rows, found);
+    let mut stray = merge(&mut rows, found);
+    if only.is_some() {
+        stray.clear();
+    }
     if rows.iter().any(|r| r.link.budget.is_some()) {
         let launch = if all {
             rows.clone()
@@ -380,12 +396,13 @@ pub async fn links_route(
     admin: Admin,
     Query(q): Query<LinksQuery>,
 ) -> Result<Json<serde_json::Value>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Utm)?;
     let now = {
         let mut conn = ctx.store.conn().await?;
         crate::catalog::db_now(&mut conn).await?
     };
-    let mut value = json_value(&page(&ctx, &q, now, admin.sees_money()).await?)?;
+    let mut value =
+        json_value(&page_for(&ctx, &q, now, admin.sees_money(), admin.utm_links()).await?)?;
     if !admin.sees_money() {
         if let Some(links) = value.get_mut("links").and_then(|l| l.as_array_mut()) {
             for link in links {
@@ -420,7 +437,8 @@ pub async fn create_route(
     admin: Admin,
     Json(input): Json<LinkInput>,
 ) -> Result<Json<UtmLink>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Utm)?;
+    admin.require_all_utm_links()?;
     let (title, utm) = check(&input)?;
     let mut conn = ctx.store.conn().await?;
     if by_tags(&mut conn, &utm)
@@ -456,7 +474,8 @@ pub async fn update_route(
     Path(id): Path<i64>,
     Json(input): Json<LinkInput>,
 ) -> Result<Json<UtmLink>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Utm)?;
+    admin.require_all_utm_links()?;
     let (title, utm) = check(&input)?;
     let mut conn = ctx.store.conn().await?;
     if let Some(other) = by_tags(&mut conn, &utm).await?
@@ -502,7 +521,8 @@ pub async fn archive_route(
     admin: Admin,
     Path(id): Path<i64>,
 ) -> Result<Json<serde_json::Value>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Utm)?;
+    admin.require_all_utm_links()?;
     let mut conn = ctx.store.conn().await?;
     let done = sqlx::query(
         "UPDATE utm_links SET archived_at = now() WHERE id = $1 AND archived_at IS NULL",

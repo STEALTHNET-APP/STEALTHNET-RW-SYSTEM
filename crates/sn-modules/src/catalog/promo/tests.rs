@@ -695,6 +695,7 @@ fn admin_as(admin_id: sn_domain::ids::AdminId, role: AdminRole) -> AdminPrincipa
         permissions: Vec::new(),
         session_id: 1,
         api_key: None,
+        utm_links: None,
     }
 }
 

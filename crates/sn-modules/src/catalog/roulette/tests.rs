@@ -545,6 +545,7 @@ async fn рулетка_настраивается_и_крутится_чере�
         permissions: Vec::new(),
         session_id: 1,
         api_key: None,
+        utm_links: None,
     };
     let admin_router = registry.admin_router(ctx.clone());
     let saved = admin_router

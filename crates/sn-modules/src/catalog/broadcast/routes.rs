@@ -108,7 +108,7 @@ async fn options(
     State(ctx): State<ModuleContext>,
     admin: Admin,
 ) -> Result<Json<Options>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Broadcast)?;
     Ok(Json(super::options(&ctx).await?))
 }
 
@@ -125,7 +125,7 @@ async fn list(
     admin: Admin,
     Query(query): Query<ListQuery>,
 ) -> Result<Json<Page<ListItem>>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Broadcast)?;
     Ok(Json(
         super::list(&ctx, PageRequest::new(query.limit, query.after)).await?,
     ))
@@ -136,7 +136,7 @@ async fn create(
     admin: Admin,
     body: Bytes,
 ) -> Result<Json<Broadcast>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Broadcast)?;
     let draft: Draft = parse(&body)?;
     money_allowed(&admin, &draft.audience)?;
     Ok(Json(
@@ -149,7 +149,7 @@ async fn view(
     admin: Admin,
     Path(id): Path<i64>,
 ) -> Result<Json<Broadcast>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Broadcast)?;
     Ok(Json(super::view(&ctx, id).await?))
 }
 
@@ -159,7 +159,7 @@ async fn update(
     Path(id): Path<i64>,
     body: Bytes,
 ) -> Result<Json<Broadcast>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Broadcast)?;
     let draft: Draft = parse(&body)?;
     money_allowed(&admin, &draft.audience)?;
     Ok(Json(super::update(&ctx, id, &draft).await?))
@@ -170,7 +170,7 @@ async fn remove(
     admin: Admin,
     Path(id): Path<i64>,
 ) -> Result<Json<serde_json::Value>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Broadcast)?;
     super::delete(&ctx, id).await?;
     Ok(Json(serde_json::json!({ "deleted": id })))
 }
@@ -187,7 +187,7 @@ async fn send(
     Path(id): Path<i64>,
     body: Bytes,
 ) -> Result<Json<Broadcast>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Broadcast)?;
     let body: SendBody = if body.is_empty() {
         SendBody { at: None }
     } else {
@@ -203,7 +203,7 @@ async fn cancel(
     admin: Admin,
     Path(id): Path<i64>,
 ) -> Result<Json<Broadcast>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Broadcast)?;
     Ok(Json(super::cancel(&ctx, id, Some(admin.0.admin_id)).await?))
 }
 
@@ -212,7 +212,7 @@ async fn copy(
     admin: Admin,
     Path(id): Path<i64>,
 ) -> Result<Json<Broadcast>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Broadcast)?;
     Ok(Json(super::copy(&ctx, id, Some(admin.0.admin_id)).await?))
 }
 
@@ -225,7 +225,7 @@ async fn auto_list(
     State(ctx): State<ModuleContext>,
     admin: Admin,
 ) -> Result<Json<RuleList>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Broadcast)?;
     Ok(Json(RuleList {
         items: super::rules(&ctx).await?,
     }))
@@ -236,7 +236,7 @@ async fn auto_create(
     admin: Admin,
     body: Bytes,
 ) -> Result<Json<Rule>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Broadcast)?;
     let draft: RuleDraft = parse(&body)?;
     money_conditions(&admin, draft.audience.as_ref())?;
     Ok(Json(
@@ -249,7 +249,7 @@ async fn auto_view(
     admin: Admin,
     Path(id): Path<i64>,
 ) -> Result<Json<Rule>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Broadcast)?;
     Ok(Json(super::rule(&ctx, id).await?))
 }
 
@@ -259,7 +259,7 @@ async fn auto_update(
     Path(id): Path<i64>,
     body: Bytes,
 ) -> Result<Json<Rule>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Broadcast)?;
     let draft: RuleDraft = parse(&body)?;
     money_conditions(&admin, draft.audience.as_ref())?;
     Ok(Json(
@@ -272,7 +272,7 @@ async fn auto_remove(
     admin: Admin,
     Path(id): Path<i64>,
 ) -> Result<Json<serde_json::Value>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Broadcast)?;
     super::delete_rule(&ctx, id, Some(admin.0.admin_id)).await?;
     Ok(Json(serde_json::json!({ "deleted": id })))
 }
@@ -288,7 +288,7 @@ async fn auto_switch(
     Path(id): Path<i64>,
     body: Bytes,
 ) -> Result<Json<Rule>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Broadcast)?;
     let body: SwitchBody = parse(&body)?;
     Ok(Json(
         super::switch_rule(&ctx, id, body.enabled, Some(admin.0.admin_id)).await?,
@@ -299,7 +299,7 @@ async fn auto_presets(
     State(ctx): State<ModuleContext>,
     admin: Admin,
 ) -> Result<Json<serde_json::Value>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Broadcast)?;
     let enabled = super::enable_presets(&ctx, Some(admin.0.admin_id)).await?;
     Ok(Json(serde_json::json!({ "enabled": enabled })))
 }
@@ -309,7 +309,7 @@ async fn auto_reach(
     admin: Admin,
     body: Bytes,
 ) -> Result<Json<AutoReach>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Broadcast)?;
     let query: ReachQuery = parse(&body)?;
     money_conditions(&admin, query.audience.as_ref())?;
     Ok(Json(super::rule_reach(&ctx, &query).await?))
@@ -325,7 +325,7 @@ async fn audience(
     admin: Admin,
     body: Bytes,
 ) -> Result<Json<Reach>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Broadcast)?;
     let body: AudienceBody = parse(&body)?;
     money_allowed(&admin, &body.audience)?;
     Ok(Json(super::reach(&ctx, body.audience).await?))
@@ -352,7 +352,7 @@ async fn test(
     admin: Admin,
     body: Bytes,
 ) -> Result<Json<TestReport>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Broadcast)?;
     let body: TestBody = parse(&body)?;
     let target = match (body.email, body.client_id) {
         (Some(email), _) => TestTarget::Address(email),
@@ -409,7 +409,7 @@ async fn letter(
     admin: Admin,
     body: Bytes,
 ) -> Result<Json<MailView>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Broadcast)?;
     let body: LetterBody = parse(&body)?;
     Ok(Json(
         super::mail_preview(
@@ -429,7 +429,7 @@ async fn upload(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<ImageMeta>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Broadcast)?;
     let declared = headers
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
@@ -469,7 +469,7 @@ async fn image(
     Path(id): Path<i64>,
     headers: HeaderMap,
 ) -> Result<Response, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Broadcast)?;
     let wanted = headers
         .get(header::RANGE)
         .and_then(|value| value.to_str().ok())

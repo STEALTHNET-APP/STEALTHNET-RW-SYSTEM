@@ -20,6 +20,7 @@ pub struct AdminRecord {
     pub must_change_password: bool,
     pub disabled_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
+    pub utm_links: Option<Vec<i64>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,10 +45,11 @@ struct AdminRow {
     must_change_password: bool,
     disabled_at: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
+    utm_links: Option<Vec<i64>>,
 }
 
 const COLUMNS: &str = "id, email, password_hash, role, permissions, totp_secret, totp_nonce, totp_last_step, \
-                       telegram_ids, must_change_password, disabled_at, created_at";
+                       telegram_ids, must_change_password, disabled_at, created_at, utm_links";
 
 impl TryFrom<AdminRow> for AdminRecord {
     type Error = StoreError;
@@ -74,6 +76,7 @@ impl TryFrom<AdminRow> for AdminRecord {
             must_change_password: row.must_change_password,
             disabled_at: row.disabled_at,
             created_at: row.created_at,
+            utm_links: row.utm_links,
         })
     }
 }
@@ -204,12 +207,38 @@ impl<'c> AdminsRepo<'c> {
         permissions: &[Permission],
     ) -> StoreResult<()> {
         let permissions: Vec<&str> = permissions.iter().map(|p| p.as_str()).collect();
-        sqlx::query("UPDATE admins SET role = $2, permissions = $3 WHERE id = $1")
-            .bind(id.0)
-            .bind(role.as_str())
-            .bind(&permissions)
-            .execute(&mut *self.conn)
-            .await?;
+        sqlx::query(
+            "UPDATE admins SET role = $2, permissions = $3, \
+             utm_links = CASE WHEN $2 = 'custom' THEN utm_links END WHERE id = $1",
+        )
+        .bind(id.0)
+        .bind(role.as_str())
+        .bind(&permissions)
+        .execute(&mut *self.conn)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn set_access(
+        &mut self,
+        id: AdminId,
+        role: AdminRole,
+        permissions: &[Permission],
+        utm_links: Option<&[i64]>,
+    ) -> StoreResult<()> {
+        let permissions: Vec<&str> = permissions.iter().map(|p| p.as_str()).collect();
+        let done = sqlx::query(
+            "UPDATE admins SET role = $2, permissions = $3, utm_links = $4 WHERE id = $1",
+        )
+        .bind(id.0)
+        .bind(role.as_str())
+        .bind(&permissions)
+        .bind(utm_links)
+        .execute(&mut *self.conn)
+        .await?;
+        if done.rows_affected() == 0 {
+            return Err(StoreError::NotFound("администратор"));
+        }
         Ok(())
     }
 

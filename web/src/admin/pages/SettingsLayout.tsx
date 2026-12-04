@@ -25,6 +25,13 @@ const NEED_TITLE: Record<Permission, string> = {
   backups: 'Резервные копии',
   audit_log: 'Журнал действий',
   bot_management: 'Дополнительные боты',
+  broadcast: 'Рассылки',
+  promo: 'Промокоды',
+  promolinks: 'Промо-ссылки',
+  gifts: 'Подарки',
+  contests: 'Конкурсы',
+  roulette: 'Рулетка',
+  utm: 'UTM-метки',
 };
 
 export function needText(need: Permission[]): string {

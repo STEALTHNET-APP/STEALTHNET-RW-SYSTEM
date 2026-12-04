@@ -227,7 +227,7 @@ export type Data = {
 
 export function useLinks(period: Period): Data {
   const { can } = useSession();
-  const allowed = can('marketing');
+  const allowed = can('utm');
   const [page, setPage] = useState<LinksPage | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

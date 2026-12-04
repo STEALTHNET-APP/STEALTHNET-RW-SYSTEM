@@ -5,7 +5,7 @@ import { disabledModule, failText, ROOT, type AdminGift, type Counts, type Filte
 
 export function useGifts() {
   const { can } = useSession();
-  const allowed = can('marketing');
+  const allowed = can('gifts');
   const [filter, setFilter] = useState<Filter>('all');
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');

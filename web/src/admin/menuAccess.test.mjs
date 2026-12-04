@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { menuAllowed } from './menuAccess.ts';
+import { menuAllowed, ownPages } from './menuAccess.ts';
 
 const support = (permission) => ['clients_read', 'clients_write', 'support'].includes(permission);
-const marketer = (permission) => ['marketing'].includes(permission);
+const MARKETING = ['marketing', 'broadcast', 'promo', 'promolinks', 'gifts', 'contests', 'roulette', 'utm'];
+const marketer = (permission) => MARKETING.includes(permission);
+const advertiser = (permission) => ['utm'].includes(permission);
 
 test('поддержка не видит в меню разделы маркетинга и денег', () => {
   for (const module of ['analytics', 'referral', 'broadcast', 'promo', 'promolinks', 'gifts', 'contests', 'roulette', 'utm']) {
@@ -19,6 +21,31 @@ test('маркетинг видит свои разделы, но не день�
   assert.equal(menuAllowed('analytics', marketer), false);
 });
 
+test('с одним правом «UTM-метки» в меню только метки', () => {
+  assert.equal(menuAllowed('utm', advertiser), true);
+  for (const module of ['analytics', 'referral', 'broadcast', 'promo', 'promolinks', 'gifts', 'contests', 'roulette']) {
+    assert.equal(menuAllowed(module, advertiser), false, module);
+  }
+});
+
 test('раздел модуля без особого права виден всем', () => {
   assert.equal(menuAllowed('ext-something', support), true);
+});
+
+test('промо-ссылки и рулетка получают свой пункт меню только у выборочного доступа', () => {
+  const only = (list) => (permission) => list.includes(permission);
+  const enabled = ['promo', 'promolinks', 'roulette', 'contests'];
+  assert.deepEqual(
+    ownPages('custom', enabled, only(['promolinks'])).map((p) => p.module),
+    ['promolinks'],
+  );
+  assert.deepEqual(ownPages('custom', enabled, only(['promo', 'promolinks'])), []);
+  assert.deepEqual(
+    ownPages('custom', enabled, only(['roulette', 'contests'])).map((p) => p.module),
+    ['roulette'],
+  );
+  assert.deepEqual(ownPages('custom', ['promolinks'], only(['promo', 'promolinks'])).map((p) => p.module), ['promolinks']);
+  assert.deepEqual(ownPages('custom', ['promo'], only(['promolinks'])), []);
+  assert.deepEqual(ownPages('admin', enabled, marketer), []);
+  assert.deepEqual(ownPages('support', enabled, marketer), []);
 });

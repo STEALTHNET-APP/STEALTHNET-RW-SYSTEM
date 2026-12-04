@@ -1,7 +1,7 @@
 import type { IconName } from '../lib/icons';
 import { isIconName } from '../lib/icons';
 import type { Me, Permission } from '../lib/types';
-import { menuAllowed } from './menuAccess';
+import { menuAllowed, ownPages } from './menuAccess';
 import { extPageLink } from './modules/ext';
 
 export type NavItem = {
@@ -19,7 +19,7 @@ export type NavItem = {
 const PAYMENT_EVENTS = '/admin/money/webhooks';
 
 const CORE: Array<{ key: string; label: string; icon: IconName; to: string; need?: Permission; exclude?: string[] }> = [
-  { key: 'home', label: 'Главная', icon: 'home', to: '/admin' },
+  { key: 'home', label: 'Главная', icon: 'home', to: '/admin', need: 'clients_read' },
   { key: 'clients', label: 'Клиенты', icon: 'users', to: '/admin/clients', need: 'clients_read' },
   { key: 'support', label: 'Поддержка', icon: 'chat', to: '/admin/support', need: 'support' },
   { key: 'money', label: 'Деньги', icon: 'card', to: '/admin/money', need: 'money', exclude: [PAYMENT_EVENTS] },
@@ -53,6 +53,15 @@ export function navItems(me: Me, can: (p: Permission) => boolean, supportBadge?:
       label: entry.label,
       icon: isIconName(entry.icon) ? entry.icon : 'blocks',
       to: `/admin/m/${entry.module}`,
+      group: 'module',
+    });
+  }
+  for (const page of ownPages(me.admin.role, me.modules ?? [], can)) {
+    items.push({
+      key: `m-${page.module}`,
+      label: page.label,
+      icon: isIconName(page.icon) ? page.icon : 'blocks',
+      to: `/admin/m/${page.module}`,
       group: 'module',
     });
   }

@@ -130,7 +130,7 @@ pub static CATALOG: [ModuleInfo; 17] = [
         "Промокоды",
         "percent",
         2,
-        Permission::Marketing,
+        Permission::Promo,
     ),
     with_menu(
         info(
@@ -144,7 +144,7 @@ pub static CATALOG: [ModuleInfo; 17] = [
         "Подарки",
         "gift",
         4,
-        Permission::Marketing,
+        Permission::Gifts,
     ),
     info(
         ModuleId::Options,
@@ -166,7 +166,7 @@ pub static CATALOG: [ModuleInfo; 17] = [
         "Рассылки",
         "send",
         1,
-        Permission::Marketing,
+        Permission::Broadcast,
     ),
     with_menu(
         info(
@@ -202,7 +202,7 @@ pub static CATALOG: [ModuleInfo; 17] = [
         "UTM-метки",
         "flag",
         7,
-        Permission::Marketing,
+        Permission::Utm,
     ),
     with_menu(
         info(
@@ -216,7 +216,7 @@ pub static CATALOG: [ModuleInfo; 17] = [
         "Конкурсы",
         "trophy",
         5,
-        Permission::Marketing,
+        Permission::Contests,
     ),
     info(
         ModuleId::Roulette,

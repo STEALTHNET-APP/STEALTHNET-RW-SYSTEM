@@ -207,7 +207,8 @@ async fn report_route(
     admin: Admin,
     Query(query): Query<ReportQuery>,
 ) -> Result<Json<serde_json::Value>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Utm)?;
+    admin.require_all_utm_links()?;
     let mut conn = ctx.store.conn().await?;
     let currency = installation_currency(&mut conn).await?;
     let rows = report(
@@ -235,6 +236,7 @@ async fn client_route(
     let mut found = for_client(&mut conn, client_id).await?;
     if let Some(f) = found.as_mut()
         && let Some(link) = links::by_tags(&mut conn, &f.utm).await?
+        && admin.utm_links().is_none_or(|ids| ids.contains(&link.id))
     {
         f.link = Some(LinkRef {
             id: link.id,
@@ -425,6 +427,7 @@ mod tests {
             permissions,
             session_id: 1,
             api_key,
+            utm_links: None,
         }
     }
 
@@ -556,6 +559,7 @@ mod tests {
             ],
             session_id: 1,
             api_key: None,
+            utm_links: None,
         };
         for path in [
             "/utm/report",
@@ -730,6 +734,154 @@ mod tests {
         assert_eq!(body["total"], 0, "{body}");
         let (status, _) = send(&router, get("/utm/list?step=bought&source=blog", &reader)).await;
         assert!(status.is_client_error());
+        db.cleanup().await;
+    }
+
+    #[tokio::test]
+    async fn рекламщик_видит_только_выбранные_ссылки_и_ничего_не_меняет() {
+        use axum::http::StatusCode;
+        use serde_json::json;
+        let Some(db) = test_store().await else {
+            return;
+        };
+        let core = TestCore::new(&db.store);
+        let ctx = context(&db.store, &core, Currency::Usd);
+        let mut clients = Vec::new();
+        for start in ["s_tiktok__k_winter", "s_vk__k_spring", "s_forum__k_free"] {
+            let id = client(&db.store).await;
+            UtmModule
+                .on_event(
+                    &ctx,
+                    &DomainEvent::ClientRegistered {
+                        client_id: id,
+                        source: RegistrationSource::Bot,
+                        start_param: Some(start.into()),
+                    },
+                )
+                .await
+                .unwrap();
+            clients.push(id);
+        }
+        let registry = std::sync::Arc::new(
+            crate::registry::ModuleRegistry::new(vec![std::sync::Arc::new(UtmModule)]).unwrap(),
+        );
+        let router = registry.admin_router(ctx.clone());
+        let admin = {
+            let mut conn = db.store.conn().await.unwrap();
+            conn.admins()
+                .create(&sn_store::NewAdmin {
+                    email: "ads@example.com".into(),
+                    password_hash: "x".into(),
+                    role: sn_domain::access::AdminRole::Custom,
+                    must_change_password: false,
+                })
+                .await
+                .unwrap()
+                .id
+        };
+        let whole = marketer(admin, None, &[Permission::ClientsRead]);
+        let mut ids = Vec::new();
+        for (title, source, campaign) in [("Зима", "tiktok", "winter"), ("Весна", "vk", "spring")]
+        {
+            let (status, made) = send(
+                &router,
+                write(
+                    "POST",
+                    "/utm/links",
+                    &whole,
+                    json!({ "title": title, "source": source, "campaign": campaign }),
+                ),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{made}");
+            ids.push(made["id"].as_i64().unwrap());
+        }
+        crate::catalog::analytics::spans::refresh(&db.store, Currency::Usd, None)
+            .await
+            .unwrap();
+        let page = call(&router, get("/utm/links", &whole)).await;
+        assert_eq!(page["links"].as_array().unwrap().len(), 2, "{page}");
+        assert_eq!(page["stray"].as_array().unwrap().len(), 1, "{page}");
+        let scoped = |extra: &[Permission], api_key: Option<i64>| {
+            let mut permissions = vec![Permission::Utm];
+            permissions.extend_from_slice(extra);
+            sn_domain::access::AdminPrincipal {
+                admin_id: admin,
+                role: sn_domain::access::AdminRole::Custom,
+                permissions,
+                session_id: 1,
+                api_key,
+                utm_links: Some(vec![ids[0]]),
+            }
+        };
+        for principal in [scoped(&[], None), scoped(&[], Some(7))] {
+            let page = call(&router, get("/utm/links", &principal)).await;
+            let links = page["links"].as_array().unwrap();
+            assert_eq!(links.len(), 1, "{page}");
+            assert_eq!(links[0]["link"]["id"], ids[0], "{page}");
+            assert_eq!(links[0]["stats"]["registrations"], 1, "{page}");
+            assert_eq!(page["stray"], json!([]), "{page}");
+            let own = format!("/utm/links/{}", ids[0]);
+            let other = format!("/utm/links/{}", ids[1]);
+            let tags = json!({ "title": "Своя", "source": "ads", "campaign": "own" });
+            for request in [
+                write("POST", "/utm/links", &principal, tags.clone()),
+                write("PUT", &own, &principal, tags.clone()),
+                write("PUT", &other, &principal, tags.clone()),
+                write("DELETE", &own, &principal, json!({})),
+                write("POST", &format!("{other}/archive"), &principal, json!({})),
+                get("/utm/report", &principal),
+            ] {
+                let path = request.uri().to_string();
+                let (status, body) = send(&router, request).await;
+                assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+            }
+        }
+        let stored: i64 = {
+            let mut conn = db.store.conn().await.unwrap();
+            sqlx::query_scalar("SELECT count(*) FROM utm_links WHERE archived_at IS NULL")
+                .fetch_one(conn.conn())
+                .await
+                .unwrap()
+        };
+        assert_eq!(stored, 2);
+        let reader = scoped(&[Permission::ClientsRead], None);
+        let (status, body) = send(
+            &router,
+            get(
+                "/utm/list?step=arrived&source=tiktok&campaign=winter",
+                &reader,
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["total"], 1, "{body}");
+        for path in [
+            "/utm/list?step=arrived&source=vk&campaign=spring",
+            "/utm/list?step=arrived&source=forum&campaign=free",
+            "/utm/list?step=arrived&source=tiktok",
+        ] {
+            let (status, body) = send(&router, get(path, &reader)).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+        }
+        let mine = call(
+            &router,
+            get(&format!("/utm/clients/{}", clients[0].0), &reader),
+        )
+        .await;
+        assert_eq!(mine["link"]["id"], ids[0], "{mine}");
+        let foreign = call(
+            &router,
+            get(&format!("/utm/clients/{}", clients[1].0), &reader),
+        )
+        .await;
+        assert!(foreign.get("link").is_none(), "{foreign}");
+        let seen = call(
+            &router,
+            get(&format!("/utm/clients/{}", clients[1].0), &whole),
+        )
+        .await;
+        assert_eq!(seen["link"]["id"], ids[1], "{seen}");
         db.cleanup().await;
     }
 }

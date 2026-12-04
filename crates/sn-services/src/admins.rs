@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use rand::RngCore;
 use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
-use sn_domain::access::{AdminRole, Permission, is_allowed};
+use sn_domain::access::{AdminRole, Permission, holds, is_allowed};
 use sn_domain::ids::AdminId;
 use sn_store::{AdminLoginMethod, AdminRecord, Db, NewAdmin};
 use std::collections::HashMap;
@@ -14,6 +14,7 @@ use std::collections::HashMap;
 const PASSWORD_ALPHABET: &[u8] = b"abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const PASSWORD_LEN: usize = 16;
 const MAX_EMAIL_LEN: usize = 254;
+const UTM_LINKS_MAX: usize = 500;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AdminView {
@@ -30,6 +31,10 @@ pub struct AdminView {
     pub backups: bool,
     pub audit_log: bool,
     pub bot_management: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<Vec<Permission>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub utm_links: Option<Vec<i64>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -42,6 +47,26 @@ pub struct IssuedPassword {
 pub struct NewAdminRequest {
     pub email: String,
     pub role: AdminRole,
+    #[serde(default)]
+    pub permissions: Vec<Permission>,
+    #[serde(default)]
+    pub utm_links: Option<Vec<i64>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct AccessRequest {
+    pub permissions: Vec<Permission>,
+    #[serde(default)]
+    pub utm_links: Option<Vec<i64>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+pub struct UtmLinkBrief {
+    pub id: i64,
+    pub title: String,
+    pub source: String,
+    pub medium: Option<String>,
+    pub campaign: Option<String>,
 }
 
 pub fn temporary_password() -> String {
@@ -99,7 +124,72 @@ fn view(admin: AdminRecord, logins: &LastLogins) -> AdminView {
         backups: is_allowed(admin.role, &admin.permissions, Permission::Backups),
         audit_log: is_allowed(admin.role, &admin.permissions, Permission::AuditLog),
         bot_management: is_allowed(admin.role, &admin.permissions, Permission::BotManagement),
+        permissions: (admin.role == AdminRole::Custom).then(|| admin.permissions.clone()),
+        utm_links: admin.utm_links,
     }
+}
+
+fn access_rejected(message: &str) -> ServiceError {
+    ServiceError::rejected("admins.access", message)
+}
+
+async fn clean_access(
+    db: &mut impl Db,
+    permissions: &[Permission],
+    utm_links: Option<&[i64]>,
+) -> ServiceResult<(Vec<Permission>, Option<Vec<i64>>)> {
+    let mut permissions = permissions.to_vec();
+    if permissions.contains(&Permission::Marketing) {
+        permissions.retain(|p| *p != Permission::Marketing);
+        permissions.extend(Permission::MARKETING_PARTS);
+    }
+    permissions.sort();
+    permissions.dedup();
+    if permissions.is_empty() {
+        return Err(access_rejected("Отметьте хотя бы один раздел"));
+    }
+    if permissions.contains(&Permission::Admins) {
+        return Err(access_rejected(
+            "Управлять администраторами может только владелец",
+        ));
+    }
+    let Some(links) = utm_links else {
+        return Ok((permissions, None));
+    };
+    if !holds(&permissions, Permission::Utm) {
+        return Err(access_rejected(
+            "Ссылки выбираются вместе с правом «UTM-метки»",
+        ));
+    }
+    let mut links = links.to_vec();
+    links.sort_unstable();
+    links.dedup();
+    if links.is_empty() {
+        return Err(access_rejected("Отметьте хотя бы одну ссылку"));
+    }
+    if links.len() > UTM_LINKS_MAX {
+        return Err(access_rejected("Слишком много ссылок"));
+    }
+    let known: i64 = sqlx::query_scalar("SELECT count(*) FROM utm_links WHERE id = ANY ($1)")
+        .bind(&links)
+        .fetch_one(db.conn())
+        .await?;
+    if usize::try_from(known).ok() != Some(links.len()) {
+        return Err(access_rejected("Такой ссылки нет: обновите страницу"));
+    }
+    Ok((permissions, Some(links)))
+}
+
+fn access_of(
+    role: AdminRole,
+    permissions: &[Permission],
+    utm_links: Option<&[i64]>,
+) -> serde_json::Value {
+    serde_json::json!({
+        "role": role.as_str(),
+        "permissions": permissions.iter().map(|p| p.as_str()).collect::<Vec<_>>(),
+        "utm_links": utm_links,
+    })
 }
 
 fn not_self(actor: AdminId, id: AdminId, message: &str) -> ServiceResult<()> {
@@ -133,6 +223,16 @@ impl<'a> AdminsOps<'a> {
         AdminsOps { services }
     }
 
+    pub async fn utm_links(&self) -> ServiceResult<Vec<UtmLinkBrief>> {
+        let mut conn = self.services.store().conn().await?;
+        Ok(sqlx::query_as(
+            "SELECT id, title, source, medium, campaign FROM utm_links \
+             WHERE archived_at IS NULL ORDER BY id DESC",
+        )
+        .fetch_all(conn.conn())
+        .await?)
+    }
+
     pub async fn list(&self) -> ServiceResult<Vec<AdminView>> {
         let mut conn = self.services.store().conn().await?;
         let admins = conn.admins().list().await?;
@@ -157,6 +257,13 @@ impl<'a> AdminsOps<'a> {
         request: &NewAdminRequest,
     ) -> ServiceResult<IssuedPassword> {
         let email = clean_email(&request.email)?;
+        if request.role != AdminRole::Custom
+            && (!request.permissions.is_empty() || request.utm_links.is_some())
+        {
+            return Err(access_rejected(
+                "Разделы отмечаются только для роли «Выборочный доступ»",
+            ));
+        }
         let password = temporary_password();
         let hash = hash_password_async(&password).await?;
         let mut tx = self.services.store().begin().await?;
@@ -165,13 +272,21 @@ impl<'a> AdminsOps<'a> {
         {
             return Err(owners_only());
         }
+        let access = if request.role == AdminRole::Custom {
+            if Self::actor_role(&mut tx, actor).await? != AdminRole::Owner {
+                return Err(owners_only());
+            }
+            Some(clean_access(&mut tx, &request.permissions, request.utm_links.as_deref()).await?)
+        } else {
+            None
+        };
         if tx.admins().by_email(&email).await?.is_some() {
             return Err(ServiceError::rejected(
                 "admins.exists",
                 "Администратор с такой почтой уже есть",
             ));
         }
-        let admin = tx
+        let mut admin = tx
             .admins()
             .create(&NewAdmin {
                 email,
@@ -180,13 +295,18 @@ impl<'a> AdminsOps<'a> {
                 must_change_password: true,
             })
             .await?;
+        let details = match &access {
+            Some((permissions, links)) => {
+                tx.admins()
+                    .set_access(admin.id, AdminRole::Custom, permissions, links.as_deref())
+                    .await?;
+                admin = tx.admins().get(admin.id).await?;
+                access_of(AdminRole::Custom, permissions, links.as_deref())
+            }
+            None => serde_json::json!({ "role": admin.role.as_str() }),
+        };
         tx.audit()
-            .record(&Actor::Admin(actor).audit(
-                "admin.created",
-                "admin",
-                Some(admin.id.0),
-                serde_json::json!({ "role": admin.role.as_str() }),
-            ))
+            .record(&Actor::Admin(actor).audit("admin.created", "admin", Some(admin.id.0), details))
             .await?;
         tx.commit().await?;
         Ok(IssuedPassword {
@@ -206,6 +326,9 @@ impl<'a> AdminsOps<'a> {
         let owners = tx.admins().lock_owners().await?;
         let admin = tx.admins().get(id).await?;
         if admin.role != role {
+            if role == AdminRole::Custom {
+                return Err(access_rejected("Для выборочного доступа отметьте разделы"));
+            }
             let by_owner = Self::actor_role(&mut tx, actor).await? == AdminRole::Owner;
             if !by_owner && (admin.role == AdminRole::Owner || role == AdminRole::Owner) {
                 return Err(owners_only());
@@ -213,13 +336,60 @@ impl<'a> AdminsOps<'a> {
             if admin.role == AdminRole::Owner && admin.disabled_at.is_none() && owners <= 1 {
                 return Err(last_owner());
             }
-            tx.admins().set_role(id, role, &admin.permissions).await?;
+            if admin.role == AdminRole::Custom {
+                tx.admins().set_access(id, role, &[], None).await?;
+            } else {
+                tx.admins().set_role(id, role, &admin.permissions).await?;
+            }
             tx.audit()
                 .record(&Actor::Admin(actor).audit(
                     "admin.role_changed",
                     "admin",
                     Some(id.0),
                     serde_json::json!({ "from": admin.role.as_str(), "to": role.as_str() }),
+                ))
+                .await?;
+        }
+        tx.commit().await?;
+        self.find(id).await
+    }
+
+    pub async fn set_access(
+        &self,
+        actor: AdminId,
+        id: AdminId,
+        request: &AccessRequest,
+    ) -> ServiceResult<AdminView> {
+        not_self(actor, id, "Свои права поменять нельзя")?;
+        let mut tx = self.services.store().begin().await?;
+        let owners = tx.admins().lock_owners().await?;
+        if Self::actor_role(&mut tx, actor).await? != AdminRole::Owner {
+            return Err(owners_only());
+        }
+        let admin = tx.admins().get(id).await?;
+        if admin.role == AdminRole::Owner && admin.disabled_at.is_none() && owners <= 1 {
+            return Err(last_owner());
+        }
+        let (permissions, links) =
+            clean_access(&mut tx, &request.permissions, request.utm_links.as_deref()).await?;
+        let mut before = admin.permissions.clone();
+        before.sort();
+        before.dedup();
+        let unchanged =
+            admin.role == AdminRole::Custom && before == permissions && admin.utm_links == links;
+        if !unchanged {
+            tx.admins()
+                .set_access(id, AdminRole::Custom, &permissions, links.as_deref())
+                .await?;
+            tx.audit()
+                .record(&Actor::Admin(actor).audit(
+                    "admin.access_changed",
+                    "admin",
+                    Some(id.0),
+                    serde_json::json!({
+                        "from": access_of(admin.role, &admin.permissions, admin.utm_links.as_deref()),
+                        "to": access_of(AdminRole::Custom, &permissions, links.as_deref()),
+                    }),
                 ))
                 .await?;
         }

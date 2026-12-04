@@ -42,7 +42,7 @@ async fn settings(
     State(ctx): State<ModuleContext>,
     admin: Admin,
 ) -> Result<Json<AdminView>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Roulette)?;
     Ok(Json(super::settings(&ctx).await?))
 }
 
@@ -51,7 +51,7 @@ async fn save(
     admin: Admin,
     Json(body): Json<ConfigDraft>,
 ) -> Result<Json<AdminView>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Roulette)?;
     Ok(Json(
         super::save(&ctx, &body, Some(admin.0.admin_id)).await?,
     ))
@@ -70,7 +70,7 @@ async fn spins(
     admin: Admin,
     Query(query): Query<SpinsQuery>,
 ) -> Result<Json<Page<SpinItem>>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Roulette)?;
     Ok(Json(
         super::spins(&ctx, PageRequest::new(query.limit, query.after)).await?,
     ))

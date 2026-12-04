@@ -1005,6 +1005,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         "Изменены права администратора",
         Area::Admins,
     ),
+    a(
+        "admin.access_changed",
+        "Изменён доступ администратора",
+        Area::Admins,
+    ),
     a("admin.disabled", "Администратор отключён", Area::Admins),
     a("admin.enabled", "Администратор снова включён", Area::Admins),
     a(
@@ -1383,6 +1388,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("role", "Роль"),
     ("permission", "Право"),
     ("permissions", "Права"),
+    ("utm_links", "Ссылки UTM-меток"),
     ("on", "Включено"),
     ("enabled", "Включено"),
     ("on_sale", "В продаже"),
@@ -1698,6 +1704,7 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
 ];
 
 const NUMBERED: &[(&str, &str)] = &[
+    ("", "utm_links"),
     ("", "ended_subscriptions"),
     ("", "canceled_payments"),
     ("", "canceled_orders"),

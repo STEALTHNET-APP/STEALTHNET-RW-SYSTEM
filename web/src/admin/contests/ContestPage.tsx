@@ -502,7 +502,7 @@ export function ContestPage() {
     };
   }, [id]);
 
-  if (!can('marketing')) {
+  if (!can('contests')) {
     return <p className="muted">Раздел доступен администраторам с правом «Маркетинг».</p>;
   }
 

@@ -798,6 +798,35 @@ fn было_и_стало_собираются_из_подробностей() {
         }]
     );
     assert_eq!(rest.keys().collect::<Vec<_>>(), vec!["reason"]);
+    let (changes, rest) = changes_of(
+        &Names::default(),
+        "admin.access_changed",
+        &json!({
+            "from": { "role": "admin", "permissions": [], "utm_links": null },
+            "to": { "role": "custom", "permissions": ["promo", "utm"], "utm_links": [12, 15] },
+        }),
+    );
+    assert_eq!(
+        changes,
+        vec![
+            ChangeView {
+                label: "Права".into(),
+                before: "—".into(),
+                after: "Промокоды, UTM-метки".into()
+            },
+            ChangeView {
+                label: "Роль".into(),
+                before: "Администратор".into(),
+                after: "Выборочный доступ".into()
+            },
+            ChangeView {
+                label: "Ссылки UTM-меток".into(),
+                before: "—".into(),
+                after: "№12, №15".into()
+            },
+        ]
+    );
+    assert!(rest.is_empty());
     let (changes, _) = changes_of(
         &Names::default(),
         "client.email_set",

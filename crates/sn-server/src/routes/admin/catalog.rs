@@ -238,7 +238,7 @@ async fn squads(
     admin: CurrentAdmin,
     State(state): State<AppState>,
 ) -> ApiResult<Json<Vec<SquadBrief>>> {
-    if !admin.can(Permission::Marketing) {
+    if !admin.can(Permission::Promolinks) {
         admin.require(Permission::Tariffs)?;
     }
     Ok(Json(state.services.tariffs().squads().await?))

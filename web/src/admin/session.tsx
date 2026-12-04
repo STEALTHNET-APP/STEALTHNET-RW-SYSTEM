@@ -29,4 +29,5 @@ export const ROLE_LABEL: Record<Me['admin']['role'], string> = {
   admin: 'Администратор',
   support: 'Поддержка',
   read_only: 'Наблюдатель',
+  custom: 'Выборочный доступ',
 };

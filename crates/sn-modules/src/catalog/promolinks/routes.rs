@@ -41,7 +41,7 @@ async fn list(
     admin: Admin,
     Query(query): Query<ListQuery>,
 ) -> Result<Json<Page<LinkView>>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Promolinks)?;
     let filter = ListFilter::parse(query.status.as_deref()).ok_or_else(|| {
         WebError::rejected("validation.invalid_value", "фильтр: all, active или off")
     })?;
@@ -55,7 +55,7 @@ async fn create(
     admin: Admin,
     Json(body): Json<NewLink>,
 ) -> Result<Json<LinkView>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Promolinks)?;
     Ok(Json(
         super::create(&ctx, &body, Some(admin.0.admin_id)).await?,
     ))
@@ -72,7 +72,7 @@ async fn switch(
     Path(id): Path<i64>,
     Json(body): Json<SwitchRequest>,
 ) -> Result<Json<LinkView>, WebError> {
-    admin.require(Permission::Marketing)?;
+    admin.require(Permission::Promolinks)?;
     Ok(Json(
         super::set_enabled(&ctx, id, body.enabled, Some(admin.0.admin_id)).await?,
     ))

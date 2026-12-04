@@ -319,7 +319,7 @@ export function Clients() {
   const chipCounts = filtered ? scoped : counts;
   const total = chipCounts ? chipCounts[segKey] : null;
   const extra = filterCount(cond, 'clients');
-  const mailable = (extra > 0 || segment !== 'all') && !query.trim() && cond.status !== 'blocked' && can('marketing') && (me.modules ?? []).includes('broadcast');
+  const mailable = (extra > 0 || segment !== 'all') && !query.trim() && cond.status !== 'blocked' && can('broadcast') && (me.modules ?? []).includes('broadcast');
   const mailLink = `/admin/m/broadcast/new?${writeParams(cond, new URLSearchParams()).toString()}`;
   const tail =
     extra > 0 || segment !== 'all' || query.trim() ? (
