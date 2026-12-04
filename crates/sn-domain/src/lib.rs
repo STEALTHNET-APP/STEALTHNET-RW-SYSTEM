@@ -23,6 +23,7 @@ pub mod landing_css;
 pub mod landing_markup;
 pub mod lang;
 pub mod ledger;
+pub mod mail_layout;
 pub mod mail_letters;
 pub mod maintenance;
 pub mod miniapp;

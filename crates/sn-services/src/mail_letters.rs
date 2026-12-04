@@ -6,18 +6,16 @@ use crate::services::Services;
 use crate::settings::ModuleConfigUpdate;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use sn_domain::bot_content::escape;
 use sn_domain::client::{IdentityKind, Locale, normalize_identity};
 use sn_domain::ids::AdminId;
-use sn_domain::image::ImageKind;
 use sn_domain::lang;
+use sn_domain::mail_layout::{CODE_CLOSE, CODE_OPEN, Look, Page};
 use sn_domain::mail_letters::{
     self as catalog, BUTTON_MAX, CATALOG, Field, Group, LetterId, SIGN_MAX, SIGN_VARS, SUBJECT_MAX,
     Spec, TEXT_MAX, Values, Var,
 };
 use sn_domain::module::ModuleId;
-use sn_domain::settings::{ClientDesign, CoreSettings};
-use sn_modules::catalog::broadcast::{body_html, body_text};
+use sn_domain::settings::ClientDesign;
 use sn_modules::catalog::mail::{MailSettings, NAME_MAX};
 use sn_store::Db;
 use std::collections::BTreeMap;
@@ -27,18 +25,6 @@ mod tests;
 
 pub const LETTER_PREFIX: &str = "mail.letter.";
 pub const SIGN_PREFIX: &str = "mail.sign.";
-
-const INK: &str = "#151a22";
-const SOFT: &str = "#3e4652";
-const MUTED: &str = "#626b78";
-const LINE: &str = "#e5e8ed";
-const PAPER: &str = "#f2f4f7";
-const ACCENT: &str = "#ff4d79";
-const ACCENT_INK: &str = "#101114";
-const FONT: &str = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
-const MONO: &str = "ui-monospace,SFMono-Regular,Menlo,Consolas,monospace";
-const CODE_OPEN: char = '\u{e000}';
-const CODE_CLOSE: char = '\u{e001}';
 
 pub fn letter_key(id: LetterId, locale: Locale) -> String {
     format!("{LETTER_PREFIX}{}.{}", id.as_str(), locale.as_str())
@@ -61,38 +47,6 @@ pub struct Saved {
 impl Saved {
     pub fn is_empty(&self) -> bool {
         self.subject.is_none() && self.text.is_none() && self.button.is_none()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Look {
-    pub brand: String,
-    pub base: Option<String>,
-    pub logo: Option<String>,
-    pub accent: bool,
-    pub support: Option<String>,
-}
-
-impl Look {
-    pub fn of(settings: &CoreSettings) -> Look {
-        let base = settings
-            .public_url
-            .as_deref()
-            .map(|u| u.trim().trim_end_matches('/').to_string())
-            .filter(|u| u.starts_with("https://") || u.starts_with("http://"));
-        let logo = match (&base, &settings.logo) {
-            (Some(base), Some(logo)) if matches!(logo.kind, ImageKind::Png | ImageKind::Jpeg) => {
-                settings.logo_url().map(|path| format!("{base}{path}"))
-            }
-            _ => None,
-        };
-        Look {
-            brand: settings.brand_name.clone(),
-            base,
-            logo,
-            accent: settings.appearance.client == ClientDesign::Accent,
-            support: settings.support_link().map(str::to_string),
-        }
     }
 }
 
@@ -120,119 +74,10 @@ fn mark_code(spec: &Spec, template: &str) -> String {
         .join("\n")
 }
 
-fn big_code(html: &str) -> String {
-    html.replace(
-        CODE_OPEN,
-        &format!(
-            "<span style=\"display:inline-block;margin:4px 0;font-family:{MONO};font-size:30px;font-weight:700;letter-spacing:0.08em;line-height:1.3;color:{INK};\">"
-        ),
-    )
-    .replace(CODE_CLOSE, "</span>")
-}
-
-fn footer(brand: &str, locale: Locale) -> String {
-    match locale {
-        Locale::Ru => format!("Это письмо о вашем аккаунте в {brand}."),
-        Locale::En => format!("This email is about your account at {brand}."),
-    }
-}
-
-fn sign_values(look: &Look) -> Values {
-    Values::new()
-        .with("brand", look.brand.clone())
-        .maybe("support", look.support.clone())
-        .maybe("site", look.base.clone())
-}
-
-fn brand_row(look: &Look) -> String {
-    let mark = match &look.logo {
-        Some(url) => format!(
-            "<img src=\"{}\" width=\"30\" height=\"30\" alt=\"\" style=\"display:block;width:30px;height:30px;border:0;border-radius:8px;object-fit:contain;\">",
-            escape(url)
-        ),
-        None => format!(
-            "<span style=\"display:block;width:30px;height:30px;border-radius:8px;background:#0b0b0c;color:#ffffff;font-size:16px;font-weight:800;line-height:30px;text-align:center;\">{}</span>",
-            escape(
-                &look
-                    .brand
-                    .chars()
-                    .next()
-                    .map(|c| c.to_uppercase().collect::<String>())
-                    .unwrap_or_default()
-            )
-        ),
-    };
-    format!(
-        "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\"><tr>\
-         <td style=\"width:30px;\">{mark}</td>\
-         <td style=\"padding-left:10px;font-size:15px;font-weight:700;letter-spacing:0.02em;\">{}</td>\
-         </tr></table>",
-        escape(&look.brand)
-    )
-}
-
-fn frame(
-    locale: Locale,
-    subject: &str,
-    body: &str,
-    button: Option<(&str, &str)>,
-    sign: &str,
-    look: &Look,
-) -> String {
-    let (fill, ink) = if look.accent {
-        (ACCENT, ACCENT_INK)
-    } else {
-        (INK, "#ffffff")
-    };
-    let mut out = String::with_capacity(body.len() + 3072);
-    out.push_str(&format!(
-        "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\">\
-         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-         <title>{}</title></head>\
-         <body style=\"margin:0;padding:0;background:{PAPER};\">\
-         <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"background:{PAPER};\">\
-         <tr><td align=\"center\" style=\"padding:24px 12px;\">\
-         <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" \
-         style=\"max-width:560px;background:#ffffff;border-radius:14px;font-family:{FONT};color:{INK};\">\
-         <tr><td style=\"padding:22px 24px 0;\">{}</td></tr>\
-         <tr><td style=\"padding:18px 24px 4px;font-size:16px;line-height:1.55;\">{body}</td></tr>",
-        locale.as_str(),
-        escape(subject),
-        brand_row(look),
-    ));
-    if let Some((label, href)) = button {
-        out.push_str(&format!(
-            "<tr><td style=\"padding:14px 24px 0;\">\
-             <a href=\"{}\" style=\"display:block;padding:12px 16px;border-radius:10px;background:{fill};color:{ink};\
-             text-decoration:none;text-align:center;font-weight:600;font-size:15px;\">{}</a></td></tr>",
-            escape(href),
-            escape(label)
-        ));
-    }
-    if sign.trim().is_empty() {
-        out.push_str("<tr><td style=\"padding:0 0 24px;\"></td></tr>");
-    } else {
-        out.push_str(&format!(
-            "<tr><td style=\"padding:20px 24px 24px;\">\
-             <div style=\"padding-top:16px;border-top:1px solid {LINE};font-size:14px;line-height:1.5;color:{SOFT};\">{sign}</div>\
-             </td></tr>"
-        ));
-    }
-    out.push_str(&format!(
-        "</table>\
-         <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:560px;\">\
-         <tr><td style=\"padding:14px 24px;font-family:{FONT};font-size:12px;line-height:1.5;color:{MUTED};text-align:center;\">{}</td></tr>\
-         </table></td></tr></table></body></html>",
-        escape(&footer(&look.brand, locale))
-    ));
-    out
-}
-
 pub fn compose(
     spec: &Spec,
     locale: Locale,
     saved: &Saved,
-    sign: Option<&str>,
     values: &Values,
     look: &Look,
 ) -> Option<Composed> {
@@ -260,38 +105,23 @@ pub fn compose(
             values,
         )
         .map(|l| catalog::one_line(&l));
-        let href = look.base.as_ref().and_then(|base| {
+        let href = look.site.as_ref().and_then(|base| {
             catalog::first_plain(spec.path.iter().copied(), values).map(|p| format!("{base}{p}"))
         });
         label.zip(href)
     } else {
         None
     };
-    let sign = catalog::first_html(
-        sign.into_iter().chain([catalog::sign_default(locale)]),
-        &sign_values(look),
-    )
-    .unwrap_or_default();
-    let html = frame(
-        locale,
-        &subject,
-        &big_code(&body_html(&body)),
-        button.as_ref().map(|(l, h)| (l.as_str(), h.as_str())),
-        &body_html(&sign),
-        look,
-    );
-    let mut text = body_text(&body)
-        .replace([CODE_OPEN, CODE_CLOSE], "")
-        .trim()
-        .to_string();
-    if let Some((label, href)) = &button {
-        text.push_str(&format!("\n\n{label}: {href}"));
-    }
-    let sign_text = body_text(&sign).trim().to_string();
-    if !sign_text.is_empty() {
-        text.push_str(&format!("\n\n{sign_text}"));
-    }
-    text.push_str(&format!("\n\n—\n{}\n", footer(&look.brand, locale)));
+    let buttons: Vec<(String, String)> = button.into_iter().collect();
+    let page = Page {
+        subject: &subject,
+        body: &body,
+        image: None,
+        buttons: &buttons,
+        unsubscribe: None,
+    };
+    let html = look.html(locale, &page);
+    let text = look.text(locale, &page);
     Some(Composed {
         subject,
         text,
@@ -299,7 +129,7 @@ pub fn compose(
     })
 }
 
-fn rejected(code: &'static str, message: impl Into<String>) -> ServiceError {
+pub(crate) fn rejected(code: &'static str, message: impl Into<String>) -> ServiceError {
     ServiceError::rejected(code, message)
 }
 
@@ -339,7 +169,7 @@ fn client_mail_error(id: LetterId, to: &str, err: Undelivered) -> ServiceError {
     rejected(code, shown)
 }
 
-fn mail_error(err: Undelivered) -> ServiceError {
+pub(crate) fn mail_error(err: Undelivered) -> ServiceError {
     match err {
         Undelivered::Address(reason) => rejected("mail.address", reason),
         Undelivered::Limited(_) => rejected(
@@ -360,7 +190,7 @@ pub struct VarView {
 }
 
 impl VarView {
-    fn of(var: &Var) -> VarView {
+    pub(crate) fn of(var: &Var) -> VarView {
         VarView {
             name: var.name,
             hint: var.hint,
@@ -541,28 +371,23 @@ fn cleaned(spec: &Spec, locale: Locale, draft: &DraftTexts) -> ServiceResult<Sav
     Ok(saved)
 }
 
-fn cleaned_sign(locale: Locale, raw: &str) -> ServiceResult<Option<String>> {
+pub(crate) fn cleaned_sign(locale: Locale, raw: &str) -> ServiceResult<Option<String>> {
     let value = catalog::clean_sign(raw)
         .map_err(|p| invalid(format!("Подпись{}: {}", lang_title(locale), p.message)))?;
     Ok(value.filter(|v| v != catalog::sign_default(locale)))
 }
 
-async fn read_saved(db: &mut impl Db, id: LetterId, locale: Locale) -> ServiceResult<Saved> {
+pub(crate) async fn read_saved(
+    db: &mut impl Db,
+    id: LetterId,
+    locale: Locale,
+) -> ServiceResult<Saved> {
     Ok(db
         .settings()
         .get(&letter_key(id, locale))
         .await?
         .and_then(|v| serde_json::from_value::<Saved>(v).ok())
         .unwrap_or_default())
-}
-
-async fn read_sign(db: &mut impl Db, locale: Locale) -> ServiceResult<Option<String>> {
-    Ok(db
-        .settings()
-        .get(&sign_key(locale))
-        .await?
-        .and_then(|v| v.as_str().map(str::to_string))
-        .filter(|s| !s.trim().is_empty()))
 }
 
 pub struct LettersOps<'a> {
@@ -584,22 +409,12 @@ impl<'a> LettersOps<'a> {
         locale: Locale,
         values: &Values,
     ) -> ServiceResult<Option<Composed>> {
-        let (saved, sign) = {
+        let saved = {
             let mut conn = self.services.store().conn().await?;
-            (
-                read_saved(&mut conn, id, locale).await?,
-                read_sign(&mut conn, locale).await?,
-            )
+            read_saved(&mut conn, id, locale).await?
         };
         let look = Look::of(&self.services.settings());
-        Ok(compose(
-            id.spec(),
-            locale,
-            &saved,
-            sign.as_deref(),
-            values,
-            &look,
-        ))
+        Ok(compose(id.spec(), locale, &saved, values, &look))
     }
 
     pub async fn letter(
@@ -699,7 +514,6 @@ impl<'a> LettersOps<'a> {
                 },
             })
             .collect();
-        let look = Look::of(&settings);
         Ok(LettersView {
             groups,
             letters,
@@ -721,9 +535,9 @@ impl<'a> LettersOps<'a> {
                 .map(|m| m.from_email.clone())
                 .filter(|e| !e.is_empty()),
             logo_url: settings.logo_url(),
-            accent: look.accent,
+            accent: settings.appearance.client == ClientDesign::Accent,
             sends: enabled && mail.as_ref().is_some_and(MailSettings::sends),
-            site: look.base.is_some(),
+            site: Look::of(&settings).site.is_some(),
             english: settings.languages.english,
             limits: Limits {
                 subject: SUBJECT_MAX,
@@ -816,11 +630,15 @@ impl<'a> LettersOps<'a> {
                 ))
                 .await?;
             tx.commit().await?;
+            if writes.iter().any(|(key, _)| key.starts_with(SIGN_PREFIX)) {
+                self.services.reload().await?;
+                self.services.notify_settings_changed().await?;
+            }
         }
         self.view().await
     }
 
-    fn sender_line(&self) -> String {
+    pub(crate) fn sender_line(&self) -> String {
         let mail = self.mail_settings();
         let name = mail
             .as_ref()
@@ -844,24 +662,14 @@ impl<'a> LettersOps<'a> {
                 button: draft.button.clone(),
             },
         )?;
-        let sign = match &draft.sign {
-            Some(raw) => cleaned_sign(locale, raw)?,
-            None => {
-                let mut conn = self.services.store().conn().await?;
-                read_sign(&mut conn, locale).await?
-            }
-        };
         let settings = self.services.settings();
+        let mut look = Look::of(&settings);
+        if let Some(raw) = &draft.sign {
+            look.signs.set(locale, cleaned_sign(locale, raw)?);
+        }
         let values = catalog::samples(spec, locale, settings.currency, &settings.brand_name);
-        compose(
-            spec,
-            locale,
-            &saved,
-            sign.as_deref(),
-            &values,
-            &Look::of(&settings),
-        )
-        .ok_or_else(|| invalid("Письмо не собралось на выдуманных данных"))
+        compose(spec, locale, &saved, &values, &look)
+            .ok_or_else(|| invalid("Письмо не собралось на выдуманных данных"))
     }
 
     pub async fn preview(&self, draft: &DraftLetter) -> ServiceResult<PreviewView> {

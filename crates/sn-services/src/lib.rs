@@ -44,6 +44,7 @@ pub mod limits;
 pub mod login;
 pub mod login_admin;
 pub mod mail;
+pub mod mail_layout;
 pub mod mail_letters;
 pub mod maintenance;
 pub mod miniapp;

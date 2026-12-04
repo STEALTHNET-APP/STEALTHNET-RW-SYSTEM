@@ -1,13 +1,10 @@
 use super::*;
+use sn_domain::mail_layout::{Logo, MailSigns};
 
 fn look() -> Look {
-    Look {
-        brand: "STEALTHNET".into(),
-        base: Some("https://vpn.example.com".into()),
-        logo: None,
-        accent: true,
-        support: Some("https://t.me/help_bot".into()),
-    }
+    let mut look = Look::plain("STEALTHNET", Some("https://vpn.example.com"));
+    look.support = Some("https://t.me/help_bot".into());
+    look
 }
 
 fn ready_values() -> Values {
@@ -25,7 +22,6 @@ fn письмо_по_умолчанию_собирается_с_подстано
         spec,
         Locale::Ru,
         &Saved::default(),
-        None,
         &ready_values(),
         &look(),
     )
@@ -51,7 +47,8 @@ fn письмо_по_умолчанию_собирается_с_подстано
             .html
             .contains("Это письмо о вашем аккаунте в STEALTHNET.")
     );
-    assert!(letter.html.contains(">S</span>"), "без логотипа — буква");
+    assert!(letter.html.contains(">S</td>"), "без логотипа — буква");
+    assert!(letter.html.contains(">STEALTHNET</td>"));
     assert!(
         letter
             .text
@@ -78,15 +75,14 @@ fn шаблон_оператора_экранируется_в_html_и_оста�
         text: Some("<b>Готово!</b>\nТариф «{tariff}» до {date}.".into()),
         button: Some("В кабинет {brand}".into()),
     };
-    let letter = compose(
-        spec,
-        Locale::Ru,
-        &saved,
-        Some("{brand}, поддержка: {support}"),
-        &ready_values(),
-        &look(),
-    )
-    .unwrap();
+    let signed = Look {
+        signs: MailSigns {
+            ru: Some("{brand}, поддержка: {support}".into()),
+            en: None,
+        },
+        ..look()
+    };
+    let letter = compose(spec, Locale::Ru, &saved, &ready_values(), &signed).unwrap();
     assert_eq!(letter.subject, "Подписка «Стандарт <VPN> & ко» готова");
     assert!(
         letter.html.contains(
@@ -126,7 +122,7 @@ fn без_значения_подстановки_уходит_текст_по_�
         .with("date", "14 февраля 2027")
         .with("brand", "STEALTHNET")
         .with("email", "alex@example.com");
-    let letter = compose(spec, Locale::Ru, &saved, None, &values, &look()).unwrap();
+    let letter = compose(spec, Locale::Ru, &saved, &values, &look()).unwrap();
     assert_eq!(letter.subject, "Подписка продлена");
     assert!(
         letter
@@ -143,7 +139,6 @@ fn без_значения_подстановки_уходит_текст_по_�
         reply,
         Locale::Ru,
         &Saved::default(),
-        None,
         &without_ticket,
         &look(),
     )
@@ -155,15 +150,7 @@ fn без_значения_подстановки_уходит_текст_по_�
             .contains("href=\"https://vpn.example.com/cabinet/help\"")
     );
     let with_ticket = without_ticket.with("ticket", "41");
-    let letter = compose(
-        reply,
-        Locale::Ru,
-        &Saved::default(),
-        None,
-        &with_ticket,
-        &look(),
-    )
-    .unwrap();
+    let letter = compose(reply, Locale::Ru, &Saved::default(), &with_ticket, &look()).unwrap();
     assert_eq!(letter.subject, "Ответ поддержки по обращению №41");
     assert!(
         letter
@@ -175,7 +162,6 @@ fn без_значения_подстановки_уходит_текст_по_�
             LetterId::TopupDone.spec(),
             Locale::Ru,
             &Saved::default(),
-            None,
             &Values::new().with("brand", "S"),
             &look()
         )
@@ -190,7 +176,7 @@ fn английское_письмо_берёт_английские_текст�
         .with("amount", "$10.00")
         .with("brand", "STEALTHNET")
         .with("email", "alex@example.com");
-    let letter = compose(spec, Locale::En, &Saved::default(), None, &values, &look()).unwrap();
+    let letter = compose(spec, Locale::En, &Saved::default(), &values, &look()).unwrap();
     assert_eq!(letter.subject, "Balance topped up");
     assert!(
         letter
@@ -216,11 +202,11 @@ fn код_на_отдельной_строке_крупный_и_без_кноп
         .with("brand", "STEALTHNET")
         .with("email", "alex@example.com");
     let mono = Look {
-        accent: false,
-        base: None,
+        design: ClientDesign::Mono,
+        site: None,
         ..look()
     };
-    let letter = compose(spec, Locale::Ru, &Saved::default(), None, &values, &mono).unwrap();
+    let letter = compose(spec, Locale::Ru, &Saved::default(), &values, &mono).unwrap();
     assert_eq!(letter.subject, "Код для входа в STEALTHNET: 482913");
     assert!(
         letter
@@ -240,7 +226,7 @@ fn код_на_отдельной_строке_крупный_и_без_кноп
         text: Some("Ваш код {code}, он действует {minutes}.".into()),
         ..Saved::default()
     };
-    let letter = compose(spec, Locale::Ru, &inline, None, &values, &mono).unwrap();
+    let letter = compose(spec, Locale::Ru, &inline, &values, &mono).unwrap();
     assert!(
         letter
             .html
@@ -253,15 +239,18 @@ fn код_на_отдельной_строке_крупный_и_без_кноп
 fn логотип_и_монохромные_кнопки_из_оформления() {
     let spec = LetterId::SubscriptionReady.spec();
     let styled = Look {
-        logo: Some("https://vpn.example.com/api/public/logo/abc.png".into()),
-        accent: false,
+        logo: Some(Logo {
+            url: "https://vpn.example.com/api/public/logo/abc.png".into(),
+            width: 64,
+            height: 64,
+        }),
+        design: ClientDesign::Mono,
         ..look()
     };
     let letter = compose(
         spec,
         Locale::Ru,
         &Saved::default(),
-        None,
         &ready_values(),
         &styled,
     )
@@ -271,16 +260,20 @@ fn логотип_и_монохромные_кнопки_из_оформлени
             .html
             .contains("<img src=\"https://vpn.example.com/api/public/logo/abc.png\"")
     );
-    assert!(letter.html.contains("background:#151a22;color:#ffffff"));
+    assert!(
+        letter
+            .html
+            .contains("bgcolor=\"#151a22\" class=\"sn-mono\"")
+    );
+    assert!(letter.html.contains("color:#ffffff;text-decoration:none;"));
     let site_off = Look {
-        base: None,
+        site: None,
         ..look()
     };
     let letter = compose(
         spec,
         Locale::Ru,
         &Saved::default(),
-        None,
         &ready_values(),
         &site_off,
     )

@@ -6,6 +6,7 @@ use lettre::message::{Mailbox, Message, MultiPart};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{Address, AsyncSmtpTransport, AsyncTransport, Tokio1Executor};
 use sn_domain::client::{IdentityKind, normalize_identity};
+use sn_domain::mail_layout::Look;
 use sn_domain::module::ModuleId;
 use sn_modules::catalog::mail::{
     ClientLetters, EmailLogin, MailSecurity, MailSettings, MailTransport, SmtpSettings,
@@ -508,6 +509,7 @@ impl MailSender for MailBridge {
         Ok(MailSite {
             base_url: base.to_string(),
             brand: core.brand_name.clone(),
+            look: Look::of(&core),
         })
     }
 

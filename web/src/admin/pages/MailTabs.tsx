@@ -4,6 +4,7 @@ import './bot.css';
 const TABS = [
   { to: '/admin/settings/mail', label: 'Отправка' },
   { to: '/admin/settings/mail/letters', label: 'Шаблоны писем' },
+  { to: '/admin/settings/mail/layout', label: 'Оформление' },
 ];
 
 export function MailTabs() {

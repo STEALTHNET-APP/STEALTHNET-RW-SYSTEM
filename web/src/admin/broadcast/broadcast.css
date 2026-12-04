@@ -853,62 +853,14 @@
   overflow-wrap: anywhere;
 }
 
-.bc-mail-card {
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
-}
-
-.bc-mail-img {
+.bc-mail-frame {
   display: block;
   width: 100%;
-  max-height: 200px;
-  object-fit: cover;
-}
-
-.bc-mail-body {
-  display: block;
-  padding: 14px 16px 10px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  line-height: 1.55;
-}
-
-.bc-mail-body a {
-  color: var(--accent-ink);
-  font-weight: inherit;
-  text-decoration: underline;
-}
-
-.bc-mail-keys {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 4px 16px 16px;
-}
-
-.bc-mail-key {
-  display: block;
-  padding: 10px 14px;
+  height: 420px;
+  border: 0;
   border-radius: 10px;
-  background: var(--ink);
-  color: var(--bg);
-  font-weight: 600;
-  text-align: center;
-  overflow-wrap: anywhere;
-}
-
-.bc-mail-foot {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--muted);
-  text-align: center;
-}
-
-.bc-mail-link {
-  text-decoration: underline;
+  background: #f2f4f7;
+  color-scheme: light;
 }
 
 .bc-tabs {

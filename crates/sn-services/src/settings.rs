@@ -247,6 +247,17 @@ pub async fn load_core(db: &mut impl Db) -> ServiceResult<CoreSettings> {
                     settings.email_reminder = v;
                 }
             }
+            keys::MAIL_LAYOUT => {
+                if let Some(v) = parse::<sn_domain::mail_layout::MailLayout>(&key, value) {
+                    settings.mail_layout = v;
+                }
+            }
+            keys::MAIL_SIGN_RU => settings
+                .mail_signs
+                .set(sn_domain::client::Locale::Ru, parse(&key, value)),
+            keys::MAIL_SIGN_EN => settings
+                .mail_signs
+                .set(sn_domain::client::Locale::En, parse(&key, value)),
             _ => {}
         }
     }

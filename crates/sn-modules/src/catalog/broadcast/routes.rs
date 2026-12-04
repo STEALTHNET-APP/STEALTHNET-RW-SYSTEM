@@ -1,8 +1,9 @@
 use super::page::{Form, page};
 use super::{
     Audience, AutoReach, Broadcast, BroadcastError, ButtonSpec, Channel, Draft, IMAGE_MAX_BYTES,
-    ImageMeta, ListItem, MediaKind, MediaPart, Options, Reach, ReachQuery, Rule, RuleDraft,
-    RuleItem, TestReport, TestTarget, Unsubscribe, UnsubscribeView, VIDEO_MAX_BYTES, Wanted,
+    ImageMeta, ListItem, MailView, MediaKind, MediaPart, Options, Reach, ReachQuery, Rule,
+    RuleDraft, RuleItem, TestReport, TestTarget, Unsubscribe, UnsubscribeView, VIDEO_MAX_BYTES,
+    Wanted,
 };
 use crate::catalog::web::{Admin, WebError};
 use crate::context::{ModuleContext, RateLimit};
@@ -54,6 +55,7 @@ pub fn admin(ctx: ModuleContext) -> Router {
         .route("/broadcasts/{id}/copy", post(copy))
         .route("/audience", post(audience))
         .route("/test", post(test))
+        .route("/letter", post(letter))
         .route(
             "/images",
             post(upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
@@ -387,6 +389,37 @@ async fn test(
     };
     Ok(Json(
         super::send_test(&ctx, &draft, target, Some(admin.0.admin_id)).await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct LetterBody {
+    #[serde(default)]
+    subject: Option<String>,
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    image_id: Option<i64>,
+    #[serde(default)]
+    buttons: Vec<ButtonSpec>,
+}
+
+async fn letter(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    body: Bytes,
+) -> Result<Json<MailView>, WebError> {
+    admin.require(Permission::Marketing)?;
+    let body: LetterBody = parse(&body)?;
+    Ok(Json(
+        super::mail_preview(
+            &ctx,
+            body.subject.as_deref(),
+            &body.text,
+            body.image_id,
+            &body.buttons,
+        )
+        .await?,
     ))
 }
 

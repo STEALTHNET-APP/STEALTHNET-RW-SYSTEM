@@ -673,6 +673,10 @@ impl Services {
         crate::mail_letters::LettersOps::new(self)
     }
 
+    pub fn mail_layout(&self) -> crate::mail_layout::LayoutOps<'_> {
+        crate::mail_layout::LayoutOps::new(self)
+    }
+
     pub fn clients(&self) -> ClientOps<'_> {
         ClientOps::new(self)
     }

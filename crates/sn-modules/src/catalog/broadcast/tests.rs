@@ -214,10 +214,7 @@ pub(super) struct FakeMail {
 impl FakeMail {
     pub(super) fn new() -> Arc<Self> {
         Arc::new(FakeMail {
-            ready: Mutex::new(Ok(MailSite {
-                base_url: "https://vpn.example.com".into(),
-                brand: "Тест & Ко".into(),
-            })),
+            ready: Mutex::new(Ok(MailSite::new("https://vpn.example.com", "Тест & Ко"))),
             log: Mutex::new(Vec::new()),
             script: Mutex::new(HashMap::new()),
             fallback: Mutex::new(None),
@@ -1857,10 +1854,7 @@ fn тема_письма_нужна_для_почты() {
 
 #[test]
 fn письмо_собирается_из_того_же_текста() {
-    let site = MailSite {
-        base_url: "https://vpn.example.com".into(),
-        brand: "Тест & Ко".into(),
-    };
+    let site = MailSite::new("https://vpn.example.com", "Тест & Ко");
     let text = clean_text(
         "<b>Новые серверы</b>\nСкорость <a href=\"https://example.com/news?a=1&b=2\">выше</a> \
          <tg-emoji emoji-id=\"5368324170671202286\">🔥</tg-emoji>\n<span class=\"tg-spoiler\">секрет</span> &amp; <code>код</code>",
@@ -1898,6 +1892,10 @@ fn письмо_собирается_из_того_же_текста() {
     assert!(html.contains("аккаунт в Тест &amp; Ко"));
     assert!(html.contains("href=\"https://vpn.example.com/u/1\""));
     assert!(html.contains("<title>Новые серверы</title>"));
+    assert!(html.contains(">Т</td>"), "{html}");
+    assert!(html.contains(">Тест &amp; Ко</td>"));
+    assert!(html.contains("alt=\"Новые серверы\""));
+    assert!(html.contains(">Команда Тест &amp; Ко</div>"));
     let plain = letter.text("https://vpn.example.com/u/1");
     assert!(
         plain.starts_with(
@@ -1907,6 +1905,7 @@ fn письмо_собирается_из_того_же_текста() {
     );
     assert!(plain.contains("\nПродлить: https://vpn.example.com/cabinet/pay"));
     assert!(plain.contains("\nКанал: https://t.me/news"));
+    assert!(plain.contains("\n\nКоманда Тест & Ко\n\n—\n"));
     assert!(plain.ends_with("Отписаться от рассылок: https://vpn.example.com/u/1\n"));
 }
 
@@ -1991,10 +1990,7 @@ async fn почта_считает_адреса_и_отписки_а_оба_ка
     assert!(!no_site.mail.ready);
     assert!(no_site.mail.site);
     assert!(no_site.mail.reason.unwrap().contains("stealthnet domain"));
-    *mail.ready.lock().unwrap() = Ok(MailSite {
-        base_url: "https://vpn.example.com".into(),
-        brand: "Тест".into(),
-    });
+    *mail.ready.lock().unwrap() = Ok(MailSite::new("https://vpn.example.com", "Тест"));
     let started = start(&ctx, created.id, None, None).await.unwrap();
     assert_eq!(started.progress.total, 4);
     let lanes: Vec<(Lane, i64)> = started
@@ -2442,10 +2438,7 @@ async fn проверка_письмом_уходит_на_указанный_а
         "broadcast.mail"
     );
     let registry = Arc::new(ModuleRegistry::new(crate::catalog::all()).unwrap());
-    *mail.ready.lock().unwrap() = Ok(MailSite {
-        base_url: "https://vpn.example.com".into(),
-        brand: "Тест".into(),
-    });
+    *mail.ready.lock().unwrap() = Ok(MailSite::new("https://vpn.example.com", "Тест"));
     let routed = registry
         .admin_router(ctx.clone())
         .oneshot(

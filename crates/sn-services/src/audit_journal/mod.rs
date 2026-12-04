@@ -727,6 +727,7 @@ fn settings_place(action: &str) -> Option<TargetView> {
         | "remna.squad_move.finished"
         | "settings.username_template" => ("Remnawave", "/admin/settings/remnawave"),
         "mail.letters" => ("Письма", "/admin/settings/mail/letters"),
+        "mail.layout" => ("Оформление писем", "/admin/settings/mail/layout"),
         "settings.email_reminder" => ("Отправка писем", "/admin/settings/mail"),
         "settings.admin_link_on" | "settings.admin_link_rotated" | "settings.admin_link_off" => {
             ("Вход по секретной ссылке", "/admin/settings/admins")

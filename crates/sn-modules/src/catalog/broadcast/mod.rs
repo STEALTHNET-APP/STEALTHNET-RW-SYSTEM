@@ -50,7 +50,7 @@ pub use auto::{
 };
 pub use auto_store::{contest_batch, contest_progress, open_batch, queue_bot, stop_contest};
 pub use engine::{Engine, EngineConfig, Sender};
-pub use letter::{Letter, body_html, body_text};
+pub use letter::{Letter, unsubscribe_url};
 pub use presets::{PRESETS_KEY, Seeded, enable as enable_presets, seed as seed_presets};
 pub use store::{
     Broadcast, ChannelProgress, FailedEmail, ImageData, ImageMeta, ListItem, Problem, Progress,
@@ -1149,6 +1149,41 @@ pub fn letter_for(
         buttons,
         site,
     )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MailView {
+    pub subject: String,
+    pub html: String,
+}
+
+pub async fn mail_preview(
+    ctx: &ModuleContext,
+    subject: Option<&str>,
+    text: &str,
+    image_id: Option<i64>,
+    buttons: &[ButtonSpec],
+) -> Result<MailView, BroadcastError> {
+    let site = mail_site(ctx)?;
+    let mut conn = ctx.store.conn().await?;
+    let image = match media_of(&mut conn, image_id).await? {
+        Some(MediaKind::Video) | None => None,
+        Some(_) => image_id,
+    };
+    let text = clean_caption(text, image.map(|_| MediaKind::Photo))?;
+    let buttons = clean_buttons(buttons)?;
+    let key = match image {
+        Some(id) => Some(store::image_key(&mut conn, id).await?),
+        None => None,
+    };
+    let subject = subject
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let letter = letter_for(&subject, &text, key, &buttons, &site);
+    let html = letter.html(&letter::unsubscribe_url(&site, PREVIEW_TOKEN));
+    Ok(MailView { subject, html })
 }
 
 async fn test_mail(

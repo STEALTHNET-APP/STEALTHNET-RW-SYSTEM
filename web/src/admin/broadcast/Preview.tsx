@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { api, ApiError } from '../../lib/api';
 import { Icon } from '../../lib/icons';
 import { TelegramText } from '../pages/telegram';
 import { clock } from './files';
-import { imageUrl, isVideo, type ButtonSpec, type Channel, type Image } from './model';
+import { themed } from '../pages/mailLayout';
+import { BASE, imageUrl, isVideo, type ButtonSpec, type Channel, type Image } from './model';
 import { premiumCount } from './emoji';
 import '../pages/bot.css';
 
@@ -68,7 +70,41 @@ type MailProps = {
   brand: string;
 };
 
+type Letter = { subject: string; html: string };
+
 export function MailPreview({ subject, text, image, buttons, brand }: MailProps) {
+  const [html, setHtml] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const asked = useRef(0);
+  const video = isVideo(image);
+  const imageId = image && !video ? image.id : null;
+  const filled = text.trim() !== '';
+  const ask = JSON.stringify({ subject, text, image_id: imageId, buttons });
+
+  useEffect(() => {
+    const ticket = ++asked.current;
+    if (!filled) {
+      setHtml(null);
+      setProblem(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      api<Letter>(`${BASE}/letter`, { method: 'POST', body: JSON.parse(ask) as unknown })
+        .then((letter) => {
+          if (ticket === asked.current) {
+            setHtml(letter.html);
+            setProblem(null);
+          }
+        })
+        .catch((err: unknown) => {
+          if (ticket === asked.current) {
+            setProblem(err instanceof ApiError ? err.message : 'Письмо не собралось');
+          }
+        });
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [ask, filled]);
+
   return (
     <div className="bc-preview" aria-label="Как выглядит письмо">
       <span className="bc-preview-cap">Так выглядит письмо</span>
@@ -77,32 +113,29 @@ export function MailPreview({ subject, text, image, buttons, brand }: MailProps)
           <span className="bc-mail-from">{brand}</span>
           <span className="bc-mail-subject">{subject.trim() || 'Тема письма'}</span>
         </div>
-        <div className="bc-mail-card">
-          {image && isVideo(image) ? (
-            <span className="cap bc-mail-body">Видео в письмо не попадёт: его увидят только в Telegram.</span>
-          ) : image ? (
-            <img src={imageUrl(image.id)} alt="" className="bc-mail-img" />
-          ) : null}
-          {text.trim() ? (
-            <div className="bc-mail-body">
-              <TelegramText html={text} />
-            </div>
-          ) : (
-            <span className="cap bc-mail-body">Здесь появится текст письма</span>
-          )}
-          {buttons.length ? (
-            <div className="bc-mail-keys">
-              {buttons.map((button, index) => (
-                <span key={index} className="bc-mail-key">
-                  {button.text.trim() || 'Кнопка'}
-                </span>
-              ))}
-            </div>
-          ) : null}
-        </div>
-        <p className="bc-mail-foot">
-          Это письмо пришло, потому что у вас есть аккаунт в {brand}. <span className="bc-mail-link">Отписаться от рассылок</span>
-        </p>
+        {video ? <span className="cap">Видео в письмо не попадёт: его увидят только в Telegram.</span> : null}
+        {!filled ? (
+          <span className="cap">Здесь появится текст письма</span>
+        ) : html ? (
+          <iframe
+            className="bc-mail-frame"
+            title="Письмо"
+            sandbox="allow-same-origin"
+            srcDoc={themed(html, 'light')}
+            onLoad={(event) => {
+              const frame = event.currentTarget;
+              const root = frame.contentDocument?.documentElement;
+              if (!root) {
+                return;
+              }
+              frame.style.height = '0px';
+              frame.style.height = `${root.scrollHeight}px`;
+            }}
+          />
+        ) : problem ? null : (
+          <span className="cap">Собираем письмо…</span>
+        )}
+        {problem ? <span className="err">{problem}</span> : null}
       </div>
     </div>
   );

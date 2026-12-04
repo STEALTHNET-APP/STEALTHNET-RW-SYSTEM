@@ -1,7 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError } from '../../lib/api';
-import { BrandMark } from '../../lib/brand';
 import { Icon } from '../../lib/icons';
 import { usePhone } from '../../lib/media';
 import { AUTO_ROOT } from '../broadcast/model';
@@ -9,14 +8,14 @@ import { useSession } from '../session';
 import { Switch } from '../ui';
 import '../form.css';
 import './mail-letters.css';
+import { themed } from './mailLayout';
 import { MailTabs } from './MailTabs';
+import { Chips, problemOf, rowsOf, textLength, type Var } from './mailText';
 import { SettingsLayout } from './SettingsLayout';
-import { unclosedTag } from './telegram';
 
 type Lang = 'ru' | 'en';
 type Field = 'subject' | 'text' | 'button';
 type GroupKey = 'login' | 'payments' | 'renewal' | 'support' | 'service';
-type Var = { name: string; hint: string; always: boolean };
 type Texts = { subject: string; text: string; button: string };
 type Saved = { subject?: string | null; text?: string | null; button?: string | null };
 type Letter = {
@@ -36,12 +35,9 @@ type Limits = { subject: number; text: number; button: number; sign: number; sen
 type View = {
   groups: Group[];
   letters: Letter[];
-  sign: { saved: Record<Lang, string | null>; default: Record<Lang, string>; vars: Var[] };
   sender: string | null;
   brand: string;
   from_email: string | null;
-  logo_url: string | null;
-  accent: boolean;
   sends: boolean;
   site: boolean;
   english: boolean;
@@ -49,7 +45,7 @@ type View = {
 };
 type Preview = { from: string; subject: string; html: string; text: string };
 type Drafts = Record<string, Record<Lang, Texts>>;
-type Spot = { letter: string; field: Field | 'sign' };
+type Spot = { letter: string; field: Field };
 type Note = { text: string; bad: boolean };
 
 const FRAME = 'frame';
@@ -58,7 +54,6 @@ const LANGS: Array<[Lang, string]> = [
   ['en', 'English'],
 ];
 const FIELD_TITLES: Record<Field, string> = { subject: 'тема', text: 'текст', button: 'кнопка' };
-const NAME = /^[a-z0-9_]{1,32}$/;
 const WHERE: Record<string, string> = {
   '/': 'ведёт на сайт',
   '/cabinet': 'ведёт в личный кабинет',
@@ -89,56 +84,6 @@ function same(a: Texts, b: Texts): boolean {
   return a.subject.trim() === b.subject.trim() && a.text.trim() === b.text.trim() && a.button.trim() === b.button.trim();
 }
 
-function length(value: string): number {
-  return [...value.trim()].length;
-}
-
-function braces(value: string): string[] {
-  const found: string[] = [];
-  const pattern = /\{([^{}\s]{1,32})\}/g;
-  let match = pattern.exec(value);
-  while (match) {
-    found.push(match[1] ?? '');
-    match = pattern.exec(value);
-  }
-  return found;
-}
-
-function problemOf(value: string, vars: Var[], max: number, oneLine: boolean, required: string[] = []): string | null {
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-  if (oneLine && trimmed.includes('\n')) {
-    return 'нужна одна строка без переносов';
-  }
-  if ([...trimmed].length > max) {
-    return `длиннее ${max} символов`;
-  }
-  for (const name of braces(trimmed)) {
-    if (vars.some((v) => v.name === name)) {
-      continue;
-    }
-    const allowed = [...new Set(vars.map((v) => `{${v.name}}`))].join(', ');
-    const start = NAME.test(name) ? `подстановки {${name}} в этом письме нет` : `подстановка {${name}} записана неверно`;
-    return allowed ? `${start}, можно: ${allowed}` : start;
-  }
-  if (!oneLine) {
-    const tag = unclosedTag(trimmed);
-    if (tag) {
-      return tag;
-    }
-  }
-  const used = braces(trimmed);
-  for (const name of required) {
-    if (!used.includes(name)) {
-      const hint = vars.find((v) => v.name === name)?.hint ?? 'значение';
-      return `нужна подстановка {${name}}: без неё клиент не увидит ${hint}`;
-    }
-  }
-  return null;
-}
-
 function letterProblem(letter: Letter, texts: Texts, limits: Limits): [Field, string] | null {
   const checks: Array<[Field, string | null]> = [
     ['subject', problemOf(texts.subject, letter.vars, limits.subject, true)],
@@ -153,14 +98,6 @@ function letterProblem(letter: Letter, texts: Texts, limits: Limits): [Field, st
   return null;
 }
 
-function rowsOf(value: string, least: number): number {
-  return Math.min(12, Math.max(least, value.split('\n').length + (value.length > 90 ? 1 : 0)));
-}
-
-function firstLine(value: string, brand: string): string {
-  return (value.split('\n').find((line) => line.trim()) ?? '').replace(/\{brand\}/g, brand).trim();
-}
-
 export function SettingsMailLetters() {
   const { me, can } = useSession();
   const phone = usePhone();
@@ -168,7 +105,6 @@ export function SettingsMailLetters() {
   const [error, setError] = useState<string | null>(null);
   const [lang, setLang] = useState<Lang>('ru');
   const [drafts, setDrafts] = useState<Drafts>({});
-  const [signs, setSigns] = useState<Record<Lang, string>>({ ru: '', en: '' });
   const [sender, setSender] = useState('');
   const [groups, setGroups] = useState<Partial<Record<GroupKey, boolean>>>({});
   const [open, setOpen] = useState<string | null>(null);
@@ -194,10 +130,6 @@ export function SettingsMailLetters() {
       next[letter.id] = { ru: initial(letter, 'ru'), en: initial(letter, 'en') };
     }
     setDrafts(next);
-    setSigns({
-      ru: data.sign.saved.ru ?? data.sign.default.ru,
-      en: data.sign.saved.en ?? data.sign.default.en,
-    });
     setSender(data.sender ?? '');
     setGroups(Object.fromEntries(data.groups.map((g) => [g.key, g.on])) as Partial<Record<GroupKey, boolean>>);
   }, []);
@@ -213,7 +145,6 @@ export function SettingsMailLetters() {
 
   const letter = view?.letters.find((l) => l.id === shown) ?? null;
   const draft = letter ? drafts[letter.id]?.[lang] : undefined;
-  const sign = signs[lang];
 
   useEffect(() => {
     if (!letter || !draft) {
@@ -223,7 +154,7 @@ export function SettingsMailLetters() {
     const timer = window.setTimeout(() => {
       api<Preview>('/api/admin/mail/letters/preview', {
         method: 'POST',
-        body: { letter: letter.id, lang, ...draft, sign },
+        body: { letter: letter.id, lang, ...draft },
       })
         .then((next) => {
           if (ticket === asked.current) {
@@ -238,12 +169,12 @@ export function SettingsMailLetters() {
         });
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [letter, draft, lang, sign]);
+  }, [letter, draft, lang]);
 
   const changed = useMemo(() => {
     const counts: Record<Lang, number> = { ru: 0, en: 0 };
     if (!view) {
-      return { counts, letters: [] as Array<[Letter, Lang]>, signs: [] as Lang[], sender: false, groups: [] as GroupKey[] };
+      return { counts, letters: [] as Array<[Letter, Lang]>, sender: false, groups: [] as GroupKey[] };
     }
     const letters: Array<[Letter, Lang]> = [];
     for (const item of view.letters) {
@@ -255,23 +186,16 @@ export function SettingsMailLetters() {
         }
       }
     }
-    const changedSigns = LANGS.map(([code]) => code).filter(
-      (code) => signs[code].trim() !== (view.sign.saved[code] ?? view.sign.default[code]).trim(),
-    );
-    for (const code of changedSigns) {
-      counts[code] += 1;
-    }
     const changedGroups = view.groups.filter((g) => g.switch && groups[g.key] !== g.on).map((g) => g.key);
     return {
       counts,
       letters,
-      signs: changedSigns,
       sender: sender.trim() !== (view.sender ?? ''),
       groups: changedGroups,
     };
-  }, [view, drafts, signs, sender, groups]);
+  }, [view, drafts, sender, groups]);
 
-  const unsaved = changed.letters.length + changed.signs.length + (changed.sender ? 1 : 0) + changed.groups.length;
+  const unsaved = changed.letters.length + (changed.sender ? 1 : 0) + changed.groups.length;
   const dirty = unsaved > 0;
 
   useEffect(() => {
@@ -318,8 +242,6 @@ export function SettingsMailLetters() {
   }
 
   const english = lang === 'en';
-  const signVars = view.sign.vars;
-  const signProblem = problemOf(sign, signVars, view.limits.sign, false);
 
   const setDraft = (id: string, patch: Partial<Texts>) => {
     setDrafts((all) => {
@@ -341,25 +263,21 @@ export function SettingsMailLetters() {
 
   const insert = (id: string, name: string) => {
     const token = `{${name}}`;
-    const target: Field | 'sign' = spot.current?.letter === id ? spot.current.field : id === FRAME ? 'sign' : 'text';
+    const target: Field = spot.current?.letter === id ? spot.current.field : 'text';
     const key = `${id}:${target}`;
     const element = fields.current[key];
-    const current = target === 'sign' ? sign : (drafts[id]?.[lang]?.[target] ?? '');
+    const current = drafts[id]?.[lang]?.[target] ?? '';
     const start = element?.selectionStart ?? current.length;
     const end = element?.selectionEnd ?? current.length;
     const next = current.slice(0, start) + token + current.slice(end);
-    if (target === 'sign') {
-      setSigns({ ...signs, [lang]: next });
-    } else {
-      setDraft(id, { [target]: next });
-    }
+    setDraft(id, { [target]: next });
     window.requestAnimationFrame(() => {
       element?.focus();
       element?.setSelectionRange(start + token.length, start + token.length);
     });
   };
 
-  const bind = (id: string, field: Field | 'sign') => ({
+  const bind = (id: string, field: Field) => ({
     ref: (el: HTMLInputElement | HTMLTextAreaElement | null) => {
       fields.current[`${id}:${field}`] = el;
     },
@@ -383,15 +301,6 @@ export function SettingsMailLetters() {
         return;
       }
     }
-    for (const code of changed.signs) {
-      const problem = problemOf(signs[code], signVars, view.limits.sign, false);
-      if (problem) {
-        setLang(code);
-        setOpen(FRAME);
-        setStatus({ text: `Подпись${code === 'en' ? ', английский' : ''}: ${problem}`, bad: true });
-        return;
-      }
-    }
     const letters: Record<string, Partial<Record<Lang, Texts>>> = {};
     for (const [item, code] of changed.letters) {
       const texts = drafts[item.id]?.[code];
@@ -401,13 +310,9 @@ export function SettingsMailLetters() {
     }
     const body: {
       letters: typeof letters;
-      sign: Partial<Record<Lang, string>>;
       sender?: string;
       groups?: Partial<Record<GroupKey, boolean>>;
-    } = { letters, sign: {} };
-    for (const code of changed.signs) {
-      body.sign[code] = signs[code];
-    }
+    } = { letters };
     if (changed.sender) {
       body.sender = sender.trim();
     }
@@ -441,7 +346,7 @@ export function SettingsMailLetters() {
     try {
       await api('/api/admin/mail/letters/test', {
         method: 'POST',
-        body: { to: to.trim(), letter: letter.id, lang, ...draft, sign },
+        body: { to: to.trim(), letter: letter.id, lang, ...draft },
       });
       setTestNote({ text: `Письмо отправлено на ${to.trim()}. Если его нет во «Входящих», проверьте «Спам».`, bad: false });
     } catch (err) {
@@ -476,7 +381,7 @@ export function SettingsMailLetters() {
               className="ml-frame"
               title={`Письмо «${letter?.title ?? ''}»`}
               sandbox="allow-same-origin"
-              srcDoc={preview.html}
+              srcDoc={themed(preview.html, 'light')}
               onLoad={(event) => {
                 const frame = event.currentTarget;
                 const root = frame.contentDocument?.documentElement;
@@ -527,9 +432,9 @@ export function SettingsMailLetters() {
   const frameItem = (
     <Item
       key={FRAME}
-      title="Оформление писем"
-      summary={`Логотип и кнопки как в кабинете, подпись «${firstLine(sign, view.brand)}»`}
-      mark={changed.sender || changed.signs.includes(lang) || sign.trim() !== view.sign.default[lang]}
+      title="Отправитель"
+      summary={`В поле «От»: ${sender.trim() || view.brand}`}
+      mark={changed.sender}
       open={open === FRAME}
       onToggle={() => toggle(FRAME)}
     >
@@ -550,52 +455,9 @@ export function SettingsMailLetters() {
           Так письма подписаны в поле «От»{view.from_email ? `: ${sender.trim() || view.brand} <${view.from_email}>` : ''}. Адрес — во вкладке «Отправка».
         </span>
       </label>
-      <div className="ml-field">
-        <label className="ml-label" htmlFor={`ml-sign-${lang}`}>
-          Подпись внизу письма
-        </label>
-        <textarea
-          id={`ml-sign-${lang}`}
-          className="field ml-text"
-          rows={rowsOf(sign, 2)}
-          value={sign}
-          aria-invalid={signProblem !== null}
-          onChange={(event) => {
-            setSigns({ ...signs, [lang]: event.target.value });
-            setStatus(null);
-          }}
-          disabled={busy}
-          lang={lang}
-          {...bind(FRAME, 'sign')}
-        />
-        <Chips vars={signVars} onInsert={(name) => insert(FRAME, name)} disabled={busy} />
-        <span className="ml-meta">
-          <span className={signProblem ? 'err' : 'cap'}>
-            {signProblem ?? (english ? 'Подпись писем на английском' : 'Одна на все письма. У писем на английском — своя')}
-          </span>
-          <span className="cap num">
-            {length(sign)} / {view.limits.sign}
-          </span>
-          {sign.trim() !== view.sign.default[lang] ? (
-            <button type="button" className="bt-reset hov" onClick={() => setSigns({ ...signs, [lang]: view.sign.default[lang] })} disabled={busy}>
-              Вернуть как было
-            </button>
-          ) : null}
-        </span>
-      </div>
-      <div className="ml-field">
-        <span className="ml-label">Логотип и кнопки</span>
-        <span className="ml-logo">
-          <BrandMark name={view.brand} logo={view.logo_url ?? undefined} className="mark" />
-          <span>
-            Как в кабинете: {view.logo_url ? 'ваш логотип' : 'первая буква названия'}, {view.accent ? 'кнопки цвета акцента' : 'монохромные кнопки'}
-          </span>
-        </span>
-        <Link to="/admin/settings/look" className="ml-link">
-          Изменить в «Оформлении»
-          <Icon name="external" size={15} />
-        </Link>
-      </div>
+      <Link to="/admin/settings/mail/layout" className="ml-link">
+        Логотип, цвета и подпись внизу — во вкладке «Оформление»
+      </Link>
     </Item>
   );
 
@@ -778,22 +640,6 @@ function Item({ title, summary, mark, open, off = false, onToggle, children }: I
   );
 }
 
-function Chips({ vars, onInsert, disabled }: { vars: Var[]; onInsert: (name: string) => void; disabled: boolean }) {
-  if (!vars.length) {
-    return null;
-  }
-  return (
-    <span className="bt-vars ml-chips" aria-label="Подстановки">
-      {vars.map((v) => (
-        <button key={v.name} type="button" className="bt-chip hov" title={v.always ? v.hint : `${v.hint}, бывает не всегда`} onClick={() => onInsert(v.name)} disabled={disabled}>
-          {`{${v.name}}`}
-          <span className="bt-chip-hint">{v.always ? v.hint : `${v.hint}, не всегда`}</span>
-        </button>
-      ))}
-    </span>
-  );
-}
-
 type EditorProps = {
   letter: Letter;
   lang: Lang;
@@ -821,7 +667,7 @@ function LetterEditor({ letter, lang, texts, limits, disabled, bind, onChange, o
         <label className="ml-label" htmlFor={`${id}-subject`}>
           Тема
           <span className="cap num">
-            {length(texts.subject)} / {limits.subject}
+            {textLength(texts.subject)} / {limits.subject}
           </span>
         </label>
         <input
@@ -858,7 +704,7 @@ function LetterEditor({ letter, lang, texts, limits, disabled, bind, onChange, o
         <span className="ml-meta">
           <span className={textProblem ? 'err' : 'cap'}>{textProblem ?? 'Разметка как в текстах бота'}</span>
           <span className="cap num">
-            {length(texts.text)} / {limits.text}
+            {textLength(texts.text)} / {limits.text}
           </span>
           {custom ? (
             <button type="button" className="bt-reset hov" onClick={() => onChange({ ...base })} disabled={disabled}>

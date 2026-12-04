@@ -657,6 +657,10 @@ pub struct CoreSettings {
     pub shared_remna: SharedRemna,
     #[serde(default)]
     pub email_reminder: EmailReminder,
+    #[serde(default)]
+    pub mail_layout: crate::mail_layout::MailLayout,
+    #[serde(default)]
+    pub mail_signs: crate::mail_layout::MailSigns,
     #[serde(skip)]
     pub admin_link: Option<AdminLink>,
 }
@@ -1064,6 +1068,8 @@ impl Default for CoreSettings {
             maintenance: crate::maintenance::Maintenance::default(),
             shared_remna: SharedRemna::default(),
             email_reminder: EmailReminder::default(),
+            mail_layout: crate::mail_layout::MailLayout::default(),
+            mail_signs: crate::mail_layout::MailSigns::default(),
             admin_link: None,
         }
     }
@@ -1165,6 +1171,9 @@ pub mod keys {
     pub const MAINTENANCE: &str = "core.maintenance";
     pub const EMAIL_REMINDER: &str = "core.email_reminder";
     pub const ADMIN_LINK: &str = "core.admin_link";
+    pub const MAIL_LAYOUT: &str = "mail.layout";
+    pub const MAIL_SIGN_RU: &str = "mail.sign.ru";
+    pub const MAIL_SIGN_EN: &str = "mail.sign.en";
 
     pub fn provider(id: &str) -> String {
         format!("payments.{id}")

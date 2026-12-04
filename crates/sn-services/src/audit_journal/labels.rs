@@ -880,6 +880,7 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Settings,
     ),
     a("mail.letters", "Изменены письма клиентам", Area::Settings),
+    a("mail.layout", "Изменено оформление писем", Area::Settings),
     a(
         "modules.toggle",
         "Модуль включён или выключен",

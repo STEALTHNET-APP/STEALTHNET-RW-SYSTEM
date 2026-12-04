@@ -1,6 +1,7 @@
 use crate::catalog::broadcast::BotSection;
 use async_trait::async_trait;
 use serde::Serialize;
+use sn_domain::mail_layout::Look;
 use sn_domain::video::VideoInfo;
 use std::time::Duration;
 
@@ -100,6 +101,17 @@ pub trait BotSender: Send + Sync {
 pub struct MailSite {
     pub base_url: String,
     pub brand: String,
+    pub look: Look,
+}
+
+impl MailSite {
+    pub fn new(base_url: &str, brand: &str) -> MailSite {
+        MailSite {
+            base_url: base_url.to_string(),
+            brand: brand.to_string(),
+            look: Look::plain(brand, Some(base_url)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

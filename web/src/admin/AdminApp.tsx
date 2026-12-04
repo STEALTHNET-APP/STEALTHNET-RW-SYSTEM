@@ -54,6 +54,7 @@ const SettingsApiKeys = lazy(() => import('./pages/SettingsApiKeys').then((m) =>
 const SettingsAlerts = lazy(() => import('./pages/SettingsAlerts').then((m) => ({ default: m.SettingsAlerts })));
 const SettingsMail = lazy(() => import('./pages/SettingsMail').then((m) => ({ default: m.SettingsMail })));
 const SettingsMailLetters = lazy(() => import('./pages/SettingsMailLetters').then((m) => ({ default: m.SettingsMailLetters })));
+const SettingsMailLayout = lazy(() => import('./pages/SettingsMailLayout').then((m) => ({ default: m.SettingsMailLayout })));
 const SettingsClientAccess = lazy(() => import('./pages/SettingsClientAccess').then((m) => ({ default: m.SettingsClientAccess })));
 const SettingsLanguages = lazy(() => import('./pages/SettingsLanguages').then((m) => ({ default: m.SettingsLanguages })));
 const SettingsUpdates = lazy(() => import('./pages/SettingsUpdates').then((m) => ({ default: m.SettingsUpdates })));
@@ -295,6 +296,7 @@ export function AdminApp() {
             <Route path="api-keys" element={<SettingsApiKeys />} />
             <Route path="mail" element={<SettingsMail />} />
             <Route path="mail/letters" element={<SettingsMailLetters />} />
+            <Route path="mail/layout" element={<SettingsMailLayout />} />
             <Route path="alerts" element={<SettingsAlerts />} />
             <Route path="client" element={<SettingsClientAccess />} />
             <Route path="languages" element={<SettingsLanguages />} />
