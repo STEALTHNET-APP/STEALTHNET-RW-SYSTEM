@@ -709,6 +709,10 @@ impl Services {
         RemnaSync::new(self)
     }
 
+    pub fn remna_contacts(&self) -> crate::remna_contacts::RemnaContacts<'_> {
+        crate::remna_contacts::RemnaContacts::new(self)
+    }
+
     pub fn remna_links(&self) -> crate::remna_link::RemnaLinks<'_> {
         crate::remna_link::RemnaLinks::new(self)
     }

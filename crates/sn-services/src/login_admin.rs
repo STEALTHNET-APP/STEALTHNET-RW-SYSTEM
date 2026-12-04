@@ -431,6 +431,7 @@ impl<'a> ClientOps<'a> {
             serde_json::json!({ "provider": "Telegram", "account": account, "also_mail": true }),
         )
         .await?;
+        crate::remna_contacts::queue(&mut tx, id).await?;
         tx.commit().await?;
         Ok(TelegramSet::Saved {
             telegram_id: value,

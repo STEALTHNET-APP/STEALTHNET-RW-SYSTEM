@@ -222,6 +222,7 @@ impl<'a> ClientOps<'a> {
             ))
             .await?;
         notify(&mut tx, id, TEMPLATE_EMAIL_SET, &email).await?;
+        crate::remna_contacts::queue(&mut tx, id).await?;
         tx.commit().await?;
         for old in previous.iter().filter(|i| i.takes_letters()) {
             let sent = self

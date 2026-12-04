@@ -145,6 +145,53 @@ async fn telegram_client(services: &Services, id: i64) -> ClientId {
         .id
 }
 
+async fn remna_subscription(
+    env: &Env,
+    client: ClientId,
+    id: i64,
+    name: &str,
+) -> sn_domain::ids::RemnaUserId {
+    let user = sn_remnawave::fake::sample_user(id, name);
+    env.remna.insert_user(user.clone());
+    let mut tx = env.services.store().begin().await.unwrap();
+    let subscription = tx
+        .subscriptions()
+        .create(&sn_store::NewSubscription {
+            client_id: client,
+            tariff_id: None,
+            kind: sn_domain::subscription::SubscriptionKind::Paid,
+            extra_devices: 0,
+            autorenew: Default::default(),
+        })
+        .await
+        .unwrap();
+    tx.subscriptions()
+        .link_remna(
+            subscription.id,
+            &sn_domain::subscription::RemnaLink {
+                user_id: user.id,
+                username: user.username.clone(),
+                short_uuid: Some(user.short_uuid.clone()),
+            },
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    user.id
+}
+
+async fn contact_jobs(services: &Services, client: ClientId) -> i64 {
+    let mut conn = services.store().conn().await.unwrap();
+    sqlx::query_scalar(
+        "SELECT count(*) FROM jobs WHERE kind = 'remna_contacts' \
+         AND payload ->> 'client_id' = $1::text",
+    )
+    .bind(client.0)
+    .fetch_one(conn.conn())
+    .await
+    .unwrap()
+}
+
 async fn set_bot(services: &Services) {
     let mut conn = services.store().conn().await.unwrap();
     conn.settings()

@@ -236,6 +236,37 @@ async fn почта_привязывается_и_меняется_только_
 }
 
 #[tokio::test]
+async fn почта_по_коду_записывается_в_пользователя_remnawave() {
+    let Some((env, admin)) = mail_env().await else {
+        return;
+    };
+    let services = &env.services;
+    let auth = services.auth();
+    let who = meta("203.0.113.32");
+    let client = telegram_client(services, 5_093_118_423).await;
+    let user = remna_subscription(&env, client, 961, "alex").await;
+    let (port, letters) = fake_smtp().await;
+    configure_with(services, admin, port, serde_json::json!({})).await;
+    let me = principal(client);
+    auth.email_change_start(&me, "alex@example.com", NO_PROOF, &who)
+        .await
+        .unwrap();
+    let mail_code = code_in(&readable(&sent(&letters)[0]));
+    assert_eq!(contact_jobs(services, client).await, 0);
+    auth.email_change_confirm(&me, "alex@example.com", &mail_code, &who)
+        .await
+        .unwrap();
+    assert_eq!(contact_jobs(services, client).await, 1);
+    let api: Arc<dyn sn_remnawave::RemnawaveApi> = env.remna.clone();
+    services.set_remna(Some(api));
+    assert_eq!(services.remna_contacts().sync(client).await.unwrap(), 1);
+    let remna = env.remna.user(user).unwrap();
+    assert_eq!(remna.email.as_deref(), Some("alex@example.com"));
+    assert_eq!(remna.telegram_id, Some(5_093_118_423));
+    env.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn просроченный_и_перебранный_код_не_меняют_почту() {
     let Some((env, admin)) = mail_env().await else {
         return;

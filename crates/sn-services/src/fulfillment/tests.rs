@@ -256,6 +256,63 @@ async fn продление_прибавляет_дни_к_дате_оконча
     kit.db.cleanup().await;
 }
 
+fn contact_jobs(jobs: &[JobPayload], client_id: ClientId) -> usize {
+    jobs.iter()
+        .filter(
+            |job| matches!(job, JobPayload::RemnaContacts { client_id: id } if *id == client_id),
+        )
+        .count()
+}
+
+#[tokio::test]
+async fn продление_дописывает_telegram_и_почту_старому_пользователю_remnawave() {
+    let Some(kit) = kit().await else { return };
+    let client_id = client(&kit.services, 214).await;
+    let tariff = standard(&kit.services).await;
+    let subscription = provision(&kit, client_id, &tariff, 30).await;
+    assert_eq!(contact_jobs(&jobs(&kit.services).await, client_id), 0);
+    {
+        let mut conn = kit.services.store().conn().await.unwrap();
+        conn.clients()
+            .add_identity(
+                client_id,
+                &sn_domain::client::NewIdentity::new(
+                    sn_domain::client::IdentityKind::Email,
+                    "anna@mail.ru",
+                    true,
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+    }
+    let subscription = set_user(&kit, &subscription, |user| {
+        user.telegram_id = None;
+        user.email = None;
+    })
+    .await;
+    let renewal = buy_with_balance(
+        &kit.services,
+        client_id,
+        cart(&tariff, 30, Some(&subscription)),
+    )
+    .await;
+    assert_eq!(renewal.kind, OrderKind::Renewal);
+    kit.services.fulfillment().run(renewal.id).await.unwrap();
+    let user = remna_user(&kit, &subscription).await;
+    assert_eq!((user.telegram_id, user.email), (None, None));
+    assert_eq!(contact_jobs(&jobs(&kit.services).await, client_id), 1);
+
+    assert_eq!(
+        kit.services.remna_contacts().sync(client_id).await.unwrap(),
+        1
+    );
+    let user = remna_user(&kit, &subscription).await;
+    assert_eq!(user.telegram_id, Some(214));
+    assert_eq!(user.email.as_deref(), Some("anna@mail.ru"));
+    kit.db.cleanup().await;
+}
+
 #[tokio::test]
 async fn истёкшая_подписка_продлевается_от_даты_оплаты_и_включается() {
     let Some(kit) = kit().await else { return };
@@ -348,6 +405,7 @@ async fn смена_тарифа_сбрасывает_трафик_и_меняе
         e,
         DomainEvent::TariffChanged { from: Some(from), to, .. } if *from == standard.id && *to == unblock.id
     )));
+    assert_eq!(contact_jobs(&jobs(&kit.services).await, client_id), 1);
     kit.db.cleanup().await;
 }
 

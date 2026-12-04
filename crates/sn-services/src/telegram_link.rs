@@ -678,6 +678,7 @@ impl<'a> TelegramLinks<'a> {
                     telegram_id: profile.id,
                 })
                 .await?;
+            crate::remna_contacts::queue(&mut tx, client_id).await?;
         }
         crate::access_code::spend(&mut tx, client_id, now, "telegram").await?;
         sqlx::query(

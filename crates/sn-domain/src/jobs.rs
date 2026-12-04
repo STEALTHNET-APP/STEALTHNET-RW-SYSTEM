@@ -13,16 +13,18 @@ pub enum JobKind {
     PollPayment,
     Notify,
     ModuleTask,
+    RemnaContacts,
 }
 
 impl JobKind {
-    pub const ALL: [JobKind; 6] = [
+    pub const ALL: [JobKind; 7] = [
         JobKind::FulfillOrder,
         JobKind::ProcessRemnaEvent,
         JobKind::SyncSubscription,
         JobKind::PollPayment,
         JobKind::Notify,
         JobKind::ModuleTask,
+        JobKind::RemnaContacts,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -33,6 +35,7 @@ impl JobKind {
             JobKind::PollPayment => "poll_payment",
             JobKind::Notify => "notify",
             JobKind::ModuleTask => "module_task",
+            JobKind::RemnaContacts => "remna_contacts",
         }
     }
 
@@ -46,7 +49,7 @@ impl JobKind {
     pub const fn max_attempts(self) -> u32 {
         match self {
             JobKind::FulfillOrder => 12,
-            JobKind::ProcessRemnaEvent | JobKind::SyncSubscription => 8,
+            JobKind::ProcessRemnaEvent | JobKind::SyncSubscription | JobKind::RemnaContacts => 8,
             JobKind::PollPayment => 20,
             JobKind::Notify => 6,
             JobKind::ModuleTask => 5,
@@ -79,6 +82,9 @@ pub enum JobPayload {
         task: String,
         payload: serde_json::Value,
     },
+    RemnaContacts {
+        client_id: ClientId,
+    },
 }
 
 impl JobPayload {
@@ -90,6 +96,7 @@ impl JobPayload {
             JobPayload::PollPayment { .. } => JobKind::PollPayment,
             JobPayload::Notify { .. } => JobKind::Notify,
             JobPayload::ModuleTask { .. } => JobKind::ModuleTask,
+            JobPayload::RemnaContacts { .. } => JobKind::RemnaContacts,
         }
     }
 
@@ -100,7 +107,8 @@ impl JobPayload {
             JobPayload::PollPayment { payment_id } => Some(format!("poll:{payment_id}")),
             JobPayload::SyncSubscription { .. }
             | JobPayload::Notify { .. }
-            | JobPayload::ModuleTask { .. } => None,
+            | JobPayload::ModuleTask { .. }
+            | JobPayload::RemnaContacts { .. } => None,
         }
     }
 }
@@ -165,5 +173,24 @@ mod tests {
         assert_eq!(payload.kind().as_str(), "fulfill_order");
         let json = serde_json::to_value(&payload).unwrap();
         assert_eq!(json["kind"], "fulfill_order");
+    }
+
+    #[test]
+    fn контакты_в_remnawave_не_склеиваются_и_читаются_обратно() {
+        let payload = JobPayload::RemnaContacts {
+            client_id: ClientId(42),
+        };
+        assert_eq!(payload.dedupe_key(), None);
+        assert_eq!(payload.kind(), JobKind::RemnaContacts);
+        assert_eq!(
+            JobKind::parse("remna_contacts").unwrap(),
+            JobKind::RemnaContacts
+        );
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"kind": "remna_contacts", "client_id": 42})
+        );
+        assert_eq!(serde_json::from_value::<JobPayload>(json).unwrap(), payload);
     }
 }

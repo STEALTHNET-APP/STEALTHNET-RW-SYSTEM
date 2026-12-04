@@ -2481,6 +2481,9 @@ impl<'a> Fulfillment<'a> {
                         None,
                     )
                     .await?;
+                if matches!(plan.kind, PlanKind::Renewal | PlanKind::Change) {
+                    crate::remna_contacts::queue(&mut tx, order.client_id).await?;
+                }
                 if let Some(charge) = charged_after_off {
                     tracing::info!(order = %fulfilled.id, subscription = %subscription.id, "списание ушло до выключения автопродления: подписка продлена, клиент предупреждён");
                     tx.jobs()

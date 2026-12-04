@@ -135,6 +135,12 @@ impl JobHandler for CoreHandlers {
                     Err(err) => payment_failure(services, err, attempt),
                 }
             }
+            JobPayload::RemnaContacts { client_id } => {
+                match services.remna_contacts().sync(*client_id).await {
+                    Ok(_) => JobResult::Done,
+                    Err(err) => JobResult::from_error(err, attempt),
+                }
+            }
             JobPayload::Notify { .. } => {
                 JobResult::from_error(ServiceError::NotImplemented("jobs.notify"), attempt)
             }

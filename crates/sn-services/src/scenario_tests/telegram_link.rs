@@ -225,6 +225,35 @@ async fn telegram_привязывается_к_аккаунту_кабинет�
 }
 
 #[tokio::test]
+async fn привязанный_telegram_записывается_в_пользователя_remnawave() {
+    let Some(env) = env().await else { return };
+    let services = &env.services;
+    let client = by_email(services, "alexey@mail.example").await;
+    let user = remna_subscription(&env, client, 951, "alexey").await;
+    let (_, me) = cabinet(services, client).await;
+    let start = begin(services, &me).await;
+    assert_eq!(contact_jobs(services, client).await, 0);
+    services
+        .telegram_links()
+        .confirm(&param(&start), &profile(TG))
+        .await
+        .unwrap();
+    assert_eq!(contact_jobs(services, client).await, 1);
+    assert_eq!(env.remna.user(user).unwrap().telegram_id, None);
+    assert_eq!(services.remna_contacts().sync(client).await.unwrap(), 1);
+    let remna = env.remna.user(user).unwrap();
+    assert_eq!(remna.telegram_id, Some(TG));
+    assert_eq!(remna.email.as_deref(), Some("alexey@mail.example"));
+    services
+        .telegram_links()
+        .confirm(&param(&start), &profile(TG))
+        .await
+        .unwrap();
+    assert_eq!(contact_jobs(services, client).await, 1);
+    env.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn код_привязки_не_подходит_для_входа_а_код_входа_для_привязки() {
     let Some(env) = env().await else { return };
     let services = &env.services;

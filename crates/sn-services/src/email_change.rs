@@ -656,6 +656,7 @@ impl<'a> Auth<'a> {
             crate::login::store_password(&mut tx, client_id, hash, false).await?;
         }
         crate::access_code::spend(&mut tx, client_id, now, "email").await?;
+        crate::remna_contacts::queue(&mut tx, client_id).await?;
         sqlx::query(
             "UPDATE client_login_requests SET status = 'consumed', confirmed_at = $2, consumed_at = $2 \
              WHERE id = $1",

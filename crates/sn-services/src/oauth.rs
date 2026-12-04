@@ -148,6 +148,7 @@ pub(crate) async fn confirm_email(
     if confirmed.is_none() {
         return Ok(0);
     }
+    crate::remna_contacts::queue(tx, client_id).await?;
     unlink_unconfirmed(tx, client_id).await
 }
 

@@ -56,6 +56,7 @@ pub mod pause;
 pub mod private_files;
 pub mod promotions;
 pub mod referral_links;
+pub mod remna_contacts;
 pub mod remna_link;
 pub mod remna_shared;
 pub mod remna_sync;
