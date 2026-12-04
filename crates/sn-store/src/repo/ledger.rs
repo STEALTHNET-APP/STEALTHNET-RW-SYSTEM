@@ -216,4 +216,23 @@ impl<'c> LedgerRepo<'c> {
             .collect::<StoreResult<Vec<LedgerEntry>>>()?;
         Ok(Page::from_overfetch(items, page, |e| e.id.0))
     }
+
+    pub async fn of_kinds(
+        &mut self,
+        client_id: ClientId,
+        kinds: &[LedgerKind],
+        limit: i64,
+    ) -> StoreResult<Vec<LedgerEntry>> {
+        let kinds: Vec<&str> = kinds.iter().map(|kind| kind.as_str()).collect();
+        let rows: Vec<EntryRow> = sqlx::query_as(
+            "SELECT id, client_id, wallet, currency, delta_minor, kind, order_id, payment_id, admin_id, comment, created_at \
+             FROM balance_entries WHERE client_id = $1 AND kind = ANY($2) ORDER BY id DESC LIMIT $3",
+        )
+        .bind(client_id.0)
+        .bind(&kinds)
+        .bind(limit)
+        .fetch_all(&mut *self.conn)
+        .await?;
+        rows.into_iter().map(TryInto::try_into).collect()
+    }
 }

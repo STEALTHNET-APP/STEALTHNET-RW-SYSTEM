@@ -45,7 +45,7 @@ pub use bulk_delete::{
     BULK_LIMIT, BulkDelete, DELETE_BATCH_MAX, DELETE_PREVIEW_MAX, DeletePreview, REMNA_SKIPPED,
 };
 pub(crate) use payments::method_title;
-pub use payments::{ClientPayment, ClientPayments, Purchase};
+pub use payments::{ClientBonus, ClientPayment, ClientPayments, Purchase};
 
 pub const SUBSCRIPTION_APPEARED: &str = "client.subscription_appeared";
 pub const MAX_BLOCK_REASON: usize = 500;

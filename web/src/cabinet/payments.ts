@@ -33,7 +33,11 @@ export type ClientPayment = {
   pay_url: string | null;
 };
 
-export type PaymentsPage = { items: ClientPayment[]; next: string | null };
+export type BonusKind = 'email_bonus' | 'channel_bonus' | 'telegram_bonus';
+
+export type ClientBonus = { kind: BonusKind; amount: Amount; created_at: string };
+
+export type PaymentsPage = { items: ClientPayment[]; next: string | null; bonuses?: ClientBonus[] };
 
 export type TopUpMethod = { provider: string; method: string | null; title: string; hint: string; amounts?: Money[]; bonus?: { percent: number; min?: Money; max?: Money }; needs_email?: boolean };
 
@@ -122,6 +126,29 @@ export function paymentNote(payment: ClientPayment): string {
 
 export function paymentWhen(payment: ClientPayment): string {
   return dateTime(payment.paid_at ?? payment.created_at);
+}
+
+export function bonusTitle(kind: BonusKind): string {
+  switch (kind) {
+    case 'email_bonus':
+      return t('Бонус за привязку почты');
+    case 'channel_bonus':
+      return t('Бонус за подписку на канал');
+    case 'telegram_bonus':
+      return t('Бонус за привязку Telegram');
+  }
+}
+
+export function bonusAmount(bonus: ClientBonus): string {
+  return `+${amountText(bonus.amount)}`;
+}
+
+export function bonusWhen(bonus: ClientBonus): string {
+  return dateTime(bonus.created_at);
+}
+
+export function bonusKey(bonus: ClientBonus): string {
+  return `${bonus.kind}:${bonus.created_at}`;
 }
 
 export function payUntil(payment: ClientPayment): string {

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { t } from '../lib/i18n';
-import { absoluteUrl, amountText, expired, PAGE, paymentNote, paymentState, paymentWhen, payUntil, purchaseText, type ClientPayment, type PaymentsPage } from '../cabinet/payments';
+import { absoluteUrl, amountText, bonusAmount, bonusKey, bonusTitle, bonusWhen, expired, PAGE, paymentNote, paymentState, paymentWhen, payUntil, purchaseText, type ClientBonus, type ClientPayment, type PaymentsPage } from '../cabinet/payments';
+import { historyRows } from '../cabinet/paymentRows';
 import { BackHead } from './MiniApp';
 import { openExternal } from './telegram';
 
@@ -12,6 +13,7 @@ function failText(err: unknown, fallback: string): string {
 
 export function MiniPayments() {
   const [items, setItems] = useState<ClientPayment[] | null>(null);
+  const [bonuses, setBonuses] = useState<ClientBonus[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -23,6 +25,9 @@ export function MiniPayments() {
       const query = before ? `?limit=${PAGE}&before=${encodeURIComponent(before)}` : `?limit=${PAGE}`;
       const page = await api<PaymentsPage>(`/api/client/payments${query}`);
       setItems((prev) => (before && prev ? [...prev, ...page.items] : page.items));
+      if (!before) {
+        setBonuses(page.bonuses ?? []);
+      }
       setNext(page.next);
     } catch (err) {
       setError(failText(err, t('История не загрузилась')));
@@ -35,11 +40,13 @@ export function MiniPayments() {
     void load(null);
   }, [load]);
 
+  const rows = items ? historyRows(items, bonuses, next !== null) : null;
+
   return (
     <main className="mn-page">
       <BackHead title={t('История оплат')} />
-      {items === null && !error ? <p className="mn-muted">{t('Загружаем…')}</p> : null}
-      {items && items.length === 0 ? (
+      {rows === null && !error ? <p className="mn-muted">{t('Загружаем…')}</p> : null}
+      {rows && rows.length === 0 ? (
         <div className="mn-card mn-pad">
           <span className="mn-ink2">{t('Оплат пока нет.')}</span>
           <Link to="/app/plans" className="mn-main sm press">
@@ -47,9 +54,27 @@ export function MiniPayments() {
           </Link>
         </div>
       ) : null}
-      {items && items.length > 0 ? (
+      {rows && rows.length > 0 ? (
         <ul className="mn-list mn-payrows" aria-label={t('Оплаты')}>
-          {items.map((p) => {
+          {rows.map((row) => {
+            if (row.kind === 'bonus') {
+              const bonus = row.bonus;
+              return (
+                <li key={bonusKey(bonus)} className="mn-payrow">
+                  <span className="mn-payrow-main">
+                    <strong>{bonusTitle(bonus.kind)}</strong>
+                    <span>
+                      {bonusWhen(bonus)} · {t('на баланс')}
+                    </span>
+                  </span>
+                  <span className="mn-payrow-side">
+                    <strong className="num">{bonusAmount(bonus)}</strong>
+                    <span className="mn-tone ink2">{t('Начислено')}</span>
+                  </span>
+                </li>
+              );
+            }
+            const p = row.payment;
             const state = paymentState(p);
             const dim = p.status === 'canceled' || p.status === 'failed' || expired(p);
             return (

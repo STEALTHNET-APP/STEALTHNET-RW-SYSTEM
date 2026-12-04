@@ -6,6 +6,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sn_domain::ids::{ClientId, OrderId, PaymentId, TariffId};
 use sn_domain::lang;
+use sn_domain::ledger::{LedgerKind, Wallet};
 use sn_domain::money::{Amount, Currency};
 use sn_domain::order::{Order, OrderKind, OrderStatus};
 use sn_domain::paging::PageRequest;
@@ -17,6 +18,8 @@ use uuid::Uuid;
 
 pub const PAGE: u32 = 20;
 pub const PAGE_MAX: u32 = 50;
+pub const BONUS_KINDS: [LedgerKind; 2] = [LedgerKind::EmailBonus, LedgerKind::ChannelBonus];
+const BONUS_LIMIT: i64 = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Purchase {
@@ -47,9 +50,18 @@ pub struct ClientPayment {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ClientBonus {
+    pub kind: LedgerKind,
+    pub amount: Amount,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ClientPayments {
     pub items: Vec<ClientPayment>,
     pub next: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bonuses: Option<Vec<ClientBonus>>,
 }
 
 fn chosen_title(
@@ -177,6 +189,22 @@ impl ClientOps<'_> {
             .collect();
         let payment_ids: Vec<PaymentId> = page.items.iter().map(|p| p.id).collect();
         let outcomes = conn.payments().outcomes(&payment_ids).await?;
+        let bonuses = match after {
+            Some(_) => None,
+            None => Some(
+                conn.ledger()
+                    .of_kinds(client_id, &BONUS_KINDS, BONUS_LIMIT)
+                    .await?
+                    .into_iter()
+                    .filter(|entry| entry.wallet == Wallet::Main && entry.amount.minor > 0)
+                    .map(|entry| ClientBonus {
+                        kind: entry.kind,
+                        amount: entry.amount.into(),
+                        created_at: entry.created_at,
+                    })
+                    .collect(),
+            ),
+        };
         let settings = self.services.settings();
         let base = settings
             .public_url
@@ -222,6 +250,10 @@ impl ClientOps<'_> {
                 }
             })
             .collect();
-        Ok(ClientPayments { items, next })
+        Ok(ClientPayments {
+            items,
+            next,
+            bonuses,
+        })
     }
 }

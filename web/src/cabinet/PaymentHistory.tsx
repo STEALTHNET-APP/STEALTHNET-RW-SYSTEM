@@ -4,7 +4,8 @@ import { api, ApiError } from '../lib/api';
 import { money } from '../lib/format';
 import { t } from '../lib/i18n';
 import { Card, useCabinet } from './CabinetApp';
-import { absoluteUrl, amountText, expired, PAGE, paymentNote, paymentState, paymentWhen, payUntil, purchaseText, type ClientPayment, type PaymentsPage } from './payments';
+import { absoluteUrl, amountText, bonusAmount, bonusKey, bonusTitle, bonusWhen, expired, PAGE, paymentNote, paymentState, paymentWhen, payUntil, purchaseText, type ClientBonus, type ClientPayment, type PaymentsPage } from './payments';
+import { historyRows } from './paymentRows';
 
 function failText(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
@@ -34,9 +35,27 @@ function PaymentRow({ payment }: { payment: ClientPayment }) {
   );
 }
 
+function BonusRow({ bonus }: { bonus: ClientBonus }) {
+  return (
+    <li className="cb-payrow">
+      <span className="cb-payrow-main">
+        <strong>{bonusTitle(bonus.kind)}</strong>
+        <span className="cb-small cb-muted">
+          {bonusWhen(bonus)} · {t('на баланс')}
+        </span>
+      </span>
+      <span className="cb-payrow-side">
+        <strong className="num">{bonusAmount(bonus)}</strong>
+        <span className="cb-small cb-status ink2">{t('Начислено')}</span>
+      </span>
+    </li>
+  );
+}
+
 export function PaymentsHistory() {
   const { me } = useCabinet();
   const [items, setItems] = useState<ClientPayment[] | null>(null);
+  const [bonuses, setBonuses] = useState<ClientBonus[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -48,6 +67,9 @@ export function PaymentsHistory() {
       const query = before ? `?limit=${PAGE}&before=${encodeURIComponent(before)}` : `?limit=${PAGE}`;
       const page = await api<PaymentsPage>(`/api/client/payments${query}`);
       setItems((prev) => (before && prev ? [...prev, ...page.items] : page.items));
+      if (!before) {
+        setBonuses(page.bonuses ?? []);
+      }
       setNext(page.next);
     } catch (err) {
       setError(failText(err, t('История не загрузилась')));
@@ -61,6 +83,7 @@ export function PaymentsHistory() {
   }, [load]);
 
   const canTopUp = me.balance_enabled !== false;
+  const rows = items ? historyRows(items, bonuses, next !== null) : null;
 
   return (
     <div className="cb-history">
@@ -75,8 +98,8 @@ export function PaymentsHistory() {
           </p>
         ) : null}
       </header>
-      {items === null && !error ? <p className="cb-muted">{t('Загружаем историю…')}</p> : null}
-      {items && items.length === 0 ? (
+      {rows === null && !error ? <p className="cb-muted">{t('Загружаем историю…')}</p> : null}
+      {rows && rows.length === 0 ? (
         <Card label={t('Оплаты')}>
           <p className="cb-ink2">{t('Оплат пока нет.')}</p>
           <div className="cb-btns">
@@ -91,12 +114,10 @@ export function PaymentsHistory() {
           </div>
         </Card>
       ) : null}
-      {items && items.length > 0 ? (
+      {rows && rows.length > 0 ? (
         <Card className="cb-paylist" label={t('Оплаты')}>
           <ul className="cb-payrows">
-            {items.map((p) => (
-              <PaymentRow key={p.id} payment={p} />
-            ))}
+            {rows.map((row) => (row.kind === 'payment' ? <PaymentRow key={row.payment.id} payment={row.payment} /> : <BonusRow key={bonusKey(row.bonus)} bonus={row.bonus} />))}
           </ul>
         </Card>
       ) : null}

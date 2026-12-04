@@ -1,4 +1,5 @@
 use super::*;
+use sn_domain::ledger::{LedgerKind, NewLedgerEntry, Wallet};
 use sn_domain::money::{Amount, Money, PayCurrency};
 use sn_domain::payment::{Payment, PaymentStatus, RefundMethod, RefundSubscriptionAction};
 use sn_domain::pricing::{TopUpLimits, topup_quote};
@@ -215,6 +216,120 @@ async fn история_оплат_только_свои_постранично_
     let (status, me) = h.get("/api/client/me", &token).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(me["payments_count"], 2);
+    h.db.cleanup().await;
+}
+
+async fn credit(h: &Http, client_id: ClientId, kind: LedgerKind, minor: i64, key: &str) {
+    let mut tx = h.services().store().begin().await.unwrap();
+    tx.ledger()
+        .append(&NewLedgerEntry {
+            client_id,
+            wallet: Wallet::Main,
+            amount: Money::new(minor, Currency::Usd),
+            kind,
+            order_id: None,
+            payment_id: None,
+            admin_id: None,
+            comment: Some("служебная пометка".into()),
+            idempotency_key: Some(key.into()),
+        })
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+fn bonuses(page: &Value) -> Vec<(String, i64)> {
+    page["bonuses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|bonus| {
+            (
+                bonus["kind"].as_str().unwrap().to_string(),
+                bonus["amount"]["minor"].as_i64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn бонусы_за_почту_и_канал_видны_в_истории_оплат_только_владельцу() {
+    let Some(h) = http().await else { return };
+    let tariff = h.tariff().await;
+    let alice = h.client(5_093_118_511).await;
+    let bob = h.client(5_093_118_512).await;
+    let carol = h.client(5_093_118_513).await;
+    let first = h.pending_payment(alice, &tariff).await;
+    move_to(&h, &first, PaymentStatus::Paid).await;
+    credit(
+        &h,
+        alice,
+        LedgerKind::EmailBonus,
+        5_000,
+        "t:bonus:email:alice",
+    )
+    .await;
+    credit(
+        &h,
+        alice,
+        LedgerKind::Contest,
+        7_000,
+        "t:bonus:contest:alice",
+    )
+    .await;
+    credit(
+        &h,
+        alice,
+        LedgerKind::ChannelBonus,
+        3_000,
+        "t:bonus:channel:alice",
+    )
+    .await;
+    credit(&h, bob, LedgerKind::EmailBonus, 4_000, "t:bonus:email:bob").await;
+    let second = h.pending_payment(alice, &tariff).await;
+    move_to(&h, &second, PaymentStatus::Paid).await;
+
+    let token = h.client_token(alice).await;
+    let (status, page) = h.get("/api/client/payments?limit=1", &token).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(ids(&page), [second.public_id.to_string()]);
+    assert_eq!(
+        bonuses(&page),
+        [
+            ("channel_bonus".to_string(), 3_000),
+            ("email_bonus".to_string(), 5_000)
+        ]
+    );
+    let bonus = &page["bonuses"][0];
+    assert_eq!(bonus["amount"]["currency"], "USD");
+    assert!(bonus["created_at"].is_string());
+    let raw = page.to_string();
+    for secret in ["t:bonus", "служебная пометка", "contest"] {
+        assert!(!raw.contains(secret), "в ответе есть {secret}: {raw}");
+    }
+
+    let next = page["next"].as_str().unwrap();
+    let (status, later) = h
+        .get(
+            &format!("/api/client/payments?limit=1&before={next}"),
+            &token,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{later}");
+    assert_eq!(ids(&later), [first.public_id.to_string()]);
+    assert!(later.get("bonuses").is_none(), "{later}");
+
+    let other = h.client_token(bob).await;
+    let (status, page) = h.get("/api/client/payments", &other).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(ids(&page).is_empty());
+    assert_eq!(bonuses(&page), [("email_bonus".to_string(), 4_000)]);
+
+    let empty = h.client_token(carol).await;
+    let (status, page) = h.get("/api/client/payments", &empty).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["items"], json!([]));
+    assert_eq!(page["bonuses"], json!([]));
     h.db.cleanup().await;
 }
 
