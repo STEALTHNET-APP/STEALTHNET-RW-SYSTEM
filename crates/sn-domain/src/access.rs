@@ -183,6 +183,8 @@ pub struct AdminPrincipal {
     pub api_key: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub utm_links: Option<Vec<i64>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub utm_sums: bool,
 }
 
 impl AdminPrincipal {
@@ -192,6 +194,14 @@ impl AdminPrincipal {
         }
         is_allowed(self.role, &self.permissions, permission)
     }
+
+    pub fn sees_utm_sums(&self) -> bool {
+        self.can(Permission::Money) || (self.utm_sums && self.utm_links.is_some())
+    }
+}
+
+pub fn utm_sums_apply(role: AdminRole, utm_links: Option<&[i64]>, utm_sums: bool) -> bool {
+    utm_sums && role == AdminRole::Custom && utm_links.is_some()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -346,6 +356,7 @@ mod tests {
             session_id: 1,
             api_key,
             utm_links: None,
+            utm_sums: false,
         }
     }
 
@@ -399,6 +410,42 @@ mod tests {
         assert!(narrow.can(Permission::Utm));
         assert!(!narrow.can(Permission::Marketing));
         assert!(!narrow.can(Permission::Promo));
+    }
+
+    #[test]
+    fn суммы_utm_без_денег_только_с_галочкой_и_по_выбранным_ссылкам() {
+        let mut ads = principal(AdminRole::Custom, &[Permission::Utm], None);
+        assert!(!ads.sees_utm_sums());
+        ads.utm_sums = true;
+        assert!(!ads.sees_utm_sums());
+        ads.utm_links = Some(vec![4]);
+        assert!(ads.sees_utm_sums());
+        assert!(!ads.can(Permission::Money));
+        assert!(!ads.can(Permission::Refunds));
+        ads.api_key = Some(9);
+        assert!(ads.sees_utm_sums());
+        ads.utm_sums = false;
+        assert!(!ads.sees_utm_sums());
+        assert!(principal(AdminRole::Owner, &[], None).sees_utm_sums());
+        assert!(principal(AdminRole::Admin, &[], None).sees_utm_sums());
+        assert!(principal(AdminRole::Support, &[Permission::Money], None).sees_utm_sums());
+        assert!(!principal(AdminRole::Support, &[Permission::Marketing], None).sees_utm_sums());
+        assert!(!principal(AdminRole::ReadOnly, &[], None).sees_utm_sums());
+        assert!(utm_sums_apply(AdminRole::Custom, Some(&[4]), true));
+        assert!(!utm_sums_apply(AdminRole::Custom, Some(&[4]), false));
+        assert!(!utm_sums_apply(AdminRole::Custom, None, true));
+        for role in [
+            AdminRole::Owner,
+            AdminRole::Admin,
+            AdminRole::Support,
+            AdminRole::ReadOnly,
+        ] {
+            assert!(!utm_sums_apply(role, Some(&[4]), true), "{role:?}");
+        }
+        let plain = serde_json::to_value(principal(AdminRole::Support, &[], None)).unwrap();
+        assert!(plain.get("utm_sums").is_none(), "{plain}");
+        let back: AdminPrincipal = serde_json::from_value(plain).unwrap();
+        assert!(!back.utm_sums);
     }
 
     #[test]

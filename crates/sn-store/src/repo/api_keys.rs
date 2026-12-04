@@ -1,6 +1,6 @@
 use crate::error::{StoreError, StoreResult};
 use chrono::{DateTime, Utc};
-use sn_domain::access::{AdminRole, Permission};
+use sn_domain::access::{AdminRole, Permission, utm_sums_apply};
 use sn_domain::ids::AdminId;
 use sqlx::PgConnection;
 
@@ -37,6 +37,7 @@ pub struct ApiKeyOwner {
     pub admin_permissions: Vec<Permission>,
     pub last_used_at: Option<DateTime<Utc>>,
     pub utm_links: Option<Vec<i64>>,
+    pub utm_sums: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -62,6 +63,7 @@ struct OwnerRow {
     admin_permissions: Vec<String>,
     last_used_at: Option<DateTime<Utc>>,
     utm_links: Option<Vec<i64>>,
+    utm_sums: bool,
 }
 
 const COLUMNS: &str = "k.id, k.name, k.token_prefix, k.permissions, k.created_by, a.email AS created_by_email, \
@@ -146,7 +148,7 @@ impl<'c> ApiKeysRepo<'c> {
     ) -> StoreResult<Option<ApiKeyOwner>> {
         let row: Option<OwnerRow> = sqlx::query_as(
             "SELECT k.id AS key_id, k.permissions AS key_permissions, a.id AS admin_id, a.role, \
-             a.permissions AS admin_permissions, k.last_used_at, a.utm_links \
+             a.permissions AS admin_permissions, k.last_used_at, a.utm_links, a.utm_sums \
              FROM api_keys k JOIN admins a ON a.id = k.created_by \
              WHERE k.token_hash = $1 AND k.revoked_at IS NULL \
              AND (k.expires_at IS NULL OR k.expires_at > $2) AND a.disabled_at IS NULL \
@@ -159,13 +161,15 @@ impl<'c> ApiKeysRepo<'c> {
         let Some(row) = row else {
             return Ok(None);
         };
+        let role = AdminRole::parse(&row.role)?;
         Ok(Some(ApiKeyOwner {
             key_id: row.key_id,
             permissions: permissions(&row.key_permissions)?,
             admin_id: AdminId(row.admin_id),
-            role: AdminRole::parse(&row.role)?,
+            role,
             admin_permissions: permissions(&row.admin_permissions)?,
             last_used_at: row.last_used_at,
+            utm_sums: utm_sums_apply(role, row.utm_links.as_deref(), row.utm_sums),
             utm_links: row.utm_links,
         }))
     }

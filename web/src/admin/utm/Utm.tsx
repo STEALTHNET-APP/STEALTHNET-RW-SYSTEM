@@ -450,7 +450,7 @@ function LinkDetail({ row, data, ctx, onEdit, onRemoved }: { row: LinkRow; data:
         <Funnel s={row.stats} trials={data.page?.trials ?? true} all={all} since={sinceOf(row.stats, l)} ctx={ctx} onOpen={onOpen} />
         {clicks ? <p className="ut-say">{clicks}</p> : null}
       </div>
-      {ctx.seesMoney ? (
+      {row.link.budget || (ctx.seesMoney && !ctx.scoped) ? (
         <div className="ut-period">
           <BudgetFacts row={row} ctx={ctx} onEdit={onEdit} />
         </div>

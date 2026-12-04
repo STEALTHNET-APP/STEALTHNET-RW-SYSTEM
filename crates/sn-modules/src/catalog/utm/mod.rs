@@ -428,6 +428,7 @@ mod tests {
             session_id: 1,
             api_key,
             utm_links: None,
+            utm_sums: false,
         }
     }
 
@@ -560,6 +561,7 @@ mod tests {
             session_id: 1,
             api_key: None,
             utm_links: None,
+            utm_sums: false,
         };
         for path in [
             "/utm/report",
@@ -812,6 +814,7 @@ mod tests {
                 session_id: 1,
                 api_key,
                 utm_links: Some(vec![ids[0]]),
+                utm_sums: false,
             }
         };
         for principal in [scoped(&[], None), scoped(&[], Some(7))] {
@@ -882,6 +885,188 @@ mod tests {
         )
         .await;
         assert_eq!(seen["link"]["id"], ids[1], "{seen}");
+        db.cleanup().await;
+    }
+
+    #[tokio::test]
+    async fn рекламщик_с_галочкой_сумм_видит_суммы_только_своих_ссылок() {
+        use axum::http::StatusCode;
+        use serde_json::json;
+        let Some(db) = test_store().await else {
+            return;
+        };
+        let core = TestCore::new(&db.store);
+        let ctx = context(&db.store, &core, Currency::Usd);
+        let intent = PurchaseIntent::Subscription {
+            tariff_id: TariffId(1),
+            period_id: PeriodId(1),
+            extra_devices: 0,
+            target: None,
+        };
+        let mut clients = Vec::new();
+        for (start, paid) in [
+            ("s_tiktok__k_winter", 699),
+            ("s_vk__k_spring", 500),
+            ("s_forum__k_free", 300),
+        ] {
+            let id = client(&db.store).await;
+            UtmModule
+                .on_event(
+                    &ctx,
+                    &DomainEvent::ClientRegistered {
+                        client_id: id,
+                        source: RegistrationSource::Bot,
+                        start_param: Some(start.into()),
+                    },
+                )
+                .await
+                .unwrap();
+            let bought = order(&db.store, id, OrderKind::New, intent.clone(), empty_quote()).await;
+            paid_payment(
+                &db.store,
+                bought.id,
+                id,
+                "cryptopay",
+                Amount::new(paid, PayCurrency::Usd),
+            )
+            .await;
+            clients.push(id);
+        }
+        let registry = std::sync::Arc::new(
+            crate::registry::ModuleRegistry::new(vec![std::sync::Arc::new(UtmModule)]).unwrap(),
+        );
+        let router = registry.admin_router(ctx.clone());
+        let admin = {
+            let mut conn = db.store.conn().await.unwrap();
+            conn.admins()
+                .create(&sn_store::NewAdmin {
+                    email: "sums@example.com".into(),
+                    password_hash: "x".into(),
+                    role: sn_domain::access::AdminRole::Custom,
+                    must_change_password: false,
+                })
+                .await
+                .unwrap()
+                .id
+        };
+        let money = marketer(admin, None, &[Permission::Money, Permission::ClientsRead]);
+        let mut ids = Vec::new();
+        for (title, source, campaign, budget) in [
+            ("Зима", "tiktok", "winter", 100_000),
+            ("Весна", "vk", "spring", 40_000),
+        ] {
+            let (status, made) = send(
+                &router,
+                write(
+                    "POST",
+                    "/utm/links",
+                    &money,
+                    json!({ "title": title, "source": source, "campaign": campaign, "budget": budget }),
+                ),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{made}");
+            ids.push(made["id"].as_i64().unwrap());
+        }
+        crate::catalog::analytics::spans::refresh(&db.store, Currency::Usd, None)
+            .await
+            .unwrap();
+        let scoped = |sums: bool, api_key: Option<i64>| sn_domain::access::AdminPrincipal {
+            admin_id: admin,
+            role: sn_domain::access::AdminRole::Custom,
+            permissions: vec![Permission::Utm, Permission::ClientsRead],
+            session_id: 1,
+            api_key,
+            utm_links: Some(vec![ids[0]]),
+            utm_sums: sums,
+        };
+        for principal in [scoped(false, None), scoped(false, Some(7))] {
+            let page = call(&router, get("/utm/links", &principal)).await;
+            let links = page["links"].as_array().unwrap();
+            assert_eq!(links.len(), 1, "{page}");
+            assert_eq!(links[0]["stats"]["paid"], 1, "{page}");
+            assert!(links[0]["stats"].get("revenue").is_none(), "{page}");
+            assert!(links[0]["stats"].get("revenue_all").is_none(), "{page}");
+            assert!(links[0].get("launch").is_none(), "{page}");
+            assert!(links[0]["link"].get("budget").is_none(), "{page}");
+        }
+        for principal in [scoped(true, None), scoped(true, Some(7))] {
+            let page = call(&router, get("/utm/links", &principal)).await;
+            let links = page["links"].as_array().unwrap();
+            assert_eq!(links.len(), 1, "{page}");
+            assert_eq!(links[0]["link"]["id"], ids[0], "{page}");
+            assert_eq!(links[0]["stats"]["revenue"], 699, "{page}");
+            assert_eq!(links[0]["stats"]["revenue_all"], 699, "{page}");
+            assert_eq!(links[0]["launch"]["revenue_all"], 699, "{page}");
+            assert_eq!(
+                links[0]["link"]["budget"],
+                json!({ "minor": 100_000, "currency": "USD" }),
+                "{page}"
+            );
+            assert_eq!(page["stray"], json!([]), "{page}");
+            let page = call(&router, get("/utm/links?from=2020-01-01", &principal)).await;
+            assert_eq!(page["links"][0]["launch"]["revenue_all"], 699, "{page}");
+            let own = format!("/utm/links/{}", ids[0]);
+            let tags = json!({ "title": "Своя", "source": "ads", "campaign": "own", "budget": 1 });
+            for request in [
+                write("POST", "/utm/links", &principal, tags.clone()),
+                write("PUT", &own, &principal, tags.clone()),
+                write("DELETE", &own, &principal, json!({})),
+                write("POST", &format!("{own}/archive"), &principal, json!({})),
+                get("/utm/report", &principal),
+                get("/utm/list?step=paid&source=vk&campaign=spring", &principal),
+            ] {
+                let path = request.uri().to_string();
+                let (status, body) = send(&router, request).await;
+                assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+            }
+            let (status, list) = send(
+                &router,
+                get(
+                    "/utm/list?step=paid&source=tiktok&campaign=winter",
+                    &principal,
+                ),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{list}");
+            assert_eq!(list["total"], 1, "{list}");
+            assert!(list["items"][0].get("amount").is_none(), "{list}");
+        }
+        let stored: Vec<(String, Option<i64>)> = {
+            let mut conn = db.store.conn().await.unwrap();
+            sqlx::query_as(
+                "SELECT title, budget_minor FROM utm_links WHERE archived_at IS NULL ORDER BY id",
+            )
+            .fetch_all(conn.conn())
+            .await
+            .unwrap()
+        };
+        assert_eq!(
+            stored,
+            vec![
+                ("Зима".to_string(), Some(100_000)),
+                ("Весна".to_string(), Some(40_000))
+            ]
+        );
+        let unscoped = sn_domain::access::AdminPrincipal {
+            utm_links: None,
+            utm_sums: true,
+            ..scoped(true, None)
+        };
+        let page = call(&router, get("/utm/links", &unscoped)).await;
+        assert_eq!(page["links"].as_array().unwrap().len(), 2, "{page}");
+        assert!(page["links"][0]["stats"].get("revenue").is_none(), "{page}");
+        assert!(page["links"][0]["link"].get("budget").is_none(), "{page}");
+        assert!(page["stray"][0].get("revenue").is_none(), "{page}");
+        let page = call(&router, get("/utm/links", &money)).await;
+        assert_eq!(page["links"].as_array().unwrap().len(), 2, "{page}");
+        assert_eq!(page["stray"][0]["revenue"], 300, "{page}");
+        let (_, list) = send(
+            &router,
+            get("/utm/list?step=paid&source=tiktok&campaign=winter", &money),
+        )
+        .await;
+        assert_eq!(list["items"][0]["amount"], 699, "{list}");
         db.cleanup().await;
     }
 }

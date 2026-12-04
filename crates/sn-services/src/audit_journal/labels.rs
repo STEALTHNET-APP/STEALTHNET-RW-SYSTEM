@@ -1416,6 +1416,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("permission", "Право"),
     ("permissions", "Права"),
     ("utm_links", "Ссылки UTM-меток"),
+    ("utm_sums", "Суммы по выбранным ссылкам"),
     ("on", "Включено"),
     ("enabled", "Включено"),
     ("on_sale", "В продаже"),

@@ -11,6 +11,7 @@ fn session(admin_id: AdminId, role: AdminRole) -> AdminPrincipal {
         session_id: 1,
         api_key: None,
         utm_links: None,
+        utm_sums: false,
     }
 }
 
@@ -39,6 +40,7 @@ async fn member(
                 role,
                 permissions: Vec::new(),
                 utm_links: None,
+                utm_sums: false,
             },
         )
         .await

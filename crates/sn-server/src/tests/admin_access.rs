@@ -2,6 +2,8 @@ use super::*;
 use std::borrow::Cow;
 
 type AdminRow = (i64, String, Vec<String>, Option<Vec<i64>>);
+type AdminWithSums = (i64, String, Vec<String>, Option<Vec<i64>>, bool);
+type OldAdmin<'a> = (&'a str, &'a str, &'a [&'a str], Option<Vec<i64>>);
 
 const SECTIONS: [(&str, &str); 7] = [
     ("broadcast", "/api/admin/m/broadcast/broadcasts"),
@@ -23,6 +25,10 @@ const CORE: [&str; 6] = [
 ];
 
 async fn access_http_on(db: TestDb) -> Http {
+    access_http_env(db, EnvFallbacks::default()).await
+}
+
+async fn access_http_env(db: TestDb, env: EnvFallbacks) -> Http {
     let clock = Arc::new(FixedClock::new(start()));
     let services = Services::new(ServiceDeps {
         store: db.store.clone(),
@@ -30,7 +36,7 @@ async fn access_http_on(db: TestDb) -> Http {
         modules: Arc::new(ModuleRegistry::new(sn_modules::catalog::all()).unwrap()),
         secrets: Some(SecretBox::from_base64(&SecretBox::generate_key_base64()).unwrap()),
         clock: clock.clone(),
-        env: EnvFallbacks::default(),
+        env,
     });
     services.reload().await.unwrap();
     Http {
@@ -820,5 +826,508 @@ async fn старые_администраторы_и_ключи_после_об
     for admin in list.as_array().unwrap() {
         assert!(admin.get("permissions").is_none(), "{admin}");
         assert!(admin.get("utm_links").is_none(), "{admin}");
+    }
+}
+
+#[tokio::test]
+async fn адрес_сайта_для_utm_берётся_из_env_когда_в_базе_пусто() {
+    let Some(db) = test_store().await else { return };
+    let h = access_http_env(
+        db,
+        EnvFallbacks {
+            public_url: Some("https://vpn.example.com/".into()),
+            ..EnvFallbacks::default()
+        },
+    )
+    .await;
+    let owner = h.owner().await;
+    enable(&h, &owner, &["utm"]).await;
+    let (status, page) = h.get("/api/admin/m/utm/links", &owner).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["site"], "https://vpn.example.com", "{page}");
+    {
+        let mut conn = h.services().store().conn().await.unwrap();
+        conn.settings()
+            .set(keys::PUBLIC_URL, &json!("https://panel.example.org/"), None)
+            .await
+            .unwrap();
+    }
+    let (_, page) = h.get("/api/admin/m/utm/links", &owner).await;
+    assert_eq!(page["site"], "https://panel.example.org", "{page}");
+    let Some(h) = access_http().await else { return };
+    let owner = h.owner().await;
+    enable(&h, &owner, &["utm"]).await;
+    let (status, page) = h.get("/api/admin/m/utm/links", &owner).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page["site"].is_null(), "{page}");
+}
+
+#[tokio::test]
+async fn галочка_сумм_открывает_суммы_только_по_своим_ссылкам() {
+    let Some(h) = access_http().await else { return };
+    let owner = h.owner().await;
+    enable(&h, &owner, &["utm"]).await;
+    let (status, made) = h
+        .write(
+            Method::POST,
+            "/api/admin/m/utm/links",
+            &owner,
+            json!({ "title": "Зима", "source": "tiktok", "campaign": "winter", "budget": 100_000 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    let first = made["id"].as_i64().unwrap();
+    let second = utm_link(&h, &owner, "Весна", "vk", "spring").await;
+    let (id, ads) = custom(
+        &h,
+        &owner,
+        "ads@example.com",
+        json!({ "permissions": ["utm", "settings"], "utm_links": [first] }),
+    )
+    .await;
+    let (_, me) = h.get("/api/admin/me", &ads).await;
+    assert!(me["admin"].get("utm_sums").is_none(), "{me}");
+    let (status, created) = key(&h, &ads, json!(["utm"])).await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let token = created["token"].as_str().unwrap().to_string();
+    for who in [&ads, &token] {
+        let (status, page) = h.get("/api/admin/m/utm/links", who).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(link_ids(&page), [first], "{page}");
+        let row = &page["links"][0];
+        assert!(row["stats"].get("revenue").is_none(), "{page}");
+        assert!(row["stats"].get("revenue_all").is_none(), "{page}");
+        assert!(row["link"].get("budget").is_none(), "{page}");
+    }
+    let path = format!("/api/admin/admins/{id}/access");
+    for body in [
+        json!({ "permissions": ["utm", "settings"], "utm_sums": true }),
+        json!({ "permissions": ["promo"], "utm_sums": true }),
+    ] {
+        let (status, reply) = h.write(Method::PUT, &path, &owner, body.clone()).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}: {reply}");
+        assert_eq!(reply["error"]["code"], "admins.access", "{reply}");
+        assert_eq!(
+            reply["error"]["message"], "Суммы открываются только вместе с выбранными ссылками",
+            "{reply}"
+        );
+    }
+    let sums =
+        json!({ "permissions": ["utm", "settings"], "utm_links": [first], "utm_sums": true });
+    let helper = h.admin("helper@example.com", AdminRole::Admin).await;
+    for who in [&ads, &token, &helper] {
+        let (status, reply) = h.write(Method::PUT, &path, who, sums.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{reply}");
+    }
+    let (status, view) = h.write(Method::PUT, &path, &owner, sums.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["utm_sums"], true, "{view}");
+    assert_eq!(view["utm_links"], json!([first]), "{view}");
+    let (status, _) = h.write(Method::PUT, &path, &owner, sums.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, page) = h
+        .get("/api/admin/audit?action=admin.access_changed", &owner)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let journal: Vec<Vec<(String, String, String)>> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            assert_eq!(item["title"], "Изменён доступ администратора");
+            item["changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| {
+                    (
+                        c["label"].as_str().unwrap().to_string(),
+                        c["before"].as_str().unwrap().to_string(),
+                        c["after"].as_str().unwrap().to_string(),
+                    )
+                })
+                .collect()
+        })
+        .collect();
+    assert_eq!(journal.len(), 2, "{page}");
+    let sums_rows: Vec<&Vec<(String, String, String)>> = journal
+        .iter()
+        .filter(|changes| changes.iter().any(|c| c.0 == "Суммы по выбранным ссылкам"))
+        .collect();
+    assert_eq!(
+        sums_rows,
+        [&vec![(
+            "Суммы по выбранным ссылкам".to_string(),
+            "нет".to_string(),
+            "да".to_string()
+        )]],
+        "{page}"
+    );
+    let (_, me) = h.get("/api/admin/me", &ads).await;
+    assert_eq!(me["admin"]["utm_sums"], true, "{me}");
+    assert_eq!(me["permissions"], json!(["settings", "utm"]), "{me}");
+    let (status, reply) = key(&h, &ads, json!(["utm", "money"])).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{reply}");
+    assert_eq!(reply["error"]["code"], "api_keys.permissions");
+    for who in [&ads, &token] {
+        let (status, page) = h.get("/api/admin/m/utm/links", who).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(link_ids(&page), [first], "{page}");
+        let row = &page["links"][0];
+        assert!(row["stats"]["revenue"].is_i64(), "{page}");
+        assert!(row["stats"]["revenue_all"].is_i64(), "{page}");
+        assert_eq!(
+            row["link"]["budget"],
+            json!({ "minor": 100_000, "currency": "USD" }),
+            "{page}"
+        );
+        assert_eq!(page["stray"], json!([]), "{page}");
+        for path in [
+            "/api/admin/m/utm/report",
+            "/api/admin/payments",
+            "/api/admin/dashboard",
+            "/api/admin/clients",
+        ] {
+            let (status, body) = h.get(path, who).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+        }
+        for (method, path) in [
+            (Method::POST, "/api/admin/m/utm/links".to_string()),
+            (Method::PUT, format!("/api/admin/m/utm/links/{first}")),
+            (
+                Method::POST,
+                format!("/api/admin/m/utm/links/{first}/archive"),
+            ),
+            (Method::DELETE, format!("/api/admin/m/utm/links/{first}")),
+        ] {
+            let (status, reply) = h
+                .write(
+                    method,
+                    &path,
+                    who,
+                    json!({ "title": "Своя", "source": "ads", "campaign": "own", "budget": 1 }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {reply}");
+        }
+    }
+    let (_, page) = h.get("/api/admin/m/utm/links", &owner).await;
+    assert_eq!(link_ids(&page).len(), 2, "{page}");
+    let budget = page["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["link"]["id"] == first)
+        .map(|row| row["link"]["budget"]["minor"].clone());
+    assert_eq!(budget, Some(json!(100_000)), "{page}");
+    let (_, rich) = custom(
+        &h,
+        &owner,
+        "money@example.com",
+        json!({ "permissions": ["utm", "money"], "utm_links": [second] }),
+    )
+    .await;
+    let (_, page) = h.get("/api/admin/m/utm/links", &rich).await;
+    assert_eq!(link_ids(&page), [second], "{page}");
+    assert!(page["links"][0]["stats"]["revenue"].is_i64(), "{page}");
+    let (status, view) = h
+        .write(
+            Method::PUT,
+            &path,
+            &owner,
+            json!({ "permissions": ["utm", "settings"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert!(view.get("utm_sums").is_none(), "{view}");
+    for who in [&ads, &token] {
+        let (_, page) = h.get("/api/admin/m/utm/links", who).await;
+        assert_eq!(link_ids(&page).len(), 2, "{page}");
+        for row in page["links"].as_array().unwrap() {
+            assert!(row["stats"].get("revenue").is_none(), "{page}");
+            assert!(row["link"].get("budget").is_none(), "{page}");
+        }
+    }
+    let (status, view) = h
+        .write(
+            Method::PUT,
+            &path,
+            &owner,
+            json!({ "permissions": ["utm", "settings"], "utm_links": [first] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert!(view.get("utm_sums").is_none(), "{view}");
+    let (status, view) = h.write(Method::PUT, &path, &owner, sums).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    let (status, view) = h
+        .write(
+            Method::POST,
+            &format!("/api/admin/admins/{id}/role"),
+            &owner,
+            json!({ "role": "support" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert!(view.get("utm_sums").is_none(), "{view}");
+    let stored: (String, Option<Vec<i64>>, bool) = {
+        let mut conn = h.services().store().conn().await.unwrap();
+        sqlx::query_as("SELECT role, utm_links, utm_sums FROM admins WHERE id = $1")
+            .bind(id)
+            .fetch_one(conn.conn())
+            .await
+            .unwrap()
+    };
+    assert_eq!(stored, ("support".to_string(), None, false));
+    for (body, message) in [
+        (
+            json!({ "email": "a@example.com", "role": "support", "utm_sums": true }),
+            "Разделы отмечаются только для роли «Выборочный доступ»",
+        ),
+        (
+            json!({ "email": "a@example.com", "role": "custom", "permissions": ["utm"], "utm_sums": true }),
+            "Суммы открываются только вместе с выбранными ссылками",
+        ),
+    ] {
+        let (status, reply) = h
+            .write(Method::POST, "/api/admin/admins", &owner, body.clone())
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}: {reply}");
+        assert_eq!(reply["error"]["message"], message, "{reply}");
+    }
+    let (status, made) = h
+        .write(
+            Method::POST,
+            "/api/admin/admins",
+            &owner,
+            json!({ "email": "b@example.com", "role": "custom", "permissions": ["utm"], "utm_links": [first], "utm_sums": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    assert_eq!(made["admin"]["utm_sums"], true, "{made}");
+}
+
+#[tokio::test]
+async fn база_до_галочки_сумм_обновляется_без_изменения_прав() {
+    let Some(db) = sn_store::testing::empty_test_store().await else {
+        return;
+    };
+    let before = sqlx::migrate::Migrator {
+        migrations: Cow::Owned(
+            sn_store::MIGRATOR
+                .iter()
+                .filter(|m| m.version < 1110)
+                .cloned()
+                .collect(),
+        ),
+        ignore_missing: false,
+        locking: true,
+        no_tx: false,
+    };
+    before.run(db.store.pool()).await.unwrap();
+    let mut links = Vec::new();
+    for (title, source, campaign, budget) in [
+        ("Зима", "tiktok", "winter", Some(100_000_i64)),
+        ("Весна", "vk", "spring", None),
+    ] {
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO utm_links (title, source, campaign, budget_minor, budget_currency) \
+             VALUES ($1, $2, $3, $4, CASE WHEN $4 IS NULL THEN NULL ELSE 'USD' END) RETURNING id",
+        )
+        .bind(title)
+        .bind(source)
+        .bind(campaign)
+        .bind(budget)
+        .fetch_one(db.store.pool())
+        .await
+        .unwrap();
+        links.push(id);
+    }
+    let hash = sn_services::auth::hash_password(PASSWORD).unwrap();
+    let admins: [OldAdmin<'_>; 4] = [
+        ("owner@example.com", "owner", &[], None),
+        (
+            "ads@example.com",
+            "custom",
+            &["utm", "settings"],
+            Some(vec![links[0]]),
+        ),
+        (
+            "rich@example.com",
+            "custom",
+            &["utm", "money"],
+            Some(vec![links[0]]),
+        ),
+        (
+            "helper@example.com",
+            "support",
+            &["marketing", "money"],
+            None,
+        ),
+    ];
+    let mut ids = Vec::new();
+    for (email, role, permissions, utm_links) in &admins {
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO admins (email, password_hash, role, permissions, utm_links) \
+             VALUES ($1, $2, $3, $4, $5) RETURNING id",
+        )
+        .bind(email)
+        .bind(&hash)
+        .bind(role)
+        .bind(permissions)
+        .bind(utm_links)
+        .fetch_one(db.store.pool())
+        .await
+        .unwrap();
+        ids.push(id);
+    }
+    let keys: [(i64, &[&str]); 3] = [
+        (ids[1], &["utm"]),
+        (ids[2], &["utm", "money"]),
+        (ids[3], &["marketing"]),
+    ];
+    let mut tokens = Vec::new();
+    for (n, (owner, permissions)) in keys.into_iter().enumerate() {
+        let token = format!("snk_{n:048}");
+        sqlx::query(
+            "INSERT INTO api_keys (name, token_prefix, token_hash, permissions, created_by) \
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(format!("Ключ {n}"))
+        .bind(&token[..12])
+        .bind(sn_services::auth::token_hash(&token))
+        .bind(permissions)
+        .bind(owner)
+        .execute(db.store.pool())
+        .await
+        .unwrap();
+        tokens.push(token);
+    }
+    let admins_before: Vec<AdminRow> =
+        sqlx::query_as("SELECT id, role, permissions, utm_links FROM admins ORDER BY id")
+            .fetch_all(db.store.pool())
+            .await
+            .unwrap();
+    let keys_before: Vec<(i64, Vec<String>)> =
+        sqlx::query_as("SELECT id, permissions FROM api_keys ORDER BY id")
+            .fetch_all(db.store.pool())
+            .await
+            .unwrap();
+    db.store.migrate().await.unwrap();
+    db.store.migrate().await.unwrap();
+    let admins_after: Vec<AdminWithSums> =
+        sqlx::query_as("SELECT id, role, permissions, utm_links, utm_sums FROM admins ORDER BY id")
+            .fetch_all(db.store.pool())
+            .await
+            .unwrap();
+    let keys_after: Vec<(i64, Vec<String>)> =
+        sqlx::query_as("SELECT id, permissions FROM api_keys ORDER BY id")
+            .fetch_all(db.store.pool())
+            .await
+            .unwrap();
+    assert_eq!(
+        admins_after,
+        admins_before
+            .into_iter()
+            .map(|(id, role, permissions, utm_links)| (id, role, permissions, utm_links, false))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(keys_after, keys_before);
+    {
+        let mut tx = db.store.pool().begin().await.unwrap();
+        let old_columns = "id, email, password_hash, role, permissions, totp_secret, totp_nonce, totp_last_step, \
+                           telegram_ids, must_change_password, disabled_at, created_at, utm_links";
+        let added = sqlx::query(&format!(
+            "INSERT INTO admins (email, password_hash, role, must_change_password) \
+             VALUES ($1, $2, $3, $4) RETURNING {old_columns}"
+        ))
+        .bind("old@example.com")
+        .bind(&hash)
+        .bind("custom")
+        .bind(true)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        let added: i64 = sqlx::Row::get(&added, "id");
+        sqlx::query("UPDATE admins SET role = $2, permissions = $3, utm_links = $4 WHERE id = $1")
+            .bind(added)
+            .bind("custom")
+            .bind(vec!["utm"])
+            .bind(vec![links[1]])
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE admins SET role = $2, permissions = $3, \
+             utm_links = CASE WHEN $2 = 'custom' THEN utm_links END WHERE id = $1",
+        )
+        .bind(ids[1])
+        .bind("custom")
+        .bind(vec!["utm", "settings"])
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        let rows = sqlx::query(&format!("SELECT {old_columns} FROM admins ORDER BY id"))
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 5);
+        let owner: Option<(i64, String)> = sqlx::query_as(
+            "SELECT a.id AS admin_id, a.role FROM api_keys k JOIN admins a ON a.id = k.created_by \
+             WHERE k.token_hash = $1 AND k.revoked_at IS NULL",
+        )
+        .bind(sn_services::auth::token_hash(&tokens[0]))
+        .fetch_optional(&mut *tx)
+        .await
+        .unwrap();
+        assert_eq!(owner, Some((ids[1], "custom".to_string())));
+        let sums: Vec<bool> = sqlx::query_scalar("SELECT utm_sums FROM admins ORDER BY id")
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+        assert_eq!(sums, [false; 5]);
+        tx.rollback().await.unwrap();
+    }
+    let h = access_http_on(db).await;
+    let owner = h.login("owner@example.com").await;
+    enable(&h, &owner, &["utm"]).await;
+    let ads = h.login("ads@example.com").await;
+    let rich = h.login("rich@example.com").await;
+    let helper = h.login("helper@example.com").await;
+    let (status, me) = h.get("/api/admin/me", &ads).await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    assert_eq!(me["admin"]["utm_links"], json!([links[0]]), "{me}");
+    assert!(me["admin"].get("utm_sums").is_none(), "{me}");
+    for (who, sums) in [
+        (&ads, false),
+        (&tokens[0], false),
+        (&rich, true),
+        (&tokens[1], true),
+    ] {
+        let (status, page) = h.get("/api/admin/m/utm/links", who).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(link_ids(&page), [links[0]], "{page}");
+        let row = &page["links"][0];
+        assert_eq!(row["stats"].get("revenue").is_some(), sums, "{page}");
+        assert_eq!(row["link"].get("budget").is_some(), sums, "{page}");
+        let (status, _) = h.get("/api/admin/m/utm/report", who).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+    for (who, sums) in [(&owner, true), (&helper, true), (&tokens[2], false)] {
+        let (status, page) = h.get("/api/admin/m/utm/links", who).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(link_ids(&page).len(), 2, "{page}");
+        assert_eq!(
+            page["links"][0]["stats"].get("revenue").is_some(),
+            sums,
+            "{page}"
+        );
+        let (status, _) = h.get("/api/admin/m/utm/report", who).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let (status, list) = h.get("/api/admin/admins", &owner).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    for admin in list.as_array().unwrap() {
+        assert!(admin.get("utm_sums").is_none(), "{admin}");
     }
 }

@@ -355,6 +355,12 @@
   font-size: 12px;
 }
 
+.acc-sums {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
 .acc-acts {
   display: flex;
   flex-wrap: wrap;

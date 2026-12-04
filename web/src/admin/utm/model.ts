@@ -131,7 +131,7 @@ export function links(page: LinksPage | null, d: Draft): Built[] {
       url: bot && p ? `https://t.me/${bot}?startapp=${p}` : null,
       hint: 'Откроется, если в BotFather у бота включено главное мини-приложение',
     },
-    { name: 'Сайт', url: siteLink(page?.site ?? null, d), hint: page?.site ? undefined : 'Адрес сайта не указан в настройках' },
+    { name: 'Сайт', url: siteLink(page?.site ?? null, d), hint: page?.site ? undefined : 'Не задан адрес сервиса («Настройки → Общие»). Задайте домен на сервере командой stealthnet domain' },
   ];
 }
 

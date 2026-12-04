@@ -15,6 +15,7 @@ fn principal(admin_id: AdminId, role: AdminRole) -> AdminPrincipal {
         session_id: 1,
         api_key: None,
         utm_links: None,
+        utm_sums: false,
     }
 }
 

@@ -2,7 +2,7 @@ use crate::crypto::SealedSecret;
 use crate::error::{StoreError, StoreResult};
 use crate::repo::sessions::AdminLoginMethod;
 use chrono::{DateTime, Utc};
-use sn_domain::access::{AdminRole, Permission};
+use sn_domain::access::{AdminRole, Permission, utm_sums_apply};
 use sn_domain::ids::AdminId;
 use sqlx::PgConnection;
 use std::collections::HashMap;
@@ -21,6 +21,7 @@ pub struct AdminRecord {
     pub disabled_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub utm_links: Option<Vec<i64>>,
+    pub utm_sums: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,10 +47,11 @@ struct AdminRow {
     disabled_at: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
     utm_links: Option<Vec<i64>>,
+    utm_sums: bool,
 }
 
 const COLUMNS: &str = "id, email, password_hash, role, permissions, totp_secret, totp_nonce, totp_last_step, \
-                       telegram_ids, must_change_password, disabled_at, created_at, utm_links";
+                       telegram_ids, must_change_password, disabled_at, created_at, utm_links, utm_sums";
 
 impl TryFrom<AdminRow> for AdminRecord {
     type Error = StoreError;
@@ -64,11 +66,12 @@ impl TryFrom<AdminRow> for AdminRecord {
             (Some(nonce), Some(ciphertext)) => Some(SealedSecret { nonce, ciphertext }),
             _ => None,
         };
+        let role = AdminRole::parse(&row.role)?;
         Ok(AdminRecord {
             id: AdminId(row.id),
             email: row.email,
             password_hash: row.password_hash,
-            role: AdminRole::parse(&row.role)?,
+            role,
             permissions,
             totp,
             totp_last_step: row.totp_last_step,
@@ -76,6 +79,7 @@ impl TryFrom<AdminRow> for AdminRecord {
             must_change_password: row.must_change_password,
             disabled_at: row.disabled_at,
             created_at: row.created_at,
+            utm_sums: utm_sums_apply(role, row.utm_links.as_deref(), row.utm_sums),
             utm_links: row.utm_links,
         })
     }
@@ -209,7 +213,8 @@ impl<'c> AdminsRepo<'c> {
         let permissions: Vec<&str> = permissions.iter().map(|p| p.as_str()).collect();
         sqlx::query(
             "UPDATE admins SET role = $2, permissions = $3, \
-             utm_links = CASE WHEN $2 = 'custom' THEN utm_links END WHERE id = $1",
+             utm_links = CASE WHEN $2 = 'custom' THEN utm_links END, \
+             utm_sums = CASE WHEN $2 = 'custom' THEN utm_sums ELSE false END WHERE id = $1",
         )
         .bind(id.0)
         .bind(role.as_str())
@@ -225,15 +230,17 @@ impl<'c> AdminsRepo<'c> {
         role: AdminRole,
         permissions: &[Permission],
         utm_links: Option<&[i64]>,
+        utm_sums: bool,
     ) -> StoreResult<()> {
         let permissions: Vec<&str> = permissions.iter().map(|p| p.as_str()).collect();
         let done = sqlx::query(
-            "UPDATE admins SET role = $2, permissions = $3, utm_links = $4 WHERE id = $1",
+            "UPDATE admins SET role = $2, permissions = $3, utm_links = $4, utm_sums = $5 WHERE id = $1",
         )
         .bind(id.0)
         .bind(role.as_str())
         .bind(&permissions)
         .bind(utm_links)
+        .bind(utm_sums_apply(role, utm_links, utm_sums))
         .execute(&mut *self.conn)
         .await?;
         if done.rows_affected() == 0 {

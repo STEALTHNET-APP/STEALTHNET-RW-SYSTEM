@@ -120,6 +120,10 @@ impl Admin {
         self.0.can(Permission::Money)
     }
 
+    pub fn sees_utm_sums(&self) -> bool {
+        self.0.sees_utm_sums()
+    }
+
     pub fn utm_links(&self) -> Option<&[i64]> {
         self.0.utm_links.as_deref()
     }

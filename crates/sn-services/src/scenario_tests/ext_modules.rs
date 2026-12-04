@@ -20,6 +20,7 @@ fn session(admin_id: AdminId, role: AdminRole, extra: &[Permission]) -> AdminPri
         session_id: 1,
         api_key: None,
         utm_links: None,
+        utm_sums: false,
     }
 }
 
@@ -239,6 +240,7 @@ async fn права_модуля_не_шире_прав_установившег
                 role: AdminRole::Support,
                 permissions: Vec::new(),
                 utm_links: None,
+                utm_sums: false,
             },
         )
         .await
@@ -1029,6 +1031,7 @@ async fn события_не_уходят_модулю_без_действующ
                 role: AdminRole::Support,
                 permissions: Vec::new(),
                 utm_links: None,
+                utm_sums: false,
             },
         )
         .await

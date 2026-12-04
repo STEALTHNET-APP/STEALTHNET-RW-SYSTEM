@@ -1,0 +1,1 @@
+ALTER TABLE admins ADD COLUMN IF NOT EXISTS utm_sums boolean NOT NULL DEFAULT false;

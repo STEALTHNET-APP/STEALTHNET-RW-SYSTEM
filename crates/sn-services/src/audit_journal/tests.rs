@@ -827,6 +827,23 @@ fn было_и_стало_собираются_из_подробностей() {
         ]
     );
     assert!(rest.is_empty());
+    let (changes, rest) = changes_of(
+        &Names::default(),
+        "admin.access_changed",
+        &json!({
+            "from": { "role": "custom", "permissions": ["utm"], "utm_links": [12], "utm_sums": false },
+            "to": { "role": "custom", "permissions": ["utm"], "utm_links": [12], "utm_sums": true },
+        }),
+    );
+    assert_eq!(
+        changes,
+        vec![ChangeView {
+            label: "Суммы по выбранным ссылкам".into(),
+            before: "нет".into(),
+            after: "да".into()
+        }]
+    );
+    assert!(rest.is_empty());
     let (changes, _) = changes_of(
         &Names::default(),
         "client.email_set",

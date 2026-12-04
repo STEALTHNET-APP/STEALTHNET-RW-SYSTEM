@@ -235,19 +235,23 @@ pub async fn by_tags(db: &mut impl Db, utm: &Utm) -> StoreResult<Option<UtmLink>
     Ok(found.map(UtmLink::from))
 }
 
+fn clean_text(value: &str) -> Option<String> {
+    Some(
+        value
+            .trim()
+            .trim_start_matches('@')
+            .trim_end_matches('/')
+            .to_string(),
+    )
+    .filter(|v| !v.is_empty())
+}
+
 async fn setting_text(db: &mut impl Db, key: &str) -> StoreResult<Option<String>> {
     Ok(db
         .settings()
         .get(key)
         .await?
-        .and_then(|v| v.as_str().map(str::to_string))
-        .map(|v| {
-            v.trim()
-                .trim_start_matches('@')
-                .trim_end_matches('/')
-                .to_string()
-        })
-        .filter(|v| !v.is_empty()))
+        .and_then(|v| v.as_str().and_then(clean_text)))
 }
 
 fn merge(rows: &mut [LinkRow], found: Vec<SourceStat>) -> Vec<SourceStat> {
@@ -286,7 +290,15 @@ pub async fn page_for(
             links.retain(|link| ids.contains(&link.id));
         }
         let bot = setting_text(&mut conn, keys::BOT_USERNAME).await?;
-        let site = setting_text(&mut conn, keys::PUBLIC_URL).await?;
+        let site = match setting_text(&mut conn, keys::PUBLIC_URL).await? {
+            Some(site) => Some(site),
+            None => ctx
+                .core
+                .core_settings()
+                .public_url
+                .as_deref()
+                .and_then(clean_text),
+        };
         (currency, offset, links, bot, site)
     };
     let today = local_day(now, offset);
@@ -401,9 +413,9 @@ pub async fn links_route(
         let mut conn = ctx.store.conn().await?;
         crate::catalog::db_now(&mut conn).await?
     };
-    let mut value =
-        json_value(&page_for(&ctx, &q, now, admin.sees_money(), admin.utm_links()).await?)?;
-    if !admin.sees_money() {
+    let sums = admin.sees_utm_sums();
+    let mut value = json_value(&page_for(&ctx, &q, now, sums, admin.utm_links()).await?)?;
+    if !sums {
         if let Some(links) = value.get_mut("links").and_then(|l| l.as_array_mut()) {
             for link in links {
                 drop_fields(link.get_mut("stats"), &MONEY_FIELDS);

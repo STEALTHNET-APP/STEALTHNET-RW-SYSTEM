@@ -275,6 +275,7 @@ impl<'a> ApiKeysOps<'a> {
             session_id: 0,
             api_key: Some(owner.key_id),
             utm_links: owner.utm_links,
+            utm_sums: owner.utm_sums,
         })
     }
 }

@@ -432,6 +432,7 @@ impl ExtModulesOps<'_> {
             session_id: claims.session,
             api_key: None,
             utm_links: admin.utm_links.clone(),
+            utm_sums: admin.utm_sums,
         };
         if !principal.can(needs) {
             return Ok(None);

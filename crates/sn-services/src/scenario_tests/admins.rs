@@ -18,6 +18,7 @@ async fn add(
                 role,
                 permissions: Vec::new(),
                 utm_links: None,
+                utm_sums: false,
             },
         )
         .await
@@ -50,6 +51,7 @@ async fn владелец_добавляет_администратора_с_в�
                     role: AdminRole::Admin,
                     permissions: Vec::new(),
                     utm_links: None,
+                    utm_sums: false,
                 },
             )
             .await
@@ -65,6 +67,7 @@ async fn владелец_добавляет_администратора_с_в�
                     role: AdminRole::Admin,
                     permissions: Vec::new(),
                     utm_links: None,
+                    utm_sums: false,
                 },
             )
             .await

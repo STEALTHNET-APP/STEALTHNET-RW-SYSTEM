@@ -38,6 +38,7 @@ pub fn principal(
         session_id: 1,
         api_key,
         utm_links: None,
+        utm_sums: false,
     }
 }
 

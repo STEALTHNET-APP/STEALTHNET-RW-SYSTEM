@@ -731,6 +731,7 @@ async fn суммы_подарков_видны_только_с_правом_д�
             session_id: 1,
             api_key,
             utm_links: None,
+            utm_sums: false,
         };
         let router = router.clone();
         async move {

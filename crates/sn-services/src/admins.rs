@@ -35,6 +35,8 @@ pub struct AdminView {
     pub permissions: Option<Vec<Permission>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub utm_links: Option<Vec<i64>>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub utm_sums: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -51,6 +53,8 @@ pub struct NewAdminRequest {
     pub permissions: Vec<Permission>,
     #[serde(default)]
     pub utm_links: Option<Vec<i64>>,
+    #[serde(default)]
+    pub utm_sums: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -58,6 +62,8 @@ pub struct AccessRequest {
     pub permissions: Vec<Permission>,
     #[serde(default)]
     pub utm_links: Option<Vec<i64>>,
+    #[serde(default)]
+    pub utm_sums: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
@@ -126,6 +132,7 @@ fn view(admin: AdminRecord, logins: &LastLogins) -> AdminView {
         bot_management: is_allowed(admin.role, &admin.permissions, Permission::BotManagement),
         permissions: (admin.role == AdminRole::Custom).then(|| admin.permissions.clone()),
         utm_links: admin.utm_links,
+        utm_sums: admin.utm_sums,
     }
 }
 
@@ -133,11 +140,18 @@ fn access_rejected(message: &str) -> ServiceError {
     ServiceError::rejected("admins.access", message)
 }
 
+struct CleanAccess {
+    permissions: Vec<Permission>,
+    links: Option<Vec<i64>>,
+    sums: bool,
+}
+
 async fn clean_access(
     db: &mut impl Db,
     permissions: &[Permission],
     utm_links: Option<&[i64]>,
-) -> ServiceResult<(Vec<Permission>, Option<Vec<i64>>)> {
+    utm_sums: bool,
+) -> ServiceResult<CleanAccess> {
     let mut permissions = permissions.to_vec();
     if permissions.contains(&Permission::Marketing) {
         permissions.retain(|p| *p != Permission::Marketing);
@@ -154,7 +168,16 @@ async fn clean_access(
         ));
     }
     let Some(links) = utm_links else {
-        return Ok((permissions, None));
+        if utm_sums {
+            return Err(access_rejected(
+                "Суммы открываются только вместе с выбранными ссылками",
+            ));
+        }
+        return Ok(CleanAccess {
+            permissions,
+            links: None,
+            sums: false,
+        });
     };
     if !holds(&permissions, Permission::Utm) {
         return Err(access_rejected(
@@ -177,19 +200,28 @@ async fn clean_access(
     if usize::try_from(known).ok() != Some(links.len()) {
         return Err(access_rejected("Такой ссылки нет: обновите страницу"));
     }
-    Ok((permissions, Some(links)))
+    Ok(CleanAccess {
+        permissions,
+        links: Some(links),
+        sums: utm_sums,
+    })
 }
 
 fn access_of(
     role: AdminRole,
     permissions: &[Permission],
     utm_links: Option<&[i64]>,
+    utm_sums: Option<bool>,
 ) -> serde_json::Value {
-    serde_json::json!({
+    let mut access = serde_json::json!({
         "role": role.as_str(),
         "permissions": permissions.iter().map(|p| p.as_str()).collect::<Vec<_>>(),
         "utm_links": utm_links,
-    })
+    });
+    if let Some(sums) = utm_sums {
+        access["utm_sums"] = serde_json::Value::Bool(sums);
+    }
+    access
 }
 
 fn not_self(actor: AdminId, id: AdminId, message: &str) -> ServiceResult<()> {
@@ -258,7 +290,7 @@ impl<'a> AdminsOps<'a> {
     ) -> ServiceResult<IssuedPassword> {
         let email = clean_email(&request.email)?;
         if request.role != AdminRole::Custom
-            && (!request.permissions.is_empty() || request.utm_links.is_some())
+            && (!request.permissions.is_empty() || request.utm_links.is_some() || request.utm_sums)
         {
             return Err(access_rejected(
                 "Разделы отмечаются только для роли «Выборочный доступ»",
@@ -276,7 +308,15 @@ impl<'a> AdminsOps<'a> {
             if Self::actor_role(&mut tx, actor).await? != AdminRole::Owner {
                 return Err(owners_only());
             }
-            Some(clean_access(&mut tx, &request.permissions, request.utm_links.as_deref()).await?)
+            Some(
+                clean_access(
+                    &mut tx,
+                    &request.permissions,
+                    request.utm_links.as_deref(),
+                    request.utm_sums,
+                )
+                .await?,
+            )
         } else {
             None
         };
@@ -296,12 +336,23 @@ impl<'a> AdminsOps<'a> {
             })
             .await?;
         let details = match &access {
-            Some((permissions, links)) => {
+            Some(access) => {
                 tx.admins()
-                    .set_access(admin.id, AdminRole::Custom, permissions, links.as_deref())
+                    .set_access(
+                        admin.id,
+                        AdminRole::Custom,
+                        &access.permissions,
+                        access.links.as_deref(),
+                        access.sums,
+                    )
                     .await?;
                 admin = tx.admins().get(admin.id).await?;
-                access_of(AdminRole::Custom, permissions, links.as_deref())
+                access_of(
+                    AdminRole::Custom,
+                    &access.permissions,
+                    access.links.as_deref(),
+                    access.sums.then_some(true),
+                )
             }
             None => serde_json::json!({ "role": admin.role.as_str() }),
         };
@@ -337,7 +388,7 @@ impl<'a> AdminsOps<'a> {
                 return Err(last_owner());
             }
             if admin.role == AdminRole::Custom {
-                tx.admins().set_access(id, role, &[], None).await?;
+                tx.admins().set_access(id, role, &[], None, false).await?;
             } else {
                 tx.admins().set_role(id, role, &admin.permissions).await?;
             }
@@ -370,16 +421,30 @@ impl<'a> AdminsOps<'a> {
         if admin.role == AdminRole::Owner && admin.disabled_at.is_none() && owners <= 1 {
             return Err(last_owner());
         }
-        let (permissions, links) =
-            clean_access(&mut tx, &request.permissions, request.utm_links.as_deref()).await?;
+        let access = clean_access(
+            &mut tx,
+            &request.permissions,
+            request.utm_links.as_deref(),
+            request.utm_sums,
+        )
+        .await?;
         let mut before = admin.permissions.clone();
         before.sort();
         before.dedup();
-        let unchanged =
-            admin.role == AdminRole::Custom && before == permissions && admin.utm_links == links;
+        let unchanged = admin.role == AdminRole::Custom
+            && before == access.permissions
+            && admin.utm_links == access.links
+            && admin.utm_sums == access.sums;
         if !unchanged {
+            let with_sums = admin.utm_sums || access.sums;
             tx.admins()
-                .set_access(id, AdminRole::Custom, &permissions, links.as_deref())
+                .set_access(
+                    id,
+                    AdminRole::Custom,
+                    &access.permissions,
+                    access.links.as_deref(),
+                    access.sums,
+                )
                 .await?;
             tx.audit()
                 .record(&Actor::Admin(actor).audit(
@@ -387,8 +452,18 @@ impl<'a> AdminsOps<'a> {
                     "admin",
                     Some(id.0),
                     serde_json::json!({
-                        "from": access_of(admin.role, &admin.permissions, admin.utm_links.as_deref()),
-                        "to": access_of(AdminRole::Custom, &permissions, links.as_deref()),
+                        "from": access_of(
+                            admin.role,
+                            &admin.permissions,
+                            admin.utm_links.as_deref(),
+                            with_sums.then_some(admin.utm_sums),
+                        ),
+                        "to": access_of(
+                            AdminRole::Custom,
+                            &access.permissions,
+                            access.links.as_deref(),
+                            with_sums.then_some(access.sums),
+                        ),
                     }),
                 ))
                 .await?;

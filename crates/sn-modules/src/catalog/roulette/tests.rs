@@ -546,6 +546,7 @@ async fn рулетка_настраивается_и_крутится_чере�
         session_id: 1,
         api_key: None,
         utm_links: None,
+        utm_sums: false,
     };
     let admin_router = registry.admin_router(ctx.clone());
     let saved = admin_router

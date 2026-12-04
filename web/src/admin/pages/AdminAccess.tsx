@@ -2,7 +2,7 @@ import type { Permission } from '../../lib/types';
 
 export type UtmLinkBrief = { id: number; title: string; source: string; medium: string | null; campaign: string | null };
 
-export type Access = { permissions: Permission[]; utm_links: number[] | null };
+export type Access = { permissions: Permission[]; utm_links: number[] | null; utm_sums: boolean };
 
 export const ACCESS_GROUPS: Array<{ title: string; items: Array<[Permission, string]> }> = [
   {
@@ -65,7 +65,7 @@ export function toggled(access: Access, permission: Permission): Access {
     permissions = permissions.filter((p) => !NEEDS_READ.includes(p));
   }
   const utm_links = permissions.includes('utm') ? access.utm_links : null;
-  return { permissions, utm_links };
+  return { permissions, utm_links, utm_sums: utm_links !== null && access.utm_sums };
 }
 
 function tagsOf(link: UtmLinkBrief): string {
@@ -92,7 +92,7 @@ export function accessSummary(access: Access): string {
     }
     if (group.title === 'Маркетинг' || group.title === 'Система' || group.title === 'Тарифы и серверы') {
       for (const [p, label] of on) {
-        names.push(p === 'utm' && access.utm_links ? `${label} (${count(access.utm_links.length, 'ссылка', 'ссылки', 'ссылок')})` : label);
+        names.push(p === 'utm' && access.utm_links ? `${label} (${count(access.utm_links.length, 'ссылка', 'ссылки', 'ссылок')}${access.utm_sums ? ', с суммами' : ''})` : label);
       }
     } else {
       names.push(`${group.title}: ${on.map(([, label]) => label.toLowerCase()).join(', ')}`);
@@ -141,7 +141,7 @@ export function AccessEditor({ value, onChange, links, disabled, idPrefix }: Edi
                     type="radio"
                     name={`${idPrefix}-utm`}
                     checked={!only}
-                    onChange={() => onChange({ ...value, utm_links: null })}
+                    onChange={() => onChange({ ...value, utm_links: null, utm_sums: false })}
                     disabled={disabled}
                   />
                   <span>Все ссылки, можно создавать и менять</span>
@@ -168,7 +168,13 @@ export function AccessEditor({ value, onChange, links, disabled, idPrefix }: Edi
                         </span>
                       </label>
                     ))}
-                    <span className="cap">Создавать и менять ссылки нельзя. Выручка видна только с правом «Деньги», список клиентов — с правом «Клиенты: просмотр».</span>
+                    <label className="key-grant acc-sums">
+                      <input type="checkbox" checked={value.utm_sums} onChange={() => onChange({ ...value, utm_sums: !value.utm_sums })} disabled={disabled} />
+                      <span>
+                        Суммы по выбранным ссылкам <span className="muted">выручка, бюджет и окупаемость без доступа к платежам</span>
+                      </span>
+                    </label>
+                    <span className="cap">Создавать и менять ссылки нельзя. Список клиентов — с правом «Клиенты: просмотр».</span>
                   </span>
                 ) : null}
               </span>

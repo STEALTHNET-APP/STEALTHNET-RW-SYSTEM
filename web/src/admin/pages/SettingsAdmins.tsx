@@ -27,6 +27,7 @@ type AdminItem = {
   bot_management: boolean;
   permissions?: Permission[];
   utm_links?: number[] | null;
+  utm_sums?: boolean;
 };
 
 type Issued = { admin: AdminItem; password: string };
@@ -35,10 +36,10 @@ type Ask = { id: number; kind: 'disable' | 'password' | 'totp' };
 
 const ROLES: AdminRole[] = ['owner', 'admin', 'support', 'read_only', 'custom'];
 
-const NO_ACCESS: Access = { permissions: [], utm_links: null };
+const NO_ACCESS: Access = { permissions: [], utm_links: null, utm_sums: false };
 
 function accessOf(item: AdminItem): Access {
-  return { permissions: item.permissions ?? [], utm_links: item.utm_links ?? null };
+  return { permissions: item.permissions ?? [], utm_links: item.utm_links ?? null, utm_sums: item.utm_sums === true };
 }
 
 const ROLE_NOTE: Record<AdminRole, string> = {

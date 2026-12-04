@@ -1086,6 +1086,7 @@ fn admin_as(
         session_id: 1,
         api_key: None,
         utm_links: None,
+        utm_sums: false,
     }
 }
 

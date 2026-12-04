@@ -83,7 +83,7 @@ export type ModuleMenuItem = {
 export type ExtMenuPage = { id: string; title: string };
 
 export type Me = {
-  admin: { admin_id: number; role: AdminRole; permissions: Permission[]; session_id: number; utm_links?: number[] | null };
+  admin: { admin_id: number; role: AdminRole; permissions: Permission[]; session_id: number; utm_links?: number[] | null; utm_sums?: boolean };
   email: string | null;
   must_change_password?: boolean;
   permissions: Permission[];
