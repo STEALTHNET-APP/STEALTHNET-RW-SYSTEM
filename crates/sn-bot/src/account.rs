@@ -279,11 +279,17 @@ pub async fn subscription(
         }
         (None, None) => {}
     }
+    let many = {
+        let mut conn = services.store().conn().await?;
+        let all = conn.subscriptions().by_client(client.id).await?;
+        all.iter().filter(|s| s.ended_at.is_none()).count() > 1
+    };
     let facts = SubscriptionFacts {
         link: connect.is_some(),
         remna: sub.remna.is_some(),
         reissue: settings.client_access.self_reissue,
         renewal: renewal.is_some_and(|r| r.status == LinkStatus::Active),
+        many,
     };
     let present: Vec<(&str, Button)> = facts
         .keys()

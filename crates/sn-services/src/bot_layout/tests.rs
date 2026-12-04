@@ -42,6 +42,7 @@ fn update(screen: &str, layout: Option<Rows>) -> LayoutUpdate {
         hidden: BTreeMap::new(),
         menu_mode: None,
         links: None,
+        show: BTreeMap::new(),
     }
 }
 
@@ -215,6 +216,7 @@ async fn кнопку_можно_скрыть_и_вернуть_из_раскл�
         hidden: BTreeMap::from([("menu.btn.support".to_string(), true)]),
         menu_mode: None,
         links: None,
+        show: BTreeMap::new(),
     };
     let view = ops.update(&hide, admin).await.unwrap();
     let support = screen(&view, Screen::Menu)
@@ -236,6 +238,7 @@ async fn кнопку_можно_скрыть_и_вернуть_из_раскл�
         hidden: BTreeMap::from([("menu.btn.support".to_string(), false)]),
         menu_mode: None,
         links: None,
+        show: BTreeMap::new(),
     };
     ops.update(&show, admin).await.unwrap();
     assert!(
@@ -251,6 +254,7 @@ async fn кнопку_можно_скрыть_и_вернуть_из_раскл�
         hidden: BTreeMap::from([("sub.btn.extend".to_string(), true)]),
         menu_mode: None,
         links: None,
+        show: BTreeMap::new(),
     };
     assert_eq!(
         ops.update(&fixed, admin).await.unwrap_err().code(),
@@ -682,6 +686,7 @@ fn own(key: &str, screen: Screen, text: &str, url: &str) -> LinkButton {
         url: url.into(),
         style: None,
         hidden: false,
+        show: sn_domain::bot_layout::Audience::All,
     }
 }
 
@@ -860,5 +865,220 @@ async fn тексты_и_кнопки_не_стирают_свои_кнопки(
         .await
         .unwrap();
     assert_eq!(services.bot_content().content.config().links, vec![site]);
+    db.cleanup().await;
+}
+
+fn show(pairs: &[(&str, Audience)]) -> LayoutUpdate {
+    LayoutUpdate {
+        show: pairs
+            .iter()
+            .map(|(key, audience)| (key.to_string(), *audience))
+            .collect(),
+        ..LayoutUpdate::default()
+    }
+}
+
+fn slot<'v>(view: &'v LayoutView, key: Screen, slot: &str) -> &'v SlotView {
+    screen(view, key)
+        .slots
+        .iter()
+        .find(|s| s.key == slot)
+        .unwrap()
+}
+
+#[tokio::test]
+async fn кому_показывать_кнопку_меню_сохраняется_и_пишется_в_журнал() {
+    let Some((db, services, admin)) = setup().await else {
+        return;
+    };
+    let ops = services.bot_layout();
+    let fresh = ops.view().await.unwrap();
+    assert!(
+        fresh
+            .screens
+            .iter()
+            .flat_map(|s| &s.slots)
+            .all(|s| s.show == Audience::All)
+    );
+    let support = slot(&fresh, Screen::Menu, "menu.btn.support");
+    for state in [ClientState::New, ClientState::Active, ClientState::Ended] {
+        assert!(support.visible(state), "{state:?}");
+    }
+
+    let view = ops
+        .update(
+            &show(&[
+                ("menu.btn.support", Audience::Unsubscribed),
+                ("menu.btn.balance", Audience::Subscribed),
+            ]),
+            admin,
+        )
+        .await
+        .unwrap();
+    let support = slot(&view, Screen::Menu, "menu.btn.support");
+    assert_eq!(support.show, Audience::Unsubscribed);
+    assert!(support.visible(ClientState::New));
+    assert!(!support.visible(ClientState::Active));
+    assert!(!support.visible(ClientState::Ended));
+    assert_eq!(
+        slot(&view, Screen::Menu, "menu.btn.balance").show,
+        Audience::Subscribed
+    );
+    let (action, details) = last_audit(&services).await;
+    assert_eq!(action, "settings.bot_layout");
+    assert_eq!(details["show_unsubscribed"], json!(["menu.btn.support"]));
+    assert_eq!(details["show_subscribed"], json!(["menu.btn.balance"]));
+    assert!(details.get("show_all").is_none(), "{details}");
+
+    let texts = crate::bot_content::ContentUpdate {
+        buttons: BTreeMap::from([(
+            "menu.btn.support".to_string(),
+            Some(sn_domain::bot_content::ButtonOverride {
+                text: Some("Помощь".into()),
+                ..Default::default()
+            }),
+        )]),
+        ..Default::default()
+    };
+    services
+        .bot_content_ops()
+        .update_content(&texts, admin)
+        .await
+        .unwrap();
+    let content = &services.bot_content().content;
+    assert_eq!(content.label("menu.btn.support", &[]), "Помощь");
+    assert_eq!(
+        content.audience(Screen::Menu, "menu.btn.support"),
+        Audience::Unsubscribed
+    );
+
+    let view = ops
+        .update(&show(&[("menu.btn.support", Audience::All)]), admin)
+        .await
+        .unwrap();
+    assert_eq!(
+        slot(&view, Screen::Menu, "menu.btn.support").show,
+        Audience::All
+    );
+    assert_eq!(
+        services.bot_content().content.config().show,
+        BTreeMap::from([("menu.btn.balance".to_string(), Audience::Subscribed)])
+    );
+    let (_, details) = last_audit(&services).await;
+    assert_eq!(details["show_all"], json!(["menu.btn.support"]));
+
+    ops.update(&show(&[("menu.btn.balance", Audience::Subscribed)]), admin)
+        .await
+        .unwrap();
+    let (_, details) = last_audit(&services).await;
+    assert_eq!(details["show_all"], json!(["menu.btn.support"]));
+
+    for key in [
+        "menu.btn.buy",
+        "menu.btn.subscription",
+        "menu.btn.trial",
+        "menu.btn.extend",
+        "sub.btn.all",
+        "sub.btn.extend",
+        "link.site",
+        "menu.btn.nope",
+    ] {
+        let err = ops
+            .update(&show(&[(key, Audience::Subscribed)]), admin)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), "bot_layout.invalid", "{key}");
+        assert!(
+            err.to_string()
+                .contains("нельзя выбрать, кому её показывать"),
+            "{err}"
+        );
+    }
+
+    let mut site = own("link.site", Screen::Menu, "Сайт", "https://vpn.example.com");
+    site.show = Audience::Unsubscribed;
+    let view = ops
+        .update(&with_links(vec![site], &[]), admin)
+        .await
+        .unwrap();
+    assert_eq!(
+        screen(&view, Screen::Menu).links[0].show,
+        Audience::Unsubscribed
+    );
+    assert_eq!(
+        services
+            .bot_content()
+            .content
+            .audience(Screen::Menu, "link.site"),
+        Audience::Unsubscribed
+    );
+    let mut help = own(
+        "link.help",
+        Screen::Subscription,
+        "Инструкция",
+        "https://vpn.example.com/help",
+    );
+    help.show = Audience::Subscribed;
+    let err = ops
+        .update(&with_links(vec![help], &[]), admin)
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("кому показывать, можно только в главном меню"),
+        "{err}"
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn все_подписки_видны_при_двух_подписках_и_скрываются() {
+    let Some((db, services, admin)) = setup().await else {
+        return;
+    };
+    let ops = services.bot_layout();
+    let view = ops.view().await.unwrap();
+    let all = slot(&view, Screen::Subscription, "sub.btn.all");
+    assert!(all.hideable);
+    assert!(!all.hidden);
+    assert_eq!(all.when, "Если у клиента две подписки или больше");
+    assert!(
+        all.off
+            .as_deref()
+            .is_some_and(|off| off.contains("Несколько подписок у клиента")),
+        "{:?}",
+        all.off
+    );
+
+    services
+        .settings_ops()
+        .update_multi_subscriptions(
+            &sn_domain::settings::MultiSubscriptions { enabled: true },
+            admin,
+        )
+        .await
+        .unwrap();
+    let view = ops.view().await.unwrap();
+    let all = slot(&view, Screen::Subscription, "sub.btn.all");
+    assert_eq!(all.off, None);
+    assert!(all.visible(ClientState::Active));
+
+    let hide = LayoutUpdate {
+        hidden: BTreeMap::from([("sub.btn.all".to_string(), true)]),
+        ..LayoutUpdate::default()
+    };
+    let view = ops.update(&hide, admin).await.unwrap();
+    let all = slot(&view, Screen::Subscription, "sub.btn.all");
+    assert!(all.hidden);
+    assert!(!all.visible(ClientState::Active));
+    assert!(
+        services
+            .bot_content()
+            .content
+            .button("sub.btn.all", &[])
+            .is_none()
+    );
+    let (_, details) = last_audit(&services).await;
+    assert_eq!(details["hidden"], json!(["sub.btn.all"]));
     db.cleanup().await;
 }

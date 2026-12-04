@@ -1333,6 +1333,11 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
                 .collect()
         })
         .chain(ui::links(c, LayoutScreen::Menu))
+        .filter(|(key, _)| {
+            c.content
+                .audience(LayoutScreen::Menu, key)
+                .admits(subscribed)
+        })
         .collect();
     let rows = if c.content.has_own_layout(LayoutScreen::Menu) {
         arrange(&c.content.layout(LayoutScreen::Menu), present)

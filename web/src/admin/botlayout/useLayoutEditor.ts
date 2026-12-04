@@ -9,6 +9,7 @@ import {
   removeKey,
   sameLinks,
   sameRows,
+  type Audience,
   type Draft,
   type LayoutView,
   type LinkButton,
@@ -41,6 +42,7 @@ export function useLayoutEditor() {
   const [view, setView] = useState<LayoutView | null>(null);
   const [drafts, setDrafts] = useState<Drafts | null>(null);
   const [hidden, setHidden] = useState<Record<string, boolean>>({});
+  const [shows, setShows] = useState<Record<string, Audience>>({});
   const [mode, setMode] = useState<MenuMode | null>(null);
   const [links, setLinks] = useState<LinkButton[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -52,6 +54,7 @@ export function useLayoutEditor() {
     setView(data);
     setDrafts(draftsOf(data));
     setHidden({});
+    setShows({});
     setMode(null);
     setLinks(linksOf(data));
   }, []);
@@ -91,6 +94,22 @@ export function useLayoutEditor() {
     return out;
   }, [view, hidden]);
 
+  const showChanges = useMemo(() => {
+    if (!view) {
+      return {} as Record<string, Audience>;
+    }
+    const out: Record<string, Audience> = {};
+    for (const screen of view.screens) {
+      for (const slot of screen.slots) {
+        const want = shows[slot.key];
+        if (want !== undefined && want !== slot.show) {
+          out[slot.key] = want;
+        }
+      }
+    }
+    return out;
+  }, [view, shows]);
+
   const changedScreens = useMemo(
     () => (view && drafts ? view.screens.filter((screen) => changedScreen(screen, drafts[screen.key])) : []),
     [view, drafts],
@@ -103,7 +122,10 @@ export function useLayoutEditor() {
   const linksChanged = !sameLinks(links, savedLinks);
 
   const unsaved =
-    changedScreens.length + Object.keys(hiddenChanges).length + (modeChanged ? 1 : 0) + linkChanges(savedLinks, links);
+    changedScreens.length +
+    new Set([...Object.keys(hiddenChanges), ...Object.keys(showChanges)]).size +
+    (modeChanged ? 1 : 0) +
+    linkChanges(savedLinks, links);
 
   const setRows = useCallback((key: ScreenKey, rows: Rows) => {
     setDrafts((current) => (current ? { ...current, [key]: { rows, custom: true } } : current));
@@ -130,6 +152,13 @@ export function useLayoutEditor() {
     [],
   );
 
+  const setShow = useCallback((key: string, value: Audience) => {
+    setShows((current) => ({ ...current, [key]: value }));
+    setStatus(null);
+  }, []);
+
+  const showOf = useCallback((key: string, fallback: Audience) => shows[key] ?? fallback, [shows]);
+
   const setMenuMode = useCallback((next: MenuMode) => {
     setMode(next);
     setStatus(null);
@@ -155,7 +184,7 @@ export function useLayoutEditor() {
     [drafts, links],
   );
 
-  const changeLink = useCallback((key: string, patch: Partial<Pick<LinkButton, 'text' | 'text_en' | 'url' | 'style' | 'hidden'>>) => {
+  const changeLink = useCallback((key: string, patch: Partial<Pick<LinkButton, 'text' | 'text_en' | 'url' | 'style' | 'hidden' | 'show'>>) => {
     setLinks((current) => current.map((link) => (link.key === key ? { ...link, ...patch } : link)));
     setStatus(null);
   }, []);
@@ -206,6 +235,7 @@ export function useLayoutEditor() {
       const body = {
         layouts,
         hidden: hiddenChanges,
+        ...(Object.keys(showChanges).length > 0 ? { show: showChanges } : {}),
         ...(modeChanged ? { menu_mode: menuMode } : {}),
         ...(linksChanged ? { links } : {}),
       };
@@ -217,7 +247,7 @@ export function useLayoutEditor() {
     } finally {
       setBusy(false);
     }
-  }, [view, drafts, unsaved, busy, changedScreens, hiddenChanges, modeChanged, menuMode, links, linksChanged, apply]);
+  }, [view, drafts, unsaved, busy, changedScreens, hiddenChanges, showChanges, modeChanged, menuMode, links, linksChanged, apply]);
 
   return {
     view,
@@ -236,6 +266,9 @@ export function useLayoutEditor() {
     toggleHidden,
     isHidden,
     hidden,
+    setShow,
+    showOf,
+    shows,
     addLink,
     changeLink,
     removeLink,

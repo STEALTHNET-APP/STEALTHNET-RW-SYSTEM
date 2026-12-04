@@ -7,8 +7,10 @@ import '../form.css';
 import { BotTabs } from '../pages/BotTabs';
 import { SettingsLayout } from '../pages/SettingsLayout';
 import {
+  admits,
   applyMove,
   arrange,
+  canChoose,
   dropTarget,
   gapTarget,
   keyboardFor,
@@ -24,8 +26,11 @@ import {
   placeText,
   project,
   sameRows,
+  SHOW_OPTIONS,
   spread,
   STATE_LABEL,
+  statesOf,
+  type Audience,
   type ClientState,
   type Draft,
   type Lang,
@@ -127,7 +132,24 @@ function LinkFields({ link, view, english, onChange }: { link: LinkButton; view:
   );
 }
 
-function hiddenWhy(slot: Slot, hidden: boolean, state: ClientState): string {
+function AudienceSegs({ value, name, onChange }: { value: Audience; name: string; onChange: (value: Audience) => void }) {
+  const current = SHOW_OPTIONS.find((option) => option.value === value) ?? SHOW_OPTIONS[0];
+  return (
+    <div className="kb-field">
+      <span className="cap">Кому показывать</span>
+      <span className="segs kb-who" role="group" aria-label={`Кому показывать кнопку «${name}»`}>
+        {SHOW_OPTIONS.map((option) => (
+          <button key={option.value} type="button" aria-pressed={value === option.value} onClick={() => onChange(option.value)}>
+            {option.label}
+          </button>
+        ))}
+      </span>
+      {current ? <span className="cap">{current.hint}</span> : null}
+    </div>
+  );
+}
+
+function hiddenWhy(slot: Slot, hidden: boolean, state: ClientState, show: Audience): string {
   if (hidden) {
     return 'скрыта: включите «Показывать в боте»';
   }
@@ -139,6 +161,9 @@ function hiddenWhy(slot: Slot, hidden: boolean, state: ClientState): string {
   }
   if (slot.audience === 'unsubscribed') {
     return state === 'new' ? 'этому клиенту сейчас не нужна' : 'видна только тем, у кого нет подписки';
+  }
+  if (!admits(show, state)) {
+    return show === 'subscribed' ? 'показывается только клиентам с подпиской' : 'показывается только клиентам без подписки';
   }
   return 'этому клиенту не видна';
 }
@@ -204,12 +229,13 @@ export function SettingsBotLayout() {
   const english = view.english;
   const shownLang: Lang = english ? lang : 'ru';
   const isHidden = (slot: Slot) => editor.isHidden(slot.key, slot.hidden);
+  const showOf = (slot: Slot): Audience => (slot.own ? slot.show : editor.showOf(slot.key, slot.show));
   const bySlot = new Map(screen.slots.map((slot) => [slot.key, slot]));
-  const keyboard = mode === 'all' ? allKeys(screen, draft) : keyboardFor(screen, draft, mode, editor.hidden);
+  const keyboard = mode === 'all' ? allKeys(screen, draft) : keyboardFor(screen, draft, mode, editor.hidden, editor.shows);
   const shownKeys = keyboard.map((row) => row.map((slot) => slot.key));
   const visible = (key: string) => {
     const slot = bySlot.get(key);
-    return mode === 'all' || (slot !== undefined && slot.shown.includes(mode) && !isHidden(slot));
+    return mode === 'all' || (slot !== undefined && slot.shown.includes(mode) && !isHidden(slot) && admits(showOf(slot), mode));
   };
   const web = webOn(view, editor.menuMode);
   const marked = screenKey === 'menu' ? keyboard.map((row) => row.map((slot) => ({ ...slot, kind: kindIn(slot, web) }))) : keyboard;
@@ -223,7 +249,8 @@ export function SettingsBotLayout() {
     !sameRows(draft.rows, screen.rows) ||
     editor.modeChanged ||
     JSON.stringify(screen.links) !== JSON.stringify(saved?.links ?? []) ||
-    screen.slots.some((slot) => editor.hidden[slot.key] !== undefined && editor.hidden[slot.key] !== slot.hidden);
+    screen.slots.some((slot) => editor.hidden[slot.key] !== undefined && editor.hidden[slot.key] !== slot.hidden) ||
+    screen.slots.some((slot) => !slot.own && editor.shows[slot.key] !== undefined && editor.shows[slot.key] !== slot.show);
   const pickLink = pick?.own ? (editor.links.find((link) => link.key === pick.key) ?? null) : null;
   const canAdd = screen.links.length < view.links_max;
   const addOwn = () => {
@@ -344,8 +371,9 @@ export function SettingsBotLayout() {
       </div>
     ) : null;
 
-  const partial = (slot: Slot) => mode === 'all' && slot.shown.length > 0 && slot.shown.length < screen.states.length;
-  const faded = (slot: Slot) => mode === 'all' && (slot.shown.length === 0 || isHidden(slot));
+  const reach = (slot: Slot) => statesOf(slot, showOf(slot)).length;
+  const partial = (slot: Slot) => mode === 'all' && reach(slot) > 0 && reach(slot) < screen.states.length;
+  const faded = (slot: Slot) => mode === 'all' && (reach(slot) === 0 || isHidden(slot));
 
   const moves = (slot: Slot) =>
     pickShown ? (
@@ -393,6 +421,9 @@ export function SettingsBotLayout() {
           />
           <span>Показывать в боте</span>
         </label>
+        {screenKey === 'menu' && !pickLink.hidden ? (
+          <AudienceSegs value={pickLink.show} name={pick.text} onChange={(value) => editor.changeLink(pickLink.key, { show: value })} />
+        ) : null}
         <div className="kb-when">
           <span className="cap">Что открывает</span>
           <span>Ссылку, в обоих режимах меню</span>
@@ -433,6 +464,9 @@ export function SettingsBotLayout() {
       ) : (
         <span className="cap">Эта кнопка нужна всегда, скрыть её нельзя.</span>
       )}
+      {canChoose(screenKey, pick) && !isHidden(pick) ? (
+        <AudienceSegs value={showOf(pick)} name={pick.text} onChange={(value) => editor.setShow(pick.key, value)} />
+      ) : null}
       <div className="kb-when">
         <span className="cap">Когда видна</span>
         <span>{pick.when}</span>
@@ -607,7 +641,7 @@ export function SettingsBotLayout() {
               {notShown.map((slot) => (
                 <button key={slot.key} type="button" className="kb-off-row hov" aria-pressed={selected === slot.key} onClick={() => setSelected(slot.key)}>
                   <span className="kb-off-name">{labelOf(slot, shownLang)}</span>
-                  <span className="cap">{hiddenWhy(slot, isHidden(slot), mode as ClientState)}</span>
+                  <span className="cap">{hiddenWhy(slot, isHidden(slot), mode as ClientState, showOf(slot))}</span>
                 </button>
               ))}
             </section>

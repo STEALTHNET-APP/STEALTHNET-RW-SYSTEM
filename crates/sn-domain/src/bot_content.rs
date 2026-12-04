@@ -1058,12 +1058,11 @@ pub static CATALOG: &[Entry] = &[
         "Продлить",
         &[],
     ),
-    button(
+    hideable(
         "sub.btn.all",
         Subscription,
         "Кнопка «Все подписки»",
         "Все подписки",
-        &[],
     ),
     button(
         "sub.btn.buy",
@@ -3984,6 +3983,8 @@ pub struct ContentConfig {
     pub layouts: BTreeMap<String, crate::bot_layout::Rows>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<crate::bot_layout::LinkButton>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub show: BTreeMap<String, crate::bot_layout::Audience>,
     #[serde(
         default,
         skip_serializing_if = "crate::bot_layout::MenuMode::is_classic"
@@ -4174,6 +4175,20 @@ impl Content {
 
     pub fn menu_mode(&self) -> crate::bot_layout::MenuMode {
         self.config.menu_mode
+    }
+
+    pub fn audience(
+        &self,
+        screen: crate::bot_layout::Screen,
+        key: &str,
+    ) -> crate::bot_layout::Audience {
+        if !screen.audience_choice(key) {
+            return crate::bot_layout::Audience::All;
+        }
+        match self.links(screen).find(|link| link.key == key) {
+            Some(link) => link.show,
+            None => self.config.show.get(key).copied().unwrap_or_default(),
+        }
     }
 
     pub fn template(&self, key: &str) -> &str {
@@ -5337,6 +5352,105 @@ mod tests {
         assert_eq!(
             strip_custom_emoji("<tg-emoji emoji-id=\"1\">🔥</tg-emoji> ок"),
             "🔥 ок"
+        );
+    }
+
+    #[test]
+    fn старые_настройки_без_выбора_кому_показывать_видны_всем() {
+        use crate::bot_layout::{Audience, LinkButton, Screen};
+        let saved = serde_json::json!({
+            "texts": {},
+            "buttons": {"menu.btn.support": {"text": "Помощь"}},
+            "links": [{"key": "link.site", "screen": "menu", "text": "Сайт", "url": "https://vpn.example.com"}],
+            "layouts": {"menu": [["link.site", "menu.btn.support"]]}
+        });
+        let config: ContentConfig = serde_json::from_value(saved.clone()).unwrap();
+        assert!(config.show.is_empty());
+        assert_eq!(config.links[0].show, Audience::All);
+        assert_eq!(serde_json::to_value(&config).unwrap(), saved);
+        let content = Content::new(config);
+        for key in ["menu.btn.support", "menu.btn.options", "link.site"] {
+            assert_eq!(content.audience(Screen::Menu, key), Audience::All, "{key}");
+        }
+
+        let mut config = ContentConfig::default();
+        config
+            .show
+            .insert("menu.btn.options".into(), Audience::Subscribed);
+        config
+            .show
+            .insert("menu.btn.buy".into(), Audience::Subscribed);
+        config
+            .show
+            .insert("sub.btn.all".into(), Audience::Unsubscribed);
+        config.links.push(LinkButton {
+            key: "link.site".into(),
+            screen: Screen::Menu,
+            text: "Сайт".into(),
+            text_en: String::new(),
+            url: "https://vpn.example.com".into(),
+            style: None,
+            hidden: false,
+            show: Audience::Unsubscribed,
+        });
+        let written = serde_json::to_value(&config).unwrap();
+        assert_eq!(
+            written["show"]["menu.btn.options"],
+            serde_json::json!("subscribed")
+        );
+        assert_eq!(
+            written["links"][0]["show"],
+            serde_json::json!("unsubscribed")
+        );
+        let content = Content::new(config);
+        assert_eq!(
+            content.audience(Screen::Menu, "menu.btn.options"),
+            Audience::Subscribed
+        );
+        assert_eq!(
+            content.audience(Screen::Menu, "link.site"),
+            Audience::Unsubscribed
+        );
+        assert_eq!(
+            content.audience(Screen::Menu, "menu.btn.buy"),
+            Audience::All
+        );
+        assert_eq!(
+            content.audience(Screen::Subscription, "sub.btn.all"),
+            Audience::All
+        );
+        assert_eq!(
+            content.audience(Screen::Subscription, "link.site"),
+            Audience::All
+        );
+    }
+
+    #[test]
+    fn кнопку_все_подписки_можно_скрыть() {
+        let entry = entry("sub.btn.all").unwrap();
+        assert!(entry.optional);
+        let hidden = ButtonOverride {
+            hidden: true,
+            ..ButtonOverride::default()
+        };
+        assert!(clean_button("sub.btn.all", &hidden).unwrap().hidden);
+        let mut config = ContentConfig::default();
+        assert!(
+            Content::new(config.clone())
+                .button("sub.btn.all", &[])
+                .is_some()
+        );
+        config.buttons.insert("sub.btn.all".into(), hidden);
+        assert!(Content::new(config).button("sub.btn.all", &[]).is_none());
+        assert!(
+            clean_button(
+                "common.btn.menu",
+                &ButtonOverride {
+                    hidden: true,
+                    ..ButtonOverride::default()
+                }
+            )
+            .is_err()
         );
     }
 

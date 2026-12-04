@@ -1,8 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  admits,
   applyMove,
   arrange,
+  canChoose,
+  statesOf,
   dropTarget,
   gapTarget,
   placeText,
@@ -33,6 +36,7 @@ const slot = (key, shown, extra = {}) => ({
   text: key,
   text_en: key,
   audience: 'all',
+  show: 'all',
   when: '',
   off: null,
   hidden: false,
@@ -238,6 +242,42 @@ test('изменения своих кнопок считаются по каж�
 
 test('пустые поля своей кнопки из ответа сервера заполняются', () => {
   const view = filledView({ screens: [{ key: 'menu', links: [{ key: 'link.site', screen: 'menu', text: 'Сайт', url: 'https://example.com' }] }, { key: 'subscription' }] });
-  assert.deepEqual(view.screens[0].links[0], { key: 'link.site', screen: 'menu', text: 'Сайт', text_en: '', url: 'https://example.com', style: null, hidden: false });
+  assert.deepEqual(view.screens[0].links[0], { key: 'link.site', screen: 'menu', text: 'Сайт', text_en: '', url: 'https://example.com', style: null, hidden: false, show: 'all' });
   assert.deepEqual(view.screens[1].links, []);
+});
+
+test('кому показывать: кнопка видна только выбранным клиентам, по умолчанию всем', () => {
+  for (const state of ['new', 'active', 'ended']) {
+    assert.equal(admits('all', state), true, state);
+    assert.equal(admits('subscribed', state), state !== 'new', state);
+    assert.equal(admits('unsubscribed', state), state === 'new', state);
+  }
+  const all = ['new', 'active', 'ended'];
+  const screen = {
+    key: 'menu',
+    packed: null,
+    states: all,
+    slots: [
+      slot('menu.btn.options', all),
+      slot('menu.btn.referral', all, { show: 'subscribed' }),
+      slot('link.site', all, { own: true, show: 'unsubscribed' }),
+    ],
+    links: [],
+  };
+  const draft = { rows: [['menu.btn.options'], ['menu.btn.referral'], ['link.site']], custom: true };
+  const keys = (rows) => rows.map((r) => r.map((s) => s.key));
+  assert.deepEqual(keys(keyboardFor(screen, draft, 'new', {})), [['menu.btn.options'], ['link.site']]);
+  assert.deepEqual(keys(keyboardFor(screen, draft, 'active', {})), [['menu.btn.options'], ['menu.btn.referral']]);
+  assert.deepEqual(keys(keyboardFor(screen, draft, 'ended', {})), [['menu.btn.options'], ['menu.btn.referral']]);
+  assert.deepEqual(keys(keyboardFor(screen, draft, 'new', {}, { 'menu.btn.options': 'subscribed' })), [['link.site']]);
+  assert.deepEqual(keys(keyboardFor(screen, draft, 'active', {}, { 'menu.btn.referral': 'all' })), [['menu.btn.options'], ['menu.btn.referral']]);
+  assert.deepEqual(keys(keyboardFor(screen, draft, 'active', { 'menu.btn.referral': true })), [['menu.btn.options']]);
+  assert.deepEqual(statesOf(screen.slots[1], 'subscribed'), ['active', 'ended']);
+  assert.deepEqual(statesOf(screen.slots[1], 'unsubscribed'), ['new']);
+  assert.deepEqual(statesOf(slot('menu.btn.buy', ['new'], { audience: 'unsubscribed' }), 'subscribed'), []);
+  assert.equal(canChoose('menu', screen.slots[0]), true);
+  assert.equal(canChoose('menu', slot('menu.btn.buy', ['new'], { audience: 'unsubscribed' })), false);
+  assert.equal(canChoose('subscription', slot('sub.btn.all', ['active', 'ended'])), false);
+  assert.equal(linkSlot(blankLink('link.x', 'menu'), all).show, 'all');
+  assert.equal(linkSlot({ ...blankLink('link.x', 'menu'), show: 'subscribed' }, all).show, 'subscribed');
 });

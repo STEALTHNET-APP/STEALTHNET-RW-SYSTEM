@@ -621,3 +621,7 @@
   color: var(--bad);
   font-weight: 600;
 }
+
+.kb-who {
+  align-self: flex-start;
+}

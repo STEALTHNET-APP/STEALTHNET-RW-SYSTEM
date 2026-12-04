@@ -13,6 +13,7 @@ export type Slot = {
   text: string;
   text_en: string;
   audience: Audience;
+  show: Audience;
   when: string;
   off: string | null;
   hidden: boolean;
@@ -35,6 +36,7 @@ export type LinkButton = {
   url: string;
   style: Style | null;
   hidden: boolean;
+  show: Audience;
 };
 
 export type ScreenView = {
@@ -73,6 +75,30 @@ export const STATE_LABEL: Record<ClientState, string> = {
   active: 'С подпиской',
   ended: 'Подписка закончилась',
 };
+
+export const SHOW_OPTIONS: Array<{ value: Audience; label: string; hint: string }> = [
+  { value: 'all', label: 'Всем', hint: 'Всем клиентам, с подпиской и без' },
+  { value: 'unsubscribed', label: 'Без подписки', hint: 'Новым клиентам и тем, у кого подписки больше нет' },
+  { value: 'subscribed', label: 'С подпиской', hint: 'С пробной, действующей или закончившейся подпиской' },
+];
+
+export function admits(show: Audience, state: ClientState): boolean {
+  if (show === 'subscribed') {
+    return state !== 'new';
+  }
+  if (show === 'unsubscribed') {
+    return state === 'new';
+  }
+  return true;
+}
+
+export function canChoose(screen: ScreenKey, slot: Slot): boolean {
+  return screen === 'menu' && slot.audience === 'all';
+}
+
+export function statesOf(slot: Slot, show: Audience): ClientState[] {
+  return slot.shown.filter((state) => admits(show, state));
+}
 
 export function arrange<T>(rows: Rows, present: Array<[string, T]>): T[][] {
   const left = present.map((item) => ({ key: item[0], value: item[1], used: false }));
@@ -141,7 +167,7 @@ export function newLinkKey(taken: string[], random: () => number = Math.random):
 }
 
 export function blankLink(key: string, screen: ScreenKey): LinkButton {
-  return { key, screen, text: '', text_en: '', url: '', style: null, hidden: false };
+  return { key, screen, text: '', text_en: '', url: '', style: null, hidden: false, show: 'all' };
 }
 
 export function filledView(view: LayoutView): LayoutView {
@@ -162,6 +188,7 @@ export function linkSlot(link: LinkButton, states: ClientState[]): Slot {
     text,
     text_en: link.text_en.trim() || text,
     audience: 'all',
+    show: link.show,
     when: 'Всегда',
     off: null,
     hidden: link.hidden,
@@ -245,12 +272,18 @@ export function opensText(slot: Slot, web: boolean): string {
   return 'Экран бота в чате';
 }
 
-export function visibleIn(slot: Slot, state: ClientState, hidden: Record<string, boolean>): boolean {
-  return slot.shown.includes(state) && !(hidden[slot.key] ?? slot.hidden);
+export function visibleIn(slot: Slot, state: ClientState, hidden: Record<string, boolean>, shows: Record<string, Audience> = {}): boolean {
+  return slot.shown.includes(state) && !(hidden[slot.key] ?? slot.hidden) && admits(shows[slot.key] ?? slot.show, state);
 }
 
-export function keyboardFor(screen: ScreenView, draft: Draft, state: ClientState, hidden: Record<string, boolean>): Slot[][] {
-  const present: Array<[string, Slot]> = screen.slots.filter((slot) => visibleIn(slot, state, hidden)).map((slot) => [slot.key, slot]);
+export function keyboardFor(
+  screen: ScreenView,
+  draft: Draft,
+  state: ClientState,
+  hidden: Record<string, boolean>,
+  shows: Record<string, Audience> = {},
+): Slot[][] {
+  const present: Array<[string, Slot]> = screen.slots.filter((slot) => visibleIn(slot, state, hidden, shows)).map((slot) => [slot.key, slot]);
   if (!draft.custom && screen.packed !== null) {
     return pack(present, screen.packed);
   }

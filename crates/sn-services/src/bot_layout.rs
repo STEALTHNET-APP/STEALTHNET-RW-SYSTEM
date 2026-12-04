@@ -37,6 +37,7 @@ pub struct Install {
     pub site: bool,
     pub english: bool,
     pub reissue: bool,
+    pub multi: bool,
     pub support: Option<String>,
     pub support_app: bool,
     pub friends_screen: bool,
@@ -120,6 +121,7 @@ impl Install {
             mail_on: modules.is_enabled(ModuleId::Mail),
             english: settings.languages.several(),
             reissue: settings.client_access.self_reissue,
+            multi: settings.multi_subscriptions,
             module_buttons,
             ..links
         }
@@ -199,6 +201,7 @@ impl Install {
             remna,
             reissue: self.reissue,
             renewal: false,
+            many: self.multi,
         }
     }
 
@@ -251,6 +254,9 @@ impl Install {
                 "Видна, только когда подписку продлевает платёжная система, например Lava.top"
                     .to_string(),
             ),
+            "sub.btn.all" => (!self.multi).then(|| {
+                "Выключено «Несколько подписок у клиента» в «Тарифы». Кнопку увидят только клиенты, у которых две подписки уже есть".to_string()
+            }),
             _ => None,
         }
     }
@@ -290,6 +296,7 @@ pub struct SlotView {
     pub text: String,
     pub text_en: String,
     pub audience: Audience,
+    pub show: Audience,
     pub when: &'static str,
     pub off: Option<String>,
     pub hidden: bool,
@@ -300,6 +307,12 @@ pub struct SlotView {
     pub web: Option<&'static str>,
     pub web_note: Option<String>,
     pub shown: Vec<ClientState>,
+}
+
+impl SlotView {
+    pub fn visible(&self, state: ClientState) -> bool {
+        self.shown.contains(&state) && !self.hidden && self.show.admits(state != ClientState::New)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -341,6 +354,8 @@ pub struct LayoutUpdate {
     pub menu_mode: Option<MenuMode>,
     #[serde(default)]
     pub links: Option<Vec<LinkButton>>,
+    #[serde(default)]
+    pub show: BTreeMap<String, Audience>,
 }
 
 const PREVIEW_TEXTS: [&str; 20] = [
@@ -441,6 +456,7 @@ fn screen_view(
                         .unwrap_or_else(|| plain.label(slot.key, &[])),
                     text_en: from_modules.unwrap_or_else(|| plain_en.label(slot.key, &[])),
                     audience: slot.audience,
+                    show: content.audience(screen, slot.key),
                     when: slot.when,
                     off: install.off(slot.key),
                     hidden: own.is_some_and(|o| o.hidden) && entry.is_some_and(|e| e.optional),
@@ -581,6 +597,23 @@ impl<'a> BotLayoutOps<'a> {
                 next.buttons.remove(key);
             }
         }
+        let mut show: BTreeMap<Audience, Vec<&str>> = BTreeMap::new();
+        for (key, audience) in &update.show {
+            if Screen::Menu.slot(key).is_none() || !Screen::Menu.audience_choice(key) {
+                return Err(invalid(format!(
+                    "Для кнопки {key} нельзя выбрать, кому её показывать"
+                )));
+            }
+            let was = next.show.get(key).copied().unwrap_or_default();
+            if audience.is_all() {
+                next.show.remove(key);
+            } else {
+                next.show.insert(key.clone(), *audience);
+            }
+            if was != *audience {
+                show.entry(*audience).or_default().push(key.as_str());
+            }
+        }
         let mut mode = None;
         if let Some(wanted) = update.menu_mode
             && wanted != next.menu_mode
@@ -606,6 +639,14 @@ impl<'a> BotLayoutOps<'a> {
         });
         if let Some(mode) = mode {
             details["menu_mode"] = json!(mode);
+        }
+        for (audience, keys) in &show {
+            let field = match audience {
+                Audience::All => "show_all",
+                Audience::Subscribed => "show_subscribed",
+                Audience::Unsubscribed => "show_unsubscribed",
+            };
+            details[field] = json!(keys);
         }
         for (field, texts) in [
             ("links_added", &added),

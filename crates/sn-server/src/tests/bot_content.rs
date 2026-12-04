@@ -499,6 +499,57 @@ async fn порядок_кнопок_бота_правится_из_админк
 }
 
 #[tokio::test]
+async fn кому_показывать_кнопки_меню_правится_из_админки() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let (status, saved) = h
+        .write(
+            Method::PUT,
+            "/api/admin/bot/layout",
+            &owner,
+            json!({
+                "show": { "menu.btn.support": "subscribed" },
+                "links": [{
+                    "key": "link.site", "screen": "menu", "text": "Сайт",
+                    "url": "https://vpn.example.com", "show": "unsubscribed"
+                }]
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let menu = &saved["screens"][0];
+    let slot = |key: &str| {
+        menu["slots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["key"] == key)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(slot("menu.btn.support")["show"], "subscribed");
+    assert_eq!(slot("menu.btn.buy")["show"], "all");
+    assert_eq!(menu["links"][0]["show"], "unsubscribed");
+    let (_, again) = h.get("/api/admin/bot/layout", &owner).await;
+    assert_eq!(again["screens"][0]["links"], menu["links"]);
+
+    for body in [
+        json!({ "show": { "menu.btn.buy": "subscribed" } }),
+        json!({ "show": { "menu.btn.support": "trial" } }),
+        json!({ "links": [{
+            "key": "link.help", "screen": "subscription", "text": "Инструкция",
+            "url": "https://vpn.example.com/help", "show": "subscribed"
+        }] }),
+    ] {
+        let (status, refused) = h
+            .write(Method::PUT, "/api/admin/bot/layout", &owner, body)
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    }
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn свои_кнопки_меню_бота_правятся_из_админки() {
     let Some(h) = http().await else { return };
     let owner = h.owner().await;

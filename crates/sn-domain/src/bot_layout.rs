@@ -18,12 +18,29 @@ pub enum Screen {
     Subscription,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Audience {
+    #[default]
     All,
     Subscribed,
     Unsubscribed,
+}
+
+impl Audience {
+    pub fn is_all(&self) -> bool {
+        *self == Audience::All
+    }
+
+    pub fn admits(self, subscribed: bool) -> bool {
+        match self {
+            Audience::All => true,
+            Audience::Subscribed => subscribed,
+            Audience::Unsubscribed => !subscribed,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -148,7 +165,11 @@ pub static SUBSCRIPTION: [Slot; 8] = [
         Audience::All,
         "Если подписку продлевает платёжная система, например Lava.top",
     ),
-    slot("sub.btn.all", Audience::All, "Всегда"),
+    slot(
+        "sub.btn.all",
+        Audience::All,
+        "Если у клиента две подписки или больше",
+    ),
     slot("common.btn.menu", Audience::All, "Всегда"),
 ];
 
@@ -182,6 +203,11 @@ impl Screen {
 
     pub fn slot(self, key: &str) -> Option<&'static Slot> {
         self.slots().iter().find(|s| s.key == key)
+    }
+
+    pub fn audience_choice(self, key: &str) -> bool {
+        self == Screen::Menu
+            && (is_link_key(key) || self.slot(key).is_some_and(|s| s.audience.is_all()))
     }
 
     pub fn standard(self, columns: usize) -> Rows {
@@ -258,6 +284,7 @@ pub struct SubscriptionFacts {
     pub remna: bool,
     pub reissue: bool,
     pub renewal: bool,
+    pub many: bool,
 }
 
 impl SubscriptionFacts {
@@ -267,7 +294,8 @@ impl SubscriptionFacts {
             "sub.btn.devices" => self.remna,
             "sub.btn.reissue" => self.remna && self.reissue,
             "sub.btn.renewal_off" => self.renewal,
-            "sub.btn.extend" | "sub.btn.all" | "common.btn.menu" => true,
+            "sub.btn.all" => self.many,
+            "sub.btn.extend" | "common.btn.menu" => true,
             _ => false,
         }
     }
@@ -339,6 +367,8 @@ pub struct LinkButton {
     pub style: Option<ButtonStyle>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    #[serde(default, skip_serializing_if = "Audience::is_all")]
+    pub show: Audience,
 }
 
 impl LinkButton {
@@ -464,6 +494,11 @@ pub fn clean_links(raw: &[LinkButton]) -> Result<Vec<LinkButton>, String> {
             }
         }
         let url = link_url(&link.url).map_err(|why| format!("{name}: {why}"))?;
+        if !link.show.is_all() && !link.screen.audience_choice(&key) {
+            return Err(format!(
+                "{name}: выбрать, кому показывать, можно только в главном меню"
+            ));
+        }
         out.push(LinkButton {
             key,
             screen: link.screen,
@@ -472,6 +507,7 @@ pub fn clean_links(raw: &[LinkButton]) -> Result<Vec<LinkButton>, String> {
             url,
             style: link.style,
             hidden: link.hidden,
+            show: link.show,
         });
     }
     Ok(out)
@@ -817,6 +853,7 @@ mod tests {
             remna: false,
             reissue: true,
             renewal: false,
+            many: false,
         };
         assert_eq!(
             sub.keys(),
@@ -824,8 +861,84 @@ mod tests {
                 "sub.btn.connect",
                 "sub.btn.copy_link",
                 "sub.btn.extend",
+                "common.btn.menu"
+            ]
+        );
+        let many = SubscriptionFacts { many: true, ..sub };
+        assert_eq!(
+            many.keys(),
+            vec![
+                "sub.btn.connect",
+                "sub.btn.copy_link",
+                "sub.btn.extend",
                 "sub.btn.all",
                 "common.btn.menu"
+            ]
+        );
+    }
+
+    #[test]
+    fn кому_показывать_пускает_по_подписке_и_по_умолчанию_всем() {
+        assert_eq!(Audience::default(), Audience::All);
+        for subscribed in [false, true] {
+            assert!(Audience::All.admits(subscribed));
+            assert_eq!(Audience::Subscribed.admits(subscribed), subscribed);
+            assert_eq!(Audience::Unsubscribed.admits(subscribed), !subscribed);
+        }
+        for (audience, raw) in [
+            (Audience::All, "all"),
+            (Audience::Subscribed, "subscribed"),
+            (Audience::Unsubscribed, "unsubscribed"),
+        ] {
+            assert_eq!(serde_json::to_value(audience).unwrap(), raw);
+            assert_eq!(
+                serde_json::from_value::<Audience>(serde_json::json!(raw)).unwrap(),
+                audience
+            );
+        }
+        assert!(serde_json::from_value::<Audience>(serde_json::json!("trial")).is_err());
+    }
+
+    #[test]
+    fn кому_показывать_выбирают_только_у_кнопок_меню_для_всех() {
+        for key in [
+            "menu.btn.app",
+            "menu.btn.balance",
+            "menu.btn.options",
+            "menu.btn.referral",
+            "menu.btn.roulette",
+            "menu.btn.modules",
+            "menu.btn.support",
+            "link.site",
+        ] {
+            assert!(Screen::Menu.audience_choice(key), "{key}");
+        }
+        for key in [
+            "menu.btn.subscription",
+            "menu.btn.trial",
+            "menu.btn.buy",
+            "menu.btn.extend",
+            "menu.btn.gone",
+            "sub.btn.all",
+            "link.",
+        ] {
+            assert!(!Screen::Menu.audience_choice(key), "{key}");
+        }
+        for key in ["sub.btn.all", "sub.btn.extend", "link.help"] {
+            assert!(!Screen::Subscription.audience_choice(key), "{key}");
+        }
+        let fixed: Vec<&str> = MENU
+            .iter()
+            .filter(|s| !s.audience.is_all())
+            .map(|s| s.key)
+            .collect();
+        assert_eq!(
+            fixed,
+            vec![
+                "menu.btn.subscription",
+                "menu.btn.trial",
+                "menu.btn.buy",
+                "menu.btn.extend"
             ]
         );
     }
@@ -912,6 +1025,7 @@ mod tests {
             url: url.into(),
             style: None,
             hidden: false,
+            show: Audience::All,
         }
     }
 
@@ -1048,6 +1162,29 @@ mod tests {
         assert_eq!(clean_links(&full).unwrap().len(), 2 * LINKS_MAX);
         let crowded = many(Screen::Menu, 0, LINKS_MAX + 1);
         assert!(clean_links(&crowded).unwrap_err().contains("не больше 8"));
+    }
+
+    #[test]
+    fn своей_кнопке_в_меню_можно_выбрать_кому_её_показывать() {
+        let mut site = link("link.site", Screen::Menu, "Сайт", "https://example.com");
+        site.show = Audience::Unsubscribed;
+        assert_eq!(
+            clean_links(&[site]).unwrap()[0].show,
+            Audience::Unsubscribed
+        );
+        let mut help = link(
+            "link.help",
+            Screen::Subscription,
+            "Инструкция",
+            "https://example.com",
+        );
+        assert_eq!(clean_links(&[help.clone()]).unwrap()[0].show, Audience::All);
+        help.show = Audience::Subscribed;
+        assert!(
+            clean_links(&[help])
+                .unwrap_err()
+                .contains("кому показывать, можно только в главном меню")
+        );
     }
 
     #[test]

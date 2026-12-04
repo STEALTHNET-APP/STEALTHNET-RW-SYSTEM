@@ -35,6 +35,7 @@ async fn save(services: &Services, admin: AdminId, screen: &str, layout: Option<
                 hidden: BTreeMap::new(),
                 menu_mode: None,
                 links: None,
+                show: BTreeMap::new(),
             },
             admin,
         )
@@ -88,6 +89,14 @@ async fn enable(services: &Services, modules: &[ModuleId]) {
 }
 
 async fn subscribe(db: &TestDb, client_id: ClientId) -> sn_domain::ids::SubscriptionId {
+    subscribe_as(db, client_id, 91).await
+}
+
+async fn subscribe_as(
+    db: &TestDb,
+    client_id: ClientId,
+    remna: i64,
+) -> sn_domain::ids::SubscriptionId {
     let mut tx = db.store.begin().await.unwrap();
     let category = tx
         .tariffs()
@@ -144,8 +153,8 @@ async fn subscribe(db: &TestDb, client_id: ClientId) -> sn_domain::ids::Subscrip
         .link_remna(
             subscription.id,
             &RemnaLink {
-                user_id: RemnaUserId(91),
-                username: "morozov_a_91".into(),
+                user_id: RemnaUserId(remna),
+                username: format!("morozov_a_{remna}"),
                 short_uuid: None,
             },
         )
@@ -282,6 +291,7 @@ async fn в_ряду_бота_не_больше_трёх_кнопок() {
                 hidden: BTreeMap::new(),
                 menu_mode: None,
                 links: None,
+                show: BTreeMap::new(),
             },
             admin,
         )
@@ -334,7 +344,7 @@ async fn раскладка_экрана_подписки_применяется
             vec![format!("dev:{id}")],
             vec![format!("rei:{id}")],
             vec![format!("buy:{id}")],
-            vec!["subs".to_string(), "m".to_string()],
+            vec!["m".to_string()],
         ]
     );
     save(
@@ -354,9 +364,145 @@ async fn раскладка_экрана_подписки_применяется
             vec!["m".to_string(), format!("buy:{id}")],
             vec![format!("dev:{id}")],
             vec![format!("rei:{id}")],
+        ]
+    );
+    subscribe_as(&db, client.id, 92).await;
+    handle_update(&ctx, callback_update(4, 614, &format!("sub:{id}"))).await;
+    assert_eq!(
+        keyboard(&server).await,
+        vec![
+            vec!["m".to_string(), format!("buy:{id}")],
+            vec![format!("dev:{id}")],
+            vec![format!("rei:{id}")],
             vec!["subs".to_string()],
         ]
     );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn все_подписки_только_при_двух_живых_подписках_и_скрываются() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    let admin = owner(&services).await;
+    assert!(!services.settings().multi_subscriptions);
+    handle_update(&ctx, text_update(1, 617, "/start")).await;
+    let client = client_of(&services, 617).await.unwrap();
+    let first = subscribe_as(&db, client.id, 171).await;
+    handle_update(&ctx, callback_update(2, 617, &format!("sub:{first}"))).await;
+    let one = keyboard(&server).await.concat();
+    assert!(!one.contains(&"subs".to_string()), "{one:?}");
+    assert!(one.contains(&"m".to_string()), "{one:?}");
+
+    let second = subscribe_as(&db, client.id, 172).await;
+    handle_update(&ctx, callback_update(3, 617, &format!("sub:{first}"))).await;
+    let two = keyboard(&server).await;
+    assert_eq!(
+        two.last(),
+        Some(&vec!["subs".to_string(), "m".to_string()]),
+        "{two:?}"
+    );
+
+    let mut conn = db.store.conn().await.unwrap();
+    sqlx::query("UPDATE subscriptions SET ended_at = now() WHERE id = $1")
+        .bind(second.0)
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    drop(conn);
+    handle_update(&ctx, callback_update(4, 617, &format!("sub:{first}"))).await;
+    let ended = keyboard(&server).await.concat();
+    assert!(!ended.contains(&"subs".to_string()), "{ended:?}");
+
+    subscribe_as(&db, client.id, 173).await;
+    services
+        .bot_layout()
+        .update(
+            &LayoutUpdate {
+                hidden: BTreeMap::from([("sub.btn.all".to_string(), true)]),
+                ..LayoutUpdate::default()
+            },
+            admin,
+        )
+        .await
+        .unwrap();
+    handle_update(&ctx, callback_update(5, 617, &format!("sub:{first}"))).await;
+    let hidden = keyboard(&server).await;
+    assert!(!hidden.concat().contains(&"subs".to_string()), "{hidden:?}");
+    assert_eq!(hidden.last(), Some(&vec!["m".to_string()]), "{hidden:?}");
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn кому_показывать_кнопки_главного_меню() {
+    use sn_domain::bot_layout::{Audience, LinkButton, Screen as LayoutScreen};
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    enable(&services, &[ModuleId::Referral]).await;
+    let admin = owner(&services).await;
+    handle_update(&ctx, text_update(1, 618, "/start")).await;
+    let before = keyboard(&server).await.concat();
+    for key in ["sup", "x:referral"] {
+        assert!(before.contains(&key.to_string()), "{before:?}");
+    }
+    let link = |key: &str, url: &str, show: Audience| LinkButton {
+        key: key.into(),
+        screen: LayoutScreen::Menu,
+        text: "Ссылка".into(),
+        text_en: String::new(),
+        url: url.into(),
+        style: None,
+        hidden: false,
+        show,
+    };
+    services
+        .bot_layout()
+        .update(
+            &LayoutUpdate {
+                show: BTreeMap::from([
+                    ("menu.btn.support".to_string(), Audience::Subscribed),
+                    ("menu.btn.referral".to_string(), Audience::Unsubscribed),
+                ]),
+                links: Some(vec![
+                    link(
+                        "link.new",
+                        "https://new.example.com",
+                        Audience::Unsubscribed,
+                    ),
+                    link("link.own", "https://own.example.com", Audience::Subscribed),
+                    link("link.any", "https://any.example.com", Audience::All),
+                ]),
+                ..LayoutUpdate::default()
+            },
+            admin,
+        )
+        .await
+        .unwrap();
+    handle_update(&ctx, callback_update(2, 618, "m")).await;
+    let fresh = keyboard(&server).await.concat();
+    for key in [
+        "x:referral",
+        "https://new.example.com",
+        "https://any.example.com",
+    ] {
+        assert!(fresh.contains(&key.to_string()), "{key}: {fresh:?}");
+    }
+    for key in ["sup", "https://own.example.com"] {
+        assert!(!fresh.contains(&key.to_string()), "{key}: {fresh:?}");
+    }
+
+    let client = client_of(&services, 618).await.unwrap();
+    subscribe(&db, client.id).await;
+    handle_update(&ctx, callback_update(3, 618, "m")).await;
+    let paid = keyboard(&server).await.concat();
+    for key in ["sup", "https://own.example.com", "https://any.example.com"] {
+        assert!(paid.contains(&key.to_string()), "{key}: {paid:?}");
+    }
+    for key in ["x:referral", "https://new.example.com"] {
+        assert!(!paid.contains(&key.to_string()), "{key}: {paid:?}");
+    }
     db.cleanup().await;
 }
 
@@ -374,6 +520,20 @@ async fn предпросмотр_в_админке_совпадает_с_кно
         Some(rows(&[&["menu.btn.gifts", "menu.btn.support"]])),
     )
     .await;
+    services
+        .bot_layout()
+        .update(
+            &LayoutUpdate {
+                show: BTreeMap::from([(
+                    "menu.btn.referral".to_string(),
+                    sn_domain::bot_layout::Audience::Unsubscribed,
+                )]),
+                ..LayoutUpdate::default()
+            },
+            admin,
+        )
+        .await
+        .unwrap();
     let view = services.bot_layout().view().await.unwrap();
     let menu = view
         .screens
@@ -383,10 +543,18 @@ async fn предпросмотр_в_админке_совпадает_с_кно
     let expect = |state: ClientState| -> BTreeSet<String> {
         menu.slots
             .iter()
-            .filter(|s| s.shown.contains(&state) && !s.hidden)
+            .filter(|s| s.visible(state))
             .map(|s| s.text.clone())
             .collect()
     };
+    let referral = &menu
+        .slots
+        .iter()
+        .find(|s| s.key == "menu.btn.referral")
+        .unwrap()
+        .text;
+    assert!(expect(ClientState::New).contains(referral));
+    assert!(!expect(ClientState::Active).contains(referral));
     handle_update(&ctx, text_update(1, 615, "/start")).await;
     let fresh: BTreeSet<String> = last_labels(&server).await.into_iter().collect();
     assert_eq!(fresh, expect(ClientState::New));
@@ -418,6 +586,7 @@ async fn свои_кнопки_видны_в_меню_и_на_экране_по�
         url: url.into(),
         style: None,
         hidden: false,
+        show: sn_domain::bot_layout::Audience::All,
     };
     let proxy_url = "tg://proxy?server=1.2.3.4&port=443&secret=dd00ff";
     let mut site = link(
@@ -561,6 +730,7 @@ async fn если_telegram_не_принял_свою_кнопку_меню_ух
         url: url.into(),
         style: None,
         hidden: false,
+        show: sn_domain::bot_layout::Audience::All,
     };
     services
         .bot_layout()
