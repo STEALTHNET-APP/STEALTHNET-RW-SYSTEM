@@ -1,5 +1,6 @@
 mod files;
 pub mod live;
+pub mod replies;
 
 pub use files::{FileDownload, FileLink};
 

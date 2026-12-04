@@ -1,3 +1,5 @@
+use crate::audit_journal::clearing::{JOURNAL_CLEARED_AUDIT, RETENTION_AUDIT};
+use crate::audit_journal::labels::Area;
 use crate::auth::{TOTP_LOCKED_AUDIT, token_hash};
 use crate::error::{ServiceError, ServiceResult};
 use crate::inbox::{BLOCKED_REFUND_AUDIT, BLOCKED_REFUND_REQUESTED_AUDIT};
@@ -54,6 +56,8 @@ const STARS_PATH: &str = "/admin/money#todo-stars";
 const REFUNDS_PATH: &str = "/admin/money#todo-refunds";
 const CHARGES_SEEN: &str = "alerts.seen.orders.charges";
 const SECURITY_DAYS: i32 = 2;
+const JOURNAL_SEEN: &str = "alerts.seen.security.journal";
+const JOURNAL_PATH: &str = "/admin/audit";
 const BOT_WEBHOOK_CURSOR: &str = "alerts.cursor.bot_webhook";
 const PROXY_CURSOR: &str = "alerts.cursor.proxy";
 const BOT_PATH: &str = "/admin/settings/bot";
@@ -240,6 +244,15 @@ struct LockRow {
     email: Option<String>,
     details: serde_json::Value,
     ip: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct JournalRow {
+    id: i64,
+    action: String,
+    admin_id: Option<i64>,
+    email: Option<String>,
+    details: serde_json::Value,
 }
 
 #[derive(sqlx::FromRow)]
@@ -570,6 +583,74 @@ fn summary(kind: AlertKind, rest: usize) -> Alert {
         html: text,
         path: path.to_string(),
     }
+}
+
+fn journal_summary(rest: usize) -> Alert {
+    Alert {
+        kind: AlertKind::Security,
+        html: format!(
+            "Ещё {rest} {} с журналом действий",
+            format::plural_ru(rest as u64, "изменение", "изменения", "изменений")
+        ),
+        path: JOURNAL_PATH.to_string(),
+    }
+}
+
+fn kept_days(days: Option<u64>) -> String {
+    match days {
+        Some(days) => format!("{days} {}", format::plural_ru(days, "день", "дня", "дней")),
+        None => "всегда".to_string(),
+    }
+}
+
+fn journal_text(row: &JournalRow) -> String {
+    let admin = match (row.email.as_deref(), row.admin_id) {
+        (Some(email), _) => escape(email),
+        (None, Some(id)) => format!("администратор №{id}"),
+        (None, None) => "администратор".to_string(),
+    };
+    if row.action == RETENTION_AUDIT {
+        let days = |side: &str| {
+            row.details
+                .get(side)
+                .and_then(|value| value.get("retention_days"))
+                .and_then(serde_json::Value::as_u64)
+        };
+        return [
+            "<b>Изменён срок хранения журнала действий</b>".to_string(),
+            format!("Кто: {admin}"),
+            format!("Было: {}", kept_days(days("from"))),
+            format!("Стало: {}", kept_days(days("to"))),
+        ]
+        .join("\n");
+    }
+    let number = |key: &str| row.details.get(key).and_then(serde_json::Value::as_u64);
+    let mut lines = vec![
+        "<b>Журнал действий очищен</b>".to_string(),
+        format!("Кто: {admin}"),
+    ];
+    if let Some(count) = number("count") {
+        lines.push(format!("Удалено записей: {}", format::group_digits(count)));
+    }
+    lines.push(match number("older_than_days") {
+        Some(days) if days > 0 => format!(
+            "Какие: старше {days} {}",
+            format::plural_ru(days, "дня", "дней", "дней")
+        ),
+        _ => "Какие: все записи".to_string(),
+    });
+    let sections = match row.details.get("sections") {
+        Some(serde_json::Value::Array(items)) => items
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .filter_map(Area::parse)
+            .map(Area::title)
+            .collect::<Vec<_>>()
+            .join(", "),
+        _ => "все".to_string(),
+    };
+    lines.push(format!("Разделы: {}", escape(&sections)));
+    lines.join("\n")
 }
 
 fn charges_summary(rest: usize) -> Alert {
@@ -1305,6 +1386,7 @@ impl<'a> AlertsOps<'a> {
         ] {
             out.extend(self.watched(kind, &config).await?);
         }
+        out.extend(self.journal(&config).await?);
         out.extend(self.charges(&config).await?);
         out.extend(self.auto_refunds(&config).await?);
         out.extend(self.promo_overuse(&config).await?);
@@ -2242,6 +2324,40 @@ impl<'a> AlertsOps<'a> {
             });
         }
         Ok(items)
+    }
+
+    async fn journal(&self, config: &AlertsConfig) -> ServiceResult<Vec<Alert>> {
+        let rows: Vec<JournalRow> = {
+            let mut conn = self.services.store().conn().await?;
+            sqlx::query_as(
+                "SELECT l.id, l.action, l.actor_id AS admin_id, a.email, l.details \
+                 FROM audit_log l LEFT JOIN admins a ON a.id = l.actor_id AND l.actor_kind = 'admin' \
+                 WHERE l.action = ANY($1) AND l.created_at > now() - make_interval(days => $2) \
+                 ORDER BY l.id DESC LIMIT $3",
+            )
+            .bind([JOURNAL_CLEARED_AUDIT, RETENTION_AUDIT])
+            .bind(SECURITY_DAYS)
+            .bind(SCAN_LIMIT)
+            .fetch_all(conn.conn())
+            .await?
+        };
+        let items = rows
+            .iter()
+            .rev()
+            .map(|row| Item {
+                id: row.id,
+                html: journal_text(row),
+                path: JOURNAL_PATH.to_string(),
+            })
+            .collect();
+        self.unseen(
+            AlertKind::Security,
+            JOURNAL_SEEN,
+            items,
+            config,
+            journal_summary,
+        )
+        .await
     }
 
     async fn charges(&self, config: &AlertsConfig) -> ServiceResult<Vec<Alert>> {

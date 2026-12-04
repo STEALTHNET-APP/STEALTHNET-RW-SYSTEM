@@ -99,8 +99,12 @@ export function useJournal(enabled = true) {
   }, [busy, filters, next]);
 
   const reset = useCallback(() => navigate(PAGE, { replace: true }), [navigate]);
+  const reload = useCallback(() => {
+    setItems(null);
+    void load(filters);
+  }, [filters, load]);
   const filtered = paramsOf(filters).toString() !== '';
-  return { filters, setFilters, reset, filtered, meta, items, next, client, error, busy, more };
+  return { filters, setFilters, reset, reload, filtered, meta, items, next, client, error, busy, more };
 }
 
 export type Journal = ReturnType<typeof useJournal>;

@@ -1,3 +1,4 @@
+pub mod clearing;
 pub mod labels;
 pub mod scrub;
 
@@ -361,6 +362,8 @@ impl Names {
         match key {
             "provider" => self.providers.get(value).cloned(),
             "method" | "methods" => self.methods.get(value).cloned(),
+            "sections" if value == "all" => Some("все".into()),
+            "sections" => labels::Area::parse(value).map(|area| area.title().to_string()),
             _ => labels::value_label(key, value).map(str::to_string),
         }
     }
@@ -368,6 +371,19 @@ impl Names {
 
 fn text_of(names: &Names, key: &str, value: &Value) -> String {
     match value {
+        Value::Null if key == "retention_days" => "всегда".into(),
+        Value::Number(n) if key == "retention_days" => n.as_u64().map_or_else(
+            || n.to_string(),
+            |days| format!("{days} {}", format::plural_ru(days, "день", "дня", "дней")),
+        ),
+        Value::Number(n) if key == "older_than_days" => match n.as_u64() {
+            Some(0) => "все записи".into(),
+            Some(days) => format!(
+                "старше {days} {}",
+                format::plural_ru(days, "дня", "дней", "дней")
+            ),
+            None => n.to_string(),
+        },
         Value::Null => "—".into(),
         Value::Bool(true) => "да".into(),
         Value::Bool(false) => "нет".into(),
@@ -911,6 +927,8 @@ pub fn target_of(
         },
         (Some("backup"), _) => place("backup", "Резервные копии", "/admin/settings/backups"),
         (Some("system"), _) => place("system", "Обновления", "/admin/settings/updates"),
+        (Some("audit"), _) => place("audit", "Журнал действий", "/admin/audit"),
+        (Some("support"), _) => place("support", "Заготовки ответов", "/admin/support"),
         (Some("import"), _) => place("import", "Перенос", "/admin/settings/import"),
         (Some("remna_transfer"), _) => place(
             "remna_transfer",

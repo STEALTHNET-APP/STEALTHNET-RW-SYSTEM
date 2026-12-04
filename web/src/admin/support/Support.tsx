@@ -17,6 +17,8 @@ import { Avatar } from '../Avatar';
 import type { HandoffReason, TicketAi } from '../../lib/supportChat';
 import { AttachButton, DraftList, MessageFiles, useAttachments, type Attachment, type FileLimits } from '../../lib/ticketFiles';
 import { appendPage, collect, cursorOf, DAYS_MAX, listPath, PAGE, PICK_MAX, readDays, readFilter, type Cursor, type Filter, type Paged } from './list';
+import { RepliesEditor, ReplyChips, useReplies } from './Replies';
+import { insertReply } from './replyInsert';
 
 const FILES = '/api/admin/support/files';
 const CLOSE_MANY = '/api/admin/support/tickets/close-many';
@@ -62,12 +64,6 @@ const FILTERS: Array<[Filter, string, keyof Counts]> = [
   ['waiting', 'Ждут ответа', 'waiting'],
   ['answered', 'Ответ дан', 'answered'],
   ['closed', 'Закрытые', 'closed'],
-];
-
-const TEMPLATES: Array<[string, string]> = [
-  ['Обновите подписку', 'Обновите подписку в приложении. Если не поможет, напишите, разберёмся.'],
-  ['Подключитесь заново', 'Отключили все устройства. Обновите подписку в приложении и подключитесь заново. Если не поможет, напишите, разберёмся.'],
-  ['Дата и время', 'Проверьте дату и время на телефоне. Если не поможет, напишите, разберёмся.'],
 ];
 
 const HANDOFF_WORD: Record<HandoffReason, string> = {
@@ -165,6 +161,9 @@ export function Support() {
   const [thread, setThread] = useState<Thread | null>(null);
   const [threadError, setThreadError] = useState<string | null>(null);
   const [reply, setReply] = useState('');
+  const [replies, setReplies] = useReplies();
+  const [editReplies, setEditReplies] = useState(false);
+  const replyRef = useRef<HTMLTextAreaElement | null>(null);
   const [closeAfter, setCloseAfter] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -515,6 +514,18 @@ export function Support() {
 
   const canSend = (reply.trim() !== '' || files.ids.length > 0) && files.ready;
 
+  const pickReply = (text: string) => {
+    const field = replyRef.current;
+    const start = field?.selectionStart ?? reply.length;
+    const end = field?.selectionEnd ?? reply.length;
+    const next = insertReply(reply, text, start, end, 4000);
+    setReply(next.value);
+    requestAnimationFrame(() => {
+      field?.focus();
+      field?.setSelectionRange(next.caret, next.caret);
+    });
+  };
+
   const send = async () => {
     if (!thread || !canSend) {
       return;
@@ -853,17 +864,14 @@ export function Support() {
                   {thread.ai?.state === 'active' && thread.ticket.status === 'open' ? (
                     <p className="sp-ai-note">Сейчас отвечает ИИ. Если ответите сами, ИИ в этом обращении замолчит.</p>
                   ) : null}
-                  <div role="group" aria-label="Шаблоны ответов" className="sp-templates">
-                    {TEMPLATES.map(([label, text]) => (
-                      <button key={label} type="button" className="hov" onClick={() => setReply(text)}>
-                        {label}
-                      </button>
-                    ))}
-                  </div>
+                  {replies ? (
+                    <ReplyChips view={replies} onPick={pickReply} onEdit={() => setEditReplies(true)} disabled={sending} />
+                  ) : null}
                   <label className="sr-only" htmlFor="sp-reply">
                     Ответ клиенту
                   </label>
                   <textarea
+                    ref={replyRef}
                     id="sp-reply"
                     className="sp-field"
                     rows={3}
@@ -929,6 +937,16 @@ export function Support() {
 
       {bulk === 'picked' ? <ClosePicked ids={pickedIds} onCancel={() => setBulk(null)} onDone={afterBulk} /> : null}
       {bulk === 'old' ? <CloseOld onCancel={() => setBulk(null)} onDone={afterBulk} /> : null}
+      {editReplies && replies ? (
+        <RepliesEditor
+          view={replies}
+          onClose={() => setEditReplies(false)}
+          onSaved={(next) => {
+            setReplies(next);
+            setEditReplies(false);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

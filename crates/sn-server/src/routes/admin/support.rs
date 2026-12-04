@@ -3,12 +3,15 @@ use crate::error::{ApiError, ApiResult};
 use crate::extract::{ApiJson, ApiQuery, CurrentAdmin};
 use crate::state::AppState;
 use axum::extract::{Path, State};
+use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use sn_domain::access::Permission;
 use sn_domain::ids::{TicketFileId, TicketId};
 use sn_domain::support::{TicketFilter, TicketOrder};
+use sn_services::ServiceError;
+use sn_services::support::replies::{REPLIES_STALE, RepliesInput, RepliesView};
 use sn_services::support::{CloseMany, ReplyRequest, TicketThread};
 
 pub fn routes() -> Router<AppState> {
@@ -24,6 +27,38 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/support/tickets/{id}/close", post(close))
         .route("/support/tickets/{id}/reopen", post(reopen))
+        .route("/support/replies", get(replies).put(save_replies))
+}
+
+async fn replies(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+) -> ApiResult<Json<RepliesView>> {
+    admin.require(Permission::Support)?;
+    Ok(Json(state.services.support().replies().await?))
+}
+
+async fn save_replies(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<RepliesInput>,
+) -> ApiResult<Json<RepliesView>> {
+    admin.require_session()?;
+    admin.require(Permission::Support)?;
+    let saved = state
+        .services
+        .support()
+        .save_replies(admin.0.admin_id, body)
+        .await
+        .map_err(|err: ServiceError| {
+            let stale = err.code() == REPLIES_STALE;
+            let mut api = ApiError::from(err);
+            if stale {
+                api.status = StatusCode::CONFLICT;
+            }
+            api
+        })?;
+    Ok(Json(saved))
 }
 
 #[derive(Deserialize)]

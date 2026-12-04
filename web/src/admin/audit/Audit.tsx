@@ -5,6 +5,7 @@ import { dateTime } from '../../lib/format';
 import { usePhone } from '../../lib/media';
 import { PhoneHeader } from '../phone';
 import { useSession } from '../session';
+import { ClearingActions } from './Clearing';
 import { ActorMark, Detail } from './Detail';
 import { DeskFilters, PhoneFilters } from './Filters';
 import { AUDIT, PAGE, actorKind, actorShort, summaryOf, whenShort, type AuditItem } from './model';
@@ -96,6 +97,7 @@ function Desk({ journal, id }: { journal: Journal; id: number | null }) {
     <div className="pr-page au-page">
       <div className="pr-head">
         <h1 className="page-title tight">Журнал действий</h1>
+        <ClearingActions areas={journal.meta?.areas ?? []} onCleared={journal.reload} />
       </div>
       <DeskFilters journal={journal} />
       <div className="au-split">
@@ -167,7 +169,9 @@ function PhoneList({ journal }: { journal: Journal }) {
   const items = journal.items ?? [];
   return (
     <div className="hp au-phone">
-      <PhoneHeader title="Журнал действий" />
+      <PhoneHeader title="Журнал действий">
+        <ClearingActions phone areas={journal.meta?.areas ?? []} onCleared={journal.reload} />
+      </PhoneHeader>
       <PhoneFilters journal={journal} />
       {journal.error ? (
         <p className="hp-quiet hp-card" role="alert">

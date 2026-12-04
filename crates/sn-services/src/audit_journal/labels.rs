@@ -1052,6 +1052,22 @@ pub const ACTIONS: &[ActionLabel] = &[
         "Вход администратора разблокирован",
         Area::Admins,
     ),
+    a("audit.cleared", "Журнал действий очищен", Area::Admins),
+    a(
+        "support.replies",
+        "Изменены заготовки ответов поддержки",
+        Area::Settings,
+    ),
+    a(
+        "audit.expired",
+        "Старые записи журнала удалены по сроку хранения",
+        Area::Admins,
+    ),
+    a(
+        "audit.retention",
+        "Изменён срок хранения журнала",
+        Area::Admins,
+    ),
     a(
         "settings.admin_link_on",
         "Админка закрыта секретной ссылкой",
@@ -1274,6 +1290,7 @@ const PREFIX_AREAS: &[(&str, Area)] = &[
     ("contest.", Area::Marketing),
     ("roulette.", Area::Marketing),
     ("admin.", Area::Admins),
+    ("audit.", Area::Admins),
     ("api_key.", Area::Keys),
     ("ext_module.", Area::Keys),
     ("module.", Area::Keys),
@@ -1577,6 +1594,31 @@ const FIELDS: &[(&str, &str)] = &[
 ];
 
 const ACTION_FIELDS: &[(&str, &str, &str)] = &[
+    ("audit.cleared", "count", "Удалено записей"),
+    ("audit.cleared", "first", "Самая ранняя из удалённых"),
+    ("audit.cleared", "last", "Самая поздняя из удалённых"),
+    ("audit.cleared", "older_than_days", "Какие записи"),
+    ("audit.cleared", "sections", "Разделы"),
+    (
+        "audit.cleared",
+        "spared",
+        "Оставлено записей, нужных панели",
+    ),
+    ("audit.expired", "count", "Удалено записей"),
+    ("audit.expired", "first", "Самая ранняя из удалённых"),
+    ("audit.expired", "last", "Самая поздняя из удалённых"),
+    ("audit.expired", "older_than_days", "Какие записи"),
+    (
+        "audit.expired",
+        "spared",
+        "Оставлено записей, нужных панели",
+    ),
+    ("audit.retention", "retention_days", "Хранить записи"),
+    ("support.replies", "count", "Заготовок теперь"),
+    ("support.replies", "added", "Добавлены"),
+    ("support.replies", "removed", "Убраны"),
+    ("support.replies", "changed", "Изменён текст"),
+    ("support.replies", "reordered", "Изменён порядок"),
     (
         "settings.email_reminder",
         "enabled",

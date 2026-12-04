@@ -116,6 +116,27 @@ pub struct AuditRefs {
     pub categories: HashMap<i64, String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct AuditActionCount {
+    pub action: String,
+    pub count: i64,
+    pub oldest: DateTime<Utc>,
+    pub newest: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuditClearScope {
+    AllExcept(Vec<String>),
+    Only(Vec<String>),
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, sqlx::FromRow)]
+pub struct AuditRemoved {
+    pub removed: i64,
+    pub oldest: Option<DateTime<Utc>>,
+    pub newest: Option<DateTime<Utc>>,
+}
+
 const ROW_COLUMNS: &str = "a.id, a.actor_kind, a.actor_id, a.action, a.entity_kind, a.entity_id, \
      a.details, a.ip, a.created_at, a.api_key_id, a.ext_module, a.via_recorded";
 
@@ -243,6 +264,47 @@ impl<'c> AuditJournalRepo<'c> {
             .persistent(false)
             .fetch_all(&mut *self.conn)
             .await?)
+    }
+
+    pub async fn boundary(&mut self, older_than_days: Option<u32>) -> StoreResult<DateTime<Utc>> {
+        Ok(
+            sqlx::query_scalar("SELECT now() - make_interval(days => $1)")
+                .bind(older_than_days.map_or(0, |days| i32::try_from(days).unwrap_or(i32::MAX)))
+                .fetch_one(&mut *self.conn)
+                .await?,
+        )
+    }
+
+    pub async fn counts_before(
+        &mut self,
+        before: DateTime<Utc>,
+    ) -> StoreResult<Vec<AuditActionCount>> {
+        Ok(sqlx::query_as(
+            "SELECT action, count(*) AS count, min(created_at) AS oldest, max(created_at) AS newest \
+             FROM audit_log WHERE created_at < $1 GROUP BY action ORDER BY action",
+        )
+        .bind(before)
+        .fetch_all(&mut *self.conn)
+        .await?)
+    }
+
+    pub async fn remove_before(
+        &mut self,
+        before: DateTime<Utc>,
+        scope: &AuditClearScope,
+    ) -> StoreResult<AuditRemoved> {
+        let (filter, actions) = match scope {
+            AuditClearScope::AllExcept(kept) => ("action <> ALL($2)", kept),
+            AuditClearScope::Only(only) => ("action = ANY($2)", only),
+        };
+        Ok(sqlx::query_as(&format!(
+            "WITH gone AS (DELETE FROM audit_log WHERE created_at < $1 AND {filter} RETURNING created_at) \
+             SELECT count(*) AS removed, min(created_at) AS oldest, max(created_at) AS newest FROM gone"
+        ))
+        .bind(before)
+        .bind(actions)
+        .fetch_one(&mut *self.conn)
+        .await?)
     }
 
     pub async fn entry(&mut self, id: i64) -> StoreResult<Option<AuditRow>> {

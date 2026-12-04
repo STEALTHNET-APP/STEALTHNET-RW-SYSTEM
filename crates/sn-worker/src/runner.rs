@@ -3,6 +3,7 @@ use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use sn_domain::jobs::{JobKind, JobPayload};
 use sn_domain::order::OrderStatus;
+use sn_services::audit_journal::clearing::{RETENTION_SWEEP_START, RetentionSweep};
 use sn_services::checkout::cancel_if_unpaid;
 use sn_services::fulfillment::abandoned_reason;
 use sn_services::session_sweep::{START_DELAY, SessionSweep};
@@ -40,6 +41,7 @@ pub struct WorkerConfig {
     pub node_watch_interval: Duration,
     pub renewals_interval: Duration,
     pub session_sweep_delay: Duration,
+    pub journal_sweep_delay: Duration,
     pub reconcile_batch: usize,
 }
 
@@ -60,6 +62,7 @@ impl Default for WorkerConfig {
             node_watch_interval: Duration::from_secs(15),
             renewals_interval: Duration::from_secs(300),
             session_sweep_delay: START_DELAY,
+            journal_sweep_delay: RETENTION_SWEEP_START,
             reconcile_batch: 500,
         }
     }
@@ -221,6 +224,7 @@ pub struct Worker {
     handler: Arc<dyn JobHandler>,
     by_kind: HashMap<JobKind, Arc<dyn JobHandler>>,
     sessions: Mutex<SessionSweep>,
+    journal: Mutex<RetentionSweep>,
 }
 
 fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
@@ -237,12 +241,14 @@ fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
 impl Worker {
     pub fn new(services: Services, config: WorkerConfig) -> Self {
         let sessions = Mutex::new(SessionSweep::starting_in(config.session_sweep_delay));
+        let journal = Mutex::new(RetentionSweep::starting_in(config.journal_sweep_delay));
         Worker {
             services,
             config,
             handler: Arc::new(CoreHandlers),
             by_kind: HashMap::new(),
             sessions,
+            journal,
         }
     }
 
@@ -551,6 +557,15 @@ impl Worker {
                 .await
                 .map(serde_json::Value::from),
         );
+        let journal = step(
+            "expire_journal",
+            self.journal
+                .lock()
+                .await
+                .run(&self.services)
+                .await
+                .map(serde_json::Value::from),
+        );
         let refunds = step(
             "poll_refunds",
             inbox
@@ -583,6 +598,7 @@ impl Worker {
             "canceled_orders": canceled,
             "purged_webhooks": purged,
             "removed_sessions": sessions,
+            "expired_journal": journal,
             "refunds": refunds,
             "released_devices": devices,
             "settled_traffic": traffic,

@@ -841,3 +841,84 @@ fn подписи_без_повторов_и_с_разделом() {
     );
     assert_eq!(labels::title_of("zzz.unknown"), "Действие в панели");
 }
+
+const JOURNAL_READS: [&str; 4] = [
+    "FROM audit_log",
+    "JOIN audit_log",
+    ".for_entity(",
+    ".recent_by_action(",
+];
+
+const JOURNAL_READERS: &[(&str, usize, &str)] = &[
+    (
+        "crates/sn-services/src/alerts.rs",
+        10,
+        "оповещения берут свежие записи по номеру; audit.cleared и audit.retention в KEPT",
+    ),
+    (
+        "crates/sn-services/src/autorenew.rs",
+        1,
+        "причина остановки автосписания: payment.autorenew_blocked и payment.autorenew_unclear в KEPT",
+    ),
+    (
+        "crates/sn-services/src/ext_modules/rewards.rs",
+        1,
+        "награды модулей: subscription.add_days, subscription.change_limits, ext_module.reward в KEPT",
+    ),
+    (
+        "crates/sn-services/src/inbox/blocked_refund.rs",
+        2,
+        "возврат по заблокированной подписке: payment.refund_blocked_unconfirmed и order.redeliver в KEPT",
+    ),
+    (
+        "crates/sn-services/src/infra.rs",
+        1,
+        "оплата серверов: infra.billing_paid в KEPT",
+    ),
+    (
+        "crates/sn-services/src/subscriptions.rs",
+        2,
+        "отмена добавленных дней и пауза автопродления: subscription.add_days, subscription.add_days_undone, \
+         subscription.block_access, subscription.restore_access в KEPT",
+    ),
+    ("crates/sn-store/src/repo/audit.rs", 3, "сами методы чтения"),
+    (
+        "crates/sn-store/src/repo/audit_journal.rs",
+        8,
+        "страница журнала и очистка",
+    ),
+    (
+        "crates/sn-store/src/repo/client_history.rs",
+        4,
+        "история в карточке клиента только показывает записи: после очистки она короче",
+    ),
+    (
+        "crates/sn-store/src/repo/payments.rs",
+        1,
+        "оплата после заявки на возврат: payment.refund_requested в KEPT",
+    ),
+];
+
+#[test]
+fn места_чтения_журнала_учтены_в_очистке() {
+    let mut found: BTreeMap<String, usize> = BTreeMap::new();
+    for file in sources() {
+        let text: String = file.text.iter().collect();
+        let count: usize = JOURNAL_READS
+            .iter()
+            .map(|pattern| text.matches(pattern).count())
+            .sum();
+        if count > 0 {
+            found.insert(file.path.clone(), count);
+        }
+    }
+    let expected: BTreeMap<String, usize> = JOURNAL_READERS
+        .iter()
+        .map(|(path, count, _)| ((*path).to_string(), *count))
+        .collect();
+    assert_eq!(
+        found, expected,
+        "код читает журнал действий в новом месте или иначе, чем раньше. Если логика панели опирается на эти записи, \
+         впишите их действия в clearing::KEPT, иначе очистка журнала их удалит; затем обновите JOURNAL_READERS"
+    );
+}

@@ -80,7 +80,7 @@ impl AlertKind {
             AlertKind::Nodes => "Ноды",
             AlertKind::Clients => "Новые клиенты",
             AlertKind::Sales => "Новые оплаты",
-            AlertKind::Security => "Безопасность входа",
+            AlertKind::Security => "Безопасность: вход и журнал действий",
             AlertKind::Sync => "Перенос в Remnawave и обратно",
             AlertKind::Backups => "Резервные копии: сбои и восстановление",
             AlertKind::Bot => "Сбои вебхука и флуд в боте",
@@ -303,7 +303,10 @@ mod tests {
             saved.topic_for(AlertKind::Security).as_deref(),
             Some("Безопасность")
         );
-        assert_eq!(AlertKind::Security.title_ru(), "Безопасность входа");
+        assert_eq!(
+            AlertKind::Security.title_ru(),
+            "Безопасность: вход и журнал действий"
+        );
         assert_eq!(
             serde_json::to_value(AlertKind::Security).unwrap(),
             serde_json::json!("security")
