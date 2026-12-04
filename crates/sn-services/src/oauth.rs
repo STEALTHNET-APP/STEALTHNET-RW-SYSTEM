@@ -28,6 +28,7 @@ use sn_domain::ids::ClientId;
 use sn_domain::jobs::JobPayload;
 use sn_domain::lang;
 use sn_domain::module::ModuleId;
+use sn_domain::money::Money;
 use sn_modules::catalog::antibot;
 use sn_modules::catalog::antibot::signups::{self, Via};
 use sn_modules::catalog::oauth::{OauthSettings, Provider, TEMPLATE_LINKED, TEMPLATE_UNLINKED};
@@ -235,6 +236,8 @@ pub struct LoginMethods {
     pub methods: Vec<LoginMethod>,
     pub can_link: Vec<Provider>,
     pub can_link_telegram: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub telegram_bonus: Option<Money>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1616,6 +1619,7 @@ impl<'a> OauthOps<'a> {
             methods,
             can_link,
             can_link_telegram,
+            telegram_bonus: None,
         }
     }
 
@@ -1628,7 +1632,13 @@ impl<'a> OauthOps<'a> {
             .telegram_links()
             .offered(&mut conn, &identities)
             .await?;
-        Ok(self.describe(&identities, password, telegram))
+        let mut view = self.describe(&identities, password, telegram);
+        if telegram {
+            view.telegram_bonus =
+                crate::telegram_bonus::offer(&mut conn, self.services, client_id, &identities)
+                    .await?;
+        }
+        Ok(view)
     }
 
     pub async fn unlink(

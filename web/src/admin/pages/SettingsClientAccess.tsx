@@ -5,8 +5,10 @@ import type { ModuleConfig, ModulesData } from '../modules/model';
 import { Switch } from '../ui';
 import '../form.css';
 import './admins.css';
+import { bonusLimitText, unitOf } from './emailReminder';
 import { SettingsLayout } from './SettingsLayout';
 import { TelegramButtons } from './TelegramButtons';
+import { loadTelegramBonus, saveTelegramBonus, telegramBonusChanged, telegramBonusMinor, telegramBonusRaw, type TelegramBonusView } from './telegramBonus';
 
 type Access = { miniapp: boolean; miniapp_fullscreen: boolean; menu_button: boolean; site_login: boolean; self_devices: boolean; self_reissue: boolean; locations: boolean; access_codes?: boolean };
 type Core = { settings?: { public_url?: string | null } };
@@ -36,8 +38,79 @@ function Toggle({ title, text, on, busy, onToggle }: { title: string; text: stri
   );
 }
 
+const TELEGRAM_BONUS_HINT =
+  'Пусто — без бонуса. Клиентам сайта без Telegram кабинет показывает карточку «Привяжите Telegram» с суммой, её можно скрыть на 30 дней. Бонус приходит на баланс сразу после подтверждения в боте, один раз на клиента и на аккаунт Telegram. Заблокированным и при привязке администратором не начисляется, при отвязке не снимается.';
+
+function TelegramBonusRow({ view, onSaved }: { view: TelegramBonusView; onSaved: (view: TelegramBonusView) => void }) {
+  const [raw, setRaw] = useState(() => telegramBonusRaw(view));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const minor = telegramBonusMinor(raw, view.currency);
+  const bad = minor === 'bad';
+  const changed = telegramBonusChanged(view, raw);
+
+  const save = async () => {
+    if (minor === 'bad' || !changed || busy) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const saved = await saveTelegramBonus(minor);
+      onSaved(saved);
+      setRaw(telegramBonusRaw(saved));
+    } catch (err) {
+      setError(failText(err, 'Не сохранилось'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="row">
+      <label htmlFor="tg-bonus" className="rl">
+        Бонус за привязку Telegram
+      </label>
+      <div className="rc">
+        <span className="gen-line">
+          <input
+            id="tg-bonus"
+            className="fld num"
+            style={{ width: 110 }}
+            inputMode="decimal"
+            placeholder="0"
+            value={raw}
+            aria-invalid={bad}
+            aria-describedby="tg-bonus-hint"
+            onChange={(e) => {
+              setRaw(e.target.value);
+              setError(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                void save();
+              }
+            }}
+            disabled={busy}
+          />
+          <span className="muted">{unitOf(view.currency)}</span>
+          {changed ? (
+            <button type="button" className="btn-main btn" onClick={() => void save()} disabled={busy}>
+              Сохранить
+            </button>
+          ) : null}
+        </span>
+        <span id="tg-bonus-hint" className={bad || error ? 'err' : 'cap'} role={error ? 'alert' : undefined}>
+          {bad ? `Сумма от 0 до ${bonusLimitText(view.currency)}` : (error ?? TELEGRAM_BONUS_HINT)}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export function SettingsClientAccess() {
   const [access, setAccess] = useState<Access | null>(null);
+  const [telegramBonus, setTelegramBonus] = useState<TelegramBonusView | null>(null);
   const [publicUrl, setPublicUrl] = useState<string | null>(null);
   const [mailMode, setMailMode] = useState<string>('password');
   const [oauthOn, setOauthOn] = useState(false);
@@ -47,13 +120,15 @@ export function SettingsClientAccess() {
 
   const load = useCallback(async () => {
     try {
-      const [next, core, mail, modules] = await Promise.all([
+      const [next, core, mail, modules, bonus] = await Promise.all([
         api<Access>('/api/admin/settings/client_access'),
         api<Core>('/api/admin/settings/core'),
         api<ModuleConfig>('/api/admin/modules/mail/config').catch(() => null),
         api<ModulesData>('/api/admin/modules').catch(() => null),
+        loadTelegramBonus().catch(() => null),
       ]);
       setAccess(next);
+      setTelegramBonus(bonus);
       setPublicUrl(core.settings?.public_url ?? null);
       const mailOn = modules?.modules.find((m) => m.info.id === 'mail')?.active ?? false;
       const transport = String(mail?.config.transport ?? 'none');
@@ -223,6 +298,7 @@ export function SettingsClientAccess() {
               </span>
             </div>
           ) : null}
+          {access.site_login && telegramBonus ? <TelegramBonusRow view={telegramBonus} onSaved={setTelegramBonus} /> : null}
           <div className="row">
             <span className="cap">
               Свой CSS кабинета настраивается в{' '}

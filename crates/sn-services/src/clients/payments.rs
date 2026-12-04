@@ -18,7 +18,11 @@ use uuid::Uuid;
 
 pub const PAGE: u32 = 20;
 pub const PAGE_MAX: u32 = 50;
-pub const BONUS_KINDS: [LedgerKind; 2] = [LedgerKind::EmailBonus, LedgerKind::ChannelBonus];
+pub const BONUS_KINDS: [LedgerKind; 3] = [
+    LedgerKind::EmailBonus,
+    LedgerKind::ChannelBonus,
+    LedgerKind::TelegramBonus,
+];
 const BONUS_LIMIT: i64 = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

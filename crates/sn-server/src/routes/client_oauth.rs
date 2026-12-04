@@ -10,7 +10,7 @@ use axum::extract::{Form, Path, Query, State};
 use axum::http::header::{LOCATION, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use sn_domain::access::ClientChannel;
@@ -41,6 +41,10 @@ pub fn routes() -> Router<AppState> {
             post(link_telegram_status),
         )
         .route("/security/logins/telegram/cancel", post(stop_telegram))
+        .route(
+            "/security/logins/telegram/reminder",
+            delete(hide_telegram_reminder),
+        )
         .route("/security/logins/{provider}", post(link).delete(unlink))
 }
 
@@ -304,6 +308,19 @@ async fn link_telegram_status(
             .status(&client.0, &body.poll_token, &meta)
             .await?,
     ))
+}
+
+async fn hide_telegram_reminder(
+    client: CurrentClient,
+    State(state): State<AppState>,
+) -> ApiResult<StatusCode> {
+    cabinet(&client)?;
+    state
+        .services
+        .auth()
+        .hide_telegram_reminder(client.0.client_id)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn stop_telegram(

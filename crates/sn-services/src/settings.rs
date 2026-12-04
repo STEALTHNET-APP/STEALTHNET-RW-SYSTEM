@@ -25,8 +25,8 @@ use sn_domain::pricing::{TOPUP_BONUS_MAX, TopUpLimits, check_topup_amounts, topu
 use sn_domain::settings::{
     Appearance, AutoRenewSettings, ClientAccess, ConnectSettings, CoreSettings, EMAIL_BONUS_LIMIT,
     EmailReminder, FieldKind, ImageMeta, MultiSubscriptions, PaymentOrder, SettingField,
-    SiteSettings, SupportMode, TRIAL_NAME_MAX, TRIAL_VARIANTS_MAX, TopUpAmounts, TopUpSettings,
-    TrialSettings, TrialVariant, keys, secret_keys,
+    SiteSettings, SupportMode, TELEGRAM_BONUS_LIMIT, TRIAL_NAME_MAX, TRIAL_VARIANTS_MAX,
+    TelegramBonus, TopUpAmounts, TopUpSettings, TrialSettings, TrialVariant, keys, secret_keys,
 };
 use sn_domain::username_template::{NameExample, TEMPLATE_MAX, UsernameTemplate};
 use sn_modules::catalog::antibot::{AntibotSettings, captcha};
@@ -59,6 +59,7 @@ pub const TOPUP_BONUS_LIMIT: i64 = 100_000_000;
 pub const INBOX_TRACE_DAYS: i64 = 30;
 pub const USERNAME_TEMPLATE_INVALID: &str = "settings.username_template_invalid";
 pub const EMAIL_BONUS_INVALID: &str = "settings.email_bonus_invalid";
+pub const TELEGRAM_BONUS_INVALID: &str = "settings.telegram_bonus_invalid";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct EmailReminderSettings {
@@ -72,6 +73,18 @@ pub struct EmailReminderSettings {
 pub struct EmailReminderUpdate {
     #[serde(default)]
     pub enabled: bool,
+    #[serde(default)]
+    pub bonus_minor: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct TelegramBonusSettings {
+    pub bonus: Option<Money>,
+    pub currency: Currency,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct TelegramBonusUpdate {
     #[serde(default)]
     pub bonus_minor: Option<i64>,
 }
@@ -245,6 +258,11 @@ pub async fn load_core(db: &mut impl Db) -> ServiceResult<CoreSettings> {
             keys::EMAIL_REMINDER => {
                 if let Some(v) = parse::<sn_domain::settings::EmailReminder>(&key, value) {
                     settings.email_reminder = v;
+                }
+            }
+            keys::TELEGRAM_BONUS => {
+                if let Some(v) = parse::<TelegramBonus>(&key, value) {
+                    settings.telegram_bonus = v;
                 }
             }
             keys::MAIL_LAYOUT => {
@@ -2245,6 +2263,60 @@ impl<'a> SettingsOps<'a> {
         tx.commit().await?;
         self.saved().await?;
         Ok(self.email_reminder())
+    }
+
+    pub fn telegram_bonus(&self) -> TelegramBonusSettings {
+        let settings = self.services.settings();
+        TelegramBonusSettings {
+            bonus: settings.telegram_bonus.bonus,
+            currency: settings.currency,
+        }
+    }
+
+    pub async fn update_telegram_bonus(
+        &self,
+        update: &TelegramBonusUpdate,
+        admin: AdminId,
+    ) -> ServiceResult<TelegramBonusSettings> {
+        let currency = self.services.settings().currency;
+        let bonus = match update.bonus_minor {
+            None | Some(0) => None,
+            Some(minor) if (1..=TELEGRAM_BONUS_LIMIT).contains(&minor) => {
+                Some(Money::new(minor, currency))
+            }
+            Some(_) => {
+                return Err(ServiceError::rejected(
+                    TELEGRAM_BONUS_INVALID,
+                    format!(
+                        "Бонус за привязку Telegram — от 0 до {}, пустое поле — без бонуса",
+                        format::money(Money::new(TELEGRAM_BONUS_LIMIT, currency))
+                    ),
+                ));
+            }
+        };
+        let value = TelegramBonus { bonus };
+        let before = self.services.settings().telegram_bonus;
+        if before == value {
+            return Ok(self.telegram_bonus());
+        }
+        let mut tx = self.services.store().begin().await?;
+        tx.settings()
+            .set_as(keys::TELEGRAM_BONUS, &value, Some(admin))
+            .await?;
+        tx.audit()
+            .record(&Actor::Admin(admin).audit(
+                "settings.telegram_bonus",
+                "settings",
+                None,
+                serde_json::json!({
+                    "bonus": value.bonus,
+                    "bonus_before": before.bonus,
+                }),
+            ))
+            .await?;
+        tx.commit().await?;
+        self.saved().await?;
+        Ok(self.telegram_bonus())
     }
 
     pub fn username_template(&self) -> UsernameTemplateView {

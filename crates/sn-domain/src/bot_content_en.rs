@@ -569,6 +569,9 @@ pub fn default(key: &str) -> Option<&'static str> {
         "link.done" => {
             "Telegram is linked. Your subscription and payments are now available here in the bot too."
         }
+        "link.bonus_done" => {
+            "{bonus} has been added to your balance as a bonus for linking Telegram."
+        }
         "link.same" => "This Telegram is already linked to your account.",
         "link.canceled" => "Linking cancelled, nothing has changed.",
         "link.error" => "Linking Telegram: {error}",

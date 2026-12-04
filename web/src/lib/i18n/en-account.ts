@@ -64,6 +64,8 @@ export const ACCOUNT: Record<string, string> = {
   'На баланс начислено {amount}.': '{amount} has been added to your balance.',
   'За этот адрес бонус уже получали, поэтому второй раз он не начисляется.': 'A bonus has already been given for this address, so it isn\'t added again.',
   'Скрыть на 30 дней': 'Hide for 30 days',
+  'За привязку Telegram начислим {amount} на баланс.': 'Link Telegram and we\'ll add {amount} to your balance.',
+  'Привяжите Telegram': 'Link Telegram',
   'Канал': 'Channel',
   'Скрыть': 'Hide',
   'Подписаться': 'Subscribe',

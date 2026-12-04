@@ -805,3 +805,124 @@ async fn ложные_отметки_антибота_снимаются_миг�
     drop(conn);
     db.cleanup().await;
 }
+
+async fn ledger_kinds_allowed(store: &Store) -> std::collections::BTreeSet<String> {
+    let definition: String = sqlx::query_scalar(
+        "SELECT pg_get_constraintdef(oid) FROM pg_constraint \
+         WHERE conname = 'balance_entries_kind_check' \
+         AND conrelid = 'balance_entries'::regclass",
+    )
+    .fetch_one(store.pool())
+    .await
+    .unwrap();
+    definition
+        .split('\'')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_string)
+        .collect()
+}
+
+#[tokio::test]
+async fn бонус_за_telegram_встаёт_на_базу_прошлых_версий_и_не_трогает_данные() {
+    let installed = [
+        ("релиз без 1090 и 1100", 1060, None),
+        ("уже с 1100", 1100, Some(1090)),
+    ];
+    for (case, last, missing) in installed {
+        let Some(db) = crate::testing::empty_test_store().await else {
+            return;
+        };
+        let old = sqlx::migrate::Migrator {
+            migrations: std::borrow::Cow::Owned(
+                MIGRATOR
+                    .iter()
+                    .filter(|m| m.version <= last && Some(m.version) != missing)
+                    .cloned()
+                    .collect(),
+            ),
+            ignore_missing: false,
+            locking: true,
+            no_tx: false,
+        };
+        old.run(db.store.pool()).await.unwrap();
+        let client: i64 = sqlx::query_scalar(
+            "INSERT INTO clients (locale, registration_source) VALUES ('ru', 'web') RETURNING id",
+        )
+        .fetch_one(db.store.pool())
+        .await
+        .unwrap();
+        let history = [
+            ("topup", 1_000_i64, 1_000_i64),
+            ("email_bonus", 500, 1_500),
+            ("channel_bonus", 200, 1_700),
+        ];
+        for (kind, delta, after) in history {
+            sqlx::query(
+                "INSERT INTO balance_entries \
+                 (client_id, wallet, currency, delta_minor, balance_after_minor, kind) \
+                 VALUES ($1, 'main', 'USD', $2, $3, $4)",
+            )
+            .bind(client)
+            .bind(delta)
+            .bind(after)
+            .bind(kind)
+            .execute(db.store.pool())
+            .await
+            .unwrap();
+        }
+        let kinds_before = ledger_kinds_allowed(&db.store).await;
+        assert!(kinds_before.contains("channel_bonus"), "{case}");
+        assert!(!kinds_before.contains("telegram_bonus"), "{case}");
+
+        db.store.migrate().await.unwrap();
+
+        let versions: Vec<i64> = sqlx::query_scalar(
+            "SELECT version FROM _sqlx_migrations WHERE success ORDER BY version",
+        )
+        .fetch_all(db.store.pool())
+        .await
+        .unwrap();
+        let expected: Vec<i64> = MIGRATOR.iter().map(|m| m.version).collect();
+        assert_eq!(versions, expected, "{case}");
+        let kinds_after = ledger_kinds_allowed(&db.store).await;
+        assert!(kinds_after.is_superset(&kinds_before), "{case}");
+        for kind in LedgerKind::ALL {
+            assert!(
+                kinds_after.contains(kind.as_str()),
+                "{case}: {}",
+                kind.as_str()
+            );
+        }
+        let kept: Vec<(String, i64, i64)> = sqlx::query_as(
+            "SELECT kind, delta_minor, balance_after_minor FROM balance_entries \
+             WHERE client_id = $1 ORDER BY id",
+        )
+        .bind(client)
+        .fetch_all(db.store.pool())
+        .await
+        .unwrap();
+        let history: Vec<(String, i64, i64)> = history
+            .iter()
+            .map(|(kind, delta, after)| (kind.to_string(), *delta, *after))
+            .collect();
+        assert_eq!(kept, history, "{case}");
+        let empty: (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM telegram_bonuses), (SELECT count(*) FROM telegram_reminders)",
+        )
+        .fetch_one(db.store.pool())
+        .await
+        .unwrap();
+        assert_eq!(empty, (0, 0), "{case}");
+        sqlx::query(
+            "INSERT INTO balance_entries \
+             (client_id, wallet, currency, delta_minor, balance_after_minor, kind) \
+             VALUES ($1, 'main', 'USD', 300, 2000, 'telegram_bonus')",
+        )
+        .bind(client)
+        .execute(db.store.pool())
+        .await
+        .unwrap();
+        db.cleanup().await;
+    }
+}

@@ -658,6 +658,8 @@ pub struct CoreSettings {
     #[serde(default)]
     pub email_reminder: EmailReminder,
     #[serde(default)]
+    pub telegram_bonus: TelegramBonus,
+    #[serde(default)]
     pub mail_layout: crate::mail_layout::MailLayout,
     #[serde(default)]
     pub mail_signs: crate::mail_layout::MailSigns,
@@ -995,6 +997,22 @@ impl EmailReminder {
     }
 }
 
+pub const TELEGRAM_BONUS_LIMIT: i64 = 100_000;
+pub const TELEGRAM_REMINDER_PAUSE_DAYS: i64 = 30;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TelegramBonus {
+    #[serde(default)]
+    pub bonus: Option<Money>,
+}
+
+impl TelegramBonus {
+    pub fn bonus_in(&self, currency: Currency) -> Option<Money> {
+        self.bonus
+            .filter(|bonus| bonus.currency == currency && bonus.minor > 0)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClientAccess {
     #[serde(default = "enabled")]
@@ -1068,6 +1086,7 @@ impl Default for CoreSettings {
             maintenance: crate::maintenance::Maintenance::default(),
             shared_remna: SharedRemna::default(),
             email_reminder: EmailReminder::default(),
+            telegram_bonus: TelegramBonus::default(),
             mail_layout: crate::mail_layout::MailLayout::default(),
             mail_signs: crate::mail_layout::MailSigns::default(),
             admin_link: None,
@@ -1170,6 +1189,7 @@ pub mod keys {
     pub const BOT_CHANNEL: &str = "bot.channel";
     pub const MAINTENANCE: &str = "core.maintenance";
     pub const EMAIL_REMINDER: &str = "core.email_reminder";
+    pub const TELEGRAM_BONUS: &str = "core.telegram_bonus";
     pub const ADMIN_LINK: &str = "core.admin_link";
     pub const MAIL_LAYOUT: &str = "mail.layout";
     pub const MAIL_SIGN_RU: &str = "mail.sign.ru";
@@ -1588,5 +1608,34 @@ mod tests {
         let parsed: SharedRemna =
             serde_json::from_str(r#"{"external_squad":null,"link_domain":null}"#).unwrap();
         assert!(parsed.former.is_empty());
+    }
+
+    #[test]
+    fn бонус_за_telegram_выключен_пока_сумма_не_задана_в_валюте_сервиса() {
+        assert_eq!(
+            CoreSettings::default()
+                .telegram_bonus
+                .bonus_in(Currency::Rub),
+            None
+        );
+        let set = |minor, currency| TelegramBonus {
+            bonus: Some(Money::new(minor, currency)),
+        };
+        assert_eq!(
+            set(5_000, Currency::Rub).bonus_in(Currency::Rub),
+            Some(Money::new(5_000, Currency::Rub))
+        );
+        assert_eq!(set(5_000, Currency::Rub).bonus_in(Currency::Usd), None);
+        assert_eq!(set(0, Currency::Rub).bonus_in(Currency::Rub), None);
+        let old: CoreSettings = serde_json::from_value(
+            serde_json::to_value(CoreSettings::default())
+                .map(|mut v| {
+                    v.as_object_mut().unwrap().remove("telegram_bonus");
+                    v
+                })
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(old.telegram_bonus, TelegramBonus::default());
     }
 }

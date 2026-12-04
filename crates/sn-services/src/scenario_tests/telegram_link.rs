@@ -13,9 +13,9 @@ use sn_modules::catalog::mail::MailModule;
 use sn_modules::catalog::oauth::OauthModule;
 use sn_store::SessionScope;
 
-const TG: i64 = 5_093_118_422;
+pub(super) const TG: i64 = 5_093_118_422;
 
-async fn env() -> Option<Env> {
+pub(super) async fn env() -> Option<Env> {
     let registry = ModuleRegistry::new(vec![Arc::new(MailModule), Arc::new(OauthModule)]).unwrap();
     let env = env_with_fallbacks(
         registry,
@@ -30,7 +30,7 @@ async fn env() -> Option<Env> {
     Some(env)
 }
 
-async fn site_client(services: &Services, identities: &[NewIdentity]) -> ClientId {
+pub(super) async fn site_client(services: &Services, identities: &[NewIdentity]) -> ClientId {
     let mut tx = services.store().begin().await.unwrap();
     let client = tx
         .clients()
@@ -55,7 +55,7 @@ fn email(address: &str, verified: bool) -> NewIdentity {
     NewIdentity::new(IdentityKind::Email, address, verified).unwrap()
 }
 
-async fn by_email(services: &Services, address: &str) -> ClientId {
+pub(super) async fn by_email(services: &Services, address: &str) -> ClientId {
     site_client(services, &[email(address, true)]).await
 }
 
@@ -79,11 +79,11 @@ async fn cabinet_as(
     (login.token, login.principal)
 }
 
-async fn cabinet(services: &Services, client: ClientId) -> (String, ClientPrincipal) {
+pub(super) async fn cabinet(services: &Services, client: ClientId) -> (String, ClientPrincipal) {
     cabinet_as(services, client, SessionScope::Full).await
 }
 
-async fn begin(services: &Services, principal: &ClientPrincipal) -> TelegramLinkStart {
+pub(super) async fn begin(services: &Services, principal: &ClientPrincipal) -> TelegramLinkStart {
     services
         .telegram_links()
         .start(principal, &meta("203.0.113.7"))
@@ -91,7 +91,7 @@ async fn begin(services: &Services, principal: &ClientPrincipal) -> TelegramLink
         .unwrap()
 }
 
-fn param(start: &TelegramLinkStart) -> String {
+pub(super) fn param(start: &TelegramLinkStart) -> String {
     start
         .link
         .strip_prefix("https://t.me/stealth_vpn_bot?start=")
@@ -99,7 +99,7 @@ fn param(start: &TelegramLinkStart) -> String {
         .to_string()
 }
 
-async fn status(
+pub(super) async fn status(
     services: &Services,
     principal: &ClientPrincipal,
     start: &TelegramLinkStart,
@@ -174,12 +174,16 @@ async fn telegram_привязывается_к_аккаунту_кабинет�
     assert_eq!(owner_of(services, TG).await, None);
     assert_eq!(clients(services).await, 1);
     let linked = links.confirm(&code_part, &profile(TG)).await.unwrap();
-    assert_eq!((linked.client_id, linked.repeated), (client, false));
+    assert_eq!(
+        (linked.client_id, linked.repeated, linked.bonus),
+        (client, false, None)
+    );
     assert_eq!(owner_of(services, TG).await, Some(client));
     assert_eq!(
         status(services, &me, &start).await,
         TelegramLinkStatus::Linked {
-            account: "@morozov_a".into()
+            account: "@morozov_a".into(),
+            bonus: None,
         }
     );
     let after = services.oauth().logins(client).await.unwrap();

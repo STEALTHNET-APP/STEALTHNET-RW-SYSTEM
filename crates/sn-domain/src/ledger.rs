@@ -51,6 +51,7 @@ pub enum LedgerKind {
     ReferralTransferIn,
     EmailBonus,
     ChannelBonus,
+    TelegramBonus,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,7 +62,7 @@ pub enum Direction {
 }
 
 impl LedgerKind {
-    pub const ALL: [LedgerKind; 20] = [
+    pub const ALL: [LedgerKind; 21] = [
         LedgerKind::TopUp,
         LedgerKind::Purchase,
         LedgerKind::AutoRenew,
@@ -82,6 +83,7 @@ impl LedgerKind {
         LedgerKind::ReferralTransferIn,
         LedgerKind::EmailBonus,
         LedgerKind::ChannelBonus,
+        LedgerKind::TelegramBonus,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -106,6 +108,7 @@ impl LedgerKind {
             LedgerKind::ReferralTransferIn => "referral_transfer_in",
             LedgerKind::EmailBonus => "email_bonus",
             LedgerKind::ChannelBonus => "channel_bonus",
+            LedgerKind::TelegramBonus => "telegram_bonus",
         }
     }
 
@@ -127,7 +130,8 @@ impl LedgerKind {
             | LedgerKind::TopupBonus
             | LedgerKind::ReferralTransferIn
             | LedgerKind::EmailBonus
-            | LedgerKind::ChannelBonus => Direction::Credit,
+            | LedgerKind::ChannelBonus
+            | LedgerKind::TelegramBonus => Direction::Credit,
             LedgerKind::Purchase
             | LedgerKind::AutoRenew
             | LedgerKind::ReferralReversal
@@ -158,7 +162,8 @@ impl LedgerKind {
             | LedgerKind::TopupBonusReversal
             | LedgerKind::ReferralTransferIn
             | LedgerKind::EmailBonus
-            | LedgerKind::ChannelBonus => matches!(wallet, Wallet::Main),
+            | LedgerKind::ChannelBonus
+            | LedgerKind::TelegramBonus => matches!(wallet, Wallet::Main),
             LedgerKind::Contest
             | LedgerKind::Roulette
             | LedgerKind::AdminAdjust
@@ -363,6 +368,16 @@ mod tests {
         assert!(entry(kind, Wallet::Referral, 5_000).validate().is_err());
         assert_eq!(kind.as_str(), "channel_bonus");
         assert_eq!(LedgerKind::parse("channel_bonus").unwrap(), kind);
+    }
+
+    #[test]
+    fn бонус_за_привязку_telegram_только_зачисляется_на_основной_кошелёк() {
+        let kind = LedgerKind::TelegramBonus;
+        assert!(entry(kind, Wallet::Main, 5_000).validate().is_ok());
+        assert!(entry(kind, Wallet::Main, -5_000).validate().is_err());
+        assert!(entry(kind, Wallet::Referral, 5_000).validate().is_err());
+        assert_eq!(kind.as_str(), "telegram_bonus");
+        assert_eq!(LedgerKind::parse("telegram_bonus").unwrap(), kind);
     }
 
     #[test]

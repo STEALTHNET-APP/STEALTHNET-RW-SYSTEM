@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { api, ApiError } from '../lib/api';
-import { dateLong, timeHM } from '../lib/format';
+import { dateLong, timeHM, type Money } from '../lib/format';
 import { msg, t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
 import { passwordFits, passwordHint } from '../lib/password';
@@ -13,6 +13,7 @@ import { aboutEmail, closedText, doneText, sixDigits, unconfirmedText, useEmailC
 import { bonusText } from './emailBonus';
 import type { TwoFactor } from './model';
 import { TelegramLink } from './TelegramLink';
+import { telegramLinkedText } from './telegramBonus';
 import { finishOauth, leaveFor, PROVIDER_TITLE, providerTitle, ProviderMark, returnedProvider, type OauthProvider } from './oauth';
 import { providerOf } from './oauthProviders';
 
@@ -517,7 +518,7 @@ function PasswordCard() {
 
 type LoginKind = 'telegram' | 'email' | OauthProvider;
 type LoginMethod = { kind: LoginKind; account: string; linked_at: string; removable: boolean };
-type Logins = { methods: LoginMethod[]; can_link: OauthProvider[]; can_link_telegram?: boolean };
+type Logins = { methods: LoginMethod[]; can_link: OauthProvider[]; can_link_telegram?: boolean; telegram_bonus?: Money | null };
 
 const KIND_TITLE: Record<LoginKind, string> = { telegram: 'Telegram', email: msg('Почта'), ...PROVIDER_TITLE };
 
@@ -541,6 +542,14 @@ function LoginsCard() {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const finished = useRef(false);
+  const location = useLocation();
+  const loaded = data !== null;
+
+  useEffect(() => {
+    if (loaded && location.hash === '#logins') {
+      document.getElementById('logins')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }
+  }, [loaded, location.hash]);
 
   const load = useCallback(async () => {
     try {
@@ -599,8 +608,8 @@ function LoginsCard() {
     }
   };
 
-  const linked = (account: string) => {
-    setNotice(t('Telegram привязан: {account}. Теперь им можно входить в кабинет.', { account }));
+  const linked = (account: string, bonus: Money | null) => {
+    setNotice(telegramLinkedText(account, bonus));
     void load();
     void reload();
   };
@@ -612,7 +621,7 @@ function LoginsCard() {
   }
 
   return (
-    <Card label={t('Способы входа')} className="cb-logins">
+    <Card id="logins" label={t('Способы входа')} className="cb-logins">
       <h2 className="cb-h2">{t('Способы входа')}</h2>
       {removable ? (
         <p className="cb-note">{t('Войти в кабинет можно любым из них. Последний способ отвязать нельзя.')}</p>
@@ -675,6 +684,7 @@ function LoginsCard() {
             setError(null);
           }}
           onLinked={linked}
+          bonus={data.telegram_bonus ?? null}
         />
       ) : null}
       {notice ? (

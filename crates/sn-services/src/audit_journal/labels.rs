@@ -156,6 +156,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Clients,
     ),
     a(
+        "client.telegram_bonus",
+        "Начислен бонус за привязку Telegram",
+        Area::Clients,
+    ),
+    a(
         "client.email_removed",
         "Почта клиента отвязана",
         Area::Clients,
@@ -677,6 +682,11 @@ pub const ACTIONS: &[ActionLabel] = &[
     a(
         "settings.email_reminder",
         "Изменено напоминание о почте",
+        Area::Settings,
+    ),
+    a(
+        "settings.telegram_bonus",
+        "Изменён бонус за привязку Telegram",
         Area::Settings,
     ),
     a(
@@ -1633,6 +1643,12 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
     ("client.channel_bonus", "amount", "Начислено"),
     ("client.channel_bonus", "chat", "Канал в Telegram"),
     ("client.channel_bonus", "channel", "Где начислен"),
+    ("client.telegram_bonus", "amount", "Начислено"),
+    (
+        "settings.telegram_bonus",
+        "bonus",
+        "Бонус за привязку Telegram",
+    ),
     ("settings.bot_channel", "bonus", "Бонус за подписку"),
     (
         "client.deleted",

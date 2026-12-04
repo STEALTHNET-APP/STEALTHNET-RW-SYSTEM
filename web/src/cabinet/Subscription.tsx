@@ -16,6 +16,7 @@ import { ConnectSteps } from './ConnectSteps';
 import { DevicesCard } from './DevicesCard';
 import { ChannelBonusBlock } from './ChannelBonus';
 import { EmailReminderBlock } from './EmailReminder';
+import { TelegramReminderBlock } from './TelegramReminder';
 import { PromoBox } from './PromoBox';
 import { SubSwitch, useSubDetail, useSubs } from './SubSwitch';
 import { graceOf, paidUntil } from './grace';
@@ -595,6 +596,7 @@ export function SubscriptionPage() {
         {errorLine}
         {subCard}
         <EmailReminderBlock />
+        <TelegramReminderBlock />
         <ChannelBonusBlock />
         {connectCard}
         {devicesCard}
@@ -623,6 +625,7 @@ export function SubscriptionPage() {
       </div>
       <div className="cb-col right">
         <EmailReminderBlock />
+        <TelegramReminderBlock />
         <ChannelBonusBlock />
         {showBalance || view ? (
           <Card className="cb-balance-card" label={showBalance ? t('Баланс') : t('Автопродление')}>

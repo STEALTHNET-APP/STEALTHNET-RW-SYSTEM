@@ -407,6 +407,10 @@ const CHANNEL_BONUS: Var = Var {
     name: "bonus",
     hint: "бонус за подписку на канал",
 };
+const TELEGRAM_BONUS: Var = Var {
+    name: "bonus",
+    hint: "бонус за привязку Telegram",
+};
 const PRICE: Var = Var {
     name: "price",
     hint: "цена",
@@ -3042,6 +3046,13 @@ pub static CATALOG: &[Entry] = &[
         "Привязка Telegram: готово",
         "Telegram привязан. Подписка и оплата теперь доступны и здесь, в боте.",
         &[],
+    ),
+    line(
+        "link.bonus_done",
+        Login,
+        "Привязка Telegram: бонус начислен",
+        "На баланс начислено {bonus} — бонус за привязку Telegram.",
+        &[TELEGRAM_BONUS],
     ),
     text(
         "link.same",

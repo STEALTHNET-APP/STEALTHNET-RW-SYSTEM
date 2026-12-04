@@ -146,6 +146,7 @@ const AUDIT_TEXT: Record<string, string> = {
   'client.note': 'Изменена заметка',
   'client.unblock': 'Разблокировка',
   'client.telegram_login_confirmed': 'Вход в кабинет через Telegram',
+  'client.telegram_bonus': 'Начислен бонус за привязку Telegram',
   'client.totp_enabled': 'Включена 2FA',
   'client.totp_disabled': 'Выключена 2FA',
   'client.totp_reset': 'Сброшена 2FA',
@@ -272,7 +273,7 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
           if (kind === 'referral_transfer_out' || kind === 'referral_transfer_in') {
             return { ...base, what: 'Перевод на основной баланс', note: 'С реферального баланса', sum: delta ? money({ ...delta, minor: Math.abs(delta.minor) }) : '' };
           }
-          const exact = kind.startsWith('topup_bonus') || kind === 'email_bonus' || kind === 'channel_bonus';
+          const exact = kind.startsWith('topup_bonus') || kind === 'email_bonus' || kind === 'channel_bonus' || kind === 'telegram_bonus';
           const sum = delta ? `${plus ? '+' : ''}${exact ? moneyExact(delta) : money(delta)}` : '';
           const what =
             kind === 'admin_adjust'
@@ -291,7 +292,9 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
                         ? 'Бонус за привязку почты'
                         : kind === 'channel_bonus'
                           ? 'Бонус за подписку на канал'
-                          : 'Изменение баланса';
+                          : kind === 'telegram_bonus'
+                            ? 'Бонус за привязку Telegram'
+                            : 'Изменение баланса';
           return { ...base, what, note: event.wallet === 'referral' ? 'Реферальный баланс' : '', sum };
         }
         default:

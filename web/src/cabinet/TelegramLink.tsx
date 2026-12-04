@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../lib/api';
-import { timeHM } from '../lib/format';
+import { timeHM, type Money } from '../lib/format';
 import { t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
 import { QrCode } from '../lib/qr';
 import { useCabinet } from './CabinetApp';
+import { telegramBonusText } from './telegramBonus';
 
 type Start = { poll_token: string; link: string; expires_at: string };
-type Status = { status: 'pending' | 'rejected' | 'expired' } | { status: 'linked'; account: string };
+type Status = { status: 'pending' | 'rejected' | 'expired' } | { status: 'linked'; account: string; bonus?: Money | null };
 
 const PATH = '/api/client/security/logins/telegram';
 const PAUSE = 2500;
@@ -25,7 +26,7 @@ export type TelegramLinking = {
   stop: () => void;
 };
 
-export function useTelegramLink(path: string, onLinked: (account: string) => void, onStart?: () => void): TelegramLinking {
+export function useTelegramLink(path: string, onLinked: (account: string, bonus: Money | null) => void, onStart?: () => void): TelegramLinking {
   const [wait, setWait] = useState<Start | null>(null);
   const [over, setOver] = useState<'rejected' | 'expired' | null>(null);
   const [busy, setBusy] = useState(false);
@@ -68,7 +69,7 @@ export function useTelegramLink(path: string, onLinked: (account: string) => voi
           again();
         } else if (res.status === 'linked') {
           settle();
-          onLinked(res.account);
+          onLinked(res.account, res.bonus ?? null);
         } else {
           settle();
           setOver(res.status);
@@ -145,7 +146,7 @@ export function TelegramWait({ linking, phone }: { linking: TelegramLinking; pho
   );
 }
 
-export function TelegramLink({ onLinked, onStart }: { onLinked: (account: string) => void; onStart: () => void }) {
+export function TelegramLink({ onLinked, onStart, bonus }: { onLinked: (account: string, bonus: Money | null) => void; onStart: () => void; bonus?: Money | null }) {
   const { phone } = useCabinet();
   const linking = useTelegramLink(PATH, onLinked, onStart);
 
@@ -156,6 +157,7 @@ export function TelegramLink({ onLinked, onStart }: { onLinked: (account: string
   return (
     <div className="cb-tglink">
       <p className="cb-note">{t('С Telegram можно входить без почты и пароля, а подписка откроется и в боте.')}</p>
+      {bonus ? <p className="cb-remind-bonus">{telegramBonusText(bonus)}</p> : null}
       {linking.over === 'rejected' ? <p className="cb-note">{t('Привязка отменена в боте.')}</p> : null}
       {linking.over === 'expired' ? <p className="cb-note">{t('Время на подтверждение вышло, начните заново.')}</p> : null}
       {linking.error ? (

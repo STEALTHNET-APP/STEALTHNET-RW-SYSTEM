@@ -1,7 +1,8 @@
 use super::client_letters::{decoded, fake_smtp, mail_on};
 use super::*;
 use sn_domain::client::NewIdentity;
-use sn_domain::settings::keys;
+use sn_domain::money::Money;
+use sn_domain::settings::{TelegramBonus, keys};
 use sn_services::auth::RequestMeta;
 use sn_services::telegram_link::{TelegramLinkStart, TelegramLinkStatus};
 
@@ -130,11 +131,12 @@ async fn незнакомый_telegram_привязывается_без_нов�
     handle_update(&ctx, callback_update(2, USER, &buttons[0])).await;
     let text = last_text(&server).await;
     assert!(text.contains("Telegram привязан."), "{text}");
+    assert!(!text.contains("бонус"), "{text}");
     assert_eq!(client_of(&services, USER).await.unwrap().id, owner.client);
     assert_eq!(clients(&services).await, 1);
     assert!(matches!(
         state(&services, &owner, &start).await,
-        TelegramLinkStatus::Linked { account } if account == "@morozov_a"
+        TelegramLinkStatus::Linked { account, bonus: None } if account == "@morozov_a"
     ));
     handle_update(&ctx, callback_update(3, USER, &buttons[0])).await;
     assert!(last_text(&server).await.contains("уже привязан к вашему"));
@@ -143,6 +145,47 @@ async fn незнакомый_telegram_привязывается_без_нов�
     handle_update(&ctx, text_update(5, USER, "/start")).await;
     assert!(last_text(&server).await.contains("Подписки пока нет"));
     assert_eq!(clients(&services).await, 1);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn после_привязки_бот_сообщает_о_бонусе() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    site(&services).await;
+    let bonus = Money::new(5_000, services.settings().currency);
+    {
+        let mut conn = services.store().conn().await.unwrap();
+        conn.settings()
+            .set_as(
+                keys::TELEGRAM_BONUS,
+                &TelegramBonus { bonus: Some(bonus) },
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    services.reload().await.unwrap();
+    let owner = account(&services, "alexey@mail.example").await;
+    let (param, start) = begin(&services, &owner).await;
+    handle_update(&ctx, text_update(1, USER, &format!("/start {param}"))).await;
+    let buttons = last_buttons(&server).await;
+    handle_update(&ctx, callback_update(2, USER, &buttons[0])).await;
+    let text = last_text(&server).await;
+    assert!(text.contains("Telegram привязан."), "{text}");
+    let line = format!(
+        "На баланс начислено {} — бонус за привязку Telegram.",
+        crate::text::money_exact(bonus)
+    );
+    assert!(text.contains(&line), "{text}");
+    assert!(matches!(
+        state(&services, &owner, &start).await,
+        TelegramLinkStatus::Linked { bonus: Some(got), .. } if got == bonus
+    ));
+    handle_update(&ctx, callback_update(3, USER, &buttons[0])).await;
+    let text = last_text(&server).await;
+    assert!(!text.contains("бонус"), "{text}");
     db.cleanup().await;
 }
 

@@ -514,6 +514,15 @@ async fn me(
     } else {
         None
     };
+    let telegram_reminder = if client.0.full_access {
+        state
+            .services
+            .auth()
+            .telegram_reminder(client.0.client_id, &card.identities)
+            .await?
+    } else {
+        None
+    };
     let channel_bonus = if client.0.full_access {
         state
             .services
@@ -582,6 +591,7 @@ async fn me(
         "email_change": email_change,
         "email_unconfirmed": email_unconfirmed && state.services.mail().available(),
         "email_reminder": email_reminder,
+        "telegram_reminder": telegram_reminder,
         "channel_bonus": channel_bonus,
         "has_password": has_password,
         "must_change_password": must_change_password,

@@ -271,3 +271,121 @@ async fn отказы_привязки_приходят_на_языке_клие
     );
     h.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn бонус_за_привязку_telegram_настраивается_и_приходит_клиенту_сайта() {
+    let Some(h) = linking().await else { return };
+    let owner = h.owner().await;
+    let support = h.admin("support@example.com", AdminRole::Support).await;
+    let path = "/api/admin/settings/telegram_bonus";
+    let currency = h.services().settings().currency;
+    let (status, body) = h.get(path, &owner).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({ "bonus": null, "currency": currency }));
+    assert_eq!(h.get(path, &support).await.0, StatusCode::FORBIDDEN);
+    let (status, _) = h
+        .write(Method::PUT, path, &support, json!({ "bonus_minor": 5000 }))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            path,
+            &owner,
+            json!({ "bonus_minor": 10_000_000 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"]["code"], "settings.telegram_bonus_invalid");
+
+    let client = site_client(&h, "alexey@mail.example").await;
+    let token = h.client_token(client).await;
+    let (_, me) = h.get("/api/client/me", &token).await;
+    assert_eq!(me["telegram_reminder"], Value::Null);
+    let (_, logins) = h.get("/api/client/security/logins", &token).await;
+    assert!(logins.get("telegram_bonus").is_none(), "{logins}");
+
+    let (status, body) = h
+        .write(Method::PUT, path, &owner, json!({ "bonus_minor": 5000 }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let bonus = json!({ "minor": 5000, "currency": currency });
+    assert_eq!(body["bonus"], bonus);
+    let (_, me) = h.get("/api/client/me", &token).await;
+    assert_eq!(me["telegram_reminder"], json!({ "bonus": bonus }));
+    let (_, logins) = h.get("/api/client/security/logins", &token).await;
+    assert_eq!(logins["telegram_bonus"], bonus);
+
+    let (status, _) = h
+        .write(
+            Method::DELETE,
+            "/api/client/security/logins/telegram/reminder",
+            &token,
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, me) = h.get("/api/client/me", &token).await;
+    assert_eq!(me["telegram_reminder"], Value::Null);
+    let (_, logins) = h.get("/api/client/security/logins", &token).await;
+    assert_eq!(logins["telegram_bonus"], bonus);
+
+    let (status, _, start) = h.send(Method::POST, LINK, Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK, "{start}");
+    let param = start["link"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("https://t.me/stealth_vpn_bot?start=")
+        .unwrap()
+        .to_string();
+    let linked = h
+        .services()
+        .telegram_links()
+        .confirm(
+            &param,
+            &TelegramProfile {
+                id: 9_402,
+                username: Some("alexey_m".into()),
+                first_name: Some("Алексей".into()),
+                last_name: None,
+                language_code: Some("ru".into()),
+                is_premium: false,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        linked.bonus.map(|b| b.minor),
+        Some(5000),
+        "{:?}",
+        linked.bonus
+    );
+    let (_, _, done) = h
+        .send(
+            Method::POST,
+            &format!("{LINK}/status"),
+            Some(&token),
+            Some(json!({ "poll_token": start["poll_token"] })),
+        )
+        .await;
+    assert_eq!(
+        done,
+        json!({ "status": "linked", "account": "@alexey_m", "bonus": bonus })
+    );
+    let (_, me) = h.get("/api/client/me", &token).await;
+    assert_eq!(me["balance"], bonus);
+    assert_eq!(me["telegram_reminder"], Value::Null);
+    let (_, logins) = h.get("/api/client/security/logins", &token).await;
+    assert!(logins.get("telegram_bonus").is_none(), "{logins}");
+    let (_, page) = h.get("/api/client/payments", &token).await;
+    assert_eq!(page["bonuses"][0]["kind"], "telegram_bonus", "{page}");
+    assert_eq!(page["bonuses"][0]["amount"], bonus);
+    let (_, history) = h
+        .get(&format!("/api/admin/clients/{}/history", client.0), &owner)
+        .await;
+    assert!(
+        history.to_string().contains("client.telegram_bonus"),
+        "{history}"
+    );
+    h.db.cleanup().await;
+}

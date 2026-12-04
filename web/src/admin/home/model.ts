@@ -347,8 +347,10 @@ export function feedLine(item: FeedItem, nodes: NodeBrief[]): FeedLine | null {
                 ? 'бонус за привязку почты'
                 : kind === 'channel_bonus'
                   ? 'бонус за подписку на канал'
-                  : 'изменение баланса';
-        const exact = kind.startsWith('topup_bonus') || kind === 'email_bonus' || kind === 'channel_bonus';
+                  : kind === 'telegram_bonus'
+                    ? 'бонус за привязку Telegram'
+                    : 'изменение баланса';
+        const exact = kind.startsWith('topup_bonus') || kind === 'email_bonus' || kind === 'channel_bonus' || kind === 'telegram_bonus';
         return { ...base, who, what, note: delta ? (exact ? moneyExact(delta) : money(delta)) : '', tone: 0, icon: 'wallet', action: null };
       }
       default:

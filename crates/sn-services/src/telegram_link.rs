@@ -15,6 +15,7 @@ use sn_domain::events::DomainEvent;
 use sn_domain::ids::ClientId;
 use sn_domain::jobs::JobPayload;
 use sn_domain::lang;
+use sn_domain::money::Money;
 use sn_domain::settings::keys;
 use sn_modules::catalog::start_param::LINK_PREFIX;
 use sn_store::{Db, LockSpace, Tx};
@@ -24,7 +25,7 @@ pub const TEMPLATE_LINKED: &str = "telegram_linked";
 pub const LINKED_AUDIT: &str = "client.telegram_linked";
 pub const MERGED_AUDIT: &str = "client.merged_into";
 
-const LEFT_BEHIND: [&str; 15] = [
+const LEFT_BEHIND: [&str; 16] = [
     "client_identities",
     "client_sessions",
     "client_login_requests",
@@ -40,6 +41,7 @@ const LEFT_BEHIND: [&str; 15] = [
     "site_signups",
     "app_links",
     "client_bots",
+    "telegram_reminders",
 ];
 pub const EXPIRED: &str = "telegram_link.expired";
 pub const TAKEN: &str = "telegram_link.taken";
@@ -71,13 +73,20 @@ pub enum TelegramLinkPrompt {
 pub struct TelegramLinked {
     pub client_id: ClientId,
     pub repeated: bool,
+    pub bonus: Option<Money>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum TelegramLinkStatus {
-    Pending { expires_at: DateTime<Utc> },
-    Linked { account: String },
+    Pending {
+        expires_at: DateTime<Utc>,
+    },
+    Linked {
+        account: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bonus: Option<Money>,
+    },
     Rejected,
     Expired,
 }
@@ -137,7 +146,7 @@ fn link_code(raw: &str) -> Option<String> {
         .then(|| code.to_ascii_lowercase())
 }
 
-fn awaits_confirmation(identity: &Identity) -> bool {
+pub(crate) fn awaits_confirmation(identity: &Identity) -> bool {
     identity.kind == IdentityKind::Email && !identity.verified && !identity.linked_without_code()
 }
 
@@ -483,6 +492,12 @@ impl<'a> TelegramLinks<'a> {
                 match telegram(&identities) {
                     Some(identity) => TelegramLinkStatus::Linked {
                         account: account_title(identity),
+                        bonus: crate::telegram_bonus::granted_since(
+                            &mut conn,
+                            principal.client_id,
+                            row.id,
+                        )
+                        .await?,
                     },
                     None => TelegramLinkStatus::Expired,
                 }
@@ -617,6 +632,7 @@ impl<'a> TelegramLinks<'a> {
         let repeated = TelegramLinked {
             client_id,
             repeated: true,
+            bonus: None,
         };
         if row.status == "confirmed" && mine {
             return Ok(repeated);
@@ -642,6 +658,7 @@ impl<'a> TelegramLinks<'a> {
         if client.is_blocked() {
             return Err(blocked());
         }
+        let mut bonus = None;
         if !mine {
             let identities = tx.clients().identities(client_id).await?;
             if telegram(&identities).is_some() {
@@ -679,6 +696,14 @@ impl<'a> TelegramLinks<'a> {
                 })
                 .await?;
             crate::remna_contacts::queue(&mut tx, client_id).await?;
+            bonus = crate::telegram_bonus::grant(
+                &mut tx,
+                self.services,
+                &client,
+                profile.id,
+                &identities,
+            )
+            .await?;
         }
         crate::access_code::spend(&mut tx, client_id, now, "telegram").await?;
         sqlx::query(
@@ -693,6 +718,7 @@ impl<'a> TelegramLinks<'a> {
         Ok(TelegramLinked {
             client_id,
             repeated: mine,
+            bonus,
         })
     }
 

@@ -133,7 +133,16 @@ pub async fn decided(turn: &mut Turn<'_>, rest: &str) -> Result<Screen, BotError
             } else {
                 "link.done"
             };
-            reply(turn, ui::text(&content, key, &[])).await
+            let mut lines = Lines::new();
+            lines.add(ui::text(&content, key, &[]));
+            if let Some(bonus) = linked.bonus {
+                lines.add(ui::text(
+                    &content,
+                    "link.bonus_done",
+                    &[("bonus", Text(&text::money_exact(bonus)))],
+                ));
+            }
+            reply(turn, lines.text()).await
         }
         Err(err) => refused(turn, &err).await,
     }

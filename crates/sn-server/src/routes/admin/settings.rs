@@ -23,7 +23,8 @@ use sn_services::remna_shared::{MoveView, SharedInput, SharedView};
 use sn_services::settings::{
     BotUpdate, CoreUpdate, EmailReminderUpdate, ModuleConfigUpdate, ModuleConfigView,
     PaymentsUpdate, ProviderDetails, ProviderUpdate, RemnaCheck, RemnaCheckRequest, RemnaUpdate,
-    SubscriptionSettingsUpdate, UsernamePreview, UsernameTemplateUpdate, WebhookSecret,
+    SubscriptionSettingsUpdate, TelegramBonusUpdate, UsernamePreview, UsernameTemplateUpdate,
+    WebhookSecret,
 };
 
 pub fn routes() -> Router<AppState> {
@@ -99,6 +100,7 @@ async fn read(
         "autorenew" => json(&ops.autorenew())?,
         "multi_subscriptions" => json(&ops.multi_subscriptions())?,
         "email_reminder" => json(&ops.email_reminder())?,
+        "telegram_bonus" => json(&ops.telegram_bonus())?,
         "client_access" => json(&ops.client_access())?,
         "languages" => json(&ops.languages())?,
         "remnawave" => json(&ops.remnawave().await?)?,
@@ -150,6 +152,10 @@ async fn write(
         )?,
         "email_reminder" => json(
             &ops.update_email_reminder(&decode::<EmailReminderUpdate>(body)?, by)
+                .await?,
+        )?,
+        "telegram_bonus" => json(
+            &ops.update_telegram_bonus(&decode::<TelegramBonusUpdate>(body)?, by)
                 .await?,
         )?,
         "client_access" => json(

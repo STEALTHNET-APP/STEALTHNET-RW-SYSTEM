@@ -711,7 +711,7 @@ fn settings_place(action: &str) -> Option<TargetView> {
             ("Оформление", "/admin/settings/look")
         }
         "settings.trial" | "settings.multi_subscriptions" => ("Тарифы", "/admin/tariffs"),
-        "settings.client_access" | "settings.bot_menu" => {
+        "settings.client_access" | "settings.bot_menu" | "settings.telegram_bonus" => {
             ("Доступ клиентов", "/admin/settings/client")
         }
         "settings.languages" => ("Языки", "/admin/settings/languages"),
