@@ -1,5 +1,6 @@
 use crate::BotError;
 use crate::account::payment_screen;
+use crate::extras::{self, DaysFrom};
 use crate::gram_wallet;
 use crate::handler::{Screen, Turn, id_arg, live, subscription_names, tariff_name};
 use crate::session::{Awaiting, Cart};
@@ -1113,13 +1114,7 @@ pub async fn promo_entered(
             turn.session.promo = Some(code.code);
             summary(turn, client).await
         }
-        Ok(_) => Ok(Screen::new(promo::PromoRejection::DaysCode.message())
-            .keyboard(
-                Keyboard::new()
-                    .push(ui::button(c, "buy.btn.promo_activate", &[], "x:promo"))
-                    .push(ui::button(c, "buy.btn.back_to_payment", &[], "sum")),
-            )
-            .section(Section::Buy)),
+        Ok(code) => extras::days_entered(turn, client, code.code, DaysFrom::Checkout).await,
         Err(PromoError::Rejected(rejection)) => Ok(Screen::new(rejection.message())
             .keyboard(
                 Keyboard::new()

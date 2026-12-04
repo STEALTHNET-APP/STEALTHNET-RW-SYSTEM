@@ -1,3 +1,4 @@
+use crate::extras::DaysFrom;
 use crate::session::{Awaiting, Session};
 use crate::stars::{self, Settled};
 use crate::telegram::{
@@ -855,9 +856,13 @@ pub(crate) async fn callback(
         "pay" => buy::pay(turn, client, rest).await?,
         "rcpt" => buy::change_receipt_email(turn, client, rest).await?,
         "x" => extras::entry(turn, client, rest).await?,
-        "pc" => match id_arg(rest) {
-            Some(id) => extras::activate_days(turn, client, id).await?,
+        extras::DAYS_PICK => match id_arg(rest) {
+            Some(id) => extras::activate_days(turn, client, id, DaysFrom::Promo).await?,
             None => main_menu(turn.ctx, client).await?,
+        },
+        extras::DAYS_PICK_CHECKOUT => match id_arg(rest) {
+            Some(id) => extras::activate_days(turn, client, id, DaysFrom::Checkout).await?,
+            None => buy::summary(turn, client).await?,
         },
         "ref" => extras::referral_action(turn, client, rest).await?,
         contests::OPEN => contests::open(turn, client, rest).await?,

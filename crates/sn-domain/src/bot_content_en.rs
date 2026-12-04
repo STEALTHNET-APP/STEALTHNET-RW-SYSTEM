@@ -199,6 +199,9 @@ pub fn default(key: &str) -> Option<&'static str> {
         "buy.btn.promo" => "Enter a promo code",
         "buy.btn.promo_remove" => "Remove promo code",
         "buy.ask_promo" => "Enter your promo code:",
+        "buy.promo_days_later" => {
+            "This promo code adds days to a subscription, and you don't have one yet. After you pay, apply it under “Promo code”."
+        }
         "buy.email_ask" => {
             "{provider} needs an email for this payment: the receipt and payment emails will go there. Send it in one message."
         }
@@ -208,7 +211,6 @@ pub fn default(key: &str) -> Option<&'static str> {
         }
         "buy.email_line" => "The receipt will go to {email}",
         "buy.btn.email_change" => "Change email",
-        "buy.btn.promo_activate" => "Apply promo code",
         "buy.btn.back_to_payment" => "Back to checkout",
         "buy.btn.promo_other" => "Try another",
         "buy.btn.no_promo" => "No promo code",

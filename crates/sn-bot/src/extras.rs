@@ -27,6 +27,7 @@ use sn_modules::catalog::referral::{
 };
 use sn_payments::Unavailable;
 use sn_services::ServiceError;
+use sn_services::bot_content::BotContent;
 use sn_services::checkout::{Channel, CheckoutResult, ItemCheckoutRequest, ItemRequest};
 use uuid::Uuid;
 
@@ -112,18 +113,69 @@ pub async fn promo_entered(
                 .section(Section::Promo),
         );
     }
+    days_entered(turn, client, code.code, DaysFrom::Promo).await
+}
+
+pub const DAYS_PICK: &str = "pc";
+pub const DAYS_PICK_CHECKOUT: &str = "pcs";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DaysFrom {
+    Promo,
+    Checkout,
+}
+
+impl DaysFrom {
+    fn pick(self) -> &'static str {
+        match self {
+            DaysFrom::Promo => DAYS_PICK,
+            DaysFrom::Checkout => DAYS_PICK_CHECKOUT,
+        }
+    }
+
+    fn section(self) -> Section {
+        match self {
+            DaysFrom::Promo => Section::Promo,
+            DaysFrom::Checkout => Section::Buy,
+        }
+    }
+
+    fn back(self, c: &BotContent) -> Option<Button> {
+        match self {
+            DaysFrom::Promo => None,
+            DaysFrom::Checkout => ui::button(c, "buy.btn.back_to_payment", &[], "sum"),
+        }
+    }
+}
+
+pub async fn days_entered(
+    turn: &mut Turn<'_>,
+    client: &Client,
+    code: String,
+    from: DaysFrom,
+) -> Result<Screen, BotError> {
+    let services = turn.services().clone();
+    let content = services.bot_content_in(lang::current());
+    let c = &*content;
     let subscriptions: Vec<_> = live(services.subscriptions().list_for_client(client.id).await?)
         .into_iter()
         .filter(|s| s.remna.is_some())
         .collect();
     match subscriptions.as_slice() {
-        [] => Ok(Screen::notice(PromoRejection::NoSubscription.message()).section(Section::Promo)),
+        [] => Ok(match from {
+            DaysFrom::Promo => {
+                Screen::notice(PromoRejection::NoSubscription.message()).section(Section::Promo)
+            }
+            DaysFrom::Checkout => Screen::new(ui::text(c, "buy.promo_days_later", &[]))
+                .keyboard(Keyboard::new().push(from.back(c)))
+                .section(Section::Buy),
+        }),
         [only] => {
-            turn.session.days_code = Some(code.code);
-            activate_days(turn, client, only.id.0).await
+            turn.session.days_code = Some(code);
+            activate_days(turn, client, only.id.0, from).await
         }
         many => {
-            turn.session.days_code = Some(code.code);
+            turn.session.days_code = Some(code);
             let names = subscription_names(&services, many).await;
             let mut keyboard = Keyboard::new();
             for (sub, name) in many.iter().zip(names) {
@@ -131,12 +183,16 @@ pub async fn promo_entered(
                     c,
                     "sub.btn.item_open",
                     &[("tariff", Text(&name))],
-                    format!("pc:{}", sub.id),
+                    format!("{}:{}", from.pick(), sub.id),
                 ));
             }
+            let leave = match from {
+                DaysFrom::Promo => ui::cancel(c, "m"),
+                DaysFrom::Checkout => from.back(c),
+            };
             Ok(Screen::new(ui::text(c, "promo.which_sub", &[]))
-                .keyboard(keyboard.push(ui::cancel(c, "m")))
-                .section(Section::Promo))
+                .keyboard(keyboard.push(leave))
+                .section(from.section()))
         }
     }
 }
@@ -145,9 +201,13 @@ pub async fn activate_days(
     turn: &mut Turn<'_>,
     client: &Client,
     subscription_id: i64,
+    from: DaysFrom,
 ) -> Result<Screen, BotError> {
     let Some(code) = turn.session.days_code.take() else {
-        return Ok(promo_prompt(turn));
+        return match from {
+            DaysFrom::Promo => Ok(promo_prompt(turn)),
+            DaysFrom::Checkout => crate::buy::summary(turn, client).await,
+        };
     };
     let content = turn.content();
     let c = &*content;
@@ -160,6 +220,7 @@ pub async fn activate_days(
         ))
         .keyboard(
             Keyboard::new()
+                .push(from.back(c))
                 .push(ui::button(
                     c,
                     "common.btn.subscription",
@@ -168,11 +229,16 @@ pub async fn activate_days(
                 ))
                 .push(ui::menu(c)),
         )
-        .section(Section::Promo)),
-        Err(PromoError::Rejected(rejection)) => {
-            Ok(Screen::notice(rejection.message()).section(Section::Promo))
-        }
-        Err(PromoError::Module(err)) => Ok(Screen::notice(module_error(err))),
+        .section(from.section())),
+        Err(PromoError::Rejected(rejection)) => Ok(Screen::notice(rejection.message())
+            .keyboard(Keyboard::new().push(from.back(c)))
+            .section(from.section())),
+        Err(PromoError::Module(err)) => Ok(match from {
+            DaysFrom::Promo => Screen::notice(module_error(err)),
+            DaysFrom::Checkout => Screen::notice(module_error(err))
+                .keyboard(Keyboard::new().push(from.back(c)))
+                .section(Section::Buy),
+        }),
     }
 }
 

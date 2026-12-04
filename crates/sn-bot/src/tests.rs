@@ -45,6 +45,7 @@ mod module_screen;
 mod multi_bot;
 mod notify_web;
 mod photos;
+mod promo_days;
 mod promotions;
 mod receipt_email;
 mod referral_login;
