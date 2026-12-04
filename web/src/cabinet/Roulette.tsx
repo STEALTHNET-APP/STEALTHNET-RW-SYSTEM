@@ -45,6 +45,7 @@ function Board({ game, state }: { game: Roulette; state: RouletteState }) {
         <span className="cb-rl-spins-text">
           <strong>{line.head}</strong>
           {line.sub ? <span>{line.sub}</span> : null}
+          {line.next ? <span className="cb-rl-next">{line.next}</span> : null}
         </span>
       </div>
       <RouletteReel look={phone ? NARROW : WIDE} sectors={state.sectors} at={at} lit={lit} moving={moving} fast={fast} />

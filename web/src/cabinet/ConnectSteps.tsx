@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { t } from '../lib/i18n';
 import { QrCode } from '../lib/qr';
+import { mouseScroll } from '../lib/scrollRow';
 import { GROUP_OF, PLATFORM_NAME, fillLink, isWebLink, local, useConnectApps, usePicked, type ClientApp, type ConnectPlatform, type Group, type LinkButton, type Step } from './connect';
 import './connect.css';
 
@@ -143,7 +144,7 @@ export function ConnectSteps({ url, phone, brand, copied, onCopy, qr, onQr, reis
               <span className="cb-muted cb-pre">{many ? t('Советуем {app}, подойдут и другие', { app: main.name }) : text}</span>
             </span>
             {many ? (
-              <span role="group" aria-label={t('Приложение')} className="cb-apps">
+              <span ref={mouseScroll} role="group" aria-label={t('Приложение')} className="cb-apps">
                 {picked.apps.map((item) => (
                   <button key={item.id} type="button" aria-pressed={item.id === app.id} onClick={() => picked.setApp(item.id)}>
                     <AppMark app={item} className="cb-app-ico" />

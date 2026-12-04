@@ -46,7 +46,6 @@ export const ACCOUNT: Record<string, string> = {
   'Вход на сайт по почте': 'Website sign-in email',
   'Пароль задан. В мини-приложении он не нужен, его спрашивает только сайт.': 'The password is set. The mini app doesn\'t need it, only the website asks for it.',
   'Пароля пока нет. Задайте его, чтобы входить на сайт по почте и паролю.': 'No password yet. Set one to sign in on the website with your email and password.',
-  'Новый пароль, не короче 10 символов': 'New password, at least 10 characters',
   'Пароль изменён. На сайте нужно будет войти заново.': 'Password changed. You\'ll need to sign in on the website again.',
   'Пароль задан. Теперь на сайт можно входить по почте и паролю.': 'Password set. You can now sign in on the website with your email and password.',
   'Вход на сайт по коду из приложения': 'Website sign-in with an app code',

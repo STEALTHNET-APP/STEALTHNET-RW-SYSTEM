@@ -10,9 +10,9 @@ import { BackHead, MINI_SUB_KEY, useMini } from './MiniApp';
 import { openExternal, webApp } from './telegram';
 import { methodKey } from '../lib/methods';
 import { promoCut, promoOf, promoQuoteNote, promoTitle } from '../lib/promo';
-import { categoryOffers, categoryPick, deviceChoice, devicesNow, firstPick, flatFirst, flatPlans, flatTerm, forSale, offerById, offerCategories, ownOf, renewsCurrent, SHORT_PERIOD_DAYS, tariffPick, targetPick, type OfferPick } from '../lib/offers';
+import { categoryOffers, categoryPick, deviceChoice, devicesNow, firstPick, flatFirst, flatPlans, flatTerm, forSale, offerById, offerCategories, ownOf, plansNote, renewsCurrent, SHORT_PERIOD_DAYS, tariffPick, targetPick, termNote, type OfferPick } from '../lib/offers';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
-import { TariffNote } from '../lib/TgText';
+import { TariffNote, TgSpan } from '../lib/TgText';
 
 const PAY_STEP = 'pay';
 const TAP_GUARD_MS = 450;
@@ -243,6 +243,7 @@ export function MiniPlans() {
   const quoteNote = promoQuoteNote(quote?.promotion);
   const rows = flat ? flat.flatMap((o) => o.periods.slice(0, 1).map((p) => ({ offer: o, period: p }))) : offer ? offer.periods.map((p) => ({ offer, period: p })) : [];
   const offerPromo = promoOf(rows.map((row) => row.period));
+  const description = offer ? plansNote(flat, offer) : '';
   const promoMinor = promoLines.reduce((sum, line) => sum - line.amount.minor, 0);
   const promoStars = promoLines.reduce((sum, line) => sum - (line.stars ?? 0), 0);
   const promoCutShown = !!q && (starsMode ? promoStars > 0 : promoMinor > 0);
@@ -498,7 +499,7 @@ export function MiniPlans() {
           ))}
         </div>
       ) : null}
-      {offer?.tariff.description ? <TariffNote html={offer.tariff.description} className="mn-desc" toggleClass="mn-more" onLink={openExternal} /> : null}
+      {description ? <TariffNote html={description} className="mn-desc" toggleClass="mn-more" onLink={openExternal} /> : null}
       {transition && offer ? (
         <div className="mn-card mn-move" role="note">
           <strong>{t('Будет переход на тариф «{name}»', { name: offer.tariff.name })}</strong>
@@ -523,6 +524,7 @@ export function MiniPlans() {
         <div role="radiogroup" aria-label={t('Срок')} className="mn-terms">
           {rows.map(({ offer: o, period: p }) => {
             const save = starsMode ? p.stars_savings_percent : p.savings_percent;
+            const note = termNote(flat, o);
             return (
               <button
                 key={`${o.tariff.id}:${p.period_id}`}
@@ -555,6 +557,7 @@ export function MiniPlans() {
                     ) : null}
                     {save && !p.promotion ? <span className="mn-save"> · {t('выгоднее на {percent}%', { percent: save })}</span> : null}
                   </span>
+                  {note ? <TgSpan html={note} className="mn-term-note" /> : null}
                 </span>
               </button>
             );

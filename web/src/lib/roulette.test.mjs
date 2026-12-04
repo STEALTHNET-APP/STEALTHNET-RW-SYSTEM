@@ -11,7 +11,7 @@ registerHooks({
   },
 });
 
-const { errorText, left, prizeGiven, rules, spinsLine, tile } = await import('./roulette.ts');
+const { RECHECK_MS, errorText, freeDue, left, prizeGiven, recheckDue, rules, spinsLine, tile } = await import('./roulette.ts');
 const { ApiError } = await import('./api.ts');
 
 const plain = (text) => text.replaceAll(' ', ' ');
@@ -45,19 +45,50 @@ test('плитка ленты показывает приз коротко', () 
 test('до бесплатного вращения пишется понятный срок', () => {
   assert.equal(plain(left('2026-12-06T17:00:00Z', NOW)), 'через 3 дня 5 часов');
   assert.equal(plain(left('2026-12-05T12:00:00Z', NOW)), 'через 2 дня');
-  assert.equal(plain(left('2026-12-03T14:30:00Z', NOW)), 'через 2 часа');
+  assert.equal(plain(left('2026-12-03T14:30:00Z', NOW)), 'через 2 часа 30 минут');
+  assert.equal(plain(left('2026-12-03T15:00:00Z', NOW)), 'через 3 часа');
+  assert.equal(plain(left('2026-12-03T13:01:00Z', NOW)), 'через 1 час 1 минуту');
   assert.equal(plain(left('2026-12-03T12:10:00Z', NOW)), 'через 10 минут');
   assert.equal(left('2026-12-03T11:00:00Z', NOW), 'совсем скоро');
 });
 
 test('строка вращений объясняет, откуда они и когда будут', () => {
-  assert.deepEqual(spinsLine(wheel({ spins: spins({ free_ready: true, purchase: 1, total: 2 }) }), NOW), { head: 'вращения есть', sub: '1 бесплатное и 1 за покупку' });
+  assert.deepEqual(spinsLine(wheel({ spins: spins({ free_ready: true, purchase: 1, total: 2 }) }), NOW), { head: 'вращения есть', sub: '1 бесплатное и 1 за покупку', next: null });
   const later = spinsLine(wheel({ spins: spins({ free_next_at: '2026-12-04T12:00:00Z' }) }), NOW);
   assert.equal(later.head, 'вращений нет');
   assert.equal(plain(later.sub), 'Бесплатное — через 1 день');
   assert.equal(spinsLine(wheel({ spins: spins({ free_blocked: 'Бесплатное — клиентам с подпиской' }) }), NOW).sub, 'Бесплатное — клиентам с подпиской');
   assert.equal(spinsLine(wheel({ per_purchase: true }), NOW).sub, 'Вращение даётся за каждую покупку');
   assert.equal(spinsLine(wheel(), NOW).sub, 'Загляните позже');
+  assert.equal(later.next, null);
+});
+
+test('с купленными вращениями видно, когда будет следующее бесплатное', () => {
+  const bought = spinsLine(wheel({ spins: spins({ free_next_at: '2026-12-06T17:00:00Z', purchase: 2, total: 2 }) }), NOW);
+  assert.equal(bought.head, 'вращения есть');
+  assert.equal(bought.sub, '2 за покупки');
+  assert.equal(plain(bought.next), 'Следующее бесплатное — через 3 дня 5 часов');
+  assert.equal(spinsLine(wheel({ spins: spins({ purchase: 1, total: 1 }) }), NOW).next, null);
+  assert.equal(spinsLine(wheel({ spins: spins({ free_ready: true, free_next_at: '2026-12-06T17:00:00Z', total: 1 }) }), NOW).next, null);
+});
+
+test('без права на бесплатное срок не показывается, только причина', () => {
+  const blocked = spinsLine(wheel({ spins: spins({ free_blocked: 'Бесплатно крутить можно клиентам с подпиской', purchase: 1, total: 1 }) }), NOW);
+  assert.equal(blocked.next, null);
+  assert.equal(blocked.sub, '1 за покупку');
+});
+
+test('рулетка ждёт срок бесплатного вращения и не дёргает сервер чаще раза в минуту', () => {
+  const due = '2026-12-03T12:00:00Z';
+  assert.equal(freeDue(null), null);
+  assert.equal(freeDue(wheel({ spins: spins({ free_next_at: due }) })), due);
+  assert.equal(freeDue(wheel({ spins: spins({ free_ready: true, free_next_at: due }) })), null);
+  assert.equal(recheckDue(null, NOW, 0), false);
+  assert.equal(recheckDue('2026-12-03T12:00:01Z', NOW, 0), false);
+  assert.equal(recheckDue(due, NOW, 0), true);
+  assert.equal(recheckDue(due, NOW, NOW - RECHECK_MS + 1), false);
+  assert.equal(recheckDue(due, NOW, NOW - RECHECK_MS), true);
+  assert.equal(recheckDue('не дата', NOW, 0), false);
 });
 
 test('правила собирают частоту, покупки и шансы с одинаковыми призами вместе', () => {

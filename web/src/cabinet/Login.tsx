@@ -4,6 +4,7 @@ import { api, ApiError } from '../lib/api';
 import { BrandMark } from '../lib/brand';
 import { Captcha, type CaptchaWidget } from '../lib/captcha';
 import { NATIVE, t, type Lang } from '../lib/i18n';
+import { passwordFits, passwordHint } from '../lib/password';
 import { QrCode } from '../lib/qr';
 import { useSurface, useSystemTheme } from '../lib/theme';
 import type { Site } from '../lib/types';
@@ -13,6 +14,7 @@ import { startParam } from '../lib/utmTags';
 import { accessCode } from './accessCode';
 import { finishOauth, leaveFor, providerTitle, ProviderMark, returnedProvider, type OauthProvider } from './oauth';
 import { shownProviders } from './oauthProviders';
+import { PasswordRule } from './PasswordRule';
 
 type Tg = { poll_token: string; link: string; expires_at: string };
 type Status = { status: 'pending' | 'confirmed' | 'rejected' | 'expired' | 'totp_required'; challenge?: string };
@@ -48,6 +50,8 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
   const [signup, setSignup] = useState<Signup | null>(null);
   const [reset, setReset] = useState<'off' | 'email' | 'code'>('off');
   const [fresh, setFresh] = useState('');
+  const freshHint = passwordHint(fresh);
+  const joinHint = passwordHint(password);
   const [byCode, setByCode] = useState(false);
   const [access, setAccess] = useState('');
   const emailAuth = site.email_auth === undefined ? 'code' : site.email_auth;
@@ -614,9 +618,17 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
             </label>
             <label className="cb-field">
               <span>{t('Новый пароль')}</span>
-              <input type="password" value={fresh} onChange={(e) => setFresh(e.target.value)} autoComplete="new-password" placeholder={t('Не короче 10 символов')} />
+              <input
+                type="password"
+                value={fresh}
+                onChange={(e) => setFresh(e.target.value)}
+                autoComplete="new-password"
+                aria-invalid={freshHint.bad || undefined}
+                aria-describedby="cb-reset-password-hint"
+              />
             </label>
-            <button type="submit" className="cb-main" disabled={busy || code.length !== 6 || fresh.length < 10}>
+            <PasswordRule id="cb-reset-password-hint" hint={freshHint} />
+            <button type="submit" className="cb-main" disabled={busy || code.length !== 6 || !passwordFits(fresh)}>
               {busy ? t('Меняем…') : t('Сменить пароль и войти')}
             </button>
             <button type="button" className="cb-text" onClick={() => setReset('email')} disabled={busy}>
@@ -674,12 +686,14 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete={joining ? 'new-password' : 'current-password'}
-                placeholder={joining ? t('Не короче 10 символов') : ''}
+                aria-invalid={(joining && joinHint.bad) || undefined}
+                aria-describedby={joining ? 'cb-join-password-hint' : undefined}
               />
             </label>
+            {joining ? <PasswordRule id="cb-join-password-hint" hint={joinHint} /> : null}
             {joining && humanCheck ? <Captcha widget={humanCheck} round={humanRound} onToken={setHuman} onExpire={() => setHuman(null)} /> : null}
             {joining && !humanCheck ? humanAsk(setHuman) : null}
-            <button type="submit" className="cb-main" disabled={busy || !email.includes('@') || password.length < (joining ? 10 : 1) || (joining && !!(humanCheck ?? spare) && !human)}>
+            <button type="submit" className="cb-main" disabled={busy || !email.includes('@') || (joining ? !passwordFits(password) : !password) || (joining && !!(humanCheck ?? spare) && !human)}>
               {busy ? (joining ? (confirmJoin ? t('Отправляем…') : t('Создаём…')) : t('Входим…')) : joining ? t('Создать аккаунт') : t('Войти')}
             </button>
             {joining && confirmJoin ? <span className="cb-login-help cb-muted">{t('Пришлём на почту код: аккаунт появится, когда вы его введёте.')}</span> : null}

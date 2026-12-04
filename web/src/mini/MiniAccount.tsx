@@ -4,6 +4,7 @@ import { api, ApiError } from '../lib/api';
 import { dateLong, timeHM } from '../lib/format';
 import { NATIVE, siteLangs, t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
+import { passwordFits, passwordHint } from '../lib/password';
 import { QrCode } from '../lib/qr';
 import { aboutEmail, closedText, doneText, sixDigits, unconfirmedText, useEmailChange, withoutCodeText } from '../cabinet/email';
 import { bonusText } from '../cabinet/emailBonus';
@@ -251,6 +252,7 @@ export function MiniPassword() {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ text: string; bad: boolean } | null>(null);
   const has = me.has_password === true;
+  const hint = passwordHint(fresh);
 
   const submit = async () => {
     if (busy) {
@@ -300,16 +302,28 @@ export function MiniPassword() {
               <input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" placeholder={t('Текущий пароль')} disabled={busy} />
             </label>
           ) : null}
-          <label className="mn-field">
-            <span className="sr-only">{t('Новый пароль')}</span>
-            <input type="password" value={fresh} onChange={(e) => setFresh(e.target.value)} autoComplete="new-password" placeholder={t('Новый пароль, не короче 10 символов')} disabled={busy} />
-          </label>
+          <div className="mn-field">
+            <input
+              type="password"
+              value={fresh}
+              onChange={(e) => setFresh(e.target.value)}
+              autoComplete="new-password"
+              placeholder={t('Новый пароль')}
+              aria-label={t('Новый пароль')}
+              aria-invalid={hint.bad || undefined}
+              aria-describedby="mn-password-hint"
+              disabled={busy}
+            />
+            <span id="mn-password-hint" className={hint.bad ? 'mn-error' : 'mn-muted small'}>
+              {hint.text}
+            </span>
+          </div>
           {result ? (
             <p className={result.bad ? 'mn-error' : 'mn-note'} role={result.bad ? 'alert' : 'status'}>
               {result.text}
             </p>
           ) : null}
-          <button type="button" className="mn-main sm press" onClick={() => void submit()} disabled={busy || fresh.length < 10 || (has && !current)}>
+          <button type="button" className="mn-main sm press" onClick={() => void submit()} disabled={busy || !passwordFits(fresh) || (has && !current)}>
             {busy ? t('Сохраняем…') : has ? t('Сменить пароль') : t('Задать пароль')}
           </button>
         </>

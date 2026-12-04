@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { t } from '../lib/i18n';
+import { useScrollRow } from '../lib/scrollRow';
 import { useCabinet } from './CabinetApp';
 import type { Device, SubscriptionView } from './model';
 import { liveSubs, pickSub, readRemembered, remember, subName, subState, takeBetterStart, useShowPressed, type Remembered } from './subs';
@@ -149,6 +150,7 @@ export function useSubDetail(chosen: SubscriptionView | null): SubDetail {
 export function SubSwitch({ subs }: { subs: Subs }) {
   const { me } = useCabinet();
   const box = useRef<HTMLDivElement>(null);
+  const row = useScrollRow(box);
   const list = subs.list ?? [];
   const chosenId = subs.chosen?.subscription.id ?? null;
 
@@ -159,7 +161,7 @@ export function SubSwitch({ subs }: { subs: Subs }) {
   }
   const blocked = me.client.status === 'blocked';
   return (
-    <div ref={box} role="group" aria-label={t('Подписки')} className="cb-subs">
+    <div ref={row} role="group" aria-label={t('Подписки')} className="cb-subs">
       {list.map((v) => {
         const on = v.subscription.id === chosenId;
         const state = subState(v, blocked);

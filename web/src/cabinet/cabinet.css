@@ -1067,6 +1067,21 @@
   font-weight: 700;
 }
 
+.cb-term-card .cb-term-note {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  margin-top: 2px;
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.cb-term-card[aria-checked='true'] .cb-term-note {
+  display: block;
+}
+
 .cb-devs {
   flex-direction: row;
   flex-wrap: wrap;

@@ -10,6 +10,7 @@ import { moneyExact } from '../lib/format';
 import { DEFAULT_SITE, useSite } from '../lib/site';
 import { supportTickets } from '../lib/support';
 import { useSupportUnread } from '../lib/supportUnread';
+import { useScrollRow } from '../lib/scrollRow';
 import { readStored, useSurface, useSystemTheme, writeStored, type Theme } from '../lib/theme';
 import type { Site } from '../lib/types';
 import type { ClientMe, Device, SubscriptionView } from '../cabinet/model';
@@ -546,6 +547,7 @@ export function BackHead({ title, to = '/app', sub, onBack }: { title: string; t
 export function MiniSubSwitch({ part }: { part?: string }) {
   const { me, subs, view, choose } = useMini();
   const box = useRef<HTMLDivElement>(null);
+  const row = useScrollRow(box);
   const chosenId = view?.subscription.id ?? null;
   useShowPressed(box, `${chosenId}:${subs.length}`);
   if (subs.length < 2) {
@@ -553,7 +555,7 @@ export function MiniSubSwitch({ part }: { part?: string }) {
   }
   const blocked = me.client.status === 'blocked';
   return (
-    <div ref={box} role="group" aria-label={t('Подписки')} className="mn-subs" data-part={part}>
+    <div ref={row} role="group" aria-label={t('Подписки')} className="mn-subs" data-part={part}>
       {subs.map((v) => {
         const on = v.subscription.id === chosenId;
         const state = subState(v, blocked);

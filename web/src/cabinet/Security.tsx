@@ -4,9 +4,11 @@ import { api, ApiError } from '../lib/api';
 import { dateLong, timeHM } from '../lib/format';
 import { msg, t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
+import { passwordFits, passwordHint } from '../lib/password';
 import { QrCode } from '../lib/qr';
 import { supportTickets } from '../lib/support';
 import { Card, useCabinet } from './CabinetApp';
+import { PasswordRule } from './PasswordRule';
 import { aboutEmail, closedText, doneText, sixDigits, unconfirmedText, useEmailChange, withoutCodeText } from './email';
 import { bonusText } from './emailBonus';
 import type { TwoFactor } from './model';
@@ -452,6 +454,7 @@ function PasswordCard() {
     return null;
   }
   const has = me.has_password === true;
+  const hint = passwordHint(fresh);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -486,15 +489,24 @@ function PasswordCard() {
         ) : null}
         <label className="cb-field">
           <span>{t('Новый пароль')}</span>
-          <input id="cb-new-password" type="password" value={fresh} onChange={(e) => setFresh(e.target.value)} autoComplete="new-password" placeholder={t('Не короче 10 символов')} />
+          <input
+            id="cb-new-password"
+            type="password"
+            value={fresh}
+            onChange={(e) => setFresh(e.target.value)}
+            autoComplete="new-password"
+            aria-invalid={hint.bad || undefined}
+            aria-describedby="cb-new-password-hint"
+          />
         </label>
+        <PasswordRule id="cb-new-password-hint" hint={hint} />
         {result ? (
           <p className={result.bad ? 'cb-error' : 'cb-result'} role={result.bad ? 'alert' : 'status'}>
             {result.text}
           </p>
         ) : null}
         <span className="cb-btns">
-          <button type="submit" className="cb-main" disabled={busy || fresh.length < 10 || (has && !current)}>
+          <button type="submit" className="cb-main" disabled={busy || !passwordFits(fresh) || (has && !current)}>
             {busy ? t('Сохраняем…') : has ? t('Сменить пароль') : t('Задать пароль')}
           </button>
         </span>

@@ -4,6 +4,7 @@ import { GROUP_OF, PLATFORM_NAME, fillLink, local, useConnectApps, usePicked, ty
 import { ApiError } from '../lib/api';
 import { t } from '../lib/i18n';
 import { QrCode } from '../lib/qr';
+import { mouseScroll } from '../lib/scrollRow';
 import { jump, jumpNow, keepReady, needsJump, prepare, readyAhead, type Spot } from './jump';
 import { openExternal } from './telegram';
 import './connect.css';
@@ -164,7 +165,7 @@ export function MiniSteps({ subscription, url, brand, copied, onCopy, qr, onQr, 
           <div key={key} className="mn-card mn-step col">
             <span className="mn-step-row">{head(many ? t('Установите приложение') : t('Установите {app}', { app: app.name }), many ? t('Советуем {app}, подойдут и другие', { app: main.name }) : text)}</span>
             {many ? (
-              <span role="group" aria-label={t('Приложение')} className="mn-apps">
+              <span ref={mouseScroll} role="group" aria-label={t('Приложение')} className="mn-apps">
                 {picked.apps.map((item) => (
                   <button key={item.id} type="button" aria-pressed={item.id === app.id} onClick={() => picked.setApp(item.id)}>
                     <AppMark app={item} className="mn-app-ico" />

@@ -2,7 +2,9 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError } from '../lib/api';
 import { BrandMark } from '../lib/brand';
 import { t } from '../lib/i18n';
+import { passwordFits, passwordHint } from '../lib/password';
 import type { Site } from '../lib/types';
+import { PasswordRule } from './PasswordRule';
 import { TelegramWait, useTelegramLink } from './TelegramLink';
 
 type Options = { telegram: boolean; email: boolean; password: boolean };
@@ -22,6 +24,7 @@ export function LinkLogin({ site, phone, onDone, onLogout }: { site: Site; phone
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const hint = passwordHint(password);
 
   useEffect(() => {
     api<Options>(`${BASE}/link`)
@@ -137,12 +140,22 @@ export function LinkLogin({ site, phone, onDone, onLogout }: { site: Site; phone
               <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" placeholder="you@example.com" autoFocus />
             </label>
             {options?.password ? (
-              <label className="cb-field">
-                <span>{t('Пароль для входа')}</span>
-                <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" placeholder={t('Не короче 10 символов')} />
-              </label>
+              <>
+                <label className="cb-field">
+                  <span>{t('Пароль для входа')}</span>
+                  <input
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoComplete="new-password"
+                    aria-invalid={hint.bad || undefined}
+                    aria-describedby="cb-link-password-hint"
+                  />
+                </label>
+                <PasswordRule id="cb-link-password-hint" hint={hint} />
+              </>
             ) : null}
-            <button type="submit" className="cb-main" disabled={busy || !email.includes('@') || (!!options?.password && password.length < 10)}>
+            <button type="submit" className="cb-main" disabled={busy || !email.includes('@') || (!!options?.password && !passwordFits(password))}>
               {busy ? t('Отправляем…') : t('Прислать код')}
             </button>
             <button type="button" className="cb-text" onClick={back} disabled={busy}>

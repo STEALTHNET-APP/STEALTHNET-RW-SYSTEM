@@ -9,7 +9,7 @@ import { withBotStart } from '../lib/utmTags';
 import { localizeBlocks, localizeItem, type Words } from './landingWords';
 
 export type { Phrase, Words } from './landingWords';
-export { featuredAt, sameTerm, termOf, type Term } from '../lib/offers';
+export { featuredAt, plansNote, sameTerm, termNote, termOf, type Term } from '../lib/offers';
 
 export type Reset = 'no_reset' | 'day' | 'week' | 'month' | 'month_rolling' | 'on_payment';
 
@@ -268,19 +268,6 @@ export function trafficText(offer: Offer): string {
 export function everywhere(offer: Offer): string {
   const devices = count(offer.tariff.devices.included, 'устройство', 'устройства', 'устройств');
   return t('Во всех вариантах: {list}.', { list: [devices, trafficText(offer), serversWhere(offer.countries)].filter(Boolean).join(', ') });
-}
-
-function tariffNote(offer: Offer): string {
-  return (offer.tariff.description ?? '').trim();
-}
-
-export function plansNote(flat: Offer[] | null, offer: Offer): string {
-  const notes = (flat ?? [offer]).map(tariffNote);
-  return notes.every((note) => note === notes[0]) ? (notes[0] ?? '') : '';
-}
-
-export function termNote(flat: Offer[] | null, offer: Offer): string {
-  return flat && !plansNote(flat, offer) ? tariffNote(offer) : '';
 }
 
 export function afterNote(html: string): string {

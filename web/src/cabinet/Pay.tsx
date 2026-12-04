@@ -11,9 +11,9 @@ import { checkPromo, handedCode, promoFailText } from './promo';
 import { CABINET_SUB_KEY, useSubs } from './SubSwitch';
 import { fullCategory, fullNote, NEWEST, newTargetNote, payTargets, remember, resolveTarget, subName, subState, targetView, type PayTarget } from './subs';
 import { methodKey } from '../lib/methods';
-import { categoryOffers, categoryPick, deviceChoice, devicesNow, firstPick, flatFirst, flatPlans, flatTerm, forSale, offerById, offerCategories, ownOf, renewsCurrent, SHORT_PERIOD_DAYS, tariffPick, targetPick, type OfferPick } from '../lib/offers';
+import { categoryOffers, categoryPick, deviceChoice, devicesNow, firstPick, flatFirst, flatPlans, flatTerm, forSale, offerById, offerCategories, ownOf, plansNote, renewsCurrent, SHORT_PERIOD_DAYS, tariffPick, targetPick, termNote, type OfferPick } from '../lib/offers';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
-import { TariffNote } from '../lib/TgText';
+import { TariffNote, TgSpan } from '../lib/TgText';
 
 type Payment = { payment_id: string; status: string; order_status: string; pay_url: string | null };
 
@@ -121,6 +121,7 @@ export function Pay() {
   const periodOffer = offer?.periods.find((p) => p.period_id === period) ?? null;
   const rows = flat ? flat.flatMap((o) => o.periods.slice(0, 1).map((p) => ({ offer: o, period: p }))) : offer ? offer.periods.map((p) => ({ offer, period: p })) : [];
   const offerPromo = promoOf(rows.map((row) => row.period));
+  const description = offer ? plansNote(flat, offer) : '';
   const subscriptionId = typeof target === 'number' ? target : null;
   const choice: OfferPick | null = tariffId === null ? null : { tariffId, periodId: period, devices };
 
@@ -489,13 +490,14 @@ export function Pay() {
                 ))}
               </div>
             ) : null}
-            {offer?.tariff.description ? <TariffNote html={offer.tariff.description} className="cb-desc" toggleClass="cb-more" /> : null}
+            {description ? <TariffNote html={description} className="cb-desc" toggleClass="cb-more" /> : null}
             {offerPromo ? <p className="cb-sale">{promoTitle(offerPromo)}</p> : null}
             <div role="radiogroup" aria-label={t('Срок')} className={starsMode ? 'cb-terms wide' : 'cb-terms'}>
               {rows.map(({ offer: o, period: p }) => {
                 const save = starsMode ? p.stars_savings_percent : p.savings_percent;
                 const monthly = flat ? p.days >= SHORT_PERIOD_DAYS : !!save;
                 const better = !!save && !p.promotion;
+                const note = termNote(flat, o);
                 return (
                   <button
                     key={`${o.tariff.id}:${p.period_id}`}
@@ -518,6 +520,7 @@ export function Pay() {
                         {better ? <strong>{t('Выгоднее на {percent}%', { percent: save })}</strong> : null}
                       </span>
                     ) : null}
+                    {note ? <TgSpan html={note} className="cb-term-note" /> : null}
                   </button>
                 );
               })}

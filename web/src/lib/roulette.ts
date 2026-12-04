@@ -35,6 +35,16 @@ export const SPIN_PATH = '/api/client/m/roulette/spin';
 
 export const COPIES = 10;
 export const SPIN_MS = 3600;
+export const TICK_MS = 20_000;
+export const RECHECK_MS = 60_000;
+
+export function recheckDue(due: string | null, now: number, asked: number): boolean {
+  if (!due) {
+    return false;
+  }
+  const at = Date.parse(due);
+  return Number.isFinite(at) && at <= now && now - asked >= RECHECK_MS;
+}
 
 export type Face = { big: string; small: string; empty: boolean; long: boolean };
 
@@ -68,13 +78,21 @@ export function left(iso: string, now: number = Date.now()): string {
     return rest ? t('через {days} {hours}', { days: count(whole, 'день', 'дня', 'дней'), hours: count(rest, 'час', 'часа', 'часов') }) : t('через {time}', { time: count(whole, 'день', 'дня', 'дней') });
   }
   if (hours >= 1) {
-    return t('через {time}', { time: count(hours, 'час', 'часа', 'часов') });
+    const minutes = Math.floor((ms % 3_600_000) / 60_000);
+    return minutes
+      ? t('через {hours} {minutes}', { hours: count(hours, 'час', 'часа', 'часов'), minutes: count(minutes, 'минуту', 'минуты', 'минут') })
+      : t('через {time}', { time: count(hours, 'час', 'часа', 'часов') });
   }
   return t('через {time}', { time: count(Math.max(1, Math.floor(ms / 60_000)), 'минуту', 'минуты', 'минут') });
 }
 
-export function spinsLine(state: RouletteState, now: number = Date.now()): { head: string; sub: string } {
+export function freeDue(state: RouletteState | null): string | null {
+  return state && !state.spins.free_ready ? state.spins.free_next_at : null;
+}
+
+export function spinsLine(state: RouletteState, now: number = Date.now()): { head: string; sub: string; next: string | null } {
   const s = state.spins;
+  const due = freeDue(state);
   if (s.total > 0) {
     const parts: string[] = [];
     if (s.free_ready) {
@@ -83,15 +101,19 @@ export function spinsLine(state: RouletteState, now: number = Date.now()): { hea
     if (s.purchase) {
       parts.push(t('{n} за {purchases}', { n: s.purchase, purchases: plural(s.purchase, 'покупку', 'покупки', 'покупки') }));
     }
-    return { head: plural(s.total, 'вращение есть', 'вращения есть', 'вращений есть'), sub: parts.join(` ${t('и')} `) };
+    return {
+      head: plural(s.total, 'вращение есть', 'вращения есть', 'вращений есть'),
+      sub: parts.join(` ${t('и')} `),
+      next: due ? t('Следующее бесплатное — {when}', { when: left(due, now) }) : null,
+    };
   }
-  if (s.free_next_at) {
-    return { head: t('вращений нет'), sub: t('Бесплатное — {when}', { when: left(s.free_next_at, now) }) };
+  if (due) {
+    return { head: t('вращений нет'), sub: t('Бесплатное — {when}', { when: left(due, now) }), next: null };
   }
   if (s.free_blocked) {
-    return { head: t('вращений нет'), sub: s.free_blocked };
+    return { head: t('вращений нет'), sub: s.free_blocked, next: null };
   }
-  return { head: t('вращений нет'), sub: state.per_purchase ? t('Вращение даётся за каждую покупку') : t('Загляните позже') };
+  return { head: t('вращений нет'), sub: state.per_purchase ? t('Вращение даётся за каждую покупку') : t('Загляните позже'), next: null };
 }
 
 export function rules(state: RouletteState): string[] {
@@ -179,6 +201,9 @@ export function useRoulette(subscriptionId: number | null, onPrize: (spin: Histo
   const timer = useRef(0);
   const prize = useRef(onPrize);
   prize.current = onPrize;
+  const [clock, setClock] = useState(() => Date.now());
+  const asked = useRef(0);
+  const due = freeDue(state);
 
   useEffect(() => {
     let alive = true;
@@ -195,6 +220,28 @@ export function useRoulette(subscriptionId: number | null, onPrize: (spin: Histo
       window.clearTimeout(timer.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (!due) {
+      return;
+    }
+    const id = window.setInterval(() => setClock(Date.now()), TICK_MS);
+    return () => window.clearInterval(id);
+  }, [due]);
+
+  useEffect(() => {
+    if (busy || !recheckDue(due, clock, asked.current)) {
+      return;
+    }
+    asked.current = clock;
+    let alive = true;
+    api<RouletteState>(STATE_PATH)
+      .then((next) => alive && setState(next))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [due, busy, clock]);
 
   const land = useCallback((result: SpinResult, target: number) => {
     setMoving(false);

@@ -23,6 +23,7 @@ export const PLURALS: Record<string, [string, string]> = {
   оплата: ['payment', 'payments'],
   покупку: ['purchase', 'purchases'],
   вращение: ['spin', 'spins'],
+  символ: ['character', 'characters'],
   'вращение есть': ['spin left', 'spins left'],
   'день остался': ['day left', 'days left'],
   пришёл: ['joined', 'joined'],

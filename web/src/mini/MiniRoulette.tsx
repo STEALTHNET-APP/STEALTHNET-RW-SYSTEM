@@ -46,6 +46,7 @@ export function MiniRoulette() {
         <span className="mr-spins-text">
           <b>{line.head}</b>
           {line.sub ? <span>{line.sub}</span> : null}
+          {line.next ? <span className="mr-next">{line.next}</span> : null}
         </span>
       </section>
 

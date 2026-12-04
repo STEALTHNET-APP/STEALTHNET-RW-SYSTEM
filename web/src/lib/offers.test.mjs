@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { categoryOffers, categoryPick, defaultPeriod, deviceChoice, devicesNow, firstPick, flatDefault, flatFirst, flatOffers, flatPlans, flatTerm, forSale, offerCategories, ownOf, planTerms, renewsCurrent, tariffPick, targetPick } from './offers.ts';
+import { categoryOffers, categoryPick, defaultPeriod, deviceChoice, devicesNow, firstPick, flatDefault, flatFirst, flatOffers, flatPlans, flatTerm, forSale, offerCategories, ownOf, planTerms, plansNote, renewsCurrent, tariffPick, targetPick, termNote } from './offers.ts';
 
 const period = (id, months) => ({ period_id: id, months, days: months * 30 });
 const offer = (id, category, included, max, periods) => ({
@@ -246,4 +246,36 @@ test('выделенный срок оператора выбран заране
   assert.equal(flatDefault(flat, { days: 7 }), flat[1]);
   assert.equal(flatDefault(flat, { months: 12 }), flat[0]);
   assert.equal(flatDefault([], { days: 7 }), undefined);
+});
+
+const noted = (description) => ({ tariff: { description } });
+
+test('без плоского каталога описание тарифа стоит над сеткой, как раньше', () => {
+  const one = noted('Про тариф');
+  assert.equal(plansNote(null, one), 'Про тариф');
+  assert.equal(termNote(null, one), '');
+  assert.equal(plansNote(null, noted(null)), '');
+});
+
+test('одинаковое у всех сроков описание остаётся над сеткой', () => {
+  const flat = [noted('Общее'), noted(' Общее '), noted('Общее\n')];
+  for (const item of flat) {
+    assert.equal(plansNote(flat, item), 'Общее');
+    assert.equal(termNote(flat, item), '');
+  }
+  const single = [noted('Один срок')];
+  assert.equal(plansNote(single, single[0]), 'Один срок');
+  assert.equal(termNote(single, single[0]), '');
+});
+
+test('разные описания сроков уходят в их карточки', () => {
+  const flat = [noted(''), noted('Скидка -5%'), noted(' Скидка -20% '), noted(null)];
+  assert.deepEqual(flat.map((item) => plansNote(flat, item)), ['', '', '', '']);
+  assert.deepEqual(flat.map((item) => termNote(flat, item)), ['', 'Скидка -5%', 'Скидка -20%', '']);
+});
+
+test('без описаний не показывается ничего', () => {
+  const flat = [noted(null), noted('  '), noted('')];
+  assert.deepEqual(flat.map((item) => plansNote(flat, item)), ['', '', '']);
+  assert.deepEqual(flat.map((item) => termNote(flat, item)), ['', '', '']);
 });

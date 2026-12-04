@@ -110,6 +110,21 @@ export function planTerms(offer: TermsLike, currency: string): string {
   ]);
 }
 
+type NoteLike = { tariff: { description?: string | null } };
+
+function ownNote(offer: NoteLike): string {
+  return (offer.tariff.description ?? '').trim();
+}
+
+export function plansNote<T extends NoteLike>(flat: T[] | null, offer: T): string {
+  const notes = (flat ?? [offer]).map(ownNote);
+  return notes.every((note) => note === notes[0]) ? (notes[0] ?? '') : '';
+}
+
+export function termNote<T extends NoteLike>(flat: T[] | null, offer: T): string {
+  return flat && !plansNote(flat, offer) ? ownNote(offer) : '';
+}
+
 export function flatPlans<T extends OfferLike & TermsLike>(offers: T[], currency: string): T[] | null {
   return flatOffers(offers, (offer) => planTerms(offer, currency));
 }

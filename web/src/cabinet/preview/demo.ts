@@ -374,7 +374,7 @@ export function demoOf(site: Site, lang: Lang, state: PreviewState): Demo {
     const result = spun(100 + turns, turns % 2 ? 4 : 1, 0);
     return {
       spin: result,
-      state: { ...roulette, spins: { ...roulette.spins, free_ready: false, purchase: total, total, free_next_at: total ? null : new Date(Date.now() + 7 * DAY).toISOString() }, history: [result, ...roulette.history] },
+      state: { ...roulette, spins: { ...roulette.spins, free_ready: false, purchase: total, total, free_next_at: new Date(Date.now() + 7 * DAY).toISOString() }, history: [result, ...roulette.history] },
     };
   };
   const apps = Object.fromEntries(ALL_PLATFORMS.map((platform) => [platform, [APP]])) as ClientApps;

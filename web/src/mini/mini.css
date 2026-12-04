@@ -1126,6 +1126,21 @@ button.mn-tab {
   color: var(--ink-2);
 }
 
+.mn-term .mn-term-note {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: 2px;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.mn-term[aria-checked='true'] .mn-term-note {
+  display: block;
+}
+
 .mn-card {
   border-radius: 16px;
   background: var(--surface);
