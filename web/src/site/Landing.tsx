@@ -22,6 +22,7 @@ import { reportVisit, storedUtm } from '../lib/utm';
 import { startParam } from '../lib/utmTags';
 import { categoryOffers, categoryPick, defaultPeriod, flatDefault, flatOffers, offerById, offerCategories, SHORT_PERIOD_DAYS, tariffPick, type OfferPick } from '../lib/offers';
 import {
+  afterNote,
   appsNote,
   CTA_BUTTONS,
   ctaText,
@@ -497,7 +498,7 @@ function LandingPage({ mode }: { mode: Mode }) {
               {phone && description && !description.includes('\n') ? (
                 <>
                   <TgText html={description} className="tgh-inline" />
-                  {'. '}
+                  {afterNote(description)}
                 </>
               ) : null}
               {everywhere(head)}

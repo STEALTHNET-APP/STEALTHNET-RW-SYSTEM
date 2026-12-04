@@ -3,7 +3,7 @@ import { countriesIn, countryName, joinAnd } from '../lib/geo';
 import { known, msg, t, type Lang } from '../lib/i18n';
 import { termOf, type Term } from '../lib/offers';
 import type { OfferPromotion } from '../lib/promo';
-import { parseTg, problemText, type TgNode } from '../lib/tgMarkup';
+import { parseTg, problemText, tgPlain, type TgNode } from '../lib/tgMarkup';
 import type { Currency } from '../lib/types';
 import { withBotStart } from '../lib/utmTags';
 import { localizeBlocks, localizeItem, type Words } from './landingWords';
@@ -281,6 +281,10 @@ export function plansNote(flat: Offer[] | null, offer: Offer): string {
 
 export function termNote(flat: Offer[] | null, offer: Offer): string {
   return flat && !plansNote(flat, offer) ? tariffNote(offer) : '';
+}
+
+export function afterNote(html: string): string {
+  return /[.!?…][\s"'»”“’)\]]*$/.test(tgPlain(html)) ? ' ' : '. ';
 }
 
 type StdItem = { title: string; text: string; link?: LandingLink<string> };
