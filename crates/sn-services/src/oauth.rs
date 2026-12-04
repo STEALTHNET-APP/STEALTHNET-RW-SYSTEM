@@ -419,6 +419,12 @@ fn identity_meta(
                 "id"
             }),
         );
+        if let Some(email) = &claims.email {
+            meta.insert("email".into(), serde_json::json!(email.to_lowercase()));
+        }
+        if let Some(login) = &claims.login {
+            meta.insert("login".into(), serde_json::json!(login.to_lowercase()));
+        }
         return serde_json::Value::Object(meta);
     }
     let keep = |key: &str| {

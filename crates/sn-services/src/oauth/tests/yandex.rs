@@ -155,7 +155,10 @@ async fn новый_яндекс_регистрирует_аккаунт_без_
     let yandex = yandex_of(&identities).unwrap();
     assert_eq!(yandex.value, "id:424242");
     assert!(yandex.verified);
-    assert_eq!(yandex.meta, serde_json::json!({ "namespace": "id" }));
+    assert_eq!(
+        yandex.meta,
+        serde_json::json!({ "namespace": "id", "email": "fresh@yandex.ru", "login": "ivan.petrov" })
+    );
     assert!(!identities.iter().any(|i| i.kind == IdentityKind::Email));
     let mut conn = h.services.store().conn().await.unwrap();
     let via: Vec<String> = sqlx::query_scalar("SELECT via FROM site_signups ORDER BY id")
@@ -210,7 +213,7 @@ async fn яндекс_входит_в_тот_же_аккаунт_один_раз
     let identity = yandex_of(&identities).unwrap();
     assert_eq!(identity.meta["source"], "bedolaga");
     assert_eq!(identity.meta["namespace"], "id");
-    assert!(identity.meta.get("email").is_none());
+    assert_eq!(identity.meta["email"], "unrelated@example.com");
     assert_eq!(h.clients_count().await, 1);
     assert!(h.finish(&flow).await.is_err());
 }
@@ -384,7 +387,7 @@ async fn привязка_яндекса_только_к_своему_аккау
     let linked = h.identities(owner).await;
     let identity = yandex_of(&linked).unwrap();
     assert_eq!(identity.value, "id:12345");
-    assert!(identity.meta.get("email").is_none());
+    assert_eq!(identity.meta["email"], "owner@yandex.ru");
     let mut conn = h.services.store().conn().await.unwrap();
     let notice: serde_json::Value = sqlx::query_scalar(
         "SELECT payload->'params' FROM jobs WHERE payload->>'template' = 'oauth_linked' \
@@ -853,6 +856,7 @@ async fn вход_через_яндекс_держит_блокировки_и_i
         name: None,
         first_name: None,
         last_name: None,
+        login: None,
     };
     let taken = |subject: String| {
         let store = h.services.store().clone();
