@@ -1,9 +1,10 @@
-import { useEffect, useRef, type RefObject } from 'react';
 import { dateLong } from '../lib/format';
 import { t } from '../lib/i18n';
 import { readStored, writeStored } from '../lib/theme';
 import type { SubscriptionView, Tone } from './model';
 import { betterStart, byTimeLeft, numberOf } from './subOrder';
+
+export { useShowPressed } from '../lib/scrollRow';
 
 export const NEWEST = 'newest';
 
@@ -132,27 +133,4 @@ export function targetView(list: SubscriptionView[], target: PayTarget | null, m
 
 export function newTargetNote(list: SubscriptionView[], multi: boolean): string {
   return multi && list.some((v) => v.subscription.kind === 'trial') ? t('Вместо пробного периода') : t('Своя ссылка и свои устройства');
-}
-
-export function useShowPressed(box: RefObject<HTMLElement | null>, key: string): void {
-  const first = useRef(true);
-  useEffect(() => {
-    const el = box.current;
-    const item = el?.querySelector<HTMLElement>('[aria-pressed="true"]');
-    if (!el || !item) {
-      return;
-    }
-    const smooth = !first.current;
-    first.current = false;
-    if (el.scrollWidth <= el.clientWidth) {
-      return;
-    }
-    const pad = parseFloat(getComputedStyle(el).paddingLeft) || 0;
-    const left = item.offsetLeft - pad;
-    const right = item.offsetLeft + item.offsetWidth + pad - el.clientWidth;
-    const next = left < el.scrollLeft ? left : right > el.scrollLeft ? right : null;
-    if (next !== null) {
-      el.scrollTo({ left: next, behavior: smooth ? 'smooth' : 'auto' });
-    }
-  }, [box, key]);
 }

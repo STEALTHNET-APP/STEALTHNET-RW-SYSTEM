@@ -19,6 +19,8 @@ import { ModuleCards } from './ModuleCards';
 import { RemnaAddButton } from './RemnaLink';
 import { emailOf, liveSubscriptions, nextReset, oauthLogins, personName, seenText, sinceText, tariffOf, telegramOf, visitText } from './model';
 import { SubscriptionBlock } from './SubscriptionBlock';
+import { shownSubscription, subscriptionTabs } from './subscriptionPick';
+import { SubscriptionTabs } from './SubscriptionTabs';
 import type { ClientCard, HistoryPage, SubscriptionDetails } from './types';
 import './client.css';
 import { registrationText, useClientUtm, UtmValue } from '../utm/ClientSource';
@@ -123,8 +125,8 @@ function ClientDesktop() {
   }, [loadCard, refreshHistory]);
 
   const live = useMemo(() => (card ? liveSubscriptions(card) : []), [card]);
-  const tabs = useMemo(() => [...live].sort((a, b) => a.id - b.id), [live]);
-  const sub: Subscription | null = live.find((s) => s.id === subId) ?? live[0] ?? null;
+  const tabs = useMemo(() => subscriptionTabs(live), [live]);
+  const sub: Subscription | null = shownSubscription(live, subId);
 
   useEffect(() => {
     if (!sub) {
@@ -380,15 +382,7 @@ function ClientDesktop() {
 
       <div className="cc-cols">
         <div className="cc-main">
-          {tabs.length > 1 ? (
-            <div role="group" aria-label="Подписки клиента" className="segs" style={{ alignSelf: 'flex-start' }}>
-              {tabs.map((s, index) => (
-                <button key={s.id} type="button" aria-pressed={s.id === sub?.id} onClick={() => setSubId(s.id)}>
-                  Подписка {index + 1}
-                </button>
-              ))}
-            </div>
-          ) : null}
+          <SubscriptionTabs tabs={tabs} shown={sub?.id ?? null} onPick={setSubId} />
           {sub ? (
             <SubscriptionBlock
               sub={sub}

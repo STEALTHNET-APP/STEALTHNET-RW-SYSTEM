@@ -17,6 +17,8 @@ import { RefundDialog } from './RefundDialog';
 import { devicesWord, emailOf, liveSubscriptions, nextReset, oauthLogins, personName, seenText, tariffOf, telegramOf } from './model';
 import { RemnaAddDialog, RemnaLinkNote } from './RemnaLink';
 import { planTitle, renewalLine, renewalNote } from './SubscriptionBlock';
+import { keepPicked, newSubscriptionId, shownSubscription, subscriptionTabs } from './subscriptionPick';
+import { SubscriptionTabs } from './SubscriptionTabs';
 import { ClientProtect } from '../protect/ClientProtect';
 import type { ClientCard, Device, HistoryPage, SubscriptionDetails } from './types';
 import '../home/phone.css';
@@ -111,6 +113,7 @@ export function ClientPhone() {
   const refundsOk = can('refunds');
   const [refundFor, setRefundFor] = useState<number | null>(null);
   const [card, setCard] = useState<ClientCard | null>(null);
+  const [picked, setPicked] = useState<number | null>(null);
   const [details, setDetails] = useState<SubscriptionDetails | null>(null);
   const [detailsKey, setDetailsKey] = useState(0);
   const [devices, setDevices] = useState<Device[] | null>(null);
@@ -130,11 +133,13 @@ export function ClientPhone() {
   const added = useRef(0);
   const steps = useRef(0);
   const drop = useRef<Drop | null>(null);
+  const shown = useRef<number | null>(null);
 
   const loadCard = useCallback(async () => {
     try {
       const data = await api<ClientCard>(`/api/admin/clients/${clientId}`);
       setCard(data);
+      setPicked((prev) => keepPicked(prev, liveSubscriptions(data)));
       setNote(data.client.note ?? '');
       setError(null);
       return data;
@@ -154,13 +159,15 @@ export function ClientPhone() {
 
   useEffect(() => {
     setCard(null);
+    setPicked(null);
     setHistory(null);
     void loadCard();
     void loadHistory();
   }, [loadCard, loadHistory]);
 
   const live = useMemo(() => (card ? liveSubscriptions(card) : []), [card]);
-  const sub: Subscription | null = live[0] ?? null;
+  const tabs = useMemo(() => subscriptionTabs(live), [live]);
+  const sub: Subscription | null = shownSubscription(live, picked);
   const subId = sub?.id ?? null;
   const linked = !!sub?.remna;
   const base = `/api/admin/subscriptions/${subId ?? 0}/actions`;
@@ -245,7 +252,9 @@ export function ClientPhone() {
       api(`/api/admin/subscriptions/${pending.subId}/actions/disconnect-device`, { method: 'POST', body: { hwid: pending.device.hwid }, keepalive }).then(
         () => void loadHistory(),
         (err: unknown) => {
-          setDevices((list) => restore(list, pending));
+          if (shown.current === pending.subId) {
+            setDevices((list) => restore(list, pending));
+          }
           setError(failText(err, 'Устройство не отключилось'));
         },
       );
@@ -262,10 +271,21 @@ export function ClientPhone() {
     };
   }, [flushDrop]);
 
+  useEffect(() => {
+    shown.current = subId;
+    flushDrop();
+    added.current = 0;
+    steps.current = 0;
+    setToast((t) => (t?.undo ? null : t));
+    setError(null);
+    setFullLink(false);
+    setCopied(false);
+  }, [subId, flushDrop]);
+
   const applyView = useCallback((view: View) => {
     setCard((prev) => (prev ? { ...prev, subscriptions: prev.subscriptions.map((s) => (s.id === view.subscription.id ? view.subscription : s)) } : prev));
     setDetails((prev) => {
-      if (!prev) {
+      if (!prev || prev.subscription.id !== view.subscription.id) {
         return prev;
       }
       const next = { ...prev, subscription: view.subscription };
@@ -534,12 +554,18 @@ export function ClientPhone() {
     }
   };
 
-  const waitForGrant = async (before: string) => {
+  const waitForGrant = async (was: ClientCard) => {
+    const before = fingerprint(was);
+    const known = was.subscriptions.map((s) => s.id);
     show({ kind: 'info', head: 'Выдаём подписку…' });
     for (let attempt = 0; attempt < 12; attempt += 1) {
       await new Promise((resolve) => window.setTimeout(resolve, 1500));
       const data = await loadCard();
       if (data && fingerprint(data) !== before) {
+        const fresh = newSubscriptionId(known, liveSubscriptions(data));
+        if (fresh !== null) {
+          setPicked(fresh);
+        }
         setDetailsKey((k) => k + 1);
         show({ kind: 'info', head: 'Готово:', tail: ' подписка обновлена' });
         void loadHistory();
@@ -617,6 +643,7 @@ export function ClientPhone() {
           <h2 id="pc-sub" className="hp-h2">
             Подписка
           </h2>
+          <SubscriptionTabs phone tabs={tabs} shown={sub.id} onPick={setPicked} disabled={busy} />
           <div className="pc-card pc-sub">
             <span className="pc-sub-row">
               <span className="pc-plan">{planTitle(sub, tariff)}</span>
@@ -997,7 +1024,7 @@ export function ClientPhone() {
           onClose={() => setDialog('')}
           onDone={() => {
             setDialog('');
-            void waitForGrant(fingerprint(card));
+            void waitForGrant(card);
           }}
         />
       ) : null}
@@ -1052,10 +1079,14 @@ export function ClientPhone() {
           clientId={clientId}
           phone
           onClose={() => setDialog('')}
-          onDone={(text) => {
+          onDone={(text, subscriptionId) => {
             setDialog('');
             show({ kind: 'info', head: text });
-            void loadCard();
+            void loadCard().then((data) => {
+              if (data && subscriptionId > 0) {
+                setPicked(subscriptionId);
+              }
+            });
             setDetailsKey((k) => k + 1);
             void loadHistory();
           }}

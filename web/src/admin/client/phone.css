@@ -138,6 +138,27 @@
   gap: 12px;
 }
 
+.segs.pc-subtabs {
+  position: relative;
+  display: flex;
+  flex-wrap: nowrap;
+  align-self: flex-start;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.segs.pc-subtabs::-webkit-scrollbar {
+  display: none;
+}
+
+.segs.pc-subtabs button {
+  flex: 0 0 auto;
+  height: 36px;
+  white-space: nowrap;
+}
+
 .pc-plan {
   min-width: 0;
   color: var(--ink-2);

@@ -1,4 +1,4 @@
-import { useCallback, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, type RefObject } from 'react';
 
 const LINE = 40;
 const SLOP = 6;
@@ -132,4 +132,27 @@ export function useScrollRow<T extends HTMLElement>(box: RefObject<T | null>): (
     },
     [box],
   );
+}
+
+export function useShowPressed(box: RefObject<HTMLElement | null>, key: string): void {
+  const first = useRef(true);
+  useEffect(() => {
+    const el = box.current;
+    const item = el?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!el || !item) {
+      return;
+    }
+    const smooth = !first.current;
+    first.current = false;
+    if (el.scrollWidth <= el.clientWidth) {
+      return;
+    }
+    const pad = parseFloat(getComputedStyle(el).paddingLeft) || 0;
+    const left = item.offsetLeft - pad;
+    const right = item.offsetLeft + item.offsetWidth + pad - el.clientWidth;
+    const next = left < el.scrollLeft ? left : right > el.scrollLeft ? right : null;
+    if (next !== null) {
+      el.scrollTo({ left: next, behavior: smooth ? 'smooth' : 'auto' });
+    }
+  }, [box, key]);
 }
