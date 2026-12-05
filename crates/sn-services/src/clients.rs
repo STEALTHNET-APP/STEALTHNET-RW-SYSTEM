@@ -38,6 +38,9 @@ mod bulk_delete;
 #[cfg(test)]
 mod delete_tests;
 mod payments;
+mod purge;
+#[cfg(test)]
+mod purge_tests;
 #[cfg(test)]
 mod tests;
 
@@ -46,6 +49,7 @@ pub use bulk_delete::{
 };
 pub(crate) use payments::method_title;
 pub use payments::{ClientBonus, ClientPayment, ClientPayments, Purchase};
+pub use purge::{PURGE_BATCH, PURGE_BUDGET, PurgeRun, REMNA_BATCH, RemnaCleanup};
 
 pub const SUBSCRIPTION_APPEARED: &str = "client.subscription_appeared";
 pub const MAX_BLOCK_REASON: usize = 500;
@@ -842,11 +846,11 @@ impl<'a> ClientOps<'a> {
                 .order_canceled(&ctx, &mut tx, &order)
                 .await?;
         }
-        let identities = tx.clients().delete_identities(id).await?;
         tx.clients().soft_delete(id).await?;
+        let purged = tx.clients().purge(&[id]).await?;
         let mut details = serde_json::json!({
             "ended_subscriptions": live,
-            "identities": identities,
+            "identities": purged.identities,
             "canceled_payments": invoices.payments,
             "canceled_orders": invoices.orders,
         });
@@ -857,6 +861,7 @@ impl<'a> ClientOps<'a> {
             .record(&actor.audit("client.deleted", "client", Some(id.0), details))
             .await?;
         tx.commit().await?;
+        self.forget_in_remna(id).await;
         Ok(())
     }
 

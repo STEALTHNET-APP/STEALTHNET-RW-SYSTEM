@@ -893,6 +893,11 @@ const JOURNAL_READERS: &[(&str, usize, &str)] = &[
         "история в карточке клиента только показывает записи: после очистки она короче",
     ),
     (
+        "crates/sn-store/src/repo/client_purge.rs",
+        2,
+        "чистка удалённого клиента стирает личные данные в его записях и на сами записи не опирается",
+    ),
+    (
         "crates/sn-store/src/repo/payments.rs",
         1,
         "оплата после заявки на возврат: payment.refund_requested в KEPT",

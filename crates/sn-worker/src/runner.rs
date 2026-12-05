@@ -5,6 +5,7 @@ use sn_domain::jobs::{JobKind, JobPayload};
 use sn_domain::order::OrderStatus;
 use sn_services::audit_journal::clearing::{RETENTION_SWEEP_START, RetentionSweep};
 use sn_services::checkout::cancel_if_unpaid;
+use sn_services::clients::{PURGE_BATCH, PURGE_BUDGET, REMNA_BATCH};
 use sn_services::fulfillment::abandoned_reason;
 use sn_services::session_sweep::{START_DELAY, SessionSweep};
 use sn_services::{Actor, ServiceError, Services};
@@ -573,7 +574,15 @@ impl Worker {
                 .await
                 .and_then(|report| serde_json::to_value(report).map_err(json_error)),
         );
-        let (devices, traffic) = if self.services.remna().is_ok() {
+        let clients = self.services.clients();
+        let deleted_clients = step(
+            "purge_deleted_clients",
+            clients
+                .purge_deleted(PURGE_BATCH, PURGE_BUDGET)
+                .await
+                .and_then(|report| serde_json::to_value(report).map_err(json_error)),
+        );
+        let (devices, traffic, deleted_remna) = if self.services.remna().is_ok() {
             let subscriptions = self.services.subscriptions();
             let devices = step(
                 "release_held_devices",
@@ -589,9 +598,20 @@ impl Worker {
                     .await
                     .map(serde_json::Value::from),
             );
-            (devices, traffic)
+            let deleted_remna = step(
+                "drop_deleted_remna_users",
+                clients
+                    .drop_remna_leftovers(None, REMNA_BATCH)
+                    .await
+                    .and_then(|report| serde_json::to_value(report).map_err(json_error)),
+            );
+            (devices, traffic, deleted_remna)
         } else {
-            (serde_json::Value::Null, serde_json::Value::Null)
+            (
+                serde_json::Value::Null,
+                serde_json::Value::Null,
+                serde_json::Value::Null,
+            )
         };
         Ok(serde_json::json!({
             "expired_payments": expired.len(),
@@ -602,6 +622,8 @@ impl Worker {
             "refunds": refunds,
             "released_devices": devices,
             "settled_traffic": traffic,
+            "purged_clients": deleted_clients,
+            "deleted_remna_users": deleted_remna,
         }))
     }
 
