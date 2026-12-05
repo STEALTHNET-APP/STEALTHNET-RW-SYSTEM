@@ -43,6 +43,7 @@ export type ClientCard = {
   client: Client & { locale: 'ru' | 'en' };
   identities: Identity[];
   balance?: Money;
+  balance_held?: Money;
   referral_balance?: Money;
   subscriptions: Subscription[];
   tariffs: TariffBrief[];

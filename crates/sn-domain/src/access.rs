@@ -198,6 +198,10 @@ impl AdminPrincipal {
     pub fn sees_utm_sums(&self) -> bool {
         self.can(Permission::Money) || (self.utm_sums && self.utm_links.is_some())
     }
+
+    pub fn sees_client_balance(&self) -> bool {
+        self.can(Permission::Money) || self.can(Permission::Support)
+    }
 }
 
 pub fn utm_sums_apply(role: AdminRole, utm_links: Option<&[i64]>, utm_sums: bool) -> bool {
@@ -446,6 +450,45 @@ mod tests {
         assert!(plain.get("utm_sums").is_none(), "{plain}");
         let back: AdminPrincipal = serde_json::from_value(plain).unwrap();
         assert!(!back.utm_sums);
+    }
+
+    #[test]
+    fn баланс_клиента_видят_деньги_и_поддержка() {
+        for role in [AdminRole::Owner, AdminRole::Admin, AdminRole::Support] {
+            let admin = principal(role, &[], None);
+            assert!(admin.sees_client_balance(), "{role:?}");
+        }
+        let support = principal(AdminRole::Support, &[], None);
+        assert!(!support.can(Permission::Money));
+        assert!(!principal(AdminRole::ReadOnly, &[], None).sees_client_balance());
+        assert!(principal(AdminRole::ReadOnly, &[Permission::Support], None).sees_client_balance());
+        assert!(principal(AdminRole::ReadOnly, &[Permission::Money], None).sees_client_balance());
+        let custom = |permissions: &[Permission]| principal(AdminRole::Custom, permissions, None);
+        assert!(!custom(&[]).sees_client_balance());
+        assert!(
+            !custom(&[Permission::ClientsRead, Permission::ClientsWrite]).sees_client_balance()
+        );
+        assert!(!custom(&[Permission::ClientsRead, Permission::Refunds]).sees_client_balance());
+        assert!(!custom(&[Permission::Marketing, Permission::Utm]).sees_client_balance());
+        let mut ads = custom(&[Permission::Utm]);
+        ads.utm_links = Some(vec![4]);
+        ads.utm_sums = true;
+        assert!(ads.sees_utm_sums());
+        assert!(!ads.sees_client_balance());
+        assert!(custom(&[Permission::ClientsRead, Permission::Support]).sees_client_balance());
+        assert!(custom(&[Permission::ClientsRead, Permission::Money]).sees_client_balance());
+        let key = |permissions: &[Permission]| principal(AdminRole::Owner, permissions, Some(5));
+        assert!(key(&[Permission::ClientsRead, Permission::Support]).sees_client_balance());
+        assert!(key(&[Permission::Money]).sees_client_balance());
+        assert!(!key(&[Permission::ClientsRead, Permission::ClientsWrite]).sees_client_balance());
+        assert!(
+            !key(&[
+                Permission::ClientsRead,
+                Permission::Settings,
+                Permission::Marketing
+            ])
+            .sees_client_balance()
+        );
     }
 
     #[test]

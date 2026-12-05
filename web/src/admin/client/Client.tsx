@@ -17,7 +17,7 @@ import { RefundDialog } from './RefundDialog';
 import { ClientReferrals } from './Referrals';
 import { ModuleCards } from './ModuleCards';
 import { RemnaAddButton } from './RemnaLink';
-import { emailOf, liveSubscriptions, nextReset, oauthLogins, personName, seenText, sinceText, tariffOf, telegramOf, visitText } from './model';
+import { emailOf, liveSubscriptions, nextReset, oauthLogins, personName, positive, seenText, sinceText, tariffOf, telegramOf, visitText } from './model';
 import { SubscriptionBlock } from './SubscriptionBlock';
 import { shownSubscription, subscriptionTabs } from './subscriptionPick';
 import { SubscriptionTabs } from './SubscriptionTabs';
@@ -315,7 +315,8 @@ function ClientDesktop() {
         : null;
 
   const balance: Money | undefined = card.balance;
-  const referralBalance = card.referral_balance;
+  const referralBalance = positive(card.referral_balance);
+  const heldBalance = positive(card.balance_held);
   const onRemnaAdded = (text: string, added: number) => {
     setNotice(text);
     setSubId(added);
@@ -479,7 +480,7 @@ function ClientDesktop() {
         </div>
 
         <aside className="cc-aside">
-          {moneyOk && balance ? (
+          {balance ? (
             <section aria-labelledby="money-h" className="cc-sec cc-box" style={{ gap: 14 }}>
               <h2 id="money-h" className="cc-h2">
                 Деньги
@@ -489,19 +490,24 @@ function ClientDesktop() {
                   <span className="cc-small muted">Баланс</span>
                   <span className="cc-balance num">{money(balance)}</span>
                 </span>
-                <button type="button" className="b36 hov" onClick={() => setDialog('balance-edit')}>
-                  Изменить
-                </button>
-              </div>
-              <div className="cc-col" style={{ gap: 6, color: 'var(--ink-2)' }}>
-                {stats.paid_total ? (
-                  <span>
-                    Всего оплачено: <strong style={{ color: 'var(--ink)' }}>{money(stats.paid_total)}</strong>
-                    {stats.payments_count ? ` за ${count(stats.payments_count, 'платёж', 'платежа', 'платежей')}` : ''}
-                  </span>
+                {moneyOk ? (
+                  <button type="button" className="b36 hov" onClick={() => setDialog('balance-edit')}>
+                    Изменить
+                  </button>
                 ) : null}
-                {referralBalance && referralBalance.minor > 0 ? <span>Реферальный баланс: {money(referralBalance)}</span> : null}
               </div>
+              {stats.paid_total || referralBalance || heldBalance ? (
+                <div className="cc-col" style={{ gap: 6, color: 'var(--ink-2)' }}>
+                  {stats.paid_total ? (
+                    <span>
+                      Всего оплачено: <strong style={{ color: 'var(--ink)' }}>{money(stats.paid_total)}</strong>
+                      {stats.payments_count ? ` за ${count(stats.payments_count, 'платёж', 'платежа', 'платежей')}` : ''}
+                    </span>
+                  ) : null}
+                  {referralBalance ? <span>Реферальный баланс: {money(referralBalance)}</span> : null}
+                  {heldBalance ? <span>Удержано до ответа платёжной системы: {money(heldBalance)}</span> : null}
+                </div>
+              ) : null}
             </section>
           ) : null}
 

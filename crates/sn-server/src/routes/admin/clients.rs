@@ -59,6 +59,21 @@ struct ListQuery {
     after: Option<i64>,
 }
 
+#[derive(Clone, Copy)]
+struct Sees {
+    balance: bool,
+    money: bool,
+}
+
+impl Sees {
+    fn of(admin: &CurrentAdmin) -> Self {
+        Self {
+            balance: admin.0.sees_client_balance(),
+            money: admin.can(Permission::Money),
+        }
+    }
+}
+
 fn client_filter(
     admin: &CurrentAdmin,
     pairs: &[(String, String)],
@@ -85,7 +100,7 @@ fn client_filter(
 fn list_item(
     item: &ClientListItem,
     state: &AppState,
-    money: bool,
+    sees: Sees,
     tariffs: &std::collections::HashMap<sn_domain::ids::TariffId, String>,
 ) -> serde_json::Value {
     let currency = state.services.settings().currency;
@@ -103,8 +118,8 @@ fn list_item(
         "email": item.email,
         "status": admin_status(item.subscription.as_ref(), item.client.is_blocked(), state.services.now()),
         "subscription": item.subscription,
-        "balance": money.then(|| Money::new(item.balance_minor, currency)),
-        "paid_total": money.then(|| Money::new(item.paid_total_minor, currency)),
+        "balance": sees.balance.then(|| Money::new(item.balance_minor, currency)),
+        "paid_total": sees.money.then(|| Money::new(item.paid_total_minor, currency)),
         "seen_at": item.seen_at,
         "online": online_now(item.seen_at, state.services.now()),
     })
@@ -127,12 +142,12 @@ async fn list(
         .clients()
         .search(&filter, paging.request())
         .await?;
-    let money = admin.can(Permission::Money);
+    let sees = Sees::of(&admin);
     let tariffs = state.services.clients().tariff_names().await?;
     let items: Vec<serde_json::Value> = page
         .items
         .iter()
-        .map(|item| list_item(item, &state, money, &tariffs))
+        .map(|item| list_item(item, &state, sees, &tariffs))
         .collect();
     Ok(Json(
         serde_json::json!({ "items": items, "next": page.next }),
@@ -171,13 +186,16 @@ async fn card(
     admin.require(Permission::ClientsRead)?;
     let card = state.services.clients().card(ClientId(id)).await?;
     let mut value = json(&card)?;
-    if !admin.can(Permission::Money)
-        && let Some(object) = value.as_object_mut()
-    {
-        object.remove("balance");
-        object.remove("balance_held");
-        object.remove("referral_balance");
-        if let Some(stats) = object.get_mut("stats").and_then(|s| s.as_object_mut()) {
+    let sees = Sees::of(&admin);
+    if let Some(object) = value.as_object_mut() {
+        if !sees.balance {
+            object.remove("balance");
+            object.remove("balance_held");
+            object.remove("referral_balance");
+        }
+        if !sees.money
+            && let Some(stats) = object.get_mut("stats").and_then(|s| s.as_object_mut())
+        {
             stats.remove("paid_total");
             stats.remove("payments_count");
         }
@@ -454,12 +472,16 @@ struct EmailRequest {
     from: Option<i64>,
 }
 
-fn login_taken(code: &str, message: &str, owner: &LoginOwner, money: bool) -> ApiResult<Response> {
+fn login_taken(code: &str, message: &str, owner: &LoginOwner, sees: Sees) -> ApiResult<Response> {
     let mut summary = json(owner)?;
-    if !money && let Some(object) = summary.as_object_mut() {
-        object.remove("balance");
-        object.remove("paid_total");
-        object.remove("payments_count");
+    if let Some(object) = summary.as_object_mut() {
+        if !sees.balance {
+            object.remove("balance");
+        }
+        if !sees.money {
+            object.remove("paid_total");
+            object.remove("payments_count");
+        }
     }
     Ok((
         StatusCode::CONFLICT,
@@ -501,7 +523,7 @@ async fn set_email(
             EMAIL_TAKEN,
             "Эта почта уже указана у другого клиента",
             &owner,
-            admin.can(Permission::Money),
+            Sees::of(&admin),
         ),
         saved @ EmailSet::Saved { .. } => Ok(Json(saved).into_response()),
     }
@@ -544,7 +566,7 @@ async fn set_telegram(
             TELEGRAM_TAKEN,
             "Этот Telegram уже у другого клиента",
             &owner,
-            admin.can(Permission::Money),
+            Sees::of(&admin),
         ),
         saved @ TelegramSet::Saved { .. } => Ok(Json(saved).into_response()),
     }

@@ -211,7 +211,7 @@ async fn администратор_переносит_telegram_и_мини_пр
 }
 
 #[tokio::test]
-async fn почта_переносится_из_карточки_после_подтверждения_и_без_денег_не_видно_сумм() {
+async fn почта_переносится_из_карточки_после_подтверждения_и_без_денег_не_видно_оплат() {
     let Some(h) = mini_http().await else { return };
     let owner = h.owner().await;
     let source = h.client(TG).await;
@@ -241,7 +241,7 @@ async fn почта_переносится_из_карточки_после_по
     assert_eq!(body["error"]["client_id"], source.0);
     let summary = &body["error"]["owner"];
     assert_eq!(summary["other_logins"], json!(["telegram"]));
-    assert!(summary.get("balance").is_none(), "{summary}");
+    assert_eq!(summary["balance"]["minor"], 0, "{summary}");
     assert!(summary.get("paid_total").is_none(), "{summary}");
     assert!(summary.get("payments_count").is_none(), "{summary}");
 

@@ -97,6 +97,7 @@ mod rollypay;
 mod security_headers;
 mod server_clock;
 mod site_limits;
+mod support_balance;
 mod support_files;
 mod support_list;
 mod support_live;
@@ -703,7 +704,7 @@ async fn вход_по_коду_totp_и_смена_пароля_через_http(
 }
 
 #[tokio::test]
-async fn поддержка_не_видит_деньги_а_наблюдатель_не_пишет() {
+async fn поддержка_видит_баланс_но_не_оплаты_а_наблюдатель_не_пишет() {
     let Some(h) = http().await else { return };
     let owner = h.owner().await;
     let support = h.admin("support@example.com", AdminRole::Support).await;
@@ -727,11 +728,19 @@ async fn поддержка_не_видит_деньги_а_наблюдател
     assert_eq!(body["bot_available"], false);
     let (status, body) = h.get(&card, &support).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(body.get("balance").is_none() && body.get("referral_balance").is_none());
-    assert!(body.get("balance_held").is_none(), "{body}");
+    assert_eq!(body["balance"]["minor"], 420, "{body}");
+    assert_eq!(body["balance_held"]["minor"], 0, "{body}");
+    assert_eq!(body["referral_balance"]["minor"], 0, "{body}");
     assert!(body["stats"].get("paid_total").is_none());
     assert!(body["stats"].get("payments_count").is_none());
     assert_eq!(body["stats"]["referrals_count"], 0);
+    let (status, body) = h.get(&card, &readonly).await;
+    assert_eq!(status, StatusCode::OK);
+    for field in ["balance", "balance_held", "referral_balance"] {
+        assert!(body.get(field).is_none(), "{field}: {body}");
+    }
+    assert!(body["stats"].get("paid_total").is_none());
+    assert!(body["stats"].get("payments_count").is_none());
     let (status, history) = h.get(&format!("{card}/history"), &support).await;
     assert_eq!(status, StatusCode::OK);
     assert!(
@@ -1781,10 +1790,10 @@ async fn клиенты_ищутся_и_история_собирается_че
     assert_eq!(items[0]["name"], "Алексей");
     assert_eq!(items[0]["balance"]["minor"], 420);
     assert_eq!(items[0]["paid_total"]["minor"], 0);
-    let (status, hidden) = h.get("/api/admin/clients?q=5093118422", &support).await;
+    let (status, seen) = h.get("/api/admin/clients?q=5093118422", &support).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(hidden["items"][0]["balance"], Value::Null);
-    assert_eq!(hidden["items"][0]["paid_total"], Value::Null);
+    assert_eq!(seen["items"][0]["balance"]["minor"], 420);
+    assert_eq!(seen["items"][0]["paid_total"], Value::Null);
     let (status, none) = h.get("/api/admin/clients?q=нет-такого", &owner).await;
     assert_eq!(status, StatusCode::OK);
     assert!(none["items"].as_array().unwrap().is_empty());

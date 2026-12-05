@@ -1,8 +1,12 @@
-import { dateLong, NBSP, plural, timeHM } from '../../lib/format';
+import { dateLong, NBSP, plural, timeHM, type Money } from '../../lib/format';
 import { emailName, type Subscription } from '../clients/types';
 import type { ClientCard, Identity, TariffBrief } from './types';
 
 const PRIORITY: Record<string, number> = { active: 0, limited: 1, disabled: 2, expired: 3 };
+
+export function positive(value: Money | undefined): Money | null {
+  return value && value.minor > 0 ? value : null;
+}
 
 export function liveSubscriptions(card: ClientCard): Subscription[] {
   return card.subscriptions

@@ -14,7 +14,7 @@ import { PasswordDialog } from './PasswordDialog';
 import { EmailDialog } from './EmailDialog';
 import { TelegramDialog } from './TelegramDialog';
 import { RefundDialog } from './RefundDialog';
-import { devicesWord, emailOf, liveSubscriptions, nextReset, oauthLogins, personName, seenText, tariffOf, telegramOf } from './model';
+import { devicesWord, emailOf, liveSubscriptions, nextReset, oauthLogins, personName, positive, seenText, tariffOf, telegramOf } from './model';
 import { RemnaAddDialog, RemnaLinkNote } from './RemnaLink';
 import { planTitle, renewalLine, renewalNote } from './SubscriptionBlock';
 import { keepPicked, newSubscriptionId, shownSubscription, subscriptionTabs } from './subscriptionPick';
@@ -383,6 +383,8 @@ export function ClientPhone() {
   const trafficTail = limitBytes && reset ? `, сброс ${reset}` : '';
   const lines = (history?.items ?? []).map((item, index) => historyLine(item, index, { clientId: card.client.id, referrer: card.stats.referrer, referrerManual: card.stats.referrer_manual }));
   const deviceCount = devices ? devices.length : (mirror?.devices_count ?? 0);
+  const referralBalance = positive(card.referral_balance);
+  const heldBalance = positive(card.balance_held);
 
   const sheetItems: SheetItem[] = [];
   if (can('money') && card.balance) {
@@ -725,6 +727,18 @@ export function ClientPhone() {
           <div className="pc-fact">
             <dt>Баланс</dt>
             <dd>{money(card.balance)}</dd>
+          </div>
+        ) : null}
+        {referralBalance ? (
+          <div className="pc-fact">
+            <dt>Реферальный баланс</dt>
+            <dd>{money(referralBalance)}</dd>
+          </div>
+        ) : null}
+        {heldBalance ? (
+          <div className="pc-fact">
+            <dt>Удержано</dt>
+            <dd>{money(heldBalance)} до ответа платёжной системы</dd>
           </div>
         ) : null}
         {card.stats.paid_total ? (
