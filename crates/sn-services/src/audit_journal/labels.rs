@@ -1198,6 +1198,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::System,
     ),
     a(
+        "backups.caption_changed",
+        "Изменена подпись к копиям в Telegram",
+        Area::System,
+    ),
+    a(
         "backups.s3_changed",
         "Изменено хранилище копий S3",
         Area::System,

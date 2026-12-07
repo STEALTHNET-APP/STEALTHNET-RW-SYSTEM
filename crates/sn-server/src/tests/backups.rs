@@ -258,3 +258,60 @@ async fn загруженная_копия_проверяется_перед_в�
     let _ = std::fs::remove_dir_all(dir);
     h.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn подпись_к_копиям_меняет_только_владелец_или_админ_с_правом() {
+    let Some(h) = http().await else { return };
+    let dir = backup_env(&h);
+    let owner = h.owner().await;
+    let admin = h.admin("admin@example.com", AdminRole::Admin).await;
+    let (status, view) = h.get("/api/admin/backups", &owner).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["config"]["caption"]["text"], Value::Null);
+    assert_eq!(view["config"]["caption"]["max"], 800);
+    assert!(
+        view["config"]["caption"]["default"]
+            .as_str()
+            .unwrap()
+            .starts_with("<b>Резервная копия {brand}</b>")
+    );
+    let body = json!({ "caption": "<b>{brand}</b> {sha256}" });
+    assert_eq!(
+        h.write(
+            Method::PUT,
+            "/api/admin/backups/caption",
+            &admin,
+            body.clone()
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, view) = h
+        .write(Method::PUT, "/api/admin/backups/caption", &owner, body)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["config"]["caption"]["text"], "<b>{brand}</b> {sha256}");
+    let (status, error) = h
+        .write(
+            Method::PUT,
+            "/api/admin/backups/caption",
+            &owner,
+            json!({ "caption": "<b>{brand}" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{error}");
+    assert_eq!(error["error"]["code"], "backups.caption");
+    let (status, view) = h
+        .write(
+            Method::PUT,
+            "/api/admin/backups/caption",
+            &owner,
+            json!({ "caption": null }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["config"]["caption"]["text"], Value::Null);
+    let _ = std::fs::remove_dir_all(dir);
+    h.db.cleanup().await;
+}

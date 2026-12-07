@@ -25,6 +25,7 @@ pub fn routes() -> Router<AppState> {
         .route("/backups/password", put(password))
         .route("/backups/telegram", put(telegram))
         .route("/backups/telegram/check", post(check_telegram))
+        .route("/backups/caption", put(caption))
         .route("/backups/s3", put(s3))
         .route("/backups/s3/check", post(check_s3))
         .route("/backups/run", post(run))
@@ -157,6 +158,29 @@ async fn telegram(
             .services
             .backups()
             .set_telegram(admin.0.admin_id, body.telegram, confirm, &meta)
+            .await
+            .map_err(mapped)?,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+struct CaptionBody {
+    #[serde(default)]
+    caption: Option<String>,
+}
+
+async fn caption(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Meta(meta): Meta,
+    ApiJson(body): ApiJson<CaptionBody>,
+) -> ApiResult<Json<BackupsView>> {
+    allowed(&admin)?;
+    Ok(Json(
+        state
+            .services
+            .backups()
+            .set_caption(admin.0.admin_id, body.caption.as_deref(), &meta)
             .await
             .map_err(mapped)?,
     ))

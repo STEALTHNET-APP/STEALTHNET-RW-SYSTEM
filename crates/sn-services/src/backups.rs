@@ -1,4 +1,5 @@
 pub mod archive;
+pub mod caption;
 pub mod crypt;
 pub mod dump;
 pub mod format;
@@ -91,6 +92,8 @@ pub struct BackupConfig {
     pub s3: Option<S3Settings>,
     #[serde(default)]
     pub password_set_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
 }
 
 impl Default for BackupConfig {
@@ -102,6 +105,7 @@ impl Default for BackupConfig {
             telegram: TelegramTarget::Off,
             s3: None,
             password_set_at: None,
+            caption: None,
         }
     }
 }
@@ -228,6 +232,7 @@ pub struct ConfigView {
     pub s3: Option<S3View>,
     pub password_set: bool,
     pub password_set_at: Option<DateTime<Utc>>,
+    pub caption: caption::CaptionView,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -480,6 +485,13 @@ fn free_space(path: &Path) -> Option<u64> {
     Some(stat.f_bavail.saturating_mul(stat.f_frsize))
 }
 
+fn disk_text(path: &Path) -> Option<String> {
+    let stat = rustix::fs::statvfs(path).ok()?;
+    let total = stat.f_blocks.saturating_mul(stat.f_frsize);
+    let free = stat.f_bavail.saturating_mul(stat.f_frsize);
+    (total > 0).then(|| format!("свободно {} из {}", size_text(free), size_text(total)))
+}
+
 fn audit_entry(
     actor: Actor,
     action: &str,
@@ -662,6 +674,7 @@ pub struct Made {
     pub name: String,
     pub path: PathBuf,
     pub size: u64,
+    pub sha256: String,
     pub manifest: Manifest,
 }
 
@@ -965,6 +978,10 @@ impl<'a> BackupOps<'a> {
         };
         let storage = self.storage().await;
         let next_at = if storage.configured { next_at } else { None };
+        let copies = self.copies().await?;
+        let caption = self
+            .caption_view(&config, copies.first(), password_set)
+            .await?;
         let totp_required = match admin {
             Some(admin) => {
                 let mut conn = self.services.store().conn().await?;
@@ -989,12 +1006,13 @@ impl<'a> BackupOps<'a> {
                 }),
                 password_set,
                 password_set_at: config.password_set_at.filter(|_| password_set),
+                caption,
             },
             storage,
             secret_key: self.services.secrets().is_some(),
             bot: self.services.bot_token().is_some(),
             group,
-            copies: self.copies().await?,
+            copies,
             next_at,
             job: self.runtime().job(),
             last: last.and_then(|r| Self::run_view(r, &emails)),
@@ -1006,6 +1024,105 @@ impl<'a> BackupOps<'a> {
             remna_sync_path: REMNA_SYNC_PATH,
             totp_required,
         })
+    }
+
+    async fn caption_view(
+        &self,
+        config: &BackupConfig,
+        latest: Option<&CopyView>,
+        password_set: bool,
+    ) -> ServiceResult<caption::CaptionView> {
+        let mut conn = self.services.store().conn().await?;
+        let postgres: Option<String> = sqlx::query_scalar("SHOW server_version")
+            .fetch_one(conn.conn())
+            .await
+            .ok()
+            .and_then(|v: String| v.split_whitespace().next().map(str::to_string));
+        let run: Option<(Option<String>, Value)> =
+            match latest {
+                Some(copy) => sqlx::query_as(
+                    "SELECT sha256, details FROM backup_runs WHERE file = $1 AND kind <> 'restore' \
+                     ORDER BY id DESC LIMIT 1",
+                )
+                .bind(&copy.name)
+                .fetch_optional(conn.conn())
+                .await?,
+                None => None,
+            };
+        drop(conn);
+        let (sha256, details) = run.unzip();
+        let remnawave_version =
+            field::<RemnaInfo>(details.as_ref(), "remnawave").and_then(|remna| remna.version);
+        let settings = self.services.settings();
+        let facts = match latest {
+            Some(copy) => caption::Facts {
+                brand: settings.brand_name.clone(),
+                created_at: copy.created_at,
+                kind: copy.kind,
+                size: copy.size,
+                counts: copy.counts.unwrap_or_default(),
+                panel_version: copy.app.clone().unwrap_or_else(|| self.app().shown()),
+                remnawave_version,
+                postgres,
+                disk: self.env().dir.as_deref().and_then(disk_text),
+                sha256: sha256.flatten(),
+                encryption: caption::encryption(copy.key_included.unwrap_or(false), copy.sealed),
+            },
+            None => caption::Facts {
+                brand: settings.brand_name.clone(),
+                created_at: self.services.now(),
+                kind: RunKind::Manual,
+                size: 0,
+                counts: Counts::default(),
+                panel_version: self.app().shown(),
+                remnawave_version: None,
+                postgres,
+                disk: self.env().dir.as_deref().and_then(disk_text),
+                sha256: None,
+                encryption: caption::encryption(
+                    password_set && self.env().secret_key.is_some(),
+                    password_set,
+                ),
+            },
+        };
+        Ok(caption::CaptionView {
+            text: config.caption.clone(),
+            default: caption::DEFAULT,
+            max: caption::MAX,
+            samples: caption::values(&facts, settings.remna_offset())
+                .into_iter()
+                .collect(),
+        })
+    }
+
+    pub async fn set_caption(
+        &self,
+        admin: AdminId,
+        raw: Option<&str>,
+        meta: &RequestMeta,
+    ) -> ServiceResult<BackupsView> {
+        let text = match raw {
+            Some(raw) => caption::check(
+                raw,
+                &self.services.settings().brand_name,
+                &self.app().shown(),
+            )
+            .map_err(|message| rejected("backups.caption", message))?,
+            None => None,
+        };
+        let mut config = self.config().await?;
+        if config.caption != text {
+            config.caption = text.clone();
+            self.save_config(&config, Some(admin)).await?;
+            self.audit(audit_entry(
+                Actor::Admin(admin),
+                "backups.caption_changed",
+                serde_json::json!({ "caption": text }),
+                Some(meta),
+            ))
+            .await?;
+        }
+        self.view(Some(admin)).await
     }
 
     async fn has_secret(&self, key: &str) -> ServiceResult<bool> {
@@ -1583,6 +1700,12 @@ impl<'a> BackupOps<'a> {
         }
         info.source = "remnawave".into();
         info.users = users.len() as u64;
+        info.version = api
+            .metadata()
+            .await
+            .ok()
+            .map(|m| m.version.trim().to_string())
+            .filter(|v| !v.is_empty());
         (Some(users), info)
     }
 
@@ -1925,6 +2048,7 @@ impl<'a> BackupOps<'a> {
             name: name.clone(),
             path: target.clone(),
             size: inspection.size,
+            sha256: inspection.sha256,
             manifest,
         };
         if deliver {
@@ -1995,7 +2119,10 @@ impl<'a> BackupOps<'a> {
     async fn deliver(&self, run_id: i64, made: &Made, config: &BackupConfig) {
         if config.telegram != TelegramTarget::Off {
             self.update_job("telegram", None);
-            let delivery = match self.send_telegram(made, &config.telegram).await {
+            let delivery = match self
+                .send_telegram(made, &config.telegram, config.caption.as_deref())
+                .await
+            {
                 Ok(parts) => Delivery {
                     state: "sent".into(),
                     parts: Some(parts),
@@ -2040,46 +2167,63 @@ impl<'a> BackupOps<'a> {
         }
     }
 
-    fn caption(&self, made: &Made, part: u64, parts: u64) -> String {
+    fn caption_facts(&self, made: &Made) -> caption::Facts {
         let manifest = &made.manifest;
-        let offset = self.services.settings().remna_offset();
-        let local = manifest.created_at.with_timezone(&offset);
-        let brand = manifest.brand.clone().unwrap_or_default();
-        let mut lines = vec![
-            format!("<b>Резервная копия {}</b>", escape_html(&brand)),
-            format!(
-                "{} {} · {} · {}",
-                local.format("%d.%m.%Y %H:%M"),
-                utc_label(offset),
-                kind_title(manifest.kind),
-                size_text(made.size)
+        caption::Facts {
+            brand: manifest.brand.clone().unwrap_or_default(),
+            created_at: manifest.created_at,
+            kind: manifest.kind,
+            size: made.size,
+            counts: manifest.counts,
+            panel_version: manifest.app.shown(),
+            remnawave_version: manifest
+                .remnawave
+                .as_ref()
+                .and_then(|remna| remna.version.clone()),
+            postgres: manifest.postgres.clone(),
+            disk: made.path.parent().and_then(disk_text),
+            sha256: Some(made.sha256.clone()),
+            encryption: caption::encryption(
+                manifest.secret_key.included,
+                made.name.ends_with(format::SEALED_EXT),
             ),
-            counts_line(&manifest.counts),
-        ];
-        lines.push(if manifest.secret_key.included {
-            "Зашифрована паролем копий, ключ шифрования секретов внутри.".into()
-        } else if made.name.ends_with(format::SEALED_EXT) {
-            "Зашифрована паролем копий.".into()
-        } else {
-            "Без пароля: ключей платёжек в копии нет.".into()
-        });
-        if parts > 1 {
-            lines.push(format!(
+        }
+    }
+
+    fn caption(
+        made: &Made,
+        template: Option<&str>,
+        values: &caption::Values,
+        part: u64,
+        parts: u64,
+    ) -> (String, bool) {
+        let tail = (parts > 1).then(|| {
+            format!(
                 "Часть {} из {parts}. Соберите части в один файл: <code>cat {}.part* &gt; {}</code>",
                 part + 1,
                 escape_html(&made.name),
                 escape_html(&made.name)
-            ));
-        }
-        lines.join("\n")
+            )
+        });
+        caption::render(template, values, tail.as_deref())
     }
 
-    async fn send_telegram(&self, made: &Made, target: &TelegramTarget) -> ServiceResult<u64> {
+    async fn send_telegram(
+        &self,
+        made: &Made,
+        target: &TelegramTarget,
+        template: Option<&str>,
+    ) -> ServiceResult<u64> {
         let (chat, topic) = self.telegram_place(target).await?;
         let bot = self.bot()?;
         let mut thread = self.thread(&bot, chat, topic.as_deref()).await?;
         let part_size = self.env().telegram_part.max(1);
         let parts = telegram::parts(made.size, part_size);
+        let values = caption::values(
+            &self.caption_facts(made),
+            self.services.settings().remna_offset(),
+        );
+        let mut template = template;
         for part in 0..parts {
             let offset = part * part_size;
             let len = part_size.min(made.size.saturating_sub(offset));
@@ -2096,7 +2240,7 @@ impl<'a> BackupOps<'a> {
             .map_err(internal)?
             .map_err(|e| ServiceError::Internal(format!("файл копии не читается: {e}")))?;
             let name = telegram::part_name(&made.name, part, parts);
-            let caption = self.caption(made, part, parts);
+            let (mut caption, mut custom) = Self::caption(made, template, &values, part, parts);
             let mut tries = 0;
             loop {
                 tries += 1;
@@ -2105,6 +2249,15 @@ impl<'a> BackupOps<'a> {
                     .await
                 {
                     Ok(()) => break,
+                    Err(err) if custom && err.bad_caption() => {
+                        tracing::warn!(
+                            error = %err.readable(),
+                            "Telegram не принял свою подпись к резервной копии, отправлена стандартная"
+                        );
+                        template = None;
+                        (caption, custom) = Self::caption(made, None, &values, part, parts);
+                        tries -= 1;
+                    }
                     Err(err)
                         if err.topic_closed() && thread.is_some() && tries < TELEGRAM_TRIES =>
                     {
@@ -2167,6 +2320,7 @@ impl<'a> BackupOps<'a> {
             name: name.to_string(),
             path,
             size,
+            sha256: inspection.sha256,
             manifest: inspection.manifest,
         };
         let config = self.config().await?;

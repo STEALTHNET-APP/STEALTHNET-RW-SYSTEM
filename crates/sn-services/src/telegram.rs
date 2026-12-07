@@ -38,6 +38,12 @@ impl TgError {
             if description.to_ascii_lowercase().contains("topic_closed"))
     }
 
+    pub fn bad_caption(&self) -> bool {
+        matches!(self, TgError::Api { code: 400, description, .. }
+            if description.to_ascii_lowercase().contains("parse entities")
+                || description.to_ascii_lowercase().contains("caption is too long"))
+    }
+
     pub fn topic_not_modified(&self) -> bool {
         matches!(self, TgError::Api { code: 400, description, .. }
             if description.to_ascii_lowercase().contains("topic_not_modified"))

@@ -992,7 +992,12 @@ async fn в_копии_считаются_живые_клиенты_действ
     assert_eq!(rows("clients"), Some(5));
     assert_eq!(rows("subscriptions"), Some(11));
     assert_eq!(rows("payments"), Some(8));
-    let caption = env.ops().caption(&made, 0, 1);
+    let ops = env.ops();
+    let values = caption::values(
+        &ops.caption_facts(&made),
+        ops.services.settings().remna_offset(),
+    );
+    let (caption, _) = BackupOps::caption(&made, None, &values, 0, 1);
     assert!(
         caption.contains("3 клиента, 4 подписки, 4 оплаты"),
         "{caption}"
@@ -1015,4 +1020,215 @@ async fn в_копии_считаются_живые_клиенты_действ
         made.manifest.tables.iter().map(|t| t.rows).sum::<u64>()
     );
     env.cleanup().await;
+}
+
+fn form_field(body: &str, name: &str) -> Option<String> {
+    let marker = format!("name=\"{name}\"\r\n\r\n");
+    let start = body.find(&marker)? + marker.len();
+    let end = body[start..].find("\r\n--")?;
+    Some(body[start..start + end].to_string())
+}
+
+async fn captions(server: &MockServer) -> Vec<String> {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path().ends_with("/sendDocument"))
+        .filter_map(|r| form_field(&String::from_utf8_lossy(&r.body), "caption"))
+        .collect()
+}
+
+async fn chat_env(server: &MockServer, caption: Option<&str>) -> Option<Env> {
+    let env = env_with(&SecretBox::generate_key_base64(), &server.uri()).await?;
+    seed(&env).await;
+    let mut conn = env.store.conn().await.unwrap();
+    conn.settings()
+        .set_as(
+            CONFIG_KEY,
+            &BackupConfig {
+                telegram: TelegramTarget::Chat { chat_id: -100_700 },
+                caption: caption.map(str::to_string),
+                ..BackupConfig::default()
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    drop(conn);
+    Some(env)
+}
+
+async fn backup_admin(env: &Env) -> AdminId {
+    let mut conn = env.store.conn().await.unwrap();
+    conn.admins()
+        .create(&sn_store::NewAdmin {
+            email: "backups@example.com".into(),
+            password_hash: "x".into(),
+            role: sn_domain::access::AdminRole::Owner,
+            must_change_password: false,
+        })
+        .await
+        .unwrap()
+        .id
+}
+
+#[tokio::test]
+async fn по_умолчанию_подпись_к_копии_прежняя_а_своя_заполняется_подстановками() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(format!("/bot{BOT}/sendDocument")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok": true,
+            "result": {"message_id": 5}
+        })))
+        .mount(&server)
+        .await;
+    let Some(env) = chat_env(&server, None).await else {
+        return;
+    };
+    let ops = env.ops();
+    let first = ops.make_now(RunKind::Manual, None).await.unwrap();
+    let offset = env.services.settings().remna_offset();
+    let local = first.manifest.created_at.with_timezone(&offset);
+    let old = [
+        "<b>Резервная копия Тестовый VPN</b>".to_string(),
+        format!(
+            "{} {} · вручную · {}",
+            local.format("%d.%m.%Y %H:%M"),
+            utc_label(offset),
+            size_text(first.size)
+        ),
+        counts_line(&first.manifest.counts),
+        "Без пароля: ключей платёжек в копии нет.".to_string(),
+    ]
+    .join("\n");
+    assert_eq!(captions(&server).await, vec![old]);
+    let view = ops.view(None).await.unwrap();
+    assert_eq!(view.config.caption.text, None);
+    assert_eq!(view.config.caption.default, caption::DEFAULT);
+    assert_eq!(view.config.caption.samples["sha256"], first.sha256);
+    assert_eq!(
+        view.config.caption.samples["remnawave_version"],
+        sn_remnawave::SUPPORTED_VERSION
+    );
+    assert_eq!(view.config.caption.samples["brand"], "Тестовый VPN");
+
+    let admin = backup_admin(&env).await;
+    let meta = RequestMeta::default();
+    let unknown = ops
+        .set_caption(admin, Some("{brand} {name}"), &meta)
+        .await
+        .unwrap_err();
+    assert_eq!(unknown.code(), "backups.caption");
+    let template = "<b>{brand}</b> #backup\r\nRemnawave {remnawave_version} · PostgreSQL {postgres}\n<code>{sha256}</code>\n{disk}";
+    let view = ops.set_caption(admin, Some(template), &meta).await.unwrap();
+    let clean = "<b>{brand}</b> #backup\nRemnawave {remnawave_version} · PostgreSQL {postgres}\n<code>{sha256}</code>\n{disk}";
+    assert_eq!(view.config.caption.text.as_deref(), Some(clean));
+    assert_eq!(ops.config().await.unwrap().caption.as_deref(), Some(clean));
+    let second = ops.make_now(RunKind::Manual, None).await.unwrap();
+    let sent = captions(&server).await;
+    assert_eq!(sent.len(), 2);
+    let head = format!(
+        "<b>Тестовый VPN</b> #backup\nRemnawave {} · PostgreSQL {}\n<code>{}</code>\nсвободно ",
+        sn_remnawave::SUPPORTED_VERSION,
+        second.manifest.postgres.clone().unwrap(),
+        second.sha256
+    );
+    assert!(sent[1].starts_with(&head), "{}", sent[1]);
+    assert_eq!(
+        second
+            .manifest
+            .remnawave
+            .as_ref()
+            .and_then(|r| r.version.as_deref()),
+        Some(sn_remnawave::SUPPORTED_VERSION)
+    );
+
+    let view = ops
+        .set_caption(admin, Some(caption::DEFAULT), &meta)
+        .await
+        .unwrap();
+    assert_eq!(view.config.caption.text, None);
+    ops.set_caption(admin, None, &meta).await.unwrap();
+    assert_eq!(ops.config().await.unwrap().caption, None);
+    assert_eq!(
+        scalar_i64(
+            &env.store,
+            "SELECT count(*) FROM audit_log WHERE action = 'backups.caption_changed'"
+        )
+        .await,
+        2
+    );
+    env.cleanup().await;
+}
+
+#[tokio::test]
+async fn свою_подпись_которую_не_принял_telegram_бот_заменяет_прежней() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(format!("/bot{BOT}/sendDocument")))
+        .respond_with(ResponseTemplate::new(400).set_body_json(serde_json::json!({
+            "ok": false,
+            "error_code": 400,
+            "description": "Bad Request: can't parse entities: unsupported start tag"
+        })))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/bot{BOT}/sendDocument")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok": true,
+            "result": {"message_id": 6}
+        })))
+        .mount(&server)
+        .await;
+    let Some(env) = chat_env(&server, Some("<b>{brand}</b> своя")).await else {
+        return;
+    };
+    let made = env.ops().make_now(RunKind::Manual, None).await.unwrap();
+    let sent = captions(&server).await;
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0], "<b>Тестовый VPN</b> своя");
+    assert!(
+        sent[1].starts_with("<b>Резервная копия Тестовый VPN</b>\n"),
+        "{}",
+        sent[1]
+    );
+    let copies = env.ops().copies().await.unwrap();
+    let delivery = copies
+        .iter()
+        .find(|c| c.name == made.name)
+        .and_then(|c| c.telegram.clone())
+        .unwrap();
+    assert_eq!(delivery.state, "sent");
+    env.cleanup().await;
+}
+
+#[test]
+fn настройки_копий_без_подписи_читаются_и_пишутся_как_раньше() {
+    let old: BackupConfig = serde_json::from_str("{}").unwrap();
+    assert_eq!(old, BackupConfig::default());
+    let written = serde_json::to_value(BackupConfig::default()).unwrap();
+    assert!(written.get("caption").is_none(), "{written}");
+    let custom = BackupConfig {
+        caption: Some("{brand}".into()),
+        ..BackupConfig::default()
+    };
+    let written = serde_json::to_value(&custom).unwrap();
+    assert_eq!(written["caption"], "{brand}");
+    let back: BackupConfig = serde_json::from_value(written).unwrap();
+    assert_eq!(back, custom);
+    let info: RemnaInfo =
+        serde_json::from_str(r#"{"source":"remnawave","taken_at":null}"#).unwrap();
+    assert_eq!(info.version, None);
+    assert!(
+        serde_json::to_value(&info)
+            .unwrap()
+            .get("version")
+            .is_none()
+    );
 }

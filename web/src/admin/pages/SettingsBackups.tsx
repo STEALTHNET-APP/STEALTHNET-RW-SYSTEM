@@ -5,7 +5,10 @@ import { count, dateLong, dateTime, dayLabel, groupDigits, NBSP, timeHM } from '
 import { Switch } from '../ui';
 import '../form.css';
 import './backups.css';
+import './bot.css';
 import { SettingsLayout } from './SettingsLayout';
+import { CAPTION_VARS, fillCaption, unknownCaptionVar } from './backupCaption';
+import { TelegramText, unclosedTag, visibleLength } from './telegram';
 
 type Schedule =
   | { every: 'off' }
@@ -61,8 +64,9 @@ type S3View = {
   virtual_host: boolean;
   secret_set: boolean;
 };
+type Caption = { text: string | null; default: string; max: number; samples: Record<string, string> };
 type View = {
-  config: { schedule: Schedule; keep: number; telegram: Telegram; s3: S3View | null; password_set: boolean; password_set_at: string | null };
+  config: { schedule: Schedule; keep: number; telegram: Telegram; s3: S3View | null; password_set: boolean; password_set_at: string | null; caption: Caption };
   storage: { configured: boolean; writable: boolean; host_dir: string | null; used_bytes: number; free_bytes: number | null; problem: string | null };
   secret_key: boolean;
   bot: boolean;
@@ -849,6 +853,140 @@ function TelegramRow({ view, onSaved }: { view: View; onSaved: (v: View) => void
   );
 }
 
+function upper(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+function CaptionRow({ view, onSaved }: { view: View; onSaved: (v: View) => void }) {
+  const caption = view.config.caption;
+  const saved = caption.text ?? caption.default;
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState(saved);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null);
+  const area = useRef<HTMLTextAreaElement | null>(null);
+  const filled = fillCaption(value.trim() ? value : caption.default, caption.samples);
+  const length = visibleLength(filled);
+  const tag = unclosedTag(value);
+  const problem = unknownCaptionVar(value) ?? (tag ? upper(tag) : length > caption.max ? `Длиннее ${caption.max} знаков` : null);
+  const changed = value !== saved;
+  const rows = Math.min(10, Math.max(4, value.split('\n').length + 1));
+  const insert = (name: string) => {
+    const token = `{${name}}`;
+    const field = area.current;
+    const start = field?.selectionStart ?? value.length;
+    const end = field?.selectionEnd ?? value.length;
+    setValue(value.slice(0, start) + token + value.slice(end));
+    window.requestAnimationFrame(() => {
+      area.current?.focus();
+      area.current?.setSelectionRange(start + token.length, start + token.length);
+    });
+  };
+  const close = () => {
+    setOpen(false);
+    setValue(saved);
+    setNote(null);
+  };
+  const save = async () => {
+    setBusy(true);
+    setNote(null);
+    try {
+      const next = await api<View>('/api/admin/backups/caption', { method: 'PUT', body: { caption: value } });
+      onSaved(next);
+      setValue(next.config.caption.text ?? next.config.caption.default);
+      setNote({ text: 'Сохранено', bad: false });
+    } catch (err) {
+      setNote({ text: failText(err, 'Не сохранилось'), bad: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="row">
+      {open ? (
+        <label htmlFor="bk-caption" className="rl">
+          Подпись к копии
+        </label>
+      ) : (
+        <span className="rl">Подпись к копии</span>
+      )}
+      <div className="rc">
+        {open ? (
+          <>
+            <textarea
+              id="bk-caption"
+              ref={area}
+              className="field bt-text"
+              rows={rows}
+              value={value}
+              placeholder={caption.default}
+              aria-invalid={problem !== null}
+              aria-describedby="bk-caption-cap"
+              onChange={(e) => setValue(e.target.value)}
+              disabled={busy}
+              spellCheck={false}
+            />
+            <span className="bt-vars" aria-label="Подстановки">
+              {CAPTION_VARS.map(([name, hint]) => (
+                <button key={name} type="button" className="bt-chip hov" onClick={() => insert(name)} disabled={busy}>
+                  {`{${name}}`}
+                  <span className="bt-chip-hint">{hint}</span>
+                </button>
+              ))}
+            </span>
+            <span className="bt-meta">
+              <span id="bk-caption-cap" className={problem ? 'err' : 'cap'}>
+                {problem ?? 'Разметка как в текстах бота: <b>, <i>, <code>, ссылки. Строку «Часть N из M» у больших копий панель допишет сама'}
+              </span>
+              <span className="cap num">
+                {length} / {caption.max}
+              </span>
+              {value !== caption.default ? (
+                <button type="button" className="bt-reset hov" onClick={() => setValue(caption.default)} disabled={busy}>
+                  Как было
+                </button>
+              ) : null}
+            </span>
+            <div className="bt-preview" aria-label="Как увидят подпись в Telegram">
+              <div className="bt-bubble">
+                <TelegramText html={filled} />
+              </div>
+              {view.copies.length ? <span className="cap">В примере — данные последней копии</span> : null}
+            </div>
+            <span className="bk-inline">
+              {changed ? (
+                <button type="button" className="btn-main btn" disabled={busy || problem !== null} onClick={() => void save()}>
+                  {busy ? 'Сохраняем…' : 'Сохранить'}
+                </button>
+              ) : null}
+              <button type="button" className="btn-line hov" disabled={busy} onClick={close}>
+                {changed ? 'Отменить' : 'Свернуть'}
+              </button>
+              {note ? <span className={note.bad ? 'err' : 'cap'}>{note.text}</span> : null}
+            </span>
+          </>
+        ) : (
+          <span className="bk-inline">
+            <span className={caption.text ? 'ink2' : 'muted'}>{caption.text ? 'своя' : 'стандартная'}</span>
+            <button
+              type="button"
+              className="btn-line hov"
+              onClick={() => {
+                setValue(saved);
+                setNote(null);
+                setOpen(true);
+              }}
+            >
+              Изменить
+            </button>
+            {note ? <span className={note.bad ? 'err' : 'cap'}>{note.text}</span> : null}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 type S3Form = { on: boolean; endpoint: string; region: string; bucket: string; prefix: string; access_key: string; secret_key: string; virtual_host: boolean };
 
 function S3Row({ view, onSaved }: { view: View; onSaved: (v: View) => void }) {
@@ -990,6 +1128,7 @@ function SettingsTab({ view, onSaved }: { view: View; onSaved: (v: View) => void
       <ScheduleRows view={view} onSaved={onSaved} />
       <PasswordRow view={view} onSaved={onSaved} />
       <TelegramRow view={view} onSaved={onSaved} />
+      {view.config.telegram.to !== 'off' ? <CaptionRow view={view} onSaved={onSaved} /> : null}
       <S3Row view={view} onSaved={onSaved} />
     </div>
   );
