@@ -6,6 +6,7 @@ import { t } from '../lib/i18n';
 import { promoCut, promoOf, promoQuoteNote, promoTitle } from '../lib/promo';
 import { supportTickets } from '../lib/support';
 import { Card, useCabinet } from './CabinetApp';
+import { CancelPaymentButton, CancelPaymentError, useCancelPayment } from './CancelPayment';
 import { gbText, ladderText, linesOf, resetPlan, stars, transitionText, type Catalog, type CheckoutMethod, type Quote, type QuoteLineView, type TariffOffer } from './model';
 import { checkPromo, handedCode, promoFailText } from './promo';
 import { CABINET_SUB_KEY, useSubs } from './SubSwitch';
@@ -21,6 +22,14 @@ const PAYMENT_KEY = 'sn.cabinet.payment';
 
 function failText(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
+}
+
+function forgetPayment(): void {
+  try {
+    window.sessionStorage.removeItem(PAYMENT_KEY);
+  } catch {
+    return;
+  }
 }
 
 function monthsLabel(months: number, daysCount: number): string {
@@ -64,6 +73,13 @@ export function Pay() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [waiting, setWaiting] = useState<Payment | null>(null);
+  const closed = useRef<string | null>(null);
+  const cancelWait = useCancelPayment((id) => {
+    closed.current = id;
+    forgetPayment();
+    setWaiting(null);
+    setParams({});
+  });
   const seq = useRef(0);
 
   useEffect(() => {
@@ -218,7 +234,7 @@ export function Pay() {
     const tick = async (attempt: number) => {
       try {
         const p = await api<Payment>(`/api/client/payments/${id}`);
-        if (!alive) {
+        if (!alive || closed.current === id) {
           return;
         }
         setWaiting(p);
@@ -398,6 +414,7 @@ export function Pay() {
     const done = waiting.order_status === 'fulfilled';
     const review = waiting.order_status === 'review';
     const failed = waiting.order_status === 'canceled' || waiting.order_status === 'refunded';
+    const pending = waiting.status === 'pending' && !done && !review && !failed;
     return (
       <div className="cb-stack">
         <Card className="cb-wait" label={t('Оплата')}>
@@ -420,6 +437,7 @@ export function Pay() {
                 {t('Вернуться к оплате')}
               </a>
             ) : null}
+            {pending ? <CancelPaymentButton id={waiting.payment_id} state={cancelWait} /> : null}
             {failed ? (
               <button
                 type="button"
@@ -433,6 +451,7 @@ export function Pay() {
               </button>
             ) : null}
           </div>
+          <CancelPaymentError state={cancelWait} />
         </Card>
       </div>
     );

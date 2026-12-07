@@ -157,6 +157,11 @@ pub fn by_code(code: &str) -> Option<&'static str> {
         "order.awaiting_payment" => "The payment hasn't arrived yet. Please wait a little.",
         "order.delivery_running" => "This order is already being delivered. Please wait.",
         "payment.email_required" => "This payment method needs an email. Choose another one.",
+        "payment.cancel_status" => {
+            "This invoice is no longer waiting for payment. Refresh the page."
+        }
+        "payment.cancel_autorenew" => "An auto-renewal charge can't be canceled.",
+        "payment.cancel_review" => "The payment is already being checked and can't be canceled.",
         "payment.error" => {
             "Couldn't create the invoice. Try another payment method or try again later."
         }
@@ -262,6 +267,9 @@ mod tests {
             "signup.busy",
             "oauth.link_required",
             "payment.error",
+            "payment.cancel_status",
+            "payment.cancel_autorenew",
+            "payment.cancel_review",
             "receipt.email_invalid",
             "support.closed",
             "support.files_quota",

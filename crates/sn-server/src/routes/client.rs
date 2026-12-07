@@ -59,6 +59,7 @@ pub fn routes() -> Router<AppState> {
         .route("/payments", get(payments))
         .route("/payments/{id}", get(payment))
         .route("/payments/{id}/telegram", post(gram_in_telegram))
+        .route("/payments/{id}/cancel", post(cancel_payment))
         .route("/subscriptions", get(subscriptions))
         .route("/subscriptions/{id}", get(subscription))
         .route("/subscriptions/{id}/autorenew", put(autorenew))
@@ -1016,6 +1017,20 @@ async fn payment(
             .services
             .clients()
             .payment_status(client.0.client_id, id)
+            .await?,
+    ))
+}
+
+async fn cancel_payment(
+    client: CurrentClient,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<sn_services::clients::PaymentStatusView>> {
+    Ok(Json(
+        state
+            .services
+            .clients()
+            .cancel_payment(client.0.client_id, id)
             .await?,
     ))
 }

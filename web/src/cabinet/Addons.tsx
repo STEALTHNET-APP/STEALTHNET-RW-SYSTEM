@@ -5,6 +5,7 @@ import { dateLong, money, MINUS, traffic } from '../lib/format';
 import { t } from '../lib/i18n';
 import { addonItem, addonLadder, daysText, doneText, firstKind, leftoverText, offerUrl, type AddonChoice, type AddonKind, type AddonsOffer, type ItemQuote, type PayResult } from './extras';
 import { Card, useCabinet } from './CabinetApp';
+import { CancelPaymentButton, CancelPaymentError, useCancelPayment } from './CancelPayment';
 import { linesOf, stars } from './model';
 import { finished, type PaymentProgress } from './payments';
 import { SubSwitch, useSubs } from './SubSwitch';
@@ -52,6 +53,13 @@ export function AddonsPage() {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [waiting, setWaiting] = useState<PaymentProgress | null>(null);
+  const closed = useRef<string | null>(null);
+  const cancelWait = useCancelPayment((id) => {
+    closed.current = id;
+    forgetKey();
+    setWaiting(null);
+    setParams({});
+  });
   const seq = useRef(0);
 
   const subscriptionId = live && live.status !== 'expired' ? live.subscription.id : null;
@@ -95,7 +103,7 @@ export function AddonsPage() {
     const tick = async (attempt: number) => {
       try {
         const progress = await api<PaymentProgress>(`/api/client/payments/${id}`);
-        if (!alive) {
+        if (!alive || closed.current === id) {
           return;
         }
         setWaiting(progress);
@@ -199,6 +207,7 @@ export function AddonsPage() {
     const ok = waiting.order_status === 'fulfilled';
     const review = waiting.order_status === 'review';
     const failed = waiting.order_status === 'canceled' || waiting.order_status === 'refunded';
+    const pending = waiting.status === 'pending' && !ok && !review && !failed;
     return (
       <div className="cb-stack cb-narrow">
         <Card className="cb-wait" label={t('Докупка')}>
@@ -216,10 +225,13 @@ export function AddonsPage() {
             <Link to="/cabinet" className="cb-main">
               {t('В кабинет')}
             </Link>
-            {!ok && !review && !failed && waiting.pay_url ? (
+            {pending && waiting.pay_url ? (
               <a className="cb-second" href={waiting.pay_url}>
                 {t('Вернуться к оплате')}
               </a>
+            ) : null}
+            {pending ? (
+              <CancelPaymentButton id={waiting.payment_id} state={cancelWait} />
             ) : (
               <button
                 type="button"
@@ -234,6 +246,7 @@ export function AddonsPage() {
               </button>
             )}
           </div>
+          <CancelPaymentError state={cancelWait} />
         </Card>
       </div>
     );

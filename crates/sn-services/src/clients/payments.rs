@@ -1,4 +1,5 @@
-use super::{ClientOps, order_brief};
+use super::{ClientOps, PaymentStatusView, order_brief};
+use crate::Actor;
 use crate::autorenew::AUTORENEW_METHOD;
 use crate::error::{ServiceError, ServiceResult};
 use crate::inbox::REPEAT_METHOD;
@@ -10,7 +11,7 @@ use sn_domain::ledger::{LedgerKind, Wallet};
 use sn_domain::money::{Amount, Currency};
 use sn_domain::order::{Order, OrderKind, OrderStatus};
 use sn_domain::paging::PageRequest;
-use sn_domain::payment::{Payment, PaymentStatus, providers};
+use sn_domain::payment::{CLIENT_CANCELED_REASON, Payment, PaymentStatus, providers};
 use sn_payments::ProviderRegistry;
 use sn_store::{Db, StoreError};
 use std::collections::HashMap;
@@ -157,6 +158,82 @@ fn purchase(order: &Order, tariffs: &HashMap<TariffId, String>) -> Purchase {
 }
 
 impl ClientOps<'_> {
+    pub async fn cancel_payment(
+        &self,
+        client_id: ClientId,
+        public_id: Uuid,
+    ) -> ServiceResult<PaymentStatusView> {
+        let not_waiting = || {
+            ServiceError::rejected(
+                "payment.cancel_status",
+                "Этот счёт уже не ждёт оплаты, обновите страницу",
+            )
+        };
+        let ctx = self.services.module_context();
+        let mut tx = self.services.store().begin().await?;
+        let found = match tx.payments().by_public_id(public_id).await {
+            Ok(found) if found.client_id == client_id => found,
+            Ok(_) | Err(StoreError::NotFound(_)) => {
+                return Err(ServiceError::NotFound("платёж"));
+            }
+            Err(err) => return Err(err.into()),
+        };
+        let payment = tx.payments().lock(found.id).await?;
+        if payment.status != PaymentStatus::Pending {
+            return Err(not_waiting());
+        }
+        if payment.method.as_deref() == Some(AUTORENEW_METHOD) {
+            return Err(ServiceError::rejected(
+                "payment.cancel_autorenew",
+                "Списание автопродления отменить нельзя",
+            ));
+        }
+        if tx.orders().get(payment.order_id).await?.status == OrderStatus::Review {
+            return Err(ServiceError::rejected(
+                "payment.cancel_review",
+                "Платёж уже проверяется, отменить его нельзя",
+            ));
+        }
+        match tx
+            .payments()
+            .transition(
+                payment.id,
+                PaymentStatus::Canceled,
+                None,
+                Some(CLIENT_CANCELED_REASON),
+            )
+            .await
+        {
+            Ok(change) if change.applied() => {}
+            Ok(_) | Err(StoreError::Invalid(_)) => return Err(not_waiting()),
+            Err(err) => return Err(err.into()),
+        }
+        let order_canceled = crate::checkout::cancel_if_unpaid(
+            self.services.modules(),
+            &ctx,
+            &mut tx,
+            payment.order_id,
+        )
+        .await?;
+        tx.audit()
+            .record(&Actor::Client(client_id).audit(
+                "payment.client_cancel",
+                "payment",
+                Some(payment.id.0),
+                serde_json::json!({
+                    "client_id": payment.client_id,
+                    "order_id": payment.order_id,
+                    "provider": payment.provider,
+                    "amount": payment.amount,
+                    "order_canceled": order_canceled,
+                }),
+            ))
+            .await?;
+        tx.commit().await?;
+        crate::checkout::cancel_at_providers(self.services, &[payment.id]).await;
+        self.payment_status(client_id, public_id).await
+    }
+
     pub async fn payments(
         &self,
         client_id: ClientId,

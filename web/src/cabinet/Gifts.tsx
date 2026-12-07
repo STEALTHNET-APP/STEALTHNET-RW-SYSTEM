@@ -7,6 +7,7 @@ import { methodKey } from '../lib/methods';
 import { defaultPeriod } from '../lib/offers';
 import { promoCut, promoOf, promoTitle } from '../lib/promo';
 import { Card, useCabinet } from './CabinetApp';
+import { CancelPaymentButton, CancelPaymentError, useCancelPayment, type CancelPayment } from './CancelPayment';
 import type { ItemQuote, PayResult } from './extras';
 import { codeDaysText, failText, firstTarget, giftItem, giftState, GIFTS, limitNote, planText, shareLink, targetBody, term, type GiftOffers, type GiftTarget, type MyGift, type RedeemPreview, type Redeemed } from './gifting';
 import { stars, type CheckoutMethod, type QuoteLineView } from './model';
@@ -293,10 +294,11 @@ function CodeForm({ onCode }: { onCode: (code: string) => void }) {
   );
 }
 
-function PaidCard({ payment, newest, onAgain }: { payment: Payment; newest: MyGift | null; onAgain: () => void }) {
+function PaidCard({ payment, newest, onAgain, cancel }: { payment: Payment; newest: MyGift | null; onAgain: () => void; cancel: CancelPayment }) {
   const done = payment.order_status === 'fulfilled';
   const review = payment.order_status === 'review';
   const failed = payment.order_status === 'canceled' || payment.order_status === 'refunded';
+  const pending = payment.status === 'pending' && !done && !review && !failed;
   return (
     <Card className="cb-wait cb-gift-card" label={t('Оплата подарка')}>
       <h1 className="cb-h1">{done ? t('Подарок оплачен') : review ? t('Оплата принята') : failed ? t('Оплата не прошла') : t('Ждём оплату')}</h1>
@@ -325,10 +327,15 @@ function PaidCard({ payment, newest, onAgain }: { payment: Payment; newest: MyGi
             {t('Вернуться к оплате')}
           </a>
         ) : null}
-        <button type="button" className="cb-second" onClick={onAgain}>
-          {done ? t('Подарить ещё') : t('Выбрать заново')}
-        </button>
+        {pending ? (
+          <CancelPaymentButton id={payment.payment_id} state={cancel} />
+        ) : (
+          <button type="button" className="cb-second" onClick={onAgain}>
+            {done ? t('Подарить ещё') : t('Выбрать заново')}
+          </button>
+        )}
       </div>
+      <CancelPaymentError state={cancel} />
     </Card>
   );
 }
@@ -349,6 +356,13 @@ export function GiftsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [waiting, setWaiting] = useState<Payment | null>(null);
+  const closed = useRef<string | null>(null);
+  const cancelWait = useCancelPayment((id) => {
+    closed.current = id;
+    dropKey();
+    setWaiting(null);
+    setParams({});
+  });
   const seq = useRef(0);
 
   useEffect(() => {
@@ -404,7 +418,7 @@ export function GiftsPage() {
     const tick = async (attempt: number) => {
       try {
         const p = await api<Payment>(`/api/client/payments/${id}`);
-        if (!alive) {
+        if (!alive || closed.current === id) {
           return;
         }
         setWaiting(p);
@@ -508,6 +522,7 @@ export function GiftsPage() {
             setWaiting(null);
             setParams({});
           }}
+          cancel={cancelWait}
         />
       ) : null}
 

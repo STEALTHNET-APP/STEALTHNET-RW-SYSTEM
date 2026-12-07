@@ -480,6 +480,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         "Неоплаченный счёт отменён вручную",
         Area::Money,
     ),
+    a(
+        "payment.client_cancel",
+        "Клиент отменил неоплаченный счёт",
+        Area::Money,
+    ),
     a("payment.refund", "Оформлен возврат", Area::Money),
     a("payment.refund_requested", "Запрошен возврат", Area::Money),
     a(

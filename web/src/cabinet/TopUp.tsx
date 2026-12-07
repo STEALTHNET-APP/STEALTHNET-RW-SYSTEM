@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { money, moneyExact } from '../lib/format';
 import { t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
 import { Card, useCabinet } from './CabinetApp';
+import { CancelPaymentButton, CancelPaymentError, useCancelPayment } from './CancelPayment';
 import { heldBalance } from './model';
 import { bonusMark, bonusText, finished, limitsText, parseAmount, topUpBonus, wireAmount, type PaymentProgress, type TopUpOptions } from './payments';
 import { methodKey } from '../lib/methods';
@@ -47,6 +48,13 @@ export function TopUpPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [waiting, setWaiting] = useState<PaymentProgress | null>(null);
+  const closed = useRef<string | null>(null);
+  const cancelWait = useCancelPayment((id) => {
+    closed.current = id;
+    forgetKey();
+    setWaiting(null);
+    setParams({});
+  });
   const off = me.balance_enabled === false;
 
   useEffect(() => {
@@ -86,7 +94,7 @@ export function TopUpPage() {
     const tick = async (attempt: number) => {
       try {
         const progress = await api<PaymentProgress>(`/api/client/payments/${id}`);
-        if (!alive) {
+        if (!alive || closed.current === id) {
           return;
         }
         setWaiting(progress);
@@ -180,6 +188,7 @@ export function TopUpPage() {
     const done = waiting.order_status === 'fulfilled';
     const review = waiting.order_status === 'review';
     const failed = waiting.order_status === 'canceled' || waiting.order_status === 'refunded';
+    const pending = waiting.status === 'pending' && !done && !review && !failed;
     return (
       <div className="cb-stack cb-narrow">
         <Card className="cb-wait" label={t('Пополнение')}>
@@ -202,6 +211,7 @@ export function TopUpPage() {
                 {t('Вернуться к оплате')}
               </a>
             ) : null}
+            {pending ? <CancelPaymentButton id={waiting.payment_id} state={cancelWait} /> : null}
             {failed ? (
               <button
                 type="button"
@@ -220,6 +230,7 @@ export function TopUpPage() {
               </Link>
             )}
           </div>
+          <CancelPaymentError state={cancelWait} />
         </Card>
       </div>
     );

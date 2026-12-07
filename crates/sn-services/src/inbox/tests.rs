@@ -825,6 +825,137 @@ async fn неоплаченный_счёт_отменяется_вручную_�
 }
 
 #[tokio::test]
+async fn клиент_отменяет_свой_счёт_а_поздняя_оплата_засчитывается() {
+    let Some(kit) = kit().await else { return };
+    let client_id = client(&kit.services, 119).await;
+    let stranger = client(&kit.services, 120).await;
+    let tariff = standard(&kit.services).await;
+    let now = kit.services.now();
+    let usd = Amount::new(699, PayCurrency::Usd);
+    let clients = kit.services.clients();
+    let open = pending(
+        &kit,
+        client_id,
+        &tariff,
+        TEST_PAY,
+        usd,
+        Some(now + chrono::Duration::hours(1)),
+    )
+    .await;
+    assert!(matches!(
+        clients.cancel_payment(stranger, open.public_id).await,
+        Err(crate::ServiceError::NotFound(_))
+    ));
+    assert_eq!(payment(&kit, open.id).await.status, PaymentStatus::Pending);
+    let view = clients
+        .cancel_payment(client_id, open.public_id)
+        .await
+        .unwrap();
+    assert_eq!(view.status, PaymentStatus::Canceled);
+    assert_eq!(view.order_status, OrderStatus::Canceled);
+    assert_eq!(view.pay_url, None);
+    assert_eq!(
+        audit_actions(&kit, open.id).await,
+        vec!["payment.client_cancel".to_string()]
+    );
+    {
+        let mut conn = kit.services.store().conn().await.unwrap();
+        let (reason, actor): (Option<String>, Option<i64>) = sqlx::query_as(
+            "SELECT p.failure_reason, a.actor_id FROM payments p \
+             JOIN audit_log a ON a.entity_kind = 'payment' AND a.entity_id = p.id \
+             WHERE p.id = $1 AND a.actor_kind = 'client'",
+        )
+        .bind(open.id.0)
+        .fetch_one(conn.conn())
+        .await
+        .unwrap();
+        assert_eq!(
+            reason.as_deref(),
+            Some(sn_domain::payment::CLIENT_CANCELED_REASON)
+        );
+        assert_eq!(actor, Some(client_id.0));
+    }
+    assert_eq!(
+        clients
+            .cancel_payment(client_id, open.public_id)
+            .await
+            .unwrap_err()
+            .code(),
+        "payment.cancel_status"
+    );
+    let late = kit
+        .services
+        .inbox()
+        .apply_outcome(TEST_PAY, &outcome(&open, ProviderStatus::Paid))
+        .await
+        .unwrap();
+    assert_eq!(
+        late,
+        AcceptResult::Accepted {
+            order_id: open.order_id,
+            payment_id: open.id
+        }
+    );
+    assert_eq!(payment(&kit, open.id).await.status, PaymentStatus::Paid);
+    assert_eq!(
+        order(&kit.services, open.order_id).await.status,
+        OrderStatus::Paid
+    );
+
+    let first = pending(&kit, client_id, &tariff, TEST_PAY, usd, None).await;
+    let second = extra_payment(&kit, first.order_id, client_id, TEST_PAY, usd).await;
+    let view = clients
+        .cancel_payment(client_id, first.public_id)
+        .await
+        .unwrap();
+    assert_eq!(view.status, PaymentStatus::Canceled);
+    assert_eq!(view.order_status, OrderStatus::Pending);
+    assert_eq!(
+        payment(&kit, second.id).await.status,
+        PaymentStatus::Pending
+    );
+
+    let charge = pending(&kit, client_id, &tariff, TEST_PAY, usd, None).await;
+    let held = pending(&kit, client_id, &tariff, TEST_PAY, usd, None).await;
+    {
+        let mut tx = kit.services.store().begin().await.unwrap();
+        sqlx::query("UPDATE payments SET method = $2 WHERE id = $1")
+            .bind(charge.id.0)
+            .bind(sn_domain::payment::AUTORENEW_METHOD)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.orders()
+            .transition(held.order_id, OrderStatus::Review)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+    assert_eq!(
+        clients
+            .cancel_payment(client_id, charge.public_id)
+            .await
+            .unwrap_err()
+            .code(),
+        "payment.cancel_autorenew"
+    );
+    assert_eq!(
+        clients
+            .cancel_payment(client_id, held.public_id)
+            .await
+            .unwrap_err()
+            .code(),
+        "payment.cancel_review"
+    );
+    assert_eq!(
+        payment(&kit, charge.id).await.status,
+        PaymentStatus::Pending
+    );
+    assert_eq!(payment(&kit, held.id).await.status, PaymentStatus::Pending);
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn пополнение_зачисляется_один_раз_и_клиент_получает_одно_уведомление() {
     let Some(kit) = kit().await else { return };
     let client_id = client(&kit.services, 103).await;

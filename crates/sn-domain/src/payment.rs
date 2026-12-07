@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 pub const REPLACED_REASON: &str = "счёт заменён новым счётом с тем же промокодом";
 pub const ADMIN_CANCELED_REASON: &str = "счёт отменён вручную в админке";
+pub const CLIENT_CANCELED_REASON: &str = "счёт отменён клиентом";
 
 pub mod providers {
     pub const BALANCE: &str = "balance";

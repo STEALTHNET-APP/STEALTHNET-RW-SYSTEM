@@ -582,3 +582,63 @@ async fn пополнение_отдаёт_суммы_и_способы_свое
     assert_eq!(history["items"], json!([]));
     h.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn клиент_отменяет_только_свой_неоплаченный_счёт() {
+    let Some(h) = http().await else { return };
+    let tariff = h.tariff().await;
+    let mine = h.client(8_106_001).await;
+    let other = h.client(8_106_002).await;
+    let token = h.client_token(mine).await;
+    let open = h.pending_payment(mine, &tariff).await;
+    let foreign = h.pending_payment(other, &tariff).await;
+    let paid = topup_payment(&h, mine, 700, None).await;
+    move_to(&h, &paid, PaymentStatus::Paid).await;
+    let cancel = |payment: &Payment| format!("/api/client/payments/{}/cancel", payment.public_id);
+
+    let (status, _, body) = h
+        .send(Method::POST, &cancel(&foreign), Some(&token), None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (status, _, body) = h.send(Method::POST, &cancel(&open), None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    let (status, _, body) = h
+        .send(Method::POST, &cancel(&open), Some(&token), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["payment_id"], open.public_id.to_string());
+    assert_eq!(body["status"], "canceled");
+    assert_eq!(body["order_status"], "canceled");
+    assert!(body["pay_url"].is_null(), "{body}");
+    let (status, view) = h
+        .get(&format!("/api/client/payments/{}", open.public_id), &token)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["status"], "canceled");
+    for payment in [&open, &paid] {
+        let (status, _, body) = h
+            .send(Method::POST, &cancel(payment), Some(&token), None)
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(body["error"]["code"], "payment.cancel_status");
+    }
+    let (status, _, body) = h
+        .send(
+            Method::POST,
+            "/api/client/payments/not-a-uuid/cancel",
+            Some(&token),
+            None,
+        )
+        .await;
+    assert!(status.is_client_error(), "{status} {body}");
+    let still: String = {
+        let mut conn = h.services().store().conn().await.unwrap();
+        sqlx::query_scalar("SELECT status FROM payments WHERE id = $1")
+            .bind(foreign.id.0)
+            .fetch_one(conn.conn())
+            .await
+            .unwrap()
+    };
+    assert_eq!(still, "pending");
+    h.db.cleanup().await;
+}
