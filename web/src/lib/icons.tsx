@@ -26,6 +26,7 @@ const PATHS = {
   plus: 'M12 5v14 M5 12h14',
   minus: 'M5 12h14',
   close: 'M18 6 6 18 M6 6l12 12',
+  check: 'M20 6 9 17l-5-5',
   menu: 'M4 7h16 M4 12h16 M4 17h16',
   'chevron-down': 'M6 9l6 6 6-6',
   'chevron-left': 'M15 18l-6-6 6-6',

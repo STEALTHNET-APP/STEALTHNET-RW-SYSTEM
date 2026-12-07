@@ -7,6 +7,7 @@ import { AnalyticsPhone } from './AnalyticsPhone';
 import { downloadRows, metricRows, tabRows } from './csv';
 import { MetricDetail } from './detail';
 import { ListDrawer, type Opened } from './ListDrawer';
+import { Picker } from './Picker';
 import {
   change,
   compareText,
@@ -234,25 +235,20 @@ function CsvButton({ page }: { page: Page }) {
 
 export function PeriodSelect({ page, phone }: { page: Page; phone?: boolean }) {
   const { q, setQ } = page;
-  const select = (
-    <select value={q.preset} onChange={(e) => setQ({ preset: e.target.value as Preset })}>
-      {PRESETS.map(([p, label]) => (
-        <option key={p} value={p}>
-          {p === 'custom' && q.preset === 'custom' ? periodText(q.from, q.to) : label}
-        </option>
-      ))}
-    </select>
-  );
-  return phone ? (
+  const choices = PRESETS.map(([p, label]): [Preset, string] => [p, p === 'custom' && q.preset === 'custom' ? periodText(q.from, q.to) : label]);
+  if (!phone) {
+    return <Picker label="Период" value={q.preset} choices={choices} onChange={(preset) => setQ({ preset })} />;
+  }
+  return (
     <label className="anp-chip">
-      {select}
+      <select value={q.preset} onChange={(e) => setQ({ preset: e.target.value as Preset })}>
+        {choices.map(([p, label]) => (
+          <option key={p} value={p}>
+            {label}
+          </option>
+        ))}
+      </select>
       <Icon name="chevron-down" size={16} stroke={2.2} />
-    </label>
-  ) : (
-    <label className="an-select">
-      <span>Период</span>
-      {select}
-      <Icon name="chevron-down" size={15} stroke={2.2} />
     </label>
   );
 }
@@ -278,25 +274,19 @@ export function CustomDates({ page }: { page: Page }) {
 
 export function CompareSelect({ page, phone }: { page: Page; phone?: boolean }) {
   const { q, setQ } = page;
-  const select = (
-    <select value={q.compare} onChange={(e) => setQ({ compare: e.target.value as Compare })}>
-      {COMPARES.map(([c, label, short]) => (
-        <option key={c} value={c}>
-          {phone ? short : label}
-        </option>
-      ))}
-    </select>
-  );
-  return phone ? (
+  if (!phone) {
+    return <Picker label="Сравнить" value={q.compare} choices={COMPARES.map(([c, label]): [Compare, string] => [c, label])} onChange={(compare) => setQ({ compare })} />;
+  }
+  return (
     <label className="anp-chip">
-      {select}
+      <select value={q.compare} onChange={(e) => setQ({ compare: e.target.value as Compare })}>
+        {COMPARES.map(([c, , short]) => (
+          <option key={c} value={c}>
+            {short}
+          </option>
+        ))}
+      </select>
       <Icon name="chevron-down" size={16} stroke={2.2} />
-    </label>
-  ) : (
-    <label className="an-select">
-      <span>Сравнить</span>
-      {select}
-      <Icon name="chevron-down" size={15} stroke={2.2} />
     </label>
   );
 }

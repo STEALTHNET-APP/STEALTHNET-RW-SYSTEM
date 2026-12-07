@@ -10,6 +10,7 @@ import { ShareBar } from '../analytics/charts';
 import { downloadRows } from '../analytics/csv';
 import { ListDrawer } from '../analytics/ListDrawer';
 import { percentText } from '../analytics/model';
+import { Picker } from '../analytics/Picker';
 import { ConfirmDialog, parseMinor } from '../client/dialogs';
 import { PhoneHeader } from '../phone';
 import { NoAccess } from '../promo/Promo';
@@ -789,17 +790,7 @@ export function Utm() {
       <Icon name="chevron-down" size={16} stroke={2.2} />
     </label>
   ) : (
-    <label className="an-select">
-      <span>Период</span>
-      <select value={period} onChange={(e) => setPeriod(e.target.value as Period)}>
-        {PERIODS.map(([p, label]) => (
-          <option key={p} value={p}>
-            {label}
-          </option>
-        ))}
-      </select>
-      <Icon name="chevron-down" size={15} stroke={2.2} />
-    </label>
+    <Picker label="Период" value={period} choices={PERIODS} onChange={setPeriod} />
   );
   const notice = page?.preparing ? 'Считаем цифры в первый раз — займёт пару минут, страница обновится сама.' : data.error;
   const span = dates(period);

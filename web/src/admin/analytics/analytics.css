@@ -32,29 +32,73 @@
   font-size: 13.5px;
 }
 
-.an-select select {
-  appearance: none;
-  max-width: 220px;
-  padding-right: 18px;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  font-size: 14px;
-  font-weight: 700;
-  text-overflow: ellipsis;
-  cursor: pointer;
-}
-
-.an-select select:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 4px;
-}
-
 .an-select svg {
   position: absolute;
   right: 10px;
   pointer-events: none;
+}
+
+.an-pick-box {
+  position: relative;
+}
+
+.an-pick {
+  padding-right: 32px;
+  background: transparent;
+  font: inherit;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.an-pick-value {
+  max-width: 220px;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.an-pick[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.an-pick-menu {
+  left: 0;
+  right: auto;
+  min-width: max(100%, 200px);
+  max-height: min(440px, 70vh);
+  margin: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.an-pick-menu li {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 8px;
+  color: var(--ink);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.an-pick-menu li.on {
+  background: var(--surface-2);
+}
+
+.an-pick-menu li[aria-selected='true'] {
+  font-weight: 700;
+}
+
+.an-pick-menu li svg {
+  flex: none;
+  color: var(--accent);
 }
 
 .an-csv {
