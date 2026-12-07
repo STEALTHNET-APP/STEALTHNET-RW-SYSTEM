@@ -300,6 +300,11 @@
   font-weight: 600;
 }
 
+.bt-show[data-locked] .sw {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .bt-preview-btn {
   display: flex;
   flex-wrap: wrap;

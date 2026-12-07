@@ -13,6 +13,7 @@ import {
   canChoose,
   dropTarget,
   gapTarget,
+  hiddenTwin,
   keyboardFor,
   kindIn,
   LINK_STYLES,
@@ -252,6 +253,7 @@ export function SettingsBotLayout() {
     screen.slots.some((slot) => editor.hidden[slot.key] !== undefined && editor.hidden[slot.key] !== slot.hidden) ||
     screen.slots.some((slot) => !slot.own && editor.shows[slot.key] !== undefined && editor.shows[slot.key] !== slot.show);
   const pickLink = pick?.own ? (editor.links.find((link) => link.key === pick.key) ?? null) : null;
+  const pickTwin = pick && !isHidden(pick) ? hiddenTwin(view, pick, isHidden) : null;
   const canAdd = screen.links.length < view.links_max;
   const addOwn = () => {
     const key = editor.addLink(screenKey);
@@ -457,10 +459,22 @@ export function SettingsBotLayout() {
       </div>
       {moves(pick)}
       {pick.hideable ? (
-        <label className="kb-show">
-          <Switch on={!isHidden(pick)} onToggle={() => editor.toggleHidden(pick.key, !isHidden(pick))} label={`Показывать кнопку «${pick.text}» в боте`} />
-          <span>Показывать в боте</span>
-        </label>
+        <>
+          <label className="kb-show" data-locked={pickTwin ? true : undefined}>
+            <Switch
+              on={!isHidden(pick)}
+              onToggle={() => editor.toggleHidden(pick.key, !isHidden(pick))}
+              label={`Показывать кнопку «${pick.text}» в боте`}
+              disabled={pickTwin !== null}
+            />
+            <span>Показывать в боте</span>
+          </label>
+          {pickTwin ? (
+            <span className="kb-off">
+              Скрыть нельзя: на экране «{pickTwin.screen}» уже скрыта кнопка «{pickTwin.slot.text}». Одна из двух кнопок продления должна остаться.
+            </span>
+          ) : null}
+        </>
       ) : (
         <span className="cap">Эта кнопка нужна всегда, скрыть её нельзя.</span>
       )}

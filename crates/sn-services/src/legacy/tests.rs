@@ -2357,6 +2357,53 @@ async fn настройки_новой_панели_не_затираются_п
     );
 }
 
+#[tokio::test]
+async fn скрытая_в_старом_боте_кнопка_тарифов_не_прячет_обе_кнопки_продления() {
+    let Some(env) = env().await else { return };
+    let admin = owner(&env.services).await;
+    let s = &env.services;
+    s.bot_layout()
+        .update(
+            &crate::bot_layout::LayoutUpdate {
+                hidden: std::collections::BTreeMap::from([("sub.btn.extend".to_string(), true)]),
+                ..crate::bot_layout::LayoutUpdate::default()
+            },
+            admin,
+        )
+        .await
+        .unwrap();
+    s.set_remna(Some(env.remna.clone()));
+    let dump = String::from_utf8(extras_dump(false)).unwrap().replace(
+        r#""id":"tariffs","visible":true"#,
+        r#""id":"tariffs","visible":false"#,
+    );
+    assert!(dump.contains(r#""id":"tariffs","visible":false"#));
+    import(&env, dump.as_bytes(), Some(admin)).await;
+    let content = s.bot_content().content.config().clone();
+    assert!(content.hides("menu.btn.buy"));
+    assert_eq!(
+        content.buttons["menu.btn.buy"].text.as_deref(),
+        Some("🚀 Купить VPN")
+    );
+    assert!(content.hides("sub.btn.extend"));
+    assert!(!content.hides("menu.btn.extend"));
+    let run = scalar(s, "SELECT max(id) FROM import_runs").await;
+    let mut conn = s.store().conn().await.unwrap();
+    let issues = runs::issues(&mut conn, run).await.unwrap();
+    assert!(
+        issues.iter().any(|i| i.code == "setting_skipped"
+            && i.who.as_deref() == Some("Кнопка «tariffs»")
+            && i.details.contains("обе кнопки продления")),
+        "{issues:?}"
+    );
+    assert!(
+        !issues
+            .iter()
+            .any(|i| i.who.as_deref() == Some("Тексты и кнопки бота")),
+        "{issues:?}"
+    );
+}
+
 fn invoices_dump(second: bool) -> Vec<u8> {
     let mut sql = String::from("-- Created at: 2026-11-17T09:00:00.000Z\n\n");
     sql += &copy(

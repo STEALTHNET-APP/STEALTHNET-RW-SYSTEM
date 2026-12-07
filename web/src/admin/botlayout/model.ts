@@ -26,6 +26,7 @@ export type Slot = {
   shown: ClientState[];
   own?: boolean;
   url?: string;
+  twin?: string;
 };
 
 export type LinkButton = {
@@ -454,6 +455,7 @@ export const SAMPLES: Record<Lang, Samples> = {
     count: '2',
     devices: '3',
     balance: '150 ₽',
+    name: 'Алексей',
     url: 'https://sub.example.com/s/9f3c4a',
   },
   en: {
@@ -467,6 +469,7 @@ export const SAMPLES: Record<Lang, Samples> = {
     count: '2',
     devices: '3',
     balance: '$1.50',
+    name: 'Ann',
     url: 'https://sub.example.com/s/9f3c4a',
   },
 };
@@ -487,6 +490,21 @@ export function fillTemplate(template: string, text: Record<string, string>, htm
   });
 }
 
+export type HiddenTwin = { slot: Slot; screen: string };
+
+export function hiddenTwin(view: LayoutView, slot: Slot, isHidden: (slot: Slot) => boolean): HiddenTwin | null {
+  if (!slot.twin) {
+    return null;
+  }
+  for (const screen of view.screens) {
+    const other = screen.slots.find((item) => item.key === slot.twin);
+    if (other) {
+      return isHidden(other) ? { slot: other, screen: screen.title } : null;
+    }
+  }
+  return null;
+}
+
 export function messageFor(view: LayoutView, screen: ScreenKey, state: ClientState, lang: Lang): string {
   const texts = lang === 'en' ? view.texts_en : view.texts;
   const s = SAMPLES[lang];
@@ -495,18 +513,20 @@ export function messageFor(view: LayoutView, screen: ScreenKey, state: ClientSta
   const status = t(ended ? 'status.expired' : 'status.active');
   const lines: string[] = [];
   if (screen === 'menu') {
-    lines.push(t('menu.title', { brand: view.brand }), t('menu.greeting', { brand: view.brand, name: lang === 'en' ? 'Ann' : 'Алексей' }));
+    const common = { brand: view.brand, name: s.name ?? '', balance: s.balance ?? '' };
+    const m = (key: string, vars: Record<string, string> = {}, html: Record<string, string> = {}) => t(key, { ...common, ...vars }, html);
+    lines.push(m('menu.title'), m('menu.greeting'));
     if (state === 'new') {
-      lines.push(t('menu.no_subscription'));
+      lines.push(m('menu.no_subscription'));
     } else {
       lines.push(
-        t('menu.single', { tariff: s.tariff ?? '' }, { status }),
-        ended ? t('menu.single_ended', { date: s.ended ?? '' }) : t('menu.single_until', { date: s.date ?? '', days: s.days ?? '' }),
-        t('menu.single_traffic', { used: (ended ? s.used_ended : s.used) ?? '', limit: s.limit ?? '' }),
-        t('menu.single_devices', { count: s.count ?? '', limit: s.devices ?? '' }),
+        m('menu.single', { tariff: s.tariff ?? '' }, { status }),
+        ended ? m('menu.single_ended', { date: s.ended ?? '' }) : m('menu.single_until', { date: s.date ?? '', days: s.days ?? '' }),
+        m('menu.single_traffic', { used: (ended ? s.used_ended : s.used) ?? '', limit: s.limit ?? '' }),
+        m('menu.single_devices', { count: s.count ?? '', limit: s.devices ?? '' }),
       );
       if (view.balance) {
-        lines.push(t('menu.balance', { balance: s.balance ?? '' }));
+        lines.push(m('menu.balance'));
       }
     }
   } else {

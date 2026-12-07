@@ -12,7 +12,7 @@ use crate::error::{ServiceError, ServiceResult};
 use crate::settings::{CoreUpdate, ModuleConfigUpdate, ProviderUpdate};
 use serde_json::{Map, Value};
 use sn_domain::access::{AdminRole, Permission};
-use sn_domain::bot_content::{ButtonOverride, ButtonStyle, clean_button, clean_text};
+use sn_domain::bot_content::{ButtonOverride, ButtonStyle, clean_button, clean_text, twin};
 use sn_domain::client::{Languages, Locale};
 use sn_domain::ids::{AdminId, ClientId, OrderId, PeriodId, SquadId, SubscriptionId, TariffId};
 use sn_domain::module::ModuleId;
@@ -970,11 +970,18 @@ impl<'a> Extras<'a> {
                     if update.buttons.contains_key(*key) || current.buttons.contains_key(*key) {
                         continue;
                     }
+                    let twin_hidden = hidden && twin(key).is_some_and(|other| current.hides(other));
+                    if twin_hidden {
+                        problems.push((
+                            format!("Кнопка «{id}»"),
+                            "«Продлить или сменить тариф» осталась видна: в новом боте уже скрыта «Продлить» на экране «Подписка», а обе кнопки продления скрыть нельзя".into(),
+                        ));
+                    }
                     let raw = ButtonOverride {
                         text: if n == 0 { label.clone() } else { None },
                         emoji_id: emoji_id.clone(),
                         style: style_of(button.get("style").and_then(Value::as_str)),
-                        hidden,
+                        hidden: hidden && !twin_hidden,
                     };
                     match clean_button(key, &raw) {
                         Ok(clean) if !clean.is_empty() => {

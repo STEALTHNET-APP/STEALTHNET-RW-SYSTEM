@@ -301,6 +301,8 @@ pub struct SlotView {
     pub off: Option<String>,
     pub hidden: bool,
     pub hideable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub twin: Option<&'static str>,
     pub style: Option<ButtonStyle>,
     pub emoji: bool,
     pub kind: Kind,
@@ -459,8 +461,9 @@ fn screen_view(
                     show: content.audience(screen, slot.key),
                     when: slot.when,
                     off: install.off(slot.key),
-                    hidden: own.is_some_and(|o| o.hidden) && entry.is_some_and(|e| e.optional),
+                    hidden: config.hides(slot.key),
                     hideable: entry.is_some_and(|e| e.optional),
+                    twin: catalog::twin(slot.key),
                     style: own.and_then(|o| o.style),
                     emoji: own.is_some_and(|o| o.emoji_id.is_some()),
                     kind: install.kind(slot.key),
@@ -614,6 +617,7 @@ impl<'a> BotLayoutOps<'a> {
                 show.entry(*audience).or_default().push(key.as_str());
             }
         }
+        catalog::check_hidden(&current, &next).map_err(|p| invalid(p.message))?;
         let mut mode = None;
         if let Some(wanted) = update.menu_mode
             && wanted != next.menu_mode

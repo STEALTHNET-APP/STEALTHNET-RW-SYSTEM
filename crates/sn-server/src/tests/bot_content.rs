@@ -124,16 +124,58 @@ async fn тексты_и_кнопки_бота_правятся_из_админ�
             Method::PUT,
             "/api/admin/bot/content",
             &owner,
-            json!({ "buttons": { "sub.btn.extend": { "hidden": true } } }),
+            json!({ "buttons": { "common.btn.menu": { "hidden": true } } }),
         )
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{error}");
-    let (status, hidden) = h
+    let (status, screen) = h
+        .write(
+            Method::PUT,
+            "/api/admin/bot/content",
+            &owner,
+            json!({ "buttons": { "sub.btn.extend": { "hidden": true } } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{screen}");
+    let entries = screen["entries"].as_array().unwrap();
+    let extend = entries
+        .iter()
+        .find(|e| e["key"] == "sub.btn.extend")
+        .unwrap();
+    assert_eq!(extend["optional"], true, "{extend}");
+    assert_eq!(extend["twin"], "menu.btn.extend", "{extend}");
+    assert_eq!(extend["button"]["hidden"], true, "{extend}");
+    assert!(
+        entries
+            .iter()
+            .find(|e| e["key"] == "menu.btn.buy")
+            .unwrap()
+            .get("twin")
+            .is_none()
+    );
+    let (status, error) = h
         .write(
             Method::PUT,
             "/api/admin/bot/content",
             &owner,
             json!({ "buttons": { "menu.btn.buy": { "hidden": true }, "menu.btn.extend": { "hidden": true } } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{error}");
+    assert_eq!(error["error"]["code"], "bot_content.invalid");
+    assert!(
+        error["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Обе кнопки продления скрыть нельзя"),
+        "{error}"
+    );
+    let (status, hidden) = h
+        .write(
+            Method::PUT,
+            "/api/admin/bot/content",
+            &owner,
+            json!({ "buttons": { "menu.btn.buy": { "hidden": true }, "menu.btn.extend": { "hidden": true }, "sub.btn.extend": null } }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{hidden}");
@@ -143,6 +185,11 @@ async fn тексты_и_кнопки_бота_правятся_из_админ�
         assert_eq!(entry["optional"], true, "{entry}");
         assert_eq!(entry["button"]["hidden"], true, "{entry}");
     }
+    let extend = entries
+        .iter()
+        .find(|e| e["key"] == "sub.btn.extend")
+        .unwrap();
+    assert!(extend["button"].is_null(), "{extend}");
     let (status, reset) = h
         .write(
             Method::PUT,
@@ -167,7 +214,7 @@ async fn тексты_и_кнопки_бота_правятся_из_админ�
         .recent_by_action("settings.bot_content", 10)
         .await
         .unwrap();
-    assert_eq!(actions.len(), 3);
+    assert_eq!(actions.len(), 4);
     drop(conn);
     h.db.cleanup().await;
 }

@@ -435,6 +435,11 @@
   font-weight: 600;
 }
 
+.kb-show[data-locked] .sw {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .kb-link {
   color: var(--accent-ink);
   font-weight: 600;

@@ -381,6 +381,59 @@ async fn раскладка_экрана_подписки_применяется
 }
 
 #[tokio::test]
+async fn продлить_на_экране_подписки_скрывается_а_в_меню_остаётся() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    let admin = owner(&services).await;
+    handle_update(&ctx, text_update(1, 619, "/start")).await;
+    let client = client_of(&services, 619).await.unwrap();
+    let id = subscribe(&db, client.id).await;
+    services
+        .bot_layout()
+        .update(
+            &LayoutUpdate {
+                hidden: BTreeMap::from([("sub.btn.extend".to_string(), true)]),
+                ..LayoutUpdate::default()
+            },
+            admin,
+        )
+        .await
+        .unwrap();
+    handle_update(&ctx, callback_update(2, 619, "subs")).await;
+    assert_eq!(
+        keyboard(&server).await,
+        vec![
+            vec![format!("dev:{id}")],
+            vec![format!("rei:{id}")],
+            vec!["m".to_string()],
+        ]
+    );
+    handle_update(&ctx, text_update(3, 619, "/start")).await;
+    let menu = keyboard(&server).await.concat();
+    assert!(menu.contains(&"buy".to_string()), "{menu:?}");
+    let refused = services
+        .bot_layout()
+        .update(
+            &LayoutUpdate {
+                hidden: BTreeMap::from([("menu.btn.extend".to_string(), true)]),
+                ..LayoutUpdate::default()
+            },
+            admin,
+        )
+        .await;
+    assert!(refused.is_err());
+    handle_update(&ctx, text_update(4, 619, "/start")).await;
+    assert!(
+        keyboard(&server)
+            .await
+            .concat()
+            .contains(&"buy".to_string())
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn все_подписки_только_при_двух_живых_подписках_и_скрываются() {
     let Some((db, services, server, ctx)) = setup().await else {
         return;

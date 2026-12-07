@@ -664,98 +664,98 @@ pub static CATALOG: &[Entry] = &[
         Menu,
         "Заголовок",
         "<b>{brand}</b>",
-        &[BRAND, NAME],
+        &[BRAND, NAME, BALANCE],
     ),
     line(
         "menu.greeting",
         Menu,
         "Приветствие под заголовком",
         "",
-        &[BRAND, NAME],
+        &[BRAND, NAME, BALANCE],
     ),
     line(
         "menu.no_subscription",
         Menu,
         "Если подписки нет",
         "Подписки пока нет.",
-        &[],
+        &[BRAND, NAME, BALANCE],
     ),
     text(
         "menu.single",
         Menu,
         "Одна подписка: тариф и состояние",
         "\n<b>{tariff}</b> · {status}",
-        &[TARIFF, STATUS],
+        &[TARIFF, STATUS, BRAND, NAME, BALANCE],
     ),
     line(
         "menu.single_until",
         Menu,
         "Одна подписка: срок",
         "До {date}, осталось {days}",
-        &[DATE, DAYS],
+        &[DATE, DAYS, BRAND, NAME, BALANCE],
     ),
     line(
         "menu.single_ended",
         Menu,
         "Одна подписка: срок закончился",
         "Закончилась {date}",
-        &[DATE],
+        &[DATE, BRAND, NAME, BALANCE],
     ),
     text(
         "menu.single_grace",
         Menu,
         "Одна подписка: идёт отсрочка",
         "Отсрочка: срок закончился {date}. Продлите подписку, дни отсрочки войдут в новый срок",
-        &[DATE],
+        &[DATE, BRAND, NAME, BALANCE],
     ),
     line(
         "menu.single_traffic",
         Menu,
         "Одна подписка: трафик с лимитом",
         "Трафик: {used} из {limit}",
-        &[USED, LIMIT],
+        &[USED, LIMIT, BRAND, NAME, BALANCE],
     ),
     line(
         "menu.single_traffic_unlimited",
         Menu,
         "Одна подписка: трафик без лимита",
         "Трафик: без лимита",
-        &[],
+        &[BRAND, NAME, BALANCE],
     ),
     line(
         "menu.single_devices",
         Menu,
         "Одна подписка: устройства",
         "Устройства: {count} из {limit}",
-        &[COUNT, LIMIT],
+        &[COUNT, LIMIT, BRAND, NAME, BALANCE],
     ),
     line(
         "menu.single_devices_limit",
         Menu,
         "Одна подписка: лимит устройств",
         "Устройств можно подключить: {limit}",
-        &[LIMIT],
+        &[LIMIT, BRAND, NAME, BALANCE],
     ),
     line(
         "menu.balance",
         Menu,
         "Баланс, если оплата с баланса включена",
         "Баланс: {balance}",
-        &[BALANCE],
+        &[BALANCE, BRAND, NAME],
     ),
     line(
         "menu.email_reminder",
         Menu,
         "Напоминание привязать почту",
         "\nПривяжите почту в разделе «Вход по почте»: с ней можно войти на сайт, даже если Telegram недоступен.",
-        &[],
+        &[BRAND, NAME, BALANCE],
     ),
     line(
         "menu.email_reminder_bonus",
         Menu,
         "Напоминание привязать почту, с бонусом",
         "\nПривяжите почту в разделе «Вход по почте» — начислим {bonus} на баланс. С почтой можно войти на сайт, даже если Telegram недоступен.",
-        &[EMAIL_BONUS],
+        &[EMAIL_BONUS, BRAND, NAME, BALANCE],
     ),
     text(
         "menu.module_unavailable",
@@ -769,14 +769,14 @@ pub static CATALOG: &[Entry] = &[
         Menu,
         "Строка подписки, если их несколько",
         "{mark} {n}. {tariff}: {status}, до {date}",
-        &[MARK, NUMBER, TARIFF, STATUS, DATE],
+        &[MARK, NUMBER, TARIFF, STATUS, DATE, BRAND, NAME, BALANCE],
     ),
     text(
         "menu.subscription_open",
         Menu,
         "Строка подписки без даты, если их несколько",
         "{mark} {n}. {tariff}: {status}",
-        &[MARK, NUMBER, TARIFF, STATUS],
+        &[MARK, NUMBER, TARIFF, STATUS, BRAND, NAME, BALANCE],
     ),
     hideable(
         "menu.btn.subscription",
@@ -1055,12 +1055,11 @@ pub static CATALOG: &[Entry] = &[
         "Кнопка новой ссылки",
         "Выпустить новую ссылку",
     ),
-    button(
+    hideable(
         "sub.btn.extend",
         Subscription,
         "Кнопка «Продлить»",
         "Продлить",
-        &[],
     ),
     hideable(
         "sub.btn.all",
@@ -3932,6 +3931,23 @@ pub fn entry(key: &str) -> Option<&'static Entry> {
     CATALOG.iter().find(|e| e.key == key)
 }
 
+pub const TWINS_HIDDEN: &str = "Обе кнопки продления скрыть нельзя: оставьте «Продлить или сменить тариф» в главном меню или «Продлить» на экране «Подписка»";
+
+pub fn twin(key: &str) -> Option<&'static str> {
+    match key {
+        "menu.btn.extend" => Some("sub.btn.extend"),
+        "sub.btn.extend" => Some("menu.btn.extend"),
+        _ => None,
+    }
+}
+
+pub fn check_hidden(before: &ContentConfig, after: &ContentConfig) -> Result<(), EntryProblem> {
+    match after.hidden_twins() {
+        Some(key) if before.hidden_twins().is_none() => Err(problem(key, TWINS_HIDDEN)),
+        _ => Ok(()),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ButtonStyle {
@@ -4018,6 +4034,17 @@ impl ContentConfig {
             Locale::Ru => None,
             Locale::En => Some(&mut self.en),
         }
+    }
+
+    pub fn hides(&self, key: &str) -> bool {
+        self.buttons.get(key).is_some_and(|b| b.hidden) && entry(key).is_some_and(|e| e.optional)
+    }
+
+    fn hidden_twins(&self) -> Option<&str> {
+        self.buttons
+            .keys()
+            .map(String::as_str)
+            .find(|key| self.hides(key) && twin(key).is_some_and(|other| self.hides(other)))
     }
 }
 
@@ -4220,10 +4247,10 @@ impl Content {
     }
 
     pub fn button(&self, key: &str, vars: &[(&str, Value<'_>)]) -> Option<ButtonText> {
-        let custom = self.config.buttons.get(key);
-        if custom.is_some_and(|c| c.hidden) && entry(key).is_some_and(|e| e.optional) {
+        if self.config.hides(key) {
             return None;
         }
+        let custom = self.config.buttons.get(key);
         let template = match self.config.translation(self.locale) {
             None => self.russian_label(key, custom),
             Some(own) => own
@@ -5133,17 +5160,7 @@ mod tests {
         )
         .unwrap();
         assert!(same.is_empty());
-        assert!(
-            clean_button(
-                "sub.btn.extend",
-                &ButtonOverride {
-                    hidden: true,
-                    ..ButtonOverride::default()
-                }
-            )
-            .is_err()
-        );
-        for key in ["menu.btn.buy", "menu.btn.extend"] {
+        for key in ["menu.btn.buy", "menu.btn.extend", "sub.btn.extend"] {
             let hidden = clean_button(
                 key,
                 &ButtonOverride {
@@ -5194,6 +5211,126 @@ mod tests {
             )
             .is_err()
         );
+        assert!(
+            clean_button(
+                "common.btn.menu",
+                &ButtonOverride {
+                    hidden: true,
+                    ..ButtonOverride::default()
+                }
+            )
+            .is_err()
+        );
+    }
+
+    fn hiding(keys: &[&str]) -> ContentConfig {
+        let mut config = ContentConfig::default();
+        for key in keys {
+            config.buttons.insert(
+                (*key).to_string(),
+                ButtonOverride {
+                    hidden: true,
+                    ..ButtonOverride::default()
+                },
+            );
+        }
+        config
+    }
+
+    #[test]
+    fn обе_кнопки_продления_скрыть_нельзя() {
+        assert_eq!(twin("menu.btn.extend"), Some("sub.btn.extend"));
+        assert_eq!(twin("sub.btn.extend"), Some("menu.btn.extend"));
+        assert_eq!(twin("menu.btn.buy"), None);
+        let none = ContentConfig::default();
+        let menu = hiding(&["menu.btn.extend"]);
+        let screen = hiding(&["sub.btn.extend"]);
+        let both = hiding(&["menu.btn.extend", "sub.btn.extend"]);
+        assert!(check_hidden(&none, &menu).is_ok());
+        assert!(check_hidden(&none, &screen).is_ok());
+        assert!(check_hidden(&menu, &none).is_ok());
+        for before in [&none, &menu, &screen] {
+            let err = check_hidden(before, &both).unwrap_err();
+            assert_eq!(err.message, TWINS_HIDDEN);
+            assert!(twin(&err.key).is_some(), "{}", err.key);
+        }
+        assert!(
+            check_hidden(&both, &both).is_ok(),
+            "сохранённое раньше не мешает"
+        );
+        assert!(check_hidden(&both, &menu).is_ok());
+        let buy = hiding(&["menu.btn.buy", "sub.btn.extend"]);
+        assert!(check_hidden(&none, &buy).is_ok());
+        assert!(
+            Content::new(screen.clone())
+                .button("sub.btn.extend", &[])
+                .is_none()
+        );
+        assert!(
+            Content::new(screen.clone())
+                .button("menu.btn.extend", &[])
+                .is_some()
+        );
+        assert!(screen.hides("sub.btn.extend"));
+        assert!(!screen.hides("menu.btn.extend"));
+        let menu_button = hiding(&["common.btn.menu"]);
+        assert!(
+            !menu_button.hides("common.btn.menu"),
+            "нескрываемую не прячет"
+        );
+    }
+
+    #[test]
+    fn в_текстах_главного_меню_есть_бренд_имя_и_баланс() {
+        let menu = [
+            "menu.title",
+            "menu.greeting",
+            "menu.no_subscription",
+            "menu.single",
+            "menu.single_until",
+            "menu.single_ended",
+            "menu.single_grace",
+            "menu.single_traffic",
+            "menu.single_traffic_unlimited",
+            "menu.single_devices",
+            "menu.single_devices_limit",
+            "menu.balance",
+            "menu.email_reminder",
+            "menu.email_reminder_bonus",
+            "menu.subscription",
+            "menu.subscription_open",
+        ];
+        for key in menu {
+            assert_eq!(
+                clean_text(key, "{brand}, {name}: {balance}").unwrap(),
+                "{brand}, {name}: {balance}",
+                "{key}"
+            );
+        }
+        for key in ["sub.title", "menu.module_unavailable", "lang.choose"] {
+            let err = clean_text(key, "{balance}").unwrap_err();
+            assert!(err.message.contains("{balance}"), "{key}: {}", err.message);
+        }
+        let shown = Content::default().text(
+            "menu.no_subscription",
+            &[
+                ("brand", Value::Text("VPN <1>")),
+                ("balance", Value::Text("150 ₽")),
+            ],
+        );
+        assert_eq!(shown, "Подписки пока нет.");
+        let mut config = ContentConfig::default();
+        config
+            .texts
+            .insert("menu.no_subscription".into(), "{brand}: {balance}".into());
+        let shown = Content::new(config).text(
+            "menu.no_subscription",
+            &[
+                ("brand", Value::Text("VPN <1>")),
+                ("balance", Value::Text("150 ₽")),
+            ],
+        );
+        assert_eq!(shown, "VPN &lt;1&gt;: 150 ₽");
     }
 
     #[test]

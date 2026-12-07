@@ -8,6 +8,7 @@ import {
   statesOf,
   dropTarget,
   gapTarget,
+  hiddenTwin,
   placeText,
   project,
   fillTemplate,
@@ -126,6 +127,45 @@ test('предпросмотр сообщения собирается из те
   assert.ok(ended.includes('<b>Стандарт</b> · истекла'), ended);
   assert.ok(ended.includes('Закончилась 2 ноября 2026'), ended);
   assert.ok(ended.endsWith('Баланс: 150 ₽'), ended);
+});
+
+test('бренд, имя и баланс подставляются во все строки главного меню', () => {
+  const view = {
+    brand: 'A&B',
+    balance: false,
+    texts: {
+      'menu.title': '<b>{brand}</b> · {balance}',
+      'menu.greeting': '',
+      'menu.no_subscription': '{name}, на балансе {balance}',
+      'menu.single': '{tariff} · {status} · {name}',
+      'menu.single_until': 'До {date} · {brand}',
+      'menu.single_traffic': '',
+      'menu.single_devices': '{count} из {limit} · {balance}',
+      'status.active': 'активна',
+    },
+    texts_en: { 'menu.title': '{name} · {balance}' },
+  };
+  assert.equal(messageFor(view, 'menu', 'new', 'ru'), '<b>A&amp;B</b> · 150 ₽\nАлексей, на балансе 150 ₽');
+  assert.equal(messageFor(view, 'menu', 'active', 'ru'), '<b>A&amp;B</b> · 150 ₽\nСтандарт · активна · Алексей\nДо 14 февраля 2027 · A&amp;B\n2 из 3 · 150 ₽');
+  assert.equal(messageFor(view, 'menu', 'new', 'en'), 'Ann · $1.50');
+});
+
+test('кнопку нельзя скрыть, пока скрыта её пара на другом экране', () => {
+  const view = {
+    screens: [
+      { key: 'menu', title: 'Главное меню', slots: [slot('menu.btn.extend', ['active'], { twin: 'sub.btn.extend' }), slot('menu.btn.buy', ['new'])] },
+      { key: 'subscription', title: 'Подписка', slots: [slot('sub.btn.extend', ['active'], { twin: 'menu.btn.extend' })] },
+    ],
+  };
+  const [extend, buy] = view.screens[0].slots;
+  const [sub] = view.screens[1].slots;
+  const hidden = new Set(['sub.btn.extend']);
+  const isHidden = (item) => hidden.has(item.key);
+  assert.deepEqual(hiddenTwin(view, extend, isHidden), { slot: sub, screen: 'Подписка' });
+  assert.equal(hiddenTwin(view, sub, isHidden), null);
+  assert.equal(hiddenTwin(view, buy, isHidden), null);
+  hidden.clear();
+  assert.equal(hiddenTwin(view, extend, isHidden), null);
 });
 
 test('стрелки для выбранного клиента двигают кнопку относительно видимых соседей', () => {

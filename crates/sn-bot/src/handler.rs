@@ -5,7 +5,7 @@ use crate::telegram::{
     BotUser, Button, CallbackQuery, Keyboard, Message, PreCheckoutQuery, TelegramApi, Update,
 };
 use crate::text::{self, escape};
-use crate::ui::{self, Html, Lines, Text};
+use crate::ui::{self, Html, Lines, Text, Value};
 use crate::{
     BotError, account, buy, consent, contests, email, extras, gifts, gram_wallet, link, login,
     media,
@@ -1127,12 +1127,17 @@ async fn balance_of(services: &Services, client: &Client) -> Result<Money, BotEr
         .await?)
 }
 
+fn email_reminder_on(services: &Services) -> bool {
+    services.settings().email_reminder.enabled && email::offered(services)
+}
+
 async fn email_reminder_line(
     services: &Services,
     c: &BotContent,
     client: &Client,
+    common: &[(&str, Value<'_>)],
 ) -> Result<String, BotError> {
-    if !services.settings().email_reminder.enabled || !email::offered(services) {
+    if !email_reminder_on(services) {
         return Ok(String::new());
     }
     let identities = {
@@ -1144,18 +1149,44 @@ async fn email_reminder_line(
         .email_reminder(client.id, &identities)
         .await?;
     Ok(match reminder {
-        Some(EmailReminderView { bonus: Some(bonus) }) => ui::text(
+        Some(EmailReminderView { bonus: Some(bonus) }) => menu_text(
             c,
             "menu.email_reminder_bonus",
             &[("bonus", Text(&text::money_exact(bonus)))],
+            common,
         ),
-        Some(EmailReminderView { bonus: None }) => ui::text(c, "menu.email_reminder", &[]),
+        Some(EmailReminderView { bonus: None }) => menu_text(c, "menu.email_reminder", &[], common),
         None => String::new(),
     })
 }
 
 async fn has_balance(services: &Services, client: &Client) -> Result<bool, BotError> {
     Ok(balance_of(services, client).await?.minor > 0)
+}
+
+const MENU_HEAD: [&str; 2] = ["menu.title", "menu.greeting"];
+const MENU_NONE: [&str; 1] = ["menu.no_subscription"];
+const MENU_SINGLE: [&str; 8] = [
+    "menu.single",
+    "menu.single_until",
+    "menu.single_ended",
+    "menu.single_grace",
+    "menu.single_traffic",
+    "menu.single_traffic_unlimited",
+    "menu.single_devices",
+    "menu.single_devices_limit",
+];
+const MENU_MANY: [&str; 2] = ["menu.subscription", "menu.subscription_open"];
+const MENU_EMAIL: [&str; 2] = ["menu.email_reminder", "menu.email_reminder_bonus"];
+
+fn menu_text<'a>(
+    c: &BotContent,
+    key: &str,
+    vars: &[(&'a str, Value<'a>)],
+    common: &[(&'a str, Value<'a>)],
+) -> String {
+    let all: Vec<(&str, Value<'_>)> = vars.iter().cloned().chain(common.iter().cloned()).collect();
+    ui::text(c, key, &all)
 }
 
 fn single_lines(
@@ -1165,40 +1196,45 @@ fn single_lines(
     grace: Option<sn_services::grace::GraceView>,
     now: chrono::DateTime<chrono::Utc>,
     offset: chrono::FixedOffset,
+    common: &[(&str, Value<'_>)],
 ) -> Vec<String> {
     let status = status_text(c, subscription, now);
     let mirror = &subscription.mirror;
-    let mut lines = vec![ui::text(
+    let mut lines = vec![menu_text(
         c,
         "menu.single",
         &[("tariff", Text(tariff)), ("status", Html(&status))],
+        common,
     )];
     match mirror.expire_at {
-        Some(at) if at > now => lines.push(ui::text(
+        Some(at) if at > now => lines.push(menu_text(
             c,
             "menu.single_until",
             &[
                 ("date", Text(&text::date(at, offset))),
                 ("days", Text(&text::plural_days(text::days_left(at, now)))),
             ],
+            common,
         )),
-        Some(at) => lines.push(ui::text(
+        Some(at) => lines.push(menu_text(
             c,
             "menu.single_ended",
             &[("date", Text(&text::date(at, offset)))],
+            common,
         )),
         None => {}
     }
     if let Some(grace) = grace.filter(|g| g.until > now) {
-        lines.push(ui::text(
+        lines.push(menu_text(
             c,
             "menu.single_grace",
             &[("date", Text(&text::date(grace.ended_at, offset)))],
+            common,
         ));
     }
     lines.push(
         match mirror.traffic_limit_bytes.filter(|limit| *limit > 0) {
-            Some(limit) => ui::text(
+            Some(limit) => menu_text(
                 c,
                 "menu.single_traffic",
                 &[
@@ -1208,23 +1244,26 @@ fn single_lines(
                     ),
                     ("limit", Text(&text::traffic(limit))),
                 ],
+                common,
             ),
-            None => ui::text(c, "menu.single_traffic_unlimited", &[]),
+            None => menu_text(c, "menu.single_traffic_unlimited", &[], common),
         },
     );
     match (mirror.devices_count, mirror.hwid_limit) {
-        (Some(count), Some(limit)) => lines.push(ui::text(
+        (Some(count), Some(limit)) => lines.push(menu_text(
             c,
             "menu.single_devices",
             &[
                 ("count", Text(&count.to_string())),
                 ("limit", Text(&limit.to_string())),
             ],
+            common,
         )),
-        (None, Some(limit)) => lines.push(ui::text(
+        (None, Some(limit)) => lines.push(menu_text(
             c,
             "menu.single_devices_limit",
             &[("limit", Text(&limit.to_string()))],
+            common,
         )),
         _ => {}
     }
@@ -1244,39 +1283,57 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
         .filter_map(|v| v.grace.map(|g| (v.subscription.id, g)))
         .collect();
     let subscriptions = live(views);
-    let wants_name = ["menu.title", "menu.greeting"]
-        .iter()
-        .any(|key| c.content.template(key).contains("{name}"));
-    let name = if wants_name {
+    let balance_line = subscriptions.len() == 1 && services.payments().balance_enabled();
+    let mut shown: Vec<&str> = MENU_HEAD.to_vec();
+    shown.extend(match subscriptions.len() {
+        0 => &MENU_NONE[..],
+        1 => &MENU_SINGLE[..],
+        _ => &MENU_MANY[..],
+    });
+    if balance_line {
+        shown.push("menu.balance");
+    }
+    if email_reminder_on(services) {
+        shown.extend(MENU_EMAIL);
+    }
+    let uses = |token: &str| {
+        shown
+            .iter()
+            .any(|key| c.content.template(key).contains(token))
+    };
+    let name = if uses("{name}") {
         first_name(services, client).await
     } else {
         String::new()
     };
-    let head = [
+    let balance = if uses("{balance}") {
+        Some(balance_of(services, client).await?)
+    } else {
+        None
+    };
+    let balance_text = balance.map(text::money).unwrap_or_default();
+    let common = [
         ("brand", Text(settings.brand_name.as_str())),
         ("name", Text(name.as_str())),
+        ("balance", Text(balance_text.as_str())),
     ];
     let mut lines = Lines::new();
-    lines.add(ui::text(c, "menu.title", &head));
-    lines.add(ui::text(c, "menu.greeting", &head));
+    for key in MENU_HEAD {
+        lines.add(menu_text(c, key, &[], &common));
+    }
     match subscriptions.as_slice() {
-        [] => lines.add(ui::text(c, "menu.no_subscription", &[])),
+        [] => lines.add(menu_text(c, "menu.no_subscription", &[], &common)),
         [only] => {
             let tariff = tariff_name(services, only.tariff_id).await;
             let grace = graces
                 .iter()
                 .find(|(id, _)| *id == only.id)
                 .map(|(_, g)| *g);
-            for line in single_lines(c, only, &tariff, grace, now, offset) {
+            for line in single_lines(c, only, &tariff, grace, now, offset, &common) {
                 lines.add(line);
             }
-            if services.payments().balance_enabled() {
-                let balance = balance_of(services, client).await?;
-                lines.add(ui::text(
-                    c,
-                    "menu.balance",
-                    &[("balance", Text(&text::money(balance)))],
-                ));
+            if balance_line {
+                lines.add(menu_text(c, "menu.balance", &[], &common));
             }
         }
         many => {
@@ -1286,7 +1343,7 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
                 let mark = text::status_mark(subscription, now);
                 let number = (index + 1).to_string();
                 lines.add(match subscription.mirror.expire_at {
-                    Some(at) => ui::text(
+                    Some(at) => menu_text(
                         c,
                         "menu.subscription",
                         &[
@@ -1296,8 +1353,9 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
                             ("status", Html(&status)),
                             ("date", Text(&text::date(at, offset))),
                         ],
+                        &common,
                     ),
-                    None => ui::text(
+                    None => menu_text(
                         c,
                         "menu.subscription_open",
                         &[
@@ -1306,16 +1364,21 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
                             ("tariff", Text(&tariff)),
                             ("status", Html(&status)),
                         ],
+                        &common,
                     ),
                 });
             }
         }
     }
-    lines.add(email_reminder_line(services, c, client).await?);
+    lines.add(email_reminder_line(services, c, client, &common).await?);
     let install = Install::load(services).await;
     let subscribed = !subscriptions.is_empty();
     let trial_left = !subscribed && install.trial && trial_available(services, client).await?;
-    let money = !install.balance && has_balance(services, client).await?;
+    let money = !install.balance
+        && match balance {
+            Some(balance) => balance.minor > 0,
+            None => has_balance(services, client).await?,
+        };
     let facts = install.menu(subscribed, trial_left, money);
     let present: Vec<(&str, Button)> = facts
         .keys()

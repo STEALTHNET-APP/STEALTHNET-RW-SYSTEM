@@ -133,6 +133,58 @@ async fn свои_тексты_кнопки_и_две_колонки_в_глав
 }
 
 #[tokio::test]
+async fn баланс_имя_и_бренд_подставляются_в_тексты_главного_меню() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    handle_update(&ctx, text_update(1, 640, "/start")).await;
+    assert!(last_text(&server).await.contains("Подписки пока нет."));
+    let client = client_of(&services, 640).await.unwrap();
+    let currency = services.settings().currency;
+    let mut conn = db.store.conn().await.unwrap();
+    conn.ledger()
+        .append(&sn_domain::ledger::NewLedgerEntry {
+            client_id: client.id,
+            wallet: sn_domain::ledger::Wallet::Main,
+            amount: sn_domain::money::Money::new(15_000, currency),
+            kind: sn_domain::ledger::LedgerKind::TopUp,
+            order_id: None,
+            payment_id: None,
+            admin_id: None,
+            comment: None,
+            idempotency_key: Some("test:menu-balance".into()),
+        })
+        .await
+        .unwrap();
+    drop(conn);
+    put_setting(
+        &services,
+        CONTENT_KEY,
+        serde_json::json!({
+            "texts": {
+                "menu.title": "<b>{brand}</b> · {balance}",
+                "menu.no_subscription": "{name}, на балансе {balance}. {brand} ждёт"
+            }
+        }),
+    )
+    .await;
+    handle_update(&ctx, text_update(2, 640, "/start")).await;
+    let text = last_text(&server).await;
+    let money = crate::text::money(sn_domain::money::Money::new(15_000, currency));
+    let brand = services.settings().brand_name.clone();
+    assert!(
+        text.starts_with(&format!("<b>{brand}</b> · {money}")),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("Алексей, на балансе {money}. {brand} ждёт")),
+        "{text}"
+    );
+    assert!(!text.contains('{'), "{text}");
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn картинка_уходит_файлом_один_раз_дальше_по_коду() {
     let Some((db, services, server, ctx)) = setup().await else {
         return;

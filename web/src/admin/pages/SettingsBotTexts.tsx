@@ -21,6 +21,7 @@ type Entry = {
   default: string;
   vars: Var[];
   optional: boolean;
+  twin?: string;
   text: string | null;
   button: ButtonOverride | null;
   default_en: string;
@@ -175,6 +176,16 @@ function unknownVar(value: string, vars: Var[]): string | null {
     }
   }
   return null;
+}
+
+function hiddenTwin(view: View, entry: Entry, buttons: Record<string, ButtonDraft>): string | null {
+  const other = entry.twin ? view.entries.find((item) => item.key === entry.twin) : undefined;
+  if (!other || !(buttons[other.key] ?? buttonDraft(other)).hidden) {
+    return null;
+  }
+  const text = buttons[other.key]?.text.trim() || other.default;
+  const section = view.sections.find((item) => item.key === other.section)?.title ?? other.section;
+  return `кнопка «${text}» в разделе «${section}»`;
 }
 
 function buttonDraft(entry: Entry): ButtonDraft {
@@ -625,6 +636,7 @@ export function SettingsBotTexts() {
                   key={entry.key}
                   entry={entry}
                   draft={buttons[entry.key] ?? buttonDraft(entry)}
+                  twin={hiddenTwin(view, entry, buttons)}
                   max={view.button_max}
                   brand={me.brand_name}
                   onChange={(draft) => {
@@ -802,14 +814,16 @@ function LabelRow({ entry, label, draft, max, brand, onChange, disabled }: Label
 type ButtonRowProps = {
   entry: Entry;
   draft: ButtonDraft;
+  twin: string | null;
   max: number;
   brand: string;
   onChange: (draft: ButtonDraft) => void;
   disabled: boolean;
 };
 
-function ButtonRow({ entry, draft, max, brand, onChange, disabled }: ButtonRowProps) {
+function ButtonRow({ entry, draft, twin, max, brand, onChange, disabled }: ButtonRowProps) {
   const id = `bt-${entry.key}`;
+  const locked = twin !== null && !draft.hidden;
   const problem = buttonProblem(entry, draft, max);
   const label = fill(draft.text.trim() || entry.default, entry.vars, brand, false);
   const custom = !draftIsPlain(entry, draft);
@@ -856,12 +870,18 @@ function ButtonRow({ entry, draft, max, brand, onChange, disabled }: ButtonRowPr
             ))}
           </span>
           {entry.optional ? (
-            <span className="bt-show">
-              <Switch on={!draft.hidden} onToggle={() => onChange({ ...draft, hidden: !draft.hidden })} label={`Показывать кнопку «${entry.label}»`} disabled={disabled} />
+            <span className="bt-show" data-locked={locked || undefined}>
+              <Switch
+                on={!draft.hidden}
+                onToggle={() => onChange({ ...draft, hidden: !draft.hidden })}
+                label={`Показывать кнопку «${entry.label}»`}
+                disabled={disabled || locked}
+              />
               <span>{draft.hidden ? 'Скрыта' : 'Показывается'}</span>
             </span>
           ) : null}
         </span>
+        {locked ? <span className="cap">Скрыть нельзя: уже скрыта {twin}. Одна из двух кнопок продления должна остаться.</span> : null}
         {entry.vars.length ? (
           <span className="cap">Можно: {entry.vars.map((v) => `{${v.name}} — ${v.hint}`).join(', ')}</span>
         ) : null}

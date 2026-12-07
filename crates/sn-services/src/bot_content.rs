@@ -200,6 +200,8 @@ pub struct EntryView {
     pub default: &'static str,
     pub vars: &'static [Var],
     pub optional: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub twin: Option<&'static str>,
     pub text: Option<String>,
     pub button: Option<ButtonOverride>,
     pub default_en: &'static str,
@@ -418,6 +420,7 @@ impl<'a> BotContentOps<'a> {
                     default: entry.default,
                     vars: entry.vars,
                     optional: entry.optional,
+                    twin: catalog::twin(entry.key),
                     text: match entry.kind {
                         EntryKind::Text => config.texts.get(entry.key).cloned(),
                         EntryKind::Button => None,
@@ -507,6 +510,8 @@ impl<'a> BotContentOps<'a> {
             }
             next.menu_columns = (columns == 2).then_some(2);
         }
+        catalog::check_hidden(&current, &next)
+            .map_err(|p| invalid("bot_content.invalid", p.message))?;
         if next == current {
             return self.content().await;
         }

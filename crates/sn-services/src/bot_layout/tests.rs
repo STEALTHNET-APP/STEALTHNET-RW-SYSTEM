@@ -251,13 +251,79 @@ async fn кнопку_можно_скрыть_и_вернуть_из_раскл�
     );
     let fixed = LayoutUpdate {
         layouts: BTreeMap::new(),
-        hidden: BTreeMap::from([("sub.btn.extend".to_string(), true)]),
+        hidden: BTreeMap::from([("common.btn.menu".to_string(), true)]),
         menu_mode: None,
         links: None,
         show: BTreeMap::new(),
     };
     assert_eq!(
         ops.update(&fixed, admin).await.unwrap_err().code(),
+        "bot_layout.invalid"
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn продлить_на_экране_подписки_скрывается_но_не_вместе_с_кнопкой_меню() {
+    let Some((db, services, admin)) = setup().await else {
+        return;
+    };
+    let ops = services.bot_layout();
+    let before = ops.view().await.unwrap();
+    let slot = |view: &LayoutView, screen_key: Screen, key: &str| {
+        screen(view, screen_key)
+            .slots
+            .iter()
+            .find(|s| s.key == key)
+            .cloned()
+            .unwrap()
+    };
+    let extend = slot(&before, Screen::Subscription, "sub.btn.extend");
+    assert!(extend.hideable);
+    assert!(!extend.hidden);
+    assert_eq!(extend.twin, Some("menu.btn.extend"));
+    assert_eq!(
+        slot(&before, Screen::Menu, "menu.btn.extend").twin,
+        Some("sub.btn.extend")
+    );
+    assert_eq!(slot(&before, Screen::Menu, "menu.btn.buy").twin, None);
+    let hide = |key: &str, value: bool| LayoutUpdate {
+        hidden: BTreeMap::from([(key.to_string(), value)]),
+        ..LayoutUpdate::default()
+    };
+    let view = ops
+        .update(&hide("sub.btn.extend", true), admin)
+        .await
+        .unwrap();
+    assert!(slot(&view, Screen::Subscription, "sub.btn.extend").hidden);
+    let content = &services.bot_content().content;
+    assert!(content.button("sub.btn.extend", &[]).is_none());
+    assert!(content.button("menu.btn.extend", &[]).is_some());
+    let (action, details) = last_audit(&services).await;
+    assert_eq!(action, "settings.bot_layout");
+    assert_eq!(details["hidden"], serde_json::json!(["sub.btn.extend"]));
+    let err = ops
+        .update(&hide("menu.btn.extend", true), admin)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "bot_layout.invalid");
+    assert_eq!(err.to_string(), catalog::TWINS_HIDDEN);
+    let both = LayoutUpdate {
+        hidden: BTreeMap::from([
+            ("menu.btn.extend".to_string(), true),
+            ("sub.btn.extend".to_string(), false),
+        ]),
+        ..LayoutUpdate::default()
+    };
+    ops.update(&both, admin).await.unwrap();
+    let content = &services.bot_content().content;
+    assert!(content.button("sub.btn.extend", &[]).is_some());
+    assert!(content.button("menu.btn.extend", &[]).is_none());
+    assert_eq!(
+        ops.update(&hide("sub.btn.extend", true), admin)
+            .await
+            .unwrap_err()
+            .code(),
         "bot_layout.invalid"
     );
     db.cleanup().await;
