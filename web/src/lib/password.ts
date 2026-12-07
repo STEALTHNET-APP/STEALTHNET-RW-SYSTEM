@@ -19,10 +19,13 @@ export function passwordFits(value: string): boolean {
   return size >= PASSWORD_MIN && size <= PASSWORD_MAX;
 }
 
-export function passwordHint(value: string): PasswordHint {
+export function passwordHint(value: string, current?: string): PasswordHint {
   const size = passwordSize(value);
   if (size > PASSWORD_MAX) {
     return { text: t('Максимум {count}', { count: chars(PASSWORD_MAX) }), bad: true };
+  }
+  if (current && value === current) {
+    return { text: t('Новый пароль совпадает с текущим'), bad: true };
   }
   return { text: t('Минимум {count}', { count: chars(PASSWORD_MIN) }), bad: size > 0 && size < PASSWORD_MIN };
 }

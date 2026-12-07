@@ -56,9 +56,17 @@ test('a too long password names the upper bound', () => {
   assert.deepEqual(plain(passwordHint('п'.repeat(257))), { text: 'Максимум 256 символов', bad: true });
 });
 
+test('the current password typed again as the new one is flagged', () => {
+  assert.deepEqual(plain(passwordHint('пароль-лены-1', 'пароль-лены-1')), { text: 'Новый пароль совпадает с текущим', bad: true });
+  assert.deepEqual(plain(passwordHint('пароль-лены-2', 'пароль-лены-1')), { text: 'Минимум 10 символов', bad: false });
+  assert.deepEqual(plain(passwordHint('пароль-лены-1', '')), { text: 'Минимум 10 символов', bad: false });
+  assert.deepEqual(plain(passwordHint('', '')), { text: 'Минимум 10 символов', bad: false });
+});
+
 test('the rule reads in English too', () => {
   inLang('en', () => {
     assert.deepEqual(plain(passwordHint('abc')), { text: 'At least 10 characters', bad: true });
     assert.deepEqual(plain(passwordHint('п'.repeat(300))), { text: 'At most 256 characters', bad: true });
+    assert.deepEqual(plain(passwordHint('пароль-лены-1', 'пароль-лены-1')), { text: 'The new password is the same as the current one', bad: true });
   });
 });

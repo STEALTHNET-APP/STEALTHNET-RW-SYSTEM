@@ -455,7 +455,7 @@ function PasswordCard() {
     return null;
   }
   const has = me.has_password === true;
-  const hint = passwordHint(fresh);
+  const hint = passwordHint(fresh, has ? current : undefined);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -507,7 +507,7 @@ function PasswordCard() {
           </p>
         ) : null}
         <span className="cb-btns">
-          <button type="submit" className="cb-main" disabled={busy || !passwordFits(fresh) || (has && !current)}>
+          <button type="submit" className="cb-main" disabled={busy || !passwordFits(fresh) || hint.bad || (has && !current)}>
             {busy ? t('Сохраняем…') : has ? t('Сменить пароль') : t('Задать пароль')}
           </button>
         </span>

@@ -1198,10 +1198,17 @@ impl<'a> Auth<'a> {
                 }
             }
             Some((stored, false)) => {
-                if !check_password(current.unwrap_or_default(), Some(stored)).await? {
+                let current = current.unwrap_or_default();
+                if !check_password(current, Some(stored)).await? {
                     return Err(ServiceError::rejected(
                         "auth.wrong_password",
                         "Текущий пароль не подошёл",
+                    ));
+                }
+                if current == password {
+                    return Err(ServiceError::rejected(
+                        "auth.same_password",
+                        "Новый пароль совпадает с текущим",
                     ));
                 }
             }

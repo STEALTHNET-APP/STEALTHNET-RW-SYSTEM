@@ -252,7 +252,7 @@ export function MiniPassword() {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ text: string; bad: boolean } | null>(null);
   const has = me.has_password === true;
-  const hint = passwordHint(fresh);
+  const hint = passwordHint(fresh, has ? current : undefined);
 
   const submit = async () => {
     if (busy) {
@@ -323,7 +323,7 @@ export function MiniPassword() {
               {result.text}
             </p>
           ) : null}
-          <button type="button" className="mn-main sm press" onClick={() => void submit()} disabled={busy || !passwordFits(fresh) || (has && !current)}>
+          <button type="button" className="mn-main sm press" onClick={() => void submit()} disabled={busy || !passwordFits(fresh) || hint.bad || (has && !current)}>
             {busy ? t('Сохраняем…') : has ? t('Сменить пароль') : t('Задать пароль')}
           </button>
         </>

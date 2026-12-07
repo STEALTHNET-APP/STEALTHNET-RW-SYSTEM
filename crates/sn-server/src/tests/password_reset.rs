@@ -217,3 +217,74 @@ async fn пароль_клиента_выдаёт_только_право_вхо
     assert_eq!(me["must_change_password"], false);
     h.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn новый_пароль_клиента_не_может_совпадать_с_текущим() {
+    let Some(h) = http().await else { return };
+    let (status, _, body) = h
+        .send(
+            Method::POST,
+            "/api/client/auth/email/register",
+            None,
+            Some(json!({ "email": "nina@example.com", "password": "пароль-нины-1" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let client = {
+        let mut conn = h.services().store().conn().await.unwrap();
+        conn.clients()
+            .find_by_identity(sn_domain::client::IdentityKind::Email, "nina@example.com")
+            .await
+            .unwrap()
+            .unwrap()
+            .id
+    };
+    let token = h.client_token(client).await;
+    let other = h.client_token(client).await;
+    let change = |current: &'static str, password: &'static str| {
+        let token = token.clone();
+        let h = &h;
+        async move {
+            h.send(
+                Method::POST,
+                "/api/client/security/password",
+                Some(&token),
+                Some(json!({ "current": current, "password": password })),
+            )
+            .await
+        }
+    };
+    let (status, _, body) = change("пароль-нины-1", "пароль-нины-1").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"]["code"], "auth.same_password");
+    let (status, _, body) = change("чужой-пароль-1", "чужой-пароль-1").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"]["code"], "auth.wrong_password");
+    let (status, me) = h.get("/api/client/me", &other).await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    let changed: i64 = {
+        let mut conn = h.services().store().conn().await.unwrap();
+        sqlx::query_scalar(
+            "SELECT count(*) FROM audit_log WHERE action = 'client.password_changed' AND entity_id = $1",
+        )
+        .bind(client.0)
+        .fetch_one(conn.conn())
+        .await
+        .unwrap()
+    };
+    assert_eq!(changed, 0);
+    let (status, _, body) = change("пароль-нины-1", "пароль-нины-2").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = h.get("/api/client/me", &other).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, body) = h
+        .send(
+            Method::POST,
+            "/api/client/auth/email/password",
+            None,
+            Some(json!({ "email": "nina@example.com", "password": "пароль-нины-2" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    h.db.cleanup().await;
+}

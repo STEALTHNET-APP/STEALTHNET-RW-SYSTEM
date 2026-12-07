@@ -42,6 +42,7 @@ export const CABINET2: Record<string, string> = {
   'Новый пароль': 'New password',
   'Минимум {count}': 'At least {count}',
   'Максимум {count}': 'At most {count}',
+  'Новый пароль совпадает с текущим': 'The new password is the same as the current one',
   'Задайте свой пароль': 'Set your own password',
   'Вы вошли с паролем от администратора. Он одноразовый: придумайте свой пароль, чтобы открыть кабинет.': 'You signed in with a password from an administrator. It works only once: choose your own password to open your account.',
   'Сохранить пароль': 'Save password',
