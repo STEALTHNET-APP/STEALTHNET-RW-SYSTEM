@@ -298,6 +298,7 @@ function ClientDesktop() {
       : 'подключений ещё не было'
     : '';
   const subline = [
+    `№${card.client.id}`,
     tg?.meta?.username ? `@${tg.meta.username}` : null,
     tg ? `Telegram ${tg.value}` : email ? email.value : null,
     sinceText(card.client.created_at),

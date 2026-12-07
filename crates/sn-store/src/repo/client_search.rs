@@ -88,6 +88,16 @@ fn needle(raw: &str) -> Option<Needle> {
     if let Ok(uuid) = Uuid::parse_str(&query) {
         return Some(Needle::Uuid(uuid));
     }
+    if let Some(number) = query.strip_prefix('№').map(str::trim)
+        && !number.is_empty()
+        && number.bytes().all(|b| b.is_ascii_digit())
+        && let Ok(id) = number.parse::<i64>()
+    {
+        return Some(Needle::Number {
+            id,
+            telegram: id.to_string(),
+        });
+    }
     if query.bytes().all(|b| b.is_ascii_digit())
         && let Ok(id) = query.parse::<i64>()
     {
@@ -394,6 +404,20 @@ mod tests {
             Some(Needle::Username("morozov_a".into()))
         );
         assert_eq!(needle("@"), None);
+        assert_eq!(
+            needle("№34"),
+            Some(Needle::Number {
+                id: 34,
+                telegram: "34".into()
+            })
+        );
+        assert_eq!(
+            needle(" № 7 "),
+            Some(Needle::Number {
+                id: 7,
+                telegram: "7".into()
+            })
+        );
         assert_eq!(needle("   "), None);
         assert_eq!(
             needle("5093118422"),

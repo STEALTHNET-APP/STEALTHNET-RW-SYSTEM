@@ -537,6 +537,84 @@ pub fn size_text(bytes: u64) -> String {
     }
 }
 
+async fn count_of(
+    conn: &mut PgConnection,
+    sql: &str,
+    now: Option<DateTime<Utc>>,
+) -> ServiceResult<u64> {
+    let query = sqlx::query_scalar::<_, i64>(sql);
+    let query = match now {
+        Some(now) => query.bind(now),
+        None => query,
+    };
+    Ok(query.fetch_one(&mut *conn).await?.max(0) as u64)
+}
+
+async fn live_counts(
+    conn: &mut PgConnection,
+    schema: &dump::Schema,
+    tables: &[format::TableEntry],
+    now: DateTime<Utc>,
+) -> ServiceResult<Counts> {
+    let rows_of = |name: &str| {
+        tables
+            .iter()
+            .find(|t| t.name == name)
+            .map(|t| t.rows)
+            .unwrap_or(0)
+    };
+    let has = |table: &str, columns: &[&str]| {
+        schema
+            .table(table)
+            .is_some_and(|t| columns.iter().all(|c| t.columns.iter().any(|x| x == c)))
+    };
+    let clients_table = dump::qualified(&schema.name, "clients");
+    let clients = if has("clients", &["deleted_at"]) {
+        let sql = format!("SELECT count(*) FROM {clients_table} WHERE deleted_at IS NULL");
+        count_of(conn, &sql, None).await?
+    } else {
+        rows_of("clients")
+    };
+    let live = if has("clients", &["id", "deleted_at"])
+        && has(
+            "subscriptions",
+            &[
+                "client_id",
+                "status",
+                "expire_at",
+                "ended_at",
+                "remna_missing_at",
+            ],
+        ) {
+        let sql = format!(
+            "SELECT count(*) FROM {} s JOIN {clients_table} c ON c.id = s.client_id \
+             WHERE c.deleted_at IS NULL AND s.ended_at IS NULL AND s.remna_missing_at IS NULL \
+             AND {} IN ('active', 'limited')",
+            dump::qualified(&schema.name, "subscriptions"),
+            sn_store::effective_status("s", "$1")
+        );
+        Some(count_of(conn, &sql, Some(now)).await?)
+    } else {
+        None
+    };
+    let payments = if has("payments", &["status", "provider"]) {
+        let sql = format!(
+            "SELECT count(*) FROM {} WHERE status IN {} AND provider <> 'balance'",
+            dump::qualified(&schema.name, "payments"),
+            sn_store::PAID_LIKE
+        );
+        count_of(conn, &sql, None).await?
+    } else {
+        rows_of("payments")
+    };
+    Ok(Counts {
+        clients,
+        subscriptions: live.unwrap_or_else(|| rows_of("subscriptions")),
+        active_subscriptions: live,
+        payments,
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RunRow {
     id: i64,
@@ -1707,34 +1785,14 @@ impl<'a> BackupOps<'a> {
         .await?;
         let tables = dump::table_entries(&mut conn, &schema).await?;
         let sequences = dump::sequence_entries(&mut conn, &schema).await?;
-        let rows_of = |name: &str| {
-            tables
-                .iter()
-                .find(|t| t.name == name)
-                .map(|t| t.rows)
-                .unwrap_or(0)
-        };
-        let active: Option<u64> = if schema
-            .table("subscriptions")
-            .is_some_and(|t| t.columns.iter().any(|c| c == "ended_at"))
-        {
-            let n: i64 = sqlx::query_scalar(&format!(
-                "SELECT count(*) FROM {} WHERE ended_at IS NULL",
-                dump::qualified(&schema_name, "subscriptions")
-            ))
-            .fetch_one(&mut conn)
-            .await?;
-            Some(n.max(0) as u64)
-        } else {
-            None
-        };
+        let created_at = self.services.now();
+        let counts = live_counts(&mut conn, &schema, &tables, created_at).await?;
         let postgres: Option<String> = sqlx::query_scalar("SHOW server_version")
             .fetch_one(&mut conn)
             .await
             .ok()
             .and_then(|v: String| v.split_whitespace().next().map(str::to_string));
         let remna_raw = Self::remna_lines(&mut conn, &schema, users.as_ref(), &mut remna).await?;
-        let created_at = self.services.now();
         let settings = self.services.settings();
         let manifest = Manifest {
             format: format::FORMAT.into(),
@@ -1746,12 +1804,7 @@ impl<'a> BackupOps<'a> {
             brand: Some(settings.brand_name.clone()),
             public_url: settings.public_url.clone(),
             migrations,
-            counts: Counts {
-                clients: rows_of("clients"),
-                subscriptions: rows_of("subscriptions"),
-                active_subscriptions: active,
-                payments: rows_of("payments"),
-            },
+            counts,
             tables,
             sequences,
             secret_key: KeyInfo {

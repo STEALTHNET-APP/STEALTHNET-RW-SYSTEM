@@ -353,7 +353,7 @@ export function ClientPhone() {
   const reset = sub && limitBytes ? nextReset(sub, tariff) : '';
   const url = details?.subscription_url ?? null;
   const limit = mirror?.hwid_limit ?? null;
-  const subline = (tg ? [tg.meta?.username ? `@${tg.meta.username}` : null, tg.value] : [email?.value ?? null, ...oauthLogins(card).map((l) => `вход через ${l.title}`)]).filter(Boolean).join(' · ');
+  const subline = [`№${card.client.id}`, ...(tg ? [tg.meta?.username ? `@${tg.meta.username}` : null, tg.value] : [email?.value ?? null, ...oauthLogins(card).map((l) => `вход через ${l.title}`)])].filter(Boolean).join(' · ');
   const seen = sub
     ? mirror?.online_at
       ? { text: `В сети ${seenText(mirror.online_at)}${details?.last_node ? ` через ${details.last_node}` : ''}`, warn: false }

@@ -950,3 +950,69 @@ async fn без_папки_для_копий_панель_объясняет_ч�
     assert!(err.to_string().contains("sudo stealthnet update"), "{err}");
     env.cleanup().await;
 }
+
+#[tokio::test]
+async fn в_копии_считаются_живые_клиенты_действующие_подписки_и_оплаченные_счета() {
+    let Some(env) = env().await else { return };
+    seed(&env).await;
+    exec(
+        &env.store,
+        "INSERT INTO clients (registration_source, deleted_at) VALUES ('bot', now()), ('web', now());\
+         INSERT INTO subscriptions (client_id, kind, status, expire_at) \
+           SELECT id, 'paid', 'active', now() + interval '10 days' FROM clients WHERE deleted_at IS NOT NULL;\
+         INSERT INTO subscriptions (client_id, kind, status, expire_at, ended_at, remna_missing_at) VALUES \
+           (3, 'trial', 'limited', now() + interval '2 days', NULL, NULL), \
+           (3, 'paid', 'expired', now() - interval '1 day', NULL, NULL), \
+           (3, 'paid', NULL, now() - interval '1 hour', NULL, NULL), \
+           (3, 'paid', NULL, now() + interval '1 hour', NULL, NULL), \
+           (3, 'paid', 'disabled', now() + interval '5 days', NULL, NULL), \
+           (3, 'paid', 'active', now() + interval '3 days', now(), NULL), \
+           (3, 'paid', 'active', now() + interval '3 days', NULL, now());\
+         INSERT INTO orders (client_id, kind, status, intent, quote, currency, total_minor) \
+           SELECT 3, 'new', 'pending', '{}'::jsonb, '{}'::jsonb, 'USD', 199 FROM generate_series(1, 6);\
+         INSERT INTO payments (order_id, client_id, provider, amount_minor, currency, status) \
+           SELECT o.id, 3, CASE WHEN n = 6 THEN 'balance' ELSE 'cryptopay' END, 199, 'USD', \
+             (ARRAY['pending', 'canceled', 'failed', 'refunded', 'partially_refunded', 'paid'])[n::int] \
+           FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM orders WHERE client_id = 3) o;",
+    )
+    .await;
+    let made = env.ops().make_now(RunKind::Manual, None).await.unwrap();
+    let counts = made.manifest.counts;
+    assert_eq!(counts.clients, 3);
+    assert_eq!(counts.subscriptions, 4);
+    assert_eq!(counts.active_subscriptions, Some(4));
+    assert_eq!(counts.payments, 4);
+    let rows = |name: &str| {
+        made.manifest
+            .tables
+            .iter()
+            .find(|t| t.name == name)
+            .map(|t| t.rows)
+    };
+    assert_eq!(rows("clients"), Some(5));
+    assert_eq!(rows("subscriptions"), Some(11));
+    assert_eq!(rows("payments"), Some(8));
+    let caption = env.ops().caption(&made, 0, 1);
+    assert!(
+        caption.contains("3 клиента, 4 подписки, 4 оплаты"),
+        "{caption}"
+    );
+    let copies = env.ops().copies().await.unwrap();
+    assert_eq!(copies[0].counts, Some(counts));
+    let preview = env
+        .ops()
+        .preview(
+            &Source::File {
+                name: made.name.clone(),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(preview.counts, counts);
+    assert_eq!(
+        preview.rows,
+        made.manifest.tables.iter().map(|t| t.rows).sum::<u64>()
+    );
+    env.cleanup().await;
+}

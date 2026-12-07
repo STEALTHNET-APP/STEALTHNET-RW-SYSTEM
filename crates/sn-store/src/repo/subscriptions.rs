@@ -92,9 +92,9 @@ pub struct EndedSubscription {
 
 pub const REVENUE_DAYS: i64 = 14;
 
-pub(crate) const PAID_LIKE: &str = "('paid', 'partially_refunded', 'refunded')";
+pub const PAID_LIKE: &str = "('paid', 'partially_refunded', 'refunded')";
 
-pub(crate) fn effective_status(alias: &str, now: &str) -> String {
+pub fn effective_status(alias: &str, now: &str) -> String {
     format!(
         "COALESCE({alias}.status, CASE WHEN {alias}.expire_at IS NULL THEN NULL \
          WHEN {alias}.expire_at <= {now} THEN 'expired' ELSE 'active' END)"
