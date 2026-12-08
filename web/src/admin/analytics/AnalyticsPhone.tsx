@@ -2,21 +2,21 @@ import { useState } from 'react';
 import { Icon } from '../../lib/icons';
 import { NoAccess } from '../promo/Promo';
 import { PhoneHeader } from '../phone';
-import { Chips, CompareSelect, CustomDates, FilterFields, Off, PREPARING, PeriodSelect, comparison, rowChange, type Page } from './Analytics';
+import { Chips, CompareSelect, CustomDates, FilterFields, NO_ACCESS, Off, PREPARING, PeriodSelect, comparison, rowChange, type Page } from './Analytics';
 import { downloadRows, metricRows } from './csv';
 import { MetricDetail } from './detail';
 import { ListDrawer } from './ListDrawer';
-import { format, metricList, periodText, TABS } from './model';
+import { format, metricList, periodText, TABS, usesFilters } from './model';
 import '../home/phone.css';
 import './analytics.css';
 
 export function AnalyticsPhone({ page }: { page: Page }) {
-  const { tab, setTab, data, metric, select } = page;
+  const { tab, setTab, tabs, data, metric, select } = page;
   const [detail, setDetail] = useState(false);
   const [filters, setFilters] = useState(false);
   const report = data.report;
   if (!data.allowed) {
-    return <NoAccess title="Аналитика" text="Раздел доступен администраторам с правом «Деньги»." />;
+    return <NoAccess title="Аналитика" text={NO_ACCESS} />;
   }
   if (detail && metric && report) {
     const sentence = comparison(metric, report);
@@ -69,14 +69,16 @@ export function AnalyticsPhone({ page }: { page: Page }) {
           <div className="axp-tools">
             <PeriodSelect page={page} phone />
             <CompareSelect page={page} phone />
-            <button type="button" className="axp-filter" aria-label="Фильтры" aria-expanded={filters} onClick={() => setFilters(true)}>
-              <Icon name="sliders" size={18} stroke={2} />
-            </button>
+            {usesFilters(tab) ? (
+              <button type="button" className="axp-filter" aria-label="Фильтры" aria-expanded={filters} onClick={() => setFilters(true)}>
+                <Icon name="sliders" size={18} stroke={2} />
+              </button>
+            ) : null}
           </div>
           <CustomDates page={page} />
           <Chips page={page} />
           <div className="anp-tabs">
-            {TABS.map(([key, label]) => (
+            {tabs.map(([key, label]) => (
               <button key={key} type="button" className={tab === key ? 'on' : undefined} onClick={() => setTab(key)}>
                 {label}
               </button>

@@ -499,3 +499,163 @@ fn отладочный_вывод_не_раскрывает_пароль() {
         assert!(!text.contains("VerySecret1"), "{text}");
     }
 }
+
+#[tokio::test]
+async fn проверка_ноды_через_прокси_и_напрямую() {
+    let up = upstream().await;
+    let socks = serve("socks", Some((USER, SECRET)), Answer::Tunnel, up).await;
+    let proxy = socks.url("socks5h", Some((USER, SECRET)));
+    alive(&proxy, REACH_TIMEOUT).await.unwrap();
+    reach(
+        Some(&proxy),
+        "nl-1.example.test",
+        443,
+        Some("www.example.test"),
+        REACH_TIMEOUT,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        socks.seen(),
+        vec![Seen {
+            target: "nl-1.example.test:443".into(),
+            credentials: Some((USER.into(), SECRET.into())),
+        }]
+    );
+
+    let http = serve("http", Some((USER, SECRET)), Answer::Tunnel, up).await;
+    let proxy = http.url("http", Some((USER, SECRET)));
+    alive(&proxy, REACH_TIMEOUT).await.unwrap();
+    reach(Some(&proxy), "203.0.113.7", 8443, None, REACH_TIMEOUT)
+        .await
+        .unwrap();
+    assert_eq!(
+        http.seen(),
+        vec![Seen {
+            target: "203.0.113.7:8443".into(),
+            credentials: Some((USER.into(), SECRET.into())),
+        }]
+    );
+
+    reach(None, "127.0.0.1", up, Some("localhost"), REACH_TIMEOUT)
+        .await
+        .unwrap();
+    reach(None, "127.0.0.1", up, None, REACH_TIMEOUT)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn отказы_проверки_разделены_по_этапам() {
+    let up = upstream().await;
+    let closed = closed_port().await;
+    let dead = Proxy::new(
+        ProxyServer::parse(&format!("socks5h://127.0.0.1:{closed}")).unwrap(),
+        None,
+        None,
+    )
+    .unwrap();
+    let refusal = alive(&dead, REACH_TIMEOUT).await.unwrap_err();
+    assert_eq!(refusal.stage, Stage::Proxy);
+    assert!(!refusal.blames_target());
+    let refusal = reach(Some(&dead), "nl-1.example.test", 443, None, REACH_TIMEOUT)
+        .await
+        .unwrap_err();
+    assert_eq!(refusal.stage, Stage::Proxy);
+
+    let socks = serve("socks", Some((USER, SECRET)), Answer::Tunnel, up).await;
+    let http = serve("http", Some((USER, SECRET)), Answer::Tunnel, up).await;
+    let refusing_socks = serve("socks", None, Answer::Refuse, up).await;
+    let refusing_http = serve("http", None, Answer::Refuse, up).await;
+    let https = Proxy::new(
+        ProxyServer::parse(&format!("https://127.0.0.1:{}", http.port)).unwrap(),
+        None,
+        None,
+    )
+    .unwrap();
+    let cases = [
+        (socks.url("socks5h", Some((USER, "wrong"))), Stage::Proxy),
+        (socks.url("socks5h", None), Stage::Proxy),
+        (http.url("http", Some((USER, "wrong"))), Stage::Proxy),
+        (https, Stage::Proxy),
+        (refusing_socks.url("socks5h", None), Stage::Connect),
+        (refusing_http.url("http", None), Stage::Connect),
+    ];
+    for (proxy, stage) in cases {
+        let refusal = reach(Some(&proxy), "nl-1.example.test", 443, None, REACH_TIMEOUT)
+            .await
+            .unwrap_err();
+        assert_eq!(refusal.stage, stage, "{proxy} → {}", refusal.text);
+        assert_eq!(refusal.blames_target(), stage != Stage::Proxy);
+        assert!(!refusal.text.contains("p@ss"), "{}", refusal.text);
+    }
+
+    let refusal = reach(None, "127.0.0.1", closed, None, REACH_TIMEOUT)
+        .await
+        .unwrap_err();
+    assert_eq!(refusal.stage, Stage::Connect);
+    assert!(refusal.text.contains("закрыт"), "{}", refusal.text);
+
+    let rude = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = rude.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((tcp, _)) = rude.accept().await {
+            drop(tcp);
+        }
+    });
+    let refusal = reach(
+        None,
+        "127.0.0.1",
+        port,
+        Some("www.example.test"),
+        REACH_TIMEOUT,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refusal.stage, Stage::Tls);
+    assert!(
+        refusal.text.contains("www.example.test"),
+        "{}",
+        refusal.text
+    );
+}
+
+#[tokio::test]
+async fn зависший_прокси_не_винит_ноду() {
+    let mute = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = mute.local_addr().unwrap().port();
+    let held = Arc::new(Mutex::new(Vec::new()));
+    let keep = held.clone();
+    tokio::spawn(async move {
+        while let Ok((tcp, _)) = mute.accept().await {
+            keep.lock().unwrap().push(tcp);
+        }
+    });
+    let limit = Duration::from_millis(300);
+    let at = |scheme: &str| {
+        Proxy::new(
+            ProxyServer::parse(&format!("{scheme}://127.0.0.1:{port}")).unwrap(),
+            None,
+            None,
+        )
+        .unwrap()
+    };
+    for scheme in ["socks5h", "http"] {
+        let refusal = alive(&at(scheme), limit).await.unwrap_err();
+        assert_eq!(refusal.stage, Stage::Proxy, "{scheme}");
+    }
+    let refusal = reach(Some(&at("socks5h")), "nl-1.example.test", 443, None, limit)
+        .await
+        .unwrap_err();
+    assert_eq!(refusal.stage, Stage::Proxy);
+    let refusal = reach(Some(&at("http")), "nl-1.example.test", 443, None, limit)
+        .await
+        .unwrap_err();
+    assert_eq!(refusal.stage, Stage::Connect);
+    assert!(refusal.text.contains("не ответил"), "{}", refusal.text);
+    let refusal = reach(None, "127.0.0.1", port, Some("www.example.test"), limit)
+        .await
+        .unwrap_err();
+    assert_eq!(refusal.stage, Stage::Tls);
+    assert!(!held.lock().unwrap().is_empty());
+}

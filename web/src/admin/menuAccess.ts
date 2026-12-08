@@ -1,7 +1,7 @@
 import type { Permission } from '../lib/types';
 
-const MODULE_NEED: Record<string, Permission> = {
-  analytics: 'money',
+const MODULE_NEED: Record<string, Permission | Permission[]> = {
+  analytics: ['money', 'infrastructure'],
   referral: 'money',
   broadcast: 'broadcast',
   promo: 'promo',
@@ -19,7 +19,10 @@ const INSIDE: Array<{ module: string; label: string; icon: string; host: string 
 
 export function menuAllowed(module: string, can: (permission: Permission) => boolean): boolean {
   const need = MODULE_NEED[module];
-  return !need || can(need);
+  if (!need) {
+    return true;
+  }
+  return Array.isArray(need) ? need.some((permission) => can(permission)) : can(need);
 }
 
 export function ownPages(

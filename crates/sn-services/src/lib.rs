@@ -50,6 +50,7 @@ pub mod mail_letters;
 pub mod maintenance;
 pub mod miniapp;
 pub mod multi_bots;
+pub mod node_reach;
 pub mod node_watch;
 pub mod oauth;
 pub mod own_css;

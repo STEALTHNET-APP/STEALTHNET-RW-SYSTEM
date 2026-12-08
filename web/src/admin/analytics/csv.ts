@@ -47,19 +47,21 @@ export function metricRows(metric: Metric, report: TabReport): Cell[][] {
       }
       break;
     case 'table': {
-      const line = (label: string, cells: Array<number | null>): Cell[] => [
+      const subs = d.rows.some((r) => r.sub || r.children?.some((ch) => ch.sub));
+      const line = (label: string, sub: string | undefined, cells: Array<number | null>): Cell[] => [
         label,
+        ...(subs ? [sub ?? ''] : []),
         ...d.columns.flatMap((col, i) => {
           const v = plain(cells[i] ?? null, col.unit, c);
           return col.share_of === undefined ? [v] : [v, shareOf(cells, col, i) ?? ''];
         }),
       ];
       out.push([]);
-      out.push(['', ...d.columns.flatMap((col) => (col.share_of === undefined ? [col.title] : [col.title, `${col.title}, доля`]))]);
+      out.push(['', ...(subs ? [''] : []), ...d.columns.flatMap((col) => (col.share_of === undefined ? [col.title] : [col.title, `${col.title}, доля`]))]);
       for (const r of d.rows) {
-        out.push(line(r.label, r.cells));
+        out.push(line(r.label, r.sub, r.cells));
         for (const ch of r.children ?? []) {
-          out.push(line(`  ${ch.label}`, ch.cells));
+          out.push(line(`  ${ch.label}`, ch.sub, ch.cells));
         }
       }
       break;

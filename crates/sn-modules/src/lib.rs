@@ -9,8 +9,9 @@ pub mod sender;
 
 pub use context::{
     BalanceChange, CoreApi, GrantCurrent, GrantPreview, GrantRefusal, GrantSpec, GrantTarget,
-    GrantedOrder, HostingPayment, Lifted, MethodTitle, ModuleContext, NodeOnline, NodeTraffic,
-    Notification, PaymentTitle, Restricted, SubscriptionGrant, TrafficReading, TrafficRestriction,
+    GrantedOrder, HostingPayment, Lifted, MethodTitle, ModuleContext, NodeDaily, NodeOnline,
+    NodeTraffic, Notification, PaymentTitle, ReachNode, ReachTarget, Restricted, SubscriptionGrant,
+    TrafficReading, TrafficRestriction,
 };
 pub use error::ModuleError;
 pub use module::{BotEntry, ItemHook, Module, ModuleConfig, QuoteHook, QuoteOrigin, ScheduledTask};

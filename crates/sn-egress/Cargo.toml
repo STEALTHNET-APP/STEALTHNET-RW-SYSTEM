@@ -7,15 +7,15 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 tokio.workspace = true
+tokio-rustls.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
-base64.workspace = true
-tokio-rustls.workspace = true
 
 [lints]
 workspace = true

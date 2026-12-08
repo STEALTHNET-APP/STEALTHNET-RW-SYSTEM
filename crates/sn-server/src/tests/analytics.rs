@@ -204,6 +204,7 @@ async fn аналитика_видна_с_правом_деньги_и_назы�
         "sources",
         "tariffs",
         "economy",
+        "infra",
         "support",
     ] {
         let body = ready_tab(&h, &format!("/api/admin/m/analytics/tab/{tab}"), &owner).await;
@@ -220,6 +221,82 @@ async fn аналитика_видна_с_правом_деньги_и_назы�
     let (status, body) = h.get("/api/admin/m/analytics/tab/nope", &owner).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["error"]["code"], "analytics.tab");
+    h.db.cleanup().await;
+}
+
+async fn custom_admin(
+    h: &Http,
+    owner: &str,
+    email: &str,
+    permissions: serde_json::Value,
+) -> String {
+    let token = h.admin(email, AdminRole::Custom).await;
+    let (status, me) = h.get("/api/admin/me", &token).await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    let id = me["admin"]["admin_id"].as_i64().unwrap();
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            &format!("/api/admin/admins/{id}/access"),
+            owner,
+            json!({ "permissions": permissions }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    token
+}
+
+async fn menu(h: &Http, token: &str) -> Vec<String> {
+    let (status, me) = h.get("/api/admin/me", token).await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    me["menu"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["module"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn вкладка_инфраструктура_открывается_правом_инфраструктура() {
+    let Some(h) = with_modules().await else {
+        return;
+    };
+    let owner = h.owner().await;
+    let (status, body) = h
+        .write(
+            Method::PATCH,
+            "/api/admin/modules/analytics",
+            &owner,
+            json!({ "enabled": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let infra = custom_admin(&h, &owner, "infra@example.com", json!(["infrastructure"])).await;
+    let money = custom_admin(&h, &owner, "money@example.com", json!(["money"])).await;
+    let support = h.admin("support@example.com", AdminRole::Support).await;
+
+    let (status, body) = h.get("/api/admin/m/analytics/tab/infra", &infra).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["preparing"], false, "{body}");
+    assert_eq!(metric(&body, "uptime")["unit"], "percent");
+    assert_eq!(metric(&body, "reach")["note"], "модуль выключен");
+    for path in [
+        "/api/admin/m/analytics/tab/money",
+        "/api/admin/m/analytics/tab/economy",
+        "/api/admin/m/analytics/options",
+    ] {
+        let (status, body) = h.get(path, &infra).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+    }
+    let (status, body) = h.get("/api/admin/m/analytics/tab/infra", &money).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = h.get("/api/admin/m/analytics/tab/infra", &support).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    assert!(menu(&h, &infra).await.contains(&"analytics".to_string()));
+    assert!(menu(&h, &money).await.contains(&"analytics".to_string()));
+    assert!(!menu(&h, &support).await.contains(&"analytics".to_string()));
     h.db.cleanup().await;
 }
 

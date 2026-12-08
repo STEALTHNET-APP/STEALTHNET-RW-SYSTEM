@@ -171,6 +171,28 @@ pub struct NodeOnline {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReachTarget {
+    pub port: u16,
+    pub sni: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReachNode {
+    pub uuid: Uuid,
+    pub name: String,
+    pub address: String,
+    pub serving: bool,
+    pub targets: Vec<ReachTarget>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NodeDaily {
+    pub uuid: Uuid,
+    pub name: String,
+    pub days: Vec<(chrono::NaiveDate, i64)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct NodeTraffic {
     pub name: String,
     pub bytes: i64,
@@ -323,6 +345,18 @@ pub trait CoreApi: Send + Sync {
     }
 
     async fn hosting_payments(&self) -> Result<Vec<HostingPayment>, ModuleError> {
+        Ok(Vec::new())
+    }
+
+    async fn nodes_daily(
+        &self,
+        _from: chrono::NaiveDate,
+        _to: chrono::NaiveDate,
+    ) -> Result<Vec<NodeDaily>, ModuleError> {
+        Ok(Vec::new())
+    }
+
+    async fn reach_nodes(&self) -> Result<Vec<ReachNode>, ModuleError> {
         Ok(Vec::new())
     }
 

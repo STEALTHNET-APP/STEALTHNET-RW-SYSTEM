@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router';
 import { Icon } from '../../lib/icons';
 import { usePhone } from '../../lib/media';
 import { NoAccess } from '../promo/Promo';
+import { useSession } from '../session';
 import { AnalyticsPhone } from './AnalyticsPhone';
 import { downloadRows, metricRows, tabRows } from './csv';
 import { MetricDetail } from './detail';
@@ -23,6 +24,9 @@ import {
   useSelected,
   useTab,
   metricList,
+  openTabs,
+  startTab,
+  usesFilters,
   type Compare,
   type FilterKey,
   type Metric,
@@ -37,6 +41,7 @@ import './analytics.css';
 export type Page = {
   tab: string;
   setTab: (tab: string) => void;
+  tabs: Array<[string, string]>;
   q: Query;
   setQ: (next: Partial<Query>) => void;
   data: Tab;
@@ -47,11 +52,14 @@ export type Page = {
   open: (o: Opened | null) => void;
 };
 
+export const NO_ACCESS = 'Раздел доступен администраторам с правом «Деньги» или «Инфраструктура».';
+
 export function Analytics() {
   const phone = usePhone();
+  const { can } = useSession();
   const [params] = useSearchParams();
-  const wanted = params.get('tab');
-  const [tab, setTab] = useState(TABS.some((t) => t[0] === wanted) ? (wanted as string) : 'money');
+  const tabs = openTabs(can);
+  const [tab, setTab] = useState(() => startTab(params.get('tab'), can));
   const [q, setQ, syncToday] = useQueryState(params.get('source') ? { source: params.get('source') as string } : {}, presetFromParam(params.get('period')) ?? 'month');
   const data = useTab(tab, q);
   const panelToday = data.report?.range.today;
@@ -60,10 +68,10 @@ export function Analytics() {
       syncToday(panelToday);
     }
   }, [panelToday, syncToday]);
-  const options = useOptions(data.allowed && !data.off);
+  const options = useOptions(data.allowed && !data.off && can('money'));
   const [metric, select] = useSelected(data.report);
   const [opened, open] = useState<Opened | null>(null);
-  const page: Page = { tab, setTab, q, setQ, data, options, metric, select, opened, open };
+  const page: Page = { tab, setTab, tabs, q, setQ, data, options, metric, select, opened, open };
   return phone ? <AnalyticsPhone page={page} /> : <AnalyticsDesk page={page} />;
 }
 
@@ -161,7 +169,7 @@ export function FilterFields({ page, wide }: { page: Page; wide?: boolean }) {
 export function Chips({ page }: { page: Page }) {
   const { q, setQ, options } = page;
   const active = (Object.entries(q.filters) as Array<[FilterKey, string | undefined]>).filter(([, v]) => v);
-  if (!active.length) {
+  if (!active.length || !usesFilters(page.tab)) {
     return null;
   }
   return (
@@ -296,10 +304,10 @@ export function rowChange(m: Metric): string | null {
 }
 
 function AnalyticsDesk({ page }: { page: Page }) {
-  const { tab, setTab, data, metric, select } = page;
+  const { tab, setTab, tabs, data, metric, select } = page;
   const report = data.report;
   if (!data.allowed) {
-    return <NoAccess title="Аналитика" text="Раздел доступен администраторам с правом «Деньги»." />;
+    return <NoAccess title="Аналитика" text={NO_ACCESS} />;
   }
   return (
     <div className="an">
@@ -309,7 +317,7 @@ function AnalyticsDesk({ page }: { page: Page }) {
           <div className="an-tools">
             <PeriodSelect page={page} />
             <CompareSelect page={page} />
-            <FiltersButton page={page} />
+            {usesFilters(tab) ? <FiltersButton page={page} /> : null}
             <CsvButton page={page} />
           </div>
         )}
@@ -321,7 +329,7 @@ function AnalyticsDesk({ page }: { page: Page }) {
           <CustomDates page={page} />
           <Chips page={page} />
           <nav className="an-tabs" aria-label="Разделы аналитики">
-            {TABS.map(([key, label]) => (
+            {tabs.map(([key, label]) => (
               <button key={key} type="button" className={tab === key ? 'an-tab on' : 'an-tab'} aria-current={tab === key ? 'page' : undefined} onClick={() => setTab(key)}>
                 {label}
               </button>

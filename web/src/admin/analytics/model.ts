@@ -4,8 +4,10 @@ import { count, groupDigits, money, NBSP, traffic } from '../../lib/format';
 import type { Currency } from '../../lib/types';
 import { useSession } from '../session';
 import { localToday, periodText, presetDates, rollingPreset, type Preset } from './period';
+import { tabNeed, usesFilters } from './tabs';
 
 export { axisLabel, dayText, localToday, monthTitle, periodText, PRESETS, presetDates, presetFromParam, type Preset } from './period';
+export { INFRA_TAB, openTabs, startTab, TABS, tabNeed, usesFilters } from './tabs';
 
 export type Unit = 'money' | 'stars' | 'count' | 'percent' | 'seconds' | 'bytes' | 'days';
 export type Step = 'day' | 'week' | 'month';
@@ -64,17 +66,6 @@ export type Devices = { count: number | null; limit: number | null };
 
 export type ListItem = { client_id: number; name: string; what: string; amount?: number; stars: boolean; at?: string; devices?: Devices };
 export type ListPage = { kind: 'payments' | 'clients'; total: number; page: number; more: boolean; items: ListItem[] };
-
-export const TABS: Array<[string, string]> = [
-  ['money', 'Деньги'],
-  ['clients', 'Клиенты'],
-  ['retention', 'Удержание'],
-  ['payments', 'Платёжки'],
-  ['sources', 'Источники'],
-  ['tariffs', 'Тарифы'],
-  ['economy', 'Экономика'],
-  ['support', 'Поддержка'],
-];
 
 export type FilterKey = 'tariff' | 'category' | 'channel' | 'source' | 'provider' | 'method';
 export type Filters = Partial<Record<FilterKey, string>>;
@@ -273,13 +264,13 @@ export type Tab = {
 
 export function useTab(tab: string, q: Query): Tab {
   const { can } = useSession();
-  const allowed = can('money');
+  const allowed = can(tabNeed(tab));
   const [report, setReport] = useState<TabReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [off, setOff] = useState(false);
   const [round, setRound] = useState(0);
-  const key = `${tab}?${queryString(q)}`;
+  const key = `${tab}?${queryString(usesFilters(tab) ? q : { ...q, filters: {} })}`;
   useEffect(() => {
     if (!allowed) {
       return;

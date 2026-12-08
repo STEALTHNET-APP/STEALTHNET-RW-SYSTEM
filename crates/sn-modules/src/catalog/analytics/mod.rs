@@ -1,10 +1,12 @@
 pub mod clients;
 pub mod economy;
 pub mod facts;
+pub mod infra;
 pub mod labels;
 pub mod lists;
 pub mod metric;
 pub mod money;
+pub mod nodes;
 pub mod payments;
 pub mod query;
 pub mod retention;
@@ -47,7 +49,7 @@ const REBUILD_HOURS: i64 = 24;
 
 static BUILDING: AtomicBool = AtomicBool::new(false);
 
-pub const TABS: [&str; 8] = [
+pub const TABS: [&str; 9] = [
     "money",
     "clients",
     "retention",
@@ -55,8 +57,19 @@ pub const TABS: [&str; 8] = [
     "sources",
     "tariffs",
     "economy",
+    "infra",
     "support",
 ];
+
+pub const INFRA_TAB: &str = "infra";
+
+pub fn tab_permission(tab: &str) -> Permission {
+    if tab == INFRA_TAB {
+        Permission::Infrastructure
+    } else {
+        Permission::Money
+    }
+}
 
 pub async fn offset(db: &mut impl Db) -> StoreResult<FixedOffset> {
     let minutes = db
@@ -196,7 +209,8 @@ pub async fn report(
         (currency, offset, names, is_ready)
     };
     let range = range(query, offset, now)?;
-    if !is_ready {
+    let infra = tab == INFRA_TAB;
+    if !is_ready && !infra {
         build_in_background(ctx.store.clone(), currency);
         return Ok(TabReport {
             tab,
@@ -207,11 +221,17 @@ pub async fn report(
             preparing: true,
         });
     }
-    spans::refresh_if_stale(&ctx.store, currency).await?;
+    if !infra {
+        spans::refresh_if_stale(&ctx.store, currency).await?;
+    }
     let c = Ctx {
         store: &ctx.store,
         range,
-        filters: query.filters(),
+        filters: if infra {
+            Filters::default()
+        } else {
+            query.filters()
+        },
         currency,
         titles: ctx.core.payment_titles(),
         names,
@@ -224,6 +244,7 @@ pub async fn report(
         "sources" => sources::build(&c).await?,
         "tariffs" => tariffs::build(&c).await?,
         "economy" => economy::build(&c, ctx.core.as_ref()).await?,
+        "infra" => infra::build(&c, ctx.core.as_ref()).await?,
         _ => support::build(&c).await?,
     };
     let mut notes = Vec::new();
@@ -269,7 +290,7 @@ async fn tab_route(
     Path(tab): Path<String>,
     Query(query): Query<TabQuery>,
 ) -> Result<Json<TabReport>, WebError> {
-    admin.require(Permission::Money)?;
+    admin.require(tab_permission(&tab))?;
     let now = db_now(&ctx).await?;
     let mut found = report(&ctx, &tab, &query, now).await?;
     if !admin.0.can(Permission::ClientsRead) {

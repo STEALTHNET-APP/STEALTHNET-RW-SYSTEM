@@ -18,6 +18,7 @@ use sn_domain::ids::{AdminId, ClientId};
 use sn_domain::money::{Amount, Currency, Money};
 use sn_domain::settings::keys;
 use sn_modules::catalog::antibot::captcha;
+use sn_modules::catalog::reach::{self, ReachNotice};
 use sn_store::Db;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -52,6 +53,7 @@ const REASON_MAX: usize = 200;
 const NOTICE_MAX: usize = 600;
 const SCAN_LIMIT: i64 = 500;
 const NODES_PATH: &str = "/admin/infra";
+const REACH_PATH: &str = "/admin/modules/reach";
 const ADMINS_PATH: &str = "/admin/settings/admins";
 const ORDERS_PATH: &str = "/admin/money#todo-orders";
 const CHARGES_PATH: &str = "/admin/money#todo-charges";
@@ -831,6 +833,54 @@ fn node_alert(notice: &NodeNotice, offset: FixedOffset, now: DateTime<Utc>) -> A
         kind: AlertKind::Nodes,
         html: lines.join("\n"),
         path: NODES_PATH.to_string(),
+    }
+}
+
+fn reach_alert(notice: &ReachNotice, offset: FixedOffset, now: DateTime<Utc>) -> Alert {
+    let reason = |problem: &Option<String>| {
+        problem
+            .as_deref()
+            .filter(|p| !p.trim().is_empty())
+            .map(|p| format!("Причина: {}", escape(&cut(p, BODY_MAX))))
+    };
+    let lines: Vec<String> = match notice {
+        ReachNotice::Blocked {
+            name,
+            since,
+            problem,
+        } => [
+            Some(format!("<b>Нода {} недоступна из РФ</b>", escape(name))),
+            Some(format!("С {}", clock_text(*since, offset, now))),
+            reason(problem),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+        ReachNotice::Opened {
+            name,
+            blocked_at,
+            opened_at,
+        } => vec![
+            format!("<b>Нода {} снова доступна из РФ</b>", escape(name)),
+            format!("Была недоступна {}", outage_text(*opened_at - *blocked_at)),
+        ],
+        ReachNotice::Stalled { since, problem } => [
+            Some("<b>Проверка нод из РФ не идёт</b>".to_string()),
+            Some(format!("С {}", clock_text(*since, offset, now))),
+            reason(problem),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+        ReachNotice::Resumed { since, resumed_at } => vec![
+            "<b>Проверка нод из РФ снова идёт</b>".to_string(),
+            format!("Не шла {}", outage_text(*resumed_at - *since)),
+        ],
+    };
+    Alert {
+        kind: AlertKind::Nodes,
+        html: lines.join("\n"),
+        path: REACH_PATH.to_string(),
     }
 }
 
@@ -1628,11 +1678,8 @@ impl<'a> AlertsOps<'a> {
     }
 
     async fn nodes(&self, config: &AlertsConfig) -> ServiceResult<Vec<Alert>> {
-        let notices = self
-            .services
-            .node_watch()
-            .notices(config.route(AlertKind::Nodes).on)
-            .await?;
+        let send = config.route(AlertKind::Nodes).on;
+        let notices = self.services.node_watch().notices(send).await?;
         let offset = self.services.settings().remna_offset();
         let now = self.services.now();
         let (down, back): (Vec<NodeNotice>, Vec<NodeNotice>) = notices
@@ -1662,6 +1709,54 @@ impl<'a> AlertsOps<'a> {
                 path: NODES_PATH.to_string(),
             });
         }
+        out.extend(self.reach(send).await?);
+        Ok(out)
+    }
+
+    async fn reach(&self, send: bool) -> ServiceResult<Vec<Alert>> {
+        let offset = self.services.settings().remna_offset();
+        let now = self.services.now();
+        let mut tx = self.services.store().begin().await?;
+        let notices = reach::take_notices(&mut tx, send, now).await?;
+        tx.commit().await?;
+        let mut out = Vec::new();
+        for (blocked, one, more) in [
+            (true, "недоступна из РФ", "недоступны из РФ"),
+            (false, "снова доступна из РФ", "снова доступны из РФ"),
+        ] {
+            let group: Vec<&ReachNotice> = notices
+                .iter()
+                .filter(|n| match n {
+                    ReachNotice::Blocked { .. } => blocked,
+                    ReachNotice::Opened { .. } => !blocked,
+                    _ => false,
+                })
+                .collect();
+            out.extend(
+                group
+                    .iter()
+                    .take(PER_KIND)
+                    .map(|notice| reach_alert(notice, offset, now)),
+            );
+            if group.len() > PER_KIND {
+                let rest = group.len() - PER_KIND;
+                out.push(Alert {
+                    kind: AlertKind::Nodes,
+                    html: format!(
+                        "Ещё {rest} {} {}",
+                        format::plural_ru(rest as u64, "нода", "ноды", "нод"),
+                        format::plural_ru(rest as u64, one, more, more)
+                    ),
+                    path: REACH_PATH.to_string(),
+                });
+            }
+        }
+        out.extend(
+            notices
+                .iter()
+                .filter(|n| matches!(n, ReachNotice::Stalled { .. } | ReachNotice::Resumed { .. }))
+                .map(|notice| reach_alert(notice, offset, now)),
+        );
         Ok(out)
     }
 

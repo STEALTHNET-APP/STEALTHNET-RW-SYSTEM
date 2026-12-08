@@ -35,6 +35,14 @@ pub struct MenuItem {
     pub icon: &'static str,
     pub order: u8,
     pub need: Permission,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub also: Option<Permission>,
+}
+
+impl MenuItem {
+    pub fn allows(&self, can: impl Fn(Permission) -> bool) -> bool {
+        can(self.need) || self.also.is_some_and(can)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -189,6 +197,7 @@ impl ModuleRegistry {
                     icon: entry.icon,
                     order: entry.order,
                     need: entry.need,
+                    also: entry.also,
                 })
             })
             .collect();

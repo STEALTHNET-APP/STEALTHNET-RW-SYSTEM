@@ -24,6 +24,7 @@ pub enum ModuleId {
     Landing,
     Oauth,
     TicketFiles,
+    Reach,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -65,6 +66,8 @@ pub struct MenuEntry {
     pub icon: &'static str,
     pub order: u8,
     pub need: Permission,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub also: Option<Permission>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -113,11 +116,23 @@ const fn with_menu(
         icon,
         order,
         need,
+        also: None,
     });
     module
 }
 
-pub static CATALOG: [ModuleInfo; 17] = [
+const fn or_with(mut module: ModuleInfo, also: Permission) -> ModuleInfo {
+    module.menu = match module.menu {
+        Some(mut entry) => {
+            entry.also = Some(also);
+            Some(entry)
+        }
+        None => None,
+    };
+    module
+}
+
+pub static CATALOG: [ModuleInfo; 18] = [
     with_menu(
         info(
             ModuleId::Promo,
@@ -261,19 +276,22 @@ pub static CATALOG: [ModuleInfo; 17] = [
         "Клиенты · инфраструктура",
         false,
     ),
-    with_menu(
-        info(
-            ModuleId::Analytics,
-            ModuleGroup::Accounting,
-            "Бизнес-аналитика",
-            "Деньги, клиенты, удержание, платёжки, источники, тарифы, экономика и поддержка",
-            "Админка",
-            false,
+    or_with(
+        with_menu(
+            info(
+                ModuleId::Analytics,
+                ModuleGroup::Accounting,
+                "Бизнес-аналитика",
+                "Деньги, клиенты, удержание, платёжки, источники, тарифы, экономика, инфраструктура и поддержка",
+                "Админка",
+                false,
+            ),
+            "Аналитика",
+            "chart",
+            6,
+            Permission::Money,
         ),
-        "Аналитика",
-        "chart",
-        6,
-        Permission::Money,
+        Permission::Infrastructure,
     ),
     info(
         ModuleId::Landing,
@@ -299,10 +317,18 @@ pub static CATALOG: [ModuleInfo; 17] = [
         "Поддержка · бот · кабинет · мини-приложение",
         true,
     ),
+    info(
+        ModuleId::Reach,
+        ModuleGroup::Protection,
+        "Проверка из РФ",
+        "Проверяет через прокси в России, открываются ли ноды, и сообщает о блокировке и разблокировке",
+        "Уведомления · аналитика",
+        false,
+    ),
 ];
 
 impl ModuleId {
-    pub const ALL: [ModuleId; 17] = [
+    pub const ALL: [ModuleId; 18] = [
         ModuleId::Promo,
         ModuleId::Gifts,
         ModuleId::Options,
@@ -320,6 +346,7 @@ impl ModuleId {
         ModuleId::Landing,
         ModuleId::Oauth,
         ModuleId::TicketFiles,
+        ModuleId::Reach,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -341,6 +368,7 @@ impl ModuleId {
             ModuleId::Landing => "landing",
             ModuleId::Oauth => "oauth",
             ModuleId::TicketFiles => "ticket_files",
+            ModuleId::Reach => "reach",
         }
     }
 

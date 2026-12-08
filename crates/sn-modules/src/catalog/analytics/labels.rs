@@ -121,6 +121,43 @@ pub fn date_text(day: chrono::NaiveDate) -> String {
     )
 }
 
+pub fn moment_text(
+    at: chrono::DateTime<chrono::Utc>,
+    offset: chrono::FixedOffset,
+    year: i32,
+) -> String {
+    use chrono::{Datelike, Timelike};
+    let local = at.with_timezone(&offset);
+    let month = GENITIVE[local.month0() as usize];
+    let day = if local.year() == year {
+        format!("{} {month}", local.day())
+    } else {
+        format!("{} {month} {}", local.day(), local.year())
+    };
+    format!("{day}, {:02}:{:02}", local.hour(), local.minute())
+}
+
+pub fn span_text(
+    start: chrono::DateTime<chrono::Utc>,
+    end: Option<chrono::DateTime<chrono::Utc>>,
+    offset: chrono::FixedOffset,
+    year: i32,
+) -> String {
+    use chrono::Timelike;
+    let head = moment_text(start, offset, year);
+    match end {
+        None => format!("{head} — сейчас"),
+        Some(end) => {
+            let (a, b) = (start.with_timezone(&offset), end.with_timezone(&offset));
+            if a.date_naive() == b.date_naive() {
+                format!("{head} — {:02}:{:02}", b.hour(), b.minute())
+            } else {
+                format!("{head} — {}", moment_text(end, offset, year))
+            }
+        }
+    }
+}
+
 pub fn money_short(minor: f64, currency: sn_domain::money::Currency) -> String {
     let major = minor / 100.0;
     let (head, tail) = match currency {

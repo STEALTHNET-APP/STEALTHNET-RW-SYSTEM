@@ -1,5 +1,6 @@
 mod clients;
 mod days;
+mod infra;
 mod lists;
 mod money;
 mod payments;
@@ -261,6 +262,16 @@ impl Seed {
 }
 
 pub async fn ctx_report(store: &Store, tab: &str, query: TabQuery) -> TabReport {
+    let core = crate::catalog::testing::TestCore::new(store);
+    ctx_report_with(store, tab, query, core.as_ref()).await
+}
+
+pub async fn ctx_report_with(
+    store: &Store,
+    tab: &str,
+    query: TabQuery,
+    core: &dyn crate::context::CoreApi,
+) -> TabReport {
     spans::refresh(store, Currency::Rub, Some(chrono::Duration::zero()))
         .await
         .unwrap();
@@ -284,10 +295,8 @@ pub async fn ctx_report(store: &Store, tab: &str, query: TabQuery) -> TabReport 
         "payments" => super::payments::build(&c).await.unwrap(),
         "sources" => super::sources::build(&c).await.unwrap(),
         "tariffs" => super::tariffs::build(&c).await.unwrap(),
-        "economy" => {
-            let core = crate::catalog::testing::TestCore::new(store);
-            super::economy::build(&c, core.as_ref()).await.unwrap()
-        }
+        "economy" => super::economy::build(&c, core).await.unwrap(),
+        "infra" => super::infra::build(&c, core).await.unwrap(),
         _ => super::support::build(&c).await.unwrap(),
     };
     TabReport {

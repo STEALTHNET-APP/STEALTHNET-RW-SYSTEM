@@ -345,3 +345,54 @@
   flex-direction: column;
   gap: 6px;
 }
+
+.rc-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rc-row {
+  display: grid;
+  grid-template-columns: minmax(90px, 160px) minmax(150px, 230px) 1fr;
+  gap: 4px 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.rc-row:first-child {
+  border-top: 0;
+}
+
+.rc-name {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.rc-state {
+  color: var(--ink-2);
+}
+
+.rc-state.blocked {
+  color: var(--bad);
+  font-weight: 700;
+}
+
+.rc-why {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.rc-problem {
+  color: var(--warn);
+}
+
+@media (max-width: 640px) {
+  .rc-row {
+    grid-template-columns: 1fr auto;
+  }
+
+  .rc-why {
+    grid-column: 1 / -1;
+  }
+}

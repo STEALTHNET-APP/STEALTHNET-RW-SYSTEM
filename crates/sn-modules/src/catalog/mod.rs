@@ -11,6 +11,7 @@ pub mod options;
 pub mod prize;
 pub mod promo;
 pub mod promolinks;
+pub mod reach;
 pub mod referral;
 pub mod roulette;
 pub mod start_param;
@@ -47,6 +48,7 @@ pub fn all() -> Vec<Arc<dyn Module>> {
         Arc::new(oauth::OauthModule),
         Arc::new(ai::AiModule),
         Arc::new(ticket_files::TicketFilesModule),
+        Arc::new(reach::ReachModule),
     ]
 }
 
@@ -123,7 +125,8 @@ mod tests {
                 ModuleId::Analytics,
                 ModuleId::Oauth,
                 ModuleId::Ai,
-                ModuleId::TicketFiles
+                ModuleId::TicketFiles,
+                ModuleId::Reach
             ]
         );
         let registry = ModuleRegistry::new(modules).unwrap();

@@ -324,8 +324,8 @@ function TableDetail({ metric, report, onList, compact }: Props) {
       <>
         {d.rows.length ? (
           <div className="hp-card hp-list">
-            {d.rows.map((r) => (
-              <Fragment key={r.label}>
+            {d.rows.map((r, i) => (
+              <Fragment key={`${i}:${r.label}`}>
                 {item(r, false)}
                 {open.has(r.label) ? r.children?.map((ch) => item(ch, true)) : null}
               </Fragment>
@@ -354,8 +354,8 @@ function TableDetail({ metric, report, onList, compact }: Props) {
               </tr>
             </thead>
             <tbody>
-              {d.rows.map((r) => (
-                <Fragment key={r.label}>
+              {d.rows.map((r, i) => (
+                <Fragment key={`${i}:${r.label}`}>
                   <tr>
                     <td>
                       {r.children?.length ? (

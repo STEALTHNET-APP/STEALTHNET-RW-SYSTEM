@@ -10,6 +10,7 @@ import { AiModelField } from './AiModelField';
 import { AiUsage } from './AiUsage';
 import type { ModuleConfig, ModulesData, ModuleView } from './model';
 import { OauthSetup } from './OauthSetup';
+import { ReachStatus } from './ReachStatus';
 import '../form.css';
 import './modules.css';
 
@@ -174,6 +175,7 @@ export function ModulePage() {
         <Switch on={view.active} onToggle={() => void toggle()} label={view.info.title} disabled={busy || view.locked !== null} />
       </section>
       {view.info.id === 'ai' && view.active ? <AiUsage version={saved} /> : null}
+      {view.info.id === 'reach' && view.active ? <ReachStatus version={saved} /> : null}
       {section && view.active ? (
         <Link to={`/admin/m/${view.info.id}`} className="md-back">
           Открыть раздел «{section}»

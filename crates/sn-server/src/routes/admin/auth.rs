@@ -216,7 +216,7 @@ async fn me(
             .modules()
             .menu()
             .into_iter()
-            .filter(|item| admin.can(item.need))
+            .filter(|item| item.allows(|p| admin.can(p)))
             .collect::<Vec<_>>(),
         "pages": pages,
         "modules": state

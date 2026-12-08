@@ -635,3 +635,70 @@ async fn вебхуки_о_выключении_и_правке_нод_сбра�
         );
     }
 }
+
+#[tokio::test]
+async fn недоступность_из_рф_приходит_в_уведомления_о_нодах() {
+    use sn_modules::catalog::reach::{Verdict, store as reach};
+    let Some(env) = env().await else { return };
+    let nl = Uuid::from_u128(0x41);
+    let round = |minute: i64, verdict: Verdict| {
+        let store = env.services.store().clone();
+        async move {
+            let mut tx = store.begin().await.unwrap();
+            reach::apply(&mut tx, &[(nl, "NL-1".into(), verdict)], at(minute * 60))
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+    };
+    let fail = || Verdict::Fail {
+        problem: "через прокси порт 443 закрыт".into(),
+        target: "nl.example.test:443".into(),
+    };
+    for minute in [0, 5] {
+        round(minute, fail()).await;
+    }
+    assert!(node_alerts(&env, at(301)).await.is_empty());
+    round(10, fail()).await;
+    let alerts = node_alerts(&env, at(601)).await;
+    assert_eq!(alerts.len(), 1, "{alerts:?}");
+    assert_eq!(
+        alerts[0].html,
+        "<b>Нода NL-1 недоступна из РФ</b>\nС 14:52\nПричина: через прокси порт 443 закрыт"
+    );
+    assert_eq!(alerts[0].path, "/admin/modules/reach");
+    assert!(node_alerts(&env, at(700)).await.is_empty());
+    round(15, Verdict::Pass).await;
+    assert!(node_alerts(&env, at(901)).await.is_empty());
+    round(20, Verdict::Pass).await;
+    let alerts = node_alerts(&env, at(1201)).await;
+    assert_eq!(alerts.len(), 1, "{alerts:?}");
+    assert_eq!(
+        alerts[0].html,
+        "<b>Нода NL-1 снова доступна из РФ</b>\nБыла недоступна 20 минут"
+    );
+
+    for minute in [25, 26, 27] {
+        let mut tx = env.services.store().begin().await.unwrap();
+        reach::point_done(&mut tx, Some("прокси не отвечает"), at(minute * 60))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+    let alerts = node_alerts(&env, at(27 * 60 + 1)).await;
+    assert_eq!(alerts.len(), 1, "{alerts:?}");
+    assert_eq!(
+        alerts[0].html,
+        "<b>Проверка нод из РФ не идёт</b>\nС 15:17\nПричина: прокси не отвечает"
+    );
+    let mut tx = env.services.store().begin().await.unwrap();
+    reach::point_done(&mut tx, None, at(35 * 60)).await.unwrap();
+    tx.commit().await.unwrap();
+    let alerts = node_alerts(&env, at(35 * 60 + 1)).await;
+    assert_eq!(alerts.len(), 1, "{alerts:?}");
+    assert_eq!(
+        alerts[0].html,
+        "<b>Проверка нод из РФ снова идёт</b>\nНе шла 10 минут"
+    );
+    env.db.cleanup().await;
+}

@@ -13,8 +13,9 @@ use sn_domain::settings::CoreSettings;
 use sn_modules::context::RateLimit;
 use sn_modules::{
     BalanceChange, BotSender, CoreApi, GrantPreview, GrantRefusal, GrantedOrder, HostingPayment,
-    Lifted, MailSender, MethodTitle, ModuleConfig, ModuleError, NodeOnline, NodeTraffic,
-    Notification, PaymentTitle, Restricted, SubscriptionGrant, TrafficReading, TrafficRestriction,
+    Lifted, MailSender, MethodTitle, ModuleConfig, ModuleError, NodeDaily, NodeOnline, NodeTraffic,
+    Notification, PaymentTitle, ReachNode, Restricted, SubscriptionGrant, TrafficReading,
+    TrafficRestriction,
 };
 use sn_payments::ProviderConfig;
 use sn_store::{Db, StoreError, Tx};
@@ -66,6 +67,36 @@ impl CoreApi for Services {
             .collect();
         out.sort_by(|a, b| b.bytes.cmp(&a.bytes));
         Ok(out)
+    }
+
+    async fn nodes_daily(
+        &self,
+        from: chrono::NaiveDate,
+        to: chrono::NaiveDate,
+    ) -> Result<Vec<NodeDaily>, ModuleError> {
+        let remna = self.remna().map_err(traffic_error)?;
+        let usage = remna
+            .nodes_usage(&sn_remnawave::models::NodesUsageQuery {
+                start: from,
+                end: to,
+                top_nodes_limit: None,
+            })
+            .await
+            .map_err(|e| ModuleError::Core(e.to_string()))?;
+        Ok(crate::node_reach::nodes_daily(usage))
+    }
+
+    async fn reach_nodes(&self) -> Result<Vec<ReachNode>, ModuleError> {
+        let remna = self.remna().map_err(traffic_error)?;
+        let details = remna
+            .nodes_detailed()
+            .await
+            .map_err(|e| ModuleError::Core(e.to_string()))?;
+        let hosts = remna
+            .hosts()
+            .await
+            .map_err(|e| ModuleError::Core(e.to_string()))?;
+        Ok(crate::node_reach::reach_nodes(&details, &hosts))
     }
 
     async fn hosting_payments(&self) -> Result<Vec<HostingPayment>, ModuleError> {

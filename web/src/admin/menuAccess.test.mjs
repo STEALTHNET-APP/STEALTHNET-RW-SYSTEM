@@ -28,6 +28,14 @@ test('с одним правом «UTM-метки» в меню только м�
   }
 });
 
+test('аналитика видна с правом «Деньги» или «Инфраструктура»', () => {
+  const only = (list) => (permission) => list.includes(permission);
+  assert.equal(menuAllowed('analytics', only(['infrastructure'])), true);
+  assert.equal(menuAllowed('analytics', only(['money'])), true);
+  assert.equal(menuAllowed('analytics', only(['support', 'clients_read'])), false);
+  assert.equal(menuAllowed('referral', only(['infrastructure'])), false);
+});
+
 test('раздел модуля без особого права виден всем', () => {
   assert.equal(menuAllowed('ext-something', support), true);
 });
