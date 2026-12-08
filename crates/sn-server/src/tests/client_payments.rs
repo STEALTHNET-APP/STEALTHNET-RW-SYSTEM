@@ -642,3 +642,155 @@ async fn клиент_отменяет_только_свой_неоплачен�
     assert_eq!(still, "pending");
     h.db.cleanup().await;
 }
+
+async fn card_shop(h: &Http) {
+    let owner = h.owner().await;
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            "/api/admin/settings/core",
+            &owner,
+            json!({ "currency": "RUB" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            "/api/admin/payments/providers/yookassa",
+            &owner,
+            json!({ "enabled": true, "config": { "shop_id": "100500", "secret_key": "test_key" } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+fn sealed(token: &str) -> sn_store::SealedSecret {
+    sn_store::SecretBox::from_base64(&sn_store::SecretBox::generate_key_base64())
+        .unwrap()
+        .seal_str("test", token)
+        .unwrap()
+}
+
+#[tokio::test]
+async fn сохранённый_способ_оплаты_виден_только_владельцу_и_без_секретов() {
+    let Some(h) = http().await else {
+        panic!("SN_TEST_DATABASE_URL required")
+    };
+    card_shop(&h).await;
+    let alice = h.client(8_119_001).await;
+    let bob = h.client(8_119_002).await;
+    let token = h.client_token(alice).await;
+    let bob_token = h.client_token(bob).await;
+    let (status, empty) = h.get("/api/client/payment-methods", &token).await;
+    assert_eq!(status, StatusCode::OK, "{empty}");
+    assert_eq!(empty, json!({ "items": [] }));
+    let id = {
+        let mut conn = h.services().store().conn().await.unwrap();
+        conn.saved_methods()
+            .save(bob, "yookassa", &sealed("pm_bob"), Some("Visa •• 1111"))
+            .await
+            .unwrap();
+        conn.saved_methods()
+            .save(alice, "other", &sealed("pm_other"), None)
+            .await
+            .unwrap();
+        let old = conn
+            .saved_methods()
+            .save(alice, "yookassa", &sealed("pm_old"), None)
+            .await
+            .unwrap();
+        conn.saved_methods().revoke(old).await.unwrap();
+        conn.saved_methods()
+            .save(
+                alice,
+                "yookassa",
+                &sealed("pm_never_expose"),
+                Some("Visa •• 4242"),
+            )
+            .await
+            .unwrap()
+    };
+    let (status, page) = h.get("/api/client/payment-methods", &token).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(
+        page,
+        json!({ "items": [{ "id": id, "provider": "yookassa", "title": "ЮKassa" }] })
+    );
+    assert!(!page.to_string().contains("4242"));
+    let (_, other) = h.get("/api/client/payment-methods", &bob_token).await;
+    assert_eq!(other["items"].as_array().unwrap().len(), 1);
+    assert_ne!(other["items"][0]["id"], json!(id));
+    let (status, _, _) = h
+        .send(Method::GET, "/api/client/payment-methods", None, None)
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn клиент_отвязывает_только_свой_способ_оплаты_и_не_трогает_новый() {
+    let Some(h) = http().await else {
+        panic!("SN_TEST_DATABASE_URL required")
+    };
+    card_shop(&h).await;
+    let alice = h.client(8_119_011).await;
+    let bob = h.client(8_119_012).await;
+    let token = h.client_token(alice).await;
+    let foreign = h.client_token(bob).await;
+    let id = {
+        let mut conn = h.services().store().conn().await.unwrap();
+        conn.saved_methods()
+            .save(
+                alice,
+                "yookassa",
+                &sealed("pm_unlink"),
+                Some("Visa •• 4242"),
+            )
+            .await
+            .unwrap()
+    };
+    let (_, me) = h.get("/api/client/me", &token).await;
+    assert_eq!(me["autorenew_card"], json!(true));
+    let path = format!("/api/client/payment-methods/{id}");
+    let (status, _, _) = h.send(Method::DELETE, &path, None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = h.write(Method::DELETE, &path, &foreign, json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, still) = h.get("/api/client/payment-methods", &token).await;
+    assert_eq!(still["items"][0]["id"], json!(id));
+    let (status, body) = h.write(Method::DELETE, &path, &token, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({ "ok": true }));
+    let (_, page) = h.get("/api/client/payment-methods", &token).await;
+    assert_eq!(page, json!({ "items": [] }));
+    let (_, me) = h.get("/api/client/me", &token).await;
+    assert_eq!(me["autorenew_card"], json!(false));
+    let mut conn = h.services().store().conn().await.unwrap();
+    let journal: Vec<(String, String, Option<i64>, Value)> = sqlx::query_as(
+        "SELECT actor_kind, entity_kind, entity_id, details FROM audit_log \
+         WHERE action = 'payment.saved_method_unlinked'",
+    )
+    .fetch_all(conn.conn())
+    .await
+    .unwrap();
+    assert_eq!(journal.len(), 1, "{journal:?}");
+    assert_eq!(
+        (journal[0].0.as_str(), journal[0].1.as_str(), journal[0].2),
+        ("client", "client", Some(alice.0))
+    );
+    assert_eq!(journal[0].3["provider"], json!("yookassa"));
+    let (status, _) = h.write(Method::DELETE, &path, &token, json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let replacement = conn
+        .saved_methods()
+        .save(alice, "yookassa", &sealed("pm_new"), None)
+        .await
+        .unwrap();
+    drop(conn);
+    let (status, _) = h.write(Method::DELETE, &path, &token, json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, page) = h.get("/api/client/payment-methods", &token).await;
+    assert_eq!(page["items"][0]["id"], json!(replacement));
+    h.db.cleanup().await;
+}

@@ -555,6 +555,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Money,
     ),
     a(
+        "payment.saved_method_unlinked",
+        "Клиент отвязал сохранённый способ оплаты",
+        Area::Money,
+    ),
+    a(
         "payment.autorenew_unclear",
         "Исход списания с карты неизвестен",
         Area::Money,

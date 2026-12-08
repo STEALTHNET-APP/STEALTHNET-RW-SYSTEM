@@ -112,6 +112,21 @@ impl<'c> SavedMethodsRepo<'c> {
             .await?;
         Ok(())
     }
+
+    pub async fn unlink(
+        &mut self,
+        client_id: ClientId,
+        id: i64,
+    ) -> StoreResult<Option<(String, Option<String>)>> {
+        Ok(sqlx::query_as(
+            "UPDATE saved_payment_methods SET revoked_at = now() \
+             WHERE id = $1 AND client_id = $2 AND revoked_at IS NULL RETURNING provider, title",
+        )
+        .bind(id)
+        .bind(client_id.0)
+        .fetch_optional(&mut *self.conn)
+        .await?)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

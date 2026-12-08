@@ -389,6 +389,8 @@ export function demoOf(site: Site, lang: Lang, state: PreviewState): Demo {
     [/^\/api\/client\/items\/quote$/, (body) => itemQuote((body ?? {}) as Parameters<typeof itemQuote>[0])],
     [/^\/api\/client\/m\/options\/offer\/\d+$/, () => addons],
     [/^\/api\/client\/payments(\?.*)?$/, () => ({ items: payments, next: null })],
+    [/^\/api\/client\/payment-methods$/, () => ({ items: state === 'new' ? [] : [{ id: 1, provider: 'yookassa', title: 'ЮKassa' }] })],
+    [/^\/api\/client\/payment-methods\/\d+$/, () => ({ ok: true })],
     [/^\/api\/client\/topup$/, () => topup],
     [/^\/api\/client\/m\/referral\/me$/, () => referral],
     [/^\/api\/client\/m\/gifts\/offers$/, () => gifts],

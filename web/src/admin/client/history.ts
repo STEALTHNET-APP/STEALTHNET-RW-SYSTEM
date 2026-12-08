@@ -181,6 +181,7 @@ const AUDIT_TEXT: Record<string, string> = {
   'payment.overpaid_credited': 'Излишек оплаты зачислен на баланс',
   'payment.overpaid_review': 'Излишек оплаты ждёт ручного зачисления',
   'payment.saved_method_revoked': 'Клиент отозвал автосписание, сохранённая карта снята',
+  'payment.saved_method_unlinked': 'Клиент отвязал сохранённый способ оплаты в кабинете',
   'order.redeliver': 'Заказ выдан повторно',
   'order.mark_fulfilled': 'Заказ отмечен выданным',
   'order.recalculate': 'Заказ пересчитан',

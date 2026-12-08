@@ -56,6 +56,8 @@ pub fn routes() -> Router<AppState> {
         .route("/items/checkout", post(item_checkout))
         .route("/topup", get(topup_options).post(topup))
         .route("/trial", get(trial_offer).post(trial))
+        .route("/payment-methods", get(saved_payment_methods))
+        .route("/payment-methods/{id}", delete(unlink_payment_method))
         .route("/payments", get(payments))
         .route("/payments/{id}", get(payment))
         .route("/payments/{id}/telegram", post(gram_in_telegram))
@@ -1033,6 +1035,33 @@ async fn cancel_payment(
             .cancel_payment(client.0.client_id, id)
             .await?,
     ))
+}
+
+async fn saved_payment_methods(
+    client: CurrentClient,
+    State(state): State<AppState>,
+) -> ApiResult<Json<serde_json::Value>> {
+    client.require_full()?;
+    let items = state
+        .services
+        .autorenew()
+        .saved_cards(client.0.client_id)
+        .await?;
+    Ok(Json(serde_json::json!({ "items": items })))
+}
+
+async fn unlink_payment_method(
+    client: CurrentClient,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<serde_json::Value>> {
+    client.require_full()?;
+    state
+        .services
+        .autorenew()
+        .unlink_card(client.0.client_id, id)
+        .await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 
 async fn subscriptions(

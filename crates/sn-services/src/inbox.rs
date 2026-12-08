@@ -12,7 +12,7 @@ use sn_domain::ledger::{LedgerKind, NewLedgerEntry, Wallet};
 use sn_domain::money::{Amount, Money};
 use sn_domain::order::{Order, OrderKind, OrderStatus};
 use sn_domain::payment::{
-    AmountCheck, NewPayment, NoticeKind, Payment, PaymentStatus, RefundMethod,
+    AUTORENEW_METHOD, AmountCheck, NewPayment, NoticeKind, Payment, PaymentStatus, RefundMethod,
     RefundSubscriptionAction, check_paid_amount, providers,
 };
 use sn_modules::ModuleError;
@@ -399,6 +399,17 @@ enum RefundPoll {
 
 pub(crate) fn saved_method_context(client_id: ClientId, provider: &str) -> String {
     format!("saved_method:{client_id}:{provider}")
+}
+
+async fn keeps_card(tx: &mut Tx, payment: &Payment) -> ServiceResult<bool> {
+    if payment.method.as_deref() != Some(AUTORENEW_METHOD) {
+        return Ok(true);
+    }
+    Ok(tx
+        .saved_methods()
+        .active(payment.client_id, payment.provider.as_str())
+        .await?
+        .is_some_and(|record| record.created_at <= payment.created_at))
 }
 
 pub(crate) async fn credit_topup(
@@ -1867,6 +1878,7 @@ impl<'a> PaymentInbox<'a> {
         };
         let StatusChange::Applied(paid) = change else {
             if let Some(method) = saved.filter(|m| !m.token.trim().is_empty())
+                && keeps_card(tx, &payment).await?
                 && !tx
                     .saved_methods()
                     .kept_since(
@@ -1882,7 +1894,9 @@ impl<'a> PaymentInbox<'a> {
                 payment_id: payment.id,
             });
         };
-        if let Some(method) = saved {
+        if let Some(method) = saved
+            && keeps_card(tx, &paid).await?
+        {
             self.save_method(tx, &paid, method).await?;
         }
         let order = tx.orders().lock(paid.order_id).await?;

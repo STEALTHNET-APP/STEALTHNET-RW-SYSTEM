@@ -36,6 +36,7 @@ pub const AUTORENEW_METHOD: &str = sn_domain::payment::AUTORENEW_METHOD;
 pub const CHARGE_UNCLEAR_AUDIT: &str = "payment.autorenew_unclear";
 pub const CHARGE_BLOCKED_AUDIT: &str = "payment.autorenew_blocked";
 pub const CHARGED_AFTER_OFF_TEMPLATE: &str = "autorenew.charged_after_off";
+pub const UNLINKED_AUDIT: &str = "payment.saved_method_unlinked";
 pub const ENDED_AFTER_DAYS: i64 = 90;
 const DUE_BATCH: i64 = 500;
 const DUE_MARGIN_DAYS: i64 = 7;
@@ -52,6 +53,13 @@ pub struct AutoRenewReport {
     pub reminded: usize,
     pub failed: usize,
     pub graced: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SavedCardView {
+    pub id: i64,
+    pub provider: &'static str,
+    pub title: &'static str,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -754,22 +762,47 @@ impl<'a> AutoRenew<'a> {
     }
 
     pub async fn has_saved_card(&self, client_id: ClientId) -> ServiceResult<bool> {
+        Ok(!self.saved_cards(client_id).await?.is_empty())
+    }
+
+    pub async fn saved_cards(&self, client_id: ClientId) -> ServiceResult<Vec<SavedCardView>> {
         let candidates = self.card_providers();
         if candidates.is_empty() {
-            return Ok(false);
+            return Ok(Vec::new());
         }
         let mut conn = self.services.store().conn().await?;
+        let mut cards = Vec::new();
         for provider in candidates {
-            if conn
+            if let Some(record) = conn
                 .saved_methods()
                 .active(client_id, provider.id())
                 .await?
-                .is_some()
             {
-                return Ok(true);
+                cards.push(SavedCardView {
+                    id: record.id,
+                    provider: provider.id(),
+                    title: provider.title(),
+                });
             }
         }
-        Ok(false)
+        Ok(cards)
+    }
+
+    pub async fn unlink_card(&self, client_id: ClientId, id: i64) -> ServiceResult<()> {
+        let mut tx = self.services.store().begin().await?;
+        let Some((provider, title)) = tx.saved_methods().unlink(client_id, id).await? else {
+            return Err(ServiceError::NotFound("способ оплаты"));
+        };
+        tx.audit()
+            .record(&Actor::Client(client_id).audit(
+                UNLINKED_AUDIT,
+                "client",
+                Some(client_id.0),
+                serde_json::json!({ "method_id": id, "provider": provider, "title": title }),
+            ))
+            .await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     async fn saved_card(&self, tx: &mut Tx, client_id: ClientId) -> ServiceResult<Option<Card>> {

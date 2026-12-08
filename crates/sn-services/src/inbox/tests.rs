@@ -3013,3 +3013,120 @@ async fn ожидающее_списание_запоминает_транзак
     assert_eq!(payment(&kit, charge.id).await.status, PaymentStatus::Paid);
     kit.db.cleanup().await;
 }
+
+async fn keep_card(kit: &Kit, client_id: ClientId, token: &str) -> i64 {
+    let sealed = kit
+        .services
+        .secrets()
+        .unwrap()
+        .seal_str(&saved_method_context(client_id, TEST_PAY), token)
+        .unwrap();
+    let mut conn = kit.services.store().conn().await.unwrap();
+    conn.saved_methods()
+        .save(client_id, TEST_PAY, &sealed, Some("Visa •• 4242"))
+        .await
+        .unwrap()
+}
+
+async fn autorenew_charge(kit: &Kit, client_id: ClientId, tariff: &Tariff) -> Payment {
+    let charge = pending(
+        kit,
+        client_id,
+        tariff,
+        TEST_PAY,
+        Amount::new(699, PayCurrency::Usd),
+        None,
+    )
+    .await;
+    let mut conn = kit.services.store().conn().await.unwrap();
+    sqlx::query("UPDATE payments SET method = $2 WHERE id = $1")
+        .bind(charge.id.0)
+        .bind(sn_domain::payment::AUTORENEW_METHOD)
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    charge
+}
+
+fn paid_with(payment: &Payment, token: &str) -> WebhookOutcome {
+    WebhookOutcome {
+        saved_method: Some(SavedMethod {
+            token: token.into(),
+            title: Some("Visa •• 4242".into()),
+        }),
+        ..outcome(payment, ProviderStatus::Paid)
+    }
+}
+
+async fn active_card(kit: &Kit, client_id: ClientId) -> Option<(i64, String)> {
+    let mut conn = kit.services.store().conn().await.unwrap();
+    let record = conn
+        .saved_methods()
+        .active(client_id, TEST_PAY)
+        .await
+        .unwrap()?;
+    let token = kit
+        .services
+        .secrets()
+        .unwrap()
+        .open_string(&saved_method_context(client_id, TEST_PAY), &record.token)
+        .unwrap();
+    Some((record.id, token))
+}
+
+#[tokio::test]
+async fn списание_автопродления_не_возвращает_отвязанную_карту_и_не_заменяет_новую() {
+    let Some(kit) = kit().await else { return };
+    let client_id = client(&kit.services, 121).await;
+    let tariff = standard(&kit.services).await;
+    let inbox = kit.services.inbox();
+
+    let first = keep_card(&kit, client_id, "pm-1").await;
+    let charge = autorenew_charge(&kit, client_id, &tariff).await;
+    kit.services
+        .autorenew()
+        .unlink_card(client_id, first)
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        inbox
+            .apply_outcome(TEST_PAY, &paid_with(&charge, "pm-1"))
+            .await
+            .unwrap();
+        assert_eq!(active_card(&kit, client_id).await, None);
+    }
+    assert_eq!(payment(&kit, charge.id).await.status, PaymentStatus::Paid);
+
+    let late = autorenew_charge(&kit, client_id, &tariff).await;
+    let fresh = keep_card(&kit, client_id, "pm-2").await;
+    inbox
+        .apply_outcome(TEST_PAY, &paid_with(&late, "pm-1"))
+        .await
+        .unwrap();
+    assert_eq!(
+        active_card(&kit, client_id).await,
+        Some((fresh, "pm-2".to_string()))
+    );
+
+    let next = autorenew_charge(&kit, client_id, &tariff).await;
+    inbox
+        .apply_outcome(TEST_PAY, &paid_with(&next, "pm-3"))
+        .await
+        .unwrap();
+    let (id, token) = active_card(&kit, client_id).await.unwrap();
+    assert_ne!(id, fresh);
+    assert_eq!(token, "pm-3");
+
+    let regular = invoice(&kit, client_id, &tariff).await;
+    kit.services
+        .autorenew()
+        .unlink_card(client_id, id)
+        .await
+        .unwrap();
+    inbox
+        .apply_outcome(TEST_PAY, &paid_with(&regular, "pm-4"))
+        .await
+        .unwrap();
+    assert_eq!(active_card(&kit, client_id).await.unwrap().1, "pm-4");
+    kit.db.cleanup().await;
+}

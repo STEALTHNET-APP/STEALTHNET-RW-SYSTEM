@@ -6,6 +6,7 @@ import { t } from '../lib/i18n';
 import { Card, useCabinet } from './CabinetApp';
 import { absoluteUrl, amountText, bonusAmount, bonusKey, bonusTitle, bonusWhen, expired, PAGE, paymentNote, paymentState, paymentWhen, payUntil, purchaseText, type ClientBonus, type ClientPayment, type PaymentsPage } from './payments';
 import { historyRows } from './paymentRows';
+import { SavedPaymentMethods } from './SavedPaymentMethods';
 
 function failText(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
@@ -98,6 +99,7 @@ export function PaymentsHistory() {
           </p>
         ) : null}
       </header>
+      <SavedPaymentMethods />
       {rows === null && !error ? <p className="cb-muted">{t('Загружаем историю…')}</p> : null}
       {rows && rows.length === 0 ? (
         <Card label={t('Оплаты')}>
