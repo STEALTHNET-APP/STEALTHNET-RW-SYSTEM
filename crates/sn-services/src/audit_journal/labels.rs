@@ -282,6 +282,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Clients,
     ),
     a(
+        "ticket.auto_closed",
+        "Обращения закрыты: клиент не ответил",
+        Area::Clients,
+    ),
+    a(
         "subscription.add_days",
         "Добавлены дни к подписке",
         Area::Subscriptions,
@@ -1673,6 +1678,17 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
     ),
     ("settings.username_template", "template", "Шаблон имени"),
     ("settings.core", "topup_amounts", "Кнопки сумм пополнения"),
+    (
+        "settings.core",
+        "support_auto_close",
+        "Автозакрытие обращений, дней",
+    ),
+    (
+        "settings.core",
+        "support_auto_close_text",
+        "Сообщение при автозакрытии",
+    ),
+    ("ticket.auto_closed", "days", "Клиент молчал дольше, дней"),
     ("tariff.promotion_created", "percent", "Скидка, %"),
     ("tariff.promotion_updated", "percent", "Скидка, %"),
     ("tariff.promotion_enabled", "percent", "Скидка, %"),

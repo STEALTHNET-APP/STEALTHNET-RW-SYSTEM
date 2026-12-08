@@ -604,6 +604,10 @@ pub fn title_for(action: &str, details: &Value) -> String {
             Some(count) => format!("Закрыто обращений в поддержку: {count}"),
             None => labels::title_of(action).into(),
         },
+        "ticket.auto_closed" => match details.get("count").and_then(Value::as_u64) {
+            Some(count) => format!("Закрыто обращений без ответа клиента: {count}"),
+            None => labels::title_of(action).into(),
+        },
         "subscription.add_days" | "subscription.add_days_undone" | "subscription.remove_days" => {
             match details
                 .get("days")

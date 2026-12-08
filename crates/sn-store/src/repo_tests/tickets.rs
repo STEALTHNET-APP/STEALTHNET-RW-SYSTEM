@@ -408,7 +408,7 @@ async fn непрочитанные_ответы_считаются_до_про�
         .reply(&reply(first, MessageAuthor::System))
         .await
         .unwrap();
-    assert_eq!(unread(&mut conn, ksenia).await, (1, vec![(first, 1)]));
+    assert_eq!(unread(&mut conn, ksenia).await, (1, vec![(first, 2)]));
     conn.tickets()
         .reply(&reply(first, MessageAuthor::Client))
         .await
@@ -434,7 +434,7 @@ async fn непрочитанные_ответы_считаются_до_про�
 }
 
 #[tokio::test]
-async fn в_списке_клиента_последнее_сообщение_без_служебных() {
+async fn в_списке_клиента_последнее_сообщение_вместе_с_системным() {
     let Some(db) = test_store().await else { return };
     let mut conn = db.store.conn().await.unwrap();
     let ksenia = client(
@@ -471,7 +471,7 @@ async fn в_списке_клиента_последнее_сообщение_б
         .await
         .unwrap();
     let view = item(conn.tickets().client_view(ksenia, 10).await.unwrap());
-    assert_eq!(view.preview.unwrap().author, MessageAuthor::Client);
+    assert_eq!(view.preview.unwrap().author, MessageAuthor::System);
     let mut reply = message(first, MessageAuthor::Client, None, false);
     reply.body = String::new();
     reply.attachments = vec![file.id];
@@ -509,6 +509,105 @@ async fn в_списке_клиента_последнее_сообщение_б
         conn.tickets().client_view(ksenia, 1).await.unwrap().len(),
         1
     );
+    drop(conn);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn автозакрытие_находит_только_молчащих_после_ответа() {
+    let Some(db) = test_store().await else { return };
+    let mut conn = db.store.conn().await.unwrap();
+    let ksenia = client(
+        &mut conn,
+        &Person {
+            telegram: Some(1_104),
+            ..Person::NOBODY
+        },
+    )
+    .await;
+    let answered = open(&mut conn, ksenia, "Не подключается").await;
+    conn.tickets()
+        .reply(&message(answered, MessageAuthor::Support, None, false))
+        .await
+        .unwrap();
+    let by_ai = open(&mut conn, ksenia, "Как продлить").await;
+    conn.tickets()
+        .reply(&message(by_ai, MessageAuthor::Ai, None, false))
+        .await
+        .unwrap();
+    let waiting = open(&mut conn, ksenia, "Жду ответа").await;
+    let noted = open(&mut conn, ksenia, "Уже закрывали").await;
+    conn.tickets()
+        .reply(&message(noted, MessageAuthor::System, None, false))
+        .await
+        .unwrap();
+
+    let ahead = Utc::now() + Duration::days(1);
+    let mut found = conn.tickets().idle(ahead, None, 10).await.unwrap();
+    found.sort_unstable();
+    assert_eq!(found, [answered, by_ai]);
+    assert_eq!(conn.tickets().idle(ahead, None, 1).await.unwrap().len(), 1);
+    assert!(
+        conn.tickets()
+            .idle(Utc::now() - Duration::days(3), None, 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        conn.tickets()
+            .idle(ahead, Some(ahead), 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let locked = conn.tickets().lock_idle(answered, ahead).await.unwrap();
+    assert_eq!(locked.map(|t| t.id), Some(answered));
+    assert!(
+        conn.tickets()
+            .lock_idle(waiting, ahead)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    sqlx::query(
+        "UPDATE tickets SET last_message_at = last_message_at - interval '10 days' WHERE id = $1",
+    )
+    .bind(by_ai.0)
+    .execute(conn.conn())
+    .await
+    .unwrap();
+    let three_days_ago = Utc::now() - Duration::days(3);
+    assert!(
+        conn.tickets()
+            .idle(three_days_ago, None, 10)
+            .await
+            .unwrap()
+            .is_empty(),
+        "только что тронутое обращение ещё не молчит"
+    );
+
+    let closed = conn
+        .tickets()
+        .close_idle_quietly(ahead, Utc::now() - Duration::days(5), 10)
+        .await
+        .unwrap();
+    assert_eq!(closed, [by_ai]);
+    let closed = conn
+        .tickets()
+        .close_idle_quietly(ahead, ahead, 10)
+        .await
+        .unwrap();
+    assert_eq!(closed, [answered]);
+    for (id, status) in [
+        (answered, TicketStatus::Closed),
+        (by_ai, TicketStatus::Closed),
+        (waiting, TicketStatus::Open),
+        (noted, TicketStatus::Open),
+    ] {
+        assert_eq!(conn.tickets().get(id).await.unwrap().status, status);
+    }
     drop(conn);
     db.cleanup().await;
 }

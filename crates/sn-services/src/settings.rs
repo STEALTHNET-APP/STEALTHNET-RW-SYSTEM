@@ -23,7 +23,8 @@ use sn_domain::payment::{
 };
 use sn_domain::pricing::{TOPUP_BONUS_MAX, TopUpLimits, check_topup_amounts, topup_steps};
 use sn_domain::settings::{
-    Appearance, AutoRenewSettings, ClientAccess, ConnectSettings, ConnectUpdate, CoreSettings,
+    AUTO_CLOSE_MAX_DAYS, AUTO_CLOSE_TEXT, AUTO_CLOSE_TEXT_MAX, Appearance, AutoClose,
+    AutoRenewSettings, ClientAccess, ConnectSettings, ConnectUpdate, CoreSettings,
     EMAIL_BONUS_LIMIT, EmailReminder, FieldKind, ImageMeta, MultiSubscriptions, PaymentOrder,
     SettingField, SiteSettings, SupportMode, TELEGRAM_BONUS_LIMIT, TRIAL_NAME_MAX,
     TRIAL_VARIANTS_MAX, TelegramBonus, TopUpAmounts, TopUpSettings, TrialSettings, TrialVariant,
@@ -152,6 +153,11 @@ pub async fn load_core(db: &mut impl Db) -> ServiceResult<CoreSettings> {
             }
             keys::SUPPORT_URL => settings.support_url = parse(&key, value),
             keys::SUPPORT_MODE => support_mode = parse(&key, value),
+            keys::SUPPORT_AUTO_CLOSE => {
+                if let Some(v) = parse::<AutoClose>(&key, value) {
+                    settings.support_auto_close = v;
+                }
+            }
             keys::REMNA_UTC_OFFSET => {
                 if let Some(minutes) = parse::<i32>(&key, value) {
                     settings.remna_utc_offset_minutes = minutes;
@@ -1379,6 +1385,39 @@ fn amounts_text(amounts: &[i64], currency: Currency) -> String {
         .join(", ")
 }
 
+fn auto_close(
+    input: &AutoCloseUpdate,
+    saved: &AutoClose,
+    now: DateTime<Utc>,
+) -> ServiceResult<AutoClose> {
+    if input.days > AUTO_CLOSE_MAX_DAYS {
+        return Err(field_error(
+            "support_auto_close",
+            "от 0 до 365 дней, 0 — не закрывать",
+        ));
+    }
+    let text = optional_text(input.text.as_deref()).filter(|text| text != AUTO_CLOSE_TEXT);
+    if text
+        .as_ref()
+        .is_some_and(|text| text.chars().count() > AUTO_CLOSE_TEXT_MAX)
+    {
+        return Err(field_error(
+            "support_auto_close_text",
+            "не длиннее 1000 символов",
+        ));
+    }
+    let since = match input.days {
+        0 => None,
+        days if days == saved.days => saved.since.or(Some(now)),
+        _ => Some(now),
+    };
+    Ok(AutoClose {
+        days: input.days,
+        text,
+        since,
+    })
+}
+
 fn optional_text(value: Option<&str>) -> Option<String> {
     value
         .map(str::trim)
@@ -1391,6 +1430,14 @@ pub struct CoreSettingsView {
     pub settings: CoreSettings,
     pub currencies: [Currency; 2],
     pub topup_steps: [i64; 4],
+    pub auto_close_text: &'static str,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct AutoCloseUpdate {
+    pub days: u32,
+    #[serde(default)]
+    pub text: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -1405,6 +1452,8 @@ pub struct CoreUpdate {
     pub support_url: Option<String>,
     #[serde(default)]
     pub support_mode: Option<SupportMode>,
+    #[serde(default)]
+    pub support_auto_close: Option<AutoCloseUpdate>,
     #[serde(default)]
     pub invoice_ttl_minutes: Option<u32>,
     #[serde(default)]
@@ -1776,6 +1825,7 @@ impl<'a> SettingsOps<'a> {
             settings,
             currencies: Currency::ALL,
             topup_steps,
+            auto_close_text: AUTO_CLOSE_TEXT,
         }
     }
 
@@ -1913,6 +1963,21 @@ impl<'a> SettingsOps<'a> {
                 }
             }
             changed.insert("support_url".into(), Value::Bool(true));
+        }
+        if let Some(input) = &update.support_auto_close {
+            let saved = &current.support_auto_close;
+            let next = auto_close(input, saved, self.services.now())?;
+            if next != *saved {
+                tx.settings()
+                    .set_as(keys::SUPPORT_AUTO_CLOSE, &next, Some(admin))
+                    .await?;
+                if next.days != saved.days {
+                    changed.insert("support_auto_close".into(), Value::from(next.days));
+                }
+                if next.text != saved.text {
+                    changed.insert("support_auto_close_text".into(), Value::Bool(true));
+                }
+            }
         }
         if let Some(ttl) = update.invoice_ttl_minutes {
             if !(5..=24 * 60).contains(&ttl) {

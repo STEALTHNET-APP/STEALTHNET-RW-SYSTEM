@@ -574,6 +574,14 @@ impl Worker {
                 .await
                 .and_then(|report| serde_json::to_value(report).map_err(json_error)),
         );
+        let tickets = step(
+            "auto_close_tickets",
+            self.services
+                .support()
+                .auto_close()
+                .await
+                .and_then(|report| serde_json::to_value(report).map_err(json_error)),
+        );
         let clients = self.services.clients();
         let deleted_clients = step(
             "purge_deleted_clients",
@@ -620,6 +628,7 @@ impl Worker {
             "removed_sessions": sessions,
             "expired_journal": journal,
             "refunds": refunds,
+            "auto_closed_tickets": tickets,
             "released_devices": devices,
             "settled_traffic": traffic,
             "purged_clients": deleted_clients,

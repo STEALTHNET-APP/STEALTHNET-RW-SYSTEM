@@ -331,14 +331,21 @@ function TicketPage({ id }: { id: number }) {
           <ol className="cb-msgs" ref={list}>
             {messages.map((m, i) => {
               const mine = m.author === 'client';
+              const key = `${m.created_at}-${i}`;
               return [
                 handoff === i ? handoffNote : null,
-                <li key={`${m.created_at}-${i}`} className={mine ? 'cb-msg mine' : 'cb-msg'}>
-                  <span className="cb-msg-who cb-small">{authorName(m.author)}</span>
-                  {m.body ? <span className="cb-msg-body">{m.body}</span> : null}
-                  <MessageFiles files={m.attachments} base={FILES} prefix="cb" box={[280, 240]} />
-                  <span className="cb-msg-at cb-small cb-muted">{dateTime(m.created_at)}</span>
-                </li>,
+                m.author === 'system' ? (
+                  <li key={key} className="cb-chat-note">
+                    {m.body}
+                  </li>
+                ) : (
+                  <li key={key} className={mine ? 'cb-msg mine' : 'cb-msg'}>
+                    <span className="cb-msg-who cb-small">{authorName(m.author)}</span>
+                    {m.body ? <span className="cb-msg-body">{m.body}</span> : null}
+                    <MessageFiles files={m.attachments} base={FILES} prefix="cb" box={[280, 240]} />
+                    <span className="cb-msg-at cb-small cb-muted">{dateTime(m.created_at)}</span>
+                  </li>
+                ),
               ];
             })}
             {handoff !== null && handoff >= messages.length ? handoffNote : null}

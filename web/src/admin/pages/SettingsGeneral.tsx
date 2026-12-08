@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../../lib/api';
 import { BrandMark } from '../../lib/brand';
+import { plural } from '../../lib/format';
 import { telegramLink } from '../../lib/support';
 import type { Currency } from '../../lib/types';
 import { useSession } from '../session';
@@ -17,6 +18,7 @@ type Core = {
     brand_name: string;
     support_url: string | null;
     support_mode: SupportMode;
+    support_auto_close?: { days: number; text: string | null };
     public_url: string | null;
     invoice_ttl_minutes: number;
     remna_utc_offset_minutes: number;
@@ -25,7 +27,11 @@ type Core = {
     topup_amounts: Partial<Record<Currency, number[]>>;
   };
   topup_steps: number[];
+  auto_close_text?: string;
 };
+
+const CLOSE_DAYS_MAX = 365;
+const CLOSE_TEXT_MAX = 1000;
 
 type SupportMode = 'tickets' | 'link' | 'both';
 
@@ -47,6 +53,8 @@ type Work = {
   brand: string;
   support: string;
   supportMode: SupportMode;
+  closeDays: string;
+  closeText: string;
   ttl: string;
   offset: number;
   min: string;
@@ -87,6 +95,7 @@ export function SettingsGeneral() {
   const { me, reload } = useSession();
   const [core, setCore] = useState<Core['settings'] | null>(null);
   const [steps, setSteps] = useState<number[]>([]);
+  const [closeDefault, setCloseDefault] = useState('');
   const [limits, setLimits] = useState<{ title: number; desc: number }>({ title: 70, desc: 300 });
   const [base, setBase] = useState<Work | null>(null);
   const [work, setWork] = useState<Work | null>(null);
@@ -112,6 +121,8 @@ export function SettingsGeneral() {
         brand: s.brand_name,
         support: s.support_url ?? '',
         supportMode: s.support_mode ?? (s.support_url ? 'both' : 'tickets'),
+        closeDays: String(s.support_auto_close?.days ?? 0),
+        closeText: s.support_auto_close?.text ?? '',
         ttl: String(s.invoice_ttl_minutes),
         offset: s.remna_utc_offset_minutes,
         min: toRaw(s.topup.min_minor, s.currency),
@@ -128,6 +139,7 @@ export function SettingsGeneral() {
       setMaint(maintenanceForm(works));
       setCore(s);
       setSteps(data.topup_steps);
+      setCloseDefault(data.auto_close_text ?? '');
       setBase(next);
       setWork(next);
       setError(null);
@@ -178,6 +190,10 @@ export function SettingsGeneral() {
   const supportUrl = telegramLink(work.support);
   const needsLink = work.supportMode !== 'tickets';
   const supportBad = needsLink ? supportUrl === null : work.support.trim() !== '' && supportUrl === null;
+  const closeDays = Number.parseInt(work.closeDays, 10);
+  const closeDaysBad = Number.isNaN(closeDays) || closeDays < 0 || closeDays > CLOSE_DAYS_MAX;
+  const closeTextBad = [...work.closeText.trim()].length > CLOSE_TEXT_MAX;
+  const closeShown = work.supportMode !== 'link' || (base.closeDays !== '0' && base.closeDays !== '');
   const ttl = Number.parseInt(work.ttl, 10);
   const ttlBad = Number.isNaN(ttl) || ttl < 5 || ttl > 24 * 60;
   const min = fromRaw(work.min, currency);
@@ -194,7 +210,7 @@ export function SettingsGeneral() {
     if (!dirty || busy) {
       return;
     }
-    if (brandBad || supportBad || ttlBad || topupBad || amountsBad || titleBad || descBad) {
+    if (brandBad || supportBad || closeDaysBad || closeTextBad || ttlBad || topupBad || amountsBad || titleBad || descBad) {
       setStatus({ text: 'Исправьте поля, отмеченные красным', bad: true });
       return;
     }
@@ -218,6 +234,9 @@ export function SettingsGeneral() {
       }
       if (work.supportMode !== base.supportMode) {
         body.support_mode = work.supportMode;
+      }
+      if (work.closeDays !== base.closeDays || work.closeText !== base.closeText) {
+        body.support_auto_close = { days: closeDays, text: work.closeText.trim() === '' ? null : work.closeText.trim() };
       }
       if (work.ttl !== base.ttl) {
         body.invoice_ttl_minutes = ttl;
@@ -370,6 +389,61 @@ export function SettingsGeneral() {
                   : supportUrl && supportUrl !== work.support.trim()
                     ? `Сохранится как ${supportUrl}`
                     : 'Чат или бот в Telegram, можно страница на сайте'}
+              </span>
+            </div>
+          </div>
+        ) : null}
+        {closeShown ? (
+          <div className="row">
+            <label htmlFor="gen-close" className="rl">
+              Автозакрытие
+            </label>
+            <div className="rc">
+              <span className="gen-line">
+                <input
+                  id="gen-close"
+                  className="fld num"
+                  inputMode="numeric"
+                  value={work.closeDays}
+                  aria-invalid={closeDaysBad}
+                  aria-describedby="gen-close-hint"
+                  onChange={(e) => edit({ closeDays: e.target.value.replace(/\D/g, '').slice(0, 3) })}
+                  disabled={busy}
+                />
+                <span className="muted">{plural(Number.isNaN(closeDays) ? 0 : closeDays, 'день', 'дня', 'дней')} без ответа клиента</span>
+              </span>
+              <span id="gen-close-hint" className={closeDaysBad ? 'err' : 'cap'}>
+                {closeDaysBad
+                  ? `От 0 до ${CLOSE_DAYS_MAX} дней`
+                  : closeDays > 0
+                    ? 'Если поддержка ответила, а клиент молчит, обращение закроется и клиенту придёт сообщение. Обращения, которые уже молчат дольше, закроются без сообщения'
+                    : '0 — не закрывать. Укажите срок, и обращения, где поддержка ответила, а клиент молчит, будут закрываться сами'}
+              </span>
+            </div>
+          </div>
+        ) : null}
+        {closeShown && closeDays > 0 ? (
+          <div className="row">
+            <label htmlFor="gen-close-text" className="rl">
+              Сообщение клиенту
+            </label>
+            <div className="rc">
+              <textarea
+                id="gen-close-text"
+                className="field"
+                rows={3}
+                maxLength={CLOSE_TEXT_MAX + 50}
+                value={work.closeText}
+                placeholder={closeDefault}
+                aria-invalid={closeTextBad}
+                aria-describedby="gen-close-text-hint"
+                onChange={(e) => edit({ closeText: e.target.value })}
+                disabled={busy}
+              />
+              <span id="gen-close-text-hint" className={closeTextBad ? 'err' : 'cap'}>
+                {closeTextBad
+                  ? `Не длиннее ${CLOSE_TEXT_MAX} символов`
+                  : 'Если оставить пустым, придёт текст, который виден в поле. {days} заменится сроком, например «3 дня». Сообщение придёт туда, откуда клиент писал, а в кабинете и мини-приложении останется в переписке серой строкой'}
               </span>
             </div>
           </div>

@@ -9,8 +9,8 @@ use chrono::{DateTime, Duration, FixedOffset, Utc};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sn_domain::alerts::{
-    AlertKind, AlertRoute, AlertsConfig, SETTING_KEY, START_PREFIX, TOPIC_RIGHT, TopicMap,
-    clean_topic,
+    APART_KEY, AlertKind, AlertRoute, AlertsConfig, SETTING_KEY, START_PREFIX, TOPIC_RIGHT,
+    TopicMap, clean_topic,
 };
 use sn_domain::client::IdentityKind;
 use sn_domain::format;
@@ -22,6 +22,8 @@ use sn_store::Db;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod digest;
+#[cfg(test)]
+mod tests;
 
 pub use digest::BATCH_LINES;
 
@@ -37,6 +39,7 @@ const TOPICS_KEPT_KEY: &str = "alerts.topics_kept";
 const TOPIC_RENAMES_KEY: &str = "alerts.topic_renames";
 const TOPIC_WAIT_MAX_SECONDS: u64 = 86_400;
 const OUTBOX_KEY: &str = "alerts.outbox";
+const OUTBOX_APART_KEY: &str = "alerts.outbox.apart";
 const SUPPORT_CURSOR: &str = "alerts.cursor.support";
 const AI_HANDOFF_CURSOR: &str = "alerts.cursor.ai_handoffs";
 const AUTO_REFUND_CURSOR: &str = "alerts.cursor.auto_refunds";
@@ -64,6 +67,13 @@ const BOT_PATH: &str = "/admin/settings/bot";
 const CAPTCHA_SENT: &str = "alerts.captcha";
 const CAPTCHA_QUIET_HOURS: i64 = 1;
 const CAPTCHA_PATH: &str = "/admin/clients/antibot";
+
+fn listed(alerts: &[&Alert]) -> ServiceResult<serde_json::Value> {
+    if alerts.is_empty() {
+        return Ok(serde_json::Value::Null);
+    }
+    serde_json::to_value(alerts).map_err(|e| ServiceError::Internal(e.to_string()))
+}
 
 fn seen_key(kind: AlertKind) -> String {
     format!("alerts.seen.{}", kind.as_str())
@@ -535,6 +545,13 @@ fn summary(kind: AlertKind, rest: usize) -> Alert {
             ),
             "/admin/money",
         ),
+        AlertKind::Trials => (
+            format!(
+                "Ещё {rest} {}",
+                format::plural_ru(n, "пробный период", "пробных периода", "пробных периодов")
+            ),
+            "/admin/clients",
+        ),
         AlertKind::Security => (
             format!(
                 "Ещё {rest} {} входа по коду",
@@ -855,16 +872,22 @@ impl<'a> AlertsOps<'a> {
 
     pub async fn config(&self) -> ServiceResult<AlertsConfig> {
         let mut conn = self.services.store().conn().await?;
-        Ok(conn
+        let mut config = conn
             .settings()
             .get_as::<AlertsConfig>(SETTING_KEY)
             .await?
-            .unwrap_or_default())
+            .unwrap_or_default();
+        config.read_apart(conn.settings().get(APART_KEY).await?);
+        Ok(config)
     }
 
     async fn save(&self, config: &AlertsConfig, by: Option<AdminId>) -> ServiceResult<()> {
-        let mut conn = self.services.store().conn().await?;
-        conn.settings().set_as(SETTING_KEY, config, by).await?;
+        let mut tx = self.services.store().begin().await?;
+        tx.settings().set_as(SETTING_KEY, config, by).await?;
+        if let Some(apart) = config.apart_value() {
+            tx.settings().set(APART_KEY, &apart, by).await?;
+        }
+        tx.commit().await?;
         Ok(())
     }
 
@@ -896,11 +919,13 @@ impl<'a> AlertsOps<'a> {
             .is_enabled(sn_domain::module::ModuleId::Limits);
         let proxy = self.services.egress().plan().active();
         let captcha = self.captcha_on();
+        let trials = self.services.settings().trial.enabled;
         AlertKind::ALL
             .into_iter()
             .filter(|kind| limits || *kind != AlertKind::Traffic)
             .filter(|kind| proxy || *kind != AlertKind::Proxy)
             .filter(|kind| captcha || *kind != AlertKind::Captcha)
+            .filter(|kind| trials || *kind != AlertKind::Trials)
             .collect()
     }
 
@@ -947,7 +972,7 @@ impl<'a> AlertsOps<'a> {
                 .as_deref()
                 .map(clean_topic)
                 .filter(|t| !t.is_empty());
-            config.routes.insert(
+            config.set_route(
                 input.kind,
                 AlertRoute {
                     on: input.on,
@@ -1392,6 +1417,7 @@ impl<'a> AlertsOps<'a> {
         out.extend(self.nodes(&config).await?);
         out.extend(self.new_clients(&config).await?);
         out.extend(self.new_sales(&config).await?);
+        out.extend(self.new_trials(&config).await?);
         out.extend(self.backups(&config).await?);
         out.extend(self.bot_webhook(&config).await?);
         out.extend(self.proxy(&config).await?);
@@ -1573,20 +1599,27 @@ impl<'a> AlertsOps<'a> {
     }
 
     pub async fn pending(&self) -> ServiceResult<Vec<Alert>> {
-        Ok(self
-            .state(OUTBOX_KEY)
-            .await?
-            .and_then(|value| serde_json::from_value(value).ok())
-            .unwrap_or_default())
+        let mut out: Vec<Alert> = Vec::new();
+        for key in [OUTBOX_KEY, OUTBOX_APART_KEY] {
+            if let Some(serde_json::Value::Array(items)) = self.state(key).await? {
+                out.extend(
+                    items
+                        .into_iter()
+                        .filter_map(|item| serde_json::from_value(item).ok()),
+                );
+            }
+        }
+        Ok(out)
     }
 
     pub async fn keep_pending(&self, alerts: &[Alert]) -> ServiceResult<()> {
-        let value = if alerts.is_empty() {
-            serde_json::Value::Null
-        } else {
-            serde_json::to_value(alerts).map_err(|e| ServiceError::Internal(e.to_string()))?
-        };
-        self.put_state(OUTBOX_KEY, &value).await
+        let (apart, kept): (Vec<&Alert>, Vec<&Alert>) =
+            alerts.iter().partition(|alert| alert.kind.stored_apart());
+        self.put_state(OUTBOX_KEY, &listed(&kept)?).await?;
+        if !apart.is_empty() || self.state(OUTBOX_APART_KEY).await?.is_some() {
+            self.put_state(OUTBOX_APART_KEY, &listed(&apart)?).await?;
+        }
+        Ok(())
     }
 
     pub async fn collect_nodes(&self) -> ServiceResult<Vec<Alert>> {
@@ -2286,6 +2319,7 @@ impl<'a> AlertsOps<'a> {
             | AlertKind::Nodes
             | AlertKind::Clients
             | AlertKind::Sales
+            | AlertKind::Trials
             | AlertKind::Backups
             | AlertKind::Bot
             | AlertKind::Proxy

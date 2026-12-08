@@ -1,13 +1,16 @@
 use super::{Alert, AlertsOps, amount_text, client_label, cut, escape};
+use crate::checkout::TRIAL_NAME;
 use crate::clients::{OrderBrief, method_title, order_brief};
 use crate::error::ServiceResult;
+use chrono::{DateTime, FixedOffset, Utc};
 use sn_domain::alerts::{AlertKind, AlertsConfig};
 use sn_domain::client::{Locale, RegistrationSource};
 use sn_domain::events::DomainEvent;
 use sn_domain::format;
-use sn_domain::ids::{ClientId, OrderId, PaymentId, TariffId};
+use sn_domain::ids::{ClientId, OrderId, PaymentId, SubscriptionId, TariffId};
+use sn_domain::money::{Currency, Money};
 use sn_domain::order::{Order, OrderKind};
-use sn_domain::payment::{Payment, PaymentStatus};
+use sn_domain::payment::{Payment, PaymentStatus, providers};
 use sn_modules::catalog::start_param::{Utm, referral_code};
 use sn_modules::catalog::{gifts, promolinks};
 use sn_store::{Db, RepeatAction};
@@ -16,12 +19,14 @@ use std::collections::HashMap;
 pub const BATCH_LINES: usize = 10;
 pub(super) const CLIENTS_CURSOR: &str = "alerts.cursor.clients";
 pub(super) const SALES_CURSOR: &str = "alerts.cursor.sales";
+pub(super) const TRIALS_CURSOR: &str = "alerts.cursor.trials";
 const EVENTS_SETTLE_SECONDS: f64 = 10.0;
 const NAME_MAX: usize = 48;
 const LABEL_MAX: usize = 60;
 const SELF_SIGNUP: [&str; 3] = ["bot", "miniapp", "web"];
+const TRIAL_ONLY: [&str; 1] = ["trial"];
 const RANGE: &str = "FROM domain_events WHERE id > $1 AND id <= $2 AND kind = $3 \
-     AND ($4::text[] IS NULL OR payload->>'source' = ANY($4))";
+     AND ($4::text IS NULL OR payload->>$4 = ANY($5))";
 
 struct Batch {
     events: Vec<DomainEvent>,
@@ -55,6 +60,18 @@ fn utm_text(utm: &Utm) -> String {
     format!("UTM: {}", parts.join(" / "))
 }
 
+fn extra_devices(n: u32) -> String {
+    format!(
+        "{n}\u{a0}доп. {}",
+        format::plural_ru(u64::from(n), "устройство", "устройства", "устройств")
+    )
+}
+
+fn until_text(at: DateTime<Utc>, offset: FixedOffset) -> String {
+    let local = at.with_timezone(&offset);
+    format!("до {} в {}", local.format("%d.%m"), local.format("%H:%M"))
+}
+
 fn bought_text(brief: &OrderBrief) -> String {
     let tariff = brief
         .tariff_name
@@ -65,31 +82,27 @@ fn bought_text(brief: &OrderBrief) -> String {
         Some(term) => format!("{base} на {term}"),
         None => base,
     };
+    let with_devices = |base: String| match brief.extra_devices {
+        0 => base,
+        n => format!("{base} + {}", extra_devices(n)),
+    };
     match brief.kind {
         OrderKind::TopUp => "пополнение баланса".to_string(),
         OrderKind::Change => match tariff {
             Some(tariff) => format!("переход на {tariff}"),
             None => "смена тарифа".to_string(),
         },
-        OrderKind::Renewal => with_term(format!(
+        OrderKind::Renewal => with_devices(with_term(format!(
             "продление {}",
             tariff.unwrap_or_else(|| "подписки".to_string())
-        )),
+        ))),
         OrderKind::Module | OrderKind::ModuleGrant => brief
             .label
             .as_deref()
             .map(|label| escape(&cut(label, LABEL_MAX)))
             .unwrap_or_else(|| "дополнение".to_string()),
         OrderKind::New | OrderKind::Trial | OrderKind::AdminGrant => {
-            let text = with_term(tariff.unwrap_or_else(|| "подписка".to_string()));
-            if brief.extra_devices > 0 {
-                format!(
-                    "{text} + {} доп.",
-                    format::devices_in(brief.extra_devices, Locale::Ru)
-                )
-            } else {
-                text
-            }
+            with_devices(with_term(tariff.unwrap_or_else(|| "подписка".to_string())))
         }
     }
 }
@@ -131,8 +144,10 @@ impl AlertsOps<'_> {
         &self,
         key: &str,
         kind: &str,
-        sources: Option<&[&str]>,
+        only: Option<(&str, &[&str])>,
     ) -> ServiceResult<Option<Batch>> {
+        let field = only.map(|(field, _)| field);
+        let values = only.map(|(_, values)| values);
         let cursor = self.state(key).await?.and_then(|v| v.as_i64());
         let mut conn = self.services.store().conn().await?;
         let newest: i64 = sqlx::query_scalar(
@@ -154,15 +169,17 @@ impl AlertsOps<'_> {
             .bind(cursor)
             .bind(newest)
             .bind(kind)
-            .bind(sources)
+            .bind(field)
+            .bind(values)
             .fetch_one(conn.conn())
             .await?;
         let rows: Vec<(i64, serde_json::Value)> =
-            sqlx::query_as(&format!("SELECT id, payload {RANGE} ORDER BY id LIMIT $5"))
+            sqlx::query_as(&format!("SELECT id, payload {RANGE} ORDER BY id LIMIT $6"))
                 .bind(cursor)
                 .bind(newest)
                 .bind(kind)
-                .bind(sources)
+                .bind(field)
+                .bind(values)
                 .bind(BATCH_LINES as i64)
                 .fetch_all(conn.conn())
                 .await?;
@@ -212,7 +229,11 @@ impl AlertsOps<'_> {
 
     pub(super) async fn new_clients(&self, config: &AlertsConfig) -> ServiceResult<Vec<Alert>> {
         let Some(batch) = self
-            .batch(CLIENTS_CURSOR, "client_registered", Some(&SELF_SIGNUP[..]))
+            .batch(
+                CLIENTS_CURSOR,
+                "client_registered",
+                Some(("source", &SELF_SIGNUP[..])),
+            )
             .await?
         else {
             return Ok(Vec::new());
@@ -301,6 +322,7 @@ impl AlertsOps<'_> {
                 .map(|tariff| (tariff.id, tariff.name))
                 .collect();
             let outcomes = conn.payments().outcomes(&paid).await?;
+            let left = balance_left(&mut conn, payments.values()).await?;
             let registry = self.services.payments();
             let currency = self.services.settings().currency;
             let mut lines = vec![format!("<b>Новые оплаты: {}</b>", batch.total)];
@@ -329,6 +351,9 @@ impl AlertsOps<'_> {
                 }
                 parts.push(client_ref(base.as_deref(), payment.client_id, &name));
                 parts.push(via);
+                if let Some(rest) = left.get(id) {
+                    parts.push(format!("остаток {}", format::money(*rest)));
+                }
                 let outcome = outcomes.get(id).copied().unwrap_or_default();
                 parts.extend(
                     marks(payment, outcome.refunded_minor, outcome.repeat)
@@ -355,4 +380,122 @@ impl AlertsOps<'_> {
             .await?;
         Ok(out)
     }
+
+    pub(super) async fn new_trials(&self, config: &AlertsConfig) -> ServiceResult<Vec<Alert>> {
+        let Some(batch) = self
+            .batch(
+                TRIALS_CURSOR,
+                "order_fulfilled",
+                Some(("order_kind", &TRIAL_ONLY[..])),
+            )
+            .await?
+        else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::new();
+        if config.route(AlertKind::Trials).on && batch.total > 0 {
+            let mut given: Vec<(OrderId, ClientId, Option<SubscriptionId>)> = Vec::new();
+            for event in &batch.events {
+                if let DomainEvent::OrderFulfilled {
+                    order_id,
+                    client_id,
+                    subscription_id,
+                    ..
+                } = event
+                    && !given.iter().any(|(seen, _, _)| seen == order_id)
+                {
+                    given.push((*order_id, *client_id, *subscription_id));
+                }
+            }
+            let base = self.admin_base();
+            let offset = self.services.settings().remna_offset();
+            let mut conn = self.services.store().conn().await?;
+            let order_ids: Vec<OrderId> = given.iter().map(|(id, _, _)| *id).collect();
+            let orders: HashMap<OrderId, Order> = conn
+                .orders()
+                .by_ids(&order_ids)
+                .await?
+                .into_iter()
+                .map(|order| (order.id, order))
+                .collect();
+            let sub_ids: Vec<SubscriptionId> = given.iter().filter_map(|(_, _, s)| *s).collect();
+            let until: HashMap<SubscriptionId, DateTime<Utc>> = conn
+                .subscriptions()
+                .by_ids(&sub_ids)
+                .await?
+                .into_iter()
+                .filter_map(|sub| Some((sub.id, sub.mirror.expire_at?)))
+                .collect();
+            let mut lines = vec![format!("<b>Пробные периоды: {}</b>", batch.total)];
+            let mut shown: Vec<ClientId> = Vec::new();
+            for (order_id, client_id, sub_id) in &given {
+                let name = escape(&cut(&client_label(&mut conn, client_id.0).await, NAME_MAX));
+                let mut parts = vec![
+                    name,
+                    client_ref(base.as_deref(), *client_id, &format!("№{}", client_id.0)),
+                ];
+                if let Some(snapshot) = orders.get(order_id).and_then(|o| o.snapshot.as_ref()) {
+                    let variant = snapshot.name.trim();
+                    if !variant.is_empty() && variant != TRIAL_NAME {
+                        parts.push(format!("«{}»", escape(&cut(variant, LABEL_MAX))));
+                    }
+                    parts.push(format::days(snapshot.days));
+                    parts.push(match snapshot.traffic.limit_bytes {
+                        Some(bytes) => format::traffic(bytes),
+                        None => "без лимита".to_string(),
+                    });
+                    parts.push(format::devices_in(snapshot.devices_included, Locale::Ru));
+                }
+                if let Some(at) = sub_id.and_then(|id| until.get(&id)) {
+                    parts.push(until_text(*at, offset));
+                }
+                lines.push(parts.join(" · "));
+                shown.push(*client_id);
+            }
+            let rest = batch.total.saturating_sub(shown.len());
+            if rest > 0 {
+                lines.push(format!("и ещё {rest}"));
+            }
+            out.push(Alert {
+                kind: AlertKind::Trials,
+                html: lines.join("\n"),
+                path: match shown.as_slice() {
+                    [only] if batch.total == 1 => format!("/admin/clients/{}", only.0),
+                    _ => "/admin/clients".to_string(),
+                },
+            });
+        }
+        self.put_state(TRIALS_CURSOR, &serde_json::json!(batch.newest))
+            .await?;
+        Ok(out)
+    }
+}
+
+async fn balance_left<'p>(
+    db: &mut impl Db,
+    payments: impl Iterator<Item = &'p Payment>,
+) -> ServiceResult<HashMap<PaymentId, Money>> {
+    let (ids, clients): (Vec<i64>, Vec<i64>) = payments
+        .filter(|payment| payment.provider.as_str() == providers::BALANCE)
+        .map(|payment| (payment.id.0, payment.client_id.0))
+        .unzip();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(i64, i64, String)> = sqlx::query_as(
+        "SELECT DISTINCT ON (payment_id) payment_id, balance_after_minor, currency \
+         FROM balance_entries WHERE client_id = ANY($1) AND payment_id = ANY($2) \
+         AND wallet = 'main' AND delta_minor < 0 ORDER BY payment_id, id",
+    )
+    .bind(&clients)
+    .bind(&ids)
+    .fetch_all(db.conn())
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, minor, currency)| {
+            let currency = Currency::parse(&currency).ok()?;
+            Some((PaymentId(id), Money::new(minor, currency)))
+        })
+        .collect())
 }

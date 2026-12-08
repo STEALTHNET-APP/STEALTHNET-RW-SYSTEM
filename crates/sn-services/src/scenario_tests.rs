@@ -39,6 +39,7 @@ mod antibot;
 mod api_keys;
 mod app_links;
 mod audit_clearing;
+mod auto_close;
 mod client_access;
 mod client_rebind;
 mod digest;

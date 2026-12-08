@@ -1,7 +1,9 @@
+mod auto_close;
 mod files;
 pub mod live;
 pub mod replies;
 
+pub use auto_close::{AUTO_CLOSED_AUDIT, AutoClosed};
 pub use files::{FileDownload, FileLink};
 
 use crate::Actor;
@@ -121,6 +123,44 @@ fn files_json(files: &[TicketFile]) -> serde_json::Value {
             })
             .collect(),
     )
+}
+
+async fn tell_client(
+    db: &mut impl Db,
+    ticket: &Ticket,
+    body: &str,
+    close: bool,
+    files: &[TicketFile],
+) -> ServiceResult<()> {
+    for target in ticket.channel.reply_targets() {
+        match target {
+            ReplyTarget::Telegram | ReplyTarget::Email => {
+                db.jobs()
+                    .enqueue(
+                        &JobPayload::Notify {
+                            client_id: ticket.client_id,
+                            template: REPLY_TEMPLATE.to_string(),
+                            params: serde_json::json!({
+                                "ticket_id": ticket.id,
+                                "body": body,
+                                "closed": close,
+                                "files": files_json(files),
+                            }),
+                        },
+                        None,
+                    )
+                    .await?;
+            }
+            ReplyTarget::Cabinet => {}
+        }
+    }
+    db.events()
+        .push(&DomainEvent::TicketAnswered {
+            ticket_id: ticket.id,
+            client_id: ticket.client_id,
+        })
+        .await?;
+    Ok(())
 }
 
 pub struct SupportOps<'a> {
@@ -404,7 +444,6 @@ impl<'a> SupportOps<'a> {
         let messages: Vec<ClientMessage> = thread
             .messages
             .into_iter()
-            .filter(|m| m.author != MessageAuthor::System)
             .map(|m| ClientMessage {
                 author: m.author,
                 body: m.body,
@@ -516,34 +555,7 @@ impl<'a> SupportOps<'a> {
             }
         }
         if author != MessageAuthor::Client {
-            for target in ticket.channel.reply_targets() {
-                match target {
-                    ReplyTarget::Telegram | ReplyTarget::Email => {
-                        tx.jobs()
-                            .enqueue(
-                                &JobPayload::Notify {
-                                    client_id: ticket.client_id,
-                                    template: REPLY_TEMPLATE.to_string(),
-                                    params: serde_json::json!({
-                                        "ticket_id": id,
-                                        "body": body,
-                                        "closed": close,
-                                        "files": files_json(&files),
-                                    }),
-                                },
-                                None,
-                            )
-                            .await?;
-                    }
-                    ReplyTarget::Cabinet => {}
-                }
-            }
-            tx.events()
-                .push(&DomainEvent::TicketAnswered {
-                    ticket_id: id,
-                    client_id: ticket.client_id,
-                })
-                .await?;
+            tell_client(&mut tx, &ticket, &body, close, &files).await?;
         }
         tx.commit().await?;
         Ok(())

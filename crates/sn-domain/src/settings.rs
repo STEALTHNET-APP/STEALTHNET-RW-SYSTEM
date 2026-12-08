@@ -623,6 +623,8 @@ pub struct CoreSettings {
     pub support_url: Option<String>,
     #[serde(default)]
     pub support_mode: SupportMode,
+    #[serde(default)]
+    pub support_auto_close: AutoClose,
     pub remna_utc_offset_minutes: i32,
     #[serde(default)]
     pub username_template: UsernameTemplate,
@@ -972,6 +974,36 @@ pub enum SupportMode {
     Both,
 }
 
+pub const AUTO_CLOSE_MAX_DAYS: u32 = 365;
+pub const AUTO_CLOSE_TEXT_MAX: usize = 1_000;
+pub const AUTO_CLOSE_TEXT: &str =
+    "Обращение закрыто: от вас не было ответа {days}. Если вопрос остался, напишите нам снова.";
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoClose {
+    #[serde(default)]
+    pub days: u32,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub since: Option<DateTime<Utc>>,
+}
+
+impl AutoClose {
+    pub const fn on(&self) -> bool {
+        self.days > 0
+    }
+
+    pub fn message(&self) -> String {
+        self.text
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .unwrap_or(AUTO_CLOSE_TEXT)
+            .replace("{days}", &crate::format::days(self.days))
+    }
+}
+
 impl SupportMode {
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -1072,6 +1104,7 @@ impl Default for CoreSettings {
             public_url: None,
             support_url: None,
             support_mode: SupportMode::Tickets,
+            support_auto_close: AutoClose::default(),
             remna_utc_offset_minutes: 0,
             username_template: UsernameTemplate::default(),
             autorenew: AutoRenewSettings::default(),
@@ -1172,6 +1205,7 @@ pub mod keys {
     pub const PUBLIC_URL: &str = "core.public_url";
     pub const SUPPORT_URL: &str = "core.support_url";
     pub const SUPPORT_MODE: &str = "core.support_mode";
+    pub const SUPPORT_AUTO_CLOSE: &str = "core.support_auto_close";
     pub const REMNA_URL: &str = "remnawave.url";
     pub const REMNA_GUARD: &str = "remnawave.guard";
     pub const REMNA_UTC_OFFSET: &str = "remnawave.utc_offset_minutes";
@@ -1243,6 +1277,40 @@ pub mod secret_keys {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn автозакрытие_выключено_по_умолчанию_и_подставляет_срок() {
+        let off = CoreSettings::default().support_auto_close;
+        assert!(!off.on());
+        let saved: CoreSettings = serde_json::from_value({
+            let mut value = serde_json::to_value(CoreSettings::default()).unwrap();
+            value.as_object_mut().unwrap().remove("support_auto_close");
+            value
+        })
+        .unwrap();
+        assert_eq!(saved.support_auto_close, AutoClose::default());
+        let three = AutoClose {
+            days: 3,
+            ..AutoClose::default()
+        };
+        assert!(three.on());
+        assert_eq!(
+            three.message(),
+            "Обращение закрыто: от вас не было ответа 3\u{a0}дня. Если вопрос остался, напишите нам снова."
+        );
+        let own = AutoClose {
+            days: 7,
+            text: Some("  Закрыли после {days} тишины  ".into()),
+            since: None,
+        };
+        assert_eq!(own.message(), "Закрыли после 7\u{a0}дней тишины");
+        let blank = AutoClose {
+            days: 1,
+            text: Some("   ".into()),
+            since: None,
+        };
+        assert!(blank.message().contains("1\u{a0}день"));
+    }
 
     #[test]
     fn ссылка_поддержки_видна_только_в_режимах_со_ссылкой() {

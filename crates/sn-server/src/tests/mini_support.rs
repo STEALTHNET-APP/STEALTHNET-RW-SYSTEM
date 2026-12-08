@@ -368,7 +368,7 @@ fn keys(value: &Value) -> Vec<&str> {
 }
 
 #[tokio::test]
-async fn клиенту_не_уходит_номер_администратора_и_служебные_сообщения() {
+async fn клиенту_не_уходит_номер_администратора_а_системные_сообщения_видны() {
     let Some(h) = support_http().await else {
         return;
     };
@@ -383,7 +383,7 @@ async fn клиенту_не_уходит_номер_администратор�
         .reply(
             TicketId(ticket),
             &ReplyRequest {
-                body: "служебная запись".into(),
+                body: "Обращение закрыто".into(),
                 close: false,
             },
             Actor::System,
@@ -409,17 +409,17 @@ async fn клиенту_не_уходит_номер_администратор�
         assert_eq!(found, authors);
         let text = thread.to_string();
         assert!(!text.contains("admin"), "{text}");
-        assert!(!text.contains("служебная"), "{text}");
+        assert!(text.contains("Обращение закрыто"), "{text}");
     };
     let (status, thread) = h.get(&path, &cabinet).await;
     assert_eq!(status, StatusCode::OK, "{thread}");
-    checked(&thread, &["client", "support"]);
+    checked(&thread, &["client", "support", "system"]);
     assert_eq!(thread["unread"], 0);
     assert_eq!(unread(&h, &cabinet).await, 0);
     assert_eq!(unread(&h, &mini).await, 0);
     let (status, thread) = h.get(&path, &mini).await;
     assert_eq!(status, StatusCode::OK, "{thread}");
-    checked(&thread, &["client", "support"]);
+    checked(&thread, &["client", "support", "system"]);
     let (status, thread) = h
         .write(
             Method::POST,
@@ -429,12 +429,12 @@ async fn клиенту_не_уходит_номер_администратор�
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{thread}");
-    checked(&thread, &["client", "support"]);
+    checked(&thread, &["client", "support", "system"]);
     let (status, thread) = h
         .write(Method::POST, &path, &cabinet, json!({ "body": "Помогло" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{thread}");
-    checked(&thread, &["client", "support", "client"]);
+    checked(&thread, &["client", "support", "system", "client"]);
 
     let (status, thread) = h
         .get(&format!("/api/admin/support/tickets/{ticket}"), &helper)

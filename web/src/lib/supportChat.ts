@@ -43,7 +43,7 @@ export function authorName(author: Author): string {
 }
 
 export function visibleMessages(thread: ChatThread | null): ChatMessage[] {
-  return (thread?.messages ?? []).filter((m) => m.author !== 'system');
+  return thread?.messages ?? [];
 }
 
 export function aiAnswering(thread: ChatThread | null): boolean {

@@ -172,7 +172,7 @@ function TicketRow({ ticket }: { ticket: TicketBrief }) {
           <strong>{ticketTitle(ticket)}</strong>
           {preview && text ? (
             <span className="mn-tk-text">
-              {authorName(preview.author)}: {text}
+              {preview.author === 'system' ? text : `${authorName(preview.author)}: ${text}`}
             </span>
           ) : null}
         </span>
@@ -425,14 +425,21 @@ export function MiniTicket() {
         <ol className="mn-chat" aria-label={t('Переписка')} ref={chat}>
           {messages.map((m, i) => {
             const mine = m.author === 'client';
+            const key = `${m.created_at}-${i}`;
             return [
               handoff === i ? handoffNote : null,
-              <li key={`${m.created_at}-${i}`} className={mine ? 'mn-msg mine' : 'mn-msg'}>
-                <span className="mn-msg-who">{authorName(m.author)}</span>
-                {m.body ? <span className="mn-msg-body">{m.body}</span> : null}
-                <MessageFiles files={m.attachments} base={FILES} prefix="mn" box={[240, 220]} viaFetch onFile={(file) => void openFile(file, setError)} />
-                <span className="mn-msg-at">{dateTime(m.created_at)}</span>
-              </li>,
+              m.author === 'system' ? (
+                <li key={key} className="mn-chat-note">
+                  {m.body}
+                </li>
+              ) : (
+                <li key={key} className={mine ? 'mn-msg mine' : 'mn-msg'}>
+                  <span className="mn-msg-who">{authorName(m.author)}</span>
+                  {m.body ? <span className="mn-msg-body">{m.body}</span> : null}
+                  <MessageFiles files={m.attachments} base={FILES} prefix="mn" box={[240, 220]} viaFetch onFile={(file) => void openFile(file, setError)} />
+                  <span className="mn-msg-at">{dateTime(m.created_at)}</span>
+                </li>
+              ),
             ];
           })}
           {handoff !== null && handoff >= messages.length ? handoffNote : null}

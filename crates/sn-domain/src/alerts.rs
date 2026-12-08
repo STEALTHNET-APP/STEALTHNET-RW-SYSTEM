@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const SETTING_KEY: &str = "alerts.telegram";
+pub const APART_KEY: &str = "alerts.telegram.apart";
 pub const START_PREFIX: &str = "alerts_";
 pub const TOPIC_RIGHT: &str = "manage_topics";
 pub const TOPIC_MAX: usize = 64;
@@ -19,6 +20,7 @@ pub enum AlertKind {
     Nodes,
     Clients,
     Sales,
+    Trials,
     Security,
     Sync,
     Backups,
@@ -28,7 +30,7 @@ pub enum AlertKind {
 }
 
 impl AlertKind {
-    pub const ALL: [AlertKind; 16] = [
+    pub const ALL: [AlertKind; 17] = [
         AlertKind::Support,
         AlertKind::Orders,
         AlertKind::Stars,
@@ -39,6 +41,7 @@ impl AlertKind {
         AlertKind::Nodes,
         AlertKind::Clients,
         AlertKind::Sales,
+        AlertKind::Trials,
         AlertKind::Security,
         AlertKind::Sync,
         AlertKind::Backups,
@@ -46,6 +49,18 @@ impl AlertKind {
         AlertKind::Proxy,
         AlertKind::Captcha,
     ];
+
+    pub const fn stored_apart(self) -> bool {
+        matches!(self, AlertKind::Trials)
+    }
+
+    pub const fn on_by_default(self) -> bool {
+        !matches!(self, AlertKind::Trials)
+    }
+
+    pub fn parse(raw: &str) -> Option<AlertKind> {
+        AlertKind::ALL.into_iter().find(|kind| kind.as_str() == raw)
+    }
 
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -59,6 +74,7 @@ impl AlertKind {
             AlertKind::Nodes => "nodes",
             AlertKind::Clients => "clients",
             AlertKind::Sales => "sales",
+            AlertKind::Trials => "trials",
             AlertKind::Security => "security",
             AlertKind::Sync => "sync",
             AlertKind::Backups => "backups",
@@ -80,6 +96,7 @@ impl AlertKind {
             AlertKind::Nodes => "Ноды",
             AlertKind::Clients => "Новые клиенты",
             AlertKind::Sales => "Новые оплаты",
+            AlertKind::Trials => "Пробные периоды",
             AlertKind::Security => "Безопасность: вход и журнал действий",
             AlertKind::Sync => "Перенос в Remnawave и обратно",
             AlertKind::Backups => "Резервные копии: сбои и восстановление",
@@ -101,6 +118,7 @@ impl AlertKind {
             AlertKind::Nodes => "Ноды",
             AlertKind::Clients => "Клиенты",
             AlertKind::Sales => "Оплаты",
+            AlertKind::Trials => "Пробные периоды",
             AlertKind::Security => "Безопасность",
             AlertKind::Sync => "Remnawave",
             AlertKind::Backups => "Резервные копии",
@@ -122,6 +140,7 @@ impl AlertKind {
             AlertKind::Nodes => &["💻", "⚡"],
             AlertKind::Clients => &["🎉", "👀"],
             AlertKind::Sales => &["💰"],
+            AlertKind::Trials => &["🎁", "🌟"],
             AlertKind::Security => &["👮‍♂", "🪪"],
             AlertKind::Sync => &["🏁"],
             AlertKind::Backups => &["📁", "🗳"],
@@ -147,18 +166,81 @@ pub struct AlertsConfig {
     pub title: Option<String>,
     #[serde(default)]
     pub forum: bool,
-    #[serde(default)]
+    #[serde(
+        default,
+        serialize_with = "kept_routes",
+        deserialize_with = "known_routes"
+    )]
     pub routes: BTreeMap<AlertKind, AlertRoute>,
+    #[serde(skip)]
+    pub apart: BTreeMap<AlertKind, AlertRoute>,
 }
 
 pub type TopicMap = BTreeMap<String, i64>;
 
+fn kept_routes<S: serde::Serializer>(
+    routes: &BTreeMap<AlertKind, AlertRoute>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_map(routes.iter().filter(|(kind, _)| !kind.stored_apart()))
+}
+
+fn known_routes<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<AlertKind, AlertRoute>, D::Error> {
+    let raw = BTreeMap::<String, serde_json::Value>::deserialize(deserializer)?;
+    Ok(known(raw, false))
+}
+
+fn known(raw: BTreeMap<String, serde_json::Value>, apart: bool) -> BTreeMap<AlertKind, AlertRoute> {
+    raw.into_iter()
+        .filter_map(|(name, value)| {
+            let kind = AlertKind::parse(&name).filter(|kind| kind.stored_apart() == apart)?;
+            let route = serde_json::from_value::<AlertRoute>(value).ok()?;
+            Some((kind, route))
+        })
+        .collect()
+}
+
 impl AlertsConfig {
     pub fn route(&self, kind: AlertKind) -> AlertRoute {
-        self.routes.get(&kind).cloned().unwrap_or(AlertRoute {
-            on: true,
+        let saved = match kind.stored_apart() {
+            true => self.apart.get(&kind),
+            false => self.routes.get(&kind),
+        };
+        saved.cloned().unwrap_or(AlertRoute {
+            on: kind.on_by_default(),
             topic: Some(kind.topic_ru().to_string()),
         })
+    }
+
+    pub fn set_route(&mut self, kind: AlertKind, route: AlertRoute) {
+        match kind.stored_apart() {
+            true => self.apart.insert(kind, route),
+            false => self.routes.insert(kind, route),
+        };
+    }
+
+    pub fn read_apart(&mut self, raw: Option<serde_json::Value>) {
+        let raw = raw
+            .and_then(|value| {
+                serde_json::from_value::<BTreeMap<String, serde_json::Value>>(value).ok()
+            })
+            .unwrap_or_default();
+        self.apart = known(raw, true);
+    }
+
+    pub fn apart_value(&self) -> Option<serde_json::Value> {
+        if self.apart.is_empty() {
+            return None;
+        }
+        let named: BTreeMap<&str, &AlertRoute> = self
+            .apart
+            .iter()
+            .filter(|(kind, _)| kind.stored_apart())
+            .map(|(kind, route)| (kind.as_str(), route))
+            .collect();
+        serde_json::to_value(named).ok()
     }
 
     pub fn topic_for(&self, kind: AlertKind) -> Option<String> {
@@ -333,6 +415,134 @@ mod tests {
         );
         assert!(AlertKind::ALL.contains(&AlertKind::Captcha));
         assert_eq!(AlertKind::Captcha.as_str(), "captcha");
+    }
+
+    #[test]
+    fn пробные_периоды_выключены_по_умолчанию_и_хранятся_отдельно() {
+        let mut config = AlertsConfig {
+            forum: true,
+            ..AlertsConfig::default()
+        };
+        assert!(!config.route(AlertKind::Trials).on);
+        assert_eq!(
+            config.route(AlertKind::Trials).topic.as_deref(),
+            Some("Пробные периоды")
+        );
+        assert_eq!(
+            config.topic_for(AlertKind::Trials).as_deref(),
+            Some("Пробные периоды")
+        );
+        assert_eq!(AlertKind::parse("trials"), Some(AlertKind::Trials));
+        assert_eq!(AlertKind::parse("будущий"), None);
+        assert!(config.apart_value().is_none());
+        config.set_route(
+            AlertKind::Trials,
+            AlertRoute {
+                on: true,
+                topic: Some("Пробники".into()),
+            },
+        );
+        config.set_route(
+            AlertKind::Sales,
+            AlertRoute {
+                on: false,
+                topic: None,
+            },
+        );
+        assert!(config.route(AlertKind::Trials).on);
+        assert!(!config.routes.contains_key(&AlertKind::Trials));
+        let saved = serde_json::to_value(&config).unwrap();
+        assert!(saved["routes"].get("trials").is_none(), "{saved}");
+        assert!(saved.get("apart").is_none(), "{saved}");
+        assert_eq!(saved["routes"]["sales"]["on"], false);
+        let apart = config.apart_value().unwrap();
+        assert_eq!(apart["trials"]["topic"], "Пробники");
+        let mut back: AlertsConfig = serde_json::from_value(saved).unwrap();
+        assert!(!back.route(AlertKind::Trials).on);
+        back.read_apart(Some(apart));
+        assert_eq!(back, config);
+        back.read_apart(Some(serde_json::json!("не карта")));
+        assert!(!back.route(AlertKind::Trials).on);
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum KindBefore {
+        Support,
+        Orders,
+        Stars,
+        Refunds,
+        Withdrawals,
+        Payments,
+        Traffic,
+        Nodes,
+        Clients,
+        Sales,
+        Security,
+        Sync,
+        Backups,
+        Bot,
+        Proxy,
+        Captcha,
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[allow(dead_code)]
+    struct ConfigBefore {
+        #[serde(default)]
+        chat_id: Option<i64>,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        forum: bool,
+        #[serde(default)]
+        routes: BTreeMap<KindBefore, AlertRoute>,
+    }
+
+    #[test]
+    fn прошлая_версия_читает_настройки_после_включения_пробных_периодов() {
+        let mut config = AlertsConfig {
+            chat_id: Some(-100_500),
+            forum: true,
+            ..AlertsConfig::default()
+        };
+        for kind in AlertKind::ALL {
+            config.set_route(
+                kind,
+                AlertRoute {
+                    on: true,
+                    topic: Some(format!("Тема {}", kind.as_str())),
+                },
+            );
+        }
+        let saved = serde_json::to_value(&config).unwrap();
+        let before: ConfigBefore = serde_json::from_value(saved).unwrap();
+        assert_eq!(before.chat_id, Some(-100_500));
+        assert_eq!(before.routes.len(), AlertKind::ALL.len() - 1);
+        assert_eq!(
+            before.routes[&KindBefore::Sales].topic.as_deref(),
+            Some("Тема sales")
+        );
+        assert!(config.apart_value().unwrap().get("trials").is_some());
+    }
+
+    #[test]
+    fn неизвестный_вид_в_настройках_не_ломает_уведомления() {
+        let saved: AlertsConfig = serde_json::from_value(serde_json::json!({
+            "chat_id": -100_500,
+            "forum": true,
+            "routes": {
+                "support": {"on": false, "topic": null},
+                "будущий_вид": {"on": true, "topic": "Новое"},
+                "trials": {"on": true, "topic": "Пробные"},
+                "sales": "не маршрут"
+            }
+        }))
+        .unwrap();
+        assert!(!saved.route(AlertKind::Support).on);
+        assert!(saved.route(AlertKind::Sales).on);
+        assert!(!saved.route(AlertKind::Trials).on);
+        assert_eq!(saved.routes.len(), 1);
     }
 
     #[test]

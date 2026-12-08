@@ -146,7 +146,7 @@ const PREVIEW_CHARS: i32 = 200;
 
 pub const UNREAD_FROM_KEY: &str = "support.unread_from";
 
-const UNREAD: &str = "FROM ticket_messages u WHERE u.ticket_id = t.id AND u.author IN ('support', 'ai') \
+const UNREAD: &str = "FROM ticket_messages u WHERE u.ticket_id = t.id AND u.author IN ('support', 'ai', 'system') \
                       AND u.read_at IS NULL \
                       AND u.created_at >= COALESCE((SELECT (s.value #>> '{}')::timestamptz FROM bot_state s \
                           WHERE s.key = 'support.unread_from'), 'infinity') \
@@ -156,6 +156,9 @@ const UNREAD: &str = "FROM ticket_messages u WHERE u.ticket_id = t.id AND u.auth
 const WAITING_LONGER: &str = "t.status = 'open' AND t.last_author = 'client' \
      AND COALESCE((SELECT m.created_at FROM ticket_messages m WHERE m.id = t.last_message_id), t.created_at) \
          < now() - make_interval(days => $1::int)";
+
+const IDLE: &str = "t.status = 'open' AND t.last_author IN ('support', 'ai') \
+     AND COALESCE(t.last_message_at, t.created_at) < $1 AND t.updated_at < $1";
 
 fn sorted_ids(mut ids: Vec<i64>) -> Vec<TicketId> {
     ids.sort_unstable();
@@ -400,6 +403,59 @@ impl<'c> TicketsRepo<'c> {
         Ok(sorted_ids(closed))
     }
 
+    pub async fn close_idle_quietly(
+        &mut self,
+        idle_before: DateTime<Utc>,
+        stale_before: DateTime<Utc>,
+        limit: i64,
+    ) -> StoreResult<Vec<TicketId>> {
+        let closed: Vec<i64> = sqlx::query_scalar(&format!(
+            "UPDATE tickets SET status = 'closed', closed_at = now() WHERE status = 'open' AND id IN \
+             (SELECT t.id FROM tickets t WHERE {IDLE} AND COALESCE(t.last_message_at, t.created_at) < $2 \
+             ORDER BY t.id LIMIT $3 FOR UPDATE SKIP LOCKED) RETURNING id"
+        ))
+        .bind(idle_before)
+        .bind(stale_before)
+        .bind(limit)
+        .fetch_all(&mut *self.conn)
+        .await?;
+        Ok(sorted_ids(closed))
+    }
+
+    pub async fn idle(
+        &mut self,
+        idle_before: DateTime<Utc>,
+        stale_before: Option<DateTime<Utc>>,
+        limit: i64,
+    ) -> StoreResult<Vec<TicketId>> {
+        let ids: Vec<i64> = sqlx::query_scalar(&format!(
+            "SELECT t.id FROM tickets t WHERE {IDLE} \
+             AND ($2::timestamptz IS NULL OR COALESCE(t.last_message_at, t.created_at) >= $2) \
+             ORDER BY COALESCE(t.last_message_at, t.created_at), t.id LIMIT $3"
+        ))
+        .bind(idle_before)
+        .bind(stale_before)
+        .bind(limit)
+        .fetch_all(&mut *self.conn)
+        .await?;
+        Ok(ids.into_iter().map(TicketId).collect())
+    }
+
+    pub async fn lock_idle(
+        &mut self,
+        id: TicketId,
+        idle_before: DateTime<Utc>,
+    ) -> StoreResult<Option<Ticket>> {
+        let row: Option<TicketRow> = sqlx::query_as(&format!(
+            "SELECT {COLUMNS} FROM tickets t WHERE {IDLE} AND t.id = $2 FOR UPDATE"
+        ))
+        .bind(idle_before)
+        .bind(id.0)
+        .fetch_optional(&mut *self.conn)
+        .await?;
+        row.map(Ticket::try_from).transpose()
+    }
+
     pub async fn mark_read(&mut self, id: TicketId) -> StoreResult<u64> {
         Ok(sqlx::query(
             "UPDATE ticket_messages SET read_at = now() WHERE ticket_id = $1 AND author = 'client' AND read_at IS NULL",
@@ -581,7 +637,7 @@ impl<'c> TicketsRepo<'c> {
              lm.created_at AS preview_at, (SELECT count(*) {UNREAD}) AS unread \
              FROM tickets t \
              LEFT JOIN LATERAL (SELECT m.id, m.author, m.body, m.created_at FROM ticket_messages m \
-                 WHERE m.ticket_id = t.id AND m.author <> 'system' ORDER BY m.id DESC LIMIT 1) lm ON true \
+                 WHERE m.ticket_id = t.id ORDER BY m.id DESC LIMIT 1) lm ON true \
              WHERE t.client_id = $1 ORDER BY t.status = 'closed', t.updated_at DESC, t.id DESC LIMIT $2"
         ))
         .bind(client_id.0)
@@ -609,7 +665,7 @@ impl<'c> TicketsRepo<'c> {
         Ok(sqlx::query(
             "UPDATE ticket_messages m SET read_at = now() FROM tickets t \
              WHERE t.id = $1 AND t.client_id = $2 AND m.ticket_id = t.id \
-             AND m.author IN ('support', 'ai') AND m.read_at IS NULL AND m.created_at <= $3",
+             AND m.author IN ('support', 'ai', 'system') AND m.read_at IS NULL AND m.created_at <= $3",
         )
         .bind(id.0)
         .bind(client_id.0)
