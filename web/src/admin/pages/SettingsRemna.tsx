@@ -58,7 +58,7 @@ type SubSettings = {
   squad?: SquadScope | null;
 };
 
-type Connect = { mode: 'ours' | 'remnawave'; page_config: string | null };
+type Connect = { mode: 'ours' | 'remnawave'; page_config: string | null; happ_crypt4?: boolean };
 type PageConfig = { uuid: string; name: string; position: number };
 
 type RemKey = keyof Remarks;
@@ -100,6 +100,7 @@ type Work = {
   remOn: boolean;
   rem: Record<RemKey, string>;
   mode: Connect['mode'];
+  happ: boolean;
   look: string;
   apps: Apps;
   names: string;
@@ -139,6 +140,7 @@ function workFrom(data: Loaded): Work {
     remOn: data.sub?.isShowCustomRemarks ?? false,
     rem,
     mode: data.connect.mode,
+    happ: data.connect.happ_crypt4 ?? false,
     look: data.connect.page_config ?? data.configs[0]?.uuid ?? '',
     apps: fullApps(data.apps?.apps),
     names: data.names.template,
@@ -294,7 +296,7 @@ export function SettingsRemna() {
   const guardChanged = work.guard !== data.remna.guard || (!guardKeep && guardTouched(work));
   const guardBad = guardChanged && !guardKeep && !guardFilled(work);
   const linkChanged = work.addr.trim() !== base.addr.trim() || (work.token !== null && work.token.trim() !== '') || guardChanged;
-  const connectChanged = work.mode !== base.mode;
+  const connectChanged = work.mode !== base.mode || work.happ !== base.happ;
   const appsChanged = !!data.apps && !sameApps(work.apps, base.apps);
   const appsIssue = appsChanged ? appsProblem(work.apps) : null;
   const namesChanged = work.names.trim() !== base.names;
@@ -424,7 +426,7 @@ export function SettingsRemna() {
       if (connectChanged) {
         await api('/api/admin/settings/connect', {
           method: 'PUT',
-          body: { mode: work.mode, page_config: data.connect.page_config },
+          body: { mode: work.mode, page_config: data.connect.page_config, happ_crypt4: work.happ },
         });
       }
       await load();
@@ -1071,6 +1073,18 @@ export function SettingsRemna() {
               : 'Кабинет и мини-приложение показывают кнопку «Открыть страницу подключения», она ведёт на страницу подписки Remnawave. Её оформление выбирается в самой Remnawave'}
           </span>
         </div>
+        {work.mode === 'ours' ? (
+          <div className="toggle-row">
+            <div>
+              <span style={{ fontWeight: 600 }}>Шифровать ссылку для Happ</span>
+              <span id="hc-d" className="cap">
+                Кнопка «Добавить в Happ» откроет happ://crypt4/… вместо happ://add/…: ссылка подписки зашифрована ключом Happ, клиент не увидит её адрес в приложении. Помогает, если Happ на Windows не добавляет подписку по кнопке
+              </span>
+              <span className="cap">Нужен Happ с поддержкой crypt4, на компьютерах — 1.4.0 и новее. Касается приложений со ссылкой добавления happ://add/{'{url}'}</span>
+            </div>
+            <Switch on={work.happ} label="Шифровать ссылку для Happ" describedBy="hc-d" onToggle={() => edit({ happ: !work.happ })} />
+          </div>
+        ) : null}
         {work.mode === 'ours' ? (
           data.apps ? (
             <ConnectAppsEditor apps={work.apps} defaults={fullApps(data.apps.defaults)} limits={data.apps.limits} configs={data.configs} canImport={linkOk} look={work.look} version={loads} onChange={(apps) => edit({ apps })} />

@@ -17,6 +17,7 @@ pub const ICON_TAG_LEN: usize = 16;
 pub const ICON_SVG_MAX: usize = 32 * 1024;
 pub const URL_SLOT: &str = "{url}";
 pub const NAME_SLOT: &str = "{name}";
+pub const HAPP_ADD_LINK: &str = "happ://add/{url}";
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
 
 pub const ICON_RULES: ImageRules = ImageRules {
@@ -49,6 +50,7 @@ const FORBIDDEN_SCHEMES: [&str; 18] = [
 ];
 
 const CRYPT_SLOTS: [&str; 3] = ["HAPP_CRYPT3_LINK", "HAPP_CRYPT4_LINK", "INCY_CRYPT1_LINK"];
+const HAPP_CRYPT_SLOTS: [&str; 2] = ["HAPP_CRYPT3_LINK", "HAPP_CRYPT4_LINK"];
 
 fn yes() -> bool {
     true
@@ -314,9 +316,8 @@ impl ConnectApps {
                 },
             ],
         };
-        let happ = |store: Text, button: Text, url: &str| {
-            app("Happ", store, button, url, "happ://add/{url}")
-        };
+        let happ =
+            |store: Text, button: Text, url: &str| app("Happ", store, button, url, HAPP_ADD_LINK);
         let hiddify = |store: Text| {
             app(
                 "Hiddify",
@@ -743,6 +744,10 @@ pub fn app_scheme(link: &str) -> Option<String> {
     (scheme != "https" && !scheme.contains(['{', '}'])).then_some(scheme)
 }
 
+pub fn is_happ_add(link: &str) -> bool {
+    link.trim() == HAPP_ADD_LINK
+}
+
 pub fn fill_link(link: &str, url: &str, name: &str) -> String {
     let name: String = name
         .bytes()
@@ -910,6 +915,7 @@ struct ImportLog {
     note_example: Option<String>,
     username: bool,
     crypt: Vec<String>,
+    happ_crypt: bool,
     dropped_buttons: Vec<String>,
     no_link: Vec<String>,
     bad_link: Vec<String>,
@@ -976,11 +982,20 @@ fn remna_text(value: Option<&Value>, max: usize, single: bool) -> Text {
 
 fn remna_link(raw: &str, app: &str, log: &mut ImportLog) -> Option<String> {
     let mut link = raw.trim().to_string();
+    if HAPP_CRYPT_SLOTS
+        .iter()
+        .any(|slot| link == format!("{{{{{slot}}}}}"))
+    {
+        link = HAPP_ADD_LINK.to_string();
+        remember(&mut log.crypt, app);
+        log.happ_crypt = true;
+    }
     for slot in CRYPT_SLOTS {
         let marker = format!("{{{{{slot}}}}}");
         if link.contains(&marker) {
             link = link.replace(&marker, URL_SLOT);
             remember(&mut log.crypt, app);
+            log.happ_crypt |= HAPP_CRYPT_SLOTS.contains(&slot);
         }
     }
     if link.contains("{{USERNAME}}") {
@@ -1161,8 +1176,13 @@ impl ImportLog {
         }
         if !self.crypt.is_empty() {
             out.push(format!(
-                "{}: зашифрованная ссылка заменена обычной ссылкой подписки",
-                list(&self.crypt)
+                "{}: зашифрованная ссылка заменена обычной ссылкой подписки{}",
+                list(&self.crypt),
+                if self.happ_crypt {
+                    ". Шифровать ссылку для Happ можно переключателем на этой странице"
+                } else {
+                    ""
+                }
             ));
         }
         if !self.no_link.is_empty() {
@@ -1944,6 +1964,74 @@ mod tests {
         ] {
             assert!(notes.contains(part), "нет «{part}» в\n{notes}");
         }
+    }
+
+    #[test]
+    fn шифровать_можно_только_стандартную_ссылку_happ() {
+        assert!(is_happ_add(HAPP_ADD_LINK));
+        assert!(is_happ_add(" happ://add/{url} "));
+        for link in [
+            "happ://add/{url}?x=1",
+            "happ://add/{url}#{name}",
+            "HAPP://add/{url}",
+            "happ://crypt4/{url}",
+            "hiddify://import/{url}",
+            "incy://add/{url}",
+            "",
+        ] {
+            assert!(!is_happ_add(link), "{link}");
+        }
+        assert_eq!(
+            ConnectApps::standard().on(Platform::Android)[0].add_link(),
+            Some(HAPP_ADD_LINK)
+        );
+    }
+
+    #[test]
+    fn целая_зашифрованная_ссылка_happ_становится_обычной_кнопкой() {
+        let config = |links: &[(&str, &str)]| {
+            json!({
+                "platforms": { "android": { "apps": links.iter().map(|(name, link)| json!({
+                    "name": name,
+                    "blocks": [
+                        {
+                            "title": localized("Установка", "Install"),
+                            "description": localized("Установите", "Install"),
+                            "buttons": [{ "type": "external", "link": "https://play.google.com/store/apps/details?id=x", "text": localized("Скачать", "Get") }],
+                        },
+                        {
+                            "title": localized("Добавление", "Add"),
+                            "description": localized("Нажмите", "Press"),
+                            "buttons": [{ "type": "subscriptionLink", "link": link, "text": localized("Добавить", "Add") }],
+                        },
+                    ],
+                })).collect::<Vec<_>>() } },
+            })
+        };
+        let imported = from_remnawave(&config(&[
+            ("Happ", " {{HAPP_CRYPT4_LINK}} "),
+            ("Happ old", "{{HAPP_CRYPT3_LINK}}"),
+            ("INCY", "{{INCY_CRYPT1_LINK}}"),
+        ]))
+        .unwrap();
+        let links: Vec<Option<&str>> = imported.apps.iter().map(|a| a.app.add_link()).collect();
+        assert_eq!(links, [Some(HAPP_ADD_LINK), Some(HAPP_ADD_LINK), None]);
+        let notes = imported.notes.join("\n");
+        assert!(
+            notes.contains(
+                "Happ, Happ old, INCY: зашифрованная ссылка заменена обычной ссылкой подписки. Шифровать ссылку для Happ можно переключателем на этой странице"
+            ),
+            "{notes}"
+        );
+
+        let plain =
+            from_remnawave(&config(&[("INCY", "incy://add/{{INCY_CRYPT1_LINK}}")])).unwrap();
+        let notes = plain.notes.join("\n");
+        assert!(
+            notes.contains("INCY: зашифрованная ссылка заменена обычной ссылкой подписки"),
+            "{notes}"
+        );
+        assert!(!notes.contains("Шифровать ссылку для Happ"), "{notes}");
     }
 
     #[test]

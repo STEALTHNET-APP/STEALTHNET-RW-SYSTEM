@@ -226,6 +226,20 @@ impl<'a> ConnectAppsOps<'a> {
             .unwrap_or_else(ConnectApps::standard)
     }
 
+    pub fn happ_link(&self, url: &str) -> Option<String> {
+        if !self.services.settings().connect.happ_crypt4 {
+            return None;
+        }
+        crate::happ::crypt4(url)
+    }
+
+    pub fn fill_link(&self, template: &str, url: &str, brand: &str) -> String {
+        connect::is_happ_add(template)
+            .then(|| self.happ_link(url))
+            .flatten()
+            .unwrap_or_else(|| connect::fill_link(template, url, brand))
+    }
+
     fn referenced(&self) -> Vec<String> {
         self.current()
             .icon_tags()

@@ -2468,7 +2468,10 @@ async fn способ_подключения_и_оформления_стран�
     assert_eq!(list[0]["name"], "Основное");
     assert_eq!(list[1]["uuid"], second.to_string());
     let (_, connect) = h.get("/api/admin/settings/connect", &owner).await;
-    assert_eq!(connect, json!({ "mode": "ours", "page_config": null }));
+    assert_eq!(
+        connect,
+        json!({ "mode": "ours", "page_config": null, "happ_crypt4": false })
+    );
     let (status, body) = h
         .write(
             Method::PUT,

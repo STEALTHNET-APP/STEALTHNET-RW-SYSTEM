@@ -27,6 +27,7 @@ export type SubscriptionView = {
   status: SubStatus;
   progress: { days_left: number; days_total: number } | null;
   subscription_url: string | null;
+  happ_link?: string | null;
   countries: string[];
   tariff: TariffBrief | null;
   renewal?: Renewal | null;

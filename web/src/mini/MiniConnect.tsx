@@ -55,8 +55,8 @@ export function MiniConnect() {
     }
     setBusy(true);
     try {
-      const res = await api<{ subscription_url: string }>(`/api/client/subscriptions/${view.subscription.id}/reissue`, { method: 'POST', body: {} });
-      setView({ ...view, subscription_url: res.subscription_url });
+      const res = await api<{ subscription_url: string; happ_link?: string }>(`/api/client/subscriptions/${view.subscription.id}/reissue`, { method: 'POST', body: {} });
+      setView({ ...view, subscription_url: res.subscription_url, happ_link: res.happ_link ?? null });
       setDevices([]);
       setReissued(true);
       setAsk('');
@@ -153,6 +153,7 @@ export function MiniConnect() {
         <MiniSteps
           subscription={view.subscription.id}
           url={url}
+          happ={view.happ_link}
           brand={site.brand_name}
           copied={copied}
           onCopy={() => void copy()}

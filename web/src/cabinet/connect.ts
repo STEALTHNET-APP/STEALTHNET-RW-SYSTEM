@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { lang } from '../lib/i18n';
 
+export { HAPP_ADD, fillLink, isWebLink } from './appLink';
+
 export type ConnectPlatform = 'ios' | 'android' | 'windows' | 'macos' | 'linux' | 'android_tv' | 'apple_tv';
 export type Words = { ru: string; en: string };
 export type LinkButton = { label: Words; url: string };
@@ -41,14 +43,6 @@ export function local(words: Words | undefined): string {
     return '';
   }
   return lang() === 'en' ? words.en || words.ru : words.ru || words.en;
-}
-
-export function fillLink(link: string, url: string, brand: string): string {
-  return link.split('{url}').join(url).split('{name}').join(encodeURIComponent(brand));
-}
-
-export function isWebLink(link: string): boolean {
-  return /^https:\/\//i.test(link);
 }
 
 export function guessConnectPlatform(): ConnectPlatform {

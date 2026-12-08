@@ -7,6 +7,7 @@ import './connect.css';
 
 type Props = {
   url: string | null;
+  happ?: string | null;
   phone: boolean;
   brand: string;
   copied: boolean;
@@ -53,7 +54,7 @@ function PcLabel() {
   );
 }
 
-export function ConnectSteps({ url, phone, brand, copied, onCopy, qr, onQr, reissue, waiting }: Props) {
+export function ConnectSteps({ url, happ, phone, brand, copied, onCopy, qr, onQr, reissue, waiting }: Props) {
   const apps = useConnectApps(true);
   const picked = usePicked(apps, phone);
 
@@ -160,7 +161,7 @@ export function ConnectSteps({ url, phone, brand, copied, onCopy, qr, onQr, reis
       }
       case 'add': {
         const text = local(step.text);
-        const href = step.link && url ? fillLink(step.link, url, brand) : null;
+        const href = step.link && url ? fillLink(step.link, url, brand, happ) : null;
         return (
           <span className="cb-step">
             <span className="cb-step-text">

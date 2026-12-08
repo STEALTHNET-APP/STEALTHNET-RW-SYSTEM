@@ -6,7 +6,7 @@ use crate::services::Services;
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 use sn_domain::client::Locale;
-use sn_domain::connect::{self, ConnectApps, LinkButton, LinkSpot, URL_SLOT};
+use sn_domain::connect::{ConnectApps, LinkButton, LinkSpot, URL_SLOT};
 use sn_domain::ids::{ClientId, SubscriptionId};
 use sn_store::{Db, StoreError};
 
@@ -169,7 +169,11 @@ impl<'a> AppLinks<'a> {
         let brand = self.services.settings().brand_name.clone();
         Ok(OpenedApp {
             name: app.name.clone(),
-            link: connect::fill_link(template, url.as_deref().unwrap_or_default(), &brand),
+            link: self.services.connect_apps().fill_link(
+                template,
+                url.as_deref().unwrap_or_default(),
+                &brand,
+            ),
             subscription_url: url,
             install: app.install_buttons().to_vec(),
             expires_in: (row.expires_at - self.services.now()).num_seconds().max(0),

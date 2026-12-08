@@ -42,6 +42,7 @@ scrypt.workspace = true
 bytes.workspace = true
 futures-util.workspace = true
 ring.workspace = true
+rsa.workspace = true
 
 [dev-dependencies]
 sn-remnawave = { workspace = true, features = ["fake"] }

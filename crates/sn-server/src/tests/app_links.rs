@@ -211,6 +211,91 @@ async fn ссылку_на_приложение_выдаёт_та_же_сесс�
 }
 
 #[tokio::test]
+async fn кнопка_happ_шифруется_только_после_включения_переключателя() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let client = h.client(5_093_118_936).await;
+    let id = subscription(&h, client, 936).await;
+    let token = mini(&h, client).await;
+    let view = format!("/api/client/subscriptions/{}", id.0);
+    let hiddify = json!({ "platform": "windows", "app": "hiddify", "step": 1 });
+    let opened = async |spot: Value| {
+        let (status, body) = h.write(Method::POST, &path(id), &token, spot).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let (status, _, body) = open(&h, body["token"].as_str().unwrap(), FIRST).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body
+    };
+    let connect = async |body: Value| {
+        let (status, body) = h
+            .write(Method::PUT, "/api/admin/settings/connect", &owner, body)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        h.services().set_remna(Some(h.remna.clone()));
+        body
+    };
+
+    let (_, settings) = h.get("/api/admin/settings/connect", &owner).await;
+    assert_eq!(settings["happ_crypt4"], false);
+    let (status, body) = h.get(&view, &token).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["subscription_url"], "https://sub.example.com/short936");
+    assert!(body.get("happ_link").is_none(), "{body}");
+    assert_eq!(
+        opened(happ()).await["link"],
+        "happ://add/https://sub.example.com/short936"
+    );
+
+    let on = connect(json!({ "mode": "ours", "page_config": null, "happ_crypt4": true })).await;
+    assert_eq!(on["happ_crypt4"], true);
+    let kept = connect(json!({ "mode": "ours", "page_config": null })).await;
+    assert_eq!(kept["happ_crypt4"], true);
+    let (_, _, site) = h.send(Method::GET, "/api/public/site", None, None).await;
+    assert_eq!(site["connect"]["happ_crypt4"], true);
+
+    let (status, body) = h.get(&view, &token).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["subscription_url"], "https://sub.example.com/short936");
+    let first = body["happ_link"].as_str().unwrap().to_string();
+    assert!(first.starts_with("happ://crypt4/"), "{first}");
+    assert!(!first.contains("sub.example.com"), "{first}");
+    let (_, again) = h.get(&view, &token).await;
+    assert_ne!(again["happ_link"].as_str(), Some(first.as_str()));
+
+    let happ_opened = opened(happ()).await;
+    let link = happ_opened["link"].as_str().unwrap();
+    assert!(link.starts_with("happ://crypt4/"), "{link}");
+    assert_eq!(
+        happ_opened["subscription_url"],
+        "https://sub.example.com/short936"
+    );
+    assert_eq!(
+        opened(hiddify.clone()).await["link"],
+        "hiddify://import/https://sub.example.com/short936"
+    );
+
+    let (status, fresh) = h
+        .write(Method::POST, &format!("{view}/reissue"), &token, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{fresh}");
+    let url = fresh["subscription_url"].as_str().unwrap();
+    assert_ne!(url, "https://sub.example.com/short936");
+    assert!(
+        fresh["happ_link"]
+            .as_str()
+            .is_some_and(|link| link.starts_with("happ://crypt4/") && !link.contains(url)),
+        "{fresh}"
+    );
+
+    let off = connect(json!({ "mode": "ours", "page_config": null, "happ_crypt4": false })).await;
+    assert_eq!(off["happ_crypt4"], false);
+    let (_, body) = h.get(&view, &token).await;
+    assert!(body.get("happ_link").is_none(), "{body}");
+    assert_eq!(opened(happ()).await["link"], format!("happ://add/{url}"));
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn страница_перехода_говорит_с_клиентом_на_его_языке_и_без_подробностей_сбоя() {
     let Some(h) = http().await else { return };
     let owner = h.owner().await;

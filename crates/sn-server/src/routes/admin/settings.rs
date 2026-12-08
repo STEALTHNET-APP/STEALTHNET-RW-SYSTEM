@@ -12,7 +12,7 @@ use sn_domain::access::Permission;
 use sn_domain::module::ModuleId;
 use sn_domain::settings::SiteImage;
 use sn_domain::settings::{
-    Appearance, AutoRenewSettings, ClientAccess, ConnectSettings, MultiSubscriptions, TrialSettings,
+    Appearance, AutoRenewSettings, ClientAccess, ConnectUpdate, MultiSubscriptions, TrialSettings,
 };
 use sn_modules::ModuleView;
 use sn_services::bot_buttons::ButtonsView;
@@ -131,7 +131,7 @@ async fn write(
                 .await?,
         )?,
         "connect" => json(
-            &ops.update_connect(&decode::<ConnectSettings>(body)?, by)
+            &ops.update_connect(&decode::<ConnectUpdate>(body)?, by)
                 .await?,
         )?,
         "payments" => json(

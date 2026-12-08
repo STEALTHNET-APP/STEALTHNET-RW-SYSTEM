@@ -166,7 +166,7 @@ test('если Telegram не открыл браузер, ошибка не ос
 test('кнопки подключения не отдают схему приложения Telegram напрямую', () => {
   const steps = readFileSync(new URL('./MiniSteps.tsx', import.meta.url), 'utf8');
   assert.ok(!/openExternal\(fillLink/.test(steps));
-  assert.match(steps, /openApp\(fillLink\(link, url, brand\), spot\)/);
+  assert.match(steps, /openApp\(fillLink\(link, url, brand, happ\), spot\)/);
   assert.match(steps, /openApp\(link, \{ \.\.\.spot, button \}\)/);
 });
 

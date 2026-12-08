@@ -7,7 +7,7 @@ use axum::http::{HeaderMap, Method};
 use axum::response::Response;
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sn_domain::access::ClientChannel;
 use sn_domain::connect::LinkSpot;
 use sn_domain::ids::{ClientId, PeriodId, SubscriptionId, TicketFileId, TicketId};
@@ -1077,18 +1077,29 @@ async fn subscriptions(
     ))
 }
 
+#[derive(Serialize)]
+struct ClientSubscription {
+    #[serde(flatten)]
+    view: sn_services::subscriptions::SubscriptionView,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    happ_link: Option<String>,
+}
+
 async fn subscription(
     client: CurrentClient,
     State(state): State<AppState>,
     Path(id): Path<i64>,
-) -> ApiResult<Json<sn_services::subscriptions::SubscriptionView>> {
-    Ok(Json(
-        state
-            .services
-            .subscriptions()
-            .view(SubscriptionId(id), client.actor(), true)
-            .await?,
-    ))
+) -> ApiResult<Json<ClientSubscription>> {
+    let view = state
+        .services
+        .subscriptions()
+        .view(SubscriptionId(id), client.actor(), true)
+        .await?;
+    let happ_link = view
+        .subscription_url
+        .as_deref()
+        .and_then(|url| state.services.connect_apps().happ_link(url));
+    Ok(Json(ClientSubscription { view, happ_link }))
 }
 
 #[derive(Deserialize)]
@@ -1157,7 +1168,11 @@ async fn reissue(
         .subscriptions()
         .reissue_link(SubscriptionId(id), client.actor())
         .await?;
-    Ok(Json(serde_json::json!({ "subscription_url": url })))
+    let mut body = serde_json::json!({ "subscription_url": url });
+    if let Some(link) = state.services.connect_apps().happ_link(&url) {
+        body["happ_link"] = link.into();
+    }
+    Ok(Json(body))
 }
 
 async fn support_unread(

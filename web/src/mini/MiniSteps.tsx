@@ -12,6 +12,7 @@ import './connect.css';
 type Props = {
   subscription: number;
   url: string | null;
+  happ?: string | null;
   brand: string;
   copied: boolean;
   onCopy: () => void;
@@ -46,7 +47,7 @@ function addSpot(platform: string | null, app: ClientApp | null, url: string | n
   return step < 0 ? null : { platform, app: app.id, step };
 }
 
-export function MiniSteps({ subscription, url, brand, copied, onCopy, qr, onQr, reissue, waiting }: Props) {
+export function MiniSteps({ subscription, url, happ, brand, copied, onCopy, qr, onQr, reissue, waiting }: Props) {
   const apps = useConnectApps(true);
   const picked = usePicked(apps, true);
   const [last, setLast] = useState<Jump | null>(null);
@@ -185,7 +186,7 @@ export function MiniSteps({ subscription, url, brand, copied, onCopy, qr, onQr, 
           <div key={key} className="mn-card mn-step col">
             <span className="mn-step-row">{head(t('Добавьте подписку'), local(step.text))}</span>
             {link ? (
-              <button type="button" className="mn-main sm press" onClick={() => url && void openApp(fillLink(link, url, brand), spot)} disabled={!url || busy} aria-busy={busy}>
+              <button type="button" className="mn-main sm press" onClick={() => url && void openApp(fillLink(link, url, brand, happ), spot)} disabled={!url || busy} aria-busy={busy}>
                 {t('Добавить в {app}', { app: app.name })}
               </button>
             ) : null}

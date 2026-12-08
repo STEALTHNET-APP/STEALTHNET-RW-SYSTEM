@@ -113,8 +113,8 @@ export function SubscriptionPage() {
     }
     setBusy(true);
     try {
-      const res = await api<{ subscription_url: string }>(`/api/client/subscriptions/${view.subscription.id}/reissue`, { method: 'POST', body: {} });
-      detail.setView({ ...view, subscription_url: res.subscription_url });
+      const res = await api<{ subscription_url: string; happ_link?: string }>(`/api/client/subscriptions/${view.subscription.id}/reissue`, { method: 'POST', body: {} });
+      detail.setView({ ...view, subscription_url: res.subscription_url, happ_link: res.happ_link ?? null });
       detail.setDevices([]);
       setReissued(true);
       setAsk('');
@@ -531,6 +531,7 @@ export function SubscriptionPage() {
       ) : (
         <ConnectSteps
           url={url}
+          happ={view?.happ_link}
           phone={phone}
           brand={site.brand_name}
           copied={copied === 'url'}

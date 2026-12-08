@@ -2571,6 +2571,7 @@ dependencies = [
  "rand 0.8.8",
  "reqwest",
  "ring",
+ "rsa",
  "rustix",
  "scrypt",
  "serde",

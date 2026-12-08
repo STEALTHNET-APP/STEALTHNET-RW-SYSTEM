@@ -23,10 +23,11 @@ use sn_domain::payment::{
 };
 use sn_domain::pricing::{TOPUP_BONUS_MAX, TopUpLimits, check_topup_amounts, topup_steps};
 use sn_domain::settings::{
-    Appearance, AutoRenewSettings, ClientAccess, ConnectSettings, CoreSettings, EMAIL_BONUS_LIMIT,
-    EmailReminder, FieldKind, ImageMeta, MultiSubscriptions, PaymentOrder, SettingField,
-    SiteSettings, SupportMode, TELEGRAM_BONUS_LIMIT, TRIAL_NAME_MAX, TRIAL_VARIANTS_MAX,
-    TelegramBonus, TopUpAmounts, TopUpSettings, TrialSettings, TrialVariant, keys, secret_keys,
+    Appearance, AutoRenewSettings, ClientAccess, ConnectSettings, ConnectUpdate, CoreSettings,
+    EMAIL_BONUS_LIMIT, EmailReminder, FieldKind, ImageMeta, MultiSubscriptions, PaymentOrder,
+    SettingField, SiteSettings, SupportMode, TELEGRAM_BONUS_LIMIT, TRIAL_NAME_MAX,
+    TRIAL_VARIANTS_MAX, TelegramBonus, TopUpAmounts, TopUpSettings, TrialSettings, TrialVariant,
+    keys, secret_keys,
 };
 use sn_domain::username_template::{NameExample, TEMPLATE_MAX, UsernameTemplate};
 use sn_modules::catalog::antibot::{AntibotSettings, captcha};
@@ -2024,9 +2025,10 @@ impl<'a> SettingsOps<'a> {
 
     pub async fn update_connect(
         &self,
-        update: &ConnectSettings,
+        update: &ConnectUpdate,
         admin: AdminId,
     ) -> ServiceResult<ConnectSettings> {
+        let current = self.connect();
         let page_config = update
             .page_config
             .as_deref()
@@ -2043,8 +2045,8 @@ impl<'a> SettingsOps<'a> {
         let next = ConnectSettings {
             mode: update.mode,
             page_config,
+            happ_crypt4: update.happ_crypt4.unwrap_or(current.happ_crypt4),
         };
-        let current = self.connect();
         if next == current {
             return Ok(current);
         }

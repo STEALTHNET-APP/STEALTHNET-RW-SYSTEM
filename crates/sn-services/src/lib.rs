@@ -36,6 +36,7 @@ pub mod ext_modules;
 pub mod fulfillment;
 pub mod grace;
 pub mod grants;
+pub mod happ;
 pub mod inbox;
 pub mod infra;
 pub mod landing;

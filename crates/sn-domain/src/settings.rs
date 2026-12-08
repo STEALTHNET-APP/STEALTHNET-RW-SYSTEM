@@ -525,6 +525,18 @@ pub struct ConnectSettings {
     pub mode: ConnectMode,
     #[serde(default)]
     pub page_config: Option<String>,
+    #[serde(default)]
+    pub happ_crypt4: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct ConnectUpdate {
+    #[serde(default)]
+    pub mode: ConnectMode,
+    #[serde(default)]
+    pub page_config: Option<String>,
+    #[serde(default)]
+    pub happ_crypt4: Option<bool>,
 }
 
 pub const SITE_TITLE_MAX: usize = 70;
@@ -1435,6 +1447,24 @@ mod tests {
             serde_json::to_value(on).unwrap()["miniapp_fullscreen"],
             true
         );
+    }
+
+    #[test]
+    fn шифрование_ссылки_happ_выключено_пока_его_не_включат() {
+        assert!(!ConnectSettings::default().happ_crypt4);
+        let old: ConnectSettings = serde_json::from_value(serde_json::json!({
+            "mode": "remnawave",
+            "page_config": "00000000-0000-0000-0000-000000000001",
+        }))
+        .unwrap();
+        assert_eq!(old.mode, ConnectMode::Remnawave);
+        assert!(!old.happ_crypt4);
+        let update: ConnectUpdate =
+            serde_json::from_value(serde_json::json!({ "mode": "ours" })).unwrap();
+        assert_eq!(update.happ_crypt4, None);
+        let on: ConnectUpdate =
+            serde_json::from_value(serde_json::json!({ "happ_crypt4": true })).unwrap();
+        assert_eq!(on.happ_crypt4, Some(true));
     }
 
     #[test]
