@@ -355,6 +355,9 @@ export function explanation(view: SubscriptionView | null, blocked: boolean): st
     return t('VPN не работает, пока подписка не продлена. После оплаты обновите подписку в приложении — ссылка останется прежней.');
   }
   const grace = graceOf(view);
+  if (grace?.limited) {
+    return t('Срок подписки закончился {date}. В дни отсрочки через VPN работают только Telegram и оплата. Продлите подписку, чтобы вернуть полный доступ: дни отсрочки войдут в новый срок.', { date: dateLong(grace.ended_at, false) });
+  }
   if (grace) {
     return t('Срок подписки закончился {date}, VPN работает в дни отсрочки. Продлите подписку: дни отсрочки войдут в новый срок.', { date: dateLong(grace.ended_at, false) });
   }

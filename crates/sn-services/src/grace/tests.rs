@@ -8,10 +8,11 @@ use sn_domain::ledger::{LedgerKind, Wallet};
 use sn_domain::money::{Currency, Money};
 use sn_domain::order::Order;
 use sn_domain::plan::whole_seconds;
-use sn_domain::settings::{MultiSubscriptions, keys};
+use sn_domain::settings::{AutoRenewSettings, MultiSubscriptions, keys};
 use sn_domain::tariff::Tariff;
-use sn_modules::{BalanceChange, CoreApi};
+use sn_modules::{BalanceChange, CoreApi, Lifted, Restricted, TrafficRestriction};
 use sn_remnawave::fake::Fault;
+use sn_remnawave::{InternalSquad, SquadInfo, SquadRef};
 use uuid::Uuid;
 
 type GraceRow = (String, DateTime<Utc>, DateTime<Utc>, Option<i64>);
@@ -19,6 +20,16 @@ type GraceRow = (String, DateTime<Utc>, DateTime<Utc>, Option<i64>);
 pub(crate) async fn set_grace(kit: &Kit, days: u32) {
     let mut settings = kit.services.settings().autorenew;
     settings.grace_days = days;
+    save_autorenew(kit, settings).await;
+}
+
+async fn set_grace_squad(kit: &Kit, squad: Option<u128>) {
+    let mut settings = kit.services.settings().autorenew;
+    settings.grace_squad = squad.map(self::squad);
+    save_autorenew(kit, settings).await;
+}
+
+async fn save_autorenew(kit: &Kit, settings: AutoRenewSettings) {
     {
         let mut conn = kit.services.store().conn().await.unwrap();
         conn.settings()
@@ -181,7 +192,8 @@ async fn отсрочка_выдаётся_один_раз_за_окончани
         Some(GraceView {
             ended_at: ended,
             until,
-            days: 2
+            days: 2,
+            limited: false,
         })
     );
     let listed = kit
@@ -727,5 +739,549 @@ async fn оплата_до_завершения_выдачи_отсрочки_у
         0
     );
     assert!(grace_notices(&kit).await.is_empty());
+    kit.db.cleanup().await;
+}
+
+const GRACE_SQUAD: u128 = 3;
+const EXTRA: u128 = 4;
+const SLOW: u128 = 5;
+
+fn internal(numbers: &[u128]) -> Vec<InternalSquad> {
+    numbers
+        .iter()
+        .map(|n| InternalSquad {
+            uuid: Uuid::from_u128(*n),
+            name: format!("Сквад {n}"),
+            view_position: 0,
+            info: SquadInfo::default(),
+            inbounds: Vec::new(),
+        })
+        .collect()
+}
+
+fn uuids(numbers: &[u128]) -> Vec<Uuid> {
+    numbers.iter().map(|n| Uuid::from_u128(*n)).collect()
+}
+
+fn set_of(numbers: &[u128]) -> HashSet<Uuid> {
+    uuids(numbers).into_iter().collect()
+}
+
+async fn limited_setup(kit: &Kit, days: u32) {
+    kit.remna
+        .set_squads(internal(&[1, 2, GRACE_SQUAD, EXTRA, SLOW, 9]));
+    set_grace(kit, days).await;
+    set_grace_squad(kit, Some(GRACE_SQUAD)).await;
+}
+
+async fn user_squads(kit: &Kit, subscription: &Subscription) -> HashSet<Uuid> {
+    squads_of(&remna_user(kit, subscription).await)
+        .into_iter()
+        .collect()
+}
+
+async fn set_user_squads(kit: &Kit, subscription: &Subscription, numbers: &[u128]) {
+    set_user(kit, subscription, |user| {
+        user.active_internal_squads = numbers
+            .iter()
+            .map(|n| SquadRef {
+                uuid: Uuid::from_u128(*n),
+                name: format!("Сквад {n}"),
+            })
+            .collect();
+    })
+    .await;
+}
+
+struct Swap {
+    squad: Option<Uuid>,
+    held: HashSet<Uuid>,
+    restored: bool,
+}
+
+async fn swap(kit: &Kit, id: SubscriptionId) -> Swap {
+    let (squad, held, restored): (Option<Uuid>, Option<Vec<Uuid>>, bool) = sqlx::query_as(
+        "SELECT squad, held_squads, restored_at IS NOT NULL FROM subscription_grace \
+         WHERE subscription_id = $1 ORDER BY id DESC LIMIT 1",
+    )
+    .bind(id.0)
+    .fetch_one(kit.services.store().pool())
+    .await
+    .unwrap();
+    Swap {
+        squad,
+        held: held.unwrap_or_default().into_iter().collect(),
+        restored,
+    }
+}
+
+async fn notices_of(kit: &Kit, wanted: &str) -> Vec<(ClientId, serde_json::Value)> {
+    jobs(&kit.services)
+        .await
+        .into_iter()
+        .filter_map(|job| match job {
+            JobPayload::Notify {
+                client_id,
+                template,
+                params,
+            } if template == wanted => Some((client_id, params)),
+            _ => None,
+        })
+        .collect()
+}
+
+async fn restorations(kit: &Kit, id: SubscriptionId) -> usize {
+    let mut conn = kit.services.store().conn().await.unwrap();
+    conn.audit()
+        .for_entity(audit_entity::SUBSCRIPTION, id.0, 50)
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.action == AUDIT_RESTORED)
+        .count()
+}
+
+#[tokio::test]
+async fn на_время_отсрочки_остаются_telegram_и_оплата_а_после_неё_прежние_сквады() {
+    let Some(kit) = kit().await else { return };
+    limited_setup(&kit, 2).await;
+    let tariff = standard(&kit.services).await;
+    let (client_id, subscription) = lapsed(&kit, &tariff, 9_571).await;
+    set_user_squads(&kit, &subscription, &[1, 2, EXTRA]).await;
+    let ended = subscription.mirror.expire_at.unwrap();
+    let until = ended + Days::days(2);
+    drain(&kit, client_id).await;
+    jobs(&kit.services).await;
+    let now = kit.services.now();
+    let drops = kit.remna.calls_of("drop_connections").len();
+    assert_eq!(
+        kit.services.autorenew().run_due(now).await.unwrap().graced,
+        1
+    );
+    let user = remna_user(&kit, &subscription).await;
+    assert_eq!(user.expire_at, until);
+    assert_eq!(user.status, sn_remnawave::UserStatus::Active);
+    assert_eq!(
+        user_squads(&kit, &subscription).await,
+        set_of(&[GRACE_SQUAD])
+    );
+    assert_eq!(
+        kit.remna.calls_of("drop_connections").len(),
+        drops + 1,
+        "старые подключения сброшены"
+    );
+    let row = swap(&kit, subscription.id).await;
+    assert_eq!(row.squad, Some(Uuid::from_u128(GRACE_SQUAD)));
+    assert_eq!(row.held, set_of(&[1, 2, EXTRA]));
+    assert!(!row.restored);
+    let sent = notices_of(&kit, TEMPLATE_LIMITED).await;
+    assert_eq!(sent.len(), 1, "клиенту уходит отдельный текст");
+    assert_eq!(sent[0].0, client_id);
+    assert_eq!(at(&sent[0].1["expire_at"]), until);
+    let view = kit
+        .services
+        .subscriptions()
+        .view(subscription.id, crate::Actor::Client(client_id), false)
+        .await
+        .unwrap();
+    assert_eq!(
+        view.grace,
+        Some(GraceView {
+            ended_at: ended,
+            until,
+            days: 2,
+            limited: true,
+        })
+    );
+
+    let secret = "0123456789abcdef0123456789abcdef";
+    kit.services.set_remna_webhook_secret(Some(secret.into()));
+    let body = sn_remnawave::fake::user_webhook(
+        "user.modified",
+        &remna_user(&kit, &subscription).await,
+        Utc::now(),
+    );
+    let sync = kit.services.remna_sync();
+    let crate::remna_sync::RemnaWebhookResult::Accepted { event_id } = sync
+        .accept_webhook(Some(&sn_remnawave::webhook::sign(secret, &body)), &body)
+        .await
+        .unwrap()
+    else {
+        panic!("вебхук не принят");
+    };
+    sync.process_event(event_id).await.unwrap();
+    sync.refresh_subscription(subscription.id).await.unwrap();
+    sync.reconcile(100).await.unwrap();
+    let autorenew = kit.services.autorenew();
+    assert_eq!(
+        autorenew.grant_grace(now + Days::hours(1)).await.unwrap(),
+        0
+    );
+    assert_eq!(
+        user_squads(&kit, &subscription).await,
+        set_of(&[GRACE_SQUAD]),
+        "вебхуки и сверка не возвращают сквады раньше времени"
+    );
+    let row = swap(&kit, subscription.id).await;
+    assert_eq!(row.held, set_of(&[1, 2, EXTRA]), "и не теряют прежние");
+    assert!(!row.restored);
+
+    kit.remna.fail_on("update_user", Fault::TimeoutAfterApply);
+    assert_eq!(
+        autorenew
+            .grant_grace(until + Days::minutes(5))
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        user_squads(&kit, &subscription).await,
+        set_of(&[1, 2, EXTRA])
+    );
+    assert!(swap(&kit, subscription.id).await.restored);
+    assert_eq!(restorations(&kit, subscription.id).await, 1);
+    let updates = kit.remna.calls_of("update_user").len();
+    assert_eq!(
+        autorenew
+            .grant_grace(until + Days::minutes(10))
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(kit.remna.calls_of("update_user").len(), updates);
+    let view = kit
+        .services
+        .subscriptions()
+        .view(subscription.id, crate::Actor::Client(client_id), false)
+        .await
+        .unwrap();
+    assert_eq!(view.grace.map(|g| g.limited), Some(false));
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn оплата_в_отсрочке_возвращает_сквады_а_новое_окончание_снова_ограничивает() {
+    let Some(kit) = kit().await else { return };
+    limited_setup(&kit, 3).await;
+    let tariff = standard(&kit.services).await;
+    let (client_id, subscription) = lapsed(&kit, &tariff, 9_572).await;
+    set_user_squads(&kit, &subscription, &[1, 2, EXTRA]).await;
+    let ended = subscription.mirror.expire_at.unwrap();
+    let autorenew = kit.services.autorenew();
+    assert_eq!(autorenew.grant_grace(kit.services.now()).await.unwrap(), 1);
+    assert_eq!(
+        user_squads(&kit, &subscription).await,
+        set_of(&[GRACE_SQUAD])
+    );
+    credit(&kit.services, client_id, 100_000).await;
+    let order = buy_with_balance(
+        &kit.services,
+        client_id,
+        cart(&tariff, 30, Some(&subscription)),
+    )
+    .await;
+    fulfil(&kit, &order).await;
+    assert_eq!(
+        remna_user(&kit, &subscription).await.expire_at,
+        ended + Days::days(30)
+    );
+    assert_eq!(
+        user_squads(&kit, &subscription).await,
+        set_of(&[1, 2, EXTRA]),
+        "после оплаты сквады тарифа и прежние, без сквада отсрочки"
+    );
+    assert_eq!(rows(&kit, subscription.id).await[0].0, "settled");
+    let updates = kit.remna.calls_of("update_user").len();
+    assert_eq!(autorenew.grant_grace(kit.services.now()).await.unwrap(), 0);
+    assert!(swap(&kit, subscription.id).await.restored);
+    assert_eq!(
+        kit.remna.calls_of("update_user").len(),
+        updates,
+        "сквады уже вернула оплата"
+    );
+    assert_eq!(restorations(&kit, subscription.id).await, 0);
+
+    let again = expire_in(
+        &kit,
+        &stored(&kit, subscription.id).await,
+        moment(Days::minutes(-3)),
+        SubscriptionStatus::Expired,
+    )
+    .await;
+    let second = again.mirror.expire_at.unwrap();
+    assert_ne!(second, ended);
+    assert_eq!(autorenew.grant_grace(kit.services.now()).await.unwrap(), 1);
+    assert_eq!(rows(&kit, subscription.id).await.len(), 2);
+    assert_eq!(
+        user_squads(&kit, &subscription).await,
+        set_of(&[GRACE_SQUAD])
+    );
+    assert_eq!(
+        swap(&kit, subscription.id).await.held,
+        set_of(&[1, 2, EXTRA])
+    );
+    assert_eq!(
+        autorenew
+            .grant_grace(second + Days::days(3) + Days::minutes(1))
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        user_squads(&kit, &subscription).await,
+        set_of(&[1, 2, EXTRA])
+    );
+    assert_eq!(restorations(&kit, subscription.id).await, 1);
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn смена_сквадов_тарифа_и_лимит_трафика_в_отсрочке_не_теряют_прежние_сквады() {
+    let Some(kit) = kit().await else { return };
+    limited_setup(&kit, 2).await;
+    let tariff = standard(&kit.services).await;
+    let (_, subscription) = lapsed(&kit, &tariff, 9_573).await;
+    let (_, slowed) = lapsed(&kit, &tariff, 9_574).await;
+    set_user_squads(&kit, &slowed, &[SLOW]).await;
+    let autorenew = kit.services.autorenew();
+    assert_eq!(autorenew.grant_grace(kit.services.now()).await.unwrap(), 2);
+    assert_eq!(user_squads(&kit, &slowed).await, set_of(&[GRACE_SQUAD]));
+    assert_eq!(swap(&kit, slowed.id).await.held, set_of(&[SLOW]));
+
+    let lifted = kit
+        .services
+        .subscriptions()
+        .lift_traffic(
+            slowed.id,
+            &TrafficRestriction::Squad {
+                squad: Uuid::from_u128(SLOW),
+                previous: uuids(&[1, 2]),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(lifted, Lifted::Restored), "{lifted:?}");
+    assert_eq!(user_squads(&kit, &slowed).await, set_of(&[GRACE_SQUAD]));
+    assert_eq!(
+        swap(&kit, slowed.id).await.held,
+        set_of(&[1, 2]),
+        "снятое ограничение вернёт настоящие сквады после отсрочки"
+    );
+
+    let restricted = kit
+        .services
+        .subscriptions()
+        .restrict_traffic(
+            subscription.id,
+            &TrafficRestriction::Squad {
+                squad: Uuid::from_u128(SLOW),
+                previous: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        matches!(restricted, Restricted::Skipped(_)),
+        "{restricted:?}"
+    );
+    assert_eq!(
+        user_squads(&kit, &subscription).await,
+        set_of(&[GRACE_SQUAD])
+    );
+    assert_eq!(swap(&kit, subscription.id).await.held, set_of(&[1, 2]));
+
+    let mut moved = tariff.clone();
+    moved.squads = vec![squad(1), squad(EXTRA)];
+    let report = kit
+        .services
+        .tariffs()
+        .apply_to_subscribers(&tariff, &moved)
+        .await
+        .unwrap();
+    assert_eq!((report.users, report.failed), (2, 0));
+    for graced in [&subscription, &slowed] {
+        assert_eq!(user_squads(&kit, graced).await, set_of(&[GRACE_SQUAD]));
+        assert_eq!(swap(&kit, graced.id).await.held, set_of(&[1, EXTRA]));
+    }
+
+    let later = kit.services.now() + Days::days(3);
+    assert_eq!(autorenew.grant_grace(later).await.unwrap(), 0);
+    assert_eq!(user_squads(&kit, &subscription).await, set_of(&[1, EXTRA]));
+    assert_eq!(user_squads(&kit, &slowed).await, set_of(&[1, EXTRA]));
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn сквад_отсрочки_проверяется_не_трогает_начатые_отсрочки_и_снимается() {
+    let Some(kit) = kit().await else { return };
+    kit.remna
+        .set_squads(internal(&[1, 2, GRACE_SQUAD, EXTRA, 9]));
+    set_grace(&kit, 3).await;
+    let tariff = standard(&kit.services).await;
+    let autorenew = kit.services.autorenew();
+    let (_, before) = lapsed(&kit, &tariff, 9_575).await;
+    assert_eq!(autorenew.grant_grace(kit.services.now()).await.unwrap(), 1);
+
+    let admin = kit
+        .services
+        .auth()
+        .upsert_owner("owner@example.com", "очень-надёжный-пароль")
+        .await
+        .unwrap()
+        .0;
+    let ops = kit.services.settings_ops();
+    let base = kit.services.settings().autorenew;
+    for wrong in [1, 9, 77] {
+        let refused = ops
+            .update_autorenew(
+                &AutoRenewSettings {
+                    grace_squad: Some(squad(wrong)),
+                    ..base
+                },
+                admin,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), "settings.invalid_field", "сквад {wrong}");
+    }
+    assert_eq!(kit.services.settings().autorenew.grace_squad, None);
+    ops.update_autorenew(
+        &AutoRenewSettings {
+            grace_squad: Some(squad(GRACE_SQUAD)),
+            ..base
+        },
+        admin,
+    )
+    .await
+    .unwrap();
+    kit.services.set_remna(Some(kit.remna.clone()));
+    assert_eq!(
+        kit.services.settings().autorenew.grace_squad,
+        Some(squad(GRACE_SQUAD))
+    );
+    let with_grace: crate::tariffs::TariffInput = serde_json::from_value(json!({
+        "category_id": tariff.category_id,
+        "name": "Со сквадом отсрочки",
+        "devices": { "included": 3, "extra": null },
+        "squads": uuids(&[1, GRACE_SQUAD]),
+        "periods": [{ "days": 30, "prices": { "usd": 299 } }],
+    }))
+    .unwrap();
+    assert_eq!(
+        kit.services
+            .tariffs()
+            .create(&with_grace, admin)
+            .await
+            .unwrap_err()
+            .code(),
+        "tariff.invalid",
+        "сквад отсрочки нельзя добавить в тариф"
+    );
+
+    let (client_id, after) = lapsed(&kit, &tariff, 9_576).await;
+    assert_eq!(autorenew.grant_grace(kit.services.now()).await.unwrap(), 1);
+    assert_eq!(
+        user_squads(&kit, &before).await,
+        set_of(&[1, 2]),
+        "начатую до настройки отсрочку не трогаем"
+    );
+    assert_eq!(swap(&kit, before.id).await.squad, None);
+    assert_eq!(user_squads(&kit, &after).await, set_of(&[GRACE_SQUAD]));
+
+    ops.update_autorenew(
+        &AutoRenewSettings {
+            grace_squad: None,
+            ..kit.services.settings().autorenew
+        },
+        admin,
+    )
+    .await
+    .unwrap();
+    kit.services.set_remna(Some(kit.remna.clone()));
+    assert_eq!(autorenew.grant_grace(kit.services.now()).await.unwrap(), 0);
+    assert_eq!(
+        user_squads(&kit, &after).await,
+        set_of(&[1, 2]),
+        "сквад убрали из настроек, прежние сквады возвращаются сразу"
+    );
+    let view = kit
+        .services
+        .subscriptions()
+        .view(after.id, crate::Actor::Client(client_id), false)
+        .await
+        .unwrap();
+    assert_eq!(view.grace.map(|g| g.limited), Some(false));
+
+    set_grace_squad(&kit, Some(GRACE_SQUAD)).await;
+    let (_, third) = lapsed(&kit, &tariff, 9_577).await;
+    assert_eq!(autorenew.grant_grace(kit.services.now()).await.unwrap(), 1);
+    assert_eq!(user_squads(&kit, &third).await, set_of(&[GRACE_SQUAD]));
+    kit.remna.set_squads(internal(&[1, 2, EXTRA, 9]));
+    set_user_squads(&kit, &third, &[]).await;
+    let (_, fourth) = lapsed(&kit, &tariff, 9_578).await;
+    assert_eq!(autorenew.grant_grace(kit.services.now()).await.unwrap(), 1);
+    assert_eq!(
+        user_squads(&kit, &third).await,
+        set_of(&[1, 2]),
+        "сквад удалили в Remnawave, прежние сквады возвращаются"
+    );
+    assert_eq!(
+        user_squads(&kit, &fourth).await,
+        set_of(&[1, 2]),
+        "без сквада в Remnawave отсрочка идёт без смены сквадов"
+    );
+    assert_eq!(swap(&kit, fourth.id).await.squad, None);
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn за_сутки_до_конца_ограниченной_отсрочки_приходит_напоминание() {
+    let Some(kit) = kit().await else { return };
+    set_grace(&kit, 3).await;
+    let tariff = standard(&kit.services).await;
+    let autorenew = kit.services.autorenew();
+    let (_, plain) = lapsed(&kit, &tariff, 9_579).await;
+    assert_eq!(autorenew.grant_grace(kit.services.now()).await.unwrap(), 1);
+    set_grace_squad(&kit, Some(GRACE_SQUAD)).await;
+    let (client_id, limited) = lapsed(&kit, &tariff, 9_580).await;
+    assert_eq!(autorenew.grant_grace(kit.services.now()).await.unwrap(), 1);
+    let until = limited.mirror.expire_at.unwrap() + Days::days(3);
+    assert!(swap(&kit, plain.id).await.squad.is_none());
+    jobs(&kit.services).await;
+
+    assert_eq!(
+        autorenew
+            .grant_grace(until - Days::hours(25))
+            .await
+            .unwrap(),
+        0
+    );
+    assert!(notices_of(&kit, TEMPLATE_ENDING).await.is_empty(), "рано");
+    assert_eq!(
+        autorenew
+            .grant_grace(until - Days::hours(23))
+            .await
+            .unwrap(),
+        0
+    );
+    let sent = notices_of(&kit, TEMPLATE_ENDING).await;
+    assert_eq!(
+        sent.len(),
+        1,
+        "напоминание только при ограниченной отсрочке"
+    );
+    assert_eq!(sent[0].0, client_id);
+    assert_eq!(at(&sent[0].1["expire_at"]), until);
+    assert_eq!(
+        autorenew
+            .grant_grace(until - Days::hours(22))
+            .await
+            .unwrap(),
+        0
+    );
+    assert!(
+        notices_of(&kit, TEMPLATE_ENDING).await.is_empty(),
+        "одно напоминание"
+    );
     kit.db.cleanup().await;
 }

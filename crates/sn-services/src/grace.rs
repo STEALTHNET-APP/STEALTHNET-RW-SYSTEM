@@ -2,33 +2,45 @@ use crate::Actor;
 use crate::error::ServiceResult;
 use crate::remna_sync::store_user;
 use crate::services::Services;
-use crate::subscriptions::with_subscription_lock;
+use crate::subscriptions::{confirm, drop_everywhere, with_subscription_lock};
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
-use sn_domain::ids::{OrderId, SubscriptionId};
+use sn_domain::ids::{ClientId, OrderId, RemnaUserId, SubscriptionId, TariffId};
 use sn_domain::jobs::JobPayload;
 use sn_domain::plan::Lapse;
 use sn_domain::subscription::{Subscription, SubscriptionKind, SubscriptionStatus};
 use sn_remnawave::{RemnaUser, RemnawaveApi, UpdateUserRequest, UserStatus};
 use sn_store::{Db, audit_entity};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use uuid::Uuid;
 
 #[cfg(test)]
 pub(crate) mod tests;
 
 pub const TEMPLATE: &str = "subscription.grace";
+pub const TEMPLATE_LIMITED: &str = "subscription.grace_limited";
+pub const TEMPLATE_ENDING: &str = "subscription.grace_ending";
 pub const AUDIT: &str = "subscription.grace";
+pub const AUDIT_RESTORED: &str = "subscription.grace_squads_restored";
 pub const MAX_DAYS: u32 = 7;
 const LAPSE_HOURS: i64 = 12;
+const REMIND_HOURS: i64 = 24;
 const BATCH: i64 = 200;
 const RUN_LIMIT: usize = 2_000;
-const ROW: &str = "id, subscription_id, expired_at, grace_until, days";
+const ROW: &str = "id, subscription_id, expired_at, grace_until, days, squad, held_squads";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct GraceView {
     pub ended_at: DateTime<Utc>,
     pub until: DateTime<Utc>,
     pub days: i32,
+    pub limited: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Held {
+    pub squad: Uuid,
+    pub squads: Vec<Uuid>,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -38,10 +50,65 @@ struct Row {
     expired_at: DateTime<Utc>,
     grace_until: DateTime<Utc>,
     days: i32,
+    squad: Option<Uuid>,
+    held_squads: Option<Vec<Uuid>>,
+}
+
+struct Squads<'a> {
+    remna: &'a dyn RemnawaveApi,
+    configured: Option<Uuid>,
+    known: Option<Option<HashSet<Uuid>>>,
+}
+
+impl<'a> Squads<'a> {
+    fn new(remna: &'a dyn RemnawaveApi, configured: Option<Uuid>) -> Self {
+        Self {
+            remna,
+            configured,
+            known: None,
+        }
+    }
+
+    async fn known(&mut self) -> Option<&HashSet<Uuid>> {
+        if self.known.is_none() {
+            self.known = Some(match self.remna.internal_squads().await {
+                Ok(found) => Some(found.internal_squads.into_iter().map(|s| s.uuid).collect()),
+                Err(err) => {
+                    tracing::warn!(error = %err, "список сквадов Remnawave для отсрочки не получен");
+                    None
+                }
+            });
+        }
+        self.known.as_ref().and_then(Option::as_ref)
+    }
+
+    async fn for_grace(&mut self) -> Option<Uuid> {
+        let squad = self.configured?;
+        match self.known().await {
+            Some(known) if !known.contains(&squad) => {
+                tracing::warn!(%squad, "сквада для отсрочки нет в Remnawave: отсрочка идёт без смены сквадов");
+                None
+            }
+            _ => Some(squad),
+        }
+    }
 }
 
 fn same(a: DateTime<Utc>, b: DateTime<Utc>) -> bool {
     (a - b).num_milliseconds().abs() < 1000
+}
+
+pub(crate) fn squads_of(user: &RemnaUser) -> Vec<Uuid> {
+    user.active_internal_squads.iter().map(|s| s.uuid).collect()
+}
+
+fn same_squads(a: &[Uuid], b: &[Uuid]) -> bool {
+    a.iter().collect::<HashSet<_>>() == b.iter().collect::<HashSet<_>>()
+}
+
+fn stuck(user: &RemnaUser, squad: Uuid, known: &HashSet<Uuid>) -> bool {
+    let current = squads_of(user);
+    current == [squad] || (current.is_empty() && !known.contains(&squad))
 }
 
 fn lapse_of((ended_at, until): (DateTime<Utc>, DateTime<Utc>)) -> Lapse {
@@ -63,20 +130,87 @@ pub(crate) async fn view_at(
     let Some(expire_at) = expire_at else {
         return Ok(None);
     };
-    let row: Option<(DateTime<Utc>, DateTime<Utc>, i32)> = sqlx::query_as(
-        "SELECT expired_at, grace_until, days FROM subscription_grace \
+    let row: Option<(DateTime<Utc>, DateTime<Utc>, i32, bool)> = sqlx::query_as(
+        "SELECT expired_at, grace_until, days, (squad IS NOT NULL AND restored_at IS NULL) \
+         FROM subscription_grace \
          WHERE subscription_id = $1 AND status = 'granted' ORDER BY expired_at DESC LIMIT 1",
     )
     .bind(subscription.0)
     .fetch_optional(db.conn())
     .await?;
-    Ok(row
-        .filter(|(_, until, _)| same(*until, expire_at))
-        .map(|(ended_at, until, days)| GraceView {
+    Ok(row.filter(|(_, until, _, _)| same(*until, expire_at)).map(
+        |(ended_at, until, days, limited)| GraceView {
             ended_at,
             until,
             days,
-        }))
+            limited,
+        },
+    ))
+}
+
+pub(crate) async fn held(
+    db: &mut impl Db,
+    subscription: SubscriptionId,
+) -> ServiceResult<Option<Held>> {
+    let row: Option<(Uuid, Option<Vec<Uuid>>)> = sqlx::query_as(
+        "SELECT squad, held_squads FROM subscription_grace \
+         WHERE subscription_id = $1 AND squad IS NOT NULL AND restored_at IS NULL \
+         ORDER BY expired_at DESC LIMIT 1",
+    )
+    .bind(subscription.0)
+    .fetch_optional(db.conn())
+    .await?;
+    Ok(row.map(|(squad, squads)| Held {
+        squad,
+        squads: squads.unwrap_or_default(),
+    }))
+}
+
+pub(crate) async fn swapped(db: &mut impl Db, subscription: SubscriptionId) -> ServiceResult<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM subscription_grace WHERE subscription_id = $1 \
+         AND squad IS NOT NULL AND restored_at IS NULL AND status IN ('pending', 'granted'))",
+    )
+    .bind(subscription.0)
+    .fetch_one(db.conn())
+    .await?)
+}
+
+pub(crate) async fn hand_over(
+    db: &mut impl Db,
+    subscription: SubscriptionId,
+    restricted: Uuid,
+    previous: &[Uuid],
+) -> ServiceResult<bool> {
+    let changed = sqlx::query(
+        "UPDATE subscription_grace SET held_squads = $3 WHERE subscription_id = $1 \
+         AND squad IS NOT NULL AND restored_at IS NULL AND held_squads = ARRAY[$2::uuid]",
+    )
+    .bind(subscription.0)
+    .bind(restricted)
+    .bind(previous)
+    .execute(db.conn())
+    .await?
+    .rows_affected();
+    Ok(changed > 0)
+}
+
+pub(crate) async fn hold_for_tariff(
+    db: &mut impl Db,
+    tariff: TariffId,
+    squads: &[Uuid],
+) -> ServiceResult<HashSet<RemnaUserId>> {
+    let users: Vec<i64> = sqlx::query_scalar(
+        "UPDATE subscription_grace g SET held_squads = $2 FROM subscriptions s \
+         WHERE s.id = g.subscription_id AND s.tariff_id = $1 AND s.remna_user_id IS NOT NULL \
+           AND g.squad IS NOT NULL AND g.restored_at IS NULL AND g.status IN ('pending', 'granted') \
+         RETURNING s.remna_user_id",
+    )
+    .bind(tariff.0)
+    .bind(squads)
+    .fetch_all(db.conn())
+    .await?;
+    Ok(users.into_iter().map(RemnaUserId).collect())
 }
 
 pub(crate) async fn open(
@@ -182,8 +316,20 @@ pub(crate) async fn close(db: &mut impl Db, subscriptions: &[SubscriptionId]) ->
 }
 
 pub(crate) async fn grant_due(services: &Services, now: DateTime<Utc>) -> ServiceResult<usize> {
-    let days = services.settings().autorenew.grace_days.min(MAX_DAYS);
+    let (days, configured) = {
+        let settings = services.settings();
+        (
+            settings.autorenew.grace_days.min(MAX_DAYS),
+            settings.autorenew.grace_squad.map(|squad| squad.0),
+        )
+    };
     let remna = services.remna()?;
+    let mut squads = Squads::new(&*remna, configured);
+    match restore_due(services, &mut squads, now).await {
+        Ok(0) => {}
+        Ok(restored) => tracing::info!(restored, "после отсрочки возвращены прежние сквады"),
+        Err(err) => tracing::warn!(error = %err, "прежние сквады после отсрочки не возвращены"),
+    }
     let mut granted = 0;
     let pending: Vec<Row> = {
         let mut conn = services.store().conn().await?;
@@ -204,15 +350,36 @@ pub(crate) async fn grant_due(services: &Services, now: DateTime<Utc>) -> Servic
             }
         }
     }
-    if days == 0 {
-        return Ok(granted);
+    if days > 0 {
+        granted += grant_new(services, &mut squads, days, now).await?;
     }
+    if let Err(err) = remind_due(services, now).await {
+        tracing::warn!(error = %err, "напоминания о конце отсрочки не поставлены");
+    }
+    if granted > 0 {
+        tracing::info!(granted, days, "выдана отсрочка после окончания подписки");
+    }
+    Ok(granted)
+}
+
+async fn grant_new(
+    services: &Services,
+    squads: &mut Squads<'_>,
+    days: u32,
+    now: DateTime<Utc>,
+) -> ServiceResult<usize> {
+    let mut granted = 0;
     let mut after: Option<(DateTime<Utc>, i64)> = None;
     let mut seen = 0usize;
     loop {
         let batch = candidates(services, now, after).await?;
+        let squad = if batch.is_empty() {
+            None
+        } else {
+            squads.for_grace().await
+        };
         for &(id, _) in &batch {
-            match grant(services, &*remna, SubscriptionId(id), days, now).await {
+            match grant(services, squads.remna, SubscriptionId(id), days, squad, now).await {
                 Ok(true) => granted += 1,
                 Ok(false) => {}
                 Err(err) => {
@@ -229,9 +396,6 @@ pub(crate) async fn grant_due(services: &Services, now: DateTime<Utc>) -> Servic
             }
             _ => break,
         }
-    }
-    if granted > 0 {
-        tracing::info!(granted, days, "выдана отсрочка после окончания подписки");
     }
     Ok(granted)
 }
@@ -311,6 +475,7 @@ async fn grant(
     remna: &dyn RemnawaveApi,
     id: SubscriptionId,
     days: u32,
+    squad: Option<Uuid>,
     now: DateTime<Utc>,
 ) -> ServiceResult<bool> {
     with_subscription_lock(services, id, async {
@@ -330,19 +495,24 @@ async fn grant(
             tx.commit().await?;
             return Ok(false);
         }
+        let held = squad.map(|_| squads_of(&user));
         let row: Option<Row> = {
             let mut conn = services.store().conn().await?;
             sqlx::query_as(&format!(
-                "INSERT INTO subscription_grace (subscription_id, expired_at, grace_until, days) \
-                 SELECT $1, $2, $3, $4 WHERE NOT EXISTS (SELECT 1 FROM subscription_grace g \
+                "INSERT INTO subscription_grace \
+                     (subscription_id, expired_at, grace_until, days, squad, held_squads) \
+                 SELECT $1, $2, $3, $4, $5, $6 WHERE NOT EXISTS (SELECT 1 FROM subscription_grace g \
                      WHERE g.subscription_id = $1 AND (g.status IN ('pending', 'granted') \
-                     OR abs(extract(epoch FROM g.grace_until - $2)) < 1)) \
+                     OR abs(extract(epoch FROM g.grace_until - $2)) < 1 \
+                     OR (g.squad IS NOT NULL AND g.restored_at IS NULL))) \
                  ON CONFLICT (subscription_id, expired_at) DO NOTHING RETURNING {ROW}"
             ))
             .bind(id.0)
             .bind(ended)
             .bind(ended + Duration::days(i64::from(days)))
             .bind(i32::try_from(days).unwrap_or(1))
+            .bind(squad)
+            .bind(held)
             .fetch_optional(conn.conn())
             .await?
         };
@@ -418,6 +588,9 @@ async fn apply(
         if user.status == UserStatus::Expired {
             request.status = Some(UserStatus::Active);
         }
+        if let Some(squad) = row.squad {
+            request.active_internal_squads = Some(vec![squad]);
+        }
         match remna.update_user(&request).await {
             Ok(user) => user,
             Err(err) if err.outcome_unknown() => match remna.get_user(user.id).await {
@@ -455,6 +628,8 @@ async fn apply(
                 "days": row.days,
                 "previous_expire_at": row.expired_at,
                 "expire_at": user.expire_at,
+                "squad": row.squad,
+                "held_squads": row.held_squads,
                 "at": now,
             }),
         ))
@@ -463,7 +638,12 @@ async fn apply(
         .enqueue(
             &JobPayload::Notify {
                 client_id: subscription.client_id,
-                template: TEMPLATE.into(),
+                template: if row.squad.is_some() {
+                    TEMPLATE_LIMITED
+                } else {
+                    TEMPLATE
+                }
+                .into(),
                 params: serde_json::json!({
                     "subscription_id": subscription.id,
                     "expire_at": user.expire_at,
@@ -475,5 +655,222 @@ async fn apply(
         )
         .await?;
     tx.commit().await?;
+    if row.squad.is_some()
+        && let Err(err) = drop_everywhere(remna, vec![user.id]).await
+    {
+        tracing::warn!(subscription = %subscription.id, error = %err, "подключения на время отсрочки не сброшены");
+    }
     Ok(true)
+}
+
+async fn restore_due(
+    services: &Services,
+    squads: &mut Squads<'_>,
+    now: DateTime<Utc>,
+) -> ServiceResult<usize> {
+    let open: Vec<Uuid> = {
+        let mut conn = services.store().conn().await?;
+        sqlx::query_scalar(
+            "SELECT DISTINCT squad FROM subscription_grace \
+             WHERE squad IS NOT NULL AND restored_at IS NULL AND status <> 'pending'",
+        )
+        .fetch_all(conn.conn())
+        .await?
+    };
+    if open.is_empty() {
+        return Ok(0);
+    }
+    let Some(known) = squads.known().await.cloned() else {
+        return Ok(0);
+    };
+    let wanted = squads.for_grace().await;
+    let rows: Vec<(i64, i64)> = {
+        let mut conn = services.store().conn().await?;
+        sqlx::query_as(
+            "SELECT g.id, g.subscription_id FROM subscription_grace g \
+             JOIN subscriptions s ON s.id = g.subscription_id \
+             WHERE g.squad IS NOT NULL AND g.restored_at IS NULL AND g.status <> 'pending' \
+               AND (g.status <> 'granted' OR g.squad IS DISTINCT FROM $1 OR g.grace_until <= $2 \
+                    OR s.ended_at IS NOT NULL OR s.expire_at IS NULL \
+                    OR abs(extract(epoch FROM s.expire_at - g.grace_until)) >= 1) \
+             ORDER BY g.id LIMIT $3",
+        )
+        .bind(wanted)
+        .bind(now)
+        .bind(BATCH)
+        .fetch_all(conn.conn())
+        .await?
+    };
+    let mut restored = 0;
+    for (id, subscription) in rows {
+        match restore(
+            services,
+            squads.remna,
+            id,
+            SubscriptionId(subscription),
+            &known,
+            now,
+        )
+        .await
+        {
+            Ok(true) => restored += 1,
+            Ok(false) => {}
+            Err(err) => {
+                tracing::warn!(subscription, error = %err, "прежние сквады после отсрочки не возвращены");
+            }
+        }
+    }
+    Ok(restored)
+}
+
+async fn restore(
+    services: &Services,
+    remna: &dyn RemnawaveApi,
+    id: i64,
+    subscription: SubscriptionId,
+    known: &HashSet<Uuid>,
+    now: DateTime<Utc>,
+) -> ServiceResult<bool> {
+    with_subscription_lock(services, subscription, async {
+        let (row, found) = {
+            let mut conn = services.store().conn().await?;
+            let row: Option<(Uuid, Option<Vec<Uuid>>, DateTime<Utc>)> = sqlx::query_as(
+                "SELECT squad, held_squads, grace_until FROM subscription_grace \
+                 WHERE id = $1 AND squad IS NOT NULL AND restored_at IS NULL",
+            )
+            .bind(id)
+            .fetch_optional(conn.conn())
+            .await?;
+            (row, conn.subscriptions().get(subscription).await?)
+        };
+        let Some((squad, held, until)) = row else {
+            return Ok(false);
+        };
+        let user = match &found.remna {
+            Some(link) => match remna.get_user(link.user_id).await {
+                Ok(user) => Some(user),
+                Err(err) if err.is_not_found() => None,
+                Err(err) => return Err(err.into()),
+            },
+            None => None,
+        };
+        let Some(user) = user.filter(|user| stuck(user, squad, known)) else {
+            mark_restored(services, id, now).await?;
+            return Ok(false);
+        };
+        let wanted: Vec<Uuid> = held
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|s| known.contains(s))
+            .collect();
+        let mut request = UpdateUserRequest::new(user.id);
+        request.active_internal_squads = Some(wanted.clone());
+        let user = match remna.update_user(&request).await {
+            Ok(user) => user,
+            Err(err) => {
+                let check = wanted.clone();
+                confirm(remna, user.id, err, move |u| {
+                    same_squads(&squads_of(u), &check)
+                })
+                .await?
+            }
+        };
+        let mut tx = services.store().begin().await?;
+        let marked = sqlx::query(
+            "UPDATE subscription_grace SET restored_at = $2 WHERE id = $1 AND restored_at IS NULL",
+        )
+        .bind(id)
+        .bind(now)
+        .execute(tx.conn())
+        .await?
+        .rows_affected();
+        if marked == 0 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        store_user(&mut tx, subscription, &user, None, now).await?;
+        tx.audit()
+            .record(&Actor::System.audit(
+                AUDIT_RESTORED,
+                audit_entity::SUBSCRIPTION,
+                Some(subscription.0),
+                serde_json::json!({
+                    "client_id": found.client_id,
+                    "grace_squad": squad,
+                    "squads": wanted,
+                    "grace_until": until,
+                    "at": now,
+                }),
+            ))
+            .await?;
+        tx.commit().await?;
+        Ok(true)
+    })
+    .await
+}
+
+async fn mark_restored(services: &Services, id: i64, now: DateTime<Utc>) -> ServiceResult<()> {
+    let mut conn = services.store().conn().await?;
+    sqlx::query(
+        "UPDATE subscription_grace SET restored_at = $2 WHERE id = $1 AND restored_at IS NULL",
+    )
+    .bind(id)
+    .bind(now)
+    .execute(conn.conn())
+    .await?;
+    Ok(())
+}
+
+async fn remind_due(services: &Services, now: DateTime<Utc>) -> ServiceResult<usize> {
+    let rows: Vec<(i64, i64, i64, DateTime<Utc>)> = {
+        let mut conn = services.store().conn().await?;
+        sqlx::query_as(
+            "SELECT g.id, s.id, s.client_id, g.grace_until FROM subscription_grace g \
+             JOIN subscriptions s ON s.id = g.subscription_id JOIN clients c ON c.id = s.client_id \
+             WHERE g.status = 'granted' AND g.squad IS NOT NULL AND g.restored_at IS NULL \
+               AND g.reminded_at IS NULL AND g.days >= 2 \
+               AND g.grace_until > $1 AND g.grace_until <= $2 \
+               AND s.ended_at IS NULL AND s.expire_at IS NOT NULL \
+               AND abs(extract(epoch FROM s.expire_at - g.grace_until)) < 1 \
+               AND c.status = 'active' AND c.deleted_at IS NULL \
+             ORDER BY g.grace_until, g.id LIMIT $3",
+        )
+        .bind(now)
+        .bind(now + Duration::hours(REMIND_HOURS))
+        .bind(BATCH)
+        .fetch_all(conn.conn())
+        .await?
+    };
+    let mut sent = 0;
+    for (id, subscription, client, until) in rows {
+        let mut tx = services.store().begin().await?;
+        let marked = sqlx::query(
+            "UPDATE subscription_grace SET reminded_at = $2 WHERE id = $1 AND reminded_at IS NULL",
+        )
+        .bind(id)
+        .bind(now)
+        .execute(tx.conn())
+        .await?
+        .rows_affected();
+        if marked == 0 {
+            tx.rollback().await?;
+            continue;
+        }
+        tx.jobs()
+            .enqueue(
+                &JobPayload::Notify {
+                    client_id: ClientId(client),
+                    template: TEMPLATE_ENDING.into(),
+                    params: serde_json::json!({
+                        "subscription_id": subscription,
+                        "expire_at": until,
+                    }),
+                },
+                None,
+            )
+            .await?;
+        tx.commit().await?;
+        sent += 1;
+    }
+    Ok(sent)
 }

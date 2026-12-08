@@ -12,6 +12,9 @@ pub fn default(key: &str) -> Option<&'static str> {
         "menu.single_grace" => {
             "Grace period: the term ended {date}. Renew the subscription, the grace days count toward the new term"
         }
+        "menu.single_grace_limited" => {
+            "Grace period: the term ended {date}. Only Telegram and payments work for now. Renew the subscription to get full access back, the grace days count toward the new term"
+        }
         "menu.single_traffic" => "Traffic: {used} of {limit}",
         "menu.single_traffic_unlimited" => "Traffic: unlimited",
         "menu.single_devices" => "Devices: {count} of {limit}",
@@ -59,6 +62,9 @@ pub fn default(key: &str) -> Option<&'static str> {
         "sub.ended" => "Ended {date}",
         "sub.grace" => {
             "Grace period: the term ended {date}. Renew the subscription, the grace days count toward the new term"
+        }
+        "sub.grace_limited" => {
+            "Grace period: the term ended {date}. Only Telegram and payments work for now. Renew the subscription to get full access back, the grace days count toward the new term"
         }
         "sub.traffic" => "Traffic: {used} of {limit}{reset}",
         "sub.traffic_reset_date" => ", resets {date}",
@@ -638,6 +644,18 @@ pub fn default(key: &str) -> Option<&'static str> {
         }
         "notify.subscription_grace_plain" => {
             "Your subscription has ended, but the VPN keeps working for a few more days. Renew it to keep the VPN on. The grace days count toward the new term."
+        }
+        "notify.subscription_grace_limited" => {
+            "Your subscription has ended. Until {date}, only Telegram and payments work through the VPN. Renew it to get full access back. If Telegram doesn't open, refresh the subscription in your VPN app. The grace days count toward the new term."
+        }
+        "notify.subscription_grace_limited_plain" => {
+            "Your subscription has ended. For a few days, only Telegram and payments will work through the VPN. Renew it to get full access back. If Telegram doesn't open, refresh the subscription in your VPN app. The grace days count toward the new term."
+        }
+        "notify.subscription_grace_ending" => {
+            "Your grace period ends on {date}, then the VPN turns off. Renew the subscription to get full access back. The grace days count toward the new term."
+        }
+        "notify.subscription_grace_ending_plain" => {
+            "Your grace period ends soon, then the VPN turns off. Renew the subscription to get full access back. The grace days count toward the new term."
         }
         "notify.autorenew_upcoming" => {
             "On {date} we'll charge {amount} to renew your subscription. If your balance is short, top it up in advance."

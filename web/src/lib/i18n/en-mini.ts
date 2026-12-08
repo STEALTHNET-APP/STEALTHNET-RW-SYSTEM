@@ -133,6 +133,7 @@ export const MINI: Record<string, string> = {
   'Далее · {amount}': 'Next · {amount}',
   'Изменить': 'Change',
   'Отсрочка: продлите, чтобы VPN не отключился': 'Grace period: renew to keep the VPN on',
+  'Отсрочка: работают только Telegram и оплата': 'Grace period: only Telegram and payments work',
   'Подпишитесь на канал': 'Subscribe to our channel',
   'Чтобы пользоваться приложением, подпишитесь на наш канал «{name}». Потом вернитесь сюда и нажмите «Проверить подписку».': 'To use the app, subscribe to our channel “{name}”. Then come back here and tap “Check subscription”.',
   'Чтобы пользоваться приложением, подпишитесь на наш канал «{name}». За подписку начисляем {amount} на баланс, один раз на аккаунт. Потом вернитесь сюда и нажмите «Проверить подписку».': 'To use the app, subscribe to our channel “{name}”. Subscribers get {amount} on their balance, once per account. Then come back here and tap “Check subscription”.',

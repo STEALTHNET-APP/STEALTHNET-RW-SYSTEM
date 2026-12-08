@@ -157,7 +157,11 @@ pub async fn subscription(
     if let Some(grace) = view.grace.filter(|g| g.until > now) {
         lines.add(ui::text(
             c,
-            "sub.grace",
+            if grace.limited {
+                "sub.grace_limited"
+            } else {
+                "sub.grace"
+            },
             &[("date", Text(&text::date(grace.ended_at, offset)))],
         ));
     }

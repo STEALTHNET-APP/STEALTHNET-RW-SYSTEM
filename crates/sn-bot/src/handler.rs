@@ -1166,11 +1166,12 @@ async fn has_balance(services: &Services, client: &Client) -> Result<bool, BotEr
 
 const MENU_HEAD: [&str; 2] = ["menu.title", "menu.greeting"];
 const MENU_NONE: [&str; 1] = ["menu.no_subscription"];
-const MENU_SINGLE: [&str; 8] = [
+const MENU_SINGLE: [&str; 9] = [
     "menu.single",
     "menu.single_until",
     "menu.single_ended",
     "menu.single_grace",
+    "menu.single_grace_limited",
     "menu.single_traffic",
     "menu.single_traffic_unlimited",
     "menu.single_devices",
@@ -1227,7 +1228,11 @@ fn single_lines(
     if let Some(grace) = grace.filter(|g| g.until > now) {
         lines.push(menu_text(
             c,
-            "menu.single_grace",
+            if grace.limited {
+                "menu.single_grace_limited"
+            } else {
+                "menu.single_grace"
+            },
             &[("date", Text(&text::date(grace.ended_at, offset)))],
             common,
         ));

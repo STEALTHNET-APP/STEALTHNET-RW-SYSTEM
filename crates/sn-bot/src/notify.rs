@@ -48,6 +48,8 @@ pub mod templates {
     pub const STARS_REFUNDED: &str = sn_services::stars_ledger::REFUNDED_TEMPLATE;
     pub const AUTORENEW_AFTER_OFF: &str = sn_services::autorenew::CHARGED_AFTER_OFF_TEMPLATE;
     pub const SUBSCRIPTION_GRACE: &str = sn_services::grace::TEMPLATE;
+    pub const SUBSCRIPTION_GRACE_LIMITED: &str = sn_services::grace::TEMPLATE_LIMITED;
+    pub const SUBSCRIPTION_GRACE_ENDING: &str = sn_services::grace::TEMPLATE_ENDING;
     pub const RENEWAL_CANCELLED: &str = sn_services::renewals::CANCELLED_TEMPLATE;
     pub const RENEWAL_PAST_DUE: &str = sn_services::renewals::PAST_DUE_TEMPLATE;
     pub const PAYMENT_CREDITED: &str = sn_services::inbox::PAYMENT_CREDITED_TEMPLATE;
@@ -331,6 +333,20 @@ pub fn render(
             match &date {
                 Some(date) => t("notify.subscription_grace", &[("date", Text(date))]),
                 None => t("notify.subscription_grace_plain", &[]),
+            },
+            Some(("notify.btn.extend", "buy")),
+        ),
+        templates::SUBSCRIPTION_GRACE_LIMITED => (
+            match &date {
+                Some(date) => t("notify.subscription_grace_limited", &[("date", Text(date))]),
+                None => t("notify.subscription_grace_limited_plain", &[]),
+            },
+            Some(("notify.btn.extend", "buy")),
+        ),
+        templates::SUBSCRIPTION_GRACE_ENDING => (
+            match &date {
+                Some(date) => t("notify.subscription_grace_ending", &[("date", Text(date))]),
+                None => t("notify.subscription_grace_ending_plain", &[]),
             },
             Some(("notify.btn.extend", "buy")),
         ),
@@ -1020,6 +1036,14 @@ pub fn letter_of(
         }
         templates::SUBSCRIPTION_GRACE => (
             LetterId::SubscriptionGrace,
+            Values::new().maybe("date", date),
+        ),
+        templates::SUBSCRIPTION_GRACE_LIMITED => (
+            LetterId::SubscriptionGraceLimited,
+            Values::new().maybe("date", date),
+        ),
+        templates::SUBSCRIPTION_GRACE_ENDING => (
+            LetterId::SubscriptionGraceEnding,
             Values::new().maybe("date", date),
         ),
         templates::RENEWAL_PAST_DUE => (

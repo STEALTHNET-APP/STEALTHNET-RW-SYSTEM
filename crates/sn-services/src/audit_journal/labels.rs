@@ -307,6 +307,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Subscriptions,
     ),
     a(
+        "subscription.grace_squads_restored",
+        "Возвращены сквады, которые были до отсрочки",
+        Area::Subscriptions,
+    ),
+    a(
         "subscription.change_limits",
         "Изменены лимиты подписки",
         Area::Subscriptions,

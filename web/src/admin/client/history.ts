@@ -166,6 +166,7 @@ const AUDIT_TEXT: Record<string, string> = {
   'subscription.blocked_delivery': 'Выдача остановлена: клиент заблокирован',
   'subscription.traffic_restricted': 'Подписка ограничена за превышение трафика',
   'subscription.traffic_lifted': 'Ограничение по трафику снято',
+  'subscription.grace_squads_restored': 'Возвращены сквады, которые были до отсрочки',
   'payment.mark_paid': 'Платёж отмечен оплаченным вручную',
   'payment.cancel': 'Неоплаченный счёт отменён вручную',
   'payment.client_cancel': 'Клиент отменил неоплаченный счёт',
@@ -370,7 +371,10 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
         }
         case 'subscription.grace': {
           const n = num(details.days);
-          return { ...base, what: n ? `Отсрочка после окончания: ${days(n)}` : 'Отсрочка после окончания', note: 'дни войдут в следующее продление', sum: '' };
+          const note = str(details.squad)
+            ? 'на время отсрочки только Telegram и оплата, дни войдут в следующее продление'
+            : 'дни войдут в следующее продление';
+          return { ...base, what: n ? `Отсрочка после окончания: ${days(n)}` : 'Отсрочка после окончания', note, sum: '' };
         }
         case 'client.block': {
           const reason = str(details.reason);

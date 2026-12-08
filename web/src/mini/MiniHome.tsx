@@ -237,6 +237,7 @@ function Subscription({ block, extras }: { block: SubscriptionBlock; extras: Ext
   const reset = view?.tariff?.traffic.reset ?? 'no_reset';
   const compact = block.look === 'compact';
   const shownLeft = view && !expired ? left : 0;
+  const grace = graceOf(view);
 
   const line2 = !view
     ? { text: pick(block.empty?.line, lang, t(EMPTY_TEXTS.line)), tone: 'muted' }
@@ -246,8 +247,8 @@ function Subscription({ block, extras }: { block: SubscriptionBlock; extras: Ext
         ? { text: reset !== 'no_reset' ? t('Трафик закончился, {when}', { when: resetWhen(reset, view.subscription).tail }) : t('Трафик закончился'), tone: 'warn' }
         : expired
           ? { text: t('Истекла'), tone: 'muted' }
-          : graceOf(view)
-            ? { text: t('Отсрочка: продлите, чтобы VPN не отключился'), tone: 'warn' }
+          : grace
+            ? { text: grace.limited ? t('Отсрочка: работают только Telegram и оплата') : t('Отсрочка: продлите, чтобы VPN не отключился'), tone: 'warn' }
             : {
                 text: view.subscription.autorenew.enabled || view.renewal?.status === 'active' ? t('Активна, автопродление включено') : t('Активна'),
                 tone: 'ink2',

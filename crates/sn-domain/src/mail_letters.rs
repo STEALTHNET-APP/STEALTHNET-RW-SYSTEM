@@ -71,6 +71,8 @@ pub enum LetterId {
     RenewalFailed,
     RenewalManual,
     SubscriptionGrace,
+    SubscriptionGraceLimited,
+    SubscriptionGraceEnding,
     RenewalOff,
     RenewalCancelled,
     RenewalPastDue,
@@ -318,7 +320,7 @@ const NEW_EMAIL: Var = var(
     Sample::Text("n***@example.com", "n***@example.com"),
 );
 
-pub const CATALOG: [Spec; 32] = [
+pub const CATALOG: [Spec; 34] = [
     Spec {
         id: LetterId::LoginCode,
         group: Group::Login,
@@ -747,6 +749,52 @@ pub const CATALOG: [Spec; 32] = [
         },
     },
     Spec {
+        id: LetterId::SubscriptionGraceLimited,
+        group: Group::Renewal,
+        title: "Отсрочка: только Telegram и оплата",
+        when: "Платная подписка закончилась, панель дала дни отсрочки и на это время оставила клиенту только Telegram и оплату",
+        vars: &[DATE],
+        required: &[],
+        path: &["/cabinet/pay"],
+        ru: Texts {
+            subject: &["Подписка закончилась: работают только Telegram и оплата"],
+            text: &[
+                "Подписка закончилась. До {date} через VPN работают только Telegram и оплата. Продлите подписку, чтобы вернуть полный доступ. Если Telegram не открывается, обновите подписку в VPN-приложении. Дни отсрочки войдут в новый срок.",
+            ],
+            button: "Продлить",
+        },
+        en: Texts {
+            subject: &["Your subscription has ended: only Telegram and payments work"],
+            text: &[
+                "Your subscription has ended. Until {date}, only Telegram and payments work through the VPN. Renew it to get full access back. If Telegram doesn't open, refresh the subscription in your VPN app. The grace days count toward the new term.",
+            ],
+            button: "Renew",
+        },
+    },
+    Spec {
+        id: LetterId::SubscriptionGraceEnding,
+        group: Group::Renewal,
+        title: "Отсрочка заканчивается",
+        when: "Остались последние сутки отсрочки, во время которой работают только Telegram и оплата",
+        vars: &[DATE],
+        required: &[],
+        path: &["/cabinet/pay"],
+        ru: Texts {
+            subject: &["Завтра VPN отключится"],
+            text: &[
+                "Отсрочка закончится {date}, после этого VPN отключится. Продлите подписку, чтобы вернуть полный доступ. Дни отсрочки войдут в новый срок.",
+            ],
+            button: "Продлить",
+        },
+        en: Texts {
+            subject: &["The VPN turns off tomorrow"],
+            text: &[
+                "Your grace period ends on {date}, then the VPN turns off. Renew the subscription to get full access back. The grace days count toward the new term.",
+            ],
+            button: "Renew",
+        },
+    },
+    Spec {
         id: LetterId::RenewalOff,
         group: Group::Renewal,
         title: "Автопродление выключено",
@@ -1063,6 +1111,8 @@ impl LetterId {
             LetterId::RenewalFailed => "renewal_failed",
             LetterId::RenewalManual => "renewal_manual",
             LetterId::SubscriptionGrace => "subscription_grace",
+            LetterId::SubscriptionGraceLimited => "subscription_grace_limited",
+            LetterId::SubscriptionGraceEnding => "subscription_grace_ending",
             LetterId::RenewalOff => "renewal_off",
             LetterId::RenewalCancelled => "renewal_cancelled",
             LetterId::RenewalPastDue => "renewal_past_due",

@@ -1880,7 +1880,12 @@ impl<'a> Fulfillment<'a> {
         Ok(snapshot.map(|s| s.0))
     }
 
-    async fn kept_squads(&self, context: &Context, user: &RemnaUser) -> Result<Vec<SquadId>, Halt> {
+    async fn kept_squads(
+        &self,
+        remna: &dyn RemnawaveApi,
+        context: &Context,
+        user: &RemnaUser,
+    ) -> Result<Vec<SquadId>, Halt> {
         let from_tariffs = match self.previous_snapshot(context).await? {
             Some(previous) => previous.squads,
             None => {
@@ -1888,10 +1893,44 @@ impl<'a> Fulfillment<'a> {
                 conn.tariffs().squads_in_use().await?
             }
         };
-        Ok(user
-            .squad_ids()
+        let held = {
+            let mut conn = self.services.store().conn().await?;
+            crate::grace::held(&mut conn, context.subscription.id).await?
+        };
+        let mut skipped: Vec<SquadId> = self
+            .services
+            .settings()
+            .autorenew
+            .grace_squad
             .into_iter()
-            .filter(|s| !from_tariffs.contains(s))
+            .collect();
+        let current = user.squad_ids();
+        let base = match held {
+            Some(held) if current.iter().all(|s| s.0 == held.squad) => {
+                skipped.push(SquadId(held.squad));
+                let known: HashSet<uuid::Uuid> = remna
+                    .internal_squads()
+                    .await
+                    .map_err(|e| remna_halt("список сквадов", e))?
+                    .internal_squads
+                    .into_iter()
+                    .map(|s| s.uuid)
+                    .collect();
+                held.squads
+                    .into_iter()
+                    .filter(|s| known.contains(s))
+                    .map(SquadId)
+                    .collect()
+            }
+            Some(held) => {
+                skipped.push(SquadId(held.squad));
+                current
+            }
+            None => current,
+        };
+        Ok(base
+            .into_iter()
+            .filter(|s| !from_tariffs.contains(s) && !skipped.contains(s))
             .collect())
     }
 
@@ -2020,7 +2059,7 @@ impl<'a> Fulfillment<'a> {
         let paid_at = context.order.paid_at.unwrap_or_else(|| self.services.now());
         let (keep_squads, held_devices) = match &current {
             Some(user) if kind == PlanKind::Renewal => (
-                self.kept_squads(context, user).await?,
+                self.kept_squads(remna, context, user).await?,
                 self.held_devices(context, user, paid_at).await?,
             ),
             _ => (Vec::new(), None),

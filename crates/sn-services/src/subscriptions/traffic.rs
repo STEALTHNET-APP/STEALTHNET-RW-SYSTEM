@@ -133,7 +133,7 @@ impl SubscriptionOps<'_> {
         let result = with_subscription_lock(self.services, id, async {
             let current = remna.get_user(user_id).await?;
             if current.status != UserStatus::Active {
-                return Ok::<_, ServiceError>(None);
+                return Ok::<_, ServiceError>(Err("подписка не активна"));
             }
             match restriction {
                 TrafficRestriction::Disable => {
@@ -144,12 +144,19 @@ impl SubscriptionOps<'_> {
                                 .await?
                         }
                     };
-                    Ok(Some((user, Vec::new())))
+                    Ok(Ok((user, Vec::new())))
                 }
                 TrafficRestriction::Squad { squad, .. } => {
+                    let swapped = {
+                        let mut conn = self.services.store().conn().await?;
+                        crate::grace::swapped(&mut conn, id).await?
+                    };
+                    if swapped {
+                        return Ok(Err("идёт отсрочка: доступ уже ограничен сквадом отсрочки"));
+                    }
                     let previous = squads_of(&current);
                     if previous == [*squad] {
-                        return Ok(Some((current, Vec::new())));
+                        return Ok(Ok((current, Vec::new())));
                     }
                     let mut request = UpdateUserRequest::new(user_id);
                     request.active_internal_squads = Some(vec![*squad]);
@@ -161,13 +168,14 @@ impl SubscriptionOps<'_> {
                                 .await?
                         }
                     };
-                    Ok(Some((user, previous)))
+                    Ok(Ok((user, previous)))
                 }
             }
         })
         .await?;
-        let Some((user, previous)) = result else {
-            return Ok(Restricted::Skipped("подписка не активна".into()));
+        let (user, previous) = match result {
+            Ok(applied) => applied,
+            Err(reason) => return Ok(Restricted::Skipped(reason.into())),
         };
         if let Err(err) = drop_everywhere(&*remna, vec![user_id]).await {
             tracing::warn!(subscription = %id, error = %err, "подключения ограниченной подписки не сброшены");
@@ -220,6 +228,10 @@ impl SubscriptionOps<'_> {
                 }
                 TrafficRestriction::Squad { squad, previous } => {
                     if squads_of(&current) != [*squad] {
+                        let mut conn = self.services.store().conn().await?;
+                        if crate::grace::hand_over(&mut conn, id, *squad, previous).await? {
+                            return Ok(Ok(current));
+                        }
                         return Ok(Err(Lifted::Changed(
                             "сквады подписки уже поменяли другим действием".into(),
                         )));

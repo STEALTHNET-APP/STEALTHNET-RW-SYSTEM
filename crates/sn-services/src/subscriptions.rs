@@ -320,7 +320,7 @@ pub fn device_view(device: &HwidDevice) -> DeviceView {
     }
 }
 
-async fn confirm<F>(
+pub(crate) async fn confirm<F>(
     remna: &dyn RemnawaveApi,
     user_id: RemnaUserId,
     err: RemnaError,

@@ -2452,6 +2452,45 @@ impl<'a> SettingsOps<'a> {
         self.services.settings().autorenew
     }
 
+    async fn check_grace_squad(&self, squad: sn_domain::ids::SquadId) -> ServiceResult<()> {
+        let in_tariffs = {
+            let mut conn = self.services.store().conn().await?;
+            conn.tariffs().squads_in_use().await?
+        };
+        if in_tariffs.contains(&squad) {
+            return Err(field_error(
+                "grace_squad",
+                "этот сквад есть в тарифах, в нём у клиента будет полный доступ: выберите отдельный сквад",
+            ));
+        }
+        if self
+            .services
+            .settings()
+            .trial
+            .variants
+            .iter()
+            .any(|variant| variant.squads.contains(&squad))
+        {
+            return Err(field_error(
+                "grace_squad",
+                "этот сквад выдаётся пробным подпискам: выберите отдельный сквад",
+            ));
+        }
+        let Ok(remna) = self.services.remna() else {
+            return Ok(());
+        };
+        match remna.internal_squads().await {
+            Ok(found) if !found.internal_squads.iter().any(|s| s.uuid == squad.0) => {
+                Err(field_error("grace_squad", "такого сквада нет в Remnawave"))
+            }
+            Ok(_) => Ok(()),
+            Err(err) => {
+                tracing::warn!(error = %err, "сквад на время отсрочки не сверен с Remnawave");
+                Ok(())
+            }
+        }
+    }
+
     pub async fn update_autorenew(
         &self,
         settings: &AutoRenewSettings,
@@ -2468,6 +2507,11 @@ impl<'a> SettingsOps<'a> {
         }
         if settings.grace_days > crate::grace::MAX_DAYS {
             return Err(field_error("grace_days", "отсрочка не дольше 7 дней"));
+        }
+        if let Some(squad) = settings.grace_squad
+            && Some(squad) != self.services.settings().autorenew.grace_squad
+        {
+            self.check_grace_squad(squad).await?;
         }
         let mut tx = self.services.store().begin().await?;
         tx.settings()

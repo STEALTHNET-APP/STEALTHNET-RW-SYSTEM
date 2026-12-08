@@ -359,7 +359,10 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
               <span className="muted">Отсрочка</span>
               <span className="cc-fact-v cc-renewal">
                 <span>{graceLine(details.grace, now)}</span>
-                <span className="muted cc-renewal-note">срок закончился {dateLong(details.grace.ended_at)}, дни отсрочки войдут в следующее продление</span>
+                <span className="muted cc-renewal-note">
+                  срок закончился {dateLong(details.grace.ended_at)}
+                  {details.grace.limited ? ', пока работают только Telegram и оплата' : ''}, дни отсрочки войдут в следующее продление
+                </span>
               </span>
             </div>
           ) : null}

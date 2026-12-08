@@ -515,8 +515,17 @@ impl<'a> TariffAdmin<'a> {
         let mut failed: HashSet<RemnaUserId> = HashSet::new();
         if squads {
             let target: Vec<uuid::Uuid> = after.squads.iter().map(|s| s.0).collect();
-            for chunk in users.chunks(APPLY_BATCH) {
-                let ids: Vec<RemnaUserId> = chunk.iter().map(|(id, _, _)| *id).collect();
+            let held = {
+                let mut conn = self.services.store().conn().await?;
+                crate::grace::hold_for_tariff(&mut conn, after.id, &target).await?
+            };
+            let movable: Vec<RemnaUserId> = users
+                .iter()
+                .map(|(id, _, _)| *id)
+                .filter(|id| !held.contains(id))
+                .collect();
+            for chunk in movable.chunks(APPLY_BATCH) {
+                let ids: Vec<RemnaUserId> = chunk.to_vec();
                 let request = BulkSquadsRequest {
                     user_ids: ids.clone(),
                     active_internal_squads: target.clone(),
@@ -580,6 +589,16 @@ impl<'a> TariffAdmin<'a> {
             .any(|c| c.id == input.category_id)
         {
             return Err(ServiceError::NotFound("категория"));
+        }
+        if let Some(grace) = self.services.settings().autorenew.grace_squad
+            && input.squads.contains(&grace)
+        {
+            return Err(invalid(
+                "Сквады",
+                format!(
+                    "сквад {grace} выбран для отсрочки в «Настройки → Оплата»: в нём работают только Telegram и оплата"
+                ),
+            ));
         }
         let Ok(remna) = self.services.remna() else {
             return Ok(());

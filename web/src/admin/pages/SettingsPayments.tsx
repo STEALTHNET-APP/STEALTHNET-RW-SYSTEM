@@ -235,7 +235,9 @@ const CHANNELS: Array<[keyof Channels, string]> = [
 
 type Holders = { clients: number; total: Money };
 
-type Renew = { charge_days_before: number; retry_days: number; enable_for_new: boolean; use_saved_card: boolean; grace_days?: number };
+type Renew = { charge_days_before: number; retry_days: number; enable_for_new: boolean; use_saved_card: boolean; grace_days?: number; grace_squad?: string | null };
+
+type GraceSquad = { uuid: string; name: string };
 
 type Core = { settings: { currency: Currency; public_url: string | null; payment_order: { usd: string[]; rub: string[] } } };
 
@@ -247,6 +249,7 @@ type Work = {
   charge: string;
   retry: string;
   grace: string;
+  graceSquad: string;
   forNew: boolean;
   savedCard: boolean;
 };
@@ -371,6 +374,35 @@ function same(a: Work, b: Work): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+function GraceSquadPick({ value, saved, squads, busy, onChange }: { value: string; saved: string; squads: GraceSquad[] | null; busy: boolean; onChange: (value: string) => void }) {
+  const list = squads ?? [];
+  const missing = value !== '' && squads !== null && list.length > 0 && !list.some((s) => s.uuid === value);
+  const unlisted = value !== '' && !list.some((s) => s.uuid === value);
+  return (
+    <div className="pay-renew">
+      <label className="pay-line">
+        <span className="pay-lbl">Сквад на время отсрочки</span>
+        <select className="field" style={{ maxWidth: 320 }} value={value} aria-invalid={missing} disabled={busy || squads === null} onChange={(e) => onChange(e.target.value)}>
+          <option value="">{squads === null ? 'Загружаем сквады…' : 'Не менять сквады'}</option>
+          {list.map((s) => (
+            <option key={s.uuid} value={s.uuid}>
+              {s.name}
+            </option>
+          ))}
+          {unlisted ? <option value={value}>{missing ? `${value.slice(0, 8)}… — нет в Remnawave` : `${value.slice(0, 8)}…`}</option> : null}
+        </select>
+      </label>
+      <span className="cap">
+        Пока идёт отсрочка, клиент будет только в этом скваде, а после оплаты или конца отсрочки вернётся в свои сквады. Оставьте в скваде только Telegram и сайт оплаты, как описано в руководстве, раздел «Платёжные системы»
+      </span>
+      {squads !== null && list.length === 0 ? <span className="warn-line">Сквады не загрузились: нужно право «Тарифы» и подключённый Remnawave</span> : null}
+      {missing ? <span className="err">Этого сквада больше нет в Remnawave: отсрочка идёт без смены сквадов. Выберите другой</span> : null}
+      {saved !== '' && value !== saved ? <span className="warn-line">Клиентам, которые сейчас в отсрочке со старым сквадом, в течение минуты вернутся их сквады</span> : null}
+      {saved === '' && value !== '' ? <span className="cap">Отсрочки, которые уже идут, останутся без смены сквадов</span> : null}
+    </div>
+  );
+}
+
 export function SettingsPayments() {
   const { reload } = useSession();
   const [providers, setProviders] = useState<Provider[] | null>(null);
@@ -400,6 +432,7 @@ export function SettingsPayments() {
         charge: String(renew.charge_days_before),
         retry: String(renew.retry_days),
         grace: String(renew.grace_days ?? 0),
+        graceSquad: renew.grace_squad ?? '',
         forNew: renew.enable_for_new,
         savedCard: renew.use_saved_card,
       };
@@ -426,6 +459,29 @@ export function SettingsPayments() {
   };
 
   const visible = useMemo(() => (providers && work ? providers.filter((p) => p.kind !== 'balance' && p.currencies.includes(work.currency)) : []), [providers, work]);
+
+  const [squads, setSquads] = useState<GraceSquad[] | null>(null);
+  const wantSquads = work !== null && Number(work.grace) > 0;
+  useEffect(() => {
+    if (!wantSquads || squads !== null) {
+      return;
+    }
+    let live = true;
+    api<GraceSquad[]>('/api/admin/tariffs/squads')
+      .then((list) => {
+        if (live) {
+          setSquads(list);
+        }
+      })
+      .catch(() => {
+        if (live) {
+          setSquads([]);
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [wantSquads, squads]);
 
   if (loadError && !work) {
     return (
@@ -513,10 +569,24 @@ export function SettingsPayments() {
           await api(`/api/admin/payments/providers/${p.id}`, { method: 'PUT', body });
         }
       }
-      if (work.charge !== base.charge || work.retry !== base.retry || work.grace !== base.grace || work.forNew !== base.forNew || work.savedCard !== base.savedCard) {
+      if (
+        work.charge !== base.charge ||
+        work.retry !== base.retry ||
+        work.grace !== base.grace ||
+        work.graceSquad !== base.graceSquad ||
+        work.forNew !== base.forNew ||
+        work.savedCard !== base.savedCard
+      ) {
         await api('/api/admin/settings/autorenew', {
           method: 'PUT',
-          body: { charge_days_before: Number(work.charge), retry_days: Number(work.retry), grace_days: Number(work.grace), enable_for_new: work.forNew, use_saved_card: work.savedCard },
+          body: {
+            charge_days_before: Number(work.charge),
+            retry_days: Number(work.retry),
+            grace_days: Number(work.grace),
+            grace_squad: work.graceSquad || null,
+            enable_for_new: work.forNew,
+            use_saved_card: work.savedCard,
+          },
         });
       }
       const currencyChanged = work.currency !== base.currency;
@@ -760,6 +830,7 @@ export function SettingsPayments() {
             </label>
             <span className="cap">Столько дней VPN работает после окончания платной подписки, если она не продлилась. Эти дни входят в следующее продление. При 0 отсрочки нет</span>
           </div>
+          {wantSquads ? <GraceSquadPick value={work.graceSquad} saved={base.graceSquad} squads={squads} busy={busy} onChange={(graceSquad) => edit({ graceSquad })} /> : null}
           <div className="pay-renew pay-toggle">
             <span className="sf-text">
               <span className="pay-lbl">Включать новым клиентам</span>

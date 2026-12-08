@@ -212,6 +212,7 @@ pub struct AutoRenewSettings {
     pub enable_for_new: bool,
     pub use_saved_card: bool,
     pub grace_days: u32,
+    pub grace_squad: Option<SquadId>,
 }
 
 impl Default for AutoRenewSettings {
@@ -222,6 +223,7 @@ impl Default for AutoRenewSettings {
             enable_for_new: true,
             use_saved_card: true,
             grace_days: 0,
+            grace_squad: None,
         }
     }
 }
