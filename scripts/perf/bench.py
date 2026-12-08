@@ -103,10 +103,31 @@ def client_token(dsn, client_id, channel):
     return token
 
 
+CLIENT_SORTS = [
+    "created_asc",
+    "subscription_asc",
+    "subscription_desc",
+    "days_left_asc",
+    "days_left_desc",
+    "devices_desc",
+    "devices_asc",
+    "balance_desc",
+    "balance_asc",
+    "paid_desc",
+    "paid_asc",
+]
+
+
 def admin_scenarios(s, months_ago):
     q = urllib.parse.quote
     yield "Клиенты", "список, первая страница", "GET", "/api/admin/clients?limit=50", None
     yield "Клиенты", "список, страница 50", "GET", "@clients_page50", None
+    for sort in CLIENT_SORTS:
+        yield "Клиенты", f"порядок {sort}, первая страница", "GET", f"/api/admin/clients?limit=50&sort={sort}", None
+        yield "Клиенты", f"порядок {sort}, вторая страница", "GET", f"@clients_sorted:{sort}:2", None
+    for sort in ("subscription_asc", "paid_desc"):
+        yield "Клиенты", f"порядок {sort}, страница 20", "GET", f"@clients_sorted:{sort}:20", None
+    yield "Клиенты", "порядок paid_desc + сегмент active", "GET", "/api/admin/clients?limit=50&segment=active&sort=paid_desc", None
     for segment in ["active", "trial", "no_subscription", "expiring_soon", "never_connected", "expired", "limited", "blocked"]:
         yield "Клиенты", f"сегмент {segment}", "GET", f"/api/admin/clients?limit=50&segment={segment}", None
     yield "Клиенты", "счётчики сегментов", "GET", "/api/admin/clients/segments", None
@@ -230,6 +251,16 @@ def resolve(api, path):
             status, body, _ = api.call("GET", "/api/admin/clients?limit=50" + (f"&after={after}" if after else ""))
             after = json.loads(body).get("next")
         return f"/api/admin/clients?limit=50&after={after}"
+    if path.startswith("@clients_sorted:"):
+        _, sort, pages = path.split(":")
+        url = f"/api/admin/clients?limit=50&sort={sort}"
+        for _ in range(int(pages) - 1):
+            status, body, _ = api.call("GET", url)
+            page = json.loads(body)
+            url = f"/api/admin/clients?limit=50&sort={sort}&after={page['next']}"
+            if page.get("next_key") is not None:
+                url += f"&after_key={page['next_key']}"
+        return url
     if path == "@payments_page30":
         after = None
         for _ in range(30):

@@ -1,6 +1,7 @@
 mod channel;
 mod client_filters;
 mod client_purge;
+mod client_sort;
 mod clients;
 mod conflicts;
 mod dashboard;

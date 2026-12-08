@@ -384,3 +384,83 @@
   background: var(--ok);
   vertical-align: 1px;
 }
+
+.cl-row.head [role='columnheader'] {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.cl-row.head [role='columnheader'].right {
+  justify-content: flex-end;
+}
+
+.cl-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.right .cl-sort {
+  flex-direction: row-reverse;
+}
+
+button.cl-sort svg {
+  opacity: 0;
+}
+
+button.cl-sort:hover,
+button.cl-sort:focus-visible {
+  color: var(--ink-2);
+}
+
+button.cl-sort:hover svg,
+button.cl-sort:focus-visible svg {
+  opacity: 0.6;
+}
+
+.cl-sort.on,
+button.cl-sort.on:hover {
+  color: var(--ink);
+}
+
+.cl-sort.on svg,
+button.cl-sort.on svg {
+  opacity: 1;
+}
+
+.cl-sort-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cl-sort-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.cl-sort-name {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+.cl-sort-line .segs {
+  flex-wrap: nowrap;
+  padding: 3px;
+}
+
+.cl-sort-line .segs button {
+  height: 30px;
+  padding: 0 12px;
+  white-space: nowrap;
+}

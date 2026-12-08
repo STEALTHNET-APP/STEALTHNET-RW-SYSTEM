@@ -406,6 +406,7 @@ export type BarProps = {
   mode: FilterMode;
   phone: boolean;
   tail?: ReactNode;
+  extra?: ReactNode;
   exclude?: Kind[];
 };
 
@@ -413,7 +414,7 @@ function kindsFor(mode: FilterMode, money: boolean, exclude: Kind[] = []) {
   return KINDS.filter((def) => (mode === 'broadcast' || def.kind !== 'status') && (money || !def.money) && !exclude.includes(def.kind));
 }
 
-function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -438,7 +439,7 @@ function Sheet({ title, onClose, children }: { title: string; onClose: () => voi
   );
 }
 
-export function FilterBar({ value, onChange, options, currency, money, mode, phone, tail, exclude }: BarProps) {
+export function FilterBar({ value, onChange, options, currency, money, mode, phone, tail, extra, exclude }: BarProps) {
   const [menu, setMenu] = useState(false);
   const [editing, setEditing] = useState<Kind | null>(null);
   const menuBox = useRef<HTMLDivElement>(null);
@@ -514,6 +515,7 @@ export function FilterBar({ value, onChange, options, currency, money, mode, pho
         </button>
         {menu && !phone ? <div className="flt-pop flt-menu">{menuList}</div> : null}
       </div>
+      {extra}
       {shown.map((kind) => {
         const on = isSet(value, kind);
         return (

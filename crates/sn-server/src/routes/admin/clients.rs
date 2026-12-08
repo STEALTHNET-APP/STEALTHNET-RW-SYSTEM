@@ -15,7 +15,7 @@ use sn_domain::subscription::{admin_status, online_now};
 use sn_services::clients::HistoryPage;
 use sn_services::email_admin::{EMAIL_TAKEN, EmailRemoved, EmailSet};
 use sn_services::login_admin::{LoginOwner, TELEGRAM_TAKEN, TelegramRemoved, TelegramSet};
-use sn_store::{ClientConditions, ClientFilter, ClientListItem};
+use sn_store::{ClientConditions, ClientFilter, ClientListItem, ClientSort, ClientSortKey};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -57,6 +57,10 @@ struct ListQuery {
     limit: Option<u32>,
     #[serde(default)]
     after: Option<i64>,
+    #[serde(default)]
+    sort: Option<String>,
+    #[serde(default)]
+    after_key: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -97,6 +101,46 @@ fn client_filter(
     })
 }
 
+fn client_sort(admin: &CurrentAdmin, raw: Option<&str>) -> ApiResult<ClientSort> {
+    let Some(raw) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(ClientSort::default());
+    };
+    let sort = ClientSort::parse(raw)
+        .ok_or_else(|| ApiError::bad_request("validation.sort", "Неизвестный порядок списка"))?;
+    let forbidden = match sort.key {
+        ClientSortKey::Balance if !admin.0.sees_client_balance() => {
+            Some("Порядок по балансу доступен с правом «Деньги» или «Поддержка»")
+        }
+        ClientSortKey::Paid if !admin.can(Permission::Money) => {
+            Some("Порядок по оплатам доступен с правом «Деньги»")
+        }
+        _ => None,
+    };
+    match forbidden {
+        Some(message) => Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "auth.forbidden",
+            message,
+        )),
+        None => Ok(sort),
+    }
+}
+
+fn sort_cursor(sort: ClientSort, after: Option<i64>, raw: Option<&str>) -> ApiResult<Option<i64>> {
+    if !sort.keyed() || after.is_none() {
+        return Ok(None);
+    }
+    raw.map(str::trim)
+        .and_then(|value| value.parse::<i64>().ok())
+        .map(Some)
+        .ok_or_else(|| {
+            ApiError::bad_request(
+                "validation.cursor",
+                "Для следующей страницы нужен after_key из прошлого ответа",
+            )
+        })
+}
+
 fn list_item(
     item: &ClientListItem,
     state: &AppState,
@@ -133,25 +177,30 @@ async fn list(
 ) -> ApiResult<Json<serde_json::Value>> {
     admin.require(Permission::ClientsRead)?;
     let filter = client_filter(&admin, &pairs, query.q.as_deref())?;
+    let sort = client_sort(&admin, query.sort.as_deref())?;
+    let after_key = sort_cursor(sort, query.after, query.after_key.as_deref())?;
     let paging = Paging {
         limit: query.limit,
         after: query.after,
     };
-    let page = state
+    let found = state
         .services
         .clients()
-        .search(&filter, paging.request())
+        .search_sorted(&filter, sort, paging.request(), after_key)
         .await?;
     let sees = Sees::of(&admin);
     let tariffs = state.services.clients().tariff_names().await?;
-    let items: Vec<serde_json::Value> = page
+    let items: Vec<serde_json::Value> = found
+        .page
         .items
         .iter()
         .map(|item| list_item(item, &state, sees, &tariffs))
         .collect();
-    Ok(Json(
-        serde_json::json!({ "items": items, "next": page.next }),
-    ))
+    Ok(Json(serde_json::json!({
+        "items": items,
+        "next": found.page.next,
+        "next_key": found.next_key.map(|key| key.to_string()),
+    })))
 }
 
 async fn segments(

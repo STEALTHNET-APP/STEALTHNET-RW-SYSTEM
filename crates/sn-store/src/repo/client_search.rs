@@ -1,11 +1,12 @@
 use super::client_filter::{SqlArg, SqlArgs};
+use super::client_sort::{ClientSort, SortDirection, sort_joins, sort_key};
 use super::clients::{
     COLUMNS, ClientFilter, ClientListItem, ClientRow, ClientSegment, ClientsRepo, display_name,
     fold_case,
 };
 use super::settings::SettingsRepo;
 use super::subscriptions::{PAID_LIKE, SubscriptionsRepo, effective_status};
-use crate::error::StoreResult;
+use crate::error::{StoreError, StoreResult};
 use chrono::{DateTime, Utc};
 use sn_domain::client::Client;
 use sn_domain::ids::SubscriptionId;
@@ -241,6 +242,41 @@ struct ListRow {
     balance_minor: i64,
     paid_total_minor: i64,
     seen_at: Option<DateTime<Utc>>,
+    #[sqlx(default)]
+    sort_key: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ClientPage {
+    pub page: Page<ClientListItem>,
+    pub next_key: Option<i64>,
+}
+
+const ROW_COLUMNS: &str = "s.id AS subscription_id, tg.value AS telegram_id, \
+     tg.meta ->> 'username' AS telegram_username, tg.meta ->> 'first_name' AS first_name, \
+     tg.meta ->> 'last_name' AS last_name, em.value AS email";
+
+const ROW_JOINS: &str = "LEFT JOIN LATERAL (SELECT i.value, i.meta FROM client_identities i WHERE i.client_id = c.id \
+         AND i.kind = 'telegram' ORDER BY i.id LIMIT 1) tg ON true \
+     LEFT JOIN LATERAL (SELECT i.value FROM client_identities i WHERE i.client_id = c.id \
+         AND i.kind = 'email' ORDER BY i.id LIMIT 1) em ON true";
+
+fn money_columns() -> String {
+    format!(
+        "COALESCE((SELECT b.amount_minor FROM client_balances b WHERE b.client_id = c.id \
+             AND b.wallet = 'main' AND b.currency = $3), 0) AS balance_minor, \
+         COALESCE((SELECT sum(p.amount_minor - p.refunded_minor) FROM payments p WHERE p.client_id = c.id \
+             AND p.currency = $3 AND p.status IN {PAID_LIKE} AND p.provider <> 'balance'), 0)::bigint AS paid_total_minor, \
+         (SELECT max(o.online_at) FROM subscriptions o WHERE o.client_id = c.id) AS seen_at"
+    )
+}
+
+fn primary_join() -> String {
+    format!(
+        "LEFT JOIN LATERAL (SELECT x.* FROM subscriptions x WHERE x.client_id = c.id AND x.ended_at IS NULL \
+             AND x.remna_missing_at IS NULL ORDER BY {} LIMIT 1) s ON true",
+        priority("x")
+    )
 }
 
 impl<'c> ClientsRepo<'c> {
@@ -263,37 +299,92 @@ impl<'c> ClientsRepo<'c> {
         now: DateTime<Utc>,
         currency: Currency,
     ) -> StoreResult<Page<ClientListItem>> {
+        Ok(self
+            .search_sorted_at(filter, ClientSort::default(), page, None, now, currency)
+            .await?
+            .page)
+    }
+
+    pub async fn search_sorted_at(
+        &mut self,
+        filter: &ClientFilter,
+        sort: ClientSort,
+        page: PageRequest,
+        after_key: Option<i64>,
+        now: DateTime<Utc>,
+        currency: Currency,
+    ) -> StoreResult<ClientPage> {
         let mut args = SqlArgs::with_clock(now)?;
         args.push(SqlArg::Text(currency.code().into()));
-        let after = args.push(SqlArg::Int(page.after.unwrap_or(0)));
-        let limit = args.push(SqlArg::Int(page.fetch_limit()));
-        let conditions = filter_conditions(filter, &mut args, now, currency)?;
-        let sql = format!(
-            "SELECT {COLUMNS}, s.id AS subscription_id, tg.value AS telegram_id, \
-             tg.meta ->> 'username' AS telegram_username, tg.meta ->> 'first_name' AS first_name, \
-             tg.meta ->> 'last_name' AS last_name, em.value AS email, \
-             COALESCE((SELECT b.amount_minor FROM client_balances b WHERE b.client_id = c.id \
-                 AND b.wallet = 'main' AND b.currency = $3), 0) AS balance_minor, \
-             COALESCE((SELECT sum(p.amount_minor - p.refunded_minor) FROM payments p WHERE p.client_id = c.id \
-                 AND p.currency = $3 AND p.status IN {PAID_LIKE} AND p.provider <> 'balance'), 0)::bigint AS paid_total_minor, \
-             (SELECT max(o.online_at) FROM subscriptions o WHERE o.client_id = c.id) AS seen_at \
-             FROM clients c \
-             LEFT JOIN LATERAL (SELECT x.* FROM subscriptions x WHERE x.client_id = c.id AND x.ended_at IS NULL \
-                 AND x.remna_missing_at IS NULL ORDER BY {order} LIMIT 1) s ON true \
-             LEFT JOIN LATERAL (SELECT i.value, i.meta FROM client_identities i WHERE i.client_id = c.id \
-                 AND i.kind = 'telegram' ORDER BY i.id LIMIT 1) tg ON true \
-             LEFT JOIN LATERAL (SELECT i.value FROM client_identities i WHERE i.client_id = c.id \
-                 AND i.kind = 'email' ORDER BY i.id LIMIT 1) em ON true \
-             WHERE {conditions} AND ({after} = 0 OR (c.created_at, c.id) < \
-                 (SELECT k.created_at, k.id FROM clients k WHERE k.id = {after})) \
-             ORDER BY c.created_at DESC, c.id DESC LIMIT {limit}",
-            order = priority("x"),
-            conditions = conditions.join(" AND "),
-        );
+        let sql = match sort_key(sort) {
+            None => {
+                let after = args.push(SqlArg::Int(page.after.unwrap_or(0)));
+                let limit = args.push(SqlArg::Int(page.fetch_limit()));
+                let conditions = filter_conditions(filter, &mut args, now, currency)?;
+                let (cmp, dir) = match sort.direction {
+                    SortDirection::Desc => ("<", "DESC"),
+                    SortDirection::Asc => (">", "ASC"),
+                };
+                format!(
+                    "SELECT {COLUMNS}, {ROW_COLUMNS}, {money} \
+                     FROM clients c {primary} {ROW_JOINS} \
+                     WHERE {conditions} AND ({after} = 0 OR (c.created_at, c.id) {cmp} \
+                         (SELECT k.created_at, k.id FROM clients k WHERE k.id = {after})) \
+                     ORDER BY c.created_at {dir}, c.id {dir} LIMIT {limit}",
+                    money = money_columns(),
+                    primary = primary_join(),
+                    conditions = conditions.join(" AND "),
+                )
+            }
+            Some(key) => {
+                let limit = args.push(SqlArg::Int(page.fetch_limit()));
+                let conditions = filter_conditions(filter, &mut args, now, currency)?;
+                let cursor = match (page.after, after_key) {
+                    (None, _) => String::new(),
+                    (Some(after), Some(value)) => {
+                        let value = args.push(SqlArg::Int(value));
+                        let after = args.push(SqlArg::Int(after));
+                        format!(
+                            " AND (k.sort_key, c.created_at, c.id) < ({value}, \
+                             (SELECT a.created_at FROM clients a WHERE a.id = {after}), {after})"
+                        )
+                    }
+                    (Some(_), None) => {
+                        return Err(StoreError::Invalid(
+                            "для следующей страницы нужен after_key".into(),
+                        ));
+                    }
+                };
+                format!(
+                    "SELECT {COLUMNS}, {ROW_COLUMNS}, {money}, page.sort_key \
+                     FROM (SELECT c.id, k.sort_key FROM clients c \
+                         LEFT JOIN (SELECT DISTINCT ON (x.client_id) x.* FROM subscriptions x \
+                             WHERE x.ended_at IS NULL AND x.remna_missing_at IS NULL \
+                             ORDER BY x.client_id, {order}) s ON s.client_id = c.id \
+                         {joins} \
+                         CROSS JOIN LATERAL (SELECT {key} AS sort_key) k \
+                         WHERE {conditions}{cursor} \
+                         ORDER BY k.sort_key DESC, c.created_at DESC, c.id DESC LIMIT {limit}) page \
+                     JOIN clients c ON c.id = page.id {primary} {ROW_JOINS} \
+                     ORDER BY page.sort_key DESC, c.created_at DESC, c.id DESC",
+                    money = money_columns(),
+                    order = priority("x"),
+                    joins = sort_joins(sort),
+                    primary = primary_join(),
+                    conditions = conditions.join(" AND "),
+                )
+            }
+        };
         let rows = args
             .bind_as(sqlx::query_as::<_, ListRow>(&sql).persistent(false))
             .fetch_all(&mut *self.conn)
             .await?;
+        let next_key = if sort.keyed() && rows.len() > page.limit as usize {
+            rows.get(page.limit as usize - 1)
+                .and_then(|row| row.sort_key)
+        } else {
+            None
+        };
         let ids: Vec<SubscriptionId> = rows
             .iter()
             .filter_map(|row| row.subscription_id.map(SubscriptionId))
@@ -323,7 +414,10 @@ impl<'c> ClientsRepo<'c> {
                 })
             })
             .collect::<StoreResult<Vec<ClientListItem>>>()?;
-        Ok(Page::from_overfetch(items, page, |item| item.client.id.0))
+        Ok(ClientPage {
+            page: Page::from_overfetch(items, page, |item| item.client.id.0),
+            next_key,
+        })
     }
 
     pub async fn segment_counts(&mut self, now: DateTime<Utc>) -> StoreResult<SegmentCounts> {

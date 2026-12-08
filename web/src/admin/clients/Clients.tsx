@@ -16,6 +16,8 @@ import { BulkDeleteDialog } from './BulkDeleteDialog';
 import { headline, reasons, remaining, type Reason } from './bulkDelete';
 import { EMPTY, apiQuery, found, readParams, sameConditions, writeParams, type Conditions, type FilterOptions } from './filters';
 import { seenLine } from './seen';
+import { SortMenu } from './SortMenu';
+import { allowed, nextSort, parseSort, sortDef, sortValue, writeSort, type Sort, type SortKey } from './sort';
 
 const SEGMENTS: Array<[Segment, string, keyof SegmentCounts]> = [
   ['all', 'Все', 'total'],
@@ -29,7 +31,18 @@ const SEGMENTS: Array<[Segment, string, keyof SegmentCounts]> = [
   ['no_subscription', 'Нет подписки', 'no_subscription'],
 ];
 
-type Page = { items: ClientRow[]; next: number | null };
+type Page = { items: ClientRow[]; next: number | null; next_key?: string | null };
+
+type Cursor = { after: number; key: string | null };
+
+const HEAD: Array<{ key: SortKey; right?: boolean }> = [
+  { key: 'created' },
+  { key: 'subscription' },
+  { key: 'days_left' },
+  { key: 'devices' },
+  { key: 'balance', right: true },
+  { key: 'paid', right: true },
+];
 
 type Bulk = 'extend' | 'reset' | 'block' | 'unblock' | 'message';
 
@@ -179,21 +192,31 @@ export function Clients() {
   const requestRef = useRef(0);
   const writable = can('clients_write');
   const moneyOk = can('money');
+  const balanceOk = moneyOk || can('support');
+  const access = useMemo(() => ({ balance: balanceOk, money: moneyOk }), [balanceOk, moneyOk]);
+  const sort = useMemo(() => parseSort(new URLSearchParams(paramsKey).get('sort'), access), [paramsKey, access]);
   const scope = useMemo(() => ({ ...cond, status: null }), [cond]);
   const filtered = !sameConditions(scope, EMPTY) || query.trim() !== '';
 
   const url = useCallback(
-    (after?: number | null) => {
+    (cursor?: Cursor | null) => {
       const search = new URLSearchParams({ limit: '50' });
       if (query.trim()) {
         search.set('q', query.trim());
       }
-      if (after) {
-        search.set('after', String(after));
+      const order = sortValue(sort);
+      if (order) {
+        search.set('sort', order);
+      }
+      if (cursor) {
+        search.set('after', String(cursor.after));
+        if (cursor.key !== null) {
+          search.set('after_key', cursor.key);
+        }
       }
       return `/api/admin/clients?${apiQuery(cond, search).toString()}`;
     },
-    [cond, query],
+    [cond, query, sort],
   );
 
   const countsUrl = useMemo(() => {
@@ -283,7 +306,11 @@ export function Clients() {
 
   const resetAll = () => {
     setInput('');
-    setParams(new URLSearchParams());
+    setParams(writeSort(sort, new URLSearchParams()));
+  };
+
+  const setSort = (next: Sort) => {
+    setParams(writeSort(next, params));
   };
 
   const more = async () => {
@@ -292,8 +319,8 @@ export function Clients() {
     }
     setLoadingMore(true);
     try {
-      const list = await api<Page>(url(page.next));
-      setPage({ items: [...page.items, ...list.items], next: list.next });
+      const list = await api<Page>(url({ after: page.next, key: page.next_key ?? null }));
+      setPage({ items: [...page.items, ...list.items], next: list.next, next_key: list.next_key ?? null });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Не удалось догрузить');
     } finally {
@@ -513,7 +540,17 @@ export function Clients() {
         ))}
       </div>
 
-      <FilterBar value={cond} onChange={setCond} options={options} currency={me.currency} money={moneyOk} mode="clients" phone={phone} tail={tail} />
+      <FilterBar
+        value={cond}
+        onChange={setCond}
+        options={options}
+        currency={me.currency}
+        money={moneyOk}
+        mode="clients"
+        phone={phone}
+        tail={tail}
+        extra={phone ? <SortMenu sort={sort} access={access} onChange={setSort} /> : null}
+      />
 
       <section aria-label="Список клиентов" className="cl-sec">
         {chosen.length > 0 && writable ? (
@@ -577,16 +614,23 @@ export function Clients() {
               <span role="columnheader" style={{ display: 'flex' }}>
                 {writable ? <input type="checkbox" aria-label="Выбрать всех" checked={allOn} onChange={toggleAll} /> : null}
               </span>
-              <span role="columnheader">Клиент</span>
-              <span role="columnheader">Подписка</span>
-              <span role="columnheader">Осталось</span>
-              <span role="columnheader">Устройства</span>
-              <span role="columnheader" className="right">
-                Баланс
-              </span>
-              <span role="columnheader" className="right">
-                Оплачено
-              </span>
+              {HEAD.map(({ key, right }) => {
+                const def = sortDef(key);
+                const on = sort.key === key;
+                const arrow = <Icon name={on && sort.dir === 'asc' ? 'arrow-up' : 'arrow-down'} size={14} stroke={2.4} />;
+                return (
+                  <span key={key} role="columnheader" aria-sort={on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined} className={right ? 'right' : undefined}>
+                    {allowed(key, access) ? (
+                      <button type="button" className={on ? 'cl-sort on' : 'cl-sort'} onClick={() => setSort(nextSort(sort, key))}>
+                        {def.column}
+                        {arrow}
+                      </button>
+                    ) : (
+                      def.column
+                    )}
+                  </span>
+                );
+              })}
               <span role="columnheader">
                 <span className="sr-only">Действия</span>
               </span>

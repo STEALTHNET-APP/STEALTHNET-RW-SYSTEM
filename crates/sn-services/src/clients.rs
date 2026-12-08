@@ -982,6 +982,27 @@ impl<'a> ClientOps<'a> {
             .await?)
     }
 
+    pub async fn search_sorted(
+        &self,
+        filter: &ClientFilter,
+        sort: sn_store::ClientSort,
+        page: PageRequest,
+        after_key: Option<i64>,
+    ) -> ServiceResult<sn_store::ClientPage> {
+        let mut conn = self.services.store().conn().await?;
+        Ok(conn
+            .clients()
+            .search_sorted_at(
+                filter,
+                sort,
+                page,
+                after_key,
+                self.services.now(),
+                self.services.settings().currency,
+            )
+            .await?)
+    }
+
     pub async fn segment_counts(&self) -> ServiceResult<sn_store::SegmentCounts> {
         let mut conn = self.services.store().conn().await?;
         Ok(conn.clients().segment_counts(self.services.now()).await?)
