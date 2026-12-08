@@ -41,6 +41,7 @@ pub mod providers {
     pub const ANTILOPAY: &str = "antilopay";
     pub const HOTPAY: &str = "hotpay";
     pub const PAYHOT: &str = "payhot";
+    pub const RIVARAPAY: &str = "rivarapay";
 }
 
 const fn shown() -> bool {

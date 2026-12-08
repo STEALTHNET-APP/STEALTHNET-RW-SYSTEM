@@ -277,6 +277,7 @@ const ACCEPTS: Record<string, string> = {
   antilopay: 'Карты, СБП, SberPay, ЕРИП',
   hotpay: 'Любая монета из 30+ сетей, приходит USDC или USDT',
   payhot: 'СБП, карты, криптовалюта, Apple Pay и Google Pay',
+  rivarapay: 'СБП, карты, криптовалюта',
 };
 
 const HOOK_KINDS: Record<string, string[]> = { cloudpayments: ['check', 'pay', 'fail', 'refund'], pal24: ['', 'refund', 'chargeback'] };
@@ -318,6 +319,8 @@ const HOOK_HINTS: Record<string, string> = {
     'У HOT Pay это Webhook URL платёжной ссылки: Payment links → ссылка → Edit. Подписи у уведомлений HOT Pay нет, поэтому панель каждое сверяет запросом к API HOT Pay. Если уведомление не пришло, панель сама спрашивает HOT Pay, пока счёт открыт.',
   payhot:
     'В кабинете PayHot это раздел Webhook: добавьте этот адрес и вставьте Webhook signing secret в поле «Секрет уведомлений», PayHot показывает его один раз. Список событий можно оставить пустым. С тестовым ключом отметьте события sandbox.payment.*. Возвраты делают менеджеры PayHot: полный возврат панель отметит сама, о частичном предупредит.',
+  rivarapay:
+    'В кабинете RivaraPay добавьте этот адрес для вебхуков с событиями payment.paid, payment.canceled, payment.expired и payment.refunded, а секрет этого адреса вставьте в поле «Секрет вебхука». Каждую оплату панель сверяет запросом к API RivaraPay. Возврат из кабинета RivaraPay панель отметит по уведомлению. Уведомления, которые разошлись с часами сервера панели больше чем на 5 минут, отклоняются.',
 };
 
 const RETURN_DOMAIN: Record<string, string> = {

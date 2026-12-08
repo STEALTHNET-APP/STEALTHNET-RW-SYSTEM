@@ -92,6 +92,7 @@ mod provider_check;
 mod proxy;
 mod remna_link;
 mod remna_shared;
+mod rivarapay;
 mod robokassa;
 mod robots;
 mod rollypay;

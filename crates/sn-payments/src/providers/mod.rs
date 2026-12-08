@@ -18,6 +18,7 @@ mod paritypay;
 mod payhot;
 mod paypalych;
 mod platega;
+mod rivarapay;
 mod robokassa;
 mod rollypay;
 mod sorted_hmac;
@@ -51,6 +52,7 @@ pub use paritypay::{ParityPay, signature as paritypay_signature};
 pub use payhot::{PayHot, signature as payhot_signature};
 pub use paypalych::{PayPalych, signature as paypalych_signature};
 pub use platega::Platega;
+pub use rivarapay::{RivaraPay, signature as rivarapay_signature};
 pub use robokassa::{
     Robokassa, invoice_number as robokassa_invoice_number, signature as robokassa_signature,
 };
@@ -99,6 +101,7 @@ pub fn with_telegram_api(telegram_api: &str) -> Vec<Arc<dyn PaymentProvider>> {
         Arc::new(CisPay::new()),
         Arc::new(ParityPay::new()),
         Arc::new(Antilopay::new()),
+        Arc::new(RivaraPay::new()),
         Arc::new(TelegramStars::with_api_base(telegram_api)),
         Arc::new(Balance),
     ]
@@ -198,6 +201,13 @@ mod tests {
                 ("secret_key", json!(antilopay::tests::MERCHANT)),
                 ("callback_key", json!(antilopay::tests::PROJECT_PUBLIC)),
             ]),
+            providers::RIVARAPAY => config(&[
+                (
+                    "api_key",
+                    json!("live_0f1e2d3c4b5a69788796a5b4_c2VjcmV0LWtleQ"),
+                ),
+                ("webhook_secret", json!("whsec_k")),
+            ]),
             providers::HOTPAY => config(&[
                 (
                     "api_token",
@@ -291,6 +301,7 @@ mod tests {
                     providers::CISPAY,
                     providers::PARITYPAY,
                     providers::ANTILOPAY,
+                    providers::RIVARAPAY,
                     providers::BALANCE,
                 ],
             ),
@@ -347,6 +358,9 @@ mod tests {
             assert!(registry.is_available(providers::ANTILOPAY, Currency::Rub));
             assert!(!registry.is_available(providers::ANTILOPAY, Currency::Usd));
             assert!(registry.accepts_webhooks(providers::ANTILOPAY));
+            assert!(registry.is_available(providers::RIVARAPAY, Currency::Rub));
+            assert!(!registry.is_available(providers::RIVARAPAY, Currency::Usd));
+            assert!(registry.accepts_webhooks(providers::RIVARAPAY));
             assert!(registry.is_available(providers::HOTPAY, Currency::Usd));
             assert!(registry.is_available(providers::HOTPAY, Currency::Rub));
             assert!(registry.accepts_webhooks(providers::HOTPAY));
@@ -386,6 +400,7 @@ mod tests {
             providers::CISPAY,
             providers::PARITYPAY,
             providers::ANTILOPAY,
+            providers::RIVARAPAY,
             providers::HOTPAY,
             providers::PAYHOT,
             providers::STARS,
@@ -447,6 +462,7 @@ mod tests {
                 providers::ROBOKASSA,
                 providers::CISPAY,
                 providers::ANTILOPAY,
+                providers::RIVARAPAY,
                 providers::STARS
             ]
         );
