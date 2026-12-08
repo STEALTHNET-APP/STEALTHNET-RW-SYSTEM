@@ -7,7 +7,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use sn_services::ext_modules::proxy::{self, BODY_MAX};
 
-const SANDBOX: &str = "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals; frame-ancestors 'self'";
+pub(crate) const SANDBOX: &str = "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals; frame-ancestors 'self'";
 
 pub fn routes() -> Router<AppState> {
     Router::new()

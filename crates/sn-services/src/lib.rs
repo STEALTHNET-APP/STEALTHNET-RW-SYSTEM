@@ -53,6 +53,7 @@ pub mod multi_bots;
 pub mod node_watch;
 pub mod oauth;
 pub mod own_css;
+pub mod own_site;
 pub mod pause;
 pub mod private_files;
 pub mod promotions;

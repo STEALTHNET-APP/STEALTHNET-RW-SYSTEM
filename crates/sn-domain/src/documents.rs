@@ -110,7 +110,7 @@ impl fmt::Display for PathProblem {
     }
 }
 
-fn reserved_owner(segment: &str) -> Option<&'static str> {
+pub fn reserved_owner(segment: &str) -> Option<&'static str> {
     RESERVED
         .iter()
         .find(|(name, _)| *name == segment)

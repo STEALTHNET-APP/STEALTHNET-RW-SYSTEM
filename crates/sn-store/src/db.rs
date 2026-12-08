@@ -248,6 +248,10 @@ pub trait Db: Send {
         SiteAssetsRepo::new(self.conn())
     }
 
+    fn own_site(&mut self) -> OwnSiteRepo<'_> {
+        OwnSiteRepo::new(self.conn())
+    }
+
     fn admins(&mut self) -> AdminsRepo<'_> {
         AdminsRepo::new(self.conn())
     }

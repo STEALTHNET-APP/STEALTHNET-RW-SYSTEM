@@ -58,6 +58,8 @@ import type { ModulesData, ModuleView } from '../modules/model';
 import { Switch } from '../ui';
 import { PreviewFail, usePreviewFrame } from '../previewFrame';
 import { CssEditor } from '../css/CssEditor';
+import { MainPageCard, MainPagePicker, useOwnSite } from '../ownSite/OwnSite';
+import { mainPage, type MainPage, type OwnSiteView } from '../ownSite/model';
 import { cssOut, joinStyles, linesOf, placeProblems, readTexts, sameCss, type CssTexts } from '../css/cssText';
 import { useCssCheck } from '../css/useCssCheck';
 import { CSS_PLACES, type CssPlace } from './landingCss';
@@ -945,19 +947,56 @@ export function SettingsLanding() {
     }
   };
 
-  const toggleModule = async () => {
+  const setLanding = async (enabled: boolean): Promise<boolean> => {
     if (!module) {
-      return;
+      return false;
     }
-    const enabled = !module.active;
+    if (module.active === enabled) {
+      return true;
+    }
     setEnabling(true);
     setEnableError(null);
     try {
       setModule(await api<ModuleView>('/api/admin/modules/landing', { method: 'PATCH', body: { enabled } }));
+      return true;
     } catch (err) {
       setEnableError(err instanceof ApiError ? err.message : enabled ? 'Лендинг не включился' : 'Лендинг не выключился');
+      return false;
     } finally {
       setEnabling(false);
+    }
+  };
+
+  const ownSite = useOwnSite();
+  const [wanted, setWanted] = useState<MainPage | null>(null);
+  const page = mainPage(module?.active ?? true, ownSite.view);
+  const showOwn = async (view: OwnSiteView) => {
+    setWanted(null);
+    if (view.enabled || (await ownSite.turn(true))) {
+      await setLanding(false);
+    }
+  };
+  const pickPage = async (next: MainPage) => {
+    ownSite.setError(null);
+    setEnableError(null);
+    const view = ownSite.view;
+    if (next === 'own') {
+      if (view?.archive) {
+        await showOwn(view);
+      } else {
+        setWanted('own');
+      }
+      return;
+    }
+    setWanted(null);
+    if (next === 'landing') {
+      if ((await setLanding(true)) && view?.enabled) {
+        await ownSite.turn(false);
+      }
+      return;
+    }
+    if (!view?.enabled || (await ownSite.turn(false))) {
+      await setLanding(false);
     }
   };
 
@@ -1203,11 +1242,15 @@ export function SettingsLanding() {
         <span className="muted">Страница сервиса на вашем домене. Тарифы и цены берутся из каталога</span>
       </div>
       <span className="lde-head-acts">
-        {module ? (
-          <span className="lde-switch">
-            <Switch on={module.active} onToggle={() => void toggleModule()} label="Показывать лендинг на сайте" disabled={enabling || module.locked !== null} />
-            <span>{module.active ? 'Лендинг на сайте' : 'Лендинг выключен'}</span>
-          </span>
+        {module && (ownSite.view || ownSite.loadError) ? (
+          <MainPagePicker
+            current={page}
+            wanted={wanted}
+            busy={enabling || ownSite.busy !== null}
+            landingLocked={module.locked}
+            ownOff={!ownSite.view}
+            onPick={(next) => void pickPage(next)}
+          />
         ) : null}
         <a href="/" target="_blank" rel="noopener noreferrer" className="lde-open">
           Открыть сайт
@@ -1381,15 +1424,7 @@ export function SettingsLanding() {
     <SettingsLayout>
       <div className="lde" ref={setWrap}>
         {head}
-        {module && !module.active ? (
-          <div className="card lde-off">
-            <span className="lde-off-text">
-              <span className="lde-off-title">Модуль «Лендинг» выключен</span>
-              <span className="muted">Главная страница сайта ведёт в кабинет. Лендинг можно готовить здесь, клиенты увидят его после включения переключателем вверху.</span>
-              {module.locked ? <span className="muted">{module.locked}</span> : null}
-            </span>
-          </div>
-        ) : null}
+        {module ? <MainPageCard site={ownSite} page={page} wanted={wanted} landingLocked={module.locked} onUploaded={(view) => void showOwn(view)} /> : null}
         {enableError ? (
           <span className="err" role="alert">
             {enableError}
@@ -1401,7 +1436,9 @@ export function SettingsLanding() {
             <span className="lde-seo-text">
               <span className="lde-seo-title">Показывать в поиске Яндекса и Google</span>
               <span id="lde-seo-hint" className="muted">
-                {indexing ? 'Поисковики показывают лендинг и страницы документов.' : 'Лендинг и страницы документов скрыты от поиска, превью ссылок в мессенджерах работают.'} Кабинет, мини-приложение и админка закрыты от поиска всегда. Заголовок и описание —{' '}
+                {indexing
+                  ? `Поисковики показывают ${page === 'own' ? 'ваш сайт' : 'лендинг'} и страницы документов.`
+                  : `${page === 'own' ? 'Ваш сайт' : 'Лендинг'} и страницы документов скрыты от поиска, превью ссылок в мессенджерах работают.`} Кабинет, мини-приложение и админка закрыты от поиска всегда. Заголовок и описание —{' '}
                 <Link to="/admin/settings/general#seo">в&nbsp;«Общих»</Link>
               </span>
             </span>

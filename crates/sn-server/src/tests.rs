@@ -83,6 +83,7 @@ mod module_packages;
 mod multi_bots;
 mod multi_subscriptions;
 mod oauth;
+mod own_site;
 mod password_reset;
 mod payhot;
 mod payment_journal;

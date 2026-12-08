@@ -23,6 +23,7 @@ mod miniapp;
 mod money;
 mod multi_bots;
 mod overview;
+mod own_site;
 pub(crate) mod photos;
 mod referrals;
 mod remna_link;
@@ -64,6 +65,7 @@ pub fn routes() -> Router<AppState> {
         .merge(support::routes())
         .merge(settings::routes())
         .merge(landing::routes())
+        .merge(own_site::routes())
         .merge(miniapp::routes())
         .merge(cabinet::routes())
         .merge(connect_apps::routes())

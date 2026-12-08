@@ -34,6 +34,7 @@ sn-store = { workspace = true, features = ["test-util"] }
 sn-remnawave = { workspace = true, features = ["fake"] }
 sqlx.workspace = true
 wiremock.workspace = true
+zip.workspace = true
 
 [lints]
 workspace = true

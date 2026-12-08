@@ -1,4 +1,5 @@
 import { api } from './api';
+import { SEEN_COOKIE, UTM_COOKIE, readCookie, takeCookie } from './siteCookies';
 import { savedTags, tagsFrom, type Utm } from './utmTags';
 
 const KEY = 'sn_utm';
@@ -13,7 +14,8 @@ export function storedUtm(): Utm | null {
 }
 
 export function captureUtm(search: string = window.location.search) {
-  const utm = tagsFrom(search);
+  const fromSite = takeCookie(UTM_COOKIE);
+  const utm = tagsFrom(search) ?? (fromSite ? tagsFrom(fromSite) : null);
   if (!utm || storedUtm()) {
     return;
   }
@@ -30,7 +32,7 @@ export function reportVisit(search: string = window.location.search) {
     return;
   }
   try {
-    if (window.sessionStorage.getItem(VISIT_KEY)) {
+    if (window.sessionStorage.getItem(VISIT_KEY) || readCookie(SEEN_COOKIE)) {
       return;
     }
     window.sessionStorage.setItem(VISIT_KEY, '1');

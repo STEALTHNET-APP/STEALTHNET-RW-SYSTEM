@@ -219,6 +219,11 @@ pub async fn load_core(db: &mut impl Db) -> ServiceResult<CoreSettings> {
                     settings.site = v;
                 }
             }
+            keys::OWN_SITE => {
+                if let Some(v) = parse::<sn_domain::own_site::OwnSite>(&key, value) {
+                    settings.own_site = v;
+                }
+            }
             keys::CLIENT_ACCESS => {
                 if let Some(v) = parse::<ClientAccess>(&key, value) {
                     settings.client_access = v;

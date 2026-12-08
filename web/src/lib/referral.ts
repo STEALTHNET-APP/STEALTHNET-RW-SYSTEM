@@ -1,5 +1,6 @@
 import { t } from './i18n';
 import { cleanReferralCode } from './referralCode';
+import { REF_COOKIE, takeCookie } from './siteCookies';
 
 const KEY = 'sn.ref';
 const TTL_MS = 30 * 24 * 3600 * 1000;
@@ -23,7 +24,8 @@ function read(): Saved | null {
 }
 
 export function captureReferral(search: string = window.location.search) {
-  const code = cleanReferralCode(new URLSearchParams(search).get('ref'));
+  const fromSite = takeCookie(REF_COOKIE);
+  const code = cleanReferralCode(new URLSearchParams(search).get('ref')) ?? cleanReferralCode(fromSite);
   if (!code || read()) {
     return;
   }

@@ -844,6 +844,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Settings,
     ),
     a(
+        "settings.own_site",
+        "Изменён свой сайт на главной",
+        Area::Settings,
+    ),
+    a(
         "settings.miniapp",
         "Изменено мини-приложение",
         Area::Settings,
@@ -1645,6 +1650,11 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
         "Оставлено записей, нужных панели",
     ),
     ("audit.retention", "retention_days", "Хранить записи"),
+    ("settings.own_site", "action", "Что сделано"),
+    ("settings.own_site", "name", "Архив"),
+    ("settings.own_site", "files", "Файлов на сайте"),
+    ("settings.own_site", "bytes", "Размер, байт"),
+    ("settings.own_site", "skipped", "Пропущено файлов"),
     ("support.replies", "count", "Заготовок теперь"),
     ("support.replies", "added", "Добавлены"),
     ("support.replies", "removed", "Убраны"),
@@ -1812,6 +1822,10 @@ const NUMBERED: &[(&str, &str)] = &[
 ];
 
 const VALUES: &[(&str, &str, &str)] = &[
+    ("action", "uploaded", "Загружено"),
+    ("action", "enabled", "Включено"),
+    ("action", "disabled", "Выключено"),
+    ("action", "removed", "Удалено"),
     ("admin", "side", "Боковое меню"),
     ("admin", "top", "Верхнее меню"),
     ("admin_theme", "dark", "Тёмная"),

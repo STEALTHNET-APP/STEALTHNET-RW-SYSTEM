@@ -1,0 +1,572 @@
+use super::*;
+use axum::extract::ConnectInfo;
+use sn_modules::catalog::utm::UtmModule;
+use std::io::Write;
+use std::net::SocketAddr;
+use zip::write::SimpleFileOptions;
+
+const VIEW: &str = "/api/admin/settings/own-site";
+const ARCHIVE: &str = "/api/admin/settings/own-site/archive";
+const PANEL_INDEX: &str = "<!doctype html><html><head><title>STEALTHNET</title></head><body><div id=\"root\"></div></body></html>";
+const OWN_INDEX: &str =
+    "<!doctype html><html><head><title>Свой</title></head><body>own main</body></html>";
+const BROWSER: &str =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_1) AppleWebKit/605.1.15 Safari/605.1.15";
+
+fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut out);
+        let options = SimpleFileOptions::default();
+        for (name, bytes) in entries {
+            writer.start_file(*name, options).unwrap();
+            writer.write_all(bytes).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+    out.into_inner()
+}
+
+fn site_zip(main: &str) -> Vec<u8> {
+    zip_of(&[
+        ("site/index.html", main.as_bytes()),
+        ("site/prices.html", b"<p>prices</p>"),
+        ("site/blog/index.html", b"<p>blog</p>"),
+        ("site/css/site.css", b"body{color:red}"),
+        ("site/media/clip.mp4", b"0123456789"),
+        ("site/assets/main-1a2b.js", b"own bundle"),
+        ("site/assets/own-9z.js", b"own script"),
+        ("site/404.html", b"<p>own missing</p>"),
+        ("site/cabinet/index.html", b"<p>fake cabinet</p>"),
+        ("site/api/public/site", b"{\"fake\":true}"),
+        ("site/.env", b"SECRET=1"),
+        ("__MACOSX/site/._index.html", b"junk"),
+    ])
+}
+
+async fn own_http() -> Option<Http> {
+    let db = test_store().await?;
+    let clock = Arc::new(FixedClock::new(start()));
+    let services = Services::new(ServiceDeps {
+        store: db.store.clone(),
+        payments: Arc::new(ProviderRegistry::builtin()),
+        modules: Arc::new(ModuleRegistry::new(vec![Arc::new(UtmModule)]).unwrap()),
+        secrets: Some(SecretBox::from_base64(&SecretBox::generate_key_base64()).unwrap()),
+        clock: clock.clone(),
+        env: EnvFallbacks::default(),
+    });
+    services.reload().await.unwrap();
+    Some(Http {
+        db,
+        state: AppState::new(ServerConfig::default(), services),
+        clock,
+        remna: Arc::new(FakeRemnawave::new()),
+    })
+}
+
+fn web(h: &Http) -> AppState {
+    let dir = std::env::temp_dir().join(format!("sn-web-{}", Uuid::new_v4().simple()));
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    std::fs::write(dir.join("index.html"), PANEL_INDEX).unwrap();
+    std::fs::write(dir.join("assets/main-1a2b.js"), "console.log(1)").unwrap();
+    AppState {
+        config: Arc::new(ServerConfig {
+            web_dir: Some(dir),
+            ..ServerConfig::default()
+        }),
+        services: h.state.services.clone(),
+        shutdown: Default::default(),
+        static_landing: Default::default(),
+    }
+}
+
+async fn upload(h: &Http, token: &str, bytes: Vec<u8>) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri(format!("{ARCHIVE}?name=%D1%81%D0%B0%D0%B9%D1%82.zip"))
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, "application/zip")
+        .body(Body::from(bytes))
+        .unwrap();
+    let response = router(h.state.clone()).oneshot(request).await.unwrap();
+    let status = response.status();
+    (status, body_json(response).await)
+}
+
+async fn open(
+    state: &AppState,
+    method: Method,
+    path: &str,
+    headers: &[(&str, &str)],
+) -> (StatusCode, HeaderMap, Vec<u8>) {
+    let mut builder = Request::builder().method(method).uri(path);
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
+    }
+    let mut request = builder.body(Body::empty()).unwrap();
+    request.extensions_mut().insert(ConnectInfo(SocketAddr::new(
+        "203.0.113.7".parse().unwrap(),
+        50_000,
+    )));
+    let response = router(state.clone()).oneshot(request).await.unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
+    (status, headers, bytes.to_vec())
+}
+
+async fn text(state: &AppState, path: &str) -> (StatusCode, HeaderMap, String) {
+    let (status, headers, body) = open(state, Method::GET, path, &[]).await;
+    (status, headers, String::from_utf8_lossy(&body).into_owned())
+}
+
+async fn module(h: &Http, owner: &str, id: &str, enabled: bool) {
+    let (status, body) = h
+        .write(
+            Method::PATCH,
+            &format!("/api/admin/modules/{id}"),
+            owner,
+            json!({ "enabled": enabled }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+async fn switch(h: &Http, owner: &str, enabled: bool) -> (StatusCode, Value) {
+    h.write(Method::PATCH, VIEW, owner, json!({ "enabled": enabled }))
+        .await
+}
+
+fn cookies(headers: &HeaderMap) -> Vec<String> {
+    headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|v| v.to_str().unwrap().to_string())
+        .collect()
+}
+
+async fn journal(h: &Http) -> Vec<String> {
+    let mut conn = h.services().store().conn().await.unwrap();
+    sqlx::query_scalar(
+        "SELECT details->>'action' FROM audit_log WHERE action = 'settings.own_site' ORDER BY id",
+    )
+    .fetch_all(conn.conn())
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn без_своего_сайта_главная_работает_как_раньше() {
+    let Some(h) = own_http().await else { return };
+    let owner = h.owner().await;
+    let state = web(&h);
+    let (status, view) = h.get(VIEW, &owner).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["enabled"], false);
+    assert_eq!(view["showing"], false);
+    assert_eq!(view["archive"], Value::Null);
+    assert_eq!(view["limits"]["files"], 1000);
+    let (status, headers, body) = text(&state, "/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("STEALTHNET"), "{body}");
+    assert_eq!(headers[header::X_FRAME_OPTIONS], "DENY");
+    module(&h, &owner, "landing", false).await;
+    let (status, headers, _) = text(&state, "/?ref=ABC123").await;
+    assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(headers[header::LOCATION], "/cabinet?ref=ABC123");
+    let (status, view) = upload(&h, &owner, site_zip(OWN_INDEX)).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["enabled"], false);
+    assert_eq!(view["showing"], false);
+    let (status, headers, _) = text(&state, "/").await;
+    assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(headers[header::LOCATION], "/cabinet");
+    let (status, view) = switch(&h, &owner, true).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["showing"], true);
+    module(&h, &owner, "landing", true).await;
+    let (_, view) = h.get(VIEW, &owner).await;
+    assert_eq!(view["enabled"], true);
+    assert_eq!(view["showing"], false);
+    assert_eq!(view["landing_enabled"], true);
+    let (status, headers, body) = text(&state, "/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains("STEALTHNET") && !body.contains("own main"),
+        "{body}"
+    );
+    assert_eq!(headers[header::X_FRAME_OPTIONS], "DENY");
+    let (_, _, body) = text(&state, "/prices").await;
+    assert!(!body.contains("prices"), "{body}");
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn свой_сайт_на_главной_не_перекрывает_панель() {
+    let Some(h) = own_http().await else { return };
+    let owner = h.owner().await;
+    let state = web(&h);
+    let (status, view) = upload(&h, &owner, site_zip(OWN_INDEX)).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    let archive = &view["archive"];
+    assert_eq!(archive["name"], "сайт.zip");
+    assert_eq!(archive["files"], 8);
+    assert_eq!(archive["skipped_total"], 4);
+    let skipped: Vec<(&str, &str)> = archive["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            (
+                item["path"].as_str().unwrap(),
+                item["reason"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        skipped,
+        [
+            ("__MACOSX/site/._index.html", "system"),
+            ("cabinet/index.html", "panel"),
+            ("api/public/site", "panel"),
+            (".env", "hidden"),
+        ]
+    );
+    assert_eq!(switch(&h, &owner, true).await.0, StatusCode::OK);
+    module(&h, &owner, "landing", false).await;
+
+    let (status, headers, body) = text(&state, "/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("own main"), "{body}");
+    assert_eq!(headers[header::CONTENT_TYPE], "text/html; charset=utf-8");
+    assert_eq!(
+        headers[header::CONTENT_SECURITY_POLICY],
+        "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals; frame-ancestors 'self'"
+    );
+    assert_eq!(headers[header::X_FRAME_OPTIONS], "SAMEORIGIN");
+    assert_eq!(headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+    assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    assert_eq!(
+        headers[header::REFERRER_POLICY],
+        "strict-origin-when-cross-origin"
+    );
+    assert_eq!(headers[header::CACHE_CONTROL], "no-cache");
+    assert!(!headers.contains_key("x-robots-tag"));
+    assert!(cookies(&headers).is_empty());
+    let etag = headers[header::ETAG].to_str().unwrap().to_string();
+    assert!(etag.ends_with("-tg\""), "{etag}");
+    assert!(body.contains("<head><script>"), "{body}");
+    assert!(body.contains("tgWebAppData"), "{body}");
+
+    let (status, headers, _) = open(&state, Method::GET, "/", &[("if-none-match", &etag)]).await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+    assert_eq!(headers[header::ETAG], etag.as_str());
+
+    for (path, expected) in [
+        ("/index.html", "own main"),
+        ("/prices", "<p>prices</p>"),
+        ("/prices.html", "<p>prices</p>"),
+        ("/blog/", "<p>blog</p>"),
+        ("/css/site.css", "body{color:red}"),
+        ("/assets/own-9z.js", "own script"),
+    ] {
+        let (status, headers, body) = text(&state, path).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert!(body.contains(expected), "{path}: {body}");
+        assert_eq!(headers[header::CACHE_CONTROL], "no-cache", "{path}");
+        assert!(
+            headers.contains_key(header::CONTENT_SECURITY_POLICY),
+            "{path}"
+        );
+    }
+    let (_, headers, body) = text(&state, "/prices").await;
+    assert!(!body.contains("tgWebAppData"), "{body}");
+    assert!(!headers[header::ETAG].to_str().unwrap().ends_with("-tg\""));
+    let (_, headers, _) = text(&state, "/css/site.css").await;
+    assert_eq!(headers[header::CONTENT_TYPE], "text/css; charset=utf-8");
+    let (status, headers, _) = text(&state, "/blog?x=1").await;
+    assert_eq!(status, StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(headers[header::LOCATION], "/blog/?x=1");
+
+    let (status, headers, body) = text(&state, "/assets/main-1a2b.js").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, "console.log(1)");
+    assert_eq!(
+        headers[header::CACHE_CONTROL],
+        "public, max-age=31536000, immutable"
+    );
+    for path in [
+        "/cabinet",
+        "/cabinet/index.html",
+        "/admin",
+        "/app",
+        "/Cabinet",
+    ] {
+        let (_, headers, body) = text(&state, path).await;
+        assert!(
+            !body.contains("fake cabinet") && !body.contains("own"),
+            "{path}: {body}"
+        );
+        assert!(
+            headers
+                .get(header::CONTENT_SECURITY_POLICY)
+                .is_none_or(|csp| !csp.to_str().unwrap().starts_with("sandbox")),
+            "{path}"
+        );
+    }
+    let (status, headers, body) = text(&state, "/api/public/site").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        headers[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("application/json")
+    );
+    assert!(!body.contains("fake"), "{body}");
+    let (_, _, body) = text(&state, "/robots.txt").await;
+    assert!(body.contains("Disallow: /api/"), "{body}");
+
+    for path in [
+        "/nope",
+        "/.env",
+        "/img/missing.png",
+        "/%2e%2e/%2e%2e/etc/passwd",
+        "/blog/../.env",
+    ] {
+        let (status, _, body) = text(&state, path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(body, "<p>own missing</p>", "{path}");
+    }
+    for path in ["/css/..%2Fsite.css", "/css%2Fsite.css", "/%FF"] {
+        let (_, _, body) = text(&state, path).await;
+        assert!(
+            !body.contains("color:red") && !body.contains("own"),
+            "{path}: {body}"
+        );
+    }
+
+    let (status, headers, body) = open(
+        &state,
+        Method::GET,
+        "/media/clip.mp4",
+        &[("range", "bytes=2-5")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(body, b"2345");
+    assert_eq!(headers[header::CONTENT_RANGE], "bytes 2-5/10");
+    assert_eq!(headers[header::CONTENT_TYPE], "video/mp4");
+    let (status, headers, _) = open(
+        &state,
+        Method::GET,
+        "/media/clip.mp4",
+        &[("range", "bytes=20-")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(headers[header::CONTENT_RANGE], "bytes */10");
+    let (status, _, _) = open(&state, Method::POST, "/", &[]).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+
+    let (status, view) = h
+        .write(
+            Method::PUT,
+            "/api/admin/settings/site",
+            &owner,
+            json!({ "indexing": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    for path in ["/", "/css/site.css", "/nope"] {
+        let (_, headers, _) = text(&state, path).await;
+        assert_eq!(headers["x-robots-tag"], "noindex, nofollow", "{path}");
+    }
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn приглашение_и_метки_с_своего_сайта_доходят_до_кабинета() {
+    let Some(h) = own_http().await else { return };
+    let owner = h.owner().await;
+    let state = web(&h);
+    upload(&h, &owner, site_zip(OWN_INDEX)).await;
+    switch(&h, &owner, true).await;
+    module(&h, &owner, "landing", false).await;
+    module(&h, &owner, "utm", true).await;
+    let arrive = "/?ref=abc123&utm_source=vk&utm_campaign=zima&utm_content=bad%20value";
+    let (status, headers, _) = open(&state, Method::GET, arrive, &[("user-agent", BROWSER)]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        cookies(&headers),
+        [
+            "sn_ref=ABC123; Path=/; SameSite=Lax; Max-Age=2592000",
+            "sn_utm=utm_source=vk&utm_campaign=zima; Path=/; SameSite=Lax; Max-Age=2592000",
+            "sn_utm_seen=1; Path=/; SameSite=Lax",
+        ]
+    );
+    let clicks = || async {
+        let mut conn = h.services().store().conn().await.unwrap();
+        sqlx::query_as::<_, (String, String, i32)>(
+            "SELECT source, campaign, clicks FROM utm_clicks WHERE channel = 'site'",
+        )
+        .fetch_all(conn.conn())
+        .await
+        .unwrap()
+    };
+    assert_eq!(clicks().await, [("vk".to_string(), "zima".to_string(), 1)]);
+    let (_, headers, _) = open(
+        &state,
+        Method::GET,
+        "/?ref=OTHER1&utm_source=vk&utm_campaign=zima",
+        &[
+            ("user-agent", BROWSER),
+            (
+                "cookie",
+                "sn_ref=ABC123; sn_utm=utm_source=vk; sn_utm_seen=1",
+            ),
+        ],
+    )
+    .await;
+    assert!(cookies(&headers).is_empty(), "{:?}", cookies(&headers));
+    assert_eq!(clicks().await, [("vk".to_string(), "zima".to_string(), 1)]);
+    let (_, headers, _) = open(
+        &state,
+        Method::GET,
+        "/prices?utm_source=vk&utm_campaign=zima",
+        &[("user-agent", "TelegramBot (like TwitterBot)")],
+    )
+    .await;
+    assert_eq!(
+        cookies(&headers),
+        ["sn_utm=utm_source=vk&utm_campaign=zima; Path=/; SameSite=Lax; Max-Age=2592000"]
+    );
+    assert_eq!(clicks().await, [("vk".to_string(), "zima".to_string(), 1)]);
+    let (_, headers, _) = open(
+        &state,
+        Method::GET,
+        "/css/site.css?ref=ABC123&utm_source=vk",
+        &[("user-agent", BROWSER)],
+    )
+    .await;
+    assert!(cookies(&headers).is_empty());
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn свой_сайт_меняют_только_админы_с_правом_настроек() {
+    let Some(h) = own_http().await else { return };
+    let support = h.admin("support@example.com", AdminRole::Support).await;
+    assert_eq!(h.get(VIEW, &support).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(switch(&h, &support, true).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        upload(&h, &support, site_zip(OWN_INDEX)).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, _, _) = h.send(Method::DELETE, ARCHIVE, Some(&support), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, _) = h.send(Method::GET, VIEW, None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(journal(&h).await.is_empty());
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn плохой_архив_не_трогает_рабочий_сайт() {
+    let Some(h) = own_http().await else { return };
+    let owner = h.owner().await;
+    let state = web(&h);
+    let (status, body) = switch(&h, &owner, true).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["error"]["code"], "own_site.no_archive");
+    upload(&h, &owner, site_zip(OWN_INDEX)).await;
+    switch(&h, &owner, true).await;
+    module(&h, &owner, "landing", false).await;
+    let mut symlinked = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut symlinked);
+        writer
+            .start_file("index.html", SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(b"evil").unwrap();
+        writer
+            .add_symlink("img", "/etc", SimpleFileOptions::default())
+            .unwrap();
+        writer.finish().unwrap();
+    }
+    for (bytes, code) in [
+        (
+            zip_of(&[("index.html", b"evil"), ("../escape.html", b"x")]),
+            "own_site.path",
+        ),
+        (
+            zip_of(&[("index.html", b"evil"), ("/etc/cron.d/x", b"x")]),
+            "own_site.path",
+        ),
+        (symlinked.into_inner(), "own_site.link"),
+        (zip_of(&[("home.html", b"evil")]), "own_site.no_index"),
+        (b"PK\x03\x04 not really".to_vec(), "own_site.not_zip"),
+        (Vec::new(), "own_site.empty_file"),
+    ] {
+        let (status, body) = upload(&h, &owner, bytes).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(body["error"]["code"], code, "{body}");
+    }
+    let (status, _) = upload(&h, &owner, vec![0u8; 20 * 1024 * 1024 + 64 * 1024 + 1]).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    let (status, _, body) = text(&state, "/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains("own main") && !body.contains("evil"),
+        "{body}"
+    );
+    assert_eq!(journal(&h).await, ["uploaded", "enabled"]);
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn новый_архив_сразу_на_сайте_а_удаление_возвращает_кабинет() {
+    let Some(h) = own_http().await else { return };
+    let owner = h.owner().await;
+    let state = web(&h);
+    upload(&h, &owner, site_zip(OWN_INDEX)).await;
+    switch(&h, &owner, true).await;
+    module(&h, &owner, "landing", false).await;
+    let (_, first, body) = text(&state, "/").await;
+    assert!(body.contains("own main"));
+    let (status, view) = upload(
+        &h,
+        &owner,
+        site_zip("<!doctype html><html><head></head><body>second version</body></html>"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["enabled"], true);
+    let (_, second, body) = text(&state, "/").await;
+    assert!(body.contains("second version"), "{body}");
+    assert_ne!(first[header::ETAG], second[header::ETAG]);
+    let (status, _, view) = h.send(Method::DELETE, ARCHIVE, Some(&owner), None).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["archive"], Value::Null);
+    let (_, view) = h.get(VIEW, &owner).await;
+    assert_eq!(view["enabled"], false);
+    assert_eq!(view["archive"], Value::Null);
+    let (status, headers, _) = text(&state, "/").await;
+    assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(headers[header::LOCATION], "/cabinet");
+    let (status, _, _) = text(&state, "/prices").await;
+    assert_ne!(status, StatusCode::NOT_FOUND);
+    let mut conn = h.services().store().conn().await.unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM own_site_files")
+        .fetch_one(conn.conn())
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+    drop(conn);
+    assert_eq!(
+        journal(&h).await,
+        ["uploaded", "enabled", "uploaded", "removed"]
+    );
+    h.db.cleanup().await;
+}

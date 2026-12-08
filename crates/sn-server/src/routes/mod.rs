@@ -6,7 +6,7 @@ mod client_email;
 mod client_oauth;
 mod client_photo;
 mod module_inbound;
-mod module_pages;
+pub(crate) mod module_pages;
 pub mod public_app;
 mod public_pay;
 mod public_verify;

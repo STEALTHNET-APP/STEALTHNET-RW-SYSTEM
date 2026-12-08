@@ -677,6 +677,8 @@ pub struct CoreSettings {
     pub mail_layout: crate::mail_layout::MailLayout,
     #[serde(default)]
     pub mail_signs: crate::mail_layout::MailSigns,
+    #[serde(default)]
+    pub own_site: crate::own_site::OwnSite,
     #[serde(skip)]
     pub admin_link: Option<AdminLink>,
 }
@@ -1134,6 +1136,7 @@ impl Default for CoreSettings {
             telegram_bonus: TelegramBonus::default(),
             mail_layout: crate::mail_layout::MailLayout::default(),
             mail_signs: crate::mail_layout::MailSigns::default(),
+            own_site: crate::own_site::OwnSite::default(),
             admin_link: None,
         }
     }
@@ -1227,6 +1230,7 @@ pub mod keys {
     pub const LOGO: &str = "core.logo";
     pub const FAVICON: &str = "core.favicon";
     pub const LANDING: &str = "core.landing";
+    pub const OWN_SITE: &str = "core.own_site";
     pub const MINIAPP: &str = "core.miniapp";
     pub const CABINET_CSS: &str = "core.cabinet_css";
     pub const LANGUAGES: &str = "core.languages";

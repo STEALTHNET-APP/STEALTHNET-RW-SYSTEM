@@ -199,7 +199,7 @@ fn limited<R: Read>(inner: R, limit: u64) -> Limited<R> {
     Limited { inner, left: limit }
 }
 
-fn read_all(reader: impl Read, limit: u64) -> io::Result<Vec<u8>> {
+pub(crate) fn read_all(reader: impl Read, limit: u64) -> io::Result<Vec<u8>> {
     let mut out = Vec::new();
     limited(reader, limit).read_to_end(&mut out)?;
     Ok(out)

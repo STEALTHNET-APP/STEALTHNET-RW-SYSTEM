@@ -58,6 +58,26 @@ pub fn scoped(
     .ok()
 }
 
+pub fn readable(
+    state: &AppState,
+    name: &str,
+    value: &str,
+    max_age: Option<i64>,
+) -> Option<HeaderValue> {
+    let secure = if state.config.secure_cookies() {
+        "; Secure"
+    } else {
+        ""
+    };
+    let age = max_age
+        .map(|age| format!("; Max-Age={}", age.max(0)))
+        .unwrap_or_default();
+    HeaderValue::from_str(&format!(
+        "{name}={value}; Path=/; SameSite=Lax{age}{secure}"
+    ))
+    .ok()
+}
+
 pub fn with_cookie(cookie: Option<HeaderValue>, body: impl IntoResponse) -> Response {
     let mut response = body.into_response();
     if let Some(cookie) = cookie {

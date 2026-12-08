@@ -51,21 +51,32 @@ async fn visit(
             "Нет ни одной метки: значение — латинские буквы, цифры, дефис и подчёркивание, до 64 символов",
         ));
     };
-    if let Some(network) = address.limit_network()
-        && !ctx
-            .core
-            .within_rate_limit(VISITS_PER_NETWORK, &network)
-            .await?
-    {
+    if !record_visit(&ctx, address, &utm).await? {
         return Err(WebError::new(
             StatusCode::TOO_MANY_REQUESTS,
             "utm.rate_limited",
             "Слишком много переходов с одного адреса, попробуйте позже",
         ));
     }
-    let mut conn = ctx.store.conn().await?;
-    record_click(&mut conn, ClickChannel::Site, &utm, ctx.core.now()).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn record_visit(
+    ctx: &ModuleContext,
+    address: ClientAddr,
+    utm: &Utm,
+) -> Result<bool, WebError> {
+    if let Some(network) = address.limit_network()
+        && !ctx
+            .core
+            .within_rate_limit(VISITS_PER_NETWORK, &network)
+            .await?
+    {
+        return Ok(false);
+    }
+    let mut conn = ctx.store.conn().await?;
+    record_click(&mut conn, ClickChannel::Site, utm, ctx.core.now()).await?;
+    Ok(true)
 }
 
 pub fn routes(ctx: ModuleContext) -> Router {

@@ -474,6 +474,16 @@ pub async fn fallback(State(state): State<AppState>, request: Request<Body>) -> 
         if in_frame(request.headers()) && opens_app(&state.services.settings(), Page::of(&path)) {
             return instead(MINI_APP, request.uri().query());
         }
+        let ask = crate::own_site::Ask {
+            uri: request.uri(),
+            headers: request.headers(),
+            peer: peer(&request),
+            page: true,
+            opens_app: opens_app(&state.services.settings(), Page::Landing),
+        };
+        if let Some(response) = crate::own_site::respond(&state, &dir, ask).await {
+            return response;
+        }
         if Page::of(&path) == Page::Landing
             && !state.services.modules().is_enabled(ModuleId::Landing)
         {
@@ -489,7 +499,24 @@ pub async fn fallback(State(state): State<AppState>, request: Request<Body>) -> 
         }
         return page(&state, &dir, &path, wanted).await;
     }
+    let ask = crate::own_site::Ask {
+        uri: request.uri(),
+        headers: request.headers(),
+        peer: peer(&request),
+        page: false,
+        opens_app: false,
+    };
+    if let Some(response) = crate::own_site::respond(&state, &dir, ask).await {
+        return response;
+    }
     serve(&state, &dir, &path, request).await
+}
+
+fn peer(request: &Request<Body>) -> Option<std::net::IpAddr> {
+    request
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|info| info.0.ip())
 }
 
 fn instead(path: &str, query: Option<&str>) -> Response {

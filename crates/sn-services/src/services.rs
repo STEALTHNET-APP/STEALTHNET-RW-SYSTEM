@@ -125,6 +125,7 @@ struct Inner {
     captcha_http: sn_egress::Http,
     server_clock: Arc<ServerClock>,
     support_live: crate::support::live::SupportLive,
+    own_site: crate::own_site::SiteCache,
 }
 
 #[derive(Clone)]
@@ -189,6 +190,7 @@ impl Services {
                 captcha_http,
                 server_clock,
                 support_live: crate::support::live::SupportLive::default(),
+                own_site: crate::own_site::SiteCache::default(),
             }),
         }
     }
@@ -811,6 +813,14 @@ impl Services {
 
     pub fn landing(&self) -> crate::landing::LandingOps<'_> {
         crate::landing::LandingOps::new(self)
+    }
+
+    pub fn own_site(&self) -> crate::own_site::OwnSiteOps<'_> {
+        crate::own_site::OwnSiteOps::new(self)
+    }
+
+    pub(crate) fn own_site_cache(&self) -> &crate::own_site::SiteCache {
+        &self.inner.own_site
     }
 
     pub fn miniapp(&self) -> crate::miniapp::MiniAppOps<'_> {
