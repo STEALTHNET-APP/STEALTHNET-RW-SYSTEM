@@ -24,12 +24,14 @@ export function ChannelBonusBlock() {
         </p>
       ) : (
         <>
-          <p className="cb-ink2">{bonusText(offer)}</p>
+          <p className="cb-ink2">{bonusText(offer, card.subscribe)}</p>
           <div className="cb-chb-btns">
-            <a className="cb-main" href={offer.url} target="_blank" rel="noreferrer">
-              {t('Подписаться')}
-            </a>
-            <button type="button" className="cb-second" disabled={card.busy} onClick={card.claim}>
+            {card.subscribe ? (
+              <a className="cb-main" href={offer.url} target="_blank" rel="noreferrer" onClick={card.follow}>
+                {t('Подписаться')}
+              </a>
+            ) : null}
+            <button type="button" className={card.subscribe ? 'cb-second' : 'cb-main'} disabled={card.busy} onClick={card.claim}>
               {claimLabel(offer)}
             </button>
           </div>

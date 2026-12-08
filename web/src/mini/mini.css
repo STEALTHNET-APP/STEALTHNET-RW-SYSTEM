@@ -2676,6 +2676,10 @@ button.mn-tab {
   margin-top: 4px;
 }
 
+.mn-chb-btns.one {
+  grid-template-columns: 1fr;
+}
+
 .mn-chb-claim {
   height: 50px;
   border: 0;

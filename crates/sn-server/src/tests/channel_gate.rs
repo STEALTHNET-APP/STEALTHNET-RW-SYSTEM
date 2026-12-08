@@ -480,7 +480,7 @@ async fn бонус_за_подписку_виден_клиенту_и_начи�
 
     assert_eq!(
         offer(&h, &token).await,
-        json!({ "amount": money(5000), "name": "Новости сервиса", "url": "https://t.me/service_news" })
+        json!({ "amount": money(5000), "name": "Новости сервиса", "url": "https://t.me/service_news", "member": false })
     );
     let (status, body) = claim(&h, &token).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -633,5 +633,64 @@ async fn бонус_за_подписку_виден_клиенту_и_начи�
         claim(&h, &late_token).await.1,
         json!({ "result": "unavailable" })
     );
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn кабинет_помнит_подписку_и_предлагает_сразу_получить_бонус() {
+    let telegram = MockServer::start().await;
+    let members = serve(&telegram).await;
+    let Some(h) = channel_http(&telegram).await else {
+        return;
+    };
+    let owner = h.owner().await;
+    let currency = h.services().settings().currency;
+    let money = |minor: i64| json!({ "minor": minor, "currency": currency });
+    let (status, view) = save(
+        &h,
+        &owner,
+        json!({ "mode": "suggest", "chat": "@service_news", "bonus_minor": 5000 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+
+    let client = h.client(931).await;
+    let token = h.client_token(client).await;
+    assert_eq!(
+        offer(&h, &token).await["member"],
+        json!(false),
+        "подписку ещё не проверяли"
+    );
+    members.status(931, "member");
+    h.services().channel().membership(CHAT, 931).await.unwrap();
+    sql(
+        &h,
+        "UPDATE channel_members SET checked_at = now() - interval '30 days' WHERE telegram_id = $1",
+        931,
+    )
+    .await;
+    assert_eq!(
+        offer(&h, &token).await,
+        json!({ "amount": money(5000), "name": "Новости сервиса", "url": "https://t.me/service_news", "member": true })
+    );
+    assert_eq!(
+        asked(&telegram, 931).await,
+        1,
+        "карточка сама Telegram не спрашивает"
+    );
+    let (status, body) = claim(&h, &token).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({ "result": "granted", "amount": money(5000) }));
+    assert_eq!(
+        asked(&telegram, 931).await,
+        2,
+        "«Получить» проверяет подписку заново"
+    );
+    assert_eq!(offer(&h, &token).await, Value::Null);
+
+    let left = h.client(932).await;
+    let left_token = h.client_token(left).await;
+    h.services().channel().membership(CHAT, 932).await.unwrap();
+    assert_eq!(offer(&h, &left_token).await["member"], json!(false));
     h.db.cleanup().await;
 }

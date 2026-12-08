@@ -71,6 +71,7 @@ export const ACCOUNT: Record<string, string> = {
   'Подписаться': 'Subscribe',
   '{amount} за подписку на канал': '{amount} for subscribing to our channel',
   'Подпишитесь на наш канал «{name}» и нажмите «Получить» — начислим {amount} на баланс.': 'Subscribe to our channel “{name}” and tap “Get”: we\'ll add {amount} to your balance.',
+  'Вы уже в нашем канале «{name}». Нажмите «Получить» — начислим {amount} на баланс.': 'You\'re already in our channel “{name}”. Tap “Get”: we\'ll add {amount} to your balance.',
   'Получить {amount}': 'Get {amount}',
   'Сейчас не получается проверить подписку. Попробуйте ещё раз через несколько минут.': 'We can\'t check your subscription right now. Please try again in a few minutes.',
   'Подписка подтверждена, на баланс начислено {amount}.': 'Your subscription is confirmed, {amount} has been added to your balance.',

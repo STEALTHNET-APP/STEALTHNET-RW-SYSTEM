@@ -24,6 +24,7 @@ pub struct BonusOffer {
     pub amount: Money,
     pub name: String,
     pub url: String,
+    pub member: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -114,10 +115,16 @@ impl<'a> ChannelBonusOps<'a> {
         if closed {
             return Ok(None);
         }
+        let member = conn
+            .channel()
+            .known(telegram_id, gate.chat_id)
+            .await?
+            .is_some_and(|known| known.member);
         Ok(Some(BonusOffer {
             amount,
             name: gate.name,
             url: gate.url,
+            member,
         }))
     }
 
