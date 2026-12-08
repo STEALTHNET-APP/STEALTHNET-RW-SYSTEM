@@ -758,11 +758,13 @@ async fn известные_релизы_не_спрашиваются_повт�
         ],
         ..CheckState::default()
     };
+    let mut notes = stored_notes("0.1.60", COMMIT);
     find_releases(
         &http(),
         config.releases.as_deref().unwrap(),
         &config,
         &mut state,
+        &mut notes,
     )
     .await;
     assert_eq!(
@@ -772,6 +774,7 @@ async fn известные_релизы_не_спрашиваются_повт�
             commit: COMMIT.into(),
         }]
     );
+    assert_eq!(notes, stored_notes("0.1.60", COMMIT));
 }
 
 #[test]
@@ -796,4 +799,251 @@ fn ссылка_ведёт_на_релиз_только_если_он_этой_�
         source_url(COMMIT, None, &releases),
         format!("{SOURCE_URL}/tree/{COMMIT}")
     );
+}
+
+const MIDDLE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const ELDER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+fn stored_notes(latest: &str, commit: &str) -> ReleaseNotes {
+    ReleaseNotes {
+        latest: Some(Release {
+            label: latest.into(),
+            commit: commit.into(),
+        }),
+        since: Some("0.1.59".into()),
+        complete: true,
+        ..ReleaseNotes::default()
+    }
+}
+
+fn published(label: &str, commit: &str) -> PublishedBuild {
+    PublishedBuild {
+        label: Some(label.into()),
+        commit: Some(commit.into()),
+        built_at: parse_time("2026-11-17T13:05:00Z").unwrap(),
+        arch: "amd64".into(),
+        digest: None,
+    }
+}
+
+fn listed(label: &str, commit: &str, body: &str) -> Value {
+    serde_json::json!({
+        "tag_name": format!("v{label}"),
+        "target_commitish": commit,
+        "draft": false,
+        "published_at": "2026-12-07T10:00:00Z",
+        "body": body
+    })
+}
+
+async fn mount_list(server: &MockServer, per_page: u64, items: Vec<Value>, times: u64) {
+    Mock::given(method("GET"))
+        .and(path(format!("{RELEASES}/releases")))
+        .and(query_param("per_page", per_page.to_string()))
+        .and(header("accept", "application/vnd.github+json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(Value::Array(items)))
+        .up_to_n_times(times)
+        .expect(times)
+        .mount(server)
+        .await;
+}
+
+async fn mount_no_list(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path(format!("{RELEASES}/releases")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(Value::Array(Vec::new())))
+        .expect(0)
+        .mount(server)
+        .await;
+}
+
+fn release(label: &str, commit: &str) -> Release {
+    Release {
+        label: label.into(),
+        commit: commit.into(),
+    }
+}
+
+fn labels(notes: &ReleaseNotes) -> Vec<&str> {
+    notes.releases.iter().map(|r| r.label.as_str()).collect()
+}
+
+#[tokio::test]
+async fn описания_пропущенных_версий_приходят_одним_запросом_вместо_запросов_по_тегам() {
+    let server = MockServer::start().await;
+    let base = format!("{}{RELEASES}", server.uri());
+    let config = config(&server, "amd64");
+    mount_list(
+        &server,
+        4,
+        vec![
+            listed(
+                "0.1.62",
+                COMMIT,
+                "## Новая\n\n- пункт\n\n### Что меняется у установленных панелей\n\n- Ничего, пока не включите.\n\n[Изменения в коде с v0.1.60](https://github.com/x/y/compare/v0.1.60...v0.1.62)\n",
+            ),
+            listed("0.1.60", MIDDLE, "## Средняя\n\n- пункт\n"),
+            listed("0.1.59", OLD, "## Установленная\n"),
+            listed("0.1.57", ELDER, "## Старая\n"),
+        ],
+        1,
+    )
+    .await;
+    mount_release(&server, "v0.1.62", release_json(COMMIT, false), 0).await;
+    mount_release(&server, "v0.1.59", release_json(OLD, false), 0).await;
+    let mut state = CheckState {
+        latest: Some(published("0.1.62", COMMIT)),
+        ..CheckState::default()
+    };
+    let mut notes = ReleaseNotes::default();
+    find_releases(&http(), &base, &config, &mut state, &mut notes).await;
+    assert_eq!(
+        state.releases,
+        vec![release("0.1.59", OLD), release("0.1.62", COMMIT)]
+    );
+    assert_eq!(notes.latest, Some(release("0.1.62", COMMIT)));
+    assert_eq!(notes.since.as_deref(), Some("0.1.59"));
+    assert!(notes.complete);
+    assert_eq!(notes.cut.as_deref(), Some("0.1.57"));
+    assert_eq!(labels(&notes), ["0.1.62", "0.1.60"]);
+    assert_eq!(
+        notes.releases[0].published_at,
+        parse_time("2026-12-07T10:00:00Z")
+    );
+    let newest = &notes.releases[0].sections;
+    assert_eq!(newest.len(), 1);
+    assert_eq!(newest[0].title[0].text, "Новая");
+    assert_eq!(newest[0].installed.len(), 1);
+    assert_eq!(newest[0].installed[0][0].text, "Ничего, пока не включите.");
+    assert!(notes.releases[1].sections[0].installed.is_empty());
+    let shown = notes::view(&notes, Some("0.1.59"), &release("0.1.62", COMMIT)).unwrap();
+    assert_eq!(shown.releases.len(), 2);
+    assert!(!shown.more);
+    let before = notes.clone();
+    find_releases(&http(), &base, &config, &mut state, &mut notes).await;
+    assert_eq!(notes, before);
+}
+
+#[tokio::test]
+async fn пока_релиза_новой_версии_нет_список_спрашивается_на_каждой_проверке() {
+    let server = MockServer::start().await;
+    let base = format!("{}{RELEASES}", server.uri());
+    let config = config(&server, "amd64");
+    mount_list(
+        &server,
+        4,
+        vec![
+            listed("0.1.60", MIDDLE, "## Средняя\n"),
+            listed("0.1.59", OLD, "## Установленная\n"),
+        ],
+        2,
+    )
+    .await;
+    mount_list(
+        &server,
+        4,
+        vec![
+            listed("0.1.62", COMMIT, "## Новая\n"),
+            listed("0.1.60", MIDDLE, "## Средняя\n"),
+            listed("0.1.59", OLD, "## Установленная\n"),
+        ],
+        1,
+    )
+    .await;
+    mount_release(&server, "v0.1.62", release_json(COMMIT, false), 0).await;
+    mount_release(&server, "v0.1.59", release_json(OLD, false), 0).await;
+    let mut state = CheckState {
+        latest: Some(published("0.1.62", COMMIT)),
+        ..CheckState::default()
+    };
+    let mut notes = ReleaseNotes::default();
+    for _ in 0..2 {
+        find_releases(&http(), &base, &config, &mut state, &mut notes).await;
+        assert!(!notes.complete);
+        assert_eq!(notes.cut, None);
+        assert_eq!(labels(&notes), ["0.1.60"]);
+        assert_eq!(state.releases, vec![release("0.1.59", OLD)]);
+    }
+    for _ in 0..2 {
+        find_releases(&http(), &base, &config, &mut state, &mut notes).await;
+        assert!(notes.complete);
+        assert_eq!(labels(&notes), ["0.1.62", "0.1.60"]);
+        assert_eq!(
+            state.releases,
+            vec![release("0.1.59", OLD), release("0.1.62", COMMIT)]
+        );
+    }
+}
+
+#[tokio::test]
+async fn без_новой_версии_список_не_спрашивается_а_старые_описания_стираются() {
+    let server = MockServer::start().await;
+    let base = format!("{}{RELEASES}", server.uri());
+    let config = config(&server, "amd64");
+    mount_no_list(&server).await;
+    mount_release(&server, "v0.1.59", release_json(OLD, false), 1).await;
+    let mut state = CheckState {
+        latest: Some(published("0.1.59", OLD)),
+        ..CheckState::default()
+    };
+    let mut notes = stored_notes("0.1.60", COMMIT);
+    find_releases(&http(), &base, &config, &mut state, &mut notes).await;
+    assert_eq!(notes, ReleaseNotes::default());
+    assert_eq!(state.releases, vec![release("0.1.59", OLD)]);
+}
+
+#[tokio::test]
+async fn без_списка_релизов_по_тегам_тоже_не_спрашивается() {
+    let server = MockServer::start().await;
+    let base = format!("{}{RELEASES}", server.uri());
+    let config = config(&server, "amd64");
+    Mock::given(method("GET"))
+        .and(path(format!("{RELEASES}/releases")))
+        .respond_with(ResponseTemplate::new(403))
+        .expect(1)
+        .mount(&server)
+        .await;
+    mount_release(&server, "v0.1.62", release_json(COMMIT, false), 0).await;
+    mount_release(&server, "v0.1.59", release_json(OLD, false), 0).await;
+    let mut state = CheckState {
+        latest: Some(published("0.1.62", COMMIT)),
+        ..CheckState::default()
+    };
+    let mut notes = stored_notes("0.1.61", MIDDLE);
+    find_releases(&http(), &base, &config, &mut state, &mut notes).await;
+    assert_eq!(notes, stored_notes("0.1.61", MIDDLE));
+    assert!(state.releases.is_empty());
+}
+
+#[tokio::test]
+async fn далеко_отставшая_панель_получает_сто_последних_версий() {
+    let server = MockServer::start().await;
+    let base = format!("{}{RELEASES}", server.uri());
+    let config = config(&server, "amd64");
+    let items = (301..=400)
+        .rev()
+        .map(|n| {
+            let commit = if n == 400 { COMMIT } else { MIDDLE };
+            listed(&format!("0.1.{n}"), commit, &format!("## Версия {n}\n"))
+        })
+        .collect();
+    mount_list(&server, notes::PAGE_MAX, items, 1).await;
+    mount_release(&server, "v0.1.400", release_json(COMMIT, false), 0).await;
+    mount_release(&server, "v0.1.59", release_json(OLD, false), 1).await;
+    let mut state = CheckState {
+        latest: Some(published("0.1.400", COMMIT)),
+        ..CheckState::default()
+    };
+    let mut notes = ReleaseNotes::default();
+    find_releases(&http(), &base, &config, &mut state, &mut notes).await;
+    assert!(notes.complete);
+    assert_eq!(notes.releases.len(), 100);
+    assert_eq!(notes.cut.as_deref(), Some("0.1.301"));
+    assert_eq!(
+        state.releases,
+        vec![release("0.1.59", OLD), release("0.1.400", COMMIT)]
+    );
+    let shown = notes::view(&notes, Some("0.1.59"), &release("0.1.400", COMMIT)).unwrap();
+    assert!(shown.more);
+    assert_eq!(shown.releases[0].label, "0.1.400");
 }

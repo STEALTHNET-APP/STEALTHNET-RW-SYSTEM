@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CHECK_GAP, checkFailedNote, checkLabel, readyAt, secondsLeft, shown, statusKind } from './updatesView.ts';
+import { CHECK_GAP, NOTES_SHOWN, checkFailedNote, checkLabel, notesShown, readyAt, secondsLeft, shown, statusKind } from './updatesView.ts';
 
 const base = {
   owner: true,
@@ -59,4 +59,14 @@ test('если реестр не ответил на проверку из ок�
   assert.equal(checkFailedNote('failed', 'ok'), null);
   assert.equal(checkFailedNote('quiet', 'unreachable'), null);
   assert.equal(checkFailedNote('available', 'ok'), null);
+});
+
+test('описания версий: сначала три, одну лишнюю не прячут за кнопку', () => {
+  const list = (n) => Array.from({ length: n }, (_, i) => ({ label: `0.1.${100 - i}` }));
+  assert.equal(NOTES_SHOWN, 3);
+  assert.deepEqual(notesShown([], false), { visible: [], hidden: 0 });
+  assert.deepEqual(notesShown(list(3), false), { visible: list(3), hidden: 0 });
+  assert.deepEqual(notesShown(list(4), false), { visible: list(4), hidden: 0 });
+  assert.deepEqual(notesShown(list(7), false), { visible: list(3), hidden: 4 });
+  assert.deepEqual(notesShown(list(7), true), { visible: list(7), hidden: 0 });
 });

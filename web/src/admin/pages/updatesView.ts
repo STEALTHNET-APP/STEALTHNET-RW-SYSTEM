@@ -2,6 +2,13 @@ export type CheckState = 'never' | 'ok' | 'unreachable' | 'invalid' | 'no_build'
 export type UpdateState = 'requested' | 'waiting' | 'running' | 'done' | 'failed' | 'rolled_back' | 'attention';
 export type StatusKind = 'restarting' | 'running' | 'failed' | 'available' | 'quiet';
 
+export type NoteSpan = { text: string; bold?: boolean; code?: boolean; url?: string };
+export type NoteSection = { title: NoteSpan[]; installed: NoteSpan[][] };
+export type ReleaseNote = { label: string; url: string; published_at: string | null; sections: NoteSection[] };
+export type Notes = { since: string; releases: ReleaseNote[]; more: boolean; url: string };
+
+export const NOTES_SHOWN = 3;
+
 export const ACTIVE: string[] = ['requested', 'waiting', 'running'];
 export const FAILED: string[] = ['failed', 'rolled_back', 'attention'];
 
@@ -37,6 +44,13 @@ export function statusKind(input: StatusInput): StatusKind {
     return 'available';
   }
   return 'quiet';
+}
+
+export function notesShown<T>(releases: T[], all: boolean): { visible: T[]; hidden: number } {
+  if (all || releases.length <= NOTES_SHOWN + 1) {
+    return { visible: releases, hidden: 0 };
+  }
+  return { visible: releases.slice(0, NOTES_SHOWN), hidden: releases.length - NOTES_SHOWN };
 }
 
 export function readyAt(receivedAt: number, readyIn: number): number {

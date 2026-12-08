@@ -15,10 +15,15 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+pub mod notes;
+
+pub use notes::{NotesView, ReleaseNotes};
+
 pub const CHECK_KEY: &str = "system.updates.check";
 pub const ENABLED_KEY: &str = "system.updates.check_enabled";
 pub const REQUEST_KEY: &str = "system.updates.request";
 pub const REPORTED_KEY: &str = "system.updates.reported";
+pub const NOTES_KEY: &str = "system.updates.notes";
 
 pub const DEFAULT_REGISTRY: &str = "https://ghcr.io";
 pub const DEFAULT_REPOSITORY: &str = "stealthnet-app/stealthnet-rw-system";
@@ -801,6 +806,7 @@ pub struct SystemView {
     pub components: ComponentsView,
     pub check: CheckView,
     pub latest: Option<LatestView>,
+    pub notes: Option<NotesView>,
     pub helper: HelperView,
     pub update: Option<UpdateView>,
     pub history: Vec<HistoryView>,
@@ -966,6 +972,16 @@ impl<'a> Updates<'a> {
         Ok(conn
             .bot_state()
             .get(CHECK_KEY)
+            .await?
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default())
+    }
+
+    async fn release_notes(&self) -> ServiceResult<ReleaseNotes> {
+        let mut conn = self.services.store().conn().await?;
+        Ok(conn
+            .bot_state()
+            .get(NOTES_KEY)
             .await?
             .and_then(|v| serde_json::from_value(v).ok())
             .unwrap_or_default())
@@ -1154,6 +1170,18 @@ impl<'a> Updates<'a> {
         } else {
             false
         };
+        let target = latest
+            .as_ref()
+            .filter(|_| owner)
+            .and_then(|l| release_of(l.label.as_ref(), Some(&l.commit)));
+        let notes = match target {
+            Some(target) => notes::view(
+                &self.release_notes().await?,
+                config.build.label.as_deref(),
+                &target,
+            ),
+            None => None,
+        };
         Ok(SystemView {
             current: CurrentView {
                 source_url: config.build.commit.as_deref().map(|commit| {
@@ -1179,6 +1207,7 @@ impl<'a> Updates<'a> {
                 ready_in: ready_in(&check, self.services.now()),
             },
             latest: if owner { latest } else { None },
+            notes,
             helper,
             update: if owner { update } else { None },
             history,
@@ -1397,12 +1426,20 @@ impl<'a> Updates<'a> {
             }
         }
         if let Some(base) = config.releases.as_deref() {
+            let mut notes = self.release_notes().await?;
+            let before = notes.clone();
             let budget = std::time::Duration::from_secs(RELEASE_BUDGET_SECONDS);
-            if tokio::time::timeout(budget, find_releases(&http, base, config, &mut state))
-                .await
-                .is_err()
+            if tokio::time::timeout(
+                budget,
+                find_releases(&http, base, config, &mut state, &mut notes),
+            )
+            .await
+            .is_err()
             {
                 tracing::debug!("релизы на GitHub не проверены за {RELEASE_BUDGET_SECONDS} с");
+            }
+            if notes != before {
+                self.save(NOTES_KEY, &notes).await?;
             }
         }
         self.save(CHECK_KEY, &state).await?;
@@ -1667,6 +1704,7 @@ async fn find_releases(
     base: &str,
     config: &UpdateConfig,
     state: &mut CheckState,
+    notes: &mut ReleaseNotes,
 ) {
     let latest = state.latest.as_ref();
     let wanted: Vec<Release> = [
@@ -1677,8 +1715,39 @@ async fn find_releases(
     .flatten()
     .collect();
     state.releases.retain(|known| wanted.contains(known));
+    let range = state
+        .latest
+        .as_ref()
+        .filter(|b| is_newer(&config.build, b))
+        .and_then(|b| release_of(b.label.as_ref(), b.commit.as_ref()))
+        .and_then(|target| notes::Range::new(config.build.label.as_deref()?, target));
+    let mut listing = None;
+    match range {
+        None => *notes = ReleaseNotes::default(),
+        Some(range) if !range.stored(notes) => {
+            match notes::fetch_list(http, base, range.per_page()).await {
+                Ok(list) => {
+                    *notes = list.notes(&range);
+                    listing = Some(list);
+                }
+                Err(err) => {
+                    tracing::debug!(error = %err, "описания релизов на GitHub не получены");
+                    return;
+                }
+            }
+        }
+        Some(_) => {}
+    }
     for release in wanted {
         if state.releases.contains(&release) {
+            continue;
+        }
+        if let Some(list) = &listing
+            && list.covers(&release.label)
+        {
+            if list.has(&release) {
+                state.releases.push(release);
+            }
             continue;
         }
         match fetch_release(http, base, &release.label).await {

@@ -1,7 +1,7 @@
 use super::*;
 use sn_services::updates::{BuildInfo, UpdateConfig};
 use std::path::{Path, PathBuf};
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const OLD: &str = "9636b626a1b72edef737125021a44ce286963c8a";
@@ -633,21 +633,26 @@ async fn без_ответа_реестра_обновить_нельзя_а_о�
 async fn исходный_код_ведёт_на_релиз_сборки_а_без_релиза_на_коммит() {
     let Some(http) = http().await else { return };
     let owner = http.owner().await;
+    let admin = http.admin("admin@example.com", AdminRole::Admin).await;
     let dir = folder(None);
     let server = registry(NEW, "2026-11-17T13:05:00Z").await;
-    let releases = "/repos/stealthnet-app/stealthnet-rw-system/releases/tags";
     Mock::given(method("GET"))
-        .and(path(format!("{releases}/v0.1.60")))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({ "target_commitish": NEW, "draft": false })),
-        )
+        .and(path("/repos/stealthnet-app/stealthnet-rw-system/releases"))
+        .and(query_param("per_page", "2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "tag_name": "v0.1.60",
+            "target_commitish": NEW,
+            "draft": false,
+            "published_at": "2026-11-17T13:30:00Z",
+            "body": "## Новая заметка\n\n- Что появилось.\n\n### Что меняется у установленных панелей\n\n- Ничего, пока не включите `{brand}`.\n\n[Изменения в коде с v0.1.59](https://github.com/STEALTHNET-APP/STEALTHNET-RW-SYSTEM/compare/v0.1.59...v0.1.60)\n"
+        }])))
         .expect(1)
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("{releases}/v0.1.59")))
+        .and(path_regex("/releases/tags/"))
         .respond_with(ResponseTemplate::new(404))
+        .expect(0)
         .mount(&server)
         .await;
     let mut config = UpdateConfig::new(
@@ -680,5 +685,35 @@ async fn исходный_код_ведёт_на_релиз_сборки_а_бе
         body["current"]["commit_url"],
         format!("https://github.com/STEALTHNET-APP/STEALTHNET-RW-SYSTEM/commit/{OLD}")
     );
+    let notes = &body["notes"];
+    assert_eq!(notes["since"], "0.1.59");
+    assert_eq!(notes["more"], false);
+    assert_eq!(
+        notes["url"],
+        "https://github.com/STEALTHNET-APP/STEALTHNET-RW-SYSTEM/releases"
+    );
+    let release = &notes["releases"][0];
+    assert_eq!(release["label"], "0.1.60");
+    assert_eq!(
+        release["url"],
+        "https://github.com/STEALTHNET-APP/STEALTHNET-RW-SYSTEM/releases/tag/v0.1.60"
+    );
+    assert_eq!(release["published_at"], "2026-11-17T13:30:00Z");
+    assert_eq!(
+        release["sections"],
+        json!([{
+            "title": [{ "text": "Новая заметка" }],
+            "installed": [[
+                { "text": "Ничего, пока не включите " },
+                { "text": "{brand}", "code": true },
+                { "text": "." }
+            ]]
+        }])
+    );
+    let (_, again) = http.get("/api/admin/system", &owner).await;
+    assert_eq!(again["notes"], body["notes"]);
+    let (status, other) = http.get("/api/admin/system", &admin).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(other["notes"], Value::Null);
     http.db.cleanup().await;
 }

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError } from '../../lib/api';
-import { dateLong, dateTime, NBSP } from '../../lib/format';
+import { dateLong, dateTime, NBSP, plural } from '../../lib/format';
 import { Switch } from '../ui';
 import { Link } from 'react-router';
 import { useSession } from '../session';
@@ -8,7 +8,7 @@ import { BACKUPS_PATH, buildName } from '../version';
 import '../form.css';
 import './updates.css';
 import { SettingsLayout } from './SettingsLayout';
-import { ACTIVE, CHECK_GAP, checkFailedNote, checkLabel, readyAt, secondsLeft, shown, statusKind, type CheckState, type StatusKind, type UpdateState } from './updatesView';
+import { ACTIVE, CHECK_GAP, checkFailedNote, checkLabel, notesShown, readyAt, secondsLeft, shown, statusKind, type CheckState, type Notes, type NoteSpan, type StatusKind, type UpdateState } from './updatesView';
 
 type StepKey = 'check' | 'download' | 'backup' | 'migrate' | 'start' | 'verify';
 type Step = { key: StepKey; state: 'pending' | 'running' | 'done' | 'failed'; seconds: number | null };
@@ -48,6 +48,7 @@ type System = {
   components: { remnawave: string; postgres: string | null };
   check: { enabled: boolean; allowed: boolean; state: CheckState; last_checked_at: string | null; last_ok_at: string | null; ready_in: number };
   latest: { label: string | null; commit: string; built_at: string; source_url: string; commit_url: string } | null;
+  notes: Notes | null;
   helper: { installed: boolean; panel_updates: boolean; blocked: string | null };
   update: Update | null;
   history: History[];
@@ -71,6 +72,79 @@ const HIDDEN_KEY = 'sn.admin.updates.hidden';
 
 type Retry = 'yes' | 'no' | 'check';
 type Explain = { what: string; todo: string | null; command?: string; retry: Retry };
+
+function Spans({ spans }: { spans: NoteSpan[] }) {
+  return (
+    <>
+      {spans.map((span, i) => {
+        let node: ReactNode = span.code ? <code className="mono">{span.text}</code> : span.text;
+        if (span.bold) {
+          node = <strong>{node}</strong>;
+        }
+        if (span.url) {
+          node = (
+            <a href={span.url} target="_blank" rel="noreferrer">
+              {node}
+            </a>
+          );
+        }
+        return <Fragment key={i}>{node}</Fragment>;
+      })}
+    </>
+  );
+}
+
+function ReleaseNotes({ notes }: { notes: Notes }) {
+  const [all, setAll] = useState(false);
+  const { visible, hidden } = notesShown(notes.releases, all);
+  return (
+    <div className="upd-notes">
+      <h3 className="upd-notes-head">Что изменилось после версии {notes.since}</h3>
+      {visible.length ? (
+        <ol className="upd-rels">
+          {visible.map((release) => (
+            <li key={release.label} className="upd-rel">
+              <p className="upd-rel-head">
+                <a href={release.url} target="_blank" rel="noreferrer">
+                  Версия {release.label}
+                </a>
+                {release.published_at ? <span className="muted"> · {dateLong(release.published_at)}</span> : null}
+              </p>
+              {release.sections.map((section, i) => (
+                <div key={i} className="upd-change">
+                  <p className="upd-change-title">
+                    <Spans spans={section.title} />
+                  </p>
+                  {section.installed.length ? (
+                    <ul className="upd-change-items">
+                      {section.installed.map((item, j) => (
+                        <li key={j}>
+                          <Spans spans={item} />
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              ))}
+            </li>
+          ))}
+        </ol>
+      ) : null}
+      {hidden > 0 ? (
+        <button type="button" className="btn-line hov" onClick={() => setAll(true)}>
+          Показать ещё {hidden} {plural(hidden, 'версию', 'версии', 'версий')}
+        </button>
+      ) : null}
+      <p className="cap">
+        Под заголовком изменения — что оно меняет у уже работающей панели. Полное описание —{' '}
+        <a href={notes.url} target="_blank" rel="noreferrer">
+          в релизах на GitHub
+        </a>
+        {notes.more ? ', там же версии старше показанных' : ''}.
+      </p>
+    </div>
+  );
+}
 
 function short(commit: string | null | undefined): string {
   return commit ? commit.slice(0, 7) : '';
@@ -672,6 +746,7 @@ export function SettingsUpdates() {
             {note.text}
           </p>
         ) : null}
+        {kind === 'available' && data.notes ? <ReleaseNotes key={`${data.notes.since}-${latest?.commit ?? ''}`} notes={data.notes} /> : null}
         <div className="row">
           <span className="rl">Версия</span>
           <div className="rc upd-value">
@@ -728,7 +803,7 @@ export function SettingsUpdates() {
               <span className="upd-value">{check.enabled ? 'включено' : 'выключено'}</span>
             )}
             <span id="upd-check-hint" className="cap">
-              Через пару минут после обновления и дальше каждые 6 часов панель спрашивает у реестра сборок GitHub, какая сборка последняя. О вашей установке в запросе ничего нет, но адрес сервера реестру виден, как при любом обращении в интернет.
+              Через пару минут после обновления и дальше каждые 6 часов панель спрашивает у реестра сборок GitHub, какая сборка последняя, а когда выходит новая — описание версий в релизах на GitHub. О вашей установке в запросах ничего нет, но адрес сервера GitHub виден, как при любом обращении в интернет.
             </span>
           </div>
         </div>
