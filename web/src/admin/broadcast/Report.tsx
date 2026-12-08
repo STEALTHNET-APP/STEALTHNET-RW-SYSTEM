@@ -3,6 +3,8 @@ import { Link } from 'react-router';
 import { api } from '../../lib/api';
 import { useSession } from '../session';
 import { ChannelPreview } from './Preview';
+import { SavedTemplate, TemplateAsk } from './Template';
+import { suggestName } from './templateName';
 import {
   BASE,
   CHANNELS,
@@ -19,22 +21,26 @@ import {
   reachText,
   statusLine,
   type Broadcast,
+  type Options,
   type Reach,
 } from './model';
 
 type Props = {
   broadcast: Broadcast;
+  options: Options;
   onChange: (broadcast: Broadcast) => void;
   onCopy: (broadcast: Broadcast) => void;
 };
 
-export function Report({ broadcast, onChange, onCopy }: Props) {
+export function Report({ broadcast, options, onChange, onCopy }: Props) {
   const { me } = useSession();
   const b = broadcast;
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reach, setReach] = useState<Reach | null>(null);
+  const [naming, setNaming] = useState(false);
+  const [kept, setKept] = useState<Broadcast | null>(null);
   const live = b.status === 'sending' || b.status === 'scheduled';
 
   useEffect(() => {
@@ -76,6 +82,25 @@ export function Report({ broadcast, onChange, onCopy }: Props) {
       setBusy(false);
     }
   };
+
+  const startNaming = () => {
+    setKept(null);
+    setConfirm(false);
+    setNaming(true);
+  };
+
+  const namingAsk = naming ? (
+    <TemplateAsk
+      limit={options.limits.template_name}
+      suggest={suggestName(b.text, hasEmail(b.channel) ? b.subject : null, options.limits.template_name)}
+      save={(name) => api<Broadcast>(`${BASE}/broadcasts/${b.id}/template`, { method: 'POST', body: { name } })}
+      onCancel={() => setNaming(false)}
+      onSaved={(saved) => {
+        setNaming(false);
+        setKept(saved);
+      }}
+    />
+  ) : null;
 
   const status = statusLine(b);
   const p = b.progress;
@@ -186,6 +211,8 @@ export function Report({ broadcast, onChange, onCopy }: Props) {
                 </button>
               </div>
             </div>
+          ) : naming ? (
+            namingAsk
           ) : (
             <div className="bc-actions">
               {b.status === 'sending' ? (
@@ -202,6 +229,14 @@ export function Report({ broadcast, onChange, onCopy }: Props) {
                 <button type="button" className="btn-line hov" onClick={() => void act('copy')} disabled={busy}>
                   {busy ? 'Копируем…' : 'Повторить как новую'}
                 </button>
+              ) : null}
+              <button type="button" className="btn-line hov" onClick={startNaming} disabled={busy}>
+                Сохранить как шаблон
+              </button>
+              {kept ? (
+                <span role="status">
+                  <SavedTemplate template={kept} />
+                </span>
               ) : null}
             </div>
           )}

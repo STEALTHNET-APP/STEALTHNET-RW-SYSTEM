@@ -10,6 +10,8 @@ mod presets;
 mod routes;
 mod store;
 #[cfg(test)]
+mod template_tests;
+#[cfg(test)]
 mod tests;
 
 pub use routes::TEST_LETTERS;
@@ -54,7 +56,7 @@ pub use letter::{Letter, unsubscribe_url};
 pub use presets::{PRESETS_KEY, Seeded, enable as enable_presets, seed as seed_presets};
 pub use store::{
     Broadcast, ChannelProgress, FailedEmail, ImageData, ImageMeta, ListItem, Problem, Progress,
-    Reach, Subscriber,
+    Reach, Subscriber, TEMPLATE_PREFIX, TemplateItem,
 };
 
 pub async fn media_data(db: &mut impl Db, id: i64) -> sn_store::StoreResult<ImageData> {
@@ -77,6 +79,8 @@ pub const IMAGE_MAX_RATIO: u32 = 20;
 pub const CALLBACK_PREFIX: &str = "n:";
 pub const AUDIT_ENTITY: &str = "broadcast";
 pub const SUBJECT_MAX: usize = 150;
+pub const TEMPLATE_NAME_MAX: usize = 80;
+pub const TEMPLATES_MAX: usize = 200;
 pub const PREVIEW_TOKEN: Uuid = Uuid::nil();
 const ORPHAN_AFTER_HOURS: i64 = 24;
 
@@ -472,6 +476,14 @@ pub struct Draft {
     pub audience: Audience,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TemplateDraft {
+    #[serde(default)]
+    pub name: String,
+    #[serde(flatten)]
+    pub draft: Draft,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cleaned {
     pub channel: Channel,
@@ -672,6 +684,22 @@ pub fn clean_subject(
     Ok(Some(subject))
 }
 
+pub fn clean_template_name(raw: &str) -> Result<String, BroadcastError> {
+    let name = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() {
+        return Err(invalid("Название шаблона: напишите название"));
+    }
+    if name.chars().count() > TEMPLATE_NAME_MAX {
+        return Err(invalid(format!(
+            "Название шаблона длиннее {TEMPLATE_NAME_MAX} знаков"
+        )));
+    }
+    if name.chars().any(char::is_control) {
+        return Err(invalid("Название шаблона: уберите служебные символы"));
+    }
+    Ok(name)
+}
+
 pub fn check_image(bytes: &[u8]) -> Result<image::ImageInfo, BroadcastError> {
     let bad = |message: String| rejected("broadcast.image", message);
     if bytes.is_empty() {
@@ -869,18 +897,18 @@ pub async fn delete(ctx: &ModuleContext, id: i64) -> Result<(), BroadcastError> 
     if status != Status::Draft {
         return Err(rejected("broadcast.state", "Удалить можно только черновик"));
     }
+    store::forget_template(&mut tx, id).await?;
     store::delete(&mut tx, id).await?;
     tx.commit().await?;
     Ok(())
 }
 
-pub async fn copy(
-    ctx: &ModuleContext,
+async fn duplicate(
+    tx: &mut impl Db,
     id: i64,
     admin: Option<AdminId>,
-) -> Result<Broadcast, BroadcastError> {
-    let mut tx = ctx.store.begin().await?;
-    let source = store::view(&mut tx, id).await?;
+) -> Result<i64, BroadcastError> {
+    let source = store::view(tx, id).await?;
     let content = Cleaned {
         channel: source.channel,
         subject: source.subject,
@@ -889,8 +917,87 @@ pub async fn copy(
         buttons: source.buttons,
         audience: source.audience,
     };
-    let copied = store::insert(&mut tx, &content, admin).await?;
+    Ok(store::insert(tx, &content, admin).await?)
+}
+
+pub async fn copy(
+    ctx: &ModuleContext,
+    id: i64,
+    admin: Option<AdminId>,
+) -> Result<Broadcast, BroadcastError> {
+    let mut tx = ctx.store.begin().await?;
+    let copied = duplicate(&mut tx, id, admin).await?;
     let view = store::view(&mut tx, copied).await?;
+    tx.commit().await?;
+    Ok(view)
+}
+
+pub async fn templates(ctx: &ModuleContext) -> Result<Vec<TemplateItem>, BroadcastError> {
+    let mut conn = ctx.store.conn().await?;
+    Ok(store::templates(&mut conn).await?)
+}
+
+async fn room_for_template(db: &mut impl Db) -> Result<(), BroadcastError> {
+    if store::template_count(db).await? >= TEMPLATES_MAX as i64 {
+        return Err(rejected(
+            "broadcast.templates_full",
+            format!("Шаблонов уже {TEMPLATES_MAX}: удалите ненужные, чтобы сохранить новый"),
+        ));
+    }
+    Ok(())
+}
+
+pub async fn create_template(
+    ctx: &ModuleContext,
+    body: &TemplateDraft,
+    admin: Option<AdminId>,
+) -> Result<Broadcast, BroadcastError> {
+    let name = clean_template_name(&body.name)?;
+    let mut tx = ctx.store.begin().await?;
+    room_for_template(&mut tx).await?;
+    let content = cleaned(&mut tx, &body.draft).await?;
+    let id = store::insert(&mut tx, &content, admin).await?;
+    store::set_template(&mut tx, id, &name, admin).await?;
+    let view = store::view(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(view)
+}
+
+pub async fn update_template(
+    ctx: &ModuleContext,
+    id: i64,
+    body: &TemplateDraft,
+    admin: Option<AdminId>,
+) -> Result<Broadcast, BroadcastError> {
+    let name = clean_template_name(&body.name)?;
+    let mut tx = ctx.store.begin().await?;
+    let status = store::lock(&mut tx, id).await?;
+    if status != Status::Draft || store::template_name(&mut tx, id).await?.is_none() {
+        return Err(rejected(
+            "broadcast.state",
+            "Это уже не шаблон: обновите страницу",
+        ));
+    }
+    let content = cleaned(&mut tx, &body.draft).await?;
+    store::update(&mut tx, id, &content).await?;
+    store::set_template(&mut tx, id, &name, admin).await?;
+    let view = store::view(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(view)
+}
+
+pub async fn save_template(
+    ctx: &ModuleContext,
+    id: i64,
+    name: &str,
+    admin: Option<AdminId>,
+) -> Result<Broadcast, BroadcastError> {
+    let name = clean_template_name(name)?;
+    let mut tx = ctx.store.begin().await?;
+    room_for_template(&mut tx).await?;
+    let saved = duplicate(&mut tx, id, admin).await?;
+    store::set_template(&mut tx, saved, &name, admin).await?;
+    let view = store::view(&mut tx, saved).await?;
     tx.commit().await?;
     Ok(view)
 }
@@ -912,6 +1019,12 @@ pub async fn start(
     let status = store::lock(&mut tx, id).await?;
     if status != Status::Draft {
         return Err(not_draft(status));
+    }
+    if store::template_name(&mut tx, id).await?.is_some() {
+        return Err(rejected(
+            "broadcast.template",
+            "Это шаблон: создайте из него рассылку и отправьте её",
+        ));
     }
     let now = crate::catalog::db_now(&mut tx).await?;
     let current = store::view(&mut tx, id).await?;
@@ -986,6 +1099,7 @@ pub async fn cancel(
     let action = match status {
         Status::Scheduled => {
             store::unschedule(&mut tx, id).await?;
+            store::forget_template(&mut tx, id).await?;
             "broadcast.unscheduled"
         }
         Status::Sending => {
@@ -1461,6 +1575,8 @@ pub struct Limits {
     pub image_bytes: usize,
     pub video_bytes: usize,
     pub subject: usize,
+    pub template_name: usize,
+    pub templates: usize,
 }
 
 pub const LIMITS: Limits = Limits {
@@ -1475,6 +1591,8 @@ pub const LIMITS: Limits = Limits {
     image_bytes: IMAGE_MAX_BYTES,
     video_bytes: VIDEO_MAX_BYTES,
     subject: SUBJECT_MAX,
+    template_name: TEMPLATE_NAME_MAX,
+    templates: TEMPLATES_MAX,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1678,6 +1796,11 @@ pub async fn cleanup(ctx: &ModuleContext) -> Result<u64, ModuleError> {
     Ok(store::prune_images(&mut conn, ORPHAN_AFTER_HOURS).await?)
 }
 
+pub async fn forget_stale_templates(ctx: &ModuleContext) -> Result<u64, ModuleError> {
+    let mut conn = ctx.store.conn().await?;
+    Ok(store::prune_templates(&mut conn).await?)
+}
+
 pub struct BroadcastModule;
 
 #[async_trait]
@@ -1710,6 +1833,10 @@ impl Module for BroadcastModule {
     async fn run_task(&self, ctx: &ModuleContext, task: &str) -> Result<(), ModuleError> {
         match task {
             CLEANUP_TASK => {
+                let stale = forget_stale_templates(ctx).await?;
+                if stale > 0 {
+                    tracing::info!(stale, "рассылки: забыты названия шаблонов без черновика");
+                }
                 let removed = cleanup(ctx).await?;
                 if removed > 0 {
                     tracing::info!(removed, "рассылки: удалены неиспользуемые картинки");

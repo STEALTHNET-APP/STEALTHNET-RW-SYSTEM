@@ -91,6 +91,22 @@ export type Broadcast = {
   problems: Problem[];
   failed_emails: FailedEmail[];
   queued_behind: number | null;
+  template: string | null;
+};
+
+export type TemplateItem = {
+  id: number;
+  name: string;
+  channel: Channel;
+  subject: string | null;
+  text: string;
+  preview: string;
+  image: Image | null;
+  buttons: ButtonSpec[];
+  audience: Audience;
+  audience_label: string;
+  created_at: string;
+  updated_at: string;
 };
 
 export type ListItem = {
@@ -124,6 +140,8 @@ export type Limits = {
   image_bytes: number;
   video_bytes: number;
   subject: number;
+  template_name: number;
+  templates: number;
 };
 
 export type Trigger =
@@ -168,6 +186,8 @@ export type Options = {
 };
 
 export const AUTO_ROOT = `${ROOT}/auto`;
+
+export const TEMPLATES_ROOT = `${ROOT}/templates`;
 
 export type RuleStats = { cases: number; unreachable: number; progress: Progress; last_sent_at: string | null };
 

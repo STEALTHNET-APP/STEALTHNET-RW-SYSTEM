@@ -1109,3 +1109,40 @@ video.bt-clip {
   border-width: 9px 0 9px 14px;
   border-color: transparent transparent transparent #fff;
 }
+
+.bc-ask-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.bc-ask-field .field {
+  max-width: 440px;
+  font-weight: 400;
+}
+
+.bc-actions [role='status'] a {
+  color: var(--accent-ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.bc-rule > .btn-line {
+  flex: 0 0 auto;
+}
+
+.bc-ptpl > .b36 {
+  flex: 0 0 auto;
+}
+
+.bc-ptpl .hp-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bc-hint-line {
+  padding: 0 4px;
+  font-size: 13px;
+}

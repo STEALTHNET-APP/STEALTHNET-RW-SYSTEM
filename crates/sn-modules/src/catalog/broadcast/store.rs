@@ -15,6 +15,13 @@ use uuid::Uuid;
 const PREVIEW_CHARS: usize = 120;
 const PROBLEMS: i64 = 6;
 const FAILED_EMAILS: i64 = 100;
+pub const TEMPLATE_PREFIX: &str = "broadcast.template.";
+const TEMPLATE_OF_KEY: &str = "CASE WHEN s.key ~ '^broadcast\\.template\\.[0-9]{1,18}$' \
+                               THEN split_part(s.key, '.', 3)::bigint END";
+const LIVE_DRAFT: &str =
+    "b.status = 'draft' AND b.rule_id IS NULL AND b.contest_message_id IS NULL";
+const TEMPLATE_NAME: &str = "(SELECT t.value ->> 'name' FROM settings t \
+                             WHERE t.key = 'broadcast.template.' || b.id::text)";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ImageMeta {
@@ -156,6 +163,23 @@ pub struct Broadcast {
     pub problems: Vec<Problem>,
     pub failed_emails: Vec<FailedEmail>,
     pub queued_behind: Option<i64>,
+    pub template: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TemplateItem {
+    pub id: i64,
+    pub name: String,
+    pub channel: Channel,
+    pub subject: Option<String>,
+    pub text: String,
+    pub preview: String,
+    pub image: Option<ImageMeta>,
+    pub buttons: Vec<ButtonSpec>,
+    pub audience: Audience,
+    pub audience_label: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -197,12 +221,15 @@ struct Row {
     mail_notice: Option<String>,
     tariff_name: Option<String>,
     media_kind: Option<String>,
+    template_name: Option<String>,
 }
 
 const COLUMNS: &str = "b.id, b.channel, b.subject, b.text, b.image_id, b.buttons, b.audience, b.status, \
                        b.send_at, b.started_at, b.finished_at, b.created_at, b.updated_at, b.notice, b.mail_notice, \
                        (SELECT t.name FROM tariffs t WHERE t.id = (b.audience ->> 'tariff_id')::bigint) AS tariff_name, \
-                       (SELECT i.kind FROM broadcast_images i WHERE i.id = b.image_id) AS media_kind";
+                       (SELECT i.kind FROM broadcast_images i WHERE i.id = b.image_id) AS media_kind, \
+                       (SELECT t.value ->> 'name' FROM settings t \
+                        WHERE t.key = 'broadcast.template.' || b.id::text) AS template_name";
 
 struct Parsed {
     status: Status,
@@ -382,6 +409,18 @@ struct MetaRow {
     duration: Option<i32>,
 }
 
+fn meta_of(row: MetaRow) -> ImageMeta {
+    ImageMeta {
+        id: row.id,
+        kind: MediaKind::parse(&row.kind).unwrap_or_default(),
+        content_type: row.content_type,
+        width: row.width,
+        height: row.height,
+        size: row.size,
+        duration: row.duration,
+    }
+}
+
 pub async fn image_meta(db: &mut impl Db, id: i64) -> StoreResult<Option<ImageMeta>> {
     let row: Option<MetaRow> = sqlx::query_as(
         "SELECT id, kind, content_type, width, height, octet_length(bytes)::bigint AS size, duration \
@@ -390,15 +429,21 @@ pub async fn image_meta(db: &mut impl Db, id: i64) -> StoreResult<Option<ImageMe
     .bind(id)
     .fetch_optional(db.conn())
     .await?;
-    Ok(row.map(|row| ImageMeta {
-        id: row.id,
-        kind: MediaKind::parse(&row.kind).unwrap_or_default(),
-        content_type: row.content_type,
-        width: row.width,
-        height: row.height,
-        size: row.size,
-        duration: row.duration,
-    }))
+    Ok(row.map(meta_of))
+}
+
+async fn images_meta(db: &mut impl Db, ids: &[i64]) -> StoreResult<HashMap<i64, ImageMeta>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<MetaRow> = sqlx::query_as(
+        "SELECT id, kind, content_type, width, height, octet_length(bytes)::bigint AS size, duration \
+         FROM broadcast_images WHERE id = ANY($1)",
+    )
+    .bind(ids)
+    .fetch_all(db.conn())
+    .await?;
+    Ok(rows.into_iter().map(|row| (row.id, meta_of(row))).collect())
 }
 
 pub async fn view(db: &mut impl Db, id: i64) -> StoreResult<Broadcast> {
@@ -411,6 +456,10 @@ pub async fn view(db: &mut impl Db, id: i64) -> StoreResult<Broadcast> {
     .ok_or(StoreError::NotFound("рассылка"))?;
     let names = names_for(db, std::slice::from_ref(&row)).await?;
     let parsed = parse(&row, names.as_ref())?;
+    let template = row
+        .template_name
+        .clone()
+        .filter(|_| parsed.status == Status::Draft);
     let image = match row.image_id {
         Some(image) => image_meta(db, image).await?,
         None => None,
@@ -487,12 +536,14 @@ pub async fn view(db: &mut impl Db, id: i64) -> StoreResult<Broadcast> {
             .map(|(email, error)| FailedEmail { email, error })
             .collect(),
         queued_behind,
+        template,
     })
 }
 
 pub async fn list(db: &mut impl Db, page: PageRequest) -> StoreResult<Page<ListItem>> {
     let rows: Vec<Row> = sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM broadcasts b WHERE b.rule_id IS NULL AND b.contest_message_id IS NULL AND ($1::bigint IS NULL OR b.id < $1) \
+         AND NOT (b.status = 'draft' AND {TEMPLATE_NAME} IS NOT NULL) \
          ORDER BY b.id DESC LIMIT $2"
     ))
     .bind(page.after)
@@ -1069,6 +1120,99 @@ pub async fn prune_images(db: &mut impl Db, older_than_hours: i64) -> StoreResul
          AND NOT EXISTS (SELECT 1 FROM auto_broadcasts a WHERE a.image_id = i.id)",
     )
     .bind(i32::try_from(older_than_hours).unwrap_or(i32::MAX))
+    .execute(db.conn())
+    .await?
+    .rows_affected())
+}
+
+fn template_key(id: i64) -> String {
+    format!("{TEMPLATE_PREFIX}{id}")
+}
+
+fn sort_key(name: &str) -> String {
+    name.to_lowercase().replace('ё', "е")
+}
+
+pub async fn template_name(db: &mut impl Db, id: i64) -> StoreResult<Option<String>> {
+    Ok(db
+        .settings()
+        .get(&template_key(id))
+        .await?
+        .and_then(|value| {
+            value
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+        }))
+}
+
+pub async fn set_template(
+    db: &mut impl Db,
+    id: i64,
+    name: &str,
+    by: Option<AdminId>,
+) -> StoreResult<()> {
+    db.settings()
+        .set(&template_key(id), &serde_json::json!({ "name": name }), by)
+        .await
+}
+
+pub async fn forget_template(db: &mut impl Db, id: i64) -> StoreResult<bool> {
+    db.settings().delete(&template_key(id)).await
+}
+
+pub async fn template_count(db: &mut impl Db) -> StoreResult<i64> {
+    Ok(sqlx::query_scalar(&format!(
+        "SELECT count(*) FROM settings s JOIN broadcasts b ON b.id = ({TEMPLATE_OF_KEY}) \
+         WHERE starts_with(s.key, $1) AND s.value ->> 'name' IS NOT NULL AND {LIVE_DRAFT}"
+    ))
+    .bind(TEMPLATE_PREFIX)
+    .fetch_one(db.conn())
+    .await?)
+}
+
+pub async fn templates(db: &mut impl Db) -> StoreResult<Vec<TemplateItem>> {
+    let rows: Vec<Row> = sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM settings s JOIN broadcasts b ON b.id = ({TEMPLATE_OF_KEY}) \
+         WHERE starts_with(s.key, $1) AND s.value ->> 'name' IS NOT NULL AND {LIVE_DRAFT}"
+    ))
+    .bind(TEMPLATE_PREFIX)
+    .fetch_all(db.conn())
+    .await?;
+    let names = names_for(db, &rows).await?;
+    let ids: Vec<i64> = rows.iter().filter_map(|row| row.image_id).collect();
+    let images = images_meta(db, &ids).await?;
+    let mut items = rows
+        .into_iter()
+        .map(|row| {
+            let parsed = parse(&row, names.as_ref())?;
+            let line = preview(&row.text);
+            Ok(TemplateItem {
+                id: row.id,
+                name: row.template_name.unwrap_or_default(),
+                channel: parsed.channel,
+                subject: row.subject,
+                text: row.text,
+                preview: line,
+                image: row.image_id.and_then(|id| images.get(&id).cloned()),
+                buttons: parsed.buttons,
+                audience: parsed.audience,
+                audience_label: parsed.audience_label,
+                created_at: row.created_at,
+                updated_at: row.updated_at,
+            })
+        })
+        .collect::<StoreResult<Vec<TemplateItem>>>()?;
+    items.sort_by_cached_key(|item| (sort_key(&item.name), std::cmp::Reverse(item.id)));
+    Ok(items)
+}
+
+pub async fn prune_templates(db: &mut impl Db) -> StoreResult<u64> {
+    Ok(sqlx::query(&format!(
+        "DELETE FROM settings s WHERE starts_with(s.key, $1) \
+         AND NOT EXISTS (SELECT 1 FROM broadcasts b WHERE b.id = ({TEMPLATE_OF_KEY}) AND {LIVE_DRAFT})"
+    ))
+    .bind(TEMPLATE_PREFIX)
     .execute(db.conn())
     .await?
     .rows_affected())

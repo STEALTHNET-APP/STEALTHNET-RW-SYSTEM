@@ -8,8 +8,9 @@ import { AutoList } from './AutoList';
 import { RuleDetail } from './AutoRule';
 import { Composer } from './Composer';
 import { BotWarning, List } from './List';
-import { BASE, ROOT, failText, type Broadcast, type Options } from './model';
+import { BASE, ROOT, TEMPLATES_ROOT, failText, type Broadcast, type Options } from './model';
 import { Report } from './Report';
+import { Templates } from './Templates';
 import '../form.css';
 import './broadcast.css';
 
@@ -17,9 +18,11 @@ export function Broadcasts() {
   return (
     <Routes>
       <Route index element={<List />} />
+      <Route path="templates" element={<Templates />} />
+      <Route path="templates/:id" element={<Detail key="template" template />} />
       <Route path="auto" element={<AutoList />} />
       <Route path="auto/:id" element={<RuleDetail />} />
-      <Route path=":id" element={<Detail />} />
+      <Route path=":id" element={<Detail key="broadcast" />} />
     </Routes>
   );
 }
@@ -33,7 +36,7 @@ function failure(err: unknown, fallback: string): Failure {
   };
 }
 
-function Detail() {
+function Detail({ template = false }: { template?: boolean }) {
   const { id = 'new' } = useParams();
   const navigate = useNavigate();
   const phone = usePhone();
@@ -44,6 +47,7 @@ function Detail() {
   const [error, setError] = useState<Failure | null>(null);
   const latest = useRef<Broadcast | null>(null);
   latest.current = current;
+  const home = template ? TEMPLATES_ROOT : ROOT;
 
   useEffect(() => {
     api<Options>(`${BASE}/options`)
@@ -74,7 +78,7 @@ function Detail() {
       })
       .catch((err) => {
         if (alive) {
-          setError(failure(err, 'Рассылка не загрузилась'));
+          setError(failure(err, template ? 'Шаблон не загрузился' : 'Рассылка не загрузилась'));
         }
       })
       .finally(() => {
@@ -85,28 +89,48 @@ function Detail() {
     return () => {
       alive = false;
     };
-  }, [id]);
+  }, [id, template]);
+
+  const misplaced = current !== null && (current.template !== null) !== template;
+  useEffect(() => {
+    if (misplaced && current) {
+      navigate(`${current.template !== null ? TEMPLATES_ROOT : ROOT}/${current.id}`, { replace: true });
+    }
+  }, [misplaced, current, navigate]);
 
   const saved = useCallback(
     (broadcast: Broadcast) => {
       setCurrent(broadcast);
       if (String(broadcast.id) !== id) {
-        navigate(`${ROOT}/${broadcast.id}`, { replace: true });
+        navigate(`${home}/${broadcast.id}`, { replace: true });
       }
     },
-    [id, navigate],
+    [id, home, navigate],
   );
 
   const copied = useCallback(
     (broadcast: Broadcast) => {
-      setCurrent(broadcast);
-      setVersion((v) => v + 1);
+      if (!template) {
+        setCurrent(broadcast);
+        setVersion((v) => v + 1);
+      }
       navigate(`${ROOT}/${broadcast.id}`);
     },
-    [navigate],
+    [navigate, template],
   );
 
-  const title = current ? `Рассылка №${current.id}` : id === 'new' ? 'Новая рассылка' : 'Рассылка';
+  const title = template
+    ? current?.template
+      ? `Шаблон «${current.template}»`
+      : id === 'new'
+        ? 'Новый шаблон'
+        : 'Шаблон'
+    : current
+      ? `Рассылка №${current.id}`
+      : id === 'new'
+        ? 'Новая рассылка'
+        : 'Рассылка';
+  const back = template ? 'Все шаблоны' : 'Все рассылки';
 
   let body;
   if (error) {
@@ -122,18 +146,28 @@ function Detail() {
         ) : null}
       </section>
     );
-  } else if (!options || loading) {
+  } else if (!options || loading || misplaced) {
     body = <p className="muted">Загружаем…</p>;
   } else if (!current || current.status === 'draft') {
-    body = <Composer key={version} options={options} initial={current} onSaved={saved} onDeleted={() => navigate(ROOT)} />;
+    body = (
+      <Composer
+        key={version}
+        options={options}
+        initial={current}
+        template={template}
+        onSaved={saved}
+        onCopy={copied}
+        onDeleted={() => navigate(home)}
+      />
+    );
   } else {
-    body = <Report broadcast={current} onChange={setCurrent} onCopy={copied} />;
+    body = <Report broadcast={current} options={options} onChange={setCurrent} onCopy={copied} />;
   }
 
   if (phone) {
     return (
       <div className="hp bc-phone">
-        <PhoneHeader title={title} back={{ to: ROOT, label: 'Все рассылки' }} />
+        <PhoneHeader title={title} back={{ to: home, label: back }} />
         <BotWarning options={options} />
         {body}
       </div>
@@ -142,9 +176,9 @@ function Detail() {
 
   return (
     <>
-      <Link to={ROOT} className="bc-back hov">
+      <Link to={home} className="bc-back hov">
         <Icon name="chevron-left" size={18} />
-        Все рассылки
+        {back}
       </Link>
       <h1 className="page-title tight">{title}</h1>
       <BotWarning options={options} />

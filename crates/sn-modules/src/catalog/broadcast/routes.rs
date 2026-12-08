@@ -2,8 +2,8 @@ use super::page::{Form, page};
 use super::{
     Audience, AutoReach, Broadcast, BroadcastError, ButtonSpec, Channel, Draft, IMAGE_MAX_BYTES,
     ImageMeta, ListItem, MailView, MediaKind, MediaPart, Options, Reach, ReachQuery, Rule,
-    RuleDraft, RuleItem, TestReport, TestTarget, Unsubscribe, UnsubscribeView, VIDEO_MAX_BYTES,
-    Wanted,
+    RuleDraft, RuleItem, TemplateDraft, TemplateItem, TestReport, TestTarget, Unsubscribe,
+    UnsubscribeView, VIDEO_MAX_BYTES, Wanted,
 };
 use crate::catalog::web::{Admin, WebError};
 use crate::context::{ModuleContext, RateLimit};
@@ -11,7 +11,7 @@ use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -53,6 +53,9 @@ pub fn admin(ctx: ModuleContext) -> Router {
         .route("/broadcasts/{id}/send", post(send))
         .route("/broadcasts/{id}/cancel", post(cancel))
         .route("/broadcasts/{id}/copy", post(copy))
+        .route("/broadcasts/{id}/template", post(template_save))
+        .route("/templates", get(template_list).post(template_create))
+        .route("/templates/{id}", put(template_update))
         .route("/audience", post(audience))
         .route("/test", post(test))
         .route("/letter", post(letter))
@@ -214,6 +217,67 @@ async fn copy(
 ) -> Result<Json<Broadcast>, WebError> {
     admin.require(Permission::Broadcast)?;
     Ok(Json(super::copy(&ctx, id, Some(admin.0.admin_id)).await?))
+}
+
+#[derive(serde::Serialize)]
+struct TemplateList {
+    items: Vec<TemplateItem>,
+}
+
+async fn template_list(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+) -> Result<Json<TemplateList>, WebError> {
+    admin.require(Permission::Broadcast)?;
+    Ok(Json(TemplateList {
+        items: super::templates(&ctx).await?,
+    }))
+}
+
+async fn template_create(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    body: Bytes,
+) -> Result<Json<Broadcast>, WebError> {
+    admin.require(Permission::Broadcast)?;
+    let body: TemplateDraft = parse(&body)?;
+    money_allowed(&admin, &body.draft.audience)?;
+    Ok(Json(
+        super::create_template(&ctx, &body, Some(admin.0.admin_id)).await?,
+    ))
+}
+
+async fn template_update(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Path(id): Path<i64>,
+    body: Bytes,
+) -> Result<Json<Broadcast>, WebError> {
+    admin.require(Permission::Broadcast)?;
+    let body: TemplateDraft = parse(&body)?;
+    money_allowed(&admin, &body.draft.audience)?;
+    Ok(Json(
+        super::update_template(&ctx, id, &body, Some(admin.0.admin_id)).await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct NameBody {
+    #[serde(default)]
+    name: String,
+}
+
+async fn template_save(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Path(id): Path<i64>,
+    body: Bytes,
+) -> Result<Json<Broadcast>, WebError> {
+    admin.require(Permission::Broadcast)?;
+    let body: NameBody = parse(&body)?;
+    Ok(Json(
+        super::save_template(&ctx, id, &body.name, Some(admin.0.admin_id)).await?,
+    ))
 }
 
 #[derive(serde::Serialize)]

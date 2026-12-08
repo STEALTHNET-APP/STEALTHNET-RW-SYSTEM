@@ -27,6 +27,8 @@ import { usePhone } from '../../lib/media';
 import { useSearchParams } from 'react-router';
 import { FilterBar, filterCount } from '../clients/Conditions';
 import { readParams, toAudience, type Conditions } from '../clients/filters';
+import { SavedTemplate, TemplateAsk } from './Template';
+import { cleanName, suggestName } from './templateName';
 import '../form.css';
 
 function fromLink(cond: Conditions): Conditions {
@@ -42,11 +44,13 @@ function nextHour(): Date {
 type Props = {
   options: Options;
   initial: Broadcast | null;
+  template?: boolean;
   onSaved: (broadcast: Broadcast) => void;
+  onCopy: (broadcast: Broadcast) => void;
   onDeleted: () => void;
 };
 
-export function Composer({ options, initial, onSaved, onDeleted }: Props) {
+export function Composer({ options, initial, template = false, onSaved, onCopy, onDeleted }: Props) {
   const { me, can } = useSession();
   const phone = usePhone();
   const [params] = useSearchParams();
@@ -64,6 +68,10 @@ export function Composer({ options, initial, onSaved, onDeleted }: Props) {
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<Note | null>(null);
   const [tried, setTried] = useState(false);
+  const [name, setName] = useState(initial?.template ?? '');
+  const [naming, setNaming] = useState(false);
+  const [kept, setKept] = useState<{ template: Broadcast; key: string } | null>(null);
+  const title = cleanName(name);
 
   const termOk = (cond.ends === null || cond.ends > 0) && (cond.ended === null || cond.ended > 0);
   const audience: Audience | null = legacy ?? (termOk ? toAudience(cond) : null);
@@ -76,7 +84,7 @@ export function Composer({ options, initial, onSaved, onDeleted }: Props) {
     () => ({ channel, subject: subjectValue, text, image_id: image?.id ?? null, buttons: buttons.map(toSpec), audience }),
     [channel, subjectValue, text, image, buttons, audience],
   );
-  const bodyKey = JSON.stringify(body);
+  const bodyKey = JSON.stringify(template ? { ...body, name: title } : body);
   const [savedKey, setSavedKey] = useState(() => (initial ? bodyKey : ''));
   const dirty = bodyKey !== savedKey;
 
@@ -121,10 +129,12 @@ export function Composer({ options, initial, onSaved, onDeleted }: Props) {
   const canSend = contentOk && audience !== null && laterOk && !mailOff && !(when === 'now' && nobody) && busy === null;
 
   const persist = async (): Promise<Broadcast> => {
+    const path = template ? 'templates' : 'broadcasts';
+    const payload = template ? { name: title, ...body } : body;
     const saved =
       id === null
-        ? await api<Broadcast>(`${BASE}/broadcasts`, { method: 'POST', body })
-        : await api<Broadcast>(`${BASE}/broadcasts/${id}`, { method: 'PUT', body });
+        ? await api<Broadcast>(`${BASE}/${path}`, { method: 'POST', body: payload })
+        : await api<Broadcast>(`${BASE}/${path}/${id}`, { method: 'PUT', body: payload });
     const normalized = {
       channel: saved.channel,
       subject: saved.subject,
@@ -135,12 +145,67 @@ export function Composer({ options, initial, onSaved, onDeleted }: Props) {
     };
     setId(saved.id);
     setMessage((current) => ({ ...current, subject: saved.subject ?? '', text: saved.text, buttons: saved.buttons.map(toDraft) }));
-    setSavedKey(JSON.stringify(normalized));
+    if (template) {
+      setName(saved.template ?? title);
+    }
+    setSavedKey(JSON.stringify(template ? { ...normalized, name: saved.template ?? title } : normalized));
     onSaved(saved);
     return saved;
   };
 
+  const ready = (): boolean => {
+    setTried(true);
+    if (template && !title) {
+      setNote({ text: 'Напишите название шаблона', tone: 'bad' });
+      return false;
+    }
+    if (!text.trim()) {
+      setNote({ text: 'Напишите текст сообщения', tone: 'bad' });
+      return false;
+    }
+    if (!audience) {
+      setNote({ text: 'Выберите, кому отправить', tone: 'bad' });
+      return false;
+    }
+    return true;
+  };
+
   const save = async () => {
+    if (!ready()) {
+      return;
+    }
+    setBusy('save');
+    setNote(null);
+    try {
+      await persist();
+      setNote({ text: template ? 'Шаблон сохранён' : 'Черновик сохранён', tone: 'ok' });
+    } catch (err) {
+      setNote({ text: failText(err, template ? 'Шаблон не сохранился' : 'Черновик не сохранился'), tone: 'bad' });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const createFrom = async () => {
+    if (id === null || (dirty && !ready())) {
+      return;
+    }
+    setBusy('create');
+    setNote(null);
+    try {
+      if (dirty) {
+        await persist();
+      }
+      onCopy(await api<Broadcast>(`${BASE}/broadcasts/${id}/copy`, { method: 'POST' }));
+    } catch (err) {
+      setNote({ text: failText(err, 'Рассылка не создалась'), tone: 'bad' });
+      setBusy(null);
+    }
+  };
+
+  const keep = (named: string) => api<Broadcast>(`${BASE}/templates`, { method: 'POST', body: { name: named, ...body } });
+
+  const startNaming = () => {
     setTried(true);
     if (!text.trim()) {
       setNote({ text: 'Напишите текст сообщения', tone: 'bad' });
@@ -150,17 +215,47 @@ export function Composer({ options, initial, onSaved, onDeleted }: Props) {
       setNote({ text: 'Выберите, кому отправить', tone: 'bad' });
       return;
     }
-    setBusy('save');
     setNote(null);
-    try {
-      await persist();
-      setNote({ text: 'Черновик сохранён', tone: 'ok' });
-    } catch (err) {
-      setNote({ text: failText(err, 'Черновик не сохранился'), tone: 'bad' });
-    } finally {
-      setBusy(null);
-    }
+    setKept(null);
+    setConfirm(null);
+    setNaming(true);
   };
+
+  const namingAsk = naming ? (
+    <TemplateAsk
+      limit={limits.template_name}
+      suggest={suggestName(text, hasEmail(channel) ? subjectValue : null, limits.template_name)}
+      save={keep}
+      onCancel={() => setNaming(false)}
+      onSaved={(saved) => {
+        setNaming(false);
+        setKept({ template: saved, key: bodyKey });
+      }}
+    />
+  ) : null;
+
+  const nameRow = template ? (
+    <div className="row">
+      <label className="rl" htmlFor="bc-tpl-name">
+        Название
+      </label>
+      <div className="rc">
+        <input
+          id="bc-tpl-name"
+          className="field"
+          value={name}
+          maxLength={limits.template_name}
+          placeholder="Например: Плановые работы"
+          aria-invalid={tried && !title}
+          onChange={(e) => {
+            setName(e.target.value);
+            setNote(null);
+          }}
+        />
+        {tried && !title ? <span className="err">Напишите название шаблона</span> : <span className="cap">Видно только в панели, клиенты его не увидят</span>}
+      </div>
+    </div>
+  ) : undefined;
 
   const send = async () => {
     setBusy('send');
@@ -190,7 +285,7 @@ export function Composer({ options, initial, onSaved, onDeleted }: Props) {
       onDeleted();
     } catch (err) {
       setConfirm(null);
-      setNote({ text: failText(err, 'Черновик не удалился'), tone: 'bad' });
+      setNote({ text: failText(err, template ? 'Шаблон не удалился' : 'Черновик не удалился'), tone: 'bad' });
       setBusy(null);
     }
   };
@@ -229,6 +324,7 @@ export function Composer({ options, initial, onSaved, onDeleted }: Props) {
           preview={preview}
           placeholder="Например: Подключили новые серверы в Нидерландах — скорость выше, пинг ниже. Обновите подписку в приложении."
           subjectPlaceholder="Например: Новые серверы в Нидерландах"
+          extra={nameRow}
         />
 
         <section className="sec" aria-labelledby="bc-who-h">
@@ -237,7 +333,7 @@ export function Composer({ options, initial, onSaved, onDeleted }: Props) {
               Кому
             </h2>
             <span className="muted">
-              Список получателей соберётся в момент отправки.
+              {template ? 'Условия перейдут в рассылку из шаблона, получатели соберутся в момент её отправки.' : 'Список получателей соберётся в момент отправки.'}
               {channel === 'bot'
                 ? ' Тем, кто остановил бота, сообщение не уходит.'
                 : channel === 'email'
@@ -304,9 +400,61 @@ export function Composer({ options, initial, onSaved, onDeleted }: Props) {
           busy={busy}
           setBusy={setBusy}
           onTried={() => setTried(true)}
-          lead="Отправьте рассылку себе и посмотрите, как она выглядит у клиента."
+          lead={template ? 'Отправьте шаблон себе и посмотрите, как сообщение выглядит у клиента.' : 'Отправьте рассылку себе и посмотрите, как она выглядит у клиента.'}
         />
 
+        {template ? (
+          <section className="sec" aria-labelledby="bc-tpl-h">
+            <div className="sec-head">
+              <h2 id="bc-tpl-h" className="section-title">
+                Шаблон
+              </h2>
+              <span className="muted">
+                Шаблон не отправляется. «Создать рассылку» откроет черновик с этим сообщением и условиями: его можно поправить и отправить, шаблон
+                останется как был.
+              </span>
+            </div>
+            {confirm === 'delete' ? (
+              <div className="bc-ask" role="group" aria-label="Подтверждение удаления">
+                <p>
+                  Удалить шаблон? <span className="muted">Рассылки, созданные из него, останутся. Вернуть шаблон не получится.</span>
+                </p>
+                <div className="bc-ask-btns">
+                  <button type="button" className="btn-bad" onClick={() => void remove()} disabled={busy !== null}>
+                    {busy === 'delete' ? 'Удаляем…' : 'Удалить'}
+                  </button>
+                  <button type="button" className="btn-line hov" onClick={() => setConfirm(null)} disabled={busy !== null}>
+                    Оставить
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="bc-actions">
+                {id !== null ? (
+                  <button type="button" className="btn-main btn" onClick={() => void createFrom()} disabled={busy !== null}>
+                    {busy === 'create' ? 'Создаём…' : dirty ? 'Сохранить и создать рассылку' : 'Создать рассылку'}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className={id === null ? 'btn-main btn' : 'btn-line hov'}
+                  onClick={() => void save()}
+                  disabled={busy !== null || (id !== null && !dirty)}
+                >
+                  {busy === 'save' ? 'Сохраняем…' : 'Сохранить шаблон'}
+                </button>
+                {id !== null ? (
+                  <button type="button" className="bc-link bad" onClick={() => setConfirm('delete')} disabled={busy !== null}>
+                    Удалить шаблон
+                  </button>
+                ) : null}
+                <span role="status" className={note?.tone === 'bad' ? 'bad' : undefined}>
+                  {note?.text ?? (id !== null && dirty ? 'Есть несохранённые изменения' : '')}
+                </span>
+              </div>
+            )}
+          </section>
+        ) : (
         <section className="sec" aria-labelledby="bc-send-h">
           <div className="sec-head">
             <h2 id="bc-send-h" className="section-title">
@@ -381,6 +529,8 @@ export function Composer({ options, initial, onSaved, onDeleted }: Props) {
                 </button>
               </div>
             </div>
+          ) : naming ? (
+            namingAsk
           ) : (
             <div className="bc-actions">
               <button
@@ -399,17 +549,30 @@ export function Composer({ options, initial, onSaved, onDeleted }: Props) {
               <button type="button" className="btn-line hov" onClick={() => void save()} disabled={busy !== null || (id !== null && !dirty)}>
                 {busy === 'save' ? 'Сохраняем…' : 'Сохранить черновик'}
               </button>
+              <button type="button" className="btn-line hov" onClick={startNaming} disabled={busy !== null}>
+                Сохранить как шаблон
+              </button>
               {id !== null ? (
                 <button type="button" className="bc-link bad" onClick={() => setConfirm('delete')} disabled={busy !== null}>
                   Удалить черновик
                 </button>
               ) : null}
               <span role="status" className={note?.tone === 'bad' ? 'bad' : undefined}>
-                {note?.text ?? (when === 'now' && nobody ? 'В этой аудитории некому отправить' : id !== null && dirty ? 'Есть несохранённые изменения' : '')}
+                {note?.text ??
+                  (kept && kept.key === bodyKey ? (
+                    <SavedTemplate template={kept.template} />
+                  ) : when === 'now' && nobody ? (
+                    'В этой аудитории некому отправить'
+                  ) : id !== null && dirty ? (
+                    'Есть несохранённые изменения'
+                  ) : (
+                    ''
+                  ))}
               </span>
             </div>
           )}
         </section>
+        )}
       </div>
       <aside className="bc-side">{preview}</aside>
     </div>
