@@ -399,7 +399,7 @@ async fn при_лимите_категории_бот_продлевает_её
 }
 
 #[tokio::test]
-async fn подписки_одного_тарифа_различаются_по_имени_в_remnawave() {
+async fn список_подписок_в_боте_подписан_номерами_по_порядку_покупки() {
     let Some((db, services, server, ctx)) = setup().await else {
         return;
     };
@@ -413,15 +413,10 @@ async fn подписки_одного_тарифа_различаются_по_
     let third = give(&db, client.id, &premium, 83).await;
     handle_update(&ctx, callback_update(2, 703, "subs")).await;
     let labels = last_labels(&server).await;
-    assert!(
-        labels[0].starts_with("Стандарт · morozov_a_81 · до "),
-        "{labels:?}"
-    );
-    assert!(
-        labels[1].starts_with("Стандарт · morozov_a_82 · до "),
-        "{labels:?}"
-    );
-    assert!(labels[2].starts_with("Премиум · до "), "{labels:?}");
+    assert!(labels[0].starts_with("Стандарт · 1 · до "), "{labels:?}");
+    assert!(labels[1].starts_with("Стандарт · 2 · до "), "{labels:?}");
+    assert!(labels[2].starts_with("Премиум · 3 · до "), "{labels:?}");
+    assert!(labels.iter().all(|l| !l.contains("morozov")), "{labels:?}");
     assert_eq!(
         last_buttons(&server).await[..3],
         [
@@ -433,16 +428,17 @@ async fn подписки_одного_тарифа_различаются_по_
     handle_update(&ctx, callback_update(3, 703, "buy")).await;
     let labels = last_labels(&server).await;
     assert!(
-        labels.iter().any(|l| l.contains("Стандарт · morozov_a_82")),
+        labels.iter().any(|l| l.contains("Стандарт · 2 · до ")),
         "{labels:?}"
     );
+    assert!(labels.iter().all(|l| !l.contains("morozov")), "{labels:?}");
     db.cleanup().await;
 }
 
 #[test]
-fn без_имени_в_remnawave_подписки_одного_тарифа_нумеруются() {
-    let sub = |username: Option<&str>| sn_domain::subscription::Subscription {
-        id: SubscriptionId(1),
+fn подписки_подписаны_номером_покупки_вместо_имени_в_remnawave() {
+    let sub = |id: i64, username: Option<&str>| sn_domain::subscription::Subscription {
+        id: SubscriptionId(id),
         public_id: uuid::Uuid::nil(),
         client_id: ClientId(1),
         tariff_id: None,
@@ -466,10 +462,23 @@ fn без_имени_в_remnawave_подписки_одного_тарифа_н�
         "Стандарт".to_string(),
         "Премиум".to_string(),
     ];
-    let subs = vec![sub(Some("sn_1a2b3c4d-old")), sub(None), sub(Some("anna"))];
+    let subs = vec![
+        sub(3, Some("sn_1a2b3c4d-old")),
+        sub(7, None),
+        sub(9, Some("anna")),
+    ];
+    let held = [3, 5, 7, 9].map(SubscriptionId);
     assert_eq!(
-        crate::handler::distinct_names(&bases, &subs),
-        ["Подписка 1", "Подписка 2", "Премиум"]
+        crate::handler::numbered_names(&bases, &subs, &held),
+        ["Стандарт · 1", "Стандарт · 3", "Премиум · 4"]
+    );
+    assert_eq!(
+        crate::handler::numbered_names(&bases[..2], &subs[..2], &[]),
+        ["Стандарт · 1", "Стандарт · 2"]
+    );
+    assert_eq!(
+        crate::handler::numbered_names(&bases[2..], &subs[2..], &[SubscriptionId(9)]),
+        ["Премиум"]
     );
 }
 

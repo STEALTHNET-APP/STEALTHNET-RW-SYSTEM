@@ -158,7 +158,6 @@ export const CABINET: Record<string, string> = {
   'Оплатить до {time}': 'Pay by {time}',
   'Оплатить': 'Pay',
   'от\u00a0{min} до\u00a0{max}': 'from {min} to {max}',
-  'Подписка {n}': 'Subscription {n}',
   'Истекла {date}': 'Expired {date}',
   'Закончится {date}': 'Ends {date}',
   'Активна до {date}': 'Active until {date}',

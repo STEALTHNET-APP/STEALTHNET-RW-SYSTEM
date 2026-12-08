@@ -256,6 +256,65 @@ async fn код_на_дни_при_оплате_с_несколькими_под
 }
 
 #[tokio::test]
+async fn номер_подписки_в_списках_бота_считается_по_всем_действующим_подпискам() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    let fake = Arc::new(FakeRemnawave::new());
+    services.set_remna(Some(fake.clone()));
+    let tariff = tariff(&db).await;
+    week(&services).await;
+    handle_update(&ctx, text_update(1, 819, "/start")).await;
+    let client = client_of(&services, 819).await.unwrap();
+    let mut tx = db.store.begin().await.unwrap();
+    tx.subscriptions()
+        .create(&sn_store::NewSubscription {
+            client_id: client.id,
+            tariff_id: Some(tariff.id),
+            kind: sn_domain::subscription::SubscriptionKind::Paid,
+            extra_devices: 0,
+            autorenew: sn_domain::subscription::AutoRenewState::default(),
+        })
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let (first, _) = subscription(&db, &fake, client.id, tariff.id, 8191).await;
+    let (second, _) = subscription(&db, &fake, client.id, tariff.id, 8192).await;
+    handle_update(&ctx, callback_update(2, 819, "buy")).await;
+    let labels = last_labels(&server).await;
+    assert_eq!(labels[0], "Продлить Стандарт · 1", "{labels:?}");
+    assert!(
+        labels[1].starts_with("Продлить Стандарт · 2 · до "),
+        "{labels:?}"
+    );
+    assert!(
+        labels[2].starts_with("Продлить Стандарт · 3 · до "),
+        "{labels:?}"
+    );
+    assert!(
+        labels.iter().all(|l| !l.contains("sn_promo_days")),
+        "{labels:?}"
+    );
+    handle_update(&ctx, callback_update(3, 819, &format!("buy:{first}"))).await;
+    to_promo(&ctx, &server, 819, 4, tariff.id).await;
+    handle_update(&ctx, text_update(6, 819, "week7")).await;
+    assert_eq!(last_text(&server).await, "К какой подписке добавить дни?");
+    assert_eq!(
+        last_buttons(&server).await,
+        vec![
+            format!("pcs:{first}"),
+            format!("pcs:{second}"),
+            "sum".to_string()
+        ]
+    );
+    assert_eq!(
+        last_labels(&server).await[..2],
+        ["Стандарт · 2", "Стандарт · 3"]
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn код_на_дни_при_оплате_без_подписки_объясняет_и_возвращает_к_оплате() {
     let Some((db, services, server, ctx)) = setup().await else {
         return;

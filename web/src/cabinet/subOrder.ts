@@ -27,6 +27,10 @@ export function numberOf(id: number, list: Held[]): number {
   return list.filter((v) => v.subscription.id <= id).length;
 }
 
+export function numbered(base: string, id: number, list: Held[]): string {
+  return list.length < 2 ? base : `${base} · ${numberOf(id, list)}`;
+}
+
 export function betterStart(list: Held[], kept: number | string | null): number | null {
   const own = list.find((v) => v.subscription.id === kept);
   const best = list[0];

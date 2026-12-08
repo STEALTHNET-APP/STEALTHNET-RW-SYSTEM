@@ -954,36 +954,43 @@ pub async fn subscription_names(services: &Services, subs: &[Subscription]) -> V
     for sub in subs {
         bases.push(tariff_name(services, sub.tariff_id).await);
     }
-    distinct_names(&bases, subs)
+    let mut held = Vec::new();
+    if let Some(first) = subs.first()
+        && let Ok(mut conn) = services.store().conn().await
+        && let Ok(all) = conn.subscriptions().by_client(first.client_id).await
+    {
+        held.extend(
+            all.into_iter()
+                .filter(|s| s.ended_at.is_none())
+                .map(|s| s.id),
+        );
+    }
+    numbered_names(&bases, subs, &held)
 }
 
-pub fn distinct_names(bases: &[String], subs: &[Subscription]) -> Vec<String> {
+pub fn numbered_names(
+    bases: &[String],
+    subs: &[Subscription],
+    held: &[SubscriptionId],
+) -> Vec<String> {
+    let mut ids: Vec<i64> = held
+        .iter()
+        .chain(subs.iter().map(|s| &s.id))
+        .map(|id| id.0)
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
     bases
         .iter()
         .zip(subs)
-        .enumerate()
-        .map(|(index, (base, sub))| {
-            if bases.iter().filter(|other| *other == base).count() < 2 {
+        .map(|(base, sub)| {
+            if ids.len() < 2 {
                 return base.clone();
             }
-            match sub
-                .remna
-                .as_ref()
-                .map(|remna| remna.username.as_str())
-                .filter(|nick| !nick.is_empty() && !legacy_nick(nick))
-            {
-                Some(nick) => format!("{base} · {nick}"),
-                None => format!("{} {}", lang::pick("Подписка", "Subscription"), index + 1),
-            }
+            let number = ids.iter().filter(|id| **id <= sub.id.0).count();
+            format!("{base} · {number}")
         })
         .collect()
-}
-
-fn legacy_nick(nick: &str) -> bool {
-    nick.strip_prefix("sn_").is_some_and(|rest| {
-        let bytes = rest.as_bytes();
-        bytes.len() > 8 && bytes[8] == b'-' && bytes[..8].iter().all(u8::is_ascii_hexdigit)
-    })
 }
 
 pub fn live(views: Vec<SubscriptionView>) -> Vec<Subscription> {

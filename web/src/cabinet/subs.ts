@@ -2,7 +2,7 @@ import { dateLong } from '../lib/format';
 import { t } from '../lib/i18n';
 import { readStored, writeStored } from '../lib/theme';
 import type { SubscriptionView, Tone } from './model';
-import { betterStart, byTimeLeft, numberOf } from './subOrder';
+import { betterStart, byTimeLeft, numbered } from './subOrder';
 
 export { useShowPressed } from '../lib/scrollRow';
 
@@ -20,18 +20,8 @@ function baseName(view: SubscriptionView): string {
   return view.tariff?.name ?? (view.subscription.kind === 'trial' ? t('Пробный период') : t('Подписка'));
 }
 
-const LEGACY_NAME = /^sn_[0-9a-f]{8}-/i;
-
 export function subName(view: SubscriptionView, list: SubscriptionView[]): string {
-  const base = baseName(view);
-  if (list.filter((v) => baseName(v) === base).length < 2) {
-    return base;
-  }
-  const nick = view.subscription.remna?.username ?? null;
-  if (nick && !LEGACY_NAME.test(nick)) {
-    return `${base} · ${nick}`;
-  }
-  return t('Подписка {n}', { n: numberOf(view.subscription.id, list) });
+  return numbered(baseName(view), view.subscription.id, list);
 }
 
 export function subState(view: SubscriptionView, blocked: boolean): { text: string; tone: Tone } {
