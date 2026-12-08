@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router';
 import { ApiError } from '../../lib/api';
-import { dateLong, groupDigits, money } from '../../lib/format';
+import { count, dateLong, groupDigits, money } from '../../lib/format';
 import { Icon } from '../../lib/icons';
 import { usePhone } from '../../lib/media';
 import { QrCode } from '../../lib/qr';
@@ -17,6 +17,7 @@ import { NoAccess } from '../promo/Promo';
 import { useSession } from '../session';
 import { ageDays, ageText, early, funnel, payback, paybackText, type StepKey } from './funnel';
 import {
+  archive,
   dates,
   draftOf,
   draftOfStat,
@@ -27,7 +28,8 @@ import {
   loadStep,
   param,
   PERIODS,
-  remove,
+  purge,
+  restore,
   save,
   storedPeriod,
   tag,
@@ -417,10 +419,35 @@ function Builder({
   );
 }
 
-function LinkDetail({ row, data, ctx, onEdit, onRemoved }: { row: LinkRow; data: Data; ctx: Ctx; onEdit: () => void; onRemoved: () => void }) {
+function LinkDetail({
+  row,
+  data,
+  ctx,
+  onEdit,
+  onMoved,
+  onPurged,
+}: {
+  row: LinkRow;
+  data: Data;
+  ctx: Ctx;
+  onEdit: () => void;
+  onMoved: (archived: boolean) => void;
+  onPurged: () => void;
+}) {
   const navigate = useNavigate();
   const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const l = row.link;
+  const archived = Boolean(l.archived_at);
+  const move = (run: (id: number) => Promise<void>, to: boolean) => {
+    setBusy(true);
+    setError(null);
+    run(l.id)
+      .then(() => onMoved(to))
+      .catch((err: unknown) => setError(err instanceof ApiError ? err.message : 'Не получилось'))
+      .finally(() => setBusy(false));
+  };
   const built = links(data.page, draftOf(l));
   const clicks = clickLine(row.stats);
   const all = data.page?.all ?? false;
@@ -432,26 +459,42 @@ function LinkDetail({ row, data, ctx, onEdit, onRemoved }: { row: LinkRow; data:
           <h2 className="ax-h2">{l.title}</h2>
           <span className="ax-sub">
             <span className="mono">{tags([l.source, l.medium, l.campaign, l.content, l.term])}</span> · создана {dateLong(l.created_at)}
+            {archived ? ` · в архиве с ${dateLong(l.archived_at)}` : ''}
           </span>
         </div>
-        {ctx.scoped ? null : (
+        {ctx.scoped ? null : archived ? (
+          <div className="ut-head-btns">
+            <button type="button" className="b36 hov" disabled={busy} onClick={() => move(restore, false)}>
+              Вернуть
+            </button>
+            <button type="button" className="b36 hov" disabled={busy} onClick={() => setAsking(true)}>
+              Удалить совсем
+            </button>
+          </div>
+        ) : (
           <div className="ut-head-btns">
             <button type="button" className="b36 hov" onClick={onEdit}>
               Изменить
             </button>
-            <button type="button" className="b36 hov" onClick={() => setAsking(true)}>
-              Удалить
+            <button type="button" className="b36 hov" disabled={busy} onClick={() => move(archive, true)}>
+              В архив
             </button>
           </div>
         )}
       </div>
+      {error ? (
+        <p className="ut-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {archived ? <p className="ut-say">{'Ссылка в архиве. Она по-прежнему работает: пришедшие по ней считаются здесь, а не в «Не\u00a0заведены».'}</p> : null}
       <LinksBox built={built} title={l.title} phone={ctx.phone} />
       <div className="ut-period">
         <h3 className="ax-h3">{periodTitle(data, sinceOf(row.stats, l))}</h3>
         <Funnel s={row.stats} trials={data.page?.trials ?? true} all={all} since={sinceOf(row.stats, l)} ctx={ctx} onOpen={onOpen} />
         {clicks ? <p className="ut-say">{clicks}</p> : null}
       </div>
-      {row.link.budget || (ctx.seesMoney && !ctx.scoped) ? (
+      {row.link.budget || (ctx.seesMoney && !ctx.scoped && !archived) ? (
         <div className="ut-period">
           <BudgetFacts row={row} ctx={ctx} onEdit={onEdit} />
         </div>
@@ -470,14 +513,14 @@ function LinkDetail({ row, data, ctx, onEdit, onRemoved }: { row: LinkRow; data:
       </p>
       {asking ? (
         <ConfirmDialog
-          title="Удалить ссылку"
-          text="Ссылка пропадёт из списка. Клиенты, которые уже пришли по ней, сохранят метку: их цифры останутся в аналитике, а метка появится в разделе «Не заведены» — её можно будет сохранить снова."
-          confirm="Удалить ссылку"
+          title="Удалить ссылку совсем"
+          text="Ссылка пропадёт из панели, вернуть её будет нельзя. Клиенты, которые уже пришли по ней, сохранят метку: их цифры останутся в аналитике, а метка появится в разделе «Не заведены» — её можно будет сохранить снова."
+          confirm="Удалить совсем"
           onClose={() => setAsking(false)}
           run={async () => {
-            await remove(l.id);
+            await purge(l.id);
             setAsking(false);
-            onRemoved();
+            onPurged();
           }}
         />
       ) : null}
@@ -516,7 +559,8 @@ function csv(data: Data, currency: Currency) {
     return;
   }
   const amount = (minor: number) => (currency === 'RUB' ? String(Math.round(minor / 100)) : (minor / 100).toFixed(2).replace('.', ','));
-  const sums = [...page.links.map((r) => r.stats), ...page.stray].some((s) => s.revenue !== undefined);
+  const old = page.archived ?? [];
+  const sums = [...page.links.map((r) => r.stats), ...old.map((r) => r.stats), ...page.stray].some((s) => s.revenue !== undefined);
   const now = Date.now();
   const share = (part: number) => (s: Stat) => (s.registrations ? percentText((part / s.registrations) * 100) : '');
   const budgetCells = (r: LinkRow | null) => {
@@ -578,6 +622,7 @@ function csv(data: Data, currency: Currency) {
       'Оценка',
     ],
     ...page.links.map((r) => row(r.link.title, r.stats, sinceOf(r.stats, r.link), r)),
+    ...old.map((r) => row(`${r.link.title} (в архиве)`, r.stats, sinceOf(r.stats, r.link), r)),
     ...page.stray.map((s) => row('не заведена', s, s.since, null)),
   ]);
 }
@@ -595,6 +640,7 @@ export function Utm() {
   const [mode, setMode] = useState<Mode>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [opened, setOpened] = useState<Opened>(null);
+  const [archiveOpen, setArchiveOpen] = useState(false);
   const ctx: Ctx = {
     period,
     currency,
@@ -605,6 +651,7 @@ export function Utm() {
     open: setOpened,
   };
   const page = data.page;
+  const archived = page?.archived ?? [];
   const ordered = [...(page?.links ?? [])].sort(
     (a, b) => b.stats.registrations - a.stats.registrations || b.link.created_at.localeCompare(a.link.created_at),
   );
@@ -633,7 +680,7 @@ export function Utm() {
     setDraft(d);
     setMode({ kind: 'new', draft: d, id });
   };
-  const selectedLink = mode?.kind === 'link' ? page?.links.find((r) => r.link.id === mode.id) : undefined;
+  const selectedLink = mode?.kind === 'link' ? [...(page?.links ?? []), ...archived].find((r) => r.link.id === mode.id) : undefined;
   const selectedStray = mode?.kind === 'stray' ? page?.stray[mode.index] : undefined;
   const drawer = opened ? (
     <ListDrawer
@@ -664,11 +711,18 @@ export function Utm() {
     if (selectedLink) {
       return (
         <LinkDetail
+          key={selectedLink.link.id}
           row={selectedLink}
           data={data}
           ctx={ctx}
           onEdit={() => startNew(draftOf(selectedLink.link), selectedLink.link.id)}
-          onRemoved={() => {
+          onMoved={(toArchive) => {
+            if (toArchive) {
+              setArchiveOpen(true);
+            }
+            data.reload();
+          }}
+          onPurged={() => {
             setMode(null);
             data.reload();
           }}
@@ -681,13 +735,56 @@ export function Utm() {
     return phone ? null : (
       <div className="ax-detail">
         <p className="muted">
-          {page?.links.length ? 'Выберите ссылку слева.' : ctx.scoped ? 'Открытых для вас ссылок пока нет.' : 'Ссылок ещё нет. Сделайте первую — кнопка «Новая ссылка» справа вверху.'}
+          {page?.links.length || archived.length ? 'Выберите ссылку слева.' : ctx.scoped ? 'Открытых для вас ссылок пока нет.' : 'Ссылок ещё нет. Сделайте первую — кнопка «Новая ссылка» справа вверху.'}
         </p>
       </div>
     );
   };
   const now = Date.now();
   const tagLine = (base: string, since: string | null) => (early(ageDays(since, now)) ? `${base} · рано судить` : base);
+  const archivedRegs = archived.reduce((a, r) => a + r.stats.registrations, 0);
+  const archivedCount = count(archived.length, 'ссылка', 'ссылки', 'ссылок');
+  const oldRow = (r: LinkRow) =>
+    phone ? (
+      <button key={r.link.id} type="button" className="axp-row" onClick={() => setMode({ kind: 'link', id: r.link.id })}>
+        <span className="ut-ptext">
+          <span className="axp-name">{r.link.title}</span>
+          <span className="ut-tags">{tags([r.link.source, r.link.medium, r.link.campaign])}</span>
+        </span>
+        <span className="axp-right">
+          <span className="axp-val num">{chain(r.stats)}</span>
+          <span className="axp-chg">оплатили {percent(r.stats.paid, r.stats.registrations)}</span>
+        </span>
+        <Icon name="chevron-right" size={16} stroke={2.2} className="chev" />
+      </button>
+    ) : (
+      <button key={r.link.id} type="button" className={`ut-row ut-old${selectedLink?.link.id === r.link.id ? ' on' : ''}`} onClick={() => setMode({ kind: 'link', id: r.link.id })}>
+        <span className="ut-title">{r.link.title}</span>
+        <span className="ut-num num">{chain(r.stats)}</span>
+        <span className="ut-tags">{tags([r.link.source, r.link.medium, r.link.campaign])}</span>
+        <span className="ut-sub num">оплатили {percent(r.stats.paid, r.stats.registrations)}</span>
+      </button>
+    );
+  const archiveBlock = !archived.length ? null : phone ? (
+      <section className="hp-group">
+        <button type="button" className="ut-parch" aria-expanded={archiveOpen} onClick={() => setArchiveOpen(!archiveOpen)}>
+          <span>{`Архив · ${archivedCount}`}</span>
+          <Icon name="chevron-down" size={16} stroke={2.2} />
+        </button>
+        {archiveOpen ? <div className="hp-card hp-list">{archived.map(oldRow)}</div> : null}
+      </section>
+    ) : (
+      <div className="ut-group">
+        <button type="button" className="ax-cap ut-cap ut-arch" aria-expanded={archiveOpen} onClick={() => setArchiveOpen(!archiveOpen)}>
+          <span className="ut-arch-name">
+            <Icon name={archiveOpen ? 'chevron-down' : 'chevron-right'} size={14} stroke={2.4} />
+            {`Архив · ${archivedCount}`}
+          </span>
+          <span className="num">{groupDigits(archivedRegs)}</span>
+        </button>
+        {archiveOpen ? archived.map(oldRow) : null}
+      </div>
+    );
   const list = (
     <>
       {sources.map((src) => {
@@ -729,6 +826,7 @@ export function Utm() {
           </div>
         );
       })}
+      {archiveBlock}
       {page?.stray.length ? (
         phone ? (
           <section className="hp-group">
@@ -826,7 +924,7 @@ export function Utm() {
         </div>
         {notice ? <p className="anp-note">{notice}</p> : <p className="anp-note">{`Справа: пришли → подключились → оплатили ${arrivedNote}, ниже — доля оплативших от пришедших.`}</p>}
         {list}
-        {!page?.links.length && !page?.stray.length && !data.loading ? <p className="anp-note">Ссылок ещё нет.</p> : null}
+        {!page?.links.length && !page?.stray.length && !archived.length && !data.loading ? <p className="anp-note">Ссылок ещё нет.</p> : null}
       </div>
     );
   }

@@ -73,6 +73,7 @@ pub struct UtmLinkBrief {
     pub source: String,
     pub medium: Option<String>,
     pub campaign: Option<String>,
+    pub archived: bool,
 }
 
 pub fn temporary_password() -> String {
@@ -258,8 +259,8 @@ impl<'a> AdminsOps<'a> {
     pub async fn utm_links(&self) -> ServiceResult<Vec<UtmLinkBrief>> {
         let mut conn = self.services.store().conn().await?;
         Ok(sqlx::query_as(
-            "SELECT id, title, source, medium, campaign FROM utm_links \
-             WHERE archived_at IS NULL ORDER BY id DESC",
+            "SELECT id, title, source, medium, campaign, archived_at IS NOT NULL AS archived \
+             FROM utm_links ORDER BY archived_at DESC NULLS FIRST, id DESC",
         )
         .fetch_all(conn.conn())
         .await?)

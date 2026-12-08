@@ -1,6 +1,6 @@
 import type { Permission } from '../../lib/types';
 
-export type UtmLinkBrief = { id: number; title: string; source: string; medium: string | null; campaign: string | null };
+export type UtmLinkBrief = { id: number; title: string; source: string; medium: string | null; campaign: string | null; archived?: boolean };
 
 export type Access = { permissions: Permission[]; utm_links: number[] | null; utm_sums: boolean };
 
@@ -165,6 +165,7 @@ export function AccessEditor({ value, onChange, links, disabled, idPrefix }: Edi
                         <input type="checkbox" checked={(value.utm_links ?? []).includes(link.id)} onChange={() => pick(link.id)} disabled={disabled} />
                         <span>
                           {link.title} <span className="muted mono">{tagsOf(link)}</span>
+                          {link.archived ? <span className="muted"> · в архиве</span> : null}
                         </span>
                       </label>
                     ))}

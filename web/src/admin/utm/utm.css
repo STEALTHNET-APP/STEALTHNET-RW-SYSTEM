@@ -87,6 +87,55 @@
   font-size: 12.5px;
 }
 
+.ut-arch {
+  display: flex;
+  align-items: center;
+  margin-top: 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ut-arch:hover {
+  color: var(--ink-2);
+}
+
+.ut-arch-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ut-old .ut-title {
+  color: var(--ink-2);
+}
+
+.ut-parch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 16px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ut-parch[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
 .ut-head-btns {
   display: flex;
   flex: none;

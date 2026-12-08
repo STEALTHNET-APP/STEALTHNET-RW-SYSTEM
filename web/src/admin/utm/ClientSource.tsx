@@ -6,7 +6,7 @@ import './utm.css';
 
 type ClientUtm = {
   utm: { source: string | null; medium: string | null; campaign: string | null; content: string | null; term: string | null };
-  link?: { id: number; title: string };
+  link?: { id: number; title: string; archived?: boolean };
 };
 
 const WHERE: Record<string, string> = {
@@ -49,7 +49,12 @@ export function UtmValue({ found }: { found: ClientUtm }) {
   const tags = [u.source, u.medium, u.campaign, u.content, u.term].filter(Boolean).join(' · ');
   return (
     <span className="ut-cc">
-      {found.link ? <Link to="/admin/m/utm">{found.link.title}</Link> : null}
+      {found.link ? (
+        <span>
+          <Link to="/admin/m/utm">{found.link.title}</Link>
+          {found.link.archived ? <span className="muted"> · в архиве</span> : null}
+        </span>
+      ) : null}
       <span className="mono">{tags}</span>
     </span>
   );

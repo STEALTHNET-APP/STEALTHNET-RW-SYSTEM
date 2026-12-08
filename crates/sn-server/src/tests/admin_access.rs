@@ -523,6 +523,25 @@ async fn выборочный_доступ_проверяется_пишется
         .collect();
     assert_eq!(ids, [second, first]);
     assert_eq!(list[0]["title"], "Весна");
+    assert_eq!(list[0]["archived"], false, "{list}");
+    let (status, moved) = h
+        .write(
+            Method::POST,
+            &format!("/api/admin/m/utm/links/{second}/archive"),
+            &owner,
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    let (status, list) = h.get("/api/admin/admins/utm-links", &owner).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let rows: Vec<(i64, bool)> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| (l["id"].as_i64().unwrap(), l["archived"].as_bool().unwrap()))
+        .collect();
+    assert_eq!(rows, [(first, false), (second, true)]);
 }
 
 #[tokio::test]

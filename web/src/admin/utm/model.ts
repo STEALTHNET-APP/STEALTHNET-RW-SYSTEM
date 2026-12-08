@@ -31,6 +31,7 @@ export type Link = {
   content: string | null;
   term: string | null;
   created_at: string;
+  archived_at?: string;
   budget?: Money;
 };
 
@@ -45,6 +46,7 @@ export type LinksPage = {
   preparing: boolean;
   trials: boolean;
   links: LinkRow[];
+  archived?: LinkRow[];
   stray: Stat[];
 };
 
@@ -296,8 +298,16 @@ export async function save(draft: Draft, id: number | null, budget?: number | nu
     : api<Link>(`/api/admin/m/utm/links/${id}`, { method: 'PUT', body });
 }
 
-export async function remove(id: number): Promise<void> {
-  await api(`/api/admin/m/utm/links/${id}`, { method: 'DELETE' });
+export async function archive(id: number): Promise<void> {
+  await api(`/api/admin/m/utm/links/${id}/archive`, { method: 'POST' });
+}
+
+export async function restore(id: number): Promise<void> {
+  await api(`/api/admin/m/utm/links/${id}/restore`, { method: 'POST' });
+}
+
+export async function purge(id: number): Promise<void> {
+  await api(`/api/admin/m/utm/links/${id}/purge`, { method: 'POST' });
 }
 
 export function stepQuery(step: StepKey, s: Pick<Stat, 'source_key' | 'medium' | 'campaign'>, period: Period, page: number): string {

@@ -31,6 +31,8 @@ pub struct UtmLink {
     pub term: Option<String>,
     pub created_at: DateTime<Utc>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub budget: Option<Money>,
 }
 
@@ -44,6 +46,7 @@ struct Record {
     content: Option<String>,
     term: Option<String>,
     created_at: DateTime<Utc>,
+    archived_at: Option<DateTime<Utc>>,
     budget_minor: Option<i64>,
     budget_currency: Option<String>,
 }
@@ -65,13 +68,14 @@ impl From<Record> for UtmLink {
             content: r.content,
             term: r.term,
             created_at: r.created_at,
+            archived_at: r.archived_at,
             budget,
         }
     }
 }
 
-const COLUMNS: &str =
-    "id, title, source, medium, campaign, content, term, created_at, budget_minor, budget_currency";
+const COLUMNS: &str = "id, title, source, medium, campaign, content, term, created_at, archived_at, \
+                       budget_minor, budget_currency";
 
 impl UtmLink {
     pub fn utm(&self) -> Utm {
@@ -111,6 +115,7 @@ pub struct LinksPage {
     pub preparing: bool,
     pub trials: bool,
     pub links: Vec<LinkRow>,
+    pub archived: Vec<LinkRow>,
     pub stray: Vec<SourceStat>,
 }
 
@@ -212,27 +217,50 @@ pub fn check(input: &LinkInput) -> Result<(String, Utm), WebError> {
 
 pub async fn list(db: &mut impl Db) -> StoreResult<Vec<UtmLink>> {
     let found: Vec<Record> = sqlx::query_as(&format!(
-        "SELECT {COLUMNS} FROM utm_links WHERE archived_at IS NULL ORDER BY id DESC"
+        "SELECT {COLUMNS} FROM utm_links ORDER BY archived_at DESC NULLS FIRST, id DESC"
     ))
     .fetch_all(db.conn())
     .await?;
     Ok(found.into_iter().map(UtmLink::from).collect())
 }
 
-pub async fn by_tags(db: &mut impl Db, utm: &Utm) -> StoreResult<Option<UtmLink>> {
+async fn one(db: &mut impl Db, id: i64) -> StoreResult<Option<UtmLink>> {
+    let found: Option<Record> =
+        sqlx::query_as(&format!("SELECT {COLUMNS} FROM utm_links WHERE id = $1"))
+            .bind(id)
+            .fetch_optional(db.conn())
+            .await?;
+    Ok(found.map(UtmLink::from))
+}
+
+async fn find_by_tags(
+    db: &mut impl Db,
+    utm: &Utm,
+    with_archived: bool,
+) -> StoreResult<Option<UtmLink>> {
     let found: Option<Record> = sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM utm_links \
-         WHERE archived_at IS NULL AND source = $1 AND COALESCE(medium, '') = $2 AND COALESCE(campaign, '') = $3 \
-         ORDER BY (COALESCE(content, '') = $4 AND COALESCE(term, '') = $5) DESC, id DESC LIMIT 1"
+         WHERE (archived_at IS NULL OR $6) AND source = $1 AND COALESCE(medium, '') = $2 AND COALESCE(campaign, '') = $3 \
+         ORDER BY archived_at IS NULL DESC, (COALESCE(content, '') = $4 AND COALESCE(term, '') = $5) DESC, \
+                  archived_at DESC, id DESC LIMIT 1"
     ))
     .bind(utm.source.clone().unwrap_or_default())
     .bind(utm.medium.clone().unwrap_or_default())
     .bind(utm.campaign.clone().unwrap_or_default())
     .bind(utm.content.clone().unwrap_or_default())
     .bind(utm.term.clone().unwrap_or_default())
+    .bind(with_archived)
     .fetch_optional(db.conn())
     .await?;
     Ok(found.map(UtmLink::from))
+}
+
+pub async fn by_tags(db: &mut impl Db, utm: &Utm) -> StoreResult<Option<UtmLink>> {
+    find_by_tags(db, utm, false).await
+}
+
+pub async fn by_tags_with_archived(db: &mut impl Db, utm: &Utm) -> StoreResult<Option<UtmLink>> {
+    find_by_tags(db, utm, true).await
 }
 
 fn clean_text(value: &str) -> Option<String> {
@@ -338,6 +366,7 @@ pub async fn page_for(
         .collect();
     if !ready {
         analytics::build_in_background(ctx.store.clone(), currency);
+        let (links, archived) = split(rows);
         return Ok(LinksPage {
             from,
             to,
@@ -346,7 +375,8 @@ pub async fn page_for(
             site,
             preparing: true,
             trials: trial_on,
-            links: rows,
+            links,
+            archived,
             stray: Vec::new(),
         });
     }
@@ -388,6 +418,7 @@ pub async fn page_for(
     }
     let trials =
         trial_on || rows.iter().any(|r| r.stats.trials > 0) || stray.iter().any(|s| s.trials > 0);
+    let (links, archived) = split(rows);
     Ok(LinksPage {
         from,
         to,
@@ -396,9 +427,14 @@ pub async fn page_for(
         site,
         preparing: false,
         trials,
-        links: rows,
+        links,
+        archived,
         stray,
     })
+}
+
+fn split(rows: Vec<LinkRow>) -> (Vec<LinkRow>, Vec<LinkRow>) {
+    rows.into_iter().partition(|r| r.link.archived_at.is_none())
 }
 
 pub const MONEY_FIELDS: [&str; 2] = ["revenue", "revenue_all"];
@@ -416,11 +452,13 @@ pub async fn links_route(
     let sums = admin.sees_utm_sums();
     let mut value = json_value(&page_for(&ctx, &q, now, sums, admin.utm_links()).await?)?;
     if !sums {
-        if let Some(links) = value.get_mut("links").and_then(|l| l.as_array_mut()) {
-            for link in links {
-                drop_fields(link.get_mut("stats"), &MONEY_FIELDS);
-                drop_fields(Some(link), &["launch"]);
-                drop_fields(link.get_mut("link"), &["budget"]);
+        for key in ["links", "archived"] {
+            if let Some(links) = value.get_mut(key).and_then(|l| l.as_array_mut()) {
+                for link in links {
+                    drop_fields(link.get_mut("stats"), &MONEY_FIELDS);
+                    drop_fields(Some(link), &["launch"]);
+                    drop_fields(link.get_mut("link"), &["budget"]);
+                }
             }
         }
         drop_fields(value.get_mut("stray"), &MONEY_FIELDS);
@@ -545,5 +583,82 @@ pub async fn archive_route(
     .map_err(sn_store::StoreError::from)?;
     Ok(Json(
         serde_json::json!({ "archived": done.rows_affected() > 0 }),
+    ))
+}
+
+fn not_found() -> WebError {
+    WebError::new(
+        axum::http::StatusCode::NOT_FOUND,
+        "utm.not_found",
+        "Ссылки нет",
+    )
+}
+
+pub async fn restore_route(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Path(id): Path<i64>,
+) -> Result<Json<serde_json::Value>, WebError> {
+    admin.require(Permission::Utm)?;
+    admin.require_all_utm_links()?;
+    let mut conn = ctx.store.conn().await?;
+    let link = one(&mut conn, id).await?.ok_or_else(not_found)?;
+    if link.archived_at.is_none() {
+        return Ok(Json(serde_json::json!({ "restored": false })));
+    }
+    if let Some(other) = by_tags(&mut conn, &link.utm()).await?
+        && other.content == link.content
+        && other.term == link.term
+    {
+        return Err(bad(
+            "utm.exists",
+            &format!(
+                "Ссылка с такими метками уже есть: «{}». Уберите её в архив или измените метки, потом верните эту",
+                other.title
+            ),
+        ));
+    }
+    let done = sqlx::query(
+        "UPDATE utm_links SET archived_at = NULL WHERE id = $1 AND archived_at IS NOT NULL",
+    )
+    .bind(id)
+    .execute(conn.conn())
+    .await
+    .map_err(sn_store::StoreError::from)?;
+    Ok(Json(
+        serde_json::json!({ "restored": done.rows_affected() > 0 }),
+    ))
+}
+
+pub async fn purge_route(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Path(id): Path<i64>,
+) -> Result<Json<serde_json::Value>, WebError> {
+    admin.require(Permission::Utm)?;
+    admin.require_all_utm_links()?;
+    let mut tx = ctx.store.begin().await?;
+    let link = one(&mut tx, id).await?.ok_or_else(not_found)?;
+    if link.archived_at.is_none() {
+        return Err(bad(
+            "utm.active",
+            "Удалить совсем можно только ссылку из архива",
+        ));
+    }
+    let done = sqlx::query("DELETE FROM utm_links WHERE id = $1 AND archived_at IS NOT NULL")
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .map_err(sn_store::StoreError::from)?;
+    sqlx::query(
+        "UPDATE admins SET utm_links = array_remove(utm_links, $1) WHERE $1 = ANY (utm_links)",
+    )
+    .bind(id)
+    .execute(tx.conn())
+    .await
+    .map_err(sn_store::StoreError::from)?;
+    tx.commit().await?;
+    Ok(Json(
+        serde_json::json!({ "deleted": done.rows_affected() > 0 }),
     ))
 }

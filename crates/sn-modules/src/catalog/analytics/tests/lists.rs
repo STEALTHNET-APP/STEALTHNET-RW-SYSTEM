@@ -314,7 +314,40 @@ async fn ссылки_меток_проверяются_и_получают_ци
         .await
         .unwrap();
     assert!(after.links.is_empty());
-    let vk = after
+    assert_eq!(after.archived.len(), 1);
+    assert!(after.archived[0].link.archived_at.is_some());
+    let old = &after.archived[0].stats;
+    assert_eq!((old.registrations, old.paid, old.revenue), (1, 1, 15_000));
+    assert!(!after.stray.iter().any(|s| s.source_key == "vk"));
+    {
+        let mut conn = db.store.conn().await.unwrap();
+        sqlx::query(
+            "INSERT INTO utm_links (title, source, campaign) VALUES ('Игры снова', 'vk', 'games')",
+        )
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    }
+    let twin = crate::catalog::utm::links::page(&ctx, &q, now(), true)
+        .await
+        .unwrap();
+    assert_eq!(twin.links.len(), 1);
+    assert_eq!(twin.links[0].link.title, "Игры снова");
+    assert_eq!(twin.links[0].stats.registrations, 1);
+    assert_eq!(twin.archived.len(), 1);
+    assert_eq!(twin.archived[0].stats.registrations, 0);
+    {
+        let mut conn = db.store.conn().await.unwrap();
+        sqlx::query("DELETE FROM utm_links WHERE source = 'vk'")
+            .execute(conn.conn())
+            .await
+            .unwrap();
+    }
+    let gone = crate::catalog::utm::links::page(&ctx, &q, now(), true)
+        .await
+        .unwrap();
+    assert!(gone.links.is_empty() && gone.archived.is_empty());
+    let vk = gone
         .stray
         .iter()
         .find(|s| s.source_key == "vk" && s.campaign == "games")

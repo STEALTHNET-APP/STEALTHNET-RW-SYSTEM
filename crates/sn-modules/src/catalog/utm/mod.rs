@@ -54,6 +54,7 @@ pub struct UtmRow {
 pub struct LinkRef {
     pub id: i64,
     pub title: String,
+    pub archived: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -235,12 +236,13 @@ async fn client_route(
     let mut conn = ctx.store.conn().await?;
     let mut found = for_client(&mut conn, client_id).await?;
     if let Some(f) = found.as_mut()
-        && let Some(link) = links::by_tags(&mut conn, &f.utm).await?
+        && let Some(link) = links::by_tags_with_archived(&mut conn, &f.utm).await?
         && admin.utm_links().is_none_or(|ids| ids.contains(&link.id))
     {
         f.link = Some(LinkRef {
             id: link.id,
             title: link.title,
+            archived: link.archived_at.is_some(),
         });
     }
     Ok(Json(found))
@@ -269,6 +271,11 @@ impl Module for UtmModule {
                     "/links/{id}/archive",
                     axum::routing::post(links::archive_route),
                 )
+                .route(
+                    "/links/{id}/restore",
+                    axum::routing::post(links::restore_route),
+                )
+                .route("/links/{id}/purge", axum::routing::post(links::purge_route))
                 .with_state(ctx),
         )
     }
@@ -1067,6 +1074,320 @@ mod tests {
         )
         .await;
         assert_eq!(list["items"][0]["amount"], 699, "{list}");
+        db.cleanup().await;
+    }
+
+    #[tokio::test]
+    async fn ссылка_в_архиве_считает_клиентов_возвращается_и_удаляется_совсем() {
+        use axum::http::StatusCode;
+        use serde_json::json;
+        let Some(db) = test_store().await else {
+            return;
+        };
+        let core = TestCore::new(&db.store);
+        let ctx = context(&db.store, &core, Currency::Usd);
+        let intent = PurchaseIntent::Subscription {
+            tariff_id: TariffId(1),
+            period_id: PeriodId(1),
+            extra_devices: 0,
+            target: None,
+        };
+        let mut clients = Vec::new();
+        for (start, paid) in [
+            ("s_tiktok__k_winter", 699),
+            ("s_vk__k_spring", 500),
+            ("s_forum__k_free", 300),
+        ] {
+            let id = client(&db.store).await;
+            UtmModule
+                .on_event(
+                    &ctx,
+                    &DomainEvent::ClientRegistered {
+                        client_id: id,
+                        source: RegistrationSource::Bot,
+                        start_param: Some(start.into()),
+                    },
+                )
+                .await
+                .unwrap();
+            let bought = order(&db.store, id, OrderKind::New, intent.clone(), empty_quote()).await;
+            paid_payment(
+                &db.store,
+                bought.id,
+                id,
+                "cryptopay",
+                Amount::new(paid, PayCurrency::Usd),
+            )
+            .await;
+            clients.push(id);
+        }
+        let registry = std::sync::Arc::new(
+            crate::registry::ModuleRegistry::new(vec![std::sync::Arc::new(UtmModule)]).unwrap(),
+        );
+        let router = registry.admin_router(ctx.clone());
+        let admin = {
+            let mut conn = db.store.conn().await.unwrap();
+            conn.admins()
+                .create(&sn_store::NewAdmin {
+                    email: "archive@example.com".into(),
+                    password_hash: "x".into(),
+                    role: sn_domain::access::AdminRole::Custom,
+                    must_change_password: false,
+                })
+                .await
+                .unwrap()
+                .id
+        };
+        let money = marketer(admin, None, &[Permission::Money, Permission::ClientsRead]);
+        let mut ids = Vec::new();
+        for (title, source, campaign, budget) in [
+            ("Зима", "tiktok", "winter", 100_000),
+            ("Весна", "vk", "spring", 40_000),
+        ] {
+            let (status, made) = send(
+                &router,
+                write(
+                    "POST",
+                    "/utm/links",
+                    &money,
+                    json!({ "title": title, "source": source, "campaign": campaign, "budget": budget }),
+                ),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{made}");
+            ids.push(made["id"].as_i64().unwrap());
+        }
+        {
+            let mut conn = db.store.conn().await.unwrap();
+            sqlx::query("UPDATE admins SET utm_links = $2 WHERE id = $1")
+                .bind(admin.0)
+                .bind(vec![ids[0], ids[1]])
+                .execute(conn.conn())
+                .await
+                .unwrap();
+        }
+        crate::catalog::analytics::spans::refresh(&db.store, Currency::Usd, None)
+            .await
+            .unwrap();
+        let winter = format!("/utm/links/{}", ids[0]);
+        let spring = format!("/utm/links/{}", ids[1]);
+        let (status, moved) = send(
+            &router,
+            write("POST", &format!("{winter}/archive"), &money, json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{moved}");
+        assert_eq!(moved, json!({ "archived": true }));
+        let page = call(&router, get("/utm/links", &money)).await;
+        assert_eq!(page["links"].as_array().unwrap().len(), 1, "{page}");
+        assert_eq!(page["links"][0]["link"]["id"], ids[1], "{page}");
+        let old = &page["archived"][0];
+        assert_eq!(page["archived"].as_array().unwrap().len(), 1, "{page}");
+        assert_eq!(old["link"]["id"], ids[0], "{page}");
+        assert!(old["link"]["archived_at"].is_string(), "{page}");
+        assert_eq!(old["stats"]["registrations"], 1, "{page}");
+        assert_eq!(old["stats"]["revenue"], 699, "{page}");
+        assert_eq!(old["launch"]["revenue_all"], 699, "{page}");
+        assert_eq!(old["link"]["budget"]["minor"], 100_000, "{page}");
+        let stray: Vec<&str> = page["stray"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["source_key"].as_str().unwrap())
+            .collect();
+        assert_eq!(stray, ["forum"], "{page}");
+        assert!(
+            page["links"][0]["link"].get("archived_at").is_none(),
+            "{page}"
+        );
+        let scoped = |sums: bool| sn_domain::access::AdminPrincipal {
+            admin_id: admin,
+            role: sn_domain::access::AdminRole::Custom,
+            permissions: vec![Permission::Utm, Permission::ClientsRead],
+            session_id: 1,
+            api_key: None,
+            utm_links: Some(vec![ids[0]]),
+            utm_sums: sums,
+        };
+        let page = call(&router, get("/utm/links", &scoped(false))).await;
+        assert_eq!(page["links"], json!([]), "{page}");
+        assert_eq!(page["stray"], json!([]), "{page}");
+        let old = &page["archived"][0];
+        assert_eq!(page["archived"].as_array().unwrap().len(), 1, "{page}");
+        assert_eq!(old["link"]["id"], ids[0], "{page}");
+        assert_eq!(old["stats"]["paid"], 1, "{page}");
+        assert!(old["stats"].get("revenue").is_none(), "{page}");
+        assert!(old.get("launch").is_none(), "{page}");
+        assert!(old["link"].get("budget").is_none(), "{page}");
+        let page = call(&router, get("/utm/links", &scoped(true))).await;
+        assert_eq!(page["archived"][0]["stats"]["revenue"], 699, "{page}");
+        assert_eq!(
+            page["archived"][0]["link"]["budget"]["minor"], 100_000,
+            "{page}"
+        );
+        assert_eq!(page["links"], json!([]), "{page}");
+        for request in [
+            write(
+                "POST",
+                &format!("{winter}/restore"),
+                &scoped(true),
+                json!({}),
+            ),
+            write("POST", &format!("{winter}/purge"), &scoped(true), json!({})),
+            write(
+                "POST",
+                &format!("{spring}/archive"),
+                &scoped(true),
+                json!({}),
+            ),
+        ] {
+            let path = request.uri().to_string();
+            let (status, body) = send(&router, request).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+        }
+        let (status, list) = send(
+            &router,
+            get(
+                "/utm/list?step=arrived&source=tiktok&campaign=winter",
+                &scoped(false),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        assert_eq!(list["total"], 1, "{list}");
+        let card = call(
+            &router,
+            get(&format!("/utm/clients/{}", clients[0].0), &scoped(false)),
+        )
+        .await;
+        assert_eq!(
+            card["link"],
+            json!({ "id": ids[0], "title": "Зима", "archived": true })
+        );
+        let card = call(
+            &router,
+            get(&format!("/utm/clients/{}", clients[1].0), &money),
+        )
+        .await;
+        assert_eq!(card["link"]["archived"], false, "{card}");
+        let (status, twin) = send(
+            &router,
+            write(
+                "POST",
+                "/utm/links",
+                &money,
+                json!({ "title": "Зима снова", "source": "tiktok", "campaign": "winter" }),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{twin}");
+        let twin_id = twin["id"].as_i64().unwrap();
+        let page = call(&router, get("/utm/links", &money)).await;
+        let active = page["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["link"]["id"] == twin_id)
+            .unwrap();
+        assert_eq!(active["stats"]["registrations"], 1, "{page}");
+        assert_eq!(page["archived"][0]["stats"]["registrations"], 0, "{page}");
+        let (status, body) = send(
+            &router,
+            write("POST", &format!("{winter}/restore"), &money, json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(body["error"]["code"], "utm.exists", "{body}");
+        assert!(
+            body["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("Зима снова"),
+            "{body}"
+        );
+        let twin_path = format!("/utm/links/{twin_id}");
+        let (status, body) = send(
+            &router,
+            write("POST", &format!("{twin_path}/purge"), &money, json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(body["error"]["code"], "utm.active", "{body}");
+        let (status, _) = send(&router, write("DELETE", &twin_path, &money, json!({}))).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, back) = send(
+            &router,
+            write("POST", &format!("{winter}/restore"), &money, json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{back}");
+        assert_eq!(back, json!({ "restored": true }));
+        let (_, again) = send(
+            &router,
+            write("POST", &format!("{winter}/restore"), &money, json!({})),
+        )
+        .await;
+        assert_eq!(again, json!({ "restored": false }));
+        let page = call(&router, get("/utm/links", &money)).await;
+        let found = |key: &str, id: i64| {
+            page[key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["link"]["id"] == id)
+                .cloned()
+        };
+        assert_eq!(found("links", ids[0]).unwrap()["stats"]["registrations"], 1);
+        assert_eq!(
+            found("archived", twin_id).unwrap()["stats"]["registrations"],
+            0
+        );
+        let (status, gone) = send(
+            &router,
+            write("POST", &format!("{twin_path}/purge"), &money, json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{gone}");
+        assert_eq!(gone, json!({ "deleted": true }));
+        let (status, _) = send(
+            &router,
+            write("POST", &format!("{twin_path}/purge"), &money, json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _) = send(
+            &router,
+            write("POST", "/utm/links/987654321/restore", &money, json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        for step in ["archive", "purge"] {
+            let (status, body) = send(
+                &router,
+                write("POST", &format!("{spring}/{step}"), &money, json!({})),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{step}: {body}");
+        }
+        let kept: Option<Vec<i64>> = {
+            let mut conn = db.store.conn().await.unwrap();
+            sqlx::query_scalar("SELECT utm_links FROM admins WHERE id = $1")
+                .bind(admin.0)
+                .fetch_one(conn.conn())
+                .await
+                .unwrap()
+        };
+        assert_eq!(kept, Some(vec![ids[0]]));
+        let page = call(&router, get("/utm/links", &money)).await;
+        assert_eq!(page["archived"], json!([]), "{page}");
+        let vk = page["stray"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["source_key"] == "vk")
+            .cloned()
+            .unwrap();
+        assert_eq!(vk["registrations"], 1, "{page}");
         db.cleanup().await;
     }
 }

@@ -177,7 +177,7 @@ pub async fn stats(
     if utm_only {
         let links: Vec<Since> = sqlx::query_as(
             "SELECT source, COALESCE(medium, ''), COALESCE(campaign, ''), min(created_at) FROM utm_links \
-             WHERE archived_at IS NULL GROUP BY 1, 2, 3",
+             GROUP BY 1, 2, 3",
         )
         .fetch_all(sn_store::Db::conn(&mut conn))
         .await?;
