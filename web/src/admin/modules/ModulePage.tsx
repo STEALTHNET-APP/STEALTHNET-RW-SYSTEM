@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { api, ApiError } from '../../lib/api';
 import { pathPart } from '../../lib/apiPath';
+import { AutomationsRelease } from '../automations/Release';
 import { useSession } from '../session';
 import { PAYOUT_KEY, PayoutMethods, payoutItems, payoutProblem, payoutRows, type PayoutRow } from '../referral/PayoutMethods';
 import { changedConfig, initialValues, missingRequired, SchemaFields, type FieldValues, type SecretState } from '../SchemaFields';
@@ -183,6 +184,7 @@ export function ModulePage() {
           Открыть список доменов в «Инфраструктуре»
         </Link>
       ) : null}
+      {view.info.id === 'automations' ? <AutomationsRelease version={saved} /> : null}
       {section && view.active ? (
         <Link to={`/admin/m/${view.info.id}`} className="md-back">
           Открыть раздел «{section}»

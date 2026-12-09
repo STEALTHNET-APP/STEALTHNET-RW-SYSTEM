@@ -632,6 +632,13 @@ fn summary(kind: AlertKind, rest: usize) -> Alert {
             ),
             SUPPORT_LATE_PATH,
         ),
+        AlertKind::Automations => (
+            format!(
+                "Ещё {rest} {} правил",
+                format::plural_ru(n, "уведомление", "уведомления", "уведомлений")
+            ),
+            sn_modules::catalog::automations::PAGE_PATH,
+        ),
     };
     Alert {
         kind,
@@ -1111,6 +1118,10 @@ impl<'a> AlertsOps<'a> {
             .services
             .modules()
             .is_enabled(sn_domain::module::ModuleId::SupportQueue);
+        let automations = self
+            .services
+            .modules()
+            .is_enabled(sn_domain::module::ModuleId::Automations);
         AlertKind::ALL
             .into_iter()
             .filter(|kind| limits || *kind != AlertKind::Traffic)
@@ -1119,6 +1130,7 @@ impl<'a> AlertsOps<'a> {
             .filter(|kind| trials || *kind != AlertKind::Trials)
             .filter(|kind| self.domains_on() || *kind != AlertKind::Domains)
             .filter(|kind| queue || *kind != AlertKind::SupportLate)
+            .filter(|kind| automations || *kind != AlertKind::Automations)
             .collect()
     }
 
@@ -1617,6 +1629,7 @@ impl<'a> AlertsOps<'a> {
         out.extend(self.captcha(&config).await?);
         out.extend(self.domains(&config).await?);
         out.extend(self.support_late(&config).await?);
+        out.extend(self.automations(&config).await?);
         Ok(out)
     }
 
@@ -1721,6 +1734,65 @@ impl<'a> AlertsOps<'a> {
         if late.len() > PER_KIND {
             out.push(summary(AlertKind::SupportLate, late.len() - PER_KIND));
         }
+        Ok(out)
+    }
+
+    async fn automations(&self, config: &AlertsConfig) -> ServiceResult<Vec<Alert>> {
+        use sn_modules::catalog::automations;
+        if !self
+            .services
+            .modules()
+            .is_enabled(sn_domain::module::ModuleId::Automations)
+        {
+            return Ok(Vec::new());
+        }
+        let send = config.route(AlertKind::Automations).on;
+        let mut tx = self.services.store().begin().await?;
+        let notices = automations::take_notices(&mut tx, send, self.services.now()).await?;
+        let mut out = Vec::new();
+        for notice in notices.iter().take(PER_KIND) {
+            let name = escape(&cut(&notice.rule_name, REASON_MAX));
+            let mut lines = vec![match notice.kind.as_str() {
+                "paused" => format!("<b>Правило «{name}» встало на паузу</b>"),
+                "limited" => format!("<b>Правило «{name}» упёрлось в предел срабатываний</b>"),
+                _ => format!("<b>Правило «{name}»</b>"),
+            }];
+            if let Some(client) = notice.client_id {
+                lines.push(format!(
+                    "Клиент: {}",
+                    escape(&client_label(&mut tx, client).await)
+                ));
+            }
+            if let Some(note) = notice.note.as_deref() {
+                lines.extend(
+                    note.lines()
+                        .filter(|line| !line.trim().is_empty())
+                        .take(8)
+                        .map(|line| escape(&cut(line, BODY_MAX))),
+                );
+            }
+            match notice.kind.as_str() {
+                "paused" => lines.push(
+                    "Ждущие шаги отменены. Проверьте условия и включите правило снова".to_string(),
+                ),
+                "limited" => {
+                    lines.push("Лишние срабатывания пропущены до конца часа".to_string());
+                }
+                _ => {}
+            }
+            out.push(Alert {
+                kind: AlertKind::Automations,
+                html: lines.join("\n"),
+                path: match notice.client_id {
+                    Some(client) => format!("{}/journal?client={client}", automations::PAGE_PATH),
+                    None => automations::PAGE_PATH.to_string(),
+                },
+            });
+        }
+        if notices.len() > PER_KIND {
+            out.push(summary(AlertKind::Automations, notices.len() - PER_KIND));
+        }
+        tx.commit().await?;
         Ok(out)
     }
 
@@ -2669,7 +2741,8 @@ impl<'a> AlertsOps<'a> {
             | AlertKind::Proxy
             | AlertKind::Captcha
             | AlertKind::Domains
-            | AlertKind::SupportLate => {}
+            | AlertKind::SupportLate
+            | AlertKind::Automations => {}
         }
         Ok(items)
     }

@@ -6,7 +6,7 @@ import '../form.css';
 import './admins.css';
 import { SettingsLayout } from './SettingsLayout';
 
-type Kind = 'support' | 'orders' | 'stars' | 'refunds' | 'withdrawals' | 'payments' | 'traffic' | 'nodes' | 'clients' | 'sales' | 'trials' | 'security' | 'sync' | 'backups' | 'bot' | 'proxy' | 'captcha' | 'domains' | 'support_late';
+type Kind = 'support' | 'orders' | 'stars' | 'refunds' | 'withdrawals' | 'payments' | 'traffic' | 'nodes' | 'clients' | 'sales' | 'trials' | 'security' | 'sync' | 'backups' | 'bot' | 'proxy' | 'captcha' | 'domains' | 'support_late' | 'automations';
 
 type KindView = { kind: Kind; title: string; default_topic: string; on: boolean; topic: string | null };
 
@@ -47,6 +47,7 @@ const ABOUT: Record<Kind, string> = {
   captcha: 'Сервис капчи из «Антибота» не отвечает, не принял ключ или капчу прошли на домене не из списка. Не чаще одного сообщения в час',
   domains: 'Модуль «Домены и сертификаты»: TLS-сертификат или регистрация домена скоро закончится, уже закончились или сертификат не проходит проверку. По каждому домену — одно сообщение на порог (по умолчанию за 14 и за 3 дня), одно при окончании и одно, когда всё снова в порядке',
   support_late: 'Клиент ждёт ответа дольше срока из модуля «Очередь и SLA»: тема, срок и у кого обращение в работе. Об одном ожидании — одно сообщение. Есть, пока модуль включён',
+  automations: 'Правило из «Автоматизаций» дошло до шага «Уведомить администраторов» или встало на паузу, упёршись в предел срабатываний',
 };
 
 const CHECKS = 10;

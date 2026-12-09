@@ -28,6 +28,7 @@ pub enum ModuleId {
     Webhooks,
     Domains,
     SupportQueue,
+    Automations,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -135,7 +136,7 @@ const fn or_with(mut module: ModuleInfo, also: Permission) -> ModuleInfo {
     module
 }
 
-pub static CATALOG: [ModuleInfo; 21] = [
+pub static CATALOG: [ModuleInfo; 22] = [
     with_menu(
         info(
             ModuleId::Promo,
@@ -352,10 +353,24 @@ pub static CATALOG: [ModuleInfo; 21] = [
         "Поддержка · уведомления",
         false,
     ),
+    with_menu(
+        info(
+            ModuleId::Automations,
+            ModuleGroup::Protection,
+            "Автоматизации",
+            "Правила «событие → условия → действие»: уведомить администраторов, выключить подписку или перевести в сквад. Цепочки шагов, пробный прогон и журнал",
+            "Админка · клиенты · уведомления",
+            false,
+        ),
+        "Автоматизации",
+        "zap",
+        8,
+        Permission::ClientsRead,
+    ),
 ];
 
 impl ModuleId {
-    pub const ALL: [ModuleId; 21] = [
+    pub const ALL: [ModuleId; 22] = [
         ModuleId::Promo,
         ModuleId::Gifts,
         ModuleId::Options,
@@ -377,6 +392,7 @@ impl ModuleId {
         ModuleId::Webhooks,
         ModuleId::Domains,
         ModuleId::SupportQueue,
+        ModuleId::Automations,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -402,6 +418,7 @@ impl ModuleId {
             ModuleId::Webhooks => "webhooks",
             ModuleId::Domains => "domains",
             ModuleId::SupportQueue => "support_queue",
+            ModuleId::Automations => "automations",
         }
     }
 
@@ -502,7 +519,7 @@ mod tests {
     }
 
     #[test]
-    fn меню_дают_только_семь_модулей_в_нужном_порядке() {
+    fn меню_модулей_в_нужном_порядке() {
         let mut menu: Vec<(u8, &str)> = CATALOG
             .iter()
             .filter_map(|m| m.menu.map(|e| (e.order, e.label)))
@@ -518,7 +535,8 @@ mod tests {
                 "Подарки",
                 "Конкурсы",
                 "Аналитика",
-                "UTM-метки"
+                "UTM-метки",
+                "Автоматизации"
             ]
         );
     }

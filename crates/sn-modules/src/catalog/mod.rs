@@ -1,6 +1,7 @@
 pub mod ai;
 pub mod analytics;
 pub mod antibot;
+pub mod automations;
 pub mod broadcast;
 pub mod contests;
 pub mod domains;
@@ -55,6 +56,7 @@ pub fn all() -> Vec<Arc<dyn Module>> {
         Arc::new(webhooks::WebhooksModule),
         Arc::new(domains::DomainsModule),
         Arc::new(support_queue::SupportQueueModule::default()),
+        Arc::new(automations::AutomationsModule),
     ]
 }
 
@@ -135,7 +137,8 @@ mod tests {
                 ModuleId::Reach,
                 ModuleId::Webhooks,
                 ModuleId::Domains,
-                ModuleId::SupportQueue
+                ModuleId::SupportQueue,
+                ModuleId::Automations
             ]
         );
         let registry = ModuleRegistry::new(modules).unwrap();

@@ -773,3 +773,126 @@ async fn сбой_капчи_приходит_в_группу_не_чаще_ра
     assert!(captcha_alerts(services).await.is_empty());
     env.db.cleanup().await;
 }
+
+async fn automation_notice(services: &Services, kind: &str, client: Option<ClientId>, note: &str) {
+    let mut conn = services.store().conn().await.unwrap();
+    sqlx::query(
+        "INSERT INTO automation_notices (kind, rule_name, client_id, note, created_at) \
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(kind)
+    .bind("Возврат <b>платежа</b>")
+    .bind(client.map(|id| id.0))
+    .bind(note)
+    .bind(start())
+    .execute(conn.conn())
+    .await
+    .unwrap();
+}
+
+async fn automation_alerts(services: &Services) -> Vec<crate::alerts::Alert> {
+    services
+        .alerts()
+        .collect()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|alert| alert.kind == AlertKind::Automations)
+        .collect()
+}
+
+fn automations_route(on: bool) -> AlertsUpdate {
+    AlertsUpdate {
+        routes: vec![RouteInput {
+            kind: AlertKind::Automations,
+            on,
+            topic: None,
+        }],
+    }
+}
+
+#[tokio::test]
+async fn уведомления_правил_приходят_только_при_включённом_модуле() {
+    let Some(env) = env().await else { return };
+    let services = &env.services;
+    let admin = owner(services).await;
+    let client = telegram_client(services, 7_405).await;
+    let shown = || services.alerts().kinds().contains(&AlertKind::Automations);
+    assert!(!shown());
+    automation_notice(
+        services,
+        "step",
+        Some(client),
+        "До конца подписки 3 дня или меньше\n\nПозвонить клиенту",
+    )
+    .await;
+    assert!(automation_alerts(services).await.is_empty());
+    services
+        .settings_ops()
+        .toggle_module(ModuleId::Automations, true, admin)
+        .await
+        .unwrap();
+    assert!(shown());
+    automation_notice(
+        services,
+        "paused",
+        None,
+        "за прогон подошло 40 клиентов при пределе 20",
+    )
+    .await;
+    let got = automation_alerts(services).await;
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert!(
+        got[0]
+            .html
+            .starts_with("<b>Правило «Возврат &lt;b&gt;платежа&lt;/b&gt;»</b>"),
+        "{}",
+        got[0].html
+    );
+    assert!(got[0].html.contains("\nКлиент: Алексей (@morozov_a)\n"));
+    assert!(
+        got[0].html.ends_with("меньше\nПозвонить клиенту"),
+        "{}",
+        got[0].html
+    );
+    assert_eq!(
+        got[0].path,
+        format!("/admin/m/automations/journal?client={}", client.0)
+    );
+    assert!(
+        got[1].html.contains("встало на паузу</b>"),
+        "{}",
+        got[1].html
+    );
+    assert!(got[1].html.contains("при пределе 20"));
+    assert!(
+        got[1]
+            .html
+            .ends_with("Проверьте условия и включите правило снова")
+    );
+    assert_eq!(got[1].path, "/admin/m/automations");
+    assert!(automation_alerts(services).await.is_empty());
+    services
+        .alerts()
+        .update(&automations_route(false), admin)
+        .await
+        .unwrap();
+    automation_notice(services, "limited", None, "за час правило сработало 20 раз").await;
+    assert!(automation_alerts(services).await.is_empty());
+    services
+        .alerts()
+        .update(&automations_route(true), admin)
+        .await
+        .unwrap();
+    assert!(
+        automation_alerts(services).await.is_empty(),
+        "пока тема выключена, уведомления не копятся"
+    );
+    services
+        .settings_ops()
+        .toggle_module(ModuleId::Automations, false, admin)
+        .await
+        .unwrap();
+    assert!(!shown());
+    env.db.cleanup().await;
+}

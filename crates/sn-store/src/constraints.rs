@@ -87,6 +87,9 @@ pub const UNIQUE_FIELDS: &[(&str, Option<&str>)] = &[
     ("node_reach_blocks_open_key", None),
     ("webhook_deliveries_event_key", None),
     ("admin_client_views_name_key", Some("Название набора")),
+    ("automation_fires_case_key", None),
+    ("automation_steps_position_key", None),
+    ("automation_measures_active_key", None),
 ];
 
 pub fn field_for(constraint: &str) -> Option<&'static str> {

@@ -29,10 +29,11 @@ pub enum AlertKind {
     Captcha,
     Domains,
     SupportLate,
+    Automations,
 }
 
 impl AlertKind {
-    pub const ALL: [AlertKind; 19] = [
+    pub const ALL: [AlertKind; 20] = [
         AlertKind::Support,
         AlertKind::Orders,
         AlertKind::Stars,
@@ -52,12 +53,16 @@ impl AlertKind {
         AlertKind::Captcha,
         AlertKind::Domains,
         AlertKind::SupportLate,
+        AlertKind::Automations,
     ];
 
     pub const fn stored_apart(self) -> bool {
         matches!(
             self,
-            AlertKind::Trials | AlertKind::Domains | AlertKind::SupportLate
+            AlertKind::Trials
+                | AlertKind::Domains
+                | AlertKind::SupportLate
+                | AlertKind::Automations
         )
     }
 
@@ -93,6 +98,7 @@ impl AlertKind {
             AlertKind::Captcha => "captcha",
             AlertKind::Domains => "domains",
             AlertKind::SupportLate => "support_late",
+            AlertKind::Automations => "automations",
         }
     }
 
@@ -117,6 +123,7 @@ impl AlertKind {
             AlertKind::Captcha => "Капча антибота: сбои",
             AlertKind::Domains => "Домены и сертификаты: сроки и ошибки",
             AlertKind::SupportLate => "Обращения без ответа дольше срока",
+            AlertKind::Automations => "Автоматизации: уведомления правил",
         }
     }
 
@@ -141,6 +148,7 @@ impl AlertKind {
             AlertKind::Captcha => "Капча",
             AlertKind::Domains => "Домены",
             AlertKind::SupportLate => "Просроченные обращения",
+            AlertKind::Automations => "Автоматизации",
         }
     }
 
@@ -165,6 +173,7 @@ impl AlertKind {
             AlertKind::Captcha => &["✅"],
             AlertKind::Domains => &["🗓", "📝"],
             AlertKind::SupportLate => &["⏰", "‼"],
+            AlertKind::Automations => &["📝", "💡"],
         }
     }
 }
@@ -571,7 +580,7 @@ mod tests {
             .filter(|kind| !kind.stored_apart())
             .count();
         assert_eq!(before.routes.len(), shared);
-        assert_eq!(shared, AlertKind::ALL.len() - 3);
+        assert_eq!(shared, AlertKind::ALL.len() - 4);
         assert_eq!(
             before.routes[&KindBefore::Sales].topic.as_deref(),
             Some("Тема sales")
@@ -579,6 +588,7 @@ mod tests {
         let apart = config.apart_value().unwrap();
         assert!(apart.get("trials").is_some());
         assert!(apart.get("support_late").is_some());
+        assert!(apart.get("automations").is_some());
     }
 
     #[test]

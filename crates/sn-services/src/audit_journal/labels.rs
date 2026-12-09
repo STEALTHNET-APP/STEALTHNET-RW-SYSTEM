@@ -1380,6 +1380,61 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Infra,
     ),
     a("client.export", "Выгружен список клиентов", Area::Clients),
+    a(
+        "automation.rule_created",
+        "Автоматизации: правило создано",
+        Area::Modules,
+    ),
+    a(
+        "automation.rule_updated",
+        "Автоматизации: правило изменено",
+        Area::Modules,
+    ),
+    a(
+        "automation.rule_deleted",
+        "Автоматизации: правило удалено",
+        Area::Modules,
+    ),
+    a(
+        "automation.rule_enabled",
+        "Автоматизации: правило включено",
+        Area::Modules,
+    ),
+    a(
+        "automation.rule_disabled",
+        "Автоматизации: правило выключено",
+        Area::Modules,
+    ),
+    a(
+        "automation.rule_paused",
+        "Автоматизации: правило встало на паузу",
+        Area::Modules,
+    ),
+    a(
+        "automation.run_now",
+        "Автоматизации: правило запущено вручную",
+        Area::Modules,
+    ),
+    a(
+        "automation.measure_applied",
+        "Автоматизации: мера применена к подписке",
+        Area::Subscriptions,
+    ),
+    a(
+        "automation.measure_lifted",
+        "Автоматизации: мера снята с подписки",
+        Area::Subscriptions,
+    ),
+    a(
+        "automation.chain_canceled",
+        "Автоматизации: шаги цепочки отменены",
+        Area::Clients,
+    ),
+    a(
+        "automation.released",
+        "Автоматизации: сняты все меры",
+        Area::Subscriptions,
+    ),
 ];
 
 const PREFIX_AREAS: &[(&str, Area)] = &[
@@ -1415,6 +1470,7 @@ const PREFIX_AREAS: &[(&str, Area)] = &[
     ("system.", Area::System),
     ("import.", Area::Sync),
     ("remna.", Area::Sync),
+    ("automation.", Area::Modules),
 ];
 
 pub fn label(code: &str) -> Option<&'static ActionLabel> {
@@ -1908,6 +1964,44 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
     ("client.export", "format", "Формат"),
     ("client.export", "count", "Клиентов в файле"),
     ("client.export", "query", "Отбор"),
+    ("automation.rule_created", "template", "Шаблон"),
+    (
+        "automation.rule_updated",
+        "renamed_from",
+        "Прежнее название",
+    ),
+    (
+        "automation.rule_updated",
+        "canceled",
+        "Отменено ждущих шагов",
+    ),
+    (
+        "automation.rule_deleted",
+        "canceled",
+        "Отменено ждущих шагов",
+    ),
+    (
+        "automation.rule_enabled",
+        "measures",
+        "Выключает подписки или переводит в сквад",
+    ),
+    ("automation.rule_enabled", "resumed", "Снято с паузы"),
+    (
+        "automation.rule_disabled",
+        "canceled",
+        "Отменено ждущих шагов",
+    ),
+    ("automation.run_now", "found", "Подошло клиентов"),
+    ("automation.run_now", "fired", "Сработало"),
+    ("automation.run_now", "paused", "Правило встало на паузу"),
+    ("automation.measure_applied", "measure", "Мера"),
+    ("automation.measure_lifted", "measure", "Мера"),
+    ("automation.chain_canceled", "fire", "Срабатывание"),
+    ("automation.chain_canceled", "canceled", "Отменено шагов"),
+    ("automation.released", "lifted", "Снято мер"),
+    ("automation.released", "failed", "Не удалось снять"),
+    ("automation.released", "left", "Осталось мер"),
+    ("automation.released", "canceled", "Отменено ждущих шагов"),
 ];
 
 const NUMBERED: &[(&str, &str)] = &[
@@ -2005,6 +2099,8 @@ const VALUES: &[(&str, &str, &str)] = &[
     ("hidden", "balance", "Подписка и баланс"),
     ("hidden", "friends", "Друзья"),
     ("hidden", "links", "Свои ссылки"),
+    ("measure", "disable", "Подписка выключена"),
+    ("measure", "squad", "Перевод в сквад"),
 ];
 
 pub fn field_label_in(action: &str, key: &str) -> Option<&'static str> {
