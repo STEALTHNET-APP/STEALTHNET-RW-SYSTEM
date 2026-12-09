@@ -359,3 +359,36 @@ pub async fn endpoints(db: &mut impl Db) -> ServiceResult<Vec<(i64, String, Stri
             .await?,
     )
 }
+
+pub async fn claim_stamp(
+    db: &mut impl Db,
+    key: &str,
+    field: &str,
+    stamp: &str,
+) -> ServiceResult<bool> {
+    let done = sqlx::query(
+        "INSERT INTO settings (key, value, updated_at) \
+         VALUES ($1, jsonb_build_object($2::text, $3::text), now()) \
+         ON CONFLICT (key) DO UPDATE SET value = settings.value || EXCLUDED.value, updated_at = now() \
+         WHERE settings.value ->> $2 IS DISTINCT FROM $3",
+    )
+    .bind(key)
+    .bind(field)
+    .bind(stamp)
+    .execute(db.conn())
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+pub async fn drop_setting(
+    db: &mut impl Db,
+    key: &str,
+    value: &serde_json::Value,
+) -> ServiceResult<bool> {
+    let done = sqlx::query("DELETE FROM settings WHERE key = $1 AND value = $2")
+        .bind(key)
+        .bind(value)
+        .execute(db.conn())
+        .await?;
+    Ok(done.rows_affected() > 0)
+}

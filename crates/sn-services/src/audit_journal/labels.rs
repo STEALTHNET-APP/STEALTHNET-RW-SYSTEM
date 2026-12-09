@@ -1515,6 +1515,16 @@ pub const ACTIONS: &[ActionLabel] = &[
         "Канал уведомлений удалён",
         Area::Settings,
     ),
+    a(
+        "alert_channels.reports_updated",
+        "Расписание отчётов изменено",
+        Area::Settings,
+    ),
+    a(
+        "alert_channels.report_requested",
+        "Отчёт отправлен по кнопке «Прислать сейчас»",
+        Area::Settings,
+    ),
 ];
 
 const PREFIX_AREAS: &[(&str, Area)] = &[
@@ -1842,6 +1852,8 @@ const FIELDS: &[(&str, &str)] = &[
     ("to", "Стало"),
     ("alerts", "Уведомления"),
     ("quiet_hours", "Тихие часы"),
+    ("reports", "Отчёты"),
+    ("send_at", "Время отправки"),
 ];
 
 const ACTION_FIELDS: &[(&str, &str, &str)] = &[

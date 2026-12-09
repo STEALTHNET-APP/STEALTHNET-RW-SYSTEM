@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { api, ApiError } from '../../lib/api';
 import { dayLabel, timeHM } from '../../lib/format';
 import { Switch } from '../ui';
+import { Reports } from './Reports';
 import {
   blank,
   checkedText,
@@ -15,6 +16,7 @@ import {
   QUIET_DEFAULT,
   quietLine,
   quietNote,
+  REPORTS_KIND,
   requestBody,
   stateLine,
   TYPE_TITLES,
@@ -55,6 +57,7 @@ function KindPicker({ kinds, chosen, onChange, busy }: { kinds: KindChoice[]; ch
               <span>
                 {kind.title}
                 {kind.critical ? <span className="ac-night">и в тихие часы</span> : null}
+                {kind.kind === REPORTS_KIND ? <span className="ac-night">в выбранные дни и время</span> : null}
               </span>
             </label>
           ))}
@@ -444,33 +447,36 @@ export function AlertChannels() {
     ) : null;
   }
   return (
-    <section className="sec" aria-labelledby="ac-h">
-      <div className="sec-head">
-        <h2 id="ac-h" className="section-title">
-          Каналы
-        </h2>
-        <span className="muted">
-          Сюда приходят те же уведомления, что бот пишет в группу Telegram, но у каждого канала свой набор и свои тихие часы.{' '}
-          {data.group.linked ? (
-            <>
-              Группа{data.group.title ? ` «${data.group.title}»` : ''} настраивается как раньше, в разделе{' '}
-              <Link to="/admin/settings/alerts">«Уведомления в Telegram»</Link>.
-            </>
-          ) : (
-            'Группа Telegram не подключена — каналы работают и без неё.'
-          )}{' '}
-          Недоставленное панель повторяет до {data.rules.attempts} раз, а то, что не ушло за {data.rules.stale_hours} часа, больше не отправляет.
-        </span>
-      </div>
-      {error ? (
-        <p className="err" role="alert">
-          {error}
-        </p>
-      ) : null}
-      {data.channels.map((channel) => (
-        <Row key={channel.id} channel={channel} data={data} reload={load} />
-      ))}
-      <NewChannel data={data} onCreated={load} />
-    </section>
+    <>
+      <Reports data={data} reload={load} />
+      <section className="sec" aria-labelledby="ac-h">
+        <div className="sec-head">
+          <h2 id="ac-h" className="section-title">
+            Каналы
+          </h2>
+          <span className="muted">
+            Сюда приходят те же уведомления, что бот пишет в группу Telegram, но у каждого канала свой набор и свои тихие часы.{' '}
+            {data.group.linked ? (
+              <>
+                Группа{data.group.title ? ` «${data.group.title}»` : ''} настраивается как раньше, в разделе{' '}
+                <Link to="/admin/settings/alerts">«Уведомления в Telegram»</Link>.
+              </>
+            ) : (
+              'Группа Telegram не подключена — каналы работают и без неё.'
+            )}{' '}
+            Недоставленное панель повторяет до {data.rules.attempts} раз, а то, что не ушло за {data.rules.stale_hours} часа, больше не отправляет.
+          </span>
+        </div>
+        {error ? (
+          <p className="err" role="alert">
+            {error}
+          </p>
+        ) : null}
+        {data.channels.map((channel) => (
+          <Row key={channel.id} channel={channel} data={data} reload={load} />
+        ))}
+        <NewChannel data={data} onCreated={load} />
+      </section>
+    </>
   );
 }

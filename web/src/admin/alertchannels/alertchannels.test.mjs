@@ -1,6 +1,24 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { blank, checkedText, fromChannel, groups, hour, kindsLine, quietLine, quietNote, requestBody, stateLine } from './model.ts';
+import {
+  blank,
+  checkedText,
+  fromChannel,
+  groups,
+  hour,
+  kindsLine,
+  PERIODS,
+  periodDates,
+  periodName,
+  quietLine,
+  quietNote,
+  recipients,
+  recipientsText,
+  requestBody,
+  sameSchedule,
+  scheduleOf,
+  stateLine,
+} from './model.ts';
 
 const when = (iso) => iso.slice(11, 16);
 
@@ -94,4 +112,42 @@ test('тело запроса зависит от вида канала, пус�
     email: 'ops@example.com',
   });
   assert.deepEqual(requestBody({ ...blank(kinds, 'webhook'), endpoint: 4 }).endpoint_id, 4);
+});
+
+const reports = { day: true, week: false, month: false, hour: 9, shown: 'day', analytics: true, group: false, topic: null };
+
+test('получатели отчётов: группа и включённые каналы с видом «Отчёты»', () => {
+  const data = {
+    channels: [
+      { ...base, name: 'Дежурные', kinds: ['nodes', 'reports'] },
+      { ...base, id: 2, type: 'email', name: 'Финансы', kinds: ['reports'] },
+      { ...base, id: 3, name: 'Выключенный', kinds: ['reports'], active: false },
+      { ...base, id: 4, name: 'Без отчётов', kinds: ['nodes'] },
+    ],
+    group: { linked: true, title: 'Админы' },
+    reports,
+  };
+  assert.deepEqual(recipients(data), ['«Дежурные» · Discord', '«Финансы» · Почта']);
+  const grouped = { ...data, reports: { ...reports, group: true, topic: 'Отчёты' } };
+  assert.deepEqual(recipients(grouped), ['группа «Админы» (тема «Отчёты»)', '«Дежурные» · Discord', '«Финансы» · Почта']);
+  assert.equal(
+    recipientsText(recipients(grouped)),
+    'Приходит туда, где отмечен вид «Отчёты по расписанию»: сейчас это группа «Админы» (тема «Отчёты»), «Дежурные» · Discord и «Финансы» · Почта.',
+  );
+  assert.match(recipientsText(['«Финансы» · Почта']), /сейчас это «Финансы» · Почта\.$/);
+  assert.match(recipientsText([]), /^Придёт туда, где отмечен вид/);
+});
+
+test('расписание отчётов: сравнение и подписи периодов', () => {
+  const draft = scheduleOf(reports);
+  assert.deepEqual(draft, { day: true, week: false, month: false, hour: 9 });
+  assert.equal(sameSchedule(draft, reports), true);
+  assert.equal(sameSchedule({ ...draft, hour: 10 }, reports), false);
+  assert.equal(sameSchedule({ ...draft, month: true }, reports), false);
+  assert.equal(periodName('week'), 'за неделю');
+  assert.equal(periodDates('day'), 'за вчера');
+  assert.deepEqual(
+    PERIODS.map(([period]) => period),
+    ['day', 'week', 'month'],
+  );
 });

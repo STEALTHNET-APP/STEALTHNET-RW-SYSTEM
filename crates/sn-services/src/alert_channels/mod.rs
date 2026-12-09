@@ -1,10 +1,12 @@
 mod format;
+pub mod reports;
 mod sender;
 pub mod store;
 #[cfg(test)]
 mod tests;
 
 pub use format::{discord, email, first_line, plain, slack};
+pub use reports::{Period, Preview, Report, ReportsView, Schedule};
 pub use sender::{Item, Sender};
 pub use store::ChannelRow;
 
@@ -38,7 +40,7 @@ pub const CRITICAL: [AlertKind; 5] = [
 ];
 
 const OTHER_GROUP: &str = "Другое";
-const GROUPS: [(&str, &[AlertKind]); 4] = [
+const GROUPS: [(&str, &[AlertKind]); 5] = [
     (
         "Деньги",
         &[
@@ -71,9 +73,11 @@ const GROUPS: [(&str, &[AlertKind]); 4] = [
             AlertKind::Backups,
             AlertKind::Sync,
             AlertKind::Domains,
+            AlertKind::ServerPayments,
         ],
     ),
     ("Безопасность", &[AlertKind::Security]),
+    ("Отчёты", &[AlertKind::Reports]),
 ];
 
 const DISCORD_HOSTS: [&str; 4] = [
@@ -301,6 +305,7 @@ pub struct Overview {
     pub mail: MailState,
     pub webhooks: WebhooksState,
     pub utc_offset: String,
+    pub reports: ReportsView,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -617,6 +622,7 @@ impl AlertChannels {
                 problem: Some(reason),
             },
         };
+        let reports = self.reports_view(&mut conn, &group).await?;
         Ok(Overview {
             channels,
             kinds: self.kinds(),
@@ -631,6 +637,7 @@ impl AlertChannels {
                 endpoints,
             },
             utc_offset: offset_label(self.services.settings().remna_offset()),
+            reports,
         })
     }
 
@@ -994,6 +1001,20 @@ impl Tap {
             }
         }
         config
+    }
+
+    pub async fn reports(&self, services: &Services, group: &AlertsConfig) -> Vec<Alert> {
+        if !self.on {
+            return Vec::new();
+        }
+        let wanted = self.wants.contains_key(&AlertKind::Reports) || reports::for_group(group);
+        match reports::take(services, wanted).await {
+            Ok(alerts) => alerts,
+            Err(err) => {
+                tracing::warn!(error = %err, "отчёты по расписанию не собрались");
+                Vec::new()
+            }
+        }
     }
 
     pub async fn split(

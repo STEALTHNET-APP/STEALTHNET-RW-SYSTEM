@@ -173,3 +173,107 @@ async fn адрес_discord_хранится_секретом_и_показыв�
     assert_eq!(list["channels"].as_array().unwrap().len(), 1);
     h.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn расписание_отчётов_хранится_а_цифры_закрыты_правом_деньги() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let reports = format!("{LIST}/reports");
+    let send = format!("{LIST}/reports/send");
+    let preview = format!("{LIST}/reports/preview");
+    for (method, path) in [
+        (Method::PUT, &reports),
+        (Method::POST, &send),
+        (Method::GET, &preview),
+    ] {
+        let (status, _, body) = h
+            .send(method.clone(), path, Some(&owner), Some(json!({})))
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}: {body}");
+        assert_eq!(body["error"]["code"], "module.disabled", "{path}");
+    }
+    let (status, body) = h
+        .write(
+            Method::PATCH,
+            "/api/admin/modules/alert_channels",
+            &owner,
+            json!({ "enabled": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, list) = h.get(LIST, &owner).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(
+        list["reports"],
+        json!({
+            "day": false,
+            "week": false,
+            "month": false,
+            "hour": 9,
+            "shown": "day",
+            "analytics": false,
+            "group": false,
+            "topic": null
+        })
+    );
+    let choice = list["kinds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["kind"] == "reports")
+        .unwrap();
+    assert_eq!(choice["group"], "Отчёты");
+    assert_eq!(choice["critical"], false);
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            &reports,
+            &owner,
+            json!({ "day": true, "hour": 24 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            &reports,
+            &owner,
+            json!({ "day": true, "week": true, "month": false, "hour": 8 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["week"], true);
+    assert_eq!(body["hour"], 8);
+    let (status, body) = h.get(&preview, &owner).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({ "state": "off" }));
+    let (status, body) = h.write(Method::POST, &send, &owner, json!({})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("«Бизнес-аналитики»"),
+        "{body}"
+    );
+
+    let editor = h.admin("editor@example.com", AdminRole::Custom).await;
+    let (status, me) = h.get("/api/admin/me", &editor).await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    let id = me["admin"]["admin_id"].as_i64().unwrap();
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            &format!("/api/admin/admins/{id}/access"),
+            &owner,
+            json!({ "permissions": ["settings"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, list) = h.get(LIST, &editor).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["reports"]["hour"], 8);
+    let (status, body) = h.get(&preview, &editor).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    h.db.cleanup().await;
+}

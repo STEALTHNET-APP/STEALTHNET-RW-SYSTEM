@@ -1,5 +1,7 @@
 use super::*;
-use crate::alert_channels::{AlertChannels, ChannelInput, ChannelType, Quiet, Sender, Tap};
+use crate::alert_channels::{
+    AlertChannels, ChannelInput, ChannelType, Period, Quiet, Schedule, Sender, Tap,
+};
 use crate::alerts::{Alert, AlertsUpdate, RouteInput};
 use crate::ext_modules::signing;
 use crate::webhooks::{EndpointInput, Webhooks};
@@ -631,5 +633,271 @@ async fn письмо_одно_на_пачку_и_вебхук_с_подпись
     assert_eq!(body["data"]["kind"], "support");
     assert_eq!(body["data"]["critical"], false);
     assert_eq!(body["data"]["text"], "Новое обращение №7\nКлиент: Алексей");
+    env.db.cleanup().await;
+}
+
+async fn analytics_on(services: &Services, admin: AdminId) {
+    switch(services, ModuleId::Analytics, true, admin).await;
+    count_again(services).await;
+}
+
+async fn count_again(services: &Services) {
+    let currency = services.module_context().currency;
+    sn_modules::catalog::analytics::spans::refresh(
+        services.store(),
+        currency,
+        Some(Duration::zero()),
+    )
+    .await
+    .unwrap();
+}
+
+fn at(day: u32, hour: u32, minute: u32) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 11, day, hour, minute, 0)
+        .unwrap()
+}
+
+const DAILY: Schedule = Schedule {
+    day: true,
+    week: false,
+    month: false,
+    hour: 9,
+};
+
+#[tokio::test]
+async fn отчёт_по_расписанию_уходит_один_раз_каналу_и_группе() {
+    let Some(env) = local_env().await else { return };
+    let services = &env.services;
+    let server = hooks().await;
+    let admin = owner(services).await;
+    let by_owner = session(admin);
+    switch(services, ModuleId::AlertChannels, true, admin).await;
+    analytics_on(services, admin).await;
+    link_group(services).await;
+    let channels = AlertChannels::new(services);
+    channels
+        .create(
+            &by_owner,
+            &hook(
+                ChannelType::Discord,
+                "Финансы",
+                format!("{}{DISCORD}", server.uri()),
+                &[AlertKind::Reports],
+                None,
+            ),
+        )
+        .await
+        .unwrap();
+    let view = channels.save_reports(&by_owner, DAILY).await.unwrap();
+    assert_eq!(view.schedule, DAILY);
+    assert!(view.analytics && !view.group);
+    assert!(services.alerts().collect().await.unwrap().is_empty());
+    assert!(
+        queue(services).await.is_empty(),
+        "только что включённый отчёт задним числом не уходит"
+    );
+
+    env.clock.set(at(16, 20, 0));
+    let client = telegram_client(services, 7_420).await;
+    let mut conn = services.store().conn().await.unwrap();
+    sqlx::query("UPDATE clients SET created_at = $1 WHERE id = $2")
+        .bind(at(16, 20, 0))
+        .bind(client.0)
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    drop(conn);
+    count_again(services).await;
+    env.clock.set(at(17, 8, 59));
+    assert!(services.alerts().collect().await.unwrap().is_empty());
+    assert!(queue(services).await.is_empty());
+    env.clock.set(at(17, 9, 0));
+    assert!(
+        services.alerts().collect().await.unwrap().is_empty(),
+        "у группы вид выключен"
+    );
+    let rows = queue(services).await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].kind, "reports");
+    assert!(services.alerts().collect().await.unwrap().is_empty());
+    assert_eq!(queue(services).await.len(), 1, "второй раз не уходит");
+    let sender = Sender::new(services.clone());
+    assert_eq!(sender.round().await.unwrap(), 1);
+    let posted = bodies(&server, DISCORD).await;
+    let embed = &posted[0]["embeds"][0];
+    assert_eq!(embed["title"], "Отчёты");
+    let text = embed["description"].as_str().unwrap();
+    assert!(
+        text.contains("Отчёт за 16\u{a0}ноября, понедельник"),
+        "{text}"
+    );
+    assert!(text.contains("изменение к 15\u{a0}ноября"), "{text}");
+    assert!(text.contains("Регистрации: 1 \\(было 0\\)"), "{text}");
+
+    group_route(services, AlertKind::Reports, true, admin).await;
+    env.clock.set(at(18, 9, 30));
+    let got = services.alerts().collect().await.unwrap();
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].kind, AlertKind::Reports);
+    assert_eq!(got[0].path, "/admin/analytics?period=yesterday");
+    assert!(
+        got[0]
+            .html
+            .starts_with("📊 <b>Отчёт за 17\u{a0}ноября, вторник</b>"),
+        "{}",
+        got[0].html
+    );
+    assert!(services.alerts().collect().await.unwrap().is_empty());
+    assert_eq!(queue(services).await.len(), 2);
+    env.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn показатели_отчёта_есть_в_бизнес_аналитике() {
+    let Some(env) = local_env().await else { return };
+    let services = &env.services;
+    let admin = owner(services).await;
+    analytics_on(services, admin).await;
+    for (tab, title, keys) in crate::alert_channels::reports::SECTIONS {
+        let found = sn_modules::catalog::analytics::report(
+            &services.module_context(),
+            tab,
+            &sn_modules::catalog::analytics::TabQuery::default(),
+            services.now(),
+        )
+        .await
+        .unwrap();
+        assert!(!found.preparing);
+        for key in keys {
+            assert!(found.metric(key).is_some(), "{title}: {key}");
+        }
+    }
+    env.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn без_каналов_уведомлений_и_аналитики_отчётов_нет() {
+    let Some(env) = local_env().await else { return };
+    let services = &env.services;
+    let admin = owner(services).await;
+    let by_owner = session(admin);
+    let channels = AlertChannels::new(services);
+    assert!(!services.alerts().kinds().contains(&AlertKind::Reports));
+    for code in [
+        channels.save_reports(&by_owner, DAILY).await.unwrap_err(),
+        channels.send_report(&by_owner).await.unwrap_err(),
+        channels.preview_report().await.unwrap_err(),
+    ] {
+        assert_eq!(code.code(), "module.disabled");
+    }
+    switch(services, ModuleId::AlertChannels, true, admin).await;
+    assert!(services.alerts().kinds().contains(&AlertKind::Reports));
+    link_group(services).await;
+    channels.save_reports(&by_owner, DAILY).await.unwrap();
+    env.clock.set(at(17, 9, 5));
+    assert!(
+        services.alerts().collect().await.unwrap().is_empty(),
+        "вид не отмечен ни у группы, ни у каналов"
+    );
+    group_route(services, AlertKind::Reports, true, admin).await;
+    env.clock.set(at(18, 9, 5));
+    assert!(
+        services.alerts().collect().await.unwrap().is_empty(),
+        "«Бизнес-аналитика» выключена"
+    );
+    assert_eq!(channels.preview_report().await.unwrap().state, "off");
+    analytics_on(services, admin).await;
+    assert!(
+        services.alerts().collect().await.unwrap().is_empty(),
+        "пропущенный отчёт не догоняет"
+    );
+    switch(services, ModuleId::AlertChannels, false, admin).await;
+    env.clock.set(at(19, 9, 5));
+    assert!(services.alerts().collect().await.unwrap().is_empty());
+    assert!(!services.alerts().kinds().contains(&AlertKind::Reports));
+    switch(services, ModuleId::AlertChannels, true, admin).await;
+    env.clock.set(at(20, 9, 5));
+    let got = services.alerts().collect().await.unwrap();
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(queue(services).await.is_empty());
+    env.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn отчёт_по_кнопке_уходит_сразу_и_не_меняет_расписание() {
+    let Some(env) = local_env().await else { return };
+    let services = &env.services;
+    let admin = owner(services).await;
+    let by_owner = session(admin);
+    switch(services, ModuleId::AlertChannels, true, admin).await;
+    let channels = AlertChannels::new(services);
+    let refused = channels.send_report(&by_owner).await.unwrap_err();
+    assert!(
+        refused.to_string().contains("«Бизнес-аналитики»"),
+        "{refused}"
+    );
+    analytics_on(services, admin).await;
+    let refused = channels.send_report(&by_owner).await.unwrap_err();
+    assert!(refused.to_string().contains("некому"), "{refused}");
+    link_group(services).await;
+    group_route(services, AlertKind::Reports, true, admin).await;
+    let weekly = Schedule {
+        day: false,
+        week: true,
+        ..DAILY
+    };
+    channels.save_reports(&by_owner, weekly).await.unwrap();
+    assert_eq!(channels.send_report(&by_owner).await.unwrap(), Period::Week);
+    let got = services.alerts().collect().await.unwrap();
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(
+        got[0]
+            .html
+            .starts_with("📊 <b>Отчёт за неделю, 9–15\u{a0}ноября</b>"),
+        "{}",
+        got[0].html
+    );
+    assert!(services.alerts().collect().await.unwrap().is_empty());
+    channels.send_report(&by_owner).await.unwrap();
+    env.clock.set(at(16, 15, 30));
+    assert!(
+        services.alerts().collect().await.unwrap().is_empty(),
+        "просьба старше 15 минут отменяется"
+    );
+    env.clock.set(at(23, 9, 0));
+    let got = services.alerts().collect().await.unwrap();
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(got[0].html.contains("16–22\u{a0}ноября"), "{}", got[0].html);
+    env.clock.set(at(23, 10, 0));
+    channels
+        .save_reports(
+            &by_owner,
+            Schedule {
+                day: true,
+                ..weekly
+            },
+        )
+        .await
+        .unwrap();
+    assert!(services.alerts().collect().await.unwrap().is_empty());
+    channels
+        .save_reports(
+            &by_owner,
+            Schedule {
+                hour: 8,
+                day: true,
+                ..weekly
+            },
+        )
+        .await
+        .unwrap();
+    env.clock.set(at(24, 8, 0));
+    let got = services.alerts().collect().await.unwrap();
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(
+        got[0].html.contains("Отчёт за 23\u{a0}ноября"),
+        "{}",
+        got[0].html
+    );
     env.db.cleanup().await;
 }

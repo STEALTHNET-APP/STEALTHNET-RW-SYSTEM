@@ -35,6 +35,7 @@ export type Overview = {
   mail: { ready: boolean; problem: string | null };
   webhooks: { enabled: boolean; endpoints: EndpointChoice[] };
   utc_offset: string;
+  reports: ReportsView;
 };
 
 export type Checked = { ok: boolean; error: string | null };
@@ -181,4 +182,67 @@ export function howTo(type: ChannelType): string {
     return 'В Slack: создайте приложение на api.slack.com/apps, включите Incoming Webhooks, нажмите «Add New Webhook to Workspace», выберите канал и скопируйте Webhook URL. Адрес хранится зашифрованным, дальше в панели виден только его конец.';
   }
   return 'В Discord: настройки канала → «Интеграции» → «Вебхуки» → «Новый вебхук» → «Копировать URL». Адрес хранится зашифрованным, дальше в панели виден только его конец.';
+}
+
+export type Period = 'day' | 'week' | 'month';
+
+export type Schedule = { day: boolean; week: boolean; month: boolean; hour: number };
+
+export type ReportsView = Schedule & { shown: Period; analytics: boolean; group: boolean; topic: string | null };
+
+export type ReportLine = { label: string; value: string; change?: string };
+
+export type Report = { period: Period; title: string; note: string; path: string; sections: Array<{ title: string; lines: ReportLine[] }> };
+
+export type Preview = { state: 'ready' | 'preparing' | 'off'; report?: Report };
+
+export const REPORTS_KIND = 'reports';
+
+export const PERIODS: Array<[Period, string, string]> = [
+  ['day', 'За день', 'каждый день — цифры за вчера'],
+  ['week', 'За неделю', 'по понедельникам — за прошлую неделю'],
+  ['month', 'За месяц', '1-го числа — за прошлый месяц'],
+];
+
+const PERIOD_NAMES: Record<Period, string> = { day: 'за день', week: 'за неделю', month: 'за месяц' };
+
+const PERIOD_DATES: Record<Period, string> = { day: 'за вчера', week: 'за прошлую неделю', month: 'за прошлый месяц' };
+
+export function periodName(period: Period): string {
+  return PERIOD_NAMES[period];
+}
+
+export function periodDates(period: Period): string {
+  return PERIOD_DATES[period];
+}
+
+export function scheduleOf(view: Schedule): Schedule {
+  return { day: view.day, week: view.week, month: view.month, hour: view.hour };
+}
+
+export function sameSchedule(a: Schedule, b: Schedule): boolean {
+  return a.day === b.day && a.week === b.week && a.month === b.month && a.hour === b.hour;
+}
+
+export function recipients(data: Overview): string[] {
+  const out: string[] = [];
+  if (data.reports.group) {
+    const name = data.group.title ? `группа «${data.group.title}»` : 'группа Telegram';
+    out.push(data.reports.topic ? `${name} (тема «${data.reports.topic}»)` : name);
+  }
+  for (const channel of data.channels) {
+    if (channel.active && channel.kinds.includes(REPORTS_KIND)) {
+      out.push(`«${channel.name}» · ${TYPE_TITLES[channel.type]}`);
+    }
+  }
+  return out;
+}
+
+export function recipientsText(list: string[]): string {
+  if (list.length === 0) {
+    return 'Придёт туда, где отмечен вид «Отчёты по расписанию»: отметьте его в канале ниже или у группы в разделе «Уведомления в Telegram».';
+  }
+  const last = list[list.length - 1];
+  const names = list.length === 1 ? last : `${list.slice(0, -1).join(', ')} и ${last}`;
+  return `Приходит туда, где отмечен вид «Отчёты по расписанию»: сейчас это ${names}.`;
 }

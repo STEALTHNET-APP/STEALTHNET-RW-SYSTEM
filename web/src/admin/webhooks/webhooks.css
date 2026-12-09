@@ -31,6 +31,10 @@
   gap: 8px;
 }
 
+.wh-group input[type='checkbox'] {
+  flex: none;
+}
+
 .wh-group-h {
   font-size: 13px;
   font-weight: 700;

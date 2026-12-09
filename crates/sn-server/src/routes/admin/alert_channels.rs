@@ -5,7 +5,9 @@ use axum::extract::{Path, State};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use sn_domain::access::Permission;
-use sn_services::alert_channels::{AlertChannels, ChannelInput, ChannelView, Checked, Overview};
+use sn_services::alert_channels::{
+    AlertChannels, ChannelInput, ChannelView, Checked, Overview, Preview, ReportsView, Schedule,
+};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -14,6 +16,9 @@ pub fn routes() -> Router<AppState> {
         .route("/alert-channels/{id}/enable", post(enable))
         .route("/alert-channels/{id}/disable", post(disable))
         .route("/alert-channels/{id}/test", post(test))
+        .route("/alert-channels/reports", put(save_reports))
+        .route("/alert-channels/reports/send", post(send_report))
+        .route("/alert-channels/reports/preview", get(preview_report))
 }
 
 async fn overview(admin: CurrentAdmin, State(state): State<AppState>) -> ApiResult<Json<Overview>> {
@@ -93,4 +98,39 @@ async fn test(
 ) -> ApiResult<Json<Checked>> {
     admin.require(Permission::Settings)?;
     Ok(Json(AlertChannels::new(&state.services).test(id).await?))
+}
+
+async fn save_reports(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<Schedule>,
+) -> ApiResult<Json<ReportsView>> {
+    admin.require(Permission::Settings)?;
+    Ok(Json(
+        AlertChannels::new(&state.services)
+            .save_reports(&admin.0, body)
+            .await?,
+    ))
+}
+
+async fn send_report(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+) -> ApiResult<Json<serde_json::Value>> {
+    admin.require(Permission::Settings)?;
+    let period = AlertChannels::new(&state.services)
+        .send_report(&admin.0)
+        .await?;
+    Ok(Json(serde_json::json!({ "period": period })))
+}
+
+async fn preview_report(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Preview>> {
+    admin.require(Permission::Settings)?;
+    admin.require(Permission::Money)?;
+    Ok(Json(
+        AlertChannels::new(&state.services).preview_report().await?,
+    ))
 }

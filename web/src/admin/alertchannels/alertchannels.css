@@ -25,3 +25,40 @@
 .ac-hour {
   width: 96px;
 }
+
+.ac-rep {
+  gap: 12px;
+}
+
+.ac-rep-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.ac-rep-msg {
+  max-width: 470px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.ac-rep-msg p {
+  margin: 0 0 10px;
+}
+
+.ac-rep-msg p:last-child {
+  margin: 0;
+}
+
+.ac-rep-msg a {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.ac-rep-wait {
+  min-height: 460px;
+}

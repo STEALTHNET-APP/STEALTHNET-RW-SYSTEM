@@ -648,6 +648,13 @@ fn summary(kind: AlertKind, rest: usize) -> Alert {
             ),
             FINANCE_PATH,
         ),
+        AlertKind::Reports => (
+            format!(
+                "Ещё {rest} {}",
+                format::plural_ru(n, "отчёт", "отчёта", "отчётов")
+            ),
+            "/admin/analytics",
+        ),
     };
     Alert {
         kind,
@@ -1226,6 +1233,10 @@ impl<'a> AlertsOps<'a> {
             .modules()
             .is_enabled(sn_domain::module::ModuleId::Automations);
         let finance = self.finance_on();
+        let reports = self
+            .services
+            .modules()
+            .is_enabled(sn_domain::module::ModuleId::AlertChannels);
         AlertKind::ALL
             .into_iter()
             .filter(|kind| limits || *kind != AlertKind::Traffic)
@@ -1236,6 +1247,7 @@ impl<'a> AlertsOps<'a> {
             .filter(|kind| queue || *kind != AlertKind::SupportLate)
             .filter(|kind| automations || *kind != AlertKind::Automations)
             .filter(|kind| finance || *kind != AlertKind::ServerPayments)
+            .filter(|kind| reports || *kind != AlertKind::Reports)
             .collect()
     }
 
@@ -2877,7 +2889,8 @@ impl<'a> AlertsOps<'a> {
             | AlertKind::Domains
             | AlertKind::SupportLate
             | AlertKind::Automations
-            | AlertKind::ServerPayments => {}
+            | AlertKind::ServerPayments
+            | AlertKind::Reports => {}
         }
         Ok(items)
     }
@@ -3009,7 +3022,8 @@ impl<'a> AlertsOps<'a> {
     pub async fn collect(&self) -> ServiceResult<Vec<Alert>> {
         let group = self.config().await?;
         let tap = crate::alert_channels::Tap::load(self.services, &group).await?;
-        let alerts = self.gather(tap.config(&group)).await?;
+        let mut alerts = self.gather(tap.config(&group)).await?;
+        alerts.extend(tap.reports(self.services, &group).await);
         tap.split(self.services, alerts).await
     }
 }

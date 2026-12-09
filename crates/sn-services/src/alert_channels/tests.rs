@@ -152,13 +152,16 @@ fn критичные_виды_и_группы() {
     assert!(critical(AlertKind::Nodes) && critical(AlertKind::Security));
     assert!(!critical(AlertKind::Sales) && !critical(AlertKind::Backups));
     assert_eq!(group_of(AlertKind::Domains), "Инфраструктура");
+    assert_eq!(group_of(AlertKind::ServerPayments), "Инфраструктура");
     assert_eq!(group_of(AlertKind::SupportLate), "Клиенты");
     assert_eq!(group_of(AlertKind::Automations), "Клиенты");
+    assert_eq!(group_of(AlertKind::Reports), "Отчёты");
+    assert!(!critical(AlertKind::Reports));
     let kinds = ordered(AlertKind::ALL.to_vec());
     assert_eq!(kinds.len(), AlertKind::ALL.len());
     assert_eq!(kinds[0].kind, AlertKind::Sales);
     let grouped: Vec<&KindChoice> = kinds.iter().filter(|k| k.group != OTHER_GROUP).collect();
-    assert_eq!(grouped.last().unwrap().kind, AlertKind::Security);
+    assert_eq!(grouped.last().unwrap().kind, AlertKind::Reports);
     assert!(
         kinds
             .iter()
@@ -173,7 +176,13 @@ fn критичные_виды_и_группы() {
     seen.dedup();
     assert_eq!(
         seen,
-        vec!["Деньги", "Клиенты", "Инфраструктура", "Безопасность"]
+        vec![
+            "Деньги",
+            "Клиенты",
+            "Инфраструктура",
+            "Безопасность",
+            "Отчёты"
+        ]
     );
     let some = ordered(vec![
         AlertKind::Security,
@@ -227,6 +236,19 @@ fn пачки_для_каждого_вида_канала() {
         chunks(ChannelType::Discord, &long),
         vec![0..1, 1..2, 2..3, 3..4]
     );
+}
+
+#[test]
+fn отчёт_на_почту_уходит_отдельным_письмом() {
+    let mut items: Vec<Item> = (0..5).map(|n| item(n, "коротко")).collect();
+    items[2].kind = Some(AlertKind::Reports);
+    assert_eq!(chunks(ChannelType::Email, &items), vec![0..2, 2..3, 3..5]);
+    items[0].kind = Some(AlertKind::Reports);
+    assert_eq!(
+        chunks(ChannelType::Email, &items),
+        vec![0..1, 1..2, 2..3, 3..5]
+    );
+    assert_eq!(chunks(ChannelType::Slack, &items), vec![0..5]);
 }
 
 #[test]

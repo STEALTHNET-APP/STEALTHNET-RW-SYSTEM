@@ -71,6 +71,10 @@ impl Item {
     fn critical(&self) -> bool {
         self.kind.is_some_and(critical)
     }
+
+    fn report(&self) -> bool {
+        self.kind == Some(AlertKind::Reports)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -249,7 +253,7 @@ pub fn chunks(kind: ChannelType, items: &[Item]) -> Vec<Range<usize>> {
                 n - start >= DISCORD_EMBEDS || (n > start && size + weight > DISCORD_CHARS)
             }
             ChannelType::Slack => n - start >= SLACK_ITEMS,
-            ChannelType::Email => false,
+            ChannelType::Email => n > start && (item.report() || items[start].report()),
             ChannelType::Webhook => n > start,
         };
         if full {

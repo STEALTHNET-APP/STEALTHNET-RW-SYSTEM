@@ -31,10 +31,11 @@ pub enum AlertKind {
     SupportLate,
     Automations,
     ServerPayments,
+    Reports,
 }
 
 impl AlertKind {
-    pub const ALL: [AlertKind; 21] = [
+    pub const ALL: [AlertKind; 22] = [
         AlertKind::Support,
         AlertKind::Orders,
         AlertKind::Stars,
@@ -56,6 +57,7 @@ impl AlertKind {
         AlertKind::SupportLate,
         AlertKind::Automations,
         AlertKind::ServerPayments,
+        AlertKind::Reports,
     ];
 
     pub const fn stored_apart(self) -> bool {
@@ -66,6 +68,7 @@ impl AlertKind {
                 | AlertKind::SupportLate
                 | AlertKind::Automations
                 | AlertKind::ServerPayments
+                | AlertKind::Reports
         )
     }
 
@@ -76,6 +79,7 @@ impl AlertKind {
                 | AlertKind::Domains
                 | AlertKind::SupportLate
                 | AlertKind::ServerPayments
+                | AlertKind::Reports
         )
     }
 
@@ -106,6 +110,7 @@ impl AlertKind {
             AlertKind::SupportLate => "support_late",
             AlertKind::Automations => "automations",
             AlertKind::ServerPayments => "server_payments",
+            AlertKind::Reports => "reports",
         }
     }
 
@@ -132,6 +137,7 @@ impl AlertKind {
             AlertKind::SupportLate => "Обращения без ответа дольше срока",
             AlertKind::Automations => "Автоматизации: уведомления правил",
             AlertKind::ServerPayments => "Оплата серверов и балансы хостеров",
+            AlertKind::Reports => "Отчёты по расписанию",
         }
     }
 
@@ -158,6 +164,7 @@ impl AlertKind {
             AlertKind::SupportLate => "Просроченные обращения",
             AlertKind::Automations => "Автоматизации",
             AlertKind::ServerPayments => "Оплата серверов",
+            AlertKind::Reports => "Отчёты",
         }
     }
 
@@ -184,6 +191,7 @@ impl AlertKind {
             AlertKind::SupportLate => &["⏰", "‼"],
             AlertKind::Automations => &["📝", "💡"],
             AlertKind::ServerPayments => &["🧮", "📆"],
+            AlertKind::Reports => &["📰", "📉"],
         }
     }
 }
@@ -590,7 +598,7 @@ mod tests {
             .filter(|kind| !kind.stored_apart())
             .count();
         assert_eq!(before.routes.len(), shared);
-        assert_eq!(shared, AlertKind::ALL.len() - 5);
+        assert_eq!(shared, AlertKind::ALL.len() - 6);
         assert_eq!(
             before.routes[&KindBefore::Sales].topic.as_deref(),
             Some("Тема sales")
@@ -679,6 +687,36 @@ mod tests {
         assert!(!back.route(AlertKind::ServerPayments).on);
         back.read_apart(Some(apart));
         assert_eq!(back, config);
+    }
+
+    #[test]
+    fn отчёты_выключены_по_умолчанию_и_хранятся_отдельно() {
+        let mut config = AlertsConfig {
+            forum: true,
+            ..AlertsConfig::default()
+        };
+        assert!(!config.route(AlertKind::Reports).on);
+        assert_eq!(
+            config.topic_for(AlertKind::Reports).as_deref(),
+            Some("Отчёты")
+        );
+        assert_eq!(AlertKind::parse("reports"), Some(AlertKind::Reports));
+        config.set_route(
+            AlertKind::Reports,
+            AlertRoute {
+                on: true,
+                topic: Some("Сводки".into()),
+            },
+        );
+        let saved = serde_json::to_value(&config).unwrap();
+        assert!(saved["routes"].get("reports").is_none(), "{saved}");
+        let mut back: AlertsConfig = serde_json::from_value(saved).unwrap();
+        back.read_apart(config.apart_value());
+        assert!(back.route(AlertKind::Reports).on);
+        assert_eq!(
+            back.topic_for(AlertKind::Reports).as_deref(),
+            Some("Сводки")
+        );
     }
 
     #[test]
