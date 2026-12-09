@@ -3,7 +3,9 @@ use crate::sender::{BotSender, MailSender};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sn_domain::ids::{ClientId, OrderId, PaymentId, PeriodId, SquadId, SubscriptionId, TariffId};
+use sn_domain::ids::{
+    AdminId, ClientId, OrderId, PaymentId, PeriodId, SquadId, SubscriptionId, TariffId,
+};
 use sn_domain::jobs::JobPayload;
 use sn_domain::ledger::{LedgerKind, Wallet};
 use sn_domain::module::ModuleId;
@@ -203,6 +205,17 @@ pub struct HostingPayment {
     pub provider: String,
     pub amount_minor: i64,
     pub at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BillingNode {
+    pub uuid: Uuid,
+    pub node_uuid: Option<Uuid>,
+    pub name: String,
+    pub provider_uuid: Uuid,
+    pub provider: String,
+    pub next_billing_at: DateTime<Utc>,
+    pub monthly_minor: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -412,6 +425,72 @@ pub trait CoreApi: Send + Sync {
 
     fn domain_probe(&self) -> crate::catalog::domains::Probe {
         crate::catalog::domains::Probe::live()
+    }
+
+    async fn billing_nodes(&self) -> Result<Vec<BillingNode>, ModuleError> {
+        Ok(Vec::new())
+    }
+
+    async fn pay_billing_node(
+        &self,
+        _billing: Uuid,
+        _amount_minor: i64,
+        _next_billing_at: DateTime<Utc>,
+        _admin: Option<AdminId>,
+    ) -> Result<(), ModuleError> {
+        Err(ModuleError::NotImplemented(
+            "ядро не умеет отмечать оплату ноды",
+        ))
+    }
+
+    async fn move_billing_node(
+        &self,
+        _billing: Uuid,
+        _next_billing_at: DateTime<Utc>,
+        _admin: Option<AdminId>,
+    ) -> Result<(), ModuleError> {
+        Err(ModuleError::NotImplemented(
+            "ядро не умеет переносить дату оплаты ноды",
+        ))
+    }
+
+    async fn set_node_price(
+        &self,
+        _node: Uuid,
+        _monthly_minor: Option<i64>,
+        _admin: AdminId,
+    ) -> Result<(), ModuleError> {
+        Err(ModuleError::NotImplemented(
+            "ядро не умеет менять цену ноды",
+        ))
+    }
+
+    async fn module_secret(
+        &self,
+        _module: ModuleId,
+        _field: &str,
+    ) -> Result<Option<String>, ModuleError> {
+        Ok(None)
+    }
+
+    async fn set_module_secret(
+        &self,
+        _module: ModuleId,
+        _field: &str,
+        _value: Option<&str>,
+        _admin: Option<AdminId>,
+    ) -> Result<(), ModuleError> {
+        Err(ModuleError::NotImplemented(
+            "ядро не умеет хранить ключи модулей",
+        ))
+    }
+
+    fn finance_endpoints(&self) -> crate::catalog::server_finance::Endpoints {
+        crate::catalog::server_finance::Endpoints::default()
+    }
+
+    fn finance_http(&self) -> sn_egress::Http {
+        crate::catalog::server_finance::client()
     }
 }
 

@@ -1570,6 +1570,92 @@ impl<'a> InfraOps<'a> {
                 "укажите сумму оплаты: цена сервера не задана",
             ));
         }
+        let next = row
+            .next_billing_at
+            .checked_add_months(chrono::Months::new(1))
+            .unwrap_or(row.next_billing_at + chrono::Duration::days(30));
+        self.record_paid(remna.as_ref(), row, price, next, Actor::Admin(admin))
+            .await
+    }
+
+    pub async fn billing_nodes(&self) -> ServiceResult<Vec<sn_modules::BillingNode>> {
+        let billing = self.services.remna()?.infra_billing_nodes().await?;
+        let prices = self.prices().await?;
+        Ok(billing
+            .billing_nodes
+            .iter()
+            .map(|b| {
+                let node_uuid = b.node_uuid.or(b.node.as_ref().map(|n| n.uuid));
+                sn_modules::BillingNode {
+                    uuid: b.uuid,
+                    node_uuid,
+                    name: b
+                        .node
+                        .as_ref()
+                        .map(|n| n.name.clone())
+                        .or_else(|| b.name.clone())
+                        .unwrap_or_else(|| "нода".into()),
+                    provider_uuid: b.provider.uuid,
+                    provider: b.provider.name.clone(),
+                    next_billing_at: b.next_billing_at,
+                    monthly_minor: node_uuid.and_then(|u| prices.get(&u).copied()),
+                }
+            })
+            .collect())
+    }
+
+    pub async fn pay_node(
+        &self,
+        billing_node: Uuid,
+        amount_minor: i64,
+        next_billing_at: chrono::DateTime<chrono::Utc>,
+        admin: Option<AdminId>,
+    ) -> ServiceResult<()> {
+        if amount_minor <= 0 {
+            return Err(ServiceError::rejected(
+                "infra.price",
+                "сумма оплаты должна быть больше нуля",
+            ));
+        }
+        let remna = self.services.remna()?;
+        let billing = remna.infra_billing_nodes().await?;
+        let row = billing
+            .billing_nodes
+            .iter()
+            .find(|b| b.uuid == billing_node)
+            .ok_or(ServiceError::NotFound("оплата ноды"))?;
+        let actor = admin.map_or(Actor::System, Actor::Admin);
+        self.record_paid(remna.as_ref(), row, amount_minor, next_billing_at, actor)
+            .await
+    }
+
+    pub async fn move_node(
+        &self,
+        billing_node: Uuid,
+        next_billing_at: chrono::DateTime<chrono::Utc>,
+    ) -> ServiceResult<()> {
+        let remna = self.services.remna()?;
+        let billing = remna.infra_billing_nodes().await?;
+        if !billing.billing_nodes.iter().any(|b| b.uuid == billing_node) {
+            return Err(ServiceError::NotFound("оплата ноды"));
+        }
+        remna
+            .update_infra_billing_nodes(&UpdateBillingNodesRequest {
+                uuids: vec![billing_node],
+                next_billing_at,
+            })
+            .await?;
+        Ok(())
+    }
+
+    async fn record_paid(
+        &self,
+        remna: &dyn sn_remnawave::RemnawaveApi,
+        row: &sn_remnawave::BillingNode,
+        price: i64,
+        next: chrono::DateTime<chrono::Utc>,
+        actor: Actor,
+    ) -> ServiceResult<()> {
         let now = self.services.now();
         remna
             .create_infra_billing_record(&CreateBillingRecordRequest {
@@ -1583,10 +1669,6 @@ impl<'a> InfraOps<'a> {
             .as_ref()
             .map(|n| n.name.clone())
             .or_else(|| row.name.clone());
-        let next = row
-            .next_billing_at
-            .checked_add_months(chrono::Months::new(1))
-            .unwrap_or(row.next_billing_at + chrono::Duration::days(30));
         remna
             .update_infra_billing_nodes(&UpdateBillingNodesRequest {
                 uuids: vec![row.uuid],
@@ -1595,12 +1677,12 @@ impl<'a> InfraOps<'a> {
             .await?;
         let mut conn = self.services.store().conn().await?;
         conn.audit()
-            .record(&Actor::Admin(admin).audit(
+            .record(&actor.audit(
                 PAID_ACTION,
                 "node",
                 None,
                 serde_json::json!({
-                    "billing_node": billing_node,
+                    "billing_node": row.uuid,
                     "provider": row.provider.uuid,
                     "node_name": node_name,
                     "amount_minor": price,

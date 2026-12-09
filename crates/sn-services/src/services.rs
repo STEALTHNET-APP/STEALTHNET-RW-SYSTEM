@@ -83,6 +83,7 @@ struct Runtime {
     bot_sender: Option<Arc<dyn BotSender>>,
     oauth_endpoints: Arc<crate::oauth::OauthEndpoints>,
     captcha_endpoints: Arc<sn_modules::catalog::antibot::captcha::Endpoints>,
+    finance_endpoints: Arc<sn_modules::catalog::server_finance::Endpoints>,
 }
 
 pub struct ExtraBot {
@@ -125,6 +126,7 @@ struct Inner {
     squad_countries: crate::squad_countries::SquadCountries,
     egress: sn_egress::Egress,
     captcha_http: sn_egress::Http,
+    finance_http: sn_egress::Http,
     server_clock: Arc<ServerClock>,
     support_live: crate::support::live::SupportLive,
     own_site: crate::own_site::SiteCache,
@@ -164,9 +166,11 @@ impl Services {
             bot_sender: None,
             oauth_endpoints: Arc::default(),
             captcha_endpoints: Arc::default(),
+            finance_endpoints: Arc::default(),
         };
         let egress = sn_egress::Egress::new();
         let captcha_http = sn_modules::catalog::antibot::captcha::client().bound(&egress);
+        let finance_http = sn_modules::catalog::server_finance::client().bound(&egress);
         let server_clock = Arc::new(ServerClock::new(deps.clock.clone()));
         Services {
             scope: None,
@@ -191,6 +195,7 @@ impl Services {
                 squad_countries: crate::squad_countries::SquadCountries::default(),
                 egress,
                 captcha_http,
+                finance_http,
                 server_clock,
                 support_live: crate::support::live::SupportLive::default(),
                 own_site: crate::own_site::SiteCache::default(),
@@ -502,6 +507,18 @@ impl Services {
         endpoints: sn_modules::catalog::antibot::captcha::Endpoints,
     ) {
         self.write(|r| r.captcha_endpoints = Arc::new(endpoints));
+    }
+
+    pub fn finance_endpoints(&self) -> Arc<sn_modules::catalog::server_finance::Endpoints> {
+        self.read(|r| r.finance_endpoints.clone())
+    }
+
+    pub fn finance_http(&self) -> sn_egress::Http {
+        self.inner.finance_http.clone()
+    }
+
+    pub fn set_finance_endpoints(&self, endpoints: sn_modules::catalog::server_finance::Endpoints) {
+        self.write(|r| r.finance_endpoints = Arc::new(endpoints));
     }
 
     pub async fn client_countries(

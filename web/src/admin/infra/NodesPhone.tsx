@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError } from '../../lib/api';
-import { count, dateLong, groupDigits, money, NBSP, plural } from '../../lib/format';
+import { count, dateLong, groupDigits, money, NBSP, plural, type Money } from '../../lib/format';
 import { Flag } from '../../lib/Flag';
 import { Icon } from '../../lib/icons';
 import { minutesSince, spanText } from '../home/model';
@@ -31,9 +31,33 @@ function nextMonth(iso: string): string {
   return date.toISOString();
 }
 
+type PaidPlan = { amount: Money | null; next: string | null; ready: boolean };
+
+function PaidAsk({ name, plan, busy, onPaid, onCancel }: { name: string; plan: PaidPlan; busy: boolean; onPaid: () => void; onCancel: () => void }) {
+  return (
+    <li className="np-ask">
+      <p>
+        <strong>Отметить оплату {name}:</strong> {plan.amount ? money(plan.amount) : plan.ready ? 'сумма не задана' : '…'} сегодня, {dateLong(new Date().toISOString())}.
+        {plan.next ? ` Следующая${NBSP}— ${dateLong(plan.next)}.` : ''}
+      </p>
+      {plan.ready && !plan.amount ? <p className="hp-note warn">Сначала укажите цену сервера в разделе «Оплата серверов»</p> : null}
+      <span className="np-ask-btns">
+        <button type="button" className="np-ok press" onClick={onPaid} disabled={busy || !plan.amount}>
+          Отметить
+        </button>
+        <button type="button" className="np-cancel press" onClick={onCancel} disabled={busy}>
+          Отменить
+        </button>
+      </span>
+    </li>
+  );
+}
+
 export function NodesPhone() {
-  const { can } = useSession();
+  const { can, me } = useSession();
   const panel = useRemnaPanel();
+  const finance = (me.modules ?? []).includes('server_finance');
+  const [term, setTerm] = useState<{ billing: string; amount: number | null; next: string } | null>(null);
   const [data, setData] = useState<NodesData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [restarting, setRestarting] = useState<Set<string>>(new Set());
@@ -88,15 +112,49 @@ export function NodesPhone() {
     }
     setBusy(true);
     try {
-      await api(`/api/admin/infra/billing/${row.billing.uuid}/paid`, { method: 'POST', body: {} });
-      setAsking(null);
-      setToast({ head: `Оплата ${row.node.name} отмечена.`, tail: ` Следующая${NBSP}— ${dateLong(nextMonth(row.billing.next_billing_at))}.` });
+      if (finance) {
+        const moved = await api<{ next_billing_at: string }>(`/api/admin/m/server_finance/nodes/${row.billing.uuid}/paid`, { method: 'POST', body: {} });
+        setAsking(null);
+        setToast({ head: `Оплата ${row.node.name} отмечена.`, tail: ` Следующая${NBSP}— ${dateLong(moved.next_billing_at)}.` });
+      } else {
+        await api(`/api/admin/infra/billing/${row.billing.uuid}/paid`, { method: 'POST', body: {} });
+        setAsking(null);
+        setToast({ head: `Оплата ${row.node.name} отмечена.`, tail: ` Следующая${NBSP}— ${dateLong(nextMonth(row.billing.next_billing_at))}.` });
+      }
       await load();
     } catch (err) {
       setError(failText(err, 'Оплата не отметилась'));
     } finally {
       setBusy(false);
     }
+  };
+
+  const askPaid = (row: NodeRow) => {
+    if (asking === row.node.uuid) {
+      setAsking(null);
+      return;
+    }
+    setAsking(row.node.uuid);
+    setTerm(null);
+    if (finance && row.billing) {
+      const billing = row.billing.uuid;
+      api<{ amount_minor: number | null; next_after: string }>(`/api/admin/m/server_finance/nodes/${billing}`)
+        .then((r) => setTerm({ billing, amount: r.amount_minor, next: r.next_after }))
+        .catch((err) => setError(failText(err, 'Срок оплаты не загрузился')));
+    }
+  };
+
+  const paidPlan = (row: NodeRow): PaidPlan => {
+    if (!row.billing) {
+      return { amount: null, next: null, ready: false };
+    }
+    if (!finance) {
+      return { amount: row.billing.price, next: nextMonth(row.billing.next_billing_at), ready: true };
+    }
+    if (!term || term.billing !== row.billing.uuid) {
+      return { amount: null, next: null, ready: false };
+    }
+    return { amount: term.amount !== null ? { minor: term.amount, currency: me.currency } : null, next: term.next, ready: true };
   };
 
   const nodes = data?.nodes ?? [];
@@ -220,27 +278,14 @@ export function NodesPhone() {
                       className="hp-pill press"
                       aria-label={`Отметить оплату ${a.row.node.name}`}
                       aria-expanded={asking === a.row.node.uuid}
-                      onClick={() => setAsking(asking === a.row.node.uuid ? null : a.row.node.uuid)}
+                      onClick={() => askPaid(a.row)}
                     >
                       <span>Отметить</span>
                     </button>
                   ) : null}
                 </li>
                 {a.kind === 'billing' && asking === a.row.node.uuid && a.row.billing ? (
-                  <li className="np-ask">
-                    <p>
-                      <strong>Отметить оплату {a.row.node.name}:</strong> {a.row.billing.price ? money(a.row.billing.price) : 'сумма не задана'} сегодня, {dateLong(new Date().toISOString())}. Следующая{NBSP}— {dateLong(nextMonth(a.row.billing.next_billing_at))}.
-                    </p>
-                    {a.row.billing.price ? null : <p className="hp-note warn">Сначала укажите цену сервера в разделе «Оплата серверов»</p>}
-                    <span className="np-ask-btns">
-                      <button type="button" className="np-ok press" onClick={() => void markPaid(a.row)} disabled={busy || !a.row.billing.price}>
-                        Отметить
-                      </button>
-                      <button type="button" className="np-cancel press" onClick={() => setAsking(null)} disabled={busy}>
-                        Отменить
-                      </button>
-                    </span>
-                  </li>
+                  <PaidAsk name={a.row.node.name} plan={paidPlan(a.row)} busy={busy} onPaid={() => void markPaid(a.row)} onCancel={() => setAsking(null)} />
                 ) : null}
               </Fragment>
             ))}

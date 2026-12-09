@@ -1228,6 +1228,61 @@ pub const ACTIONS: &[ActionLabel] = &[
     a("provider.update", "Изменён хостинг-провайдер", Area::Infra),
     a("infra.billing_paid", "Отмечена оплата сервера", Area::Infra),
     a(
+        "server_finance.term_saved",
+        "Изменены цена и срок оплаты ноды",
+        Area::Infra,
+    ),
+    a(
+        "server_finance.node_skipped",
+        "Пропущен цикл оплаты ноды",
+        Area::Infra,
+    ),
+    a(
+        "server_finance.expense_added",
+        "Добавлен прочий расход",
+        Area::Infra,
+    ),
+    a(
+        "server_finance.expense_changed",
+        "Изменён прочий расход",
+        Area::Infra,
+    ),
+    a(
+        "server_finance.expense_removed",
+        "Удалён прочий расход",
+        Area::Infra,
+    ),
+    a(
+        "server_finance.expense_paid",
+        "Отмечена оплата прочего расхода",
+        Area::Infra,
+    ),
+    a(
+        "server_finance.expense_skipped",
+        "Пропущен цикл прочего расхода",
+        Area::Infra,
+    ),
+    a(
+        "server_finance.account_saved",
+        "Изменена проверка баланса у провайдера",
+        Area::Infra,
+    ),
+    a(
+        "server_finance.account_removed",
+        "Отключена проверка баланса у провайдера",
+        Area::Infra,
+    ),
+    a(
+        "server_finance.rate_set",
+        "Задан свой курс валюты",
+        Area::Infra,
+    ),
+    a(
+        "server_finance.rate_cleared",
+        "Курс валюты снова берётся у ЦБ",
+        Area::Infra,
+    ),
+    a(
         "backups.settings_changed",
         "Изменено расписание резервных копий",
         Area::System,
@@ -1491,6 +1546,7 @@ const PREFIX_AREAS: &[(&str, Area)] = &[
     ("squad.", Area::Infra),
     ("provider.", Area::Infra),
     ("infra.", Area::Infra),
+    ("server_finance.", Area::Infra),
     ("backups.", Area::System),
     ("system.", Area::System),
     ("import.", Area::Sync),

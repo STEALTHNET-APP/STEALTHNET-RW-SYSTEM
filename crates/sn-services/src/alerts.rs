@@ -20,6 +20,7 @@ use sn_domain::settings::keys;
 use sn_modules::catalog::antibot::captcha;
 use sn_modules::catalog::domains::{self as domain_checks, DomainNotice, NoticeKind};
 use sn_modules::catalog::reach::{self, ReachNotice};
+use sn_modules::catalog::server_finance::{self, FinanceNotice};
 use sn_modules::catalog::support_queue::{self, schedule};
 use sn_store::Db;
 use std::collections::{BTreeMap, BTreeSet};
@@ -56,6 +57,7 @@ const NOTICE_MAX: usize = 600;
 const SCAN_LIMIT: i64 = 500;
 const NODES_PATH: &str = "/admin/infra";
 const REACH_PATH: &str = "/admin/modules/reach";
+const FINANCE_PATH: &str = "/admin/infra/billing";
 const ADMINS_PATH: &str = "/admin/settings/admins";
 const ORDERS_PATH: &str = "/admin/money#todo-orders";
 const CHARGES_PATH: &str = "/admin/money#todo-charges";
@@ -639,6 +641,13 @@ fn summary(kind: AlertKind, rest: usize) -> Alert {
             ),
             sn_modules::catalog::automations::PAGE_PATH,
         ),
+        AlertKind::ServerPayments => (
+            format!(
+                "Ещё {rest} {} об оплате серверов и балансах",
+                format::plural_ru(n, "напоминание", "напоминания", "напоминаний")
+            ),
+            FINANCE_PATH,
+        ),
     };
     Alert {
         kind,
@@ -876,6 +885,100 @@ fn node_alert(notice: &NodeNotice, offset: FixedOffset, now: DateTime<Utc>) -> A
         kind: AlertKind::Nodes,
         html: lines.join("\n"),
         path: NODES_PATH.to_string(),
+    }
+}
+
+fn finance_day(at: DateTime<Utc>, offset: FixedOffset) -> String {
+    use chrono::Datelike;
+    let day = at.with_timezone(&offset).date_naive();
+    format!(
+        "{}{}{}",
+        day.day(),
+        format::NBSP,
+        format::MONTHS_RU[day.month0() as usize]
+    )
+}
+
+fn finance_days(days: i64) -> String {
+    format!(
+        "{days} {}",
+        format::plural_ru(days.unsigned_abs(), "день", "дня", "дней")
+    )
+}
+
+pub(crate) fn finance_alert(notice: &FinanceNotice, offset: FixedOffset) -> Alert {
+    let lines: Vec<String> = match notice {
+        FinanceNotice::Due {
+            title,
+            payee,
+            node,
+            amount_minor,
+            currency,
+            due_at,
+            days_left,
+        } => {
+            let what = if *node {
+                format!("ноды {}", escape(&cut(title, 80)))
+            } else {
+                format!("«{}»", escape(&cut(title, 80)))
+            };
+            let head = match *days_left {
+                0 => format!("<b>Сегодня оплата {what}</b>"),
+                d if d > 0 => format!("<b>Через {} оплата {what}</b>", finance_days(d)),
+                _ => format!("<b>Просрочена оплата {what}</b>"),
+            };
+            let due = finance_day(*due_at, offset);
+            [
+                Some(head),
+                payee
+                    .as_deref()
+                    .filter(|p| !p.trim().is_empty())
+                    .map(|p| format!("Кому: {}", escape(&cut(p, 80)))),
+                amount_minor
+                    .map(|a| format!("Сумма: {}", server_finance::amount_text(a, currency))),
+                Some(if *days_left < 0 {
+                    format!("Срок был {due} — {} назад", finance_days(-days_left))
+                } else {
+                    format!("Срок: {due}")
+                }),
+            ]
+            .into_iter()
+            .flatten()
+            .collect()
+        }
+        FinanceNotice::LowBalance {
+            provider,
+            balance_minor,
+            currency,
+            threshold_minor,
+            hours_left,
+        } => [
+            Some(format!(
+                "<b>Мало денег на счёте {}</b>",
+                escape(&cut(provider, 80))
+            )),
+            Some(format!(
+                "На счёте {} — меньше порога {}",
+                server_finance::amount_text(*balance_minor, currency),
+                server_finance::amount_text(*threshold_minor, currency)
+            )),
+            hours_left.map(|hours| match hours {
+                h if h < 1 => "Хватит меньше чем на час".to_string(),
+                h if h < 48 => format!(
+                    "Хватит примерно на {h} {}",
+                    format::plural_ru(h.unsigned_abs(), "час", "часа", "часов")
+                ),
+                h => format!("Хватит примерно на {}", finance_days(h / 24)),
+            }),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+    };
+    Alert {
+        kind: AlertKind::ServerPayments,
+        html: lines.join("\n"),
+        path: FINANCE_PATH.to_string(),
     }
 }
 
@@ -1122,6 +1225,7 @@ impl<'a> AlertsOps<'a> {
             .services
             .modules()
             .is_enabled(sn_domain::module::ModuleId::Automations);
+        let finance = self.finance_on();
         AlertKind::ALL
             .into_iter()
             .filter(|kind| limits || *kind != AlertKind::Traffic)
@@ -1131,6 +1235,7 @@ impl<'a> AlertsOps<'a> {
             .filter(|kind| self.domains_on() || *kind != AlertKind::Domains)
             .filter(|kind| queue || *kind != AlertKind::SupportLate)
             .filter(|kind| automations || *kind != AlertKind::Automations)
+            .filter(|kind| finance || *kind != AlertKind::ServerPayments)
             .collect()
     }
 
@@ -1629,6 +1734,7 @@ impl<'a> AlertsOps<'a> {
         out.extend(self.domains(&config).await?);
         out.extend(self.support_late(&config).await?);
         out.extend(self.automations(&config).await?);
+        out.extend(self.server_finance(&config).await?);
         Ok(out)
     }
 
@@ -1797,6 +1903,33 @@ impl<'a> AlertsOps<'a> {
 
     fn captcha_on(&self) -> bool {
         captcha::active(&self.services.module_context()).is_some()
+    }
+
+    fn finance_on(&self) -> bool {
+        self.services
+            .modules()
+            .is_enabled(sn_domain::module::ModuleId::ServerFinance)
+    }
+
+    async fn server_finance(&self, config: &AlertsConfig) -> ServiceResult<Vec<Alert>> {
+        if !self.finance_on() {
+            return Ok(Vec::new());
+        }
+        let send = config.route(AlertKind::ServerPayments).on;
+        let offset = self.services.settings().remna_offset();
+        let now = self.services.now();
+        let mut tx = self.services.store().begin().await?;
+        let notices = server_finance::take_notices(&mut tx, send, now).await?;
+        tx.commit().await?;
+        let mut out: Vec<Alert> = notices
+            .iter()
+            .take(PER_KIND)
+            .map(|notice| finance_alert(notice, offset))
+            .collect();
+        if notices.len() > PER_KIND {
+            out.push(summary(AlertKind::ServerPayments, notices.len() - PER_KIND));
+        }
+        Ok(out)
     }
 
     async fn captcha(&self, config: &AlertsConfig) -> ServiceResult<Vec<Alert>> {
@@ -2743,7 +2876,8 @@ impl<'a> AlertsOps<'a> {
             | AlertKind::Captcha
             | AlertKind::Domains
             | AlertKind::SupportLate
-            | AlertKind::Automations => {}
+            | AlertKind::Automations
+            | AlertKind::ServerPayments => {}
         }
         Ok(items)
     }
@@ -2909,5 +3043,83 @@ mod bot_text_tests {
         assert!(signups.contains("пытались зарегистрироваться 1547, принято 64"));
         assert!(signups.contains("Предел — 300 новых в минуту"));
         assert!(signups.contains("«Антибот»"));
+    }
+}
+
+#[cfg(test)]
+mod finance_text_tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    const NB: char = '\u{a0}';
+
+    fn moscow() -> FixedOffset {
+        FixedOffset::east_opt(3 * 3600).unwrap()
+    }
+
+    fn due(title: &str, node: bool, days_left: i64, amount: Option<(i64, &str)>) -> FinanceNotice {
+        FinanceNotice::Due {
+            title: title.into(),
+            payee: node.then(|| "Aeza".to_string()),
+            node,
+            amount_minor: amount.map(|a| a.0),
+            currency: amount.map_or("RUB", |a| a.1).into(),
+            due_at: Utc.with_ymd_and_hms(2026, 12, 11, 22, 30, 0).unwrap(),
+            days_left,
+        }
+    }
+
+    #[test]
+    fn напоминания_об_оплате_серверов_читаются_по_русски() {
+        let soon = finance_alert(
+            &due("NL-2 <Амстердам>", true, 3, Some((9_600, "USD"))),
+            moscow(),
+        );
+        assert_eq!(soon.kind, AlertKind::ServerPayments);
+        assert_eq!(soon.path, "/admin/infra/billing");
+        assert_eq!(
+            soon.html,
+            format!(
+                "<b>Через 3 дня оплата ноды NL-2 &lt;Амстердам&gt;</b>\nКому: Aeza\nСумма: $96\nСрок: 12{NB}декабря"
+            )
+        );
+        let today = finance_alert(&due("Домен", false, 0, None), moscow());
+        assert_eq!(
+            today.html,
+            format!("<b>Сегодня оплата «Домен»</b>\nСрок: 12{NB}декабря")
+        );
+        let late = finance_alert(&due("Домен", false, -2, Some((129_050, "RUB"))), moscow());
+        assert_eq!(
+            late.html,
+            format!(
+                "<b>Просрочена оплата «Домен»</b>\nСумма: 1{NB}290,50{NB}₽\nСрок был 12{NB}декабря — 2 дня назад"
+            )
+        );
+    }
+
+    #[test]
+    fn низкий_баланс_говорит_сколько_осталось() {
+        let low = |hours_left: Option<i64>| {
+            finance_alert(
+                &FinanceNotice::LowBalance {
+                    provider: "Timeweb & Co".into(),
+                    balance_minor: 81_200,
+                    currency: "RUB".into(),
+                    threshold_minor: 100_000,
+                    hours_left,
+                },
+                moscow(),
+            )
+            .html
+        };
+        assert_eq!(
+            low(Some(10)),
+            format!(
+                "<b>Мало денег на счёте Timeweb &amp; Co</b>\nНа счёте 812{NB}₽ — меньше порога 1{NB}000{NB}₽\nХватит примерно на 10 часов"
+            )
+        );
+        assert!(low(Some(0)).ends_with("\nХватит меньше чем на час"));
+        assert!(low(Some(73)).ends_with("\nХватит примерно на 3 дня"));
+        assert!(low(None).ends_with(&format!("меньше порога 1{NB}000{NB}₽")));
     }
 }

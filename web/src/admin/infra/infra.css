@@ -1001,3 +1001,158 @@
   opacity: 0.5;
   cursor: default;
 }
+
+.fin-row {
+  grid-template-columns: minmax(190px, 1.2fr) minmax(130px, 0.8fr) 130px minmax(190px, 1.1fr) 250px;
+}
+
+.fin-amount {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.35;
+  text-align: right;
+}
+
+.fin-amount strong {
+  font-weight: 600;
+}
+
+.fin-name {
+  align-self: flex-start;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.fin-actions {
+  gap: 10px;
+}
+
+.fin-soon {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.fin-late {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.fin-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.fin-confirm .field {
+  width: 96px;
+  height: 34px;
+}
+
+.fin-confirm select.field {
+  width: auto;
+  min-width: 72px;
+}
+
+.fin-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 110px 90px minmax(0, 1fr) 160px;
+  gap: 10px;
+  align-items: end;
+  padding: 14px 20px 6px;
+  border-top: 1px solid var(--line);
+}
+
+.fin-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.fin-form .field {
+  height: 40px;
+}
+
+.fin-formbtns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 20px 16px;
+}
+
+.fin-addrow {
+  width: 100%;
+  padding: 0 20px;
+}
+
+.fin-label {
+  padding-top: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.fin-keyrow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 130px;
+  gap: 8px;
+}
+
+.fin-keyrow .unit-field .field {
+  min-width: 0;
+}
+
+.fin-bal {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.fin-bal.warn {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.fin-bal.bad {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.fin-rates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 18px;
+  color: var(--ink-2);
+}
+
+.fin-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.fin-ratebar {
+  max-width: 1100px;
+}
+
+@media (max-width: 900px) {
+  .fin-form {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .fin-keyrow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

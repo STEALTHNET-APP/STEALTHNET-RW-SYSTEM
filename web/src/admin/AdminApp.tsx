@@ -23,7 +23,7 @@ const InfraNodes = lazy(() => import('./infra/InfraNodes').then((m) => ({ defaul
 const InfraSquads = lazy(() => import('./infra/InfraSquads').then((m) => ({ default: m.InfraSquads })));
 const InfraHosts = lazy(() => import('./infra/InfraHosts').then((m) => ({ default: m.InfraHosts })));
 const InfraDomains = lazy(() => import('./infra/InfraDomains').then((m) => ({ default: m.InfraDomains })));
-const InfraBilling = lazy(() => import('./infra/InfraBilling').then((m) => ({ default: m.InfraBilling })));
+const InfraBilling = lazy(() => import('./infra/Billing').then((m) => ({ default: m.Billing })));
 const Audit = lazy(() => import('./audit/Audit').then((m) => ({ default: m.Audit })));
 const ExtInstall = lazy(() => import('./modules/ExtInstall').then((m) => ({ default: m.ExtInstall })));
 const ExtModule = lazy(() => import('./modules/ExtModule').then((m) => ({ default: m.ExtModule })));

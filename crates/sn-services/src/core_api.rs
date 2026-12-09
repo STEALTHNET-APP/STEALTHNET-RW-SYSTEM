@@ -393,6 +393,92 @@ impl CoreApi for Services {
     async fn domain_sightings(&self) -> Result<sn_modules::DomainSightings, ModuleError> {
         Ok(crate::domain_sources::collect(self).await)
     }
+
+    async fn billing_nodes(&self) -> Result<Vec<sn_modules::BillingNode>, ModuleError> {
+        crate::infra::InfraOps::new(self)
+            .billing_nodes()
+            .await
+            .map_err(grant_error)
+    }
+
+    async fn pay_billing_node(
+        &self,
+        billing: uuid::Uuid,
+        amount_minor: i64,
+        next_billing_at: DateTime<Utc>,
+        admin: Option<sn_domain::ids::AdminId>,
+    ) -> Result<(), ModuleError> {
+        crate::infra::InfraOps::new(self)
+            .pay_node(billing, amount_minor, next_billing_at, admin)
+            .await
+            .map_err(grant_error)
+    }
+
+    async fn move_billing_node(
+        &self,
+        billing: uuid::Uuid,
+        next_billing_at: DateTime<Utc>,
+        _admin: Option<sn_domain::ids::AdminId>,
+    ) -> Result<(), ModuleError> {
+        crate::infra::InfraOps::new(self)
+            .move_node(billing, next_billing_at)
+            .await
+            .map_err(grant_error)
+    }
+
+    async fn set_node_price(
+        &self,
+        node: uuid::Uuid,
+        monthly_minor: Option<i64>,
+        admin: sn_domain::ids::AdminId,
+    ) -> Result<(), ModuleError> {
+        crate::infra::InfraOps::new(self)
+            .set_price(node, monthly_minor, admin)
+            .await
+            .map_err(grant_error)
+    }
+
+    async fn module_secret(
+        &self,
+        module: ModuleId,
+        field: &str,
+    ) -> Result<Option<String>, ModuleError> {
+        let mut conn = self.store().conn().await?;
+        crate::settings::read_secret(
+            &mut conn,
+            self.secrets(),
+            &sn_domain::settings::secret_keys::module(module.as_str(), field),
+        )
+        .await
+        .map_err(grant_error)
+    }
+
+    async fn set_module_secret(
+        &self,
+        module: ModuleId,
+        field: &str,
+        value: Option<&str>,
+        admin: Option<sn_domain::ids::AdminId>,
+    ) -> Result<(), ModuleError> {
+        let mut conn = self.store().conn().await?;
+        crate::settings::write_secret(
+            &mut conn,
+            self.secrets(),
+            &sn_domain::settings::secret_keys::module(module.as_str(), field),
+            value,
+            admin,
+        )
+        .await
+        .map_err(grant_error)
+    }
+
+    fn finance_endpoints(&self) -> sn_modules::catalog::server_finance::Endpoints {
+        Services::finance_endpoints(self).as_ref().clone()
+    }
+
+    fn finance_http(&self) -> sn_egress::Http {
+        Services::finance_http(self)
+    }
 }
 
 fn grant_error(err: ServiceError) -> ModuleError {

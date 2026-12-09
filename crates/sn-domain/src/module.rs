@@ -30,6 +30,7 @@ pub enum ModuleId {
     SupportQueue,
     Automations,
     AlertChannels,
+    ServerFinance,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -137,7 +138,7 @@ const fn or_with(mut module: ModuleInfo, also: Permission) -> ModuleInfo {
     module
 }
 
-pub static CATALOG: [ModuleInfo; 23] = [
+pub static CATALOG: [ModuleInfo; 24] = [
     with_menu(
         info(
             ModuleId::Promo,
@@ -376,10 +377,18 @@ pub static CATALOG: [ModuleInfo; 23] = [
         "Уведомления · Discord, Slack, почта, вебхук",
         false,
     ),
+    info(
+        ModuleId::ServerFinance,
+        ModuleGroup::Accounting,
+        "Финансы серверов",
+        "Напоминания об оплате серверов, срок оплаты ноды, прочие расходы, балансы у хостеров по API и себестоимость нод",
+        "Инфраструктура · аналитика · уведомления",
+        false,
+    ),
 ];
 
 impl ModuleId {
-    pub const ALL: [ModuleId; 23] = [
+    pub const ALL: [ModuleId; 24] = [
         ModuleId::Promo,
         ModuleId::Gifts,
         ModuleId::Options,
@@ -403,6 +412,7 @@ impl ModuleId {
         ModuleId::SupportQueue,
         ModuleId::Automations,
         ModuleId::AlertChannels,
+        ModuleId::ServerFinance,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -430,6 +440,7 @@ impl ModuleId {
             ModuleId::SupportQueue => "support_queue",
             ModuleId::Automations => "automations",
             ModuleId::AlertChannels => "alert_channels",
+            ModuleId::ServerFinance => "server_finance",
         }
     }
 

@@ -5,10 +5,137 @@ use super::nodes::{
 };
 use super::query::{Sql, grid};
 use super::tab::Ctx;
-use crate::context::{CoreApi, HostingPayment, NodeOnline, NodeTraffic};
+use crate::catalog::server_finance;
+use crate::context::{BillingNode, CoreApi, HostingPayment, NodeOnline, NodeTraffic};
+use sn_domain::format::plural_ru;
+use sn_domain::module::ModuleId;
 use sn_store::StoreResult;
+use uuid::Uuid;
 
 const TB: f64 = 1_000_000_000_000.0;
+const MONTH_SECONDS: f64 = 30.4375 * 86_400.0;
+
+struct OtherCosts {
+    spent: server_finance::store::Spent,
+    by_title: Vec<(String, i64, i64)>,
+}
+
+async fn other_costs(c: &Ctx<'_>) -> StoreResult<OtherCosts> {
+    let mut conn = c.store.conn().await?;
+    let (start, end, code) = (c.range.start(), c.range.end(), c.currency.code());
+    Ok(OtherCosts {
+        spent: server_finance::store::spent_between(&mut conn, start, end, code).await?,
+        by_title: server_finance::store::spent_by_title(&mut conn, start, end, code).await?,
+    })
+}
+
+fn other_metric(other: &OtherCosts) -> Metric {
+    let count = other.spent.count;
+    let mut note = format!(
+        "{count} {}",
+        plural_ru(count.unsigned_abs(), "оплата", "оплаты", "оплат")
+    );
+    if other.spent.unconverted > 0 {
+        note.push_str(&format!(", без курса: {}", other.spent.unconverted));
+    }
+    Metric::new(
+        "other_costs",
+        "Прочие расходы",
+        Unit::Money,
+        Some(num(other.spent.minor)),
+    )
+    .note(note)
+    .hint("Оплаты прочих расходов из «Инфраструктура → Оплата серверов»: домены, лицензии, сервер панели. Суммы в другой валюте пересчитаны по курсу на день оплаты")
+    .detail(Detail::Table {
+        columns: vec![
+            Column::new("Сумма", Unit::Money),
+            Column::new("Оплат", Unit::Count),
+        ],
+        rows: other
+            .by_title
+            .iter()
+            .map(|(title, sum, n)| row(title.clone(), None, vec![Some(num(*sum)), Some(num(*n))]))
+            .collect(),
+        note: None,
+    })
+}
+
+fn node_costs_metric(
+    c: &Ctx<'_>,
+    billing: &Result<Vec<BillingNode>, crate::error::ModuleError>,
+    traffic: &Result<Vec<NodeTraffic>, crate::error::ModuleError>,
+    by_node: &[(Option<Uuid>, i64)],
+) -> Metric {
+    let title = "Себестоимость по нодам";
+    let Ok(billing) = billing else {
+        return Metric::new("node_costs", title, Unit::Money, None)
+            .note(UNREACHABLE)
+            .detail(Detail::None);
+    };
+    let code = c.currency.code();
+    let share_of_month =
+        ((c.range.end() - c.range.start()).num_seconds().max(0) as f64) / MONTH_SECONDS;
+    let traffic = traffic.as_ref().ok();
+    let mut rows = Vec::new();
+    let (mut cost_sum, mut bytes_sum, mut clients_sum) = (0.0, 0.0, 0.0);
+    for node in billing {
+        let bytes =
+            traffic.and_then(|t| t.iter().find(|n| n.name == node.name).map(|n| num(n.bytes)));
+        let clients = node
+            .node_uuid
+            .and_then(|u| by_node.iter().find(|(id, _)| *id == Some(u)))
+            .map(|(_, n)| num(*n));
+        let cost = node
+            .monthly_minor
+            .map(|m| (num(m) * share_of_month).round());
+        let per_tb = match (cost, bytes) {
+            (Some(cost), Some(bytes)) if bytes > 0.0 => Some((cost / (bytes / TB)).round()),
+            _ => None,
+        };
+        let per_client = cost.and_then(|cost| clients.and_then(|n| ratio(cost, n)));
+        if let Some(cost) = cost {
+            cost_sum += cost;
+            bytes_sum += bytes.unwrap_or(0.0);
+            clients_sum += clients.unwrap_or(0.0);
+        }
+        let sub = match node.monthly_minor {
+            Some(m) => format!(
+                "{} · {} в месяц",
+                node.provider,
+                server_finance::amount_text(m, code)
+            ),
+            None => format!("{} · цена не задана", node.provider),
+        };
+        rows.push(row(
+            node.name.clone(),
+            Some(sub),
+            vec![cost, bytes, per_tb, clients, per_client],
+        ));
+    }
+    let average =
+        (bytes_sum > 0.0 && cost_sum > 0.0).then(|| (cost_sum / (bytes_sum / TB)).round());
+    let per_client = ratio(cost_sum, clients_sum);
+    Metric::new("node_costs", title, Unit::Money, average)
+        .note_opt(Some(match per_client {
+            Some(value) => format!(
+                "за 1 ТБ в среднем; на клиента — {}",
+                server_finance::amount_text(value as i64, code)
+            ),
+            None => "за 1 ТБ в среднем".to_string(),
+        }))
+        .hint("Цена ноды из «Инфраструктура → Оплата серверов», за дни периода; трафик — из Remnawave")
+        .detail(Detail::Table {
+            columns: vec![
+                Column::new("Расход", Unit::Money),
+                Column::new("Трафик", Unit::Bytes),
+                Column::new("За 1 ТБ", Unit::Money),
+                Column::new("Клиентов", Unit::Count),
+                Column::new("На клиента", Unit::Money),
+            ],
+            rows,
+            note: None,
+        })
+}
 
 struct MoneySide {
     net: f64,
@@ -163,8 +290,16 @@ pub async fn build(c: &Ctx<'_>, core: &dyn CoreApi) -> StoreResult<Vec<Group>> {
         (Some(h), Some(t)) if t > 0.0 => Some((h / (t / TB)).round()),
         _ => None,
     };
+    let finance = core.module_enabled(ModuleId::ServerFinance);
+    let other = if finance {
+        Some(other_costs(c).await?)
+    } else {
+        None
+    };
+    let other_sum = other.as_ref().map_or(0.0, |o| num(o.spent.minor));
     let margin = net
         - hosting_sum.unwrap_or(0.0)
+        - other_sum
         - referral
         - prizes
         - bonuses
@@ -174,9 +309,14 @@ pub async fn build(c: &Ctx<'_>, core: &dyn CoreApi) -> StoreResult<Vec<Group>> {
     let mut margin_rows = vec![
         row("Выручка без возвратов".into(), None, vec![Some(net)]),
         row("Хостинг".into(), None, vec![hosting_sum.map(|h| -h)]),
+    ];
+    if other.is_some() {
+        margin_rows.push(row("Прочие расходы".into(), None, vec![Some(-other_sum)]));
+    }
+    margin_rows.extend([
         row("Начислено рефералам".into(), None, vec![Some(-referral)]),
         row("Денежные призы".into(), None, vec![Some(-prizes)]),
-    ];
+    ]);
     if bonuses != 0.0 {
         margin_rows.push(row(
             "Бонусы за пополнения".into(),
@@ -224,14 +364,18 @@ pub async fn build(c: &Ctx<'_>, core: &dyn CoreApi) -> StoreResult<Vec<Group>> {
             rows: margin_rows,
             note: None,
         });
+    let mut money = vec![hosting_metric];
+    if let Some(other) = &other {
+        money.push(other_metric(other));
+    }
+    money.extend([cost_client, cost_tb, margin_metric]);
+    let mut nodes = vec![online_metric, traffic_metric, clients_nodes, down_metric];
+    if finance {
+        let billing = core.billing_nodes().await;
+        nodes.push(node_costs_metric(c, &billing, &traffic, &by_node));
+    }
     Ok(vec![
-        Group::new(
-            None,
-            vec![hosting_metric, cost_client, cost_tb, margin_metric],
-        ),
-        Group::new(
-            Some("Ноды"),
-            vec![online_metric, traffic_metric, clients_nodes, down_metric],
-        ),
+        Group::new(None, money),
+        Group::new(Some("Ноды"), nodes),
     ])
 }

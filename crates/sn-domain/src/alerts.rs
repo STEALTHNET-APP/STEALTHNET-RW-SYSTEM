@@ -30,10 +30,11 @@ pub enum AlertKind {
     Domains,
     SupportLate,
     Automations,
+    ServerPayments,
 }
 
 impl AlertKind {
-    pub const ALL: [AlertKind; 20] = [
+    pub const ALL: [AlertKind; 21] = [
         AlertKind::Support,
         AlertKind::Orders,
         AlertKind::Stars,
@@ -54,6 +55,7 @@ impl AlertKind {
         AlertKind::Domains,
         AlertKind::SupportLate,
         AlertKind::Automations,
+        AlertKind::ServerPayments,
     ];
 
     pub const fn stored_apart(self) -> bool {
@@ -63,13 +65,17 @@ impl AlertKind {
                 | AlertKind::Domains
                 | AlertKind::SupportLate
                 | AlertKind::Automations
+                | AlertKind::ServerPayments
         )
     }
 
     pub const fn on_by_default(self) -> bool {
         !matches!(
             self,
-            AlertKind::Trials | AlertKind::Domains | AlertKind::SupportLate
+            AlertKind::Trials
+                | AlertKind::Domains
+                | AlertKind::SupportLate
+                | AlertKind::ServerPayments
         )
     }
 
@@ -99,6 +105,7 @@ impl AlertKind {
             AlertKind::Domains => "domains",
             AlertKind::SupportLate => "support_late",
             AlertKind::Automations => "automations",
+            AlertKind::ServerPayments => "server_payments",
         }
     }
 
@@ -124,6 +131,7 @@ impl AlertKind {
             AlertKind::Domains => "Домены и сертификаты: сроки и ошибки",
             AlertKind::SupportLate => "Обращения без ответа дольше срока",
             AlertKind::Automations => "Автоматизации: уведомления правил",
+            AlertKind::ServerPayments => "Оплата серверов и балансы хостеров",
         }
     }
 
@@ -149,6 +157,7 @@ impl AlertKind {
             AlertKind::Domains => "Домены",
             AlertKind::SupportLate => "Просроченные обращения",
             AlertKind::Automations => "Автоматизации",
+            AlertKind::ServerPayments => "Оплата серверов",
         }
     }
 
@@ -174,6 +183,7 @@ impl AlertKind {
             AlertKind::Domains => &["🗓", "📝"],
             AlertKind::SupportLate => &["⏰", "‼"],
             AlertKind::Automations => &["📝", "💡"],
+            AlertKind::ServerPayments => &["🧮", "📆"],
         }
     }
 }
@@ -580,7 +590,7 @@ mod tests {
             .filter(|kind| !kind.stored_apart())
             .count();
         assert_eq!(before.routes.len(), shared);
-        assert_eq!(shared, AlertKind::ALL.len() - 4);
+        assert_eq!(shared, AlertKind::ALL.len() - 5);
         assert_eq!(
             before.routes[&KindBefore::Sales].topic.as_deref(),
             Some("Тема sales")
@@ -589,6 +599,7 @@ mod tests {
         assert!(apart.get("trials").is_some());
         assert!(apart.get("support_late").is_some());
         assert!(apart.get("automations").is_some());
+        assert!(apart.get("server_payments").is_some());
     }
 
     #[test]
@@ -633,6 +644,41 @@ mod tests {
             plain.topic_renames(&renamed),
             vec![("Поддержка".to_string(), "Обращения".to_string())]
         );
+    }
+
+    #[test]
+    fn оплата_серверов_выключена_по_умолчанию_и_не_мешает_прошлой_версии() {
+        let mut config = AlertsConfig {
+            chat_id: Some(-100_500),
+            forum: true,
+            ..AlertsConfig::default()
+        };
+        assert!(!config.route(AlertKind::ServerPayments).on);
+        assert_eq!(
+            config.topic_for(AlertKind::ServerPayments).as_deref(),
+            Some("Оплата серверов")
+        );
+        assert_eq!(
+            AlertKind::parse("server_payments"),
+            Some(AlertKind::ServerPayments)
+        );
+        config.set_route(
+            AlertKind::ServerPayments,
+            AlertRoute {
+                on: true,
+                topic: Some("Деньги на серверы".into()),
+            },
+        );
+        let saved = serde_json::to_value(&config).unwrap();
+        assert!(saved["routes"].get("server_payments").is_none(), "{saved}");
+        let before: ConfigBefore = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(before.chat_id, Some(-100_500));
+        let apart = config.apart_value().unwrap();
+        assert_eq!(apart["server_payments"]["topic"], "Деньги на серверы");
+        let mut back: AlertsConfig = serde_json::from_value(saved).unwrap();
+        assert!(!back.route(AlertKind::ServerPayments).on);
+        back.read_apart(Some(apart));
+        assert_eq!(back, config);
     }
 
     #[test]
