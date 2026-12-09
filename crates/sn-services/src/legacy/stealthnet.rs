@@ -80,6 +80,7 @@ pub fn old_provider(raw: &str) -> Option<&'static str> {
         "overpay" => Some("overpay"),
         "cispay" | "cis_pay" | "cis-pay" => Some("cispay"),
         "paritypay" | "parity_pay" | "parity-pay" => Some("paritypay"),
+        "onepayment" | "one_payment" | "1payment" => Some("onepayment"),
         _ => None,
     }
 }

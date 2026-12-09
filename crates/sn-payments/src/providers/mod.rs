@@ -13,6 +13,7 @@ mod kassaai;
 mod lava;
 mod merchant;
 mod mulenpay;
+mod onepayment;
 mod overpay;
 mod paritypay;
 mod payhot;
@@ -47,6 +48,7 @@ pub use hotpay::HotPay;
 pub use kassaai::{KassaAi, notice_signature as kassaai_notice_signature};
 pub use lava::Lava;
 pub use mulenpay::MulenPay;
+pub use onepayment::{OnePayment, signature as onepayment_signature};
 pub use overpay::{Overpay, hook_token as overpay_hook_token};
 pub use paritypay::{ParityPay, signature as paritypay_signature};
 pub use payhot::{PayHot, signature as payhot_signature};
@@ -102,6 +104,7 @@ pub fn with_telegram_api(telegram_api: &str) -> Vec<Arc<dyn PaymentProvider>> {
         Arc::new(ParityPay::new()),
         Arc::new(Antilopay::new()),
         Arc::new(RivaraPay::new()),
+        Arc::new(OnePayment::new()),
         Arc::new(TelegramStars::with_api_base(telegram_api)),
         Arc::new(Balance),
     ]
@@ -208,6 +211,12 @@ mod tests {
                 ),
                 ("webhook_secret", json!("whsec_k")),
             ]),
+            providers::ONEPAYMENT => config(&[
+                ("partner_id", json!("1234")),
+                ("project_id", json!("5678")),
+                ("api_key", json!("k")),
+                ("shop_url", json!("https://shop.example.com")),
+            ]),
             providers::HOTPAY => config(&[
                 (
                     "api_token",
@@ -302,6 +311,7 @@ mod tests {
                     providers::PARITYPAY,
                     providers::ANTILOPAY,
                     providers::RIVARAPAY,
+                    providers::ONEPAYMENT,
                     providers::BALANCE,
                 ],
             ),
@@ -361,6 +371,9 @@ mod tests {
             assert!(registry.is_available(providers::RIVARAPAY, Currency::Rub));
             assert!(!registry.is_available(providers::RIVARAPAY, Currency::Usd));
             assert!(registry.accepts_webhooks(providers::RIVARAPAY));
+            assert!(registry.is_available(providers::ONEPAYMENT, Currency::Rub));
+            assert!(!registry.is_available(providers::ONEPAYMENT, Currency::Usd));
+            assert!(registry.accepts_webhooks(providers::ONEPAYMENT));
             assert!(registry.is_available(providers::HOTPAY, Currency::Usd));
             assert!(registry.is_available(providers::HOTPAY, Currency::Rub));
             assert!(registry.accepts_webhooks(providers::HOTPAY));
@@ -401,6 +414,7 @@ mod tests {
             providers::PARITYPAY,
             providers::ANTILOPAY,
             providers::RIVARAPAY,
+            providers::ONEPAYMENT,
             providers::HOTPAY,
             providers::PAYHOT,
             providers::STARS,

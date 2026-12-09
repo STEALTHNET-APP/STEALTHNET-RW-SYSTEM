@@ -319,6 +319,11 @@ fn masked_value(rule: Rule, value: &Value) -> Option<Value> {
     }
 }
 
+fn card_account(key: &str, value: &Value) -> Option<Value> {
+    let text = value.as_str().filter(|text| text.contains('*'))?;
+    (normalized(key) == "account").then(|| Value::String(card(text)))
+}
+
 fn nested(text: &str, depth: u8) -> Option<String> {
     let trimmed = text.trim_start();
     if depth >= NESTED_DEPTH || !(trimmed.starts_with('{') || trimmed.starts_with('[')) {
@@ -335,6 +340,11 @@ fn walk(value: &mut Value, parent: Option<&str>, depth: u8) -> bool {
         Value::Object(map) => {
             let mut changed = false;
             for (key, item) in map.iter_mut() {
+                if let Some(masked) = card_account(key, item) {
+                    *item = masked;
+                    changed = true;
+                    continue;
+                }
                 if let Some(rule) = rule(parent, key) {
                     if matches!(item, Value::Object(_) | Value::Array(_)) {
                         changed |= mask_all(item, key, rule);
@@ -783,6 +793,36 @@ mod tests {
             Some("payment")
         );
         assert_eq!(prepare(stored.as_bytes(), None).body, stored.as_bytes());
+    }
+
+    #[test]
+    fn уведомление_1payment_маскируется_вместе_с_картой_плательщика() {
+        let body = |account: Value| {
+            json!({
+                "payment_type": "card", "order_id": "8p3brmb19gfg0sg8gcwhws8kgc748s87",
+                "project_id": 5678, "status": 3, "merchant_price": 1500, "currency": "RUB",
+                "user_data": "6a1c0c8e-3f4b-4d2a-9b7e-51c02d3e4f50", "account": account,
+                "payer_name": "Иван Петров", "ip": "203.0.113.45", "token": "tok_1",
+                "sign": "fcaf4c6b9717ba3f77a3e6c82d185334"
+            })
+            .to_string()
+        };
+        let raw = body(json!("220220******4444"));
+        let masked = json_of(raw.as_bytes());
+        assert_eq!(masked["account"], "•••• 4444");
+        assert_eq!(masked["merchant_price"], 1500);
+        assert_eq!(masked["user_data"], "6a1c0c8e-3f4b-4d2a-9b7e-51c02d3e4f50");
+        let stored = String::from_utf8(prepare(raw.as_bytes(), None).body).unwrap();
+        for secret in ["220220", "Петров", "113.45", "tok_1", "fcaf4c6b"] {
+            assert!(!stored.contains(secret), "{secret} остался в {stored}");
+        }
+        assert_eq!(prepare(stored.as_bytes(), None).body, stored.as_bytes());
+        for account in [json!("sbp"), json!("sberpay"), json!(77), json!(null)] {
+            let masked = json_of(body(account.clone()).as_bytes());
+            assert_eq!(masked["account"], account);
+        }
+        let other = json_of(br#"{"account":{"email":"ivan@example.com"}}"#);
+        assert_eq!(other["account"]["email"], "i•••@example.com");
     }
 
     #[test]

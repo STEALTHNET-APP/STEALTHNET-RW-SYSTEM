@@ -76,7 +76,7 @@ export function methodText(provider: string, method: string | null): string {
   if (provider === 'cloudpayments' || provider === 'lava' || provider === 'overpay') {
     return 'Карта';
   }
-  return method ?? provider;
+  return method ?? (provider === 'onepayment' ? '1Payment' : provider);
 }
 
 function period(order: OrderBrief): string {

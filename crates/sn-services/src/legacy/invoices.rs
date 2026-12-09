@@ -42,6 +42,7 @@ fn paths(provider: &str) -> &'static [&'static str] {
         "overpay" => &["/merchantTransactionId", "/merchant_order_id", "/id"],
         "cispay" => &["/order_id", "/id", "/payment_id"],
         "paritypay" => &["/order_id", "/id"],
+        "onepayment" => &["/user_data", "/order_id"],
         _ => &[],
     }
 }
@@ -426,6 +427,15 @@ mod tests {
             ),
         );
         assert_eq!(refs, ["ord-old-8", "9beea835-0937-4b5c-8f5a-c3a0d0e60346"]);
+        let refs = references(
+            "onepayment",
+            &outcome(
+                Some(PaymentRef::ProviderTxid("8p3brmb19gfg".into())),
+                Some("8p3brmb19gfg"),
+            ),
+            &request(r#"{"order_id":"8p3brmb19gfg","user_data":"cmold9","status":3}"#),
+        );
+        assert_eq!(refs, ["8p3brmb19gfg", "cmold9"]);
     }
 
     #[test]
@@ -441,5 +451,14 @@ mod tests {
         ] {
             assert_eq!(old_provider(old), Some(new), "{old}");
         }
+    }
+
+    #[test]
+    fn старое_имя_1payment_ведёт_к_новой_платёжке() {
+        use crate::legacy::stealthnet::old_provider;
+        for old in ["onepayment", "OnePayment", "one_payment", " 1payment "] {
+            assert_eq!(old_provider(old), Some("onepayment"), "{old}");
+        }
+        assert_eq!(old_provider("1pay"), None);
     }
 }

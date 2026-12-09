@@ -281,6 +281,7 @@ const ACCEPTS: Record<string, string> = {
   hotpay: 'Любая монета из 30+ сетей, приходит USDC или USDT',
   payhot: 'СБП, карты, криптовалюта, Apple Pay и Google Pay',
   rivarapay: 'СБП, карты, криптовалюта',
+  onepayment: 'СБП, карты, SberPay',
 };
 
 const HOOK_KINDS: Record<string, string[]> = { cloudpayments: ['check', 'pay', 'fail', 'refund'], pal24: ['', 'refund', 'chargeback'] };
@@ -324,6 +325,8 @@ const HOOK_HINTS: Record<string, string> = {
     'В кабинете PayHot это раздел Webhook: добавьте этот адрес и вставьте Webhook signing secret в поле «Секрет уведомлений», PayHot показывает его один раз. Список событий можно оставить пустым. С тестовым ключом отметьте события sandbox.payment.*. Возвраты делают менеджеры PayHot: полный возврат панель отметит сама, о частичном предупредит.',
   rivarapay:
     'В кабинете RivaraPay добавьте этот адрес для вебхуков с событиями payment.paid, payment.canceled, payment.expired и payment.refunded, а секрет этого адреса вставьте в поле «Секрет вебхука». Каждую оплату панель сверяет запросом к API RivaraPay. Возврат из кабинета RivaraPay панель отметит по уведомлению. Уведомления, которые разошлись с часами сервера панели больше чем на 5 минут, отклоняются.',
+  onepayment:
+    'В кабинете 1Payment это notify_url: «Проекты» → карандаш у проекта. Если уведомление не дойдёт, панель сама спросит 1Payment о платеже. Тестовые оплаты не засчитываются. Возвраты делаются в кабинете 1Payment: панель о них предупредит, а отметить возврат у платежа нужно вручную.',
 };
 
 const RETURN_DOMAIN: Record<string, string> = {
