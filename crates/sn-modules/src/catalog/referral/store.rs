@@ -200,6 +200,7 @@ pub struct Referrer {
     pub paid_out: Money,
     pub transferred: Money,
     pub balance: Money,
+    pub gifts: u32,
 }
 
 #[derive(sqlx::FromRow)]
@@ -212,6 +213,7 @@ struct ReferrerRow {
     paid_out: i64,
     transferred: i64,
     balance: i64,
+    gifts: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -309,7 +311,7 @@ impl TryFrom<CreditRow> for Credit {
     }
 }
 
-fn count(value: i64) -> u32 {
+pub(super) fn count(value: i64) -> u32 {
     u32::try_from(value.max(0)).unwrap_or(u32::MAX)
 }
 
@@ -481,6 +483,8 @@ pub async fn unprocessed_payments(
          AND EXISTS (SELECT 1 FROM referral_links l WHERE l.client_id = p.client_id) \
          AND NOT EXISTS (SELECT 1 FROM referral_payments r WHERE r.payment_id = p.id) \
          AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.id = p.order_id AND o.intent ->> 'type' = 'imported') \
+         AND COALESCE((SELECT t.model FROM referral_terms t WHERE t.since <= p.paid_at \
+           ORDER BY t.since DESC, t.id DESC LIMIT 1), 'percent') = 'percent' \
          ORDER BY p.id LIMIT $1",
     )
     .bind(limit)
@@ -904,6 +908,7 @@ pub async fn totals(db: &mut impl Db, currency: Currency) -> StoreResult<Totals>
 pub async fn referrers(
     db: &mut impl Db,
     currency: Currency,
+    by_gifts: bool,
     page: PageRequest,
 ) -> StoreResult<Page<Referrer>> {
     let offset = page.after.unwrap_or(0).max(0);
@@ -923,23 +928,28 @@ pub async fn referrers(
          paid AS (SELECT client_id, sum(amount_minor)::bigint AS paid_out FROM referral_withdrawals \
              WHERE status = 'paid' AND currency = $1 GROUP BY client_id), \
          moved AS (SELECT client_id, sum(amount_minor)::bigint AS transferred FROM referral_transfers \
-             WHERE currency = $1 GROUP BY client_id) \
+             WHERE currency = $1 GROUP BY client_id), \
+         given AS (SELECT referrer_id AS client_id, count(*) AS gifts FROM referral_rewards \
+             WHERE status = 'issued' GROUP BY referrer_id) \
          SELECT ids.client_id, rc.code, rc.percent, COALESCE(inv.invited, 0) AS invited, \
              COALESCE(earn.earned, 0)::bigint AS earned, COALESCE(paid.paid_out, 0)::bigint AS paid_out, \
              COALESCE(moved.transferred, 0)::bigint AS transferred, \
-             COALESCE(b.amount_minor, 0) AS balance \
+             COALESCE(b.amount_minor, 0) AS balance, COALESCE(given.gifts, 0) AS gifts \
          FROM ids JOIN clients c ON c.id = ids.client_id AND c.deleted_at IS NULL \
          LEFT JOIN inv ON inv.client_id = ids.client_id \
          LEFT JOIN earn ON earn.client_id = ids.client_id \
          LEFT JOIN paid ON paid.client_id = ids.client_id \
          LEFT JOIN moved ON moved.client_id = ids.client_id \
+         LEFT JOIN given ON given.client_id = ids.client_id \
          LEFT JOIN referral_codes rc ON rc.client_id = ids.client_id \
          LEFT JOIN client_balances b ON b.client_id = ids.client_id AND b.wallet = 'referral' AND b.currency = $1 \
-         ORDER BY earned DESC, invited DESC, ids.client_id DESC OFFSET $2 LIMIT $3",
+         ORDER BY CASE WHEN $4 THEN COALESCE(given.gifts, 0) ELSE COALESCE(earn.earned, 0) END DESC, \
+             invited DESC, ids.client_id DESC OFFSET $2 LIMIT $3",
     )
     .bind(currency.code())
     .bind(offset)
     .bind(page.fetch_limit())
+    .bind(by_gifts)
     .fetch_all(db.conn())
     .await?;
     let more = found.len() > page.limit as usize;
@@ -956,6 +966,7 @@ pub async fn referrers(
             paid_out: Money::new(row.paid_out, currency),
             transferred: Money::new(row.transferred, currency),
             balance: Money::new(row.balance, currency),
+            gifts: count(row.gifts),
         })
         .collect();
     let ids: Vec<ClientId> = items.iter().map(|r| r.client_id).collect();

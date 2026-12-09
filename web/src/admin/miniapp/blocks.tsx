@@ -384,7 +384,9 @@ export function HomeBody({ block, change, kit }: BodyProps<HomeBlock>) {
   }
 }
 
-function FriendsBody({ block, change, kit, percent }: BodyProps<Extract<ProfileBlock, { kind: 'friends' }>> & { percent: number }) {
+type FriendsTerms = { percent: number; gift: boolean };
+
+function FriendsBody({ block, change, kit, percent, gift }: BodyProps<Extract<ProfileBlock, { kind: 'friends' }>> & FriendsTerms) {
   const place = block.place === 'card' ? 'card' : 'screen';
   const off = sectionOff(kit.sections, 'friends');
   return (
@@ -400,7 +402,9 @@ function FriendsBody({ block, change, kit, percent }: BodyProps<Extract<ProfileB
             В профиле
           </button>
         </div>
-        <span className="cap">{place === 'screen' ? 'В профиле кнопка «Друзья», ссылка и проценты на отдельном экране' : 'Ссылка, итоги и проценты прямо в профиле'}</span>
+        <span className="cap">
+          {place === 'screen' ? `В профиле кнопка «Друзья», ссылка и ${gift ? 'условия подарка' : 'проценты'} на отдельном экране` : `Ссылка, итоги и ${gift ? 'условия подарка' : 'проценты'} прямо в профиле`}
+        </span>
       </div>
       <PhraseField label="Заголовок" value={block.title} lang={kit.lang} max={kit.limits.friends_title} standard={kit.text(FRIENDS_TEXTS.title)} onChange={(title) => change({ ...block, title })} />
       <PhraseField
@@ -410,7 +414,11 @@ function FriendsBody({ block, change, kit, percent }: BodyProps<Extract<ProfileB
         max={kit.limits.friends_text}
         standard={kit.text(FRIENDS_TEXTS.text)}
         multiline
-        hint={`Текст над строками с процентами. {percent} — процент первого уровня из модуля «Рефералы», сейчас ${percent}. Пустое поле — без текста`}
+        hint={
+          gift
+            ? 'Текст над строками с процентами. В «Рефералах» включён подарок за друга, поэтому сейчас клиенты этот текст не видят'
+            : `Текст над строками с процентами. {percent} — процент первого уровня из модуля «Рефералы», сейчас ${percent}. Пустое поле — без текста`
+        }
         onChange={(text) => change({ ...block, text })}
       />
     </>
@@ -474,14 +482,14 @@ function LinksBody({ block, change, kit }: BodyProps<Extract<ProfileBlock, { kin
   );
 }
 
-export function ProfileBody({ block, change, kit, percent }: BodyProps<ProfileBlock> & { percent: number }) {
+export function ProfileBody({ block, change, kit, percent, gift }: BodyProps<ProfileBlock> & FriendsTerms) {
   switch (block.kind) {
     case 'person':
       return <PersonBody block={block} change={change} kit={kit} />;
     case 'balance':
       return <span className="cap">Строки «Подписка» со сроком и «Баланс» с суммой. Клиент с деньгами на балансе видит баланс, даже если блок скрыт</span>;
     case 'friends':
-      return <FriendsBody block={block} change={change} kit={kit} percent={percent} />;
+      return <FriendsBody block={block} change={change} kit={kit} percent={percent} gift={gift} />;
     case 'links':
       return <LinksBody block={block} change={change} kit={kit} />;
     case 'help':

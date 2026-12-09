@@ -1,5 +1,9 @@
+#[cfg(test)]
+mod gift_tests;
+pub mod rewards;
 mod routes;
 mod store;
+pub mod terms;
 #[cfg(test)]
 mod tests;
 
@@ -24,7 +28,9 @@ use std::sync::LazyLock;
 use std::time::Duration;
 use uuid::Uuid;
 
+pub use rewards::{TEMPLATE_REWARD, TEMPLATE_REWARD_WAITING};
 pub use store::{Transfer, Withdrawal, WithdrawalFilter, WithdrawalStatus};
+pub use terms::{Gift, Model, Terms, gift_label};
 
 pub const BOT_ENTRY: &str = "referral";
 pub const LEVELS: usize = 3;
@@ -569,6 +575,46 @@ pub struct ReferralOverview {
     pub withdrawals: Vec<Withdrawal>,
     pub transferred: Money,
     pub transfers: Vec<Transfer>,
+    pub model: Model,
+    pub gift: Option<GiftOverview>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GiftOverview {
+    pub kind: &'static str,
+    pub days: u32,
+    pub plan: Option<String>,
+    pub skip_promo: bool,
+    pub received: u32,
+    pub waiting: u32,
+}
+
+impl GiftOverview {
+    pub fn label(&self) -> String {
+        gift_label(self.plan.as_deref(), self.days)
+    }
+}
+
+async fn gift_overview(db: &mut impl Db, terms: &Terms) -> Result<GiftOverview, ModuleError> {
+    let mut gift = terms.gift.clone();
+    terms::refresh_name(db, &mut gift).await?;
+    Ok(GiftOverview {
+        kind: gift.kind(),
+        days: gift.days(),
+        plan: gift.plan().map(str::to_string),
+        skip_promo: terms.skip_promo,
+        received: 0,
+        waiting: 0,
+    })
+}
+
+pub async fn gift_terms(ctx: &ModuleContext) -> Result<Option<GiftOverview>, ModuleError> {
+    let mut conn = ctx.store.conn().await?;
+    let terms = terms::current(&mut conn).await?;
+    match terms.model {
+        Model::Percent => Ok(None),
+        Model::Gift => gift_overview(&mut conn, &terms).await.map(Some),
+    }
 }
 
 pub async fn ensure_code(db: &mut impl Db, client_id: ClientId) -> Result<String, StoreError> {
@@ -619,6 +665,18 @@ pub async fn overview(
         levels[0] = personal;
     }
     let payout_methods = settings.payout_options();
+    let terms = terms::current(&mut conn).await?;
+    let gift = match terms.model {
+        Model::Percent => None,
+        Model::Gift => {
+            levels = [0; LEVELS];
+            let mut gift = gift_overview(&mut conn, &terms).await?;
+            let counts = rewards::counts(&mut conn, Some(client_id)).await?;
+            gift.received = counts.issued;
+            gift.waiting = counts.waiting + counts.failed;
+            Some(gift)
+        }
+    };
     Ok(ReferralOverview {
         code,
         bot_link,
@@ -632,6 +690,8 @@ pub async fn overview(
         withdrawals,
         transferred,
         transfers,
+        model: terms.model,
+        gift,
     })
 }
 
@@ -1323,6 +1383,27 @@ pub async fn settle(ctx: &ModuleContext, limit: i64) -> Result<SettleReport, Mod
     Ok(report)
 }
 
+async fn reward_payment(
+    ctx: &ModuleContext,
+    payment_id: PaymentId,
+    payer: ClientId,
+    amount: Amount,
+    provider: &ProviderId,
+) -> Result<(), ModuleError> {
+    let terms = {
+        let mut conn = ctx.store.conn().await?;
+        terms::at_payment(&mut conn, payment_id).await?
+    };
+    match terms.model {
+        Model::Percent => accrue(ctx, payment_id, payer, amount, provider)
+            .await
+            .map(|_| ()),
+        Model::Gift => rewards::earn(ctx, payment_id, payer, &terms)
+            .await
+            .map(|_| ()),
+    }
+}
+
 pub struct ReferralModule;
 
 #[async_trait]
@@ -1410,10 +1491,9 @@ impl Module for ReferralModule {
                 amount,
                 provider,
                 ..
-            } => accrue(ctx, *payment_id, *client_id, *amount, provider)
-                .await
-                .map(|_| ()),
+            } => reward_payment(ctx, *payment_id, *client_id, *amount, provider).await,
             DomainEvent::PaymentRefunded { payment_id, .. } => {
+                rewards::cancel_refunded(ctx, *payment_id).await?;
                 schedule_reversal(ctx, *payment_id).await.map(|_| ())
             }
             _ => Ok(()),
@@ -1421,10 +1501,19 @@ impl Module for ReferralModule {
     }
 
     async fn run_task(&self, ctx: &ModuleContext, task: &str) -> Result<(), ModuleError> {
-        if task != SETTLE_TASK {
+        if task != SETTLE_TASK && task != rewards::REWARD_TASK {
             return Err(ModuleError::Invalid(format!("у модуля нет задачи {task}")));
         }
-        let report = settle(ctx, 200).await?;
+        let settled = if task == SETTLE_TASK {
+            settle(ctx, 200).await
+        } else {
+            Ok(SettleReport::default())
+        };
+        let given = rewards::run(ctx, 200).await?;
+        if given != rewards::RewardReport::default() {
+            tracing::info!(?given, "рефералы: подарки за друзей выданы");
+        }
+        let report = settled?;
         if report != SettleReport::default() {
             tracing::info!(?report, "рефералы: начисления и заявки досведены");
         }

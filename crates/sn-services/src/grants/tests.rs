@@ -457,3 +457,122 @@ async fn подарок_выданный_до_покупки_в_заполнен
     assert_eq!(live(&kit, client_id).await.len(), 1);
     kit.db.cleanup().await;
 }
+
+fn reward(client_id: ClientId, tariff: &Tariff) -> SubscriptionGrant {
+    SubscriptionGrant {
+        module: ModuleId::Referral,
+        reference: "referral_reward:1".into(),
+        ..gift(client_id, tariff, 30, GrantTarget::Auto)
+    }
+}
+
+async fn premium(kit: &Kit) -> Tariff {
+    let category = category(&kit.services, "Премиум").await;
+    tariff(
+        &kit.services,
+        category,
+        "Премиум",
+        TrafficPolicy::UNLIMITED,
+        vec![squad(3)],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn подарок_за_друга_не_переводит_купленную_подписку_на_другой_тариф() {
+    let Some(kit) = kit().await else { return };
+    let bought = standard(&kit.services).await;
+    let prize = premium(&kit).await;
+
+    let client_id = client(&kit.services, 721).await;
+    let granted = grant(&kit, &reward(client_id, &prize)).await.unwrap();
+    let held = provision(&kit, client_id, &bought, 30).await;
+    let outcome = kit
+        .services
+        .fulfillment()
+        .run(granted.order_id)
+        .await
+        .unwrap();
+    assert!(
+        matches!(outcome, FulfillmentOutcome::Review { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        remna_user(&kit, &held).await.squad_ids(),
+        vec![squad(1), squad(2)]
+    );
+
+    let attached = client(&kit.services, 722).await;
+    let trial_order = kit
+        .services
+        .checkout()
+        .start_trial(attached, None)
+        .await
+        .unwrap();
+    let trial = deliver(&kit, trial_order).await;
+    let granted = grant(&kit, &reward(attached, &prize)).await.unwrap();
+    assert_eq!(granted.subscription_id, Some(trial.id));
+    {
+        let mut conn = kit.services.store().conn().await.unwrap();
+        sqlx::query("UPDATE subscriptions SET kind = 'paid', tariff_id = $2 WHERE id = $1")
+            .bind(trial.id.0)
+            .bind(bought.id.0)
+            .execute(conn.conn())
+            .await
+            .unwrap();
+    }
+    let outcome = kit
+        .services
+        .fulfillment()
+        .run(granted.order_id)
+        .await
+        .unwrap();
+    assert!(
+        matches!(outcome, FulfillmentOutcome::Review { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(remna_user(&kit, &trial).await.squad_ids(), vec![squad(9)]);
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn подарок_за_друга_заменяет_пробную_и_закончившуюся_подписку() {
+    let Some(kit) = kit().await else { return };
+    let bought = standard(&kit.services).await;
+    let prize = premium(&kit).await;
+
+    let tester = client(&kit.services, 723).await;
+    let trial_order = kit
+        .services
+        .checkout()
+        .start_trial(tester, None)
+        .await
+        .unwrap();
+    let trial = deliver(&kit, trial_order).await;
+    let granted = grant(&kit, &reward(tester, &prize)).await.unwrap();
+    let given = deliver(&kit, granted.order_id).await;
+    assert_eq!(given.id, trial.id);
+    assert_eq!(given.tariff_id, Some(prize.id));
+    assert_eq!(remna_user(&kit, &given).await.squad_ids(), vec![squad(3)]);
+
+    let former = client(&kit.services, 724).await;
+    let held = provision(&kit, former, &bought, 30).await;
+    expire_in(
+        &kit,
+        &held,
+        moment(-Duration::days(3)),
+        sn_domain::subscription::SubscriptionStatus::Expired,
+    )
+    .await;
+    let granted = grant(&kit, &reward(former, &prize)).await.unwrap();
+    let given = deliver(&kit, granted.order_id).await;
+    assert_eq!(given.id, held.id);
+    assert_eq!(given.tariff_id, Some(prize.id));
+
+    let same = client(&kit.services, 725).await;
+    let held = provision(&kit, same, &prize, 30).await;
+    let granted = grant(&kit, &reward(same, &prize)).await.unwrap();
+    let given = deliver(&kit, granted.order_id).await;
+    assert_eq!(given.id, held.id);
+    kit.db.cleanup().await;
+}

@@ -14,6 +14,7 @@ import { OauthSetup } from './OauthSetup';
 import { ReachStatus } from './ReachStatus';
 import { Webhooks } from '../webhooks/Webhooks';
 import { AlertChannels } from '../alertchannels/AlertChannels';
+import { GiftModeNote } from '../referral/GiftModeNote';
 import '../form.css';
 import './modules.css';
 
@@ -178,6 +179,7 @@ export function ModulePage() {
           <span className="md-name">{view.active ? 'Модуль включён' : 'Модуль выключен'}</span>
           <span className="md-where">Где работает: {view.info.where_used}</span>
           {view.active && view.warning ? <span className="md-warn">{view.warning}</span> : null}
+          {view.active && view.info.id === 'referral' ? <GiftModeNote /> : null}
           {view.locked ? <span className="md-note">{view.locked}</span> : null}
         </div>
         <Switch on={view.active} onToggle={() => void toggle()} label={view.info.title} disabled={busy || view.locked !== null} />

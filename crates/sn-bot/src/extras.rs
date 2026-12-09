@@ -265,17 +265,27 @@ async fn referral_screen(turn: &mut Turn<'_>, client: &Client) -> Result<Screen,
     });
     let mut lines = Lines::new();
     lines.add(ui::text(c, "ref.title", &[]));
-    lines.add(ui::text(
-        c,
-        "ref.percent",
-        &[("percent", Text(&overview.levels[0].to_string()))],
-    ));
-    for (key, percent) in [
-        ("ref.level2", overview.levels[1]),
-        ("ref.level3", overview.levels[2]),
-    ] {
-        if percent > 0 {
-            lines.add(ui::text(c, key, &[("percent", Text(&percent.to_string()))]));
+    match &overview.gift {
+        Some(gift) => {
+            lines.add(ui::text(c, "ref.gift", &[("gift", Text(&gift.label()))]));
+            if gift.skip_promo {
+                lines.add(ui::text(c, "ref.gift_promo", &[]));
+            }
+        }
+        None => {
+            lines.add(ui::text(
+                c,
+                "ref.percent",
+                &[("percent", Text(&overview.levels[0].to_string()))],
+            ));
+            for (key, percent) in [
+                ("ref.level2", overview.levels[1]),
+                ("ref.level3", overview.levels[2]),
+            ] {
+                if percent > 0 {
+                    lines.add(ui::text(c, key, &[("percent", Text(&percent.to_string()))]));
+                }
+            }
         }
     }
     if let Some(link) = &link {
@@ -286,24 +296,6 @@ async fn referral_screen(turn: &mut Turn<'_>, client: &Client) -> Result<Screen,
         "ref.invited",
         &[("count", Text(&overview.invited.to_string()))],
     ));
-    lines.add(ui::text(
-        c,
-        "ref.earned",
-        &[("amount", Text(&text::money(overview.earned)))],
-    ));
-    lines.add(ui::text(
-        c,
-        "ref.balance",
-        &[("amount", Text(&text::money(overview.balance)))],
-    ));
-    if overview.transferred.minor > 0 {
-        lines.add(ui::text(
-            c,
-            "ref.transferred",
-            &[("amount", Text(&text::money(overview.transferred)))],
-        ));
-    }
-    let mut keyboard = Keyboard::new();
     let pending: Vec<_> = overview
         .withdrawals
         .iter()
@@ -314,6 +306,46 @@ async fn referral_screen(turn: &mut Turn<'_>, client: &Client) -> Result<Screen,
             )
         })
         .collect();
+    let money = match &overview.gift {
+        Some(gift) => {
+            lines.add(ui::text(
+                c,
+                "ref.gifts",
+                &[("count", Text(&gift.received.to_string()))],
+            ));
+            if gift.waiting > 0 {
+                lines.add(ui::text(
+                    c,
+                    "ref.gifts_waiting",
+                    &[("count", Text(&gift.waiting.to_string()))],
+                ));
+            }
+            overview.balance.minor > 0 || !pending.is_empty()
+        }
+        None => {
+            lines.add(ui::text(
+                c,
+                "ref.earned",
+                &[("amount", Text(&text::money(overview.earned)))],
+            ));
+            true
+        }
+    };
+    if money {
+        lines.add(ui::text(
+            c,
+            "ref.balance",
+            &[("amount", Text(&text::money(overview.balance)))],
+        ));
+        if overview.transferred.minor > 0 {
+            lines.add(ui::text(
+                c,
+                "ref.transferred",
+                &[("amount", Text(&text::money(overview.transferred)))],
+            ));
+        }
+    }
+    let mut keyboard = Keyboard::new();
     if !pending.is_empty() {
         lines.blank();
         for withdrawal in &pending {

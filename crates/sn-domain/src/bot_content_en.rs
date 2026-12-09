@@ -327,6 +327,10 @@ pub fn default(key: &str) -> Option<&'static str> {
         "ref.transfer_done" => {
             "Done: {amount} is on your main balance. You now have {balance} there to pay for a subscription."
         }
+        "ref.gift" => "When a friend pays for the first time, you get {gift}.",
+        "ref.gift_promo" => "There is no gift if the friend pays with a promo code.",
+        "ref.gifts" => "Gifts received: {count}",
+        "ref.gifts_waiting" => "Waiting to be added: {count}",
         "contest.list" => "<b>Giveaways</b>\nChoose one:",
         "contest.none" => "No giveaways right now. The bot will message you when a new one starts.",
         "contest.title" => "<b>{title}</b>",
@@ -738,6 +742,12 @@ pub fn default(key: &str) -> Option<&'static str> {
             "An administrator issued you a temporary password for the website. Set your own password when you first sign in with it. If you didn't ask for a new password, contact support right away."
         }
         "notify.referral_credit" => "You earned {amount} from a friend's payment.",
+        "notify.referral_reward" => {
+            "A friend you invited has paid for a subscription. Your gift: {gift}."
+        }
+        "notify.referral_reward_waiting" => {
+            "A friend you invited has paid for a subscription. Your gift: {gift}. The days will be added as soon as you have a subscription."
+        }
         "notify.withdrawal_paid" => "Your withdrawal of {amount} has been paid.",
         "notify.withdrawal_rejected" => {
             "Your withdrawal of {amount} was declined: {comment}. The money is back on your referral balance."

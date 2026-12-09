@@ -4,6 +4,7 @@ import { documentTitle, documentUrl } from '../lib/documents';
 import { money } from '../lib/format';
 import { t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
+import { giftLabel } from '../lib/referral';
 import { supportLink, supportTickets } from '../lib/support';
 import { heldBalance, photoUrl } from '../cabinet/model';
 import { subState } from '../cabinet/subs';
@@ -182,6 +183,7 @@ function Friends({ block }: { block: FriendsBlock }) {
     return <FriendsCard referral={referral} part="friends" />;
   }
   const first = referral.levels[0] ?? 0;
+  const percents = first > 0 ? t('Ссылка для друзей и {percent}% с их оплат', { percent: first }) : t('Ссылка для друзей');
   return (
     <Link to={sectionPath('friends')} className="mn-card mn-invite press" data-part="friends">
       <span className="mn-invite-icon">
@@ -189,7 +191,7 @@ function Friends({ block }: { block: FriendsBlock }) {
       </span>
       <span className="mn-invite-text">
         <strong>{title}</strong>
-        <span className="mn-muted small">{first > 0 ? t('Ссылка для друзей и {percent}% с их оплат', { percent: first }) : t('Ссылка для друзей')}</span>
+        <span className="mn-muted small">{referral.gift ? t('Подарок за друга: {gift}', { gift: giftLabel(referral.gift) }) : percents}</span>
       </span>
       <Icon name="chevron-right" size={18} />
     </Link>

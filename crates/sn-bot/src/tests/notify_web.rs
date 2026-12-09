@@ -336,6 +336,18 @@ fn cases() -> Vec<Case> {
             Some("/friends"),
         ),
         case(
+            templates::REFERRAL_REWARD,
+            json!({"days": 30, "plan": null}),
+            "x:referral",
+            Some("/friends"),
+        ),
+        case(
+            templates::REFERRAL_REWARD_WAITING,
+            json!({"days": 30, "plan": null}),
+            "x:referral",
+            Some("/friends"),
+        ),
+        case(
             templates::WITHDRAWAL_REJECTED,
             json!({"amount": "500 ₽", "comment": "Неверные реквизиты"}),
             "x:referral",

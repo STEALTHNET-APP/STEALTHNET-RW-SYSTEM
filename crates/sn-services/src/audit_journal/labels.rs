@@ -1530,6 +1530,17 @@ pub const ACTIONS: &[ActionLabel] = &[
         "Сменены пароли подключения",
         Area::Subscriptions,
     ),
+    a(
+        "referral.model",
+        "Изменены условия рефералов",
+        Area::Marketing,
+    ),
+    a("referral.reward", "Выдан подарок за друга", Area::Marketing),
+    a(
+        "referral.reward_retry",
+        "Повторена выдача подарка за друга",
+        Area::Marketing,
+    ),
 ];
 
 const PREFIX_AREAS: &[(&str, Area)] = &[
@@ -1567,6 +1578,7 @@ const PREFIX_AREAS: &[(&str, Area)] = &[
     ("import.", Area::Sync),
     ("remna.", Area::Sync),
     ("automation.", Area::Modules),
+    ("referral.", Area::Marketing),
 ];
 
 pub fn label(code: &str) -> Option<&'static ActionLabel> {
@@ -2148,6 +2160,18 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
         "connections_dropped",
         "Подключения прерваны",
     ),
+    ("referral.model", "model", "Что получает пригласивший"),
+    ("referral.model", "gift", "Подарок"),
+    (
+        "referral.model",
+        "skip_promo",
+        "Не давать, если друг купил с промокодом",
+    ),
+    ("referral.model", "devices", "Устройств"),
+    ("referral.model", "traffic_gb", "Трафик, ГБ"),
+    ("referral.model", "squads", "Сквады"),
+    ("referral.reward", "referral_id", "Приглашённый №"),
+    ("referral.reward_retry", "referral_id", "Приглашённый №"),
 ];
 
 const NUMBERED: &[(&str, &str)] = &[
@@ -2247,6 +2271,8 @@ const VALUES: &[(&str, &str, &str)] = &[
     ("hidden", "links", "Свои ссылки"),
     ("measure", "disable", "Подписка выключена"),
     ("measure", "squad", "Перевод в сквад"),
+    ("model", "percent", "Проценты с оплат"),
+    ("model", "gift", "Подарок за друга"),
 ];
 
 pub fn field_label_in(action: &str, key: &str) -> Option<&'static str> {

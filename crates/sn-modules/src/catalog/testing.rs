@@ -39,6 +39,8 @@ pub struct TestCore {
     pub devices_down: AtomicBool,
     pub slow_devices_ms: AtomicU64,
     pub device_lookups: AtomicU64,
+    pub multi: AtomicBool,
+    pub grant_lands: Mutex<Option<SubscriptionId>>,
 }
 
 impl TestCore {
@@ -53,6 +55,8 @@ impl TestCore {
             devices_down: AtomicBool::new(false),
             slow_devices_ms: AtomicU64::new(0),
             device_lookups: AtomicU64::new(0),
+            multi: AtomicBool::new(false),
+            grant_lands: Mutex::new(None),
         })
     }
 
@@ -232,8 +236,15 @@ impl CoreApi for TestCore {
             order_id: order.id,
             order_public_id: order.public_id,
             plan: PlanKind::New,
-            subscription_id: None,
+            subscription_id: self.grant_lands.lock().ok().and_then(|s| *s),
         }))
+    }
+
+    fn core_settings(&self) -> Arc<sn_domain::settings::CoreSettings> {
+        Arc::new(sn_domain::settings::CoreSettings {
+            multi_subscriptions: self.multi.load(Ordering::SeqCst),
+            ..Default::default()
+        })
     }
 
     async fn notify_in(

@@ -76,6 +76,7 @@ function demoExtras(draft: MiniDraft, site: Site, currency: Currency): Extras {
           earned,
           balance: { minor: 0, currency },
           levels: [draft.percent, ...(draft.levels ?? []).slice(1)],
+          gift: draft.gift ? { ...draft.gift, received: 1, waiting: 0 } : null,
           withdrawals_enabled: false,
         },
     gifts: !draft.off.includes('gifts'),

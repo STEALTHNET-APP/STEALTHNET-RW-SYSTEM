@@ -1,3 +1,4 @@
+import { days } from './format';
 import { t } from './i18n';
 import { cleanReferralCode } from './referralCode';
 import { REF_COOKIE, takeCookie } from './siteCookies';
@@ -52,6 +53,17 @@ export function inviteShareUrl(link: string, brand: string): string {
 export function botLink(username: string, start?: string | null): string {
   const base = `https://t.me/${username.replace(/^@/, '')}`;
   return start ? `${base}?start=${encodeURIComponent(start)}` : base;
+}
+
+export type FriendGift = { kind: 'days' | 'tariff' | 'custom'; days: number; plan: string | null; skip_promo: boolean; received: number; waiting: number };
+
+export function giftLabel(gift: Pick<FriendGift, 'days' | 'plan'>): string {
+  return gift.plan ? t('«{plan}» на {days}', { plan: gift.plan, days: days(gift.days) }) : t('{days} к подписке', { days: days(gift.days) });
+}
+
+export function giftTerms(gift: Pick<FriendGift, 'days' | 'plan' | 'skip_promo'>): string {
+  const main = t('За первую оплату друга вы получите {gift}.', { gift: giftLabel(gift) });
+  return gift.skip_promo ? `${main} ${t('Если друг оплатит с промокодом, подарка не будет.')}` : main;
 }
 
 export type LevelRow = { label: string; percent: number };

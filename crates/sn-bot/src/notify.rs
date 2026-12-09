@@ -39,6 +39,9 @@ pub mod templates {
     pub const AUTORENEW_CHARGE_FAILED: &str = "autorenew.failed";
     pub const AUTORENEW_TURNED_OFF: &str = "autorenew.disabled";
     pub const REFERRAL_CREDIT: &str = sn_modules::catalog::referral::TEMPLATE_CREDIT;
+    pub const REFERRAL_REWARD: &str = sn_modules::catalog::referral::TEMPLATE_REWARD;
+    pub const REFERRAL_REWARD_WAITING: &str =
+        sn_modules::catalog::referral::TEMPLATE_REWARD_WAITING;
     pub const WITHDRAWAL_PAID: &str = sn_modules::catalog::referral::TEMPLATE_WITHDRAWAL_PAID;
     pub const WITHDRAWAL_REJECTED: &str =
         sn_modules::catalog::referral::TEMPLATE_WITHDRAWAL_REJECTED;
@@ -130,6 +133,14 @@ fn raw_term(params: &serde_json::Value) -> Option<String> {
         Some(days) => Some(gifts::term(u32::try_from(days).unwrap_or(u32::MAX))),
         None => raw(params, "term"),
     }
+}
+
+fn raw_reward(params: &serde_json::Value) -> Option<String> {
+    let days = params.get("days").and_then(serde_json::Value::as_u64)?;
+    Some(referral::gift_label(
+        raw(params, "plan").as_deref(),
+        u32::try_from(days).unwrap_or(u32::MAX),
+    ))
 }
 
 fn term_param(params: &serde_json::Value) -> Option<String> {
@@ -520,6 +531,20 @@ pub fn render(
             t(
                 "notify.referral_credit",
                 &[("amount", Html(&amount.clone()?))],
+            ),
+            Some(("notify.btn.referral", "x:referral")),
+        ),
+        referral::TEMPLATE_REWARD => (
+            t(
+                "notify.referral_reward",
+                &[("gift", Text(&raw_reward(params)?))],
+            ),
+            Some(("notify.btn.referral", "x:referral")),
+        ),
+        referral::TEMPLATE_REWARD_WAITING => (
+            t(
+                "notify.referral_reward_waiting",
+                &[("gift", Text(&raw_reward(params)?))],
             ),
             Some(("notify.btn.referral", "x:referral")),
         ),

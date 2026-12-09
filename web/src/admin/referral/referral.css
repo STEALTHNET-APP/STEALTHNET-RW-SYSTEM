@@ -38,6 +38,90 @@
   grid-template-columns: minmax(200px, 1.8fr) 100px 120px 120px 120px 120px 170px;
 }
 
+.rf-rgrow {
+  grid-template-columns: minmax(200px, 2fr) 130px 160px 130px;
+}
+
+.rf-grow {
+  grid-template-columns: minmax(170px, 1.3fr) minmax(170px, 1.3fr) minmax(150px, 1.1fr) minmax(190px, 1.6fr) 110px;
+}
+
+.rf-ghead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+}
+
+.rf-now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 0 20px 18px;
+}
+
+.rf-now-text {
+  flex: 1 1 320px;
+  min-width: 0;
+  max-width: 760px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  line-height: 1.5;
+}
+
+.rf-now-text p,
+.rf-form p {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+.rf-now-text b {
+  font-weight: 700;
+}
+
+.rf-set {
+  display: inline-flex;
+  align-items: center;
+  color: inherit;
+  text-decoration: none;
+}
+
+.rf-form {
+  padding: 0 20px 20px;
+}
+
+.rf-form.pf-phone {
+  padding: 14px 16px 16px;
+}
+
+.rf-pcard .rf-now {
+  padding: 14px 16px;
+}
+
+.rf-phone .hp-group[hidden] {
+  display: none;
+}
+
+.rf-pcount {
+  margin: 0;
+  padding: 0 16px;
+}
+
+.pf-psegs.rf-pfilter {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.rf-pretry {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
 .rf-who {
   min-width: 0;
   display: flex;
@@ -325,6 +409,39 @@
 
   .rf-rrow {
     grid-template-columns: minmax(150px, 1.8fr) repeat(5, minmax(70px, 0.8fr)) minmax(120px, 1.1fr);
+  }
+
+  .rf-grow.pr-th {
+    display: none;
+  }
+
+  .rf-grow {
+    align-items: start;
+    row-gap: 6px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+    grid-template-areas:
+      'who gift acts'
+      'friend state acts';
+  }
+
+  .rf-grow > :nth-child(1) {
+    grid-area: who;
+  }
+
+  .rf-grow > :nth-child(2) {
+    grid-area: friend;
+  }
+
+  .rf-grow > :nth-child(3) {
+    grid-area: gift;
+  }
+
+  .rf-grow > :nth-child(4) {
+    grid-area: state;
+  }
+
+  .rf-grow > :nth-child(5) {
+    grid-area: acts;
   }
 }
 

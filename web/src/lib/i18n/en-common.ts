@@ -92,6 +92,8 @@ export const COMMON: Record<string, string> = {
   'Пополнить баланс нельзя. Остатком можно оплатить подписку, если его хватает на всю сумму': 'Top-ups are off. You can pay for a subscription with what\'s left if it covers the full amount',
   'Пригласите друга и получайте {percent}% от его оплат на баланс.': 'Invite friends and get {percent}% of their payments on your balance.',
   'Пришли по ссылке: {count} · заработано {amount}': 'Joined with your link: {count} · earned {amount}',
+  'Пригласите друга и получите {gift} за его первую оплату.': 'Invite a friend and get {gift} when they pay for the first time.',
+  'Пришли по ссылке: {count} · получено подарков: {gifts}': 'Joined with your link: {count} · gifts received: {gifts}',
   'Скопировано': 'Copied',
   'Скопировать ссылку': 'Copy link',
   'Ссылка на Telegram-бота': 'Telegram bot link',

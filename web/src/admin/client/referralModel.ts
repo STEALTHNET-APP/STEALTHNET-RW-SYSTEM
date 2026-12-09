@@ -1,3 +1,5 @@
+import type { Reward, RewardCounts } from '../referral/giftModel';
+
 type Money = { minor: number; currency: string };
 
 export type ReferralPerson = {
@@ -26,6 +28,7 @@ export type InvitedRow = {
   deleted: boolean;
   paid?: boolean;
   bonus?: Money;
+  gift?: Reward;
 };
 
 export type ReferralMoney = { invited_paid: number; earned: Money; imported?: Money; withdrawn: Money; transferred?: Money; pending: Money; balance: Money };
@@ -37,6 +40,7 @@ export type ReferralSection = {
   inviter: Inviter | null;
   invited_count: number;
   money?: ReferralMoney;
+  gifts?: RewardCounts & { on: boolean };
   invited: InvitedPage;
 };
 
@@ -44,7 +48,7 @@ export type Refusal = 'itself' | 'cycle' | 'current';
 
 export type Candidate = { client: ReferralPerson; joined_at: string; blocked: boolean; refusal: Refusal | null };
 
-export type Fmt = { money: (value: Money) => string; date: (iso: string) => string };
+export type Fmt = { money: (value: Money) => string; date: (iso: string) => string; gift?: (reward: Reward) => string };
 
 export const FIRST_DESK = 5;
 export const FIRST_PHONE = 3;
@@ -141,6 +145,9 @@ export function invitedLine(row: InvitedRow, fmt: Fmt): string {
   if (row.paid !== undefined) {
     parts.push(row.paid ? 'есть оплаты' : 'оплат нет');
   }
+  if (row.gift && fmt.gift) {
+    parts.push(fmt.gift(row.gift));
+  }
   if (row.manual_at) {
     parts.push(`привязка вручную ${fmt.date(row.manual_at)}`);
   }
@@ -188,7 +195,28 @@ export function leadText(section: ReferralSection, fmt: Fmt): string {
     const text = tail.join(', ');
     sentences.push(`${text.charAt(0).toUpperCase()}${text.slice(1)}.`);
   }
+  if (section.gifts) {
+    sentences.push(giftsText(section.gifts));
+  }
   return sentences.join(' ');
+}
+
+export function giftsText(gifts: RewardCounts): string {
+  const parts: string[] = [];
+  if (gifts.issued > 0) {
+    parts.push(`получено ${digits(gifts.issued)}`);
+  }
+  if (gifts.waiting > 0) {
+    parts.push(`${plural(gifts.waiting, 'ждёт', 'ждут', 'ждут')} выдачи ${digits(gifts.waiting)}`);
+  }
+  if (gifts.failed > 0) {
+    parts.push(`не выдано ${digits(gifts.failed)}`);
+  }
+  return parts.length ? `Подарков за друзей: ${parts.join(', ')}.` : 'Подарков за друзей пока нет.';
+}
+
+export function showBonuses(section: ReferralSection): boolean {
+  return section.money !== undefined && (!section.gifts?.on || section.money.earned.minor > 0);
 }
 
 export function emptyText(section: ReferralSection): string | null {

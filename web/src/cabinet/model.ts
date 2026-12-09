@@ -5,6 +5,7 @@ import type { ChannelBonusOffer } from './channelOffer';
 import { graceOf } from './grace';
 import type { Term } from '../lib/offers';
 import type { OfferPromotion, QuotePromotion } from '../lib/promo';
+import type { FriendGift } from '../lib/referral';
 import type { Currency } from '../lib/types';
 
 export type TrafficReset = 'no_reset' | 'day' | 'week' | 'month' | 'month_rolling' | 'on_payment';
@@ -194,6 +195,7 @@ export type Referral = {
   withdrawals?: Withdrawal[];
   transferred?: Money;
   transfers?: ReferralTransfer[];
+  gift?: FriendGift | null;
 };
 
 export const GB = 1024 ** 3;

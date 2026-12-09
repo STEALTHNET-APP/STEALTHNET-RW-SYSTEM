@@ -20,6 +20,10 @@ import {
   type Verdict,
   type Withdrawal,
 } from './model';
+import { GiftsPhone } from './GiftsCard';
+import { TermsCard } from './TermsCard';
+import { giftTotals } from './giftModel';
+import { useRewards, useTerms } from './useGifts';
 import '../form.css';
 import '../home/phone.css';
 import '../promo/promo.css';
@@ -29,6 +33,13 @@ type Ask = { id: number; verdict: Verdict };
 
 export function ReferralPhone() {
   const data = useReferral();
+  const ready = data.allowed && !data.off;
+  const reload = () => void data.reload();
+  const terms = useTerms(ready, reload);
+  const gift = (terms.terms?.model ?? data.summary?.model) === 'gift';
+  const given = data.summary?.rewards;
+  const gifts = gift || Boolean(given && given.issued + given.waiting + given.failed + given.canceled > 0);
+  const rewards = useRewards(ready && gifts, reload);
   const [copied, copy] = useCopy();
   const [open, setOpen] = useState<string | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
@@ -98,6 +109,8 @@ export function ReferralPhone() {
   const history = data.history ?? [];
   const referrers = data.referrers ?? [];
   const summary = data.queue === null ? 'Загружаем…' : queueText(data.summary, data.queue);
+  const showQueue = !gift || queue.length > 0 || (data.summary?.balance.minor ?? 0) > 0;
+  const showHistory = !gift || history.length > 0 || data.filter !== 'decided';
 
   return (
     <div className="hp rf-phone">
@@ -120,7 +133,11 @@ export function ReferralPhone() {
         </p>
       ) : null}
 
-      <section className="hp-group" aria-labelledby="rf-pq">
+      <TermsCard phone data={terms} percentText={data.summary ? termsText(data.summary) : null} />
+
+      {gifts ? <GiftsPhone data={rewards} counts={given} /> : null}
+
+      <section className="hp-group" aria-labelledby="rf-pq" hidden={!showQueue}>
         <h2 id="rf-pq" className="hp-h2">
           Заявки на вывод
         </h2>
@@ -229,7 +246,7 @@ export function ReferralPhone() {
         ) : null}
       </section>
 
-      <section className="hp-group" aria-labelledby="rf-ph">
+      <section className="hp-group" aria-labelledby="rf-ph" hidden={!showHistory}>
         <h2 id="rf-ph" className="hp-h2">
           История решений
         </h2>
@@ -290,13 +307,20 @@ export function ReferralPhone() {
                   <Link to={`/admin/clients/${r.client_id}`} className="hp-pay-body rf-pplain">
                     <span className="hp-pay-top">
                       <span className="hp-title hp-ell">{name}</span>
-                      <strong className="num">{money(r.earned)}</strong>
+                      {gift ? null : <strong className="num">{money(r.earned)}</strong>}
                     </span>
-                    <span className="hp-note muted">
-                      {count(r.invited, 'друг', 'друга', 'друзей')} · на балансе {money(r.balance)}
-                      {r.transferred?.minor ? ` · переведено ${money(r.transferred)}` : ''} · {percent.text}
-                      {percent.own ? ' личный' : ''}
-                    </span>
+                    {gift ? (
+                      <span className="hp-note muted">
+                        {count(r.invited, 'друг', 'друга', 'друзей')} · {count(r.gifts ?? 0, 'подарок', 'подарка', 'подарков')}
+                        {r.balance.minor ? ` · на балансе ${money(r.balance)}` : ''}
+                      </span>
+                    ) : (
+                      <span className="hp-note muted">
+                        {count(r.invited, 'друг', 'друга', 'друзей')} · на балансе {money(r.balance)}
+                        {r.transferred?.minor ? ` · переведено ${money(r.transferred)}` : ''} · {percent.text}
+                        {percent.own ? ' личный' : ''}
+                      </span>
+                    )}
                   </Link>
                 </li>
               );
@@ -313,11 +337,10 @@ export function ReferralPhone() {
       {data.summary ? (
         <section className="hp-group" aria-labelledby="rf-pt">
           <h2 id="rf-pt" className="hp-h2">
-            Итоги и условия
+            Итоги
           </h2>
           <div className="hp-card rf-pterms">
-            <p>{totalsText(data.summary)}</p>
-            <p className="muted">{termsText(data.summary)}</p>
+            <p>{gift ? giftTotals(data.summary) : totalsText(data.summary)}</p>
           </div>
         </section>
       ) : null}

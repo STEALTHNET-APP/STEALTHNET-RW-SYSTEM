@@ -1,5 +1,6 @@
 import { count } from '../../lib/format';
 import type { Lang } from '../../lib/i18n';
+import type { FriendGift } from '../../lib/referral';
 import {
   ALWAYS_TABS,
   AUDIENCES,
@@ -97,6 +98,7 @@ export type AdminView = {
   off?: string | null;
   friends_percent?: number;
   friends_levels?: number[];
+  friends_gift?: FriendGift | null;
 };
 
 export const SCREENS: Array<{ key: Screen; name: string }> = [

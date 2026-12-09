@@ -3,6 +3,7 @@ import { api, ApiError } from '../../lib/api';
 import { ago, count, money, plural, type Money } from '../../lib/format';
 import type { Person } from '../home/model';
 import { useSession } from '../session';
+import type { Model, RewardCounts } from './giftModel';
 
 export type WithdrawalStatus = 'holding' | 'pending' | 'paid' | 'rejected' | 'canceled';
 
@@ -39,6 +40,8 @@ export type Summary = {
   pending: Money;
   holders: number;
   balance: Money;
+  model?: Model;
+  rewards?: RewardCounts;
 };
 
 export type Referrer = {
@@ -51,6 +54,7 @@ export type Referrer = {
   paid_out: Money;
   transferred?: Money;
   balance: Money;
+  gifts?: number;
 };
 
 type Page<T> = { items: T[]; next: number | null };
@@ -290,6 +294,10 @@ export function useReferral() {
     await Promise.all([loadQueue(), loadSummary()]);
   };
 
+  const reload = useCallback(async () => {
+    await Promise.all([loadSummary(), loadReferrers()]);
+  }, [loadSummary, loadReferrers]);
+
   return {
     allowed,
     summary,
@@ -308,6 +316,7 @@ export function useReferral() {
     decide,
     setPercent,
     reloadQueue,
+    reload,
   };
 }
 

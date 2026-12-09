@@ -25,7 +25,11 @@ import {
   type Verdict,
   type Withdrawal,
 } from './model';
+import { GiftsCard } from './GiftsCard';
 import { ReferralPhone } from './ReferralPhone';
+import { TermsCard } from './TermsCard';
+import { giftTotals } from './giftModel';
+import { useRewards, useTerms } from './useGifts';
 import '../form.css';
 import '../promo/promo.css';
 import './referral.css';
@@ -141,9 +145,51 @@ function PercentEditor({
   );
 }
 
+function GiftReferrers({ referrers }: { referrers: Referrer[] }) {
+  return (
+    <div role="table" aria-label="Участники программы">
+      <div role="row" className="rf-row rf-rgrow pr-th">
+        <span role="columnheader">Участник</span>
+        <span role="columnheader" className="pr-right">
+          Пригласил
+        </span>
+        <span role="columnheader" className="pr-right">
+          Получил подарков
+        </span>
+        <span role="columnheader" className="pr-right">
+          На балансе
+        </span>
+      </div>
+      {referrers.map((r) => (
+        <div key={r.client_id} role="row" className="rf-row rf-rgrow">
+          <span role="cell" className="pr-cell">
+            <Who id={r.client_id} person={r.client} />
+          </span>
+          <span role="cell" className={r.invited ? 'pr-cell pr-right num' : 'pr-cell pr-right num muted'}>
+            {count(r.invited, 'друг', 'друга', 'друзей')}
+          </span>
+          <span role="cell" className={r.gifts ? 'pr-cell pr-right num rf-strong' : 'pr-cell pr-right num muted'}>
+            {r.gifts ?? 0}
+          </span>
+          <span role="cell" className={r.balance.minor ? 'pr-cell pr-right num' : 'pr-cell pr-right num muted'}>
+            {money(r.balance)}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function ReferralDesk() {
   const { can } = useSession();
   const data = useReferral();
+  const ready = data.allowed && !data.off;
+  const reload = () => void data.reload();
+  const terms = useTerms(ready, reload);
+  const gift = (terms.terms?.model ?? data.summary?.model) === 'gift';
+  const given = data.summary?.rewards;
+  const gifts = gift || Boolean(given && given.issued + given.waiting + given.failed + given.canceled > 0);
+  const rewards = useRewards(ready && gifts, reload);
   const [copied, copy] = useCopy();
   const [ask, setAsk] = useState<Ask | null>(null);
   const [comment, setComment] = useState('');
@@ -208,6 +254,8 @@ function ReferralDesk() {
   const referrers = data.referrers ?? [];
   const general = data.summary ? data.summary.levels[0] : null;
   const canPercent = can('money');
+  const showQueue = !gift || queue.length > 0 || (data.summary?.balance.minor ?? 0) > 0;
+  const showHistory = !gift || history.length > 0 || data.filter !== 'decided';
 
   return (
     <div className="pr-page">
@@ -221,9 +269,7 @@ function ReferralDesk() {
       </div>
 
       {data.summary ? (
-        <p className="rf-lead">
-          {totalsText(data.summary)} <span className="rf-terms">{termsText(data.summary)}</span>
-        </p>
+        <p className="rf-lead">{gift ? giftTotals(data.summary) : totalsText(data.summary)}</p>
       ) : null}
 
       {data.error ? (
@@ -232,7 +278,11 @@ function ReferralDesk() {
         </p>
       ) : null}
 
-      <section className="card pr-list" aria-labelledby="rf-q-h">
+      <TermsCard data={terms} percentText={data.summary ? termsText(data.summary) : null} />
+
+      {gifts ? <GiftsCard data={rewards} counts={given} /> : null}
+
+      <section className="card pr-list" aria-labelledby="rf-q-h" hidden={!showQueue}>
         <div className="pr-top">
           <h2 id="rf-q-h" className="section-title">
             Заявки на вывод
@@ -355,7 +405,7 @@ function ReferralDesk() {
         ) : null}
       </section>
 
-      <section className="card pr-list" aria-labelledby="rf-h-h">
+      <section className="card pr-list" aria-labelledby="rf-h-h" hidden={!showHistory}>
         <div className="pr-top">
           <h2 id="rf-h-h" className="section-title">
             История решений
@@ -421,13 +471,14 @@ function ReferralDesk() {
           <h2 id="rf-r-h" className="section-title">
             Участники программы
           </h2>
-          <span className="muted">По заработку, сверху самые активные</span>
+          <span className="muted">{gift ? 'По числу подарков, сверху самые активные' : 'По заработку, сверху самые активные'}</span>
         </div>
         {data.referrers === null ? <p className="muted pr-pad">Загружаем участников…</p> : null}
         {data.referrers !== null && referrers.length === 0 ? (
           <p className="muted pr-pad">Участников пока нет: они появятся, когда клиенты начнут приглашать друзей</p>
         ) : null}
-        {referrers.length ? (
+        {gift && referrers.length ? <GiftReferrers referrers={referrers} /> : null}
+        {!gift && referrers.length ? (
           <div role="table" aria-label="Участники программы">
             <div role="row" className="rf-row rf-rrow pr-th">
               <span role="columnheader">Участник</span>

@@ -472,6 +472,16 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
           const email = str(details.email);
           return { ...base, what: email ? `Начислен бонус за привязку почты ${email}` : 'Начислен бонус за привязку почты', note: actor, sum: '' };
         }
+        case 'referral.reward': {
+          const n = num(details.days);
+          const friend = num(details.referral_id);
+          const gift = [str(details.plan), n ? days(n) : null].filter(Boolean).join(', ');
+          return { ...base, what: gift ? `Подарок за друга: ${gift}` : 'Подарок за друга', note: friend ? `${actor}, за клиента №${friend}` : actor, sum: '' };
+        }
+        case 'referral.reward_retry': {
+          const friend = num(details.referral_id);
+          return { ...base, what: 'Повторена выдача подарка за друга', note: friend ? `${actor}, за клиента №${friend}` : actor, sum: '' };
+        }
         default:
           return { ...base, what: AUDIT_TEXT[item.action] ?? `Действие: ${item.action}`, note: actor, sum: '' };
       }

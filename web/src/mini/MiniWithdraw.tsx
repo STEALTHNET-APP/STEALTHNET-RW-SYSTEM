@@ -246,9 +246,10 @@ export function MiniWithdraw() {
           ) : null}
           {shown === 'transfer' ? <TransferBlock balance={balance} onDone={refresh} /> : <WithdrawBlock balance={balance} methods={methods} onDone={refresh} />}
         </>
-      ) : data && !status ? (
+      ) : data && !data.gift && !status ? (
         <p className="mn-notes">{t('Здесь пока пусто: деньги появятся, когда приглашённые друзья оплатят подписку.')}</p>
       ) : null}
+      {data?.gift && !balance && !history.length && !status ? <p className="mn-notes">{t('Здесь пока пусто.')}</p> : null}
       {status ? (
         <p className={status.bad ? 'mn-error' : 'mn-note'} role={status.bad ? 'alert' : 'status'}>
           {status.text}

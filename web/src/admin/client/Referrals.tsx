@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { api, ApiError } from '../../lib/api';
 import { dateLong, money } from '../../lib/format';
 import { Avatar } from '../Avatar';
+import { friendGift } from '../referral/giftModel';
 import { useSession } from '../session';
 import {
   askSetText,
@@ -20,6 +21,7 @@ import {
   personContact,
   personTitle,
   SEARCH_MIN,
+  showBonuses,
   type Candidate,
   type Fmt,
   type InvitedPage,
@@ -30,7 +32,7 @@ import {
 
 type Props = { clientId: number; phone?: boolean; onChanged?: () => void };
 
-const FMT: Fmt = { money: (value) => money(value as Parameters<typeof money>[0]), date: (iso) => dateLong(iso) };
+const FMT: Fmt = { money: (value) => money(value as Parameters<typeof money>[0]), date: (iso) => dateLong(iso), gift: friendGift };
 
 function failText(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
@@ -175,6 +177,7 @@ export function ClientReferrals({ clientId, phone = false, onChanged }: Props) {
   const empty = emptyText(section);
   const shown = section.invited.items.length;
   const moreLabel = moreText(section, shown);
+  const bonuses = showBonuses(section);
   const ask = chosen ? askSetText(chosen, !!inviter) : null;
 
   const who = (person: ReferralPerson, line: string, small: string) => {
@@ -334,7 +337,7 @@ export function ClientReferrals({ clientId, phone = false, onChanged }: Props) {
 
   const row = (item: InvitedRow) => {
     const id = item.client.client_id;
-    const bonus = item.bonus;
+    const bonus = bonuses ? item.bonus : undefined;
     return (
       <div key={id}>
         <div className={phone ? 'pc-rf-row' : 'cc-rf-row'}>
@@ -390,7 +393,7 @@ export function ClientReferrals({ clientId, phone = false, onChanged }: Props) {
         <>
           <h3 className={capClass}>
             <span>Приглашённые · {section.invited_count}</span>
-            {section.money && !phone ? <span>бонусы с их оплат</span> : null}
+            {bonuses && !phone ? <span>бонусы с их оплат</span> : null}
           </h3>
           {section.invited.items.map(row)}
           {moreLabel ? (

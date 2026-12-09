@@ -84,11 +84,9 @@ fn quote(total: Money) -> Quote {
     }
 }
 
-async fn pay(kit: &Kit, payer: ClientId, minor: i64) -> PaymentId {
-    let currency = kit.services.settings().currency;
-    let total = Money::new(minor, currency);
-    let amount = Amount::new(minor, PayCurrency::from(currency));
-    let payment = {
+async fn paid(kit: &Kit, payer: ClientId, amount: Amount) -> PaymentId {
+    let total = amount.as_money().unwrap();
+    {
         let mut conn = kit.services.store().conn().await.unwrap();
         let order = conn
             .orders()
@@ -129,18 +127,23 @@ async fn pay(kit: &Kit, payer: ClientId, minor: i64) -> PaymentId {
             .await
             .unwrap()
             .payment()
-            .clone()
-    };
+            .id
+    }
+}
+
+async fn pay(kit: &Kit, payer: ClientId, minor: i64) -> PaymentId {
+    let amount = Amount::new(minor, PayCurrency::from(kit.services.settings().currency));
+    let payment = paid(kit, payer, amount).await;
     referral::accrue(
         &kit.services.module_context(),
-        payment.id,
+        payment,
         payer,
         amount,
         &ProviderId::from("testpay"),
     )
     .await
     .unwrap();
-    payment.id
+    payment
 }
 
 async fn credits(kit: &Kit, referrer: ClientId) -> i64 {
@@ -452,6 +455,68 @@ async fn раздел_показывает_пригласившего_пригл
     let json = serde_json::to_value(&hidden).unwrap();
     assert!(json.get("money").is_none(), "{json}");
     assert!(json["invited"]["items"][0].get("bonus").is_none(), "{json}");
+    let json = serde_json::to_value(ops.section(alice, true, None).await.unwrap()).unwrap();
+    assert!(json.get("gifts").is_none(), "{json}");
+    assert!(json["invited"]["items"][0].get("gift").is_none(), "{json}");
+}
+
+#[tokio::test]
+async fn раздел_показывает_подарки_за_друзей() {
+    let Some(kit) = kit_with(vec![Arc::new(ReferralModule)]).await else {
+        return;
+    };
+    let actor = owner(&kit).await;
+    let alice = person(&kit, 7_610_001, "Алиса", None).await;
+    let vera = person(&kit, 7_610_002, "Вера", None).await;
+    let gleb = person(&kit, 7_610_003, "Глеб", None).await;
+    let ops = kit.services.referral_links();
+    for friend in [vera, gleb] {
+        ops.set_referrer(friend, alice, actor).await.unwrap();
+    }
+    let draft = serde_json::from_value(serde_json::json!({
+        "model": "gift",
+        "gift": { "kind": "days", "days": 30 }
+    }))
+    .unwrap();
+    let mut tx = kit.services.store().begin().await.unwrap();
+    referral::terms::save(&mut tx, &draft, None).await.unwrap();
+    tx.commit().await.unwrap();
+
+    let empty = ops.section(alice, true, None).await.unwrap().gifts.unwrap();
+    assert!(empty.on && !empty.counts.any());
+
+    let ctx = kit.services.module_context();
+    let amount = Amount::new(10_000, PayCurrency::from(kit.services.settings().currency));
+    let payment = paid(&kit, vera, amount).await;
+    let terms = {
+        let mut conn = kit.services.store().conn().await.unwrap();
+        referral::terms::at_payment(&mut conn, payment)
+            .await
+            .unwrap()
+    };
+    assert!(
+        referral::rewards::earn(&ctx, payment, vera, &terms)
+            .await
+            .unwrap()
+    );
+    let section = ops.section(alice, true, None).await.unwrap();
+    let gifts = section.gifts.unwrap();
+    assert_eq!((gifts.counts.waiting, gifts.counts.issued), (1, 0));
+    let gift_of = |id: ClientId| {
+        let row = section
+            .invited
+            .items
+            .iter()
+            .find(|i| i.client.client_id == id)
+            .unwrap();
+        row.gift.as_ref().map(|g| g.payment_id)
+    };
+    assert_eq!((gift_of(vera), gift_of(gleb)), (Some(payment), None));
+    assert_eq!(section.money.unwrap().earned.minor, 0);
+
+    let hidden = ops.section(alice, false, None).await.unwrap();
+    assert!(hidden.gifts.is_none());
+    assert!(hidden.invited.items.iter().all(|i| i.gift.is_none()));
 }
 
 #[tokio::test]

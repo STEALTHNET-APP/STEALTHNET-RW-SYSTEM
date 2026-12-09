@@ -9,7 +9,7 @@ import { answerOf, captchaOf, startWork, type CheckAnswer } from '../lib/humanCh
 import { t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
 import { QrCode } from '../lib/qr';
-import { siteInviteLink } from '../lib/referral';
+import { giftLabel, siteInviteLink } from '../lib/referral';
 import { supportLink, supportTickets } from '../lib/support';
 import { Card, useCabinet } from './CabinetApp';
 import { ConnectSteps } from './ConnectSteps';
@@ -671,7 +671,12 @@ export function SubscriptionPage() {
                 {t('Подробнее')}
               </Link>
             </div>
-            <p className="cb-ink2">{t('Пригласите друга и получайте {percent}% от его оплат на баланс.', { percent: referral.levels[0] ?? 0 })}</p>
+            <p className="cb-ink2">
+              {referral.gift
+                ? t('Пригласите друга и получите {gift} за его первую оплату.', { gift: giftLabel(referral.gift) })
+                : t('Пригласите друга и получайте {percent}% от его оплат на баланс.', { percent: referral.levels[0] ?? 0 })}
+              {referral.gift?.skip_promo ? ` ${t('Если друг оплатит с промокодом, подарка не будет.')}` : ''}
+            </p>
             <span className="cb-small cb-muted">{t('Ссылка на сайт')}</span>
             <div className="cb-linkrow">
               <span className="cb-link mono">{siteInviteLink(referral.code).replace(/^https?:\/\//, '')}</span>
@@ -690,7 +695,11 @@ export function SubscriptionPage() {
                 </div>
               </>
             ) : null}
-            <span className="cb-small cb-muted">{t('Пришли по ссылке: {count} · заработано {amount}', { count: referral.invited, amount: money(referral.earned) })}</span>
+            <span className="cb-small cb-muted">
+              {referral.gift
+                ? t('Пришли по ссылке: {count} · получено подарков: {gifts}', { count: referral.invited, gifts: referral.gift.received })
+                : t('Пришли по ссылке: {count} · заработано {amount}', { count: referral.invited, amount: money(referral.earned) })}
+            </span>
           </Card>
         ) : null}
         {supportTickets(site) ? (

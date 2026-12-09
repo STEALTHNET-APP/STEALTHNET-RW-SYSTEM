@@ -495,6 +495,10 @@ const LEVEL3_PERCENT: Var = Var {
     name: "percent",
     hint: "процент с оплат тех, кого пригласят друзья друзей",
 };
+const FRIEND_GIFT: Var = Var {
+    name: "gift",
+    hint: "подарок из настроек рефералов, например «30 дней к подписке» или «„Премиум“ на 30 дней»",
+};
 const LINK: Var = Var {
     name: "link",
     hint: "ссылка-приглашение",
@@ -2234,6 +2238,34 @@ pub static CATALOG: &[Entry] = &[
         &[AMOUNT, BALANCE],
     ),
     text(
+        "ref.gift",
+        Referral,
+        "Условия, если за друга даётся подарок",
+        "За первую оплату друга вы получите {gift}.",
+        &[FRIEND_GIFT],
+    ),
+    line(
+        "ref.gift_promo",
+        Referral,
+        "Условия: подарка нет, если друг ввёл промокод",
+        "Если друг оплатит с промокодом, подарка не будет.",
+        &[],
+    ),
+    line(
+        "ref.gifts",
+        Referral,
+        "Получено подарков",
+        "Получено подарков: {count}",
+        &[COUNT],
+    ),
+    line(
+        "ref.gifts_waiting",
+        Referral,
+        "Подарки, которые ещё не выданы",
+        "Ждут выдачи: {count}",
+        &[COUNT],
+    ),
+    text(
         "contest.list",
         Contests,
         "Список конкурсов",
@@ -3757,6 +3789,20 @@ pub static CATALOG: &[Entry] = &[
         "Начисление за друга",
         "Начислено {amount} за оплату приглашённого друга.",
         &[AMOUNT],
+    ),
+    text(
+        "notify.referral_reward",
+        Notify,
+        "Подарок за друга",
+        "Приглашённый друг оплатил подписку. Ваш подарок: {gift}.",
+        &[FRIEND_GIFT],
+    ),
+    text(
+        "notify.referral_reward_waiting",
+        Notify,
+        "Подарок за друга ждёт подписку",
+        "Приглашённый друг оплатил подписку. Ваш подарок: {gift}. Дни добавятся, как только у вас появится подписка.",
+        &[FRIEND_GIFT],
     ),
     text(
         "notify.withdrawal_paid",

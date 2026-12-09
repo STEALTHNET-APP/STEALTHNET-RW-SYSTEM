@@ -15,6 +15,7 @@ import {
   referralCode,
   referralHistory,
   refusalText,
+  showBonuses,
 } from './referralModel.ts';
 
 const fmt = {
@@ -187,4 +188,20 @@ test('история показывает смену пригласившего 
   assert.deepEqual(referralHistory(removed, 15, 'a'), { what: 'Отвязан приглашённый', note: 'a: Павел Рыжов · @pavel_rz · №41' });
   assert.equal(referralHistory(removed, 99, 'a'), null);
   assert.equal(referralHistory({ action: 'client.note', entity_id: 41, details: {} }, 41, 'a'), null);
+});
+
+test('подарки за друзей: в итоге, в строке друга и без пустых бонусов', () => {
+  const none = { invited_paid: 1, earned: rub(0), withdrawn: rub(0), pending: rub(0), balance: rub(0) };
+  const gifts = { on: true, issued: 2, waiting: 3, failed: 1, canceled: 4 };
+  const gift = section({ invited_count: 5, money: none, gifts });
+  const plain = (text) => text.replaceAll('\u00a0', ' ');
+  assert.equal(plain(leadText(gift, fmt)), '5 приглашённых, у 1 есть оплаты. Подарков за друзей: получено 2, ждут выдачи 3, не выдано 1.');
+  assert.equal(plain(leadText({ ...gift, gifts: { on: true, issued: 0, waiting: 0, failed: 0, canceled: 0 } }, fmt)), '5 приглашённых, у 1 есть оплаты. Подарков за друзей пока нет.');
+  assert.equal(showBonuses(gift), false);
+  assert.equal(showBonuses({ ...gift, money: { ...none, earned: rub(100) } }), true);
+  assert.equal(showBonuses(section()), true);
+  assert.equal(showBonuses({ ...section(), money: undefined }), false);
+  const row = { client: alice, joined_at: '2026-12-01T00:00:00Z', manual_at: null, blocked: false, deleted: false, paid: true, gift: { id: 9 } };
+  assert.equal(plain(invitedLine(row, { ...fmt, gift: (r) => `подарок ${r.id}` })), 'с 1 декабря · есть оплаты · подарок 9');
+  assert.equal(plain(invitedLine(row, fmt)), 'с 1 декабря · есть оплаты');
 });

@@ -14,7 +14,7 @@ use sn_domain::miniapp::{self, LIMITS, Limits, MiniAppConfig, STORED_IMAGES_MAX,
 use sn_domain::miniapp_css::{CssPlace, MiniCss};
 use sn_domain::module::ModuleId;
 use sn_domain::settings::keys;
-use sn_modules::catalog::referral::{LEVELS, ReferralSettings};
+use sn_modules::catalog::referral::{self, GiftOverview, LEVELS, ReferralSettings};
 use sn_modules::catalog::roulette;
 use sn_store::{Db, SiteAsset};
 use std::collections::BTreeMap;
@@ -43,6 +43,8 @@ pub struct MiniAppView {
     pub off: Option<&'static str>,
     pub friends_percent: u8,
     pub friends_levels: [u8; LEVELS],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub friends_gift: Option<GiftOverview>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -187,6 +189,9 @@ impl<'a> MiniAppOps<'a> {
             off: miniapp_off(self.services),
             friends_percent: levels[0],
             friends_levels: levels,
+            friends_gift: referral::gift_terms(&self.services.module_context())
+                .await
+                .unwrap_or(None),
         })
     }
 
@@ -499,6 +504,7 @@ mod tests {
         assert_eq!(first.image.max_bytes, 1024 * 1024);
         assert_eq!(first.friends_percent, 30);
         assert_eq!(first.friends_levels, [30, 10, 10]);
+        assert_eq!(first.friends_gift, None);
         assert!(!first.english);
         assert_eq!(ops.public().await, None);
 

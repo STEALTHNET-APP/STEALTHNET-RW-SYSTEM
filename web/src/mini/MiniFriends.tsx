@@ -5,7 +5,7 @@ import { count, money } from '../lib/format';
 import { t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
 import type { Referral } from '../cabinet/model';
-import { inviteShareUrl, levelRows, siteInviteLink } from '../lib/referral';
+import { giftTerms, inviteShareUrl, levelRows, siteInviteLink } from '../lib/referral';
 import { pick, profileBlock, profileOn, sectionPath, withPercent } from './config';
 import { FRIENDS_TEXTS } from './labels';
 import { BackHead, useMini } from './MiniApp';
@@ -73,6 +73,7 @@ function FriendsParts({ referral, part }: { referral: Referral; part?: string })
   const link = referral.bot_link ?? siteLink;
   const rows = levelRows(referral.levels);
   const line = rows.length ? text(referral.levels[0] ?? 0) : '';
+  const gift = referral.gift ?? null;
   return (
     <>
       <section className="mn-card mn-pad mn-share" aria-label={t('Ваша ссылка')} data-part={part}>
@@ -106,13 +107,25 @@ function FriendsParts({ referral, part }: { referral: Referral; part?: string })
           <span className="mn-muted small">{t('Пришли по ссылке')}</span>
           <strong className="num">{count(referral.invited, 'друг', 'друга', 'друзей')}</strong>
         </div>
-        <div>
-          <span className="mn-muted small">{t('Заработано')}</span>
-          <strong className="num">{money(referral.earned)}</strong>
-        </div>
+        {gift ? (
+          <div>
+            <span className="mn-muted small">{t('Получено подарков')}</span>
+            <strong className="num">{gift.received}</strong>
+            {gift.waiting > 0 ? <span className="mn-muted small">{t('Ждут выдачи: {count}', { count: gift.waiting })}</span> : null}
+          </div>
+        ) : (
+          <div>
+            <span className="mn-muted small">{t('Заработано')}</span>
+            <strong className="num">{money(referral.earned)}</strong>
+          </div>
+        )}
         <RefMoney referral={referral} />
       </section>
-      {rows.length ? (
+      {gift ? (
+        <section className="mn-card mn-pad" aria-label={t('Подарок за друга')} data-part={part}>
+          <p>{giftTerms(gift)}</p>
+        </section>
+      ) : rows.length ? (
         <section className="mn-card mn-pad" aria-label={t('Проценты')} data-part={part}>
           {line ? <span className="mn-muted small mn-lines-text">{line}</span> : null}
           <dl className="mn-levels">

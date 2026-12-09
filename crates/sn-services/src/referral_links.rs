@@ -8,6 +8,8 @@ use sn_domain::ledger::Wallet;
 use sn_domain::module::ModuleId;
 use sn_domain::money::Money;
 use sn_domain::paging::{Page, PageRequest};
+use sn_modules::catalog::referral::rewards::{self, Reward, RewardCounts};
+use sn_modules::catalog::referral::{Model, terms};
 use sn_modules::catalog::start_param;
 use sn_store::{
     ClientFilter, ClientPerson, Db, InvitedClient, LockSpace, ReferralLink, StoreError,
@@ -53,6 +55,8 @@ pub struct Invited {
     pub paid: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bonus: Option<Money>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gift: Option<Reward>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -66,6 +70,13 @@ pub struct ReferralMoney {
     pub balance: Money,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ReferralGifts {
+    pub on: bool,
+    #[serde(flatten)]
+    pub counts: RewardCounts,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ReferralSection {
     pub module_enabled: bool,
@@ -73,6 +84,8 @@ pub struct ReferralSection {
     pub invited_count: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub money: Option<ReferralMoney>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gifts: Option<ReferralGifts>,
     pub invited: Page<Invited>,
 }
 
@@ -179,7 +192,12 @@ impl<'a> ReferralLinkOps<'a> {
                 PageRequest::new(Some(limit.unwrap_or(FIRST_PAGE)), None),
             )
             .await?;
-        let invited = invited_page(&mut conn, page, money).await?;
+        let invited = invited_page(&mut conn, client, page, money).await?;
+        let gifts = if money {
+            gifts_of(&mut conn, client).await?
+        } else {
+            None
+        };
         let money = if money {
             Some(ReferralMoney {
                 invited_paid: totals.invited_paid,
@@ -201,6 +219,7 @@ impl<'a> ReferralLinkOps<'a> {
             inviter,
             invited_count: totals.invited,
             money,
+            gifts,
             invited,
         })
     }
@@ -215,7 +234,7 @@ impl<'a> ReferralLinkOps<'a> {
         let mut conn = self.services.store().conn().await?;
         conn.clients().get(client).await?;
         let found = conn.referrals().invited(client, currency, page).await?;
-        invited_page(&mut conn, found, money).await
+        invited_page(&mut conn, client, found, money).await
     }
 
     pub async fn candidates(&self, client: ClientId, query: &str) -> ServiceResult<Vec<Candidate>> {
@@ -424,13 +443,25 @@ async fn inviter_of(
     })
 }
 
+async fn gifts_of(conn: &mut impl Db, client: ClientId) -> ServiceResult<Option<ReferralGifts>> {
+    let on = terms::current(conn).await?.model == Model::Gift;
+    let counts = rewards::counts(conn, Some(client)).await?;
+    Ok((on || counts.any()).then_some(ReferralGifts { on, counts }))
+}
+
 async fn invited_page(
     conn: &mut impl Db,
+    client: ClientId,
     page: Page<InvitedClient>,
     money: bool,
 ) -> ServiceResult<Page<Invited>> {
     let ids: Vec<ClientId> = page.items.iter().map(|row| row.client_id).collect();
     let mut people: HashMap<ClientId, ClientPerson> = conn.clients().people(&ids).await?;
+    let mut gifts = if money {
+        rewards::for_friends(conn, client, &ids).await?
+    } else {
+        HashMap::new()
+    };
     let items = page
         .items
         .into_iter()
@@ -444,6 +475,7 @@ async fn invited_page(
             deleted: row.deleted,
             paid: money.then_some(row.paid),
             bonus: money.then_some(row.bonus),
+            gift: gifts.remove(&row.client_id),
         })
         .collect();
     Ok(Page {

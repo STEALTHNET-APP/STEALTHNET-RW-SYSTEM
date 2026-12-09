@@ -847,9 +847,14 @@ async fn перенесённые_начисления_входят_в_зара�
     );
     let totals = store::totals(&mut conn, Currency::Usd).await.unwrap();
     assert_eq!((totals.earned, totals.imported), (usd(1500), usd(1200)));
-    let page = store::referrers(&mut conn, Currency::Usd, PageRequest::new(None, None))
-        .await
-        .unwrap();
+    let page = store::referrers(
+        &mut conn,
+        Currency::Usd,
+        false,
+        PageRequest::new(None, None),
+    )
+    .await
+    .unwrap();
     let earned: Vec<(ClientId, Money)> =
         page.items.iter().map(|r| (r.client_id, r.earned)).collect();
     assert_eq!(earned, vec![(referrer, usd(800)), (former, usd(700))]);
@@ -2195,9 +2200,14 @@ async fn переводы_видны_в_итогах_и_не_уменьшают_
         assert_eq!(totals.earned, usd(1500));
         assert_eq!(totals.transferred, usd(500));
         assert_eq!(totals.balance, usd(1000));
-        let page = store::referrers(&mut conn, Currency::Usd, PageRequest::new(Some(10), None))
-            .await
-            .unwrap();
+        let page = store::referrers(
+            &mut conn,
+            Currency::Usd,
+            false,
+            PageRequest::new(Some(10), None),
+        )
+        .await
+        .unwrap();
         let row = page.items.iter().find(|r| r.client_id == referrer).unwrap();
         assert_eq!(
             (row.earned, row.transferred, row.balance),

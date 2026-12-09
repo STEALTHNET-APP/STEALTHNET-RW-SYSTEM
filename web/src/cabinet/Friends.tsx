@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError } from '../lib/api';
 import { dateLong, money, type Money } from '../lib/format';
 import { t } from '../lib/i18n';
-import { inviteShareUrl, levelRows, siteInviteLink } from '../lib/referral';
+import { giftTerms, inviteShareUrl, levelRows, siteInviteLink } from '../lib/referral';
 import { Card, useCabinet } from './CabinetApp';
 import type { PayoutOption, Referral, TransferDone, Withdrawal } from './model';
 import { amountBody, refHistory, requestId, TRANSFER_NOTE, wholeAmount } from './transfers';
@@ -247,6 +247,7 @@ export function FriendsPage() {
   const canWithdraw = data.withdrawals_enabled === true && methods.length > 0;
   const history = refHistory(data);
   const transferred = data.transferred && data.transferred.minor > 0 ? data.transferred : null;
+  const gift = data.gift ?? null;
 
   const cancel = async (item: Withdrawal) => {
     setBusy(true);
@@ -264,7 +265,7 @@ export function FriendsPage() {
     <div className="cb-history">
       <header className="cb-pay-head">
         <h1 className="cb-title">{t('Друзья')}</h1>
-        {rows.length ? null : <p className="cb-lead muted">{t('Пригласите друга по своей ссылке.')}</p>}
+        {rows.length || gift ? null : <p className="cb-lead muted">{t('Пригласите друга по своей ссылке.')}</p>}
       </header>
       {error ? (
         <p className="cb-error" role="alert">
@@ -272,7 +273,12 @@ export function FriendsPage() {
         </p>
       ) : null}
 
-      {rows.length ? (
+      {gift ? (
+        <Card label={t('Подарок за друга')}>
+          <h2 className="cb-h2">{t('Подарок за друга')}</h2>
+          <p className="cb-ink2">{giftTerms(gift)}</p>
+        </Card>
+      ) : rows.length ? (
         <Card className="cb-levels" label={t('Ваш процент с каждой оплаты')}>
           <h2 className="cb-h2">{t('Ваш процент с каждой оплаты')}</h2>
           <dl className="cb-levels-list">
@@ -319,14 +325,31 @@ export function FriendsPage() {
             <dt>{t('Пришли по ссылке')}</dt>
             <dd className="num">{data.invited}</dd>
           </div>
-          <div>
-            <dt>{t('Заработано')}</dt>
-            <dd className="num">{money(data.earned)}</dd>
-          </div>
-          <div>
-            <dt>{t('На реферальном балансе')}</dt>
-            <dd className="num">{money(balance)}</dd>
-          </div>
+          {gift ? (
+            <>
+              <div>
+                <dt>{t('Получено подарков')}</dt>
+                <dd className="num">{gift.received}</dd>
+              </div>
+              {gift.waiting > 0 ? (
+                <div>
+                  <dt>{t('Ждут выдачи')}</dt>
+                  <dd className="num">{gift.waiting}</dd>
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <div>
+              <dt>{t('Заработано')}</dt>
+              <dd className="num">{money(data.earned)}</dd>
+            </div>
+          )}
+          {!gift || balance.minor > 0 ? (
+            <div>
+              <dt>{t('На реферальном балансе')}</dt>
+              <dd className="num">{money(balance)}</dd>
+            </div>
+          ) : null}
         </dl>
         {transferred ? <p className="cb-small cb-muted">{t('Переведено на основной баланс: {amount}', { amount: money(transferred) })}</p> : null}
       </Card>

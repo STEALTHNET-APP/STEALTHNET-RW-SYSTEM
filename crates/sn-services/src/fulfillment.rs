@@ -13,7 +13,9 @@ use sn_domain::client::{ClientStatus, IdentityKind};
 use sn_domain::devices::{CurrentDevices, DeviceChoice};
 use sn_domain::events::DomainEvent;
 use sn_domain::format;
-use sn_domain::ids::{CategoryId, ClientId, JobId, OrderId, RemnaUserId, SquadId, SubscriptionId};
+use sn_domain::ids::{
+    CategoryId, ClientId, JobId, OrderId, RemnaUserId, SquadId, SubscriptionId, TariffId,
+};
 use sn_domain::jobs::JobPayload;
 use sn_domain::module::ModuleId;
 use sn_domain::order::{Order, OrderKind, OrderStatus, PurchaseIntent};
@@ -486,6 +488,30 @@ fn paid_and_active(subscription: &Subscription, now: DateTime<Utc>) -> bool {
 fn custom_grant_halt() -> Halt {
     Halt::Review(
         "у клиента уже есть действующая подписка, а выдача модулем создаёт отдельную: решите вручную"
+            .into(),
+    )
+}
+
+fn reward_tariff(order: &Order) -> Option<TariffId> {
+    match &order.intent {
+        PurchaseIntent::ModuleGrant {
+            module: ModuleId::Referral,
+            tariff_id,
+            ..
+        } => *tariff_id,
+        _ => None,
+    }
+}
+
+fn reward_replaces_plan(order: &Order, subscription: &Subscription, now: DateTime<Utc>) -> bool {
+    reward_tariff(order).is_some_and(|tariff| {
+        paid_and_active(subscription, now) && subscription.tariff_id != Some(tariff)
+    })
+}
+
+fn reward_halt() -> Halt {
+    Halt::Review(
+        "подарок за друга перевёл бы действующую подписку клиента на другой тариф: добавьте дни к подписке вручную"
             .into(),
     )
 }
@@ -1663,6 +1689,9 @@ impl<'a> Fulfillment<'a> {
                 "у клиента может быть только одна подписка".to_string(),
             )
         };
+        if reward_replaces_plan(order, &existing, self.services.now()) {
+            return Err(reward_halt());
+        }
         let kind = if grant {
             OrderKind::AdminGrant
         } else if module_grant {
@@ -2043,6 +2072,9 @@ impl<'a> Fulfillment<'a> {
             && paid_and_active(&context.subscription, self.services.now())
         {
             return Err(custom_grant_halt());
+        }
+        if reward_replaces_plan(&context.order, &context.subscription, self.services.now()) {
+            return Err(reward_halt());
         }
         let mut profile = context.profile.clone();
         let current = match self.find_user(remna, context).await? {

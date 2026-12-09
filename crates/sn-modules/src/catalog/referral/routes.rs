@@ -1,4 +1,6 @@
+use super::rewards::{self, AdminReward, Reward, RewardCounts, RewardFilter};
 use super::store::{self, AdminWithdrawal, Referrer, Totals, Withdrawal, WithdrawalFilter};
+use super::terms::{self, Model, Terms, TermsDraft};
 use super::{
     Decision, LEVELS, PayoutOption, ReferralError, ReferralOverview, ReferralRejection,
     TransferDone, TransferRequest, WithdrawalRequest,
@@ -12,11 +14,12 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use sn_domain::access::Permission;
-use sn_domain::ids::ClientId;
+use sn_domain::ids::{ClientId, TariffId};
 use sn_domain::ledger::Wallet;
 use sn_domain::money::Money;
 use sn_domain::paging::{Page, PageRequest};
 use sn_store::Db;
+use std::collections::BTreeSet;
 
 impl From<ReferralError> for WebError {
     fn from(err: ReferralError) -> Self {
@@ -40,6 +43,9 @@ pub fn admin(ctx: ModuleContext) -> Router {
         .route("/withdrawals/{id}/decision", post(decide))
         .route("/clients/{client_id}", get(client_stats))
         .route("/clients/{client_id}/percent", put(set_percent))
+        .route("/model", get(model).put(save_model))
+        .route("/rewards", get(list_rewards))
+        .route("/rewards/{id}/retry", post(retry_reward))
         .with_state(ctx)
 }
 
@@ -70,6 +76,8 @@ struct Summary {
     payout_methods: Vec<PayoutOption>,
     #[serde(flatten)]
     totals: Totals,
+    model: Model,
+    rewards: RewardCounts,
 }
 
 async fn summary(
@@ -87,7 +95,129 @@ async fn summary(
         withdrawals_enabled: settings.withdrawals && !payout_methods.is_empty(),
         payout_methods,
         totals: store::totals(&mut conn, currency).await?,
+        model: terms::current(&mut conn).await?.model,
+        rewards: rewards::counts(&mut conn, None).await?,
     }))
+}
+
+#[derive(Serialize)]
+struct TariffOption {
+    id: TariffId,
+    name: String,
+    on_sale: bool,
+    days: Vec<u32>,
+    ready: bool,
+}
+
+#[derive(Serialize)]
+struct ModelView {
+    #[serde(flatten)]
+    terms: Terms,
+    tariff_missing: bool,
+    several: bool,
+    tariffs: Vec<TariffOption>,
+}
+
+async fn model_view(ctx: &ModuleContext, db: &mut impl Db) -> Result<ModelView, WebError> {
+    let mut terms = terms::current(db).await?;
+    terms.since = terms::enabled_at(db).await?;
+    let tariffs: Vec<TariffOption> = db
+        .tariffs()
+        .list(true)
+        .await?
+        .into_iter()
+        .map(|tariff| {
+            let days: BTreeSet<u32> = tariff
+                .periods
+                .iter()
+                .filter(|p| p.active)
+                .map(|p| p.days)
+                .collect();
+            TariffOption {
+                id: tariff.id,
+                ready: !tariff.squads.is_empty() && !tariff.periods.is_empty(),
+                name: tariff.name,
+                on_sale: tariff.on_sale,
+                days: days.into_iter().collect(),
+            }
+        })
+        .collect();
+    let found = terms::refresh_name(db, &mut terms.gift).await?;
+    Ok(ModelView {
+        terms,
+        tariff_missing: !found,
+        several: ctx.core.core_settings().multi_subscriptions,
+        tariffs,
+    })
+}
+
+async fn model(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+) -> Result<Json<ModelView>, WebError> {
+    admin.require(Permission::Money)?;
+    let mut conn = ctx.store.conn().await?;
+    Ok(Json(model_view(&ctx, &mut conn).await?))
+}
+
+async fn save_model(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Json(draft): Json<TermsDraft>,
+) -> Result<Json<ModelView>, WebError> {
+    admin.require(Permission::Money)?;
+    let mut tx = ctx.store.begin().await?;
+    terms::save(&mut tx, &draft, Some(admin.0.admin_id)).await?;
+    let view = model_view(&ctx, &mut tx).await?;
+    tx.commit().await?;
+    Ok(Json(view))
+}
+
+#[derive(Deserialize)]
+struct RewardsQuery {
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    client_id: Option<ClientId>,
+    #[serde(default)]
+    limit: Option<u32>,
+    #[serde(default)]
+    after: Option<i64>,
+}
+
+async fn list_rewards(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Query(query): Query<RewardsQuery>,
+) -> Result<Json<Page<AdminReward>>, WebError> {
+    admin.require(Permission::Money)?;
+    let filter = RewardFilter::parse(query.status.as_deref()).ok_or_else(|| {
+        WebError::rejected(
+            "validation.invalid_value",
+            "фильтр: waiting, issuing, issued, canceled, failed или all",
+        )
+    })?;
+    let mut conn = ctx.store.conn().await?;
+    Ok(Json(
+        rewards::list(
+            &mut conn,
+            filter,
+            query.client_id,
+            PageRequest::new(query.limit, query.after),
+        )
+        .await?,
+    ))
+}
+
+async fn retry_reward(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Path(id): Path<i64>,
+) -> Result<Json<Reward>, WebError> {
+    admin.require(Permission::Money)?;
+    Ok(Json(
+        rewards::retry(&ctx, id, Some(admin.0.admin_id)).await?,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -106,10 +236,12 @@ async fn referrers(
     admin.require(Permission::Money)?;
     let mut conn = ctx.store.conn().await?;
     let currency = installation_currency(&mut conn).await?;
+    let by_gifts = terms::current(&mut conn).await?.model == Model::Gift;
     Ok(Json(
         store::referrers(
             &mut conn,
             currency,
+            by_gifts,
             PageRequest::new(query.limit, query.after),
         )
         .await?,
