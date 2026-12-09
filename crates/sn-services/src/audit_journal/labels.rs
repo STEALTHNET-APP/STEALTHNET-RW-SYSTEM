@@ -1334,6 +1334,26 @@ pub const ACTIONS: &[ActionLabel] = &[
         "Перевод подписок во внешний сквад закончен",
         Area::Sync,
     ),
+    a("webhooks.created", "Добавлен адрес вебхука", Area::Keys),
+    a("webhooks.updated", "Адрес вебхука изменён", Area::Keys),
+    a("webhooks.enabled", "Адрес вебхука включён", Area::Keys),
+    a("webhooks.disabled", "Адрес вебхука выключен", Area::Keys),
+    a(
+        "webhooks.auto_disabled",
+        "Адрес вебхука выключен после серии ошибок",
+        Area::Keys,
+    ),
+    a(
+        "webhooks.secret_rotated",
+        "Выпущен новый ключ подписи вебхука",
+        Area::Keys,
+    ),
+    a("webhooks.deleted", "Адрес вебхука удалён", Area::Keys),
+    a(
+        "webhooks.redelivered",
+        "Доставка вебхука отправлена повторно",
+        Area::Keys,
+    ),
 ];
 
 const PREFIX_AREAS: &[(&str, Area)] = &[

@@ -11,6 +11,7 @@ import { AiUsage } from './AiUsage';
 import type { ModuleConfig, ModulesData, ModuleView } from './model';
 import { OauthSetup } from './OauthSetup';
 import { ReachStatus } from './ReachStatus';
+import { Webhooks } from '../webhooks/Webhooks';
 import '../form.css';
 import './modules.css';
 
@@ -176,6 +177,7 @@ export function ModulePage() {
       </section>
       {view.info.id === 'ai' && view.active ? <AiUsage version={saved} /> : null}
       {view.info.id === 'reach' && view.active ? <ReachStatus version={saved} /> : null}
+      {view.info.id === 'webhooks' && view.active ? <Webhooks /> : null}
       {section && view.active ? (
         <Link to={`/admin/m/${view.info.id}`} className="md-back">
           Открыть раздел «{section}»
@@ -187,7 +189,13 @@ export function ModulePage() {
         </Link>
       ) : null}
       {view.info.id === 'oauth' ? <OauthSetup /> : null}
-      {cfg.schema.length === 0 ? (
+      {cfg.schema.length === 0 && view.info.id === 'webhooks' ? (
+        view.active ? null : (
+          <section className="card card-pad">
+            <p className="muted">Включите модуль — здесь появятся адреса, на которые панель отправляет события.</p>
+          </section>
+        )
+      ) : cfg.schema.length === 0 ? (
         <section className="card card-pad">
           <p className="muted">{section ? `Настройки и список — в разделе «${section}».` : 'Своих настроек у модуля нет: он работает сам там, где указано выше.'}</p>
         </section>

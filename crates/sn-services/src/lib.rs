@@ -86,6 +86,7 @@ pub mod totp;
 pub mod two_factor;
 pub mod updates;
 pub mod utm_tracking;
+pub mod webhooks;
 
 pub use bot_runtime::{BotProblem, BotRuntime, BotState};
 pub use clock::{Clock, FixedClock, SystemClock};

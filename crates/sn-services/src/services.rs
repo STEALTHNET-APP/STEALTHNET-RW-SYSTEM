@@ -54,6 +54,7 @@ pub struct EnvFallbacks {
     pub telegram_api: Option<String>,
     pub ext_modules_loopback: bool,
     pub proxy: Option<sn_egress::EnvProxy>,
+    pub webhooks_loopback: bool,
 }
 
 pub struct ServiceDeps {

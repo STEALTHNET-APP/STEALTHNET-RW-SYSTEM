@@ -132,7 +132,11 @@ impl<'c> EventsRepo<'c> {
              WHERE m.enabled AND $1 = ANY (m.events) \
              AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > e.occurred_at) \
              AND a.disabled_at IS NULL AND $4 = ANY (k.permissions) \
-             AND (a.role = ANY ($5) OR $4 = ANY (a.permissions))) \
+             AND (a.role = ANY ($5) OR $4 = ANY (a.permissions))), \
+             hooks AS (INSERT INTO webhook_deliveries (endpoint_id, event_id, kind, payload, occurred_at) \
+             SELECT w.id, e.id, $1, $3, e.occurred_at FROM e CROSS JOIN webhook_endpoints w \
+             WHERE w.active AND $1 = ANY (w.events) \
+             AND EXISTS (SELECT 1 FROM module_states s WHERE s.module = 'webhooks' AND s.enabled)) \
              SELECT id FROM e",
         )
         .bind(event.kind())

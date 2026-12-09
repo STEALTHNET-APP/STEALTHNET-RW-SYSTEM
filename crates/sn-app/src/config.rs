@@ -231,6 +231,7 @@ impl Config {
                 telegram_api: custom_api,
                 ext_modules_loopback: flag(vars, "SN_EXT_MODULES_LOOPBACK", false)?,
                 proxy,
+                webhooks_loopback: flag(vars, "SN_WEBHOOKS_LOOPBACK", false)?,
             },
             updates: updates(vars)?,
             backup_dir: text(vars, "SN_BACKUP_DIR").map(std::path::PathBuf::from),

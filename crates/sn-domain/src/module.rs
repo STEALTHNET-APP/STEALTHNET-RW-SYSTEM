@@ -25,6 +25,7 @@ pub enum ModuleId {
     Oauth,
     TicketFiles,
     Reach,
+    Webhooks,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -132,7 +133,7 @@ const fn or_with(mut module: ModuleInfo, also: Permission) -> ModuleInfo {
     module
 }
 
-pub static CATALOG: [ModuleInfo; 18] = [
+pub static CATALOG: [ModuleInfo; 19] = [
     with_menu(
         info(
             ModuleId::Promo,
@@ -325,10 +326,18 @@ pub static CATALOG: [ModuleInfo; 18] = [
         "Уведомления · аналитика",
         false,
     ),
+    info(
+        ModuleId::Webhooks,
+        ModuleGroup::Support,
+        "Вебхуки",
+        "Отправляет события панели на ваши адреса: оплаты, новых клиентов, продления, обращения в поддержку",
+        "Интеграции · CRM, n8n, свои скрипты",
+        false,
+    ),
 ];
 
 impl ModuleId {
-    pub const ALL: [ModuleId; 18] = [
+    pub const ALL: [ModuleId; 19] = [
         ModuleId::Promo,
         ModuleId::Gifts,
         ModuleId::Options,
@@ -347,6 +356,7 @@ impl ModuleId {
         ModuleId::Oauth,
         ModuleId::TicketFiles,
         ModuleId::Reach,
+        ModuleId::Webhooks,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -369,6 +379,7 @@ impl ModuleId {
             ModuleId::Oauth => "oauth",
             ModuleId::TicketFiles => "ticket_files",
             ModuleId::Reach => "reach",
+            ModuleId::Webhooks => "webhooks",
         }
     }
 

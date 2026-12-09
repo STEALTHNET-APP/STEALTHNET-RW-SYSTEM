@@ -18,6 +18,7 @@ pub mod start_param;
 pub mod ticket_files;
 pub mod utm;
 pub mod web;
+pub mod webhooks;
 
 #[cfg(test)]
 mod testing;
@@ -49,6 +50,7 @@ pub fn all() -> Vec<Arc<dyn Module>> {
         Arc::new(ai::AiModule),
         Arc::new(ticket_files::TicketFilesModule),
         Arc::new(reach::ReachModule),
+        Arc::new(webhooks::WebhooksModule),
     ]
 }
 
@@ -126,7 +128,8 @@ mod tests {
                 ModuleId::Oauth,
                 ModuleId::Ai,
                 ModuleId::TicketFiles,
-                ModuleId::Reach
+                ModuleId::Reach,
+                ModuleId::Webhooks
             ]
         );
         let registry = ModuleRegistry::new(modules).unwrap();

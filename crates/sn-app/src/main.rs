@@ -193,6 +193,10 @@ async fn serve(config: Config, store: Store) -> Result<()> {
             sn_services::ext_modules::Deliverer::new(services.clone())
                 .run(cancel.clone().cancelled_owned()),
         ));
+        background.push(tokio::spawn(
+            sn_services::webhooks::Sender::new(services.clone())
+                .run(cancel.clone().cancelled_owned()),
+        ));
         let ctx = services.module_context();
         let registry = services.modules().clone();
         background.push(tokio::spawn(

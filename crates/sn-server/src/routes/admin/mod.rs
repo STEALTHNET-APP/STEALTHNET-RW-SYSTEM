@@ -23,6 +23,7 @@ mod mail;
 mod miniapp;
 mod money;
 mod multi_bots;
+mod outgoing_webhooks;
 mod overview;
 mod own_site;
 pub(crate) mod photos;
@@ -78,6 +79,7 @@ pub fn routes() -> Router<AppState> {
         .merge(import::routes())
         .merge(remna_sync::routes())
         .merge(remna_link::routes())
+        .merge(outgoing_webhooks::routes())
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize)]
