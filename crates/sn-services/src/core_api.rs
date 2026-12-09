@@ -389,6 +389,10 @@ impl CoreApi for Services {
     fn core_settings(&self) -> Arc<CoreSettings> {
         self.settings()
     }
+
+    async fn domain_sightings(&self) -> Result<sn_modules::DomainSightings, ModuleError> {
+        Ok(crate::domain_sources::collect(self).await)
+    }
 }
 
 fn grant_error(err: ServiceError) -> ModuleError {

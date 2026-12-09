@@ -360,3 +360,218 @@ async fn очередь_неотправленного_читается_прош
     assert_eq!(alerts.pending().await.unwrap(), queued[..1].to_vec());
     kit.db.cleanup().await;
 }
+
+async fn domain_notices(services: &Services, at: chrono::DateTime<chrono::Utc>) {
+    let mut conn = services.store().conn().await.unwrap();
+    for sql in [
+        "DELETE FROM domain_targets",
+        "DELETE FROM domain_registrations",
+        "DELETE FROM domain_hidden",
+    ] {
+        sqlx::query(sql).execute(conn.conn()).await.unwrap();
+    }
+    let day = chrono::Duration::days(1);
+    let targets = [
+        (
+            "vpn.example.com",
+            "203.0.113.7",
+            8443,
+            r#"[{"origin":"host","detail":"DE-1"}]"#,
+            "soon",
+            at + day * 10,
+            None,
+            1,
+            "worse",
+            at,
+        ),
+        (
+            "panel.example.com",
+            "",
+            443,
+            r#"[{"origin":"panel"}]"#,
+            "invalid",
+            at + day * 200,
+            Some("сертификат выдан на другие имена: other.example.com"),
+            3,
+            "worse",
+            at,
+        ),
+        (
+            "old.example.net",
+            "",
+            443,
+            r#"[{"origin":"subscription","detail":"подписка Remnawave"}]"#,
+            "ok",
+            at + day * 80,
+            None,
+            0,
+            "fixed",
+            at,
+        ),
+        (
+            "stale.example.org",
+            "",
+            443,
+            "[]",
+            "expired",
+            at - day,
+            None,
+            3,
+            "worse",
+            at - chrono::Duration::hours(49),
+        ),
+        (
+            "hidden.example.org",
+            "",
+            443,
+            "[]",
+            "expired",
+            at - day,
+            None,
+            3,
+            "worse",
+            at,
+        ),
+    ];
+    for (name, address, port, sources, state, until, problem, alerted, notice, notice_at) in targets
+    {
+        sqlx::query(
+            "INSERT INTO domain_targets (name, address, port, tls, sources, seen_at, checked_at, \
+             state, not_before, not_after, issuer, names, problem, alerted, notice, notice_at) \
+             VALUES ($1, $2, $3, true, $4::jsonb, $5, $5, $6, $5 - interval '90 days', $7, \
+             'Stand Test Root', '[]'::jsonb, $8, $9, $10, $11)",
+        )
+        .bind(name)
+        .bind(address)
+        .bind(port)
+        .bind(sources)
+        .bind(at)
+        .bind(state)
+        .bind(until)
+        .bind(problem)
+        .bind(alerted as i16)
+        .bind(notice)
+        .bind(notice_at)
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO domain_registrations (domain, checked_at, state, expires_at, registrar, \
+         source, alerted, notice, notice_at) \
+         VALUES ('example.com', $1, 'expired', $2, 'Test <Registrar>', 'rdap', 3, 'worse', $1)",
+    )
+    .bind(at)
+    .bind(at - day)
+    .execute(conn.conn())
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO domain_hidden (name, hidden_at) VALUES ('hidden.example.org', $1)")
+        .bind(at)
+        .execute(conn.conn())
+        .await
+        .unwrap();
+}
+
+async fn pending_domain_notices(services: &Services) -> i64 {
+    let mut conn = services.store().conn().await.unwrap();
+    sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM domain_targets WHERE notice IS NOT NULL) \
+         + (SELECT count(*) FROM domain_registrations WHERE notice IS NOT NULL)",
+    )
+    .fetch_one(conn.conn())
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn домены_и_сертификаты_только_с_включённым_модулем_и_по_одному_на_порог() {
+    use chrono::TimeZone;
+    use sn_domain::module::ModuleId;
+    use sn_modules::catalog::domains::DomainsModule;
+    let at = chrono::Utc.with_ymd_and_hms(2026, 12, 9, 9, 0, 0).unwrap();
+    let clock = Arc::new(crate::FixedClock::new(at));
+    let Some(kit) = kit_clocked(
+        vec![Arc::new(DomainsModule) as Arc<dyn Module>],
+        clock.clone(),
+    )
+    .await
+    else {
+        return;
+    };
+    let services = &kit.services;
+    assert!(!services.modules().is_enabled(ModuleId::Domains));
+    assert!(!services.alerts().kinds().contains(&AlertKind::Domains));
+    let view = services.alerts().view().await.unwrap();
+    assert!(view.kinds.iter().all(|k| k.kind != AlertKind::Domains));
+    domain_notices(services, at).await;
+    assert!(collected(services, AlertKind::Domains).await.is_empty());
+    assert_eq!(pending_domain_notices(services).await, 6);
+
+    let admin = owner(services).await;
+    services
+        .settings_ops()
+        .toggle_module(ModuleId::Domains, true, admin)
+        .await
+        .unwrap();
+    assert!(services.alerts().kinds().contains(&AlertKind::Domains));
+    let view = services.alerts().view().await.unwrap();
+    let shown = view
+        .kinds
+        .iter()
+        .find(|k| k.kind == AlertKind::Domains)
+        .unwrap();
+    assert!(!shown.on);
+    assert_eq!(shown.topic.as_deref(), Some("Домены"));
+    assert!(collected(services, AlertKind::Domains).await.is_empty());
+    assert_eq!(pending_domain_notices(services).await, 0);
+
+    route(services, AlertKind::Domains, true).await;
+    let apart = setting(services, APART_KEY).await.unwrap();
+    assert_eq!(apart["domains"]["on"], true);
+    domain_notices(services, at).await;
+    let alerts = collected(services, AlertKind::Domains).await;
+    let texts: Vec<&str> = alerts.iter().map(|a| a.html.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "<b>Регистрация домена example.com истекла</b>\nИстекла 08.12.2026\nРегистратор: Test &lt;Registrar&gt;",
+            "<b>Сертификат panel.example.com не проходит проверку</b>\nДействует до 27.06.2027\nПричина: сертификат выдан на другие имена: other.example.com\nВыдан: Stand Test Root\nГде используется: панель, сайт и кабинет",
+            "<b>Сертификат vpn.example.com закончится через 10 дней</b>\nДействует до 19.12.2026\nВыдан: Stand Test Root\nАдрес: 203.0.113.7:8443\nГде используется: хост «DE-1»",
+            "Ещё 1 событие с доменами и сертификатами",
+        ]
+    );
+    assert!(alerts.iter().all(|a| a.path == "/admin/infra/domains"));
+    assert!(collected(services, AlertKind::Domains).await.is_empty());
+    assert_eq!(pending_domain_notices(services).await, 0);
+
+    domain_notices(services, at).await;
+    {
+        let mut conn = services.store().conn().await.unwrap();
+        sqlx::query("DELETE FROM domain_targets WHERE name <> 'old.example.net'")
+            .execute(conn.conn())
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM domain_registrations")
+            .execute(conn.conn())
+            .await
+            .unwrap();
+    }
+    let alerts = collected(services, AlertKind::Domains).await;
+    assert_eq!(alerts.len(), 1);
+    assert_eq!(
+        alerts[0].html,
+        "<b>Сертификат old.example.net снова в порядке</b>\nДействует до 27.02.2027\nВыдан: Stand Test Root\nГде используется: подписка Remnawave"
+    );
+
+    services
+        .settings_ops()
+        .toggle_module(ModuleId::Domains, false, admin)
+        .await
+        .unwrap();
+    assert!(!services.alerts().kinds().contains(&AlertKind::Domains));
+    domain_notices(services, at).await;
+    assert!(collected(services, AlertKind::Domains).await.is_empty());
+    assert_eq!(pending_domain_notices(services).await, 6);
+    kit.db.cleanup().await;
+}

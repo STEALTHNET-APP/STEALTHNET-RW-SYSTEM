@@ -27,6 +27,7 @@ pub mod connect_apps;
 pub mod core_api;
 pub mod decisions;
 pub mod documents;
+pub mod domain_sources;
 pub mod egress;
 pub mod email_admin;
 pub mod email_bonus;

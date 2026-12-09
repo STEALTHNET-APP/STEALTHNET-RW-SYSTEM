@@ -27,10 +27,11 @@ pub enum AlertKind {
     Bot,
     Proxy,
     Captcha,
+    Domains,
 }
 
 impl AlertKind {
-    pub const ALL: [AlertKind; 17] = [
+    pub const ALL: [AlertKind; 18] = [
         AlertKind::Support,
         AlertKind::Orders,
         AlertKind::Stars,
@@ -48,14 +49,15 @@ impl AlertKind {
         AlertKind::Bot,
         AlertKind::Proxy,
         AlertKind::Captcha,
+        AlertKind::Domains,
     ];
 
     pub const fn stored_apart(self) -> bool {
-        matches!(self, AlertKind::Trials)
+        matches!(self, AlertKind::Trials | AlertKind::Domains)
     }
 
     pub const fn on_by_default(self) -> bool {
-        !matches!(self, AlertKind::Trials)
+        !matches!(self, AlertKind::Trials | AlertKind::Domains)
     }
 
     pub fn parse(raw: &str) -> Option<AlertKind> {
@@ -81,6 +83,7 @@ impl AlertKind {
             AlertKind::Bot => "bot",
             AlertKind::Proxy => "proxy",
             AlertKind::Captcha => "captcha",
+            AlertKind::Domains => "domains",
         }
     }
 
@@ -103,6 +106,7 @@ impl AlertKind {
             AlertKind::Bot => "Сбои вебхука и флуд в боте",
             AlertKind::Proxy => "Исходящий прокси: сбои и восстановление",
             AlertKind::Captcha => "Капча антибота: сбои",
+            AlertKind::Domains => "Домены и сертификаты: сроки и ошибки",
         }
     }
 
@@ -125,6 +129,7 @@ impl AlertKind {
             AlertKind::Bot => "Бот",
             AlertKind::Proxy => "Прокси",
             AlertKind::Captcha => "Капча",
+            AlertKind::Domains => "Домены",
         }
     }
 
@@ -147,6 +152,7 @@ impl AlertKind {
             AlertKind::Bot => &["🤖"],
             AlertKind::Proxy => &["✈", "🛃"],
             AlertKind::Captcha => &["✅"],
+            AlertKind::Domains => &["🗓", "📝"],
         }
     }
 }
@@ -465,6 +471,36 @@ mod tests {
         assert!(!back.route(AlertKind::Trials).on);
     }
 
+    #[test]
+    fn домены_выключены_по_умолчанию_и_хранятся_отдельно() {
+        let mut config = AlertsConfig {
+            forum: true,
+            ..AlertsConfig::default()
+        };
+        assert!(!config.route(AlertKind::Domains).on);
+        assert_eq!(
+            config.topic_for(AlertKind::Domains).as_deref(),
+            Some("Домены")
+        );
+        assert_eq!(AlertKind::parse("domains"), Some(AlertKind::Domains));
+        config.set_route(
+            AlertKind::Domains,
+            AlertRoute {
+                on: true,
+                topic: Some("Сертификаты".into()),
+            },
+        );
+        let saved = serde_json::to_value(&config).unwrap();
+        assert!(saved["routes"].get("domains").is_none(), "{saved}");
+        let apart = config.apart_value().unwrap();
+        assert_eq!(apart["domains"]["topic"], "Сертификаты");
+        let mut back: AlertsConfig = serde_json::from_value(saved).unwrap();
+        assert!(!back.route(AlertKind::Domains).on);
+        back.read_apart(Some(apart));
+        assert!(back.route(AlertKind::Domains).on);
+        assert!(!back.route(AlertKind::Trials).on);
+    }
+
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
     #[serde(rename_all = "snake_case")]
     enum KindBefore {
@@ -518,7 +554,10 @@ mod tests {
         let saved = serde_json::to_value(&config).unwrap();
         let before: ConfigBefore = serde_json::from_value(saved).unwrap();
         assert_eq!(before.chat_id, Some(-100_500));
-        assert_eq!(before.routes.len(), AlertKind::ALL.len() - 1);
+        assert_eq!(
+            before.routes.len(),
+            AlertKind::ALL.iter().filter(|k| !k.stored_apart()).count()
+        );
         assert_eq!(
             before.routes[&KindBefore::Sales].topic.as_deref(),
             Some("Тема sales")

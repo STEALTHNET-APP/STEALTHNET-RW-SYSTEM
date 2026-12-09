@@ -1354,6 +1354,26 @@ pub const ACTIONS: &[ActionLabel] = &[
         "Доставка вебхука отправлена повторно",
         Area::Keys,
     ),
+    a(
+        "infra.domain_added",
+        "Домен добавлен в проверку сертификатов",
+        Area::Infra,
+    ),
+    a(
+        "infra.domain_removed",
+        "Свой домен убран из проверки сертификатов",
+        Area::Infra,
+    ),
+    a(
+        "infra.domain_hidden",
+        "Домен скрыт из проверки сертификатов",
+        Area::Infra,
+    ),
+    a(
+        "infra.domain_shown",
+        "Домен возвращён в проверку сертификатов",
+        Area::Infra,
+    ),
 ];
 
 const PREFIX_AREAS: &[(&str, Area)] = &[

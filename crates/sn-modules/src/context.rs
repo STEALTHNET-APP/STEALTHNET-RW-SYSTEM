@@ -212,6 +212,32 @@ pub struct RateLimit {
     pub window_seconds: i64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DomainOrigin {
+    Panel,
+    Alias,
+    Subscription,
+    Remnawave,
+    Host,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DomainSighting {
+    pub origin: DomainOrigin,
+    pub detail: Option<String>,
+    pub name: String,
+    pub address: Option<String>,
+    pub port: u16,
+    pub tls: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct DomainSightings {
+    pub found: Vec<DomainSighting>,
+    pub problems: Vec<String>,
+}
+
 #[async_trait]
 pub trait CoreApi: Send + Sync {
     async fn change_balance(&self, change: BalanceChange) -> Result<Money, ModuleError>;
@@ -378,6 +404,14 @@ pub trait CoreApi: Send + Sync {
 
     fn captcha_http(&self) -> sn_egress::Http {
         crate::catalog::antibot::captcha::client()
+    }
+
+    async fn domain_sightings(&self) -> Result<DomainSightings, ModuleError> {
+        Ok(DomainSightings::default())
+    }
+
+    fn domain_probe(&self) -> crate::catalog::domains::Probe {
+        crate::catalog::domains::Probe::live()
     }
 }
 

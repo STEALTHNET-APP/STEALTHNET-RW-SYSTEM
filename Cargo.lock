@@ -2456,6 +2456,7 @@ dependencies = [
  "axum",
  "chrono",
  "hex",
+ "idna",
  "jsonwebtoken",
  "rand 0.8.8",
  "reqwest",
@@ -2468,9 +2469,11 @@ dependencies = [
  "sqlx",
  "thiserror",
  "tokio",
+ "tokio-rustls",
  "tower",
  "tracing",
  "uuid",
+ "webpki-roots 1.0.12",
  "wiremock",
 ]
 

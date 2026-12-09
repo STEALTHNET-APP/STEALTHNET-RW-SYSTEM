@@ -3,6 +3,7 @@ pub mod analytics;
 pub mod antibot;
 pub mod broadcast;
 pub mod contests;
+pub mod domains;
 pub mod gifts;
 pub mod limits;
 pub mod mail;
@@ -51,6 +52,7 @@ pub fn all() -> Vec<Arc<dyn Module>> {
         Arc::new(ticket_files::TicketFilesModule),
         Arc::new(reach::ReachModule),
         Arc::new(webhooks::WebhooksModule),
+        Arc::new(domains::DomainsModule),
     ]
 }
 
@@ -129,7 +131,8 @@ mod tests {
                 ModuleId::Ai,
                 ModuleId::TicketFiles,
                 ModuleId::Reach,
-                ModuleId::Webhooks
+                ModuleId::Webhooks,
+                ModuleId::Domains
             ]
         );
         let registry = ModuleRegistry::new(modules).unwrap();

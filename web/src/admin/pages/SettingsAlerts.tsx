@@ -6,7 +6,7 @@ import '../form.css';
 import './admins.css';
 import { SettingsLayout } from './SettingsLayout';
 
-type Kind = 'support' | 'orders' | 'stars' | 'refunds' | 'withdrawals' | 'payments' | 'traffic' | 'nodes' | 'clients' | 'sales' | 'trials' | 'security' | 'sync' | 'backups' | 'bot' | 'proxy' | 'captcha';
+type Kind = 'support' | 'orders' | 'stars' | 'refunds' | 'withdrawals' | 'payments' | 'traffic' | 'nodes' | 'clients' | 'sales' | 'trials' | 'security' | 'sync' | 'backups' | 'bot' | 'proxy' | 'captcha' | 'domains';
 
 type KindView = { kind: Kind; title: string; default_topic: string; on: boolean; topic: string | null };
 
@@ -45,6 +45,7 @@ const ABOUT: Record<Kind, string> = {
   bot: 'Telegram дольше 5 минут не может доставить обновления на вебхук бота, бот сам вернулся к опросу или вебхук снова работает; бот заблокировал аккаунты за флуд или отложил регистрации из-за наплыва новых аккаунтов',
   proxy: 'Исходящий прокси из «Настройки → Общие» две минуты не отвечает или снова заработал. Если Telegram идёт через этот прокси, сообщение о сбое бот пробует отправить напрямую',
   captcha: 'Сервис капчи из «Антибота» не отвечает, не принял ключ или капчу прошли на домене не из списка. Не чаще одного сообщения в час',
+  domains: 'Модуль «Домены и сертификаты»: TLS-сертификат или регистрация домена скоро закончится, уже закончились или сертификат не проходит проверку. По каждому домену — одно сообщение на порог (по умолчанию за 14 и за 3 дня), одно при окончании и одно, когда всё снова в порядке',
 };
 
 const CHECKS = 10;

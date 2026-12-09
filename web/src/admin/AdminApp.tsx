@@ -22,6 +22,7 @@ const Support = lazy(() => import('./support/Support').then((m) => ({ default: m
 const InfraNodes = lazy(() => import('./infra/InfraNodes').then((m) => ({ default: m.InfraNodes })));
 const InfraSquads = lazy(() => import('./infra/InfraSquads').then((m) => ({ default: m.InfraSquads })));
 const InfraHosts = lazy(() => import('./infra/InfraHosts').then((m) => ({ default: m.InfraHosts })));
+const InfraDomains = lazy(() => import('./infra/InfraDomains').then((m) => ({ default: m.InfraDomains })));
 const InfraBilling = lazy(() => import('./infra/InfraBilling').then((m) => ({ default: m.InfraBilling })));
 const Audit = lazy(() => import('./audit/Audit').then((m) => ({ default: m.Audit })));
 const ExtInstall = lazy(() => import('./modules/ExtInstall').then((m) => ({ default: m.ExtInstall })));
@@ -284,6 +285,7 @@ export function AdminApp() {
           <Route path="infra/squads" element={<InfraSquads />} />
           <Route path="infra/hosts" element={<InfraHosts />} />
           <Route path="infra/billing" element={<InfraBilling />} />
+          <Route path="infra/domains" element={<InfraDomains />} />
           <Route path="audit" element={<Audit />} />
           <Route path="audit/:id" element={<Audit />} />
           <Route path="modules" element={<Modules />} />

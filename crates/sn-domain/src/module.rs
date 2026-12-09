@@ -26,6 +26,7 @@ pub enum ModuleId {
     TicketFiles,
     Reach,
     Webhooks,
+    Domains,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -133,7 +134,7 @@ const fn or_with(mut module: ModuleInfo, also: Permission) -> ModuleInfo {
     module
 }
 
-pub static CATALOG: [ModuleInfo; 19] = [
+pub static CATALOG: [ModuleInfo; 20] = [
     with_menu(
         info(
             ModuleId::Promo,
@@ -334,10 +335,18 @@ pub static CATALOG: [ModuleInfo; 19] = [
         "Интеграции · CRM, n8n, свои скрипты",
         false,
     ),
+    info(
+        ModuleId::Domains,
+        ModuleGroup::Protection,
+        "Домены и сертификаты",
+        "Раз в сутки проверяет TLS-сертификаты и сроки регистрации доменов панели, подписки и хостов Remnawave и заранее предупреждает об окончании",
+        "Инфраструктура · уведомления",
+        false,
+    ),
 ];
 
 impl ModuleId {
-    pub const ALL: [ModuleId; 19] = [
+    pub const ALL: [ModuleId; 20] = [
         ModuleId::Promo,
         ModuleId::Gifts,
         ModuleId::Options,
@@ -357,6 +366,7 @@ impl ModuleId {
         ModuleId::TicketFiles,
         ModuleId::Reach,
         ModuleId::Webhooks,
+        ModuleId::Domains,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -380,6 +390,7 @@ impl ModuleId {
             ModuleId::TicketFiles => "ticket_files",
             ModuleId::Reach => "reach",
             ModuleId::Webhooks => "webhooks",
+            ModuleId::Domains => "domains",
         }
     }
 

@@ -18,6 +18,7 @@ use sn_domain::ids::{AdminId, ClientId};
 use sn_domain::money::{Amount, Currency, Money};
 use sn_domain::settings::keys;
 use sn_modules::catalog::antibot::captcha;
+use sn_modules::catalog::domains::{self as domain_checks, DomainNotice, NoticeKind};
 use sn_modules::catalog::reach::{self, ReachNotice};
 use sn_store::Db;
 use std::collections::{BTreeMap, BTreeSet};
@@ -596,6 +597,13 @@ fn summary(kind: AlertKind, rest: usize) -> Alert {
             ),
             CAPTCHA_PATH,
         ),
+        AlertKind::Domains => (
+            format!(
+                "Ещё {rest} {} с доменами и сертификатами",
+                format::plural_ru(n, "событие", "события", "событий")
+            ),
+            domain_checks::PAGE_PATH,
+        ),
     };
     Alert {
         kind,
@@ -884,6 +892,107 @@ fn reach_alert(notice: &ReachNotice, offset: FixedOffset, now: DateTime<Utc>) ->
     }
 }
 
+fn days_text(left: Duration) -> String {
+    if left < Duration::days(1) {
+        return "меньше чем через сутки".to_string();
+    }
+    let days = left.num_days();
+    format!(
+        "через {days} {}",
+        format::plural_ru(days.unsigned_abs(), "день", "дня", "дней")
+    )
+}
+
+fn date_text(at: DateTime<Utc>, offset: FixedOffset) -> String {
+    at.with_timezone(&offset).format("%d.%m.%Y").to_string()
+}
+
+fn place_text(sources: &[domain_checks::Source]) -> Option<String> {
+    use sn_modules::DomainOrigin;
+    let mut places: Vec<String> = Vec::new();
+    for source in sources {
+        let place = match (source.origin, source.detail.as_deref()) {
+            (DomainOrigin::Panel, _) => "панель, сайт и кабинет".to_string(),
+            (DomainOrigin::Alias, _) => "дополнительный домен сайта".to_string(),
+            (DomainOrigin::Subscription, Some(detail)) => detail.to_string(),
+            (DomainOrigin::Subscription, None) => "подписка".to_string(),
+            (DomainOrigin::Remnawave, _) => "панель Remnawave".to_string(),
+            (DomainOrigin::Host, Some(detail)) => format!("хост «{detail}»"),
+            (DomainOrigin::Host, None) => "хост Remnawave".to_string(),
+        };
+        if !places.contains(&place) {
+            places.push(place);
+        }
+    }
+    match places.len() {
+        0 => None,
+        1..=3 => Some(places.join(", ")),
+        n => Some(format!("{} и ещё {}", places[..3].join(", "), n - 3)),
+    }
+}
+
+fn domain_alert(notice: &DomainNotice, offset: FixedOffset, now: DateTime<Utc>) -> Alert {
+    use domain_checks::{Notice, State};
+    let name = escape(&notice.name);
+    let certificate = notice.kind == NoticeKind::Certificate;
+    let until = notice.until.map(|at| date_text(at, offset));
+    let title = match (certificate, notice.notice, notice.state) {
+        (true, Notice::Fixed, _) => format!("<b>Сертификат {name} снова в порядке</b>"),
+        (false, Notice::Fixed, _) => format!("<b>Домен {name} продлён</b>"),
+        (true, _, State::Expired) => format!("<b>Сертификат {name} истёк</b>"),
+        (false, _, State::Expired) => format!("<b>Регистрация домена {name} истекла</b>"),
+        (true, _, State::Invalid) => format!("<b>Сертификат {name} не проходит проверку</b>"),
+        (true, _, _) => format!(
+            "<b>Сертификат {name} закончится {}</b>",
+            notice
+                .until
+                .map_or_else(|| "скоро".to_string(), |at| days_text(at - now))
+        ),
+        (false, _, _) => format!(
+            "<b>Регистрация домена {name} закончится {}</b>",
+            notice
+                .until
+                .map_or_else(|| "скоро".to_string(), |at| days_text(at - now))
+        ),
+    };
+    let mut lines = vec![title];
+    if let Some(until) = until {
+        lines.push(match (certificate, notice.state) {
+            (true, State::Expired) => format!("Истёк {until}"),
+            (false, State::Expired) => format!("Истекла {until}"),
+            (true, _) => format!("Действует до {until}"),
+            (false, _) => format!("Оплачен до {until}"),
+        });
+    }
+    if notice.notice != Notice::Fixed
+        && let Some(problem) = notice.problem.as_deref().filter(|p| !p.trim().is_empty())
+    {
+        lines.push(format!("Причина: {}", escape(&cut(problem, BODY_MAX))));
+    }
+    if let Some(by) = notice.by.as_deref().filter(|b| !b.trim().is_empty()) {
+        let label = if certificate {
+            "Выдан"
+        } else {
+            "Регистратор"
+        };
+        lines.push(format!("{label}: {}", escape(&cut(by, BODY_MAX))));
+    }
+    if let Some(target) = notice.target.as_deref() {
+        lines.push(format!("Адрес: {}", escape(target)));
+    }
+    if let Some(place) = place_text(&notice.sources) {
+        lines.push(format!(
+            "Где используется: {}",
+            escape(&cut(&place, BODY_MAX))
+        ));
+    }
+    Alert {
+        kind: AlertKind::Domains,
+        html: lines.join("\n"),
+        path: domain_checks::PAGE_PATH.to_string(),
+    }
+}
+
 async fn client_label(db: &mut impl Db, client_id: i64) -> String {
     let Ok(identities) = db.clients().identities(ClientId(client_id)).await else {
         return format!("клиент №{client_id}");
@@ -976,6 +1085,7 @@ impl<'a> AlertsOps<'a> {
             .filter(|kind| proxy || *kind != AlertKind::Proxy)
             .filter(|kind| captcha || *kind != AlertKind::Captcha)
             .filter(|kind| trials || *kind != AlertKind::Trials)
+            .filter(|kind| self.domains_on() || *kind != AlertKind::Domains)
             .collect()
     }
 
@@ -1472,6 +1582,34 @@ impl<'a> AlertsOps<'a> {
         out.extend(self.bot_webhook(&config).await?);
         out.extend(self.proxy(&config).await?);
         out.extend(self.captcha(&config).await?);
+        out.extend(self.domains(&config).await?);
+        Ok(out)
+    }
+
+    fn domains_on(&self) -> bool {
+        self.services
+            .modules()
+            .is_enabled(sn_domain::module::ModuleId::Domains)
+    }
+
+    async fn domains(&self, config: &AlertsConfig) -> ServiceResult<Vec<Alert>> {
+        if !self.domains_on() {
+            return Ok(Vec::new());
+        }
+        let send = config.route(AlertKind::Domains).on;
+        let now = self.services.now();
+        let mut tx = self.services.store().begin().await?;
+        let notices = domain_checks::take_notices(&mut tx, send, now).await?;
+        tx.commit().await?;
+        let offset = self.services.settings().remna_offset();
+        let mut out: Vec<Alert> = notices
+            .iter()
+            .take(PER_KIND)
+            .map(|notice| domain_alert(notice, offset, now))
+            .collect();
+        if notices.len() > PER_KIND {
+            out.push(summary(AlertKind::Domains, notices.len() - PER_KIND));
+        }
         Ok(out)
     }
 
@@ -2418,7 +2556,8 @@ impl<'a> AlertsOps<'a> {
             | AlertKind::Backups
             | AlertKind::Bot
             | AlertKind::Proxy
-            | AlertKind::Captcha => {}
+            | AlertKind::Captcha
+            | AlertKind::Domains => {}
         }
         Ok(items)
     }

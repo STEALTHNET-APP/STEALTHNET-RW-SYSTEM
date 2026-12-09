@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import { api } from '../../lib/api';
 import { useSession } from '../session';
 
-type Props = { current: 'nodes' | 'squads' | 'hosts' | 'billing'; nodes?: number; squads?: number; hosts?: number; action?: ReactNode };
+type Props = { current: 'nodes' | 'squads' | 'hosts' | 'billing' | 'domains'; nodes?: number; squads?: number; hosts?: number; action?: ReactNode };
 
 let panelCache: string | null | undefined;
 
@@ -27,6 +27,7 @@ export function useRemnaPanel(): string | null {
 }
 
 export function InfraHead({ current, nodes, squads, hosts, action }: Props) {
+  const { me } = useSession();
   const panel = useRemnaPanel();
   const [squadCount, setSquadCount] = useState<number | null>(squads ?? null);
   const [nodeCount, setNodeCount] = useState<number | null>(nodes ?? null);
@@ -71,6 +72,9 @@ export function InfraHead({ current, nodes, squads, hosts, action }: Props) {
     ['hosts', 'Хосты', '/admin/infra/hosts', hostCount],
     ['billing', 'Оплата серверов', '/admin/infra/billing', null],
   ];
+  if ((me.modules ?? []).includes('domains') || current === 'domains') {
+    tabs.push(['domains', 'Домены', '/admin/infra/domains', null]);
+  }
 
   return (
     <div className="inf-col" style={{ gap: 14 }}>
