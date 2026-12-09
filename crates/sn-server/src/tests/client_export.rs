@@ -223,60 +223,25 @@ async fn выгрузка_показывает_суммы_только_с_пра
 }
 
 #[tokio::test]
-async fn ключ_api_выгружает_только_пока_право_есть_у_автора() {
+async fn ключу_api_и_модулю_выгрузку_не_дают() {
     let Some(h) = http().await else { return };
     let owner = h.owner().await;
     person(&h, 7201, "key_user", "Ключ").await;
-    let admin = h.admin("keys@example.com", AdminRole::Admin).await;
-    let admin_no = admin_id(&h, &admin).await;
     let key = |permissions: Value| json!({ "name": "Выгрузка", "permissions": permissions, "expires_in_days": 30, "password": PASSWORD });
     let (status, body) = h
         .write(
             Method::POST,
             "/api/admin/api-keys",
-            &admin,
+            &owner,
             key(json!(["clients_read", "clients_export"])),
         )
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-
-    let (status, body) = h
-        .write(
-            Method::POST,
-            &format!("/api/admin/admins/{admin_no}/clients-export"),
-            &owner,
-            json!({ "on": true }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let (status, created) = h
-        .write(
-            Method::POST,
-            "/api/admin/api-keys",
-            &admin,
-            key(json!(["clients_read", "clients_export"])),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{created}");
-    let token = created["token"].as_str().unwrap().to_string();
-    let (status, _, body) = raw(&h, "/api/admin/clients/export", &token).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let journal = exports(&h).await;
-    assert_eq!(journal.len(), 1);
-    assert_eq!(journal[0].0, Some(admin_no));
-
-    let (status, body) = h
-        .write(
-            Method::POST,
-            &format!("/api/admin/admins/{admin_no}/clients-export"),
-            &owner,
-            json!({ "on": false }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let (status, _, _) = raw(&h, "/api/admin/clients/export", &token).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-
+    assert!(
+        body.to_string()
+            .contains("Ключу нельзя дать выгрузку клиентов"),
+        "{body}"
+    );
     let (status, created) = h
         .write(
             Method::POST,
@@ -286,8 +251,58 @@ async fn ключ_api_выгружает_только_пока_право_ест
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{created}");
-    let plain = created["token"].as_str().unwrap().to_string();
-    let (status, _, _) = raw(&h, "/api/admin/clients/export", &plain).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    let token = created["token"].as_str().unwrap().to_string();
+    let (status, _, body) = raw(&h, "/api/admin/clients/export", &token).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    {
+        let mut conn = h.services().store().conn().await.unwrap();
+        sqlx::query(
+            "UPDATE api_keys SET permissions = '{clients_read,clients_export}' WHERE id = $1",
+        )
+        .bind(created["key"]["id"].as_i64().unwrap())
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    }
+    let (status, _, body) = raw(&h, "/api/admin/clients/export", &token).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, list) = h.get("/api/admin/clients?limit=50", &token).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["items"].as_array().unwrap().len(), 1);
+    let (status, _, body) = raw(&h, "/api/admin/clients/export", &owner).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(exports(&h).await.len(), 1);
+
+    let manifest = |permission: &str| {
+        sn_services::ext_modules::manifest::parse(
+            &json!({
+                "format": 1,
+                "id": "watcher",
+                "name": "Наблюдатель",
+                "version": "1.0.0",
+                "author": "Студия Пример",
+                "webhook": "https://watcher.example.com/events",
+                "events": ["client_registered"],
+                "permissions": ["clients_read", permission],
+            })
+            .to_string(),
+        )
+    };
+    assert!(manifest("clients_write").is_ok());
+    let refused = manifest("clients_export").unwrap_err();
+    assert!(
+        refused.iter().any(|p| p.path == "permissions[1]"
+            && p.message.contains("«Клиенты: выгрузка» модулю дать нельзя")),
+        "{refused:?}"
+    );
+    let unknown = manifest("superuser").unwrap_err();
+    let offered: Vec<&str> = unknown
+        .iter()
+        .find(|p| p.path == "permissions[1]")
+        .and_then(|p| p.message.split_once("Есть: "))
+        .map(|(_, list)| list.split(", ").collect())
+        .unwrap();
+    assert!(offered.contains(&"clients_write"), "{offered:?}");
+    assert!(!offered.contains(&"clients_export"), "{offered:?}");
 }

@@ -563,6 +563,7 @@ fn permission(raw: &str) -> Result<Permission, String> {
         Ok(Permission::BotManagement) => {
             Err("право «Дополнительные боты» модулю дать нельзя".into())
         }
+        Ok(Permission::ClientsExport) => Err("право «Клиенты: выгрузка» модулю дать нельзя".into()),
         Ok(permission) => Ok(permission),
         Err(_) => Err(format!(
             "неизвестное право «{raw}». Есть: {}",
@@ -577,6 +578,7 @@ fn permission(raw: &str) -> Result<Permission, String> {
                             | Permission::Backups
                             | Permission::AuditLog
                             | Permission::BotManagement
+                            | Permission::ClientsExport
                     )
                 })
                 .map(|p| p.as_str())

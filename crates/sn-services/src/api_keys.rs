@@ -166,6 +166,12 @@ impl<'a> ApiKeysOps<'a> {
                 "Ключу нельзя дать управление дополнительными ботами",
             ));
         }
+        if permissions.contains(&Permission::ClientsExport) {
+            return Err(rejected(
+                "api_keys.permissions",
+                "Ключу нельзя дать выгрузку клиентов",
+            ));
+        }
         if permissions.iter().any(|p| !actor.can(*p)) {
             return Err(rejected(
                 "api_keys.permissions",
@@ -265,6 +271,7 @@ impl<'a> ApiKeysOps<'a> {
                         | Permission::ClientsLogin
                         | Permission::RemnaSync
                         | Permission::BotManagement
+                        | Permission::ClientsExport
                 ) && is_allowed(owner.role, &owner.admin_permissions, *p)
             })
             .collect();

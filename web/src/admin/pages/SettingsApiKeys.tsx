@@ -46,7 +46,9 @@ const GRANTS: Array<[Permission, string]> = [
 
 const LABEL = Object.fromEntries(GRANTS) as Record<Permission, string>;
 
-const OFFERED = GRANTS.filter(([permission]) => permission !== 'clients_login');
+const NOT_FOR_KEYS: Permission[] = ['clients_login', 'clients_export'];
+
+const OFFERED = GRANTS.filter(([permission]) => !NOT_FOR_KEYS.includes(permission));
 
 const TERMS: Array<[string, number | null]> = [
   ['Без срока', null],

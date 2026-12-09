@@ -346,12 +346,6 @@ mod tests {
         );
         let key = principal(AdminRole::Owner, &[Permission::ClientsRead], Some(4));
         assert!(!key.can(Permission::ClientsExport));
-        let key = principal(
-            AdminRole::Owner,
-            &[Permission::ClientsRead, Permission::ClientsExport],
-            Some(4),
-        );
-        assert!(key.can(Permission::ClientsExport));
     }
 
     const OLD: [Permission; 16] = [
