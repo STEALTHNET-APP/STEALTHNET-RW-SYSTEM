@@ -1435,6 +1435,31 @@ pub const ACTIONS: &[ActionLabel] = &[
         "Автоматизации: сняты все меры",
         Area::Subscriptions,
     ),
+    a(
+        "alert_channels.created",
+        "Добавлен канал уведомлений",
+        Area::Settings,
+    ),
+    a(
+        "alert_channels.updated",
+        "Канал уведомлений изменён",
+        Area::Settings,
+    ),
+    a(
+        "alert_channels.enabled",
+        "Канал уведомлений включён",
+        Area::Settings,
+    ),
+    a(
+        "alert_channels.disabled",
+        "Канал уведомлений выключен",
+        Area::Settings,
+    ),
+    a(
+        "alert_channels.deleted",
+        "Канал уведомлений удалён",
+        Area::Settings,
+    ),
 ];
 
 const PREFIX_AREAS: &[(&str, Area)] = &[
@@ -1759,6 +1784,8 @@ const FIELDS: &[(&str, &str)] = &[
     ("report", "Итог"),
     ("from", "Было"),
     ("to", "Стало"),
+    ("alerts", "Уведомления"),
+    ("quiet_hours", "Тихие часы"),
 ];
 
 const ACTION_FIELDS: &[(&str, &str, &str)] = &[

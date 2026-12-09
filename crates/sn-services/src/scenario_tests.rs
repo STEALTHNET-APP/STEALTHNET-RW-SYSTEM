@@ -34,6 +34,7 @@ const PASSWORD: &str = "очень-надёжный-пароль";
 mod access_code;
 mod admins;
 mod ai_support;
+mod alert_channels;
 mod alerts;
 mod antibot;
 mod api_keys;

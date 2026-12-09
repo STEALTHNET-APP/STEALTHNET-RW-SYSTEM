@@ -1599,8 +1599,7 @@ impl<'a> AlertsOps<'a> {
         Ok(true)
     }
 
-    pub async fn collect(&self) -> ServiceResult<Vec<Alert>> {
-        let config = self.config().await?;
+    async fn gather(&self, config: AlertsConfig) -> ServiceResult<Vec<Alert>> {
         let mut out = self.support(&config).await?;
         out.extend(self.ai_handoffs(&config).await?);
         out.extend(self.payments(&config).await?);
@@ -1994,8 +1993,10 @@ impl<'a> AlertsOps<'a> {
     }
 
     pub async fn collect_nodes(&self) -> ServiceResult<Vec<Alert>> {
-        let config = self.config().await?;
-        self.nodes(&config).await
+        let group = self.config().await?;
+        let tap = crate::alert_channels::Tap::load(self.services, &group).await?;
+        let alerts = self.nodes(&tap.config(&group)).await?;
+        tap.split(self.services, alerts).await
     }
 
     async fn nodes(&self, config: &AlertsConfig) -> ServiceResult<Vec<Alert>> {
@@ -2869,6 +2870,13 @@ impl<'a> AlertsOps<'a> {
             out.push(more(rest));
         }
         Ok(out)
+    }
+
+    pub async fn collect(&self) -> ServiceResult<Vec<Alert>> {
+        let group = self.config().await?;
+        let tap = crate::alert_channels::Tap::load(self.services, &group).await?;
+        let alerts = self.gather(tap.config(&group)).await?;
+        tap.split(self.services, alerts).await
     }
 }
 

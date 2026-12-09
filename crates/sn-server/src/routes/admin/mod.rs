@@ -1,5 +1,6 @@
 mod admin_link;
 mod admins;
+mod alert_channels;
 mod alerts;
 mod api_keys;
 mod audit;
@@ -82,6 +83,7 @@ pub fn routes() -> Router<AppState> {
         .merge(remna_link::routes())
         .merge(outgoing_webhooks::routes())
         .merge(client_views::routes())
+        .merge(alert_channels::routes())
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize)]

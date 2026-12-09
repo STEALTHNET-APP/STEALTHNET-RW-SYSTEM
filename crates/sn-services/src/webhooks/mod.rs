@@ -203,7 +203,14 @@ fn view(row: DeliveryRow) -> DeliveryView {
 }
 
 fn invalid(message: impl Into<String>) -> ServiceError {
-    ServiceError::rejected("validation.invalid_value", message)
+    ServiceError::rejected("validation.invalid_value", sentence(&message.into()))
+}
+
+pub(crate) fn sentence(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }
 
 fn only_sessions(actor: &AdminPrincipal) -> ServiceResult<()> {

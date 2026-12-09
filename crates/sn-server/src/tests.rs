@@ -28,6 +28,7 @@ mod access_code;
 mod admin_access;
 mod admin_link;
 mod admins;
+mod alert_channels;
 mod alerts;
 mod analytics;
 mod antilopay;

@@ -13,6 +13,7 @@ import type { ModuleConfig, ModulesData, ModuleView } from './model';
 import { OauthSetup } from './OauthSetup';
 import { ReachStatus } from './ReachStatus';
 import { Webhooks } from '../webhooks/Webhooks';
+import { AlertChannels } from '../alertchannels/AlertChannels';
 import '../form.css';
 import './modules.css';
 
@@ -23,6 +24,11 @@ function failText(err: unknown, fallback: string): string {
 const NO_SECRETS: SecretState = { clear: [], replacing: [] };
 
 const OWN_SCREENS: Record<string, string> = { promolinks: 'Промо-ссылки' };
+
+const INLINE_SCREENS: Record<string, string> = {
+  webhooks: 'Включите модуль — здесь появятся адреса, на которые панель отправляет события.',
+  alert_channels: 'Включите модуль — здесь появятся каналы: Discord, Slack, почта и вебхук.',
+};
 
 export function ModulePage() {
   const { id = '' } = useParams();
@@ -185,6 +191,7 @@ export function ModulePage() {
         </Link>
       ) : null}
       {view.info.id === 'automations' ? <AutomationsRelease version={saved} /> : null}
+      {view.info.id === 'alert_channels' && view.active ? <AlertChannels /> : null}
       {section && view.active ? (
         <Link to={`/admin/m/${view.info.id}`} className="md-back">
           Открыть раздел «{section}»
@@ -196,10 +203,10 @@ export function ModulePage() {
         </Link>
       ) : null}
       {view.info.id === 'oauth' ? <OauthSetup /> : null}
-      {cfg.schema.length === 0 && view.info.id === 'webhooks' ? (
+      {cfg.schema.length === 0 && INLINE_SCREENS[view.info.id] ? (
         view.active ? null : (
           <section className="card card-pad">
-            <p className="muted">Включите модуль — здесь появятся адреса, на которые панель отправляет события.</p>
+            <p className="muted">{INLINE_SCREENS[view.info.id]}</p>
           </section>
         )
       ) : cfg.schema.length === 0 ? (
