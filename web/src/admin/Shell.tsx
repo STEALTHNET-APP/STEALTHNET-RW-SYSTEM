@@ -4,7 +4,11 @@ import { Icon } from '../lib/icons';
 import { BrandMark } from '../lib/brand';
 import { useMedia, usePhone } from '../lib/media';
 import { readStored, writeStored, type Theme } from '../lib/theme';
+import { attentionCount, countedTitle } from './attention';
 import { isCurrent, navItems, type NavItem } from './nav';
+import { SECTIONS } from './pages/settingsAccess';
+import { Palette } from './palette/Palette';
+import { inTextEditor, isMac, opensPalette, paletteTargets, shortcutLabel } from './palette/model';
 import { REPORT_PATH } from './report/text';
 import { ROLE_LABEL, useSession } from './session';
 import { BuildChip, VersionLine, type BuildSummary } from './version';
@@ -21,7 +25,9 @@ type Props = {
   children: ReactNode;
 };
 
-type MenuProps = { items: NavItem[]; path: string; theme: Theme; onFlipTheme: () => void; build: BuildSummary | null };
+type Finder = { hint: string; keys: string; open: () => void };
+
+type MenuProps = { items: NavItem[]; path: string; theme: Theme; onFlipTheme: () => void; build: BuildSummary | null; finder: Finder };
 
 const UPDATE_LABEL = 'вышла новая сборка';
 
@@ -62,7 +68,7 @@ function ThemeLabel(theme: Theme): string {
   return theme === 'dark' ? 'Светлая тема' : 'Тёмная тема';
 }
 
-function Rail({ items, path, theme, onFlipTheme, build }: MenuProps) {
+function Rail({ items, path, theme, onFlipTheme, build, finder }: MenuProps) {
   const { me, logout, can } = useSession();
   const [pinned, setPinned] = useState(() => readStored(PIN_KEY) === '1');
   const [whoOpen, setWhoOpen] = useState(false);
@@ -81,6 +87,13 @@ function Rail({ items, path, theme, onFlipTheme, build }: MenuProps) {
           <BrandMark name={me.brand_name} logo={me.logo_url} className="mark" />
           <span className="lbl">{me.brand_name.toUpperCase()}</span>
         </div>
+        <button type="button" className="rail-item hov" aria-keyshortcuts={finder.keys} onClick={finder.open}>
+          <span className="rail-icon">
+            <Icon name="search" />
+          </span>
+          <span className="lbl grow">Поиск</span>
+          <span className="lbl pal-key">{finder.hint}</span>
+        </button>
         {items.map((item) => {
           const sep = lastGroup !== null && item.group !== lastGroup && item.group !== 'core';
           lastGroup = item.group;
@@ -163,7 +176,7 @@ function Rail({ items, path, theme, onFlipTheme, build }: MenuProps) {
   );
 }
 
-function TopBar({ items, path, theme, onFlipTheme, build }: MenuProps) {
+function TopBar({ items, path, theme, onFlipTheme, build, finder }: MenuProps) {
   const { me, logout, can } = useSession();
   const [moreOpen, setMoreOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -225,6 +238,9 @@ function TopBar({ items, path, theme, onFlipTheme, build }: MenuProps) {
           ) : null}
         </nav>
         <div className="topbar-end">
+          <button type="button" className="icon-btn hov" aria-label="Поиск" aria-keyshortcuts={finder.keys} title={`Поиск (${finder.hint})`} onClick={finder.open}>
+            <Icon name="search" />
+          </button>
           <BuildChip build={build} canOpen={can('settings')} variant="top" />
           <button type="button" className="icon-btn hov" aria-label={ThemeLabel(theme)} title={ThemeLabel(theme)} onClick={onFlipTheme}>
             <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
@@ -271,7 +287,7 @@ function TopBar({ items, path, theme, onFlipTheme, build }: MenuProps) {
 
 const PHONE_TABS = ['home', 'clients', 'support', 'money'];
 
-function PhoneNav({ items, path, theme, onFlipTheme, build }: MenuProps) {
+function PhoneNav({ items, path, theme, onFlipTheme, build, finder }: MenuProps) {
   const { me, logout, can } = useSession();
   const [open, setOpen] = useState(false);
   const location = useLocation();
@@ -299,6 +315,18 @@ function PhoneNav({ items, path, theme, onFlipTheme, build }: MenuProps) {
         <div className="psheet-back" role="presentation" onClick={() => setOpen(false)}>
           <div className="psheet" role="dialog" aria-modal="true" aria-label="Ещё" onClick={(event) => event.stopPropagation()}>
             <div className="psheet-list">
+              <button
+                type="button"
+                className="psheet-row press"
+                onClick={() => {
+                  setOpen(false);
+                  finder.open();
+                }}
+              >
+                <Icon name="search" size={21} />
+                <span className="psheet-name">Поиск</span>
+                <Icon name="chevron-right" size={16} />
+              </button>
               {more.map((item) => (
                 <Link key={item.key} to={item.to} className="psheet-row press" aria-current={isCurrent(item, path) ? 'page' : undefined} onClick={() => setOpen(false)}>
                   <Icon name={item.icon} size={21} />
@@ -396,6 +424,41 @@ export function Shell({ theme, onFlipTheme, supportBadge, moneyBadge, build = nu
   const phone = usePhone();
   const layout = narrow ? 'top' : me.appearance.admin;
   const items = navItems(me, can, supportBadge, !!build?.update, moneyBadge);
+  const [searching, setSearching] = useState(false);
+  const mac = isMac(navigator.platform);
+  const count = attentionCount(items.map((item) => item.badge));
+
+  useEffect(() => {
+    document.title = countedTitle(document.title, count);
+  }, [count]);
+
+  useEffect(
+    () => () => {
+      document.title = countedTitle(document.title, 0);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    setSearching(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!opensPalette(event, mac) || inTextEditor(event.target instanceof HTMLElement ? event.target : null)) {
+        return;
+      }
+      event.preventDefault();
+      setSearching((now) => !now);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [mac]);
+
+  const finder: Finder = { hint: shortcutLabel(mac), keys: mac ? 'Meta+K' : 'Control+K', open: () => setSearching(true) };
+  const palette = searching ? (
+    <Palette targets={paletteTargets(items, SECTIONS, me.modules ?? [], can)} canClients={can('clients_read')} onClose={() => setSearching(false)} />
+  ) : null;
   if (phone) {
     return (
       <div className="adm" data-layout="phone">
@@ -403,21 +466,23 @@ export function Shell({ theme, onFlipTheme, supportBadge, moneyBadge, build = nu
           <MaintenanceStrip />
           {children}
         </main>
-        <PhoneNav items={items} path={location.pathname} theme={theme} onFlipTheme={onFlipTheme} build={build} />
+        <PhoneNav items={items} path={location.pathname} theme={theme} onFlipTheme={onFlipTheme} build={build} finder={finder} />
+        {palette}
       </div>
     );
   }
   return (
     <div className="adm" data-layout={layout}>
       {layout === 'side' ? (
-        <Rail items={items} path={location.pathname} theme={theme} onFlipTheme={onFlipTheme} build={build} />
+        <Rail items={items} path={location.pathname} theme={theme} onFlipTheme={onFlipTheme} build={build} finder={finder} />
       ) : (
-        <TopBar items={items} path={location.pathname} theme={theme} onFlipTheme={onFlipTheme} build={build} />
+        <TopBar items={items} path={location.pathname} theme={theme} onFlipTheme={onFlipTheme} build={build} finder={finder} />
       )}
       <main className="page">
         <MaintenanceStrip />
         {children}
       </main>
+      {palette}
     </div>
   );
 }
