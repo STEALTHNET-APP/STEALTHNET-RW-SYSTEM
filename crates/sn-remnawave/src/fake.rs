@@ -63,6 +63,8 @@ struct State {
     next_id: i64,
     users: BTreeMap<i64, RemnaUser>,
     devices: BTreeMap<i64, Vec<HwidDevice>>,
+    usage: BTreeMap<i64, UserUsage>,
+    requests: BTreeMap<i64, SubscriptionRequests>,
     nodes: Vec<NodeDetails>,
     squads: Vec<InternalSquad>,
     external_squads: Vec<ExternalSquad>,
@@ -348,6 +350,20 @@ impl FakeRemnawave {
 
     pub fn devices(&self, id: RemnaUserId) -> Vec<HwidDevice> {
         self.lock().devices.get(&id.0).cloned().unwrap_or_default()
+    }
+
+    pub fn set_usage(&self, id: RemnaUserId, usage: UserUsage) {
+        self.lock().usage.insert(id.0, usage);
+    }
+
+    pub fn set_requests(&self, id: RemnaUserId, records: Vec<SubscriptionRequest>) {
+        self.lock().requests.insert(
+            id.0,
+            SubscriptionRequests {
+                total: records.len() as i64,
+                records,
+            },
+        );
     }
 
     pub fn set_nodes(&self, nodes: Vec<Node>) {
@@ -855,8 +871,8 @@ impl RemnawaveApi for FakeRemnawave {
         &self,
         id: RemnaUserId,
     ) -> RemnaResult<SubscriptionRequests> {
-        self.run("user_subscription_requests", json!({ "id": id }), |_| {
-            Ok(SubscriptionRequests::default())
+        self.run("user_subscription_requests", json!({ "id": id }), |state| {
+            Ok(state.requests.get(&id.0).cloned().unwrap_or_default())
         })
     }
 
@@ -864,7 +880,7 @@ impl RemnawaveApi for FakeRemnawave {
         self.run(
             "user_usage",
             json!({ "id": id, "range": args(&range) }),
-            |_| Ok(UserUsage::default()),
+            |state| Ok(state.usage.get(&id.0).cloned().unwrap_or_default()),
         )
     }
 

@@ -208,7 +208,12 @@ async fn private_audit(kit: &Kit, id: ClientId) -> i64 {
 }
 
 async fn leftovers(kit: &Kit, id: ClientId) -> Vec<(String, i64)> {
-    let checks: [(&str, &str); 22] = [
+    let checks: [(&str, &str); 23] = [
+        (
+            "audit_log.disconnected",
+            "SELECT count(*) FROM audit_log WHERE actor_kind = 'client' AND actor_id = $1 \
+             AND details::text LIKE '%hw-gone%'",
+        ),
         (
             "roulette_spins",
             "SELECT count(*) FROM roulette_spins WHERE client_id = $1",
@@ -341,6 +346,9 @@ async fn personal_data(kit: &Kit, gone: ClientId, trial_sub: &Subscription) {
         "INSERT INTO audit_log (actor_kind, actor_id, action, entity_kind, entity_id, details, ip) \
          VALUES ('client', $1, 'client.email_linked', 'client', $1, \
          '{\"email\": \"gone@example.com\", \"channel\": \"cabinet\"}', '203.0.113.7')",
+        "INSERT INTO audit_log (actor_kind, actor_id, action, entity_kind, entity_id, details) \
+         VALUES ('client', $1, 'subscription.reissue_link', 'client', $1, \
+         '{\"disconnected\": [{\"hwid\": \"hw-gone\", \"title\": \"iPhone\"}]}')",
         "INSERT INTO domain_events (kind, client_id, payload) \
          VALUES ('client_telegram_linked', $1, jsonb_build_object('client_id', $1, 'telegram_id', 9100002))",
     ] {

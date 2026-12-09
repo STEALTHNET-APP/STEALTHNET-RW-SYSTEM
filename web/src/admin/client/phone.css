@@ -711,3 +711,53 @@
 .pc-modcard {
   padding: 4px 16px 12px;
 }
+
+.pc-open {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-ink);
+  font: inherit;
+  font-weight: 700;
+  text-align: right;
+  cursor: pointer;
+}
+
+.pc-gone {
+  display: flex;
+  flex-direction: column;
+  margin-left: 16px;
+  padding: 6px 16px 6px 0;
+}
+
+.cal-sheet {
+  display: flex;
+  flex-direction: column;
+  padding: 2px 8px 10px 20px;
+}
+
+.cal-sheet-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.cal-sheet-row:first-child {
+  border-top: 0;
+}
+
+.cal-sheet .cal-app {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.cal-sheet .cal-name {
+  font-weight: 600;
+}

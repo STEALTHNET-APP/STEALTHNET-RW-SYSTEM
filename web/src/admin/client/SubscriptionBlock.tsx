@@ -8,7 +8,11 @@ import { historyWhen } from './history';
 import { devicesWord, nextReset, platformName, responseText } from './model';
 import { RemnaLinkNote } from './RemnaLink';
 import { RemoveDaysDialog } from './RemoveDaysDialog';
-import type { Connections, Device, SubRequest, SubscriptionDetails, TariffBrief } from './types';
+import { RemovedDevices } from './RemovedDevices';
+import { agentMark, PASSWORDS_HEAD, PASSWORDS_NOTE, passwordsDone } from './subscriptionText';
+import { UsageBlock } from './UsageBlock';
+import type { Connections, Device, PasswordsChanged, SubRequest, SubscriptionDetails, TariffBrief } from './types';
+import { hasUsage } from './usage';
 
 type View = { subscription: Subscription; subscription_url?: string | null } & Partial<SubscriptionDetails>;
 
@@ -26,7 +30,7 @@ type Props = {
   onLinked: (text: string) => void;
 };
 
-type Ask = '' | 'reset' | 'link' | 'devices' | 'renewal';
+type Ask = '' | 'reset' | 'link' | 'devices' | 'passwords' | 'renewal';
 
 const CANCEL_SOURCES: Record<string, string> = {
   client: 'клиентом',
@@ -107,6 +111,7 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [qr, setQr] = useState(false);
+  const [usageOpen, setUsageOpen] = useState(false);
   const [limits, setLimits] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [devicesKey, setDevicesKey] = useState(0);
@@ -117,6 +122,7 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
     setAsk('');
     setMessage(null);
     setError(null);
+    setUsageOpen(false);
   }, [sub.id]);
 
   const base = `/api/admin/subscriptions/${sub.id}/actions`;
@@ -246,7 +252,20 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
       'Устройства не отключились',
     );
 
+  const changePasswords = () =>
+    void run(
+      'change-passwords',
+      undefined,
+      (result) => {
+        const { head, tail } = passwordsDone(result as PasswordsChanged);
+        setAsk('');
+        setMessage(head + tail);
+      },
+      'Пароли не сменились',
+    );
+
   const url = details?.subscription_url ?? null;
+  const usage = details?.usage;
   const copy = async () => {
     if (!url) {
       return;
@@ -348,8 +367,14 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
             <span className="cc-fact-v">
               <span style={{ color: exhausted ? 'var(--warn)' : 'inherit' }}>{usedText}</span>
               <span>{trafficValue}</span>
+              {hasUsage(usage) ? (
+                <button type="button" className="cu-link" aria-expanded={usageOpen} onClick={() => setUsageOpen(!usageOpen)}>
+                  По дням и нодам
+                </button>
+              ) : null}
             </span>
           </div>
+          {usageOpen && hasUsage(usage) ? <UsageBlock usage={usage} /> : null}
           <div className="cc-fact">
             <span className="muted">Устройства</span>
             <span className="cc-fact-v">{devicesText}</span>
@@ -512,11 +537,12 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
         ask={ask}
         setAsk={setAsk}
         onDropAll={dropDevices}
+        onPasswords={changePasswords}
         busy={busy}
         onHistory={onHistory}
       />
 
-      {qr && url ? <QrDialog url={url} onClose={() => setQr(false)} /> : null}
+      {qr && url ? <QrDialog subId={sub.id} url={url} onClose={() => setQr(false)} /> : null}
       {removing ? <RemoveDaysDialog until={sub.mirror.expire_at} onRemove={removeDays} onClose={() => setRemoving(false)} /> : null}
       {limits ? (
         <LimitsDialog
@@ -543,6 +569,7 @@ type DevicesProps = {
   ask: Ask;
   setAsk: (ask: Ask) => void;
   onDropAll: () => void;
+  onPasswords: () => void;
   busy: boolean;
   onHistory: () => void;
 };
@@ -552,7 +579,7 @@ function connectionTime(raw: string): string {
   return Number.isNaN(parsed) ? raw : timeHM(new Date(parsed).toISOString());
 }
 
-function DevicesBlock({ sub, writable, reload, ask, setAsk, onDropAll, busy, onHistory }: DevicesProps) {
+function DevicesBlock({ sub, writable, reload, ask, setAsk, onDropAll, onPasswords, busy, onHistory }: DevicesProps) {
   const [devices, setDevices] = useState<Device[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [conns, setConns] = useState<Connections | null>(null);
@@ -560,6 +587,7 @@ function DevicesBlock({ sub, writable, reload, ask, setAsk, onDropAll, busy, onH
   const [requests, setRequests] = useState<SubRequest[] | null>(null);
   const [requestsOpen, setRequestsOpen] = useState(false);
   const [requestsError, setRequestsError] = useState<string | null>(null);
+  const [removedOpen, setRemovedOpen] = useState(false);
   const [dropping, setDropping] = useState<string | null>(null);
   const alive = useRef(true);
   const base = `/api/admin/subscriptions/${sub.id}/actions`;
@@ -596,6 +624,7 @@ function DevicesBlock({ sub, writable, reload, ask, setAsk, onDropAll, busy, onH
     setConns(null);
     setRequestsOpen(false);
     setRequests(null);
+    setRemovedOpen(false);
     void load();
   }, [load, reload]);
 
@@ -633,6 +662,7 @@ function DevicesBlock({ sub, writable, reload, ask, setAsk, onDropAll, busy, onH
       return;
     }
     setRequestsOpen(true);
+    setRemovedOpen(false);
     setRequestsError(null);
     try {
       const list = await api<SubRequest[]>(`${base}/requests`, { method: 'POST' });
@@ -644,6 +674,11 @@ function DevicesBlock({ sub, writable, reload, ask, setAsk, onDropAll, busy, onH
         setRequestsError(failText(err, 'Запросы не загрузились'));
       }
     }
+  };
+
+  const toggleRemoved = () => {
+    setRemovedOpen(!removedOpen);
+    setRequestsOpen(false);
   };
 
   const dropOne = async (device: Device) => {
@@ -680,9 +715,14 @@ function DevicesBlock({ sub, writable, reload, ask, setAsk, onDropAll, busy, onH
               Подключения сейчас
             </button>
             {writable ? (
-              <button type="button" className="b34 hov" aria-expanded={ask === 'devices'} onClick={() => setAsk(ask === 'devices' ? '' : 'devices')} disabled={busy}>
-                Отключить все устройства
-              </button>
+              <>
+                <button type="button" className="b34 hov" aria-expanded={ask === 'passwords'} onClick={() => setAsk(ask === 'passwords' ? '' : 'passwords')} disabled={busy}>
+                  Сменить только пароли
+                </button>
+                <button type="button" className="b34 hov" aria-expanded={ask === 'devices'} onClick={() => setAsk(ask === 'devices' ? '' : 'devices')} disabled={busy}>
+                  Отключить все устройства
+                </button>
+              </>
             ) : null}
           </span>
         ) : null}
@@ -696,6 +736,22 @@ function DevicesBlock({ sub, writable, reload, ask, setAsk, onDropAll, busy, onH
           <span className="cc-btns">
             <button type="button" className="b34 on-surface" onClick={onDropAll} disabled={busy}>
               Отключить все устройства
+            </button>
+            <button type="button" className="b34 on-surface" onClick={() => setAsk('')} disabled={busy}>
+              Отменить
+            </button>
+          </span>
+        </div>
+      ) : null}
+      {ask === 'passwords' ? (
+        <div role="status" className="cc-note" style={{ marginBottom: 12 }}>
+          <span className="cc-note-text wide">
+            <strong>{PASSWORDS_HEAD}</strong>
+            <span> {PASSWORDS_NOTE}</span>
+          </span>
+          <span className="cc-btns">
+            <button type="button" className="b34 on-surface" onClick={onPasswords} disabled={busy}>
+              Сменить только пароли
             </button>
             <button type="button" className="b34 on-surface" onClick={() => setAsk('')} disabled={busy}>
               Отменить
@@ -727,7 +783,17 @@ function DevicesBlock({ sub, writable, reload, ask, setAsk, onDropAll, busy, onH
             </span>
             <span className="cc-dev-main">
               <span className="cc-dev-name">{device.title}</span>
-              {meta ? <span className="cc-small muted">{meta}</span> : null}
+              {meta || device.agent ? (
+                <span className="cc-small muted">
+                  {meta}
+                  {device.agent ? (
+                    <span className="cc-mark" title={device.user_agent ?? undefined}>
+                      {meta ? ' · ' : ''}
+                      {agentMark(device.agent)}
+                    </span>
+                  ) : null}
+                </span>
+              ) : null}
             </span>
             <span className="cc-small muted">Добавлено {dateLong(device.added_at)}</span>
             {writable ? (
@@ -747,9 +813,14 @@ function DevicesBlock({ sub, writable, reload, ask, setAsk, onDropAll, busy, onH
         </p>
       ) : null}
       {linked ? (
-        <button type="button" className="cc-more" aria-expanded={requestsOpen} onClick={() => void toggleRequests()}>
-          Запросы подписки
-        </button>
+        <div className="cc-mores">
+          <button type="button" className="cc-more" aria-expanded={requestsOpen} onClick={() => void toggleRequests()}>
+            Запросы подписки
+          </button>
+          <button type="button" className="cc-more" aria-expanded={removedOpen} onClick={toggleRemoved}>
+            Отключённые устройства
+          </button>
+        </div>
       ) : null}
       {requestsOpen ? (
         <div style={{ marginTop: 8 }}>
@@ -769,10 +840,17 @@ function DevicesBlock({ sub, writable, reload, ask, setAsk, onDropAll, busy, onH
               </span>
               {r.ip ? <span className="mono">{r.ip}</span> : null}
               <span> · {responseText(r.response)}</span>
+              {r.agent ? (
+                <span className="cc-mark" title={r.user_agent ?? undefined}>
+                  {' · '}
+                  {agentMark(r.agent)}
+                </span>
+              ) : null}
             </div>
           ))}
         </div>
       ) : null}
+      {removedOpen ? <RemovedDevices key={devices?.length ?? 0} subId={sub.id} /> : null}
     </section>
   );
 }

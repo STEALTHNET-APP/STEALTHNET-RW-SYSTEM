@@ -1525,6 +1525,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         "Отчёт отправлен по кнопке «Прислать сейчас»",
         Area::Settings,
     ),
+    a(
+        "subscription.change_passwords",
+        "Сменены пароли подключения",
+        Area::Subscriptions,
+    ),
 ];
 
 const PREFIX_AREAS: &[(&str, Area)] = &[
@@ -2097,6 +2102,52 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
     ("automation.released", "failed", "Не удалось снять"),
     ("automation.released", "left", "Осталось мер"),
     ("automation.released", "canceled", "Отменено ждущих шагов"),
+    ("subscription.disconnect_device", "title", "Устройство"),
+    ("subscription.disconnect_device", "hwid", "Код устройства"),
+    ("subscription.disconnect_device", "platform", "Платформа"),
+    (
+        "subscription.disconnect_device",
+        "os_version",
+        "Версия системы",
+    ),
+    ("subscription.disconnect_device", "app", "Приложение"),
+    ("subscription.disconnect_device", "added_at", "Добавлено"),
+    (
+        "subscription.disconnect_device",
+        "devices_left",
+        "Осталось устройств",
+    ),
+    (
+        "subscription.disconnect_all_devices",
+        "disconnected",
+        "Отключённые устройства",
+    ),
+    (
+        "subscription.reissue_link",
+        "disconnected",
+        "Отключённые устройства",
+    ),
+    (
+        "subscription.release_devices",
+        "disconnected",
+        "Отключённые устройства",
+    ),
+    (
+        "subscription.change_limits",
+        "disconnected",
+        "Отключённые устройства",
+    ),
+    (
+        "subscription.change_passwords",
+        "previous_revoked_at",
+        "Прошлая смена",
+    ),
+    ("subscription.change_passwords", "revoked_at", "Сменены"),
+    (
+        "subscription.change_passwords",
+        "connections_dropped",
+        "Подключения прерваны",
+    ),
 ];
 
 const NUMBERED: &[(&str, &str)] = &[

@@ -757,7 +757,10 @@ async fn subscription_action(
     Path((id, action)): Path<(i64, String)>,
     body: Option<ApiJson<ActionRequest>>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let reading = matches!(action.as_str(), "devices" | "connections" | "requests");
+    let reading = matches!(
+        action.as_str(),
+        "devices" | "connections" | "requests" | "removed-devices" | "app-links"
+    );
     admin.require(if reading {
         Permission::ClientsRead
     } else {
@@ -811,7 +814,10 @@ async fn subscription_action(
                 .ok_or_else(|| ApiError::bad_request("validation.hwid", "не указано устройство"))?;
             json(&ops.disconnect_device(id, &hwid, actor).await?)
         }
-        "devices" => json(&ops.devices(id, actor).await?),
+        "devices" => json(&ops.admin_devices(id, actor).await?),
+        "removed-devices" => json(&ops.removed_devices(id, actor).await?),
+        "app-links" => json(&ops.import_links(id, actor).await?),
+        "change-passwords" => json(&ops.change_passwords(id, actor).await?),
         "renewal-cancel" => {
             ops.view(id, actor, false).await?;
             json(

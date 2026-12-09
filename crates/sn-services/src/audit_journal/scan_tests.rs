@@ -842,10 +842,11 @@ fn подписи_без_повторов_и_с_разделом() {
     assert_eq!(labels::title_of("zzz.unknown"), "Действие в панели");
 }
 
-const JOURNAL_READS: [&str; 4] = [
+const JOURNAL_READS: [&str; 5] = [
     "FROM audit_log",
     "JOIN audit_log",
     ".for_entity(",
+    ".entity_actions(",
     ".recent_by_action(",
 ];
 
@@ -881,7 +882,12 @@ const JOURNAL_READERS: &[(&str, usize, &str)] = &[
         "отмена добавленных дней и пауза автопродления: subscription.add_days, subscription.add_days_undone, \
          subscription.block_access, subscription.restore_access в KEPT",
     ),
-    ("crates/sn-store/src/repo/audit.rs", 3, "сами методы чтения"),
+    (
+        "crates/sn-services/src/subscriptions/removed.rs",
+        1,
+        "история отключённых устройств только показывает записи: после очистки она короче",
+    ),
+    ("crates/sn-store/src/repo/audit.rs", 4, "сами методы чтения"),
     (
         "crates/sn-store/src/repo/audit_journal.rs",
         8,

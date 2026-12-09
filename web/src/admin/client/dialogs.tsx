@@ -4,6 +4,8 @@ import { api, ApiError } from '../../lib/api';
 import { count, days, groupDigits, money, periodLabel, type Money } from '../../lib/format';
 import type { Currency } from '../../lib/types';
 import type { Subscription } from '../clients/types';
+import { useAppLinks } from './AppLinks';
+import { appLinkName } from './subscriptionText';
 import type { TariffBrief } from './types';
 import '../form.css';
 
@@ -349,7 +351,9 @@ export function LimitsDialog({ subscription, tariff, trafficLimit, onClose, onDo
   );
 }
 
-export function QrDialog({ url, onClose }: { url: string; onClose: () => void }) {
+const WIDE_QR = 77;
+
+function QrCode({ url, label }: { url: string; label: string }) {
   const code = useMemo(() => encode(url, { border: 2 }), [url]);
   const path = useMemo(() => {
     const parts: string[] = [];
@@ -362,16 +366,63 @@ export function QrDialog({ url, onClose }: { url: string; onClose: () => void })
     });
     return parts.join('');
   }, [code]);
+  const side = code.size > WIDE_QR ? 320 : 240;
   return (
-    <Dialog title="QR-код подписки" onClose={onClose}>
-      <svg viewBox={`0 0 ${code.size} ${code.size}`} width="240" height="240" role="img" aria-label="QR-код ссылки подписки" className="qr">
-        <rect width={code.size} height={code.size} fill="#ffffff" />
-        <path d={path} fill="#000000" shapeRendering="crispEdges" />
-      </svg>
-      <p className="mono" style={{ overflowWrap: 'anywhere' }}>
-        {url}
-      </p>
+    <svg viewBox={`0 0 ${code.size} ${code.size}`} width={side} height={side} role="img" aria-label={label} className="qr">
+      <rect width={code.size} height={code.size} fill="#ffffff" />
+      <path d={path} fill="#000000" shapeRendering="crispEdges" />
+    </svg>
+  );
+}
+
+type QrProps = { subId: number; url: string; onClose: () => void };
+
+export function QrDialog({ subId, url, onClose }: QrProps) {
+  const { links, error } = useAppLinks(subId);
+  const [picked, setPicked] = useState<number | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const app = picked === null ? null : (links?.[picked] ?? null);
+  const shown = app?.link ?? url;
+  const pick = (index: number | null) => {
+    setPicked(index);
+    setCopied(false);
+    setFailed(false);
+  };
+  const copy = async () => {
+    setFailed(false);
+    try {
+      await navigator.clipboard.writeText(shown);
+      setCopied(true);
+    } catch {
+      setFailed(true);
+    }
+  };
+  return (
+    <Dialog title="QR-код и ссылки" onClose={onClose}>
+      {links?.length === 0 ? null : (
+        <div className="segs" role="group" aria-label="Чья ссылка">
+          <button type="button" aria-pressed={picked === null} onClick={() => pick(null)}>
+            Подписка
+          </button>
+          {links?.map((_, index) => (
+            <button key={index} type="button" aria-pressed={picked === index} onClick={() => pick(index)}>
+              {appLinkName(links, index)}
+            </button>
+          ))}
+        </div>
+      )}
+      <QrCode url={shown} label={app ? `QR-код ссылки для ${app.name}` : 'QR-код ссылки подписки'} />
+      <p className="mono cal-url">{shown}</p>
+      {error || failed ? (
+        <p role="alert" className="err">
+          {failed ? 'Браузер не дал скопировать ссылку' : error}
+        </p>
+      ) : null}
       <div className="dialog-actions">
+        <button type="button" className="btn-main btn" onClick={() => void copy()}>
+          {copied ? 'Скопировано' : 'Скопировать'}
+        </button>
         <button type="button" className="btn-line hov" onClick={onClose}>
           Закрыть
         </button>

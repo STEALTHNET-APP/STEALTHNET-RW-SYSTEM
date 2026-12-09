@@ -817,6 +817,8 @@ pub struct UserUsage {
     pub sparkline_data: Vec<f64>,
     #[serde(default, deserialize_with = "nullable")]
     pub top_nodes: Vec<UsageNode>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub series: Vec<NodeUsageSeries>,
 }
 
 impl UserUsage {

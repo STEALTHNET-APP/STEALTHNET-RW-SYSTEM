@@ -84,6 +84,25 @@ impl<'c> RemnaEventsRepo<'c> {
         .await?)
     }
 
+    pub async fn for_subject(
+        &mut self,
+        subject_kind: &str,
+        subject_id: &str,
+        events: &[&str],
+        limit: i64,
+    ) -> StoreResult<Vec<RemnaEventRecord>> {
+        Ok(sqlx::query_as(&format!(
+            "SELECT {COLUMNS} FROM remna_events WHERE subject_kind = $1 AND subject_id = $2 AND event = ANY($3) \
+             ORDER BY occurred_at DESC LIMIT $4"
+        ))
+        .bind(subject_kind)
+        .bind(subject_id)
+        .bind(events)
+        .bind(limit)
+        .fetch_all(&mut *self.conn)
+        .await?)
+    }
+
     pub async fn last_received_at(&mut self) -> StoreResult<Option<DateTime<Utc>>> {
         Ok(
             sqlx::query_scalar("SELECT max(received_at) FROM remna_events")

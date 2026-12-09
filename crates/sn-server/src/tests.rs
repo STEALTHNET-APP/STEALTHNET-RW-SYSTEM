@@ -48,6 +48,7 @@ mod channel_gate;
 mod channels;
 mod client_access;
 mod client_bulk_delete;
+mod client_card;
 mod client_email;
 mod client_errors;
 mod client_export;

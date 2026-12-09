@@ -3,7 +3,7 @@ use super::clients::ClientsRepo;
 use crate::error::StoreResult;
 use sn_domain::ids::{ClientId, RemnaUserId, SubscriptionId};
 
-pub const PRIVATE_AUDIT_KEYS: [&str; 21] = [
+pub const PRIVATE_AUDIT_KEYS: [&str; 22] = [
     "email",
     "previous",
     "address",
@@ -21,6 +21,7 @@ pub const PRIVATE_AUDIT_KEYS: [&str; 21] = [
     "ip",
     "user_agent",
     "hwid",
+    "disconnected",
     "text",
     "chat",
     "chat_id",

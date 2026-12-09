@@ -1,5 +1,6 @@
 import type { Money } from '../../lib/format';
 import type { Client, Grace, Renewal, Subscription } from '../clients/types';
+import type { Usage } from './usage';
 
 export type Identity = {
   id: number;
@@ -64,11 +65,14 @@ export type SubscriptionDetails = {
   squads: string[];
   last_node: string | null;
   traffic_30d_bytes: number | null;
+  usage?: Usage | null;
   remna_reachable: boolean;
   remna_missing_at: string | null;
   renewal?: Renewal | null;
   grace?: Grace | null;
 };
+
+export type AgentFlag = 'script' | 'preview' | 'empty';
 
 export type Device = {
   hwid: string;
@@ -77,7 +81,24 @@ export type Device = {
   os_version: string | null;
   app: string | null;
   added_at: string;
+  agent?: AgentFlag | null;
+  user_agent?: string | null;
 };
+
+export type RemovedDevice = {
+  at: string;
+  title: string;
+  platform: string | null;
+  os_version: string | null;
+  app: string | null;
+  added_at: string | null;
+  by: 'client' | 'admin' | 'panel' | 'remnawave';
+  admin?: string | null;
+};
+
+export type AppLink = { name: string; platforms: string[]; link: string };
+
+export type PasswordsChanged = { connections_dropped: boolean };
 
 export type Connection = { node: string; country_code: string; ip: string; last_seen: string };
 
@@ -86,7 +107,7 @@ export type Connections =
   | { state: 'done'; connections: Connection[] }
   | { state: 'failed' };
 
-export type SubRequest = { at: string; response: string; ip: string | null; app: string | null; user_agent: string | null };
+export type SubRequest = { at: string; response: string; ip: string | null; app: string | null; user_agent: string | null; agent?: AgentFlag | null };
 
 export type Amount = { minor: number; currency: 'USD' | 'RUB' | 'XTR' };
 

@@ -15,17 +15,22 @@ import { EmailDialog } from './EmailDialog';
 import { TelegramDialog } from './TelegramDialog';
 import { RefundDialog } from './RefundDialog';
 import { devicesWord, emailOf, liveSubscriptions, nextReset, oauthLogins, personName, positive, seenText, tariffOf, telegramOf } from './model';
+import { AppLinkSheet } from './AppLinks';
 import { RemnaAddDialog, RemnaLinkNote } from './RemnaLink';
+import { RemovedPhone } from './RemovedDevices';
 import { planTitle, renewalLine, renewalNote } from './SubscriptionBlock';
 import { keepPicked, newSubscriptionId, shownSubscription, subscriptionTabs } from './subscriptionPick';
 import { SubscriptionTabs } from './SubscriptionTabs';
+import { PASSWORDS_HEAD, PASSWORDS_NOTE, passwordsDone } from './subscriptionText';
 import { ClientProtect } from '../protect/ClientProtect';
-import type { ClientCard, Device, HistoryPage, SubscriptionDetails } from './types';
+import type { ClientCard, Device, HistoryPage, PasswordsChanged, SubscriptionDetails } from './types';
 import '../home/phone.css';
 import './phone.css';
 import { registrationText, useClientUtm, UtmValue } from '../utm/ClientSource';
 import { Avatar } from '../Avatar';
 import { ExtendDialog } from './ExtendDialog';
+import { UsageBlock } from './UsageBlock';
+import { hasUsage } from './usage';
 import { RemoveDaysDialog } from './RemoveDaysDialog';
 
 type View = { subscription: Subscription; subscription_url?: string | null } & Partial<SubscriptionDetails>;
@@ -39,6 +44,8 @@ type Dialogs =
   | 'extend'
   | 'limits'
   | 'reissue'
+  | 'passwords'
+  | 'app-links'
   | 'renewal'
   | 'block'
   | 'reset-2fa'
@@ -116,6 +123,8 @@ export function ClientPhone() {
   const [picked, setPicked] = useState<number | null>(null);
   const [details, setDetails] = useState<SubscriptionDetails | null>(null);
   const [detailsKey, setDetailsKey] = useState(0);
+  const [usageOpen, setUsageOpen] = useState(false);
+  const usage = details?.usage;
   const [devices, setDevices] = useState<Device[] | null>(null);
   const [devicesFailed, setDevicesFailed] = useState(false);
   const [history, setHistory] = useState<HistoryPage | null>(null);
@@ -397,6 +406,10 @@ export function ClientPhone() {
   }
   if (writable && linked) {
     sheetItems.push({ key: 'reissue', icon: 'refresh', label: 'Выпустить новую ссылку' });
+    sheetItems.push({ key: 'passwords', icon: 'lock', label: 'Сменить только пароли' });
+  }
+  if (url) {
+    sheetItems.push({ key: 'app-links', icon: 'external', label: 'Ссылки для приложений' });
   }
   if (writable && !blocked && sub && card.multi_subscriptions) {
     sheetItems.push({ key: 'grant', icon: 'plus', label: 'Выдать ещё подписку' });
@@ -714,7 +727,17 @@ export function ClientPhone() {
             <dd>
               <span className={limited ? 'pc-warn' : undefined}>{trafficMain}</span>
               {trafficTail}
+              {hasUsage(usage) ? (
+                <button type="button" className="pc-open press" aria-expanded={usageOpen} onClick={() => setUsageOpen(!usageOpen)}>
+                  По дням и нодам
+                </button>
+              ) : null}
             </dd>
+          </div>
+        ) : null}
+        {sub && usageOpen && hasUsage(usage) ? (
+          <div className="pc-usage">
+            <UsageBlock usage={usage} />
           </div>
         ) : null}
         {details?.squads.length ? (
@@ -846,6 +869,7 @@ export function ClientPhone() {
                 </div>
               );
             })}
+            {linked ? <RemovedPhone key={`${sub.id}-${deviceCount}`} subId={sub.id} /> : null}
           </div>
         </section>
       ) : null}
@@ -1073,6 +1097,21 @@ export function ClientPhone() {
           }}
         />
       ) : null}
+      {dialog === 'passwords' && sub ? (
+        <ConfirmDialog
+          title="Сменить только пароли"
+          text={`${PASSWORDS_HEAD} ${PASSWORDS_NOTE}`}
+          confirm="Сменить пароли"
+          onClose={() => setDialog('')}
+          run={async () => {
+            const done = await api<PasswordsChanged>(`${base}/change-passwords`, { method: 'POST' });
+            setDialog('');
+            show({ kind: 'info', ...passwordsDone(done) });
+            void loadHistory();
+          }}
+        />
+      ) : null}
+      {dialog === 'app-links' && sub ? <AppLinkSheet subId={sub.id} onClose={() => setDialog('')} /> : null}
       {dialog === 'renewal' && sub && details?.renewal ? (
         <ConfirmDialog
           title="Отменить автопродление"

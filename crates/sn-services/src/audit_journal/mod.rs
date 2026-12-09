@@ -369,6 +369,15 @@ impl Names {
     }
 }
 
+fn device_of(map: &Map<String, Value>) -> Option<String> {
+    map.get("hwid")?;
+    let title = map.get("title").and_then(Value::as_str)?;
+    Some(match map.get("app").and_then(Value::as_str) {
+        Some(app) => format!("{title} · {app}"),
+        None => title.to_string(),
+    })
+}
+
 fn text_of(names: &Names, key: &str, value: &Value) -> String {
     match value {
         Value::Null if key == "retention_days" => "всегда".into(),
@@ -410,9 +419,9 @@ fn text_of(names: &Names, key: &str, value: &Value) -> String {
                 .collect();
             clip(&parts.join(", "))
         }
-        Value::Object(map) => {
-            money_of(map).unwrap_or_else(|| clip(&Value::Object(map.clone()).to_string()))
-        }
+        Value::Object(map) => money_of(map)
+            .or_else(|| device_of(map))
+            .unwrap_or_else(|| clip(&Value::Object(map.clone()).to_string())),
     }
 }
 

@@ -2,6 +2,7 @@ use crate::Actor;
 use crate::error::{ServiceError, ServiceResult};
 use crate::remna_sync::{mirror_outdated, same_user, store_user};
 use crate::services::Services;
+use crate::user_agents::{AgentFlag, agent_flag};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -22,7 +23,14 @@ use std::future::Future;
 use uuid::Uuid;
 
 mod addons;
+mod import_links;
+mod removed;
 pub mod traffic;
+mod usage;
+
+pub use import_links::ImportLink;
+pub use removed::{RemovedBy, RemovedDeviceView};
+pub use usage::{NodeUsageView, UsageView};
 
 pub const MAX_ADD_DAYS: u32 = 3650;
 pub const MAX_UNDO_STEPS: u32 = 50;
@@ -43,6 +51,7 @@ pub mod actions {
     pub const REISSUE_LINK: &str = "subscription.reissue_link";
     pub const DISCONNECT_ALL_DEVICES: &str = "subscription.disconnect_all_devices";
     pub const DISCONNECT_DEVICE: &str = "subscription.disconnect_device";
+    pub const CHANGE_PASSWORDS: &str = "subscription.change_passwords";
     pub const CHANGE_LIMITS: &str = "subscription.change_limits";
     pub const BLOCK_ACCESS: &str = "subscription.block_access";
     pub const RESTORE_ACCESS: &str = "subscription.restore_access";
@@ -130,6 +139,7 @@ pub struct AdminSubscriptionView {
     pub squads: Vec<String>,
     pub last_node: Option<String>,
     pub traffic_30d_bytes: Option<u64>,
+    pub usage: Option<UsageView>,
     pub remna_reachable: bool,
     pub remna_missing_at: Option<DateTime<Utc>>,
 }
@@ -157,6 +167,7 @@ pub struct RequestView {
     pub ip: Option<String>,
     pub app: Option<String>,
     pub user_agent: Option<String>,
+    pub agent: Option<AgentFlag>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -167,6 +178,19 @@ pub struct DeviceView {
     pub os_version: Option<String>,
     pub app: Option<String>,
     pub added_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AdminDeviceView {
+    #[serde(flatten)]
+    pub device: DeviceView,
+    pub user_agent: Option<String>,
+    pub agent: Option<AgentFlag>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct PasswordsChanged {
+    pub connections_dropped: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -367,6 +391,25 @@ pub(crate) async fn drop_everywhere(
     }
 }
 
+async fn revoke_passwords(
+    remna: &dyn RemnawaveApi,
+    before: &RemnaUser,
+) -> ServiceResult<RemnaUser> {
+    let request = RevokeRequest {
+        revoke_only_passwords: Some(true),
+        short_uuid: None,
+    };
+    match remna.revoke_user(before.id, &request).await {
+        Ok(user) => Ok(user),
+        Err(err) => {
+            confirm(remna, before.id, err, |u| {
+                u.sub_revoked_at != before.sub_revoked_at
+            })
+            .await
+        }
+    }
+}
+
 struct Change<'a> {
     subscription: &'a Subscription,
     actor: Actor,
@@ -378,12 +421,13 @@ struct Change<'a> {
 }
 
 struct DevicesCut {
+    removed: Vec<HwidDevice>,
     remaining: Option<u32>,
     failed: Vec<(&'static str, ServiceError)>,
 }
 
 struct Trimmed {
-    removed: Vec<String>,
+    removed: Vec<HwidDevice>,
     left: Option<u32>,
     errors: Vec<ServiceError>,
 }
@@ -411,7 +455,7 @@ async fn trim_devices(remna: &dyn RemnawaveApi, user_id: RemnaUserId, limit: i64
                 match remna.delete_user_device(user_id, &device.hwid).await {
                     Ok(rest) => {
                         left = devices_total(&rest);
-                        trimmed.removed.push(device.hwid.clone());
+                        trimmed.removed.push(device.clone());
                     }
                     Err(err) => {
                         trimmed.errors.push(err.into());
@@ -424,6 +468,12 @@ async fn trim_devices(remna: &dyn RemnawaveApi, user_id: RemnaUserId, limit: i64
         Err(err) => trimmed.errors.push(err.into()),
     }
     trimmed
+}
+
+impl Trimmed {
+    fn hwids(&self) -> Vec<&str> {
+        self.removed.iter().map(|d| d.hwid.as_str()).collect()
+    }
 }
 
 pub struct SubscriptionOps<'a> {
@@ -574,20 +624,35 @@ impl<'a> SubscriptionOps<'a> {
 
     async fn cut_devices(&self, remna: &dyn RemnawaveApi, user_id: RemnaUserId) -> DevicesCut {
         let mut failed = Vec::new();
-        let remaining = match remna.delete_all_user_devices(user_id).await {
-            Ok(devices) => Some(devices_total(&devices)),
+        let mut removed = match remna.user_devices(user_id).await {
+            Ok(listed) => listed.devices,
+            Err(err) => {
+                tracing::warn!(error = %err, "список устройств перед отключением не получен");
+                Vec::new()
+            }
+        };
+        let left = match remna.delete_all_user_devices(user_id).await {
+            Ok(devices) => Some(devices),
             Err(err) => match confirm_devices(remna, user_id, err, |d| d.total == 0).await {
-                Ok(devices) => Some(devices_total(&devices)),
+                Ok(devices) => Some(devices),
                 Err(err) => {
                     failed.push(("hwid_delete_all", err));
                     None
                 }
             },
         };
+        removed.retain(|device| {
+            left.as_ref()
+                .is_some_and(|left| !left.devices.iter().any(|d| d.hwid == device.hwid))
+        });
         if let Err(err) = drop_everywhere(remna, vec![user_id]).await {
             failed.push(("connections_drop", err.into()));
         }
-        DevicesCut { remaining, failed }
+        DevicesCut {
+            removed,
+            remaining: left.as_ref().map(devices_total),
+            failed,
+        }
     }
 
     pub async fn list_for_client(
@@ -671,6 +736,7 @@ impl<'a> SubscriptionOps<'a> {
                 squads: Vec::new(),
                 last_node: None,
                 traffic_30d_bytes: None,
+                usage: None,
                 remna_reachable: reachable,
                 remna_missing_at: self.missing_since(id).await?,
             })
@@ -742,8 +808,8 @@ impl<'a> SubscriptionOps<'a> {
                 .unwrap_or(today),
             end: today,
         };
-        let traffic_30d_bytes = match remna.user_usage(link.user_id, range).await {
-            Ok(usage) => Some(usage.total_bytes()),
+        let usage = match remna.user_usage(link.user_id, range).await {
+            Ok(usage) => Some(usage),
             Err(err) => {
                 tracing::warn!(error = %err, "трафик подписки за 30 дней не получен");
                 None
@@ -758,7 +824,8 @@ impl<'a> SubscriptionOps<'a> {
             view: self.view_of(id, Some(&user), countries).await?,
             squads,
             last_node,
-            traffic_30d_bytes,
+            traffic_30d_bytes: usage.as_ref().map(|usage| usage.total_bytes()),
+            usage: usage.map(|usage| usage::usage_view(&usage, range)),
             remna_reachable: true,
             remna_missing_at: None,
         })
@@ -841,6 +908,7 @@ impl<'a> SubscriptionOps<'a> {
                 response: record.srr_response_type,
                 ip: record.request_ip,
                 app: app_name(record.user_agent.as_deref()),
+                agent: agent_flag(record.user_agent.as_deref()),
                 user_agent: record.user_agent,
             })
             .collect())
@@ -1276,6 +1344,7 @@ impl<'a> SubscriptionOps<'a> {
                 "previous_revoked_at": before.sub_revoked_at,
                 "revoked_at": revoked.sub_revoked_at,
                 "devices_removed": cut.remaining.is_some(),
+                "disconnected": removed::traces(&cut.removed),
                 "failed_steps": failed,
             }),
             user: Some(&revoked),
@@ -1305,19 +1374,7 @@ impl<'a> SubscriptionOps<'a> {
         let user_id = linked_user(&subscription)?;
         let remna = self.services.remna()?;
         let before = self.fetch_user(&*remna, &subscription, user_id).await?;
-        let request = RevokeRequest {
-            revoke_only_passwords: Some(true),
-            short_uuid: None,
-        };
-        let revoked = match remna.revoke_user(user_id, &request).await {
-            Ok(user) => user,
-            Err(err) => {
-                confirm(&*remna, user_id, err, |u| {
-                    u.sub_revoked_at != before.sub_revoked_at
-                })
-                .await?
-            }
-        };
+        let revoked = revoke_passwords(&*remna, &before).await?;
         let cut = self.cut_devices(&*remna, user_id).await;
         let failed: Vec<&str> = cut.failed.iter().map(|(step, _)| *step).collect();
         self.record(Change {
@@ -1327,6 +1384,7 @@ impl<'a> SubscriptionOps<'a> {
             details: json!({
                 "devices_before": subscription.mirror.devices_count,
                 "devices_removed": cut.remaining.is_some(),
+                "disconnected": removed::traces(&cut.removed),
                 "failed_steps": failed,
             }),
             user: Some(&revoked),
@@ -1338,6 +1396,41 @@ impl<'a> SubscriptionOps<'a> {
             return Err(err);
         }
         Ok(())
+    }
+
+    pub async fn change_passwords(
+        &self,
+        id: SubscriptionId,
+        actor: Actor,
+    ) -> ServiceResult<PasswordsChanged> {
+        let subscription = self.owned(id, actor).await?;
+        staff_only(actor)?;
+        ensure_live(&subscription)?;
+        let user_id = linked_user(&subscription)?;
+        let remna = self.services.remna()?;
+        let before = self.fetch_user(&*remna, &subscription, user_id).await?;
+        let revoked = revoke_passwords(&*remna, &before).await?;
+        let dropped = drop_everywhere(&*remna, vec![user_id]).await;
+        if let Err(err) = &dropped {
+            tracing::warn!(subscription = %id, error = %err, "подключения после смены паролей не разорваны");
+        }
+        self.record(Change {
+            subscription: &subscription,
+            actor,
+            action: actions::CHANGE_PASSWORDS,
+            details: json!({
+                "previous_revoked_at": before.sub_revoked_at,
+                "revoked_at": revoked.sub_revoked_at,
+                "connections_dropped": dropped.is_ok(),
+            }),
+            user: Some(&revoked),
+            devices: None,
+            purchase: None,
+        })
+        .await?;
+        Ok(PasswordsChanged {
+            connections_dropped: dropped.is_ok(),
+        })
     }
 
     pub async fn disconnect_device(
@@ -1383,6 +1476,9 @@ impl<'a> SubscriptionOps<'a> {
                 "hwid": device.hwid,
                 "title": device_title(&device),
                 "platform": device.platform,
+                "os_version": device.os_version,
+                "app": app_name(device.user_agent.as_deref()),
+                "added_at": device.created_at,
                 "devices_left": devices_total(&remaining),
             }),
             user: None,
@@ -1397,6 +1493,33 @@ impl<'a> SubscriptionOps<'a> {
         id: SubscriptionId,
         actor: Actor,
     ) -> ServiceResult<Vec<DeviceView>> {
+        let devices = self.remna_devices(id, actor).await?;
+        Ok(devices.iter().map(device_view).collect())
+    }
+
+    pub async fn admin_devices(
+        &self,
+        id: SubscriptionId,
+        actor: Actor,
+    ) -> ServiceResult<Vec<AdminDeviceView>> {
+        staff_only(actor)?;
+        let devices = self.remna_devices(id, actor).await?;
+        Ok(devices
+            .into_iter()
+            .map(|device| AdminDeviceView {
+                device: device_view(&device),
+                agent: agent_flag(device.user_agent.as_deref())
+                    .filter(|flag| *flag != AgentFlag::Empty),
+                user_agent: device.user_agent,
+            })
+            .collect())
+    }
+
+    async fn remna_devices(
+        &self,
+        id: SubscriptionId,
+        actor: Actor,
+    ) -> ServiceResult<Vec<HwidDevice>> {
         let subscription = self.owned(id, actor).await?;
         let Some(link) = &subscription.remna else {
             return Ok(Vec::new());
@@ -1414,7 +1537,7 @@ impl<'a> SubscriptionOps<'a> {
         conn.subscriptions()
             .set_devices_count(id, devices_total(&devices))
             .await?;
-        Ok(devices.devices.iter().map(device_view).collect())
+        Ok(devices.devices)
     }
 
     pub async fn block_access(
@@ -1830,7 +1953,8 @@ impl<'a> SubscriptionOps<'a> {
                         "extra_devices": extra_target.unwrap_or(subscription.extra_devices),
                         "device_limit_before": subscription.device_limit,
                         "device_limit": manual_target.unwrap_or(subscription.device_limit),
-                        "removed_devices": trimmed.removed,
+                        "removed_devices": trimmed.hwids(),
+                        "disconnected": removed::traces(&trimmed.removed),
                         "previous_status": status_of(&before),
                         "status": status_of(&after),
                     }),
@@ -1950,7 +2074,8 @@ impl<'a> SubscriptionOps<'a> {
                     "held_until": held_until,
                     "hwid_limit_before": before.hwid_device_limit,
                     "hwid_limit": user.hwid_device_limit,
-                    "removed_devices": trimmed.removed,
+                    "removed_devices": trimmed.hwids(),
+                    "disconnected": removed::traces(&trimmed.removed),
                 }),
                 user: Some(user),
                 devices: trimmed.left,
@@ -1981,6 +2106,7 @@ pub(crate) mod tests {
     use sn_remnawave::fake::{
         FakeRemnawave, Fault, panel_time, sample_device, sample_node, sample_user,
     };
+    use sn_remnawave::{NodeUsageSeries, SubscriptionRequest, UserUsage};
     use sn_store::testing::{TestDb, test_store};
     use sn_store::{NewCategory, NewClient, NewPeriod, NewSubscription, NewTariff};
     use std::sync::Arc;
@@ -2469,6 +2595,10 @@ pub(crate) mod tests {
         assert_eq!(audit[0].action, actions::REISSUE_LINK);
         assert_eq!(audit[0].actor_kind, "client");
         assert!(!audit[0].details.to_string().contains(&fresh.short_uuid));
+        assert_eq!(
+            audit[0].details["disconnected"].as_array().unwrap().len(),
+            2
+        );
         env.finish().await;
     }
 
@@ -2501,6 +2631,155 @@ pub(crate) mod tests {
             env.subscription(subscription.id).await.mirror.devices_count,
             Some(0)
         );
+        env.finish().await;
+    }
+
+    #[tokio::test]
+    async fn смена_паролей_не_трогает_ссылку_и_устройства() {
+        let Some(env) = env().await else { return };
+        let client = env.client().await;
+        let user = sample_user(1, "sn_passwords");
+        let old_url = user.subscription_url.clone();
+        env.fake
+            .add_device(sample_device(RemnaUserId(1), "hw-1", Utc::now()));
+        let subscription = env.linked(client.id, user).await;
+        let ops = env.services.subscriptions();
+        let err = ops
+            .change_passwords(subscription.id, Actor::Client(client.id))
+            .await
+            .unwrap_err();
+        assert_eq!(code(&err), "auth.forbidden");
+        assert!(env.fake.calls_of("revoke_user").is_empty());
+
+        env.fake.fail_on("revoke_user", Fault::TimeoutAfterApply);
+        let changed = ops.change_passwords(subscription.id, ADMIN).await.unwrap();
+        assert!(changed.connections_dropped);
+        let fresh = env.fake.user(RemnaUserId(1)).unwrap();
+        assert_eq!(fresh.subscription_url, old_url);
+        assert!(fresh.sub_revoked_at.is_some());
+        assert_eq!(
+            env.fake.calls_of("revoke_user"),
+            vec![json!({"id": 1, "request": {"revokeOnlyPasswords": true}})]
+        );
+        assert_eq!(env.fake.devices(RemnaUserId(1)).len(), 1);
+        assert_eq!(env.fake.calls_of("drop_connections").len(), 1);
+        assert_eq!(
+            env.subscription(subscription.id).await.mirror.devices_count,
+            Some(1)
+        );
+
+        for _ in 0..2 {
+            env.fake.fail_on("drop_connections", Fault::ServerError);
+        }
+        let changed = ops.change_passwords(subscription.id, ADMIN).await.unwrap();
+        assert!(!changed.connections_dropped);
+        let audit = env.audit("subscription", subscription.id.0).await;
+        assert_eq!(audit.len(), 2);
+        assert!(audit.iter().all(|r| r.action == actions::CHANGE_PASSWORDS));
+        assert_eq!(audit[0].details["connections_dropped"], false);
+        assert_eq!(audit[1].details["connections_dropped"], true);
+        env.finish().await;
+    }
+
+    #[tokio::test]
+    async fn карточка_показывает_трафик_по_дням_и_нодам() {
+        let Some(env) = env().await else { return };
+        let client = env.client().await;
+        let subscription = env.linked(client.id, sample_user(1, "sn_usage")).await;
+        let today = Utc::now().date_naive();
+        env.fake.set_usage(
+            RemnaUserId(1),
+            UserUsage {
+                categories: vec![(today - Duration::days(1)).to_string(), today.to_string()],
+                sparkline_data: vec![700.0, 300.0],
+                series: vec![NodeUsageSeries {
+                    uuid: Uuid::from_u128(1),
+                    name: "NL-1".into(),
+                    country_code: "NL".into(),
+                    total: 1000.0,
+                    data: vec![700.0, 300.0],
+                }],
+                ..Default::default()
+            },
+        );
+        let ops = env.services.subscriptions();
+        let view = ops.admin_view(subscription.id, ADMIN).await.unwrap();
+        let usage = view.usage.unwrap();
+        assert_eq!(usage.from, today - Duration::days(29));
+        assert_eq!(usage.days.len(), 30);
+        assert_eq!(usage.days[28..], [700, 300]);
+        assert_eq!(usage.days.iter().sum::<u64>(), 1000);
+        assert_eq!(view.traffic_30d_bytes, Some(1000));
+        assert_eq!(usage.nodes[0].days[28..], [700, 300]);
+
+        env.fake.fail_on("user_usage", Fault::ServerError);
+        let view = ops.admin_view(subscription.id, ADMIN).await.unwrap();
+        assert_eq!(view.usage, None);
+        assert_eq!(view.traffic_30d_bytes, None);
+        env.finish().await;
+    }
+
+    #[tokio::test]
+    async fn подозрительные_запросы_и_устройства_отмечены() {
+        let Some(env) = env().await else { return };
+        let client = env.client().await;
+        let now = Utc::now();
+        let request = |minutes: i64, user_agent: Option<&str>| SubscriptionRequest {
+            request_at: now - Duration::minutes(minutes),
+            srr_response_type: "XRAY_JSON".into(),
+            request_ip: None,
+            user_agent: user_agent.map(str::to_string),
+            srr_rule_name: None,
+        };
+        env.fake.set_requests(
+            RemnaUserId(1),
+            vec![
+                request(1, Some("Happ/3.2.1")),
+                request(2, Some("curl/8.4.0")),
+                request(3, Some("TelegramBot (like TwitterBot)")),
+                request(4, None),
+            ],
+        );
+        for (hwid, user_agent) in [
+            ("hw-1", Some("Happ/3.2.1")),
+            ("hw-2", Some("python-requests/2.31.0")),
+            ("hw-3", None),
+        ] {
+            let mut device = sample_device(RemnaUserId(1), hwid, now);
+            device.user_agent = user_agent.map(str::to_string);
+            env.fake.add_device(device);
+        }
+        let subscription = env.linked(client.id, sample_user(1, "sn_agents")).await;
+        let ops = env.services.subscriptions();
+        let flags: Vec<_> = ops
+            .subscription_requests(subscription.id, ADMIN)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|r| r.agent)
+            .collect();
+        assert_eq!(
+            flags,
+            vec![
+                None,
+                Some(AgentFlag::Script),
+                Some(AgentFlag::Preview),
+                Some(AgentFlag::Empty),
+            ]
+        );
+        let flags: Vec<_> = ops
+            .admin_devices(subscription.id, ADMIN)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|d| d.agent)
+            .collect();
+        assert_eq!(flags, vec![None, Some(AgentFlag::Script), None]);
+        let err = ops
+            .admin_devices(subscription.id, Actor::Client(client.id))
+            .await
+            .unwrap_err();
+        assert_eq!(code(&err), "auth.forbidden");
         env.finish().await;
     }
 

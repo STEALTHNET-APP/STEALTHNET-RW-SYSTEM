@@ -89,6 +89,7 @@ pub mod telegram_link;
 pub mod totp;
 pub mod two_factor;
 pub mod updates;
+pub mod user_agents;
 pub mod utm_tracking;
 pub mod webhooks;
 

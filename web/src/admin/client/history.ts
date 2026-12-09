@@ -159,6 +159,7 @@ const AUDIT_TEXT: Record<string, string> = {
   'subscription.reissue_link': 'Выпущена новая ссылка подписки',
   'subscription.disconnect_all_devices': 'Отключены все устройства',
   'subscription.disconnect_device': 'Отключено устройство',
+  'subscription.change_passwords': 'Сменены пароли подключения',
   'subscription.change_limits': 'Изменены лимиты',
   'subscription.block_access': 'Доступ к подписке закрыт',
   'subscription.restore_access': 'Доступ к подписке открыт',

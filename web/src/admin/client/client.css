@@ -513,3 +513,37 @@
   border: 0;
   background: transparent;
 }
+
+.cal-url {
+  max-height: 104px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.cc-mores {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+}
+
+.cc-mark {
+  color: var(--warn);
+}
+
+.cc-gone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 14px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+
+.cc-gone-name {
+  font-weight: 600;
+}
+
+.cc-gone-name .muted {
+  font-weight: 400;
+}

@@ -117,6 +117,25 @@ impl<'c> AuditRepo<'c> {
         .await?)
     }
 
+    pub async fn entity_actions(
+        &mut self,
+        entity_kind: &str,
+        entity_id: i64,
+        actions: &[&str],
+        limit: i64,
+    ) -> StoreResult<Vec<AuditRecord>> {
+        Ok(sqlx::query_as(&format!(
+            "SELECT {COLUMNS} FROM audit_log WHERE entity_kind = $1 AND entity_id = $2 AND action = ANY($3) \
+             ORDER BY id DESC LIMIT $4"
+        ))
+        .bind(entity_kind)
+        .bind(entity_id)
+        .bind(actions)
+        .bind(limit)
+        .fetch_all(&mut *self.conn)
+        .await?)
+    }
+
     pub async fn recent_by_action(
         &mut self,
         action: &str,
