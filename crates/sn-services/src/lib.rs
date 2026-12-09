@@ -14,6 +14,7 @@ pub mod bot_content;
 pub mod bot_flood;
 pub mod bot_layout;
 pub mod bot_runtime;
+pub mod bot_screens;
 pub mod bot_webhook;
 pub mod branding;
 pub mod cabinet;

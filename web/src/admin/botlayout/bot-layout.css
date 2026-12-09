@@ -630,3 +630,133 @@
 .kb-who {
   align-self: flex-start;
 }
+
+.sc-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 14px 20px 12px;
+}
+
+.sc-head > div:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.sc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 12px;
+}
+
+.sc-lang {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.sc-add {
+  height: 42px;
+  padding: 0 14px;
+  border: 1.5px dashed color-mix(in srgb, var(--ink) 30%, transparent);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink);
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.sc-add:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.sc-checks {
+  display: flex;
+  flex-direction: column;
+}
+
+.sc-check {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 10px 20px;
+  border-top: 1px solid var(--line);
+  line-height: 1.4;
+}
+
+.sc-check:last-child {
+  padding-bottom: 14px;
+}
+
+.sc-mark {
+  flex: 0 0 68px;
+  font-size: 12.5px;
+  font-weight: 800;
+}
+
+.sc-mark.ok {
+  color: var(--ok);
+}
+
+.sc-mark.warn {
+  color: var(--warn);
+}
+
+.sc-mark.bad {
+  color: var(--bad);
+}
+
+.sc-goto {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.sc-ask {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+@media (max-width: 600px) {
+  .sc-head {
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 16px 12px;
+  }
+
+  .sc-actions {
+    justify-content: flex-start;
+  }
+
+  .sc-check {
+    padding: 10px 16px;
+  }
+
+  .sc-save .btn-main,
+  .sc-save .btn-line {
+    padding: 0 12px;
+  }
+
+  .sc-save [role='status']:empty {
+    position: absolute;
+  }
+}

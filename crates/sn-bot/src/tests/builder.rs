@@ -1,0 +1,497 @@
+use super::reference::{
+    Bench, Tape, bench, extra_ctx, person, play, press, public_site, put_setting, support,
+    with_subscriptions,
+};
+use super::*;
+use serde_json::{Value, json};
+use sn_domain::bot_screens::{Action, ButtonDef, Entries, Schema, ScreenDef, Show};
+use sn_domain::channel::ChannelMode;
+use sn_domain::settings::SupportMode;
+use sn_domain::subscription::SubscriptionStatus;
+use sn_services::bot_content::{CONSENT_KEY, DOCUMENTS_KEY};
+use sn_services::bot_screens::{DraftUpdate, PublishRequest};
+use sn_services::channel::ChannelUpdate;
+use sn_services::settings::BotUpdate;
+
+const PRIMARY_ID: i64 = 123_456;
+
+fn check(name: &str, actual: &str) {
+    let path = format!(
+        "{}/src/tests/builder/{name}.txt",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    if std::env::var("SN_BOT_REFERENCE").is_ok_and(|v| v == "write") {
+        std::fs::write(&path, actual).unwrap();
+        return;
+    }
+    let expected = std::fs::read_to_string(&path)
+        .unwrap_or_else(|_| panic!("нет снимка {path}: запустите с SN_BOT_REFERENCE=write"));
+    assert!(
+        expected == actual,
+        "ответы бота разошлись со снимком {name}\n--- ожидалось ---\n{expected}\n--- получилось ---\n{actual}"
+    );
+}
+
+fn button(id: &str, text: &str, action: Action) -> ButtonDef {
+    ButtonDef {
+        id: id.into(),
+        text: text.into(),
+        text_en: String::new(),
+        emoji_id: None,
+        style: None,
+        show: Show::Always,
+        action,
+    }
+}
+
+fn help() -> Schema {
+    let mut write = button("b1", "Связаться с поддержкой", Action::SupportContact);
+    write.emoji_id = Some("5368324170671202286".into());
+    let mut subscribed = button("b9", "Только для подписчиков", Action::Menu);
+    subscribed.show = Show::Active;
+    Schema {
+        screens: vec![
+            ScreenDef {
+                id: "s1".into(),
+                name: "Помощь".into(),
+                text: "Помощь по сервису\n\nНомер: {telegram_id}\nНик: @{telegram_username}\nДействующих подписок: {active_subscriptions_count}\nВсего в боте: {visible_subscriptions_count}".into(),
+                text_en: "Service help\n\nNumber: {telegram_id}\nName: @{telegram_username}".into(),
+                image: None,
+                rows: vec![
+                    vec![write],
+                    vec![button("b2", "Новое обращение", Action::SupportTicket)],
+                    vec![button(
+                        "b3",
+                        "Правила и документы",
+                        Action::Screen { screen: "s2".into() },
+                    )],
+                    vec![subscribed],
+                    vec![button("b4", "В главное меню", Action::Menu)],
+                ],
+            },
+            ScreenDef {
+                id: "s2".into(),
+                name: "Документы".into(),
+                text: "Правила и документы".into(),
+                text_en: String::new(),
+                image: None,
+                rows: vec![
+                    vec![button(
+                        "b5",
+                        "",
+                        Action::Document {
+                            document: "d1".into(),
+                        },
+                    )],
+                    vec![button(
+                        "b6",
+                        "Правила сервиса",
+                        Action::Url {
+                            url: "https://example.com/rules".into(),
+                        },
+                    )],
+                    vec![
+                        button("b7", "Назад", Action::Back),
+                        button("b8", "В главное меню", Action::Menu),
+                    ],
+                ],
+            },
+            ScreenDef {
+                id: "s3".into(),
+                name: "Отдельный".into(),
+                text: "Экран вне помощи".into(),
+                text_en: String::new(),
+                image: None,
+                rows: vec![vec![button("b10", "В главное меню", Action::Menu)]],
+            },
+        ],
+        entries: Entries {
+            support: Some("s1".into()),
+        },
+    }
+}
+
+async fn documents(bench: &Bench) {
+    put_setting(
+        &bench.services,
+        DOCUMENTS_KEY,
+        json!([
+            {"title": "Публичная оферта", "title_en": "Terms of service", "url": "https://example.com/offer"},
+            {"title": "Политика", "url": "https://example.com/policy"}
+        ]),
+    )
+    .await;
+    put_setting(&bench.services, CONSENT_KEY, json!(false)).await;
+}
+
+async fn publish(bench: &Bench, bot_id: i64, schema: Schema) -> u64 {
+    let ops = bench.services.bot_screens();
+    let view = ops.view(Some(bot_id)).await.unwrap();
+    let saved = ops
+        .save_draft(
+            bot_id,
+            &DraftUpdate {
+                version: view.draft.version,
+                schema,
+            },
+            bench.admin,
+        )
+        .await
+        .unwrap();
+    let live = ops
+        .publish(
+            bot_id,
+            &PublishRequest {
+                version: saved.draft.version,
+                rev: saved.live.as_ref().map_or(0, |l| l.rev),
+            },
+            bench.admin,
+        )
+        .await
+        .unwrap();
+    live.live.unwrap().rev
+}
+
+async fn prepared() -> Option<Bench> {
+    let bench = bench().await?;
+    public_site(&bench.services).await;
+    documents(&bench).await;
+    support(
+        &bench.services,
+        bench.admin,
+        SupportMode::Both,
+        Some("https://t.me/help_desk_example"),
+    )
+    .await;
+    Some(bench)
+}
+
+#[tokio::test]
+async fn конструктор_помощь_документы_и_возврат() {
+    let Some(bench) = prepared().await else {
+        return;
+    };
+    assert_eq!(publish(&bench, PRIMARY_ID, help()).await, 1);
+    let mut tape = Tape::new();
+    tape.skip(&bench.server).await;
+    let user = person(3201, "ru", Some("builder_user"));
+    play(
+        &bench,
+        &bench.ctx,
+        &mut tape,
+        &user,
+        &[
+            "/start",
+            "cb scr:sup",
+            "cb scr:1:s2:s1",
+            "cb scr:1:s1",
+            "/support",
+            "cb sup",
+            "cb scr:1:s2:s1",
+            "Не открывается сайт",
+            "cb scr:0:s1",
+            "cb scr:1:s404",
+            "cb scr",
+            "cb scr:1:s3",
+            "/paysupport",
+            "/start support",
+            "/menu",
+        ],
+        1,
+    )
+    .await;
+    let quiet = person(3202, "ru", None);
+    play(&bench, &bench.ctx, &mut tape, &quiet, &["/start"], 40).await;
+    with_subscriptions(
+        &bench,
+        3202,
+        &[SubscriptionStatus::Active, SubscriptionStatus::Expired],
+    )
+    .await;
+    play(&bench, &bench.ctx, &mut tape, &quiet, &["/support"], 41).await;
+    super::reference::english(&bench.services, bench.admin).await;
+    let english = person(3203, "en", Some("english_user"));
+    play(
+        &bench,
+        &bench.ctx,
+        &mut tape,
+        &english,
+        &["/start", "/support", "cb scr:1:s2:s1"],
+        50,
+    )
+    .await;
+    check("help_flow", tape.text());
+}
+
+#[tokio::test]
+async fn конструктор_выключенный_возвращает_штатный_путь() {
+    let Some(bench) = prepared().await else {
+        return;
+    };
+    publish(&bench, PRIMARY_ID, help()).await;
+    let user = person(3211, "ru", Some("builder_user"));
+    let mut tape = Tape::new();
+    play(&bench, &bench.ctx, &mut tape, &user, &["/start"], 1).await;
+    bench
+        .services
+        .bot_screens()
+        .set_enabled(PRIMARY_ID, false, bench.admin)
+        .await
+        .unwrap();
+    tape = Tape::new();
+    tape.skip(&bench.server).await;
+    play(
+        &bench,
+        &bench.ctx,
+        &mut tape,
+        &user,
+        &["/start", "/support", "cb scr:sup", "cb m", "cb scr:1:s2:s1"],
+        10,
+    )
+    .await;
+    check("switched_off", tape.text());
+}
+
+#[tokio::test]
+async fn конструктор_только_у_своего_бота_и_команды() {
+    let Some(bench) = prepared().await else {
+        return;
+    };
+    let extra = extra_ctx(&bench).await;
+    let extra_id = extra.services.current_bot_id().unwrap();
+    publish(&bench, extra_id, help()).await;
+    let mut tape = Tape::new();
+    tape.skip(&bench.server).await;
+    let api = TelegramApi::new(&bench.server.uri(), TOKEN, None);
+    let extra_api = TelegramApi::new(
+        &bench.server.uri(),
+        "777001:EXTRA-secret-token-abcdefgh",
+        None,
+    );
+    let mut applied = None;
+    let mut refused = None;
+    crate::sync_commands(&api, &bench.services, &mut applied, &mut refused).await;
+    tape.commands(&bench.server, "основной без экранов").await;
+    let mut extra_applied = None;
+    let mut extra_refused = None;
+    crate::sync_commands(
+        &extra_api,
+        &extra.services,
+        &mut extra_applied,
+        &mut extra_refused,
+    )
+    .await;
+    tape.commands(&bench.server, "дополнительный с «Помощью»")
+        .await;
+    crate::sync_commands(
+        &extra_api,
+        &extra.services,
+        &mut extra_applied,
+        &mut extra_refused,
+    )
+    .await;
+    tape.commands(&bench.server, "дополнительный, повтор без изменений")
+        .await;
+    bench
+        .services
+        .bot_screens()
+        .set_off(Some(extra_id), true, bench.admin)
+        .await
+        .unwrap();
+    crate::sync_commands(
+        &extra_api,
+        &extra.services,
+        &mut extra_applied,
+        &mut extra_refused,
+    )
+    .await;
+    tape.commands(&bench.server, "дополнительный после аварийного выключателя")
+        .await;
+    bench
+        .services
+        .bot_screens()
+        .set_off(Some(extra_id), false, bench.admin)
+        .await
+        .unwrap();
+    let user = person(3221, "ru", Some("builder_user"));
+    play(
+        &bench,
+        &bench.ctx,
+        &mut tape,
+        &user,
+        &["/start", "/support"],
+        1,
+    )
+    .await;
+    play(
+        &bench,
+        &extra,
+        &mut tape,
+        &user,
+        &["/start", "/support"],
+        10,
+    )
+    .await;
+    check("own_bot_only", tape.text());
+}
+
+async fn channel_mocks(server: &MockServer) {
+    Mock::given(method("POST"))
+        .and(path_regex(r"/getChat$"))
+        .respond_with(ok(json!({
+            "id": -1_001_234_567_890i64, "type": "channel", "title": "Новости сервиса", "username": "service_news"
+        })))
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path_regex(r"/getChatMember$"))
+        .respond_with(|request: &wiremock::Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap_or_default();
+            let user = body["user_id"].as_i64().unwrap_or_default();
+            let status = if user == PRIMARY_ID {
+                "administrator"
+            } else {
+                "left"
+            };
+            ok(json!({ "status": status, "user": { "id": user, "is_bot": user == PRIMARY_ID, "first_name": "Алексей" } }))
+        })
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn помощь_из_конструктора_открывается_без_подписки_на_канал() {
+    let Some(bench) = prepared().await else {
+        return;
+    };
+    channel_mocks(&bench.server).await;
+    publish(&bench, PRIMARY_ID, help()).await;
+    let user = person(3231, "ru", Some("builder_user"));
+    handle_update(&bench.ctx, super::reference::say(1, &user, "/start")).await;
+    bench
+        .services
+        .settings_ops()
+        .update_bot(
+            &BotUpdate {
+                channel: Some(ChannelUpdate {
+                    mode: ChannelMode::Require,
+                    chat: Some("@service_news".into()),
+                    link: None,
+                    remind_days: Some(7),
+                    bonus_minor: None,
+                }),
+                ..BotUpdate::default()
+            },
+            bench.admin,
+        )
+        .await
+        .unwrap();
+    let mut tape = Tape::new();
+    tape.skip(&bench.server).await;
+    play(
+        &bench,
+        &bench.ctx,
+        &mut tape,
+        &user,
+        &[
+            "cb subs",
+            "cb scr:sup",
+            "cb scr:1:s2:s1",
+            "/support",
+            "cb scr:1:s3",
+        ],
+        10,
+    )
+    .await;
+    check("channel_gate", tape.text());
+}
+
+#[tokio::test]
+async fn нажатие_в_старом_сообщении_не_сбрасывает_чужой_ввод() {
+    let Some(bench) = prepared().await else {
+        return;
+    };
+    publish(&bench, PRIMARY_ID, help()).await;
+    let user = person(3241, "ru", Some("builder_user"));
+    handle_update(&bench.ctx, super::reference::say(1, &user, "/start")).await;
+    handle_update(&bench.ctx, press(2, &user, "x:promo")).await;
+    let before = crate::session::Session::load(&bench.services, 3241)
+        .await
+        .unwrap();
+    assert!(before.awaiting.is_some());
+    handle_update(&bench.ctx, press(3, &user, "scr:1:s2:s1")).await;
+    let after = crate::session::Session::load(&bench.services, 3241)
+        .await
+        .unwrap();
+    assert_eq!(before.awaiting, after.awaiting);
+    handle_update(&bench.ctx, press(4, &user, "m")).await;
+    let reset = crate::session::Session::load(&bench.services, 3241)
+        .await
+        .unwrap();
+    assert_eq!(reset.awaiting, None);
+}
+
+fn literal_heads(source: &str) -> std::collections::BTreeSet<String> {
+    let start = source
+        .find("pub(crate) async fn callback(")
+        .expect("нет разбора нажатий в handler.rs");
+    let body = &source[start..];
+    let body = &body[..body.find("\n}\n").unwrap_or(body.len())];
+    let mut heads = std::collections::BTreeSet::new();
+    for line in body.lines() {
+        let line = line.trim_start();
+        if !line.starts_with('"') {
+            continue;
+        }
+        let arm = line.split("=>").next().unwrap_or_default();
+        for part in arm.split('|') {
+            if let Some(rest) = part.trim().strip_prefix('"')
+                && let Some(end) = rest.find('"')
+            {
+                heads.insert(rest[..end].to_string());
+            }
+        }
+    }
+    heads
+}
+
+#[test]
+fn префикс_конструктора_не_занят_другими_кнопками() {
+    use sn_domain::bot_screens::{PREFIX, Press, SUPPORT_PRESS, parse};
+    let mut heads = literal_heads(include_str!("../handler.rs"));
+    assert!(heads.len() > 40, "разбор нашёл мало кнопок: {heads:?}");
+    for head in [
+        crate::extras::DAYS_PICK,
+        crate::extras::DAYS_PICK_CHECKOUT,
+        crate::contests::OPEN,
+        crate::contests::JOIN,
+        crate::contests::CONFIRM,
+        crate::gifts::PROMO_CONFIRM,
+        crate::email::CALLBACK,
+        sn_services::ext_modules::bot::CALLBACK_PREFIX,
+        "m",
+        "terms",
+        "chan",
+        "tl",
+        "n",
+        "x",
+    ] {
+        heads.insert(head.to_string());
+    }
+    assert!(!heads.contains(PREFIX), "префикс {PREFIX} уже занят");
+    for head in &heads {
+        assert_eq!(parse(head), None, "{head}");
+        assert_eq!(parse(&format!("{head}:1")), None, "{head}");
+        assert!(!head.starts_with("scr:"), "{head}");
+    }
+    for ours in [SUPPORT_PRESS, "scr:1:s1", "scr:12:s3:s1.s2"] {
+        assert!(!ours.starts_with(sn_modules::catalog::broadcast::CALLBACK_PREFIX));
+        assert!(crate::link::decision(ours).is_none());
+        assert_ne!(ours, crate::channel::CHECK);
+        assert_ne!(ours, crate::channel::BONUS);
+        assert!(matches!(
+            parse(ours),
+            Some(Press::Support | Press::Open { .. })
+        ));
+    }
+}

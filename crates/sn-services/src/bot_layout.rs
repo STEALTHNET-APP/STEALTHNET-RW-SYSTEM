@@ -40,6 +40,7 @@ pub struct Install {
     pub multi: bool,
     pub support: Option<String>,
     pub support_app: bool,
+    pub support_screen: bool,
     pub friends_screen: bool,
     pub module_buttons: Vec<crate::ext_modules::bot::ModuleButton>,
 }
@@ -91,6 +92,9 @@ impl Install {
                 .filter(|u| link_button(u) && !settings.support_tickets())
                 .map(str::to_string),
             support_app: settings.support_tickets(),
+            support_screen: services
+                .screens_live()
+                .is_some_and(|p| p.support().is_some()),
             friends_screen: !settings.miniapp.friends_in_profile(),
             ..Install::default()
         }

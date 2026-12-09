@@ -66,6 +66,7 @@ pub enum LockSpace {
     RemnaShared = 11,
     AuditJournal = 12,
     SupportReplies = 13,
+    BotScreens = 14,
 }
 
 impl LockSpace {

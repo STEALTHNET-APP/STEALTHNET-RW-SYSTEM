@@ -45,8 +45,11 @@ import {
   webOn,
   withLinks,
 } from './model';
+import { SCREENS_MAX, screenName, supportScreenName } from './screens';
+import { ScreenEditor, ScreensSection } from './ScreensEditor';
 import { labelOf, TgPreview } from './TgPreview';
 import { useLayoutEditor } from './useLayoutEditor';
+import { useScreensEditor } from './useScreensEditor';
 import './bot-layout.css';
 
 type Mode = 'all' | ClientState;
@@ -171,6 +174,8 @@ function hiddenWhy(slot: Slot, hidden: boolean, state: ClientState, show: Audien
 
 export function SettingsBotLayout() {
   const editor = useLayoutEditor();
+  const screens = useScreensEditor();
+  const [custom, setCustom] = useState<string | null>(null);
   const phone = usePhone();
   const [screenKey, setScreenKey] = useState<ScreenKey>('menu');
   const [mode, setMode] = useState<Mode>('all');
@@ -264,6 +269,8 @@ export function SettingsBotLayout() {
   };
   const standardNow = !draft.custom && sameRows(draft.rows, screen.standard);
   const text = messageFor(view, screenKey, mode === 'all' ? 'active' : mode, shownLang);
+  const supportName = supportScreenName(screens.view);
+  const supportBot = screens.view && screens.view.bots.length > 1 ? screens.view.bots.find((b) => b.bot_id === screens.view?.bot_id)?.title : undefined;
 
   const commit = (rows: string[][], key: string) => {
     if (sameRows(rows, draft.rows)) {
@@ -489,6 +496,11 @@ export function SettingsBotLayout() {
       <div className="kb-when">
         <span className="cap">Что открывает</span>
         <span>{opensText(pick, screenKey === 'menu' && web)}</span>
+        {pick.key === 'menu.btn.support' && supportName ? (
+          <span className="cap">
+            {supportBot ? `У бота ${supportBot} открывает` : 'Открывает'} свой экран «{supportName}» из раздела «Свои экраны»
+          </span>
+        ) : null}
         {screenKey === 'menu' && web && pick.web === null && pick.web_note ? <span className="kb-off">{pick.web_note}</span> : null}
       </div>
       {phone ? null : (
@@ -506,6 +518,14 @@ export function SettingsBotLayout() {
   ));
 
   const dirty = editor.unsaved > 0;
+  const customScreen = custom && screens.schema?.screens.some((s) => s.id === custom) ? custom : null;
+  const addCustom = () => {
+    const id = screens.newScreen();
+    if (id) {
+      setCustom(id);
+      setSelected(null);
+    }
+  };
 
   return (
     <SettingsLayout>
@@ -545,14 +565,16 @@ export function SettingsBotLayout() {
           </div>
         </div>
       </section>
+      <ScreensSection editor={screens} />
       <section className="sec" aria-labelledby="kb-h">
         <div className="sec-head">
           <h2 id="kb-h" className="section-title">
             Порядок кнопок
           </h2>
           <span className="muted">
-            Перетащите кнопку мышью или нажмите на неё и двигайте стрелками. Между рядами получится новый ряд, в ряду до трёх кнопок. Порядок общий для всех
-            языков.
+            {customScreen
+              ? 'Свой экран: нажмите кнопку в предпросмотре — справа её подпись, действие, место и кому она видна. Изменения уходят клиентам только после публикации.'
+              : 'Перетащите кнопку мышью или нажмите на неё и двигайте стрелками. Между рядами получится новый ряд, в ряду до трёх кнопок. Порядок общий для всех языков.'}
           </span>
         </div>
       </section>
@@ -560,12 +582,42 @@ export function SettingsBotLayout() {
       <div className="kb-bar">
         <span className="segs" role="group" aria-label="Экран бота">
           {view.screens.map((s) => (
-            <button key={s.key} type="button" aria-pressed={s.key === screenKey} onClick={() => switchScreen(s.key)}>
+            <button
+              key={s.key}
+              type="button"
+              aria-pressed={!customScreen && s.key === screenKey}
+              onClick={() => {
+                setCustom(null);
+                switchScreen(s.key);
+              }}
+            >
               {s.title}
             </button>
           ))}
         </span>
-        {english ? (
+        {screens.schema && screens.schema.screens.length ? (
+          <span className="segs" role="group" aria-label="Свои экраны">
+            {screens.schema.screens.map((s) => (
+              <button key={s.id} type="button" aria-pressed={customScreen === s.id} onClick={() => setCustom(s.id)}>
+                {screenName(s)}
+              </button>
+            ))}
+          </span>
+        ) : null}
+        {screens.view ? (
+          <button
+            type="button"
+            className="sc-add hov"
+            onClick={addCustom}
+            disabled={(screens.schema?.screens.length ?? 0) >= SCREENS_MAX}
+            title="Создать экран"
+            aria-label="Создать экран"
+          >
+            <Icon name="plus" size={16} />
+            Экран
+          </button>
+        ) : null}
+        {english && !customScreen ? (
           <span className="segs" role="group" aria-label="Язык подписей">
             {(['ru', 'en'] as Lang[]).map((value) => (
               <button key={value} type="button" aria-pressed={lang === value} onClick={() => setLang(value)}>
@@ -575,119 +627,125 @@ export function SettingsBotLayout() {
           </span>
         ) : null}
       </div>
-      <div className="kb-states">
-        <span className="segs" role="group" aria-label="Кого показать">
-          {(['all', ...screen.states] as Mode[]).map((value) => (
-            <button key={value} type="button" aria-pressed={mode === value} onClick={() => setMode(value)}>
-              {value === 'all' ? 'Все кнопки' : STATE_LABEL[value]}
-            </button>
-          ))}
-        </span>
-      </div>
-
-      <div className="kb-grid">
-        <div className="kb-stage" ref={stage}>
-          <TgPreview
-            html={text}
-            rows={marked}
-            lang={shownLang}
-            brand={view.brand}
-            empty="Этому клиенту не видно ни одной кнопки"
-            marks={{ selected, ghost: dragging, partial, faded, drop: drop && 'key' in drop ? drop : null }}
-            events={{
-              onPick: (key) => setSelected(key === selected ? null : key),
-              onKeyDown: onKey,
-              onDragStart: phone ? undefined : onDragStart,
-              onDragEnd,
-              onDragOver: onDragOverKey,
-              onDrop: onDropKey,
-            }}
-            renderRow={(_, index, keys) => (
-              <>
-                {index === 0 ? gap(0) : null}
-                {keys}
-                {gap(index + 1)}
-              </>
-            )}
-            after={
-              canAdd ? (
-                <button type="button" className="kb-add" onClick={addOwn}>
-                  <Icon name="plus" size={16} />
-                  Своя кнопка-ссылка
+      {customScreen ? (
+        <ScreenEditor key={customScreen} editor={screens} screenId={customScreen} brand={view.brand} phone={phone} onOpen={(id) => setCustom(id)} />
+      ) : (
+        <>
+          <div className="kb-states">
+            <span className="segs" role="group" aria-label="Кого показать">
+              {(['all', ...screen.states] as Mode[]).map((value) => (
+                <button key={value} type="button" aria-pressed={mode === value} onClick={() => setMode(value)}>
+                  {value === 'all' ? 'Все кнопки' : STATE_LABEL[value]}
                 </button>
-              ) : (
-                <span className="tg-empty">На экране уже {view.links_max} своих кнопок</span>
-              )
-            }
-          />
-          {mode === 'all' ? (
-            <div className="kb-legend">
-              <p className="cap">Пунктиром обведены кнопки, которые видны не всем клиентам. Бледные сейчас не видит никто: модуль выключен или кнопка скрыта.</p>
-              <span className="kb-spread">
-                <span className="cap">Разложить:</span>
-                {SPREAD.map((item) => (
-                  <button key={item.n} type="button" className="bt-reset hov" onClick={() => editor.setRows(screenKey, spread(draft.rows, item.n))}>
-                    {item.label}
-                  </button>
-                ))}
-                <span className="cap">в ряд</span>
+              ))}
+            </span>
+          </div>
+
+          <div className="kb-grid">
+            <div className="kb-stage" ref={stage}>
+              <TgPreview
+                html={text}
+                rows={marked}
+                lang={shownLang}
+                brand={view.brand}
+                empty="Этому клиенту не видно ни одной кнопки"
+                marks={{ selected, ghost: dragging, partial, faded, drop: drop && 'key' in drop ? drop : null }}
+                events={{
+                  onPick: (key) => setSelected(key === selected ? null : key),
+                  onKeyDown: onKey,
+                  onDragStart: phone ? undefined : onDragStart,
+                  onDragEnd,
+                  onDragOver: onDragOverKey,
+                  onDrop: onDropKey,
+                }}
+                renderRow={(_, index, keys) => (
+                  <>
+                    {index === 0 ? gap(0) : null}
+                    {keys}
+                    {gap(index + 1)}
+                  </>
+                )}
+                after={
+                  canAdd ? (
+                    <button type="button" className="kb-add" onClick={addOwn}>
+                      <Icon name="plus" size={16} />
+                      Своя кнопка-ссылка
+                    </button>
+                  ) : (
+                    <span className="tg-empty">На экране уже {view.links_max} своих кнопок</span>
+                  )
+                }
+              />
+              {mode === 'all' ? (
+                <div className="kb-legend">
+                  <p className="cap">Пунктиром обведены кнопки, которые видны не всем клиентам. Бледные сейчас не видит никто: модуль выключен или кнопка скрыта.</p>
+                  <span className="kb-spread">
+                    <span className="cap">Разложить:</span>
+                    {SPREAD.map((item) => (
+                      <button key={item.n} type="button" className="bt-reset hov" onClick={() => editor.setRows(screenKey, spread(draft.rows, item.n))}>
+                        {item.label}
+                      </button>
+                    ))}
+                    <span className="cap">в ряд</span>
+                  </span>
+                </div>
+              ) : null}
+              {screen.packed === 2 && !draft.custom ? (
+                <p className="cap kb-note">
+                  Сейчас кнопки меню идут по две подряд: если какой-то кнопки нет, следующая встаёт на её место. После любой перестановки ряды станут постоянными, как в «Все кнопки».
+                </p>
+              ) : null}
+              <span className="sr-only" role="status" aria-live="polite">
+                {said}
+              </span>
+            </div>
+            <div className="kb-side">
+              {phone ? null : <aside className="sec kb-card">{card}</aside>}
+              {notShown.length ? (
+                <section className="sec kb-off-list" aria-labelledby="kb-off">
+                  <div className="sec-head">
+                    <h3 id="kb-off" className="section-title">
+                      Не видны этому клиенту
+                    </h3>
+                  </div>
+                  {notShown.map((slot) => (
+                    <button key={slot.key} type="button" className="kb-off-row hov" aria-pressed={selected === slot.key} onClick={() => setSelected(slot.key)}>
+                      <span className="kb-off-name">{labelOf(slot, shownLang)}</span>
+                      <span className="cap">{hiddenWhy(slot, isHidden(slot), mode as ClientState, showOf(slot))}</span>
+                    </button>
+                  ))}
+                </section>
+              ) : null}
+            </div>
+          </div>
+
+          {!phone || dirty || editor.status ? (
+            <div className="save-row bt-save kb-save">
+              <button type="button" className="btn-main btn" onClick={() => void editor.save()} disabled={editor.busy || !dirty}>
+                {editor.busy ? 'Сохраняем…' : 'Сохранить'}
+              </button>
+              <button type="button" className="btn-line hov" onClick={editor.cancel} disabled={editor.busy || !dirty}>
+                Отменить
+              </button>
+              <button type="button" className="bt-reset hov" onClick={() => editor.resetScreen(screenKey)} disabled={editor.busy || standardNow} title={`Стандартный порядок для экрана «${screen.title}»`}>
+                Вернуть как было
+              </button>
+              <span role="status" className={editor.status?.bad ? 'bad' : undefined}>
+                {editor.status?.text ?? (dirty ? `Не сохранено: ${editor.unsaved}${changedHere ? '' : ' на другом экране'}` : '')}
               </span>
             </div>
           ) : null}
-          {screen.packed === 2 && !draft.custom ? (
-            <p className="cap kb-note">
-              Сейчас кнопки меню идут по две подряд: если какой-то кнопки нет, следующая встаёт на её место. После любой перестановки ряды станут постоянными, как в «Все кнопки».
-            </p>
-          ) : null}
-          <span className="sr-only" role="status" aria-live="polite">
-            {said}
-          </span>
-        </div>
-        <div className="kb-side">
-          {phone ? null : <aside className="sec kb-card">{card}</aside>}
-          {notShown.length ? (
-            <section className="sec kb-off-list" aria-labelledby="kb-off">
-              <div className="sec-head">
-                <h3 id="kb-off" className="section-title">
-                  Не видны этому клиенту
-                </h3>
+
+          {phone && pick ? (
+            <>
+              <div className="kb-room" aria-hidden="true" />
+              <div className="kb-sheet" ref={sheet} role="dialog" aria-label={`Кнопка «${labelOf(pick, shownLang)}»`}>
+                {card}
               </div>
-              {notShown.map((slot) => (
-                <button key={slot.key} type="button" className="kb-off-row hov" aria-pressed={selected === slot.key} onClick={() => setSelected(slot.key)}>
-                  <span className="kb-off-name">{labelOf(slot, shownLang)}</span>
-                  <span className="cap">{hiddenWhy(slot, isHidden(slot), mode as ClientState, showOf(slot))}</span>
-                </button>
-              ))}
-            </section>
+            </>
           ) : null}
-        </div>
-      </div>
-
-      {!phone || dirty || editor.status ? (
-        <div className="save-row bt-save kb-save">
-          <button type="button" className="btn-main btn" onClick={() => void editor.save()} disabled={editor.busy || !dirty}>
-            {editor.busy ? 'Сохраняем…' : 'Сохранить'}
-          </button>
-          <button type="button" className="btn-line hov" onClick={editor.cancel} disabled={editor.busy || !dirty}>
-            Отменить
-          </button>
-          <button type="button" className="bt-reset hov" onClick={() => editor.resetScreen(screenKey)} disabled={editor.busy || standardNow} title={`Стандартный порядок для экрана «${screen.title}»`}>
-            Вернуть как было
-          </button>
-          <span role="status" className={editor.status?.bad ? 'bad' : undefined}>
-            {editor.status?.text ?? (dirty ? `Не сохранено: ${editor.unsaved}${changedHere ? '' : ' на другом экране'}` : '')}
-          </span>
-        </div>
-      ) : null}
-
-      {phone && pick ? (
-        <>
-          <div className="kb-room" aria-hidden="true" />
-          <div className="kb-sheet" ref={sheet} role="dialog" aria-label={`Кнопка «${labelOf(pick, shownLang)}»`}>
-            {card}
-          </div>
         </>
-      ) : null}
+      )}
     </SettingsLayout>
   );
 }

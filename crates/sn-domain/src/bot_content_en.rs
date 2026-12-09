@@ -783,6 +783,8 @@ pub fn default(key: &str) -> Option<&'static str> {
         "common.busy" => {
             "Too many new users are coming to the bot right now. Please try again in a minute."
         }
+        "screens.stale" => "This menu has been updated. Open it again from the main menu.",
+        "screens.unavailable" => "unavailable",
         _ => return None,
     })
 }

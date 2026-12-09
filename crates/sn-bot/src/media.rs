@@ -1,5 +1,5 @@
 use crate::BotError;
-use crate::handler::{BotCtx, Screen, Target};
+use crate::handler::{BotCtx, Picture, Screen, Target};
 use crate::telegram::{Keyboard, Message, PhotoInput, TelegramError};
 use crate::ui;
 use sn_domain::bot_content::{CAPTION_MAX, ImageSlot, strip_custom_emoji, visible_len};
@@ -13,6 +13,11 @@ pub const IMAGE_CACHE_PREFIX: &str = "telegram.image.";
 pub fn picture(content: &BotContent, screen: &Screen) -> Option<(ImageSlot, String)> {
     if visible_len(&screen.text) > CAPTION_MAX {
         return None;
+    }
+    match screen.picture {
+        Picture::Off => return None,
+        Picture::Slot(slot) => return content.versions.get(&slot).map(|v| (slot, v.clone())),
+        Picture::Auto => {}
     }
     match screen.section {
         Some(section) => content.image_for(section),

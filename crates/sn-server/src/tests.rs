@@ -38,6 +38,7 @@ mod audit_journal;
 mod backups;
 mod balance_off;
 mod bot_content;
+mod bot_screens;
 mod broadcast;
 mod cabinet;
 mod cabinet_roulette;

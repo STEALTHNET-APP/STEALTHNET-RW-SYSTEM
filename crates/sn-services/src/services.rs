@@ -78,6 +78,7 @@ struct Runtime {
     backup_env: Option<Arc<crate::backups::BackupEnv>>,
     bot_content: Arc<crate::bot_content::BotContent>,
     bot_content_en: Arc<crate::bot_content::BotContent>,
+    screens: Arc<crate::bot_screens::ScreensLive>,
     bot_sender: Option<Arc<dyn BotSender>>,
     oauth_endpoints: Arc<crate::oauth::OauthEndpoints>,
     captcha_endpoints: Arc<sn_modules::catalog::antibot::captcha::Endpoints>,
@@ -158,6 +159,7 @@ impl Services {
             bot_content_en: Arc::new(
                 crate::bot_content::BotContent::default().in_locale(Locale::En),
             ),
+            screens: Arc::default(),
             bot_sender: None,
             oauth_endpoints: Arc::default(),
             captcha_endpoints: Arc::default(),
@@ -563,6 +565,7 @@ impl Services {
         .await?;
         let checks = settings::provider_checks(&mut conn, &self.inner.payments).await?;
         let bot_content = crate::bot_content::load(&mut conn).await?;
+        let screens = crate::bot_screens::load(&mut conn).await?;
         let bot_webhook = settings::read_secret(
             &mut conn,
             self.secrets(),
@@ -624,6 +627,7 @@ impl Services {
             r.bot_webhook = bot_webhook;
             r.bot_content_en = Arc::new(bot_content.in_locale(Locale::En));
             r.bot_content = Arc::new(bot_content);
+            r.screens = Arc::new(screens);
         });
         if token_changed || delivery_changed || proxy_changed {
             self.inner.bot.wake();
@@ -853,6 +857,15 @@ impl Services {
 
     pub fn bot_content(&self) -> Arc<crate::bot_content::BotContent> {
         self.read(|r| r.bot_content.clone())
+    }
+
+    pub fn screens_live(&self) -> Option<Arc<crate::bot_screens::Published>> {
+        let bot_id = self.current_bot_id();
+        self.read(|r| r.screens.for_bot(bot_id))
+    }
+
+    pub fn bot_screens(&self) -> crate::bot_screens::BotScreensOps<'_> {
+        crate::bot_screens::BotScreensOps::new(self)
     }
 
     pub fn bot_content_in(&self, locale: Locale) -> Arc<crate::bot_content::BotContent> {

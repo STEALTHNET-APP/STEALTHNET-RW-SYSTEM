@@ -1,0 +1,69 @@
+## /start
+> sendMessage
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Открыть приложение · app https://vpn.example.com/app]
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Документы · cb docs]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /support
+> sendMessage
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Открыть приложение · app https://vpn.example.com/app]
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Документы · cb docs]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb scr:sup
+> editMessageText
+message: 55
+text:
+Опишите вопрос одним сообщением — ответим здесь, в боте.
+keyboard:
+[Другие способы связи · url https://t.me/help_desk_example]
+[Отменить · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+awaiting: "support_message"
+
+## cb m
+> editMessageText
+message: 55
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Открыть приложение · app https://vpn.example.com/app]
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Документы · cb docs]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb scr:1:s2:s1
+> editMessageText
+message: 55
+text:
+Это меню обновилось. Откройте его заново из главного меню.
+keyboard:
+[В меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+

@@ -792,6 +792,31 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Settings,
     ),
     a(
+        "settings.bot_screens_draft",
+        "Сохранён черновик своих экранов бота",
+        Area::Settings,
+    ),
+    a(
+        "settings.bot_screens_published",
+        "Опубликованы свои экраны бота",
+        Area::Settings,
+    ),
+    a(
+        "settings.bot_screens_rolled_back",
+        "Свои экраны бота возвращены к прошлой версии",
+        Area::Settings,
+    ),
+    a(
+        "settings.bot_screens_switched",
+        "Свои экраны бота включены или выключены",
+        Area::Settings,
+    ),
+    a(
+        "settings.bot_screens_emergency",
+        "Аварийный выключатель своих экранов бота",
+        Area::Settings,
+    ),
+    a(
         "settings.bot_takeover",
         "Бот забран у другого сайта",
         Area::Settings,
@@ -1635,6 +1660,33 @@ const FIELDS: &[(&str, &str)] = &[
 ];
 
 const ACTION_FIELDS: &[(&str, &str, &str)] = &[
+    ("settings.bot_screens_draft", "bot_id", "Бот"),
+    ("settings.bot_screens_draft", "screens", "Экраны"),
+    ("settings.bot_screens_published", "bot_id", "Бот"),
+    ("settings.bot_screens_published", "screens", "Экраны"),
+    ("settings.bot_screens_published", "revision", "Версия"),
+    (
+        "settings.bot_screens_published",
+        "support_screen",
+        "Экран кнопки «Поддержка»",
+    ),
+    ("settings.bot_screens_rolled_back", "bot_id", "Бот"),
+    (
+        "settings.bot_screens_rolled_back",
+        "revision",
+        "Вернули версию",
+    ),
+    (
+        "settings.bot_screens_rolled_back",
+        "replaced",
+        "Вместо версии",
+    ),
+    ("settings.bot_screens_switched", "bot_id", "Бот"),
+    (
+        "settings.bot_screens_emergency",
+        "off",
+        "Выключены у всех ботов",
+    ),
     ("audit.cleared", "count", "Удалено записей"),
     ("audit.cleared", "first", "Самая ранняя из удалённых"),
     ("audit.cleared", "last", "Самая поздняя из удалённых"),

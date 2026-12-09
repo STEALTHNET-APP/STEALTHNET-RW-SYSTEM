@@ -24,6 +24,7 @@ mod alerts;
 mod balance_off;
 mod broadcast;
 mod broadcast_web;
+mod builder;
 mod buy_catalog;
 mod captcha;
 mod channel_gate;

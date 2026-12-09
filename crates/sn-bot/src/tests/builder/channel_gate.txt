@@ -1,0 +1,70 @@
+## cb subs
+> editMessageText
+message: 55
+text:
+Чтобы пользоваться ботом, подпишитесь на наш канал «Новости сервиса».
+
+Потом вернитесь сюда и нажмите «Проверить подписку».
+keyboard:
+[Подписаться на канал · url https://t.me/service_news]
+[Проверить подписку · cb chan:check]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb scr:sup
+> editMessageText
+message: 55
+text:
+Помощь по сервису
+
+Номер: <code>3231</code>
+Ник: @builder_user
+Действующих подписок: 0
+Всего в боте: 0
+keyboard:
+[Связаться с поддержкой · url https://t.me/help_desk_example · emoji 5368324170671202286]
+[Новое обращение · cb sup]
+[Правила и документы · cb scr:1:s2:s1]
+[В главное меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb scr:1:s2:s1
+> editMessageText
+message: 55
+text:
+Правила и документы
+keyboard:
+[Публичная оферта · url https://example.com/offer]
+[Правила сервиса · url https://example.com/rules]
+[Назад · cb scr:1:s1] [В главное меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /support
+> sendMessage
+text:
+Помощь по сервису
+
+Номер: <code>3231</code>
+Ник: @builder_user
+Действующих подписок: 0
+Всего в боте: 0
+keyboard:
+[Связаться с поддержкой · url https://t.me/help_desk_example · emoji 5368324170671202286]
+[Новое обращение · cb sup]
+[Правила и документы · cb scr:1:s2:s1]
+[В главное меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb scr:1:s3
+> editMessageText
+message: 55
+text:
+Чтобы пользоваться ботом, подпишитесь на наш канал «Новости сервиса».
+
+Потом вернитесь сюда и нажмите «Проверить подписку».
+keyboard:
+[Подписаться на канал · url https://t.me/service_news]
+[Проверить подписку · cb chan:check]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+

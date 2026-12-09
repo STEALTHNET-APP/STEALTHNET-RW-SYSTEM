@@ -1,0 +1,124 @@
+## основной без экранов
+bot: 123456
+> setMyCommands
+language: -
+/start — Главное меню
+/paysupport — Вопросы по оплате звёздами
+bot: 123456
+> deleteMyCommands
+language: ru
+bot: 123456
+> deleteMyCommands
+language: uk
+bot: 123456
+> deleteMyCommands
+language: be
+bot: 123456
+> deleteMyCommands
+language: kk
+
+## дополнительный с «Помощью»
+bot: 777001
+> setMyCommands
+language: -
+/start — Главное меню
+/support — Поддержка
+/paysupport — Вопросы по оплате звёздами
+bot: 777001
+> deleteMyCommands
+language: ru
+bot: 777001
+> deleteMyCommands
+language: uk
+bot: 777001
+> deleteMyCommands
+language: be
+bot: 777001
+> deleteMyCommands
+language: kk
+
+## дополнительный, повтор без изменений
+
+## дополнительный после аварийного выключателя
+bot: 777001
+> setMyCommands
+language: -
+/start — Главное меню
+/paysupport — Вопросы по оплате звёздами
+bot: 777001
+> deleteMyCommands
+language: ru
+bot: 777001
+> deleteMyCommands
+language: uk
+bot: 777001
+> deleteMyCommands
+language: be
+bot: 777001
+> deleteMyCommands
+language: kk
+
+## /start
+> sendMessage
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Открыть приложение · app https://vpn.example.com/app]
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Документы · cb docs]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /support
+> sendMessage
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Открыть приложение · app https://vpn.example.com/app]
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Документы · cb docs]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /start
+> sendMessage
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Открыть приложение · app https://vpn.example.com/app]
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Документы · cb docs]
+[Поддержка · cb scr:sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /support
+> sendMessage
+text:
+Помощь по сервису
+
+Номер: <code>3221</code>
+Ник: @builder_user
+Действующих подписок: 0
+Всего в боте: 0
+keyboard:
+[Связаться с поддержкой · url https://t.me/help_desk_example · emoji 5368324170671202286]
+[Новое обращение · cb sup]
+[Правила и документы · cb scr:1:s2:s1]
+[В главное меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+

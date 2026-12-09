@@ -10,7 +10,7 @@ use crate::{
     BotError, account, buy, consent, contests, email, extras, gifts, gram_wallet, link, login,
     media,
 };
-use sn_domain::bot_content::Section;
+use sn_domain::bot_content::{ImageSlot, Section};
 use sn_domain::bot_layout::{Screen as LayoutScreen, arrange, pack};
 use sn_domain::client::{
     Client, IdentityKind, Locale, RegistrationSource, TelegramProfile, proven_identities,
@@ -45,6 +45,14 @@ pub struct BotCtx {
     pub username: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Picture {
+    #[default]
+    Auto,
+    Off,
+    Slot(ImageSlot),
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Screen {
     pub text: String,
@@ -53,6 +61,7 @@ pub struct Screen {
     pub menu: bool,
     pub spare: bool,
     pub app: bool,
+    pub picture: Picture,
 }
 
 impl Screen {
@@ -64,6 +73,7 @@ impl Screen {
             menu: false,
             spare: false,
             app: false,
+            picture: Picture::Auto,
         }
     }
 
@@ -165,6 +175,7 @@ pub async fn user_locale(services: &Services, user: &BotUser) -> Result<Locale, 
 enum Action {
     Start(Option<String>),
     Menu,
+    Support,
     Language,
     PaySupport,
     Input(Awaiting, String),
@@ -260,6 +271,11 @@ async fn dispatch(ctx: &BotCtx, update: Update) -> Result<(), BotError> {
             "start" => Action::Start(Some(args).filter(|a| !a.is_empty())),
             "paysupport" => Action::PaySupport,
             "language" | "lang" => Action::Language,
+            sn_domain::bot_screens::SUPPORT_COMMAND
+                if crate::screens::support_bound(&ctx.services) =>
+            {
+                Action::Support
+            }
             _ => Action::Menu,
         },
         None => match session.awaiting {
@@ -436,7 +452,7 @@ async fn process(turn: &mut Turn<'_>, action: Action) -> Result<Screen, BotError
     if !consumed {
         turn.session.pending_start = kept;
     }
-    if guarded(&action)
+    if gated(turn.services(), &action)
         && let Some(screen) = crate::channel::gate(turn, &client).await?
     {
         turn.session.pending_start = pending;
@@ -452,16 +468,29 @@ async fn process(turn: &mut Turn<'_>, action: Action) -> Result<Screen, BotError
             turn.session.awaiting = None;
             language_screen(turn, &client).await
         }
+        Action::Support => crate::screens::support_command(turn, &client).await,
         Action::Input(awaiting, text) => input(turn, &client, awaiting, &text).await,
         Action::Text(text) => match account::support_followup(turn, &client, &text).await? {
             Some(screen) => Ok(screen),
             None => gated_menu(turn, &client).await,
         },
+        Action::Callback(data) if sn_domain::bot_screens::is_press(&data) => {
+            crate::screens::press(turn, &client, &data).await
+        }
         Action::Callback(data) => callback(turn, &client, &data).await,
         Action::File(file) => match crate::support_files::receive(turn, &client, file).await? {
             Some(screen) => Ok(screen),
             None => gated_menu(turn, &client).await,
         },
+    }
+}
+
+fn gated(services: &Services, action: &Action) -> bool {
+    match action {
+        Action::Callback(data) if sn_domain::bot_screens::is_press(data) => {
+            !crate::screens::for_help(services, data)
+        }
+        other => guarded(other),
     }
 }
 
@@ -475,6 +504,7 @@ fn guarded(action: &Action) -> bool {
         Action::Input(Awaiting::SupportMessage, _)
         | Action::Text(_)
         | Action::File(_)
+        | Action::Support
         | Action::PaySupport => false,
         Action::Start(None) | Action::Menu | Action::Language | Action::Input(..) => true,
     }
@@ -1001,7 +1031,10 @@ pub fn live(views: Vec<SubscriptionView>) -> Vec<Subscription> {
         .collect()
 }
 
-async fn trial_available(services: &Services, client: &Client) -> Result<bool, BotError> {
+pub(crate) async fn trial_available(
+    services: &Services,
+    client: &Client,
+) -> Result<bool, BotError> {
     if !services.settings().trial.is_offered() {
         return Ok(false);
     }
@@ -1069,6 +1102,9 @@ async fn module_screen(
 }
 
 fn menu_button(c: &BotContent, install: &Install, key: &'static str) -> Option<Button> {
+    if key == "menu.btn.support" && install.support_screen {
+        return ui::button(c, key, &[], sn_domain::bot_screens::SUPPORT_PRESS);
+    }
     if let Some(url) = install.app_url(key) {
         return ui::web_app(c, key, url);
     }

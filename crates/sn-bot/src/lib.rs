@@ -18,6 +18,7 @@ pub mod media;
 pub mod notify;
 pub mod pacer;
 pub mod photos;
+mod screens;
 pub mod session;
 pub mod stars;
 pub mod support_files;
@@ -264,26 +265,64 @@ impl<T: PartialEq> Refused<T> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CommandSet {
+    languages: sn_domain::client::Languages,
+    support: bool,
+}
+
+fn with_support<'a>(
+    list: &[(&'a str, &'a str)],
+    support: Option<(&'a str, &'a str)>,
+) -> Vec<(&'a str, &'a str)> {
+    let mut out = Vec::with_capacity(list.len() + 1);
+    for (index, command) in list.iter().enumerate() {
+        out.push(*command);
+        if index == 0
+            && let Some(extra) = support
+        {
+            out.push(extra);
+        }
+    }
+    out
+}
+
 async fn sync_commands(
     api: &TelegramApi,
     services: &Services,
-    applied: &mut Option<sn_domain::client::Languages>,
-    refused: &mut Option<Refused<sn_domain::client::Languages>>,
+    applied: &mut Option<CommandSet>,
+    refused: &mut Option<Refused<CommandSet>>,
 ) {
-    let languages = services.settings().languages;
-    if *applied == Some(languages) || Refused::holds(refused, &languages) {
+    let wanted = CommandSet {
+        languages: services.settings().languages,
+        support: screens::support_bound(services),
+    };
+    if *applied == Some(wanted) || Refused::holds(refused, &wanted) {
         return;
     }
-    let russian = [
-        ("start", "Главное меню"),
-        ("language", "Язык"),
-        ("paysupport", "Вопросы по оплате звёздами"),
-    ];
-    let english = [
-        ("start", "Main menu"),
-        ("language", "Language"),
-        ("paysupport", "Questions about paying with Stars"),
-    ];
+    let languages = wanted.languages;
+    let support_ru = wanted
+        .support
+        .then_some((sn_domain::bot_screens::SUPPORT_COMMAND, "Поддержка"));
+    let support_en = wanted
+        .support
+        .then_some((sn_domain::bot_screens::SUPPORT_COMMAND, "Support"));
+    let russian = with_support(
+        &[
+            ("start", "Главное меню"),
+            ("language", "Язык"),
+            ("paysupport", "Вопросы по оплате звёздами"),
+        ],
+        support_ru,
+    );
+    let english = with_support(
+        &[
+            ("start", "Main menu"),
+            ("language", "Language"),
+            ("paysupport", "Questions about paying with Stars"),
+        ],
+        support_en,
+    );
     let mut failed = None;
     if languages.several() {
         if let Err(err) = api.set_commands_for(&english, None).await {
@@ -295,7 +334,11 @@ async fn sync_commands(
             }
         }
     } else {
-        let only = [russian[0], russian[2]];
+        let only: Vec<(&str, &str)> = russian
+            .iter()
+            .filter(|(command, _)| *command != "language")
+            .copied()
+            .collect();
         if let Err(err) = api.set_commands_for(&only, None).await {
             failed = Some(err);
         }
@@ -307,12 +350,12 @@ async fn sync_commands(
     }
     match failed {
         None => {
-            *applied = Some(languages);
+            *applied = Some(wanted);
             *refused = None;
         }
         Some(err) => {
             tracing::debug!(error = %err, "команды бота не обновлены");
-            *refused = Some(Refused::new(languages, &err));
+            *refused = Some(Refused::new(wanted, &err));
         }
     }
 }
@@ -442,8 +485,8 @@ struct Live<'a> {
     since: chrono::DateTime<chrono::Utc>,
     menu: Option<String>,
     menu_refused: Option<Refused<Option<String>>>,
-    commands: Option<sn_domain::client::Languages>,
-    commands_refused: Option<Refused<sn_domain::client::Languages>>,
+    commands: Option<CommandSet>,
+    commands_refused: Option<Refused<CommandSet>>,
     next_lease: tokio::time::Instant,
     next_purge: tokio::time::Instant,
     next_report: tokio::time::Instant,

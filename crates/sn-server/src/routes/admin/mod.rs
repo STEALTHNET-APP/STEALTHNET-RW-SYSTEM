@@ -6,6 +6,7 @@ mod audit;
 mod auth;
 mod backups;
 mod bot_content;
+mod bot_screens;
 mod cabinet;
 mod catalog;
 mod clients;
@@ -72,6 +73,7 @@ pub fn routes() -> Router<AppState> {
         .merge(system::routes())
         .merge(backups::routes())
         .merge(bot_content::routes())
+        .merge(bot_screens::routes())
         .merge(documents::routes())
         .merge(import::routes())
         .merge(remna_sync::routes())

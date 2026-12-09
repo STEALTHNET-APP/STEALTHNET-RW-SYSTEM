@@ -1,0 +1,253 @@
+## /start
+> sendMessage
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Открыть приложение · app https://vpn.example.com/app]
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Документы · cb docs]
+[Поддержка · cb scr:sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb scr:sup
+> editMessageText
+message: 55
+text:
+Помощь по сервису
+
+Номер: <code>3201</code>
+Ник: @builder_user
+Действующих подписок: 0
+Всего в боте: 0
+keyboard:
+[Связаться с поддержкой · url https://t.me/help_desk_example · emoji 5368324170671202286]
+[Новое обращение · cb sup]
+[Правила и документы · cb scr:1:s2:s1]
+[В главное меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb scr:1:s2:s1
+> editMessageText
+message: 55
+text:
+Правила и документы
+keyboard:
+[Публичная оферта · url https://example.com/offer]
+[Правила сервиса · url https://example.com/rules]
+[Назад · cb scr:1:s1] [В главное меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb scr:1:s1
+> editMessageText
+message: 55
+text:
+Помощь по сервису
+
+Номер: <code>3201</code>
+Ник: @builder_user
+Действующих подписок: 0
+Всего в боте: 0
+keyboard:
+[Связаться с поддержкой · url https://t.me/help_desk_example · emoji 5368324170671202286]
+[Новое обращение · cb sup]
+[Правила и документы · cb scr:1:s2:s1]
+[В главное меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /support
+> sendMessage
+text:
+Помощь по сервису
+
+Номер: <code>3201</code>
+Ник: @builder_user
+Действующих подписок: 0
+Всего в боте: 0
+keyboard:
+[Связаться с поддержкой · url https://t.me/help_desk_example · emoji 5368324170671202286]
+[Новое обращение · cb sup]
+[Правила и документы · cb scr:1:s2:s1]
+[В главное меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb sup
+> editMessageText
+message: 55
+text:
+Опишите вопрос одним сообщением — ответим здесь, в боте.
+keyboard:
+[Другие способы связи · url https://t.me/help_desk_example]
+[Отменить · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+awaiting: "support_message"
+
+## cb scr:1:s2:s1
+> editMessageText
+message: 55
+text:
+Правила и документы
+keyboard:
+[Публичная оферта · url https://example.com/offer]
+[Правила сервиса · url https://example.com/rules]
+[Назад · cb scr:1:s1] [В главное меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+awaiting: "support_message"
+
+## Не открывается сайт
+> sendMessage
+text:
+Обращение №1 отправлено. Ответим здесь, в боте.
+keyboard:
+[В меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb scr:0:s1
+> editMessageText
+message: 55
+text:
+Это меню обновилось. Откройте его заново из главного меню.
+keyboard:
+[В меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb scr:1:s404
+> editMessageText
+message: 55
+text:
+Это меню обновилось. Откройте его заново из главного меню.
+keyboard:
+[В меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb scr
+> editMessageText
+message: 55
+text:
+Это меню обновилось. Откройте его заново из главного меню.
+keyboard:
+[В меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb scr:1:s3
+> editMessageText
+message: 55
+text:
+Экран вне помощи
+keyboard:
+[В главное меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /paysupport
+> sendMessage
+text:
+Вопросы по оплате звёздами Telegram: напишите в поддержку, ответим в течение дня. Если подписка после оплаты не выдана, вернём звёзды.
+keyboard:
+[Написать в поддержку · url https://t.me/help_desk_example]
+[Поддержка в боте · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /start support
+> sendMessage
+text:
+Опишите вопрос одним сообщением — ответим здесь, в боте.
+keyboard:
+[Другие способы связи · url https://t.me/help_desk_example]
+[Отменить · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+awaiting: "support_message"
+
+## /menu
+> sendMessage
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Открыть приложение · app https://vpn.example.com/app]
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Документы · cb docs]
+[Поддержка · cb scr:sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /start
+> sendMessage
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Открыть приложение · app https://vpn.example.com/app]
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Документы · cb docs]
+[Поддержка · cb scr:sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /support
+> sendMessage
+text:
+Помощь по сервису
+
+Номер: <code>3202</code>
+Действующих подписок: 1
+Всего в боте: 2
+keyboard:
+[Связаться с поддержкой · url https://t.me/help_desk_example · emoji 5368324170671202286]
+[Новое обращение · cb sup]
+[Правила и документы · cb scr:1:s2:s1]
+[Только для подписчиков · cb m]
+[В главное меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /start
+> sendMessage
+text:
+<b>STEALTHNET</b>
+No subscription yet.
+keyboard:
+[Open the app · app https://vpn.example.com/app]
+[Buy a subscription · cb buy]
+[Balance · cb bal]
+[Promo code · cb x:promo]
+[Add-ons · cb x:options]
+[Invite a friend · cb x:referral]
+[Documents · cb docs]
+[Support · cb scr:sup]
+[Language · cb lang]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /support
+> sendMessage
+text:
+Service help
+
+Number: <code>3203</code>
+Name: @english_user
+keyboard:
+[Связаться с поддержкой · url https://t.me/help_desk_example · emoji 5368324170671202286]
+[Новое обращение · cb sup]
+[Правила и документы · cb scr:1:s2:s1]
+[В главное меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb scr:1:s2:s1
+> editMessageText
+message: 55
+text:
+Правила и документы
+keyboard:
+[Terms of service · url https://example.com/offer]
+[Правила сервиса · url https://example.com/rules]
+[Назад · cb scr:1:s1] [В главное меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
