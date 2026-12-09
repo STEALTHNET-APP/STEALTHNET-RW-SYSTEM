@@ -38,10 +38,11 @@ pub enum Permission {
     Contests,
     Roulette,
     Utm,
+    ClientsExport,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 23] = [
+    pub const ALL: [Permission; 24] = [
         Permission::ClientsRead,
         Permission::ClientsWrite,
         Permission::Money,
@@ -65,6 +66,7 @@ impl Permission {
         Permission::Contests,
         Permission::Roulette,
         Permission::Utm,
+        Permission::ClientsExport,
     ];
 
     pub const MARKETING_PARTS: [Permission; 7] = [
@@ -102,6 +104,7 @@ impl Permission {
             Permission::Contests => "contests",
             Permission::Roulette => "roulette",
             Permission::Utm => "utm",
+            Permission::ClientsExport => "clients_export",
         }
     }
 
@@ -162,6 +165,7 @@ impl AdminRole {
                     | Permission::Backups
                     | Permission::AuditLog
                     | Permission::BotManagement
+                    | Permission::ClientsExport
             ),
             AdminRole::Support => matches!(
                 permission,
@@ -306,6 +310,48 @@ mod tests {
             Permission::BotManagement
         );
         assert!(!AdminRole::Admin.allows(Permission::BotManagement));
+    }
+
+    #[test]
+    fn выгрузка_клиентов_сначала_только_у_владельца() {
+        assert_eq!(
+            Permission::parse("clients_export").unwrap(),
+            Permission::ClientsExport
+        );
+        assert!(AdminRole::Owner.allows(Permission::ClientsExport));
+        for role in [AdminRole::Admin, AdminRole::Support, AdminRole::ReadOnly] {
+            assert!(!role.allows(Permission::ClientsExport), "{role:?}");
+            assert!(
+                !is_allowed(role, &[], Permission::ClientsExport),
+                "{role:?}"
+            );
+            assert!(
+                is_allowed(
+                    role,
+                    &[Permission::ClientsExport],
+                    Permission::ClientsExport
+                ),
+                "{role:?}"
+            );
+        }
+        let custom = principal(
+            AdminRole::Custom,
+            &[Permission::ClientsRead, Permission::ClientsExport],
+            None,
+        );
+        assert!(custom.can(Permission::ClientsExport));
+        assert!(
+            !principal(AdminRole::Custom, &[Permission::ClientsRead], None)
+                .can(Permission::ClientsExport)
+        );
+        let key = principal(AdminRole::Owner, &[Permission::ClientsRead], Some(4));
+        assert!(!key.can(Permission::ClientsExport));
+        let key = principal(
+            AdminRole::Owner,
+            &[Permission::ClientsRead, Permission::ClientsExport],
+            Some(4),
+        );
+        assert!(key.can(Permission::ClientsExport));
     }
 
     const OLD: [Permission; 16] = [

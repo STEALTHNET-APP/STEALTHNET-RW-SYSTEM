@@ -1379,6 +1379,7 @@ pub const ACTIONS: &[ActionLabel] = &[
         "Домен возвращён в проверку сертификатов",
         Area::Infra,
     ),
+    a("client.export", "Выгружен список клиентов", Area::Clients),
 ];
 
 const PREFIX_AREAS: &[(&str, Area)] = &[
@@ -1904,6 +1905,9 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
         "Возобновлено автопродление",
     ),
     ("ticket.taken_over", "from", "Было в работе у"),
+    ("client.export", "format", "Формат"),
+    ("client.export", "count", "Клиентов в файле"),
+    ("client.export", "query", "Отбор"),
 ];
 
 const NUMBERED: &[(&str, &str)] = &[

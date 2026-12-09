@@ -9,6 +9,7 @@ mod bot_content;
 mod bot_screens;
 mod cabinet;
 mod catalog;
+mod client_views;
 mod clients;
 mod connect_apps;
 #[cfg(test)]
@@ -80,6 +81,7 @@ pub fn routes() -> Router<AppState> {
         .merge(remna_sync::routes())
         .merge(remna_link::routes())
         .merge(outgoing_webhooks::routes())
+        .merge(client_views::routes())
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize)]

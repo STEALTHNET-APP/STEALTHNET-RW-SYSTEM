@@ -18,6 +18,8 @@ import { EMPTY, apiQuery, found, readParams, sameConditions, writeParams, type C
 import { seenLine } from './seen';
 import { SortMenu } from './SortMenu';
 import { allowed, nextSort, parseSort, sortDef, sortValue, writeSort, type Sort, type SortKey } from './sort';
+import { ExportMenu, useViews, ViewsMenu } from './ViewsMenu';
+import { activeView, changedView, viewQuery, type ClientView } from './viewQuery';
 
 const SEGMENTS: Array<[Segment, string, keyof SegmentCounts]> = [
   ['all', 'Все', 'total'],
@@ -190,6 +192,9 @@ export function Clients() {
   const [picking, setPicking] = useState(false);
   const [act, setAct] = useState<{ kind: RowAction; row: ClientRow } | null>(null);
   const requestRef = useRef(0);
+  const views = useViews();
+  const [base, setBase] = useState<ClientView | null>(null);
+  const exportOk = can('clients_export');
   const writable = can('clients_write');
   const moneyOk = can('money');
   const balanceOk = moneyOk || can('support');
@@ -218,6 +223,18 @@ export function Clients() {
     },
     [cond, query, sort],
   );
+
+  const exportSearch = useMemo(() => {
+    const search = new URLSearchParams();
+    if (query.trim()) {
+      search.set('q', query.trim());
+    }
+    const order = sortValue(sort);
+    if (order) {
+      search.set('sort', order);
+    }
+    return apiQuery(cond, search);
+  }, [cond, query, sort]);
 
   const countsUrl = useMemo(() => {
     const search = new URLSearchParams();
@@ -311,6 +328,41 @@ export function Clients() {
 
   const setSort = (next: Sort) => {
     setParams(writeSort(next, params));
+  };
+
+  const nowQuery = viewQuery(params);
+  const current = activeView(views.views, params);
+  const changed = nowQuery !== '' && !current && changedView(base, params);
+
+  const applyView = (view: ClientView) => {
+    setBase(view);
+    setParams(new URLSearchParams(view.query));
+  };
+
+  const restoreView = async (view: ClientView) => {
+    try {
+      const back = await views.save(view.name, view.query);
+      setNotice({ text: `Набор «${back.name}» снова на месте` });
+    } catch (err) {
+      setNotice({ text: failText(err, 'Набор вернуть не получилось') });
+    }
+  };
+
+  const viewProps = {
+    state: views,
+    current,
+    base,
+    changed,
+    query: nowQuery,
+    phone,
+    onApply: applyView,
+    onSaved: (view: ClientView) => setBase(view),
+    onRemoved: (view: ClientView) => {
+      if (base?.id === view.id) {
+        setBase(null);
+      }
+      setNotice({ text: `Набор «${view.name}» удалён`, undo: () => void restoreView(view) });
+    },
   };
 
   const more = async () => {
@@ -521,6 +573,7 @@ export function Clients() {
           <span className="sr-only">Поиск клиента</span>
           <input type="search" placeholder="Имя, @username, ID, email или ссылка" value={input} onChange={(e) => setInput(e.target.value)} maxLength={200} />
         </label>
+        {exportOk ? <ExportMenu search={exportSearch} total={total} phone={phone} onError={(text) => setNotice({ text })} /> : null}
         {writable ? (
           <button type="button" className="cl-new btn" onClick={() => setPicking(true)}>
             <Icon name="plus" size={18} stroke={2.4} />
@@ -549,7 +602,12 @@ export function Clients() {
         mode="clients"
         phone={phone}
         tail={tail}
-        extra={phone ? <SortMenu sort={sort} access={access} onChange={setSort} /> : null}
+        extra={
+          <>
+            <ViewsMenu {...viewProps} />
+            {phone ? <SortMenu sort={sort} access={access} onChange={setSort} /> : null}
+          </>
+        }
       />
 
       <section aria-label="Список клиентов" className="cl-sec">

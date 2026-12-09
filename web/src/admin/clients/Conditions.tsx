@@ -373,7 +373,7 @@ export function ConditionFields({ kind, value, onChange, options, currency, mode
   }
 }
 
-function useDismiss(open: boolean, close: () => void, box: React.RefObject<HTMLElement | null>) {
+export function useDismiss(open: boolean, close: () => void, box: React.RefObject<HTMLElement | null>) {
   useEffect(() => {
     if (!open) {
       return;

@@ -759,6 +759,7 @@ async fn старые_администраторы_и_ключи_после_об
                 "backups",
                 "audit_log",
                 "bot_management",
+                "clients_export",
             ]),
         ),
         (

@@ -31,6 +31,7 @@ pub struct AdminView {
     pub backups: bool,
     pub audit_log: bool,
     pub bot_management: bool,
+    pub clients_export: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub permissions: Option<Vec<Permission>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -131,6 +132,7 @@ fn view(admin: AdminRecord, logins: &LastLogins) -> AdminView {
         backups: is_allowed(admin.role, &admin.permissions, Permission::Backups),
         audit_log: is_allowed(admin.role, &admin.permissions, Permission::AuditLog),
         bot_management: is_allowed(admin.role, &admin.permissions, Permission::BotManagement),
+        clients_export: is_allowed(admin.role, &admin.permissions, Permission::ClientsExport),
         permissions: (admin.role == AdminRole::Custom).then(|| admin.permissions.clone()),
         utm_links: admin.utm_links,
         utm_sums: admin.utm_sums,
@@ -507,6 +509,15 @@ impl<'a> AdminsOps<'a> {
         on: bool,
     ) -> ServiceResult<AdminView> {
         self.grant(actor, id, Permission::BotManagement, on).await
+    }
+
+    pub async fn set_clients_export(
+        &self,
+        actor: AdminId,
+        id: AdminId,
+        on: bool,
+    ) -> ServiceResult<AdminView> {
+        self.grant(actor, id, Permission::ClientsExport, on).await
     }
 
     async fn grant(

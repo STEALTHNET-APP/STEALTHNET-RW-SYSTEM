@@ -11,6 +11,7 @@ export const ACCESS_GROUPS: Array<{ title: string; items: Array<[Permission, str
       ['clients_read', 'Просмотр'],
       ['clients_write', 'Изменения'],
       ['clients_login', 'Вход за клиента'],
+      ['clients_export', 'Выгрузка в CSV и JSON'],
     ],
   },
   { title: 'Поддержка', items: [['support', 'Обращения клиентов']] },
@@ -53,7 +54,7 @@ export const ACCESS_GROUPS: Array<{ title: string; items: Array<[Permission, str
   },
 ];
 
-const NEEDS_READ: Permission[] = ['clients_write', 'clients_login'];
+const NEEDS_READ: Permission[] = ['clients_write', 'clients_login', 'clients_export'];
 
 export function toggled(access: Access, permission: Permission): Access {
   const on = access.permissions.includes(permission);

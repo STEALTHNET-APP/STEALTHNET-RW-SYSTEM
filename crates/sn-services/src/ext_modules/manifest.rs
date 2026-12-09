@@ -219,6 +219,7 @@ pub const fn permission_title(permission: Permission) -> &'static str {
         Permission::Contests => "Конкурсы",
         Permission::Roulette => "Рулетка",
         Permission::Utm => "UTM-метки",
+        Permission::ClientsExport => "Клиенты: выгрузка",
     }
 }
 
@@ -255,6 +256,7 @@ pub const fn permission_about(permission: Permission) -> &'static str {
         Permission::Contests => "проводить конкурсы",
         Permission::Roulette => "менять призы рулетки и смотреть вращения",
         Permission::Utm => "ссылки с UTM-метками и цифры по ним",
+        Permission::ClientsExport => "выгружать список клиентов в CSV и JSON",
     }
 }
 

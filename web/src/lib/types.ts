@@ -69,7 +69,8 @@ export type Permission =
   | 'gifts'
   | 'contests'
   | 'roulette'
-  | 'utm';
+  | 'utm'
+  | 'clients_export';
 
 export type AdminRole = 'owner' | 'admin' | 'support' | 'read_only' | 'custom';
 

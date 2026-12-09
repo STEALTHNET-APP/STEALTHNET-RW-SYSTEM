@@ -21,6 +21,8 @@ pub mod cabinet;
 pub mod channel;
 pub mod channel_bonus;
 pub mod checkout;
+pub mod client_export;
+pub mod client_views;
 pub mod clients;
 pub mod clock;
 pub mod connect_apps;

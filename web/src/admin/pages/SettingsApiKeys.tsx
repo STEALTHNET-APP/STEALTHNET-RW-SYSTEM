@@ -41,6 +41,7 @@ const GRANTS: Array<[Permission, string]> = [
   ['utm', 'UTM-метки'],
   ['modules', 'Модули'],
   ['settings', 'Настройки'],
+  ['clients_export', 'Клиенты: выгрузка'],
 ];
 
 const LABEL = Object.fromEntries(GRANTS) as Record<Permission, string>;

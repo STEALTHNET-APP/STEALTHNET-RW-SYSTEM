@@ -25,6 +25,7 @@ type AdminItem = {
   backups: boolean;
   audit_log: boolean;
   bot_management: boolean;
+  clients_export: boolean;
   permissions?: Permission[];
   utm_links?: number[] | null;
   utm_sums?: boolean;
@@ -384,6 +385,17 @@ export function SettingsAdmins() {
                     on={item.bot_management}
                     onToggle={() => void act(item.id, 'bot-management', { on: !item.bot_management })}
                     label={`Дополнительные боты для ${item.email}`}
+                    disabled={busy !== null}
+                  />
+                </div>
+              ) : null}
+              {item.role === 'admin' && !self && !item.disabled ? (
+                <div className="row adm-grant">
+                  <span className="cap">Клиенты: выгрузка — скачивать список клиентов в CSV и JSON. Каждая выгрузка попадает в журнал действий</span>
+                  <Switch
+                    on={item.clients_export}
+                    onToggle={() => void act(item.id, 'clients-export', { on: !item.clients_export })}
+                    label={`Выгрузка клиентов для ${item.email}`}
                     disabled={busy !== null}
                   />
                 </div>

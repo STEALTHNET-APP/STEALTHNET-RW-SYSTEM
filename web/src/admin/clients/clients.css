@@ -464,3 +464,99 @@ button.cl-sort.on svg {
   padding: 0 12px;
   white-space: nowrap;
 }
+
+.flt-add.on {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.cl-views-label {
+  max-width: 260px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cl-views-pop {
+  width: 340px;
+}
+
+.cl-views {
+  display: flex;
+  flex-direction: column;
+}
+
+.cl-view-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cl-view-line {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.cl-view-line .flt-menu-item {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cl-view-line .flt-menu-item[aria-current='true'] {
+  background: var(--sel);
+}
+
+.cl-views-note {
+  margin: 0;
+  padding: 8px 10px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.cl-views-note.bad {
+  color: var(--bad);
+}
+
+.cl-views-foot {
+  display: flex;
+  flex-direction: column;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.cl-view-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px 6px;
+}
+
+.cl-export {
+  position: relative;
+}
+
+.cl-export-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--card-line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cl-export .flt-pop {
+  left: auto;
+  right: 0;
+  width: 320px;
+}

@@ -3,7 +3,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::extract::{ApiJson, ApiQuery, CurrentAdmin};
 use crate::state::AppState;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
@@ -12,6 +12,7 @@ use sn_domain::access::Permission;
 use sn_domain::ids::{ClientId, SubscriptionId};
 use sn_domain::money::Money;
 use sn_domain::subscription::{admin_status, online_now};
+use sn_services::client_export::{ExportFormat, ExportRequest, ExportSees};
 use sn_services::clients::HistoryPage;
 use sn_services::email_admin::{EMAIL_TAKEN, EmailRemoved, EmailSet};
 use sn_services::login_admin::{LoginOwner, TELEGRAM_TAKEN, TelegramRemoved, TelegramSet};
@@ -25,6 +26,7 @@ pub fn routes() -> Router<AppState> {
         .route("/clients/grant-options", get(grant_options))
         .route("/clients/bulk-delete", post(bulk_delete))
         .route("/clients/bulk-delete/preview", post(bulk_delete_preview))
+        .route("/clients/export", get(export))
         .route("/clients/{id}", get(card))
         .route("/clients/{id}/history", get(history))
         .route("/clients/{id}/module-cards", get(module_cards))
@@ -78,7 +80,7 @@ impl Sees {
     }
 }
 
-fn client_filter(
+pub(super) fn client_filter(
     admin: &CurrentAdmin,
     pairs: &[(String, String)],
     query: Option<&str>,
@@ -101,7 +103,7 @@ fn client_filter(
     })
 }
 
-fn client_sort(admin: &CurrentAdmin, raw: Option<&str>) -> ApiResult<ClientSort> {
+pub(super) fn client_sort(admin: &CurrentAdmin, raw: Option<&str>) -> ApiResult<ClientSort> {
     let Some(raw) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
         return Ok(ClientSort::default());
     };
@@ -201,6 +203,73 @@ async fn list(
         "next": found.page.next,
         "next_key": found.next_key.map(|key| key.to_string()),
     })))
+}
+
+#[derive(Deserialize)]
+struct ExportQuery {
+    #[serde(default)]
+    q: Option<String>,
+    #[serde(default)]
+    sort: Option<String>,
+    #[serde(default)]
+    format: Option<String>,
+}
+
+const NOT_FILTERS: [&str; 4] = ["format", "limit", "after", "after_key"];
+
+fn shown_query(pairs: &[(String, String)]) -> String {
+    pairs
+        .iter()
+        .filter(|(key, value)| !NOT_FILTERS.contains(&key.as_str()) && !value.trim().is_empty())
+        .map(|(key, value)| format!("{key}={}", value.trim()))
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+async fn export(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    ApiQuery(pairs): ApiQuery<Vec<(String, String)>>,
+    ApiQuery(query): ApiQuery<ExportQuery>,
+) -> ApiResult<Response> {
+    admin.require(Permission::ClientsRead)?;
+    admin.require(Permission::ClientsExport)?;
+    let format = ExportFormat::parse(query.format.as_deref()).ok_or_else(|| {
+        ApiError::bad_request("validation.format", "Выгрузка бывает в CSV или JSON")
+    })?;
+    let filter = client_filter(&admin, &pairs, query.q.as_deref())?;
+    let sort = client_sort(&admin, query.sort.as_deref())?;
+    let sees = Sees::of(&admin);
+    let shown = shown_query(&pairs);
+    let file = state
+        .services
+        .clients()
+        .export(ExportRequest {
+            actor: admin.0.admin_id,
+            filter: &filter,
+            sort,
+            format,
+            sees: ExportSees {
+                balance: sees.balance,
+                money: sees.money,
+            },
+            query: &shown,
+        })
+        .await?;
+    let disposition = HeaderValue::from_str(&format!("attachment; filename=\"{}\"", file.name))
+        .unwrap_or_else(|_| HeaderValue::from_static("attachment"));
+    Ok((
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static(file.content_type),
+            ),
+            (header::CONTENT_DISPOSITION, disposition),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
+        file.bytes,
+    )
+        .into_response())
 }
 
 async fn segments(

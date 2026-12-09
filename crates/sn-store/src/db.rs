@@ -376,6 +376,10 @@ pub trait Db: Send {
     fn document_pages(&mut self) -> DocumentPagesRepo<'_> {
         DocumentPagesRepo::new(self.conn())
     }
+
+    fn client_views(&mut self) -> ClientViewsRepo<'_> {
+        ClientViewsRepo::new(self.conn())
+    }
 }
 
 impl Db for Conn {
