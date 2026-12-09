@@ -174,7 +174,8 @@ async fn обращения_делятся_на_ждущие_отвеченны�
         TicketCounts {
             waiting: 2,
             answered: 0,
-            closed: 1
+            closed: 1,
+            mine: None
         }
     );
     assert_eq!(conn.tickets().count_open(ksenia).await.unwrap(), 1);
@@ -608,6 +609,82 @@ async fn автозакрытие_находит_только_молчащих_�
     ] {
         assert_eq!(conn.tickets().get(id).await.unwrap().status, status);
     }
+    drop(conn);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn мои_обращения_это_открытые_взятые_сотрудником() {
+    let Some(db) = test_store().await else { return };
+    let mut conn = db.store.conn().await.unwrap();
+    let anna = conn
+        .admins()
+        .create(&NewAdmin {
+            email: "anna@example.test".into(),
+            password_hash: "hash".into(),
+            role: AdminRole::Support,
+            must_change_password: false,
+        })
+        .await
+        .unwrap()
+        .id;
+    let client = client(&mut conn, &Person::NOBODY).await;
+    let first = open(&mut conn, client, "Не пришёл чек").await;
+    let second = open(&mut conn, client, "Нет интернета").await;
+    let third = open(&mut conn, client, "Вопрос по тарифу").await;
+    let _free = open(&mut conn, client, "Не пришёл код").await;
+    for ticket in [first, second, third] {
+        sqlx::query("INSERT INTO support_claims (ticket_id, admin_id) VALUES ($1, $2)")
+            .bind(ticket.0)
+            .bind(anna.0)
+            .execute(conn.conn())
+            .await
+            .unwrap();
+    }
+    conn.tickets().close(third).await.unwrap();
+    let mut seen = Vec::new();
+    let mut page = PageRequest::new(Some(1), None);
+    let mut after = None;
+    loop {
+        let chunk = conn
+            .tickets()
+            .list_claimed(anna, TicketOrder::Recent, page, after, None)
+            .await
+            .unwrap();
+        seen.extend(chunk.items.iter().map(|i| i.ticket.id));
+        let Some(next) = chunk.next else { break };
+        after = chunk.items.last().map(|i| i.ticket.id);
+        page = PageRequest::new(Some(1), Some(next));
+    }
+    assert_eq!(seen, [second, first]);
+    let found = conn
+        .tickets()
+        .list_claimed(
+            anna,
+            TicketOrder::Longest,
+            PageRequest::default(),
+            None,
+            Some("чек"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        found.items.iter().map(|i| i.ticket.id).collect::<Vec<_>>(),
+        [first]
+    );
+    assert!(found.items.iter().all(|i| i.queue.is_none()));
+    let nobody = conn
+        .tickets()
+        .list_claimed(
+            AdminId(anna.0 + 1),
+            TicketOrder::Recent,
+            PageRequest::default(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(nobody.items.is_empty());
     drop(conn);
     db.cleanup().await;
 }

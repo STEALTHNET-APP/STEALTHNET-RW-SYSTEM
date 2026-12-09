@@ -59,6 +59,7 @@ mod server_clock;
 mod signup;
 mod site_limits;
 pub(crate) mod siteverify;
+mod support_queue;
 mod telegram_bonus;
 mod telegram_link;
 mod utm;

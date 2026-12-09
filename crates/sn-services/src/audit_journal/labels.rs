@@ -287,6 +287,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Clients,
     ),
     a(
+        "ticket.taken_over",
+        "Обращение перехвачено у другого сотрудника",
+        Area::Clients,
+    ),
+    a(
         "subscription.add_days",
         "Добавлены дни к подписке",
         Area::Subscriptions,
@@ -1898,6 +1903,7 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
         "autorenew_resumed",
         "Возобновлено автопродление",
     ),
+    ("ticket.taken_over", "from", "Было в работе у"),
 ];
 
 const NUMBERED: &[(&str, &str)] = &[

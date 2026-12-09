@@ -107,6 +107,7 @@ mod support_files;
 mod support_list;
 mod support_live;
 mod support_mode;
+mod support_queue;
 mod support_replies;
 mod support_role;
 mod telegram_link;

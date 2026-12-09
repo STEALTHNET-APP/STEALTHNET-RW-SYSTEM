@@ -1,4 +1,4 @@
-export type Filter = 'waiting' | 'answered' | 'closed';
+export type Filter = 'waiting' | 'mine' | 'answered' | 'closed';
 
 export type Cursor = { key: number; id: number };
 
@@ -11,7 +11,10 @@ export const PAGE_MAX = 200;
 export const PICK_MAX = 500;
 export const DAYS_MAX = 3650;
 
-export function readFilter(value: string | null): Filter {
+export function readFilter(value: string | null, mine = false): Filter {
+  if (value === 'mine') {
+    return mine ? value : 'waiting';
+  }
   return value === 'answered' || value === 'closed' ? value : 'waiting';
 }
 

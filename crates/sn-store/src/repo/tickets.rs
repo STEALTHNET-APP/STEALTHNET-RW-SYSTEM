@@ -41,6 +41,21 @@ pub struct TicketListItem {
     pub last_author: Option<String>,
     pub unread: bool,
     pub ai: Option<TicketAi>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queue: Option<QueueMark>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct QueueAdmin {
+    pub id: AdminId,
+    pub email: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct QueueMark {
+    pub claimed_by: Option<QueueAdmin>,
+    pub due_at: Option<DateTime<Utc>>,
+    pub late: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -65,6 +80,8 @@ pub struct TicketCounts {
     pub waiting: i64,
     pub answered: i64,
     pub closed: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mine: Option<i64>,
 }
 
 impl TicketCounts {
@@ -172,6 +189,9 @@ const fn filter_condition(filter: TicketFilter) -> &'static str {
         TicketFilter::Closed => "t.status = 'closed'",
     }
 }
+
+const CLAIMED_BY: &str = "t.status = 'open' AND EXISTS (SELECT 1 FROM support_claims sc \
+     WHERE sc.ticket_id = t.id AND sc.admin_id = $6)";
 
 const fn order_parts(order: TicketOrder) -> (&'static str, &'static str, &'static str) {
     match order {
@@ -516,7 +536,31 @@ impl<'c> TicketsRepo<'c> {
         after_id: Option<TicketId>,
         query: Option<&str>,
     ) -> StoreResult<Page<TicketListItem>> {
-        let condition = filter_condition(filter);
+        self.list_where(filter_condition(filter), None, order, page, after_id, query)
+            .await
+    }
+
+    pub async fn list_claimed(
+        &mut self,
+        admin: AdminId,
+        order: TicketOrder,
+        page: PageRequest,
+        after_id: Option<TicketId>,
+        query: Option<&str>,
+    ) -> StoreResult<Page<TicketListItem>> {
+        self.list_where(CLAIMED_BY, Some(admin), order, page, after_id, query)
+            .await
+    }
+
+    async fn list_where(
+        &mut self,
+        condition: &str,
+        admin: Option<AdminId>,
+        order: TicketOrder,
+        page: PageRequest,
+        after_id: Option<TicketId>,
+        query: Option<&str>,
+    ) -> StoreResult<Page<TicketListItem>> {
         let (key, direction, compare) = order_parts(order);
         let after = match page.after.map(DateTime::<Utc>::from_timestamp_micros) {
             None => None,
@@ -541,7 +585,7 @@ impl<'c> TicketsRepo<'c> {
                 super::client_search::escape_like(&super::clients::fold_case(q))
             )
         });
-        let rows: Vec<ViewRow> = sqlx::query_as(&format!(
+        let sql = format!(
             "SELECT {COLUMNS}, {key} AS sort_at, tg.meta ->> 'first_name' AS first_name, \
              tg.meta ->> 'last_name' AS last_name, tg.meta ->> 'username' AS telegram_username, \
              em.value AS email, \
@@ -567,14 +611,17 @@ impl<'c> TicketsRepo<'c> {
                  OR EXISTS (SELECT 1 FROM client_identities qi WHERE qi.client_id = t.client_id \
                      AND qi.search_text LIKE $4)) \
              ORDER BY {key} {direction}, t.id {direction} LIMIT $2"
-        ))
-        .bind(after)
-        .bind(page.fetch_limit())
-        .bind(like)
-        .bind(folded)
-        .bind(after_id.map(|id| id.0))
-        .fetch_all(&mut *self.conn)
-        .await?;
+        );
+        let mut select = sqlx::query_as::<_, ViewRow>(&sql)
+            .bind(after)
+            .bind(page.fetch_limit())
+            .bind(like)
+            .bind(folded)
+            .bind(after_id.map(|id| id.0));
+        if let Some(admin) = admin {
+            select = select.bind(admin.0);
+        }
+        let rows: Vec<ViewRow> = select.fetch_all(&mut *self.conn).await?;
         let keyed = rows
             .into_iter()
             .map(|row| {
@@ -598,6 +645,7 @@ impl<'c> TicketsRepo<'c> {
                             row.ai_reason.as_deref(),
                             row.ai_handoff_at,
                         )?,
+                        queue: None,
                     },
                 ))
             })
@@ -698,6 +746,7 @@ impl<'c> TicketsRepo<'c> {
             waiting,
             answered,
             closed,
+            mine: None,
         })
     }
 

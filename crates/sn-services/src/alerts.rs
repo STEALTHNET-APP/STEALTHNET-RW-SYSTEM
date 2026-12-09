@@ -20,6 +20,7 @@ use sn_domain::settings::keys;
 use sn_modules::catalog::antibot::captcha;
 use sn_modules::catalog::domains::{self as domain_checks, DomainNotice, NoticeKind};
 use sn_modules::catalog::reach::{self, ReachNotice};
+use sn_modules::catalog::support_queue::{self, schedule};
 use sn_store::Db;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -59,6 +60,7 @@ const ADMINS_PATH: &str = "/admin/settings/admins";
 const ORDERS_PATH: &str = "/admin/money#todo-orders";
 const CHARGES_PATH: &str = "/admin/money#todo-charges";
 const STARS_PATH: &str = "/admin/money#todo-stars";
+const SUPPORT_LATE_PATH: &str = "/admin/support";
 const REFUNDS_PATH: &str = "/admin/money#todo-refunds";
 const CHARGES_SEEN: &str = "alerts.seen.orders.charges";
 const SECURITY_DAYS: i32 = 2;
@@ -432,6 +434,25 @@ pub(crate) fn escape(raw: &str) -> String {
         .replace('>', "&gt;")
 }
 
+fn span_ru(minutes: i64) -> String {
+    let minutes = minutes.max(0);
+    let (days, hours, mins) = (minutes / 1440, minutes % 1440 / 60, minutes % 60);
+    let mut parts = Vec::new();
+    if days > 0 {
+        parts.push(format!("{days} д"));
+    }
+    if hours > 0 {
+        parts.push(format!("{hours} ч"));
+    }
+    if mins > 0 && days == 0 {
+        parts.push(format!("{mins} мин"));
+    }
+    if parts.is_empty() {
+        return "меньше минуты".to_string();
+    }
+    parts.join(" ")
+}
+
 fn cut(raw: &str, max: usize) -> String {
     let flat = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() <= max {
@@ -603,6 +624,13 @@ fn summary(kind: AlertKind, rest: usize) -> Alert {
                 format::plural_ru(n, "событие", "события", "событий")
             ),
             domain_checks::PAGE_PATH,
+        ),
+        AlertKind::SupportLate => (
+            format!(
+                "Ещё {rest} {} без ответа дольше срока",
+                format::plural_ru(n, "обращение", "обращения", "обращений")
+            ),
+            SUPPORT_LATE_PATH,
         ),
     };
     Alert {
@@ -1079,6 +1107,10 @@ impl<'a> AlertsOps<'a> {
         let proxy = self.services.egress().plan().active();
         let captcha = self.captcha_on();
         let trials = self.services.settings().trial.enabled;
+        let queue = self
+            .services
+            .modules()
+            .is_enabled(sn_domain::module::ModuleId::SupportQueue);
         AlertKind::ALL
             .into_iter()
             .filter(|kind| limits || *kind != AlertKind::Traffic)
@@ -1086,6 +1118,7 @@ impl<'a> AlertsOps<'a> {
             .filter(|kind| captcha || *kind != AlertKind::Captcha)
             .filter(|kind| trials || *kind != AlertKind::Trials)
             .filter(|kind| self.domains_on() || *kind != AlertKind::Domains)
+            .filter(|kind| queue || *kind != AlertKind::SupportLate)
             .collect()
     }
 
@@ -1583,6 +1616,7 @@ impl<'a> AlertsOps<'a> {
         out.extend(self.proxy(&config).await?);
         out.extend(self.captcha(&config).await?);
         out.extend(self.domains(&config).await?);
+        out.extend(self.support_late(&config).await?);
         Ok(out)
     }
 
@@ -1609,6 +1643,83 @@ impl<'a> AlertsOps<'a> {
             .collect();
         if notices.len() > PER_KIND {
             out.push(summary(AlertKind::Domains, notices.len() - PER_KIND));
+        }
+        Ok(out)
+    }
+
+    async fn support_late(&self, config: &AlertsConfig) -> ServiceResult<Vec<Alert>> {
+        let modules = self.services.modules();
+        if !modules.is_enabled(sn_domain::module::ModuleId::SupportQueue) {
+            return Ok(Vec::new());
+        }
+        let settings =
+            support_queue::Settings::of(&modules.config(sn_domain::module::ModuleId::SupportQueue));
+        let skip_ai = modules.is_enabled(sn_domain::module::ModuleId::Ai);
+        let offset = self.services.settings().remna_offset();
+        let now = self.services.now();
+        let route_on = config.route(AlertKind::SupportLate).on;
+        let fresh_after = now - Duration::minutes(support_queue::FRESH_MINUTES);
+        let mut conn = self.services.store().conn().await?;
+        let rows = support_queue::store::unmarked(
+            &mut conn,
+            skip_ai,
+            now - Duration::minutes(settings.sla_minutes),
+            SCAN_LIMIT,
+        )
+        .await?;
+        let mut late = Vec::new();
+        for row in rows {
+            let due = settings.due(row.waiting_since, offset);
+            if !schedule::is_late(due, now) {
+                continue;
+            }
+            let alert = route_on && due > fresh_after;
+            support_queue::store::mark(&mut conn, row.ticket_id, row.waiting_key, alert).await?;
+            if alert {
+                late.push(row);
+            }
+        }
+        let mut out = Vec::new();
+        for row in late.iter().take(PER_KIND) {
+            let mut lines = vec![
+                format!(
+                    "<b>Обращение №{} ждёт ответа дольше срока</b>",
+                    row.ticket_id
+                ),
+                format!(
+                    "Клиент: {}",
+                    escape(&client_label(&mut conn, row.client_id).await)
+                ),
+            ];
+            if let Some(subject) = row.subject.as_deref().filter(|s| !s.trim().is_empty()) {
+                lines.push(format!("Тема: {}", escape(&cut(subject, 80))));
+            }
+            let waited = (now - row.waiting_since).num_minutes().max(0);
+            let hours = if settings.work.is_some() {
+                " в рабочие часы"
+            } else {
+                ""
+            };
+            lines.push(format!(
+                "Ждёт {}, срок — {}{hours}",
+                span_ru(waited),
+                span_ru(settings.sla_minutes)
+            ));
+            lines.push(match row.claimed_by.as_deref() {
+                Some(email) => format!("В работе у {}", escape(email)),
+                None => "Никто не взял в работу".to_string(),
+            });
+            if !row.body.trim().is_empty() {
+                lines.push(format!("«{}»", escape(&cut(&row.body, BODY_MAX))));
+            }
+            out.push(Alert {
+                kind: AlertKind::SupportLate,
+                html: lines.join("\n"),
+                path: format!("/admin/support?ticket={}", row.ticket_id),
+            });
+        }
+        if late.len() > PER_KIND {
+            out.push(summary(AlertKind::SupportLate, late.len() - PER_KIND));
         }
         Ok(out)
     }
@@ -2557,7 +2668,8 @@ impl<'a> AlertsOps<'a> {
             | AlertKind::Bot
             | AlertKind::Proxy
             | AlertKind::Captcha
-            | AlertKind::Domains => {}
+            | AlertKind::Domains
+            | AlertKind::SupportLate => {}
         }
         Ok(items)
     }

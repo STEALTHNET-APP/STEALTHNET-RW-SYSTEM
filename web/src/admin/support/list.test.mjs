@@ -66,6 +66,9 @@ test('фильтр и срок в днях', () => {
   assert.equal(readFilter(null), 'waiting');
   assert.equal(readFilter('closed'), 'closed');
   assert.equal(readFilter('всё'), 'waiting');
+  assert.equal(readFilter('mine'), 'waiting');
+  assert.equal(readFilter('mine', true), 'mine');
+  assert.equal(readFilter('answered', true), 'answered');
   assert.equal(readDays('30'), 30);
   assert.equal(readDays(' 7 '), 7);
   assert.equal(readDays('0'), null);

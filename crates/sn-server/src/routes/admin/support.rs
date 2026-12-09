@@ -12,7 +12,7 @@ use sn_domain::ids::{TicketFileId, TicketId};
 use sn_domain::support::{TicketFilter, TicketOrder};
 use sn_services::ServiceError;
 use sn_services::support::replies::{REPLIES_STALE, RepliesInput, RepliesView};
-use sn_services::support::{CloseMany, ReplyRequest, TicketThread};
+use sn_services::support::{CloseMany, ReplyRequest, Scope, TicketThread};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -89,6 +89,13 @@ fn filter(value: Option<&str>) -> ApiResult<TicketFilter> {
     }
 }
 
+fn scope(value: Option<&str>, queue: bool) -> ApiResult<Scope> {
+    if queue && value.map(str::trim) == Some("mine") {
+        return Ok(Scope::Mine);
+    }
+    filter(value).map(Scope::Filter)
+}
+
 fn order(value: Option<&str>) -> ApiResult<TicketOrder> {
     match value.map(str::trim).unwrap_or("recent") {
         "" | "recent" => Ok(TicketOrder::Recent),
@@ -106,33 +113,56 @@ async fn list(
     ApiQuery(query): ApiQuery<ListQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
     admin.require(Permission::Support)?;
-    let filter = filter(query.filter.as_deref())?;
+    let support = state.services.support();
+    let queue = support.queue_on();
+    let scope = scope(query.filter.as_deref(), queue)?;
     let order = order(query.order.as_deref())?;
     let paging = Paging {
         limit: query.limit,
         after: query.after,
     };
-    let (page, counts) = state
-        .services
-        .support()
-        .list_view(
-            filter,
-            order,
-            paging.request(),
-            query.after_id.map(TicketId),
-            query.q.as_deref(),
-        )
-        .await?;
+    let after_id = query.after_id.map(TicketId);
+    let (page, counts, rules) = match scope {
+        Scope::Filter(filter) if !queue => {
+            let (page, counts) = support
+                .list_view(
+                    filter,
+                    order,
+                    paging.request(),
+                    after_id,
+                    query.q.as_deref(),
+                )
+                .await?;
+            (page, counts, None)
+        }
+        scope => {
+            let list = support
+                .queue_list(
+                    scope,
+                    admin.0.admin_id,
+                    order,
+                    paging.request(),
+                    after_id,
+                    query.q.as_deref(),
+                )
+                .await?;
+            (list.items, list.counts, Some(list.rules))
+        }
+    };
     let next_id = page
         .next
         .and_then(|_| page.items.last().map(|item| item.ticket.id));
-    Ok(Json(serde_json::json!({
+    let mut body = serde_json::json!({
         "items": page.items,
         "next": page.next,
         "next_id": next_id,
         "counts": counts,
-        "files": state.services.support().file_limits(),
-    })))
+        "files": support.file_limits(),
+    });
+    if let Some(rules) = rules {
+        body["queue"] = serde_json::json!(rules);
+    }
+    Ok(Json(body))
 }
 
 async fn thread(

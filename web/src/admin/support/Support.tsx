@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router';
 import { api, ApiError } from '../../lib/api';
 import { count, dateLong, dateNumeric, days, daysLeft, groupDigits, money, NBSP, timeHM, traffic, trafficPair } from '../../lib/format';
@@ -19,6 +20,9 @@ import { AttachButton, DraftList, MessageFiles, useAttachments, type Attachment,
 import { appendPage, collect, cursorOf, DAYS_MAX, listPath, PAGE, PICK_MAX, readDays, readFilter, type Cursor, type Filter, type Paged } from './list';
 import { RepliesEditor, ReplyChips, useReplies } from './Replies';
 import { insertReply } from './replyInsert';
+import { ExtendDialog } from '../client/ExtendDialog';
+import { QueueStrip, rowQueue, SlashWrap, useNow, useSlash } from './Queue';
+import { QUEUE_MODULE, type QueueMark, type QueueRules, type ThreadQueue } from './queueModel';
 
 const FILES = '/api/admin/support/files';
 const CLOSE_MANY = '/api/admin/support/tickets/close-many';
@@ -50,21 +54,24 @@ type ListItem = {
   last_author: string | null;
   unread: boolean;
   ai: TicketAi | null;
+  queue?: QueueMark;
 };
 
-type Counts = { waiting: number; answered: number; closed: number };
+type Counts = { waiting: number; answered: number; closed: number; mine?: number };
 
-type ListPage = Paged<ListItem> & { counts: Counts; files?: FileLimits | null };
+type ListPage = Paged<ListItem> & { counts: Counts; files?: FileLimits | null; queue?: QueueRules };
 
 type Message = { author: 'client' | 'support' | 'ai' | 'system'; admin_id: number | null; body: string; attachments: Attachment[]; created_at: string };
 
-type Thread = { ticket: Ticket; messages: Message[]; admins: Array<{ id: number; email: string }>; ai: TicketAi | null };
+type Thread = { ticket: Ticket; messages: Message[]; admins: Array<{ id: number; email: string }>; ai: TicketAi | null; queue?: ThreadQueue };
 
 const FILTERS: Array<[Filter, string, keyof Counts]> = [
   ['waiting', 'Ждут ответа', 'waiting'],
   ['answered', 'Ответ дан', 'answered'],
   ['closed', 'Закрытые', 'closed'],
 ];
+
+const MINE: [Filter, string, keyof Counts] = ['mine', 'Мои', 'mine'];
 
 const HANDOFF_WORD: Record<HandoffReason, string> = {
   human: 'клиент попросил оператора',
@@ -137,11 +144,11 @@ function dayLabel(iso: string): string {
 }
 
 export function Support() {
-  const { me, supportWaiting } = useSession();
+  const { me, supportWaiting, can } = useSession();
   const phone = usePhone();
   const single = useMedia(NARROW);
   const [params, setParams] = useSearchParams();
-  const filter = readFilter(params.get('filter'));
+  const filter = readFilter(params.get('filter'), me.modules?.includes(QUEUE_MODULE) ?? false);
   const ticketParam = params.get('ticket');
   const selected = ticketParam && /^\d{1,18}$/.test(ticketParam) ? Number(ticketParam) : null;
   const [q, setQ] = useState('');
@@ -152,6 +159,8 @@ export function Support() {
   const [listError, setListError] = useState<string | null>(null);
   const [round, setRound] = useState(0);
   const [counts, setCounts] = useState<Counts>({ waiting: 0, answered: 0, closed: 0 });
+  const [rules, setRules] = useState<QueueRules | null>(null);
+  const now = useNow(rules !== null);
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<Set<number>>(() => new Set());
   const [bulk, setBulk] = useState<'picked' | 'old' | null>(null);
@@ -164,6 +173,13 @@ export function Support() {
   const [replies, setReplies] = useReplies();
   const [editReplies, setEditReplies] = useState(false);
   const replyRef = useRef<HTMLTextAreaElement | null>(null);
+  const slash = useSlash(replies?.items ?? null, thread?.queue !== undefined, reply, (next, caret) => {
+    setReply(next);
+    requestAnimationFrame(() => {
+      replyRef.current?.focus();
+      replyRef.current?.setSelectionRange(caret, caret);
+    });
+  });
   const [closeAfter, setCloseAfter] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -213,6 +229,7 @@ export function Support() {
       setItems(list);
       setCursor(next);
       setCounts(page.counts);
+      setRules(page.queue ?? null);
       setFileLimits(page.files ?? null);
       supportWaiting(page.counts.waiting);
     },
@@ -552,6 +569,13 @@ export function Support() {
     }
   };
 
+  const queueChanged = () => {
+    threadPoke();
+    if (stream !== 'live') {
+      void refresh();
+    }
+  };
+
   const toggleClosed = async () => {
     if (!thread) {
       return;
@@ -607,10 +631,10 @@ export function Support() {
 
   const chips = (
     <div role="group" aria-label="Какие обращения показать" className={phone ? 'chips flt-scroll' : 'chips'}>
-      {FILTERS.map(([key, label, countKey]) => (
+      {FILTERS.flatMap((row) => (row[0] === 'waiting' && counts.mine !== undefined ? [row, MINE] : [row])).map(([key, label, countKey]) => (
         <button key={key} type="button" className="chip" aria-pressed={filter === key} onClick={() => pickFilter(key)}>
           <span>{label}</span>
-          <span className="chip-n">{groupDigits(counts[countKey])}</span>
+          <span className="chip-n">{groupDigits(counts[countKey] ?? 0)}</span>
         </button>
       ))}
     </div>
@@ -685,13 +709,16 @@ export function Support() {
               {items && items.length === 0 && !listError ? <p className="sp-empty">{query ? 'Ничего не нашли' : 'Обращений нет'}</p> : null}
               {items?.map((item) => {
                 const name = itemName(item);
-                const lastAt = item.last_message_at ?? item.ticket.created_at;
+                const queue = item.queue && rules ? rowQueue(item.queue, rules, me.admin.admin_id, now) : null;
+                const waiting = filter === 'waiting' || (filter === 'mine' && !!item.queue?.due_at);
+                const lastAt = (queue && item.queue?.due_at ? item.waiting_since : null) ?? item.last_message_at ?? item.ticket.created_at;
                 const minutes = minutesSince(lastAt);
                 const waitColor =
-                  filter === 'waiting' && minutes !== null ? (minutes >= 120 ? 'var(--bad)' : minutes >= 30 ? 'var(--warn)' : 'var(--muted)') : 'var(--muted)';
-                const time = filter === 'waiting' && minutes !== null ? spanText(minutes) : shortWhen(lastAt);
+                  queue?.color ??
+                  (filter === 'waiting' && minutes !== null ? (minutes >= 120 ? 'var(--bad)' : minutes >= 30 ? 'var(--warn)' : 'var(--muted)') : 'var(--muted)');
+                const time = waiting && minutes !== null ? spanText(minutes) : shortWhen(lastAt);
                 const since =
-                  filter === 'waiting' && item.waiting_since && item.waiting_since !== item.last_message_at
+                  waiting && item.waiting_since && item.waiting_since !== item.last_message_at
                     ? `Ждёт ответа с ${dateLong(item.waiting_since)}, ${timeHM(item.waiting_since)}`
                     : undefined;
                 const preview = item.preview ? `${item.last_author === 'support' ? 'Вы: ' : item.last_author === 'ai' ? 'ИИ: ' : ''}${item.preview}` : '';
@@ -702,15 +729,23 @@ export function Support() {
                     <span className="sp-item-main">
                       <span className="sp-item-top">
                         <strong className="sp-ell">{name}</strong>
-                        <span className="sp-time num" style={{ color: waitColor }} title={since}>
+                        <span className="sp-time num" style={{ color: waitColor }} title={queue?.title ?? since}>
                           {time}
                         </span>
                       </span>
                       <span className="sp-subj-row">
                         <span className="sp-ell sp-subj">{item.ticket.subject ?? 'Без темы'}</span>
                         {mark ? <span className="sp-ai">{mark}</span> : null}
+                        {queue?.late ? <span className="sp-mark late">просрочено</span> : null}
                       </span>
-                      <span className="sp-ell sp-prev">{preview}</span>
+                      {queue?.who ? (
+                        <span className="sp-prev-row">
+                          <span className="sp-ell sp-prev">{preview}</span>
+                          <span className="sp-mark">{queue.who}</span>
+                        </span>
+                      ) : (
+                        <span className="sp-ell sp-prev">{preview}</span>
+                      )}
                     </span>
                     {item.unread ? (
                       <span className="sp-dot" aria-hidden="true">
@@ -819,6 +854,18 @@ export function Support() {
                     </div>
                   </div>
                 ) : null}
+                {thread.queue ? (
+                  <QueueStrip
+                    key={thread.ticket.id}
+                    ticket={thread.ticket.id}
+                    open={thread.ticket.status === 'open'}
+                    createdAt={thread.ticket.created_at}
+                    queue={thread.queue}
+                    me={me.admin.admin_id}
+                    canClaim={can('support')}
+                    onChanged={queueChanged}
+                  />
+                ) : null}
                 <div className="sp-feed" ref={feedRef}>
                   {thread.messages.map((m, index) => {
                     const prev = thread.messages[index - 1];
@@ -870,36 +917,47 @@ export function Support() {
                   <label className="sr-only" htmlFor="sp-reply">
                     Ответ клиенту
                   </label>
-                  <textarea
-                    ref={replyRef}
-                    id="sp-reply"
-                    className="sp-field"
-                    rows={3}
-                    value={reply}
-                    maxLength={4000}
-                    onChange={(e) => setReply(e.target.value)}
-                    placeholder={
-                      thread.ticket.channel === 'bot'
-                        ? 'Ответ уйдёт клиенту в Telegram'
-                        : thread.ticket.channel === 'miniapp'
-                          ? 'Ответ появится в мини-приложении и придёт клиенту в Telegram'
-                          : me.menu.some((m) => m.module === 'mail')
-                            ? 'Ответ уйдёт клиенту в кабинет и на почту'
-                            : 'Ответ появится у клиента в кабинете'
-                    }
-                    disabled={sending}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                        void send();
+                  <SlashWrap on={thread.queue !== undefined} menu={slash.menu}>
+                    <textarea
+                      ref={replyRef}
+                      id="sp-reply"
+                      className="sp-field"
+                      rows={3}
+                      value={reply}
+                      maxLength={4000}
+                      onChange={(e) => {
+                        setReply(e.target.value);
+                        slash.track(e.target);
+                      }}
+                      onSelect={(e) => slash.track(e.currentTarget)}
+                      onBlur={slash.close}
+                      {...slash.aria}
+                      placeholder={
+                        thread.ticket.channel === 'bot'
+                          ? 'Ответ уйдёт клиенту в Telegram'
+                          : thread.ticket.channel === 'miniapp'
+                            ? 'Ответ появится в мини-приложении и придёт клиенту в Telegram'
+                            : me.menu.some((m) => m.module === 'mail')
+                              ? 'Ответ уйдёт клиенту в кабинет и на почту'
+                              : 'Ответ появится у клиента в кабинете'
                       }
-                    }}
-                    onPaste={(e) => {
-                      if (files.enabled && e.clipboardData.files.length) {
-                        e.preventDefault();
-                        files.add(e.clipboardData.files);
-                      }
-                    }}
-                  />
+                      disabled={sending}
+                      onKeyDown={(e) => {
+                        if (slash.keyDown(e)) {
+                          return;
+                        }
+                        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                          void send();
+                        }
+                      }}
+                      onPaste={(e) => {
+                        if (files.enabled && e.clipboardData.files.length) {
+                          e.preventDefault();
+                          files.add(e.clipboardData.files);
+                        }
+                      }}
+                    />
+                  </SlashWrap>
                   <DraftList files={files} prefix="sp" disabled={sending} />
                   {sendError ? (
                     <p className="err" role="alert">
@@ -929,7 +987,14 @@ export function Support() {
         ) : null}
 
         {showThread && thread ? (
-          <ClientAside key={thread.ticket.client_id} clientId={thread.ticket.client_id} open={asideOpen} onHide={() => setAsideOpen(false)} onPerson={setPerson} />
+          <ClientAside
+            key={thread.ticket.client_id}
+            clientId={thread.ticket.client_id}
+            open={asideOpen}
+            more={thread.queue !== undefined}
+            onHide={() => setAsideOpen(false)}
+            onPerson={setPerson}
+          />
         ) : !single ? (
           <aside className="sp-sec sp-aside" aria-label="Клиент" />
         ) : null}
@@ -1101,7 +1166,19 @@ type Ask = '' | 'reset' | 'devices' | 'link';
 
 type Person = { id: number; name: string; handle: string };
 
-function ClientAside({ clientId, open, onHide, onPerson }: { clientId: number; open: boolean; onHide: () => void; onPerson: (person: Person) => void }) {
+function ClientAside({
+  clientId,
+  open,
+  more,
+  onHide,
+  onPerson,
+}: {
+  clientId: number;
+  open: boolean;
+  more: boolean;
+  onHide: () => void;
+  onPerson: (person: Person) => void;
+}) {
   const { can } = useSession();
   const writable = can('clients_write');
   const [card, setCard] = useState<ClientCard | null>(null);
@@ -1110,6 +1187,7 @@ function ClientAside({ clientId, open, onHide, onPerson }: { clientId: number; o
   const [ask, setAsk] = useState<Ask>('');
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [extending, setExtending] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -1335,6 +1413,11 @@ function ClientAside({ clientId, open, onHide, onPerson }: { clientId: number; o
               <button type="button" className="sp-wide hov" onClick={() => void act('extend', { days: 3 }, 'Добавлено 3 дня')} disabled={busy}>
                 Добавить 3 дня
               </button>
+              {more ? (
+                <button type="button" className="sp-wide hov" onClick={() => setExtending(true)} disabled={busy}>
+                  Добавить другой срок
+                </button>
+              ) : null}
               {live.remna ? (
                 <>
                   <button type="button" className="sp-wide hov" aria-expanded={ask === 'devices'} onClick={() => setAsk(ask === 'devices' ? '' : 'devices')} disabled={busy}>
@@ -1372,6 +1455,12 @@ function ClientAside({ clientId, open, onHide, onPerson }: { clientId: number; o
         Открыть карточку клиента
         <Icon name="chevron-right" size={16} stroke={2} />
       </Link>
+      {extending && live
+        ? createPortal(
+            <ExtendDialog until={mirror?.expire_at ?? null} onExtend={(n) => act('extend', { days: n }, `Добавлено ${days(n)}`)} onClose={() => setExtending(false)} />,
+            document.body,
+          )
+        : null}
     </aside>
   );
 }

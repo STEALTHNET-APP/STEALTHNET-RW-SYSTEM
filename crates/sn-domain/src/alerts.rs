@@ -28,10 +28,11 @@ pub enum AlertKind {
     Proxy,
     Captcha,
     Domains,
+    SupportLate,
 }
 
 impl AlertKind {
-    pub const ALL: [AlertKind; 18] = [
+    pub const ALL: [AlertKind; 19] = [
         AlertKind::Support,
         AlertKind::Orders,
         AlertKind::Stars,
@@ -50,14 +51,21 @@ impl AlertKind {
         AlertKind::Proxy,
         AlertKind::Captcha,
         AlertKind::Domains,
+        AlertKind::SupportLate,
     ];
 
     pub const fn stored_apart(self) -> bool {
-        matches!(self, AlertKind::Trials | AlertKind::Domains)
+        matches!(
+            self,
+            AlertKind::Trials | AlertKind::Domains | AlertKind::SupportLate
+        )
     }
 
     pub const fn on_by_default(self) -> bool {
-        !matches!(self, AlertKind::Trials | AlertKind::Domains)
+        !matches!(
+            self,
+            AlertKind::Trials | AlertKind::Domains | AlertKind::SupportLate
+        )
     }
 
     pub fn parse(raw: &str) -> Option<AlertKind> {
@@ -84,6 +92,7 @@ impl AlertKind {
             AlertKind::Proxy => "proxy",
             AlertKind::Captcha => "captcha",
             AlertKind::Domains => "domains",
+            AlertKind::SupportLate => "support_late",
         }
     }
 
@@ -107,6 +116,7 @@ impl AlertKind {
             AlertKind::Proxy => "Исходящий прокси: сбои и восстановление",
             AlertKind::Captcha => "Капча антибота: сбои",
             AlertKind::Domains => "Домены и сертификаты: сроки и ошибки",
+            AlertKind::SupportLate => "Обращения без ответа дольше срока",
         }
     }
 
@@ -130,6 +140,7 @@ impl AlertKind {
             AlertKind::Proxy => "Прокси",
             AlertKind::Captcha => "Капча",
             AlertKind::Domains => "Домены",
+            AlertKind::SupportLate => "Просроченные обращения",
         }
     }
 
@@ -153,6 +164,7 @@ impl AlertKind {
             AlertKind::Proxy => &["✈", "🛃"],
             AlertKind::Captcha => &["✅"],
             AlertKind::Domains => &["🗓", "📝"],
+            AlertKind::SupportLate => &["⏰", "‼"],
         }
     }
 }
@@ -554,15 +566,63 @@ mod tests {
         let saved = serde_json::to_value(&config).unwrap();
         let before: ConfigBefore = serde_json::from_value(saved).unwrap();
         assert_eq!(before.chat_id, Some(-100_500));
-        assert_eq!(
-            before.routes.len(),
-            AlertKind::ALL.iter().filter(|k| !k.stored_apart()).count()
-        );
+        let shared = AlertKind::ALL
+            .iter()
+            .filter(|kind| !kind.stored_apart())
+            .count();
+        assert_eq!(before.routes.len(), shared);
+        assert_eq!(shared, AlertKind::ALL.len() - 3);
         assert_eq!(
             before.routes[&KindBefore::Sales].topic.as_deref(),
             Some("Тема sales")
         );
-        assert!(config.apart_value().unwrap().get("trials").is_some());
+        let apart = config.apart_value().unwrap();
+        assert!(apart.get("trials").is_some());
+        assert!(apart.get("support_late").is_some());
+    }
+
+    #[test]
+    fn просрочка_поддержки_выключена_по_умолчанию_и_хранится_отдельно() {
+        let mut config = AlertsConfig {
+            forum: true,
+            ..AlertsConfig::default()
+        };
+        assert!(!config.route(AlertKind::SupportLate).on);
+        assert_eq!(
+            config.topic_for(AlertKind::SupportLate).as_deref(),
+            Some("Просроченные обращения")
+        );
+        assert_eq!(
+            AlertKind::parse("support_late"),
+            Some(AlertKind::SupportLate)
+        );
+        config.set_route(
+            AlertKind::SupportLate,
+            AlertRoute {
+                on: true,
+                topic: Some("Поддержка".into()),
+            },
+        );
+        let saved = serde_json::to_value(&config).unwrap();
+        assert!(saved["routes"].get("support_late").is_none(), "{saved}");
+        let apart = config.apart_value().unwrap();
+        assert_eq!(apart["support_late"]["on"], true);
+        let mut back: AlertsConfig = serde_json::from_value(saved).unwrap();
+        back.read_apart(Some(apart));
+        assert!(back.route(AlertKind::SupportLate).on);
+        assert_eq!(
+            config.topic_kind("Поддержка", &AlertKind::ALL),
+            Some(AlertKind::Support)
+        );
+        let plain = AlertsConfig {
+            forum: true,
+            ..AlertsConfig::default()
+        };
+        let renamed = with_topics(&[(AlertKind::Support, Some("Обращения"))]);
+        assert_eq!(
+            plain.topic_renames(&renamed),
+            vec![("Поддержка".to_string(), "Обращения".to_string())]
+        );
     }
 
     #[test]

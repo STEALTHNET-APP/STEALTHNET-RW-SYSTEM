@@ -1,10 +1,12 @@
 mod auto_close;
 mod files;
 pub mod live;
+mod queue;
 pub mod replies;
 
 pub use auto_close::{AUTO_CLOSED_AUDIT, AutoClosed};
 pub use files::{FileDownload, FileLink};
+pub use queue::{QueueList, Scope, ThreadQueue};
 
 use crate::Actor;
 use crate::error::{ServiceError, ServiceResult};
@@ -80,6 +82,8 @@ pub struct TicketThread {
     pub messages: Vec<TicketMessage>,
     pub admins: Vec<AdminName>,
     pub ai: Option<TicketAi>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queue: Option<ThreadQueue>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -426,11 +430,20 @@ impl<'a> SupportOps<'a> {
             } else {
                 Vec::new()
             };
+        let queue = if matches!(actor, Actor::Admin(_)) && self.queue_on() {
+            Some(
+                self.thread_queue(&mut conn, &ticket, &messages, ai.as_ref())
+                    .await?,
+            )
+        } else {
+            None
+        };
         Ok(TicketThread {
             ticket,
             messages,
             admins,
             ai,
+            queue,
         })
     }
 

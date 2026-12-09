@@ -27,6 +27,7 @@ pub enum ModuleId {
     Reach,
     Webhooks,
     Domains,
+    SupportQueue,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -134,7 +135,7 @@ const fn or_with(mut module: ModuleInfo, also: Permission) -> ModuleInfo {
     module
 }
 
-pub static CATALOG: [ModuleInfo; 20] = [
+pub static CATALOG: [ModuleInfo; 21] = [
     with_menu(
         info(
             ModuleId::Promo,
@@ -343,10 +344,18 @@ pub static CATALOG: [ModuleInfo; 20] = [
         "Инфраструктура · уведомления",
         false,
     ),
+    info(
+        ModuleId::SupportQueue,
+        ModuleGroup::Support,
+        "Очередь и SLA",
+        "Срок ответа клиенту и просрочка в списке обращений, «Взять себе» и «Перехватить», кто сейчас смотрит обращение, заготовки по «/» и продление на свой срок рядом с перепиской",
+        "Поддержка · уведомления",
+        false,
+    ),
 ];
 
 impl ModuleId {
-    pub const ALL: [ModuleId; 20] = [
+    pub const ALL: [ModuleId; 21] = [
         ModuleId::Promo,
         ModuleId::Gifts,
         ModuleId::Options,
@@ -367,6 +376,7 @@ impl ModuleId {
         ModuleId::Reach,
         ModuleId::Webhooks,
         ModuleId::Domains,
+        ModuleId::SupportQueue,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -391,6 +401,7 @@ impl ModuleId {
             ModuleId::Reach => "reach",
             ModuleId::Webhooks => "webhooks",
             ModuleId::Domains => "domains",
+            ModuleId::SupportQueue => "support_queue",
         }
     }
 

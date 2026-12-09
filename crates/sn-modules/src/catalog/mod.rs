@@ -16,6 +16,7 @@ pub mod reach;
 pub mod referral;
 pub mod roulette;
 pub mod start_param;
+pub mod support_queue;
 pub mod ticket_files;
 pub mod utm;
 pub mod web;
@@ -53,6 +54,7 @@ pub fn all() -> Vec<Arc<dyn Module>> {
         Arc::new(reach::ReachModule),
         Arc::new(webhooks::WebhooksModule),
         Arc::new(domains::DomainsModule),
+        Arc::new(support_queue::SupportQueueModule::default()),
     ]
 }
 
@@ -132,7 +134,8 @@ mod tests {
                 ModuleId::TicketFiles,
                 ModuleId::Reach,
                 ModuleId::Webhooks,
-                ModuleId::Domains
+                ModuleId::Domains,
+                ModuleId::SupportQueue
             ]
         );
         let registry = ModuleRegistry::new(modules).unwrap();
