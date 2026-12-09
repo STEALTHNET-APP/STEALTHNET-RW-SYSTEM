@@ -592,6 +592,10 @@ impl RemnawaveApi for RemnawaveClient {
         self.get(&format!("/api/hwid/devices/{id}")).await
     }
 
+    async fn create_user_device(&self, request: &CreateDeviceRequest) -> RemnaResult<HwidDevices> {
+        self.post("/api/hwid/devices", request).await
+    }
+
     async fn delete_user_device(&self, id: RemnaUserId, hwid: &str) -> RemnaResult<HwidDevices> {
         self.post(
             "/api/hwid/devices/delete",
@@ -982,6 +986,55 @@ mod tests {
         let mut config = RemnaConfig::new(server.uri(), "token-123");
         config.cookie = Some("guard:secret".into());
         RemnawaveClient::new(config).unwrap()
+    }
+
+    #[tokio::test]
+    async fn устройство_добавляется_по_контракту_панели() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/hwid/devices"))
+            .and(wiremock::matchers::body_json(serde_json::json!({
+                "hwid": "a1b2c3d4e5f60718",
+                "userId": 42,
+                "platform": "android",
+                "deviceModel": "Pixel 9"
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"response": {
+                    "total": 1,
+                    "devices": [{
+                        "hwid": "a1b2c3d4e5f60718", "userId": 42, "platform": "android",
+                        "osVersion": null, "deviceModel": "Pixel 9", "userAgent": null,
+                        "requestIp": null, "createdAt": "2026-12-09T10:00:00.000Z",
+                        "updatedAt": "2026-12-09T10:00:00.000Z"
+                    }]
+                }}),
+            ))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/hwid/devices"))
+            .respond_with(ResponseTemplate::new(400).set_body_json(serde_json::json!({
+                "message": "User hwid device limit reached", "errorCode": "A099"
+            })))
+            .mount(&server)
+            .await;
+        let request = CreateDeviceRequest {
+            hwid: "a1b2c3d4e5f60718".into(),
+            user_id: RemnaUserId(42),
+            platform: Some("android".into()),
+            os_version: None,
+            device_model: Some("Pixel 9".into()),
+            user_agent: None,
+        };
+        let client = client(&server);
+        let listed = client.create_user_device(&request).await.unwrap();
+        assert_eq!(listed.total, 1);
+        assert_eq!(listed.devices[0].device_model.as_deref(), Some("Pixel 9"));
+        let refused = client.create_user_device(&request).await.unwrap_err();
+        assert_eq!(refused.code(), Some(crate::error::DEVICE_LIMIT_REACHED));
+        assert!(!refused.outcome_unknown());
     }
 
     #[test]

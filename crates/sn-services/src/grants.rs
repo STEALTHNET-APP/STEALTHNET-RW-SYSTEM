@@ -21,6 +21,7 @@ use sn_store::{Db, LockSpace, StoreError, Tx};
 mod tests;
 
 pub const GRANT_AUDIT: &str = "subscription.module_grant";
+pub const ACCOUNT_REQUIRED: &str = "grant.account_required";
 
 struct Decision {
     snapshot: TariffSnapshot,
@@ -48,6 +49,9 @@ fn refusal(code: &'static str, message: &str) -> GrantRefusal {
             "This subscription can't move to the gift plan: you already have a subscription in that category. Add the gift to it instead."
         }
         "grant.choose" => "Choose which subscription to add the gift to.",
+        ACCOUNT_REQUIRED => {
+            "This subscription is for several devices. Create an account with your email first."
+        }
         _ => message,
     };
     GrantRefusal::new(code, sn_domain::lang::pick(message, english))
@@ -190,6 +194,12 @@ async fn decide(
         Ok(snapshot) => snapshot,
         Err(refused) => return Ok(Err(refused)),
     };
+    if snapshot.devices_included != 1 && db.app_devices().is_guest(grant.client_id).await? {
+        return Ok(Err(refusal(
+            ACCOUNT_REQUIRED,
+            "Эта подписка на несколько устройств. Сначала создайте личный кабинет по почте.",
+        )));
+    }
     let custom = matches!(grant.spec, GrantSpec::Custom { .. });
     let now = services.now();
     let multi = services.settings().multi_subscriptions;

@@ -8,9 +8,9 @@ use std::sync::Mutex as StdMutex;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 
-pub(super) type Letters = Arc<StdMutex<Vec<String>>>;
+pub(crate) type Letters = Arc<StdMutex<Vec<String>>>;
 
-pub(super) async fn fake_smtp() -> (u16, Letters) {
+pub(crate) async fn fake_smtp() -> (u16, Letters) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let letters: Letters = Arc::new(StdMutex::new(Vec::new()));
@@ -87,7 +87,7 @@ fn quoted_printable(body: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-pub(super) fn readable(letter: &str) -> String {
+pub(crate) fn readable(letter: &str) -> String {
     let (head, body) = letter.split_once("\n\n").unwrap_or((letter, ""));
     let lower = head.to_ascii_lowercase();
     if lower.contains("multipart/")
@@ -116,7 +116,7 @@ pub(super) fn readable(letter: &str) -> String {
     }
 }
 
-pub(super) fn code_in(text: &str) -> String {
+pub(crate) fn code_in(text: &str) -> String {
     text.split(|c: char| !c.is_ascii_digit())
         .find(|part| part.len() == crate::login::EMAIL_CODE_DIGITS)
         .unwrap()
@@ -127,7 +127,7 @@ async fn configure(services: &Services, admin: AdminId, port: u16) {
     configure_with(services, admin, port, serde_json::json!({})).await;
 }
 
-pub(super) async fn configure_with(
+pub(crate) async fn configure_with(
     services: &Services,
     admin: AdminId,
     port: u16,
@@ -275,7 +275,7 @@ async fn письмо_через_resend_уходит_с_ключом_и_ошиб
     env.db.cleanup().await;
 }
 
-pub(super) async fn fake_smtp_rejecting(refused: &'static str) -> (u16, Letters) {
+pub(crate) async fn fake_smtp_rejecting(refused: &'static str) -> (u16, Letters) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let letters: Letters = Arc::new(StdMutex::new(Vec::new()));

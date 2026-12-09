@@ -227,6 +227,22 @@ pub struct FulfillmentPlan {
     pub lapse: Option<Lapse>,
 }
 
+impl FulfillmentPlan {
+    pub fn prolonged(mut self, by: Duration) -> Self {
+        if by <= Duration::zero() {
+            return self;
+        }
+        self.target.expire_at = whole_seconds(self.target.expire_at + by);
+        self.period_days = days_between(self.period_started_at, self.target.expire_at);
+        self
+    }
+}
+
+fn days_between(from: DateTime<Utc>, until: DateTime<Utc>) -> u32 {
+    let days = ((until - from).num_seconds().max(0) + 86_399) / 86_400;
+    u32::try_from(days).unwrap_or(u32::MAX)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlannedDevices {
     pub extra: u32,
@@ -462,7 +478,7 @@ pub fn plan(input: &PlanInput<'_>) -> Result<FulfillmentPlan, DomainError> {
         SubscriptionStatus::Limited => traffic_left,
         SubscriptionStatus::Active | SubscriptionStatus::Disabled => false,
     };
-    let period_days = ((expire_at - input.paid_at).num_seconds().max(0) + 86_399) / 86_400;
+    let period_days = days_between(input.paid_at, expire_at);
 
     Ok(FulfillmentPlan {
         kind: input.kind,
@@ -481,7 +497,7 @@ pub fn plan(input: &PlanInput<'_>) -> Result<FulfillmentPlan, DomainError> {
         reset_traffic,
         activate,
         period_started_at: input.paid_at,
-        period_days: period_days as u32,
+        period_days,
         base_expire_at: Some(current.expire_at),
         device_hold,
         extra_traffic_bytes,
@@ -598,6 +614,27 @@ mod tests {
         assert_eq!(p.target.squads.len(), 3);
         assert!(!p.reset_traffic);
         assert!(!p.activate);
+    }
+
+    #[test]
+    fn остаток_пробного_периода_добавляется_к_сроку() {
+        let tariff = standard();
+        let snapshot = tariff.snapshot(tariff.period(PeriodId(11)).unwrap());
+        let state = current(
+            SubscriptionStatus::Active,
+            Utc.with_ymd_and_hms(2026, 11, 19, 0, 0, 0).unwrap(),
+        );
+        let p = renewal(&snapshot, &state);
+        let (until, days) = (p.target.expire_at, p.period_days);
+        assert_eq!(p.clone().prolonged(Duration::zero()), p);
+        assert_eq!(p.clone().prolonged(Duration::hours(-5)), p);
+        let longer = p.clone().prolonged(Duration::hours(50));
+        assert_eq!(longer.target.expire_at, until + Duration::hours(50));
+        assert_eq!(longer.period_started_at, p.period_started_at);
+        let term = longer.target.expire_at - longer.period_started_at;
+        assert!(Duration::days(i64::from(longer.period_days)) >= term);
+        assert!(longer.period_days > days);
+        assert_eq!(longer.target.hwid_device_limit, p.target.hwid_device_limit);
     }
 
     #[test]

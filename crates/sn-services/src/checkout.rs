@@ -946,6 +946,7 @@ pub fn antibot_refusal(outcome: antibot::Confirmation) -> ServiceError {
 }
 
 pub(crate) const TRIAL_NAME: &str = "Пробный период";
+pub(crate) const ORDER_PLACEHOLDER: &str = "{order_id}";
 
 pub(crate) fn sale_snapshot(
     services: &Services,
@@ -1086,6 +1087,8 @@ impl<'a> Checkout<'a> {
             return Err(ServiceError::Forbidden);
         }
         let tariff = conn.tariffs().get(cart.tariff_id).await?;
+        let devices = tariff.devices.included.saturating_add(cart.extra_devices);
+        crate::app_api::guest_may(&mut conn, client_id, devices == 1).await?;
         let multi = self.services.settings().multi_subscriptions;
         let full = category_full(&mut conn, multi, client_id, tariff.category_id).await?;
         let current = match cart.subscription_id {
@@ -1345,14 +1348,15 @@ impl<'a> Checkout<'a> {
             }
             _ => None,
         };
+        let now = self.services.now();
         let expire_preview = lapsed_expire_at(
             prepared.kind,
             prepared.current.as_ref().and_then(|s| s.mirror.expire_at),
-            self.services.now(),
+            now,
             prepared.quote.days,
             None,
             lapse,
-        );
+        ) + self.app_trial_rest(prepared.current.as_ref(), now).await?;
         let current = prepared.current.as_ref().map(|s| CurrentSubscription {
             subscription_id: s.id,
             tariff: prepared.current_tariff.as_ref().map(|t| t.name.clone()),
@@ -1366,6 +1370,29 @@ impl<'a> Checkout<'a> {
             methods: prepared.methods,
             current,
             promotion: prepared.promotion,
+        })
+    }
+
+    async fn app_trial_rest(
+        &self,
+        current: Option<&Subscription>,
+        now: DateTime<Utc>,
+    ) -> ServiceResult<Duration> {
+        let Some((trial, expire_at)) = current
+            .filter(|s| s.kind == SubscriptionKind::Trial)
+            .and_then(|s| s.mirror.expire_at.filter(|at| *at > now).map(|at| (s, at)))
+        else {
+            return Ok(Duration::zero());
+        };
+        let mut conn = self.services.store().conn().await?;
+        let from_app = conn
+            .app_devices()
+            .trial_subscription(trial.client_id, trial.id)
+            .await?;
+        Ok(if from_app {
+            expire_at - now
+        } else {
+            Duration::zero()
         })
     }
 
@@ -1860,6 +1887,9 @@ impl<'a> Checkout<'a> {
             if client.is_blocked() {
                 return Err(ServiceError::Forbidden);
             }
+            let traffic = item.module == ModuleId::Options
+                && item.kind == sn_modules::catalog::options::ITEM_TRAFFIC;
+            crate::app_api::guest_may(&mut conn, client_id, traffic).await?;
             if let Some(id) = item.subscription_id {
                 let subscription = conn.subscriptions().get(id).await?;
                 if subscription.client_id != client_id {
@@ -2132,6 +2162,13 @@ impl<'a> Checkout<'a> {
                 .await?;
         }
         let client_ref = client_ref(&mut tx, client).await?;
+        let save_payment_method = provider.supports_recurring()
+            && settings.autorenew.use_saved_card
+            && matches!(
+                created.kind,
+                OrderKind::New | OrderKind::Renewal | OrderKind::Change
+            )
+            && !tx.app_devices().is_guest(client.id).await?;
         tx.commit().await?;
         let plan = match (&order.intent, method.as_deref()) {
             (
@@ -2157,18 +2194,15 @@ impl<'a> Checkout<'a> {
             amount,
             description,
             client: client_ref,
-            return_url: return_url.filter(|u| trusted_return_url(u, public_url.as_deref())),
+            return_url: return_url
+                .map(|url| url.replace(ORDER_PLACEHOLDER, &created.public_id.to_string()))
+                .filter(|u| trusted_return_url(u, public_url.as_deref())),
             webhook_url: public_url
                 .as_deref()
                 .map(|base| format!("{base}/api/webhooks/pay/{}", provider.id()))
                 .unwrap_or_default(),
             expires_in: ttl,
-            save_payment_method: provider.supports_recurring()
-                && settings.autorenew.use_saved_card
-                && matches!(
-                    created.kind,
-                    OrderKind::New | OrderKind::Renewal | OrderKind::Change
-                ),
+            save_payment_method,
             method,
         };
         let mut config = self.services.payments().config(provider.id());

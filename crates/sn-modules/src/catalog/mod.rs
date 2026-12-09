@@ -2,6 +2,7 @@ pub mod ai;
 pub mod alert_channels;
 pub mod analytics;
 pub mod antibot;
+pub mod app_api;
 pub mod automations;
 pub mod broadcast;
 pub mod contests;
@@ -61,6 +62,7 @@ pub fn all() -> Vec<Arc<dyn Module>> {
         Arc::new(automations::AutomationsModule),
         Arc::new(alert_channels::AlertChannelsModule),
         Arc::new(server_finance::ServerFinanceModule),
+        Arc::new(app_api::AppApiModule),
     ]
 }
 
@@ -144,7 +146,8 @@ mod tests {
                 ModuleId::SupportQueue,
                 ModuleId::Automations,
                 ModuleId::AlertChannels,
-                ModuleId::ServerFinance
+                ModuleId::ServerFinance,
+                ModuleId::AppApi
             ]
         );
         let registry = ModuleRegistry::new(modules).unwrap();

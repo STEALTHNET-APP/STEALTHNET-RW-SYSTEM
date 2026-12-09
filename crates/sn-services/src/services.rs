@@ -130,6 +130,7 @@ struct Inner {
     server_clock: Arc<ServerClock>,
     support_live: crate::support::live::SupportLive,
     own_site: crate::own_site::SiteCache,
+    trial_gate: crate::app_api::TrialGate,
 }
 
 #[derive(Clone)]
@@ -199,6 +200,7 @@ impl Services {
                 server_clock,
                 support_live: crate::support::live::SupportLive::default(),
                 own_site: crate::own_site::SiteCache::default(),
+                trial_gate: crate::app_api::TrialGate::default(),
             }),
         }
     }
@@ -669,6 +671,10 @@ impl Services {
         crate::api_keys::ApiKeysOps::new(self)
     }
 
+    pub fn app_api(&self) -> crate::app_api::AppApi<'_> {
+        crate::app_api::AppApi::new(self)
+    }
+
     pub fn admin_link(&self) -> crate::admin_link::AdminLinkOps<'_> {
         crate::admin_link::AdminLinkOps::new(self)
     }
@@ -839,6 +845,10 @@ impl Services {
 
     pub fn own_site(&self) -> crate::own_site::OwnSiteOps<'_> {
         crate::own_site::OwnSiteOps::new(self)
+    }
+
+    pub(crate) fn trial_gate(&self) -> &crate::app_api::TrialGate {
+        &self.inner.trial_gate
     }
 
     pub(crate) fn own_site_cache(&self) -> &crate::own_site::SiteCache {

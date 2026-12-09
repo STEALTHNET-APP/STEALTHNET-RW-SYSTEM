@@ -1,5 +1,7 @@
 pub mod admin;
 pub mod client;
+mod client_app;
+mod client_app_page;
 mod client_channel;
 pub mod client_code;
 mod client_email;
@@ -73,13 +75,14 @@ pub fn request_span(request: &Request<Body>) -> tracing::Span {
     )
 }
 
-const SECRET_PATHS: [&str; 6] = [
+const SECRET_PATHS: [&str; 7] = [
     sn_services::bot_webhook::PATH_PREFIX,
     "/verify/",
     "/api/webhooks/pay/overpay/",
     "/api/public/support-files/",
     "/api/public/m/broadcast/unsubscribe/",
     "/api/public/m/broadcast/resubscribe/",
+    "/api/client/app/account/devices/",
 ];
 
 pub fn shown_path(path: &str) -> std::borrow::Cow<'_, str> {
@@ -179,7 +182,8 @@ pub fn router(state: AppState) -> Router {
                 .merge(client_email::routes())
                 .merge(client_channel::routes())
                 .merge(support_files::client_routes())
-                .merge(support_live::client_routes()),
+                .merge(support_live::client_routes())
+                .nest("/app", client_app::routes(&state)),
         )
         .nest_service("/api/admin/m", admin_modules)
         .nest_service("/api/client/m", client_modules)
@@ -193,6 +197,7 @@ pub fn router(state: AppState) -> Router {
             crate::lang::client_language,
         ))
         .layer(from_fn_with_state(state.clone(), restoring))
+        .layer(axum::middleware::from_fn(client_app::envelope))
         .layer(DefaultBodyLimit::max(state.config.body_limit_bytes))
         .layer(cors(&state.config.cors_origins))
         .layer(SetResponseHeaderLayer::if_not_present(
@@ -245,6 +250,10 @@ mod tests {
                 "/api/public/m/broadcast/resubscribe/0b9d77aa1c2d4e3f",
                 "/api/public/m/broadcast/resubscribe/…",
             ),
+            (
+                "/api/client/app/account/devices/a1b2c3d4e5f60718",
+                "/api/client/app/account/devices/…",
+            ),
             ("/api/webhooks/telegram/abc", "/api/webhooks/telegram/…"),
             ("/m/nodes/AAAAAAAAAAE.c2VjcmV0/api/state", "/m/…"),
         ] {
@@ -253,6 +262,7 @@ mod tests {
         for path in [
             "/api/webhooks/pay/cloudpayments/check",
             "/api/admin/clients/5",
+            "/api/client/app/account/devices",
             "/api/public/m/broadcast/images/k1",
         ] {
             assert_eq!(shown_path(path), path);

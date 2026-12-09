@@ -1,5 +1,6 @@
 mod admins;
 mod api_keys;
+mod app_devices;
 mod audit;
 mod audit_journal;
 mod billing;
@@ -40,6 +41,7 @@ mod webhooks;
 
 pub use admins::*;
 pub use api_keys::*;
+pub use app_devices::*;
 pub use audit::*;
 pub use audit_journal::*;
 pub use billing::*;

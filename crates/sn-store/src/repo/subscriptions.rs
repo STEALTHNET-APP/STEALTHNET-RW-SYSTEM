@@ -708,6 +708,8 @@ impl<'c> SubscriptionsRepo<'c> {
                      AND o.status IN ('pending', 'paid', 'review')) \
                  AND (EXISTS (SELECT 1 FROM client_identities i JOIN trial_claims t \
                          ON t.kind = i.kind AND t.value = i.value WHERE i.client_id = x.client_id) \
+                     OR EXISTS (SELECT 1 FROM app_devices d WHERE d.client_id = x.client_id \
+                         AND d.trial_started_at IS NOT NULL) \
                      OR EXISTS (SELECT 1 FROM subscriptions y WHERE y.client_id = x.client_id AND y.id <> x.id \
                          AND y.ended_at IS NULL AND (y.expire_at IS NULL OR y.expire_at >= $1))) \
                  ORDER BY x.expire_at, x.id LIMIT $3 FOR UPDATE SKIP LOCKED) \

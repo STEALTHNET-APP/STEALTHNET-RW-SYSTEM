@@ -1,0 +1,667 @@
+use super::mini_account::{letter_code, local_smtp, mini_http};
+use super::*;
+use sn_domain::module::ModuleId;
+use sn_domain::settings::TrialSettings;
+use sn_services::settings::ModuleConfigUpdate;
+
+const DEVICE: &str = "a1b2c3d4e5f60718";
+const ROOT: &str = "/api/client/app";
+
+fn squad() -> SquadId {
+    SquadId(Uuid::from_u128(1))
+}
+
+async fn open(h: &Http) {
+    h.remna.set_squads(vec![InternalSquad {
+        uuid: squad().0,
+        name: "Основной".into(),
+        view_position: 0,
+        info: SquadInfo::default(),
+        inbounds: Vec::new(),
+    }]);
+    {
+        let mut conn = h.services().store().conn().await.unwrap();
+        conn.settings()
+            .set_as(
+                keys::TRIAL,
+                &TrialSettings::single(true, 3, vec![squad()], TrafficPolicy::UNLIMITED, 1),
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    h.services()
+        .modules()
+        .set_enabled(h.services().store(), ModuleId::AppApi, true, None)
+        .await
+        .unwrap();
+    h.services().reload().await.unwrap();
+    h.services().set_remna(Some(h.remna.clone()));
+}
+
+struct Reply {
+    status: StatusCode,
+    headers: HeaderMap,
+    text: String,
+}
+
+impl Reply {
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.text).unwrap_or(Value::Null)
+    }
+
+    fn error(&self) -> (u16, String) {
+        let body = self.json();
+        assert_eq!(body["success"], json!(false), "{}", self.text);
+        assert!(
+            !body["message"].as_str().unwrap_or_default().is_empty(),
+            "{}",
+            self.text
+        );
+        (
+            self.status.as_u16(),
+            body["error"].as_str().unwrap_or_default().to_string(),
+        )
+    }
+}
+
+struct Call<'a> {
+    method: Method,
+    path: &'a str,
+    token: Option<&'a str>,
+    headers: &'a [(&'a str, &'a str)],
+    body: Option<String>,
+}
+
+fn call<'a>(method: Method, path: &'a str) -> Call<'a> {
+    Call {
+        method,
+        path,
+        token: None,
+        headers: &[],
+        body: None,
+    }
+}
+
+impl<'a> Call<'a> {
+    fn token(mut self, token: &'a str) -> Self {
+        self.token = Some(token);
+        self
+    }
+
+    fn headers(mut self, headers: &'a [(&'a str, &'a str)]) -> Self {
+        self.headers = headers;
+        self
+    }
+
+    fn body(mut self, body: Value) -> Self {
+        self.body = Some(body.to_string());
+        self
+    }
+
+    fn raw(mut self, body: &str) -> Self {
+        self.body = Some(body.to_string());
+        self
+    }
+
+    async fn send(self, h: &Http) -> Reply {
+        let mut builder = Request::builder()
+            .method(self.method)
+            .uri(format!("{ROOT}{}", self.path));
+        if let Some(token) = self.token {
+            builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        for (name, value) in self.headers {
+            builder = builder.header(*name, *value);
+        }
+        let request = builder
+            .body(self.body.map(Body::from).unwrap_or_default())
+            .unwrap();
+        let response = router(h.state.clone()).oneshot(request).await.unwrap();
+        let status = response.status();
+        let headers = response.headers().clone();
+        let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        Reply {
+            status,
+            headers,
+            text: String::from_utf8(bytes.to_vec()).unwrap(),
+        }
+    }
+}
+
+async fn guest(h: &Http) -> (String, Value) {
+    let reply = call(Method::POST, "/guest/login")
+        .body(json!({ "device_id": DEVICE }))
+        .send(h)
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text);
+    let body = reply.json();
+    (body["auth_token"].as_str().unwrap().to_string(), body)
+}
+
+#[tokio::test]
+async fn выключенный_модуль_не_открывает_методы_приложения() {
+    let Some(h) = http().await else { return };
+    for (method, path) in [
+        (Method::POST, "/guest/login"),
+        (Method::GET, "/status"),
+        (Method::GET, "/plans"),
+        (Method::POST, "/payments/create"),
+        (Method::GET, "/payment-return"),
+        (Method::POST, "/account/login"),
+        (Method::DELETE, "/account/devices/abc"),
+        (Method::POST, "/token/refresh"),
+    ] {
+        let reply = call(method.clone(), path)
+            .body(json!({ "device_id": DEVICE }))
+            .send(&h)
+            .await;
+        assert_eq!(reply.error(), (404, "not_found".into()), "{method} {path}");
+    }
+    let mut conn = h.services().store().conn().await.unwrap();
+    let clients: i64 = sqlx::query_scalar("SELECT count(*) FROM clients")
+        .fetch_one(conn.conn())
+        .await
+        .unwrap();
+    assert_eq!(clients, 0);
+    drop(conn);
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn гость_входит_и_читает_статус() {
+    let Some(h) = http().await else { return };
+    open(&h).await;
+    let reply = call(Method::POST, "/guest/login")
+        .body(json!({
+            "deviceId": DEVICE,
+            "fingerprint": "5f2b5f2b5f2b5f2b",
+            "osVersion": 14,
+            "device_model": "Pixel 8",
+            "appVersion": "1.0.0",
+            "lang": "ru",
+            "unknown": { "a": 1 }
+        }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text);
+    assert!(reply.headers.get(header::SET_COOKIE).is_none());
+    assert_eq!(reply.headers[header::CACHE_CONTROL], "no-store");
+    let body = reply.json();
+    assert_eq!(body["success"], json!(true));
+    assert_eq!(body["user_type"], "guest");
+    assert_eq!(body["email"], Value::Null);
+    assert_eq!(body["pending_email"], Value::Null);
+    assert_eq!(body["device_bound"], json!(true));
+    assert_eq!(body["is_new"], json!(true));
+    assert_eq!(body["token_type"], "Bearer");
+    assert_eq!(body["subscription"]["status"], "trial");
+    assert_eq!(body["subscription"]["trial_duration_hours"], 72);
+    assert_eq!(body["subscription"]["trial_denied_reason"], Value::Null);
+    assert_eq!(body["subscription"]["device_limit"], 1);
+    assert_eq!(body["subscription"]["tariff"], Value::Null);
+    assert_eq!(body["vpn_profile"]["status"], "active");
+    assert_eq!(
+        body["vpn_profile"]["config"],
+        body["vpn_profile"]["subscription_url"]
+    );
+    for at in [
+        &body["server_time"],
+        &body["token_expires_at"],
+        &body["subscription"]["expires_at"],
+        &body["subscription"]["trial_ends_at"],
+    ] {
+        let at = at.as_str().unwrap();
+        assert!(at.ends_with('Z') && at.len() == 24, "{at}");
+    }
+    let token = body["auth_token"].as_str().unwrap().to_string();
+    let devices = h.remna.devices(h.remna.users()[0].id);
+    assert_eq!(devices[0].hwid, DEVICE);
+    assert_eq!(devices[0].platform.as_deref(), Some("android"));
+    assert_eq!(devices[0].os_version.as_deref(), Some("14"));
+
+    let again = call(Method::POST, "/guest/login")
+        .body(json!({ "device_id": DEVICE }))
+        .send(&h)
+        .await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.text);
+    assert_eq!(again.json()["is_new"], json!(false));
+    assert_eq!(again.json()["user_id"], body["user_id"]);
+
+    for path in ["/status", "/subscription/status"] {
+        let reply = call(Method::GET, path).token(&token).send(&h).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+        let seen = reply.json();
+        assert_eq!(seen["user_id"], body["user_id"]);
+        assert_eq!(seen["subscription"], body["subscription"]);
+        assert_eq!(seen["vpn_profile"], body["vpn_profile"]);
+        assert_eq!(seen["auth_token"], Value::Null);
+    }
+    let reply = call(Method::GET, "/account/devices")
+        .token(&token)
+        .headers(&[("x-device-id", DEVICE)])
+        .send(&h)
+        .await;
+    let list = reply.json();
+    assert_eq!(list["manageable"], json!(false), "{}", reply.text);
+    assert_eq!(
+        (list["limit"].clone(), list["used"].clone()),
+        (json!(1), json!(1))
+    );
+    assert_eq!(list["devices"][0]["hwid"], DEVICE);
+    assert_eq!(list["devices"][0]["is_current"], json!(true));
+    let reply = call(Method::POST, "/token/refresh")
+        .token(&token)
+        .send(&h)
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    let fresh = reply.json()["auth_token"].as_str().unwrap().to_string();
+    assert_ne!(fresh, token);
+    assert_eq!(
+        call(Method::GET, "/status")
+            .token(&fresh)
+            .send(&h)
+            .await
+            .status,
+        StatusCode::OK
+    );
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn ошибки_приходят_в_одном_виде() {
+    let Some(h) = http().await else { return };
+    open(&h).await;
+    let (token, _) = guest(&h).await;
+    let login = "/guest/login";
+    for (reply, expected) in [
+        (call(Method::POST, login).raw("{"), (400, "invalid_request")),
+        (call(Method::POST, login).raw(""), (400, "invalid_request")),
+        (
+            call(Method::POST, login).body(json!({ "device_id": ["x"] })),
+            (400, "invalid_request"),
+        ),
+        (
+            call(Method::POST, login).body(json!({})),
+            (400, "invalid_device_id"),
+        ),
+        (
+            call(Method::POST, login).body(json!({ "device_id": "a.b:c_d1234" })),
+            (400, "invalid_device_id"),
+        ),
+        (call(Method::GET, login), (405, "method_not_allowed")),
+        (call(Method::GET, "/nothing"), (404, "not_found")),
+        (call(Method::GET, "/status"), (401, "unauthorized")),
+        (
+            call(Method::GET, "/status").token("нет"),
+            (401, "unauthorized"),
+        ),
+        (
+            call(Method::GET, "/status").token("wrong"),
+            (401, "token_expired"),
+        ),
+        (
+            call(Method::POST, "/payments/create")
+                .token(&token)
+                .body(json!({})),
+            (400, "invalid_request"),
+        ),
+        (
+            call(Method::POST, "/account/register")
+                .token(&token)
+                .body(json!({})),
+            (400, "invalid_request"),
+        ),
+        (
+            call(Method::POST, "/account/register")
+                .token(&token)
+                .body(json!({ "email": "нет", "password": PASSWORD })),
+            (400, "email_invalid"),
+        ),
+        (
+            call(Method::POST, "/account/register")
+                .token(&token)
+                .body(json!({ "email": "user@example.com", "password": PASSWORD })),
+            (503, "mail_unavailable"),
+        ),
+        (
+            call(Method::POST, "/account/devices")
+                .token(&token)
+                .body(json!({ "device_id": "second-device-1" })),
+            (403, "account_required"),
+        ),
+        (
+            call(Method::DELETE, "/account/devices/a1b2c3d4e5f60718").token(&token),
+            (403, "account_required"),
+        ),
+        (
+            call(
+                Method::GET,
+                "/payments/0f6c2a8e-4c1d-4b8e-9a51-2d3f8b7c6e10",
+            )
+            .token(&token),
+            (404, "not_found"),
+        ),
+        (
+            call(Method::POST, "/account/login").body(json!({ "email": "user@example.com" })),
+            (400, "invalid_request"),
+        ),
+        (
+            call(Method::POST, "/account/2fa").body(json!({ "code": "123456" })),
+            (400, "invalid_request"),
+        ),
+    ] {
+        let path = reply.path.to_string();
+        let reply = reply.send(&h).await;
+        assert_eq!(reply.error(), (expected.0, expected.1.into()), "{path}");
+        assert!(reply.headers.contains_key("x-request-id"), "{path}");
+    }
+    let reply = call(Method::POST, "/payments/create")
+        .token(&token)
+        .body(json!({ "tariff_id": 5 }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.json()["fields"], json!(["price_option_id", "method"]));
+    let english = [("x-sn-lang", "en")];
+    let reply = call(Method::GET, "/status")
+        .headers(&english)
+        .send(&h)
+        .await;
+    assert_eq!(reply.json()["message"], "Войдите в приложение.");
+    let owner = h.owner().await;
+    let (status, _) = h
+        .write(
+            Method::PUT,
+            "/api/admin/settings/languages",
+            &owner,
+            json!({ "english": true, "default": "ru" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    for (path, text) in [
+        ("/status", "Sign in to the app."),
+        ("/nothing", "Not found."),
+    ] {
+        let reply = call(Method::GET, path).headers(&english).send(&h).await;
+        assert_eq!(reply.json()["message"], text);
+    }
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn частые_входы_и_режим_работ_говорят_когда_повторить() {
+    let Some(h) = http().await else { return };
+    open(&h).await;
+    let (token, _) = guest(&h).await;
+    let login = || call(Method::POST, "/guest/login").body(json!({ "device_id": DEVICE }));
+    for _ in 1..sn_services::limits::rules::APP_GUEST_IP.limit {
+        assert_eq!(login().send(&h).await.status, StatusCode::OK);
+    }
+    let reply = login().send(&h).await;
+    assert_eq!(reply.error(), (429, "rate_limited".into()));
+    let wait = reply.json()["retry_after"].as_i64().unwrap();
+    assert!((1..=60).contains(&wait), "{wait}");
+    assert_eq!(
+        reply.headers[header::RETRY_AFTER],
+        wait.to_string().as_str()
+    );
+    let owner = h.owner().await;
+    let (status, _) = h
+        .write(
+            Method::PUT,
+            "/api/admin/settings/maintenance",
+            &owner,
+            json!({ "enabled": true, "message_ru": "Переезжаем", "message_en": "", "until": null }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    h.services().set_remna(Some(h.remna.clone()));
+    let reply = call(Method::POST, "/token/refresh")
+        .token(&token)
+        .send(&h)
+        .await;
+    assert_eq!(reply.error(), (503, "maintenance".into()));
+    assert_eq!(reply.json()["message"], "Переезжаем");
+    assert_eq!(reply.headers[header::RETRY_AFTER], "300");
+    assert_eq!(reply.json()["retry_after"], 300);
+    assert_eq!(
+        call(Method::GET, "/status")
+            .token(&token)
+            .send(&h)
+            .await
+            .status,
+        StatusCode::OK
+    );
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn тарифы_и_платежи_через_http() {
+    let Some(h) = http().await else { return };
+    open(&h).await;
+    let (token, body) = guest(&h).await;
+    let tariff = h.tariff().await;
+    h.services().reload().await.unwrap();
+    h.services().set_remna(Some(h.remna.clone()));
+    let reply = call(Method::GET, "/plans").token(&token).send(&h).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    let plans = reply.json();
+    assert_eq!(plans["success"], json!(true));
+    assert_eq!(plans["user_type"], "guest");
+    let plan = &plans["plans"][0];
+    assert_eq!(plan["id"], json!(tariff.id.to_string()));
+    assert_eq!(plan["category"], "Основные");
+    assert_eq!(plan["device_limit"], 3);
+    assert_eq!(plan["requires_account"], json!(true));
+    assert_eq!(plan["available"], json!(false));
+    assert_eq!(plan["currency"], "USD");
+    assert_eq!(plan["options"][0]["price"], json!(6.99));
+    assert_eq!(plans["payment_methods"], json!([]));
+    let reply = call(Method::POST, "/payments")
+        .token(&token)
+        .body(json!({
+            "tariffId": tariff.id.0,
+            "price_option_id": tariff.periods[0].id.to_string(),
+            "method": "cryptopay"
+        }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.error(), (403, "account_required".into()));
+    let reply = call(Method::POST, "/payments/create")
+        .token(&token)
+        .body(json!({ "tariff_id": "0", "price_option_id": "1", "method": 2 }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.error(), (404, "plan_not_found".into()));
+
+    let client: i64 = {
+        let mut conn = h.services().store().conn().await.unwrap();
+        sqlx::query_scalar("SELECT id FROM clients WHERE public_id::text = $1")
+            .bind(body["user_id"].as_str().unwrap())
+            .fetch_one(conn.conn())
+            .await
+            .unwrap()
+    };
+    let payment = h.pending_payment(ClientId(client), &tariff).await;
+    let path = format!("/payments/{}", payment.public_id);
+    let reply = call(Method::GET, &path).token(&token).send(&h).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    let seen = reply.json();
+    assert_eq!(seen["status"], "pending");
+    assert_eq!(seen["delivered"], json!(false));
+    assert_eq!(seen["payment_id"], json!(payment.public_id));
+    assert_eq!(seen["tariff_id"], json!(tariff.id.to_string()));
+    assert!(seen.get("subscription").is_none());
+    let stranger = h.client(5_500).await;
+    let foreign = h.pending_payment(stranger, &tariff).await;
+    let path = format!("/payments/{}", foreign.public_id);
+    let reply = call(Method::GET, &path).token(&token).send(&h).await;
+    assert_eq!(reply.error(), (404, "not_found".into()));
+
+    for path in [
+        "/payment-return".to_string(),
+        format!("/payment-return?order_id={}", payment.public_id),
+        "/payment-return?order_id=%22%3E%3Cscript%3E".to_string(),
+        "/payment-return?order_id=1&order_id=2".to_string(),
+    ] {
+        let reply = call(Method::GET, &path).send(&h).await;
+        assert_eq!(reply.status, StatusCode::OK, "{path}");
+        assert!(
+            reply.headers[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .starts_with("text/html")
+        );
+        assert!(reply.text.contains("Платёж обрабатывается"), "{path}");
+        assert!(!reply.text.contains("<script"));
+        assert!(!reply.text.contains("<a "));
+        let policy = reply.headers[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap();
+        assert!(policy.starts_with("default-src 'none'"), "{policy}");
+        assert_eq!(reply.headers[header::X_FRAME_OPTIONS], "DENY");
+        assert_eq!(reply.headers["x-robots-tag"], "noindex, nofollow");
+    }
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn гость_создаёт_кабинет_и_входит_по_почте() {
+    let Some(h) = mini_http().await else { return };
+    let (port, letters) = local_smtp().await;
+    let admin = h
+        .services()
+        .auth()
+        .upsert_owner("owner@example.com", PASSWORD)
+        .await
+        .unwrap()
+        .0;
+    let config = json!({
+        "transport": "smtp",
+        "smtp_host": "127.0.0.1",
+        "smtp_port": port,
+        "security": "none",
+        "from_email": "robot@example.com",
+        "login": "password",
+    });
+    let ops = h.services().settings_ops();
+    ops.update_module_config(
+        ModuleId::Mail,
+        &ModuleConfigUpdate {
+            config: config.as_object().unwrap().clone(),
+            clear: Vec::new(),
+        },
+        admin,
+    )
+    .await
+    .unwrap();
+    ops.toggle_module(ModuleId::Mail, true, admin)
+        .await
+        .unwrap();
+    open(&h).await;
+    let (token, body) = guest(&h).await;
+    let reply = call(Method::POST, "/account/register")
+        .token(&token)
+        .body(json!({ "email": "User@Example.com", "password": PASSWORD }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.status, StatusCode::ACCEPTED, "{}", reply.text);
+    let sent = reply.json();
+    assert_eq!(sent["success"], json!(true));
+    assert_eq!(sent["status"], "confirmation_sent");
+    assert_eq!(sent["email"], "user@example.com");
+    assert!(sent["message"].as_str().unwrap().contains("код"));
+    let reply = call(Method::GET, "/status").token(&token).send(&h).await;
+    assert_eq!(reply.json()["user_type"], "guest");
+    assert_eq!(reply.json()["pending_email"], "user@example.com");
+    let code = letter_code(letters.lock().unwrap().last().unwrap());
+    let reply = call(Method::POST, "/account/confirm")
+        .token(&token)
+        .headers(&[("x-device-id", DEVICE)])
+        .body(json!({ "code": code }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    let account = reply.json();
+    assert_eq!(account["user_type"], "account");
+    assert_eq!(account["user_id"], body["user_id"]);
+    assert_eq!(account["email"], "user@example.com");
+    assert_eq!(account["device_bound"], json!(true));
+    assert_eq!(account["subscription"], body["subscription"]);
+
+    let reply = call(Method::POST, "/guest/login")
+        .body(json!({ "device_id": DEVICE }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.error(), (409, "account_required".into()));
+    assert_eq!(reply.json()["email_hint"], "u***@example.com");
+
+    let reply = call(Method::POST, "/account/login")
+        .body(json!({ "email": "user@example.com", "password": "wrong-password" }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.error(), (401, "invalid_credentials".into()));
+    let reply = call(Method::POST, "/account/login")
+        .body(json!({
+            "email": "user@example.com",
+            "password": PASSWORD,
+            "device_id": "another-device-1"
+        }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    let entered = reply.json();
+    assert_eq!(entered["user_id"], body["user_id"]);
+    assert_eq!(
+        entered["device_registration"],
+        json!({ "status": "limit_reached", "limit": 1, "used": 1 })
+    );
+    assert_eq!(entered["device_bound"], json!(false));
+    let token = entered["auth_token"].as_str().unwrap();
+    let reply = call(Method::POST, "/account/devices")
+        .token(token)
+        .body(json!({ "device_id": "another-device-1" }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.error(), (409, "device_limit_reached".into()));
+    assert_eq!(reply.json()["devices"][0]["hwid"], DEVICE);
+    let path = format!("/account/devices/{DEVICE}");
+    let reply = call(Method::DELETE, &path).token(token).send(&h).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    assert_eq!(
+        reply.json(),
+        json!({ "success": true, "status": "removed" })
+    );
+    let reply = call(Method::POST, "/account/devices")
+        .token(token)
+        .body(json!({ "device_id": "another-device-1", "os_version": "15" }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.text);
+    assert_eq!(
+        reply.json(),
+        json!({ "success": true, "status": "registered", "device_id": "another-device-1" })
+    );
+    let reply = call(Method::POST, "/account/login")
+        .body(json!({ "email": "user@example.com", "password": PASSWORD }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.json()["device_registration"], Value::Null);
+
+    let reply = call(Method::POST, "/account/password/reset")
+        .body(json!({ "email": "user@example.com" }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.status, StatusCode::ACCEPTED, "{}", reply.text);
+    assert_eq!(reply.json()["status"], "code_sent");
+    let code = letter_code(letters.lock().unwrap().last().unwrap());
+    let reply = call(Method::POST, "/account/password/confirm")
+        .body(
+            json!({ "email": "user@example.com", "code": code, "password": "совсем-новый-пароль" }),
+        )
+        .send(&h)
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    assert_eq!(reply.json()["user_id"], body["user_id"]);
+    h.db.cleanup().await;
+}

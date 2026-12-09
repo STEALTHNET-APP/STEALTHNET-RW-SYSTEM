@@ -1202,6 +1202,27 @@ impl<'a> Auth<'a> {
         self.client_session_with(token, pending).await
     }
 
+    pub async fn app_session(&self, token: &str) -> ServiceResult<ClientPrincipal> {
+        let mut conn = self.services.store().conn().await?;
+        let session = conn
+            .sessions()
+            .client_by_token(&token_hash(token), self.services.now())
+            .await?
+            .ok_or(ServiceError::Unauthorized)?;
+        if conn.clients().get(session.client_id).await?.is_blocked() {
+            return Err(ServiceError::Forbidden);
+        }
+        match (session.channel, session.scope) {
+            (SessionChannel::Cabinet, SessionScope::Full) => Ok(ClientPrincipal {
+                client_id: session.client_id,
+                channel: ClientChannel::Cabinet,
+                full_access: true,
+                session_id: Some(session.id),
+            }),
+            _ => Err(ServiceError::Unauthorized),
+        }
+    }
+
     pub async fn link_login_pending(&self, session_id: i64) -> ServiceResult<bool> {
         let mut conn = self.services.store().conn().await?;
         let scope: Option<String> =

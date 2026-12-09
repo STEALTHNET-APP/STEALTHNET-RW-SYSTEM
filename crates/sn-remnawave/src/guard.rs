@@ -284,6 +284,10 @@ impl<T: RemnawaveApi> RemnawaveApi for GuardedRemnawave<T> {
         self.read(|| self.inner.user_devices(id)).await
     }
 
+    async fn create_user_device(&self, request: &CreateDeviceRequest) -> RemnaResult<HwidDevices> {
+        self.write(|| self.inner.create_user_device(request)).await
+    }
+
     async fn delete_user_device(&self, id: RemnaUserId, hwid: &str) -> RemnaResult<HwidDevices> {
         self.write(|| self.inner.delete_user_device(id, hwid)).await
     }
@@ -824,6 +828,20 @@ mod tests {
             ),
             ("devices", unsupported(g.user_devices(id).await)),
             (
+                "create_device",
+                unsupported(
+                    g.create_user_device(&CreateDeviceRequest {
+                        hwid: "device-0000000001".into(),
+                        user_id: id,
+                        platform: None,
+                        os_version: None,
+                        device_model: None,
+                        user_agent: None,
+                    })
+                    .await,
+                ),
+            ),
+            (
                 "delete_device",
                 unsupported(g.delete_user_device(id, "hw").await),
             ),
@@ -1123,7 +1141,7 @@ mod tests {
             .map(|(name, _)| *name)
             .collect();
         assert!(missing.is_empty(), "не проброшены: {missing:?}");
-        assert_eq!(checks.len(), 84);
+        assert_eq!(checks.len(), 85);
         let created = g
             .create_user(&CreateUserRequest {
                 username: "sn_new".into(),

@@ -359,6 +359,37 @@ impl<'c> SessionsRepo<'c> {
         Ok(done.rows_affected())
     }
 
+    pub async fn shorten_client(
+        &mut self,
+        session_id: i64,
+        expires_at: DateTime<Utc>,
+    ) -> StoreResult<()> {
+        sqlx::query("UPDATE client_sessions SET expires_at = LEAST(expires_at, $2) WHERE id = $1")
+            .bind(session_id)
+            .bind(expires_at)
+            .execute(&mut *self.conn)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn retire_client(
+        &mut self,
+        client_id: ClientId,
+        created_before: DateTime<Utc>,
+        expires_at: DateTime<Utc>,
+    ) -> StoreResult<u64> {
+        let done = sqlx::query(
+            "UPDATE client_sessions SET expires_at = $3 WHERE client_id = $1 AND created_at < $2 \
+             AND expires_at > $3 AND revoked_at IS NULL",
+        )
+        .bind(client_id.0)
+        .bind(created_before)
+        .bind(expires_at)
+        .execute(&mut *self.conn)
+        .await?;
+        Ok(done.rows_affected())
+    }
+
     pub async fn revoke_all_client(&mut self, client_id: ClientId) -> StoreResult<u64> {
         let done = sqlx::query(
             "UPDATE client_sessions SET revoked_at = now() WHERE client_id = $1 AND revoked_at IS NULL",

@@ -2,6 +2,8 @@ use serde::Deserialize;
 
 pub type RemnaResult<T> = Result<T, RemnaError>;
 
+pub const DEVICE_EXISTS: &str = "A098";
+pub const DEVICE_LIMIT_REACHED: &str = "A099";
 pub const NOT_JSON: &str = "ответ не в формате JSON";
 pub const NO_MESSAGE: &str = "без описания";
 

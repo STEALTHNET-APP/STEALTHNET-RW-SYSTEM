@@ -5,6 +5,7 @@ pub mod admins;
 pub mod alert_channels;
 pub mod alerts;
 pub mod api_keys;
+pub mod app_api;
 pub mod app_links;
 pub mod audit_journal;
 pub mod auth;

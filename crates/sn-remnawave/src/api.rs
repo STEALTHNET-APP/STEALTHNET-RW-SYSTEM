@@ -37,6 +37,7 @@ pub trait RemnawaveApi: Send + Sync {
     async fn user_usage(&self, id: RemnaUserId, range: DateRange) -> RemnaResult<UserUsage>;
 
     async fn user_devices(&self, id: RemnaUserId) -> RemnaResult<HwidDevices>;
+    async fn create_user_device(&self, request: &CreateDeviceRequest) -> RemnaResult<HwidDevices>;
     async fn delete_user_device(&self, id: RemnaUserId, hwid: &str) -> RemnaResult<HwidDevices>;
     async fn delete_all_user_devices(&self, id: RemnaUserId) -> RemnaResult<HwidDevices>;
 

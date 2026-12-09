@@ -1,0 +1,650 @@
+use super::status::{AppSubscription, UserType, VpnProfile, limit_of, live, main_subscription};
+use super::{AppApi, AppError, AppResult, RETURN_PATH, Refusal, stamp};
+use crate::Actor;
+use crate::checkout::{
+    CartRequest, Channel, CheckoutRequest, CheckoutResult, ClientOffer, held_subscriptions,
+};
+use crate::error::ServiceError;
+use crate::limits::rules;
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+use serde_json::Number;
+use sn_domain::DomainError;
+use sn_domain::access::ClientChannel;
+use sn_domain::client::Locale;
+use sn_domain::ids::{CategoryId, ClientId, SubscriptionId};
+use sn_domain::lang;
+use sn_domain::money::{Amount, Money};
+use sn_domain::order::{Order, OrderStatus, PurchaseIntent};
+use sn_domain::payment::{Payment, PaymentStatus, RECURRING_METHOD};
+use sn_domain::plan::{HeldSubscription, single_target};
+use sn_domain::subscription::{Subscription, SubscriptionKind};
+use sn_payments::{CheckoutMethod, MethodsContext, PaymentError, ProviderKind};
+use sn_store::{Conn, Db, StoreError};
+use std::net::IpAddr;
+use uuid::Uuid;
+
+const MONTHS_PRICE_FROM_DAYS: u32 = 60;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AppOption {
+    pub id: String,
+    pub duration_days: u32,
+    pub price: Number,
+    pub price_per_month: Option<Number>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AppPlan {
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub category: String,
+    pub device_limit: Option<u32>,
+    pub traffic_limit_bytes: Option<u64>,
+    pub currency: &'static str,
+    pub requires_account: bool,
+    pub available: bool,
+    pub replaces_subscription: bool,
+    pub options: Vec<AppOption>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AppMethod {
+    pub id: String,
+    pub name: String,
+    pub provider: String,
+    pub needs_email: bool,
+    pub min_amount: Option<Number>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Plans {
+    pub user_type: UserType,
+    pub plans: Vec<AppPlan>,
+    pub payment_methods: Vec<AppMethod>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PaymentRequest {
+    pub tariff_id: String,
+    pub price_option_id: String,
+    pub method: String,
+    pub email: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PaymentCreated {
+    pub payment_id: Option<Uuid>,
+    pub order_id: Uuid,
+    pub status: &'static str,
+    pub amount: Number,
+    pub currency: &'static str,
+    pub payment_url: Option<String>,
+    pub tariff_id: String,
+    pub price_option_id: String,
+    pub duration_days: u32,
+    pub device_limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AppPayment {
+    pub payment_id: Option<Uuid>,
+    pub order_id: Uuid,
+    pub status: &'static str,
+    pub delivered: bool,
+    pub amount: Number,
+    pub currency: &'static str,
+    pub tariff_id: Option<String>,
+    pub price_option_id: Option<String>,
+    #[serde(serialize_with = "stamp::serialize")]
+    pub created_at: DateTime<Utc>,
+    #[serde(serialize_with = "stamp::option::serialize")]
+    pub paid_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subscription: Option<AppSubscription>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vpn_profile: Option<VpnProfile>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReturnStatus {
+    Success,
+    Pending,
+    Failed,
+}
+
+impl ReturnStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            ReturnStatus::Success => "success",
+            ReturnStatus::Pending => "pending",
+            ReturnStatus::Failed => "failed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaymentReturn {
+    pub status: ReturnStatus,
+    pub link: Option<String>,
+    pub locale: Locale,
+}
+
+pub fn units(amount: Amount) -> Number {
+    let scale = 10_i64.pow(amount.currency.decimals());
+    if amount.minor % scale == 0 {
+        return Number::from(amount.minor / scale);
+    }
+    Number::from_f64(amount.minor as f64 / scale as f64)
+        .unwrap_or_else(|| Number::from(amount.minor / scale))
+}
+
+fn price(money: Money) -> Number {
+    units(money.into())
+}
+
+fn method_id(method: &CheckoutMethod) -> String {
+    match &method.method {
+        Some(code) => format!("{}:{code}", method.provider),
+        None => method.provider.to_string(),
+    }
+}
+
+fn split_method(id: &str) -> (&str, Option<&str>) {
+    match id.trim().split_once(':') {
+        Some((provider, code)) => (provider, Some(code)),
+        None => (id.trim(), None),
+    }
+}
+
+fn plan_not_found() -> Refusal {
+    Refusal::of(
+        404,
+        "plan_not_found",
+        "Тариф не найден или снят с продажи.",
+        "The plan was not found or is no longer sold.",
+    )
+}
+
+fn option_not_found() -> Refusal {
+    Refusal::of(
+        400,
+        "plan_option_not_found",
+        "У тарифа нет такого срока.",
+        "The plan has no such term.",
+    )
+}
+
+fn method_unavailable() -> Refusal {
+    Refusal::of(
+        400,
+        "payment_method_unavailable",
+        "Этот способ оплаты сейчас недоступен. Выберите другой.",
+        "This payment method is unavailable now. Choose another one.",
+    )
+}
+
+fn email_required() -> Refusal {
+    Refusal::of(
+        400,
+        "email_required",
+        "Для этого способа оплаты укажите почту: на неё придёт чек.",
+        "This payment method needs your email for the receipt.",
+    )
+}
+
+fn provider_error() -> Refusal {
+    Refusal::of(
+        502,
+        "payment_provider_error",
+        "Не получилось создать платёж. Повторите попытку или выберите другой способ оплаты.",
+        "The payment could not be created. Try again or choose another payment method.",
+    )
+}
+
+fn payments_unavailable() -> Refusal {
+    Refusal::of(
+        503,
+        "payments_unavailable",
+        "Оплата временно недоступна. Повторите попытку позже.",
+        "Payments are temporarily unavailable. Try again later.",
+    )
+}
+
+fn explain(err: ServiceError) -> AppError {
+    match &err {
+        ServiceError::Domain(
+            DomainError::PeriodNotFound(_)
+            | DomainError::PeriodInactive(_)
+            | DomainError::NoPriceInCurrency(_),
+        ) => option_not_found().into(),
+        ServiceError::Domain(DomainError::TariffNotOnSale(_)) => plan_not_found().into(),
+        ServiceError::Payment(PaymentError::EmailRequired) => email_required().into(),
+        ServiceError::Payment(reason) => {
+            tracing::warn!(error = %reason, "счёт из приложения не выставлен");
+            provider_error().into()
+        }
+        ServiceError::Rejected { code, .. } => match *code {
+            "checkout.method_unavailable" => method_unavailable().into(),
+            "config.public_url" => {
+                tracing::warn!(error = %err, "счёт из приложения не выставлен");
+                payments_unavailable().into()
+            }
+            _ => err.into(),
+        },
+        _ => err.into(),
+    }
+}
+
+const fn payment_word(status: PaymentStatus) -> &'static str {
+    match status {
+        PaymentStatus::Pending => "pending",
+        PaymentStatus::Paid => "paid",
+        PaymentStatus::Failed => "failed",
+        PaymentStatus::Canceled => "canceled",
+        PaymentStatus::Refunded | PaymentStatus::PartiallyRefunded => "refunded",
+    }
+}
+
+const fn order_word(status: OrderStatus) -> &'static str {
+    match status {
+        OrderStatus::Pending => "pending",
+        OrderStatus::Paid | OrderStatus::Fulfilled | OrderStatus::Review => "paid",
+        OrderStatus::Canceled => "canceled",
+        OrderStatus::Refunded => "refunded",
+    }
+}
+
+async fn find(conn: &mut Conn, id: Uuid) -> AppResult<Option<(Order, Option<Payment>)>> {
+    match conn.payments().by_public_id(id).await {
+        Ok(payment) => {
+            let order = conn.orders().get(payment.order_id).await?;
+            return Ok(Some((order, Some(payment))));
+        }
+        Err(StoreError::NotFound(_)) => {}
+        Err(err) => return Err(err.into()),
+    }
+    match conn.orders().by_public_id(id).await {
+        Ok(order) => {
+            let payment = conn.payments().for_order(order.id).await?.pop();
+            Ok(Some((order, payment)))
+        }
+        Err(StoreError::NotFound(_)) => Ok(None),
+        Err(err) => Err(err.into()),
+    }
+}
+
+impl AppApi<'_> {
+    pub async fn plans(&self, client_id: ClientId) -> AppResult<Plans> {
+        let guest = self.is_guest(client_id).await?;
+        let offers = self
+            .services
+            .checkout()
+            .client_catalog(ClientChannel::Cabinet)
+            .await?;
+        let mut totals: Vec<Money> = offers
+            .iter()
+            .flat_map(|offer| offer.periods.iter().map(|period| period.price))
+            .filter(|price| price.minor > 0)
+            .collect();
+        totals.sort_by_key(|total| total.minor);
+        totals.dedup();
+        let standing = self.standing(client_id).await?;
+        Ok(Plans {
+            user_type: if guest {
+                UserType::Guest
+            } else {
+                UserType::Account
+            },
+            plans: offers
+                .into_iter()
+                .map(|offer| {
+                    let replaces = standing.replaced_by(offer.category.id);
+                    plan(offer, guest, replaces)
+                })
+                .collect(),
+            payment_methods: self.methods(client_id, &totals).await?,
+        })
+    }
+
+    async fn standing(&self, client_id: ClientId) -> AppResult<Standing> {
+        let now = self.services.now();
+        let mut conn = self.services.store().conn().await?;
+        let all = conn.subscriptions().by_client(client_id).await?;
+        let kept: Vec<Subscription> = match self.services.settings().multi_subscriptions {
+            true => main_subscription(all, now).into_iter().collect(),
+            false => all.into_iter().filter(|s| s.ended_at.is_none()).collect(),
+        };
+        Ok(Standing {
+            held: held_subscriptions(&mut conn, &kept).await?,
+            paid: kept
+                .iter()
+                .filter(|s| s.kind != SubscriptionKind::Trial && live(s, now))
+                .map(|s| s.id)
+                .collect(),
+        })
+    }
+
+    fn methods_for(&self, total: Money) -> Vec<CheckoutMethod> {
+        let registry = self.services.payments();
+        let found = sn_payments::plain_methods(registry.checkout_methods(&MethodsContext {
+            currency: total.currency,
+            total,
+            stars_total: None,
+            balance: None,
+            channel: Some(ClientChannel::Cabinet),
+        }));
+        crate::checkout::reachable(registry, found, false)
+            .into_iter()
+            .filter(|method| method.kind == ProviderKind::External && method.unavailable.is_none())
+            .collect()
+    }
+
+    async fn methods(&self, client_id: ClientId, totals: &[Money]) -> AppResult<Vec<AppMethod>> {
+        let mut listed: Vec<(CheckoutMethod, Option<Money>)> = Vec::new();
+        for (step, total) in totals.iter().enumerate() {
+            for method in self.methods_for(*total) {
+                let known = listed
+                    .iter()
+                    .any(|(m, _)| m.provider == method.provider && m.method == method.method);
+                if !known {
+                    listed.push((method, (step > 0).then_some(*total)));
+                }
+            }
+        }
+        let checkout = self.services.checkout();
+        let mut methods = Vec::with_capacity(listed.len());
+        for (method, from) in listed {
+            let needs_email = method.needs_email
+                && checkout
+                    .email_needed(client_id, method.provider, method.method.as_deref())
+                    .await?;
+            methods.push(AppMethod {
+                id: method_id(&method),
+                name: method.title,
+                provider: method.provider.to_string(),
+                needs_email,
+                min_amount: from.map(price),
+            });
+        }
+        Ok(methods)
+    }
+
+    pub async fn pay(
+        &self,
+        client_id: ClientId,
+        request: &PaymentRequest,
+        address: Option<IpAddr>,
+    ) -> AppResult<PaymentCreated> {
+        let missing: Vec<&str> = [
+            ("tariff_id", &request.tariff_id),
+            ("price_option_id", &request.price_option_id),
+            ("method", &request.method),
+        ]
+        .into_iter()
+        .filter(|(_, value)| value.trim().is_empty())
+        .map(|(field, _)| field)
+        .collect();
+        if !missing.is_empty() {
+            return Err(Refusal::invalid_request(&missing).into());
+        }
+        self.pace(rules::APP_PAYMENT_CLIENT, &client_id.to_string())
+            .await?;
+        let offers = self
+            .services
+            .checkout()
+            .client_catalog(ClientChannel::Cabinet)
+            .await?;
+        let offer = offers
+            .iter()
+            .find(|offer| offer.tariff.id.to_string() == request.tariff_id.trim())
+            .ok_or_else(plan_not_found)?;
+        if offer.tariff.devices.included != 1 && self.is_guest(client_id).await? {
+            return Err(Refusal::account_required().into());
+        }
+        let period = offer
+            .periods
+            .iter()
+            .find(|period| period.period_id.to_string() == request.price_option_id.trim())
+            .ok_or_else(option_not_found)?;
+        let (provider, method) = split_method(&request.method);
+        let external = self
+            .services
+            .payments()
+            .get(provider)
+            .is_some_and(|found| found.kind() == ProviderKind::External);
+        if !external || method == Some(RECURRING_METHOD) {
+            return Err(method_unavailable().into());
+        }
+        self.receipt_email(client_id, provider, method, request.email.as_deref())
+            .await?;
+        let subscription_id = match self.services.settings().multi_subscriptions {
+            true => self.main_of(client_id).await?.map(|main| main.id),
+            false => None,
+        };
+        let checkout = CheckoutRequest {
+            cart: CartRequest {
+                tariff_id: offer.tariff.id,
+                period_id: period.period_id,
+                extra_devices: 0,
+                subscription_id,
+                promo_code: None,
+            },
+            provider: provider.to_string(),
+            method: method.map(str::to_string),
+            channel: Channel::Cabinet,
+            return_url: self.return_url(),
+        };
+        let started = Box::pin(
+            self.services
+                .checkout()
+                .start_from(client_id, &checkout, address),
+        )
+        .await
+        .map_err(explain)?;
+        let (order_id, payment_id, payment_url) = match started {
+            CheckoutResult::Redirect {
+                order_id,
+                payment_id,
+                pay_url,
+            } => (order_id, Some(payment_id), Some(pay_url)),
+            CheckoutResult::Completed { order_id } => (order_id, None, None),
+        };
+        let mut conn = self.services.store().conn().await?;
+        let (order, payment) = find(&mut conn, payment_id.unwrap_or(order_id))
+            .await?
+            .ok_or_else(Refusal::not_found)?;
+        let amount = payment
+            .as_ref()
+            .map_or_else(|| order.quote.total.into(), |payment| payment.amount);
+        Ok(PaymentCreated {
+            payment_id,
+            order_id,
+            status: payment
+                .as_ref()
+                .map_or(order_word(order.status), |p| payment_word(p.status)),
+            amount: units(amount),
+            currency: amount.currency.code(),
+            payment_url,
+            tariff_id: offer.tariff.id.to_string(),
+            price_option_id: period.period_id.to_string(),
+            duration_days: period.days,
+            device_limit: limit_of(offer.tariff.devices.included),
+        })
+    }
+
+    async fn receipt_email(
+        &self,
+        client_id: ClientId,
+        provider: &str,
+        method: Option<&str>,
+        email: Option<&str>,
+    ) -> AppResult<()> {
+        let needed = self
+            .services
+            .checkout()
+            .email_needed(client_id, provider, method)
+            .await?;
+        if !needed {
+            return Ok(());
+        }
+        let email = email
+            .map(str::trim)
+            .filter(|email| !email.is_empty())
+            .ok_or_else(email_required)?;
+        self.services
+            .clients()
+            .set_receipt_email(client_id, email, Actor::Client(client_id))
+            .await?;
+        Ok(())
+    }
+
+    fn return_url(&self) -> Option<String> {
+        let settings = self.services.settings();
+        let base = settings.public_url.as_deref()?.trim().trim_end_matches('/');
+        (!base.is_empty()).then(|| {
+            format!(
+                "{base}{RETURN_PATH}?order_id={}",
+                crate::checkout::ORDER_PLACEHOLDER
+            )
+        })
+    }
+
+    pub async fn payment(&self, client_id: ClientId, id: &str) -> AppResult<AppPayment> {
+        let id: Uuid = id.trim().parse().map_err(|_| Refusal::not_found())?;
+        let found = {
+            let mut conn = self.services.store().conn().await?;
+            find(&mut conn, id).await?
+        };
+        let (order, payment) = found
+            .filter(|(order, _)| order.client_id == client_id)
+            .ok_or_else(Refusal::not_found)?;
+        let status = payment
+            .as_ref()
+            .map_or(order_word(order.status), |p| payment_word(p.status));
+        let amount = payment
+            .as_ref()
+            .map_or_else(|| order.quote.total.into(), |payment| payment.amount);
+        let (tariff_id, price_option_id) = match &order.intent {
+            PurchaseIntent::Subscription {
+                tariff_id,
+                period_id,
+                ..
+            } => (Some(tariff_id.to_string()), Some(period_id.to_string())),
+            _ => (None, None),
+        };
+        let state = match status {
+            "paid" => Some(self.status(client_id, None).await?),
+            _ => None,
+        };
+        let (subscription, vpn_profile) = state.map_or((None, None), |s| {
+            (Some(s.subscription), Some(s.vpn_profile))
+        });
+        Ok(AppPayment {
+            payment_id: payment.as_ref().map(|p| p.public_id),
+            order_id: order.public_id,
+            status,
+            delivered: order.status == OrderStatus::Fulfilled,
+            amount: units(amount),
+            currency: amount.currency.code(),
+            tariff_id,
+            price_option_id,
+            created_at: payment.as_ref().map_or(order.created_at, |p| p.created_at),
+            paid_at: payment.as_ref().map_or(order.paid_at, |p| p.paid_at),
+            subscription,
+            vpn_profile,
+        })
+    }
+
+    pub async fn payment_return(&self, order_id: Option<&str>) -> AppResult<PaymentReturn> {
+        let wanted: Option<Uuid> = order_id.and_then(|id| id.trim().parse().ok());
+        let mut locale = lang::current();
+        let found = match wanted {
+            Some(id) => {
+                let mut conn = self.services.store().conn().await?;
+                let found = find(&mut conn, id).await?;
+                if let Some((order, _)) = &found {
+                    locale = conn.clients().get(order.client_id).await?.locale;
+                }
+                found
+            }
+            None => None,
+        };
+        let status = match &found {
+            Some((order, payment)) => {
+                let word = payment
+                    .as_ref()
+                    .map_or(order_word(order.status), |p| payment_word(p.status));
+                match word {
+                    "paid" => ReturnStatus::Success,
+                    "pending" => ReturnStatus::Pending,
+                    _ => ReturnStatus::Failed,
+                }
+            }
+            None => ReturnStatus::Pending,
+        };
+        let link = self.settings().return_link.map(|link| {
+            let joint = if link.contains('?') { '&' } else { '?' };
+            let mut link = format!("{link}{joint}status={}", status.as_str());
+            if let Some((order, _)) = &found {
+                link.push_str(&format!("&order_id={}", order.public_id));
+            }
+            link
+        });
+        Ok(PaymentReturn {
+            status,
+            link,
+            locale: self.services.locale_of(locale),
+        })
+    }
+}
+
+struct Standing {
+    held: Vec<HeldSubscription>,
+    paid: Vec<SubscriptionId>,
+}
+
+impl Standing {
+    fn replaced_by(&self, category: CategoryId) -> bool {
+        let Some(id) = single_target(&self.held, category) else {
+            return false;
+        };
+        let same = self
+            .held
+            .iter()
+            .any(|held| held.id == id && held.category_id == Some(category));
+        !same && self.paid.contains(&id)
+    }
+}
+
+fn plan(offer: ClientOffer, guest: bool, replaces: bool) -> AppPlan {
+    let devices = offer.tariff.devices.included;
+    let currency = offer
+        .periods
+        .first()
+        .map_or("", |period| period.price.currency.code());
+    AppPlan {
+        id: offer.tariff.id.to_string(),
+        name: offer.tariff.name,
+        description: offer.tariff.description,
+        category: offer.category.name,
+        device_limit: limit_of(devices),
+        traffic_limit_bytes: offer.tariff.traffic.limit_bytes,
+        currency,
+        requires_account: devices != 1,
+        available: !guest || devices == 1,
+        replaces_subscription: replaces,
+        options: offer
+            .periods
+            .iter()
+            .map(|period| AppOption {
+                id: period.period_id.to_string(),
+                duration_days: period.days,
+                price: price(period.price),
+                price_per_month: (period.days >= MONTHS_PRICE_FROM_DAYS)
+                    .then(|| price(period.per_month)),
+            })
+            .collect(),
+    }
+}

@@ -1,5 +1,5 @@
 use crate::api::RemnawaveApi;
-use crate::error::{RemnaError, RemnaResult};
+use crate::error::{DEVICE_EXISTS, DEVICE_LIMIT_REACHED, RemnaError, RemnaResult};
 use crate::models::*;
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
@@ -250,6 +250,13 @@ pub fn user_webhook(event: &str, user: &RemnaUser, at: DateTime<Utc>) -> Vec<u8>
     }
     let scope = event.split_once('.').map_or("user", |(scope, _)| scope);
     webhook_body(scope, event, at, data)
+}
+
+fn hwid_fits(hwid: &str) -> bool {
+    (10..=64).contains(&hwid.len())
+        && hwid
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'=' || b == b'-')
 }
 
 fn not_found(what: &str) -> RemnaError {
@@ -886,6 +893,47 @@ impl RemnawaveApi for FakeRemnawave {
 
     async fn user_devices(&self, id: RemnaUserId) -> RemnaResult<HwidDevices> {
         self.run("user_devices", json!({ "id": id }), |state| {
+            Ok(Self::devices_of(state, id))
+        })
+    }
+
+    async fn create_user_device(&self, request: &CreateDeviceRequest) -> RemnaResult<HwidDevices> {
+        self.run("create_user_device", args(request), |state| {
+            let id = request.user_id;
+            let limit = state
+                .users
+                .get(&id.0)
+                .ok_or_else(|| not_found("User"))?
+                .hwid_device_limit;
+            if !hwid_fits(&request.hwid) {
+                return Err(validation("hwid"));
+            }
+            let list = state.devices.entry(id.0).or_default();
+            if list.iter().any(|d| d.hwid == request.hwid) {
+                return Err(bad_request(
+                    DEVICE_EXISTS,
+                    "User hwid device already exists",
+                ));
+            }
+            let limit = limit.and_then(|limit| usize::try_from(limit).ok());
+            if limit.is_some_and(|limit| limit > 0 && list.len() >= limit) {
+                return Err(bad_request(
+                    DEVICE_LIMIT_REACHED,
+                    "User hwid device limit reached",
+                ));
+            }
+            let now = Utc::now();
+            list.push(HwidDevice {
+                hwid: request.hwid.clone(),
+                user_id: id,
+                platform: request.platform.clone(),
+                os_version: request.os_version.clone(),
+                device_model: request.device_model.clone(),
+                user_agent: request.user_agent.clone(),
+                request_ip: None,
+                created_at: now,
+                updated_at: now,
+            });
             Ok(Self::devices_of(state, id))
         })
     }
@@ -1995,6 +2043,46 @@ mod tests {
             external_squad_uuid: None,
             ..Default::default()
         }
+    }
+
+    fn device_request(user_id: RemnaUserId, hwid: &str) -> CreateDeviceRequest {
+        CreateDeviceRequest {
+            hwid: hwid.into(),
+            user_id,
+            platform: Some("android".into()),
+            os_version: Some("15".into()),
+            device_model: Some("Pixel 9".into()),
+            user_agent: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn устройство_добавляется_один_раз_и_в_пределах_лимита() {
+        let fake = FakeRemnawave::new();
+        let mut request = create_request("sn_device");
+        request.hwid_device_limit = Some(1);
+        let user = fake.create_user(&request).await.unwrap();
+        let first = device_request(user.id, "a1b2c3d4e5f60718");
+        let listed = fake.create_user_device(&first).await.unwrap();
+        assert_eq!(listed.total, 1);
+        assert_eq!(listed.devices[0].hwid, "a1b2c3d4e5f60718");
+        let repeated = fake.create_user_device(&first).await.unwrap_err();
+        assert_eq!(repeated.code(), Some(DEVICE_EXISTS));
+        let extra = device_request(user.id, "b1b2c3d4e5f60718");
+        let full = fake.create_user_device(&extra).await.unwrap_err();
+        assert_eq!(full.code(), Some(DEVICE_LIMIT_REACHED));
+        let odd = device_request(user.id, "short");
+        assert!(matches!(
+            fake.create_user_device(&odd).await,
+            Err(RemnaError::BadRequest { code: None, .. })
+        ));
+        let nobody = device_request(RemnaUserId(404), "a1b2c3d4e5f60718");
+        assert!(
+            fake.create_user_device(&nobody)
+                .await
+                .unwrap_err()
+                .is_not_found()
+        );
     }
 
     fn with_microseconds(days: i64) -> DateTime<Utc> {

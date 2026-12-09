@@ -2145,6 +2145,12 @@ impl<'a> Fulfillment<'a> {
             devices: Some(devices),
             ..computed
         };
+        if let Some(user) = &current {
+            let rest = self
+                .app_trial_rest(context, user.expire_at, paid_at)
+                .await?;
+            computed = computed.prolonged(rest);
+        }
         let shared = self.services.settings().shared_remna.clone();
         if shared.shared() {
             computed.target.external_squad = shared.squad_for(computed.target.external_squad);
@@ -2179,6 +2185,28 @@ impl<'a> Fulfillment<'a> {
         }
         let mut conn = self.services.store().conn().await?;
         Ok(conn.orders().save_plan(context.order.id, &computed).await?)
+    }
+
+    async fn app_trial_rest(
+        &self,
+        context: &Context,
+        expire_at: DateTime<Utc>,
+        paid_at: DateTime<Utc>,
+    ) -> Result<chrono::Duration, Halt> {
+        let sold = matches!(context.order.intent, PurchaseIntent::Subscription { .. });
+        if !context.converts_trial || !sold || expire_at <= paid_at {
+            return Ok(chrono::Duration::zero());
+        }
+        let mut conn = self.services.store().conn().await?;
+        let from_app = conn
+            .app_devices()
+            .trial_subscription(context.order.client_id, context.subscription.id)
+            .await?;
+        Ok(if from_app {
+            expire_at - paid_at
+        } else {
+            chrono::Duration::zero()
+        })
     }
 
     async fn apply(

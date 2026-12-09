@@ -49,7 +49,7 @@ mod email_change;
 mod email_link;
 mod ext_modules;
 mod limits;
-mod mail;
+pub(crate) mod mail;
 mod maintenance;
 mod multi_bots;
 mod nodes;

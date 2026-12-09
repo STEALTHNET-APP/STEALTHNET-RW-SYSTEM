@@ -174,6 +174,41 @@ pub mod rules {
         limit: 120,
         window_seconds: 60,
     };
+    pub const APP_GUEST_IP: RateRule = RateRule {
+        scope: "app_guest_ip",
+        limit: 30,
+        window_seconds: 60,
+    };
+    pub const APP_GUEST_NEW: RateRule = RateRule {
+        scope: "app_guest_new",
+        limit: 1_000,
+        window_seconds: 3_600,
+    };
+    pub const APP_LOGIN_IP: RateRule = RateRule {
+        scope: "app_login_ip",
+        limit: 20,
+        window_seconds: 60,
+    };
+    pub const APP_LOGIN_ADDRESS: RateRule = RateRule {
+        scope: "app_login_address",
+        limit: 10,
+        window_seconds: 900,
+    };
+    pub const APP_PAYMENT_CLIENT: RateRule = RateRule {
+        scope: "app_payment_client",
+        limit: 20,
+        window_seconds: 600,
+    };
+    pub const APP_DEVICES_CLIENT: RateRule = RateRule {
+        scope: "app_devices_client",
+        limit: 30,
+        window_seconds: 600,
+    };
+    pub const APP_TOKEN_CLIENT: RateRule = RateRule {
+        scope: "app_token_client",
+        limit: 30,
+        window_seconds: 3_600,
+    };
     pub const PAYMENT_CHECK: RateRule = RateRule {
         scope: "payment_check",
         limit: 10,

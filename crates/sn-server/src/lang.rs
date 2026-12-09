@@ -22,7 +22,7 @@ pub fn from_cookie(headers: &HeaderMap) -> Option<Locale> {
         .and_then(|(_, value)| Locale::parse(value.trim()).ok())
 }
 
-fn wanted(request: &Request<Body>) -> Option<Locale> {
+pub(crate) fn wanted(request: &Request<Body>) -> Option<Locale> {
     let path = request.uri().path();
     if !(path.starts_with("/api/client") || path.starts_with("/api/public")) {
         return None;

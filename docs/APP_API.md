@@ -1,0 +1,386 @@
+# API для своего приложения
+
+Описание для разработчика мобильного приложения: вход без регистрации, пробный период, тарифы, оплата, личный кабинет и устройства. Как включить модуль и что увидит администратор — в [руководстве оператора](guide/app-api.md).
+
+Базовый адрес — `https://ваш-домен/api/client/app`, где `ваш-домен` — домен панели. Пока модуль «API для своего приложения» выключен, все адреса отвечают `404 not_found`.
+
+| Метод | Что делает | Токен |
+|---|---|---|
+| `POST /guest/login` | Вход без регистрации по номеру устройства и пробный период | — |
+| `GET /status`, `GET /subscription/status` | Подписка, срок и ссылка для VPN | да |
+| `GET /plans` | Тарифы, сроки, цены и способы оплаты | да |
+| `POST /payments`, `POST /payments/create` | Новый платёж, в ответе ссылка на оплату | да |
+| `GET /payments/{id}` | Статус платежа | да |
+| `GET /payment-return` | Страница после оплаты, её открывает браузер | — |
+| `POST /account/register` | Гость указывает почту, на неё уходит код | да |
+| `POST /account/confirm` | Код из письма: гость получает личный кабинет | да |
+| `POST /account/login` | Вход в личный кабинет по почте | — |
+| `POST /account/2fa` | Код из приложения-аутентификатора, если он включён | — |
+| `POST /account/password/reset` | Письмо с кодом для нового пароля | — |
+| `POST /account/password/confirm` | Новый пароль по коду и сразу вход | — |
+| `GET /account/devices` | Устройства подписки | да |
+| `POST /account/devices` | Добавить устройство | да |
+| `DELETE /account/devices/{hwid}` | Отвязать устройство | да |
+| `POST /token/refresh` | Новый токен вместо старого | да |
+
+## Общие правила
+
+- Тела запросов и ответов — JSON в UTF-8, поля в `snake_case`. В запросах понимаются и имена в `camelCase` (`deviceId`), числа в строковых полях тоже. Незнакомые поля в ответах пропускайте: со временем их станет больше.
+- Время — ISO 8601 в UTC. Оставшийся срок считайте как `expires_at − server_time` из одного ответа: часы телефона бывают неверными.
+- Токен передаётся заголовком `Authorization: Bearer <auth_token>` и живёт 30 дней, срок — в `token_expires_at`. Это строка без содержимого, разбирать её не нужно. Обновляйте токен через `POST /token/refresh`, когда до конца срока осталась неделя. На `401` гость входит заново с тем же `device_id`, владелец кабинета — по почте.
+- `X-Device-Id: <device_id>` — необязательный заголовок в `GET /status` и `GET /account/devices`: по нему ответ отмечает текущее устройство (`device_bound`, `is_current`).
+- `X-Sn-Lang: ru` или `en` — язык текстов в `message`. Без заголовка — русский. Английский действует, если включён в «Настройки → Языки».
+
+Успешный ответ содержит `"success": true`, ошибка выглядит так:
+
+```json
+{ "success": false, "error": "account_required", "message": "Тарифы на несколько устройств доступны после создания личного кабинета по почте." }
+```
+
+`error` — код для логики приложения, `message` — готовый текст для пользователя. Все коды — [в конце](#коды-ошибок). На частые запросы приходит `429` с полем `retry_after` (секунды) и таким же заголовком `Retry-After`.
+
+## Номер устройства и подключение VPN
+
+`device_id` — постоянный номер устройства. На Android это `Settings.Secure.ANDROID_ID`: он переживает переустановку приложения с той же подписью и меняется после сброса телефона или в другом профиле. Не создавайте случайный номер при каждой установке: после переустановки получится новый гость без пробного периода.
+
+Формат — от 10 до 64 знаков: латинские буквы, цифры, `=` и `-`. Такие же номера принимает Remnawave. Сервер хранит только отпечаток номера и не пишет его в журналы.
+
+`fingerprint` — необязательный второй признак устройства, от 8 до 256 знаков. Он не даёт получить пробный период ещё раз, сменив `device_id`. На Android подойдёт SHA-256 от `MediaDrm(WIDEVINE_UUID).getPropertyByteArray(PROPERTY_DEVICE_UNIQUE_ID)`. Если получить его не удалось, поле не передавайте.
+
+`vpn_profile.config` — постоянная ссылка подписки. Конфигурацию скачивают по ней с заголовками:
+
+| Заголовок | Значение |
+|---|---|
+| `x-hwid` | тот же `device_id`, что при входе |
+| `x-device-os` | `Android` |
+| `x-ver-os` | версия системы, `Build.VERSION.RELEASE` |
+| `x-device-model` | модель, `Build.MODEL` |
+| `User-Agent` | название и версия приложения |
+
+По `x-hwid` Remnawave закрепляет подписку за устройством. У гостя место одно, и при входе оно уже занято его `device_id`: с другим `x-hwid` конфигурация не скачается.
+
+Токен храните в защищённом хранилище системы. Ключей и адреса Remnawave у приложения нет: с ней работает только сервер.
+
+## Гостевой вход
+
+`POST /guest/login`. Запрос можно смело повторять: на тот же `device_id` вернётся та же запись, второй пробный период не выдаётся.
+
+| Поле | Обязательно | Описание |
+|---|---|---|
+| `device_id` | да | Номер устройства |
+| `fingerprint` | нет | Второй признак устройства |
+| `platform`, `os_version`, `device_model`, `app_version` | нет | До 100 знаков. Модель и систему видит администратор |
+| `lang` | нет | `ru` или `en` — язык нового гостя |
+
+```json
+{ "device_id": "a1b2c3d4e5f6a7b8", "os_version": "14", "device_model": "Pixel 8", "app_version": "1.0.0" }
+```
+
+Ответ `201` для нового гостя или `200`, если запись уже была:
+
+```json
+{
+  "success": true,
+  "user_type": "guest",
+  "user_id": "5b2f6c1e-3d0a-4c55-9a77-1f0e8d2c4b61",
+  "email": null,
+  "pending_email": null,
+  "device_bound": true,
+  "subscription": {
+    "status": "trial",
+    "expires_at": "2026-12-13T12:00:00.000Z",
+    "trial_duration_hours": 72,
+    "trial_started_at": "2026-12-10T12:00:00.000Z",
+    "trial_ends_at": "2026-12-13T12:00:00.000Z",
+    "trial_available": false,
+    "trial_denied_reason": null,
+    "device_limit": 1,
+    "tariff": null,
+    "traffic_used_bytes": 0,
+    "traffic_limit_bytes": 0
+  },
+  "vpn_profile": {
+    "status": "active",
+    "config": "https://sub.example.com/AbCdEf1234567890",
+    "subscription_url": "https://sub.example.com/AbCdEf1234567890",
+    "device_limit": 1
+  },
+  "server_time": "2026-12-10T12:00:01.000Z",
+  "is_new": true,
+  "auth_token": "…",
+  "token_type": "Bearer",
+  "token_expires_at": "2027-01-09T12:00:01.000Z"
+}
+```
+
+- Пробный период выдаётся один раз на устройство и только новому гостю. Если он не положен, гость всё равно создаётся: `status` — `expired`, `vpn_profile.status` — `none`, а в `trial_denied_reason` причина: `device` (на этом устройстве пробный период уже был), `ip_limit` (слишком много за сутки с одного адреса) или `disabled` (пробный период выключен). Такой гость может сразу оплатить тариф.
+- На `503 vpn_unavailable` повторите запрос через минуту: вход продолжится с того же места.
+- Каждый повторный вход даёт новый токен, а прежний токен гостя действует ещё час.
+
+| Код | `error` | Когда |
+|---|---|---|
+| 400 | `invalid_device_id` | Номера нет или он не подходит по формату |
+| 403 | `blocked` | Администратор заблокировал клиента |
+| 409 | `account_required` | К устройству привязан личный кабинет, нужен вход по почте. В `email_hint` подсказка вида `a***@example.com` |
+| 429 | `rate_limited` | Больше 30 входов в минуту с одного адреса |
+| 503 | `vpn_unavailable` | Remnawave не ответила |
+| 503 | `guest_disabled` | Вход без регистрации выключен |
+
+## Статус
+
+`GET /status` возвращает то же, что гостевой вход, без токена и `is_new`.
+
+| Поле | Значения |
+|---|---|
+| `user_type` | `guest` — гость, `account` — клиент с личным кабинетом |
+| `email` | Почта кабинета или `null` |
+| `pending_email` | Почта, для которой ждём код из письма |
+| `device_bound` | У гостя всегда `true`. У кабинета — занимает ли место устройство из `X-Device-Id`; без заголовка `null` |
+| `subscription.status` | `trial` — пробный период, `active` — оплачена, `expired` — закончилась или её ещё нет |
+| `subscription.device_limit` | Сколько устройств разрешено, `null` — без ограничения |
+| `subscription.tariff` | `{ id, name, device_limit }` или `null` |
+| `subscription.traffic_limit_bytes` | `0` — без ограничения |
+| `subscription.trial_available` | Клиент с кабинетом ещё может получить пробный период на сайте или в боте. У гостя всегда `false` |
+| `vpn_profile.status` | `active`, `expired`, `limited` — закончился трафик, `disabled` — отключён администратором, `none` — подписки ещё не было |
+| `vpn_profile.config` | Ссылка подписки или `null` |
+
+Если подписок несколько, показывается главная: действующая, оплаченная, с самым поздним сроком.
+
+## Тарифы
+
+`GET /plans`
+
+```json
+{
+  "success": true,
+  "user_type": "guest",
+  "plans": [
+    {
+      "id": "12",
+      "name": "1 устройство",
+      "description": null,
+      "category": "Стандарт",
+      "device_limit": 1,
+      "traffic_limit_bytes": null,
+      "currency": "RUB",
+      "requires_account": false,
+      "available": true,
+      "replaces_subscription": false,
+      "options": [
+        { "id": "31", "duration_days": 30, "price": 249, "price_per_month": null },
+        { "id": "32", "duration_days": 90, "price": 599, "price_per_month": 200 }
+      ]
+    }
+  ],
+  "payment_methods": [
+    { "id": "yookassa:sbp", "name": "СБП", "provider": "yookassa", "needs_email": false, "min_amount": null }
+  ]
+}
+```
+
+- Тарифы, цены и способы оплаты меняет администратор: берите их из ответа.
+- `available: false` и `requires_account: true` — тариф не на одно устройство, а пользователь гость. Предложите создать личный кабинет.
+- `replaces_subscription: true` — покупка заменит действующую подписку, оставшиеся дни не перенесутся. Предупредите об этом перед оплатой.
+- `price_per_month` есть у сроков от 60 дней.
+- `needs_email: true` — для этого способа нужна почта клиента, её передают в платёж. `min_amount` — способ работает с этой суммы, `null` — с любой.
+
+## Оплата
+
+`POST /payments`
+
+| Поле | Обязательно | Описание |
+|---|---|---|
+| `tariff_id` | да | `plans[].id` |
+| `price_option_id` | да | `plans[].options[].id` |
+| `method` | да | `payment_methods[].id` |
+| `email` | если `needs_email` | Почта для чека |
+
+```json
+{ "tariff_id": "12", "price_option_id": "31", "method": "yookassa:sbp" }
+```
+
+Ответ `201`:
+
+```json
+{
+  "success": true,
+  "payment_id": "0f6c2a8e-4c1d-4b8e-9a51-2d3f8b7c6e10",
+  "order_id": "7d1c9a52-61b0-4f3e-8f0e-5a0b7f1c2d34",
+  "status": "pending",
+  "amount": 249,
+  "currency": "RUB",
+  "payment_url": "https://vpn.example.com/api/pay/0f6c2a8e-4c1d-4b8e-9a51-2d3f8b7c6e10",
+  "tariff_id": "12",
+  "price_option_id": "31",
+  "duration_days": 30,
+  "device_limit": 1
+}
+```
+
+1. Откройте `payment_url` в браузере или Custom Tab. Если платить не нужно, `payment_url` — `null`, а `status` сразу `paid`.
+2. После оплаты браузер покажет страницу `/payment-return`. Если администратор указал ссылку возврата, на ней есть кнопка «Вернуться в приложение»: она откроет `ваша-ссылка?status=success&order_id=…`. `status` бывает `success`, `pending` и `failed`. Это только подсказка для приложения, доступ выдаёт сервер.
+3. Опрашивайте `GET /payments/{payment_id}` раз в 3–5 секунд, до двух минут, пока не придёт `"delivered": true`.
+
+Срок начисляет сервер, когда оплату подтвердит платёжная система, и только один раз на платёж. Оплата во время пробного периода гостя прибавляется к его концу, продление — к концу подписки, а если она уже закончилась — к моменту оплаты.
+
+| Код | `error` | Когда |
+|---|---|---|
+| 400 | `invalid_request` | Не хватает полей, каких — в `fields` |
+| 400 | `plan_option_not_found` | У тарифа нет такого срока |
+| 400 | `payment_method_unavailable` | Способ оплаты недоступен |
+| 400 | `email_required`, `email_invalid` | Для этого способа нужна почта |
+| 403 | `account_required` | Гость выбрал тариф не на одно устройство |
+| 404 | `plan_not_found` | Тариф не найден или снят с продажи |
+| 502 | `payment_provider_error` | Платёжная система не создала счёт |
+| 503 | `payments_unavailable` | Оплата не настроена |
+
+`GET /payments/{id}` принимает и `payment_id`, и `order_id`. Чужой платёж — `404`.
+
+```json
+{
+  "success": true,
+  "payment_id": "0f6c2a8e-4c1d-4b8e-9a51-2d3f8b7c6e10",
+  "order_id": "7d1c9a52-61b0-4f3e-8f0e-5a0b7f1c2d34",
+  "status": "paid",
+  "delivered": true,
+  "amount": 249,
+  "currency": "RUB",
+  "tariff_id": "12",
+  "price_option_id": "31",
+  "created_at": "2026-12-10T12:05:00.000Z",
+  "paid_at": "2026-12-10T12:06:12.000Z",
+  "subscription": { "status": "active", "expires_at": "2027-01-12T12:00:00.000Z" },
+  "vpn_profile": { "status": "active", "config": "https://sub.example.com/AbCdEf1234567890" }
+}
+```
+
+`status`: `pending` — ждём подтверждения, `paid` — оплачено, `failed` — не прошло, `canceled` — отменено, `refunded` — деньги возвращены. `delivered: true` — подписка уже выдана. `subscription` и `vpn_profile` (те же поля, что в статусе) приходят с `paid`.
+
+## Личный кабинет
+
+Гость может создать личный кабинет по почте. Запись остаётся той же: подписка, срок, ссылка и оплаты сохраняются, устройство остаётся закреплённым, токен действует дальше.
+
+**`POST /account/register`** с токеном гостя:
+
+```json
+{ "email": "user@example.com", "password": "не короче 10 знаков" }
+```
+
+На почту уходит код из 6 цифр, он действует 15 минут. Ответ `202`:
+
+```json
+{
+  "success": true,
+  "status": "confirmation_sent",
+  "email": "user@example.com",
+  "expires_at": "2026-12-10T12:25:00.000Z",
+  "message": "Мы отправили письмо с кодом. Введите его, чтобы создать личный кабинет."
+}
+```
+
+**`POST /account/confirm`** с тем же токеном: `{ "code": "123456" }`. Ответ `200` — состояние, как в `GET /status`, с `user_type: "account"`. После этого гостевой вход с этого устройства отвечает `409 account_required`.
+
+Пароль — от 10 до 256 знаков. Если на сайте вход по коду из письма, пароль необязателен.
+
+| Код | `error` | Когда |
+|---|---|---|
+| 400 | `email_invalid`, `password_invalid` | Почта или пароль не подходят |
+| 400 | `email_rejected` | Почтовый сервер не принял адрес |
+| 400 | `code_invalid` | Код неверный или устарел |
+| 400 | `code_attempts` | Пять неверных попыток, запросите новый код |
+| 409 | `email_taken` | Почта занята другим кабинетом, нужен вход по ней |
+| 409 | `already_account` | Кабинет уже создан |
+| 502, 503 | `mail_failed`, `mail_unavailable` | Письмо не отправилось |
+
+## Вход в кабинет
+
+**`POST /account/login`**
+
+```json
+{ "email": "user@example.com", "password": "…", "device_id": "9f8e7d6c5b4a3210", "device_model": "Galaxy S24" }
+```
+
+`device_id` необязателен: с ним сервер сразу займёт этим устройством место в подписке. Поля устройства — как в гостевом входе. Ответ `200` — состояние, токен и результат:
+
+```json
+{
+  "success": true,
+  "user_type": "account",
+  "device_bound": true,
+  "device_registration": { "status": "registered" },
+  "auth_token": "…",
+  "token_type": "Bearer",
+  "token_expires_at": "2027-01-09T12:00:01.000Z"
+}
+```
+
+`device_registration.status`: `registered` и `already_registered` — место занято этим устройством; `limit_reached` — свободных мест нет (рядом `limit` и `used`), предложите отвязать одно из устройств; `no_subscription` — подписки нет; `failed` — не вышло, повторите через `POST /account/devices`. Без `device_id` поле равно `null`.
+
+**Вход по коду из письма.** Если на сайте включён он, пароль не нужен: первый запрос с почтой отвечает `202` со `"status": "code_sent"`, второй — с той же почтой и полем `code` — входит.
+
+**Двухэтапная проверка.** `403 two_factor_required` с `temp_token` и `expires_at`. Пришлите код из приложения-аутентификатора в `POST /account/2fa`: `{ "temp_token": "…", "code": "123456", "device_id": "…" }`. Ответ — как у входа.
+
+**Забытый пароль.** `POST /account/password/reset` с `{ "email": "…" }` отвечает `202` со `"status": "code_sent"`, даже если такого кабинета нет. Затем `POST /account/password/confirm` с `{ "email": "…", "code": "123456", "password": "…", "device_id": "…" }` ставит новый пароль и сразу входит.
+
+| Код | `error` | Когда |
+|---|---|---|
+| 400 | `code_invalid`, `code_attempts` | Код не подошёл |
+| 400 | `code_login_only` | Пароль не меняют: вход только по коду из письма |
+| 401 | `invalid_credentials` | Неверная почта или пароль |
+| 401 | `login_expired` | Второй шаг входа просрочен, начните сначала |
+| 403 | `two_factor_required` | Нужен код из приложения-аутентификатора |
+| 403 | `email_unconfirmed` | Почта не подтверждена |
+| 403 | `password_change_required` | Пароль одноразовый, нужен новый |
+| 403 | `login_disabled` | Вход по почте выключен |
+
+## Устройства
+
+`GET /account/devices`
+
+```json
+{
+  "success": true,
+  "manageable": true,
+  "limit": 3,
+  "used": 1,
+  "devices": [
+    { "hwid": "a1b2c3d4e5f6a7b8", "platform": "Android", "os_version": "14", "device_model": "Pixel 8", "created_at": "2026-12-10T12:00:00.000Z", "updated_at": "2026-12-10T12:00:00.000Z", "is_current": true }
+  ]
+}
+```
+
+`manageable: false` — список можно показывать, менять нельзя: так у гостя и когда администратор запретил клиентам отвязывать устройства. `limit: null` — без ограничения.
+
+- `POST /account/devices` с `{ "device_id": "9f8e7d6c5b4a3210", "device_model": "Galaxy S24" }` — `201` со `"status": "registered"` или `200` со `"already_registered"`. Отказы: `409 device_limit_reached` (с `limit`, `used` и `devices`), `409 no_subscription`, `403 account_required` у гостя, `502 device_not_added`.
+- `DELETE /account/devices/{hwid}` — `200` со `"status": "removed"`. Отказы: `404 not_found`, `403 account_required` у гостя, `403 devices_locked`, `502 device_not_removed`. Номер в адресе кодируйте (`encodeURIComponent`).
+
+## Токен
+
+`POST /token/refresh` отвечает `auth_token`, `token_type` и `token_expires_at`. Старый токен действует ещё час, чтобы успели закончиться начатые запросы.
+
+Выход из приложения — это удаление токена на устройстве. Гость вернётся в ту же запись по своему `device_id`.
+
+## Коды ошибок
+
+| `error` | Код | Что делать |
+|---|---|---|
+| `invalid_device_id`, `invalid_request` | 400 | Ошибка в приложении |
+| `unauthorized`, `token_expired` | 401 | Войти заново |
+| `invalid_credentials`, `login_expired` | 401 | Показать `message` на экране входа |
+| `blocked` | 403 | Показать `message` и поддержку |
+| `account_required` | 403, 409 | Предложить кабинет или вход по почте |
+| `two_factor_required` | 403 | Спросить код и отправить в `/account/2fa` |
+| `email_unconfirmed`, `password_change_required`, `login_disabled`, `devices_locked` | 403 | Показать `message` |
+| `plan_not_found`, `not_found` | 404 | Обновить данные |
+| `method_not_allowed` | 405 | Ошибка в приложении |
+| `plan_option_not_found`, `payment_method_unavailable` | 400 | Обновить тарифы |
+| `email_required`, `email_invalid`, `email_rejected`, `password_invalid` | 400 | Показать `message` у поля |
+| `code_invalid`, `code_attempts`, `code_login_only` | 400 | Показать `message` у поля с кодом |
+| `email_taken`, `already_account` | 409 | Открыть вход по почте |
+| `device_limit_reached`, `no_subscription` | 409 | Показать устройства или тарифы |
+| `rate_limited` | 429 | Повторить через `retry_after` |
+| `payment_provider_error`, `mail_failed`, `device_not_added`, `device_not_removed` | 502 | Предложить повторить |
+| `vpn_unavailable`, `payments_unavailable`, `mail_unavailable`, `guest_disabled`, `maintenance` | 503 | «Сервис временно недоступен», показать `message` |
+| `server_error` | 500 | Предложить повторить |
+
+Незнакомый код обрабатывайте по HTTP-статусу и показывайте `message`.

@@ -67,6 +67,7 @@ pub enum LockSpace {
     AuditJournal = 12,
     SupportReplies = 13,
     BotScreens = 14,
+    AppDevice = 15,
 }
 
 impl LockSpace {
@@ -271,6 +272,10 @@ pub trait Db: Send {
 
     fn trials(&mut self) -> TrialsRepo<'_> {
         TrialsRepo::new(self.conn())
+    }
+
+    fn app_devices(&mut self) -> AppDevicesRepo<'_> {
+        AppDevicesRepo::new(self.conn())
     }
 
     fn tariffs(&mut self) -> TariffsRepo<'_> {

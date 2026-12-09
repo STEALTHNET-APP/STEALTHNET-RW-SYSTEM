@@ -59,6 +59,9 @@ pub fn by_code(code: &str) -> Option<&'static str> {
         "auth.totp_invalid" => "The code didn't work. Check the time on your phone.",
         "auth.weak_password" => "The password must be 10 to 256 characters long.",
         "auth.wrong_password" => "Wrong email or password.",
+        "checkout.account_required" => {
+            "Without an account only plans for one device are available. Create an account with your email."
+        }
         "oauth.failed" => "Sign-in didn't go through. Please try again.",
         "oauth.canceled" => "Sign-in was cancelled.",
         "oauth.expired" => "The sign-in has expired. Please start again.",

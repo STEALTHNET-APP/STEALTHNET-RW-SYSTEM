@@ -28,7 +28,8 @@ impl<'c> TrialsRepo<'c> {
         Ok(sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM trial_claims t JOIN unnest($1::text[], $2::text[]) AS i(kind, value) \
                  ON t.kind = i.kind AND t.value = i.value) \
-                 OR EXISTS (SELECT 1 FROM trial_claims t WHERE t.client_id = $3)",
+                 OR EXISTS (SELECT 1 FROM trial_claims t WHERE t.client_id = $3) \
+                 OR EXISTS (SELECT 1 FROM app_devices d WHERE d.client_id = $3 AND d.trial_started_at IS NOT NULL)",
         )
         .bind(&kinds)
         .bind(&values)
@@ -50,6 +51,7 @@ impl<'c> TrialsRepo<'c> {
             "INSERT INTO trial_claims (kind, value, client_id) \
              SELECT kind, value, $3 FROM unnest($1::text[], $2::text[]) AS i(kind, value) \
              WHERE NOT EXISTS (SELECT 1 FROM trial_claims t WHERE t.client_id = $3) \
+             AND NOT EXISTS (SELECT 1 FROM app_devices d WHERE d.client_id = $3 AND d.trial_started_at IS NOT NULL) \
              ON CONFLICT (kind, value) DO NOTHING",
         )
         .bind(&kinds)
