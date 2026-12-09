@@ -1,7 +1,7 @@
 import { count, money, NBSP, type Money } from '../lib/format';
 import { countriesIn, countryName, joinAnd } from '../lib/geo';
 import { known, msg, t, type Lang } from '../lib/i18n';
-import { termOf, type Term } from '../lib/offers';
+import { featuredAt, termOf, type Term } from '../lib/offers';
 import type { OfferPromotion } from '../lib/promo';
 import { parseTg, problemText, tgPlain, type TgNode } from '../lib/tgMarkup';
 import type { Currency } from '../lib/types';
@@ -44,7 +44,19 @@ export type LandingItem<T = Words> = { std?: string; title?: T; text?: T; link?:
 export type HeroBlock<T = Words> = { kind: 'hero'; title?: T; lead?: T; note?: T; buttons?: LandingLink<T>[] | null; art?: Art | null; image?: LandingImage | null };
 export type FeaturesBlock<T = Words> = { kind: 'features'; on?: boolean; title?: T; menu?: T; items?: LandingItem<T>[] | null };
 export type StepsBlock<T = Words> = { kind: 'steps'; on?: boolean; title?: T; menu?: T; items?: LandingItem<T>[] | null };
-export type PlansBlock<T = Words> = { kind: 'plans'; on?: boolean; title?: T; menu?: T; text?: T; featured?: Term | null; featured_label?: T };
+export type PlansLayout = 'tabs' | 'row';
+export type PlansBlock<T = Words> = {
+  kind: 'plans';
+  on?: boolean;
+  title?: T;
+  menu?: T;
+  text?: T;
+  featured?: Term | null;
+  featured_label?: T;
+  layout?: PlansLayout | null;
+  order?: number[] | null;
+  hidden?: number[] | null;
+};
 export type ServersBlock<T = Words> = {
   kind: 'servers';
   on?: boolean;
@@ -265,9 +277,84 @@ export function trafficText(offer: Offer): string {
   return per[offer.tariff.traffic.reset];
 }
 
+function traits(offer: Offer): Array<string | null> {
+  return [count(offer.tariff.devices.included, 'устройство', 'устройства', 'устройств'), trafficText(offer), serversWhere(offer.countries)];
+}
+
+export function everywhereOf(list: string[]): string {
+  return list.length ? t('Во всех вариантах: {list}.', { list: list.join(', ') }) : '';
+}
+
 export function everywhere(offer: Offer): string {
-  const devices = count(offer.tariff.devices.included, 'устройство', 'устройства', 'устройств');
-  return t('Во всех вариантах: {list}.', { list: [devices, trafficText(offer), serversWhere(offer.countries)].filter(Boolean).join(', ') });
+  return everywhereOf(traits(offer).filter((part): part is string => Boolean(part)));
+}
+
+export function isRow(layout: PlansLayout | null | undefined): boolean {
+  return layout === 'row';
+}
+
+type WithId = { tariff: { id: number } };
+
+export function rowOffers<T extends WithId>(offers: T[], order: number[] | null | undefined, hidden: number[] | null | undefined): T[] {
+  const placed: T[] = [];
+  for (const id of order ?? []) {
+    const offer = offers.find((o) => o.tariff.id === id);
+    if (offer && !placed.includes(offer)) {
+      placed.push(offer);
+    }
+  }
+  const off = new Set(hidden ?? []);
+  return [...placed, ...offers.filter((o) => !placed.includes(o))].filter((o) => !off.has(o.tariff.id));
+}
+
+export function rowCards(row: Offer[], featured: Term | null | undefined): { cards: Array<{ offer: Offer; period: Offer['periods'][number] }>; marked: number } {
+  const cards = row.flatMap((offer) => offer.periods.map((period) => ({ offer, period })));
+  return { cards, marked: featuredAt(cards.map((card) => card.period), featured) };
+}
+
+export function movedOrder(offers: WithId[], order: number[] | null | undefined, index: number, delta: number): number[] | null {
+  const ids = rowOffers(offers, order, null).map((o) => o.tariff.id);
+  const to = index + delta;
+  const [moved] = index >= 0 ? ids.splice(index, 1) : [];
+  if (moved === undefined || to < 0 || to > ids.length) {
+    return order ?? null;
+  }
+  ids.splice(to, 0, moved);
+  const natural = offers.map((o) => o.tariff.id);
+  const known = new Set(natural);
+  const kept = (order ?? []).filter((id) => !known.has(id));
+  return !kept.length && ids.every((id, i) => id === natural[i]) ? null : [...ids, ...kept];
+}
+
+export function flippedHidden(hidden: number[] | null | undefined, id: number): number[] | null {
+  const now = hidden ?? [];
+  const next = now.includes(id) ? now.filter((other) => other !== id) : [...now, id];
+  return next.length ? next : null;
+}
+
+export type RowSpec = { common: string[]; own: Map<number, string[]> };
+
+export function rowSpec(offers: Offer[]): RowSpec {
+  const all = offers.map(traits);
+  const common: string[] = [];
+  const own = new Map<number, string[]>(offers.map((o) => [o.tariff.id, []]));
+  for (let at = 0; at < 3; at += 1) {
+    const values = all.map((parts) => parts[at] ?? null);
+    const first = values[0] ?? null;
+    if (values.every((value) => value === first)) {
+      if (first) {
+        common.push(first);
+      }
+      continue;
+    }
+    offers.forEach((offer, n) => {
+      const value = values[n];
+      if (value) {
+        own.get(offer.tariff.id)?.push(value);
+      }
+    });
+  }
+  return { common, own };
 }
 
 export function afterNote(html: string): string {

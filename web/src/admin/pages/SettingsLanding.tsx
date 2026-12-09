@@ -19,6 +19,7 @@ import {
   DEFAULT_TEXT,
   defaultBlocks,
   defaultItems,
+  flippedHidden,
   FOOTER_LINKS,
   footerProblem,
   HERO_BUTTONS,
@@ -26,10 +27,13 @@ import {
   heroLead,
   heroNote,
   isOn,
+  isRow,
   landingContext,
   localize,
+  movedOrder,
   normalizeBlocks,
   PREVIEW_MESSAGES,
+  rowOffers,
   sameTerm,
   serversNote,
   termLabel,
@@ -46,6 +50,8 @@ import {
   type LandingItem,
   type LandingLink,
   type MenuKind,
+  type Offer,
+  type PlansLayout,
   type PreviewDraft,
   type PublicCatalog,
   type SectionKind,
@@ -177,6 +183,9 @@ function canonical(blocks: Block[]): Block[] {
           text: block.text,
           featured: block.featured,
           featured_label: block.featured ? block.featured_label : undefined,
+          layout: isRow(block.layout) ? block.layout : undefined,
+          order: isRow(block.layout) && block.order?.length ? block.order : undefined,
+          hidden: isRow(block.layout) && block.hidden?.length ? block.hidden : undefined,
         });
       case 'servers':
         return compact({
@@ -297,7 +306,7 @@ type Tr = <T>(run: () => T) => T;
 
 type Kit = { lang: Lang; tr: Tr };
 
-function summary(block: ShownBlock, ctx: LandingContext, tr: Tr, places: boolean): string {
+function summary(block: ShownBlock, ctx: LandingContext, tr: Tr, places: boolean, offers: Offer[]): string {
   if (!isOn(block)) {
     return 'Скрыт';
   }
@@ -311,6 +320,13 @@ function summary(block: ShownBlock, ctx: LandingContext, tr: Tr, places: boolean
       return n ? count(n, 'шаг', 'шага', 'шагов') : 'Без шагов';
     }
     case 'plans':
+      if (isRow(block.layout)) {
+        const n = rowOffers(offers, block.order, block.hidden).length;
+        if (n) {
+          return `Одним рядом: ${count(n, 'тариф', 'тарифа', 'тарифов')}`;
+        }
+        return offers.length ? 'Одним рядом: все тарифы скрыты' : 'Одним рядом';
+      }
       return 'Тарифы из каталога';
     case 'servers': {
       const n = (block.apps ?? DEFAULT_APPS).length;
@@ -520,6 +536,7 @@ type BodyProps<K extends BlockKind> = {
   kit: Kit;
   places: boolean;
   terms: Term[];
+  offers: Offer[];
 };
 
 function ownIn(value: Words, lang: Lang): string | null {
@@ -637,8 +654,52 @@ function footerCheck(value: string): string | null {
   return problem && `${problem.charAt(0).toUpperCase()}${problem.slice(1)}`;
 }
 
-function PlansFields({ block, change, limits, kit, terms }: BodyProps<'plans'>) {
+function termsOf(offer: Offer): string {
+  return offer.periods.map((p) => termLabel(termOf(p))).join(', ');
+}
+
+function TariffsOrder({ block, change, offers }: { block: BlockOf<'plans'>; change: (next: BlockOf<'plans'>) => void; offers: Offer[] }) {
+  const all = rowOffers(offers, block.order, null);
+  const hidden = new Set(block.hidden ?? []);
+  const move = (index: number, delta: number) => change({ ...block, order: movedOrder(offers, block.order, index, delta) });
+  const flip = (id: number) => change({ ...block, hidden: flippedHidden(block.hidden, id) });
+  if (!all.length) {
+    return <span className="cap">В каталоге пока нет тарифов на продаже</span>;
+  }
+  return (
+    <div className="lde-tariffs">
+      {all.map((offer, index) => {
+        const on = !hidden.has(offer.tariff.id);
+        const name = offer.tariff.name;
+        return (
+          <div key={offer.tariff.id} className={on ? 'lde-tariff' : 'lde-tariff off'}>
+            <span className="lde-tariff-text">
+              <span className="lde-tariff-name">{name}</span>
+              <span className="cap">{on ? `${offer.category.name} · ${termsOf(offer)}` : 'Скрыт на сайте'}</span>
+            </span>
+            <span className="lde-item-tools">
+              <button type="button" className="lde-icon hov" aria-label={`${name}: выше`} disabled={index === 0} onClick={() => move(index, -1)}>
+                <Icon name="arrow-up" size={16} />
+              </button>
+              <button type="button" className="lde-icon hov" aria-label={`${name}: ниже`} disabled={index === all.length - 1} onClick={() => move(index, 1)}>
+                <Icon name="arrow-down" size={16} />
+              </button>
+            </span>
+            <Switch on={on} onToggle={() => flip(offer.tariff.id)} label={`Показывать тариф «${name}» на сайте`} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function PlansFields({ block, change, limits, kit, terms, offers }: BodyProps<'plans'>) {
   const id = useId();
+  const layout: PlansLayout = isRow(block.layout) ? 'row' : 'tabs';
+  const layouts: Array<[PlansLayout, string]> = [
+    ['tabs', 'Вкладками по категориям'],
+    ['row', 'Все одним рядом'],
+  ];
   const featured = block.featured ?? null;
   const missing = featured !== null && !terms.some((term) => sameTerm(term, featured));
   const options = featured && missing ? [...terms, featured] : terms;
@@ -661,6 +722,28 @@ function PlansFields({ block, change, limits, kit, terms }: BodyProps<'plans'>) 
         onChange={(next) => change({ ...block, text: next })}
       />
       <div className="lde-field">
+        <span className="lde-label">Как показывать тарифы</span>
+        <div role="group" aria-label="Как показывать тарифы" className="segs lde-segs">
+          {layouts.map(([key, name]) => (
+            <button key={key} type="button" aria-pressed={layout === key} onClick={() => change({ ...block, layout: key === 'tabs' ? null : key })}>
+              {name}
+            </button>
+          ))}
+        </div>
+        <span className="cap">
+          {layout === 'row'
+            ? 'Каждый срок каждого тарифа — своя карточка, без вкладок. Карточки идут в порядке списка ниже'
+            : 'Вкладки с категориями и тарифами, под ними сроки выбранного тарифа'}
+        </span>
+      </div>
+      {layout === 'row' ? (
+        <div className="lde-field">
+          <span className="lde-label">Тарифы на сайте</span>
+          <TariffsOrder block={block} change={change} offers={offers} />
+          <span className="cap">Новый тариф из каталога встаёт в конец списка и сразу виден на сайте</span>
+        </div>
+      ) : null}
+      <div className="lde-field">
         <label htmlFor={id} className="lde-label">
           Выделенный срок
         </label>
@@ -674,6 +757,7 @@ function PlansFields({ block, change, limits, kit, terms }: BodyProps<'plans'>) 
         </select>
         <span id={`${id}-n`} className="cap">
           Кнопка этого срока залита цветом. Он выбран заранее на телефоне, а в кабинете и мини-приложении — у клиента без своего тарифа. Если в тарифе нет такого срока, ничего не выделено и выбран первый срок
+          {layout === 'row' ? '. Когда все тарифы одним рядом, выделена первая по списку карточка с этим сроком' : ''}
         </span>
       </div>
       {featured ? (
@@ -1320,7 +1404,7 @@ export function SettingsLanding() {
                 <span className="lde-row-text">
                   <span className="lde-row-name">{name}</span>
                   <span className="lde-row-sum">
-                    {local ? summary(local, ctx, tr, places) : ''}
+                    {local ? summary(local, ctx, tr, places, catalog?.tariffs ?? []) : ''}
                     {own ? ' · свой CSS' : ''}
                     {missing ? ` · ${count(missing, 'поле', 'поля', 'полей')} без английского` : ''}
                   </span>
@@ -1335,7 +1419,7 @@ export function SettingsLanding() {
             </div>
             {isOpen ? (
               <div className="lde-body" id={`lde-${kind}-body`}>
-                <BlockFields block={block} change={(next) => replace(next)} ctx={ctx} sections={sections} limits={limits} rules={rules} kit={kit} places={places} terms={terms} />
+                <BlockFields block={block} change={(next) => replace(next)} ctx={ctx} sections={sections} limits={limits} rules={rules} kit={kit} places={places} terms={terms} offers={catalog?.tariffs ?? []} />
                 <CssEditor
                   label="CSS блока"
                   value={cssDraft[kind] ?? ''}

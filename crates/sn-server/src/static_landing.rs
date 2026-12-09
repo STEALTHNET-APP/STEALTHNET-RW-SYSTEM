@@ -7,7 +7,7 @@ use sn_domain::documents::plain_text;
 use sn_domain::image::ImageKind;
 use sn_domain::landing::{
     Art, Block, BlockKind, Cta, Footer, Hero, Item, LandingImage, Link, ListBlock, Plans, Servers,
-    TARGET_BOT, TARGET_CABINET, TARGET_SUPPORT, Term, Text, featured_term, image_path,
+    TARGET_BOT, TARGET_CABINET, TARGET_SUPPORT, Term, Text, featured_term, image_path, plans_block,
 };
 use sn_domain::landing_markup;
 use sn_domain::money::{Currency, Money};
@@ -372,16 +372,43 @@ fn traffic_text(policy: &TrafficPolicy, lang: Locale) -> String {
     fill(word(key, lang), &[("traffic", &traffic)])
 }
 
-fn everywhere(offer: &PublicOffer, lang: Locale) -> String {
-    let mut parts = vec![
-        count(offer.tariff.devices.included.into(), "device", lang),
-        traffic_text(&offer.tariff.traffic, lang),
-    ];
-    parts.extend(servers_where(&offer.countries, lang));
+fn traits(offer: &PublicOffer, lang: Locale) -> [Option<String>; 3] {
+    [
+        Some(count(offer.tariff.devices.included.into(), "device", lang)),
+        Some(traffic_text(&offer.tariff.traffic, lang)),
+        servers_where(&offer.countries, lang),
+    ]
+}
+
+fn everywhere_of(parts: &[String], lang: Locale) -> String {
     fill(
         word("plans.everywhere", lang),
         &[("list", &parts.join(", "))],
     )
+}
+
+fn everywhere(offer: &PublicOffer, lang: Locale) -> String {
+    let parts: Vec<String> = traits(offer, lang).into_iter().flatten().collect();
+    everywhere_of(&parts, lang)
+}
+
+fn row_traits(row: &[&PublicOffer], lang: Locale) -> (Vec<String>, Vec<Vec<String>>) {
+    let all: Vec<[Option<String>; 3]> = row.iter().map(|offer| traits(offer, lang)).collect();
+    let mut common = Vec::new();
+    let mut own = vec![Vec::new(); row.len()];
+    for at in 0..3 {
+        let Some(first) = all.first().map(|parts| &parts[at]) else {
+            break;
+        };
+        if all.iter().all(|parts| parts[at] == *first) {
+            common.extend(first.clone());
+            continue;
+        }
+        for (place, parts) in own.iter_mut().zip(&all) {
+            place.extend(parts[at].clone());
+        }
+    }
+    (common, own)
 }
 
 fn term_name(period: &PeriodOffer, lang: Locale) -> String {
@@ -412,7 +439,7 @@ fn flat(offers: &[PublicOffer], lang: Locale) -> bool {
     offers.iter().all(|offer| everywhere(offer, lang) == same)
 }
 
-fn server_lines(offers: &[PublicOffer], lang: Locale) -> Vec<(String, String)> {
+fn server_lines(offers: &[&PublicOffer], lang: Locale) -> Vec<(String, String)> {
     let mut seen = Vec::new();
     let mut lines = Vec::new();
     for offer in offers {
@@ -549,6 +576,7 @@ struct Page<'a> {
     view: &'a View<'a>,
     lang: Locale,
     flat: bool,
+    row: Option<Vec<&'a PublicOffer>>,
     offer: Option<&'a PublicOffer>,
     extra: Option<Money>,
     from: Option<Money>,
@@ -560,8 +588,25 @@ impl<'a> Page<'a> {
     fn new(view: &'a View<'a>) -> Page<'a> {
         let lang = view.lang;
         let featured = featured_term(view.blocks);
-        let flat = flat(view.offers, lang);
-        let offer = if flat {
+        let row = plans_block(view.blocks)
+            .and_then(|plans| plans.row(view.offers, |offer| offer.tariff.id.get()));
+        let shown: Vec<&PublicOffer> = match &row {
+            Some(row) => row.clone(),
+            None => view.offers.iter().collect(),
+        };
+        let flat = row.is_none() && flat(view.offers, lang);
+        let offer = if let Some(row) = &row {
+            featured
+                .and_then(|term| {
+                    row.iter().copied().find(|offer| {
+                        offer
+                            .periods
+                            .iter()
+                            .any(|period| Term::of(period.days, period.months) == term)
+                    })
+                })
+                .or_else(|| row.first().copied())
+        } else if flat {
             featured
                 .and_then(|term| {
                     view.offers.iter().find(|offer| {
@@ -580,13 +625,12 @@ impl<'a> Page<'a> {
             .filter(|extra| extra.max > 0)
             .and_then(|extra| extra.monthly.get(view.currency))
             .filter(|price| price.minor != 0);
-        let from = view
-            .offers
+        let from = shown
             .iter()
             .flat_map(|offer| &offer.periods)
             .map(|period| period.per_month)
             .min_by_key(|price| price.minor);
-        let lines = server_lines(view.offers, lang);
+        let lines = server_lines(&shown, lang);
         let sections = view
             .blocks
             .iter()
@@ -601,6 +645,7 @@ impl<'a> Page<'a> {
             view,
             lang,
             flat,
+            row,
             offer,
             extra,
             from,
@@ -862,7 +907,7 @@ impl<'a> Page<'a> {
     fn plans(&self, plans: &Plans, out: &mut String) {
         let lang = self.lang;
         let offers = self.view.offers;
-        if offers.is_empty() {
+        if self.row.as_ref().map_or(offers.is_empty(), Vec::is_empty) {
             return;
         }
         out.push_str("<section id=\"plans\">\n");
@@ -874,6 +919,11 @@ impl<'a> Page<'a> {
         );
         let label =
             words_in(&plans.featured_label, lang, false).filter(|label| !label.trim().is_empty());
+        if let Some(row) = &self.row {
+            self.row_terms(plans, row, label.as_deref(), out);
+            out.push_str("</section>\n");
+            return;
+        }
         if self.flat {
             self.terms(plans, label.as_deref(), out);
             out.push_str("</section>\n");
@@ -943,6 +993,55 @@ impl<'a> Page<'a> {
             };
             let mut line = self.period(period, label.filter(|_| featured == Some(index)));
             let note = note_lines(note);
+            if !shared && !note.is_empty() {
+                line.push_str(&format!("<br>{note}"));
+            }
+            out.push_str(&format!("<li>{line}</li>\n"));
+        }
+        out.push_str("</ul>\n");
+    }
+
+    fn row_terms(
+        &self,
+        plans: &Plans,
+        row: &[&PublicOffer],
+        label: Option<&str>,
+        out: &mut String,
+    ) {
+        let lang = self.lang;
+        let notes: Vec<&str> = row
+            .iter()
+            .map(|offer| offer.tariff.description.as_deref().map_or("", str::trim))
+            .collect();
+        let shared = notes.iter().all(|note| *note == notes[0]);
+        if shared {
+            description(out, notes[0]);
+        }
+        let (common, own) = row_traits(row, lang);
+        if !common.is_empty() {
+            element(out, "p", &everywhere_of(&common, lang));
+        }
+        let cards: Vec<(usize, &PeriodOffer)> = row
+            .iter()
+            .enumerate()
+            .flat_map(|(at, offer)| offer.periods.iter().map(move |period| (at, period)))
+            .collect();
+        let marked = plans.featured.and_then(|term| {
+            cards
+                .iter()
+                .position(|(_, period)| Term::of(period.days, period.months) == term)
+        });
+        out.push_str("<ul>\n");
+        for (index, (at, period)) in cards.iter().enumerate() {
+            let mut line = format!(
+                "{}, {}",
+                escape_html(&row[*at].tariff.name),
+                self.period(period, label.filter(|_| marked == Some(index)))
+            );
+            if !own[*at].is_empty() {
+                line.push_str(&format!("<br>{}", escape_html(&own[*at].join(", "))));
+            }
+            let note = note_lines(notes[*at]);
             if !shared && !note.is_empty() {
                 line.push_str(&format!("<br>{note}"));
             }
@@ -1096,7 +1195,7 @@ impl<'a> Page<'a> {
 mod tests {
     use super::*;
     use sn_domain::ids::{CategoryId, PeriodId, TariffId};
-    use sn_domain::landing::LandingConfig;
+    use sn_domain::landing::{LandingConfig, PlansLayout};
     use sn_domain::tariff::{Category, CurrencyPrices, DevicePolicy, ExtraDevices};
     use sn_services::checkout::PublicTariff;
 
@@ -1582,6 +1681,74 @@ mod tests {
             ],
         );
         assert_eq!(html.matches("Одно описание на всех").count(), 1, "{html}");
+    }
+
+    #[test]
+    fn тарифы_одним_рядом_идут_по_списку_без_скрытых() {
+        let mut blocks = LandingConfig {
+            blocks: vec![Block::Plans(Plans {
+                featured: Some(Term::Months(12)),
+                featured_label: Text {
+                    ru: Some("Выгоднее всего".into()),
+                    en: None,
+                },
+                layout: PlansLayout::Row,
+                order: vec![3, 1],
+                hidden: vec![2],
+                ..Plans::default()
+            })],
+            css: Default::default(),
+        }
+        .arranged()
+        .blocks;
+        let mut family = offer(
+            3,
+            "Семья",
+            &["NL"],
+            vec![
+                period(5, 30, 1, 44_900, 44_900),
+                period(6, 365, 12, 429_000, 35_800),
+            ],
+        );
+        family.category.id = CategoryId(2);
+        family.category.name = "Для семьи".into();
+        family.tariff.devices.included = 10;
+        family.tariff.description = Some("Можно <b>поделиться</b>".into());
+        let offers = vec![
+            offer(
+                1,
+                "Старт",
+                &["NL"],
+                vec![
+                    period(1, 30, 1, 19_900, 19_900),
+                    period(2, 365, 12, 179_000, 14_900),
+                ],
+            ),
+            offer(2, "Скрытый", &["NL"], vec![period(3, 30, 1, 9_900, 9_900)]),
+            family,
+            offer(4, "Новый", &["NL"], vec![period(7, 90, 3, 49_900, 16_600)]),
+        ];
+        let documents = Vec::new();
+        let mut shown = view(Locale::Ru, &blocks, &offers, &documents);
+        shown.trial = 0;
+        let html = readable(render(&shown));
+        assert_has(
+            &html,
+            &[
+                "<section id=\"plans\">\n<h2>Тарифы</h2>\n<p>Во всех вариантах: трафик без лимита, серверы в Нидерландах.</p>\n<ul>\n<li>Семья, 1 месяц — 449 ₽, 449 ₽ в месяц<br>10 устройств<br>Можно поделиться</li>\n<li>Семья, 12 месяцев (Выгоднее всего) — 4 290 ₽, 358 ₽ в месяц<br>10 устройств<br>Можно поделиться</li>\n<li>Старт, 1 месяц — 199 ₽, 199 ₽ в месяц<br>3 устройства</li>\n<li>Старт, 12 месяцев — 1 790 ₽, 149 ₽ в месяц<br>3 устройства</li>\n<li>Новый, 3 месяца — 499 ₽, 166 ₽ в месяц<br>3 устройства</li>\n</ul>\n</section>",
+                "<p>В тариф входят 10 устройств.</p>",
+                "<h2>От 149 ₽ в месяц</h2>",
+            ],
+        );
+        assert!(!html.contains("Скрытый"), "{html}");
+        assert!(!html.contains("Для семьи"), "{html}");
+        for block in &mut blocks {
+            if let Block::Plans(plans) = block {
+                plans.hidden = vec![1, 2, 3, 4];
+            }
+        }
+        let html = readable(render(&view(Locale::Ru, &blocks, &offers, &documents)));
+        assert!(!html.contains("<section id=\"plans\">"), "{html}");
     }
 
     #[test]

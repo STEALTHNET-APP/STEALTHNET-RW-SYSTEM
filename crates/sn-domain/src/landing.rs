@@ -27,6 +27,7 @@ pub const CTA_BUTTONS_MAX: usize = 2;
 pub const FOOTER_LINKS_MAX: usize = 8;
 pub const IMAGE_TAG_LEN: usize = 16;
 pub const STORED_IMAGES_MAX: usize = 40;
+pub const TARIFF_IDS_MAX: usize = 200;
 
 pub const TARGET_CABINET: &str = "cabinet";
 pub const TARGET_BOT: &str = "bot";
@@ -179,6 +180,12 @@ fn is_zero(value: &u32) -> bool {
 
 fn or_empty<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
     Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+fn or_default<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(
+    deserializer: D,
+) -> Result<T, D::Error> {
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -389,6 +396,24 @@ pub struct Plans {
     pub featured: Option<Term>,
     #[serde(default, skip_serializing_if = "Text::is_unset")]
     pub featured_label: Text,
+    #[serde(
+        default,
+        deserialize_with = "or_default",
+        skip_serializing_if = "PlansLayout::is_tabs"
+    )]
+    pub layout: PlansLayout,
+    #[serde(
+        default,
+        deserialize_with = "or_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub order: Vec<i64>,
+    #[serde(
+        default,
+        deserialize_with = "or_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub hidden: Vec<i64>,
 }
 
 impl Default for Plans {
@@ -400,7 +425,25 @@ impl Default for Plans {
             text: Text::default(),
             featured: None,
             featured_label: Text::default(),
+            layout: PlansLayout::Tabs,
+            order: Vec::new(),
+            hidden: Vec::new(),
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlansLayout {
+    Row,
+    #[default]
+    #[serde(other)]
+    Tabs,
+}
+
+impl PlansLayout {
+    pub fn is_tabs(&self) -> bool {
+        *self == PlansLayout::Tabs
     }
 }
 
@@ -733,11 +776,15 @@ impl LandingConfig {
     }
 }
 
-pub fn featured_term(blocks: &[Block]) -> Option<Term> {
+pub fn plans_block(blocks: &[Block]) -> Option<&Plans> {
     blocks.iter().find_map(|block| match block {
-        Block::Plans(plans) => plans.featured,
+        Block::Plans(plans) => Some(plans),
         _ => None,
     })
+}
+
+pub fn featured_term(blocks: &[Block]) -> Option<Term> {
+    plans_block(blocks).and_then(|plans| plans.featured)
 }
 
 pub fn image_path(tag: &str, kind: ImageKind) -> String {
@@ -1105,6 +1152,29 @@ impl ListBlock {
 }
 
 impl Plans {
+    pub fn row<'a, T>(&self, items: &'a [T], id: impl Fn(&T) -> i64) -> Option<Vec<&'a T>> {
+        if self.layout.is_tabs() {
+            return None;
+        }
+        let mut placed: Vec<usize> = Vec::with_capacity(items.len());
+        for wanted in &self.order {
+            if let Some(at) = items.iter().position(|item| id(item) == *wanted)
+                && !placed.contains(&at)
+            {
+                placed.push(at);
+            }
+        }
+        let rest: Vec<usize> = (0..items.len()).filter(|at| !placed.contains(at)).collect();
+        placed.extend(rest);
+        Some(
+            placed
+                .into_iter()
+                .map(|at| &items[at])
+                .filter(|item| !self.hidden.contains(&id(item)))
+                .collect(),
+        )
+    }
+
     fn clean(self, at: &At) -> Result<Plans, LandingError> {
         Ok(Plans {
             on: self.on,
@@ -1120,8 +1190,36 @@ impl Plans {
             featured_label: self
                 .featured_label
                 .optional_line(&at.then("подпись к выделенному сроку"), LABEL_MAX)?,
+            layout: self.layout,
+            order: if self.layout.is_tabs() {
+                Vec::new()
+            } else {
+                tariff_ids(self.order, &at.then("порядок тарифов"))?
+            },
+            hidden: if self.layout.is_tabs() {
+                Vec::new()
+            } else {
+                tariff_ids(self.hidden, &at.then("скрытые тарифы"))?
+            },
         })
     }
+}
+
+fn tariff_ids(ids: Vec<i64>, at: &At) -> Result<Vec<i64>, LandingError> {
+    if ids.len() > TARIFF_IDS_MAX {
+        return Err(at.fail(format!("не больше {TARIFF_IDS_MAX} тарифов")));
+    }
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        if id <= 0 {
+            return Err(at.fail("неверный номер тарифа"));
+        }
+        if seen.insert(id) {
+            out.push(id);
+        }
+    }
+    Ok(out)
 }
 
 impl Servers {
@@ -1946,6 +2044,138 @@ mod tests {
                 "featured_label": { "en": "Ж".repeat(LABEL_MAX + 1) }
             }]))),
             "Тарифы, подпись к выделенному сроку на английском: не длиннее 40 символов"
+        );
+    }
+
+    #[test]
+    fn старый_блок_тарифов_остаётся_вкладками_и_пишется_как_раньше() {
+        let old = json!({ "blocks": [
+            { "kind": "plans", "on": true, "title": "Тарифы", "featured": { "months": 12 } }
+        ] });
+        let stored: LandingConfig = serde_json::from_value(old.clone()).unwrap();
+        let Block::Plans(plans) = &stored.blocks[0] else {
+            unreachable!()
+        };
+        assert_eq!(plans.layout, PlansLayout::Tabs);
+        assert!(plans.order.is_empty() && plans.hidden.is_empty());
+        assert_eq!(plans.row(&[1_i64, 2], |id| *id), None);
+        assert_eq!(serde_json::to_value(&stored).unwrap(), old);
+        let parsed = parse(old["blocks"].clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(block(&parsed, BlockKind::Plans)).unwrap(),
+            old["blocks"][0]
+        );
+    }
+
+    #[test]
+    fn тарифы_одним_рядом_сохраняются_и_читаются_обратно() {
+        let config = parse(json!([{
+            "kind": "plans",
+            "layout": "row",
+            "order": [7, 3, 7, 12],
+            "hidden": [12, 12]
+        }]))
+        .unwrap();
+        let Block::Plans(plans) = block(&config, BlockKind::Plans) else {
+            unreachable!()
+        };
+        assert_eq!(plans.layout, PlansLayout::Row);
+        assert_eq!(plans.order, [7, 3, 12]);
+        assert_eq!(plans.hidden, [12]);
+        let stored = serde_json::to_value(&config).unwrap();
+        assert_eq!(
+            stored["blocks"][3],
+            json!({ "kind": "plans", "on": true, "layout": "row", "order": [7, 3, 12], "hidden": [12] })
+        );
+        let back: LandingConfig = serde_json::from_value(stored).unwrap();
+        assert_eq!(back, config);
+        let plain =
+            parse(json!([{ "kind": "plans", "layout": "row", "order": null, "hidden": null }]))
+                .unwrap();
+        assert_eq!(
+            serde_json::to_value(&plain).unwrap()["blocks"][3],
+            json!({ "kind": "plans", "on": true, "layout": "row" })
+        );
+    }
+
+    #[test]
+    fn во_вкладках_порядок_и_скрытые_тарифы_не_хранятся() {
+        for layout in [json!("tabs"), json!(null), json!("grid")] {
+            let config = parse(
+                json!([{ "kind": "plans", "layout": layout, "order": [2, 1], "hidden": [1] }]),
+            )
+            .unwrap();
+            let Block::Plans(plans) = block(&config, BlockKind::Plans) else {
+                unreachable!()
+            };
+            assert_eq!(plans.layout, PlansLayout::Tabs);
+            assert!(plans.order.is_empty() && plans.hidden.is_empty());
+            assert_eq!(
+                serde_json::to_value(&config).unwrap()["blocks"][3],
+                json!({ "kind": "plans", "on": true })
+            );
+        }
+    }
+
+    #[test]
+    fn номера_тарифов_в_раскладке_проверяются() {
+        assert_eq!(
+            message(parse(
+                json!([{ "kind": "plans", "layout": "row", "order": [3, 0] }])
+            )),
+            "Тарифы, порядок тарифов: неверный номер тарифа"
+        );
+        assert_eq!(
+            message(parse(
+                json!([{ "kind": "plans", "layout": "row", "hidden": [-1] }])
+            )),
+            "Тарифы, скрытые тарифы: неверный номер тарифа"
+        );
+        let many: Vec<i64> = (1..=201).collect();
+        assert_eq!(
+            message(parse(
+                json!([{ "kind": "plans", "layout": "row", "order": many }])
+            )),
+            "Тарифы, порядок тарифов: не больше 200 тарифов"
+        );
+        assert!(
+            message(parse(
+                json!([{ "kind": "plans", "layout": "row", "order": ["1"] }])
+            ))
+            .starts_with("Тарифы: поля заполнены неверно")
+        );
+    }
+
+    #[test]
+    fn тарифы_одним_рядом_идут_по_списку_оператора() {
+        let items = [10_i64, 20, 30, 40];
+        let ids = |plans: &Plans| -> Option<Vec<i64>> {
+            plans
+                .row(&items, |id| *id)
+                .map(|row| row.into_iter().copied().collect())
+        };
+        let arranged = Plans {
+            layout: PlansLayout::Row,
+            order: vec![30, 99, 10, 30],
+            hidden: vec![20],
+            ..Plans::default()
+        };
+        assert_eq!(ids(&arranged), Some(vec![30, 10, 40]));
+        let natural = Plans {
+            layout: PlansLayout::Row,
+            ..Plans::default()
+        };
+        assert_eq!(ids(&natural), Some(items.to_vec()));
+        let nothing = Plans {
+            layout: PlansLayout::Row,
+            hidden: items.to_vec(),
+            ..Plans::default()
+        };
+        assert_eq!(ids(&nothing), Some(Vec::new()));
+        assert_eq!(ids(&Plans::default()), None);
+        assert_eq!(
+            plans_block(&LandingConfig::standard().blocks),
+            Some(&Plans::default())
         );
     }
 

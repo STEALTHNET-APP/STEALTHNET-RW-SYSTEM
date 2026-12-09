@@ -17,6 +17,7 @@ import { readStored, useSurface, useSystemTheme, writeStored, type Theme } from 
 import './landing.css';
 import { FooterLine } from './FooterLine';
 import { SiteHeader } from './SiteHeader';
+import { RowPlans } from './RowPlans';
 import { botLink, storedReferral } from '../lib/referral';
 import { reportVisit, storedUtm } from '../lib/utm';
 import { startParam } from '../lib/utmTags';
@@ -39,6 +40,7 @@ import {
   heroLead,
   imageUrl,
   isOn,
+  isRow,
   landingContext,
   localize,
   menuLinks,
@@ -46,6 +48,7 @@ import {
   plansNote,
   PREVIEW_MESSAGES,
   resolveLinks,
+  rowOffers,
   serverLines,
   serversLabel,
   serversNote,
@@ -292,9 +295,11 @@ function LandingPage({ mode }: { mode: Mode }) {
   const offers = useMemo(() => catalog?.tariffs ?? [], [catalog]);
   const flat = useMemo(() => flatOffers(offers, everywhere), [offers]);
   const categories = useMemo(() => offerCategories(offers), [offers]);
-  const featured = local ? (findBlock(local, 'plans').featured ?? null) : null;
+  const plansBlock = local ? findBlock(local, 'plans') : null;
+  const featured = plansBlock?.featured ?? null;
+  const row = useMemo(() => (plansBlock && isRow(plansBlock.layout) ? rowOffers(offers, plansBlock.order, plansBlock.hidden) : null), [plansBlock, offers]);
   const flatPick = flat ? flatDefault(flat, featured) : undefined;
-  const offer = offerById(offers, tariffId) ?? (flat ? flatPick : offers[0]) ?? null;
+  const offer = row ? (offerById(row, tariffId) ?? row.find((o) => featuredAt(o.periods, featured) >= 0) ?? row[0] ?? null) : (offerById(offers, tariffId) ?? (flat ? flatPick : offers[0]) ?? null);
   const siblings = useMemo(() => categoryOffers(offers, offer?.category.id), [offers, offer]);
   const currency = catalog?.currency ?? site.currency;
   const start = startParam(storedUtm(), storedReferral());
@@ -308,7 +313,8 @@ function LandingPage({ mode }: { mode: Mode }) {
       setTerm(next.periodId);
     }
   };
-  const ctx: LandingContext = landingContext({ phone, currency, trial, bot, support: site.support_url, brand: site.brand_name, offer, offers, botName: site.bot_username, botStart: start });
+  const listed = row ?? offers;
+  const ctx: LandingContext = landingContext({ phone, currency, trial, bot, support: site.support_url, brand: site.brand_name, offer, offers: listed, botName: site.bot_username, botStart: start });
 
   const flipTheme = () => {
     const next: Theme = theme === 'dark' ? 'light' : 'dark';
@@ -325,7 +331,7 @@ function LandingPage({ mode }: { mode: Mode }) {
     return <div className={rootClass} aria-busy="true" />;
   }
 
-  const serversLines = serverLines(offers);
+  const serversLines = serverLines(listed);
   const page = catalog ? withContent(local, serversLines) : local;
   const sections = visibleSections(page);
 
@@ -453,6 +459,19 @@ function LandingPage({ mode }: { mode: Mode }) {
       case 'plans': {
         if (!offer) {
           return null;
+        }
+        if (row) {
+          return (
+            <RowPlans
+              key="plans"
+              block={block}
+              row={row}
+              phone={phone}
+              title={text(block.title, t(DEFAULT_TEXT.plansTitle)) || t(DEFAULT_TEXT.plansTitle)}
+              chosen={selected ? { offer, period: selected } : null}
+              onPick={showPick}
+            />
+          );
         }
         const plansText = text(block.text, '');
         const cards = (flat ?? [offer]).flatMap((o) => (flat ? o.periods.slice(0, 1) : o.periods).map((p) => ({ offer: o, period: p, note: termNote(flat, o) })));

@@ -354,6 +354,40 @@
   flex: 0 0 auto;
 }
 
+.lde-tariffs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lde-tariff {
+  min-height: 56px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.lde-tariff-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lde-tariff-name {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.lde-tariff.off .lde-tariff-name {
+  color: var(--muted);
+}
+
 .lde-item-body {
   display: flex;
   flex-direction: column;

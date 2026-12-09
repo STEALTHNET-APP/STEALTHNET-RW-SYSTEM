@@ -360,7 +360,7 @@ mod tests {
     use super::*;
     use crate::{EnvFallbacks, ServiceDeps, SystemClock};
     use sn_domain::access::AdminRole;
-    use sn_domain::landing::Art;
+    use sn_domain::landing::{Art, Plans, PlansLayout, Term};
     use sn_modules::ModuleRegistry;
     use sn_payments::ProviderRegistry;
     use sn_store::NewAdmin;
@@ -557,6 +557,79 @@ mod tests {
         );
         assert_eq!(code, INVALID);
         assert_eq!(message, "Тарифы, заголовок: нужно заполнить");
+        env.db.cleanup().await;
+    }
+
+    fn plans_of(blocks: &[Block]) -> Plans {
+        blocks
+            .iter()
+            .find_map(|block| match block {
+                Block::Plans(plans) => Some(plans.clone()),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    fn stored_plans(blocks: &Value) -> Value {
+        blocks
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|block| block["kind"] == "plans")
+            .cloned()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn старая_настройка_тарифов_читается_вкладками_а_раскладка_сохраняется() {
+        let Some(env) = env().await else { return };
+        let old = json!({ "blocks": [
+            { "kind": "plans", "on": true, "title": "Тарифы", "featured": { "months": 12 } }
+        ] });
+        {
+            let mut conn = env.db.store.conn().await.unwrap();
+            conn.settings()
+                .set(keys::LANDING, &old, None)
+                .await
+                .unwrap();
+        }
+        env.services.reload().await.unwrap();
+        let ops = env.services.landing();
+        let plans = plans_of(&ops.view().blocks);
+        assert_eq!(plans.layout, PlansLayout::Tabs);
+        assert!(plans.order.is_empty() && plans.hidden.is_empty());
+        assert_eq!(plans.featured, Some(Term::Months(12)));
+        let public = serde_json::to_value(&ops.public().blocks).unwrap();
+        assert_eq!(stored_plans(&public), old["blocks"][0]);
+
+        let saved = ops
+            .update(
+                &update(json!({ "blocks": [
+                    { "kind": "plans", "layout": "row", "order": [5, 2], "hidden": [9] }
+                ] })),
+                env.admin,
+            )
+            .await
+            .unwrap();
+        let plans = plans_of(&saved.blocks);
+        assert_eq!(plans.layout, PlansLayout::Row);
+        assert_eq!(plans.order, [5, 2]);
+        assert_eq!(plans.hidden, [9]);
+        let row =
+            json!({ "kind": "plans", "on": true, "layout": "row", "order": [5, 2], "hidden": [9] });
+        let public = serde_json::to_value(&ops.public().blocks).unwrap();
+        assert_eq!(stored_plans(&public), row);
+        {
+            let mut conn = env.db.store.conn().await.unwrap();
+            let raw = conn.settings().get(keys::LANDING).await.unwrap().unwrap();
+            assert_eq!(stored_plans(&raw["blocks"]), row);
+        }
+        let fresh = services_for(&env.db);
+        fresh.reload().await.unwrap();
+        assert_eq!(fresh.landing().view(), saved);
+        let records = audits(&env, "settings.landing").await;
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].details["changed"], json!(["plans"]));
         env.db.cleanup().await;
     }
 

@@ -605,6 +605,21 @@
   color: var(--ink-2);
 }
 
+.ld-card-name + .ld-card-term {
+  margin-top: -6px;
+}
+
+.ld-card-term {
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.ld-card-spec {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
 .ld-save {
   font-weight: 600;
   color: var(--ink-2);
@@ -997,8 +1012,19 @@
   color: var(--muted);
 }
 
-.ld-term.noted .ld-dot {
+.ld-term.noted .ld-dot,
+.ld-term.specced .ld-dot {
   grid-row: span 3;
+}
+
+.ld-term.noted.specced .ld-dot {
+  grid-row: span 4;
+}
+
+.ld-term-spec {
+  grid-column: 2 / 4;
+  font-size: 14px;
+  color: var(--ink-2);
 }
 
 .ld-term-note {
