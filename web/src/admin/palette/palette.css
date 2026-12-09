@@ -206,13 +206,6 @@
   font-weight: 600;
 }
 
-.pal-key {
-  margin-left: auto;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-}
-
 @media (max-width: 600px) {
   .pal-back {
     padding: 0;

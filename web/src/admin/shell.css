@@ -84,11 +84,13 @@
 }
 
 .rail-logo {
+  position: relative;
+  container-type: inline-size;
   display: flex;
   align-items: center;
   gap: 12px;
   flex: 0 0 44px;
-  padding: 0 4px;
+  padding: 0 40px 0 4px;
   margin-bottom: 12px;
 }
 
@@ -106,8 +108,29 @@
 }
 
 .rail-logo .lbl {
+  flex: 1 0 119px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-weight: 800;
   letter-spacing: 0.04em;
+}
+
+.rail-logo .rail-find {
+  position: absolute;
+  top: calc(50% - 18px);
+  right: 0;
+  height: 36px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+@container (min-width: 140px) {
+  .rail-logo .rail-find {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 .rail-item {
@@ -169,9 +192,13 @@
 }
 
 .rail:hover .rail-item .lbl.grow,
+.rail:hover .rail-logo .lbl,
 .rail:has(:focus-visible) .rail-item .lbl.grow,
+.rail:has(:focus-visible) .rail-logo .lbl,
 .rail-hold:has(.rail-pop) .rail .rail-item .lbl.grow,
-.rail.pinned .rail-item .lbl.grow {
+.rail-hold:has(.rail-pop) .rail .rail-logo .lbl,
+.rail.pinned .rail-item .lbl.grow,
+.rail.pinned .rail-logo .lbl {
   flex-shrink: 1;
   transition:
     opacity 0.12s ease,

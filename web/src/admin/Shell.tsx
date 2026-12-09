@@ -33,6 +33,8 @@ const UPDATE_LABEL = 'вышла новая сборка';
 
 const LONG_NAME = 24;
 
+const LONG_BRAND = 10;
+
 function initial(text: string | null | undefined): string {
   const first = (text ?? '').trim().charAt(0);
   return first ? first.toUpperCase() : 'А';
@@ -85,15 +87,21 @@ function Rail({ items, path, theme, onFlipTheme, build, finder }: MenuProps) {
       <nav aria-label="Меню" className={pinned ? 'rail pinned' : 'rail'}>
         <div className="rail-logo">
           <BrandMark name={me.brand_name} logo={me.logo_url} className="mark" />
-          <span className="lbl">{me.brand_name.toUpperCase()}</span>
-        </div>
-        <button type="button" className="rail-item hov" aria-keyshortcuts={finder.keys} onClick={finder.open}>
-          <span className="rail-icon">
-            <Icon name="search" />
+          <span className="lbl" title={me.brand_name.length > LONG_BRAND ? me.brand_name : undefined}>
+            {me.brand_name.toUpperCase()}
           </span>
-          <span className="lbl grow">Поиск</span>
-          <span className="lbl pal-key">{finder.hint}</span>
-        </button>
+          <button
+            type="button"
+            className="icon-btn rail-find hov"
+            aria-label="Поиск"
+            aria-keyshortcuts={finder.keys}
+            title={`Поиск (${finder.hint})`}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={finder.open}
+          >
+            <Icon name="search" />
+          </button>
+        </div>
         {items.map((item) => {
           const sep = lastGroup !== null && item.group !== lastGroup && item.group !== 'core';
           lastGroup = item.group;
