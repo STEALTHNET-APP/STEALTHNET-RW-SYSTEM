@@ -1,0 +1,70 @@
+## /start
+> sendMessage
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb x:promo
+> editMessageText
+message: 55
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb x:referral
+> editMessageText
+message: 55
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb sup
+> editMessageText
+message: 55
+text:
+Опишите вопрос одним сообщением — ответим здесь, в боте.
+keyboard:
+[Отменить · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+awaiting: "support_message"
+
+## /support
+> sendMessage
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb m
+> editMessageText
+message: 55
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Подарить подписку · cb x:gifts]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+

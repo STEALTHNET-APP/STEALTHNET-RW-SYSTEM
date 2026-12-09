@@ -48,6 +48,7 @@ mod photos;
 mod promo_days;
 mod promotions;
 mod receipt_email;
+mod reference;
 mod referral_login;
 mod referral_payouts;
 mod renewal_devices;

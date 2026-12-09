@@ -1,0 +1,193 @@
+## /start
+> sendMessage
+text:
+<b>STEALTHNET</b>
+Привет, Алексей! 👋
+Подписки пока нет.
+keyboard:
+[Купить подписку · cb buy] [Баланс · cb bal]
+[Докупить · cb x:options] [Документы · cb docs]
+[🆘 Помощь · cb sup · style danger · emoji 5368324170671202286] [📰 Новости · url https://t.me/news_example · style success]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb docs
+> editMessageText
+message: 55
+text:
+<b>Документы</b>
+• <a href="https://example.com/offer">Оферта</a>
+• <a href="https://example.com/refund">Возврат</a>
+keyboard:
+[🏠 Домой · cb m · style primary]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb sup
+> editMessageText
+message: 55
+text:
+Опишите вопрос одним сообщением.
+keyboard:
+[Отменить · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+awaiting: "support_message"
+
+## /support
+> sendMessage
+text:
+<b>STEALTHNET</b>
+Привет, Алексей! 👋
+Подписки пока нет.
+keyboard:
+[Купить подписку · cb buy] [Баланс · cb bal]
+[Докупить · cb x:options] [Документы · cb docs]
+[🆘 Помощь · cb sup · style danger · emoji 5368324170671202286] [📰 Новости · url https://t.me/news_example · style success]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb m
+> editMessageText
+message: 55
+text:
+<b>STEALTHNET</b>
+Привет, Алексей! 👋
+
+<b>Стандарт</b> · активна
+До 4 февраля 2031, осталось 20 дней
+Трафик: без лимита
+Устройства: 1 из 3
+Баланс: $0.00
+keyboard:
+[Подписка · cb subs] [Продлить или сменить тариф · cb buy]
+[Баланс · cb bal] [Докупить · cb x:options]
+[Пригласить друга · cb x:referral] [Документы · cb docs]
+[🆘 Помощь · cb sup · style danger · emoji 5368324170671202286]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb subs
+> editMessageText
+message: 55
+text:
+<b>Стандарт</b> · активна
+До 4 февраля 2031, осталось 20 дней
+Трафик: без лимита
+Устройства: 1 из 3
+Автопродление: выключено
+
+Ссылку сейчас не получить. Сервис VPN сейчас недоступен. Попробуйте через несколько минут.
+keyboard:
+[Устройства · cb dev:1]
+[Выпустить новую ссылку · cb rei:1]
+[Продлить · cb buy:1]
+[🏠 Домой · cb m · style primary]
+[📘 Инструкция · url https://example.com/guide]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb m
+> editMessageText
+message: 55
+text:
+<b>STEALTHNET</b>
+Привет, Алексей! 👋
+
+<b>Стандарт</b> · активна
+До 4 февраля 2031, осталось 20 дней
+Трафик: без лимита
+Устройства: 1 из 3
+Баланс: $0.00
+keyboard:
+[🆘 Помощь · cb sup · style danger · emoji 5368324170671202286]
+[Подписка · cb subs]
+[Продлить или сменить тариф · cb buy] [Баланс · cb bal]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Документы · cb docs]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb sup
+> editMessageText
+message: 55
+text:
+Опишите вопрос одним сообщением.
+keyboard:
+[Другие способы связи · url https://t.me/help_desk_example]
+[Отменить · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+awaiting: "support_message"
+
+## /paysupport
+> sendMessage
+text:
+Вопросы по оплате звёздами Telegram: напишите в поддержку, ответим в течение дня. Если подписка после оплаты не выдана, вернём звёзды.
+keyboard:
+[Написать в поддержку · url https://t.me/help_desk_example]
+[Поддержка в боте · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+awaiting: "support_message"
+
+## /support
+> sendMessage
+text:
+<b>STEALTHNET</b>
+Привет, Алексей! 👋
+
+<b>Стандарт</b> · активна
+До 4 февраля 2031, осталось 20 дней
+Трафик: без лимита
+Устройства: 1 из 3
+Баланс: $0.00
+keyboard:
+[🆘 Помощь · cb sup · style danger · emoji 5368324170671202286]
+[Подписка · cb subs]
+[Продлить или сменить тариф · cb buy] [Баланс · cb bal]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Документы · cb docs]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb m
+> editMessageText
+message: 55
+text:
+<b>STEALTHNET</b>
+Привет, Алексей! 👋
+
+<b>Стандарт</b> · активна
+До 4 февраля 2031, осталось 20 дней
+Трафик: без лимита
+Устройства: 1 из 3
+Баланс: $0.00
+keyboard:
+[🆘 Помощь · url https://t.me/help_desk_example · style danger · emoji 5368324170671202286]
+[Подписка · cb subs]
+[Продлить или сменить тариф · cb buy] [Баланс · cb bal]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Документы · cb docs]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb sup
+> editMessageText
+message: 55
+text:
+Напишите нам — кнопка ниже откроет чат поддержки.
+keyboard:
+[Написать в поддержку · url https://t.me/help_desk_example]
+[🏠 Домой · cb m · style primary]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /paysupport
+> sendMessage
+text:
+Вопросы по оплате звёздами Telegram: напишите в поддержку, ответим в течение дня. Если подписка после оплаты не выдана, вернём звёзды.
+keyboard:
+[Написать в поддержку · url https://t.me/help_desk_example]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /start support
+> sendMessage
+text:
+Напишите нам — кнопка ниже откроет чат поддержки.
+keyboard:
+[Написать в поддержку · url https://t.me/help_desk_example]
+[🏠 Домой · cb m · style primary]
+extra: {"link_preview_options":{"is_disabled":true}}
+

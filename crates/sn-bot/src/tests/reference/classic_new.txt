@@ -1,0 +1,247 @@
+## /start
+> sendMessage
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb subs
+> editMessageText
+message: 55
+text:
+Подписки пока нет.
+keyboard:
+[Купить подписку · cb buy]
+[В меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb bal
+> editMessageText
+message: 55
+text:
+На балансе: <b>$0.00</b>
+С баланса оплачивается вся сумма сразу, без доплаты картой.
+keyboard:
+[+$5.00 · cb top:500] [+$10.00 · cb top:1000]
+[+$20.00 · cb top:2000] [+$50.00 · cb top:5000]
+[Другая сумма · cb topx]
+[В меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb docs
+> editMessageText
+message: 55
+text:
+<b>Документы</b>
+keyboard:
+[В меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb lang
+> editMessageText
+message: 55
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb zzz
+> editMessageText
+message: 55
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /language
+> sendMessage
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /help
+> sendMessage
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /menu
+> sendMessage
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## Привет
+> sendMessage
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb sup
+> editMessageText
+message: 55
+text:
+Опишите вопрос одним сообщением — ответим здесь, в боте.
+keyboard:
+[Отменить · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+awaiting: "support_message"
+
+## cb m
+> editMessageText
+message: 55
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /support
+> sendMessage
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /paysupport
+> sendMessage
+text:
+Вопросы по оплате звёздами Telegram: напишите в поддержку, ответим в течение дня. Если подписка после оплаты не выдана, вернём звёзды.
+keyboard:
+[Поддержка в боте · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /start support
+> sendMessage
+text:
+Опишите вопрос одним сообщением — ответим здесь, в боте.
+keyboard:
+[Отменить · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+awaiting: "support_message"
+
+## cb sup
+> editMessageText
+message: 55
+text:
+Опишите вопрос одним сообщением — ответим здесь, в боте.
+keyboard:
+[Отменить · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+awaiting: "support_message"
+
+## Не подключается на телефоне
+> sendMessage
+text:
+Обращение №1 отправлено. Ответим здесь, в боте.
+keyboard:
+[В меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## Ещё вопрос по оплате
+> sendMessage
+text:
+Сообщение добавлено в обращение №1. Ответим здесь, в боте.
+keyboard:
+[В меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb sup:1
+> editMessageText
+message: 55
+text:
+Напишите ответ одним сообщением — он попадёт в обращение №1.
+keyboard:
+[Отменить · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+awaiting: "support_message"
+
+## cb m
+> editMessageText
+message: 55
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## Это уже в открытое обращение
+> sendMessage
+text:
+Сообщение добавлено в обращение №1. Ответим здесь, в боте.
+keyboard:
+[В меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+

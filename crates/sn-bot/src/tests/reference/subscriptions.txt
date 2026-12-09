@@ -1,0 +1,171 @@
+## /start
+> sendMessage
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb m
+> editMessageText
+message: 55
+text:
+<b>STEALTHNET</b>
+
+<b>Стандарт</b> · активна
+До 4 февраля 2031, осталось 20 дней
+Трафик: без лимита
+Устройства: 1 из 3
+Баланс: $0.00
+keyboard:
+[Подписка · cb subs]
+[Продлить или сменить тариф · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb subs
+> editMessageText
+message: 55
+text:
+<b>Стандарт</b> · активна
+До 4 февраля 2031, осталось 20 дней
+Трафик: без лимита
+Устройства: 1 из 3
+Автопродление: выключено
+
+Ссылку сейчас не получить. Сервис VPN сейчас недоступен. Попробуйте через несколько минут.
+keyboard:
+[Устройства · cb dev:1]
+[Выпустить новую ссылку · cb rei:1]
+[Продлить · cb buy:1]
+[В меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb sup
+> editMessageText
+message: 55
+text:
+Опишите вопрос одним сообщением — ответим здесь, в боте.
+keyboard:
+[Отменить · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+awaiting: "support_message"
+
+## /support
+> sendMessage
+text:
+<b>STEALTHNET</b>
+
+<b>Стандарт</b> · активна
+До 4 февраля 2031, осталось 20 дней
+Трафик: без лимита
+Устройства: 1 из 3
+Баланс: $0.00
+keyboard:
+[Подписка · cb subs]
+[Продлить или сменить тариф · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb docs
+> editMessageText
+message: 55
+text:
+<b>Документы</b>
+keyboard:
+[В меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /start
+> sendMessage
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb m
+> editMessageText
+message: 55
+text:
+<b>STEALTHNET</b>
+🟢 1. Стандарт: активна, до 4 февраля 2031
+🔴 2. Стандарт: истекла, до 9 января 2031
+🟢 3. Стандарт: активна, до 6 февраля 2031
+keyboard:
+[Подписка · cb subs]
+[Продлить или сменить тариф · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb subs
+> editMessageText
+message: 55
+text:
+Выберите подписку:
+keyboard:
+[Стандарт · 1 · до 4 февраля · cb sub:2]
+[Стандарт · 2 · до 9 января · cb sub:3]
+[Стандарт · 3 · до 6 февраля · cb sub:4]
+[В меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb sup
+> editMessageText
+message: 55
+text:
+Опишите вопрос одним сообщением — ответим здесь, в боте.
+keyboard:
+[Отменить · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+awaiting: "support_message"
+
+## /support
+> sendMessage
+text:
+<b>STEALTHNET</b>
+🟢 1. Стандарт: активна, до 4 февраля 2031
+🔴 2. Стандарт: истекла, до 9 января 2031
+🟢 3. Стандарт: активна, до 6 февраля 2031
+keyboard:
+[Подписка · cb subs]
+[Продлить или сменить тариф · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Поддержка · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /paysupport
+> sendMessage
+text:
+Вопросы по оплате звёздами Telegram: напишите в поддержку, ответим в течение дня. Если подписка после оплаты не выдана, вернём звёзды.
+keyboard:
+[Поддержка в боте · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+

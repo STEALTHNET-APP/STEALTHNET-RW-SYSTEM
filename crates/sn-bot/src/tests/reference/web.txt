@@ -1,0 +1,154 @@
+## /start
+> sendMessage
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Открыть приложение · app https://vpn.example.com/app]
+[Купить подписку · app https://vpn.example.com/app/plans]
+[Баланс · app https://vpn.example.com/app/topup]
+[Промокод · app https://vpn.example.com/app/promo]
+[Докупить · app https://vpn.example.com/app/addons]
+[Подарить подписку · app https://vpn.example.com/app/gifts]
+[Пригласить друга · app https://vpn.example.com/app/friends]
+[Поддержка · app https://vpn.example.com/app/support]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb sup
+> editMessageText
+message: 55
+text:
+Опишите вопрос одним сообщением — ответим здесь, в боте.
+keyboard:
+[Отменить · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+awaiting: "support_message"
+
+## /support
+> sendMessage
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Открыть приложение · app https://vpn.example.com/app]
+[Купить подписку · app https://vpn.example.com/app/plans]
+[Баланс · app https://vpn.example.com/app/topup]
+[Промокод · app https://vpn.example.com/app/promo]
+[Докупить · app https://vpn.example.com/app/addons]
+[Подарить подписку · app https://vpn.example.com/app/gifts]
+[Пригласить друга · app https://vpn.example.com/app/friends]
+[Поддержка · app https://vpn.example.com/app/support]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /paysupport
+> sendMessage
+text:
+Вопросы по оплате звёздами Telegram: напишите в поддержку, ответим в течение дня. Если подписка после оплаты не выдана, вернём звёзды.
+keyboard:
+[Поддержка в боте · app https://vpn.example.com/app/support]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb m
+> editMessageText
+message: 55
+text:
+<b>STEALTHNET</b>
+
+<b>Стандарт</b> · активна
+До 4 февраля 2031, осталось 20 дней
+Трафик: без лимита
+Устройства: 1 из 3
+Баланс: $0.00
+keyboard:
+[Открыть приложение · app https://vpn.example.com/app]
+[Подписка · app https://vpn.example.com/app]
+[Продлить или сменить тариф · app https://vpn.example.com/app/plans]
+[Баланс · app https://vpn.example.com/app/topup]
+[Промокод · app https://vpn.example.com/app/promo]
+[Докупить · app https://vpn.example.com/app/addons]
+[Подарить подписку · app https://vpn.example.com/app/gifts]
+[Пригласить друга · app https://vpn.example.com/app/friends]
+[Поддержка · app https://vpn.example.com/app/support]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb subs
+> editMessageText
+message: 55
+text:
+<b>Стандарт</b> · активна
+До 4 февраля 2031, осталось 20 дней
+Трафик: без лимита
+Устройства: 1 из 3
+Автопродление: выключено
+
+Ссылку сейчас не получить. Сервис VPN сейчас недоступен. Попробуйте через несколько минут.
+keyboard:
+[Устройства · cb dev:1]
+[Выпустить новую ссылку · cb rei:1]
+[Продлить · cb buy:1]
+[В меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb m
+> editMessageText
+message: 55
+text:
+<b>STEALTHNET</b>
+
+<b>Стандарт</b> · активна
+До 4 февраля 2031, осталось 20 дней
+Трафик: без лимита
+Устройства: 1 из 3
+Баланс: $0.00
+keyboard:
+[Открыть приложение · app https://vpn.example.com/app]
+[Подписка · app https://vpn.example.com/app]
+[Продлить или сменить тариф · app https://vpn.example.com/app/plans]
+[Баланс · app https://vpn.example.com/app/topup]
+[Промокод · app https://vpn.example.com/app/promo]
+[Докупить · app https://vpn.example.com/app/addons]
+[Подарить подписку · app https://vpn.example.com/app/gifts]
+[Пригласить друга · app https://vpn.example.com/app/friends]
+[Поддержка · url https://t.me/help_desk_example]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb sup
+> editMessageText
+message: 55
+text:
+Напишите нам — кнопка ниже откроет чат поддержки.
+keyboard:
+[Написать в поддержку · url https://t.me/help_desk_example]
+[В меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /paysupport
+> sendMessage
+text:
+Вопросы по оплате звёздами Telegram: напишите в поддержку, ответим в течение дня. Если подписка после оплаты не выдана, вернём звёзды.
+keyboard:
+[Написать в поддержку · url https://t.me/help_desk_example]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb m
+> editMessageText
+message: 55
+text:
+<b>STEALTHNET</b>
+
+<b>Стандарт</b> · активна
+До 4 февраля 2031, осталось 20 дней
+Трафик: без лимита
+Устройства: 1 из 3
+Баланс: $0.00
+keyboard:
+[Подписка · cb subs]
+[Продлить или сменить тариф · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Подарить подписку · cb x:gifts]
+[Пригласить друга · cb x:referral]
+[Поддержка · url https://t.me/help_desk_example]
+extra: {"link_preview_options":{"is_disabled":true}}
+

@@ -1,0 +1,174 @@
+## /start
+> sendMessage
+text:
+<b>STEALTHNET</b>
+No subscription yet.
+keyboard:
+[Buy a subscription · cb buy]
+[Balance · cb bal]
+[Promo code · cb x:promo]
+[Add-ons · cb x:options]
+[Invite a friend · cb x:referral]
+[Documents · cb docs]
+[Support · cb sup]
+[Language · cb lang]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb sup
+> editMessageText
+message: 55
+text:
+Describe your question in one message. We'll reply here in the bot.
+keyboard:
+[Cancel · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+awaiting: "support_message"
+
+## cb m
+> editMessageText
+message: 55
+text:
+<b>STEALTHNET</b>
+No subscription yet.
+keyboard:
+[Buy a subscription · cb buy]
+[Balance · cb bal]
+[Promo code · cb x:promo]
+[Add-ons · cb x:options]
+[Invite a friend · cb x:referral]
+[Documents · cb docs]
+[Support · cb sup]
+[Language · cb lang]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb docs
+> editMessageText
+message: 55
+text:
+<b>Documents</b>
+• <a href="https://example.com/offer">Offer</a>
+• <a href="https://example.com/privacy">Политика</a>
+keyboard:
+[Main menu · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /support
+> sendMessage
+text:
+<b>STEALTHNET</b>
+No subscription yet.
+keyboard:
+[Buy a subscription · cb buy]
+[Balance · cb bal]
+[Promo code · cb x:promo]
+[Add-ons · cb x:options]
+[Invite a friend · cb x:referral]
+[Documents · cb docs]
+[Support · cb sup]
+[Language · cb lang]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## /paysupport
+> sendMessage
+text:
+Questions about paying with Telegram Stars? Write to support, we reply within a day. If the subscription isn't issued after payment, we'll refund the stars.
+keyboard:
+[Support in the bot · cb sup]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb lang
+> editMessageText
+message: 55
+text:
+Choose your language:
+keyboard:
+[Русский · cb lang:ru] [✓ English · cb lang:en]
+[Main menu · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb lang:ru
+> editMessageText
+message: 55
+text:
+<b>STEALTHNET</b>
+Подписки пока нет.
+keyboard:
+[Купить подписку · cb buy]
+[Баланс · cb bal]
+[Промокод · cb x:promo]
+[Докупить · cb x:options]
+[Пригласить друга · cb x:referral]
+[Документы · cb docs]
+[Поддержка · cb sup]
+[Язык · cb lang]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb docs
+> editMessageText
+message: 55
+text:
+<b>Документы</b>
+• <a href="https://example.com/offer">Оферта</a>
+• <a href="https://example.com/privacy">Политика</a>
+keyboard:
+[В меню · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb lang:en
+> editMessageText
+message: 55
+text:
+<b>STEALTHNET</b>
+No subscription yet.
+keyboard:
+[Buy a subscription · cb buy]
+[Balance · cb bal]
+[Promo code · cb x:promo]
+[Add-ons · cb x:options]
+[Invite a friend · cb x:referral]
+[Documents · cb docs]
+[Support · cb sup]
+[Language · cb lang]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb m
+> editMessageText
+message: 55
+text:
+<b>STEALTHNET</b>
+
+<b>Стандарт</b> · active
+Until 4 February 2031, 20 days left
+Traffic: unlimited
+Devices: 1 of 3
+Balance: $0.00
+keyboard:
+[Subscription · cb subs]
+[Renew or change plan · cb buy]
+[Balance · cb bal]
+[Promo code · cb x:promo]
+[Add-ons · cb x:options]
+[Invite a friend · cb x:referral]
+[Documents · cb docs]
+[Support · cb sup]
+[Language · cb lang]
+extra: {"link_preview_options":{"is_disabled":true}}
+
+## cb subs
+> editMessageText
+message: 55
+text:
+<b>Стандарт</b> · active
+Until 4 February 2031, 20 days left
+Traffic: unlimited
+Devices: 1 of 3
+Auto-renewal: off
+
+Can't get the link right now. The VPN service is unavailable right now. Try again in a few minutes.
+keyboard:
+[Devices · cb dev:1]
+[Get a new link · cb rei:1]
+[Renew · cb buy:1]
+[Main menu · cb m]
+extra: {"link_preview_options":{"is_disabled":true}}
+

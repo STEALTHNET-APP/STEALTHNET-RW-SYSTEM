@@ -1,0 +1,104 @@
+## основной, один язык
+bot: 123456
+> setMyCommands
+language: -
+/start — Главное меню
+/paysupport — Вопросы по оплате звёздами
+bot: 123456
+> deleteMyCommands
+language: ru
+bot: 123456
+> deleteMyCommands
+language: uk
+bot: 123456
+> deleteMyCommands
+language: be
+bot: 123456
+> deleteMyCommands
+language: kk
+
+## дополнительный, один язык
+bot: 777001
+> setMyCommands
+language: -
+/start — Главное меню
+/paysupport — Вопросы по оплате звёздами
+bot: 777001
+> deleteMyCommands
+language: ru
+bot: 777001
+> deleteMyCommands
+language: uk
+bot: 777001
+> deleteMyCommands
+language: be
+bot: 777001
+> deleteMyCommands
+language: kk
+
+## основной, повтор без изменений
+
+## основной, два языка
+bot: 123456
+> setMyCommands
+language: -
+/start — Main menu
+/language — Language
+/paysupport — Questions about paying with Stars
+bot: 123456
+> setMyCommands
+language: ru
+/start — Главное меню
+/language — Язык
+/paysupport — Вопросы по оплате звёздами
+bot: 123456
+> setMyCommands
+language: uk
+/start — Главное меню
+/language — Язык
+/paysupport — Вопросы по оплате звёздами
+bot: 123456
+> setMyCommands
+language: be
+/start — Главное меню
+/language — Язык
+/paysupport — Вопросы по оплате звёздами
+bot: 123456
+> setMyCommands
+language: kk
+/start — Главное меню
+/language — Язык
+/paysupport — Вопросы по оплате звёздами
+
+## дополнительный, два языка
+bot: 777001
+> setMyCommands
+language: -
+/start — Main menu
+/language — Language
+/paysupport — Questions about paying with Stars
+bot: 777001
+> setMyCommands
+language: ru
+/start — Главное меню
+/language — Язык
+/paysupport — Вопросы по оплате звёздами
+bot: 777001
+> setMyCommands
+language: uk
+/start — Главное меню
+/language — Язык
+/paysupport — Вопросы по оплате звёздами
+bot: 777001
+> setMyCommands
+language: be
+/start — Главное меню
+/language — Язык
+/paysupport — Вопросы по оплате звёздами
+bot: 777001
+> setMyCommands
+language: kk
+/start — Главное меню
+/language — Язык
+/paysupport — Вопросы по оплате звёздами
+
