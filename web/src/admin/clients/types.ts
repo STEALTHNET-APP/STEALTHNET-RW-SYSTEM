@@ -101,14 +101,31 @@ export function emailName(email: string | null | undefined): string | null {
   return local ? local : null;
 }
 
-export function displayName(row: { name: string | null; telegram_id: string | null; email?: string | null; client: { id: number } }): string {
+type Named = {
+  name: string | null;
+  telegram_id: string | null;
+  email?: string | null;
+  subscription?: { remna?: { username: string } | null } | null;
+  client: { id: number };
+};
+
+export function remnaName(row: Named): string | null {
+  const named = row.name?.trim() || row.telegram_id || emailName(row.email);
+  return named ? null : row.subscription?.remna?.username || null;
+}
+
+export function devicesOf(used: number, limit: number): string {
+  return [used, 'из', limit > 0 ? limit : '∞'].join('\u00a0');
+}
+
+export function displayName(row: Named): string {
   if (row.name && row.name.trim()) {
     return row.name.trim();
   }
   if (row.telegram_id) {
     return `id ${row.telegram_id}`;
   }
-  return emailName(row.email) ?? `Клиент ${row.client.id}`;
+  return emailName(row.email) ?? remnaName(row) ?? `Клиент ${row.client.id}`;
 }
 
 export const STATUS_WORD: Record<ClientStatus, [string, string]> = {

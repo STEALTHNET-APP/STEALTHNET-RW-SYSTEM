@@ -97,7 +97,7 @@ function trafficCell(t: Terms): Cell {
 
 function devicesCell(t: Terms): Cell {
   if (t.hwid_limit !== null) {
-    return { text: String(t.hwid_limit), key: String(t.hwid_limit) };
+    return { text: t.hwid_limit > 0 ? String(t.hwid_limit) : 'без ограничения', key: String(t.hwid_limit) };
   }
   return t.synced ? { text: 'без ограничения', key: 'none' } : { text: '—', key: null };
 }

@@ -140,7 +140,8 @@ fn needle_condition(needle: &Needle, args: &mut SqlArgs) -> String {
             let t = args.push(SqlArg::Text(telegram.clone()));
             format!(
                 "c.id IN (SELECT {n}::bigint UNION ALL SELECT q.client_id FROM client_identities q \
-                 WHERE q.kind = 'telegram' AND q.value = {t})"
+                 WHERE q.kind = 'telegram' AND q.value = {t} \
+                 UNION ALL SELECT q.client_id FROM subscriptions q WHERE q.remna_username = {t})"
             )
         }
         Needle::Username(value) => {
@@ -163,7 +164,12 @@ fn needle_condition(needle: &Needle, args: &mut SqlArgs) -> String {
             format!(
                 "c.id IN (SELECT q.client_id FROM subscriptions q WHERE q.short_uuid = {e} OR q.remna_username = {e} \
                  UNION ALL SELECT q.client_id FROM client_identities q \
-                 WHERE NOT EXISTS (SELECT 1 FROM unnest({w}::text[]) w WHERE strpos(q.search_text, w) = 0))"
+                 WHERE NOT EXISTS (SELECT 1 FROM unnest({w}::text[]) w WHERE strpos(q.search_text, w) = 0) \
+                 UNION ALL SELECT q.client_id FROM subscriptions q \
+                 WHERE q.ended_at IS NULL AND q.remna_username IS NOT NULL \
+                 AND NOT EXISTS (SELECT 1 FROM unnest({w}::text[]) w WHERE strpos(lower(q.remna_username), w) = 0) \
+                 AND NOT EXISTS (SELECT 1 FROM client_identities i WHERE i.client_id = q.client_id \
+                     AND i.kind IN ('telegram', 'email')))"
             )
         }
     }

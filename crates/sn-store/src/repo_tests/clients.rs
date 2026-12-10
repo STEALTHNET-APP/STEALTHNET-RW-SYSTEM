@@ -4,11 +4,11 @@ use crate::*;
 use chrono::{Duration, Utc};
 use sn_domain::client::RegistrationSource;
 use sn_domain::events::DomainEvent;
-use sn_domain::ids::ClientId;
+use sn_domain::ids::{ClientId, RemnaUserId};
 use sn_domain::ledger::{LedgerKind, NewLedgerEntry, Wallet};
 use sn_domain::money::{Amount, Currency, Money, PayCurrency};
 use sn_domain::paging::PageRequest;
-use sn_domain::subscription::{SubscriptionKind, SubscriptionStatus};
+use sn_domain::subscription::{RemnaLink, SubscriptionKind, SubscriptionStatus};
 use std::collections::HashSet;
 
 async fn found(
@@ -900,6 +900,62 @@ async fn клиенты_идут_от_новых_аккаунтов_к_стар�
         .unwrap();
     let rest: Vec<ClientId> = rest.items.iter().map(|item| item.client.id).collect();
     assert_eq!(rest, wanted[3..]);
+    drop(conn);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn клиент_без_своего_имени_находится_по_имени_в_remnawave() {
+    let Some(db) = test_store().await else { return };
+    let mut conn = db.store.conn().await.unwrap();
+    let nameless = client(&mut conn, &Person::NOBODY).await;
+    let named = client(
+        &mut conn,
+        &Person {
+            telegram: Some(1_001),
+            ..Person::NOBODY
+        },
+    )
+    .await;
+    let digits = client(&mut conn, &Person::NOBODY).await;
+    let former = client(&mut conn, &Person::NOBODY).await;
+    let mut subs = Vec::new();
+    for (owner, username) in [
+        (nameless, "Ivan_Home"),
+        (named, "ivan_office"),
+        (digits, "7001234567"),
+        (former, "ivan_old"),
+    ] {
+        let id = subscription(&mut conn, owner, active(SubscriptionKind::Paid, 20, true)).await;
+        conn.subscriptions()
+            .link_remna(
+                id,
+                &RemnaLink {
+                    user_id: RemnaUserId(50_000 + id.0),
+                    username: username.into(),
+                    short_uuid: Some(format!("own{}", id.0)),
+                },
+            )
+            .await
+            .unwrap();
+        subs.push(id);
+    }
+    conn.subscriptions().end(subs[3], Utc::now()).await.unwrap();
+    for (query, expected) in [
+        ("ivan", vec![nameless]),
+        ("IVAN home", vec![nameless]),
+        ("Ivan_Home", vec![nameless]),
+        ("ivan_office", vec![named]),
+        ("office", vec![]),
+        ("7001234567", vec![digits]),
+        ("ivan home garage", vec![]),
+    ] {
+        assert_eq!(
+            found(&mut conn, None, Some(query)).await,
+            expected,
+            "{query}"
+        );
+    }
     drop(conn);
     db.cleanup().await;
 }

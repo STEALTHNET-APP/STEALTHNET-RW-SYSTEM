@@ -1306,7 +1306,7 @@ fn single_lines(
             None => menu_text(c, "menu.single_traffic_unlimited", &[], common),
         },
     );
-    match (mirror.devices_count, mirror.hwid_limit) {
+    match (mirror.devices_count, mirror.hwid_limit.filter(|l| *l > 0)) {
         (Some(count), Some(limit)) => lines.push(menu_text(
             c,
             "menu.single_devices",

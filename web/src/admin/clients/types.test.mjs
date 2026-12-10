@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { displayName, emailName } from './types.ts';
+import { devicesOf, displayName, emailName } from './types.ts';
 
 const row = (patch = {}) => ({ name: null, telegram_id: null, email: null, client: { id: 3 }, ...patch });
 
@@ -20,4 +20,18 @@ test('часть почты до «@» без пробелов', () => {
   assert.equal(emailName(null), null);
   assert.equal(emailName(undefined), null);
   assert.equal(emailName(''), null);
+});
+
+test('без имени, Telegram и почты клиент назван именем пользователя из Remnawave', () => {
+  const subscription = { remna: { username: 'ivan_home' } };
+  assert.equal(displayName(row({ subscription })), 'ivan_home');
+  assert.equal(displayName(row({ subscription, name: ' ' })), 'ivan_home');
+  assert.equal(displayName(row({ subscription, telegram_id: '5093118422' })), 'id 5093118422');
+  assert.equal(displayName(row({ subscription, email: 'alex@mail.ru' })), 'alex');
+  assert.equal(displayName(row({ subscription: { remna: null } })), 'Клиент 3');
+});
+
+test('лимит 0 в Remnawave — устройства без ограничения', () => {
+  assert.equal(devicesOf(2, 5).replaceAll('\u00a0', ' '), '2 из 5');
+  assert.equal(devicesOf(2, 0).replaceAll('\u00a0', ' '), '2 из ∞');
 });

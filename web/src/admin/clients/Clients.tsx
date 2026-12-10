@@ -7,7 +7,7 @@ import { BalanceDialog, BlockDialog, Dialog, GrantDialog, MessageDialog } from '
 import { useSession } from '../session';
 import { ClientsTabs } from '../protect/ClientsTabs';
 import { RowMenu, type RowAction, type RowItem } from './RowMenu';
-import { displayName, STATUS_WORD, type ClientRow, type Segment, type SegmentCounts } from './types';
+import { devicesOf, displayName, remnaName, STATUS_WORD, type ClientRow, type Segment, type SegmentCounts } from './types';
 import './clients.css';
 import { Avatar } from '../Avatar';
 import { usePhone } from '../../lib/media';
@@ -136,7 +136,7 @@ export function PickClient({ onClose }: { onClose: () => void }) {
 
 function rowView(row: ClientRow) {
   const name = displayName(row);
-  const handle = row.telegram_username ? `@${row.telegram_username}` : row.email ?? 'без username';
+  const handle = row.telegram_username ? `@${row.telegram_username}` : row.email ?? (remnaName(row) ? `№${row.client.id}, имя из Remnawave` : 'без username');
   const sub = row.subscription;
   const [word, color] = STATUS_WORD[row.status];
   let plan = '';
@@ -162,7 +162,7 @@ function rowView(row: ClientRow) {
   }
   const devices =
     sub && sub.mirror.hwid_limit !== null && row.status !== 'no_subscription'
-      ? `${sub.mirror.devices_count ?? 0}${NBSP}из${NBSP}${sub.mirror.hwid_limit}`
+      ? devicesOf(sub.mirror.devices_count ?? 0, sub.mirror.hwid_limit)
       : '—';
   return { name, handle, word, color, plan, leftText, until, dim, devices, seen: seenLine(row) };
 }

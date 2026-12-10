@@ -59,7 +59,7 @@ export function personName(card: ClientCard): string {
   if (oauthName) {
     return oauthName;
   }
-  return emailName(card.identities.find((i) => i.kind === 'email')?.value) ?? `Клиент ${card.client.id}`;
+  return emailName(emailOf(card)?.value) ?? liveSubscriptions(card).find((s) => s.remna)?.remna?.username ?? `Клиент ${card.client.id}`;
 }
 
 export function tariffOf(card: ClientCard, sub: Subscription | null): TariffBrief | null {

@@ -310,7 +310,7 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
       ? `${traffic(details.traffic_30d_bytes)} за 30${NBSP}дней, без лимита`
       : `${traffic(used)} использовано, без лимита`;
   const devicesText =
-    mirror.hwid_limit !== null && mirror.hwid_limit !== undefined
+    mirror.hwid_limit
       ? `${mirror.devices_count ?? 0}${NBSP}из${NBSP}${mirror.hwid_limit}`
       : `${mirror.devices_count ?? 0}, без ограничения`;
   const squads = details?.squads ?? [];
@@ -697,7 +697,7 @@ function DevicesBlock({ sub, writable, reload, ask, setAsk, onDropAll, onPasswor
 
   const limit = sub.mirror.hwid_limit;
   const countText = devices
-    ? limit !== null && limit !== undefined
+    ? limit
       ? `${devices.length}${NBSP}из${NBSP}${limit}`
       : String(devices.length)
     : '';

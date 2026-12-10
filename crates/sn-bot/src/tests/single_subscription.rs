@@ -281,6 +281,8 @@ async fn меню_без_лимитов_и_с_истёкшей_подписко�
             status: Some(SubscriptionStatus::Expired),
             expire_at: Some(ended),
             traffic_limit_bytes: Some(0),
+            hwid_limit: Some(0),
+            devices_count: Some(2),
             ..RemnaMirror::default()
         },
     )
@@ -295,6 +297,10 @@ async fn меню_без_лимитов_и_с_истёкшей_подписко�
     );
     assert!(menu.contains("Трафик: без лимита"), "{menu}");
     assert!(!menu.contains("Устройства"), "{menu}");
+    handle_update(&ctx, callback_update(3, 705, "subs")).await;
+    let screen = last_text(&server).await;
+    assert!(screen.contains("Базовый"), "{screen}");
+    assert!(!screen.contains("из 0"), "{screen}");
     db.cleanup().await;
 }
 

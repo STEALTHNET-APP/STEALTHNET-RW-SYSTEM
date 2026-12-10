@@ -221,7 +221,10 @@ pub async fn subscription(
         }
         None => lines.add(ui::text(c, "sub.traffic_unlimited", &[])),
     }
-    match (sub.mirror.devices_count, sub.mirror.hwid_limit) {
+    match (
+        sub.mirror.devices_count,
+        sub.mirror.hwid_limit.filter(|l| *l > 0),
+    ) {
         (Some(count), Some(limit)) => lines.add(ui::text(
             c,
             "sub.devices",
