@@ -1,4 +1,5 @@
 use super::evidence::{self, Evidence, Facts};
+use super::geo::{self, Geography, Period};
 use super::measure_store::{self, Measure};
 use super::measures::{self, Change, Measures, MeasuresInput, Step};
 use super::store::{self, Case, Decision, DeviceOwner, Filter, Forecast};
@@ -20,6 +21,7 @@ use sn_domain::module::ModuleId;
 use sn_store::{ActorKind, AuditEntry, ClientPerson, Db};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::IpAddr;
+use std::sync::Arc;
 
 pub const PAGE: i64 = 30;
 pub const DISMISS_DAYS: [i64; 2] = [7, 30];
@@ -27,7 +29,10 @@ const CLIENTS_PER_IP_HOURS: i64 = 24;
 const HISTORY_MAX: usize = 200;
 const PREVIEW_CLIENTS: usize = 10;
 
-pub fn admin(ctx: ModuleContext) -> Router {
+pub fn admin(ctx: ModuleContext, geo: Arc<geo::Shelf>) -> Router {
+    let geography = Router::new()
+        .route("/geography", get(geography))
+        .with_state((ctx.clone(), geo));
     Router::new()
         .route("/summary", get(state))
         .route("/preview", get(preview))
@@ -45,6 +50,7 @@ pub fn admin(ctx: ModuleContext) -> Router {
         .route("/skips", get(skips).post(skip))
         .route("/skips/{client}", delete(unskip))
         .with_state(ctx)
+        .merge(geography)
 }
 
 fn look(admin: &Admin) -> Result<(), WebError> {
@@ -792,4 +798,42 @@ async fn lift(
         ));
     }
     Ok(DONE)
+}
+
+#[derive(Deserialize)]
+struct GeographyQuery {
+    #[serde(default)]
+    period: Period,
+}
+
+#[derive(Serialize)]
+struct GeographyView {
+    #[serde(flatten)]
+    found: Geography,
+    since: Option<DateTime<Utc>>,
+    keep_days: i64,
+    ready: bool,
+    problem: Option<String>,
+}
+
+async fn geography(
+    State((ctx, shelf)): State<(ModuleContext, Arc<geo::Shelf>)>,
+    admin: Admin,
+    Query(query): Query<GeographyQuery>,
+) -> Result<Json<GeographyView>, WebError> {
+    look(&admin)?;
+    let settings = settings(&ctx);
+    let book = ctx.core.ip_book().await?;
+    let since = {
+        let mut conn = ctx.store.conn().await?;
+        store::round_state(&mut conn).await?.since
+    };
+    let tally = shelf.tally(&ctx, &settings, book.loaded_at).await?;
+    Ok(Json(GeographyView {
+        found: tally.shown(query.period),
+        since,
+        keep_days: settings.keep.num_days(),
+        ready: book.ready,
+        problem: book.problem,
+    }))
 }

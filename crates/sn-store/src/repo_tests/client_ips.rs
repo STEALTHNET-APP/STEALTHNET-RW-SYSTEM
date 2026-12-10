@@ -331,3 +331,62 @@ async fn базу_сетей_загружает_кто_то_один() {
         "часы перевели назад: следующая проверка не должна ждать месяц"
     );
 }
+
+#[tokio::test]
+async fn вся_история_читается_частями() {
+    let Some(db) = test_store().await else { return };
+    let mut conn = db.store.conn().await.unwrap();
+    let now = now();
+    let (first, paid) = owner(&mut conn).await;
+    let (second, other) = owner(&mut conn).await;
+    let trial = subscription(
+        &mut conn,
+        first,
+        Sub {
+            kind: SubscriptionKind::Trial,
+            status: None,
+            expire_at: None,
+            connected: false,
+        },
+    )
+    .await;
+    let old = now - Duration::days(20);
+    conn.client_ips()
+        .record(
+            &[
+                seen(paid, "192.0.2.1", NODE_A, now),
+                seen(paid, "192.0.2.2", NODE_A, old),
+                seen(trial, "192.0.2.3", NODE_B, now),
+                seen(other, "2001:db8::4", NODE_A, now - Duration::days(3)),
+            ],
+            old,
+        )
+        .await
+        .unwrap();
+    let mut reader = conn.client_ips().since(now - Duration::days(14));
+    let mut parts = Vec::new();
+    loop {
+        let part = reader.next(2).await.unwrap();
+        if part.is_empty() {
+            break;
+        }
+        parts.push(part);
+    }
+    assert_eq!(parts.iter().map(Vec::len).collect::<Vec<_>>(), [2, 1]);
+    let mut found: Vec<(ClientId, String, DateTime<Utc>)> = parts
+        .iter()
+        .flatten()
+        .map(|seen| (seen.client_id, seen.ip.to_string(), seen.last_seen_at))
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            (first, "192.0.2.1".to_string(), now),
+            (first, "192.0.2.3".into(), now),
+            (second, "2001:db8::4".into(), now - Duration::days(3)),
+        ]
+    );
+    assert!(!format!("{parts:?}").contains("192.0.2"));
+    db.cleanup().await;
+}

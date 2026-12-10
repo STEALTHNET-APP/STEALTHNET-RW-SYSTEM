@@ -649,6 +649,7 @@ async fn выключенный_модуль_никого_не_спрашива�
         "/preview",
         "/skips",
         "/measures",
+        "/geography",
         "/clients/1",
         "/cases/1",
     ] {
@@ -1238,6 +1239,8 @@ async fn поддержке_и_ключам_api_раздел_не_отвечае
         format!("/clients/{}", person.client),
         "/skips".into(),
         "/measures".into(),
+        "/geography".into(),
+        "/geography?period=day".into(),
     ];
     let measures = json!({
         "score": 80, "warn": true, "drop": true, "suspend": true, "hours": 24,
@@ -1354,6 +1357,7 @@ async fn адреса_видны_только_в_уликах() {
         "/cases".into(),
         "/preview".into(),
         "/skips".into(),
+        "/geography".into(),
         format!("/clients/{}", person.client),
     ] {
         assert!(hides(panel.get(&uri).await.to_string()), "{uri}");
@@ -1637,5 +1641,136 @@ async fn список_читается_страницами() {
     assert_eq!(second["items"].as_array().unwrap().len(), 3);
     assert_eq!(second["next"], Value::Null);
     assert_eq!(panel.get("/summary").await["open"], routes::PAGE + 3);
+    panel.done().await;
+}
+
+fn named(list: &Value) -> Vec<(String, u64)> {
+    list.as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            let name = item.get("code").or_else(|| item.get("name")).unwrap();
+            (
+                name.as_str().unwrap().to_string(),
+                item["clients"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn география_считает_клиентов_по_странам_и_операторам() {
+    let Some(panel) = panel().await else { return };
+    let empty = panel.get("/geography").await;
+    assert_eq!(empty["clients"], 0);
+    assert_eq!(empty["since"], Value::Null);
+    assert_eq!(
+        (&empty["ready"], &empty["keep_days"]),
+        (&json!(true), &json!(14))
+    );
+
+    let person = panel.paid(1).await;
+    let twin = panel.own(person.client, "trial", Some(1)).await;
+    let abroad = panel.paid(1).await;
+    let hidden = panel.paid(1).await;
+    let bridge = panel.paid(1).await;
+    panel.config(json!({ "own_networks": "198.51.100.64/27" }));
+    panel
+        .rounds(
+            1,
+            &[
+                (person, &["192.0.2.10", "198.51.100.140"]),
+                (twin, &["192.0.2.11"]),
+                (abroad, &["203.0.113.5"]),
+                (hidden, &["203.0.113.70", "203.0.113.130"]),
+            ],
+        )
+        .await;
+    panel.config(json!({}));
+    panel.rounds(1, &[(bridge, &["198.51.100.70"])]).await;
+    panel.config(json!({ "own_networks": "198.51.100.64/27" }));
+
+    let found = panel.get("/geography?period=day").await;
+    assert_eq!(found["clients"], 3);
+    assert_eq!((&found["hosted"], &found["lost"]), (&json!(1), &json!(0)));
+    let pairs = |items: &[(&str, u64)]| -> Vec<(String, u64)> {
+        items
+            .iter()
+            .map(|(name, n)| (name.to_string(), *n))
+            .collect()
+    };
+    assert_eq!(named(&found["countries"]), pairs(&[("KZ", 1), ("RU", 1)]));
+    assert_eq!(
+        named(&found["operators"]),
+        pairs(&[("Казахтелеком", 1), ("МТС", 1), ("Ростелеком", 1)])
+    );
+    assert_eq!(
+        found["operators"][1],
+        json!({ "name": "МТС", "country": "RU", "kind": "mobile", "clients": 1 })
+    );
+    assert_eq!(
+        named(&found["hosts"]),
+        pairs(&[("Cloudflare", 1), ("Hetzner", 1)])
+    );
+    assert!(found["since"].is_string());
+    for uri in ["/geography", "/geography?period=all"] {
+        assert_eq!(panel.get(uri).await["clients"], 3, "{uri}");
+    }
+    let (status, _) = panel.ask("GET", "/geography?period=year", None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    panel.done().await;
+}
+
+#[tokio::test]
+async fn география_пересчитывается_не_чаще_раза_в_минуту() {
+    let Some(panel) = panel().await else { return };
+    let person = panel.paid(1).await;
+    let other = panel.paid(1).await;
+    let clients = async || panel.get("/geography").await["clients"].as_u64().unwrap();
+    panel.rounds(1, &[(person, &["192.0.2.10"])]).await;
+    assert_eq!(clients().await, 1);
+    {
+        let mut conn = panel.db.store.conn().await.unwrap();
+        conn.client_ips()
+            .record(
+                &[sn_store::SeenIp {
+                    subscription_id: SubscriptionId(other.id),
+                    ip: ip("192.0.2.20"),
+                    node: node(1),
+                    at: panel.now(),
+                }],
+                panel.now() - chrono::Duration::days(14),
+            )
+            .await
+            .unwrap();
+    }
+    assert_eq!(clients().await, 1);
+    panel.later(1);
+    assert_eq!(clients().await, 2);
+
+    panel.config(json!({ "own_networks": "192.0.2.20" }));
+    assert_eq!(clients().await, 1);
+    panel.config(json!({}));
+    assert_eq!(clients().await, 2);
+
+    panel.later(60 * 24 * 3);
+    assert_eq!(panel.get("/geography?period=day").await["clients"], 0);
+    assert_eq!(clients().await, 2);
+    panel.config(json!({ "keep_days": 2 }));
+    assert_eq!(panel.get("/geography?period=all").await["clients"], 0);
+    panel.done().await;
+}
+
+#[tokio::test]
+async fn без_справочника_сетей_география_это_объясняет() {
+    let Some(panel) = panel().await else { return };
+    let person = panel.paid(1).await;
+    panel.rounds(1, &[(person, &["192.0.2.10"])]).await;
+    panel.core.book.store(false, Ordering::SeqCst);
+    let found = panel.get("/geography").await;
+    assert_eq!(found["ready"], false);
+    assert_eq!((&found["clients"], &found["lost"]), (&json!(1), &json!(1)));
+    assert_eq!(found["countries"], json!([]));
+    assert_eq!(found["operators"], json!([]));
     panel.done().await;
 }

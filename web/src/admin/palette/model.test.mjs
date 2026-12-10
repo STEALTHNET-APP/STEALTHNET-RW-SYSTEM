@@ -68,6 +68,11 @@ test('вкладки клиентов видны только при включ�
   assert.equal(antibot(['antibot'], ['clients_read']), false);
   assert.equal(antibot(['antibot'], ['modules']), false);
   assert.equal(antibot(['antibot'], ['clients_read', 'modules']), true);
+  const sharing = (modules, rights) => paths(paletteTargets(nav, SECTIONS, modules, only(rights))).filter((path) => ['/admin/clients/antishare', '/admin/clients/geography'].includes(path));
+  assert.deepEqual(sharing([], ['clients_read', 'modules']), []);
+  assert.deepEqual(sharing(['antishare'], ['clients_read', 'clients_write']), []);
+  assert.deepEqual(sharing(['antishare'], ['modules']), []);
+  assert.deepEqual(sharing(['antishare'], ['clients_read', 'modules']), ['/admin/clients/antishare', '/admin/clients/geography']);
 });
 
 test('разделы настроек открываются по своим правам', () => {

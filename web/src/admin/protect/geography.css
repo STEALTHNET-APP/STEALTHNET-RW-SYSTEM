@@ -1,0 +1,263 @@
+.geo-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  align-items: start;
+  gap: 8px 32px;
+  padding: 0 20px 20px;
+}
+
+.geo-side {
+  align-self: center;
+}
+
+.geo-map {
+  position: relative;
+  min-width: 0;
+}
+
+.geo-map svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+}
+
+.geo-land {
+  fill: color-mix(in srgb, var(--ink) 11%, var(--surface));
+}
+
+.geo-dot {
+  fill: var(--accent);
+  fill-opacity: 0.82;
+  stroke: var(--surface);
+}
+
+.geo-dot.on {
+  fill-opacity: 1;
+}
+
+.geo-hit {
+  fill: transparent;
+  cursor: pointer;
+}
+
+.geo-map text {
+  font-weight: 700;
+  fill: var(--ink);
+  stroke: var(--surface);
+  stroke-linejoin: round;
+  paint-order: stroke;
+  pointer-events: none;
+}
+
+.geo-tip {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translate(-50%, calc(-100% - 8px));
+}
+
+.geo-tip.below {
+  transform: translate(-50%, 8px);
+}
+
+.geo-tip b {
+  font-weight: 700;
+}
+
+.geo-tip span {
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.geo-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.geo-list > li + li {
+  border-top: 1px solid var(--line);
+}
+
+.geo-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto 46px;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 8px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.geo-name {
+  grid-column: -4 / -3;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.geo-row:hover .geo-name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.geo-row[aria-pressed='true'] .geo-name {
+  color: var(--accent-ink);
+}
+
+.geo-list b {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.geo-share {
+  font-size: 13px;
+  color: var(--muted);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.geo-op {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 46px;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 9px 0 11px;
+}
+
+.geo-note {
+  margin-left: 8px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.geo-bar {
+  grid-column: 1 / -1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.geo-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--ink);
+}
+
+.geo-more {
+  padding: 10px 0 0;
+  border: 0;
+  background: none;
+  color: var(--accent-ink);
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.geo-lost {
+  margin: 10px 0 0;
+}
+
+.geo-two {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
+}
+
+.geo-pad {
+  padding: 18px 20px;
+}
+
+.geo-sub {
+  margin: 4px 0 8px;
+}
+
+.geo-pcard {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 14px 16px 16px;
+}
+
+.geo-psegs {
+  flex-wrap: nowrap;
+}
+
+.geo-psegs button {
+  flex: 1 1 0;
+  height: 40px;
+  padding: 0 6px;
+}
+
+.geo-phead {
+  margin: 12px 0 10px;
+  line-height: 1.45;
+}
+
+.geo-pcard .geo-side {
+  align-self: stretch;
+  margin-top: 10px;
+}
+
+.geo-pcard .geo-sub {
+  margin-top: 0;
+}
+
+.geo-pcard .geo-row {
+  min-height: 44px;
+}
+
+.geo-pcard .geo-more {
+  min-height: 44px;
+  padding: 0;
+}
+
+@media (min-width: 861px) {
+  .geo-cols .geo-list.open {
+    max-height: 322px;
+    padding-right: 12px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+}
+
+@media (max-width: 1080px) {
+  .geo-cols {
+    grid-template-columns: minmax(0, 1fr) 270px;
+    gap: 8px 24px;
+  }
+
+  .geo-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 860px) {
+  .geo-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .geo-side {
+    align-self: stretch;
+  }
+}

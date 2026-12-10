@@ -14,7 +14,7 @@ pub enum NetworkKind {
     Private,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize)]
 pub struct IpNetwork {
     pub asn: Option<u32>,
     pub name: Option<String>,

@@ -1,7 +1,7 @@
 import { Link, useLocation } from 'react-router';
 import { useSession } from '../session';
 import { protectSections, seesProtect, type Sections } from './sections';
-import { ANTISHARE_PAGE } from './shareModel';
+import { ANTISHARE_PAGE, GEOGRAPHY_PAGE } from './shareModel';
 import '../pages/bot.css';
 import './protect.css';
 
@@ -13,7 +13,7 @@ export function useProtectSections(): Sections {
 export function ClientsTabs() {
   const available = useProtectSections();
   const { pathname } = useLocation();
-  const extra = Object.values(available).filter(Boolean).length;
+  const extra = Object.values(available).filter(Boolean).length + (available.antishare ? 1 : 0);
   if (extra === 0) {
     return null;
   }
@@ -42,6 +42,11 @@ export function ClientsTabs() {
       {available.antishare ? (
         <Link to={ANTISHARE_PAGE} className="hov" aria-current={here(ANTISHARE_PAGE)}>
           Анти-шаринг
+        </Link>
+      ) : null}
+      {available.antishare ? (
+        <Link to={GEOGRAPHY_PAGE} className="hov" aria-current={here(GEOGRAPHY_PAGE)}>
+          География
         </Link>
       ) : null}
       {available.blocks ? (

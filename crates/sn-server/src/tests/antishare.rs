@@ -43,6 +43,8 @@ fn reads(client: ClientId, id: i64) -> Vec<String> {
         format!("{BASE}/clients/{}", client.0),
         format!("{BASE}/skips"),
         format!("{BASE}/measures"),
+        format!("{BASE}/geography"),
+        format!("{BASE}/geography?period=all"),
     ]
 }
 

@@ -1,5 +1,7 @@
 use crate::error::{StoreError, StoreResult};
 use chrono::{DateTime, Duration, Utc};
+use futures_util::TryStreamExt;
+use futures_util::stream::BoxStream;
 use sn_domain::ids::{ClientId, SubscriptionId};
 use sqlx::PgConnection;
 use std::collections::HashMap;
@@ -51,6 +53,44 @@ impl std::fmt::Debug for ClientIp {
             .field("first_seen_at", &self.first_seen_at)
             .field("last_seen_at", &self.last_seen_at)
             .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct ClientSeen {
+    pub client_id: ClientId,
+    pub ip: IpAddr,
+    pub last_seen_at: DateTime<Utc>,
+}
+
+impl std::fmt::Debug for ClientSeen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClientSeen")
+            .field("client_id", &self.client_id)
+            .field("last_seen_at", &self.last_seen_at)
+            .finish_non_exhaustive()
+    }
+}
+
+type SeenRow = (i64, String, DateTime<Utc>);
+
+pub struct SeenReader<'c> {
+    rows: BoxStream<'c, Result<SeenRow, sqlx::Error>>,
+}
+
+impl SeenReader<'_> {
+    pub async fn next(&mut self, most: usize) -> StoreResult<Vec<ClientSeen>> {
+        let mut out = Vec::new();
+        while out.len() < most
+            && let Some((client, ip, last_seen_at)) = self.rows.try_next().await?
+        {
+            out.push(ClientSeen {
+                client_id: ClientId(client),
+                ip: address(&ip)?,
+                last_seen_at,
+            });
+        }
+        Ok(out)
     }
 }
 
@@ -216,6 +256,17 @@ impl<'c> ClientIpsRepo<'c> {
             }
         }
         Ok(out)
+    }
+
+    pub fn since(self, since: DateTime<Utc>) -> SeenReader<'c> {
+        SeenReader {
+            rows: sqlx::query_as::<_, SeenRow>(
+                "SELECT s.client_id, host(i.ip), i.last_seen_at FROM client_ips i \
+                 JOIN subscriptions s ON s.id = i.subscription_id WHERE i.last_seen_at >= $1",
+            )
+            .bind(since)
+            .fetch(self.conn),
+        }
     }
 
     pub async fn prune(&mut self, before: DateTime<Utc>, limit: i64) -> StoreResult<u64> {

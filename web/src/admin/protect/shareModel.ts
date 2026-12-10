@@ -6,6 +6,7 @@ import { trip } from './shareTrip';
 
 export const ANTISHARE = '/api/admin/m/antishare';
 export const ANTISHARE_PAGE = '/admin/clients/antishare';
+export const GEOGRAPHY_PAGE = '/admin/clients/geography';
 export const ANTISHARE_LEAD = 'Подписки, которыми, похоже, пользуются посторонние.';
 
 export type Reason = {

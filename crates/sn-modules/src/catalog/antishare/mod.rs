@@ -1,6 +1,9 @@
 pub mod evidence;
 #[cfg(test)]
 mod evidence_tests;
+pub mod geo;
+#[cfg(test)]
+mod geo_tests;
 pub mod judge;
 #[cfg(test)]
 mod judge_tests;
@@ -26,6 +29,7 @@ use sn_domain::module::ModuleId;
 use sn_domain::settings::SettingField;
 use sn_store::{KEEP_DAYS_DEFAULT, KEEP_DAYS_MAX};
 use std::net::IpAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 pub const ROUND_TASK: &str = "round";
@@ -150,6 +154,7 @@ fn own_problem(config: &ModuleConfig) -> Option<String> {
 #[derive(Default)]
 pub struct AntishareModule {
     memory: round::Memory,
+    geo: Arc<geo::Shelf>,
 }
 
 #[async_trait]
@@ -211,7 +216,7 @@ impl Module for AntishareModule {
     }
 
     fn admin_routes(&self, ctx: ModuleContext) -> Option<Router> {
-        Some(routes::admin(ctx))
+        Some(routes::admin(ctx, self.geo.clone()))
     }
 
     fn tasks(&self) -> Vec<ScheduledTask> {
