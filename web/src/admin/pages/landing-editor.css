@@ -617,3 +617,30 @@
     padding: 4px 12px 16px;
   }
 }
+
+@media (max-width: 600px) {
+  .lde-open,
+  .lde-reset,
+  .lde-save-reset,
+  .lcs-pick {
+    min-height: 44px;
+  }
+
+  .lde-icon {
+    width: 44px;
+    height: 44px;
+  }
+
+  .lde-tariff {
+    flex-wrap: wrap;
+    padding: 10px 12px;
+  }
+
+  .lde-tariff-text {
+    flex-basis: 100%;
+  }
+
+  .lde-tariff .lde-item-tools {
+    margin: 0 auto 0 -14px;
+  }
+}

@@ -237,14 +237,16 @@ export function avatarColor(id: number): string {
   return AVATAR_COLORS[Math.abs(id) % AVATAR_COLORS.length] ?? '#475569';
 }
 
+const EMOJI = /[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\u200d\ufe0f\u20e3]/gu;
+
 export function initials(name: string): string {
-  const clean = name.trim();
+  const clean = name.replace(EMOJI, '').trim() || name.trim();
   if (/^id\s/i.test(clean)) {
     return 'ID';
   }
   const words = clean.split(/\s+/).filter(Boolean);
   if (words.length >= 2) {
-    return ((words[0]?.[0] ?? '') + (words[1]?.[0] ?? '')).toUpperCase();
+    return words.slice(0, 2).map((word) => Array.from(word)[0]).join('').toUpperCase();
   }
-  return (words[0] ?? '?').slice(0, 2).toUpperCase();
+  return Array.from(words[0] ?? '?').slice(0, 2).join('').toUpperCase();
 }

@@ -567,7 +567,6 @@
   }
 
   .kb-sheet .kb-moves .b40 {
-    height: 40px;
     padding: 0 8px;
   }
 
@@ -802,5 +801,86 @@
 
   .sc-save [role='status']:empty {
     position: absolute;
+  }
+}
+
+@media (max-width: 600px) {
+  .kb-bar {
+    flex-flow: column nowrap;
+    align-items: stretch;
+  }
+
+  .sc-add {
+    min-height: 44px;
+  }
+
+  .kb-bar > .segs {
+    flex-wrap: nowrap;
+    align-self: flex-start;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .kb-bar > .segs button {
+    flex: none;
+    max-width: 240px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .kb-picks {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
+
+  .kb-pick-fold + .kb-pick-fold {
+    border-top: 1px solid var(--line);
+  }
+
+  .kb-pick-fold summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 52px;
+    padding: 6px 0;
+    list-style: none;
+    cursor: pointer;
+  }
+
+  .kb-pick-fold summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .kb-pick-fold[open] summary svg {
+    transform: rotate(180deg);
+  }
+
+  .kb-pick-text {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-weight: 600;
+  }
+
+  .kb-pick-text .cap {
+    font-weight: 400;
+  }
+
+  .kb-pick-fold .kb-pick-list {
+    gap: 0;
+    padding: 0 0 8px;
+  }
+
+  .kb-pick-fold .kb-pick-app {
+    min-height: 44px;
+  }
+
+  .kb-spread .bt-reset {
+    min-height: 44px;
   }
 }

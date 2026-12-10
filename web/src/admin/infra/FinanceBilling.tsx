@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { api, ApiError } from '../../lib/api';
 import { dateLong, dayLabel } from '../../lib/format';
 import { Flag } from '../../lib/Flag';
+import { usePhone } from '../../lib/media';
+import { shortList } from '../../lib/shortList';
 import { countryName } from '../home/model';
 import { InfraHead } from './InfraHead';
 import {
@@ -71,7 +73,7 @@ function nodeSub(row: CoreRow | undefined): string {
 
 function Bar({ label, children, actions }: { label: string; children: ReactNode; actions: ReactNode }) {
   return (
-    <div role="group" aria-label={label} style={{ padding: '0 20px 12px' }}>
+    <div role="group" aria-label={label} className="bl-bar">
       <div className="cc-note">
         <span className="cc-note-text wide fin-confirm">{children}</span>
         <span className="cc-btns">{actions}</span>
@@ -138,6 +140,8 @@ export function FinanceBilling() {
   const [moreFin, setMoreFin] = useState<Payment[]>([]);
   const [shown, setShown] = useState(HISTORY_FIRST);
   const [moreBusy, setMoreBusy] = useState(false);
+  const [whole, setWhole] = useState(false);
+  const phone = usePhone();
 
   const load = useCallback(async () => {
     try {
@@ -175,6 +179,7 @@ export function FinanceBilling() {
 
   const panel = fin?.currency ?? 'RUB';
   const rows = core && fin ? dueRows(core, fin, nodeSub) : [];
+  const visible = phone && !whole ? shortList(rows, (r) => r.daysLeft !== null && r.daysLeft <= 7) : rows;
   const line = core && fin ? monthLine(core, fin) : null;
   const today = fin ? day(fin.today) : '';
 
@@ -465,7 +470,7 @@ export function FinanceBilling() {
       ) : null}
 
       <section className="inf-card" aria-labelledby="bill-h">
-        <h2 id="bill-h" className="hm-h2b" style={{ padding: '18px 20px 12px' }}>
+        <h2 id="bill-h" className="hm-h2b bl-h">
           Ближайшие оплаты
         </h2>
         <div className="inf-scroll">
@@ -482,7 +487,7 @@ export function FinanceBilling() {
               </span>
             </div>
             {core && fin && rows.length === 0 ? <div className="inf-empty">Оплат пока нет: укажите провайдера и дату оплаты при добавлении ноды или добавьте прочий расход</div> : null}
-            {rows.map((row) => {
+            {visible.map((row) => {
               const due = dueNote(row.daysLeft);
               const isOpen = (kind: Open['kind']) => open?.kind === kind && open.key === row.key;
               const canSkip = row.node !== null || Boolean(row.expense?.months && row.expense.due_on);
@@ -496,7 +501,7 @@ export function FinanceBilling() {
               return (
                 <div key={row.key} className="bl-group">
                   <div role="row" className="bl-row fin-row">
-                    <span role="cell" className="inf-col" style={{ minWidth: 0 }}>
+                    <span role="cell" className="inf-col bl-name" style={{ minWidth: 0 }}>
                       {row.expense ? (
                         <button type="button" className="bl-price fin-name" onClick={() => row.expense && editExpense(row.expense)} disabled={busy} aria-label={`Изменить расход ${row.title}`}>
                           {row.title}
@@ -509,7 +514,7 @@ export function FinanceBilling() {
                       )}
                       <span className="inf-sub sp-ell">{row.sub}</span>
                     </span>
-                    <span role="cell" className="sp-ell">
+                    <span role="cell" className="sp-ell bl-payee">
                       {row.payee && row.link ? (
                         <a className="hm-link" href={row.link} target="_blank" rel="noreferrer" aria-label={`Кабинет провайдера ${row.payee}`}>
                           {row.payee}
@@ -538,7 +543,7 @@ export function FinanceBilling() {
                         {row.approx !== null ? ` · ≈ ${cash(row.approx, panel)}` : ''}
                       </span>
                     </span>
-                    <span role="cell" className="inf-col">
+                    <span role="cell" className="inf-col bl-due">
                       <span className={TONE[due.tone]}>
                         {row.dueOn ? day(row.dueOn) : 'дата не задана'}
                         {due.text ? ` · ${due.text}` : ''}
@@ -641,6 +646,11 @@ export function FinanceBilling() {
             })}
           </div>
         </div>
+        {visible.length < rows.length ? (
+          <button type="button" className="bl-add fin-addrow" onClick={() => setWhole(true)}>
+            Показать все, ещё {rows.length - visible.length}
+          </button>
+        ) : null}
         {expenseForm ? (
           <ExpenseEditor form={expenseForm} setForm={setExpenseForm} currencies={fin ? usedCurrencies(fin) : []} busy={busy} onSave={saveExpense} onRemove={removeExpense} />
         ) : (

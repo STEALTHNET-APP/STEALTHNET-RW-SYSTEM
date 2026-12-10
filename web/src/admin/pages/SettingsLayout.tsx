@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Link, Navigate, Outlet, useLocation } from 'react-router';
 import { api } from '../../lib/api';
 import type { Permission } from '../../lib/types';
+import { usePhoneTabs } from '../phoneTabs';
 import { useSession } from '../session';
 import { shortName, UPDATES_PATH, upgradeText, versionLine, type BuildSummary } from '../version';
 import { firstSection, pageNeed, SECTIONS } from './settingsAccess';
@@ -92,11 +93,12 @@ export function SettingsLayout({ children }: { children: ReactNode }) {
   }, [settingsOk]);
   const fresh = summary?.update ? shortName(summary.update.label, summary.update.commit, summary.update.built_at) : null;
   const upgrade = summary ? upgradeText(summary) : null;
+  const { row } = usePhoneTabs(`${pathname} ${fresh ?? ''} ${upgrade ?? ''}`);
   return (
     <>
       <h1 className="page-title tight">Настройки</h1>
       <div className="setgrid">
-        <nav aria-label="Разделы настроек" className="subnav">
+        <nav ref={row} aria-label="Разделы настроек" className="subnav">
           {SECTIONS.filter((section) => section.need.every(can)).map((section) => (
             <Link
               key={section.label}

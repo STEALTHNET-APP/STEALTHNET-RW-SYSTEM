@@ -345,7 +345,7 @@
 
 @media (max-width: 760px) {
   .au-cond {
-    grid-template-columns: minmax(0, 1fr) 34px;
+    grid-template-columns: minmax(0, 1fr) 44px;
     grid-template-areas:
       'field remove'
       'op op'
@@ -374,7 +374,7 @@
 
   .au-act-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 34px;
+    grid-template-columns: minmax(0, 1fr) 44px;
     align-items: center;
   }
 
@@ -428,4 +428,36 @@
 
 .au-phone .au-fire {
   padding: 14px 16px;
+}
+
+@media (max-width: 1100px) {
+  .bc-side.au-side {
+    position: static;
+    display: flex;
+  }
+}
+
+@media (max-width: 600px) {
+  .au-phone .au-cond .au-num {
+    width: 140px;
+  }
+
+  .au-phone .segs {
+    display: flex;
+    flex-wrap: nowrap;
+  }
+
+  .au-phone .segs button {
+    flex: 1 1 auto;
+    padding: 0 8px;
+  }
+
+  .au-phone .bc-line {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .au-phone .bc-link {
+    min-height: 44px;
+  }
 }

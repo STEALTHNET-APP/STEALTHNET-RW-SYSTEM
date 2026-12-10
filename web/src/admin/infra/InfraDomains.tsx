@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { api } from '../../lib/api';
+import { usePhone } from '../../lib/media';
+import { shortList } from '../../lib/shortList';
 import { useSession } from '../session';
 import { failText } from './hosts';
 import { InfraHead } from './InfraHead';
@@ -9,6 +11,7 @@ import {
   certificates,
   certificateText,
   leftText,
+  needsCare,
   placesText,
   registrations,
   registrationText,
@@ -313,7 +316,10 @@ function CertRow({ target, now, busy, onDrop }: { target: DomainTarget; now: num
 }
 
 function Lists({ data, now, busy, onDrop, onHide }: ListProps) {
-  const certs = certificates(data);
+  const phone = usePhone();
+  const [whole, setWhole] = useState(false);
+  const all = certificates(data);
+  const certs = phone && !whole ? shortList(all, (c) => needsCare(c.state)) : all;
   const regs = registrations(data);
   return (
     <>
@@ -333,6 +339,11 @@ function Lists({ data, now, busy, onDrop, onHide }: ListProps) {
               ))}
             </div>
           </div>
+          {certs.length < all.length ? (
+            <button type="button" className="bl-add fin-addrow" onClick={() => setWhole(true)}>
+              Показать все, ещё {all.length - certs.length}
+            </button>
+          ) : null}
         </section>
       ) : null}
       {regs.length ? (

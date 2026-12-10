@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../../lib/api';
 import { usePhone } from '../../lib/media';
+import { useShortList } from '../../lib/useShortList';
 import { Avatar } from '../Avatar';
 import { personName } from '../home/model';
 import { PhoneHeader } from '../phone';
@@ -275,11 +276,19 @@ function NodeRows({ nodes, phone }: { nodes: PluginNode[]; phone?: boolean }) {
       </Fragment>
     );
   });
+  const list = useShortList(rows, Boolean(phone), undefined, 3);
   const working = fine.length ? `Работает: ${fine.map((node) => node.name).join(', ')}` : null;
   if (phone) {
     return (
       <ul className="hp-card hp-list np-ul" aria-label="Ноды">
-        {rows}
+        {list.rows}
+        {list.rest ? (
+          <li className="pt-pitem">
+            <button type="button" className="hp-pill pt-pbtn" onClick={list.showAll}>
+              <span>Показать все, ещё {list.rest}</span>
+            </button>
+          </li>
+        ) : null}
         {working ? <li className="pt-pitem hp-note muted">{working}</li> : null}
       </ul>
     );
@@ -682,6 +691,7 @@ function TorrentsPhone({ data }: { data: Data }) {
   const items = list?.items ?? [];
   const days = list?.days ?? data.span;
   const poll = pollTrouble(summary);
+  const shown = useShortList(items, true);
 
   useEffect(() => {
     if (!toast) {
@@ -758,10 +768,14 @@ function TorrentsPhone({ data }: { data: Data }) {
           {list !== null && items.length === 0 ? <p className="hp-quiet hp-card">{emptyText(summary, days)}</p> : null}
           {items.length ? (
             <ul className="hp-card hp-list np-ul" aria-label="Кто качает торренты">
-              {items.map(entry)}
+              {shown.rows.map(entry)}
             </ul>
           ) : null}
-          {list && list.next !== null ? (
+          {shown.rest ? (
+            <button type="button" className="pr-padd press" onClick={shown.showAll}>
+              Показать ещё {shown.rest}
+            </button>
+          ) : list && list.next !== null ? (
             <button type="button" className="pr-padd press" onClick={() => void data.showMore()} disabled={data.more}>
               {data.more ? 'Загружаем…' : 'Показать ещё'}
             </button>

@@ -1,4 +1,5 @@
 import { Link, useLocation } from 'react-router';
+import { usePhoneTabs } from '../phoneTabs';
 import { useSession } from '../session';
 import './bot.css';
 
@@ -13,10 +14,11 @@ const TABS = [
 export function BotTabs() {
   const { pathname } = useLocation();
   const { can } = useSession();
+  const { phone, row } = usePhoneTabs(pathname);
   return (
-    <nav aria-label="Настройки бота" className="bt-tabs">
+    <nav ref={row} aria-label="Настройки бота" className={phone ? 'chips flt-scroll ph-tabs' : 'bt-tabs'}>
       {TABS.filter((tab) => !tab.need || can(tab.need)).map((tab) => (
-        <Link key={tab.to} to={tab.to} className="hov" aria-current={pathname === tab.to ? 'page' : undefined}>
+        <Link key={tab.to} to={tab.to} className={phone ? 'chip' : 'hov'} aria-current={pathname === tab.to ? 'page' : undefined}>
           {tab.label}
         </Link>
       ))}

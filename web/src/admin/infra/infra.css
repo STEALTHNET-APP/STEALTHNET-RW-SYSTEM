@@ -74,6 +74,7 @@
 }
 
 .inf-scroll {
+  position: relative;
   overflow-x: auto;
 }
 
@@ -602,6 +603,14 @@
   gap: 8px;
   padding: 10px 0;
   border-top: 1px solid var(--line);
+}
+
+.bl-h {
+  padding: 18px 20px 12px;
+}
+
+.bl-bar {
+  padding: 0 20px 12px;
 }
 
 .bl-row > .inf-col {
@@ -1154,5 +1163,211 @@
 
   .fin-keyrow {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.inf-phead {
+  display: contents;
+}
+
+@media (max-width: 600px) {
+  .inf {
+    gap: 16px;
+  }
+
+  .inf-phead > .ph-head {
+    margin-bottom: -12px;
+  }
+
+  .hp > .ph-tabs + .np-sum {
+    margin-top: -8px;
+  }
+
+  .inf .inf-phead > .btn-main,
+  .inf .inf-phead > .btn-line {
+    width: 100%;
+  }
+
+  .inf .inf-b,
+  .inf .bl-add {
+    min-height: 44px;
+  }
+
+  .inf .segs.small button {
+    padding: 0 10px;
+  }
+
+  .inf .field {
+    font-size: 16px;
+  }
+
+  .inf-summary {
+    font-size: 18px;
+    line-height: 1.35;
+  }
+
+  .inf-details {
+    padding: 16px;
+  }
+
+  .inf-dhead .cc-btns,
+  .inf-dhead .inf-b {
+    width: 100%;
+  }
+
+  .inf-danger summary {
+    min-height: 44px;
+    align-content: center;
+  }
+
+  .bl-h,
+  .inf .hs-bar {
+    padding: 16px 16px 12px;
+  }
+
+  .bl-table {
+    min-width: 0;
+  }
+
+  .bl-row.head {
+    display: none;
+  }
+
+  .bl-group {
+    border-top: 1px solid var(--line);
+  }
+
+  .bl-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'name sum'
+      'payee sum'
+      'due due'
+      'act act';
+    gap: 2px 14px;
+    align-items: start;
+    padding: 14px 16px 10px;
+  }
+
+  .bl-name {
+    grid-area: name;
+  }
+
+  .bl-name strong {
+    overflow-wrap: anywhere;
+  }
+
+  .bl-payee {
+    grid-area: payee;
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  .bl-payee .hm-link {
+    display: inline-block;
+    max-width: 100%;
+    padding: 4px 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: top;
+  }
+
+  .bl-sum,
+  .fin-amount {
+    grid-area: sum;
+    max-width: 150px;
+  }
+
+  .fin-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .bl-price {
+    position: relative;
+  }
+
+  .bl-price::after {
+    content: '';
+    position: absolute;
+    inset: -12px -10px;
+  }
+
+  .bl-due {
+    grid-area: due;
+    padding-top: 2px;
+  }
+
+  .bl-actions {
+    grid-area: act;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 8px;
+    padding-top: 8px;
+  }
+
+  .bl-actions .hm-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 6px;
+  }
+
+  .bl-bar {
+    padding: 0 12px 12px;
+  }
+
+  .bl-bar .cc-note-text.wide {
+    flex-basis: 100%;
+  }
+
+  .bl-bar .cc-note {
+    padding: 12px;
+  }
+
+  .fin-confirm .field {
+    height: 44px;
+  }
+
+  .bl-box {
+    flex-basis: 100%;
+    padding: 16px 16px 8px;
+  }
+
+  .bl-box .hm-panehead {
+    flex-wrap: wrap;
+    gap: 2px 12px;
+  }
+
+  .bl-hist {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 14px;
+  }
+
+  .bl-hist > .muted {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+
+  .fin-addrow {
+    padding: 0 16px;
+  }
+
+  .fin-form {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    padding: 14px 16px 6px;
+  }
+
+  .fin-form label:first-child,
+  .fin-form label:nth-child(2) {
+    grid-column: 1 / -1;
+  }
+
+  .fin-formbtns {
+    padding: 8px 16px 16px;
+  }
+
+  .fin-link {
+    min-height: 44px;
   }
 }

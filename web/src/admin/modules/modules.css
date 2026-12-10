@@ -396,3 +396,33 @@
     grid-column: 1 / -1;
   }
 }
+
+@media (max-width: 600px) {
+  .md-group .md-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 14px;
+  }
+
+  .md-row > .sw {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .md-row > .md-link {
+    grid-column: 1;
+    grid-row: 2;
+    justify-self: start;
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin-bottom: -10px;
+  }
+
+  .md-back {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin: -11px 0;
+  }
+}

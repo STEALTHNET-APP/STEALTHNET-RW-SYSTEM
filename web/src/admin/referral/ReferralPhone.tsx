@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { ago, count, dateTime, money } from '../../lib/format';
 import { Icon } from '../../lib/icons';
+import { useShortList } from '../../lib/useShortList';
 import { Avatar } from '../Avatar';
 import { personName } from '../home/model';
 import { PhoneHeader } from '../phone';
@@ -40,6 +41,8 @@ export function ReferralPhone() {
   const given = data.summary?.rewards;
   const gifts = gift || Boolean(given && given.issued + given.waiting + given.failed + given.canceled > 0);
   const rewards = useRewards(ready && gifts, reload);
+  const decided = useShortList(data.history ?? [], true);
+  const people = useShortList(data.referrers ?? [], true, undefined, 10);
   const [copied, copy] = useCopy();
   const [open, setOpen] = useState<string | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
@@ -260,7 +263,7 @@ export function ReferralPhone() {
         {data.history !== null && history.length === 0 ? <p className="hp-quiet hp-card">Решений пока нет</p> : null}
         {history.length ? (
           <ul className="hp-card hp-list np-ul">
-            {history.map((w) => {
+            {decided.rows.map((w) => {
               const name = personName(w.client, w.client_id);
               const state = statusText(w);
               return (
@@ -282,7 +285,11 @@ export function ReferralPhone() {
             })}
           </ul>
         ) : null}
-        {data.historyNext !== null ? (
+        {decided.rest > 0 ? (
+          <button type="button" className="pr-padd press" onClick={decided.showAll}>
+            Показать ещё {decided.rest}
+          </button>
+        ) : data.historyNext !== null ? (
           <button type="button" className="pr-padd press" onClick={() => void data.more('history')} disabled={data.loading !== null}>
             {data.loading === 'history' ? 'Загружаем…' : 'Показать ещё'}
           </button>
@@ -298,7 +305,7 @@ export function ReferralPhone() {
         ) : null}
         {referrers.length ? (
           <ul className="hp-card hp-list np-ul">
-            {referrers.map((r) => {
+            {people.rows.map((r) => {
               const name = personName(r.client, r.client_id);
               const percent = percentText(r, data.summary);
               return (
@@ -327,7 +334,11 @@ export function ReferralPhone() {
             })}
           </ul>
         ) : null}
-        {data.referrersNext !== null ? (
+        {people.rest > 0 ? (
+          <button type="button" className="pr-padd press" onClick={people.showAll}>
+            Показать ещё {people.rest}
+          </button>
+        ) : data.referrersNext !== null ? (
           <button type="button" className="pr-padd press" onClick={() => void data.more('referrers')} disabled={data.loading !== null}>
             {data.loading === 'referrers' ? 'Загружаем…' : 'Показать ещё'}
           </button>

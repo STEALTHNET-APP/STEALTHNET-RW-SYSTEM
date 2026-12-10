@@ -5,6 +5,7 @@ import { PhoneHeader } from '../phone';
 import { HostForm } from './HostForm';
 import { OrderList } from './HostOrder';
 import { addressText, failText, groupHosts, groupName, hostsSummary, inboundText, stateNote, switchHost, useHostsData, type HostRow } from './hosts';
+import { InfraTabs } from './InfraHead';
 import '../form.css';
 import '../home/phone.css';
 import './infra.css';
@@ -66,6 +67,7 @@ export function HostsPhone() {
   return (
     <div className="hp np hs-phone">
       <PhoneHeader title="Хосты" back={{ to: '/admin/infra', label: 'Назад' }} />
+      <InfraTabs current="hosts" hosts={data?.hosts.length} />
       <p className="np-sum" aria-live="polite">
         {hostsSummary(data, error)}
       </p>

@@ -207,6 +207,8 @@ function Editor({ options, squads, squadError, rule, onSaved, onReload, onDelete
   const working = rule ? rule.enabled && !rule.paused_at : false;
   const measures = hasMeasures(draft.steps);
   const editable = can('modules');
+  const phone = usePhone();
+  const floating = phone && id !== null && dirty && editable && !asking;
 
   const accept = (next: Rule) => {
     setDraft(inputOf(next));
@@ -480,9 +482,11 @@ function Editor({ options, squads, squadError, rule, onSaved, onReload, onDelete
                 </>
               ) : working ? (
                 <>
-                  <button type="button" className="btn-main btn" onClick={() => void save()} disabled={busy !== null || !dirty}>
-                    {busy === 'save' ? 'Сохраняем…' : 'Сохранить изменения'}
-                  </button>
+                  {floating ? null : (
+                    <button type="button" className="btn-main btn" onClick={() => void save()} disabled={busy !== null || !dirty}>
+                      {busy === 'save' ? 'Сохраняем…' : 'Сохранить изменения'}
+                    </button>
+                  )}
                   <button type="button" className="btn-line hov" onClick={() => void disable()} disabled={busy !== null}>
                     {dirty ? 'Сохранить и выключить' : 'Выключить'}
                   </button>
@@ -492,9 +496,11 @@ function Editor({ options, squads, squadError, rule, onSaved, onReload, onDelete
                   <button type="button" className="btn-main btn" onClick={() => void enable()} disabled={busy !== null}>
                     {busy === 'switch' ? 'Включаем…' : dirty ? 'Сохранить и включить' : rule?.enabled ? 'Включить снова' : 'Включить'}
                   </button>
-                  <button type="button" className="btn-line hov" onClick={() => void save()} disabled={busy !== null || !dirty}>
-                    {busy === 'save' ? 'Сохраняем…' : 'Сохранить изменения'}
-                  </button>
+                  {floating ? null : (
+                    <button type="button" className="btn-line hov" onClick={() => void save()} disabled={busy !== null || !dirty}>
+                      {busy === 'save' ? 'Сохраняем…' : 'Сохранить изменения'}
+                    </button>
+                  )}
                   {rule?.enabled ? (
                     <button type="button" className="btn-line hov" onClick={() => void disable()} disabled={busy !== null}>
                       Выключить
@@ -508,13 +514,21 @@ function Editor({ options, squads, squadError, rule, onSaved, onReload, onDelete
                 </button>
               ) : null}
               <span role="status" className={note?.tone === 'bad' ? 'bad' : undefined}>
-                {note?.text ?? (id !== null && dirty ? 'Есть несохранённые изменения' : '')}
+                {note?.text ?? (id !== null && dirty && !floating ? 'Есть несохранённые изменения' : '')}
               </span>
             </div>
           )}
         </section>
+        {floating ? (
+          <div className="bc-float">
+            <button type="button" className="btn-main btn" onClick={() => void save()} disabled={busy !== null}>
+              {busy === 'save' ? 'Сохраняем…' : 'Сохранить изменения'}
+            </button>
+            {note?.tone === 'bad' ? <span className="bad">{note.text}</span> : null}
+          </div>
+        ) : null}
       </div>
-      <aside className="bc-side">
+      <aside className="bc-side au-side">
         <DryPanel draft={draft} rule={rule} dirty={dirty} onRan={onReload} />
       </aside>
       {pending ? (

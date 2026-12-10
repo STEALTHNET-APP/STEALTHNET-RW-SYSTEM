@@ -1,6 +1,7 @@
 import { Fragment, useState } from 'react';
 import { Link } from 'react-router';
 import { dateTime } from '../../lib/format';
+import { useShortList } from '../../lib/useShortList';
 import { Avatar } from '../Avatar';
 import { personName, type Person } from '../home/model';
 import { contactLine } from './model';
@@ -141,6 +142,7 @@ export function GiftsPhone({ data, counts }: Props) {
   const [asking, setAsking] = useState<number | null>(null);
   const items = data.items ?? [];
   const total = countsText(counts);
+  const list = useShortList(items, true, (r) => r.status === 'failed', 5);
   return (
     <section className="hp-group" aria-labelledby="rf-pg">
       <h2 id="rf-pg" className="hp-h2">
@@ -162,7 +164,7 @@ export function GiftsPhone({ data, counts }: Props) {
       {data.items !== null && items.length === 0 && !data.error ? <p className="hp-quiet hp-card">{emptyRewards(data.filter)}</p> : null}
       {items.length ? (
         <ul className="hp-card hp-list np-ul">
-          {items.map((r) => {
+          {list.rows.map((r) => {
             const name = personName(r.referrer, r.referrer_id);
             const state = rewardState(r);
             const reason = reasonText(r);
@@ -211,7 +213,11 @@ export function GiftsPhone({ data, counts }: Props) {
           })}
         </ul>
       ) : null}
-      {data.next !== null ? (
+      {list.rest > 0 ? (
+        <button type="button" className="pr-padd press" onClick={list.showAll}>
+          Показать ещё {list.rest}
+        </button>
+      ) : data.next !== null ? (
         <button type="button" className="pr-padd press" onClick={() => void data.more()} disabled={data.loading}>
           {data.loading ? 'Загружаем…' : 'Показать ещё'}
         </button>

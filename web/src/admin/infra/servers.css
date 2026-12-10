@@ -310,3 +310,49 @@
     height: 44px;
   }
 }
+
+@media (max-width: 600px) {
+  .sv-row {
+    grid-template-areas:
+      'name name line'
+      'state state state'
+      'cpu memory disk'
+      'net net net';
+    gap: 6px 12px;
+    padding: 12px 16px;
+  }
+
+  .sv-row.quiet {
+    grid-template-areas:
+      'name name line'
+      'state state state';
+  }
+
+  .sv-state {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 8px;
+  }
+
+  .sv-cell {
+    gap: 0 8px;
+  }
+
+  .sv-cell:not([data-label='Сеть']) .inf-sub {
+    display: none;
+  }
+
+  .sv-chart figcaption {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .sv-key b {
+    min-width: 0;
+  }
+
+  .sv-alarm {
+    overflow-wrap: anywhere;
+  }
+}

@@ -7,7 +7,7 @@ import { Icon } from '../../lib/icons';
 import { minutesSince, spanText } from '../home/model';
 import { PhoneHeader } from '../phone';
 import { useSession } from '../session';
-import { useRemnaPanel } from './InfraHead';
+import { InfraTabs, useRemnaPanel } from './InfraHead';
 import { limitPair, resetDate, tb, trafficPercent, type NodeRow, type NodesData } from './InfraNodes';
 import '../home/phone.css';
 import './infra.css';
@@ -228,6 +228,7 @@ export function NodesPhone() {
           </a>
         ) : null}
       </PhoneHeader>
+      <InfraTabs current="nodes" nodes={data?.nodes.length} />
 
       <p className="np-sum">
         {data

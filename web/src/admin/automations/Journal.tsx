@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api } from '../../lib/api';
+import { usePhone } from '../../lib/media';
+import { useShortList } from '../../lib/useShortList';
 import { useSession } from '../session';
 import {
   BASE,
@@ -55,6 +57,9 @@ export function Journal() {
   const [busy, setBusy] = useState<string | null>(null);
   const [asking, setAsking] = useState<number | null>(null);
   const write = can('clients_write');
+
+  const phone = usePhone();
+  const shown = useShortList(measures?.items ?? [], phone, undefined, 3);
 
   const load = useCallback(async () => {
     try {
@@ -163,7 +168,7 @@ export function Journal() {
             </span>
           </div>
           <ul className="au-mlist">
-            {measures.items.map((measure) => (
+            {shown.rows.map((measure) => (
               <li key={measure.id} className="au-mrow">
                 <span className="au-mmain">
                   <Link to={`/admin/clients/${measure.client_id}`}>{personLabel(measure.client, measure.client_id)}</Link>
@@ -179,6 +184,11 @@ export function Journal() {
               </li>
             ))}
           </ul>
+          {shown.rest ? (
+            <button type="button" className="btn-line hov" onClick={shown.showAll}>
+              Показать ещё {shown.rest}
+            </button>
+          ) : null}
         </section>
       ) : null}
       <div className="au-filters">

@@ -1054,3 +1054,43 @@
 .tu-list .fld {
   width: 80px;
 }
+
+@media (max-width: 600px) {
+  .subnav,
+  .adm[data-layout='top'] .subnav {
+    align-items: center;
+    margin: 0 -16px;
+    padding: 0 16px;
+    scrollbar-width: none;
+  }
+
+  .subnav a {
+    flex: none;
+    min-height: 44px;
+  }
+
+  .subnav a.subnav-version {
+    margin-top: 0;
+  }
+
+  .pay-row:has(.pay-switch.off) + .pay-channels {
+    display: none;
+  }
+
+  .pay-check {
+    min-height: 44px;
+  }
+
+  .pay-setup {
+    min-height: 44px;
+  }
+
+  .pay-arrow {
+    width: 44px;
+    height: 44px;
+  }
+
+  .pay-setup-panel input[type='checkbox'] {
+    flex: none;
+  }
+}

@@ -48,6 +48,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
+  overflow-wrap: anywhere;
 }
 
 .pc-name {
@@ -313,6 +314,7 @@
   margin: 0;
   font-weight: 600;
   text-align: right;
+  overflow-wrap: anywhere;
 }
 
 .pc-fact dd.pc-muted {
@@ -395,9 +397,7 @@
 }
 
 .pc-dev-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .pc-dev-name b,
@@ -440,7 +440,7 @@
 
 .pc-his-act {
   align-self: flex-start;
-  min-height: 36px;
+  min-height: 44px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -487,6 +487,9 @@
   line-height: 22px;
   resize: none;
   outline: 0;
+  field-sizing: content;
+  min-height: 66px;
+  max-height: 50vh;
 }
 
 .pc-note::placeholder {
@@ -715,7 +718,7 @@
 .pc-open {
   display: block;
   width: 100%;
-  min-height: 32px;
+  min-height: 44px;
   padding: 0;
   border: 0;
   background: transparent;

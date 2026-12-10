@@ -1766,3 +1766,44 @@ a.btn-line {
 .flt-sheet-body .segs {
   align-self: flex-start;
 }
+
+@media (max-width: 600px) {
+  .adm[data-layout='phone'] :is(.b34, .b36, .b38, .b40, .btn-line, .flt-add, .flt-reset),
+  .adm[data-layout='phone'] .segs button,
+  .adm[data-layout='phone'] .bt-tabs a,
+  .adm[data-layout='phone'] .flt-scroll .chip,
+  .adm[data-layout='phone'] :is(input, select).field {
+    min-height: 44px;
+  }
+
+  .adm[data-layout='phone'] .sw {
+    position: relative;
+  }
+
+  .adm[data-layout='phone'] .sw::after {
+    content: '';
+    position: absolute;
+    inset: -8px;
+  }
+
+  .ph-tabs .chip {
+    text-decoration: none;
+  }
+
+  .ph-tabs .chip[aria-current='page'] {
+    border-color: var(--ink);
+    background: var(--ink);
+    color: var(--bg);
+  }
+
+  .hp > .ph-tabs {
+    margin-top: -22px;
+  }
+
+  .adm[data-layout='phone'] .segs button {
+    height: auto;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    line-height: 1.25;
+  }
+}

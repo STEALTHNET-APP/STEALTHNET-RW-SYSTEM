@@ -1,9 +1,14 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api } from '../../lib/api';
+import { usePhone } from '../../lib/media';
+import { PhoneHeader } from '../phone';
+import { usePhoneTabs } from '../phoneTabs';
 import { useSession } from '../session';
 
-type Props = { current: 'nodes' | 'squads' | 'hosts' | 'billing' | 'domains' | 'servers' | 'quality'; nodes?: number; squads?: number; hosts?: number; action?: ReactNode };
+type Section = 'nodes' | 'squads' | 'hosts' | 'billing' | 'domains' | 'servers' | 'quality';
+type TabsProps = { current: Section; nodes?: number; squads?: number; hosts?: number };
+type Props = TabsProps & { action?: ReactNode };
 
 let panelCache: string | null | undefined;
 
@@ -26,9 +31,18 @@ export function useRemnaPanel(): string | null {
   return panel;
 }
 
-export function InfraHead({ current, nodes, squads, hosts, action }: Props) {
+const LABELS: Record<Section, string> = {
+  nodes: 'Ноды',
+  squads: 'Сквады',
+  hosts: 'Хосты',
+  billing: 'Оплата серверов',
+  domains: 'Домены',
+  servers: 'Серверы',
+  quality: 'Качество связи',
+};
+
+export function InfraTabs({ current, nodes, squads, hosts }: TabsProps) {
   const { me } = useSession();
-  const panel = useRemnaPanel();
   const [squadCount, setSquadCount] = useState<number | null>(squads ?? null);
   const [nodeCount, setNodeCount] = useState<number | null>(nodes ?? null);
   const [hostCount, setHostCount] = useState<number | null>(hosts ?? null);
@@ -66,19 +80,45 @@ export function InfraHead({ current, nodes, squads, hosts, action }: Props) {
       .catch(() => setHostCount(null));
   }, [hosts, current]);
 
-  const tabs: Array<[Props['current'], string, string, number | null]> = [
-    ['nodes', 'Ноды', '/admin/infra', nodeCount],
-    ['squads', 'Сквады', '/admin/infra/squads', squadCount],
-    ['hosts', 'Хосты', '/admin/infra/hosts', hostCount],
-    ['billing', 'Оплата серверов', '/admin/infra/billing', null],
+  const tabs: Array<[Section, string, number | null]> = [
+    ['nodes', '/admin/infra', nodeCount],
+    ['squads', '/admin/infra/squads', squadCount],
+    ['hosts', '/admin/infra/hosts', hostCount],
+    ['billing', '/admin/infra/billing', null],
   ];
   if ((me.modules ?? []).includes('domains') || current === 'domains') {
-    tabs.push(['domains', 'Домены', '/admin/infra/domains', null]);
+    tabs.push(['domains', '/admin/infra/domains', null]);
   }
   if ((me.modules ?? []).includes('servers') || current === 'servers' || current === 'quality') {
-    tabs.push(['servers', 'Серверы', '/admin/infra/servers', null], ['quality', 'Качество связи', '/admin/infra/quality', null]);
+    tabs.push(['servers', '/admin/infra/servers', null], ['quality', '/admin/infra/quality', null]);
   }
 
+  const { phone, row } = usePhoneTabs([current, nodeCount, squadCount, hostCount, tabs.length].join());
+
+  return (
+    <nav ref={row} aria-label="Подразделы инфраструктуры" className={phone ? 'chips flt-scroll ph-tabs' : 'chips'}>
+      {tabs.map(([key, to, n]) => (
+        <Link key={key} to={to} className="chip inf-tab" aria-current={current === key ? 'page' : undefined}>
+          <span>{LABELS[key]}</span>
+          {n !== null ? <span className="chip-n">{n}</span> : null}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+export function InfraHead({ action, ...tabs }: Props) {
+  const panel = useRemnaPanel();
+  const phone = usePhone();
+  if (phone) {
+    return (
+      <div className="inf-phead">
+        <PhoneHeader title={LABELS[tabs.current]} back={{ to: '/admin/infra', label: 'Назад' }} />
+        <InfraTabs {...tabs} />
+        {action}
+      </div>
+    );
+  }
   return (
     <div className="inf-col" style={{ gap: 14 }}>
       <div className="inf-head">
@@ -92,14 +132,7 @@ export function InfraHead({ current, nodes, squads, hosts, action }: Props) {
         ) : null}
         {action}
       </div>
-      <nav aria-label="Подразделы инфраструктуры" className="chips">
-        {tabs.map(([key, label, to, n]) => (
-          <Link key={key} to={to} className="chip inf-tab" aria-current={current === key ? 'page' : undefined}>
-            <span>{label}</span>
-            {n !== null ? <span className="chip-n">{n}</span> : null}
-          </Link>
-        ))}
-      </nav>
+      <InfraTabs {...tabs} />
     </div>
   );
 }

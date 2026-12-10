@@ -922,7 +922,7 @@ export function Support() {
                       ref={replyRef}
                       id="sp-reply"
                       className="sp-field"
-                      rows={3}
+                      rows={phone ? 2 : 3}
                       value={reply}
                       maxLength={4000}
                       onChange={(e) => {

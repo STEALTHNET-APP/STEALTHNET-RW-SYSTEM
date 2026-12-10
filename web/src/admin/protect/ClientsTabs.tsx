@@ -1,4 +1,5 @@
 import { Link, useLocation } from 'react-router';
+import { usePhoneTabs } from '../phoneTabs';
 import { useSession } from '../session';
 import { protectSections, seesProtect, type Sections } from './sections';
 import { ANTISHARE_PAGE, GEOGRAPHY_PAGE } from './shareModel';
@@ -14,46 +15,29 @@ export function ClientsTabs() {
   const available = useProtectSections();
   const { pathname } = useLocation();
   const extra = Object.values(available).filter(Boolean).length + (available.antishare ? 1 : 0);
+  const { phone, row } = usePhoneTabs(`${pathname} ${extra}`);
   if (extra === 0) {
     return null;
   }
-  const here = (path: string) => (pathname === path ? 'page' : undefined);
+  const tabs: Array<[boolean, string, string]> = [
+    [true, '/admin/clients', 'Все клиенты'],
+    [available.antibot, '/admin/clients/antibot', 'Антибот'],
+    [available.limits, '/admin/clients/limits', 'Лимиты трафика'],
+    [available.torrents, '/admin/clients/torrents', 'Торренты'],
+    [available.antishare, ANTISHARE_PAGE, 'Анти-шаринг'],
+    [available.antishare, GEOGRAPHY_PAGE, 'География'],
+    [available.blocks, '/admin/clients/blocks', 'Блокировки'],
+  ];
   const rows = extra === 3 ? ' pt-tabs-two' : extra > 3 ? ' pt-tabs-wrap' : '';
   return (
-    <nav aria-label="Разделы клиентов" className={`bt-tabs pt-tabs${rows}`}>
-      <Link to="/admin/clients" className="hov" aria-current={here('/admin/clients')}>
-        Все клиенты
-      </Link>
-      {available.antibot ? (
-        <Link to="/admin/clients/antibot" className="hov" aria-current={here('/admin/clients/antibot')}>
-          Антибот
-        </Link>
-      ) : null}
-      {available.limits ? (
-        <Link to="/admin/clients/limits" className="hov" aria-current={here('/admin/clients/limits')}>
-          Лимиты трафика
-        </Link>
-      ) : null}
-      {available.torrents ? (
-        <Link to="/admin/clients/torrents" className="hov" aria-current={here('/admin/clients/torrents')}>
-          Торренты
-        </Link>
-      ) : null}
-      {available.antishare ? (
-        <Link to={ANTISHARE_PAGE} className="hov" aria-current={here(ANTISHARE_PAGE)}>
-          Анти-шаринг
-        </Link>
-      ) : null}
-      {available.antishare ? (
-        <Link to={GEOGRAPHY_PAGE} className="hov" aria-current={here(GEOGRAPHY_PAGE)}>
-          География
-        </Link>
-      ) : null}
-      {available.blocks ? (
-        <Link to="/admin/clients/blocks" className="hov" aria-current={here('/admin/clients/blocks')}>
-          Блокировки
-        </Link>
-      ) : null}
+    <nav ref={row} aria-label="Разделы клиентов" className={phone ? 'chips flt-scroll ph-tabs' : `bt-tabs pt-tabs${rows}`}>
+      {tabs
+        .filter(([shown]) => shown)
+        .map(([, to, label]) => (
+          <Link key={to} to={to} className={phone ? 'chip' : 'hov'} aria-current={pathname === to ? 'page' : undefined}>
+            {label}
+          </Link>
+        ))}
     </nav>
   );
 }

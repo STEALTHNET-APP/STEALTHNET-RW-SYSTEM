@@ -1052,3 +1052,98 @@
     padding: 10px 14px;
   }
 }
+
+@media (max-width: 600px) {
+  .sp.phone .sp-thead {
+    padding: 10px 14px;
+    gap: 6px 12px;
+  }
+
+  .sp.phone .sp-title {
+    flex-basis: 100%;
+  }
+
+  .sp.phone .sp-thead-btns {
+    flex-wrap: nowrap;
+    margin-left: auto;
+  }
+
+  .sp.phone .sp-thead .b38 {
+    height: 44px;
+    padding: 0 10px;
+  }
+
+  .sp.phone .sp-queue {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 12px;
+    padding: 8px 14px;
+  }
+
+  .sp.phone .sp-queue > span {
+    grid-column: 1 / -1;
+    overflow-wrap: anywhere;
+  }
+
+  .sp.phone .sp-queue:has(.sp-queue-btn) > span:first-child {
+    grid-column: 1;
+    align-self: center;
+  }
+
+  .sp.phone .sp-queue-btn {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .sp.phone .sp-reply {
+    gap: 8px;
+    padding: 10px 14px 12px;
+  }
+
+  .sp.phone .sp-templates button {
+    height: 44px;
+  }
+
+  .sp.phone .sp-field {
+    min-height: 44px;
+    padding: 10px 12px;
+    field-sizing: content;
+    max-height: 156px;
+    overflow-y: auto;
+  }
+
+  .sp.phone .sp-send .btn-main {
+    min-height: 44px;
+  }
+
+  .sp.phone .sp-tool {
+    min-height: 44px;
+  }
+
+  .sp.phone .sp-send {
+    flex-wrap: nowrap;
+  }
+
+  .sp.phone .sp-send .tf-check {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 44px;
+    line-height: 1.25;
+  }
+
+  .sp.phone .sp-prev-row .sp-mark {
+    flex: 0 0 auto;
+    max-width: 45%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sp.phone .sp-slash {
+    max-height: min(260px, 36vh);
+  }
+
+  .sp.phone .sp-slash-hint {
+    display: none;
+  }
+}

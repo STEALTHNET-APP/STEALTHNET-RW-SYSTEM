@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { api } from '../../lib/api';
 import { dateTime } from '../../lib/format';
 import { usePhone } from '../../lib/media';
+import { useShortList } from '../../lib/useShortList';
 import { displayName, type ClientRow } from '../clients/types';
 import { personName } from '../home/model';
 import { PhoneHeader } from '../phone';
@@ -973,6 +974,8 @@ function BlocksPhone({ data }: { data: Data }) {
   const supported = nodes?.supported !== false;
   const known = nodes?.supported ? nodes.nodes : null;
   const blocks = useRows(list?.items);
+  const shownBlocks = useShortList(blocks.rows, true);
+  const shownDevices = useShortList(devices?.items ?? [], true);
 
   useEffect(() => {
     if (!toast) {
@@ -1091,10 +1094,14 @@ function BlocksPhone({ data }: { data: Data }) {
           {list !== null && list.items.length === 0 ? <p className="hp-quiet hp-card">Заблокированных адресов нет</p> : null}
           {list?.items.length ? (
             <ul className="hp-card hp-list np-ul" aria-label="Заблокированные адреса">
-              {blocks.rows.map(blockItem)}
+              {shownBlocks.rows.map(blockItem)}
             </ul>
           ) : null}
-          {blocks.more ? (
+          {shownBlocks.rest ? (
+            <button type="button" className="pr-padd press" onClick={shownBlocks.showAll}>
+              Показать ещё {shownBlocks.rest}
+            </button>
+          ) : blocks.more ? (
             <button type="button" className="pr-padd press" onClick={blocks.showMore}>
               Показать ещё
             </button>
@@ -1112,8 +1119,13 @@ function BlocksPhone({ data }: { data: Data }) {
           {devices !== null && devices.items.length === 0 ? <p className="hp-quiet hp-card">{DEVICES_EMPTY}</p> : null}
           {devices?.items.length ? (
             <ul className="hp-card hp-list np-ul" aria-label="Устройства">
-              {devices.items.map(deviceItem)}
+              {shownDevices.rows.map(deviceItem)}
             </ul>
+          ) : null}
+          {shownDevices.rest ? (
+            <button type="button" className="pr-padd press" onClick={shownDevices.showAll}>
+              Показать все, ещё {shownDevices.rest}
+            </button>
           ) : null}
           {open === 'device' ? (
             <DeviceForm phone data={data} onDone={done} />

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError } from '../../lib/api';
+import { usePhone } from '../../lib/media';
 import { count, dateLong, dayLabel, money, type Money } from '../../lib/format';
 import { Flag } from '../../lib/Flag';
+import { shortList } from '../../lib/shortList';
 import { useSession } from '../session';
 import { countryName } from '../home/model';
 import { fromRaw, toRaw } from '../tariffs/model';
@@ -41,6 +43,8 @@ function nextMonth(iso: string): string {
 }
 
 export function InfraBilling() {
+  const phone = usePhone();
+  const [whole, setWhole] = useState(false);
   const { me } = useSession();
   const currency = me.currency;
   const [view, setView] = useState<View | null>(null);
@@ -141,6 +145,8 @@ export function InfraBilling() {
     }
   };
 
+  const rows = view?.rows ?? [];
+  const visible = phone && !whole ? shortList(rows, (r) => daysUntil(r.next_billing_at) <= 7) : rows;
   const history = view ? [...view.history, ...more] : [];
   const month = MONTHS[new Date().getMonth()] ?? '';
   const share =
@@ -173,7 +179,7 @@ export function InfraBilling() {
       ) : null}
 
       <section className="inf-card" aria-labelledby="bill-h">
-        <h2 id="bill-h" className="hm-h2b" style={{ padding: '18px 20px 12px' }}>
+        <h2 id="bill-h" className="hm-h2b bl-h">
           Ближайшие оплаты
         </h2>
         <div className="inf-scroll">
@@ -190,21 +196,21 @@ export function InfraBilling() {
               </span>
             </div>
             {view && view.rows.length === 0 ? <div className="inf-empty">Оплат пока нет: укажите провайдера и дату оплаты при добавлении ноды</div> : null}
-            {view?.rows.map((row) => {
+            {visible.map((row) => {
               const left = daysUntil(row.next_billing_at);
               const soon = left <= 7;
               return (
                 <div key={row.uuid} className="bl-group">
                   <div role="row" className="bl-row">
-                    <span role="cell" className="inf-col" style={{ minWidth: 0 }}>
+                    <span role="cell" className="inf-col bl-name" style={{ minWidth: 0 }}>
                       <strong>
                         <Flag code={row.country_code} />
                         {row.node_name}
                       </strong>
                       <span className="inf-sub sp-ell">{[row.city, countryName(row.country_code)].filter(Boolean).join(', ')}</span>
                     </span>
-                    <span role="cell">{row.provider.name}</span>
-                    <span role="cell" className="num right" style={{ fontWeight: 600 }}>
+                    <span role="cell" className="bl-payee">{row.provider.name}</span>
+                    <span role="cell" className="num right bl-sum" style={{ fontWeight: 600 }}>
                       {pricing === row.uuid ? (
                         <span className="unit-field" style={{ justifyContent: 'flex-end' }}>
                           {currency === 'USD' ? <span className="muted">$</span> : null}
@@ -242,7 +248,7 @@ export function InfraBilling() {
                         </button>
                       )}
                     </span>
-                    <span role="cell" className="inf-col">
+                    <span role="cell" className="inf-col bl-due">
                       <span style={{ color: soon ? 'var(--warn)' : 'var(--ink)', fontWeight: soon ? 600 : 500 }}>
                         {dateLong(row.next_billing_at)}
                         {soon ? ` · ${left <= 0 ? (left < 0 ? 'просрочено' : 'сегодня') : `через ${count(left, 'день', 'дня', 'дней')}`}` : ''}
@@ -268,7 +274,7 @@ export function InfraBilling() {
                     </span>
                   </div>
                   {ask === row.uuid ? (
-                    <div role="group" aria-label={`Подтвердить оплату ${row.node_name}`} style={{ padding: '0 20px 12px' }}>
+                    <div role="group" aria-label={`Подтвердить оплату ${row.node_name}`} className="bl-bar">
                       <div className="cc-note">
                         <span className="cc-note-text wide">
                           <strong>Отметить оплату {row.node_name}:</strong> {row.price ? money(row.price) : 'сумма не задана'} сегодня, {dateLong(new Date().toISOString())}. Следующая — {dateLong(nextMonth(row.next_billing_at))}.
@@ -290,6 +296,11 @@ export function InfraBilling() {
             })}
           </div>
         </div>
+        {visible.length < rows.length ? (
+          <button type="button" className="bl-add fin-addrow" onClick={() => setWhole(true)}>
+            Показать все, ещё {rows.length - visible.length}
+          </button>
+        ) : null}
       </section>
 
       <div className="hm-cols" style={{ alignItems: 'stretch' }}>

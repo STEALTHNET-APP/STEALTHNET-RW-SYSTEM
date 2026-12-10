@@ -1,4 +1,6 @@
 import { Link } from 'react-router';
+import { Icon } from '../../lib/icons';
+import { usePhone } from '../../lib/media';
 import { Switch } from '../ui';
 import { firstPicks, togglePick, type ConnectState, type ConnectView } from './model';
 
@@ -11,6 +13,7 @@ type Props = {
 
 export function ConnectSection({ view, state, busy, onChange }: Props) {
   const places = view.platforms.filter((place) => place.apps.length > 0);
+  const phone = usePhone();
   const picks = state.picks;
   const locked = view.off !== null && !state.on;
   return (
@@ -46,25 +49,42 @@ export function ConnectSection({ view, state, busy, onChange }: Props) {
             <div className="kb-picks">
               {places.map((place) => {
                 const known = place.apps.filter((app) => (picks[place.platform] ?? []).includes(app.id));
+                const list = (
+                  <span className="kb-pick-list">
+                    {place.apps.map((app) => {
+                      const on = known.includes(app);
+                      return (
+                        <label key={app.id} className="kb-pick-app">
+                          <input
+                            type="checkbox"
+                            checked={on}
+                            disabled={busy || (!on && known.length >= view.picks_max)}
+                            onChange={() => onChange({ ...state, picks: togglePick(view, picks, place.platform, app.id) })}
+                          />
+                          <span>{app.name}</span>
+                        </label>
+                      );
+                    })}
+                  </span>
+                );
+                if (phone) {
+                  return (
+                    <details key={place.platform} className="kb-pick kb-pick-fold">
+                      <summary>
+                        <span className="kb-pick-text">
+                          <span>{place.title}</span>
+                          <span className="cap">{known.length ? known.map((app) => app.name).join(', ') : `Первое в списке: ${place.apps[0]?.name ?? ''}`}</span>
+                        </span>
+                        <Icon name="chevron-down" size={18} />
+                      </summary>
+                      {list}
+                    </details>
+                  );
+                }
                 return (
                   <fieldset key={place.platform} className="kb-pick">
                     <legend className="cap">{place.title}</legend>
-                    <span className="kb-pick-list">
-                      {place.apps.map((app) => {
-                        const on = known.includes(app);
-                        return (
-                          <label key={app.id} className="kb-pick-app">
-                            <input
-                              type="checkbox"
-                              checked={on}
-                              disabled={busy || (!on && known.length >= view.picks_max)}
-                              onChange={() => onChange({ ...state, picks: togglePick(view, picks, place.platform, app.id) })}
-                            />
-                            <span>{app.name}</span>
-                          </label>
-                        );
-                      })}
-                    </span>
+                    {list}
                   </fieldset>
                 );
               })}

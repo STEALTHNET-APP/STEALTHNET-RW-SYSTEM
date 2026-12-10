@@ -378,3 +378,54 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+@media (max-width: 600px) {
+  .adm-email {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .adm-acts:has(> .b34:nth-child(3)) > .b34 {
+    flex: 1 1 auto;
+    padding: 0 6px;
+  }
+
+  .adm-new .rc:has(> .key-grants) {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .adm-new .rc:has(> .key-grants) > .adm-new-fields {
+    display: contents;
+  }
+
+  .adm-new .rc:has(> .key-grants) .field {
+    flex: none;
+    width: 100%;
+  }
+
+  .adm-new .rc:has(> .key-grants) .btn-main {
+    order: 2;
+  }
+
+  .adm-new .rc:has(> .key-grants) > .err {
+    order: 3;
+  }
+
+  .key-grants {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 12px;
+  }
+
+  .key-grant {
+    min-height: 44px;
+    line-height: 1.25;
+  }
+
+  .key-grant input {
+    flex: none;
+  }
+}

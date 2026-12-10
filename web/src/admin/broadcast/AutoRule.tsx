@@ -367,6 +367,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
   const [note, setNote] = useState<Note | null>(null);
   const [tried, setTried] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
+  const [choosing, setChoosing] = useState(id === null);
   const [past, setPast] = useState<Earlier | null>(null);
   const [pastError, setPastError] = useState<string | null>(null);
   const [withPast, setWithPast] = useState(false);
@@ -830,6 +831,9 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
     </div>
   );
 
+  const pickedOnly = phone && !choosing && auto.triggers.some((t) => t.key === trigger);
+  const floating = phone && id !== null && dirty && confirm === null;
+
   return (
     <div className="bc-grid">
       <div className="bc-col">
@@ -845,7 +849,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
           </div>
           <div className="row">
             <div className="rc bc-opts" role="radiogroup" aria-label="Событие">
-              {auto.triggers.map((t) => (
+              {(pickedOnly ? auto.triggers.filter((t) => t.key === trigger) : auto.triggers).map((t) => (
                 <div key={t.key}>
                   <label className="bc-opt">
                     <input type="radio" name="ar-trigger" checked={trigger === t.key} onChange={() => pickTrigger(t.key)} />
@@ -856,6 +860,11 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
                   </label>
                 </div>
               ))}
+              {pickedOnly ? (
+                <button type="button" className="b40 hov bc-other" onClick={() => setChoosing(true)}>
+                  Другое событие
+                </button>
+              ) : null}
             </div>
           </div>
           {fixed ? (
@@ -1331,7 +1340,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
                     <button type="button" className="btn-main btn" onClick={askEarlier} disabled={busy !== null}>
                       {dirty ? 'Сохранить и отправить' : 'Отправить'}
                     </button>
-                  ) : (
+                  ) : floating ? null : (
                     <button type="button" className="btn-main btn" onClick={() => void save(true)} disabled={busy !== null || !dirty}>
                       {busy === 'save' ? 'Сохраняем…' : 'Сохранить изменения'}
                     </button>
@@ -1345,9 +1354,11 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
                   <button type="button" className="btn-main btn" onClick={askEnable} disabled={busy !== null || (tried && !canEnable)}>
                     {dirty ? 'Сохранить и включить' : 'Включить'}
                   </button>
-                  <button type="button" className="btn-line hov" onClick={() => void save(false)} disabled={busy !== null || !dirty}>
-                    {busy === 'save' ? 'Сохраняем…' : 'Сохранить изменения'}
-                  </button>
+                  {floating ? null : (
+                    <button type="button" className="btn-line hov" onClick={() => void save(false)} disabled={busy !== null || !dirty}>
+                      {busy === 'save' ? 'Сохраняем…' : 'Сохранить изменения'}
+                    </button>
+                  )}
                 </>
               )}
               {id !== null ? (
@@ -1356,11 +1367,19 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
                 </button>
               ) : null}
               <span role="status" className={note?.tone === 'bad' ? 'bad' : undefined}>
-                {note?.text ?? (id !== null && dirty ? 'Есть несохранённые изменения' : '')}
+                {note?.text ?? (id !== null && dirty && !floating ? 'Есть несохранённые изменения' : '')}
               </span>
             </div>
           )}
         </section>
+        {floating ? (
+          <div className="bc-float">
+            <button type="button" className="btn-main btn" onClick={() => void save(enabled)} disabled={busy !== null}>
+              {busy === 'save' ? 'Сохраняем…' : 'Сохранить изменения'}
+            </button>
+            {note?.tone === 'bad' ? <span className="bad">{note.text}</span> : null}
+          </div>
+        ) : null}
       </div>
       <aside className="bc-side">{preview}</aside>
     </div>
