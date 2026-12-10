@@ -516,10 +516,9 @@ impl Gram {
                 status: response.status().as_u16(),
             });
         }
-        let parsed: TonapiRates = response
-            .json()
-            .await
-            .map_err(|e| PaymentError::BadPayload(e.without_url().to_string()))?;
+        let parsed: TonapiRates =
+            serde_json::from_slice(&crate::util::response_body(response).await?)
+                .map_err(|e| PaymentError::BadPayload(e.to_string()))?;
         let token = parsed
             .rates
             .into_iter()
@@ -554,10 +553,9 @@ impl Gram {
                 status: response.status().as_u16(),
             });
         }
-        let parsed: HashMap<String, HashMap<String, f64>> = response
-            .json()
-            .await
-            .map_err(|e| PaymentError::BadPayload(e.without_url().to_string()))?;
+        let parsed: HashMap<String, HashMap<String, f64>> =
+            serde_json::from_slice(&crate::util::response_body(response).await?)
+                .map_err(|e| PaymentError::BadPayload(e.to_string()))?;
         let prices = parsed
             .get("the-open-network")
             .ok_or_else(|| PaymentError::BadPayload("в ответе нет курса TON".into()))?;
@@ -646,10 +644,11 @@ impl Gram {
             (err, text)
         })?;
         let status = response.status();
+        let body = crate::util::response_body(response).await;
         if !status.is_success() {
-            let body = response.text().await.unwrap_or_default();
-            let detail =
-                toncenter_error(&body).unwrap_or_else(|| format!("HTTP {}", status.as_u16()));
+            let body = body.unwrap_or_default();
+            let detail = toncenter_error(&String::from_utf8_lossy(&body))
+                .unwrap_or_else(|| format!("HTTP {}", status.as_u16()));
             return Err((
                 PaymentError::Http {
                     status: status.as_u16(),
@@ -657,8 +656,12 @@ impl Gram {
                 detail,
             ));
         }
-        let parsed: ToncenterResponse = response.json().await.map_err(|e| {
-            let text = format!("ответ не разобран: {}", e.without_url());
+        let body = body.map_err(|err| {
+            let text = err.to_string();
+            (err, text)
+        })?;
+        let parsed: ToncenterResponse = serde_json::from_slice(&body).map_err(|e| {
+            let text = format!("ответ не разобран: {e}");
             (PaymentError::BadPayload(text.clone()), text)
         })?;
         if !parsed.ok {

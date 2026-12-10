@@ -231,10 +231,23 @@ pub(crate) struct Reply {
     pub(crate) body: Bytes,
 }
 
+const RESPONSE_MAX: usize = 4 * 1024 * 1024;
+
+pub(crate) async fn response_body(response: reqwest::Response) -> PaymentResult<Bytes> {
+    sn_egress::read_body(response, RESPONSE_MAX)
+        .await
+        .map_err(|err| match err {
+            sn_egress::BodyError::Transport(err) => PaymentError::transport(err),
+            sn_egress::BodyError::TooLarge => {
+                PaymentError::Transport(format!("ответ больше {} МБ", RESPONSE_MAX / 1024 / 1024))
+            }
+        })
+}
+
 pub(crate) async fn send(request: reqwest::RequestBuilder) -> PaymentResult<Reply> {
     let response = request.send().await.map_err(PaymentError::transport)?;
     let status = response.status().as_u16();
-    let body = response.bytes().await.map_err(PaymentError::transport)?;
+    let body = response_body(response).await?;
     Ok(Reply { status, body })
 }
 
@@ -294,6 +307,22 @@ mod tests {
         assert!(!secret_eq(&long, &format!("{long}\0")));
         assert!(hex_digest_eq(&[0xab, 0x01], "AB01"));
         assert!(!hex_digest_eq(&[0xab, 0x01], "ab02"));
+    }
+
+    #[tokio::test]
+    async fn слишком_большой_ответ_не_читается() {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_bytes(vec![b' '; RESPONSE_MAX + 1]),
+            )
+            .mount(&server)
+            .await;
+        let answer = send(reqwest::Client::new().get(server.uri())).await;
+        assert_eq!(
+            answer.err(),
+            Some(PaymentError::Transport("ответ больше 4 МБ".into()))
+        );
     }
 
     #[test]

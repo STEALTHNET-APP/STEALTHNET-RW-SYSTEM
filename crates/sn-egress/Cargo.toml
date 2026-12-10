@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 base64.workspace = true
+bytes.workspace = true
+thiserror.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 tokio.workspace = true

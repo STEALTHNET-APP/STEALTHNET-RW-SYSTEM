@@ -659,3 +659,58 @@ async fn зависший_прокси_не_винит_ноду() {
     assert_eq!(refusal.stage, Stage::Tls);
     assert!(!held.lock().unwrap().is_empty());
 }
+
+async fn answered(raw: Vec<u8>) -> reqwest::Response {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let (mut tcp, _) = listener.accept().await.unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            match tcp.read(&mut byte).await {
+                Ok(1) => head.push(byte[0]),
+                _ => return,
+            }
+        }
+        let _ = tcp.write_all(&raw).await;
+        let _ = tcp.shutdown().await;
+    });
+    reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .get(format!("http://127.0.0.1:{port}/"))
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn ответ_больше_предела_не_читается() {
+    let declared = |sent: usize, length: usize| {
+        let mut raw =
+            format!("HTTP/1.1 200 OK\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n")
+                .into_bytes();
+        raw.resize(raw.len() + sent, b'x');
+        raw
+    };
+    let silent = |sent: usize| {
+        let mut raw = b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n".to_vec();
+        raw.resize(raw.len() + sent, b'x');
+        raw
+    };
+    for raw in [declared(8, 8), silent(8)] {
+        let body = read_body(answered(raw).await, 8).await.unwrap();
+        assert_eq!(body.as_ref(), b"xxxxxxxx");
+    }
+    for raw in [declared(9, 9), declared(0, 9), silent(9), silent(100_000)] {
+        let err = read_body(answered(raw).await, 8).await.unwrap_err();
+        assert!(matches!(err, BodyError::TooLarge), "{err:?}");
+    }
+    let err = read_body(answered(declared(2, 8)).await, 8)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, BodyError::Transport(_)), "{err:?}");
+    assert!(!err.to_string().contains("127.0.0.1"), "{err}");
+}
