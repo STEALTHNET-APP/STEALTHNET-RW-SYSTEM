@@ -441,16 +441,19 @@ pub struct RangeInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prev: Option<Dates>,
     pub today: NaiveDate,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first: Option<NaiveDate>,
 }
 
 impl RangeInfo {
-    pub fn of(range: &Range) -> RangeInfo {
+    pub fn of(range: &Range, first: Option<NaiveDate>) -> RangeInfo {
         RangeInfo {
             from: range.dates.from,
             to: range.dates.to,
             step: range.step,
             prev: range.prev,
             today: range.today,
+            first,
         }
     }
 }

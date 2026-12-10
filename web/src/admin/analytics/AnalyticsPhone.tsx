@@ -3,12 +3,12 @@ import { useSearchParams } from 'react-router';
 import { Icon } from '../../lib/icons';
 import { NoAccess } from '../promo/Promo';
 import { PhoneHeader } from '../phone';
-import { Chips, CompareSelect, CustomDates, FilterFields, NO_ACCESS, Off, PREPARING, PeriodSelect, comparison, rowChange, useExcel, type Excel, type Page } from './Analytics';
+import { Chips, CompareSelect, CustomDates, FilterFields, NO_ACCESS, Off, PREPARING, PeriodSelect, comparable, comparison, rowChange, useExcel, type Excel, type Page } from './Analytics';
 import { downloadRows, metricRows } from './csv';
 import { MetricDetail } from './detail';
 import { ListDrawer } from './ListDrawer';
 import { PathView } from './PathView';
-import { DAYS_TAB, daysOf, format, metricList, PATH_TAB, periodText, TABS, usesFilters } from './model';
+import { daysOf, format, metricList, periodText, TABS, usesFilters } from './model';
 import { DaysTable } from './DaysTable';
 import '../home/phone.css';
 import './analytics.css';
@@ -91,7 +91,7 @@ export function AnalyticsPhone({ page }: { page: Page }) {
         <>
           <div className="axp-tools">
             <PeriodSelect page={page} phone />
-            {tab === DAYS_TAB || tab === PATH_TAB ? null : <CompareSelect page={page} phone />}
+            {comparable(page) ? <CompareSelect page={page} phone /> : null}
             {usesFilters(tab) ? (
               <button type="button" className="axp-filter" aria-label="Фильтры" aria-expanded={filters} onClick={() => setFilters(true)}>
                 <Icon name="sliders" size={18} stroke={2} />

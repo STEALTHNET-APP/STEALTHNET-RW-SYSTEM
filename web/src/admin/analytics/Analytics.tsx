@@ -15,6 +15,7 @@ import { PathView } from './PathView';
 import { Picker } from './Picker';
 import {
   change,
+  comparablePreset,
   compareText,
   DAYS_TAB,
   daysOf,
@@ -72,11 +73,12 @@ export function Analytics() {
   const [q, setQ, syncToday] = useQueryState(params.get('source') ? { source: params.get('source') as string } : {}, presetFromParam(params.get('period')) ?? 'month');
   const data = useTab(tab, q);
   const panelToday = data.report?.range.today;
+  const panelFirst = data.report?.range.first;
   useEffect(() => {
     if (panelToday) {
-      syncToday(panelToday);
+      syncToday(panelToday, panelFirst);
     }
-  }, [panelToday, syncToday]);
+  }, [panelToday, panelFirst, syncToday]);
   const options = useOptions(data.allowed && !data.off && can('money'));
   const [metric, select] = useSelected(data.report, params.get('metric'));
   const [opened, open] = useState<Opened | null>(null);
@@ -337,6 +339,10 @@ export function CustomDates({ page }: { page: Page }) {
   );
 }
 
+export function comparable(page: Page): boolean {
+  return page.tab !== DAYS_TAB && page.tab !== PATH_TAB && comparablePreset(page.q.preset);
+}
+
 export function CompareSelect({ page, phone }: { page: Page; phone?: boolean }) {
   const { q, setQ } = page;
   if (!phone) {
@@ -374,7 +380,7 @@ function AnalyticsDesk({ page }: { page: Page }) {
         {data.off ? null : (
           <div className="an-tools">
             <PeriodSelect page={page} />
-            {tab === DAYS_TAB || tab === PATH_TAB ? null : <CompareSelect page={page} />}
+            {comparable(page) ? <CompareSelect page={page} /> : null}
             {usesFilters(tab) ? <FiltersButton page={page} /> : null}
             <CsvButton page={page} />
           </div>

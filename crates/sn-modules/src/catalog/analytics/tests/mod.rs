@@ -11,6 +11,7 @@ mod marks;
 mod money;
 mod path;
 mod payments;
+mod period;
 mod profit;
 mod referrals;
 mod retention;
@@ -339,7 +340,7 @@ async fn ctx_report_full(
     TabReport {
         tab: "test",
         currency: Currency::Rub,
-        range: super::metric::RangeInfo::of(&c.range),
+        range: super::metric::RangeInfo::of(&c.range, None),
         groups,
         notes: Vec::new(),
         path: found,

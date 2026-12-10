@@ -4,10 +4,10 @@ import { count, groupDigits, money, NBSP, traffic } from '../../lib/format';
 import type { Currency } from '../../lib/types';
 import { useSession } from '../session';
 import type { PathReport } from './path';
-import { localToday, periodText, presetDates, rollingPreset, type Preset } from './period';
+import { comparablePreset, localToday, periodText, presetDates, rollingPreset, type Preset } from './period';
 import { tabNeed, usesFilters } from './tabs';
 
-export { axisLabel, dayText, localToday, monthTitle, periodText, PRESETS, presetDates, presetFromParam, type Preset } from './period';
+export { axisLabel, comparablePreset, dayText, localToday, monthTitle, periodText, pointText, PRESETS, presetDates, presetFromParam, type Preset } from './period';
 export { DAYS_TAB, INFRA_TAB, PATH_TAB, openTabs, startTab, TABS, tabNeed, usesFilters } from './tabs';
 
 export type Unit = 'money' | 'stars' | 'count' | 'percent' | 'seconds' | 'bytes' | 'days';
@@ -53,7 +53,7 @@ export type Group = { title?: string; metrics: Metric[] };
 export type TabReport = {
   tab: string;
   currency: Currency;
-  range: { from: string; to: string; step: Step; prev?: { from: string; to: string }; today: string };
+  range: { from: string; to: string; step: Step; prev?: { from: string; to: string }; today: string; first?: string };
   groups: Group[];
   notes?: string[];
   path?: PathReport;
@@ -207,7 +207,7 @@ export function queryString(q: Query, extra: Record<string, string | undefined> 
   if (q.step) {
     p.set('step', q.step);
   }
-  p.set('compare', q.compare);
+  p.set('compare', comparablePreset(q.preset) ? q.compare : 'none');
   if (rollingPreset(q.preset)) {
     p.set('rolling', 'true');
   }
@@ -230,27 +230,29 @@ export function queryString(q: Query, extra: Record<string, string | undefined> 
   return p.toString();
 }
 
-export function useQueryState(initial: Filters = {}, preset: Preset = 'month'): [Query, (next: Partial<Query>) => void, (today: string) => void] {
+export function useQueryState(initial: Filters = {}, preset: Preset = 'month'): [Query, (next: Partial<Query>) => void, (today: string, first?: string) => void] {
   const today = useRef(localToday());
+  const first = useRef<string | undefined>(undefined);
   const [q, setQ] = useState<Query>(() => ({ preset, ...presetDates(preset, today.current), step: null, compare: 'prev', filters: initial }));
   const update = (next: Partial<Query>) =>
     setQ((cur) => {
       const merged = { ...cur, ...next };
       if (next.preset && next.preset !== 'custom') {
-        Object.assign(merged, presetDates(next.preset, today.current), { step: next.step ?? null });
+        Object.assign(merged, presetDates(next.preset, today.current, first.current), { step: next.step ?? null });
       }
       return merged;
     });
-  const sync = useCallback((panel: string) => {
-    if (!panel || panel === today.current) {
+  const sync = useCallback((panel: string, since?: string) => {
+    if (!panel || (panel === today.current && (!since || since === first.current))) {
       return;
     }
     today.current = panel;
+    first.current = since ?? first.current;
     setQ((cur) => {
       if (cur.preset === 'custom') {
         return cur;
       }
-      const dates = presetDates(cur.preset, panel);
+      const dates = presetDates(cur.preset, panel, first.current);
       return dates.from === cur.from && dates.to === cur.to ? cur : { ...cur, ...dates };
     });
   }, []);

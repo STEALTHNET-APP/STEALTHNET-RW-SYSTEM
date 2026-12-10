@@ -225,6 +225,65 @@ async fn аналитика_видна_с_правом_деньги_и_назы�
     h.db.cleanup().await;
 }
 
+#[tokio::test]
+async fn за_всё_время_отчёт_открывается_с_первого_дня_данных() {
+    let Some(h) = with_modules().await else {
+        return;
+    };
+    let owner = h.owner().await;
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            "/api/admin/settings/core",
+            &owner,
+            json!({ "currency": "RUB" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = h
+        .write(
+            Method::PATCH,
+            "/api/admin/modules/analytics",
+            &owner,
+            json!({ "enabled": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    paid(&h, None, 70_000).await;
+    {
+        let mut conn = h.services().store().conn().await.unwrap();
+        sqlx::raw_sql(
+            "UPDATE clients SET created_at = '2024-05-20 12:00+00'; \
+             UPDATE payments SET paid_at = '2024-06-03 12:00+00'",
+        )
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    }
+    let body = ready_tab(&h, "/api/admin/m/analytics/tab/money", &owner).await;
+    assert_eq!(body["range"]["first"], "2024-05-20");
+    assert_eq!(metric(&body, "revenue")["value"], 0.0);
+    let today = body["range"]["today"].as_str().unwrap().to_string();
+    for tab in sn_modules::catalog::analytics::TABS {
+        let body = ready_tab(
+            &h,
+            &format!("/api/admin/m/analytics/tab/{tab}?from=2024-05-20&to={today}&compare=none"),
+            &owner,
+        )
+        .await;
+        assert_eq!(body["range"]["from"], "2024-05-20", "{tab}");
+        assert!(body["range"]["prev"].is_null(), "{tab}");
+    }
+    let all = ready_tab(
+        &h,
+        &format!("/api/admin/m/analytics/tab/money?from=2024-05-20&to={today}&compare=none"),
+        &owner,
+    )
+    .await;
+    assert_eq!(metric(&all, "revenue")["value"], 70_000.0);
+    h.db.cleanup().await;
+}
+
 async fn custom_admin(
     h: &Http,
     owner: &str,

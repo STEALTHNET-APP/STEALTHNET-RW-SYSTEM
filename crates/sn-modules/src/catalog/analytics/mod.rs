@@ -237,7 +237,7 @@ pub async fn report(
         return Ok(TabReport {
             tab,
             currency,
-            range: RangeInfo::of(&range),
+            range: RangeInfo::of(&range, None),
             groups: Vec::new(),
             notes: Vec::new(),
             path: None,
@@ -247,6 +247,10 @@ pub async fn report(
     if !infra {
         spans::refresh_if_stale(&ctx.store, currency).await?;
     }
+    let first = {
+        let mut conn = ctx.store.conn().await?;
+        data_since(&mut conn, offset).await?
+    };
     let c = Ctx {
         store: &ctx.store,
         range,
@@ -290,12 +294,28 @@ pub async fn report(
     Ok(TabReport {
         tab,
         currency,
-        range: RangeInfo::of(&c.range),
+        range: RangeInfo::of(&c.range, first),
         groups,
         notes,
         path: found,
         preparing: false,
     })
+}
+
+pub async fn data_since(db: &mut impl Db, offset: FixedOffset) -> StoreResult<Option<NaiveDate>> {
+    let (moment, spent): (Option<DateTime<Utc>>, Option<NaiveDate>) = sqlx::query_as(
+        "SELECT LEAST((SELECT min(created_at) FROM analytics_clients), \
+                (SELECT min(paid_at) FROM analytics_payments), \
+                (SELECT min(paid_at) FROM server_finance_payments)), \
+                (SELECT min(spent_on) FROM utm_spends)",
+    )
+    .fetch_one(db.conn())
+    .await?;
+    Ok(moment
+        .map(|at| local_day(at, offset))
+        .into_iter()
+        .chain(spent)
+        .min())
 }
 
 async fn channel_since(store: &Store) -> StoreResult<Option<DateTime<Utc>>> {

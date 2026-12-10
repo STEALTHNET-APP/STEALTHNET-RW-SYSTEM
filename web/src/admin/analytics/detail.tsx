@@ -6,14 +6,14 @@ import type { Currency } from '../../lib/types';
 import { MarksTip, SeriesChart, ShareBar } from './charts';
 import { breakdownLines, cellList, tableLines } from './lines';
 import { MarksBlock, type Marks } from './Marks';
-import { placeMarks } from './placing';
+import { manyYears, placeMarks } from './placing';
 import {
   change,
   compareText,
-  dayText,
   format,
   monthTitle,
   periodText,
+  pointText,
   type Bar,
   type Breakdown,
   type CohortRow,
@@ -100,7 +100,7 @@ function SeriesDetail({ metric, report, setQ, onList, compact, marks }: Props) {
       )}
       {point ? (
         <p className="ax-readout">
-          <b>{dayText(point.at, false)}</b>: {format(point.value, metric.unit, c)}
+          <b>{pointText(point.at, range.step, manyYears(range.from, range.to))}</b>: {format(point.value, metric.unit, c)}
           {prevPoint ? <span className="muted"> · было {format(prevPoint.value, metric.unit, c)}</span> : null}
         </p>
       ) : null}

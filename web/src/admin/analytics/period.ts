@@ -28,7 +28,9 @@ function parse(day: string): Date {
   return new Date(y, m - 1, d);
 }
 
-export function presetDates(preset: Preset, today: string): { from: string; to: string } {
+const LONGEST_DAYS = 3650;
+
+export function presetDates(preset: Preset, today: string, first?: string): { from: string; to: string } {
   const t = parse(today);
   const back = (days: number) => iso(new Date(t.getFullYear(), t.getMonth(), t.getDate() - days + 1));
   switch (preset) {
@@ -49,8 +51,10 @@ export function presetDates(preset: Preset, today: string): { from: string; to: 
       return { from: back(90), to: today };
     case 'year':
       return { from: iso(new Date(t.getFullYear() - 1, t.getMonth() + 1, 1)), to: today };
-    case 'all':
-      return { from: '2015-01-01', to: today };
+    case 'all': {
+      const oldest = back(LONGEST_DAYS);
+      return { from: first && first > oldest ? first : oldest, to: today };
+    }
     default:
       return { from: today, to: today };
   }
@@ -58,6 +62,10 @@ export function presetDates(preset: Preset, today: string): { from: string; to: 
 
 export function rollingPreset(preset: Preset): boolean {
   return preset === '7' || preset === '30' || preset === '90';
+}
+
+export function comparablePreset(preset: Preset): boolean {
+  return preset !== 'all';
 }
 
 export function presetFromParam(value: string | null): Preset | null {
@@ -91,6 +99,13 @@ export function periodText(from: string, to: string): string {
   }
   const sameYear = a.getFullYear() === b.getFullYear();
   return `${dayText(from, !sameYear)} — ${dayText(to)}`;
+}
+
+export function pointText(day: string, step: Step, withYear: boolean): string {
+  if (step === 'month') {
+    return monthTitle(day);
+  }
+  return step === 'week' ? `Неделя с ${dayText(day, withYear)}` : dayText(day, withYear);
 }
 
 export function axisLabel(day: string, step: Step, first: boolean, prevDay: string | null): string {
