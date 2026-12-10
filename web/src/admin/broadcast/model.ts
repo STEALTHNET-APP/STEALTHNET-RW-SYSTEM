@@ -1,6 +1,7 @@
 import { ApiError } from '../../lib/api';
 import { dateLong, groupDigits, plural, timeHM } from '../../lib/format';
 import { EMPTY, fromAudience, type Conditions, type FilterAudience, type FilterOptions } from '../clients/filters';
+import type { Currency } from '../../lib/types';
 import type { MediaKind } from './files';
 import type { RulePromo } from './promo';
 
@@ -165,7 +166,9 @@ export type Unit = 'hours' | 'days';
 
 export type PromoOptions = {
   enabled: boolean;
+  currency: Currency;
   percent_max: number;
+  amount_max: number;
   days_max: number;
   repeat_max: number;
   start: RulePromo;

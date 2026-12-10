@@ -222,6 +222,7 @@ pub fn default(key: &str) -> Option<&'static str> {
         "buy.btn.change_devices" => "Change extra devices",
         "buy.btn.promo" => "Enter a promo code",
         "buy.btn.promo_mine" => "Apply your promo code −{percent}%",
+        "buy.btn.promo_mine_sum" => "Apply your promo code −{amount}",
         "buy.btn.promo_remove" => "Remove promo code",
         "buy.ask_promo" => "Enter your promo code:",
         "buy.promo_days_later" => {

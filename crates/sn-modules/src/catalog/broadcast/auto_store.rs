@@ -39,7 +39,9 @@ pub struct RuleRow {
 
 const COLUMNS: &str = "id, trigger, amount, unit, percent, with_autorenew, channel, subject, text, image_id, buttons, \
                        en, audience, preset, enabled, version, notice, checked_at, created_at, updated_at, \
-                       (SELECT to_jsonb(p) FROM auto_broadcast_promos p WHERE p.rule_id = auto_broadcasts.id) AS promo";
+                       (SELECT to_jsonb(p) || jsonb_build_object('amount', CASE WHEN p.amount_minor IS NOT NULL \
+                            THEN jsonb_build_object('minor', p.amount_minor, 'currency', p.currency) END) \
+                        FROM auto_broadcast_promos p WHERE p.rule_id = auto_broadcasts.id) AS promo";
 
 pub struct Parsed {
     pub trigger: Trigger,

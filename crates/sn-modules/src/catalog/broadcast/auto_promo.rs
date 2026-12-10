@@ -1,19 +1,23 @@
 use super::auto::Trigger;
 use super::{BroadcastError, Lane, invalid, rejected, store};
-use crate::catalog::{db_now, prize, promo, referral};
+use crate::catalog::promo::PromoKind;
+use crate::catalog::{db_now, installation_currency, prize, promo, referral};
 use crate::context::ModuleContext;
 use crate::error::ModuleError;
 use chrono::{DateTime, Duration, FixedOffset, NaiveTime, Utc};
 use serde::{Deserialize, Serialize};
 use sn_domain::bot_content::{escape, normalize_markup};
 use sn_domain::client::Locale;
+use sn_domain::format::{money_compact, money_compact_in};
 use sn_domain::ids::ClientId;
 use sn_domain::module::ModuleId;
+use sn_domain::money::{Currency, Money};
 use sn_domain::promotion::until_text;
 use sn_store::{Db, LockSpace, StoreError, StoreResult};
 use std::collections::HashMap;
 
-pub const PERCENT_MAX: u16 = 90;
+pub const PERCENT_MAX: u16 = promo::SALE_PERCENT_MAX as u16;
+pub const AMOUNT_MAX: i64 = 1_000_000;
 pub const DAYS_MAX: u16 = 90;
 pub const REPEAT_MAX: u16 = 365;
 pub const WAITING: &str =
@@ -34,11 +38,14 @@ const BOUGHT: &str = "Клиент купил подписку до отправ
 const SUBSCRIBED: &str = "У клиента уже есть подписка";
 const HAS_CODE: &str = "У клиента уже есть промокод";
 const SPENT: &str = "Промокод уже использован или выключен";
+const OTHER_CURRENCY: &str = "Промокод выдан в прежней валюте сервиса";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RulePromo {
     pub percent: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub amount: Option<Money>,
     pub days: u16,
     pub repeat_days: u16,
 }
@@ -47,6 +54,7 @@ impl Default for RulePromo {
     fn default() -> Self {
         RulePromo {
             percent: 20,
+            amount: None,
             days: 7,
             repeat_days: 90,
         }
@@ -57,6 +65,18 @@ impl RulePromo {
     pub fn checked(self) -> Result<Self, BroadcastError> {
         if !(1..=PERCENT_MAX).contains(&self.percent) {
             return Err(invalid(format!("Промокод: скидка от 1 до {PERCENT_MAX}%")));
+        }
+        if let Some(amount) = self.amount {
+            let most = AMOUNT_MAX * amount.currency.minor_per_unit();
+            if !(1..=most).contains(&amount.minor) {
+                return Err(invalid(format!(
+                    "Промокод: сумма скидки больше нуля и не больше {}",
+                    money_compact(Money::new(most, amount.currency))
+                )));
+            }
+            if amount.minor % amount.currency.rounding_step() != 0 {
+                return Err(invalid("Промокод: в рублях сумма скидки — без копеек"));
+            }
         }
         if !(1..=DAYS_MAX).contains(&self.days) {
             return Err(invalid(format!(
@@ -70,12 +90,72 @@ impl RulePromo {
         }
         Ok(self)
     }
+
+    pub const fn discount(&self) -> Discount {
+        Discount::of(self.percent, self.amount)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Discount {
+    Percent(u16),
+    Amount(Money),
+}
+
+impl Discount {
+    pub const fn of(percent: u16, amount: Option<Money>) -> Self {
+        match amount {
+            Some(amount) => Discount::Amount(amount),
+            None => Discount::Percent(percent),
+        }
+    }
+
+    pub fn shown(self, locale: Locale) -> String {
+        match self {
+            Discount::Percent(percent) => format!("{percent}%"),
+            Discount::Amount(amount) => money_compact_in(amount, locale),
+        }
+    }
+
+    fn kind(self) -> PromoKind {
+        match self {
+            Discount::Percent(percent) => PromoKind::Percent {
+                percent: u8::try_from(percent).unwrap_or_default(),
+            },
+            Discount::Amount(amount) => PromoKind::Fixed { amount },
+        }
+    }
+
+    fn columns(self) -> (Option<i16>, Option<i64>, Option<&'static str>) {
+        match self {
+            Discount::Percent(percent) => (Some(small(percent)), None, None),
+            Discount::Amount(amount) => (None, Some(amount.minor), Some(amount.currency.code())),
+        }
+    }
+
+    fn mismatch(self, currency: Currency) -> Option<String> {
+        let Discount::Amount(amount) = self else {
+            return None;
+        };
+        (amount.currency != currency).then(|| {
+            format!(
+                "Скидка в правиле — {}, а валюта сервиса теперь {}",
+                money_compact(amount),
+                match currency {
+                    Currency::Rub => "рубли",
+                    Currency::Usd => "доллары",
+                }
+            )
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct PromoOptions {
     pub enabled: bool,
+    pub currency: Currency,
     pub percent_max: u16,
+    pub amount_max: i64,
     pub days_max: u16,
     pub repeat_max: u16,
     pub start: RulePromo,
@@ -93,7 +173,9 @@ async fn gift_skips(db: &mut impl Db) -> Result<bool, StoreError> {
 pub async fn options(db: &mut impl Db) -> Result<PromoOptions, StoreError> {
     Ok(PromoOptions {
         enabled: prize::promo_enabled(db).await?,
+        currency: installation_currency(db).await?,
         percent_max: PERCENT_MAX,
+        amount_max: AMOUNT_MAX,
         days_max: DAYS_MAX,
         repeat_max: REPEAT_MAX,
         start: RulePromo::default(),
@@ -101,14 +183,40 @@ pub async fn options(db: &mut impl Db) -> Result<PromoOptions, StoreError> {
     })
 }
 
-pub async fn ready(db: &mut impl Db) -> Result<(), BroadcastError> {
-    if prize::promo_enabled(db).await? {
-        return Ok(());
+pub async fn ready(db: &mut impl Db, promo: &RulePromo) -> Result<(), BroadcastError> {
+    if !prize::promo_enabled(db).await? {
+        return Err(rejected(
+            "broadcast.promo",
+            "Модуль «Промокоды» выключен: включите его, чтобы правило отправляло промокоды",
+        ));
     }
-    Err(rejected(
-        "broadcast.promo",
-        "Модуль «Промокоды» выключен: включите его, чтобы правило отправляло промокоды",
-    ))
+    fits(db, promo).await
+}
+
+async fn mismatch(db: &mut impl Db, discount: Discount) -> StoreResult<Option<String>> {
+    Ok(match discount {
+        Discount::Percent(_) => None,
+        Discount::Amount(_) => discount.mismatch(installation_currency(db).await?),
+    })
+}
+
+pub async fn fits(db: &mut impl Db, promo: &RulePromo) -> Result<(), BroadcastError> {
+    match mismatch(db, promo.discount()).await? {
+        Some(reason) => Err(rejected(
+            "broadcast.promo_currency",
+            format!("{reason}. Укажите сумму заново"),
+        )),
+        None => Ok(()),
+    }
+}
+
+pub async fn waits(db: &mut impl Db, promo: &RulePromo) -> StoreResult<Option<String>> {
+    if !prize::promo_enabled(db).await? {
+        return Ok(Some(WAITING.into()));
+    }
+    Ok(mismatch(db, promo.discount()).await?.map(|reason| {
+        format!("{reason}. Пока в правиле не укажут сумму заново, оно не срабатывает")
+    }))
 }
 
 pub fn until(now: DateTime<Utc>, days: u16, offset: FixedOffset) -> DateTime<Utc> {
@@ -127,7 +235,7 @@ pub fn until(now: DateTime<Utc>, days: u16, offset: FixedOffset) -> DateTime<Utc
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Coupon {
     pub code: String,
-    pub percent: u16,
+    pub discount: Discount,
     pub until: DateTime<Utc>,
 }
 
@@ -162,7 +270,7 @@ impl Words {
     pub fn new(coupon: &Coupon, locale: Locale, offset: FixedOffset, now: DateTime<Utc>) -> Self {
         Words {
             code: coupon.code.clone(),
-            discount: format!("{}%", coupon.percent),
+            discount: coupon.discount.shown(locale),
             until: until_text(coupon.until, offset, locale, now),
             locale,
         }
@@ -181,7 +289,7 @@ impl Words {
         Words::new(
             &Coupon {
                 code: code.into(),
-                percent: promo.percent,
+                discount: promo.discount(),
                 until: until(now, promo.days, offset),
             },
             locale,
@@ -193,7 +301,7 @@ impl Words {
     pub fn longest(promo: &RulePromo, locale: Locale) -> Self {
         Words {
             code: format!("{}{}", promo::SALE_PREFIX, "0".repeat(8)),
-            discount: format!("{}%", promo.percent),
+            discount: promo.discount().shown(locale),
             until: match locale {
                 Locale::Ru => "до 30 сентября 2030".into(),
                 Locale::En => "until September 30, 2030".into(),
@@ -312,15 +420,20 @@ pub async fn set(db: &mut impl Db, rule: i64, promo: Option<&RulePromo>) -> Stor
             .await?;
         return Ok(());
     };
+    let (_, amount, currency) = promo.discount().columns();
     sqlx::query(
-        "INSERT INTO auto_broadcast_promos (rule_id, percent, days, repeat_days) VALUES ($1, $2, $3, $4) \
+        "INSERT INTO auto_broadcast_promos (rule_id, percent, days, repeat_days, amount_minor, currency) \
+         VALUES ($1, $2, $3, $4, $5, $6) \
          ON CONFLICT (rule_id) DO UPDATE SET percent = EXCLUDED.percent, days = EXCLUDED.days, \
-         repeat_days = EXCLUDED.repeat_days",
+         repeat_days = EXCLUDED.repeat_days, amount_minor = EXCLUDED.amount_minor, \
+         currency = EXCLUDED.currency",
     )
     .bind(rule)
     .bind(small(promo.percent))
     .bind(small(promo.days))
     .bind(small(promo.repeat_days))
+    .bind(amount)
+    .bind(currency)
     .execute(db.conn())
     .await?;
     Ok(())
@@ -357,9 +470,10 @@ pub async fn reserve(
     let mut ids: Vec<i64> = clients.iter().map(|client| client.0).collect();
     ids.sort_unstable();
     ids.dedup();
+    let (_, amount, currency) = promo.discount().columns();
     Ok(sqlx::query_scalar(
-        "INSERT INTO auto_broadcast_codes (broadcast_id, client_id, rule_id, percent, days) \
-         SELECT $1, t.c, $2, $3, $4 FROM unnest($5::bigint[]) AS t(c) \
+        "INSERT INTO auto_broadcast_codes (broadcast_id, client_id, rule_id, percent, days, amount_minor, currency) \
+         SELECT $1, t.c, $2, $3, $4, $6, $7 FROM unnest($5::bigint[]) AS t(c) \
          ON CONFLICT DO NOTHING RETURNING client_id",
     )
     .bind(batch)
@@ -367,6 +481,8 @@ pub async fn reserve(
     .bind(small(promo.percent))
     .bind(small(promo.days))
     .bind(&ids)
+    .bind(amount)
+    .bind(currency)
     .fetch_all(db.conn())
     .await?)
 }
@@ -441,6 +557,11 @@ pub enum Offer {
 struct OfferRow {
     state: String,
     percent: i16,
+    amount_minor: Option<i64>,
+    currency: Option<String>,
+    rule_percent: Option<i16>,
+    rule_amount: Option<i64>,
+    rule_currency: Option<String>,
     days: i16,
     trigger: String,
     running: bool,
@@ -463,6 +584,25 @@ impl OfferRow {
 
     fn trigger(&self) -> Option<Trigger> {
         Trigger::parse(&self.trigger)
+    }
+
+    fn own(&self) -> StoreResult<Discount> {
+        stored(self.percent, self.amount_minor, self.currency.as_deref())
+    }
+
+    fn rule(&self) -> StoreResult<Option<Discount>> {
+        self.rule_percent
+            .map(|percent| stored(percent, self.rule_amount, self.rule_currency.as_deref()))
+            .transpose()
+    }
+
+    fn discount(&self, currency: Currency) -> StoreResult<Option<Discount>> {
+        let fits = |discount: &Discount| discount.mismatch(currency).is_none();
+        let own = self.own()?;
+        if fits(&own) {
+            return Ok(Some(own));
+        }
+        Ok(self.rule()?.filter(|rule| self.waiting() && fits(rule)))
     }
 
     fn refusal(&self, lane: Lane) -> Option<&'static str> {
@@ -498,13 +638,25 @@ impl OfferRow {
     }
 }
 
+fn stored(percent: i16, minor: Option<i64>, currency: Option<&str>) -> StoreResult<Discount> {
+    let amount = match (minor, currency) {
+        (Some(minor), Some(currency)) => Some(Money::new(minor, Currency::parse(currency)?)),
+        _ => None,
+    };
+    Ok(Discount::of(
+        u16::try_from(percent).unwrap_or_default(),
+        amount,
+    ))
+}
+
 async fn offer_row(
     db: &mut impl Db,
     broadcast: i64,
     client: ClientId,
 ) -> StoreResult<Option<OfferRow>> {
     let sql = format!(
-        "SELECT k.state, k.percent, k.days, a.trigger, \
+        "SELECT k.state, k.percent, k.amount_minor, k.currency, x.percent AS rule_percent, \
+             x.amount_minor AS rule_amount, x.currency AS rule_currency, k.days, a.trigger, \
              (a.enabled AND a.deleted_at IS NULL) AS running, \
              x.rule_id IS NOT NULL AS offered, \
              (c.deleted_at IS NULL AND c.status = 'active') AS alive, \
@@ -553,11 +705,17 @@ pub async fn offer(
     if let Some(reason) = row.refusal(lane) {
         return Ok(Offer::Skip(reason));
     }
-    let percent = u16::try_from(row.percent).unwrap_or_default();
+    let Some(discount) = row.discount(installation_currency(&mut tx).await?)? else {
+        return Ok(if row.waiting() {
+            Offer::Hold
+        } else {
+            Offer::Skip(OTHER_CURRENCY)
+        });
+    };
     if let (false, Some(code), Some(until)) = (row.waiting(), &row.code, row.valid_until) {
         return Ok(Offer::Code(Coupon {
             code: code.clone(),
-            percent,
+            discount,
             until,
         }));
     }
@@ -572,29 +730,27 @@ pub async fn offer(
         row.trigger().map_or("", Trigger::title),
         client.0
     );
-    let code = promo::issue_sale(
-        &mut tx,
-        u8::try_from(row.percent).unwrap_or_default(),
-        until,
-        &note,
-        client,
-    )
-    .await?;
+    let code = promo::issue_sale(&mut tx, discount.kind(), until, &note, client).await?;
+    let (percent, amount, currency) = discount.columns();
     sqlx::query(
-        "UPDATE auto_broadcast_codes SET state = 'issued', promo_id = $3, issued_at = $4 \
+        "UPDATE auto_broadcast_codes SET state = 'issued', promo_id = $3, issued_at = $4, \
+         percent = COALESCE($5, percent), amount_minor = $6, currency = $7 \
          WHERE broadcast_id = $1 AND client_id = $2",
     )
     .bind(broadcast)
     .bind(client.0)
     .bind(code.id)
     .bind(now)
+    .bind(percent)
+    .bind(amount)
+    .bind(currency)
     .execute(tx.conn())
     .await
     .map_err(StoreError::from)?;
     tx.commit().await?;
     Ok(Offer::Code(Coupon {
         code: code.code,
-        percent,
+        discount,
         until,
     }))
 }
@@ -607,7 +763,7 @@ mod tests {
         Words::new(
             &Coupon {
                 code: "SALE-AB23CD45".into(),
-                percent: 20,
+                discount: Discount::Percent(20),
                 until: "2026-12-17T21:00:00Z".parse().unwrap(),
             },
             locale,
@@ -703,6 +859,7 @@ mod tests {
                 percent,
                 days,
                 repeat_days,
+                ..start
             };
             assert_eq!(promo.checked().is_ok(), fits, "{promo:?}");
         }

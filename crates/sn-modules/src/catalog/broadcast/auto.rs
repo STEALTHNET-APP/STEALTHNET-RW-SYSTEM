@@ -6,13 +6,12 @@ use super::{
     BroadcastError, ButtonSpec, Channel, DAYS_MAX, Lane, MediaKind, check_media_channel,
     clean_buttons, clean_caption, clean_subject, invalid, mail_site, media_of, rejected,
 };
-use crate::catalog::prize;
 use crate::context::ModuleContext;
 use crate::error::ModuleError;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use sn_domain::client::{Languages, Locale};
-use sn_domain::format::{group_digits, plural_ru};
+use sn_domain::format::{group_digits, money_compact, plural_ru};
 use sn_domain::ids::{AdminId, ClientId};
 use sn_domain::settings::keys;
 use sn_store::{ActorKind, AuditEntry, ClientConditions, Db, StoreError, Tx};
@@ -645,6 +644,9 @@ async fn cleaned(db: &mut impl Db, draft: &RuleDraft) -> Result<RuleContent, Bro
         promo: draft.promo.map(RulePromo::checked).transpose()?,
     };
     check_promo(&content, media)?;
+    if let Some(promo) = &content.promo {
+        auto_promo::fits(db, promo).await?;
+    }
     Ok(content)
 }
 
@@ -696,8 +698,8 @@ async fn promo_ready(
     promo: Option<&RulePromo>,
     enabled: bool,
 ) -> Result<(), BroadcastError> {
-    if enabled && promo.is_some() {
-        auto_promo::ready(db).await?;
+    if let Some(promo) = promo.filter(|_| enabled) {
+        auto_promo::ready(db, promo).await?;
     }
     Ok(())
 }
@@ -884,7 +886,8 @@ fn details(content: &RuleContent, enabled: bool) -> serde_json::Value {
         "channel": content.channel,
         "english": content.en.is_some(),
         "audience": content.audience,
-        "promo_percent": content.promo.map(|promo| promo.percent),
+        "promo_percent": content.promo.filter(|promo| promo.amount.is_none()).map(|promo| promo.percent),
+        "promo_amount": content.promo.and_then(|promo| promo.amount).map(money_compact),
         "promo_days": content.promo.map(|promo| promo.days),
         "promo_repeat_days": content.promo.map(|promo| promo.repeat_days),
         "enabled": enabled,
@@ -1300,8 +1303,10 @@ async fn check_rule(
         tx.commit().await?;
         return Ok(Round::default());
     }
-    if parsed.promo.is_some() && !prize::promo_enabled(&mut tx).await? {
-        auto_store::set_checked(&mut tx, id, now, Some(auto_promo::WAITING)).await?;
+    if let Some(promo) = &parsed.promo
+        && let Some(reason) = auto_promo::waits(&mut tx, promo).await?
+    {
+        auto_store::set_checked(&mut tx, id, now, Some(&reason)).await?;
         tx.commit().await?;
         return Ok(Round::default());
     }

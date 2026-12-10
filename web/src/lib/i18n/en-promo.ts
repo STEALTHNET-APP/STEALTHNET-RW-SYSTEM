@@ -35,4 +35,5 @@ export const PROMO: Record<string, string> = {
   'Добавить дни': 'Add the days',
   'Применить ваш промокод: скидка {percent}%': 'Apply your promo code: {percent}% off',
   'Применить ваш промокод {code}': 'Apply your promo code {code}',
+  'Применить ваш промокод: скидка {amount}': 'Apply your promo code: {amount} off',
 };

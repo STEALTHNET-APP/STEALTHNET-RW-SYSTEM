@@ -453,6 +453,71 @@ async fn личный_код_из_рассылки_применяется_кно
 }
 
 #[tokio::test]
+async fn личный_код_на_сумму_применяется_кнопкой() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    services.set_remna(Some(Arc::new(FakeRemnawave::new())));
+    let tariff = tariff(&db).await;
+    for (chat, code, cents, label, left) in [
+        (
+            818,
+            "SALE-AB23CE",
+            100,
+            "Применить ваш промокод −$1",
+            "$1.99",
+        ),
+        (
+            819,
+            "SALE-AB23CF",
+            150_050,
+            "Применить ваш промокод −$1\u{a0}500.50",
+            "$0.30",
+        ),
+    ] {
+        handle_update(&ctx, text_update(chat, chat, "/start")).await;
+        let client = client_of(&services, chat).await.unwrap();
+        mailed(&db, client.id, code).await;
+        let mut conn = db.store.conn().await.unwrap();
+        sqlx::query(
+            "UPDATE promo_codes SET kind = 'fixed', percent = NULL, amount_minor = $2, currency = 'USD' \
+             WHERE code = $1",
+        )
+        .bind(code)
+        .bind(i64::from(cents))
+        .execute(conn.conn())
+        .await
+        .unwrap();
+        drop(conn);
+        let update = chat * 10;
+        handle_update(&ctx, callback_update(update, chat, "buy")).await;
+        handle_update(
+            &ctx,
+            callback_update(update + 1, chat, &format!("t:{}", tariff.id)),
+        )
+        .await;
+        let labels = last_labels(&server).await;
+        assert!(labels.contains(&label.to_string()), "{labels:?}");
+        handle_update(&ctx, callback_update(update + 2, chat, "mypromo")).await;
+        let summary = last_text(&server).await;
+        assert!(summary.contains(&format!("Промокод {code}")), "{summary}");
+        assert!(
+            summary.contains(&format!("К оплате: <b>{left}</b>")),
+            "{summary}"
+        );
+        assert_eq!(
+            Session::load(&services, chat)
+                .await
+                .unwrap()
+                .promo
+                .as_deref(),
+            Some(code)
+        );
+    }
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn в_разделе_промокод_код_на_дни_работает_как_раньше() {
     let Some((db, services, server, ctx)) = setup().await else {
         return;

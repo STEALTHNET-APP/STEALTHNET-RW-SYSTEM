@@ -928,6 +928,23 @@
   width: 64px;
 }
 
+.ar-off {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ar-days .ar-sum {
+  width: 96px;
+}
+
+.bc-place {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
 .ar-fixed {
   padding-top: 10px;
   font-weight: 600;

@@ -97,9 +97,16 @@ impl PromoCode {
     }
 
     pub fn adjustment(&self) -> Option<PriceAdjustment> {
-        let kind = match self.kind {
-            PromoKind::Percent { percent } => AdjustmentKind::Percent { percent },
-            PromoKind::Fixed { amount } => AdjustmentKind::Fixed { amount },
+        let (kind, label) = match self.kind {
+            PromoKind::Percent { percent } => (AdjustmentKind::Percent { percent }, self.label()),
+            PromoKind::Fixed { amount } if self.is_sale() => (
+                AdjustmentKind::Capped {
+                    amount,
+                    percent: SALE_PERCENT_MAX,
+                },
+                format!("Промокод {}", self.code),
+            ),
+            PromoKind::Fixed { amount } => (AdjustmentKind::Fixed { amount }, self.label()),
             PromoKind::Days { .. } => return None,
         };
         Some(PriceAdjustment {
@@ -108,8 +115,12 @@ impl PromoCode {
                 promo_id: Some(self.id),
             },
             kind,
-            label: self.label(),
+            label,
         })
+    }
+
+    pub fn is_sale(&self) -> bool {
+        self.owner.is_some() && self.code.starts_with(SALE_PREFIX)
     }
 
     pub const fn is_discount(&self) -> bool {
@@ -369,9 +380,7 @@ fn kind_fits(code: &PromoCode, purpose: Purpose) -> Result<(), PromoRejection> {
 
 pub fn owned(code: &PromoCode, client_id: ClientId) -> Result<(), PromoRejection> {
     match code.owner {
-        Some(owner) if owner != client_id && code.code.starts_with(SALE_PREFIX) => {
-            Err(PromoRejection::Personal)
-        }
+        Some(owner) if owner != client_id && code.is_sale() => Err(PromoRejection::Personal),
         Some(owner) if owner != client_id => Err(PromoRejection::NotYours),
         _ => Ok(()),
     }
@@ -1016,6 +1025,7 @@ pub async fn create(
 
 pub const PRIZE_PREFIX: &str = "WIN-";
 pub const SALE_PREFIX: &str = "SALE-";
+pub const SALE_PERCENT_MAX: u8 = 90;
 const PERSONAL_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 fn personal_code_text(prefix: &str) -> String {
@@ -1039,20 +1049,12 @@ pub async fn issue_personal(
 
 pub async fn issue_sale(
     db: &mut impl Db,
-    percent: u8,
+    kind: PromoKind,
     valid_until: DateTime<Utc>,
     note: &str,
     owner: ClientId,
 ) -> Result<PromoCode, ModuleError> {
-    issue_owned(
-        db,
-        SALE_PREFIX,
-        PromoKind::Percent { percent },
-        Some(valid_until),
-        note,
-        owner,
-    )
-    .await
+    issue_owned(db, SALE_PREFIX, kind, Some(valid_until), note, owner).await
 }
 
 async fn issue_owned(

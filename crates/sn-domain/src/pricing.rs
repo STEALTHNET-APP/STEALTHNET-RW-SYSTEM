@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 pub enum AdjustmentKind {
     Percent { percent: u8 },
     Fixed { amount: Money },
+    Capped { amount: Money, percent: u8 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,11 +117,15 @@ impl QuoteLine {
             QuoteLineKind::TopUp => "Balance top-up".into(),
             QuoteLineKind::Promotion { .. } => self.label.clone(),
             QuoteLineKind::Adjustment { source } => {
-                let cut = match self.label.rsplit_once(", ") {
-                    Some((_, tail)) if tail.ends_with('%') => tail.to_string(),
+                let tail = self.label.rsplit_once(", ").map(|(_, tail)| tail);
+                let cut = match tail {
+                    Some(tail) if tail.ends_with('%') => tail.to_string(),
                     _ => format::money_in(self.amount, en),
                 };
                 match source {
+                    AdjustmentSource::Promo { code, .. } if tail.is_none() => {
+                        format!("Promo code {code}")
+                    }
                     AdjustmentSource::Promo { code, .. } => format!("Promo code {code}, {cut}"),
                     AdjustmentSource::PersonalDiscount => format!("Personal discount, {cut}"),
                     AdjustmentSource::Module { .. } => format!("Discount, {cut}"),
@@ -277,6 +282,29 @@ pub fn quote(req: &QuoteRequest<'_>) -> Result<Quote, DomainError> {
     })
 }
 
+fn capped(amount: Money, total: Money, percent: u8) -> Result<Money, DomainError> {
+    if amount.is_negative() || total.is_negative() {
+        return Err(DomainError::NegativeAmount);
+    }
+    if percent > 100 {
+        return Err(DomainError::InvalidPercent(percent));
+    }
+    let step = i128::from(total.currency.rounding_step());
+    let steps = i128::from(total.minor) * i128::from(percent) / (100 * step);
+    let most = i64::try_from(steps * step).map_err(|_| DomainError::AmountOverflow)?;
+    amount.min(Money::new(most, total.currency))
+}
+
+fn same_share(stars: Stars, cut: Money, total: Money) -> Result<Stars, DomainError> {
+    if total.minor <= 0 {
+        return Ok(Stars::ZERO);
+    }
+    let share = i128::from(stars.0) * i128::from(cut.minor) / i128::from(total.minor);
+    i64::try_from(share)
+        .map(Stars)
+        .map_err(|_| DomainError::AmountOverflow)
+}
+
 pub fn promotion_line(quote: &Quote) -> Option<(i64, u8)> {
     quote.lines.iter().find_map(|line| match line.kind {
         QuoteLineKind::Promotion {
@@ -408,6 +436,14 @@ fn priced(
                     return Err(DomainError::NegativeAmount);
                 }
                 (amount.min(total)?, stars_total.map(|_| Stars::ZERO))
+            }
+            AdjustmentKind::Capped { amount, percent } => {
+                let cut = capped(*amount, total, *percent)?;
+                let stars_cut = match stars_total {
+                    Some(stars) => Some(same_share(stars, cut, total)?),
+                    None => None,
+                };
+                (cut, stars_cut)
             }
         };
         total = total.checked_sub(cut)?;
@@ -644,7 +680,7 @@ mod tests {
                 promo_id: Some(1),
             },
             kind: AdjustmentKind::Percent { percent },
-            label: "Промокод ZIMA".into(),
+            label: format!("Промокод ZIMA, −{percent}%"),
         }
     }
 
@@ -673,7 +709,7 @@ mod tests {
         let labels: Vec<&str> = english.lines.iter().map(|l| l.label.as_str()).collect();
         assert!(labels[0].ends_with(" · 90\u{a0}days"), "{labels:?}");
         assert_eq!(labels[1], "Extra devices: 2 × 3\u{a0}months");
-        assert!(labels[2].starts_with("Promo code ZIMA, "), "{labels:?}");
+        assert_eq!(labels[2], "Promo code ZIMA, −10%");
         assert_eq!(q.lines[0].label, russian[0]);
     }
 
@@ -756,6 +792,141 @@ mod tests {
         .unwrap();
         assert!(q.is_free());
         assert_eq!(q.stars.unwrap().total, Stars(150));
+    }
+
+    fn sale(amount: Money) -> PriceAdjustment {
+        PriceAdjustment {
+            source: AdjustmentSource::Promo {
+                code: "SALE-AB23CD45".into(),
+                promo_id: Some(1),
+            },
+            kind: AdjustmentKind::Capped {
+                amount,
+                percent: 90,
+            },
+            label: "Промокод SALE-AB23CD45".into(),
+        }
+    }
+
+    fn sold(currency: Currency, price: i64, stars: Option<i64>, amount: i64) -> Quote {
+        let mut tariff = standard();
+        tariff.periods[0].prices.usd = Some(price);
+        tariff.periods[0].prices.rub = Some(price);
+        tariff.periods[0].stars = stars.map(Stars);
+        let q = quote(&QuoteRequest {
+            currency,
+            tariff: &tariff,
+            period_id: PeriodId(11),
+            extra_devices: 0,
+            sell_extra_devices: true,
+            adjustments: &[sale(Money::new(amount, currency))],
+            promotion: None,
+        })
+        .unwrap();
+        assert_eq!(lines_sum(&q), q.total.minor);
+        assert_eq!(q.lines[1].label, "Промокод SALE-AB23CD45");
+        q
+    }
+
+    #[test]
+    fn личный_код_на_сумму_снимает_её_и_ту_же_долю_звёзд() {
+        let q = sold(Currency::Rub, 50_000, Some(350), 10_000);
+        assert_eq!(q.total, Money::new(40_000, Currency::Rub));
+        assert_eq!(q.lines[1].amount, Money::new(-10_000, Currency::Rub));
+        assert_eq!(q.lines[1].stars, Some(Stars(-70)));
+        let stars = q.stars.unwrap();
+        assert_eq!((stars.total, stars.discount), (Stars(280), Stars(70)));
+        let uneven = sold(Currency::Usd, 299, Some(150), 100);
+        assert_eq!(uneven.total, Money::new(199, Currency::Usd));
+        assert_eq!(uneven.stars.unwrap().total, Stars(100));
+        let without = sold(Currency::Usd, 299, None, 100);
+        assert_eq!(without.total, Money::new(199, Currency::Usd));
+        assert_eq!(without.stars, None);
+        let english = crate::lang::sync_scope(Locale::En, || q.clone().shown());
+        assert_eq!(english.lines[1].label, "Promo code SALE-AB23CD45");
+    }
+
+    #[test]
+    fn личный_код_на_сумму_снимает_не_больше_девяноста_процентов() {
+        let q = sold(Currency::Rub, 9_900, Some(75), 10_000);
+        assert_eq!(q.total, Money::new(1_000, Currency::Rub));
+        assert_eq!(q.lines[1].amount, Money::new(-8_900, Currency::Rub));
+        assert_eq!(q.stars.unwrap().total, Stars(8));
+        let cents = sold(Currency::Usd, 299, Some(150), 100_000_000);
+        assert_eq!(cents.total, Money::new(30, Currency::Usd));
+        assert_eq!(cents.stars.unwrap().total, Stars(16));
+        let edge = sold(Currency::Rub, 100_000, Some(700), 90_000);
+        assert_eq!(edge.total, Money::new(10_000, Currency::Rub));
+        assert_eq!(edge.stars.unwrap().total, Stars(70));
+    }
+
+    #[test]
+    fn самый_дешёвый_тариф_с_личным_кодом_не_становится_бесплатным() {
+        for currency in [Currency::Usd, Currency::Rub] {
+            let step = currency.rounding_step();
+            for units in 1..=200 {
+                for stars in [1, 2, 9, 10, 11, 99] {
+                    let q = sold(currency, units * step, Some(stars), 100_000_000);
+                    assert!(q.total.minor * 10 >= units * step, "{currency} {units}");
+                    assert_eq!(q.total.minor % step, 0);
+                    let left = q.stars.unwrap().total.0;
+                    assert!(left >= 1 && left * 10 >= stars, "{units} {stars} {left}");
+                    assert!(!q.is_free());
+                }
+            }
+        }
+        let free = sold(Currency::Rub, 0, Some(0), 10_000);
+        assert!(free.is_free());
+        assert_eq!(free.stars.unwrap().total, Stars::ZERO);
+    }
+
+    #[test]
+    fn личный_код_на_сумму_считается_вместе_с_устройствами_и_не_складывается_с_акцией() {
+        let tariff = with_discounts(standard());
+        let q = devices_quote(
+            &tariff,
+            Currency::Usd,
+            12,
+            3,
+            &[sale(Money::new(300, Currency::Usd))],
+        );
+        assert_eq!(q.total, Money::new(699 + 891 - 89 - 300, Currency::Usd));
+        assert_eq!(
+            q.stars.unwrap().total,
+            Stars(350 + 450 - 45 - 755 * 300 / 1_501)
+        );
+        assert_eq!(lines_sum(&q), q.total.minor);
+        let plain = standard();
+        let better = promoted(
+            &plain,
+            Currency::Usd,
+            12,
+            0,
+            &[sale(Money::new(300, Currency::Usd))],
+            &black_friday(25),
+        );
+        assert_eq!(promotion_line(&better), None);
+        assert_eq!(better.total, Money::new(399, Currency::Usd));
+        let worse = promoted(
+            &plain,
+            Currency::Usd,
+            12,
+            0,
+            &[sale(Money::new(100, Currency::Usd))],
+            &black_friday(25),
+        );
+        assert_eq!(promotion_line(&worse), Some((7, 25)));
+        assert_eq!(worse.total, Money::new(524, Currency::Usd));
+        let err = quote(&QuoteRequest {
+            currency: Currency::Usd,
+            tariff: &plain,
+            period_id: PeriodId(11),
+            extra_devices: 0,
+            sell_extra_devices: true,
+            adjustments: &[sale(Money::new(10_000, Currency::Rub))],
+            promotion: None,
+        });
+        assert!(err.is_err());
     }
 
     #[test]

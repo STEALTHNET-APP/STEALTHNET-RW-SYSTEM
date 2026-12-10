@@ -1800,6 +1800,13 @@ pub static CATALOG: &[Entry] = &[
         &[MINE_PERCENT],
     ),
     button(
+        "buy.btn.promo_mine_sum",
+        Buy,
+        "Кнопка личного промокода из авторассылки со скидкой суммой",
+        "Применить ваш промокод −{amount}",
+        &[AMOUNT],
+    ),
+    button(
         "buy.btn.promo_remove",
         Buy,
         "Кнопка «Убрать промокод»",

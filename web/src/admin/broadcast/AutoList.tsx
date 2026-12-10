@@ -9,7 +9,7 @@ import { Switch } from '../ui';
 import { BotWarning } from './List';
 import { BroadcastTabs } from './Tabs';
 import { AUTO_ROOT, BASE, at, channelLabel, clients, count, failText, type AutoReach, type Options, type RuleItem } from './model';
-import { subjectSample } from './promo';
+import { discountText, subjectSample } from './promo';
 import '../form.css';
 import '../home/phone.css';
 
@@ -24,7 +24,7 @@ function meta(item: RuleItem): string {
   }
   if (item.promo) {
     const codes = item.promo_count;
-    parts.push(`промокод ${MINUS}${item.promo.percent}%${codes.issued > 0 ? `: выдано ${count(codes.issued)}, использовано ${count(codes.used)}` : ''}`);
+    parts.push(`промокод ${MINUS}${discountText(item.promo)}${codes.issued > 0 ? `: выдано ${count(codes.issued)}, использовано ${count(codes.used)}` : ''}`);
   }
   if (item.audience_label) {
     parts.push(`кому: ${item.audience_label.charAt(0).toLowerCase()}${item.audience_label.slice(1)}`);

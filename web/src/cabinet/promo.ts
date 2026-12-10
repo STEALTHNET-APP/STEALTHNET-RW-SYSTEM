@@ -59,6 +59,9 @@ export function mineTitle(found: PromoFound): string {
   if (found.type === 'percent') {
     return t('Применить ваш промокод: скидка {percent}%', { percent: found.percent });
   }
+  if (found.type === 'fixed') {
+    return t('Применить ваш промокод: скидка {amount}', { amount: money(found.amount, true) });
+  }
   return t('Применить ваш промокод {code}', { code: found.code });
 }
 

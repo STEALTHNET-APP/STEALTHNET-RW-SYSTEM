@@ -139,7 +139,7 @@ pub(super) async fn code_of(store: &Store, client: ClientId) -> Issued {
     found.remove(0)
 }
 
-async fn states(store: &Store) -> Vec<(i64, String)> {
+pub(super) async fn states(store: &Store) -> Vec<(i64, String)> {
     let mut conn = store.conn().await.unwrap();
     sqlx::query_as(
         "SELECT client_id, state FROM auto_broadcast_codes ORDER BY client_id, created_at",
@@ -170,7 +170,7 @@ pub(super) async fn queue(store: &Store) -> Vec<(i64, String, String, Option<Str
     .unwrap()
 }
 
-async fn settle(store: &Store) {
+pub(super) async fn settle(store: &Store) {
     let started = Instant::now();
     loop {
         let mut conn = store.conn().await.unwrap();
@@ -424,6 +424,7 @@ async fn давно_не_пользовался_присылает_личный_
                 percent: 35,
                 days: 3,
                 repeat_days: 30,
+                ..RulePromo::default()
             }),
             ..rule_draft(Trigger::Idle, 14, Channel::Bot)
         },
@@ -1113,7 +1114,11 @@ async fn в_бот_и_на_почту_уходит_один_и_тот_же_ко�
     db.cleanup().await;
 }
 
-fn until_of(ctx: &ModuleContext, code: &Issued, locale: sn_domain::client::Locale) -> String {
+pub(super) fn until_of(
+    ctx: &ModuleContext,
+    code: &Issued,
+    locale: sn_domain::client::Locale,
+) -> String {
     sn_domain::promotion::until_text(
         code.valid_until.unwrap(),
         ctx.core.core_settings().remna_offset(),
@@ -1348,6 +1353,7 @@ async fn настройки_промокода_сохраняются_и_про�
             percent: 90,
             days: 1,
             repeat_days: 365,
+            ..RulePromo::default()
         }),
         ..draft.clone()
     };

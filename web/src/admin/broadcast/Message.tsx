@@ -7,7 +7,7 @@ import { unclosedTag, visibleLength } from '../pages/telegram';
 import { BASE, CHANNELS, count, failText, hasBot, hasEmail, isVideo, type ButtonSpec, type Channel, type Image, type Options, type Section } from './model';
 import { MediaBlock } from './Media';
 import { BUTTON_STYLES, emojiIdProblem, insertAt, readPasted, type ButtonStyle } from './emoji';
-import type { Lang, RulePromo } from './promo';
+import { codeFor, hasCode, type Lang, type RulePromo } from './promo';
 import '../form.css';
 
 type Kind = 'url' | 'section';
@@ -206,22 +206,24 @@ export function MessageFields({ options, value, onChange, check, tried, busy, se
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [pasted, setPasted] = useState('');
   const [pasteNote, setPasteNote] = useState<Note | null>(null);
-  const caret = useRef<{ start: number; end: number } | null>(null);
+  const caret = useRef<{ text: string; start: number; end: number } | null>(null);
   const bot = options.bot_username ? options.bot_username.replace(/^@/, '') : null;
+  const codeLast = promo === true && text.trim() !== '' && !hasCode(text);
 
   const remember = () => {
     const el = area.current;
     if (el) {
-      caret.current = { start: el.selectionStart, end: el.selectionEnd };
+      caret.current = { text: el.value, start: el.selectionStart, end: el.selectionEnd };
     }
   };
 
+  const spot = () => (caret.current?.text === text ? caret.current : { start: text.length, end: text.length });
+
   const put = (found: string) => {
     const el = area.current;
-    const spot = caret.current ?? { start: text.length, end: text.length };
-    const gap = spot.start > 0 && !/\s$/.test(text.slice(0, spot.start)) ? ' ' : '';
-    const placed = insertAt(text, spot.start, spot.end, gap + found);
-    caret.current = { start: placed.caret, end: placed.caret };
+    const { start, end } = spot();
+    const placed = insertAt(text, start, end, found);
+    caret.current = { text: placed.text, start: placed.caret, end: placed.caret };
     onChange({ text: placed.text });
     window.requestAnimationFrame(() => {
       if (el) {
@@ -229,6 +231,12 @@ export function MessageFields({ options, value, onChange, check, tried, busy, se
         el.setSelectionRange(placed.caret, placed.caret);
       }
     });
+  };
+
+  const putCode = () => {
+    const { start, end } = spot();
+    put(codeFor(text, start, end));
+    onNote(null);
   };
 
   const pasteEmoji = (raw: string) => {
@@ -241,7 +249,8 @@ export function MessageFields({ options, value, onChange, check, tried, busy, se
       setPasteNote({ text: 'Здесь нет премиум-эмодзи. Отправьте боту /emoji вместе с ними и скопируйте строку из ответа', tone: 'bad' });
       return;
     }
-    put(found.value);
+    const { start } = spot();
+    put(start > 0 && !/\s$/.test(text.slice(0, start)) ? ` ${found.value}` : found.value);
     setPasted('');
     setPasteNote({ text: 'Вставлено в текст', tone: 'ok' });
   };
@@ -358,14 +367,7 @@ export function MessageFields({ options, value, onChange, check, tried, busy, se
                 Премиум-эмодзи
               </button>
               {promo ? (
-                <button
-                  type="button"
-                  className="bc-tool hov"
-                  onClick={() => {
-                    put('{promo}');
-                    onNote(null);
-                  }}
-                >
+                <button type="button" className="bc-tool hov" onClick={putCode}>
                   Вставить промокод
                 </button>
               ) : null}
@@ -425,7 +427,7 @@ export function MessageFields({ options, value, onChange, check, tried, busy, se
               onChange={(e) => {
                 onChange({ text: e.target.value });
                 onNote(null);
-                caret.current = { start: e.target.selectionStart, end: e.target.selectionEnd };
+                caret.current = { text: e.target.value, start: e.target.selectionStart, end: e.target.selectionEnd };
               }}
               spellCheck
             />
@@ -437,6 +439,14 @@ export function MessageFields({ options, value, onChange, check, tried, busy, se
                 {count(length)} / {count(limit)}
               </span>
             </span>
+            {codeLast ? (
+              <span className="bc-place">
+                <span className="cap">Промокод встанет в конец сообщения</span>
+                <button type="button" className="bc-tool hov" onClick={putCode}>
+                  Вставить {'{promo}'} туда, где курсор
+                </button>
+              </span>
+            ) : null}
             <details className="bc-hint">
               <summary>Как оформить текст</summary>
               <ul>

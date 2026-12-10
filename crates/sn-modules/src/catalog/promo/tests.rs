@@ -277,6 +277,49 @@ fn фиксированная_скидка_только_в_своей_валют
 }
 
 #[test]
+fn предел_скидки_суммой_только_у_кодов_авторассылки() {
+    let kind = PromoKind::Fixed {
+        amount: usd(10_000),
+    };
+    let named = |text: &str, owner: Option<ClientId>| {
+        let mut promo = code(kind);
+        promo.code = text.into();
+        promo.owner = owner;
+        promo.adjustment().unwrap()
+    };
+    let mailed = named("SALE-AB23CD45", Some(ClientId(5)));
+    assert_eq!(
+        mailed.kind,
+        AdjustmentKind::Capped {
+            amount: usd(10_000),
+            percent: 90
+        }
+    );
+    assert_eq!(mailed.label, "Промокод SALE-AB23CD45");
+    let sold = priced(&[mailed]);
+    assert_eq!((sold.total, sold.is_free()), (usd(70), false));
+    assert_eq!(sold.stars.unwrap().total, Stars(36));
+    for (text, owner) in [
+        ("ZIMA", None),
+        ("SALE-ZIMA", None),
+        ("WIN-AB23CD45", Some(ClientId(5))),
+    ] {
+        let usual = named(text, owner);
+        assert_eq!(
+            usual.kind,
+            AdjustmentKind::Fixed {
+                amount: usd(10_000)
+            },
+            "{text}"
+        );
+        assert_eq!(usual.label, format!("Промокод {text}, −$100.00"));
+        let sold = priced(&[usual]);
+        assert!(sold.is_free(), "{text}");
+        assert_eq!(sold.stars.unwrap().total, Stars(350), "{text}");
+    }
+}
+
+#[test]
 fn новый_промокод_проверяется_до_записи() {
     let mut new = percent("zima", 10, Some(100));
     assert_eq!(

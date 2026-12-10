@@ -23,7 +23,19 @@ import {
 import { ChannelPreview } from './Preview';
 import { CatchUpChoice, CatchUpState } from './CatchUp';
 import { pace } from './pace';
-import { lastDay, strayPlace, subjectSample, textSample, type RulePromo } from './promo';
+import {
+  firstSum,
+  lastDay,
+  promoBody,
+  readSum,
+  strayPlace,
+  subjectSample,
+  sumText,
+  textSample,
+  withLine,
+  withoutLine,
+  type RulePromo,
+} from './promo';
 import { FilterBar } from '../clients/Conditions';
 import { EMPTY, conditionsJson, fromAudience, type Conditions, type Kind } from '../clients/filters';
 import {
@@ -307,10 +319,6 @@ function wholeIn(raw: string, max: number): number | null {
   return value >= 1 && value <= max ? value : null;
 }
 
-function promoBody(promo: RulePromo | null) {
-  return promo ? { percent: promo.percent, days: promo.days, repeat_days: promo.repeat_days } : null;
-}
-
 function noStray(check: MessageCheck, place: string | null): MessageCheck {
   return place
     ? {
@@ -364,6 +372,8 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
   const [withPast, setWithPast] = useState(false);
   const [withPromo, setWithPromo] = useState(rule?.promo != null);
   const [promoPercent, setPromoPercent] = useState(String(rule?.promo?.percent ?? auto.promo.start.percent));
+  const [bySum, setBySum] = useState(rule?.promo?.amount != null);
+  const [promoSum, setPromoSum] = useState(() => firstSum(rule?.promo?.amount, auto.promo.currency));
   const [promoDays, setPromoDays] = useState(String(rule?.promo?.days ?? auto.promo.start.days));
   const [promoRepeat, setPromoRepeat] = useState(String(rule?.promo?.repeat_days ?? auto.promo.start.repeat_days));
   const [who, setWho] = useState<Conditions>(() => (rule?.audience ? fromAudience({ kind: 'filter', ...rule.audience }) : { ...EMPTY }));
@@ -398,11 +408,26 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
   const percentOff = wholeIn(promoPercent, auto.promo.percent_max);
   const daysOff = wholeIn(promoDays, auto.promo.days_max);
   const repeatOff = wholeIn(promoRepeat, auto.promo.repeat_max);
-  const promoOk = !withPromo || (percentOff !== null && daysOff !== null && repeatOff !== null);
-  const start = auto.promo.start;
+  const { start, currency } = auto.promo;
+  const rubles = currency === 'RUB';
+  const sumOff = readSum(promoSum, currency, auto.promo.amount_max);
+  const savedSum = rule?.promo?.amount ?? null;
+  const foreignSum = bySum && savedSum !== null && savedSum.currency !== currency ? savedSum : null;
+  const keptSum = sumOff ?? (promoSum.trim() ? null : foreignSum);
+  const promoOk = !withPromo || ((bySum ? sumOff !== null : percentOff !== null) && daysOff !== null && repeatOff !== null);
   const promo: RulePromo | null = withPromo
-    ? { percent: percentOff ?? start.percent, days: daysOff ?? start.days, repeat_days: repeatOff ?? start.repeat_days }
+    ? {
+        percent: percentOff ?? start.percent,
+        days: daysOff ?? start.days,
+        repeat_days: repeatOff ?? start.repeat_days,
+        amount: bySum ? (sumOff ?? savedSum ?? readSum(firstSum(null, currency), currency, auto.promo.amount_max)) : null,
+      }
     : null;
+  const promoKey = JSON.stringify(
+    withPromo && daysOff !== null && repeatOff !== null && (bySum ? keptSum !== null : percentOff !== null)
+      ? promoBody({ percent: percentOff ?? start.percent, days: daysOff, repeat_days: repeatOff, amount: bySum ? keptSum : null })
+      : null,
+  );
   const filled = (value: MessageValue, locale: 'ru' | 'en'): MessageValue =>
     promo ? { ...value, subject: subjectSample(value.subject, promo, locale), text: textSample(value.text, promo, locale) } : value;
   const checkRu = noStray(checkMessage(filled(message, 'ru'), options, tried), withPromo ? null : strayPlace(message.subject, message.text));
@@ -451,7 +476,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
       buttons: buttons.map(toSpec),
       en: englishBody(english),
       audience: conditionsJson(who),
-      promo: withPromo && percentOff !== null && daysOff !== null && repeatOff !== null ? { percent: percentOff, days: daysOff, repeat_days: repeatOff } : null,
+      promo: JSON.parse(promoKey) as RulePromo | null,
     }),
     [
       trigger,
@@ -470,10 +495,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
       buttons,
       english,
       who,
-      withPromo,
-      percentOff,
-      daysOff,
-      repeatOff,
+      promoKey,
     ],
   );
   const bodyKey = JSON.stringify(body);
@@ -563,6 +585,14 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
       setAmount(String(TRIGGER_WHEN[next].amount));
       setUnit(TRIGGER_WHEN[next].unit);
     }
+  };
+
+  const switchPromo = (on: boolean) => {
+    const place = on ? withLine : withoutLine;
+    setWithPromo(on);
+    setMessage((current) => ({ ...current, text: place(current.text, 'ru') }));
+    setEnglish((current) => (current ? { ...current, text: place(current.text, 'en') } : current));
+    setNote(null);
   };
 
   const contentOk = checkRu.contentOk && (checkEn?.messageOk ?? true);
@@ -986,14 +1016,15 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
                   className="ar-check"
                   checked={withPromo}
                   disabled={promoLocked}
-                  onChange={(e) => {
-                    setWithPromo(e.target.checked);
-                    setNote(null);
-                  }}
+                  onChange={(e) => switchPromo(e.target.checked)}
                 />
                 <span className="bc-opt-text">
                   <span className="bc-opt-title">Отправлять промокод</span>
-                  <span className="cap">Код создаётся в момент отправки и заменит {'{promo}'} в тексте. Если {'{promo}'} не вставить, строка с кодом встанет в конец сообщения.</span>
+                  <span className="cap">
+                    {withPromo
+                      ? 'Вместо {promo} в тексте каждый получит свой код. Строку с ним можно переставить и переписать.'
+                      : 'В тексте сообщения появится строка с {promo}: её можно переставить и переписать. Вместо {promo} каждый получит свой код.'}
+                  </span>
                 </span>
               </label>
               {!auto.promo.enabled ? (
@@ -1010,20 +1041,73 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
                 <span className="rl">Скидка</span>
                 <div className="rc">
                   <span className="bc-extra ar-days">
-                    <input
-                      className="fld"
-                      value={promoPercent}
-                      inputMode="numeric"
-                      aria-label="Скидка по промокоду, процентов"
-                      aria-invalid={percentOff === null}
-                      onChange={(e) => {
-                        setPromoPercent(e.target.value.replace(/[^\d]/g, '').slice(0, 2));
-                        setNote(null);
-                      }}
-                    />
-                    <span>%</span>
+                    <span className="segs" role="group" aria-label="Скидка по промокоду">
+                      {[false, true].map((sum) => (
+                        <button
+                          key={String(sum)}
+                          type="button"
+                          aria-pressed={bySum === sum}
+                          onClick={() => {
+                            setBySum(sum);
+                            setNote(null);
+                          }}
+                        >
+                          {sum ? 'Сумма' : 'Процент'}
+                        </button>
+                      ))}
+                    </span>
+                    {bySum ? (
+                      <span className="ar-off">
+                        {rubles ? null : <span>$</span>}
+                        <input
+                          className="fld ar-sum"
+                          value={promoSum}
+                          inputMode={rubles ? 'numeric' : 'decimal'}
+                          maxLength={12}
+                          aria-label={`Скидка по промокоду, ${rubles ? 'рублей' : 'долларов'}`}
+                          aria-invalid={sumOff === null}
+                          onChange={(e) => {
+                            setPromoSum(e.target.value);
+                            setNote(null);
+                          }}
+                        />
+                        {rubles ? <span>₽</span> : null}
+                      </span>
+                    ) : (
+                      <span className="ar-off">
+                        <input
+                          className="fld"
+                          value={promoPercent}
+                          inputMode="numeric"
+                          aria-label="Скидка по промокоду, процентов"
+                          aria-invalid={percentOff === null}
+                          onChange={(e) => {
+                            setPromoPercent(e.target.value.replace(/[^\d]/g, '').slice(0, 2));
+                            setNote(null);
+                          }}
+                        />
+                        <span>%</span>
+                      </span>
+                    )}
                   </span>
-                  {percentOff === null ? (
+                  {foreignSum && sumOff === null ? (
+                    <span className="warn-line">
+                      В правиле скидка {sumText(foreignSum)}, а валюта сервиса теперь {rubles ? 'рубли' : 'доллары'}: правило ждёт. Укажите сумму заново.
+                    </span>
+                  ) : null}
+                  {bySum ? (
+                    sumOff === null ? (
+                      foreignSum && !promoSum.trim() ? null : (
+                        <span className="err">
+                          {rubles ? `Целое число рублей от 1 до ${count(auto.promo.amount_max)}` : `Сумма от $0.01 до $${count(auto.promo.amount_max)}`}
+                        </span>
+                      )
+                    ) : (
+                      <span className="cap">
+                        В тексте вместо {'{discount}'} встанет {sumText(sumOff)}. Больше {auto.promo.percent_max}% цены код не снимет: бесплатной покупки не будет.
+                      </span>
+                    )
+                  ) : percentOff === null ? (
                     <span className="err">Скидка от 1 до {auto.promo.percent_max}%</span>
                   ) : (
                     <span className="cap">В тексте вместо {'{discount}'} встанет {percentOff}%</span>
@@ -1106,7 +1190,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
                   <button
                     type="button"
                     className="btn-line hov"
-                    onClick={() => setEnglish({ subject: '', text: '', buttons: message.buttons.map((b) => ({ ...b, text: '' })) })}
+                    onClick={() => setEnglish({ subject: '', text: withPromo ? withLine('', 'en') : '', buttons: message.buttons.map((b) => ({ ...b, text: '' })) })}
                   >
                     Добавить английский текст
                   </button>

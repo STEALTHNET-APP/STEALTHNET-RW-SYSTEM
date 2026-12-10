@@ -1349,11 +1349,14 @@ pub async fn next_sending(
     manual_only: bool,
 ) -> StoreResult<Option<i64>> {
     let promo = crate::catalog::prize::promo_enabled(db).await?;
+    let currency = crate::catalog::installation_currency(db).await?;
     Ok(sqlx::query_scalar(
         "SELECT b.id FROM broadcasts b WHERE b.status = 'sending' \
          AND (NOT $2 OR (b.rule_id IS NULL AND b.contest_message_id IS NULL)) \
          AND ($3 OR b.rule_id IS NULL \
-             OR NOT EXISTS (SELECT 1 FROM auto_broadcast_codes k WHERE k.broadcast_id = b.id)) AND EXISTS ( \
+             OR NOT EXISTS (SELECT 1 FROM auto_broadcast_codes k WHERE k.broadcast_id = b.id)) \
+         AND NOT EXISTS (SELECT 1 FROM auto_broadcast_promos p WHERE p.rule_id = b.rule_id AND p.currency <> $4) \
+         AND EXISTS ( \
              SELECT 1 FROM broadcast_recipients r WHERE r.broadcast_id = b.id AND r.channel = $1 \
              AND r.state IN ('pending', 'sending')) \
          ORDER BY b.started_at, b.id LIMIT 1",
@@ -1361,6 +1364,7 @@ pub async fn next_sending(
     .bind(lane.as_str())
     .bind(manual_only)
     .bind(promo)
+    .bind(currency.code())
     .fetch_optional(db.conn())
     .await?)
 }

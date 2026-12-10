@@ -1005,6 +1005,14 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
                         "mypromo",
                     ));
                 }
+                Ok(Some(PromoKind::Fixed { amount })) => {
+                    keyboard = keyboard.push(ui::button(
+                        c,
+                        "buy.btn.promo_mine_sum",
+                        &[("amount", Text(&text::money_compact(amount)))],
+                        "mypromo",
+                    ));
+                }
                 Ok(_) => {}
                 Err(err) => {
                     tracing::warn!(client = %client.id, error = %err, "личный промокод не найден из-за ошибки");
