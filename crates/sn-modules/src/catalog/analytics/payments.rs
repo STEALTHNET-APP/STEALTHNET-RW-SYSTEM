@@ -7,7 +7,11 @@ use sn_store::StoreResult;
 
 const APPLIES: [Dim; 4] = [Dim::Provider, Dim::Method, Dim::Channel, Dim::Source];
 
-const NOTE: &str = "Счёт — попытка оплаты, созданная за период. Брошенный — клиент открыл и не оплатил, срок истёк. Время до оплаты — медиана. Нажмите на платёжку — откроются её счета. Выручка может не совпасть с «Деньги → Выручка»: здесь — оплаты счетов, созданных за период, а там — все оплаты за период, в том числе по более ранним счетам и отмеченные вручную.";
+const NOTE: &str = "Выручка — оплаты за период по дню оплаты, за вычетом возвратов, как в «Деньгах». Остальные столбцы — по счетам, созданным за период: оплата по счёту из прошлого периода есть в выручке, но не в «Оплачено». Брошенный счёт — клиент открыл и не оплатил, срок истёк. Время до оплаты — медиана.";
+
+const IMPORTED: &str = "Оплаты, перенесённые из прежней панели, есть в выручке, но не в счетах.";
+
+const ONLY_IMPORTED: &str = "оплаты за период перенесены из прежней панели, счетов у них нет";
 
 const PAID: &str = "p.status IN ('paid', 'partially_refunded', 'refunded')";
 
@@ -40,17 +44,7 @@ fn period(c: &Ctx<'_>, sql: &mut Sql) -> String {
     format!("p.created_at >= {s} AND p.created_at < {e} AND {f}")
 }
 
-type LineRow = (
-    Option<String>,
-    Option<String>,
-    i32,
-    f64,
-    f64,
-    f64,
-    f64,
-    f64,
-    f64,
-);
+type LineRow = (Option<String>, Option<String>, i32, f64, f64, f64, f64, f64);
 
 const GROUPS: &str = "GROUP BY GROUPING SETS ((p.provider, p.method), (p.provider), ())";
 
@@ -63,8 +57,7 @@ async fn lines(c: &Ctx<'_>) -> StoreResult<Vec<LineRow>> {
            count(*) FILTER (WHERE {PAID})::float8, \
            count(*) FILTER (WHERE p.status = 'canceled' OR (p.status = 'pending' AND p.expires_at < {now}))::float8, \
            count(*) FILTER (WHERE p.status = 'failed')::float8, \
-           COALESCE(sum(p.refunded_minor) FILTER (WHERE {PAID}), 0)::float8, \
-           COALESCE(sum(p.amount_minor) FILTER (WHERE {PAID}), 0)::float8 \
+           COALESCE(sum(p.refunded_minor) FILTER (WHERE {PAID}), 0)::float8 \
          FROM analytics_attempts p WHERE {w} {GROUPS}"
     );
     let mut conn = c.store.conn().await?;
@@ -97,6 +90,24 @@ async fn waits(c: &Ctx<'_>) -> StoreResult<Vec<WaitRow>> {
            count(*) FILTER (WHERE p.wait_seconds >= 900 AND p.wait_seconds < 3600)::float8, \
            count(*) FILTER (WHERE p.wait_seconds >= 3600)::float8 \
          FROM analytics_attempts p WHERE {w} AND p.wait_seconds IS NOT NULL {GROUPS}"
+    );
+    let mut conn = c.store.conn().await?;
+    rows(&mut conn, &sql, &text).await
+}
+
+type MoneyRow = (Option<String>, Option<String>, i32, f64, i64);
+
+async fn received(c: &Ctx<'_>) -> StoreResult<Vec<MoneyRow>> {
+    let mut sql = Sql::default();
+    let s = sql.time(c.range.start());
+    let e = sql.time(c.range.end());
+    let f = cond(c, &mut sql);
+    let text = format!(
+        "SELECT p.provider, p.method, GROUPING(p.provider, p.method)::int, \
+           COALESCE(sum(p.amount_minor - p.refunded_minor), 0)::float8, \
+           count(*) FILTER (WHERE p.imported)::bigint \
+         FROM analytics_payments p WHERE p.paid_at >= {s} AND p.paid_at < {e} \
+           AND NOT p.stars AND p.provider <> 'balance' AND {f} {GROUPS}"
     );
     let mut conn = c.store.conn().await?;
     rows(&mut conn, &sql, &text).await
@@ -163,23 +174,32 @@ impl Line {
                 .find(|w| w.2 == r.2 && w.0 == r.0 && w.1 == r.1)
                 .and_then(|w| w.3),
             refunded: r.7,
-            revenue: r.8,
+            revenue: 0.0,
             disputes: 0.0,
         }
     }
 
+    fn set(&self) -> &'static str {
+        if self.invoices > 0.0 {
+            "invoices"
+        } else {
+            "revenue"
+        }
+    }
+
     fn cells(&self, total: f64) -> Vec<Option<f64>> {
+        let billed = |v: f64| (self.invoices > 0.0).then_some(v);
         vec![
             Some(self.revenue),
             share(self.revenue, total),
-            Some(self.paid),
-            Some(self.invoices),
+            billed(self.paid),
+            billed(self.invoices),
             share(self.paid, self.invoices),
-            Some(self.abandoned),
-            Some(self.failed),
+            billed(self.abandoned),
+            billed(self.failed),
             self.wait,
-            Some(self.refunded),
-            Some(self.disputes),
+            billed(self.refunded),
+            (self.invoices > 0.0 || self.disputes > 0.0).then_some(self.disputes),
         ]
     }
 
@@ -197,8 +217,9 @@ impl Line {
 type ProviderLines = (String, Line, Vec<(String, Line)>);
 
 pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
-    let (found, wait, reasons, disp, rej, (inv, inv_prev)) = tokio::try_join!(
+    let (found, money, wait, reasons, disp, rej, (inv, inv_prev)) = tokio::try_join!(
         lines(c),
+        received(c),
         waits(c),
         reasons(c),
         disputes(c),
@@ -235,6 +256,39 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
             p.2.push((r.1.clone().unwrap_or_default(), Line::from_row(r, &wait)));
         }
     }
+    for r in &money {
+        let (provider, method) = (
+            r.0.clone().unwrap_or_default(),
+            r.1.clone().unwrap_or_default(),
+        );
+        if r.2 == 3 {
+            total.revenue = r.3;
+            continue;
+        }
+        let i = match providers.iter().position(|p| p.0 == provider) {
+            Some(i) => i,
+            None => {
+                providers.push((provider, Line::default(), Vec::new()));
+                providers.len() - 1
+            }
+        };
+        let line = &mut providers[i];
+        if r.2 == 1 {
+            line.1.revenue = r.3;
+            continue;
+        }
+        match line.2.iter_mut().find(|m| m.0 == method) {
+            Some(m) => m.1.revenue = r.3,
+            None => line.2.push((
+                method,
+                Line {
+                    revenue: r.3,
+                    ..Line::default()
+                },
+            )),
+        }
+    }
+    let imported = money.iter().filter(|r| r.2 == 3).map(|r| r.4).sum::<i64>();
     for (prov, n) in &disp {
         total.disputes += num(*n);
         if let Some(p) = providers.iter_mut().find(|p| &p.0 == prov) {
@@ -259,7 +313,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
                     .map(|(m, l)| {
                         l.row(
                             labels::method(&c.titles, p, m),
-                            ListRef::payments("invoices")
+                            ListRef::payments(l.set())
                                 .slice(format!("method:{p}/{m}"))
                                 .dates(from, to),
                             total.revenue,
@@ -272,7 +326,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
             };
             line.row(
                 labels::provider(&c.titles, p),
-                ListRef::payments("invoices")
+                ListRef::payments(line.set())
                     .slice(format!("provider:{p}"))
                     .dates(from, to),
                 total.revenue,
@@ -299,8 +353,13 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
     };
     let table = Detail::table(columns, table_rows)
         .total(Row::total(whole.cells(total.revenue)))
-        .footnote(Some(NOTE.into()));
+        .footnote(Some(if imported > 0 {
+            format!("{NOTE} {IMPORTED}")
+        } else {
+            NOTE.into()
+        }));
     let created = inv.total(0) as u64;
+    let unbilled = created == 0 && imported > 0;
     let out_of = format!(
         "из {} {}",
         group_digits(created),
@@ -310,15 +369,20 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
         "invoices",
         "Оплаченные счета",
         Unit::Count,
-        Some(inv.total(3)),
+        (!unbilled).then(|| inv.total(3)),
     )
     .prev(prev_total(&inv_prev, 3))
-    .note(match &note {
-        Some(text) => format!("{out_of} · {text}"),
-        None => out_of.clone(),
+    .note(match (&note, unbilled) {
+        (_, true) => ONLY_IMPORTED.to_string(),
+        (Some(text), _) => format!("{out_of} · {text}"),
+        (None, _) => out_of.clone(),
     })
-    .beside(out_of)
     .detail(table.clone());
+    let invoices_metric = if unbilled {
+        invoices_metric
+    } else {
+        invoices_metric.beside(out_of)
+    };
     let paid_share = Metric::new(
         "paid_share",
         "Доля оплаченных",
@@ -330,11 +394,11 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
             .as_ref()
             .and_then(|i| share(i.total(3), i.total(0))),
     )
-    .note(format!(
-        "{} из {}",
-        inv.total(3) as i64,
-        inv.total(0) as i64
-    ))
+    .note(if unbilled {
+        ONLY_IMPORTED.to_string()
+    } else {
+        format!("{} из {}", inv.total(3) as i64, inv.total(0) as i64)
+    })
     .detail(Detail::Series {
         points: inv.points(3),
         prev: prev_points(&inv_prev, 3),
@@ -345,7 +409,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
         "abandoned",
         "Брошенные счета",
         Unit::Count,
-        Some(inv.total(1)),
+        (!unbilled).then(|| inv.total(1)),
     )
     .prev(prev_total(&inv_prev, 1))
     .detail(Detail::Series {
@@ -354,26 +418,31 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
         breakdowns: Vec::new(),
         list: Some(ListRef::payments("abandoned").dates(from, to)),
     });
-    let errors = Metric::new("failed", "Ошибки оплаты", Unit::Count, Some(inv.total(2)))
-        .prev(prev_total(&inv_prev, 2))
-        .detail(
-            Detail::table(
-                vec![Column::new("Раз", Unit::Count)],
-                reasons
-                    .iter()
-                    .take(30)
-                    .map(|(p, reason, n)| Row {
-                        label: reason.clone(),
-                        sub: Some(labels::provider(&c.titles, p)),
-                        cells: vec![Some(*n)],
-                        list: None,
-                        children: Vec::new(),
-                    })
-                    .collect(),
-            )
-            .total(Row::total(vec![Some(inv.total(2))]))
-            .footnote(Some("Причины — как их прислала платёжка".into())),
-        );
+    let errors = Metric::new(
+        "failed",
+        "Ошибки оплаты",
+        Unit::Count,
+        (!unbilled).then(|| inv.total(2)),
+    )
+    .prev(prev_total(&inv_prev, 2))
+    .detail(
+        Detail::table(
+            vec![Column::new("Раз", Unit::Count)],
+            reasons
+                .iter()
+                .take(30)
+                .map(|(p, reason, n)| Row {
+                    label: reason.clone(),
+                    sub: Some(labels::provider(&c.titles, p)),
+                    cells: vec![Some(*n)],
+                    list: None,
+                    children: Vec::new(),
+                })
+                .collect(),
+        )
+        .total(Row::total(vec![Some(inv.total(2))]))
+        .footnote(Some("Причины — как их прислала платёжка".into())),
+    );
     let (p90, quick, few, quarter, hour, longer) = wait
         .iter()
         .find(|w| w.2 == 3)

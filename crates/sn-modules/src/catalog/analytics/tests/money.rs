@@ -168,10 +168,10 @@ async fn выручка_разбивки_и_средние_за_месяц() {
     };
     let s = scene(db.store.clone()).await;
     let r = ctx_report(&db.store, "money", month(3, Compare::Prev)).await;
-    assert_eq!(value(&r, "revenue"), 189_000.0);
+    assert_eq!(value(&r, "revenue"), 179_000.0);
     assert_eq!(metric(&r, "revenue").prev, Some(99_000.0));
-    assert_eq!(value(&r, "net"), 179_000.0);
-    assert_eq!(value(&r, "check"), 47_250.0);
+    assert_eq!(value(&r, "net"), 189_000.0);
+    assert_eq!(value(&r, "check"), 44_750.0);
     assert_eq!(value(&r, "stars"), 230.0);
     assert_eq!(value(&r, "promo"), 5_000.0);
     assert_eq!(value(&r, "crypto"), 15_000.0);
@@ -180,7 +180,7 @@ async fn выручка_разбивки_и_средние_за_месяц() {
     assert_eq!(
         kinds,
         vec![
-            ("renewal".to_string(), 99_000.0),
+            ("renewal".to_string(), 89_000.0),
             ("topup".to_string(), 50_000.0),
             ("new".to_string(), 25_000.0),
             ("devices".to_string(), 15_000.0),
@@ -190,7 +190,7 @@ async fn выручка_разбивки_и_средние_за_месяц() {
     assert_eq!(
         providers,
         vec![
-            ("platega".to_string(), 99_000.0),
+            ("platega".to_string(), 89_000.0),
             ("yookassa".to_string(), 75_000.0),
             ("cryptopay".to_string(), 15_000.0),
         ]
@@ -199,7 +199,7 @@ async fn выручка_разбивки_и_средние_за_месяц() {
     assert_eq!(
         channels,
         vec![
-            ("cabinet".to_string(), 99_000.0),
+            ("cabinet".to_string(), 89_000.0),
             ("miniapp".to_string(), 50_000.0),
             ("bot".to_string(), 40_000.0),
         ]
@@ -208,7 +208,7 @@ async fn выручка_разбивки_и_средние_за_месяц() {
     assert_eq!(
         tariffs,
         vec![
-            (s.pro.to_string(), 99_000.0),
+            (s.pro.to_string(), 89_000.0),
             ("none".to_string(), 65_000.0),
             (s.start.to_string(), 25_000.0),
         ]
@@ -217,12 +217,12 @@ async fn выручка_разбивки_и_средние_за_месяц() {
     assert_eq!(
         periods,
         vec![
-            ("30".to_string(), 124_000.0),
+            ("30".to_string(), 114_000.0),
             ("none".to_string(), 65_000.0)
         ]
     );
-    assert_eq!(value(&r, "arpu"), 37_800.0);
-    assert_eq!(value(&r, "arppu"), 47_250.0);
+    assert_eq!(value(&r, "arpu"), 35_800.0);
+    assert_eq!(value(&r, "arppu"), 44_750.0);
     assert_eq!(value(&r, "ltv"), 69_500.0);
     assert_eq!(value(&r, "referral"), 2_000.0);
     assert_eq!(value(&r, "refunds"), 25_000.0);
@@ -267,7 +267,7 @@ async fn фильтры_сужают_выручку() {
     assert_eq!(value(&r, "revenue"), 25_000.0);
     let q = filtered(month(3, Compare::None), |q| q.tariff = Some(s.pro));
     let r = ctx_report(&db.store, "money", q).await;
-    assert_eq!(value(&r, "revenue"), 99_000.0);
+    assert_eq!(value(&r, "revenue"), 89_000.0);
     assert_eq!(value(&r, "mrr"), 99_000.0);
     let q = filtered(month(3, Compare::None), |q| q.channel = Some("bot".into()));
     let r = ctx_report(&db.store, "money", q).await;

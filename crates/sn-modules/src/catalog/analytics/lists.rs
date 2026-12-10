@@ -213,13 +213,18 @@ async fn payments(
         Some(sl) => payment_slice(&mut sql, sl)?,
         None => "true".into(),
     };
+    let amount = if q.set == "revenue" {
+        "x.amount_minor - x.refunded_minor"
+    } else {
+        "x.amount_minor"
+    };
     let limit = sql.int(PAGE);
     let skip = sql.int(page * PAGE);
     let text = format!(
         "WITH x AS (SELECT f.* FROM analytics_payments f \
            WHERE f.paid_at >= {s} AND f.paid_at < {e} AND {base} AND {slice} AND {f}) \
          SELECT x.client_id, {NAME}, x.paid_at, x.kind, x.item, x.tariff_id, x.period_days, x.provider, x.method, \
-           x.amount_minor, x.stars, x.refunded_minor, count(*) OVER ()::bigint \
+           {amount}, x.stars, x.refunded_minor, count(*) OVER ()::bigint \
          FROM x {NAME_JOIN} ORDER BY x.paid_at DESC LIMIT {limit} OFFSET {skip}"
     );
     let mut conn = ctx.store.conn().await?;
@@ -425,6 +430,13 @@ fn client_set(
                  FROM analytics_clients ac WHERE ac.created_at >= {s} AND ac.created_at < {e} AND NOT ac.deleted AND {cond}"
             )
         }
+        "first_paid" => {
+            let f = filters.source_cond(sql, "ac");
+            format!(
+                "SELECT ac.client_id, ac.first_paid_at AS at, 'Первая оплата' AS what, NULL::bigint AS amount \
+                 FROM analytics_clients ac WHERE ac.first_paid_at >= {s} AND ac.first_paid_at < {e} AND {f}"
+            )
+        }
         "trials" => {
             let f = fc(sql, "o.client_id");
             format!(
@@ -496,12 +508,12 @@ fn client_set(
                    NULL::bigint AS amount FROM clients cl WHERE cl.status = 'blocked' AND cl.deleted_at IS NULL AND {f}"
             )
         }
-        "renewed_on_time" | "renewed_late" => {
+        "renewed" | "renewed_on_time" | "renewed_late" => {
             let f = filters.spans(sql, "sp");
-            let cond = if q.set == "renewed_on_time" {
-                "sp.gap_seconds <= 0"
-            } else {
-                "sp.gap_seconds > 0"
+            let cond = match q.set.as_str() {
+                "renewed_on_time" => "sp.gap_seconds <= 0",
+                "renewed_late" => "sp.gap_seconds > 0",
+                _ => "sp.gap_seconds IS NOT NULL",
             };
             format!(
                 "SELECT sp.client_id, sp.paid_at AS at, \

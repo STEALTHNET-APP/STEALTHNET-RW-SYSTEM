@@ -99,7 +99,7 @@ async fn итог_по_платёжкам_считается_из_сумм_а_с
 }
 
 #[tokio::test]
-async fn выручка_платёжек_отличается_от_денег_на_ручные_оплаты_и_счета_прошлого_периода() {
+async fn выручка_платёжек_сходится_с_деньгами_до_копейки() {
     let Some(db) = test_store().await else {
         return;
     };
@@ -136,8 +136,75 @@ async fn выручка_платёжек_отличается_от_денег_н
     let money = ctx_report(&db.store, "money", month(3, Compare::None)).await;
     let pay = ctx_report(&db.store, "payments", month(3, Compare::None)).await;
     let total = table_total(&pay, "invoices").unwrap();
+    assert_eq!(Some(value(&money, "revenue")), total[0]);
+    let rows = table(&pay, "invoices");
+    let manual = rows.iter().find(|r| r.0 == "Вручную").unwrap();
+    assert_eq!(manual.1[0], Some(7_000.0));
+    assert_eq!(manual.1[2..], [None; 8]);
+    let sum: f64 = rows.iter().filter_map(|r| r.1[0]).sum();
+    assert_eq!(total[0], Some(sum));
+}
+
+#[tokio::test]
+async fn перенесённые_оплаты_есть_в_выручке_но_не_в_счетах() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let seed = Seed {
+        store: db.store.clone(),
+    };
+    let client = seed.client(utc(2026, 1, 5, 10), "bot", None).await;
+    let mark = r#"UPDATE payments SET provider_payload = '{"imported": {"source": "old", "old_id": "1"}}' WHERE id = "#;
+    for (at, amount) in [(utc(2026, 2, 3, 9), 40_000), (utc(2026, 3, 3, 9), 50_000)] {
+        let (_, id) = seed
+            .buy(Buy {
+                client,
+                kind: "renewal",
+                at,
+                days: 0,
+                total: amount,
+                amount,
+                ..Buy::default()
+            })
+            .await;
+        seed.exec(&format!("{mark}{id}")).await;
+    }
+    let feb = ctx_report(&db.store, "payments", month(2, Compare::None)).await;
+    assert_eq!(metric(&feb, "invoices").value, None);
+    assert_eq!(metric(&feb, "invoices").beside, None);
     assert_eq!(
-        value(&money, "revenue") - total[0].unwrap(),
-        7_000.0 + 11_000.0
+        metric(&feb, "invoices").note.as_deref(),
+        Some("оплаты за период перенесены из прежней панели, счетов у них нет")
     );
+    assert_eq!(metric(&feb, "paid_share").value, None);
+    assert_eq!(metric(&feb, "abandoned").value, None);
+    let rows = table(&feb, "invoices");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].1[0], Some(40_000.0));
+    assert_eq!(rows[0].1[2..], [None; 8]);
+
+    seed.buy(Buy {
+        client,
+        kind: "renewal",
+        at: utc(2026, 3, 9, 9),
+        days: 0,
+        total: 10_000,
+        amount: 10_000,
+        ..Buy::default()
+    })
+    .await;
+    let march = ctx_report(&db.store, "payments", month(3, Compare::None)).await;
+    assert_eq!(value(&march, "invoices"), 1.0);
+    assert_eq!(value(&march, "paid_share"), 100.0);
+    let rows = table(&march, "invoices");
+    assert_eq!(rows[0].1[0], Some(60_000.0));
+    assert_eq!(rows[0].1[3], Some(1.0));
+    match &metric(&march, "invoices").detail {
+        Detail::Table { note, .. } => {
+            assert!(note.as_deref().unwrap().contains("из прежней панели"))
+        }
+        other => panic!("{other:?}"),
+    }
+    let money = ctx_report(&db.store, "money", month(3, Compare::None)).await;
+    assert_eq!(value(&money, "revenue"), 60_000.0);
 }

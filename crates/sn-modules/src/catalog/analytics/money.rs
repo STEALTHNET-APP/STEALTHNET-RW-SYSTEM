@@ -27,8 +27,8 @@ fn facts_values() -> [String; 9] {
 }
 
 const GROSS: usize = 0;
-const NET: usize = 1;
-const PAYS: usize = 2;
+pub const NET: usize = 1;
+pub const PAYS: usize = 2;
 const STARS: usize = 3;
 const PROMO: usize = 4;
 const DISCOUNT: usize = 5;
@@ -70,7 +70,7 @@ async fn dims(c: &Ctx<'_>, w: &Window) -> StoreResult<Vec<DimRow>> {
     let text = format!(
         "SELECT GROUPING(f.kind, f.item, f.tariff_id, f.period_days, f.provider, f.method, f.channel)::int, \
            f.kind, f.item, f.tariff_id, f.period_days, f.provider, f.method, f.channel, \
-           COALESCE(sum(f.amount_minor), 0)::float8, count(*)::bigint \
+           COALESCE(sum(f.amount_minor - f.refunded_minor), 0)::float8, count(*)::bigint \
          FROM analytics_payments f \
          WHERE f.paid_at >= {s} AND f.paid_at < {e} AND {MONEY} AND {f} \
          GROUP BY GROUPING SETS ((f.kind, f.item), (f.tariff_id), (f.period_days), (f.provider), \
@@ -479,9 +479,9 @@ pub async fn forecast(c: &Ctx<'_>) -> StoreResult<Forecast> {
     let fs = c.filters.spans(&mut sql, "s");
     let text = format!(
         "SELECT 0, \
-           (SELECT COALESCE(sum(f.amount_minor), 0) FROM analytics_payments f \
+           (SELECT COALESCE(sum(f.amount_minor - f.refunded_minor), 0) FROM analytics_payments f \
               WHERE f.paid_at >= {ms} AND f.paid_at < {nw} AND {MONEY} AND {f})::float8, \
-           (SELECT COALESCE(sum(f.amount_minor), 0) FROM analytics_payments f \
+           (SELECT COALESCE(sum(f.amount_minor - f.refunded_minor), 0) FROM analytics_payments f \
               WHERE f.paid_at >= {ago28} AND f.paid_at < {nw} AND f.kind <> 'renewal' AND {MONEY} AND {f})::float8, \
            (SELECT count(*) FROM analytics_spans s WHERE s.kind = 'renewal' AND s.continues \
               AND s.starts_at >= {ago90} AND s.starts_at < {nw} AND {fs})::float8, \
@@ -616,27 +616,33 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
     };
     let pay_note = c.filters.ignored(&PAYMENT_DIMS);
     let sub_note = c.filters.ignored(&SUBSCRIPTION_DIMS);
-    let gross = series.total(GROSS);
+    let total = series.total(NET);
     let pays = series.total(PAYS);
-    let revenue = Metric::new("revenue", "Выручка", Unit::Money, Some(gross))
-        .prev(prev_total(&prev, GROSS))
-        .hint("Все оплаты, кроме звёзд и покупок с баланса")
-        .note_opt(pay_note.clone())
-        .detail(Detail::Series {
-            points: series.points(GROSS),
-            prev: prev_points(&prev, GROSS),
-            breakdowns: breakdowns(c, &dims_now, dims_before.as_ref(), "revenue"),
-            list: Some(ListRef::payments("revenue").dates(c.range.dates.from, c.range.dates.to)),
-        });
-    let net = Metric::new("net", "без возвратов", Unit::Money, Some(series.total(NET)))
+    let revenue = Metric::new("revenue", "Выручка", Unit::Money, Some(total))
         .prev(prev_total(&prev, NET))
-        .sub()
+        .hint("Оплаты за период по дню оплаты, за вычетом возвратов. Без звёзд и покупок с баланса. Так же считает «Главная»")
+        .note_opt(pay_note.clone())
         .detail(Detail::Series {
             points: series.points(NET),
             prev: prev_points(&prev, NET),
-            breakdowns: Vec::new(),
-            list: None,
+            breakdowns: breakdowns(c, &dims_now, dims_before.as_ref(), "revenue"),
+            list: Some(ListRef::payments("revenue").dates(c.range.dates.from, c.range.dates.to)),
         });
+    let net = Metric::new(
+        "net",
+        "до возвратов",
+        Unit::Money,
+        Some(series.total(GROSS)),
+    )
+    .prev(prev_total(&prev, GROSS))
+    .hint("Все оплаты за период, включая те, что потом вернули")
+    .sub()
+    .detail(Detail::Series {
+        points: series.points(GROSS),
+        prev: prev_points(&prev, GROSS),
+        breakdowns: Vec::new(),
+        list: None,
+    });
     let mrr_value = mrr.last().copied().unwrap_or(0.0);
     let mrr_metric = Metric::new("mrr", "MRR на конец периода", Unit::Money, Some(mrr_value))
         .prev(mrr_before.as_ref().and_then(|p| p.last().copied()))
@@ -688,25 +694,22 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
                     .into(),
             )),
         );
-    let check = Metric::new("check", "Средний чек", Unit::Money, ratio(gross, pays))
+    let check = Metric::new("check", "Средний чек", Unit::Money, ratio(total, pays))
         .prev(
             prev.as_ref()
-                .and_then(|p| ratio(p.total(GROSS), p.total(PAYS))),
+                .and_then(|p| ratio(p.total(NET), p.total(PAYS))),
         )
+        .hint("Выручка, делённая на число оплат")
         .detail(Detail::Series {
-            points: ratio_points(
-                &series.labels,
-                &series.columns[GROSS],
-                &series.columns[PAYS],
-            ),
+            points: ratio_points(&series.labels, &series.columns[NET], &series.columns[PAYS]),
             prev: prev
                 .as_ref()
-                .map(|p| ratio_points(&p.labels, &p.columns[GROSS], &p.columns[PAYS]))
+                .map(|p| ratio_points(&p.labels, &p.columns[NET], &p.columns[PAYS]))
                 .unwrap_or_default(),
             breakdowns: Vec::new(),
             list: None,
         });
-    let table2 = |a: &str, av: f64, au: Unit, b: &str, bv: f64, total: &str, tv: Option<f64>| {
+    let table2 = |a: &str, av: f64, au: Unit, b: &str, bv: f64, sum: &str, tv: Option<f64>| {
         Detail::table(
             vec![Column::new("Значение", Unit::Money)],
             vec![
@@ -728,7 +731,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
                     children: Vec::new(),
                 },
                 Row {
-                    label: total.into(),
+                    label: sum.into(),
                     sub: None,
                     cells: vec![tv],
                     list: None,
@@ -741,41 +744,41 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
         "arpu",
         "ARPU — на активного",
         Unit::Money,
-        ratio(gross, active),
+        ratio(total, active),
     )
     .prev(match (&prev, before_active) {
-        (Some(p), Some((a, _))) => ratio(p.total(GROSS), a),
+        (Some(p), Some((a, _))) => ratio(p.total(NET), a),
         _ => None,
     })
     .hint("Выручка на клиента с активной подпиской любого вида")
     .detail(table2(
         "Выручка",
-        gross,
+        total,
         Unit::Money,
         "Клиентов с подпиской",
         active,
         "ARPU",
-        ratio(gross, active),
+        ratio(total, active),
     ));
     let arppu = Metric::new(
         "arppu",
         "ARPPU — на платящего",
         Unit::Money,
-        ratio(gross, paying),
+        ratio(total, paying),
     )
     .prev(match (&prev, before_active) {
-        (Some(p), Some((_, b))) => ratio(p.total(GROSS), b),
+        (Some(p), Some((_, b))) => ratio(p.total(NET), b),
         _ => None,
     })
     .hint("Выручка на клиента, который платил в этом периоде")
     .detail(table2(
         "Выручка",
-        gross,
+        total,
         Unit::Money,
         "Платили",
         paying,
         "ARPPU",
-        ratio(gross, paying),
+        ratio(total, paying),
     ));
     let ltv_metric = Metric::new(
         "ltv",
@@ -881,7 +884,10 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
             (Some(p), None) => Some(p.total(0)),
             _ => None,
         })
-        .note(share(lost, gross).map_or_else(String::new, |s| format!("{} выручки", pct_text(s))))
+        .note(
+            share(lost, series.total(GROSS))
+                .map_or_else(String::new, |s| format!("{} оплат", pct_text(s))),
+        )
         .detail(Detail::Series {
             points: loss.refunds.points(0),
             prev: loss

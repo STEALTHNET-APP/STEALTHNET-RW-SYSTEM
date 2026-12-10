@@ -15,7 +15,7 @@ async fn sales(c: &Ctx<'_>) -> StoreResult<Vec<SaleRow>> {
     let e = sql.time(c.range.end());
     let f = c.filters.facts(&mut sql, "f");
     let text = format!(
-        "SELECT f.tariff_id, f.period_days, count(*)::bigint, COALESCE(sum(f.amount_minor), 0)::float8 \
+        "SELECT f.tariff_id, f.period_days, count(*)::bigint, COALESCE(sum(f.amount_minor - f.refunded_minor), 0)::float8 \
          FROM analytics_payments f WHERE f.paid_at >= {s} AND f.paid_at < {e} AND {SALE} AND {f} \
          GROUP BY 1, 2 ORDER BY 4 DESC"
     );
@@ -254,7 +254,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
             ratio(total_sum, total_sales),
         ]))
         .footnote(Some(
-            "Средняя цена — после скидок. Нажмите на тариф, чтобы увидеть сроки.".into(),
+            "Сумма — за вычетом возвратов, средняя цена — после скидок. Нажмите на тариф, чтобы увидеть сроки.".into(),
         )),
     );
     let total_moves: f64 = moved.iter().map(|r| num(r.2)).sum();

@@ -44,14 +44,15 @@ const CLIENT_CONFLICT: &str = " ON CONFLICT (client_id) DO UPDATE SET created_at
 
 const PAYMENT_INSERT: &str = "INSERT INTO analytics_payments (payment_id, client_id, order_id, paid_at, kind, item, \
        tariff_id, category_id, period_days, provider, method, channel, stars, amount_minor, refunded_minor, \
-       promo_minor, promo_code, discount_minor, addon_minor) \
+       promo_minor, promo_code, discount_minor, addon_minor, imported) \
      SELECT p.id, p.client_id, p.order_id, p.paid_at, o.kind, \
        CASE WHEN o.kind = 'module' THEN COALESCE(o.intent ->> 'module', '') || ':' || COALESCE(o.intent ->> 'kind', '') ELSE '' END, \
        COALESCE(CASE WHEN jsonb_typeof(o.snapshot -> 'tariff_id') = 'number' THEN (o.snapshot ->> 'tariff_id')::bigint END, ln.tariff_id), \
        COALESCE(CASE WHEN jsonb_typeof(o.snapshot -> 'category_id') = 'number' THEN (o.snapshot ->> 'category_id')::bigint END, t.category_id), \
        COALESCE(CASE WHEN jsonb_typeof(o.snapshot -> 'days') = 'number' THEN (o.snapshot ->> 'days')::int END, ln.days), \
        p.provider, COALESCE(p.pay_method, ''), COALESCE(o.channel, ''), p.currency = 'XTR', \
-       p.amount_minor, p.refunded_minor, COALESCE(ln.promo, 0), ln.code, COALESCE(ln.other, 0), COALESCE(ln.addon, 0) \
+       p.amount_minor, p.refunded_minor, COALESCE(ln.promo, 0), ln.code, COALESCE(ln.other, 0), COALESCE(ln.addon, 0), \
+       COALESCE(p.provider_payload ? 'imported', false) \
      FROM payments p \
      JOIN orders o ON o.id = p.order_id \
      LEFT JOIN LATERAL ( \
@@ -86,7 +87,7 @@ const ATTEMPT_INSERT: &str = "INSERT INTO analytics_attempts (payment_id, client
        CASE WHEN p.status = 'failed' THEN left(NULLIF(btrim(p.failure_reason), ''), 120) END \
      FROM payments p \
      LEFT JOIN orders o ON o.id = p.order_id \
-     WHERE p.provider NOT IN ('balance', 'manual')";
+     WHERE p.provider NOT IN ('balance', 'manual') AND NOT COALESCE(p.provider_payload ? 'imported', false)";
 
 const TRIALS: &str = "UPDATE analytics_clients ac SET trial_at = t.first \
      FROM (SELECT o.client_id, min(o.paid_at) AS first FROM orders o \

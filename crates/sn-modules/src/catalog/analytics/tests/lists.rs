@@ -199,7 +199,7 @@ async fn списки_за_цифрами_совпадают_с_цифрами()
     .unwrap();
     assert_eq!(renewals.total, 1);
     assert_eq!(renewals.items[0].client_id, s.b);
-    assert_eq!(renewals.items[0].amount, Some(99_000));
+    assert_eq!(renewals.items[0].amount, Some(89_000));
     assert!(renewals.items[0].what.starts_with("Продления"));
     let all = page(&ctx, &owner(), &march("revenue", None), now())
         .await

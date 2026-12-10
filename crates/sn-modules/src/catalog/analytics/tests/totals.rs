@@ -352,7 +352,7 @@ async fn итог_по_тарифам_считает_среднюю_цену_и�
     let r = ctx_report(&db.store, "tariffs", month(3, Compare::None)).await;
     assert_eq!(
         table_total(&r, "sales"),
-        Some(vec![Some(3.0), Some(154_000.0), Some(51_333.0)])
+        Some(vec![Some(3.0), Some(144_000.0), Some(48_000.0)])
     );
     assert_eq!(table_total(&r, "gifts_sold"), None);
     assert_eq!(table_total(&r, "prizes"), Some(vec![Some(0.0), None]));
