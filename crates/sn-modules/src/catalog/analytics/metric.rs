@@ -259,6 +259,34 @@ pub enum Detail {
         columns: usize,
         rows: Vec<CohortRow>,
     },
+    Days(Box<Days>),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DayColumn {
+    pub title: &'static str,
+    pub unit: Unit,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub list: Option<ListRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DayRow {
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+    pub live: bool,
+    pub cells: Vec<Option<f64>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Days {
+    pub columns: Vec<DayColumn>,
+    pub rows: Vec<DayRow>,
+    pub total: Vec<Option<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub average: Option<Vec<Option<f64>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 impl Detail {
@@ -504,6 +532,11 @@ impl TabReport {
                     clear(list);
                     for bar in bars {
                         clear(&mut bar.list);
+                    }
+                }
+                Detail::Days(days) => {
+                    for column in &mut days.columns {
+                        clear(&mut column.list);
                     }
                 }
                 Detail::None | Detail::Cohorts { .. } => {}

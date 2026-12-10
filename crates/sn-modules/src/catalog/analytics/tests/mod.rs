@@ -1,6 +1,7 @@
 mod ads;
 mod campaigns;
 mod clients;
+mod daily;
 mod days;
 mod infra;
 mod lists;
@@ -301,7 +302,10 @@ async fn ctx_report_full(
         let mut conn = store.conn().await.unwrap();
         labels::names(&mut conn).await.unwrap()
     };
-    let r = range(&query, msk(), now()).unwrap();
+    let mut r = range(&query, msk(), now()).unwrap();
+    if tab == super::DAYS_TAB {
+        r = super::days::rows_range(r, query.step);
+    }
     let c = Ctx {
         store,
         range: r,
@@ -312,6 +316,7 @@ async fn ctx_report_full(
     };
     let groups = match tab {
         "money" => super::money::build(&c).await.unwrap(),
+        "days" => super::days::build(&c).await.unwrap(),
         "clients" => super::clients::build(&c).await.unwrap(),
         "retention" => super::retention::build(&c).await.unwrap(),
         "payments" => super::payments::build(&c).await.unwrap(),

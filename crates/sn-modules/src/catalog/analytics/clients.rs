@@ -4,7 +4,7 @@ use super::metric::{
 };
 use super::query::{CLIENT_DIMS, SUBSCRIPTION_DIMS, Sql, grid, rows};
 use super::snapshots;
-use super::tab::{Ctx, Window, both, prev_points, prev_total};
+use super::tab::{Ctx, Series, Window, both, prev_points, prev_total};
 use chrono::{DateTime, Duration, Utc};
 use sn_store::StoreResult;
 
@@ -317,6 +317,33 @@ fn bars(values: &[(&str, f64)], _set: &str, _c: &Ctx<'_>) -> Vec<Bar> {
         .collect()
 }
 
+pub async fn registrations(c: &Ctx<'_>) -> StoreResult<(Series, Option<Series>)> {
+    both(
+        c,
+        "analytics_clients ac",
+        "ac.created_at",
+        |sql| format!("NOT ac.deleted AND {}", c.filters.source_cond(sql, "ac")),
+        &["count(*)"],
+    )
+    .await
+}
+
+pub async fn trial_starts(c: &Ctx<'_>) -> StoreResult<(Series, Option<Series>)> {
+    both(
+        c,
+        "orders o",
+        "o.paid_at",
+        |sql| {
+            format!(
+                "o.kind = 'trial' AND o.status IN ('paid', 'fulfilled', 'review') AND {}",
+                c.filters.client(sql, "o.client_id")
+            )
+        },
+        &["count(*)"],
+    )
+    .await
+}
+
 pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
     let now_w = c.now();
     let prev_w = c.before();
@@ -342,23 +369,8 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
         subs,
         wal,
     ) = tokio::try_join!(
-        both(
-            c,
-            "analytics_clients ac",
-            "ac.created_at",
-            |sql| format!("NOT ac.deleted AND {}", c.filters.source_cond(sql, "ac")),
-            &["count(*)"]
-        ),
-        both(
-            c,
-            "orders o",
-            "o.paid_at",
-            |sql| format!(
-                "o.kind = 'trial' AND o.status IN ('paid', 'fulfilled', 'review') AND {}",
-                c.filters.client(sql, "o.client_id")
-            ),
-            &["count(*)"]
-        ),
+        registrations(c),
+        trial_starts(c),
         reg_groups(c, &now_w),
         groups_prev,
         trials(c, c.range.start(), c.range.end()),
@@ -380,7 +392,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
     .await?;
     let client_note = c.filters.ignored(&CLIENT_DIMS);
     let sub_note = c.filters.ignored(&SUBSCRIPTION_DIMS);
-    let registrations = Metric::new(
+    let registrations_metric = Metric::new(
         "registrations",
         "Регистрации",
         Unit::Count,
@@ -777,7 +789,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
             list: None,
         });
     Ok(vec![
-        Group::new(None, vec![registrations]),
+        Group::new(None, vec![registrations_metric]),
         Group::new(Some("Пробные"), vec![trials_metric, bought, wait]),
         Group::new(
             Some("Подписки сейчас"),

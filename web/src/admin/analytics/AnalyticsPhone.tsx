@@ -3,25 +3,42 @@ import { useSearchParams } from 'react-router';
 import { Icon } from '../../lib/icons';
 import { NoAccess } from '../promo/Promo';
 import { PhoneHeader } from '../phone';
-import { Chips, CompareSelect, CustomDates, FilterFields, NO_ACCESS, Off, PREPARING, PeriodSelect, SOURCES_TAB, comparison, rowChange, useSourcesFile, type Page } from './Analytics';
+import { Chips, CompareSelect, CustomDates, FilterFields, NO_ACCESS, Off, PREPARING, PeriodSelect, comparison, rowChange, useExcel, type Excel, type Page } from './Analytics';
 import { downloadRows, metricRows } from './csv';
 import { MetricDetail } from './detail';
 import { ListDrawer } from './ListDrawer';
-import { format, metricList, periodText, TABS, usesFilters } from './model';
+import { DAYS_TAB, daysOf, format, metricList, periodText, TABS, usesFilters } from './model';
+import { DaysTable } from './DaysTable';
 import '../home/phone.css';
 import './analytics.css';
+
+function ExcelButton({ excel }: { excel: Excel }) {
+  return (
+    <>
+      <button type="button" className="axp-open" disabled={excel.busy} onClick={() => void excel.run()}>
+        {excel.busy ? 'Готовим файл…' : excel.label}
+      </button>
+      {excel.error ? (
+        <p className="anp-note ax-menu-error" role="alert">
+          {excel.error}
+        </p>
+      ) : null}
+    </>
+  );
+}
 
 export function AnalyticsPhone({ page }: { page: Page }) {
   const { tab, setTab, tabs, data, metric, select } = page;
   const [params] = useSearchParams();
   const [detail, setDetail] = useState(params.has('metric'));
   const [filters, setFilters] = useState(false);
-  const file = useSourcesFile(page);
+  const excel = useExcel(page);
   const report = data.report;
+  const days = report ? daysOf(report) : null;
   if (!data.allowed) {
     return <NoAccess title="Аналитика" text={NO_ACCESS} />;
   }
-  if (detail && metric && report) {
+  if (detail && metric && report && !days) {
     const sentence = comparison(metric, report);
     const list = metricList(metric);
     const big = <strong className="axp-big num">{format(metric.value, metric.unit, report.currency)}</strong>;
@@ -58,16 +75,7 @@ export function AnalyticsPhone({ page }: { page: Page }) {
         </section>
         <div className={data.loading ? 'anp-body busy' : 'anp-body'}>
           <MetricDetail metric={metric} report={report} q={page.q} setQ={page.setQ} onList={(ref, title) => page.open({ ref, title })} compact />
-          {tab === SOURCES_TAB ? (
-            <button type="button" className="axp-open" disabled={file.busy} onClick={() => void file.run()}>
-              {file.busy ? 'Готовим файл…' : 'Короткий отчёт по меткам в Excel'}
-            </button>
-          ) : null}
-          {file.error ? (
-            <p className="anp-note ax-menu-error" role="alert">
-              {file.error}
-            </p>
-          ) : null}
+          {excel ? <ExcelButton excel={excel} /> : null}
         </div>
         <ListDrawer opened={page.opened} q={page.q} currency={report.currency} onClose={() => page.open(null)} phone />
       </div>
@@ -82,7 +90,7 @@ export function AnalyticsPhone({ page }: { page: Page }) {
         <>
           <div className="axp-tools">
             <PeriodSelect page={page} phone />
-            <CompareSelect page={page} phone />
+            {tab === DAYS_TAB ? null : <CompareSelect page={page} phone />}
             {usesFilters(tab) ? (
               <button type="button" className="axp-filter" aria-label="Фильтры" aria-expanded={filters} onClick={() => setFilters(true)}>
                 <Icon name="sliders" size={18} stroke={2} />
@@ -113,6 +121,17 @@ export function AnalyticsPhone({ page }: { page: Page }) {
           ) : null}
           {report?.preparing ? (
             <p className="anp-note">{PREPARING}</p>
+          ) : report && days ? (
+            <>
+              <DaysTable days={days} report={report} setQ={page.setQ} onList={(ref, title) => page.open({ ref, title })} busy={data.loading} phone />
+              {metric ? (
+                <button type="button" className="axp-open" onClick={() => downloadRows(`По дням ${report.range.from} ${report.range.to}`, metricRows(metric, report))}>
+                  Таблица в CSV
+                </button>
+              ) : null}
+              {excel ? <ExcelButton excel={excel} /> : null}
+              <ListDrawer opened={page.opened} q={page.q} currency={report.currency} onClose={() => page.open(null)} phone />
+            </>
           ) : report ? (
             <div className={data.loading ? 'anp-body busy' : 'anp-body'}>
               {report.groups.map((g, gi) => (

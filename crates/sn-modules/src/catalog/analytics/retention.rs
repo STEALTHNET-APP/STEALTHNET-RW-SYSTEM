@@ -4,7 +4,7 @@ use super::metric::{
 };
 use super::query::{SUBSCRIPTION_DIMS, Sql, grid, local_day, midnight, rows};
 use super::spans::{GRACE_DAYS, MONTH_DAYS};
-use super::tab::{Ctx, both, prev_points, prev_total};
+use super::tab::{Ctx, Series, both, prev_points, prev_total};
 use chrono::{DateTime, Datelike, Duration, Months, NaiveDate, Utc};
 use sn_store::StoreResult;
 
@@ -270,6 +270,40 @@ async fn paying_at(c: &Ctx<'_>, at: DateTime<Utc>) -> StoreResult<f64> {
         .map_or(0.0, |r| r.1[0]))
 }
 
+pub async fn churned(c: &Ctx<'_>) -> StoreResult<(Series, Option<Series>)> {
+    let upper = c.range.now - Duration::days(GRACE_DAYS);
+    both(
+        c,
+        "analytics_islands i",
+        "i.ends_at",
+        |sql| {
+            let u = sql.time(upper);
+            format!(
+                "i.ends_at < {u} AND {}",
+                c.filters.client(sql, "i.client_id")
+            )
+        },
+        &["count(DISTINCT i.client_id)"],
+    )
+    .await
+}
+
+pub async fn renewed(c: &Ctx<'_>) -> StoreResult<(Series, Option<Series>)> {
+    both(
+        c,
+        "analytics_spans sp",
+        "sp.paid_at",
+        |sql| {
+            format!(
+                "sp.kind = 'renewal' AND sp.continues AND sp.gap_seconds IS NOT NULL AND {}",
+                c.filters.spans(sql, "sp")
+            )
+        },
+        &["count(*)"],
+    )
+    .await
+}
+
 fn autorenew_label(code: &str) -> &'static str {
     match code {
         "charged" => "Прошли",
@@ -282,15 +316,6 @@ fn autorenew_label(code: &str) -> &'static str {
 }
 
 pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
-    let grace = Duration::days(GRACE_DAYS);
-    let churn_upper = c.range.now - grace;
-    let churn_cond = |sql: &mut Sql| {
-        let u = sql.time(churn_upper);
-        format!(
-            "i.ends_at < {u} AND {}",
-            c.filters.client(sql, "i.client_id")
-        )
-    };
     let back_cond =
         |sql: &mut Sql| format!("i.seq > 1 AND {}", c.filters.client(sql, "i.client_id"));
     let renew_prev = async {
@@ -305,13 +330,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
         renew_prev,
         autorenew(c),
         expiring(c),
-        both(
-            c,
-            "analytics_islands i",
-            "i.ends_at",
-            churn_cond,
-            &["count(DISTINCT i.client_id)"]
-        ),
+        churned(c),
         both(
             c,
             "analytics_islands i",

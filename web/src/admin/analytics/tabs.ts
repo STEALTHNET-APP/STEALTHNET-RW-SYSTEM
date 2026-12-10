@@ -2,6 +2,7 @@ import type { Permission } from '../../lib/types';
 
 export const TABS: Array<[string, string]> = [
   ['money', 'Деньги'],
+  ['days', 'По дням'],
   ['clients', 'Клиенты'],
   ['retention', 'Удержание'],
   ['payments', 'Платёжки'],
@@ -12,6 +13,7 @@ export const TABS: Array<[string, string]> = [
   ['support', 'Поддержка'],
 ];
 
+export const DAYS_TAB = 'days';
 export const INFRA_TAB = 'infra';
 
 export function tabNeed(tab: string): Permission {

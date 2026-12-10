@@ -7,7 +7,7 @@ import { localToday, periodText, presetDates, rollingPreset, type Preset } from 
 import { tabNeed, usesFilters } from './tabs';
 
 export { axisLabel, dayText, localToday, monthTitle, periodText, PRESETS, presetDates, presetFromParam, type Preset } from './period';
-export { INFRA_TAB, openTabs, startTab, TABS, tabNeed, usesFilters } from './tabs';
+export { DAYS_TAB, INFRA_TAB, openTabs, startTab, TABS, tabNeed, usesFilters } from './tabs';
 
 export type Unit = 'money' | 'stars' | 'count' | 'percent' | 'seconds' | 'bytes' | 'days';
 export type Step = 'day' | 'week' | 'month';
@@ -22,12 +22,17 @@ export type Row = { label: string; sub?: string; cells: Array<number | null>; li
 export type Bar = { label: string; value: number; list?: ListRef };
 export type CohortRow = { month: string; size: number; kept: Array<number | null>; money: Array<number | null> };
 
+export type DayColumn = { title: string; unit: Unit; list?: ListRef };
+export type DayRow = { from: string; to: string; live: boolean; cells: Array<number | null> };
+export type Days = { columns: DayColumn[]; rows: DayRow[]; total: Array<number | null>; average?: Array<number | null>; note?: string };
+
 export type Detail =
   | { type: 'none' }
   | { type: 'series'; points: Point[]; prev: Point[]; breakdowns: Breakdown[]; list?: ListRef }
   | { type: 'table'; columns: Column[]; rows: Row[]; total?: Row; note?: string }
   | { type: 'bars'; bars: Bar[]; note?: string; list?: ListRef }
-  | { type: 'cohorts'; columns: number; rows: CohortRow[] };
+  | { type: 'cohorts'; columns: number; rows: CohortRow[] }
+  | ({ type: 'days' } & Days);
 
 export type Metric = {
   key: string;
@@ -355,4 +360,9 @@ export function amountText(item: ListItem, currency: Currency): string {
     return '';
   }
   return item.stars ? stars(item.amount) : money({ minor: item.amount, currency });
+}
+
+export function daysOf(report: TabReport): Days | null {
+  const detail = report.groups[0]?.metrics[0]?.detail;
+  return detail?.type === 'days' ? detail : null;
 }

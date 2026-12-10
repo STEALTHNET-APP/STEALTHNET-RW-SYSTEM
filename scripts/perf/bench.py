@@ -185,9 +185,9 @@ def admin_scenarios(s, months_ago):
     yield "Главная", "обращения ждут", "GET", "/api/admin/support/tickets?filter=waiting&limit=3", None
     today = time.strftime("%Y-%m-%d", time.gmtime())
     year_ago = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 365 * 86400))
-    for tab in ["money", "clients", "retention", "payments", "sources", "tariffs", "economy", "support"]:
+    for tab in ["money", "days", "clients", "retention", "payments", "sources", "tariffs", "economy", "support"]:
         yield "Аналитика", f"вкладка {tab}, 30 дней", "GET", f"/api/admin/m/analytics/tab/{tab}", None
-    for tab in ["money", "clients", "sources"]:
+    for tab in ["money", "days", "clients", "payments", "economy", "sources"]:
         yield "Аналитика", f"вкладка {tab}, год", "GET", f"/api/admin/m/analytics/tab/{tab}?from={year_ago}&to={today}", None
     yield "Аналитика", "фильтры", "GET", "/api/admin/m/analytics/options", None
     yield "UTM", "отчёт по источникам", "GET", "/api/admin/m/utm/report", None

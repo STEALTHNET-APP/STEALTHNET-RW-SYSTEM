@@ -7,12 +7,15 @@ import { NoAccess } from '../promo/Promo';
 import { useSession } from '../session';
 import { AnalyticsPhone } from './AnalyticsPhone';
 import { downloadRows, metricRows, saveFile, tabRows } from './csv';
+import { DaysTable } from './DaysTable';
 import { MetricDetail } from './detail';
 import { ListDrawer, type Opened } from './ListDrawer';
 import { Picker } from './Picker';
 import {
   change,
   compareText,
+  DAYS_TAB,
+  daysOf,
   FILTERS,
   filterLabel,
   format,
@@ -212,11 +215,20 @@ function FiltersButton({ page }: { page: Page }) {
   );
 }
 
-export const SOURCES_TAB = 'sources';
+export type Excel = { label: string; busy: boolean; error: string | null; run: () => Promise<boolean> };
 
-export function useSourcesFile(page: Page): { busy: boolean; error: string | null; run: () => Promise<boolean> } {
+const EXCEL: Record<string, { title: string; label: string }> = {
+  sources: { title: 'Источники', label: 'Короткий отчёт по меткам в Excel' },
+  [DAYS_TAB]: { title: 'По дням', label: 'Таблица в Excel' },
+};
+
+export function useExcel(page: Page): Excel | null {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const kind = EXCEL[page.tab];
+  if (!kind) {
+    return null;
+  }
   const run = async () => {
     const range = page.data.report?.range;
     if (busy || !range) {
@@ -225,7 +237,7 @@ export function useSourcesFile(page: Page): { busy: boolean; error: string | nul
     setBusy(true);
     setError(null);
     try {
-      saveFile(`Источники ${range.from} ${range.to}`, 'xlsx', await fetchBlob(`/api/admin/m/analytics/sources.xlsx?${queryString(page.q)}`));
+      saveFile(`${kind.title} ${range.from} ${range.to}`, 'xlsx', await fetchBlob(`/api/admin/m/analytics/${page.tab}.xlsx?${queryString(page.q)}`));
       return true;
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Не получилось скачать файл, попробуйте ещё раз');
@@ -234,12 +246,12 @@ export function useSourcesFile(page: Page): { busy: boolean; error: string | nul
       setBusy(false);
     }
   };
-  return { busy, error, run };
+  return { label: kind.label, busy, error, run };
 }
 
 function CsvButton({ page }: { page: Page }) {
   const [open, setOpen] = useState(false);
-  const file = useSourcesFile(page);
+  const excel = useExcel(page);
   const box = useOutside(open, () => setOpen(false));
   const report = page.data.report;
   const metric = page.metric;
@@ -251,26 +263,28 @@ function CsvButton({ page }: { page: Page }) {
     <div className="an-csv" ref={box}>
       <button type="button" className="b40 hov an-csv-btn" aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen(!open)}>
         <Icon name="arrow-down" size={17} stroke={2.1} />
-        CSV
+        {page.tab === DAYS_TAB ? 'Скачать' : 'CSV'}
       </button>
       {open ? (
         <div className="an-csv-menu" role="menu">
           {metric ? (
             <button type="button" role="menuitem" className="hov" onClick={() => { downloadRows(`${metric.title} ${report.range.from} ${report.range.to}`, metricRows(metric, report)); setOpen(false); }}>
-              {`«${metric.title}» подробно`}
+              {page.tab === DAYS_TAB ? 'Таблица в CSV' : `«${metric.title}» подробно`}
             </button>
           ) : null}
-          <button type="button" role="menuitem" className="hov" onClick={() => { downloadRows(`${label} ${report.range.from} ${report.range.to}`, tabRows(report)); setOpen(false); }}>
-            {`Все показатели вкладки «${label}»`}
-          </button>
-          {page.tab === SOURCES_TAB ? (
-            <button type="button" role="menuitem" className="hov" disabled={file.busy} onClick={() => void file.run().then((done) => done && setOpen(false))}>
-              {file.busy ? 'Готовим файл…' : 'Короткий отчёт по меткам в Excel'}
+          {page.tab === DAYS_TAB ? null : (
+            <button type="button" role="menuitem" className="hov" onClick={() => { downloadRows(`${label} ${report.range.from} ${report.range.to}`, tabRows(report)); setOpen(false); }}>
+              {`Все показатели вкладки «${label}»`}
+            </button>
+          )}
+          {excel ? (
+            <button type="button" role="menuitem" className="hov" disabled={excel.busy} onClick={() => void excel.run().then((done) => done && setOpen(false))}>
+              {excel.busy ? 'Готовим файл…' : excel.label}
             </button>
           ) : null}
-          {file.error ? (
+          {excel?.error ? (
             <p className="ax-menu-error" role="alert">
-              {file.error}
+              {excel.error}
             </p>
           ) : null}
         </div>
@@ -344,6 +358,7 @@ export function rowChange(m: Metric): string | null {
 function AnalyticsDesk({ page }: { page: Page }) {
   const { tab, setTab, tabs, data, metric, select } = page;
   const report = data.report;
+  const days = report ? daysOf(report) : null;
   if (!data.allowed) {
     return <NoAccess title="Аналитика" text={NO_ACCESS} />;
   }
@@ -354,7 +369,7 @@ function AnalyticsDesk({ page }: { page: Page }) {
         {data.off ? null : (
           <div className="an-tools">
             <PeriodSelect page={page} />
-            <CompareSelect page={page} />
+            {tab === DAYS_TAB ? null : <CompareSelect page={page} />}
             {usesFilters(tab) ? <FiltersButton page={page} /> : null}
             <CsvButton page={page} />
           </div>
@@ -390,6 +405,8 @@ function AnalyticsDesk({ page }: { page: Page }) {
             <section className="card card-pad">
               <p className="muted">{PREPARING}</p>
             </section>
+          ) : report && days ? (
+            <DaysTable days={days} report={report} setQ={page.setQ} onList={(ref, title) => page.open({ ref, title })} busy={data.loading} />
           ) : report ? (
             <section className={data.loading ? 'card ax-pane busy' : 'card ax-pane'} aria-busy={data.loading}>
               <div className="ax-list" role="list">

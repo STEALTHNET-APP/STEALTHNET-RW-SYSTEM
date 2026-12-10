@@ -1,6 +1,7 @@
 import type { Currency } from '../../lib/types';
 import { csvCell } from './csvCell';
 import { breakdownRows, tableRows, type Cell } from './csvTable';
+import { daysRows } from './days';
 import { breakdownLines, tableLines } from './lines';
 import { format, shareOf, type Metric, type TabReport } from './model';
 
@@ -37,6 +38,9 @@ export function downloadRows(title: string, rows: Cell[][]): void {
 export function metricRows(metric: Metric, report: TabReport): Cell[][] {
   const c = report.currency;
   const d = metric.detail;
+  if (d.type === 'days') {
+    return daysRows(d, report.range.step, (v, unit) => (unit === 'count' && v !== null && !Number.isInteger(v) ? String(v).replace('.', ',') : plain(v, unit, c)));
+  }
   const out: Cell[][] = [[metric.title, plain(metric.value, metric.unit, c), metric.note ?? '']];
   switch (d.type) {
     case 'series':

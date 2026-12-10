@@ -5,6 +5,7 @@ use sqlx::postgres::PgArguments;
 use sqlx::query::QueryAs;
 
 pub const MAX_POINTS: usize = 120;
+pub const MAX_ROWS: usize = 400;
 pub const MAX_DAYS: i64 = 3_700;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,9 +98,24 @@ pub fn fit_step(dates: Dates, wanted: Option<Step>) -> Step {
     } else {
         Step::Month
     };
-    let mut step = wanted.unwrap_or(auto);
+    coarsen(dates, wanted.unwrap_or(auto), MAX_POINTS)
+}
+
+pub fn fit_rows(dates: Dates, wanted: Option<Step>) -> Step {
+    let auto = if dates.days() <= 93 {
+        Step::Day
+    } else if dates.days() <= 190 {
+        Step::Week
+    } else {
+        Step::Month
+    };
+    coarsen(dates, wanted.unwrap_or(auto), MAX_ROWS)
+}
+
+fn coarsen(dates: Dates, wanted: Step, limit: usize) -> Step {
+    let mut step = wanted;
     loop {
-        if starts(dates, step).len() <= MAX_POINTS || step == Step::Month {
+        if starts(dates, step).len() <= limit || step == Step::Month {
             return step;
         }
         step = match step {

@@ -1,6 +1,7 @@
 pub mod ads;
 pub mod campaigns;
 pub mod clients;
+pub mod days;
 pub mod economy;
 pub mod facts;
 pub mod infra;
@@ -58,8 +59,9 @@ const PREPARING: &str = "Аналитика ещё считается в пер�
 
 static BUILDING: AtomicBool = AtomicBool::new(false);
 
-pub const TABS: [&str; 9] = [
+pub const TABS: [&str; 10] = [
     "money",
+    "days",
     "clients",
     "retention",
     "payments",
@@ -70,6 +72,7 @@ pub const TABS: [&str; 9] = [
     "support",
 ];
 
+pub const DAYS_TAB: &str = "days";
 pub const INFRA_TAB: &str = "infra";
 
 pub fn tab_permission(tab: &str) -> Permission {
@@ -217,7 +220,10 @@ pub async fn report(
         let is_ready = ready(&mut conn, currency).await?;
         (currency, offset, names, is_ready)
     };
-    let range = range(query, offset, now)?;
+    let mut range = range(query, offset, now)?;
+    if tab == DAYS_TAB {
+        range = days::rows_range(range, query.step);
+    }
     let infra = tab == INFRA_TAB;
     if !is_ready && !infra {
         build_in_background(ctx.store.clone(), currency);
@@ -247,6 +253,7 @@ pub async fn report(
     };
     let groups = match tab {
         "money" => money::build(&c).await?,
+        DAYS_TAB => days::build(&c).await?,
         "clients" => clients::build(&c).await?,
         "retention" => retention::build(&c).await?,
         "payments" => payments::build(&c).await?,
@@ -348,16 +355,15 @@ async fn campaigns_route(
     else {
         return Err(WebError::rejected("analytics.preparing", PREPARING));
     };
-    let body = campaigns::workbook(&found).map_err(|err| {
-        tracing::error!(error = %err, "аналитика: файл Excel не собрался");
-        WebError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "analytics.file",
-            "Не получилось собрать файл",
-        )
-    })?;
-    let name = format!("sources-{}-{}.xlsx", range.dates.from, range.dates.to);
-    Ok((
+    let body = campaigns::workbook(&found).map_err(broken_file)?;
+    Ok(excel(
+        body,
+        &format!("sources-{}-{}.xlsx", range.dates.from, range.dates.to),
+    ))
+}
+
+fn excel(body: Vec<u8>, name: &str) -> Response {
+    (
         [
             (header::CONTENT_TYPE, xlsx::CONTENT_TYPE.to_string()),
             (
@@ -368,7 +374,34 @@ async fn campaigns_route(
         ],
         body,
     )
-        .into_response())
+        .into_response()
+}
+
+fn broken_file(err: std::io::Error) -> WebError {
+    tracing::error!(error = %err, "аналитика: файл Excel не собрался");
+    WebError::new(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "analytics.file",
+        "Не получилось собрать файл",
+    )
+}
+
+async fn days_route(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Query(query): Query<TabQuery>,
+) -> Result<Response, WebError> {
+    admin.require(tab_permission(DAYS_TAB))?;
+    let now = db_now(&ctx).await?;
+    let found = report(&ctx, DAYS_TAB, &query, now).await?;
+    if found.preparing {
+        return Err(WebError::rejected("analytics.preparing", PREPARING));
+    }
+    let body = days::workbook(&found).map_err(broken_file)?;
+    Ok(excel(
+        body,
+        &format!("days-{}-{}.xlsx", found.range.from, found.range.to),
+    ))
 }
 
 pub struct AnalyticsModule;
@@ -386,6 +419,7 @@ impl Module for AnalyticsModule {
                 .route("/list", get(list_route))
                 .route("/options", get(options_route))
                 .route("/sources.xlsx", get(campaigns_route))
+                .route("/days.xlsx", get(days_route))
                 .with_state(ctx),
         )
     }
