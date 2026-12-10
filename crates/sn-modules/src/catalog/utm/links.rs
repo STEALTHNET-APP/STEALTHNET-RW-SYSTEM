@@ -1,3 +1,4 @@
+use super::spend::Spent;
 use crate::catalog::analytics::query::{Filters, bound_after, local_day, midnight};
 use crate::catalog::analytics::sources::{SourceStat, stats};
 use crate::catalog::analytics::{self, offset};
@@ -103,6 +104,14 @@ pub struct LinkRow {
     pub stats: SourceStat,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub launch: Option<SourceStat>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spent: Option<Spent>,
+}
+
+impl LinkRow {
+    fn costs(&self) -> bool {
+        self.link.budget.is_some() || self.spent.is_some()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -360,10 +369,14 @@ pub async fn page_for(
                     ..SourceStat::default()
                 },
                 launch: None,
+                spent: None,
                 link,
             }
         })
         .collect();
+    if with_budget {
+        super::spend::attach(&ctx.store, &mut rows, currency).await?;
+    }
     if !ready {
         analytics::build_in_background(ctx.store.clone(), currency);
         let (links, archived) = split(rows);
@@ -394,7 +407,7 @@ pub async fn page_for(
     if only.is_some() {
         stray.clear();
     }
-    if rows.iter().any(|r| r.link.budget.is_some()) {
+    if rows.iter().any(LinkRow::costs) {
         let launch = if all {
             rows.clone()
         } else {
@@ -411,7 +424,7 @@ pub async fn page_for(
             whole
         };
         for (row, whole) in rows.iter_mut().zip(launch) {
-            if row.link.budget.is_some() {
+            if row.costs() {
                 row.launch = Some(whole.stats);
             }
         }
@@ -456,7 +469,7 @@ pub async fn links_route(
             if let Some(links) = value.get_mut(key).and_then(|l| l.as_array_mut()) {
                 for link in links {
                     drop_fields(link.get_mut("stats"), &MONEY_FIELDS);
-                    drop_fields(Some(link), &["launch"]);
+                    drop_fields(Some(link), &["launch", "spent"]);
                     drop_fields(link.get_mut("link"), &["budget"]);
                 }
             }

@@ -13,11 +13,11 @@ export type Unit = 'money' | 'stars' | 'count' | 'percent' | 'seconds' | 'bytes'
 export type Step = 'day' | 'week' | 'month';
 export type Compare = 'prev' | 'year' | 'none';
 
-export type ListRef = { kind: 'payments' | 'clients'; set: string; slice?: string; from?: string; to?: string; title?: string };
+export type ListRef = { kind: 'payments' | 'clients'; set: string; slice?: string; from?: string; to?: string; title?: string; client?: number };
 export type Point = { at: string; value: number };
 export type BRow = { key: string; label: string; value: number; count?: number; prev?: number; list?: ListRef };
 export type Breakdown = { key: string; title: string; rows: BRow[]; total?: { value: number; count?: number; prev?: number } };
-export type Column = { title: string; unit: Unit; share_of?: number };
+export type Column = { title: string; unit: Unit; share_of?: number; list?: string };
 export type Row = { label: string; sub?: string; cells: Array<number | null>; list?: ListRef; children?: Row[] };
 export type Bar = { label: string; value: number; list?: ListRef };
 export type CohortRow = { month: string; size: number; kept: Array<number | null>; money: Array<number | null> };
@@ -110,10 +110,6 @@ export function shareOf(cells: Array<number | null>, col: Column, i: number): st
     return null;
   }
   return percentText((value / base) * 100);
-}
-
-export function linkColumn(columns: Column[]): number {
-  return columns.find((col) => col.share_of !== undefined)?.share_of ?? 0;
 }
 
 export function percentText(v: number): string {
@@ -326,8 +322,8 @@ export function useOptions(enabled: boolean): Options | null {
   return options;
 }
 
-export function useSelected(report: TabReport | null): [Metric | null, (key: string) => void] {
-  const [key, setKey] = useState<string | null>(null);
+export function useSelected(report: TabReport | null, start: string | null = null): [Metric | null, (key: string) => void] {
+  const [key, setKey] = useState<string | null>(start);
   const metric = useMemo(() => {
     if (!report) {
       return null;
@@ -345,7 +341,7 @@ export function filterLabel(options: Options | null, key: FilterKey, value: stri
 }
 
 export async function loadList(ref: ListRef, q: Query, page: number): Promise<ListPage> {
-  const extra: Record<string, string | undefined> = { set: ref.set, slice: ref.slice, page: String(page) };
+  const extra: Record<string, string | undefined> = { set: ref.set, slice: ref.slice, client: ref.client?.toString(), page: String(page) };
   const base: Query = { ...q, from: ref.from ?? q.from, to: ref.to ?? q.to };
   return api<ListPage>(`/api/admin/m/analytics/list?${queryString(base, extra)}`);
 }

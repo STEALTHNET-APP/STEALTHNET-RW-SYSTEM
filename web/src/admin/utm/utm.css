@@ -491,3 +491,91 @@
   color: var(--ink-2);
 }
 
+
+.ut-plan {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.ut-spends {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ut-spend-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ut-spend {
+  display: grid;
+  grid-template-columns: 130px minmax(90px, max-content) minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 2px 18px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.ut-spend:first-child {
+  border-top: 0;
+}
+
+.ut-spend-day {
+  color: var(--ink-2);
+}
+
+.ut-spend-note {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+
+.ut-spend-acts {
+  display: flex;
+  gap: 16px;
+}
+
+.ut-spend-del {
+  color: var(--muted);
+}
+
+.ut-spend-del:hover {
+  color: var(--bad);
+}
+
+.ut-spends.phone .ut-spend {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.ut-spends.phone .ut-spend-note:empty {
+  display: none;
+}
+
+.ut-spends.phone .ut-spend-note {
+  grid-column: 1 / -1;
+}
+
+.ut-spends.phone .ut-spend-acts {
+  grid-column: 1 / -1;
+  gap: 24px;
+}
+
+.ut-spends.phone .ut-spend-acts .ut-more {
+  min-height: 40px;
+}
+
+.ut-spend-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.ut-spend-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}

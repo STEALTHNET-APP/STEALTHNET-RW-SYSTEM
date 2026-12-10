@@ -6,6 +6,7 @@ use super::nodes::{
 use super::query::{Sql, grid};
 use super::tab::Ctx;
 use crate::catalog::server_finance;
+use crate::catalog::utm::spend;
 use crate::context::{BillingNode, CoreApi, HostingPayment, NodeOnline, NodeTraffic};
 use sn_domain::format::plural_ru;
 use sn_domain::module::ModuleId;
@@ -312,10 +313,22 @@ pub async fn build(c: &Ctx<'_>, core: &dyn CoreApi) -> StoreResult<Vec<Group>> {
     } else {
         None
     };
+    let ads_sum = {
+        let mut conn = c.store.conn().await?;
+        num(spend::total(
+            &mut conn,
+            c.range.dates.from,
+            c.range.dates.to,
+            c.range.offset,
+            c.currency,
+        )
+        .await?)
+    };
     let other_sum = other.as_ref().map_or(0.0, |o| num(o.spent.minor));
     let margin = net
         - hosting_sum.unwrap_or(0.0)
         - other_sum
+        - ads_sum
         - referral
         - prizes
         - bonuses
@@ -328,6 +341,9 @@ pub async fn build(c: &Ctx<'_>, core: &dyn CoreApi) -> StoreResult<Vec<Group>> {
     ];
     if other.is_some() {
         margin_rows.push(row("Прочие расходы".into(), None, vec![Some(-other_sum)]));
+    }
+    if ads_sum != 0.0 {
+        margin_rows.push(row("Реклама".into(), None, vec![Some(-ads_sum)]));
     }
     margin_rows.extend([
         row("Начислено рефералам".into(), None, vec![Some(-referral)]),

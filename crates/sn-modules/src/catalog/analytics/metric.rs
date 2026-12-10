@@ -34,6 +34,8 @@ pub struct ListRef {
     pub to: Option<NaiveDate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client: Option<i64>,
 }
 
 impl ListRef {
@@ -45,6 +47,7 @@ impl ListRef {
             from: None,
             to: None,
             title: None,
+            client: None,
         }
     }
 
@@ -56,6 +59,7 @@ impl ListRef {
             from: None,
             to: None,
             title: None,
+            client: None,
         }
     }
 
@@ -67,6 +71,11 @@ impl ListRef {
     pub fn dates(mut self, from: NaiveDate, to: NaiveDate) -> ListRef {
         self.from = Some(from);
         self.to = Some(to);
+        self
+    }
+
+    pub fn client(mut self, client: i64) -> ListRef {
+        self.client = Some(client);
         self
     }
 
@@ -148,6 +157,8 @@ pub struct Column {
     pub unit: Unit,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub share_of: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub list: Option<&'static str>,
 }
 
 impl Column {
@@ -156,11 +167,17 @@ impl Column {
             title: title.into(),
             unit,
             share_of: None,
+            list: None,
         }
     }
 
     pub fn share_of(mut self, column: usize) -> Column {
         self.share_of = Some(column);
+        self
+    }
+
+    pub fn list(mut self, set: &'static str) -> Column {
+        self.list = Some(set);
         self
     }
 }
@@ -428,6 +445,27 @@ impl TabReport {
             .find(|m| m.key == key)
     }
 
+    pub fn hide_people(&mut self) {
+        for metric in self.groups.iter_mut().flat_map(|g| g.metrics.iter_mut()) {
+            let Detail::Table { rows, total, .. } = &mut metric.detail else {
+                continue;
+            };
+            let named = |row: &Row| row.list.as_ref().is_some_and(|list| list.client.is_some());
+            if !rows.iter().any(named) {
+                continue;
+            }
+            let cells = total.take().map_or_else(
+                || {
+                    rows.first()
+                        .map(|row| row.cells.clone())
+                        .unwrap_or_default()
+                },
+                |row| row.cells,
+            );
+            *rows = vec![Row::total(cells)];
+        }
+    }
+
     pub fn hide_lists(&mut self, hidden: impl Fn(&ListRef) -> bool) {
         let clear = |list: &mut Option<ListRef>| {
             if list.as_ref().is_some_and(&hidden) {
@@ -452,7 +490,16 @@ impl TabReport {
                         }
                     }
                 }
-                Detail::Table { rows: items, .. } => rows(items, &clear),
+                Detail::Table {
+                    columns,
+                    rows: items,
+                    ..
+                } => {
+                    for column in columns {
+                        column.list = column.list.filter(|set| !hidden(&ListRef::clients(set)));
+                    }
+                    rows(items, &clear);
+                }
                 Detail::Bars { bars, list, .. } => {
                     clear(list);
                     for bar in bars {

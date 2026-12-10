@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { breakdownRows, tableRows } from './csvTable.ts';
-import { breakdownLines, tableLines } from './lines.ts';
+import { breakdownLines, cellList, tableLines } from './lines.ts';
 
 const text = (value) => (value === null || value === undefined ? '' : String(value));
 const share = (cells, col, i) => (cells[col.share_of] ? `${Math.round((cells[i] / cells[col.share_of]) * 100)}%` : null);
@@ -71,4 +71,21 @@ test('«Из чего сложилось»: итог первой строкой
     ['Первый', '700', 7, '500'],
     ['Второй', '300', 3, ''],
   ]);
+});
+
+test('число открывает свой список: столбец со своим списком, иначе первый столбец с долей', () => {
+  const columns = [
+    { title: 'Расход', unit: 'money' },
+    { title: 'Пришли', unit: 'count' },
+    { title: 'Оплатили', unit: 'count', share_of: 1 },
+    { title: 'Подозрительные', unit: 'count', share_of: 1, list: 'suspicious' },
+  ];
+  const list = { kind: 'clients', set: 'source', slice: 'utm:vk' };
+  const row = { label: 'vk', cells: [1000, 30, 3, 4], list };
+  assert.equal(cellList(row, columns, 0), undefined);
+  assert.equal(cellList(row, columns, 1), list);
+  assert.equal(cellList(row, columns, 2), undefined);
+  assert.deepEqual(cellList(row, columns, 3), { ...list, set: 'suspicious' });
+  assert.equal(cellList({ ...row, cells: [1000, 30, 3, 0] }, columns, 3), undefined);
+  assert.equal(cellList({ ...row, list: undefined }, columns, 3), undefined);
 });

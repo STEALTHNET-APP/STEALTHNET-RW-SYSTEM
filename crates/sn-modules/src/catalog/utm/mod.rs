@@ -1,5 +1,6 @@
 pub mod clicks;
 pub mod links;
+pub mod spend;
 pub mod steps;
 pub mod visit;
 
@@ -276,6 +277,7 @@ impl Module for UtmModule {
                     axum::routing::post(links::restore_route),
                 )
                 .route("/links/{id}/purge", axum::routing::post(links::purge_route))
+                .merge(spend::routes())
                 .with_state(ctx),
         )
     }

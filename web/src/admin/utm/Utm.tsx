@@ -15,7 +15,8 @@ import { ConfirmDialog, parseMinor } from '../client/dialogs';
 import { PhoneHeader } from '../phone';
 import { NoAccess } from '../promo/Promo';
 import { useSession } from '../session';
-import { ageDays, ageText, early, funnel, payback, paybackText, type StepKey } from './funnel';
+import { Spends } from './Spends';
+import { ageDays, ageText, costOf, early, funnel, payback, paybackText, type StepKey } from './funnel';
 import {
   archive,
   dates,
@@ -242,31 +243,26 @@ function Funnel({ s, trials, all, since, ctx, onOpen }: { s: Stat; trials: boole
   );
 }
 
-function BudgetFacts({ row, ctx, onEdit }: { row: LinkRow; ctx: Ctx; onEdit: () => void }) {
-  const budget = row.link.budget;
-  if (!budget) {
-    return (
-      <p className="ut-budget-none">
-        Бюджет не указан.{' '}
-        <button type="button" className="ut-more" onClick={onEdit}>
-          Указать бюджет
-        </button>{' '}
-        — тогда здесь будут цена клиента и окупаемость.
-      </p>
-    );
+function CostFacts({ row, ctx }: { row: LinkRow; ctx: Ctx }) {
+  const cost = costOf(row);
+  if (!cost) {
+    return <p className="ut-say">Расходы не указаны. Добавьте первый — здесь появятся цена клиента и окупаемость.</p>;
   }
   const s = row.launch ?? row.stats;
-  const p = payback(budget.minor, s);
-  const fmt = (minor: number) => money({ minor, currency: budget.currency });
-  const same = budget.currency === ctx.currency;
+  const p = payback(cost.minor, s);
+  const fmt = (minor: number) => money({ minor, currency: cost.currency });
+  const same = cost.currency === ctx.currency;
+  const dated = cost !== row.link.budget;
+  const plan = dated && row.link.budget?.currency === cost.currency ? row.link.budget : undefined;
   const since = sinceOf(s, row.link);
   return (
     <div className="ut-budget">
-      <h3 className="ax-h3">{since ? `Бюджет и окупаемость — с запуска ${dateLong(since)}` : 'Бюджет и окупаемость — с запуска'}</h3>
+      <h3 className="ax-h3">{since ? `Расходы и окупаемость — с запуска ${dateLong(since)}` : 'Расходы и окупаемость — с запуска'}</h3>
       <dl className="ut-facts">
         <div>
-          <dt>Бюджет</dt>
-          <dd className="num">{fmt(p.budget)}</dd>
+          <dt>{dated ? 'Потрачено' : 'Бюджет'}</dt>
+          <dd className="num">{fmt(p.spent)}</dd>
+          {plan ? <span className="ut-plan num">{`из бюджета ${money(plan)}`}</span> : null}
         </div>
         <div>
           <dt>Цена пришедшего</dt>
@@ -284,6 +280,7 @@ function BudgetFacts({ row, ctx, onEdit }: { row: LinkRow; ctx: Ctx; onEdit: () 
         ) : null}
       </dl>
       <p className="ut-say">{same ? paybackText(p, fmt) : 'Бюджет указан в другой валюте, окупаемость не считаем.'}</p>
+      {dated ? null : <p className="ut-say">Расходов по датам нет, поэтому весь бюджет считается потраченным в день создания ссылки.</p>}
     </div>
   );
 }
@@ -388,7 +385,7 @@ function Builder({
           <label className={phone ? 'ut-pf' : 'ut-f'}>
             <span className="ut-flabel">{`Бюджет, ${sign}`}</span>
             <input className="field num" inputMode="decimal" value={draft.budget} placeholder="необязательно" onChange={(e) => setDraft({ ...draft, budget: e.target.value })} />
-            {!phone ? <span className="cap">{badBudget ? 'сумма цифрами, копейки через запятую' : 'сколько потрачено — для окупаемости'}</span> : null}
+            {!phone ? <span className="cap">{badBudget ? 'сумма цифрами, копейки через запятую' : 'сколько планируете потратить; расходы по датам — в карточке ссылки'}</span> : null}
           </label>
         ) : null}
       </div>
@@ -440,6 +437,7 @@ function LinkDetail({
   const [error, setError] = useState<string | null>(null);
   const l = row.link;
   const archived = Boolean(l.archived_at);
+  const spends = ctx.seesMoney && !ctx.scoped;
   const move = (run: (id: number) => Promise<void>, to: boolean) => {
     setBusy(true);
     setError(null);
@@ -494,9 +492,10 @@ function LinkDetail({
         <Funnel s={row.stats} trials={data.page?.trials ?? true} all={all} since={sinceOf(row.stats, l)} ctx={ctx} onOpen={onOpen} />
         {clicks ? <p className="ut-say">{clicks}</p> : null}
       </div>
-      {row.link.budget || (ctx.seesMoney && !ctx.scoped && !archived) ? (
+      {costOf(row) || spends ? (
         <div className="ut-period">
-          <BudgetFacts row={row} ctx={ctx} onEdit={onEdit} />
+          <CostFacts row={row} ctx={ctx} />
+          {spends ? <Spends link={l.id} currency={ctx.currency} phone={ctx.phone} onChanged={data.reload} /> : null}
         </div>
       ) : null}
       <p className="ax-note muted">
@@ -514,7 +513,7 @@ function LinkDetail({
       {asking ? (
         <ConfirmDialog
           title="Удалить ссылку совсем"
-          text="Ссылка пропадёт из панели, вернуть её будет нельзя. Клиенты, которые уже пришли по ней, сохранят метку: их цифры останутся в аналитике, а метка появится в разделе «Не заведены» — её можно будет сохранить снова."
+          text="Ссылка пропадёт из панели вместе с расходами на неё, вернуть её будет нельзя. Клиенты, которые уже пришли по ней, сохранят метку: их цифры останутся в аналитике, а метка появится в разделе «Не заведены» — её можно будет сохранить снова."
           confirm="Удалить совсем"
           onClose={() => setAsking(false)}
           run={async () => {
@@ -563,8 +562,8 @@ function csv(data: Data, currency: Currency) {
   const sums = [...page.links.map((r) => r.stats), ...old.map((r) => r.stats), ...page.stray].some((s) => s.revenue !== undefined);
   const now = Date.now();
   const share = (part: number) => (s: Stat) => (s.registrations ? percentText((part / s.registrations) * 100) : '');
-  const budgetCells = (r: LinkRow | null) => {
-    const b = r?.link.budget;
+  const costCells = (r: LinkRow | null) => {
+    const b = r ? costOf(r) : undefined;
     if (!sums) {
       return [];
     }
@@ -574,7 +573,7 @@ function csv(data: Data, currency: Currency) {
     const p = payback(b.minor, r.launch ?? r.stats);
     const same = b.currency === currency;
     return [
-      amount(p.budget),
+      amount(p.spent),
       p.perArrived === null ? '' : amount(p.perArrived),
       p.perPaid === null ? '' : amount(p.perPaid),
       same ? amount(p.returned) : '',
@@ -597,7 +596,7 @@ function csv(data: Data, currency: Currency) {
       s.paid,
       share(s.paid)(s),
       ...(sums ? [amount(s.revenue ?? 0), amount(s.revenue_all ?? 0)] : []),
-      ...budgetCells(r),
+      ...costCells(r),
       days ?? '',
       early(days) ? 'рано судить' : '',
     ];
@@ -617,7 +616,7 @@ function csv(data: Data, currency: Currency) {
       'Оплатили',
       'Оплатили, доля',
       ...(sums ? [page.all ? 'Выручка с запуска' : 'Выручка за период', 'За всё время'] : []),
-      ...(sums ? ['Бюджет', 'Цена пришедшего', 'Цена оплатившего', 'Вернулось с запуска', 'Окупаемость'] : []),
+      ...(sums ? ['Расход', 'Цена пришедшего', 'Цена оплатившего', 'Вернулось с запуска', 'Окупаемость'] : []),
       'Дней',
       'Оценка',
     ],

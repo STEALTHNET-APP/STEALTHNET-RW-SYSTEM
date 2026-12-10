@@ -35,7 +35,13 @@ export type Link = {
   budget?: Money;
 };
 
-export type LinkRow = { link: Link; param: string; stats: Stat; launch?: Stat };
+export type Spent = { amount: Money; count: number };
+
+export type LinkRow = { link: Link; param: string; stats: Stat; launch?: Stat; spent?: Spent };
+
+export type Spend = { id: number; spent_on: string; amount: Money; note?: string };
+
+export type SpendDraft = { spent_on: string; amount_minor: number; note: string | null };
 
 export type LinksPage = {
   from: string;
@@ -308,6 +314,20 @@ export async function restore(id: number): Promise<void> {
 
 export async function purge(id: number): Promise<void> {
   await api(`/api/admin/m/utm/links/${id}/purge`, { method: 'POST' });
+}
+
+export async function loadSpends(link: number): Promise<Spend[]> {
+  return api<Spend[]>(`/api/admin/m/utm/links/${link}/spends`);
+}
+
+export async function saveSpend(link: number, id: number | null, body: SpendDraft): Promise<Spend> {
+  return id === null
+    ? api<Spend>(`/api/admin/m/utm/links/${link}/spends`, { method: 'POST', body })
+    : api<Spend>(`/api/admin/m/utm/links/${link}/spends/${id}`, { method: 'PUT', body });
+}
+
+export async function removeSpend(link: number, id: number): Promise<void> {
+  await api(`/api/admin/m/utm/links/${link}/spends/${id}`, { method: 'DELETE' });
 }
 
 export function stepQuery(step: StepKey, s: Pick<Stat, 'source_key' | 'medium' | 'campaign'>, period: Period, page: number): string {

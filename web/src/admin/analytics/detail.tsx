@@ -1,9 +1,10 @@
 import { Fragment, useState } from 'react';
+import { Link } from 'react-router';
 import { groupDigits } from '../../lib/format';
 import { Icon } from '../../lib/icons';
 import type { Currency } from '../../lib/types';
 import { SeriesChart, ShareBar } from './charts';
-import { breakdownLines, tableLines } from './lines';
+import { breakdownLines, cellList, tableLines } from './lines';
 import {
   change,
   compareText,
@@ -22,7 +23,6 @@ import {
   type Step,
   type TabReport,
   shareOf,
-  linkColumn,
 } from './model';
 
 export type OpenList = (ref: ListRef, title: string) => void;
@@ -284,13 +284,34 @@ function TableDetail({ metric, report, onList, compact }: Props) {
     }
     setOpen(next);
   };
-  const lineTitle = (r: Row) => `${metric.title} · ${r.label}`;
-  const link = linkColumn(d.columns);
+  const lineTitle = (r: Row, col?: Column) => `${col?.list ? col.title : metric.title} · ${r.label}`;
+  const value = (r: Row, col: Column, i: number) => {
+    const list = cellList(r, d.columns, i);
+    const text = cellText(r.cells[i] ?? null, col, c);
+    const part = shareOf(r.cells, col, i);
+    return (
+      <td key={col.title} className="r num">
+        {list ? (
+          <button type="button" className="ax-num" onClick={() => onList(list, lineTitle(r, col))}>
+            {text}
+          </button>
+        ) : (
+          text
+        )}
+        {part ? <span className="ax-cshare">{part}</span> : null}
+      </td>
+    );
+  };
   if (compact) {
     const item = (r: Row, sub: boolean) => {
+      const client = r.list?.client;
+      const acts = d.columns.flatMap((col, i) => {
+        const list = client || col.list ? cellList(r, d.columns, i) : undefined;
+        return list ? [{ col, i, list }] : [];
+      });
       const facts = d.columns
         .map((col, i) => {
-          if (r.cells[i] === null || r.cells[i] === undefined) {
+          if (r.cells[i] === null || r.cells[i] === undefined || acts.some((a) => a.i === i)) {
             return null;
           }
           const part = shareOf(r.cells, col, i);
@@ -300,6 +321,7 @@ function TableDetail({ metric, report, onList, compact }: Props) {
         .filter(Boolean)
         .join(' · ');
       const kids = r.children?.length ?? 0;
+      const expanding = kids > 0 && !sub;
       const content = (
         <span className="anp-row-main">
           <span className="anp-row-top">
@@ -309,7 +331,37 @@ function TableDetail({ metric, report, onList, compact }: Props) {
           <span className="anp-row-sub ax-facts-line">{facts}</span>
         </span>
       );
-      if (kids && !sub) {
+      if (client || acts.length) {
+        const chevron = <Icon name={expanding && open.has(r.label) ? 'chevron-down' : 'chevron-right'} size={16} stroke={2.2} className="anp-chev" />;
+        return (
+          <div key={r.label} className={sub ? 'anp-row ax-prow sub' : 'anp-row ax-prow'}>
+            {client ? (
+              <Link to={`/admin/clients/${client}`} className="ax-prow-main">
+                {content}
+                {chevron}
+              </Link>
+            ) : (
+              <button
+                type="button"
+                className="ax-prow-main"
+                aria-expanded={expanding ? open.has(r.label) : undefined}
+                onClick={() => (expanding ? toggle(r.label) : onList(r.list as ListRef, lineTitle(r)))}
+              >
+                {content}
+                {chevron}
+              </button>
+            )}
+            <span className="ax-prow-acts">
+              {acts.map(({ col, i, list }) => (
+                <button key={col.title} type="button" className="ax-prow-act" onClick={() => onList(list, lineTitle(r, col))}>
+                  {`${col.title}: ${cellText(r.cells[i] ?? null, col, c)}`}
+                </button>
+              ))}
+            </span>
+          </div>
+        );
+      }
+      if (expanding) {
         return (
           <button key={r.label} type="button" className="anp-row" aria-expanded={open.has(r.label)} onClick={() => toggle(r.label)}>
             {content}
@@ -372,23 +424,16 @@ function TableDetail({ metric, report, onList, compact }: Props) {
                           <Icon name="chevron-right" size={15} stroke={2.4} />
                           {r.label}
                         </button>
+                      ) : r.list?.client ? (
+                        <Link to={`/admin/clients/${r.list.client}`} className="strong ax-client">
+                          {r.label}
+                        </Link>
                       ) : (
                         <span className="strong">{r.label}</span>
                       )}
                       {r.sub ? <span className="ax-sub ax-rowsub">{r.sub}</span> : null}
                     </td>
-                    {d.columns.map((col, i) => (
-                      <td key={col.title} className="r num">
-                        {i === link && r.list && r.cells[i] != null ? (
-                          <button type="button" className="ax-num" onClick={() => onList(r.list as ListRef, lineTitle(r))}>
-                            {cellText(r.cells[i] ?? null, col, c)}
-                          </button>
-                        ) : (
-                          cellText(r.cells[i] ?? null, col, c)
-                        )}
-                        {shareOf(r.cells, col, i) ? <span className="ax-cshare">{shareOf(r.cells, col, i)}</span> : null}
-                      </td>
-                    ))}
+                    {d.columns.map((col, i) => value(r, col, i))}
                   </tr>
                   {open.has(r.label)
                     ? r.children?.map((ch) => (
@@ -397,18 +442,7 @@ function TableDetail({ metric, report, onList, compact }: Props) {
                             {ch.label}
                             {ch.sub ? <span className="ax-sub ax-rowsub">{ch.sub}</span> : null}
                           </td>
-                          {d.columns.map((col, i) => (
-                            <td key={col.title} className="r num">
-                              {i === link && ch.list && ch.cells[i] != null ? (
-                                <button type="button" className="ax-num" onClick={() => onList(ch.list as ListRef, lineTitle(ch))}>
-                                  {cellText(ch.cells[i] ?? null, col, c)}
-                                </button>
-                              ) : (
-                                cellText(ch.cells[i] ?? null, col, c)
-                              )}
-                              {shareOf(ch.cells, col, i) ? <span className="ax-cshare">{shareOf(ch.cells, col, i)}</span> : null}
-                            </td>
-                          ))}
+                          {d.columns.map((col, i) => value(ch, col, i))}
                         </tr>
                       ))
                     : null}

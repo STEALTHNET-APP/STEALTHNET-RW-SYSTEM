@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ageDays, ageText, early, funnel, payback, paybackText } from './funnel.ts';
+import { ageDays, ageText, costOf, early, funnel, payback, paybackText } from './funnel.ts';
 
 const rows = (steps) => steps.map((s) => [s.title, s.value, s.share]);
 
@@ -38,12 +38,12 @@ test('метке меньше 30 дней — рано судить, дни ск
   assert.equal(ageText(45), '45 дней');
 });
 
-test('окупаемость считается от бюджета и всей выручки пришедших', () => {
+test('окупаемость считается от расхода и всей выручки пришедших', () => {
   const p = payback(5_000_000, { registrations: 200, paid: 20, revenue_all: 3_200_000 });
-  assert.deepEqual(p, { budget: 5_000_000, perArrived: 25_000, perPaid: 250_000, returned: 3_200_000, share: 64 });
+  assert.deepEqual(p, { spent: 5_000_000, perArrived: 25_000, perPaid: 250_000, returned: 3_200_000, share: 64 });
   const rub = (minor) => `${minor / 100} ₽`;
   assert.equal(paybackText(p, rub), 'Вернулось 32000 ₽ из 50000 ₽, до окупаемости 18000 ₽.');
-  assert.equal(paybackText(payback(1000, { registrations: 1, paid: 1, revenue_all: 1500 }), rub), 'Окупилась: вернулось 15 ₽, на 5 ₽ больше бюджета.');
+  assert.equal(paybackText(payback(1000, { registrations: 1, paid: 1, revenue_all: 1500 }), rub), 'Окупилась: вернулось 15 ₽, на 5 ₽ больше, чем потрачено.');
   assert.equal(paybackText(payback(1000, { registrations: 1, paid: 1, revenue_all: 1000 }), rub), 'Окупилась: вернулось ровно 10 ₽.');
 });
 
@@ -53,4 +53,13 @@ test('без пришедших и оплативших цена клиента 
   assert.equal(p.perPaid, null);
   assert.equal(p.share, 0);
   assert.equal(paybackText(p, (m) => String(m)), 'Выручки пока нет: до окупаемости 10000.');
+});
+
+test('окупаемость берёт расходы по датам, а без них — бюджет', () => {
+  const budget = { minor: 500_000, currency: 'RUB' };
+  const amount = { minor: 320_000, currency: 'RUB' };
+  assert.equal(costOf({ link: { budget }, spent: { amount, count: 2 } }), amount);
+  assert.equal(costOf({ link: { budget }, spent: { amount: { minor: 0, currency: 'RUB' }, count: 0 } }), budget);
+  assert.equal(costOf({ link: { budget } }), budget);
+  assert.equal(costOf({ link: {} }), undefined);
 });

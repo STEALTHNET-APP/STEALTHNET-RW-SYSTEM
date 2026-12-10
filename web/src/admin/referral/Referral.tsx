@@ -21,6 +21,7 @@ import {
   totalsText,
   useCopy,
   useReferral,
+  WHO_BRINGS,
   type Referrer,
   type Verdict,
   type Withdrawal,
@@ -472,6 +473,9 @@ function ReferralDesk() {
             Участники программы
           </h2>
           <span className="muted">{gift ? 'По числу подарков, сверху самые активные' : 'По заработку, сверху самые активные'}</span>
+          <Link to={WHO_BRINGS} className="pr-inline-link">
+            Кто сколько принёс — в аналитике
+          </Link>
         </div>
         {data.referrers === null ? <p className="muted pr-pad">Загружаем участников…</p> : null}
         {data.referrers !== null && referrers.length === 0 ? (

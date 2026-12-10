@@ -338,6 +338,8 @@ export function useCopy(): [string | null, (key: string, text: string) => void] 
   return [copied, copy];
 }
 
+export const WHO_BRINGS = '/admin/m/analytics?tab=sources&metric=ref_people';
+
 export function parsePercent(raw: string): number | null | 'bad' {
   const clean = raw.trim().replace('%', '').trim();
   if (!clean) {

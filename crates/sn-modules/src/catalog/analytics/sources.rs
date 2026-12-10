@@ -2,8 +2,11 @@ use super::labels::{self, Names};
 use super::metric::{Column, Detail, Group, ListRef, Metric, Row, Unit, num, ratio, share};
 use super::query::{CLIENT_DIMS, Filters, Sql, rows};
 use super::tab::Ctx;
+use super::{ads, referrals};
+use crate::context::CoreApi;
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
+use sn_domain::module::ModuleId;
 use sn_store::{Store, StoreResult};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -27,7 +30,7 @@ pub struct SourceStat {
 }
 
 impl SourceStat {
-    fn add(&mut self, o: &SourceStat) {
+    pub fn add(&mut self, o: &SourceStat) {
         self.registrations += o.registrations;
         self.trials += o.trials;
         self.connected += o.connected;
@@ -342,7 +345,7 @@ fn cells(s: &SourceStat, with_clicks: bool, trials: bool) -> Vec<Option<f64>> {
     out
 }
 
-fn slice_of(s: &SourceStat, by_campaign: bool) -> String {
+pub fn slice_of(s: &SourceStat, by_campaign: bool) -> String {
     match s.source_type.as_str() {
         "utm" if by_campaign => format!("utm:{}/{}", s.source_key, s.campaign),
         "utm" => format!("utm:{}", s.source_key),
@@ -438,14 +441,31 @@ pub fn rows_for(
         .collect()
 }
 
-fn join_sub(a: Option<String>, b: Option<String>) -> Option<String> {
+pub fn join_sub(a: Option<String>, b: Option<String>) -> Option<String> {
     match (a, b) {
         (Some(a), Some(b)) => Some(format!("{a} · {b}")),
         (a, b) => a.or(b),
     }
 }
 
-pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Parts {
+    pub utm: bool,
+    pub antibot: bool,
+    pub referral: bool,
+}
+
+impl Parts {
+    pub fn of(core: &dyn CoreApi) -> Parts {
+        Parts {
+            utm: core.module_enabled(ModuleId::Utm),
+            antibot: core.module_enabled(ModuleId::Antibot),
+            referral: core.module_enabled(ModuleId::Referral),
+        }
+    }
+}
+
+pub async fn build(c: &Ctx<'_>, parts: Parts) -> StoreResult<Vec<Group>> {
     let prev = async {
         match c.range.prev_window() {
             Some((s, e)) => Ok(Some(stats(c.store, s, e, c.range.now, &c.filters).await?)),
@@ -572,8 +592,19 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
         })
         .detail(table(Some("utm"))),
     );
-    Ok(vec![
+    let ads = ads::collect(c, &now, parts.antibot).await?;
+    if parts.utm || !ads.lines.is_empty() {
+        metrics.push(ads::metric(c, &ads).note_opt(note));
+    }
+    let mut groups = vec![
         Group::new(None, metrics),
         Group::new(Some("По видам источников"), by_type),
-    ])
+    ];
+    if parts.referral {
+        groups.push(Group::new(
+            Some("Реферальная программа"),
+            referrals::build(c, &ads).await?,
+        ));
+    }
+    Ok(groups)
 }

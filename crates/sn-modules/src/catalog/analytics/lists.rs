@@ -3,7 +3,7 @@ use super::facts::crypto_cond;
 use super::labels;
 use super::query::{Filters, SourceFilter, Sql, bound_after, midnight, rows};
 use super::spans::GRACE_DAYS;
-use super::{TabQuery, offset};
+use super::{TabQuery, ads, offset, referrals};
 use crate::catalog::web::WebError;
 use crate::context::ModuleContext;
 use chrono::{DateTime, Duration, FixedOffset, NaiveDate, Utc};
@@ -36,6 +36,8 @@ pub struct ListQuery {
     pub provider: Option<String>,
     #[serde(default)]
     pub method: Option<String>,
+    #[serde(default)]
+    pub client: Option<i64>,
 }
 
 impl ListQuery {
@@ -359,6 +361,39 @@ fn client_set(
     let slice = q.slice.clone().unwrap_or_default();
     let (dim, value) = slice.split_once(':').unwrap_or(("", ""));
     Ok(match q.set.as_str() {
+        ads::SUSPICIOUS_SET => {
+            let only = Filters {
+                source: SourceFilter::parse(&slice),
+                ..Filters::default()
+            };
+            let cond = format!(
+                "{} AND {}",
+                filters.source_cond(sql, "ac"),
+                only.source_cond(sql, "ac")
+            );
+            format!(
+                "SELECT ac.client_id, ac.created_at AS at, \
+                   'Отметил «Антибот» · ' || ac.source_key || \
+                     CASE WHEN ac.utm_campaign <> '' THEN ' / ' || ac.utm_campaign ELSE '' END AS what, \
+                   NULL::bigint AS amount \
+                 FROM analytics_clients ac JOIN antibot_marks m ON m.client_id = ac.client_id AND m.cleared_at IS NULL \
+                 WHERE ac.source_type = 'utm' AND ac.created_at >= {s} AND ac.created_at < {e} AND NOT ac.deleted AND {cond}"
+            )
+        }
+        referrals::INVITED_SET => {
+            let cond = filters.source_cond(sql, "ac");
+            let who = sql.int(q.client.ok_or_else(|| bad("Не указано, кто пригласил"))?);
+            format!(
+                "SELECT ac.client_id, ac.created_at AS at, \
+                   CASE WHEN ac.first_paid_at IS NOT NULL THEN 'По приглашению · есть оплата' \
+                     WHEN ac.connected_at IS NOT NULL THEN 'По приглашению · подключение без оплаты' \
+                     ELSE 'По приглашению · без подключения' END AS what, \
+                   (SELECT sum(p.amount_minor - p.refunded_minor) FROM analytics_payments p \
+                      WHERE p.client_id = ac.client_id AND NOT p.stars AND p.provider <> 'balance')::bigint AS amount \
+                 FROM analytics_clients ac JOIN referral_links l ON l.client_id = ac.client_id AND l.referrer_id = {who} \
+                 WHERE ac.created_at >= {s} AND ac.created_at < {e} AND NOT ac.deleted AND {cond}"
+            )
+        }
         "registered" | "source" => {
             let mut cond = filters.source_cond(sql, "ac");
             match (q.set.as_str(), dim) {
@@ -539,7 +574,8 @@ async fn clients(
     let mut conn = ctx.store.conn().await?;
     let found: Vec<ClientRow> = rows(&mut conn, &sql, &text).await?;
     let total = found.first().map_or(0, |r| r.5);
-    let money = q.set.starts_with("mrr_") || q.set.ends_with("balance");
+    let money =
+        q.set.starts_with("mrr_") || q.set.ends_with("balance") || q.set == referrals::INVITED_SET;
     Ok(ListPage {
         kind: "clients",
         total,
@@ -647,7 +683,10 @@ async fn devices(
 }
 
 pub fn needs_clients(set: &str) -> bool {
-    set == DEVICES_SET
+    matches!(
+        set,
+        DEVICES_SET | ads::SUSPICIOUS_SET | referrals::INVITED_SET
+    )
 }
 
 pub async fn page(

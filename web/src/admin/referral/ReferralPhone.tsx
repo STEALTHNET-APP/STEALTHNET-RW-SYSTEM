@@ -18,6 +18,7 @@ import {
   totalsText,
   useCopy,
   useReferral,
+  WHO_BRINGS,
   type Verdict,
   type Withdrawal,
 } from './model';
@@ -352,6 +353,9 @@ export function ReferralPhone() {
           </h2>
           <div className="hp-card rf-pterms">
             <p>{gift ? giftTotals(data.summary) : totalsText(data.summary)}</p>
+            <Link to={WHO_BRINGS} className="pr-inline-link">
+              Кто сколько принёс — в аналитике
+            </Link>
           </div>
         </section>
       ) : null}

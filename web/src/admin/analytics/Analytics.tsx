@@ -71,7 +71,7 @@ export function Analytics() {
     }
   }, [panelToday, syncToday]);
   const options = useOptions(data.allowed && !data.off && can('money'));
-  const [metric, select] = useSelected(data.report);
+  const [metric, select] = useSelected(data.report, params.get('metric'));
   const [opened, open] = useState<Opened | null>(null);
   const page: Page = { tab, setTab, tabs, q, setQ, data, options, metric, select, opened, open };
   return phone ? <AnalyticsPhone page={page} /> : <AnalyticsDesk page={page} />;

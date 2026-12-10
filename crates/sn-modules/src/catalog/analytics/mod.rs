@@ -1,3 +1,4 @@
+pub mod ads;
 pub mod campaigns;
 pub mod clients;
 pub mod economy;
@@ -10,6 +11,7 @@ pub mod money;
 pub mod nodes;
 pub mod payments;
 pub mod query;
+pub mod referrals;
 pub mod retention;
 pub mod snapshots;
 pub mod sources;
@@ -42,6 +44,7 @@ use sn_domain::module::ModuleId;
 use sn_domain::money::Currency;
 use sn_domain::settings::keys;
 use sn_store::{Db, Store, StoreResult};
+use sources::Parts;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tab::Ctx;
@@ -246,7 +249,7 @@ pub async fn report(
         "clients" => clients::build(&c).await?,
         "retention" => retention::build(&c).await?,
         "payments" => payments::build(&c).await?,
-        "sources" => sources::build(&c).await?,
+        "sources" => sources::build(&c, Parts::of(ctx.core.as_ref())).await?,
         "tariffs" => tariffs::build(&c).await?,
         "economy" => economy::build(&c, ctx.core.as_ref()).await?,
         "infra" => infra::build(&c, ctx.core.as_ref()).await?,
@@ -299,6 +302,7 @@ async fn tab_route(
     let now = db_now(&ctx).await?;
     let mut found = report(&ctx, &tab, &query, now).await?;
     if !admin.0.can(Permission::ClientsRead) {
+        found.hide_people();
         found.hide_lists(|list| lists::needs_clients(&list.set));
     }
     Ok(Json(found))

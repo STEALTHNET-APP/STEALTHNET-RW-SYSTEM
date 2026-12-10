@@ -1622,6 +1622,21 @@ pub const ACTIONS: &[ActionLabel] = &[
     ),
     a("referral.reward", "Выдан подарок за друга", Area::Marketing),
     a(
+        "utm.spend_added",
+        "Добавлен расход на рекламу",
+        Area::Marketing,
+    ),
+    a(
+        "utm.spend_changed",
+        "Изменён расход на рекламу",
+        Area::Marketing,
+    ),
+    a(
+        "utm.spend_removed",
+        "Удалён расход на рекламу",
+        Area::Marketing,
+    ),
+    a(
         "referral.reward_retry",
         "Повторена выдача подарка за друга",
         Area::Marketing,
@@ -1754,6 +1769,7 @@ const PREFIX_AREAS: &[(&str, Area)] = &[
     ("remna.", Area::Sync),
     ("automation.", Area::Modules),
     ("referral.", Area::Marketing),
+    ("utm.", Area::Marketing),
     ("torrents.", Area::Modules),
     ("antishare.", Area::Modules),
     ("blocks.", Area::Modules),
@@ -1860,6 +1876,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("permissions", "Права"),
     ("utm_links", "Ссылки UTM-меток"),
     ("utm_sums", "Суммы по выбранным ссылкам"),
+    ("spent_on", "Дата расхода"),
     ("on", "Включено"),
     ("enabled", "Включено"),
     ("on_sale", "В продаже"),

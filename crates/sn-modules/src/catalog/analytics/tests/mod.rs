@@ -1,3 +1,4 @@
+mod ads;
 mod campaigns;
 mod clients;
 mod days;
@@ -5,8 +6,10 @@ mod infra;
 mod lists;
 mod money;
 mod payments;
+mod referrals;
 mod retention;
 mod sources;
+mod spends;
 mod support;
 mod tariffs;
 mod totals;
@@ -15,6 +18,7 @@ mod utm;
 use super::labels;
 use super::metric::{Detail, Metric, TabReport};
 use super::query::{Compare, Filters};
+use super::sources::Parts;
 use super::tab::Ctx;
 use super::{TabQuery, range, spans};
 use crate::context::{MethodTitle, PaymentTitle};
@@ -274,6 +278,21 @@ pub async fn ctx_report_with(
     query: TabQuery,
     core: &dyn crate::context::CoreApi,
 ) -> TabReport {
+    ctx_report_full(store, tab, query, core, Parts::of(core)).await
+}
+
+pub async fn sources_report(store: &Store, query: TabQuery, parts: Parts) -> TabReport {
+    let core = crate::catalog::testing::TestCore::new(store);
+    ctx_report_full(store, "sources", query, core.as_ref(), parts).await
+}
+
+async fn ctx_report_full(
+    store: &Store,
+    tab: &str,
+    query: TabQuery,
+    core: &dyn crate::context::CoreApi,
+    parts: Parts,
+) -> TabReport {
     spans::refresh(store, Currency::Rub, Some(chrono::Duration::zero()))
         .await
         .unwrap();
@@ -295,7 +314,7 @@ pub async fn ctx_report_with(
         "clients" => super::clients::build(&c).await.unwrap(),
         "retention" => super::retention::build(&c).await.unwrap(),
         "payments" => super::payments::build(&c).await.unwrap(),
-        "sources" => super::sources::build(&c).await.unwrap(),
+        "sources" => super::sources::build(&c, parts).await.unwrap(),
         "tariffs" => super::tariffs::build(&c).await.unwrap(),
         "economy" => super::economy::build(&c, core).await.unwrap(),
         "infra" => super::infra::build(&c, core).await.unwrap(),

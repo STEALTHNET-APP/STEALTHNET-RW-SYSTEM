@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { Icon } from '../../lib/icons';
 import { NoAccess } from '../promo/Promo';
 import { PhoneHeader } from '../phone';
@@ -12,7 +13,8 @@ import './analytics.css';
 
 export function AnalyticsPhone({ page }: { page: Page }) {
   const { tab, setTab, tabs, data, metric, select } = page;
-  const [detail, setDetail] = useState(false);
+  const [params] = useSearchParams();
+  const [detail, setDetail] = useState(params.has('metric'));
   const [filters, setFilters] = useState(false);
   const file = useSourcesFile(page);
   const report = data.report;

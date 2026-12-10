@@ -1,4 +1,5 @@
-import type { Stat } from './model';
+import type { Money } from '../../lib/format';
+import type { LinkRow, Stat } from './model';
 
 export const EARLY_DAYS = 30;
 
@@ -51,32 +52,36 @@ export function ageText(days: number): string {
   return `${days} ${plural(days, 'день', 'дня', 'дней')}`;
 }
 
+export function costOf(row: { link: Pick<LinkRow['link'], 'budget'>; spent?: LinkRow['spent'] }): Money | undefined {
+  return row.spent && row.spent.count > 0 ? row.spent.amount : row.link.budget;
+}
+
 export type Payback = {
-  budget: number;
+  spent: number;
   perArrived: number | null;
   perPaid: number | null;
   returned: number;
   share: number;
 };
 
-export function payback(budget: number, s: { registrations: number; paid: number; revenue_all?: number }): Payback {
+export function payback(spent: number, s: { registrations: number; paid: number; revenue_all?: number }): Payback {
   const returned = Math.max(0, s.revenue_all ?? 0);
   return {
-    budget,
-    perArrived: s.registrations > 0 ? Math.round(budget / s.registrations) : null,
-    perPaid: s.paid > 0 ? Math.round(budget / s.paid) : null,
+    spent,
+    perArrived: s.registrations > 0 ? Math.round(spent / s.registrations) : null,
+    perPaid: s.paid > 0 ? Math.round(spent / s.paid) : null,
     returned,
-    share: budget > 0 ? (returned / budget) * 100 : 0,
+    share: spent > 0 ? (returned / spent) * 100 : 0,
   };
 }
 
 export function paybackText(p: Payback, money: (minor: number) => string): string {
-  if (p.returned >= p.budget) {
-    const over = p.returned - p.budget;
-    return over > 0 ? `Окупилась: вернулось ${money(p.returned)}, на ${money(over)} больше бюджета.` : `Окупилась: вернулось ровно ${money(p.budget)}.`;
+  if (p.returned >= p.spent) {
+    const over = p.returned - p.spent;
+    return over > 0 ? `Окупилась: вернулось ${money(p.returned)}, на ${money(over)} больше, чем потрачено.` : `Окупилась: вернулось ровно ${money(p.spent)}.`;
   }
   if (p.returned === 0) {
-    return `Выручки пока нет: до окупаемости ${money(p.budget)}.`;
+    return `Выручки пока нет: до окупаемости ${money(p.spent)}.`;
   }
-  return `Вернулось ${money(p.returned)} из ${money(p.budget)}, до окупаемости ${money(p.budget - p.returned)}.`;
+  return `Вернулось ${money(p.returned)} из ${money(p.spent)}, до окупаемости ${money(p.spent - p.returned)}.`;
 }
