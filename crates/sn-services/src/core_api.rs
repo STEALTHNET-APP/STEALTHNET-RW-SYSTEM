@@ -13,15 +13,18 @@ use sn_domain::money::{Currency, Money};
 use sn_domain::settings::CoreSettings;
 use sn_modules::context::RateLimit;
 use sn_modules::{
-    AddressesUnblocked, AlertSwitch, BalanceChange, BotSender, CoreApi, GrantPreview, GrantRefusal,
-    GrantedOrder, HostingPayment, IpBookState, IpNetwork, Lifted, LiveIps, MailSender, MethodTitle,
-    ModuleConfig, ModuleError, NodeDaily, NodeOnline, NodeTraffic, Notification, PaymentTitle,
-    PluginNodeState, ReachNode, RemnaDevices, Restricted, SubscriptionGrant, SuspendCause,
-    Suspended, TorrentSighting, TrafficReading, TrafficRestriction,
+    AddressOrder, AlertSwitch, BalanceChange, BlockNode, BotSender, ClientDevice, CoreApi,
+    DeviceHolder, GrantPreview, GrantRefusal, GrantedOrder, HostingPayment, IpBookState, IpNetwork,
+    Lifted, LiveIps, MailSender, MethodTitle, ModuleConfig, ModuleError, NodeDaily, NodeOnline,
+    NodeTraffic, NodesReply, Notification, OwnAddress, PaymentTitle, PluginNodeState, ReachNode,
+    RemnaDevices, Restricted, SubscriptionGrant, SuspendCause, Suspended, TorrentSighting,
+    TrafficReading, TrafficRestriction,
 };
 use sn_payments::ProviderConfig;
+use sn_remnawave::RemnaError;
 use sn_store::{Db, StoreError, Tx};
 use std::sync::Arc;
+use uuid::Uuid;
 
 #[cfg(test)]
 mod tests;
@@ -340,13 +343,70 @@ impl CoreApi for Services {
             .map_err(traffic_error)
     }
 
-    async fn unblock_addresses(
-        &self,
-        addresses: Vec<String>,
-    ) -> Result<AddressesUnblocked, ModuleError> {
+    async fn unblock_addresses(&self, addresses: Vec<String>) -> Result<NodesReply, ModuleError> {
         crate::node_plugins::unblock_addresses(self, addresses)
             .await
             .map_err(traffic_error)
+    }
+
+    async fn plugins_supported(&self) -> Result<bool, ModuleError> {
+        crate::node_blocks::supported(self)
+            .await
+            .map_err(node_error)
+    }
+
+    async fn block_nodes(&self) -> Result<Vec<BlockNode>, ModuleError> {
+        crate::node_blocks::block_nodes(self)
+            .await
+            .map_err(node_error)
+    }
+
+    async fn block_addresses(
+        &self,
+        nodes: Vec<Uuid>,
+        orders: Vec<AddressOrder>,
+    ) -> Result<NodesReply, ModuleError> {
+        crate::node_blocks::block_addresses(self, nodes, orders)
+            .await
+            .map_err(node_error)
+    }
+
+    async fn unblock_addresses_on(
+        &self,
+        nodes: Vec<Uuid>,
+        addresses: Vec<String>,
+    ) -> Result<NodesReply, ModuleError> {
+        crate::node_blocks::unblock_addresses_on(self, nodes, addresses)
+            .await
+            .map_err(node_error)
+    }
+
+    async fn own_places(&self) -> Result<Vec<OwnAddress>, ModuleError> {
+        crate::node_blocks::own_places(self)
+            .await
+            .map_err(node_error)
+    }
+
+    async fn device_holders(&self, hwid: &str) -> Result<Vec<DeviceHolder>, ModuleError> {
+        crate::node_blocks::device_holders(self, hwid)
+            .await
+            .map_err(node_error)
+    }
+
+    async fn device_list(&self, client_id: ClientId) -> Result<Vec<ClientDevice>, ModuleError> {
+        crate::node_blocks::device_list(self, client_id)
+            .await
+            .map_err(node_error)
+    }
+
+    async fn unlink_device(
+        &self,
+        subscription_id: SubscriptionId,
+        hwid: &str,
+    ) -> Result<bool, ModuleError> {
+        crate::node_blocks::unlink_device(self, subscription_id, hwid)
+            .await
+            .map_err(node_error)
     }
 
     async fn alert_switch(&self, kind: AlertKind) -> Result<AlertSwitch, ModuleError> {
@@ -630,6 +690,15 @@ fn traffic_error(err: ServiceError) -> ModuleError {
         ServiceError::NotFound(what) => ModuleError::NotFound(what),
         ServiceError::Store(err) => ModuleError::Store(err),
         other => ModuleError::Core(other.to_string()),
+    }
+}
+
+fn node_error(err: ServiceError) -> ModuleError {
+    match err {
+        ServiceError::Remna(
+            RemnaError::Timeout | RemnaError::Unavailable(_) | RemnaError::Dropped,
+        ) => ModuleError::Core("Remnawave сейчас не отвечает".into()),
+        other => traffic_error(other),
     }
 }
 

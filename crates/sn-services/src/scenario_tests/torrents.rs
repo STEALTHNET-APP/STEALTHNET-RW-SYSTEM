@@ -11,7 +11,7 @@ use sn_modules::catalog::torrents::{
     self, LIFT_TASK, LastPoll, MEASURES_KEY, Measures, MeasuresInput, POLL_KEY, POLL_TASK,
     RestrictInput, TorrentsModule, WarnInput,
 };
-use sn_modules::{AddressesUnblocked, CoreApi, Module};
+use sn_modules::{CoreApi, Module, NodesReply};
 use sn_remnawave::UserStatus;
 use sn_remnawave::fake::Fault;
 use sn_remnawave::models::{
@@ -368,7 +368,7 @@ async fn без_плагинов_в_remnawave_модуль_ничего_не_л�
             .unblock_addresses(vec!["203.0.113.7".into()])
             .await
             .unwrap(),
-        AddressesUnblocked::Unsupported
+        NodesReply::Unsupported
     );
     assert!(notices(&env, client_id).await.is_empty());
     assert_eq!(status(&env, user), UserStatus::Active);
@@ -403,7 +403,7 @@ async fn недоступная_remnawave_не_роняет_опрос() {
             .unblock_addresses(vec!["203.0.113.7".into()])
             .await
             .unwrap(),
-        AddressesUnblocked::NoNodes
+        NodesReply::NoNodes
     );
     env.finish().await;
 }
@@ -786,8 +786,12 @@ async fn состояние_плагина_по_нодам_без_настрое
     let node = |n: u128, name: &str, plugin: Option<u128>| PluginNode {
         uuid: Uuid::from_u128(n),
         name: name.into(),
+        address: String::new(),
+        ips: Vec::new(),
         is_connected: true,
         is_disabled: false,
+        last_status_change: None,
+        xray_uptime: 0.0,
         view_position: i64::try_from(n).unwrap(),
         active_plugin_uuid: plugin.map(Uuid::from_u128),
         versions: None,

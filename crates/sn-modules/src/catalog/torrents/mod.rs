@@ -648,17 +648,6 @@ pub async fn lift_by_admin(ctx: &ModuleContext, id: i64) -> Result<Measure, Modu
     Ok(measure)
 }
 
-async fn module_enabled(ctx: &ModuleContext) -> Result<bool, ModuleError> {
-    let mut conn = ctx.store.conn().await?;
-    let enabled: Option<bool> =
-        sqlx::query_scalar("SELECT enabled FROM module_states WHERE module = $1")
-            .bind(ModuleId::Torrents.as_str())
-            .fetch_optional(conn.conn())
-            .await
-            .map_err(sn_store::StoreError::from)?;
-    Ok(enabled.unwrap_or(false))
-}
-
 pub async fn prune(ctx: &ModuleContext, now: DateTime<Utc>) -> Result<u64, ModuleError> {
     let settings = Settings::of(ctx);
     let mut conn = ctx.store.conn().await?;
@@ -732,7 +721,11 @@ impl Module for TorrentsModule {
                 Ok(())
             }
             LIFT_TASK => {
-                let everything = !module_enabled(ctx).await?;
+                let enabled = {
+                    let mut conn = ctx.store.conn().await?;
+                    super::enabled_in_base(&mut conn, ModuleId::Torrents).await?
+                };
+                let everything = !enabled;
                 let report = lift_due(ctx, now, everything).await?;
                 if report.lifted > 0 {
                     tracing::info!(?report, "торренты: подписки снова включены");

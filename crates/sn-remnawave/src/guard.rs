@@ -595,6 +595,10 @@ impl<T: RemnawaveApi> RemnawaveApi for GuardedRemnawave<T> {
         self.read(|| self.inner.torrent_blocker_stats()).await
     }
 
+    async fn devices_by_hwid(&self, hwid: &str) -> RemnaResult<Vec<HwidDevice>> {
+        self.read(|| self.inner.devices_by_hwid(hwid)).await
+    }
+
     async fn execute_node_plugin(&self, request: &PluginExecutorRequest) -> RemnaResult<()> {
         self.write(|| self.inner.execute_node_plugin(request)).await
     }
@@ -1144,6 +1148,7 @@ mod tests {
                     .await,
                 ),
             ),
+            ("by_hwid", unsupported(g.devices_by_hwid("hwid-x").await)),
             ("node_plugins", unsupported(g.node_plugins().await)),
             ("plugin_nodes", unsupported(g.plugin_nodes().await)),
             (
@@ -1159,7 +1164,7 @@ mod tests {
             .map(|(name, _)| *name)
             .collect();
         assert!(missing.is_empty(), "не проброшены: {missing:?}");
-        assert_eq!(checks.len(), 88);
+        assert_eq!(checks.len(), 89);
         let created = g
             .create_user(&CreateUserRequest {
                 username: "sn_new".into(),

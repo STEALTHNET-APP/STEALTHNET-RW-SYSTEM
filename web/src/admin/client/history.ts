@@ -171,6 +171,8 @@ const AUDIT_TEXT: Record<string, string> = {
   'subscription.torrents_on': 'Подписка снова включена после торрентов',
   'torrents.unblocked': 'Снята блокировка адреса за торренты',
   'torrents.lifted': 'Подписка, выключенная за торренты, включена вручную',
+  'subscription.device_off': 'Подписка выключена за устройство из списка блокировок',
+  'subscription.device_on': 'Подписка снова включена: устройство убрано из списка блокировок',
   'subscription.grace_squads_restored': 'Возвращены сквады, которые были до отсрочки',
   'payment.mark_paid': 'Платёж отмечен оплаченным вручную',
   'payment.cancel': 'Неоплаченный счёт отменён вручную',

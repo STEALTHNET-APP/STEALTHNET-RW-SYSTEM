@@ -44,6 +44,11 @@ export function ClientsTabs() {
           Анти-шаринг
         </Link>
       ) : null}
+      {available.blocks ? (
+        <Link to="/admin/clients/blocks" className="hov" aria-current={here('/admin/clients/blocks')}>
+          Блокировки
+        </Link>
+      ) : null}
     </nav>
   );
 }

@@ -10,7 +10,7 @@ use sn_domain::ids::{RemnaUserId, SubscriptionId};
 use sn_domain::jobs::JobPayload;
 use sn_domain::module::ModuleId;
 use sn_domain::subscription::{RemnaLink, RemnaMirror, Subscription, remna_description};
-use sn_modules::catalog::torrents;
+use sn_modules::catalog::{blocks, torrents};
 use sn_remnawave::webhook::{
     ParsedWebhook, RemnaEvent, WebhookError, events, scopes, verify_and_parse,
 };
@@ -251,6 +251,7 @@ impl<'a> RemnaSync<'a> {
             return Ok(RemnaWebhookResult::Duplicate);
         };
         self.keep_torrent(&mut tx, &parsed).await?;
+        self.keep_device(&mut tx, &parsed).await?;
         tx.jobs()
             .enqueue(&JobPayload::ProcessRemnaEvent { event_id }, None)
             .await?;
@@ -275,6 +276,28 @@ impl<'a> RemnaSync<'a> {
         let days = torrents::Settings::lenient(&modules.config(ModuleId::Torrents)).days;
         let since = self.services.now() - Duration::days(days);
         torrents::store::insert(tx, &[sighting], since).await?;
+        Ok(())
+    }
+
+    async fn keep_device(&self, tx: &mut Tx, parsed: &ParsedWebhook) -> ServiceResult<()> {
+        let RemnaEvent::UserHwid(data) = &parsed.payload else {
+            return Ok(());
+        };
+        if !self.services.modules().is_enabled(ModuleId::Blocks) {
+            return Ok(());
+        }
+        let (device, user) = (&data.device, data.user.id.0);
+        match parsed.event.as_str() {
+            events::HWID_ADDED => {
+                if let Some(ban) = blocks::store::ban_of(tx, &device.hwid).await? {
+                    let now = self.services.now();
+                    let seen = [(user, device.created_at)];
+                    blocks::store::record_hits(tx, ban, &seen, now, false).await?;
+                }
+            }
+            events::HWID_DELETED => blocks::store::mark_gone(tx, &device.hwid, user).await?,
+            _ => {}
+        }
         Ok(())
     }
 

@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import { clientFrom, protectSections, seesProtect } from './sections.ts';
 
 test('разделы защиты видны только у включённых модулей', () => {
-  const none = { antibot: false, limits: false, torrents: false, antishare: false };
+  const none = { antibot: false, limits: false, torrents: false, antishare: false, blocks: false };
   assert.deepEqual(protectSections(['promo', 'antibot'], true), { ...none, antibot: true });
   assert.deepEqual(protectSections(['limits'], true), { ...none, limits: true });
   assert.deepEqual(protectSections(['torrents'], true), { ...none, torrents: true });
   assert.deepEqual(protectSections(['antishare'], true), { ...none, antishare: true });
+  assert.deepEqual(protectSections(['blocks'], true), { ...none, blocks: true });
   assert.deepEqual(protectSections(['antibot', 'limits'], true), { ...none, antibot: true, limits: true });
   assert.deepEqual(protectSections(undefined, true), none);
 });
@@ -18,11 +19,12 @@ test('разделы защиты открыты тем, у кого есть и
   for (const rights of [[], ['clients_read'], ['modules'], ['clients_read', 'clients_write', 'support']]) {
     assert.equal(seesProtect(only(rights)), false, rights.join(', '));
   }
-  assert.deepEqual(protectSections(['antibot', 'limits', 'torrents', 'antishare'], false), {
+  assert.deepEqual(protectSections(['antibot', 'limits', 'torrents', 'antishare', 'blocks'], false), {
     antibot: false,
     limits: false,
     torrents: false,
     antishare: false,
+    blocks: false,
   });
 });
 

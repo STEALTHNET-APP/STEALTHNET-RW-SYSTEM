@@ -10,6 +10,8 @@ use sn_domain::ids::RemnaUserId;
 use std::time::Duration;
 use uuid::Uuid;
 
+const DEVICE_HOLDERS_MAX: u32 = 1_000;
+
 #[derive(Debug, Clone)]
 pub struct RemnaConfig {
     pub base_url: String,
@@ -951,6 +953,20 @@ impl RemnawaveApi for RemnawaveClient {
 
     async fn torrent_blocker_stats(&self) -> RemnaResult<TorrentStats> {
         self.get("/api/node-plugins/torrent-blocker/stats").await
+    }
+
+    async fn devices_by_hwid(&self, hwid: &str) -> RemnaResult<Vec<HwidDevice>> {
+        let found: HwidDevices = self
+            .get_query(
+                "/api/hwid/devices",
+                &DeviceSearch::by_hwid(hwid, DEVICE_HOLDERS_MAX),
+            )
+            .await?;
+        Ok(found
+            .devices
+            .into_iter()
+            .filter(|device| device.hwid == hwid)
+            .collect())
     }
 
     async fn execute_node_plugin(&self, request: &PluginExecutorRequest) -> RemnaResult<()> {
@@ -2456,6 +2472,19 @@ mod tests {
             .expect(1)
             .mount(&server)
             .await;
+        Mock::given(method("POST"))
+            .and(path("/api/node-plugins/executor"))
+            .and(body_json(serde_json::json!({
+                "command": {
+                    "command": "blockIps",
+                    "ips": [{"ip": "203.0.113.7", "timeout": 3600}, {"ip": "2001:db8::7", "timeout": 0}]
+                },
+                "targetNodes": {"target": "specificNodes", "nodeUuids": [NODE]}
+            })))
+            .respond_with(ResponseTemplate::new(202))
+            .expect(1)
+            .mount(&server)
+            .await;
         let api = client(&server);
         let reports = api
             .torrent_blocker_reports(&TorrentReportsQuery {
@@ -2484,6 +2513,46 @@ mod tests {
         ]))
         .await
         .unwrap();
+        let block = |ip: &str, timeout: u64| IpToBlock {
+            ip: ip.into(),
+            timeout,
+        };
+        api.execute_node_plugin(&PluginExecutorRequest::block(
+            vec![block("203.0.113.7", 3600), block("2001:db8::7", 0)],
+            vec![NODE.parse().unwrap()],
+        ))
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn устройство_ищется_по_точному_hwid() {
+        let server = MockServer::start().await;
+        let device = |hwid: &str, user: i64| {
+            serde_json::json!({
+                "hwid": hwid, "userId": user, "platform": "iOS", "osVersion": "27.0",
+                "deviceModel": "iPhone 15 Pro", "userAgent": "Happ/3.2.1", "requestIp": "203.0.113.7",
+                "createdAt": "2026-11-16T14:52:00.000Z", "updatedAt": "2026-11-16T14:52:00.000Z"
+            })
+        };
+        Mock::given(method("GET"))
+            .and(path("/api/hwid/devices"))
+            .and(query_param("start", "0"))
+            .and(query_param("size", "1000"))
+            .and(query_param("filters", r#"[{"id":"hwid","value":"3f8ac21d"}]"#))
+            .and(query_param("filterModes", r#"{"hwid":"equals"}"#))
+            .respond_with(wrapped(serde_json::json!({
+                "total": 3,
+                "devices": [device("3f8ac21d", 42), device("3f8ac21d-2", 43), device("3f8ac21d", 44)]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let found = client(&server).devices_by_hwid("3f8ac21d").await.unwrap();
+        assert_eq!(
+            found.iter().map(|d| d.user_id.0).collect::<Vec<_>>(),
+            [42, 44]
+        );
     }
 
     #[tokio::test]

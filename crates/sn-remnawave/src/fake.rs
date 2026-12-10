@@ -79,6 +79,7 @@ struct State {
     settings: Option<SubscriptionSettings>,
     torrent_reports: Vec<TorrentReport>,
     unblocked_ips: Vec<String>,
+    firewall: BTreeMap<Uuid, BTreeMap<String, u64>>,
     node_plugins: Vec<NodePlugin>,
     plugin_nodes: Vec<PluginNode>,
     plugins_missing: bool,
@@ -434,6 +435,28 @@ impl FakeRemnawave {
 
     pub fn unblocked_ips(&self) -> Vec<String> {
         self.lock().unblocked_ips.clone()
+    }
+
+    pub fn firewall(&self, node: Uuid) -> BTreeMap<String, u64> {
+        self.lock().firewall.get(&node).cloned().unwrap_or_default()
+    }
+
+    pub fn restart_plugin_node(&self, node: Uuid, at: DateTime<Utc>) {
+        let mut state = self.lock();
+        state.firewall.remove(&node);
+        for found in state.plugin_nodes.iter_mut().filter(|n| n.uuid == node) {
+            found.is_connected = true;
+            found.last_status_change = Some(at);
+            found.xray_uptime = 0.0;
+        }
+    }
+
+    pub fn drop_plugin_node(&self, node: Uuid, at: DateTime<Utc>) {
+        let mut state = self.lock();
+        for found in state.plugin_nodes.iter_mut().filter(|n| n.uuid == node) {
+            found.is_connected = false;
+            found.last_status_change = Some(at);
+        }
     }
 
     pub fn set_node_plugins(&self, plugins: Vec<NodePlugin>, nodes: Vec<PluginNode>) {
@@ -2039,12 +2062,59 @@ impl RemnawaveApi for FakeRemnawave {
             if state.plugins_missing || state.plugin_nodes_offline {
                 return Err(not_found("Nodes"));
             }
+            let connected = |uuid: &Uuid| {
+                state
+                    .plugin_nodes
+                    .iter()
+                    .any(|n| n.uuid == *uuid && n.is_connected && !n.is_disabled)
+            };
+            let targets: Vec<Uuid> = match &request.target_nodes {
+                TargetNodes::AllNodes => state
+                    .plugin_nodes
+                    .iter()
+                    .map(|n| n.uuid)
+                    .filter(connected)
+                    .collect(),
+                TargetNodes::SpecificNodes { node_uuids } => {
+                    let found: Vec<Uuid> = node_uuids.iter().copied().filter(connected).collect();
+                    if found.is_empty() {
+                        return Err(not_found("Nodes"));
+                    }
+                    found
+                }
+            };
             match &request.command {
+                PluginCommand::BlockIps { ips } => {
+                    for node in targets {
+                        let rules = state.firewall.entry(node).or_default();
+                        for found in ips {
+                            rules.entry(found.ip.clone()).or_insert(found.timeout);
+                        }
+                    }
+                }
                 PluginCommand::UnblockIps { ips } => {
+                    for node in targets {
+                        let rules = state.firewall.entry(node).or_default();
+                        for ip in ips {
+                            rules.remove(ip);
+                        }
+                    }
                     state.unblocked_ips.extend(ips.iter().cloned());
                 }
             }
             Ok(())
+        })
+    }
+
+    async fn devices_by_hwid(&self, hwid: &str) -> RemnaResult<Vec<HwidDevice>> {
+        self.run("devices_by_hwid", json!({ "hwid": hwid }), |state| {
+            Ok(state
+                .devices
+                .values()
+                .flatten()
+                .filter(|device| device.hwid == hwid)
+                .cloned()
+                .collect())
         })
     }
 

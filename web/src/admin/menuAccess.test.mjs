@@ -27,6 +27,15 @@ test('«Анти-шаринг» виден только с правом «Мод
   assert.equal(menuAllowed('antishare', only(['modules'])), true);
 });
 
+test('«Торренты» и «Блокировки» видны только с правом «Модули»', () => {
+  const only = (list) => (permission) => list.includes(permission);
+  for (const module of ['torrents', 'blocks']) {
+    assert.equal(menuAllowed(module, support), false, module);
+    assert.equal(menuAllowed(module, only(['clients_read', 'clients_write'])), false, module);
+    assert.equal(menuAllowed(module, only(['modules'])), true, module);
+  }
+});
+
 test('маркетинг видит свои разделы, но не деньги', () => {
   assert.equal(menuAllowed('broadcast', marketer), true);
   assert.equal(menuAllowed('promo', marketer), true);

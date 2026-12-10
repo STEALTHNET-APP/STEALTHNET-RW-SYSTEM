@@ -63,6 +63,7 @@ const GROUPS: [(&str, &[AlertKind]); 5] = [
             AlertKind::Automations,
             AlertKind::Torrents,
             AlertKind::Antishare,
+            AlertKind::Blocks,
         ],
     ),
     (

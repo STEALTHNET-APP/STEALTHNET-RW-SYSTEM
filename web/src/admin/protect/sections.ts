@@ -1,6 +1,6 @@
 import type { Permission } from '../../lib/types';
 
-export type Sections = { antibot: boolean; limits: boolean; torrents: boolean; antishare: boolean };
+export type Sections = { antibot: boolean; limits: boolean; torrents: boolean; antishare: boolean; blocks: boolean };
 
 export const PROTECT_CLOSED = 'Раздел доступен администраторам с правами «Клиенты» и «Модули».';
 
@@ -15,6 +15,7 @@ export function protectSections(modules: readonly string[] | undefined, allowed:
     limits: enabled.includes('limits'),
     torrents: enabled.includes('torrents'),
     antishare: enabled.includes('antishare'),
+    blocks: enabled.includes('blocks'),
   };
 }
 

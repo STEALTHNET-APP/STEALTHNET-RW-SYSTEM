@@ -38,6 +38,14 @@
   grid-template-columns: minmax(200px, 1.1fr) minmax(280px, 2fr) 130px;
 }
 
+.pt-brow {
+  grid-template-columns: minmax(170px, 1fr) minmax(210px, 1.5fr) minmax(160px, 1fr) minmax(190px, 1.2fr) minmax(130px, 0.8fr) 90px;
+}
+
+.pt-drow {
+  grid-template-columns: minmax(210px, 1.3fr) minmax(170px, 1fr) minmax(200px, 1.2fr) minmax(220px, 1.4fr) 90px;
+}
+
 .pt-strong {
   font-weight: 600;
   color: var(--ink);
@@ -243,6 +251,99 @@
 .pt-segs {
   align-self: flex-start;
   flex-wrap: wrap;
+}
+
+.pt-hit {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pt-hit b {
+  font-weight: 700;
+}
+
+.pt-hit.pt-trouble {
+  flex-direction: row;
+}
+
+.pt-live:empty {
+  margin-top: -18px;
+}
+
+.pt-found {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.pt-found button {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  padding: 9px 12px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pt-found button:first-child {
+  border-top: 0;
+}
+
+.pt-found button span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pt-code-in {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+
+.pt-name {
+  color: inherit;
+  text-decoration: none;
+}
+
+.pt-name:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.pt-change {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.pt-change p {
+  margin: 0;
+}
+
+.pt-change b {
+  font-weight: 700;
+}
+
+.pt-change .segs {
+  background: var(--surface);
+}
+
+.pt-change .np-ask-btns {
+  margin-top: 0;
 }
 
 .pt-check {
@@ -460,6 +561,83 @@
   }
 }
 
+@container (max-width: 1080px) {
+  .pt-brow.pr-th,
+  .pt-drow.pr-th {
+    display: none;
+  }
+
+  .pt-brow {
+    align-items: start;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 90px;
+    grid-template-areas:
+      'address why acts'
+      'term nodes acts'
+      'hits hits acts';
+  }
+
+  .pt-brow > :nth-child(1) {
+    grid-area: address;
+  }
+
+  .pt-brow > :nth-child(2) {
+    grid-area: why;
+  }
+
+  .pt-brow > :nth-child(3) {
+    grid-area: term;
+  }
+
+  .pt-brow > :nth-child(4) {
+    grid-area: nodes;
+  }
+
+  .pt-brow > :nth-child(5) {
+    display: block;
+    grid-area: hits;
+    color: var(--ink-2);
+  }
+
+  .pt-brow > :nth-child(5)::before {
+    content: 'Кого задевает: ';
+    color: var(--muted);
+  }
+
+  .pt-brow > :nth-child(6) {
+    grid-area: acts;
+    align-self: center;
+  }
+
+  .pt-drow {
+    align-items: start;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 90px;
+    grid-template-areas:
+      'device who acts'
+      'what why acts';
+  }
+
+  .pt-drow > :nth-child(1) {
+    grid-area: device;
+  }
+
+  .pt-drow > :nth-child(2) {
+    grid-area: what;
+  }
+
+  .pt-drow > :nth-child(3) {
+    grid-area: why;
+  }
+
+  .pt-drow > :nth-child(4) {
+    grid-area: who;
+  }
+
+  .pt-drow > :nth-child(5) {
+    grid-area: acts;
+    align-self: center;
+  }
+}
+
 @media (max-width: 760px) {
   .pt-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -547,6 +725,16 @@
   .pt-phone .segs button {
     height: 40px;
     padding: 0 8px;
+  }
+
+  .pt-phone .pt-segs-wrap {
+    align-self: stretch;
+    display: flex;
+  }
+
+  .pt-phone .pt-segs-wrap button {
+    flex: 1 1 auto;
+    padding: 0 12px;
   }
 
   .pt-plead {

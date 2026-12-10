@@ -284,6 +284,10 @@ pub trait RemnawaveApi: Send + Sync {
         Err(RemnaError::Unsupported("torrent_blocker.stats"))
     }
 
+    async fn devices_by_hwid(&self, _hwid: &str) -> RemnaResult<Vec<HwidDevice>> {
+        Err(RemnaError::Unsupported("hwid.devices"))
+    }
+
     async fn execute_node_plugin(&self, _request: &PluginExecutorRequest) -> RemnaResult<()> {
         Err(RemnaError::Unsupported("node_plugins.executor"))
     }

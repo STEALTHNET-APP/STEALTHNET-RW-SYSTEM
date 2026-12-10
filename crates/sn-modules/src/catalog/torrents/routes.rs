@@ -4,7 +4,7 @@ use super::{
 };
 use crate::catalog::limits::store::offset_minutes;
 use crate::catalog::web::{Admin, WebError};
-use crate::context::{AddressesUnblocked, AlertSwitch, ModuleContext, PluginNodeState};
+use crate::context::{AlertSwitch, ModuleContext, NodesReply, PluginNodeState};
 use crate::error::ModuleError;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use sn_domain::access::Permission;
 use sn_domain::alerts::AlertKind;
 use sn_domain::ids::ClientId;
+use sn_domain::module::ModuleId;
 use sn_store::{ActorKind, AuditEntry, ClientPerson, Db, audit_entity};
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -280,10 +281,23 @@ async fn unblock(
     admin.require_client_module()?;
     admin.require(Permission::ClientsWrite)?;
     let now = ctx.core.now();
-    let addresses = {
+    let (mut addresses, by_hand) = {
         let mut conn = ctx.store.conn().await?;
-        store::blocked_addresses(&mut conn, ClientId(id), now).await?
+        let found = store::blocked_addresses(&mut conn, ClientId(id), now).await?;
+        let by_hand = if ctx.core.module_enabled(ModuleId::Blocks) {
+            crate::catalog::blocks::store::blocked_among(&mut conn, &found, now).await?
+        } else {
+            Vec::new()
+        };
+        (found, by_hand)
     };
+    addresses.retain(|address| !by_hand.contains(address));
+    if addresses.is_empty() && !by_hand.is_empty() {
+        return Err(WebError::rejected(
+            "torrents.blocked_by_hand",
+            "Этот адрес заблокирован вручную. Снимите его на вкладке «Блокировки»",
+        ));
+    }
     if addresses.is_empty() {
         return Err(WebError::rejected(
             "torrents.not_blocked",
@@ -291,15 +305,15 @@ async fn unblock(
         ));
     }
     match ctx.core.unblock_addresses(addresses.clone()).await? {
-        AddressesUnblocked::Sent => {}
-        AddressesUnblocked::NoNodes => {
+        NodesReply::Sent => {}
+        NodesReply::NoNodes => {
             return Err(WebError::new(
                 StatusCode::CONFLICT,
                 "torrents.no_nodes",
                 "Ни одна нода сейчас не на связи. Снимите блокировку, когда ноды вернутся",
             ));
         }
-        AddressesUnblocked::Unsupported => {
+        NodesReply::Unsupported => {
             return Err(WebError::new(
                 StatusCode::CONFLICT,
                 "torrents.unsupported",

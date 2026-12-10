@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../../lib/api';
 import { usePhone } from '../../lib/media';
@@ -9,6 +9,7 @@ import { NoAccess } from '../promo/Promo';
 import { contactLine } from '../referral/model';
 import { useSession } from '../session';
 import { Switch } from '../ui';
+import { AlertRow, Ask, ModuleOff, useWork } from './work';
 import { ClientsTabs } from './ClientsTabs';
 import { failText, isOff } from './model';
 import { PROTECT_CLOSED, seesProtect } from './sections';
@@ -177,74 +178,6 @@ function TorrentsPage() {
   return phone ? <TorrentsPhone data={data} /> : <TorrentsDesk data={data} />;
 }
 
-function useWork() {
-  const [asking, setAsking] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const ask = (key: string | null) => {
-    setError(null);
-    setAsking((now) => (now === key ? null : key));
-  };
-  const run = async (work: () => Promise<unknown>, done?: (result: unknown) => void) => {
-    setBusy(true);
-    setError(null);
-    try {
-      const result = await work();
-      setAsking(null);
-      done?.(result);
-    } catch (err) {
-      setError(failText(err, 'Не получилось'));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return { asking, ask, busy, error, run };
-}
-
-type Work = ReturnType<typeof useWork>;
-
-function Ask({ work, title, children, action, busyText, onYes, phone, bad }: { work: Work; title: string; children?: ReactNode; action: string; busyText: string; onYes: () => void; phone?: boolean; bad?: boolean }) {
-  const failed = work.error ? (
-    <span className="err rf-ask-err" role="alert">
-      {work.error}
-    </span>
-  ) : null;
-  if (phone) {
-    return (
-      <div className="np-ask pt-ask">
-        <p>
-          <strong>{title}</strong> {children}
-        </p>
-        {failed}
-        <div className="np-ask-btns">
-          <button type="button" className="np-ok press" disabled={work.busy} onClick={onYes}>
-            {work.busy ? busyText : action}
-          </button>
-          <button type="button" className="np-cancel press" disabled={work.busy} onClick={() => work.ask(null)}>
-            Отменить
-          </button>
-        </div>
-      </div>
-    );
-  }
-  return (
-    <div className="pr-ask">
-      <span>
-        <b>{title}</b> {children}
-      </span>
-      <span className="pr-ask-btns">
-        <button type="button" className={bad ? 'b34 on-surface hov rf-bad' : 'b34 on-surface hov'} disabled={work.busy} onClick={onYes}>
-          {work.busy ? busyText : action}
-        </button>
-        <button type="button" className="b34 on-surface hov" disabled={work.busy} onClick={() => work.ask(null)}>
-          Отменить
-        </button>
-      </span>
-      {failed}
-    </div>
-  );
-}
-
 function Who({ item }: { item: TorrentClient }) {
   const name = personName(item.client, item.client_id);
   const line = contactLine(item.client);
@@ -276,24 +209,6 @@ function Addresses({ list }: { list: TorrentAddress[] }) {
         </button>
       ) : null}
     </>
-  );
-}
-
-function Off({ phone }: { phone?: boolean }) {
-  const text = (
-    <>
-      <span className="muted">Модуль «Торренты» выключен. </span>
-      <Link to="/admin/modules/torrents" className="pr-inline-link">
-        Включить модуль
-      </Link>
-    </>
-  );
-  return phone ? (
-    <p className="hp-quiet hp-card">{text}</p>
-  ) : (
-    <section className="card card-pad">
-      <p>{text}</p>
-    </section>
   );
 }
 
@@ -576,52 +491,12 @@ function MeasureRow({ kind, summary, data, phone }: { kind: MeasureKind; summary
   );
 }
 
-function AlertRow({ summary, data }: { summary: TorrentSummary; data: Data }) {
-  const { can } = useSession();
-  const work = useWork();
-  const editable = can('settings');
-  return (
-    <div className="pt-set-block">
-      <div className="pt-set">
-        <div className="pt-set-text">
-          <b>Написать администраторам</b>
-          <span id="tr-set-alert" className="cap">
-            В группу уведомлений, без адреса клиента
-          </span>
-          {summary.alert.ready ? null : (
-            <span className="cap">
-              Группа ещё не подключена{editable ? ': ' : ''}
-              {editable ? (
-                <Link to="/admin/settings/alerts" className="pr-inline-link">
-                  подключить
-                </Link>
-              ) : null}
-            </span>
-          )}
-        </div>
-        <Switch
-          on={summary.alert.on}
-          onToggle={() => void work.run(() => data.alert(!summary.alert.on))}
-          label="Написать администраторам"
-          describedBy="tr-set-alert"
-          disabled={!editable || work.busy}
-        />
-      </div>
-      {work.error ? (
-        <p className="err pt-set-err" role="alert">
-          {work.error}
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
 function MeasureRows({ summary, data, phone }: { summary: TorrentSummary; data: Data; phone?: boolean }) {
   return (
     <>
       <MeasureRow kind="warn" summary={summary} data={data} phone={phone} />
       <MeasureRow kind="restrict" summary={summary} data={data} phone={phone} />
-      <AlertRow summary={summary} data={data} />
+      <AlertRow id="tr-set-alert" alert={summary.alert} note="В группу уведомлений, без адреса клиента" onSet={data.alert} />
     </>
   );
 }
@@ -727,7 +602,7 @@ function TorrentsDesk({ data }: { data: Data }) {
         <h1 className="page-title tight">Торренты</h1>
       </div>
       <ClientsTabs />
-      {data.off ? <Off /> : <p className="rf-lead">{TORRENTS_LEAD}</p>}
+      {data.off ? <ModuleOff module="torrents" name="Торренты" /> : <p className="rf-lead">{TORRENTS_LEAD}</p>}
       {data.error && !data.off ? (
         <p className="rf-lead" role="alert">
           <span className="err rf-err">{data.error}</span>
@@ -865,7 +740,7 @@ function TorrentsPhone({ data }: { data: Data }) {
     <div className="hp pt-phone">
       <PhoneHeader title="Торренты" back={{ to: '/admin/clients', label: 'Все клиенты' }} />
       <ClientsTabs />
-      {data.off ? <Off phone /> : <p className="pt-lead">{TORRENTS_LEAD}</p>}
+      {data.off ? <ModuleOff module="torrents" name="Торренты" phone /> : <p className="pt-lead">{TORRENTS_LEAD}</p>}
       {data.error && !data.off ? (
         <p className="hp-quiet hp-card" role="alert">
           <span className="err">{data.error}</span>

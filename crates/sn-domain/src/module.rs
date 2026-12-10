@@ -35,6 +35,7 @@ pub enum ModuleId {
     Servers,
     Torrents,
     Antishare,
+    Blocks,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -142,7 +143,7 @@ const fn or_with(mut module: ModuleInfo, also: Permission) -> ModuleInfo {
     module
 }
 
-pub static CATALOG: [ModuleInfo; 28] = [
+pub static CATALOG: [ModuleInfo; 29] = [
     with_menu(
         info(
             ModuleId::Promo,
@@ -421,10 +422,18 @@ pub static CATALOG: [ModuleInfo; 28] = [
         "Клиенты",
         false,
     ),
+    info(
+        ModuleId::Blocks,
+        ModuleGroup::Protection,
+        "Блокировки",
+        "Закрывает IP-адрес на нодах Remnawave: на час, на неделю или без срока. Ведёт список нежелательных устройств и сообщает, если такое появилось у клиента",
+        "Клиенты",
+        false,
+    ),
 ];
 
 impl ModuleId {
-    pub const ALL: [ModuleId; 28] = [
+    pub const ALL: [ModuleId; 29] = [
         ModuleId::Promo,
         ModuleId::Gifts,
         ModuleId::Options,
@@ -453,6 +462,7 @@ impl ModuleId {
         ModuleId::Servers,
         ModuleId::Torrents,
         ModuleId::Antishare,
+        ModuleId::Blocks,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -485,6 +495,7 @@ impl ModuleId {
             ModuleId::Servers => "servers",
             ModuleId::Torrents => "torrents",
             ModuleId::Antishare => "antishare",
+            ModuleId::Blocks => "blocks",
         }
     }
 

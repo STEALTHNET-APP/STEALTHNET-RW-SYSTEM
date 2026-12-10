@@ -1,6 +1,6 @@
 use crate::error::ServiceResult;
 use crate::services::Services;
-use sn_modules::{AddressesUnblocked, PluginNodeState, PluginTrouble, TorrentSighting};
+use sn_modules::{NodesReply, PluginNodeState, PluginTrouble, TorrentSighting};
 use sn_remnawave::RemnaError;
 use sn_remnawave::models::{
     NodePlugin, PluginExecutorRequest, PluginNode, TorrentReport, TorrentReportsQuery,
@@ -89,7 +89,7 @@ fn trouble(
     None
 }
 
-pub fn states(mut nodes: Vec<PluginNode>, plugins: &[NodePlugin]) -> Vec<PluginNodeState> {
+pub fn working(mut nodes: Vec<PluginNode>) -> Vec<PluginNode> {
     nodes.retain(|node| !node.is_disabled);
     nodes.sort_by(|a, b| {
         a.view_position
@@ -97,6 +97,10 @@ pub fn states(mut nodes: Vec<PluginNode>, plugins: &[NodePlugin]) -> Vec<PluginN
             .then_with(|| a.name.cmp(&b.name))
     });
     nodes
+}
+
+pub fn states(nodes: Vec<PluginNode>, plugins: &[NodePlugin]) -> Vec<PluginNodeState> {
+    working(nodes)
         .into_iter()
         .map(|node| {
             let plugin = node
@@ -181,21 +185,29 @@ pub async fn plugin_nodes(services: &Services) -> ServiceResult<Option<Vec<Plugi
 pub async fn unblock_addresses(
     services: &Services,
     addresses: Vec<String>,
-) -> ServiceResult<AddressesUnblocked> {
+) -> ServiceResult<NodesReply> {
     if addresses.is_empty() {
-        return Ok(AddressesUnblocked::Sent);
+        return Ok(NodesReply::Sent);
     }
+    execute(
+        services,
+        &PluginExecutorRequest::unblock_everywhere(addresses),
+    )
+    .await
+}
+
+pub async fn execute(
+    services: &Services,
+    request: &PluginExecutorRequest,
+) -> ServiceResult<NodesReply> {
     let remna = services.remna()?;
-    match remna
-        .execute_node_plugin(&PluginExecutorRequest::unblock_everywhere(addresses))
-        .await
-    {
-        Ok(()) => Ok(AddressesUnblocked::Sent),
+    match remna.execute_node_plugin(request).await {
+        Ok(()) => Ok(NodesReply::Sent),
         Err(err) if err.is_not_found() => match remna.node_plugins().await {
-            Err(err) if unsupported(&err) => Ok(AddressesUnblocked::Unsupported),
-            _ => Ok(AddressesUnblocked::NoNodes),
+            Err(err) if unsupported(&err) => Ok(NodesReply::Unsupported),
+            _ => Ok(NodesReply::NoNodes),
         },
-        Err(RemnaError::Unsupported(_)) => Ok(AddressesUnblocked::Unsupported),
+        Err(RemnaError::Unsupported(_)) => Ok(NodesReply::Unsupported),
         Err(err) => Err(err.into()),
     }
 }
@@ -238,8 +250,12 @@ mod tests {
         PluginNode {
             uuid: Uuid::from_u128(1_000 + position.unsigned_abs() as u128),
             name: name.into(),
+            address: String::new(),
+            ips: Vec::new(),
             is_connected: true,
             is_disabled: false,
+            last_status_change: None,
+            xray_uptime: 0.0,
             view_position: position,
             active_plugin_uuid: plugin.map(Uuid::from_u128),
             versions: versions("26.3.27", "3.4.1"),

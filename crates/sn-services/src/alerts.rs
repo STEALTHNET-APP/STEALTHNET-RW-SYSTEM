@@ -679,6 +679,13 @@ fn summary(kind: AlertKind, rest: usize) -> Alert {
             ),
             antishare::PAGE_PATH,
         ),
+        AlertKind::Blocks => (
+            format!(
+                "Устройства из списка блокировок ещё у {rest} {}",
+                format::plural_ru(n, "клиента", "клиентов", "клиентов")
+            ),
+            sn_modules::catalog::blocks::PAGE_PATH,
+        ),
     };
     Alert {
         kind,
@@ -1400,6 +1407,7 @@ impl<'a> AlertsOps<'a> {
             .filter(|kind| self.servers_on() || *kind != AlertKind::Servers)
             .filter(|kind| self.torrents_on() || *kind != AlertKind::Torrents)
             .filter(|kind| antishare || *kind != AlertKind::Antishare)
+            .filter(|kind| self.blocks_on() || *kind != AlertKind::Blocks)
             .collect()
     }
 
@@ -1926,6 +1934,7 @@ impl<'a> AlertsOps<'a> {
         out.extend(self.servers(&config).await?);
         out.extend(self.torrents(&config).await?);
         out.extend(self.antishare(&config).await?);
+        out.extend(self.blocked_devices(&config).await?);
         Ok(out)
     }
 
@@ -1975,6 +1984,53 @@ impl<'a> AlertsOps<'a> {
         drop(conn);
         self.put_state(TORRENTS_CURSOR, &serde_json::json!(newest))
             .await?;
+        Ok(out)
+    }
+
+    fn blocks_on(&self) -> bool {
+        self.services
+            .modules()
+            .is_enabled(sn_domain::module::ModuleId::Blocks)
+    }
+
+    async fn blocked_devices(&self, config: &AlertsConfig) -> ServiceResult<Vec<Alert>> {
+        use sn_modules::catalog::blocks;
+        if !self.blocks_on() {
+            return Ok(Vec::new());
+        }
+        let now = self.services.now();
+        let mut conn = self.services.store().conn().await?;
+        let found =
+            blocks::store::take_notices(&mut conn, now, now - Duration::hours(blocks::ALERT_HOURS))
+                .await?;
+        let mut out = Vec::new();
+        if found.is_empty() || !config.route(AlertKind::Blocks).on {
+            return Ok(out);
+        }
+        for notice in found.iter().take(PER_KIND) {
+            let mut lines = vec![
+                "<b>Устройство из списка блокировок</b>".to_string(),
+                format!(
+                    "Клиент: {}",
+                    escape(&client_label(&mut conn, notice.client_id).await)
+                ),
+            ];
+            if !notice.title.is_empty() {
+                lines.push(format!(
+                    "Устройство: {}",
+                    escape(&cut(&notice.title, REASON_MAX))
+                ));
+            }
+            lines.push(escape(&cut(&blocks::outcome_text(notice), REASON_MAX)));
+            out.push(Alert {
+                kind: AlertKind::Blocks,
+                html: lines.join("\n"),
+                path: blocks::PAGE_PATH.to_string(),
+            });
+        }
+        if found.len() > PER_KIND {
+            out.push(summary(AlertKind::Blocks, found.len() - PER_KIND));
+        }
         Ok(out)
     }
 
@@ -3186,7 +3242,8 @@ impl<'a> AlertsOps<'a> {
             | AlertKind::Reports
             | AlertKind::Servers
             | AlertKind::Torrents
-            | AlertKind::Antishare => {}
+            | AlertKind::Antishare
+            | AlertKind::Blocks => {}
         }
         Ok(items)
     }

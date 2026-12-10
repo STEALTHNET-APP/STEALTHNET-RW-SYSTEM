@@ -42,6 +42,7 @@ mod api_keys;
 mod app_links;
 mod audit_clearing;
 mod auto_close;
+mod blocks;
 mod client_access;
 mod client_rebind;
 mod digest;

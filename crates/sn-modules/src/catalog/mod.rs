@@ -5,6 +5,7 @@ pub mod antibot;
 pub mod antishare;
 pub mod app_api;
 pub mod automations;
+pub mod blocks;
 pub mod broadcast;
 pub mod contests;
 pub mod domains;
@@ -69,6 +70,7 @@ pub fn all() -> Vec<Arc<dyn Module>> {
         Arc::new(servers::ServersModule::default()),
         Arc::new(torrents::TorrentsModule),
         Arc::new(antishare::AntishareModule::default()),
+        Arc::new(blocks::BlocksModule),
     ]
 }
 
@@ -81,6 +83,15 @@ pub async fn module_config(db: &mut impl Db, id: ModuleId) -> StoreResult<Module
     Ok(value
         .map(|v| ModuleConfig::from_value(&v))
         .unwrap_or_default())
+}
+
+pub async fn enabled_in_base(db: &mut impl Db, id: ModuleId) -> StoreResult<bool> {
+    let enabled: Option<bool> =
+        sqlx::query_scalar("SELECT enabled FROM module_states WHERE module = $1")
+            .bind(id.as_str())
+            .fetch_optional(db.conn())
+            .await?;
+    Ok(enabled.unwrap_or(false))
 }
 
 pub async fn installation_currency(db: &mut impl Db) -> StoreResult<Currency> {
@@ -156,7 +167,8 @@ mod tests {
                 ModuleId::AppApi,
                 ModuleId::Servers,
                 ModuleId::Torrents,
-                ModuleId::Antishare
+                ModuleId::Antishare,
+                ModuleId::Blocks
             ]
         );
         let registry = ModuleRegistry::new(modules).unwrap();

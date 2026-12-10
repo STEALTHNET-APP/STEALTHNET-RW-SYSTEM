@@ -35,10 +35,11 @@ pub enum AlertKind {
     Servers,
     Torrents,
     Antishare,
+    Blocks,
 }
 
 impl AlertKind {
-    pub const ALL: [AlertKind; 25] = [
+    pub const ALL: [AlertKind; 26] = [
         AlertKind::Support,
         AlertKind::Orders,
         AlertKind::Stars,
@@ -64,6 +65,7 @@ impl AlertKind {
         AlertKind::Servers,
         AlertKind::Torrents,
         AlertKind::Antishare,
+        AlertKind::Blocks,
     ];
 
     pub const fn stored_apart(self) -> bool {
@@ -78,6 +80,7 @@ impl AlertKind {
                 | AlertKind::Servers
                 | AlertKind::Torrents
                 | AlertKind::Antishare
+                | AlertKind::Blocks
         )
     }
 
@@ -92,6 +95,7 @@ impl AlertKind {
                 | AlertKind::Servers
                 | AlertKind::Torrents
                 | AlertKind::Antishare
+                | AlertKind::Blocks
         )
     }
 
@@ -126,6 +130,7 @@ impl AlertKind {
             AlertKind::Servers => "servers",
             AlertKind::Torrents => "torrents",
             AlertKind::Antishare => "antishare",
+            AlertKind::Blocks => "blocks",
         }
     }
 
@@ -156,6 +161,7 @@ impl AlertKind {
             AlertKind::Servers => "Серверы: связь, нагрузка и атаки",
             AlertKind::Torrents => "Торренты у клиентов",
             AlertKind::Antishare => "Анти-шаринг: новые подозрения",
+            AlertKind::Blocks => "Устройства из списка блокировок",
         }
     }
 
@@ -186,6 +192,7 @@ impl AlertKind {
             AlertKind::Servers => "Серверы",
             AlertKind::Torrents => "Торренты",
             AlertKind::Antishare => "Анти-шаринг",
+            AlertKind::Blocks => "Блокировки",
         }
     }
 
@@ -216,6 +223,7 @@ impl AlertKind {
             AlertKind::Servers => &["🔭", "🩺"],
             AlertKind::Torrents => &["🏴‍☠", "🔎"],
             AlertKind::Antishare => &["🔎", "👀"],
+            AlertKind::Blocks => &["📱", "🪖"],
         }
     }
 }
@@ -622,7 +630,7 @@ mod tests {
             .filter(|kind| !kind.stored_apart())
             .count();
         assert_eq!(before.routes.len(), shared);
-        assert_eq!(shared, AlertKind::ALL.len() - 9);
+        assert_eq!(shared, AlertKind::ALL.len() - 10);
         assert_eq!(
             before.routes[&KindBefore::Sales].topic.as_deref(),
             Some("Тема sales")

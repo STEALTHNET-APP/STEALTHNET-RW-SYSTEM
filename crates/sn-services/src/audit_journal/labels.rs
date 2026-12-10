@@ -1536,6 +1536,46 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Subscriptions,
     ),
     a(
+        "blocks.address_added",
+        "Блокировки: адрес закрыт на нодах",
+        Area::Modules,
+    ),
+    a(
+        "blocks.address_lifted",
+        "Блокировки: адрес снова открыт",
+        Area::Modules,
+    ),
+    a(
+        "blocks.device_added",
+        "Блокировки: устройство добавлено в список",
+        Area::Modules,
+    ),
+    a(
+        "blocks.device_changed",
+        "Блокировки: изменено, что делать с устройством",
+        Area::Modules,
+    ),
+    a(
+        "blocks.device_removed",
+        "Блокировки: устройство убрано из списка",
+        Area::Modules,
+    ),
+    a(
+        "blocks.alert",
+        "Блокировки: уведомления администраторам",
+        Area::Settings,
+    ),
+    a(
+        "subscription.device_off",
+        "Подписка выключена за устройство из списка блокировок",
+        Area::Subscriptions,
+    ),
+    a(
+        "subscription.device_on",
+        "Подписка снова включена: устройство убрано из списка блокировок",
+        Area::Subscriptions,
+    ),
+    a(
         "alert_channels.created",
         "Добавлен канал уведомлений",
         Area::Settings,
@@ -1681,6 +1721,7 @@ const PREFIX_AREAS: &[(&str, Area)] = &[
     ("referral.", Area::Marketing),
     ("torrents.", Area::Modules),
     ("antishare.", Area::Modules),
+    ("blocks.", Area::Modules),
 ];
 
 pub fn label(code: &str) -> Option<&'static ActionLabel> {
@@ -2225,6 +2266,16 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
     ("torrents.measures", "restrict", "Выключить подписку"),
     ("torrents.alert", "on", "Включены"),
     ("torrents.unblocked", "addresses", "Снято адресов"),
+    ("blocks.address_added", "block", "Номер блокировки"),
+    ("blocks.address_added", "hours", "На сколько часов"),
+    ("blocks.address_added", "nodes", "Выбрано нод"),
+    ("blocks.address_lifted", "block", "Номер блокировки"),
+    ("blocks.device_added", "hwid", "Код устройства"),
+    ("blocks.device_added", "action", "Что делать"),
+    ("blocks.device_changed", "hwid", "Код устройства"),
+    ("blocks.device_changed", "action", "Что делать"),
+    ("blocks.device_removed", "hwid", "Код устройства"),
+    ("blocks.alert", "on", "Включены"),
     ("automation.released", "canceled", "Отменено ждущих шагов"),
     ("subscription.disconnect_device", "title", "Устройство"),
     ("subscription.disconnect_device", "hwid", "Код устройства"),

@@ -6,7 +6,7 @@ import '../form.css';
 import './admins.css';
 import { SettingsLayout } from './SettingsLayout';
 
-type Kind = 'support' | 'orders' | 'stars' | 'refunds' | 'withdrawals' | 'payments' | 'traffic' | 'nodes' | 'clients' | 'sales' | 'trials' | 'security' | 'sync' | 'backups' | 'bot' | 'proxy' | 'captcha' | 'domains' | 'support_late' | 'automations' | 'reports' | 'servers' | 'torrents' | 'antishare';
+type Kind = 'support' | 'orders' | 'stars' | 'refunds' | 'withdrawals' | 'payments' | 'traffic' | 'nodes' | 'clients' | 'sales' | 'trials' | 'security' | 'sync' | 'backups' | 'bot' | 'proxy' | 'captcha' | 'domains' | 'support_late' | 'automations' | 'reports' | 'servers' | 'torrents' | 'antishare' | 'blocks';
 
 type KindView = { kind: Kind; title: string; default_topic: string; on: boolean; topic: string | null };
 
@@ -52,6 +52,7 @@ const ABOUT: Record<Kind, string> = {
   reports: 'Сводка за день, неделю или месяц с изменением к прошлому периоду: деньги, клиенты, продления, поддержка. Дни и время — на странице модуля «Каналы уведомлений», цифры — из «Бизнес-аналитики»',
   servers: 'Модуль «Мониторинг серверов»: сервер не на связи, под атакой или перегружен, кончается память или место на диске. Когда всё снова в порядке, придёт ещё одно сообщение. Пороги у каждого сервера свои, уведомления по одному серверу можно выключить: «Инфраструктура → Серверы»',
   torrents: 'Модуль «Торренты»: ноды заметили торренты у клиента. Кто, на какой ноде и сколько отчётов за 7 дней, без адреса. Об одном клиенте — не чаще раза в сутки',
+  blocks: 'Модуль «Блокировки»: у клиента появилось устройство из списка блокировок, и что панель с ним сделала. Без кода устройства и адреса. Об одном клиенте и одном устройстве — не чаще раза в сутки',
 };
 
 const CHECKS = 10;

@@ -58,6 +58,7 @@ pub mod mail_letters;
 pub mod maintenance;
 pub mod miniapp;
 pub mod multi_bots;
+pub mod node_blocks;
 pub mod node_plugins;
 pub mod node_reach;
 pub mod node_watch;

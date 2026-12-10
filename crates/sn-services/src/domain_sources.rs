@@ -9,9 +9,9 @@ use std::net::IpAddr;
 
 const UDP_KINDS: [&str; 4] = ["hysteria", "hysteria2", "tuic", "wireguard"];
 const UDP_NETWORKS: [&str; 3] = ["kcp", "mkcp", "quic"];
-const SITE_ENV: &str = "SN_SITE";
-const WWW_ENV: &str = "SN_SITE_WWW";
-const ALIASES_ENV: &str = "SN_SITE_ALIASES";
+pub(crate) const SITE_ENV: &str = "SN_SITE";
+pub(crate) const WWW_ENV: &str = "SN_SITE_WWW";
+pub(crate) const ALIASES_ENV: &str = "SN_SITE_ALIASES";
 const ALIASES_MAX: usize = 50;
 
 #[derive(Debug, Clone, Default)]
@@ -236,7 +236,7 @@ pub fn sightings(input: &Inputs<'_>) -> Vec<DomainSighting> {
     out
 }
 
-fn env_text(key: &str) -> Option<String> {
+pub(crate) fn env_text(key: &str) -> Option<String> {
     std::env::var(key)
         .ok()
         .map(|v| v.trim().to_string())

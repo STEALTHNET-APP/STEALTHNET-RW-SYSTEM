@@ -156,6 +156,7 @@ pub enum Lifted {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SuspendCause {
     Torrents,
+    Device,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -200,10 +201,82 @@ pub struct PluginNodeState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum AddressesUnblocked {
+pub enum NodesReply {
     Sent,
     NoNodes,
     Unsupported,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BlockNode {
+    pub uuid: Uuid,
+    pub name: String,
+    pub connected: bool,
+    pub trouble: Option<PluginTrouble>,
+    pub version: Option<String>,
+    #[serde(skip)]
+    pub epoch: String,
+    #[serde(skip)]
+    pub started_at: Option<DateTime<Utc>>,
+}
+
+impl BlockNode {
+    pub const fn ready(&self) -> bool {
+        self.connected && self.trouble.is_none()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct AddressOrder {
+    pub address: String,
+    pub seconds: u64,
+}
+
+impl std::fmt::Debug for AddressOrder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AddressOrder")
+            .field("seconds", &self.seconds)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnPlace {
+    Node,
+    Host,
+    Panel,
+    Subscription,
+    Remnawave,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct OwnAddress {
+    pub ip: IpAddr,
+    pub place: OwnPlace,
+    pub name: String,
+}
+
+impl std::fmt::Debug for OwnAddress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OwnAddress")
+            .field("place", &self.place)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceHolder {
+    pub remna_user: RemnaUserId,
+    pub title: String,
+    pub at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ClientDevice {
+    pub subscription_id: SubscriptionId,
+    pub hwid: String,
+    pub title: String,
+    pub added_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -475,11 +548,52 @@ pub trait CoreApi: Send + Sync {
         Ok(None)
     }
 
-    async fn unblock_addresses(
+    async fn unblock_addresses(&self, _addresses: Vec<String>) -> Result<NodesReply, ModuleError> {
+        Ok(NodesReply::Unsupported)
+    }
+
+    async fn plugins_supported(&self) -> Result<bool, ModuleError> {
+        Ok(false)
+    }
+
+    async fn block_nodes(&self) -> Result<Vec<BlockNode>, ModuleError> {
+        Ok(Vec::new())
+    }
+
+    async fn block_addresses(
         &self,
+        _nodes: Vec<Uuid>,
+        _orders: Vec<AddressOrder>,
+    ) -> Result<NodesReply, ModuleError> {
+        Ok(NodesReply::Unsupported)
+    }
+
+    async fn unblock_addresses_on(
+        &self,
+        _nodes: Vec<Uuid>,
         _addresses: Vec<String>,
-    ) -> Result<AddressesUnblocked, ModuleError> {
-        Ok(AddressesUnblocked::Unsupported)
+    ) -> Result<NodesReply, ModuleError> {
+        Ok(NodesReply::Unsupported)
+    }
+
+    async fn own_places(&self) -> Result<Vec<OwnAddress>, ModuleError> {
+        Ok(Vec::new())
+    }
+
+    async fn device_holders(&self, _hwid: &str) -> Result<Vec<DeviceHolder>, ModuleError> {
+        Ok(Vec::new())
+    }
+
+    async fn device_list(&self, _client_id: ClientId) -> Result<Vec<ClientDevice>, ModuleError> {
+        Ok(Vec::new())
+    }
+
+    async fn unlink_device(
+        &self,
+        _subscription_id: SubscriptionId,
+        _hwid: &str,
+    ) -> Result<bool, ModuleError> {
+        Err(ModuleError::NotImplemented("unlink_device"))
     }
 
     async fn alert_switch(&self, _kind: AlertKind) -> Result<AlertSwitch, ModuleError> {

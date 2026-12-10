@@ -207,6 +207,11 @@ export function ModulePage() {
           Открыть список подозрений в «Клиентах»
         </Link>
       ) : null}
+      {view.info.id === 'blocks' && view.active ? (
+        <Link to="/admin/clients/blocks" className="md-back">
+          Открыть «Блокировки» в «Клиентах»
+        </Link>
+      ) : null}
       {view.info.id === 'automations' ? <AutomationsRelease version={saved} /> : null}
       {view.info.id === 'alert_channels' && view.active ? <AlertChannels /> : null}
       {section && view.active ? (

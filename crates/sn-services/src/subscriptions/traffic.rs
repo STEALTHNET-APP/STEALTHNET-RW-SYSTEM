@@ -20,6 +20,8 @@ pub mod actions {
     pub const LIFTED: &str = "subscription.traffic_lifted";
     pub const TORRENTS_OFF: &str = "subscription.torrents_off";
     pub const TORRENTS_ON: &str = "subscription.torrents_on";
+    pub const DEVICE_OFF: &str = "subscription.device_off";
+    pub const DEVICE_ON: &str = "subscription.device_on";
 }
 
 fn squads_of(user: &RemnaUser) -> Vec<Uuid> {
@@ -231,6 +233,7 @@ impl SubscriptionOps<'_> {
         }
         let action = match cause {
             SuspendCause::Torrents => actions::TORRENTS_OFF,
+            SuspendCause::Device => actions::DEVICE_OFF,
         };
         self.traffic_audit(id, &user, action, json!({})).await?;
         Ok(Suspended::Applied)
@@ -270,6 +273,7 @@ impl SubscriptionOps<'_> {
         };
         let action = match cause {
             SuspendCause::Torrents => actions::TORRENTS_ON,
+            SuspendCause::Device => actions::DEVICE_ON,
         };
         self.traffic_audit(id, &user, action, json!({})).await?;
         Ok(Lifted::Restored)

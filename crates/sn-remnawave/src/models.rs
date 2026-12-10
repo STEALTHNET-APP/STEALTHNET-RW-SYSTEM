@@ -366,6 +366,26 @@ pub struct DevicesQuery {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DeviceSearch {
+    pub start: u32,
+    pub size: u32,
+    pub filters: String,
+    pub filter_modes: String,
+}
+
+impl DeviceSearch {
+    pub fn by_hwid(hwid: &str, size: u32) -> Self {
+        DeviceSearch {
+            start: 0,
+            size,
+            filters: serde_json::json!([{ "id": "hwid", "value": hwid }]).to_string(),
+            filter_modes: serde_json::json!({ "hwid": "equals" }).to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CreateDeviceRequest {
     pub hwid: String,
     pub user_id: RemnaUserId,
@@ -2120,8 +2140,16 @@ pub struct TorrentStats {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct IpToBlock {
+    pub ip: String,
+    pub timeout: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "command")]
 pub enum PluginCommand {
+    #[serde(rename = "blockIps")]
+    BlockIps { ips: Vec<IpToBlock> },
     #[serde(rename = "unblockIps")]
     UnblockIps { ips: Vec<String> },
 }
@@ -2138,6 +2166,20 @@ impl PluginExecutorRequest {
         PluginExecutorRequest {
             command: PluginCommand::UnblockIps { ips },
             target_nodes: TargetNodes::AllNodes,
+        }
+    }
+
+    pub fn unblock(ips: Vec<String>, node_uuids: Vec<Uuid>) -> Self {
+        PluginExecutorRequest {
+            command: PluginCommand::UnblockIps { ips },
+            target_nodes: TargetNodes::SpecificNodes { node_uuids },
+        }
+    }
+
+    pub fn block(ips: Vec<IpToBlock>, node_uuids: Vec<Uuid>) -> Self {
+        PluginExecutorRequest {
+            command: PluginCommand::BlockIps { ips },
+            target_nodes: TargetNodes::SpecificNodes { node_uuids },
         }
     }
 }
@@ -2225,13 +2267,32 @@ pub struct PluginNodeSystem {
     pub info: PluginNodeOs,
 }
 
+fn node_ips<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    let raw = Option::<serde_json::Value>::deserialize(deserializer)?;
+    let list = raw.as_ref().and_then(serde_json::Value::as_array);
+    Ok(list
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item.as_str().or_else(|| item.get("ip")?.as_str()))
+        .map(str::to_string)
+        .collect())
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginNode {
     pub uuid: Uuid,
     pub name: String,
+    #[serde(default, deserialize_with = "nullable")]
+    pub address: String,
+    #[serde(default, deserialize_with = "node_ips")]
+    pub ips: Vec<String>,
     pub is_connected: bool,
     pub is_disabled: bool,
+    #[serde(default, deserialize_with = "nullable")]
+    pub last_status_change: Option<DateTime<Utc>>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub xray_uptime: f64,
     #[serde(default, deserialize_with = "nullable")]
     pub view_position: i64,
     #[serde(default, deserialize_with = "nullable")]
