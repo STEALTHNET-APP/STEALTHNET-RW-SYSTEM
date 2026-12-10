@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../../lib/api';
+import { MINUS } from '../../lib/format';
 import { Icon } from '../../lib/icons';
 import { usePhone } from '../../lib/media';
 import { PhoneHeader } from '../phone';
@@ -8,13 +9,21 @@ import { Switch } from '../ui';
 import { BotWarning } from './List';
 import { BroadcastTabs } from './Tabs';
 import { AUTO_ROOT, BASE, at, channelLabel, clients, count, failText, type AutoReach, type Options, type RuleItem } from './model';
+import { subjectSample } from './promo';
 import '../form.css';
 import '../home/phone.css';
+
+function snippet(item: RuleItem): string {
+  return item.promo ? subjectSample(item.preview, item.promo, 'ru') : item.preview;
+}
 
 function meta(item: RuleItem): string {
   const parts = [item.timing, channelLabel(item.channel)];
   if (item.with_autorenew) {
     parts.push('и с автопродлением');
+  }
+  if (item.promo) {
+    parts.push(`промокод ${MINUS}${item.promo.percent}%`);
   }
   if (item.audience_label) {
     parts.push(`кому: ${item.audience_label.charAt(0).toLowerCase()}${item.audience_label.slice(1)}`);
@@ -77,7 +86,7 @@ function useRules() {
     return () => window.clearInterval(timer);
   }, [live, load]);
 
-  const presetsOff = (items ?? []).filter((item) => item.preset !== null && !item.enabled);
+  const presetsOff = (items ?? []).filter((item) => item.bulk && !item.enabled);
 
   const presetsWaiting = async (): Promise<number> => {
     const counts = await Promise.all(
@@ -251,7 +260,7 @@ function AutoDesktop(data: Data) {
                 <span className="bc-main">
                   <span className="bc-line">{item.title}</span>
                   <span className="bc-meta">{meta(item)}</span>
-                  {item.preview ? <span className="bc-meta bc-snippet">{item.preview}</span> : null}
+                  {item.preview ? <span className="bc-meta bc-snippet">{snippet(item)}</span> : null}
                 </span>
                 <span className="bc-state">
                   <span className={`bc-status ${line.tone}`}>{line.text}</span>

@@ -513,6 +513,7 @@ async fn проверочная_отправка_и_авторассылка_в_
             en: None,
             enabled: true,
             audience: None,
+            promo: None,
         },
         Some(admin),
     )

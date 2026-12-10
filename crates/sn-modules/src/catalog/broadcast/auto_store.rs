@@ -1,4 +1,5 @@
 use super::auto::{Delay, Localized, RuleContent, Trigger, Unit};
+use super::auto_promo::{self, RulePromo};
 use super::store::{Problem, Progress};
 use super::{ButtonSpec, Channel, Lane};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
@@ -25,6 +26,7 @@ pub struct RuleRow {
     pub buttons: serde_json::Value,
     pub en: Option<serde_json::Value>,
     pub audience: Option<serde_json::Value>,
+    pub promo: Option<serde_json::Value>,
     pub preset: Option<String>,
     pub enabled: bool,
     pub version: i32,
@@ -35,7 +37,8 @@ pub struct RuleRow {
 }
 
 const COLUMNS: &str = "id, trigger, amount, unit, percent, with_autorenew, channel, subject, text, image_id, buttons, \
-                       en, audience, preset, enabled, version, notice, checked_at, created_at, updated_at";
+                       en, audience, preset, enabled, version, notice, checked_at, created_at, updated_at, \
+                       (SELECT to_jsonb(p) FROM auto_broadcast_promos p WHERE p.rule_id = auto_broadcasts.id) AS promo";
 
 pub struct Parsed {
     pub trigger: Trigger,
@@ -45,6 +48,7 @@ pub struct Parsed {
     pub buttons: Vec<ButtonSpec>,
     pub en: Option<Localized>,
     pub audience: Option<ClientConditions>,
+    pub promo: Option<RulePromo>,
 }
 
 pub fn parse(row: &RuleRow) -> StoreResult<Parsed> {
@@ -70,6 +74,13 @@ pub fn parse(row: &RuleRow) -> StoreResult<Parsed> {
         ),
         None => None,
     };
+    let promo = match &row.promo {
+        Some(value) => Some(
+            serde_json::from_value::<RulePromo>(value.clone())
+                .map_err(|e| StoreError::Decode(format!("промокод правила: {e}")))?,
+        ),
+        None => None,
+    };
     Ok(Parsed {
         trigger,
         delay: Delay {
@@ -81,6 +92,7 @@ pub fn parse(row: &RuleRow) -> StoreResult<Parsed> {
         buttons,
         en,
         audience,
+        promo,
     })
 }
 
@@ -103,7 +115,7 @@ pub async fn insert(
     preset: Option<&str>,
     admin: Option<AdminId>,
 ) -> StoreResult<i64> {
-    Ok(sqlx::query_scalar(
+    let id: i64 = sqlx::query_scalar(
         "INSERT INTO auto_broadcasts (trigger, amount, unit, percent, with_autorenew, channel, subject, text, \
          image_id, buttons, en, enabled, preset, created_by, audience) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id",
@@ -124,7 +136,9 @@ pub async fn insert(
     .bind(admin.map(|a| a.0))
     .bind(audience_json(content)?)
     .fetch_one(db.conn())
-    .await?)
+    .await?;
+    auto_promo::set(db, id, content.promo.as_ref()).await?;
+    Ok(id)
 }
 
 pub async fn update(
@@ -136,7 +150,8 @@ pub async fn update(
     sqlx::query(
         "UPDATE auto_broadcasts SET \
          version = version + CASE WHEN (channel, subject, text, image_id, buttons, en) \
-             IS DISTINCT FROM ($7, $8, $9, $10, $11, $12) THEN 1 ELSE 0 END, \
+             IS DISTINCT FROM ($7, $8, $9, $10, $11, $12) \
+             OR $15 <> EXISTS (SELECT 1 FROM auto_broadcast_promos p WHERE p.rule_id = $1) THEN 1 ELSE 0 END, \
          trigger = $2, amount = $3, unit = $4, percent = $5, with_autorenew = $6, channel = $7, subject = $8, \
          text = $9, image_id = $10, buttons = $11, en = $12, enabled = $13, audience = $14, \
          notice = CASE WHEN $13 THEN notice END \
@@ -156,9 +171,10 @@ pub async fn update(
     .bind(en_json(content)?)
     .bind(enabled)
     .bind(audience_json(content)?)
+    .bind(content.promo.is_some())
     .execute(db.conn())
     .await?;
-    Ok(())
+    auto_promo::set(db, id, content.promo.as_ref()).await
 }
 
 pub async fn set_enabled(db: &mut impl Db, id: i64, enabled: bool) -> StoreResult<()> {
@@ -183,7 +199,7 @@ pub async fn remove(db: &mut impl Db, id: i64) -> StoreResult<()> {
 }
 
 pub async fn stop_queue(db: &mut impl Db, id: i64) -> StoreResult<u64> {
-    Ok(sqlx::query(
+    let stopped = sqlx::query(
         "UPDATE broadcast_recipients r SET state = 'skipped', done_at = now(), \
          error = 'Правило выключено до отправки' \
          FROM broadcasts b WHERE b.id = r.broadcast_id AND b.rule_id = $1 AND b.status = 'sending' \
@@ -192,7 +208,9 @@ pub async fn stop_queue(db: &mut impl Db, id: i64) -> StoreResult<u64> {
     .bind(id)
     .execute(db.conn())
     .await?
-    .rows_affected())
+    .rows_affected();
+    auto_promo::close(db, Some(id)).await?;
+    Ok(stopped)
 }
 
 pub async fn lock(db: &mut impl Db, id: i64) -> StoreResult<RuleRow> {
@@ -434,6 +452,29 @@ fn cases_sql(trigger: Trigger) -> String {
              AND c.registration_source NOT IN ('import', 'migration') AND NOT {bought}",
             bought = bought("c.id")
         ),
+        Trigger::Lapsed => format!(
+            "SELECT s.client_id, 'lapsed:' || s.client_id || ':' || {ended} AS case_key, \
+             e.at + {delay} AS due_at, s.tariff_id AS tariff_id, NULL::boolean AS autorenew \
+             FROM subscriptions s \
+             CROSS JOIN LATERAL (SELECT LEAST(s.expire_at, s.ended_at) AS at) e \
+             JOIN clients lc ON lc.id = s.client_id \
+             WHERE e.at > $2 AND e.at <= $3 AND (s.status IS NULL OR s.status <> 'disabled') \
+             AND NOT EXISTS (SELECT 1 FROM subscriptions y WHERE y.client_id = s.client_id AND y.id <> s.id \
+                 AND (LEAST(y.expire_at, y.ended_at) IS NULL \
+                     OR (LEAST(y.expire_at, y.ended_at), y.id) > (e.at, s.id))) \
+             AND (lc.registration_source NOT IN ('import', 'migration') OR {bought}) \
+             UNION ALL \
+             SELECT c.id AS client_id, 'lapsed:' || c.id || ':' || {joined} AS case_key, \
+             c.created_at + {delay} AS due_at, {NO_SUB} \
+             FROM clients c \
+             WHERE c.created_at > $2 AND c.created_at <= $3 AND c.deleted_at IS NULL \
+             AND c.registration_source NOT IN ('import', 'migration') \
+             AND NOT EXISTS (SELECT 1 FROM subscriptions p WHERE p.client_id = c.id) AND NOT {paid}",
+            ended = hour_key("e.at"),
+            joined = hour_key("c.created_at"),
+            bought = bought("s.client_id"),
+            paid = bought("c.id")
+        ),
         Trigger::NoSubscription => format!(
             "SELECT c.id AS client_id, 'nosub:' || c.id AS case_key, \
              c.created_at + {delay} AS due_at, {NO_SUB} \
@@ -627,9 +668,16 @@ pub struct Probe {
     pub english: bool,
     pub audience: Option<ClientConditions>,
     pub currency: Currency,
+    pub promo: Option<u16>,
 }
 
 impl Probe {
+    fn tail(&self) -> String {
+        self.promo
+            .map(|days| auto_promo::vacant("f.client_id", days))
+            .unwrap_or_default()
+    }
+
     fn seconds(&self) -> f64 {
         self.delay.span().num_seconds() as f64
     }
@@ -647,7 +695,7 @@ pub async fn found(
 ) -> StoreResult<Vec<Found>> {
     if let Some(audience) = &probe.audience {
         let mut args = probe_args(probe, bounds, Some(limit));
-        let tail = audience_tail(audience, &mut args, bounds.now, probe.currency)?;
+        let tail = audience_tail(audience, &mut args, bounds.now, probe.currency)? + &probe.tail();
         let sql = format!(
             "SELECT * FROM ({}) q ORDER BY q.due_at, q.case_key LIMIT $9",
             found_sql(probe.trigger, &tail)
@@ -659,7 +707,7 @@ pub async fn found(
     }
     Ok(sqlx::query_as::<_, Found>(&format!(
         "SELECT * FROM ({}) q ORDER BY q.due_at, q.case_key LIMIT $9",
-        found_sql(probe.trigger, "")
+        found_sql(probe.trigger, &probe.tail())
     ))
     .bind(bounds.now)
     .bind(bounds.from)
@@ -693,7 +741,8 @@ pub async fn count(db: &mut impl Db, probe: &Probe, bounds: &Bounds) -> StoreRes
     let (cases, recipients, stopped, emails, unsubscribed): (i64, i64, i64, i64, i64) =
         if let Some(audience) = &probe.audience {
             let mut args = probe_args(probe, bounds, None);
-            let tail = audience_tail(audience, &mut args, bounds.now, probe.currency)?;
+            let tail =
+                audience_tail(audience, &mut args, bounds.now, probe.currency)? + &probe.tail();
             let sql = format!("{COUNTS} FROM ({}) q", found_sql(probe.trigger, &tail));
             args.bind_as(sqlx::query_as(&sql).persistent(false))
                 .fetch_one(db.conn())
@@ -701,7 +750,7 @@ pub async fn count(db: &mut impl Db, probe: &Probe, bounds: &Bounds) -> StoreRes
         } else {
             sqlx::query_as(&format!(
                 "{COUNTS} FROM ({}) q",
-                found_sql(probe.trigger, "")
+                found_sql(probe.trigger, &probe.tail())
             ))
             .bind(bounds.now)
             .bind(bounds.from)

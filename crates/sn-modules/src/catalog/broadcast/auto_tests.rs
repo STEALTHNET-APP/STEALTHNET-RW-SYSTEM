@@ -87,6 +87,7 @@ fn rule_draft(trigger: Trigger, days: u16, channel: Channel) -> RuleDraft {
         en: None,
         enabled: true,
         audience: None,
+        promo: None,
     }
 }
 
@@ -269,6 +270,7 @@ async fn скорое_окончание_срабатывает_один_раз_
             with_autorenew: false,
             id: Some(rule.id),
             audience: None,
+            promo: None,
         },
     )
     .await
@@ -589,6 +591,7 @@ async fn автоматическая_рассылка_не_пишет_на_по
         with_autorenew: false,
         id: None,
         audience: None,
+        promo: None,
     };
     let probe = rule_reach(&ctx, &query).await.unwrap();
     assert_eq!((probe.cases, probe.recipients, probe.emails), (1, 0, 0));
@@ -651,6 +654,7 @@ async fn остановившие_бота_и_отписавшиеся_не_по
             with_autorenew: false,
             id: None,
             audience: None,
+            promo: None,
         },
     )
     .await
@@ -1168,6 +1172,7 @@ async fn заканчивается_трафик_один_раз_до_сброс
             with_autorenew: false,
             id: None,
             audience: None,
+            promo: None,
         },
     )
     .await
@@ -1437,11 +1442,13 @@ async fn стандартные_правила_включены_на_новой_
     let ctx = context_with(store, Some(FakeSender::new()), None);
     let seeded = seed_presets(&ctx).await.unwrap();
     assert!(seeded.enabled);
-    assert_eq!(seeded.created.len(), 5);
+    assert_eq!(seeded.created.len(), 7);
     assert_eq!(
         preset_rows(store).await,
         vec![
             ("expiring".to_string(), "expiring".to_string(), true, true),
+            ("idle".to_string(), "idle".to_string(), false, true),
+            ("lapsed".to_string(), "lapsed".to_string(), false, true),
             (
                 "no_subscription".to_string(),
                 "no_subscription".to_string(),
@@ -1550,7 +1557,13 @@ async fn стандартные_правила_выключены_на_рабо�
     assert!(!seeded.enabled);
     assert_eq!(
         seeded.created,
-        vec!["trial_expiring", "traffic_low", "trial_not_connected"]
+        vec![
+            "trial_expiring",
+            "traffic_low",
+            "trial_not_connected",
+            "lapsed",
+            "idle"
+        ]
     );
     assert_eq!(seeded.covered, vec!["no_subscription", "expiring"]);
     assert!(
@@ -1566,7 +1579,7 @@ async fn стандартные_правила_выключены_на_рабо�
         preset_rows(store)
             .await
             .iter()
-            .all(|(_, _, enabled, _)| *enabled)
+            .all(|(preset, _, enabled, _)| *enabled != super::presets::by_hand(preset))
     );
     auto::check(&ctx, now).await.unwrap();
     let mut conn = store.conn().await.unwrap();
@@ -1665,11 +1678,16 @@ async fn админка_включает_стандартные_правила_�
     )
     .await;
     let items = listed["items"].as_array().unwrap();
-    assert_eq!(items.len(), 5);
+    assert_eq!(items.len(), 7);
     assert!(
         items
             .iter()
             .all(|i| i["enabled"] == false && i["preset"].is_string())
+    );
+    assert!(
+        items
+            .iter()
+            .all(|i| i["bulk"].as_bool() == Some(i["promo"].is_null()))
     );
     let on = router
         .clone()
@@ -1953,6 +1971,7 @@ async fn кому_правила_берёт_тариф_подписки_собы
     let reach = auto::rule_reach(
         &ctx,
         &auto::ReachQuery {
+            promo: None,
             trigger: Trigger::Expired,
             amount: 1,
             unit: Unit::Days,
@@ -2432,6 +2451,7 @@ async fn кому_по_подключениям_в_правиле() {
     let reach = auto::rule_reach(
         &ctx,
         &auto::ReachQuery {
+            promo: None,
             trigger: Trigger::TrialExpiring,
             amount: 6,
             unit: Unit::Hours,
@@ -2567,6 +2587,7 @@ async fn пробный_период_без_подключений_пишет_о
             with_autorenew: false,
             id: None,
             audience: None,
+            promo: None,
         },
     )
     .await

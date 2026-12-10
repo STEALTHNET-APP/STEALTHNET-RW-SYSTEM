@@ -6,6 +6,7 @@ import { clock } from './files';
 import { themed } from '../pages/mailLayout';
 import { BASE, imageUrl, isVideo, type ButtonSpec, type Channel, type Image } from './model';
 import { premiumCount } from './emoji';
+import { subjectSample, textSample, type Lang, type RulePromo } from './promo';
 import '../pages/bot.css';
 
 type Props = {
@@ -62,24 +63,28 @@ export function Preview({ text, image, buttons, className }: Props) {
   );
 }
 
+type Sample = { promo: RulePromo; locale: Lang };
+
 type MailProps = {
   subject: string;
   text: string;
   image: Image | null;
   buttons: ButtonSpec[];
   brand: string;
+  sample?: Sample | null;
 };
 
 type Letter = { subject: string; html: string };
 
-export function MailPreview({ subject, text, image, buttons, brand }: MailProps) {
+export function MailPreview({ subject, text, image, buttons, brand, sample }: MailProps) {
   const [html, setHtml] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const asked = useRef(0);
   const video = isVideo(image);
   const imageId = image && !video ? image.id : null;
   const filled = text.trim() !== '';
-  const ask = JSON.stringify({ subject, text, image_id: imageId, buttons });
+  const ask = JSON.stringify({ subject, text, image_id: imageId, buttons, ...sample });
+  const title = sample ? subjectSample(subject, sample.promo, sample.locale) : subject;
 
   useEffect(() => {
     const ticket = ++asked.current;
@@ -111,7 +116,7 @@ export function MailPreview({ subject, text, image, buttons, brand }: MailProps)
       <div className="bc-mail">
         <div className="bc-mail-head">
           <span className="bc-mail-from">{brand}</span>
-          <span className="bc-mail-subject">{subject.trim() || 'Тема письма'}</span>
+          <span className="bc-mail-subject">{title.trim() || 'Тема письма'}</span>
         </div>
         {video ? <span className="cap">Видео в письмо не попадёт: его увидят только в Telegram.</span> : null}
         {!filled ? (
@@ -148,9 +153,10 @@ type ChannelProps = {
   image: Image | null;
   buttons: ButtonSpec[];
   brand: string;
+  sample?: Sample | null;
 };
 
-export function ChannelPreview({ channel, subject, text, image, buttons, brand }: ChannelProps) {
+export function ChannelPreview({ channel, subject, text, image, buttons, brand, sample }: ChannelProps) {
   const [picked, setPicked] = useState<'bot' | 'email'>(channel === 'email' ? 'email' : 'bot');
   const shown = channel === 'both' ? picked : channel === 'email' ? 'email' : 'bot';
   return (
@@ -166,9 +172,9 @@ export function ChannelPreview({ channel, subject, text, image, buttons, brand }
         </span>
       ) : null}
       {shown === 'email' ? (
-        <MailPreview subject={subject} text={text} image={image} buttons={buttons} brand={brand} />
+        <MailPreview subject={subject} text={text} image={image} buttons={buttons} brand={brand} sample={sample} />
       ) : (
-        <Preview text={text} image={image} buttons={buttons} />
+        <Preview text={sample ? textSample(text, sample.promo, sample.locale) : text} image={image} buttons={buttons} />
       )}
     </div>
   );

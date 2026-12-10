@@ -208,7 +208,7 @@ async fn private_audit(kit: &Kit, id: ClientId) -> i64 {
 }
 
 async fn leftovers(kit: &Kit, id: ClientId) -> Vec<(String, i64)> {
-    let checks: [(&str, &str); 23] = [
+    let checks: [(&str, &str); 24] = [
         (
             "audit_log.disconnected",
             "SELECT count(*) FROM audit_log WHERE actor_kind = 'client' AND actor_id = $1 \
@@ -304,6 +304,10 @@ async fn leftovers(kit: &Kit, id: ClientId) -> Vec<(String, i64)> {
         (
             "client_utm",
             "SELECT 1 - count(*) FROM client_utm WHERE client_id = $1",
+        ),
+        (
+            "auto_broadcast_codes",
+            "SELECT count(*) FROM auto_broadcast_codes WHERE client_id = $1",
         ),
     ];
     let mut found = Vec::new();
@@ -423,6 +427,20 @@ async fn personal_data(kit: &Kit, gone: ClientId, trial_sub: &Subscription) {
         "INSERT INTO broadcast_recipients (broadcast_id, client_id, chat_id) VALUES ($1, $2, 9100002)",
     )
     .bind(broadcast)
+    .bind(gone.0)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "WITH rule AS (INSERT INTO auto_broadcasts (trigger, amount, channel, text) \
+             VALUES ('lapsed', 30, 'bot', 'Скидка') RETURNING id), \
+         batch AS (INSERT INTO broadcasts (text, audience, status, rule_id, rule_day, rule_version, rule_locale) \
+             SELECT 'Скидка', '{}', 'done', id, current_date, 1, 'ru' FROM rule RETURNING id), \
+         code AS (INSERT INTO promo_codes (code, kind, percent, owner_client_id) \
+             VALUES ('SALE-GONE', 'percent', 20, $1) RETURNING id) \
+         INSERT INTO auto_broadcast_codes (broadcast_id, client_id, rule_id, percent, days, state, promo_id, issued_at) \
+         SELECT batch.id, $1, rule.id, 20, 7, 'sent', code.id, now() FROM rule, batch, code",
+    )
     .bind(gone.0)
     .execute(pool)
     .await

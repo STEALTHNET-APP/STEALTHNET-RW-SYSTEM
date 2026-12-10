@@ -25,7 +25,7 @@ pub const TEMPLATE_LINKED: &str = "telegram_linked";
 pub const LINKED_AUDIT: &str = "client.telegram_linked";
 pub const MERGED_AUDIT: &str = "client.merged_into";
 
-const LEFT_BEHIND: [&str; 18] = [
+const LEFT_BEHIND: [&str; 19] = [
     "client_identities",
     "client_sessions",
     "client_login_requests",
@@ -44,6 +44,7 @@ const LEFT_BEHIND: [&str; 18] = [
     "telegram_reminders",
     "automation_fires",
     "automation_notices",
+    "auto_broadcast_codes",
 ];
 pub const EXPIRED: &str = "telegram_link.expired";
 pub const TAKEN: &str = "telegram_link.taken";
@@ -252,6 +253,14 @@ pub(crate) async fn is_empty(
             .bind(client.id.0)
             .fetch_one(db.conn())
             .await?
+        } else if table == "promo_codes" {
+            sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM promo_codes p WHERE p.owner_client_id = $1 \
+                 AND NOT EXISTS (SELECT 1 FROM auto_broadcast_codes k WHERE k.promo_id = p.id))",
+            )
+            .bind(client.id.0)
+            .fetch_one(db.conn())
+            .await?
         } else {
             sqlx::query_scalar(&query)
                 .bind(client.id.0)
@@ -265,6 +274,40 @@ pub(crate) async fn is_empty(
     Ok(true)
 }
 
+async fn carry_codes(tx: &mut Tx, empty: ClientId, into: ClientId) -> ServiceResult<()> {
+    sqlx::query(
+        "UPDATE promo_codes p SET active = false, disabled_at = now() \
+         FROM auto_broadcast_codes k \
+         WHERE k.promo_id = p.id AND p.owner_client_id = $1 AND p.active AND EXISTS ( \
+             SELECT 1 FROM auto_broadcast_codes o JOIN promo_codes m ON m.id = o.promo_id \
+             WHERE o.client_id = $2 AND m.active AND (m.valid_until IS NULL OR m.valid_until > now()) \
+             AND NOT EXISTS (SELECT 1 FROM promo_redemptions r WHERE r.promo_id = m.id AND r.status = 'used'))",
+    )
+    .bind(empty.0)
+    .bind(into.0)
+    .execute(tx.conn())
+    .await?;
+    sqlx::query(
+        "UPDATE promo_codes p SET owner_client_id = $2 FROM auto_broadcast_codes k \
+         WHERE k.promo_id = p.id AND p.owner_client_id = $1",
+    )
+    .bind(empty.0)
+    .bind(into.0)
+    .execute(tx.conn())
+    .await?;
+    sqlx::query(
+        "UPDATE auto_broadcast_codes k SET client_id = $2, \
+             state = CASE WHEN k.state = 'issued' THEN 'sent' ELSE k.state END \
+         WHERE k.client_id = $1 AND k.state <> 'waiting' AND NOT EXISTS ( \
+             SELECT 1 FROM auto_broadcast_codes o WHERE o.broadcast_id = k.broadcast_id AND o.client_id = $2)",
+    )
+    .bind(empty.0)
+    .bind(into.0)
+    .execute(tx.conn())
+    .await?;
+    Ok(())
+}
+
 pub(crate) async fn close_empty(
     tx: &mut Tx,
     empty: ClientId,
@@ -272,6 +315,7 @@ pub(crate) async fn close_empty(
     actor: Actor,
 ) -> ServiceResult<()> {
     let identities = tx.clients().delete_identities(empty).await?;
+    carry_codes(tx, empty, into).await?;
     sqlx::query("DELETE FROM client_balances WHERE client_id = $1 AND amount_minor = 0")
         .bind(empty.0)
         .execute(tx.conn())

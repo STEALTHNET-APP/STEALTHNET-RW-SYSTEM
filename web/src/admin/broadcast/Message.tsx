@@ -7,6 +7,7 @@ import { unclosedTag, visibleLength } from '../pages/telegram';
 import { BASE, CHANNELS, count, failText, hasBot, hasEmail, isVideo, type ButtonSpec, type Channel, type Image, type Options, type Section } from './model';
 import { MediaBlock } from './Media';
 import { BUTTON_STYLES, emojiIdProblem, insertAt, readPasted, type ButtonStyle } from './emoji';
+import type { Lang, RulePromo } from './promo';
 import '../form.css';
 
 type Kind = 'url' | 'section';
@@ -194,9 +195,10 @@ type FieldsProps = {
   placeholder: string;
   subjectPlaceholder: string;
   extra?: ReactNode;
+  promo?: boolean;
 };
 
-export function MessageFields({ options, value, onChange, check, tried, busy, setBusy, onNote, preview, placeholder, subjectPlaceholder, extra }: FieldsProps) {
+export function MessageFields({ options, value, onChange, check, tried, busy, setBusy, onNote, preview, placeholder, subjectPlaceholder, extra, promo }: FieldsProps) {
   const limits = options.limits;
   const { channel, subject, text, image, buttons } = value;
   const { limit, length, textProblem, buttonProblems, subjectLength, subjectProblem, mailOff } = check;
@@ -214,6 +216,21 @@ export function MessageFields({ options, value, onChange, check, tried, busy, se
     }
   };
 
+  const put = (found: string) => {
+    const el = area.current;
+    const spot = caret.current ?? { start: text.length, end: text.length };
+    const gap = spot.start > 0 && !/\s$/.test(text.slice(0, spot.start)) ? ' ' : '';
+    const placed = insertAt(text, spot.start, spot.end, gap + found);
+    caret.current = { start: placed.caret, end: placed.caret };
+    onChange({ text: placed.text });
+    window.requestAnimationFrame(() => {
+      if (el) {
+        el.focus();
+        el.setSelectionRange(placed.caret, placed.caret);
+      }
+    });
+  };
+
   const pasteEmoji = (raw: string) => {
     const found = readPasted(raw);
     if (found.kind === 'code') {
@@ -224,20 +241,9 @@ export function MessageFields({ options, value, onChange, check, tried, busy, se
       setPasteNote({ text: 'Здесь нет премиум-эмодзи. Отправьте боту /emoji вместе с ними и скопируйте строку из ответа', tone: 'bad' });
       return;
     }
-    const el = area.current;
-    const spot = caret.current ?? { start: text.length, end: text.length };
-    const gap = spot.start > 0 && !/\s$/.test(text.slice(0, spot.start)) ? ' ' : '';
-    const placed = insertAt(text, spot.start, spot.end, gap + found.value);
-    caret.current = { start: placed.caret, end: placed.caret };
-    onChange({ text: placed.text });
+    put(found.value);
     setPasted('');
     setPasteNote({ text: 'Вставлено в текст', tone: 'ok' });
-    window.requestAnimationFrame(() => {
-      if (el) {
-        el.focus();
-        el.setSelectionRange(placed.caret, placed.caret);
-      }
-    });
   };
 
   const wrap = (before: string, after: string, fallback: string) => {
@@ -351,6 +357,18 @@ export function MessageFields({ options, value, onChange, check, tried, busy, se
               >
                 Премиум-эмодзи
               </button>
+              {promo ? (
+                <button
+                  type="button"
+                  className="bc-tool hov"
+                  onClick={() => {
+                    put('{promo}');
+                    onNote(null);
+                  }}
+                >
+                  Вставить промокод
+                </button>
+              ) : null}
             </div>
             {emojiOpen ? (
               <div id="bc-emoji" className="bc-emoji" role="group" aria-label="Премиум-эмодзи">
@@ -573,9 +591,10 @@ type TestProps = {
   setBusy: (busy: string | null) => void;
   onTried: () => void;
   lead: string;
+  sample?: { promo: RulePromo; locale: Lang } | null;
 };
 
-export function TestFields({ options, value, check, busy, setBusy, onTried, lead }: TestProps) {
+export function TestFields({ options, value, check, busy, setBusy, onTried, lead, sample }: TestProps) {
   const { channel } = value;
   const [query, setQuery] = useState('');
   const [found, setFound] = useState<ClientRow[] | null>(null);
@@ -603,7 +622,7 @@ export function TestFields({ options, value, check, busy, setBusy, onTried, lead
     return () => window.clearTimeout(timer);
   }, [query]);
 
-  const payload = { text: value.text, image_id: value.image?.id ?? null, buttons: value.buttons.map(toSpec) };
+  const payload = { text: value.text, image_id: value.image?.id ?? null, buttons: value.buttons.map(toSpec), ...sample };
 
   const test = async () => {
     if (!target) {

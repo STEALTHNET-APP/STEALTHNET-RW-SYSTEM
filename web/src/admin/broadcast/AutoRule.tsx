@@ -16,10 +16,12 @@ import {
   toDraft,
   toSpec,
   type ButtonDraft,
+  type MessageCheck,
   type MessageValue,
   type Note,
 } from './Message';
 import { ChannelPreview } from './Preview';
+import { lastDay, strayPlace, subjectSample, textSample, type RulePromo } from './promo';
 import { FilterBar } from '../clients/Conditions';
 import { EMPTY, conditionsJson, fromAudience, type Conditions, type Kind } from '../clients/filters';
 import {
@@ -272,6 +274,26 @@ function englishBody(en: English | null) {
   return en ? { subject: en.subject.trim().replace(/\s+/g, ' ') || null, text: en.text, buttons: en.buttons.map(toSpec) } : null;
 }
 
+function wholeIn(raw: string, max: number): number | null {
+  const value = /^\d+$/.test(raw.trim()) ? Number.parseInt(raw, 10) : 0;
+  return value >= 1 && value <= max ? value : null;
+}
+
+function promoBody(promo: RulePromo | null) {
+  return promo ? { percent: promo.percent, days: promo.days, repeat_days: promo.repeat_days } : null;
+}
+
+function noStray(check: MessageCheck, place: string | null): MessageCheck {
+  return place
+    ? {
+        ...check,
+        textProblem: `На место ${place} встают данные промокода: включите «Отправлять промокод» или уберите ${place}`,
+        messageOk: false,
+        contentOk: false,
+      }
+    : check;
+}
+
 const RULE_EXCLUDE: Kind[] = ['status', 'term', 'registered'];
 
 function ruleExclude(option: { tariff: boolean; autorenew: boolean; connections: boolean } | undefined): Kind[] {
@@ -292,14 +314,14 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
   const { me, can } = useSession();
   const phone = usePhone();
   const auto = options.auto;
-  const start = rule ? null : TRIGGER_WHEN.no_subscription;
+  const first = rule ? null : TRIGGER_WHEN.no_subscription;
   const [id, setId] = useState<number | null>(rule?.id ?? null);
   const [message, setMessage] = useState<MessageValue>(() => messageFrom(rule));
   const [english, setEnglish] = useState<English | null>(() => englishOf(rule?.en ?? null));
   const [lang, setLang] = useState<'ru' | 'en'>('ru');
   const [trigger, setTrigger] = useState<Trigger>(rule?.trigger ?? 'no_subscription');
-  const [amount, setAmount] = useState(String(rule ? rule.amount : (start?.amount ?? 1)));
-  const [unit, setUnit] = useState<Unit>(rule?.unit ?? start?.unit ?? 'days');
+  const [amount, setAmount] = useState(String(rule ? rule.amount : (first?.amount ?? 1)));
+  const [unit, setUnit] = useState<Unit>(rule?.unit ?? first?.unit ?? 'days');
   const [percent, setPercent] = useState(String(rule?.percent ?? auto.percent_default));
   const [withRenewal, setWithRenewal] = useState(rule?.with_autorenew ?? false);
   const [enabled, setEnabled] = useState(rule?.enabled ?? false);
@@ -309,6 +331,10 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
   const [note, setNote] = useState<Note | null>(null);
   const [tried, setTried] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
+  const [withPromo, setWithPromo] = useState(rule?.promo != null);
+  const [promoPercent, setPromoPercent] = useState(String(rule?.promo?.percent ?? auto.promo.start.percent));
+  const [promoDays, setPromoDays] = useState(String(rule?.promo?.days ?? auto.promo.start.days));
+  const [promoRepeat, setPromoRepeat] = useState(String(rule?.promo?.repeat_days ?? auto.promo.start.repeat_days));
   const [who, setWho] = useState<Conditions>(() => (rule?.audience ? fromAudience({ kind: 'filter', ...rule.audience }) : { ...EMPTY }));
   const exclude = ruleExclude(auto.triggers.find((t) => t.key === trigger));
 
@@ -338,29 +364,43 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
     }
     setMessage((current) => ({ ...current, ...patch }));
   };
-  const checkRu = checkMessage(message, options, tried);
+  const percentOff = wholeIn(promoPercent, auto.promo.percent_max);
+  const daysOff = wholeIn(promoDays, auto.promo.days_max);
+  const repeatOff = wholeIn(promoRepeat, auto.promo.repeat_max);
+  const promoOk = !withPromo || (percentOff !== null && daysOff !== null && repeatOff !== null);
+  const start = auto.promo.start;
+  const promo: RulePromo | null = withPromo
+    ? { percent: percentOff ?? start.percent, days: daysOff ?? start.days, repeat_days: repeatOff ?? start.repeat_days }
+    : null;
+  const filled = (value: MessageValue, locale: 'ru' | 'en'): MessageValue =>
+    promo ? { ...value, subject: subjectSample(value.subject, promo, locale), text: textSample(value.text, promo, locale) } : value;
+  const checkRu = noStray(checkMessage(filled(message, 'ru'), options, tried), withPromo ? null : strayPlace(message.subject, message.text));
   const checkEn = englishShown
-    ? checkMessage({ ...englishShown, subject: englishShown.subject.trim() ? englishShown.subject : message.subject }, options, tried)
+    ? noStray(
+        checkMessage(filled({ ...englishShown, subject: englishShown.subject.trim() ? englishShown.subject : message.subject }, 'en'), options, tried),
+        withPromo ? null : strayPlace(englishShown.subject, englishShown.text),
+      )
     : null;
   const check = lang === 'en' && checkEn ? checkEn : checkRu;
   const option = auto.triggers.find((t) => t.key === trigger);
   const byPercent = option?.percent ?? false;
   const fixed = option?.fixed ?? false;
   const minAmount = option?.min ?? 1;
-  const maxAmount = unit === 'hours' ? auto.hours_max : auto.days_max;
+  const maxAmount = unit === 'hours' ? auto.hours_max : (option?.days_max ?? auto.days_max);
+  const wholeDays = trigger === 'idle' || trigger === 'lapsed';
   const amountCount = Number.parseInt(amount, 10);
   const amountOk =
     byPercent ||
     fixed ||
-    (/^\d+$/.test(amount.trim()) && amountCount >= minAmount && amountCount <= maxAmount && (trigger !== 'idle' || unit === 'days' || amountCount >= 24));
+    (/^\d+$/.test(amount.trim()) && amountCount >= minAmount && amountCount <= maxAmount && (!wholeDays || unit === 'days' || amountCount >= 24));
   const percentCount = Number.parseInt(percent, 10);
   const percentOk = !byPercent || (/^\d+$/.test(percent.trim()) && percentCount >= auto.percent_min && percentCount <= auto.percent_max);
   const whenOk = amountOk && percentOk;
   const renewal = trigger === 'expiring' && withRenewal;
   const subject = subjectOf(message);
   const whenProblem = !amountOk
-    ? trigger === 'idle' && unit === 'hours' && amountCount < 24 && amountCount >= minAmount
-      ? 'Без подключений — не меньше суток'
+    ? wholeDays && unit === 'hours' && amountCount < 24 && amountCount >= minAmount
+      ? `${trigger === 'idle' ? 'Без подключений' : 'Без подписки'} — не меньше суток`
       : `Число ${unit === 'hours' ? 'часов' : 'дней'} от ${minAmount} до ${maxAmount}`
     : !percentOk
       ? `Порог от ${auto.percent_min} до ${auto.percent_max}%`
@@ -380,15 +420,37 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
       buttons: buttons.map(toSpec),
       en: englishBody(english),
       audience: conditionsJson(who),
+      promo: withPromo && percentOff !== null && daysOff !== null && repeatOff !== null ? { percent: percentOff, days: daysOff, repeat_days: repeatOff } : null,
     }),
-    [trigger, byPercent, fixed, amountOk, amountCount, unit, percentOk, percentCount, renewal, channel, subject, text, image, buttons, english, who],
+    [
+      trigger,
+      byPercent,
+      fixed,
+      amountOk,
+      amountCount,
+      unit,
+      percentOk,
+      percentCount,
+      renewal,
+      channel,
+      subject,
+      text,
+      image,
+      buttons,
+      english,
+      who,
+      withPromo,
+      percentOff,
+      daysOff,
+      repeatOff,
+    ],
   );
   const bodyKey = JSON.stringify(body);
   const [savedKey, setSavedKey] = useState(() => (rule ? bodyKey : ''));
   const dirty = bodyKey !== savedKey;
 
   const probeKey = whenOk
-    ? JSON.stringify({ trigger, amount: body.amount, unit: body.unit, percent: body.percent, with_autorenew: renewal, id, audience: body.audience })
+    ? JSON.stringify({ trigger, amount: body.amount, unit: body.unit, percent: body.percent, with_autorenew: renewal, id, audience: body.audience, promo: body.promo })
     : '';
   useEffect(() => {
     if (!probeKey) {
@@ -437,14 +499,18 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
   };
 
   const contentOk = checkRu.contentOk && (checkEn?.messageOk ?? true);
-  const canSave = contentOk && whenOk && busy === null;
-  const canEnable = canSave && !checkRu.mailOff;
+  const canSave = contentOk && whenOk && promoOk && busy === null;
+  const promoOff = withPromo && !auto.promo.enabled;
+  const promoLocked = !withPromo && !auto.promo.enabled;
+  const canEnable = canSave && !checkRu.mailOff && !promoOff;
   const waiting = reach ? (hasBot(channel) ? reach.recipients : 0) + (hasEmail(channel) ? reach.emails : 0) : 0;
   const problemText = !whenOk
     ? (whenProblem ?? 'Проверьте, когда отправить')
-    : !checkRu.contentOk
-      ? 'Проверьте сообщение: в нём есть ошибки'
-      : 'Проверьте текст на английском: в нём есть ошибки';
+    : !promoOk
+      ? 'Проверьте промокод: в нём есть ошибки'
+      : !checkRu.contentOk
+        ? 'Проверьте сообщение: в нём есть ошибки'
+        : 'Проверьте текст на английском: в нём есть ошибки';
 
   const apply = (saved: Rule) => {
     setId(saved.id);
@@ -466,6 +532,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
         buttons: saved.buttons.map((b) => toSpec(toDraft(b))),
         en: englishBody(savedEnglish),
         audience: saved.audience && Object.keys(saved.audience).length ? saved.audience : null,
+        promo: promoBody(saved.promo),
       }),
     );
     onSaved(saved);
@@ -519,7 +586,11 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
     setTried(true);
     if (!canEnable) {
       setNote({
-        text: checkRu.mailOff ? 'Почта не отправляет: выберите «В бот» или настройте почту' : problemText,
+        text: !canSave
+          ? problemText
+          : checkRu.mailOff
+            ? 'Почта не отправляет: выберите «В бот» или настройте почту'
+            : 'Модуль «Промокоды» выключен: включите его или уберите промокод из правила',
         tone: 'bad',
       });
       return;
@@ -547,6 +618,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
     }
   };
 
+  const sample = promo ? { promo, locale: lang } : null;
   const preview = (
     <ChannelPreview
       key={lang}
@@ -556,6 +628,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
       image={image}
       buttons={shown.buttons.map(toSpec)}
       brand={me.brand_name}
+      sample={sample}
     />
   );
   const spec = TRIGGER_WHEN[trigger];
@@ -731,7 +804,8 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
             <div className="rc">
               <FilterBar value={who} onChange={setWho} options={options.filter} currency={me.currency} money={can('money')} mode="rule" phone={phone} exclude={exclude} />
               {option && !option.tariff ? <span className="cap">У этого события ещё нет подписки, поэтому тариф и автопродление здесь не выбираются</span> : null}
-              {option && option.tariff && !option.autorenew ? <span className="cap">Тариф — тот, который клиент выбрал в неоплаченном счёте</span> : null}
+              {trigger === 'unpaid_order' ? <span className="cap">Тариф — тот, который клиент выбрал в неоплаченном счёте</span> : null}
+              {trigger === 'lapsed' ? <span className="cap">Тариф — тот, который был в последней подписке</span> : null}
             </div>
           </div>
           <div className="bc-reach" aria-live="polite">
@@ -764,6 +838,125 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
               </>
             )}
           </div>
+        </section>
+
+        <section className="sec" aria-labelledby="ar-promo-h">
+          <div className="sec-head">
+            <h2 id="ar-promo-h" className="section-title">
+              Промокод
+            </h2>
+            <span className="muted">Необязательно. Каждому получателю придёт свой код на скидку: он сработает один раз и только у этого клиента.</span>
+          </div>
+          <div className="row">
+            <div className="rc">
+              <label className="bc-opt">
+                <input
+                  type="checkbox"
+                  className="ar-check"
+                  checked={withPromo}
+                  disabled={promoLocked}
+                  onChange={(e) => {
+                    setWithPromo(e.target.checked);
+                    setNote(null);
+                  }}
+                />
+                <span className="bc-opt-text">
+                  <span className="bc-opt-title">Отправлять промокод</span>
+                  <span className="cap">Код создаётся в момент отправки и заменит {'{promo}'} в тексте. Если {'{promo}'} не вставить, строка с кодом встанет в конец сообщения.</span>
+                </span>
+              </label>
+              {!auto.promo.enabled ? (
+                <span className="warn-line ar-promo-note">
+                  Модуль «Промокоды» выключен: {withPromo ? 'с промокодом правило не включится и не сработает' : 'сначала включите его'}.{' '}
+                  <Link to="/admin/modules/promo">Включить модуль</Link>
+                </span>
+              ) : null}
+            </div>
+          </div>
+          {withPromo ? (
+            <>
+              <div className="row">
+                <span className="rl">Скидка</span>
+                <div className="rc">
+                  <span className="bc-extra ar-days">
+                    <input
+                      className="fld"
+                      value={promoPercent}
+                      inputMode="numeric"
+                      aria-label="Скидка по промокоду, процентов"
+                      aria-invalid={percentOff === null}
+                      onChange={(e) => {
+                        setPromoPercent(e.target.value.replace(/[^\d]/g, '').slice(0, 2));
+                        setNote(null);
+                      }}
+                    />
+                    <span>%</span>
+                  </span>
+                  {percentOff === null ? (
+                    <span className="err">Скидка от 1 до {auto.promo.percent_max}%</span>
+                  ) : (
+                    <span className="cap">В тексте вместо {'{discount}'} встанет {percentOff}%</span>
+                  )}
+                </div>
+              </div>
+              <div className="row">
+                <span className="rl">Срок</span>
+                <div className="rc">
+                  <span className="bc-extra ar-days">
+                    <input
+                      className="fld"
+                      value={promoDays}
+                      inputMode="numeric"
+                      aria-label="Сколько дней действует промокод"
+                      aria-invalid={daysOff === null}
+                      onChange={(e) => {
+                        setPromoDays(e.target.value.replace(/[^\d]/g, '').slice(0, 2));
+                        setNote(null);
+                      }}
+                    />
+                    <span>{plural(daysOff ?? 5, 'день', 'дня', 'дней')} после отправки</span>
+                  </span>
+                  {daysOff === null ? (
+                    <span className="err">Срок от 1 до {auto.promo.days_max} дней</span>
+                  ) : (
+                    <span className="cap">Отправленный сегодня действует до {lastDay(daysOff)} включительно. В тексте этот срок встанет вместо {'{until}'}</span>
+                  )}
+                </div>
+              </div>
+              <div className="row">
+                <span className="rl">Повтор</span>
+                <div className="rc">
+                  <span className="bc-extra ar-days">
+                    <span>Не чаще раза в</span>
+                    <input
+                      className="fld"
+                      value={promoRepeat}
+                      inputMode="numeric"
+                      aria-label="Новый промокод не чаще раза в столько дней"
+                      aria-invalid={repeatOff === null}
+                      onChange={(e) => {
+                        setPromoRepeat(e.target.value.replace(/[^\d]/g, '').slice(0, 3));
+                        setNote(null);
+                      }}
+                    />
+                    <span>{plural(repeatOff ?? 5, 'день', 'дня', 'дней')}</span>
+                  </span>
+                  {repeatOff === null ? (
+                    <span className="err">Число дней от 1 до {auto.promo.repeat_max}</span>
+                  ) : (
+                    <span className="cap">
+                      Считаются коды из всех авторассылок. Пока у клиента есть неиспользованный код, правило с промокодом ему не пишет.
+                    </span>
+                  )}
+                  {auto.promo.gift_skips ? (
+                    <span className="cap">
+                      Сейчас работает «Подарок за друга» с условием «Не давать, если друг купил с промокодом»: за друга, который впервые оплатит с этим кодом, подарка не будет.
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            </>
+          ) : null}
         </section>
 
         {lang === 'en' && !english ? (
@@ -808,6 +1001,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
             }
             subjectPlaceholder={lang === 'en' ? 'Пусто — тема как у русского письма' : 'Например: Подписка скоро закончится'}
             extra={languages}
+            promo={withPromo}
           />
         )}
 
@@ -818,7 +1012,12 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
           busy={busy}
           setBusy={setBusy}
           onTried={() => setTried(true)}
-          lead="Отправьте сообщение себе и посмотрите, как его увидит клиент."
+          lead={
+            withPromo
+              ? 'Отправьте сообщение себе и посмотрите, как его увидит клиент. Вместо кода придёт пример: настоящий промокод не создаётся.'
+              : 'Отправьте сообщение себе и посмотрите, как его увидит клиент.'
+          }
+          sample={sample}
         />
 
         <section className="sec" aria-labelledby="ar-save-h">

@@ -1,4 +1,7 @@
 mod auto;
+mod auto_promo;
+#[cfg(test)]
+mod auto_promo_tests;
 mod auto_store;
 #[cfg(test)]
 mod auto_tests;
@@ -50,6 +53,7 @@ pub use auto::{
     ReachQuery, Rule, RuleDraft, RuleItem, RuleStats, Trigger, Unit, check as check_rules,
     create_rule, delete_rule, english_on, rule, rule_reach, rules, switch_rule, update_rule,
 };
+pub use auto_promo::{PromoOptions, RulePromo};
 pub use auto_store::{contest_batch, contest_progress, open_batch, queue_bot, stop_contest};
 pub use engine::{Engine, EngineConfig, Sender};
 pub use letter::{Letter, unsubscribe_url};

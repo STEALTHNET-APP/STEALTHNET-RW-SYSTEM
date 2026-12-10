@@ -144,6 +144,7 @@ pub enum PromoRejection {
     TooManyAttempts,
     Protected,
     NotYours,
+    Personal,
 }
 
 impl PromoRejection {
@@ -159,6 +160,7 @@ impl PromoRejection {
                 | PromoRejection::WrongTariff
                 | PromoRejection::WrongCurrency
                 | PromoRejection::NotYours
+                | PromoRejection::Personal
         )
     }
 
@@ -172,6 +174,7 @@ impl PromoRejection {
             PromoRejection::TooManyAttempts => "promo.rate_limited",
             PromoRejection::Protected => "promo.protected",
             PromoRejection::NotYours => "promo.not_yours",
+            PromoRejection::Personal => "promo.personal",
             PromoRejection::NotFound
             | PromoRejection::Disabled
             | PromoRejection::NotStarted
@@ -216,6 +219,10 @@ impl PromoRejection {
             PromoRejection::NotYours => lang::pick(
                 "Этот промокод выдан другому клиенту как приз, применить его может только он",
                 "This promo code was given to another account as a prize, only that account can use it",
+            ),
+            PromoRejection::Personal => lang::pick(
+                "Этот промокод личный: применить его может только тот, кому он пришёл",
+                "This is a personal promo code, only the person who received it can use it",
             ),
             PromoRejection::NotFound
             | PromoRejection::Disabled
@@ -362,6 +369,9 @@ fn kind_fits(code: &PromoCode, purpose: Purpose) -> Result<(), PromoRejection> {
 
 pub fn owned(code: &PromoCode, client_id: ClientId) -> Result<(), PromoRejection> {
     match code.owner {
+        Some(owner) if owner != client_id && code.code.starts_with(SALE_PREFIX) => {
+            Err(PromoRejection::Personal)
+        }
         Some(owner) if owner != client_id => Err(PromoRejection::NotYours),
         _ => Ok(()),
     }
@@ -979,19 +989,50 @@ pub async fn create(
     Ok(created)
 }
 
+pub const PRIZE_PREFIX: &str = "WIN-";
+pub const SALE_PREFIX: &str = "SALE-";
 const PERSONAL_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
-pub fn personal_code_text() -> String {
+fn personal_code_text(prefix: &str) -> String {
     use rand::Rng;
     let mut rng = rand::rngs::OsRng;
     let tail: String = (0..8)
         .map(|_| char::from(PERSONAL_ALPHABET[rng.gen_range(0..PERSONAL_ALPHABET.len())]))
         .collect();
-    format!("WIN-{tail}")
+    format!("{prefix}{tail}")
 }
 
 pub async fn issue_personal(
     db: &mut impl Db,
+    kind: PromoKind,
+    valid_until: Option<DateTime<Utc>>,
+    note: &str,
+    owner: ClientId,
+) -> Result<PromoCode, ModuleError> {
+    issue_owned(db, PRIZE_PREFIX, kind, valid_until, note, owner).await
+}
+
+pub async fn issue_sale(
+    db: &mut impl Db,
+    percent: u8,
+    valid_until: DateTime<Utc>,
+    note: &str,
+    owner: ClientId,
+) -> Result<PromoCode, ModuleError> {
+    issue_owned(
+        db,
+        SALE_PREFIX,
+        PromoKind::Percent { percent },
+        Some(valid_until),
+        note,
+        owner,
+    )
+    .await
+}
+
+async fn issue_owned(
+    db: &mut impl Db,
+    prefix: &str,
     kind: PromoKind,
     valid_until: Option<DateTime<Utc>>,
     note: &str,
@@ -1005,7 +1046,7 @@ pub async fn issue_personal(
         PromoKind::Days { days } => NewPromoValue::Days { days },
     };
     for _ in 0..8 {
-        let code = personal_code_text();
+        let code = personal_code_text(prefix);
         let new = NewPromo {
             code: code.clone(),
             value: value.clone(),

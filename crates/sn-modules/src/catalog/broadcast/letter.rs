@@ -1,4 +1,5 @@
 use super::ButtonSpec;
+use super::auto_promo::Words;
 use crate::sender::MailSite;
 use sn_domain::lang;
 use sn_domain::mail_layout::{Look, Page};
@@ -49,6 +50,14 @@ impl Letter {
             image,
             buttons,
             look: site.look.clone(),
+        }
+    }
+
+    pub fn with(&self, words: &Words) -> Self {
+        Letter {
+            subject: words.plain(&self.subject),
+            body: words.html(&self.body),
+            ..self.clone()
         }
     }
 

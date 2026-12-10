@@ -443,6 +443,75 @@ async fn пустой_аккаунт_закрывается_при_перено�
     env.db.cleanup().await;
 }
 
+async fn mailed_code(services: &Services, client: ClientId, code: &str) {
+    let mut conn = services.store().conn().await.unwrap();
+    sqlx::query(
+        "WITH rule AS (INSERT INTO auto_broadcasts (trigger, amount, channel, text) \
+             VALUES ('lapsed', 30, 'bot', 'Скидка') RETURNING id), \
+         batch AS (INSERT INTO broadcasts (text, audience, status, rule_id, rule_day, rule_version, rule_locale) \
+             SELECT 'Скидка', '{}', 'done', id, current_date, 1, 'ru' FROM rule RETURNING id), \
+         code AS (INSERT INTO promo_codes (code, kind, percent, owner_client_id, valid_until) \
+             VALUES ($2, 'percent', 20, $1, now() + interval '5 days') RETURNING id) \
+         INSERT INTO auto_broadcast_codes (broadcast_id, client_id, rule_id, percent, days, state, promo_id, issued_at) \
+         SELECT batch.id, $1, rule.id, 20, 7, 'issued', code.id, now() FROM rule, batch, code",
+    )
+    .bind(client.0)
+    .bind(code)
+    .execute(conn.conn())
+    .await
+    .unwrap();
+}
+
+async fn code_owner(services: &Services, code: &str) -> (i64, bool, String) {
+    let mut conn = services.store().conn().await.unwrap();
+    sqlx::query_as(
+        "SELECT p.owner_client_id, p.active, k.state FROM promo_codes p \
+         JOIN auto_broadcast_codes k ON k.promo_id = p.id AND k.client_id = p.owner_client_id WHERE p.code = $1",
+    )
+    .bind(code)
+    .fetch_one(conn.conn())
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn промокод_из_рассылки_переходит_на_основной_аккаунт() {
+    let Some(env) = env().await else { return };
+    let services = &env.services;
+    let admin = Actor::Admin(owner(services).await);
+    let ops = services.clients();
+    let empty = bot_client(services, TG).await;
+    mailed_code(services, empty, "SALE-BOT").await;
+    let client = site_client(services, &[email("alexey@mail.example")]).await;
+    saved(
+        ops.set_telegram(client, &TG.to_string(), Some(empty), admin)
+            .await
+            .unwrap(),
+    );
+    assert!(!exists(services, empty).await);
+    assert_eq!(
+        code_owner(services, "SALE-BOT").await,
+        (client.0, true, "sent".to_string())
+    );
+
+    let second = bot_client(services, TG + 1).await;
+    mailed_code(services, second, "SALE-SECOND").await;
+    let shopper = site_client(services, &[email("olga@mail.example")]).await;
+    mailed_code(services, shopper, "SALE-SITE").await;
+    saved(
+        ops.set_telegram(shopper, &(TG + 1).to_string(), Some(second), admin)
+            .await
+            .unwrap(),
+    );
+    assert!(!exists(services, second).await);
+    assert!(code_owner(services, "SALE-SITE").await.1);
+    assert_eq!(
+        code_owner(services, "SALE-SECOND").await,
+        (shopper.0, false, "sent".to_string())
+    );
+    env.db.cleanup().await;
+}
+
 #[tokio::test]
 async fn почта_переносится_с_другого_аккаунта_вместе_с_паролем() {
     let Some(env) = env().await else { return };

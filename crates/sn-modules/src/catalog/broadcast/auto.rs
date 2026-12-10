@@ -1,9 +1,11 @@
+use super::auto_promo::{self, PromoOptions, RulePromo, Words};
 use super::auto_store::{self, Bounds, NewCase, Probe, RuleRow, Tally};
 use super::store::{self, ImageMeta, Problem, Progress};
 use super::{
     BroadcastError, ButtonSpec, Channel, DAYS_MAX, Lane, MediaKind, check_media_channel,
     clean_buttons, clean_caption, clean_subject, invalid, mail_site, media_of,
 };
+use crate::catalog::prize;
 use crate::context::ModuleContext;
 use crate::error::ModuleError;
 use chrono::{DateTime, Duration, Utc};
@@ -21,6 +23,7 @@ pub const CATCH_UP_HOURS: i64 = 24;
 pub const RULE_ENTITY: &str = "broadcast_rule";
 pub const RULES_MAX: usize = 50;
 pub const HOURS_MAX: u16 = 168;
+pub const LAPSED_DAYS_MAX: u16 = 365;
 pub const PERCENT_MIN: u8 = 10;
 pub const PERCENT_MAX: u8 = 100;
 pub const PERCENT_DEFAULT: u8 = 80;
@@ -37,6 +40,7 @@ pub enum Trigger {
     TrialEnded,
     Expired,
     NoPurchase,
+    Lapsed,
     NotConnected,
     UnpaidOrder,
     FirstPurchase,
@@ -45,7 +49,7 @@ pub enum Trigger {
 }
 
 impl Trigger {
-    pub const ALL: [Trigger; 13] = [
+    pub const ALL: [Trigger; 14] = [
         Trigger::NoSubscription,
         Trigger::TrialNotConnected,
         Trigger::TrialExpiring,
@@ -54,6 +58,7 @@ impl Trigger {
         Trigger::TrialEnded,
         Trigger::Expired,
         Trigger::NoPurchase,
+        Trigger::Lapsed,
         Trigger::NotConnected,
         Trigger::UnpaidOrder,
         Trigger::FirstPurchase,
@@ -71,6 +76,7 @@ impl Trigger {
             Trigger::TrialEnded => "trial_ended",
             Trigger::Expired => "expired",
             Trigger::NoPurchase => "no_purchase",
+            Trigger::Lapsed => "lapsed",
             Trigger::NotConnected => "not_connected",
             Trigger::UnpaidOrder => "unpaid_order",
             Trigger::FirstPurchase => "first_purchase",
@@ -93,10 +99,11 @@ impl Trigger {
             Trigger::TrialEnded => "Пробный период закончился, покупки нет",
             Trigger::Expired => "Подписка закончилась и не продлена",
             Trigger::NoPurchase => "Нет покупок после регистрации",
+            Trigger::Lapsed => "Давно не покупал",
             Trigger::NotConnected => "Нет подключений после покупки",
             Trigger::UnpaidOrder => "Счёт создан и не оплачен",
             Trigger::FirstPurchase => "Первая покупка",
-            Trigger::Idle => "Подписка действует, но давно нет подключений",
+            Trigger::Idle => "Давно не пользовался VPN",
             Trigger::DevicesFull => "Заняты все устройства",
         }
     }
@@ -108,6 +115,21 @@ impl Trigger {
             }
             _ => 1,
         }
+    }
+
+    pub const fn max_amount(self, unit: Unit) -> u16 {
+        match (self, unit) {
+            (_, Unit::Hours) => HOURS_MAX,
+            (Trigger::Lapsed, Unit::Days) => LAPSED_DAYS_MAX,
+            (_, Unit::Days) => DAYS_MAX,
+        }
+    }
+
+    pub const fn without_subscription(self) -> bool {
+        matches!(
+            self,
+            Trigger::Lapsed | Trigger::Expired | Trigger::TrialEnded | Trigger::NoSubscription
+        )
     }
 
     pub const fn fixed(self) -> bool {
@@ -125,7 +147,7 @@ impl Trigger {
     pub const fn has_autorenew(self) -> bool {
         !matches!(
             self,
-            Trigger::NoPurchase | Trigger::NoSubscription | Trigger::UnpaidOrder
+            Trigger::NoPurchase | Trigger::NoSubscription | Trigger::UnpaidOrder | Trigger::Lapsed
         )
     }
 
@@ -148,6 +170,7 @@ impl Trigger {
             Trigger::NoPurchase | Trigger::NoSubscription => {
                 format!("через {span} после регистрации")
             }
+            Trigger::Lapsed => format!("через {span} без подписки"),
             Trigger::NotConnected => format!("через {span} после покупки"),
             Trigger::TrialNotConnected => format!("через {span} после выдачи пробного периода"),
             Trigger::UnpaidOrder => format!("через {span} после создания счёта"),
@@ -178,13 +201,6 @@ impl Unit {
         [Unit::Hours, Unit::Days]
             .into_iter()
             .find(|u| u.as_str() == value)
-    }
-
-    pub const fn max(self) -> u16 {
-        match self {
-            Unit::Hours => HOURS_MAX,
-            Unit::Days => DAYS_MAX,
-        }
     }
 }
 
@@ -248,6 +264,7 @@ pub struct TriggerOption {
     pub key: Trigger,
     pub title: &'static str,
     pub min: u16,
+    pub days_max: u16,
     pub percent: bool,
     pub fixed: bool,
     pub tariff: bool,
@@ -266,6 +283,7 @@ pub struct AutoOptions {
     pub percent_max: u8,
     pub percent_default: u8,
     pub english: bool,
+    pub promo: PromoOptions,
     pub triggers: Vec<TriggerOption>,
 }
 
@@ -289,12 +307,14 @@ pub async fn options(db: &mut impl Db) -> Result<AutoOptions, StoreError> {
         percent_max: PERCENT_MAX,
         percent_default: PERCENT_DEFAULT,
         english: english_on(db).await?,
+        promo: auto_promo::options(db).await?,
         triggers: Trigger::ALL
             .into_iter()
             .map(|key| TriggerOption {
                 key,
                 title: key.title(),
                 min: key.min_amount(),
+                days_max: key.max_amount(Unit::Days),
                 percent: key.by_percent(),
                 fixed: key.fixed(),
                 tariff: key.has_tariff(),
@@ -332,6 +352,8 @@ pub struct RuleDraft {
     pub enabled: bool,
     #[serde(default)]
     pub audience: Option<ClientConditions>,
+    #[serde(default)]
+    pub promo: Option<RulePromo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -347,6 +369,7 @@ pub struct RuleContent {
     pub buttons: Vec<ButtonSpec>,
     pub en: Option<Localized>,
     pub audience: Option<ClientConditions>,
+    pub promo: Option<RulePromo>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -386,6 +409,7 @@ pub struct Rule {
     pub en: Option<Localized>,
     pub audience: Option<ClientConditions>,
     pub audience_label: Option<String>,
+    pub promo: Option<RulePromo>,
     pub preset: Option<String>,
     pub enabled: bool,
     pub notice: Option<String>,
@@ -413,7 +437,9 @@ pub struct RuleItem {
     pub buttons: usize,
     pub english: bool,
     pub audience_label: Option<String>,
+    pub promo: Option<RulePromo>,
     pub preset: Option<String>,
+    pub bulk: bool,
     pub enabled: bool,
     pub notice: Option<String>,
     pub stats: RuleStats,
@@ -434,6 +460,8 @@ pub struct ReachQuery {
     pub id: Option<i64>,
     #[serde(default)]
     pub audience: Option<ClientConditions>,
+    #[serde(default)]
+    pub promo: Option<RulePromo>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -471,7 +499,7 @@ fn check_when(
         return Ok((Delay::days(0), None));
     }
     let min = trigger.min_amount();
-    let max = unit.max();
+    let max = trigger.max_amount(unit);
     if amount < min || amount > max {
         let what = match unit {
             Unit::Hours => "часов",
@@ -480,8 +508,12 @@ fn check_when(
         return Err(invalid(format!("Когда: число {what} от {min} до {max}")));
     }
     let delay = Delay { amount, unit };
-    if trigger == Trigger::Idle && delay.span() < Duration::days(1) {
-        return Err(invalid("Когда: без подключений — не меньше суток"));
+    if delay.span() < Duration::days(1) {
+        match trigger {
+            Trigger::Idle => return Err(invalid("Когда: без подключений — не меньше суток")),
+            Trigger::Lapsed => return Err(invalid("Когда: без подписки — не меньше суток")),
+            _ => {}
+        }
     }
     Ok((delay, None))
 }
@@ -563,7 +595,7 @@ async fn cleaned(db: &mut impl Db, draft: &RuleDraft) -> Result<RuleContent, Bro
     let (delay, percent) = check_when(draft.trigger, draft.amount, draft.unit, draft.percent)?;
     let media = media_of(db, draft.image_id).await?;
     check_media_channel(media, draft.channel)?;
-    Ok(RuleContent {
+    let content = RuleContent {
         trigger: draft.trigger,
         delay,
         percent,
@@ -575,7 +607,42 @@ async fn cleaned(db: &mut impl Db, draft: &RuleDraft) -> Result<RuleContent, Bro
         buttons: clean_buttons(&draft.buttons)?,
         en: clean_en(draft.en.as_ref(), draft.channel, media)?,
         audience: check_audience(draft.trigger, draft.audience.as_ref())?,
-    })
+        promo: draft.promo.map(RulePromo::checked).transpose()?,
+    };
+    check_promo(&content, media)?;
+    Ok(content)
+}
+
+fn check_promo(content: &RuleContent, media: Option<MediaKind>) -> Result<(), BroadcastError> {
+    let Some(promo) = &content.promo else {
+        let en = content.en.as_ref();
+        return auto_promo::stray(
+            [content.subject.as_deref(), Some(&content.text)]
+                .into_iter()
+                .chain([
+                    en.and_then(|en| en.subject.as_deref()),
+                    en.map(|en| en.text.as_str()),
+                ])
+                .flatten(),
+        );
+    };
+    let with_code = |err: BroadcastError| match err {
+        BroadcastError::Rejected { code, message } => BroadcastError::Rejected {
+            code,
+            message: format!("Вместе с промокодом. {message}"),
+        },
+        other => other,
+    };
+    let fits = |locale: Locale, text: &str| {
+        clean_caption(&Words::longest(promo, locale).html(text), media)
+            .map(|_| ())
+            .map_err(with_code)
+    };
+    fits(Locale::Ru, &content.text)?;
+    if let Some(en) = &content.en {
+        fits(Locale::En, &en.text).map_err(english)?;
+    }
+    Ok(())
 }
 
 pub(super) fn ready(
@@ -585,6 +652,17 @@ pub(super) fn ready(
 ) -> Result<(), BroadcastError> {
     if enabled && channel.has(Lane::Email) {
         mail_site(ctx)?;
+    }
+    Ok(())
+}
+
+async fn promo_ready(
+    db: &mut impl Db,
+    promo: Option<&RulePromo>,
+    enabled: bool,
+) -> Result<(), BroadcastError> {
+    if enabled && promo.is_some() {
+        auto_promo::ready(db).await?;
     }
     Ok(())
 }
@@ -666,6 +744,7 @@ async fn view(db: &mut impl Db, id: i64) -> Result<Rule, BroadcastError> {
         en: parsed.en,
         audience_label: audience_label(parsed.audience.as_ref(), names.as_ref()),
         audience: parsed.audience,
+        promo: parsed.promo,
         preset: row.preset,
         enabled: row.enabled,
         notice: row.notice,
@@ -699,6 +778,12 @@ fn item(
         buttons: parsed.buttons.len(),
         english: parsed.en.is_some(),
         audience_label: audience_label(parsed.audience.as_ref(), names),
+        bulk: parsed.promo.is_none()
+            && row
+                .preset
+                .as_deref()
+                .is_some_and(|key| !super::presets::by_hand(key)),
+        promo: parsed.promo,
         preset: row.preset.clone(),
         enabled: row.enabled,
         notice: row.notice.clone(),
@@ -737,6 +822,9 @@ fn details(content: &RuleContent, enabled: bool) -> serde_json::Value {
         "channel": content.channel,
         "english": content.en.is_some(),
         "audience": content.audience,
+        "promo_percent": content.promo.map(|promo| promo.percent),
+        "promo_days": content.promo.map(|promo| promo.days),
+        "promo_repeat_days": content.promo.map(|promo| promo.repeat_days),
         "enabled": enabled,
     })
 }
@@ -754,6 +842,7 @@ pub async fn create_rule(
         )));
     }
     ready(ctx, content.channel, draft.enabled)?;
+    promo_ready(&mut tx, content.promo.as_ref(), draft.enabled).await?;
     let id = auto_store::insert(&mut tx, &content, draft.enabled, None, admin).await?;
     tx.audit()
         .record(&audit(
@@ -778,6 +867,7 @@ pub async fn update_rule(
     let before = auto_store::lock(&mut tx, id).await?;
     let content = cleaned(&mut tx, draft).await?;
     ready(ctx, content.channel, draft.enabled)?;
+    promo_ready(&mut tx, content.promo.as_ref(), draft.enabled).await?;
     auto_store::update(&mut tx, id, &content, draft.enabled).await?;
     if before.enabled && !draft.enabled {
         auto_store::stop_queue(&mut tx, id).await?;
@@ -806,6 +896,7 @@ pub async fn switch_rule(
     if row.enabled != enabled {
         let parsed = auto_store::parse(&row)?;
         ready(ctx, parsed.channel, enabled)?;
+        promo_ready(&mut tx, parsed.promo.as_ref(), enabled).await?;
         auto_store::set_enabled(&mut tx, id, enabled).await?;
         if !enabled {
             auto_store::stop_queue(&mut tx, id).await?;
@@ -855,6 +946,7 @@ pub async fn rule_reach(
 ) -> Result<AutoReach, BroadcastError> {
     let (delay, percent) = check_when(query.trigger, query.amount, query.unit, query.percent)?;
     let audience = check_audience(query.trigger, query.audience.as_ref())?;
+    let promo = query.promo.map(RulePromo::checked).transpose()?;
     let mut conn = ctx.store.conn().await?;
     let now = crate::catalog::db_now(&mut conn).await?;
     let currency = crate::catalog::installation_currency(&mut conn).await?;
@@ -867,6 +959,7 @@ pub async fn rule_reach(
         english: false,
         audience,
         currency,
+        promo: promo.map(|promo| promo.repeat_days),
     };
     let bounds = Bounds::of(
         query.trigger,
@@ -894,6 +987,7 @@ struct Round {
 pub async fn check(ctx: &ModuleContext, now: DateTime<Utc>) -> Result<CheckReport, ModuleError> {
     let (ids, english) = {
         let mut conn = ctx.store.conn().await?;
+        auto_promo::close(&mut conn, None).await?;
         (
             auto_store::enabled_ids(&mut conn).await?,
             english_on(&mut conn).await?,
@@ -962,6 +1056,11 @@ async fn check_rule(
         tx.commit().await?;
         return Ok(Round::default());
     }
+    if parsed.promo.is_some() && !prize::promo_enabled(&mut tx).await? {
+        auto_store::set_checked(&mut tx, id, now, Some(auto_promo::WAITING)).await?;
+        tx.commit().await?;
+        return Ok(Round::default());
+    }
     if parsed.trigger == Trigger::TrafficLow {
         auto_store::rearm_traffic(&mut tx, id, parsed.percent.unwrap_or(PERCENT_DEFAULT)).await?;
     }
@@ -980,6 +1079,7 @@ async fn check_rule(
         english: english && parsed.en.is_some(),
         audience: parsed.audience.clone(),
         currency,
+        promo: parsed.promo.map(|promo| promo.repeat_days),
     };
     let bounds = Bounds::of(
         parsed.trigger,
@@ -1023,6 +1123,22 @@ async fn check_rule(
         .await?
         .into_iter()
         .collect();
+    let reserved = match &parsed.promo {
+        Some(promo) => {
+            let mut wanted: HashMap<i64, Vec<ClientId>> = HashMap::new();
+            for case in &cases {
+                if let Some(batch) = case.batch.filter(|_| recorded.contains(case.key)) {
+                    wanted.entry(batch).or_default().push(case.client_id);
+                }
+            }
+            let mut reserved: HashSet<i64> = HashSet::new();
+            for (batch, clients) in &wanted {
+                reserved.extend(auto_promo::reserve(&mut tx, *batch, id, promo, clients).await?);
+            }
+            Some(reserved)
+        }
+        None => None,
+    };
     let mut chats: HashMap<i64, Vec<(ClientId, i64)>> = HashMap::new();
     let mut mails: HashMap<i64, Vec<(ClientId, String)>> = HashMap::new();
     let mut seen_chat: HashSet<i64> = HashSet::new();
@@ -1035,6 +1151,12 @@ async fn check_rule(
         }
         if let Some(mark) = traffic_mark(&f.case_key) {
             fired.push(mark);
+        }
+        if reserved
+            .as_ref()
+            .is_some_and(|reserved| !reserved.contains(&f.client_id))
+        {
+            continue;
         }
         let Some(batch) = batches.get(locale).copied() else {
             continue;

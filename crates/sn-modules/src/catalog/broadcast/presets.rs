@@ -1,4 +1,5 @@
 use super::auto::{self, Delay, Localized, PERCENT_DEFAULT, RuleContent, Trigger};
+use super::auto_promo::RulePromo;
 use super::auto_store;
 use super::{BotSection, BroadcastError, ButtonSpec, Channel};
 use crate::context::ModuleContext;
@@ -16,35 +17,59 @@ pub struct Preset {
     pub key: &'static str,
     pub trigger: Trigger,
     pub covered_by: &'static [Trigger],
+    pub by_hand: bool,
 }
 
-pub const PRESETS: [Preset; 5] = [
+pub const PRESETS: [Preset; 7] = [
     Preset {
         key: "no_subscription",
         trigger: Trigger::NoSubscription,
         covered_by: &[Trigger::NoSubscription, Trigger::NoPurchase],
+        by_hand: false,
     },
     Preset {
         key: "trial_expiring",
         trigger: Trigger::TrialExpiring,
         covered_by: &[Trigger::TrialExpiring],
+        by_hand: false,
     },
     Preset {
         key: "expiring",
         trigger: Trigger::Expiring,
         covered_by: &[Trigger::Expiring],
+        by_hand: false,
     },
     Preset {
         key: "traffic_low",
         trigger: Trigger::TrafficLow,
         covered_by: &[Trigger::TrafficLow],
+        by_hand: false,
     },
     Preset {
         key: "trial_not_connected",
         trigger: Trigger::TrialNotConnected,
         covered_by: &[Trigger::TrialNotConnected],
+        by_hand: false,
+    },
+    Preset {
+        key: "lapsed",
+        trigger: Trigger::Lapsed,
+        covered_by: &[Trigger::Lapsed],
+        by_hand: true,
+    },
+    Preset {
+        key: "idle",
+        trigger: Trigger::Idle,
+        covered_by: &[Trigger::Idle],
+        by_hand: true,
     },
 ];
+
+pub fn by_hand(key: &str) -> bool {
+    PRESETS
+        .iter()
+        .any(|preset| preset.by_hand && preset.key == key)
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Shop {
@@ -134,6 +159,34 @@ fn texts(preset: &Preset, shop: Shop) -> (Localized, Localized) {
                 vec![button("Renew subscription", BotSection::Buy)],
             ),
         ),
+        Trigger::Lapsed => (
+            message(
+                "Давно не виделись! Дарим скидку {discount} на подписку.\n\nВаш промокод: {promo}\nВведите его при оплате, он действует {until}.",
+                vec![button("Выбрать тариф", BotSection::Buy)],
+            ),
+            message(
+                "It's been a while! Here's {discount} off your subscription.\n\nYour promo code: {promo}\nEnter it at checkout, it's valid {until}.",
+                vec![button("Choose a plan", BotSection::Buy)],
+            ),
+        ),
+        Trigger::Idle => (
+            message(
+                "Вы давно не подключались к VPN. Если что-то не получается, напишите в поддержку — поможем настроить.\n\nА на следующую оплату дарим скидку {discount}. Промокод {promo} действует {until}.",
+                vec![
+                    button("Подключить VPN", BotSection::Subscriptions),
+                    button("Выбрать тариф", BotSection::Buy),
+                    button("Поддержка", BotSection::Support),
+                ],
+            ),
+            message(
+                "You haven't connected to the VPN for a while. If something doesn't work, contact support and we'll help you set it up.\n\nAnd here's {discount} off your next payment. Promo code {promo} is valid {until}.",
+                vec![
+                    button("Connect VPN", BotSection::Subscriptions),
+                    button("Choose a plan", BotSection::Buy),
+                    button("Support", BotSection::Support),
+                ],
+            ),
+        ),
         Trigger::TrafficLow if shop.traffic_packs => (
             message(
                 "Трафик по подписке почти закончился. Докупите пакет трафика или выберите тариф с большим объёмом — VPN продолжит работать без ограничений.",
@@ -170,6 +223,8 @@ pub fn content(preset: &Preset, shop: Shop) -> RuleContent {
         Trigger::TrialNotConnected => (Delay::hours(3), None),
         Trigger::Expiring => (Delay::days(3), None),
         Trigger::TrafficLow => (Delay::days(0), Some(PERCENT_DEFAULT)),
+        Trigger::Lapsed => (Delay::days(30), None),
+        Trigger::Idle => (Delay::days(14), None),
         _ => (Delay::days(1), None),
     };
     RuleContent {
@@ -184,6 +239,7 @@ pub fn content(preset: &Preset, shop: Shop) -> RuleContent {
         buttons: ru.buttons,
         en: Some(en),
         audience: None,
+        promo: preset.by_hand.then(RulePromo::default),
     }
 }
 
@@ -196,7 +252,7 @@ async fn handled(db: &mut impl Db) -> StoreResult<Vec<String>> {
         .unwrap_or_default())
 }
 
-async fn module_on(db: &mut impl Db, id: ModuleId) -> StoreResult<bool> {
+pub(super) async fn module_on(db: &mut impl Db, id: ModuleId) -> StoreResult<bool> {
     let enabled: Option<bool> =
         sqlx::query_scalar("SELECT enabled FROM module_states WHERE module = $1")
             .bind(id.as_str())
@@ -269,13 +325,14 @@ pub async fn seed(ctx: &ModuleContext) -> Result<Seeded, ModuleError> {
             seeded.covered.push(preset.key);
         } else {
             let content = content(preset, shop);
-            let id = auto_store::insert(&mut tx, &content, fresh, Some(preset.key), None).await?;
+            let enabled = fresh && !preset.by_hand && content.promo.is_none();
+            let id = auto_store::insert(&mut tx, &content, enabled, Some(preset.key), None).await?;
             tx.audit()
                 .record(&auto::audit(
                     "broadcast.auto_preset_added",
                     None,
                     id,
-                    serde_json::json!({ "preset": preset.key, "enabled": fresh }),
+                    serde_json::json!({ "preset": preset.key, "enabled": enabled }),
                 ))
                 .await?;
             seeded.created.push(preset.key);
@@ -294,10 +351,18 @@ pub async fn enable(
     admin: Option<AdminId>,
 ) -> Result<Vec<i64>, BroadcastError> {
     let mut tx = ctx.store.begin().await?;
+    let by_hand: Vec<&str> = PRESETS
+        .iter()
+        .filter(|preset| preset.by_hand)
+        .map(|preset| preset.key)
+        .collect();
     let rows: Vec<(i64, String)> = sqlx::query_as(
-        "SELECT id, channel FROM auto_broadcasts WHERE preset IS NOT NULL AND deleted_at IS NULL \
-         AND NOT enabled ORDER BY id FOR UPDATE",
+        "SELECT a.id, a.channel FROM auto_broadcasts a WHERE a.preset IS NOT NULL AND a.preset <> ALL($1) \
+         AND a.deleted_at IS NULL AND NOT a.enabled \
+         AND NOT EXISTS (SELECT 1 FROM auto_broadcast_promos p WHERE p.rule_id = a.id) \
+         ORDER BY a.id FOR UPDATE OF a",
     )
+    .bind(&by_hand)
     .fetch_all(tx.conn())
     .await
     .map_err(sn_store::StoreError::from)?;

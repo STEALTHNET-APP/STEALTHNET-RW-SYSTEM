@@ -24,13 +24,18 @@ export type PromoCode = {
 
 export type PromoPage = { items: PromoCode[]; next: number | null };
 
-export type Filter = 'all' | 'active' | 'disabled';
+export type Filter = 'all' | 'active' | 'disabled' | 'auto';
 
 export const FILTERS: Array<[Filter, string]> = [
   ['all', 'Все'],
   ['active', 'Включены'],
   ['disabled', 'Выключены'],
+  ['auto', 'Из рассылок'],
 ];
+
+export function emptyText(filter: Filter): string {
+  return filter === 'disabled' ? 'Выключенных промокодов нет' : filter === 'auto' ? 'Авторассылки ещё не выдавали промокодов' : 'Промокодов пока нет';
+}
 
 export type TariffBrief = { id: number; name: string };
 

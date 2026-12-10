@@ -1,3 +1,4 @@
+use super::auto_promo::{self, Offer, Words};
 use super::letter::{self, Letter};
 use super::store::{self, Claimed, ImageData, Lease, Message, Outcome};
 use super::{ButtonSpec, Lane, MediaKind, PREVIEW_TOKEN, Status, audit, letter_for};
@@ -255,6 +256,7 @@ struct Prepared {
     rejected: u32,
     notice: bool,
     automatic: bool,
+    promo: Option<Locale>,
 }
 
 impl Prepared {
@@ -269,6 +271,8 @@ impl Prepared {
 enum Answer {
     Bot(Delivery),
     Mail(MailDelivery),
+    Skip(&'static str),
+    Hold,
 }
 
 struct Flight {
@@ -479,6 +483,7 @@ impl Engine {
             rejected: 0,
             notice: true,
             automatic: store::automatic(conn, id).await?,
+            promo: auto_promo::marked(conn, id).await?,
         }))
     }
 
@@ -647,6 +652,8 @@ impl Engine {
             },
         }
         let broadcast_id = prepared.id;
+        let lane = self.lane();
+        let promo = prepared.promo.map(|locale| (self.ctx.clone(), locale));
         let job = match (&self.sender, &prepared.body) {
             (Sender::Bot(sender), Body::Bot(message)) => Some(Job::Bot {
                 sender: sender.clone(),
@@ -665,6 +672,21 @@ impl Engine {
             if !delay.is_zero() {
                 tokio::time::sleep(delay).await;
             }
+            let words = match promo {
+                Some((ctx, locale)) => {
+                    match personal(&ctx, lane, broadcast_id, &recipient, locale).await {
+                        Ok(words) => Some(words),
+                        Err(answer) => {
+                            return Flight {
+                                cached: false,
+                                recipient,
+                                answer,
+                            };
+                        }
+                    }
+                }
+                None => None,
+            };
             match job {
                 Some(Job::Bot {
                     sender,
@@ -673,6 +695,10 @@ impl Engine {
                     source,
                 }) => {
                     let buttons = shown_buttons(&buttons, recipient.locale);
+                    let text = match &words {
+                        Some(words) => Arc::from(words.html(&text)),
+                        None => text,
+                    };
                     let delivery = match recipient.chat_id {
                         Some(chat_id) => {
                             sender
@@ -709,6 +735,10 @@ impl Engine {
                 }) => {
                     let token = recipient.unsubscribe.unwrap_or(PREVIEW_TOKEN);
                     let url = letter::unsubscribe_url(&site, token);
+                    let letter = match &words {
+                        Some(words) => Arc::new(letter.with(words)),
+                        None => letter,
+                    };
                     let (text, html) = lang::sync_scope(recipient.locale, || {
                         (letter.text(&url), letter.html(&url))
                     });
@@ -770,6 +800,29 @@ impl Engine {
             Answer::Mail(delivery) => {
                 self.settle_mail(id, flight.recipient, delivery, prepared, pace)
                     .await
+            }
+            Answer::Skip(reason) => {
+                let mut conn = self.ctx.store.conn().await?;
+                store::record(
+                    &mut conn,
+                    id,
+                    self.lane(),
+                    flight.recipient.client_id,
+                    &Outcome::Skipped(reason),
+                )
+                .await?;
+                Ok(())
+            }
+            Answer::Hold => {
+                self.retry(
+                    id,
+                    self.lane(),
+                    &flight.recipient,
+                    self.config.bot_pause,
+                    None,
+                    false,
+                )
+                .await
             }
         }
     }
@@ -994,6 +1047,38 @@ impl Engine {
                 Duration::from_millis(u64::try_from(ms).unwrap_or(0))
             });
         Ok(wait.clamp(Duration::from_millis(10), self.config.idle))
+    }
+}
+
+async fn personal(
+    ctx: &ModuleContext,
+    lane: Lane,
+    broadcast: i64,
+    recipient: &Claimed,
+    locale: Locale,
+) -> Result<Words, Answer> {
+    match auto_promo::offer(ctx, lane, broadcast, recipient.client_id).await {
+        Ok(Offer::Code(coupon)) => Ok(Words::new(
+            &coupon,
+            locale,
+            ctx.core.core_settings().remna_offset(),
+            chrono::Utc::now(),
+        )),
+        Ok(Offer::Skip(reason)) => Err(Answer::Skip(reason)),
+        Ok(Offer::Hold) => Err(Answer::Hold),
+        Err(err) => {
+            tracing::warn!(
+                broadcast,
+                client = recipient.client_id.0,
+                error = %err,
+                "рассылки: промокод для клиента не выдан"
+            );
+            let error = "Не удалось выдать промокод".to_string();
+            Err(match lane {
+                Lane::Bot => Answer::Bot(Delivery::Failed { error, retry: true }),
+                Lane::Email => Answer::Mail(MailDelivery::Failed { error, retry: true }),
+            })
+        }
     }
 }
 

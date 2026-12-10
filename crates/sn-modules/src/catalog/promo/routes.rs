@@ -63,7 +63,7 @@ async fn list(
     let filter = ListFilter::parse(query.status.as_deref()).ok_or_else(|| {
         WebError::rejected(
             "validation.invalid_value",
-            "фильтр: active, disabled или all",
+            "фильтр: active, disabled, all или auto",
         )
     })?;
     Ok(Json(

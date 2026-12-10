@@ -6,6 +6,7 @@ import { PhoneHeader } from '../phone';
 import { useSession } from '../session';
 import {
   createdText,
+  emptyText,
   failText,
   FILTERS,
   limitsText,
@@ -37,7 +38,7 @@ function summary(items: PromoCode[] | null, error: string | null, filter: Filter
     return items.length ? count(items.length, 'выключенный', 'выключенных', 'выключенных') : 'Выключенных нет';
   }
   if (!items.length) {
-    return 'Промокодов пока нет';
+    return emptyText(filter);
   }
   const live = items.filter((p) => stateOf(p).tone !== 'muted').length;
   return `${count(live, 'действует', 'действуют', 'действуют')} из ${items.length}`;
@@ -152,7 +153,7 @@ export function PromoPhone() {
       </div>
 
       {data.items !== null && items.length === 0 && !data.error ? (
-        <p className="hp-quiet hp-card">{data.filter === 'disabled' ? 'Выключенных промокодов нет' : 'Промокодов пока нет'}</p>
+        <p className="hp-quiet hp-card">{emptyText(data.filter)}</p>
       ) : null}
 
       {items.length ? (

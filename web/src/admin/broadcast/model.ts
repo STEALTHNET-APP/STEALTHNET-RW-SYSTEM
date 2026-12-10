@@ -2,6 +2,7 @@ import { ApiError } from '../../lib/api';
 import { dateLong, groupDigits, plural, timeHM } from '../../lib/format';
 import { EMPTY, fromAudience, type Conditions, type FilterAudience, type FilterOptions } from '../clients/filters';
 import type { MediaKind } from './files';
+import type { RulePromo } from './promo';
 
 export const BASE = '/api/admin/m/broadcast';
 export const ROOT = '/admin/m/broadcast';
@@ -153,6 +154,7 @@ export type Trigger =
   | 'trial_ended'
   | 'expired'
   | 'no_purchase'
+  | 'lapsed'
   | 'not_connected'
   | 'unpaid_order'
   | 'first_purchase'
@@ -160,6 +162,15 @@ export type Trigger =
   | 'devices_full';
 
 export type Unit = 'hours' | 'days';
+
+export type PromoOptions = {
+  enabled: boolean;
+  percent_max: number;
+  days_max: number;
+  repeat_max: number;
+  start: RulePromo;
+  gift_skips: boolean;
+};
 
 export type AutoOptions = {
   every_minutes: number;
@@ -171,7 +182,18 @@ export type AutoOptions = {
   percent_max: number;
   percent_default: number;
   english: boolean;
-  triggers: Array<{ key: Trigger; title: string; min: number; percent: boolean; fixed: boolean; tariff: boolean; autorenew: boolean; connections: boolean }>;
+  promo: PromoOptions;
+  triggers: Array<{
+    key: Trigger;
+    title: string;
+    min: number;
+    days_max: number;
+    percent: boolean;
+    fixed: boolean;
+    tariff: boolean;
+    autorenew: boolean;
+    connections: boolean;
+  }>;
 };
 
 export type Options = {
@@ -210,6 +232,7 @@ export type Rule = {
   en: Localized | null;
   audience: Omit<FilterAudience, 'kind'> | null;
   audience_label: string | null;
+  promo: RulePromo | null;
   preset: string | null;
   enabled: boolean;
   notice: string | null;
@@ -236,7 +259,9 @@ export type RuleItem = {
   buttons: number;
   english: boolean;
   audience_label: string | null;
+  promo: RulePromo | null;
   preset: string | null;
+  bulk: boolean;
   enabled: boolean;
   notice: string | null;
   stats: RuleStats;
@@ -253,6 +278,8 @@ export const TRIGGER_HINTS: Record<Trigger, string> = {
   trial_ended: 'Пробный период закончился, оплаченных покупок у клиента нет',
   expired: 'Подписку не продлили, другой действующей нет. Пробные — отдельным событием',
   no_purchase: 'Прошло столько времени с регистрации, оплаченных покупок нет. Пробный период — не покупка',
+  lapsed:
+    'Действующей подписки нет, ни платной, ни пробной: столько времени прошло с окончания последней, а если её не было — с регистрации. Один раз на каждый перерыв. Перенесённым из старой панели без покупок не пишет',
   not_connected: 'Оплаченная подписка действует, но с покупки ни одного подключения',
   unpaid_order: 'Клиент начал оплату подписки и не оплатил. Пишет по последней попытке и только если после неё оплат не было',
   first_purchase: 'Прошло столько времени с первой оплаченной покупки подписки. Перенесённым из старой панели не пишет',
@@ -269,6 +296,7 @@ export const TRIGGER_WHEN: Record<Trigger, { before: string; after: string; amou
   trial_ended: { before: 'Через', after: 'после окончания пробного периода', amount: 0, unit: 'days' },
   expired: { before: 'Через', after: 'после окончания подписки', amount: 1, unit: 'days' },
   no_purchase: { before: 'Через', after: 'после регистрации', amount: 3, unit: 'days' },
+  lapsed: { before: 'Когда прошло', after: 'без подписки', amount: 30, unit: 'days' },
   not_connected: { before: 'Через', after: 'после покупки', amount: 2, unit: 'days' },
   unpaid_order: { before: 'Через', after: 'после создания счёта', amount: 1, unit: 'hours' },
   first_purchase: { before: 'Через', after: 'после первой покупки', amount: 24, unit: 'hours' },
@@ -295,6 +323,8 @@ export function timing(trigger: Trigger, amount: number, unit: Unit, percent: nu
     case 'no_purchase':
     case 'no_subscription':
       return `через ${span} после регистрации`;
+    case 'lapsed':
+      return `через ${span} без подписки`;
     case 'not_connected':
       return `через ${span} после покупки`;
     case 'trial_not_connected':

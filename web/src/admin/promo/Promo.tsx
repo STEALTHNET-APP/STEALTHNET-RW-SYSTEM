@@ -4,6 +4,7 @@ import { usePhone } from '../../lib/media';
 import { useSession } from '../session';
 import {
   createdText,
+  emptyText,
   failText,
   FILTERS,
   limitsText,
@@ -150,7 +151,7 @@ function PromoDesk() {
         ) : null}
         {data.items === null ? <p className="muted pr-pad">Загружаем промокоды…</p> : null}
         {data.items !== null && items.length === 0 && !data.error ? (
-          <p className="muted pr-pad">{data.filter === 'disabled' ? 'Выключенных промокодов нет' : 'Промокодов пока нет'}</p>
+          <p className="muted pr-pad">{emptyText(data.filter)}</p>
         ) : null}
 
         {items.length ? (

@@ -1,9 +1,10 @@
+use super::auto_promo::Words;
 use super::page::{Form, page};
 use super::{
     Audience, AutoReach, Broadcast, BroadcastError, ButtonSpec, Channel, Draft, IMAGE_MAX_BYTES,
     ImageMeta, ListItem, MailView, MediaKind, MediaPart, Options, Reach, ReachQuery, Rule,
-    RuleDraft, RuleItem, TemplateDraft, TemplateItem, TestReport, TestTarget, Unsubscribe,
-    UnsubscribeView, VIDEO_MAX_BYTES, Wanted,
+    RuleDraft, RuleItem, RulePromo, TemplateDraft, TemplateItem, TestReport, TestTarget,
+    Unsubscribe, UnsubscribeView, VIDEO_MAX_BYTES, Wanted,
 };
 use crate::catalog::web::{Admin, WebError};
 use crate::context::{ModuleContext, RateLimit};
@@ -409,6 +410,33 @@ struct TestBody {
     image_id: Option<i64>,
     #[serde(default)]
     buttons: Vec<ButtonSpec>,
+    #[serde(default)]
+    promo: Option<RulePromo>,
+    #[serde(default)]
+    locale: Locale,
+}
+
+fn sample(
+    ctx: &ModuleContext,
+    promo: Option<RulePromo>,
+    locale: Locale,
+    subject: &mut Option<String>,
+    text: &mut String,
+) -> Result<(), BroadcastError> {
+    let Some(promo) = promo else {
+        return Ok(());
+    };
+    let words = Words::example(
+        &promo.checked()?,
+        locale,
+        ctx.core.core_settings().remna_offset(),
+        Utc::now(),
+    );
+    *text = words.sample(text);
+    if let Some(subject) = subject {
+        *subject = words.plain(subject);
+    }
+    Ok(())
 }
 
 async fn test(
@@ -417,7 +445,14 @@ async fn test(
     body: Bytes,
 ) -> Result<Json<TestReport>, WebError> {
     admin.require(Permission::Broadcast)?;
-    let body: TestBody = parse(&body)?;
+    let mut body: TestBody = parse(&body)?;
+    sample(
+        &ctx,
+        body.promo,
+        body.locale,
+        &mut body.subject,
+        &mut body.text,
+    )?;
     let target = match (body.email, body.client_id) {
         (Some(email), _) => TestTarget::Address(email),
         (None, Some(client)) => TestTarget::Client(client),
@@ -466,6 +501,10 @@ struct LetterBody {
     image_id: Option<i64>,
     #[serde(default)]
     buttons: Vec<ButtonSpec>,
+    #[serde(default)]
+    promo: Option<RulePromo>,
+    #[serde(default)]
+    locale: Locale,
 }
 
 async fn letter(
@@ -474,7 +513,14 @@ async fn letter(
     body: Bytes,
 ) -> Result<Json<MailView>, WebError> {
     admin.require(Permission::Broadcast)?;
-    let body: LetterBody = parse(&body)?;
+    let mut body: LetterBody = parse(&body)?;
+    sample(
+        &ctx,
+        body.promo,
+        body.locale,
+        &mut body.subject,
+        &mut body.text,
+    )?;
     Ok(Json(
         super::mail_preview(
             &ctx,

@@ -61,6 +61,8 @@ export function promoFailText(err: unknown, checkout = false): string {
       return t('Промокоды на дни недоступны для этого аккаунта. Если это ошибка, напишите в поддержку');
     case 'promo.not_yours':
       return t('Этот промокод выдан как приз другому аккаунту');
+    case 'promo.personal':
+      return t('Этот промокод личный: применить его может только тот, кому он пришёл');
     case 'promo.discount_code':
       return t('Это промокод на скидку: он применится при оплате');
     case 'module.disabled':

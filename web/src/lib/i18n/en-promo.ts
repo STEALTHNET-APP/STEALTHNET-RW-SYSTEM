@@ -13,6 +13,7 @@ export const PROMO: Record<string, string> = {
   'Слишком много неверных промокодов. Попробуйте снова через 15 минут': 'Too many wrong promo codes. Try again in 15 minutes',
   'Промокоды на дни недоступны для этого аккаунта. Если это ошибка, напишите в поддержку': 'Promo codes for days aren\'t available for this account. If this is a mistake, contact support',
   'Этот промокод выдан как приз другому аккаунту': 'This promo code is a prize for another account',
+  'Этот промокод личный: применить его может только тот, кому он пришёл': 'This is a personal promo code, only the person who received it can use it',
   'Это промокод на скидку: он применится при оплате': 'This is a discount code: it applies at checkout',
   'Промокоды сейчас не принимаются': 'Promo codes aren\'t accepted right now',
   'Дни не добавились: сервер подписок не ответил. Попробуйте ещё раз через минуту': 'The days weren\'t added: the subscription server didn\'t respond. Try again in a minute',

@@ -51,6 +51,7 @@ pub enum ListFilter {
     Active,
     Disabled,
     All,
+    Auto,
 }
 
 impl ListFilter {
@@ -59,15 +60,17 @@ impl ListFilter {
             "active" => Some(ListFilter::Active),
             "disabled" => Some(ListFilter::Disabled),
             "all" => Some(ListFilter::All),
+            "auto" => Some(ListFilter::Auto),
             _ => None,
         }
     }
 
     const fn condition(self) -> &'static str {
         match self {
-            ListFilter::Active => "p.active",
-            ListFilter::Disabled => "NOT p.active",
-            ListFilter::All => "true",
+            ListFilter::Active => "p.active AND NOT mailed.hit",
+            ListFilter::Disabled => "NOT p.active AND NOT mailed.hit",
+            ListFilter::All => "NOT mailed.hit",
+            ListFilter::Auto => "mailed.hit",
         }
     }
 }
@@ -499,7 +502,9 @@ pub async fn list(
             WHERE r.promo_id = p.id AND {state} = 'used') AS used, \
            (SELECT count(*) FROM promo_redemptions r LEFT JOIN orders o ON o.id = r.order_id \
             WHERE r.promo_id = p.id AND {state} = 'held') AS reserved \
-         FROM promo_codes p WHERE {} AND ($1::bigint IS NULL OR p.id < $1) ORDER BY p.id DESC LIMIT $2",
+         FROM promo_codes p \
+         CROSS JOIN LATERAL (SELECT EXISTS (SELECT 1 FROM auto_broadcast_codes k WHERE k.promo_id = p.id) AS hit) mailed \
+         WHERE {} AND ($1::bigint IS NULL OR p.id < $1) ORDER BY p.id DESC LIMIT $2",
         filter.condition()
     ))
     .bind(page.after)

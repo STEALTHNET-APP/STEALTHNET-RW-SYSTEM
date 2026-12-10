@@ -90,7 +90,7 @@ export function usePromos() {
   };
 
   const added = (code: PromoCode) => {
-    if (filter !== 'disabled') {
+    if (filter !== 'disabled' && filter !== 'auto') {
       setItems((list) => [code, ...(list ?? []).filter((p) => p.id !== code.id)]);
     }
   };

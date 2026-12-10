@@ -197,9 +197,9 @@ pub(super) fn held_context(
 #[derive(Debug, Clone)]
 pub(super) struct Mailed {
     pub(super) to: String,
-    subject: String,
-    html: String,
-    text: String,
+    pub(super) subject: String,
+    pub(super) html: String,
+    pub(super) text: String,
     pub(super) unsubscribe: Option<String>,
     at: Instant,
 }

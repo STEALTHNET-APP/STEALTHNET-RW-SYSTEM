@@ -1301,6 +1301,9 @@ pub async fn drop_lease(db: &mut impl Db, key: &str, owner: &str) -> StoreResult
     Ok(())
 }
 
+pub const INTERRUPTED: &str =
+    "Отправка прервана перезапуском: дошло ли сообщение, неизвестно, повторно не отправляли";
+
 pub async fn abandon_flights(
     db: &mut impl Db,
     lane: Lane,
@@ -1308,14 +1311,14 @@ pub async fn abandon_flights(
 ) -> StoreResult<u64> {
     let (broadcast, seconds) = stale.map_or((None, 0), |(id, seconds)| (Some(id), seconds));
     Ok(sqlx::query(
-        "UPDATE broadcast_recipients SET state = 'failed', done_at = now(), \
-         error = 'Отправка прервана перезапуском: дошло ли сообщение, неизвестно, повторно не отправляли' \
+        "UPDATE broadcast_recipients SET state = 'failed', done_at = now(), error = $4 \
          WHERE state = 'sending' AND channel = $3 AND ($1::bigint IS NULL \
              OR (broadcast_id = $1 AND claimed_at < now() - make_interval(secs => $2::double precision)))",
     )
     .bind(broadcast)
     .bind(seconds)
     .bind(lane.as_str())
+    .bind(INTERRUPTED)
     .execute(db.conn())
     .await?
     .rows_affected())
@@ -1345,15 +1348,19 @@ pub async fn next_sending(
     lane: Lane,
     manual_only: bool,
 ) -> StoreResult<Option<i64>> {
+    let promo = crate::catalog::prize::promo_enabled(db).await?;
     Ok(sqlx::query_scalar(
         "SELECT b.id FROM broadcasts b WHERE b.status = 'sending' \
-         AND (NOT $2 OR (b.rule_id IS NULL AND b.contest_message_id IS NULL)) AND EXISTS ( \
+         AND (NOT $2 OR (b.rule_id IS NULL AND b.contest_message_id IS NULL)) \
+         AND ($3 OR b.rule_id IS NULL \
+             OR NOT EXISTS (SELECT 1 FROM auto_broadcast_codes k WHERE k.broadcast_id = b.id)) AND EXISTS ( \
              SELECT 1 FROM broadcast_recipients r WHERE r.broadcast_id = b.id AND r.channel = $1 \
              AND r.state IN ('pending', 'sending')) \
          ORDER BY b.started_at, b.id LIMIT 1",
     )
     .bind(lane.as_str())
     .bind(manual_only)
+    .bind(promo)
     .fetch_optional(db.conn())
     .await?)
 }
@@ -1468,6 +1475,7 @@ pub enum Outcome<'a> {
         counted: bool,
     },
     Failed(&'a str),
+    Skipped(&'a str),
 }
 
 pub async fn record(
@@ -1542,6 +1550,18 @@ pub async fn record(
             .bind(client_id.0)
             .bind(channel)
             .bind(error)
+            .execute(db.conn())
+            .await?
+        }
+        Outcome::Skipped(reason) => {
+            sqlx::query(
+                "UPDATE broadcast_recipients SET state = 'skipped', done_at = now(), error = $4 \
+                 WHERE broadcast_id = $1 AND client_id = $2 AND channel = $3 AND state = 'sending'",
+            )
+            .bind(id)
+            .bind(client_id.0)
+            .bind(channel)
+            .bind(reason)
             .execute(db.conn())
             .await?
         }
