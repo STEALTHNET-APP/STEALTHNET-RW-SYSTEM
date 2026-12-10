@@ -1501,6 +1501,36 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Subscriptions,
     ),
     a(
+        "torrents.measures",
+        "Торренты: изменены меры",
+        Area::Modules,
+    ),
+    a(
+        "torrents.alert",
+        "Торренты: уведомления администраторам",
+        Area::Settings,
+    ),
+    a(
+        "torrents.unblocked",
+        "Торренты: снята блокировка адресов на нодах",
+        Area::Clients,
+    ),
+    a(
+        "torrents.lifted",
+        "Торренты: подписка включена раньше срока",
+        Area::Clients,
+    ),
+    a(
+        "subscription.torrents_off",
+        "Подписка выключена за торренты",
+        Area::Subscriptions,
+    ),
+    a(
+        "subscription.torrents_on",
+        "Подписка снова включена после торрентов",
+        Area::Subscriptions,
+    ),
+    a(
         "alert_channels.created",
         "Добавлен канал уведомлений",
         Area::Settings,
@@ -1619,6 +1649,7 @@ const PREFIX_AREAS: &[(&str, Area)] = &[
     ("remna.", Area::Sync),
     ("automation.", Area::Modules),
     ("referral.", Area::Marketing),
+    ("torrents.", Area::Modules),
 ];
 
 pub fn label(code: &str) -> Option<&'static ActionLabel> {
@@ -2158,6 +2189,10 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
     ("automation.released", "lifted", "Снято мер"),
     ("automation.released", "failed", "Не удалось снять"),
     ("automation.released", "left", "Осталось мер"),
+    ("torrents.measures", "warn", "Сообщить клиенту"),
+    ("torrents.measures", "restrict", "Выключить подписку"),
+    ("torrents.alert", "on", "Включены"),
+    ("torrents.unblocked", "addresses", "Снято адресов"),
     ("automation.released", "canceled", "Отменено ждущих шагов"),
     ("subscription.disconnect_device", "title", "Устройство"),
     ("subscription.disconnect_device", "hwid", "Код устройства"),

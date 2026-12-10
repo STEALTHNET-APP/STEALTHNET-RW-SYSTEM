@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use sn_domain::events::DomainEvent;
 use sn_domain::ids::{RemnaUserId, SubscriptionId};
 use sn_domain::jobs::JobPayload;
+use sn_domain::module::ModuleId;
 use sn_domain::subscription::{RemnaLink, RemnaMirror, Subscription, remna_description};
+use sn_modules::catalog::torrents;
 use sn_remnawave::webhook::{
     ParsedWebhook, RemnaEvent, WebhookError, events, scopes, verify_and_parse,
 };
@@ -248,6 +250,7 @@ impl<'a> RemnaSync<'a> {
         let Some(event_id) = inserted else {
             return Ok(RemnaWebhookResult::Duplicate);
         };
+        self.keep_torrent(&mut tx, &parsed).await?;
         tx.jobs()
             .enqueue(&JobPayload::ProcessRemnaEvent { event_id }, None)
             .await?;
@@ -259,6 +262,20 @@ impl<'a> RemnaSync<'a> {
             tracing::warn!(remna_user = user.id.0, error = %err, "снимок пользователя Remnawave не сохранён");
         }
         Ok(RemnaWebhookResult::Accepted { event_id })
+    }
+
+    async fn keep_torrent(&self, tx: &mut Tx, parsed: &ParsedWebhook) -> ServiceResult<()> {
+        let modules = self.services.modules();
+        if !modules.is_enabled(ModuleId::Torrents) {
+            return Ok(());
+        }
+        let Some(sighting) = crate::node_plugins::webhook_sighting(parsed) else {
+            return Ok(());
+        };
+        let days = torrents::Settings::lenient(&modules.config(ModuleId::Torrents)).days;
+        let since = self.services.now() - Duration::days(days);
+        torrents::store::insert(tx, &[sighting], since).await?;
+        Ok(())
     }
 
     async fn foreign_event(&self, own: &OwnSquads, parsed: &ParsedWebhook) -> ServiceResult<bool> {

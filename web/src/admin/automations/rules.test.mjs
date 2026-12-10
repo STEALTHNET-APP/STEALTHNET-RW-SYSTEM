@@ -47,6 +47,10 @@ test('смена события сохраняет подходящее знач
   assert.deepEqual(triggerOf('status_changed'), { kind: 'status_changed', status: 'disabled' });
   assert.deepEqual(triggerOf('payment_paid', { kind: 'idle', days: 7 }), { kind: 'payment_paid' });
   assert.deepEqual(withValue({ kind: 'traffic', percent: 90 }, 80), { kind: 'traffic', percent: 80 });
+  assert.deepEqual(triggerOf('torrents', { kind: 'expiring', days: 5 }), { kind: 'torrents', reports: 3 });
+  assert.deepEqual(triggerOf('torrents', { kind: 'torrents', reports: 12 }), { kind: 'torrents', reports: 12 });
+  assert.deepEqual(triggerOf('idle', { kind: 'torrents', reports: 12 }), { kind: 'idle', days: 7 });
+  assert.deepEqual(withValue({ kind: 'torrents', reports: 3 }, 9), { kind: 'torrents', reports: 9 });
 });
 
 test('поля условий зависят от события', () => {

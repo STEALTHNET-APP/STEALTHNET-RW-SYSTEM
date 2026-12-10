@@ -13,7 +13,7 @@ use sn_domain::lang;
 use sn_domain::mail_letters::{LetterId, Values};
 use sn_domain::money::{Money, Stars};
 use sn_domain::settings::CoreSettings;
-use sn_modules::catalog::{contests, gifts, limits, oauth, referral};
+use sn_modules::catalog::{contests, gifts, limits, oauth, referral, torrents};
 use sn_services::Services;
 use sn_services::bot_layout::Install;
 use sn_services::mail::Undelivered;
@@ -583,6 +583,21 @@ pub fn render(
             t("notify.traffic_lifted", &[]),
             Some(("notify.btn.subscription", "subs")),
         ),
+        torrents::TEMPLATE_WARNING => (
+            t("notify.torrent_warning", &[]),
+            Some(("notify.btn.support", "sup")),
+        ),
+        torrents::TEMPLATE_RESTRICTED => (
+            t(
+                "notify.torrent_restricted",
+                &[("until", Html(&until_param(params, offset)?))],
+            ),
+            Some(("notify.btn.support", "sup")),
+        ),
+        torrents::TEMPLATE_LIFTED => (
+            t("notify.torrent_lifted", &[]),
+            Some(("notify.btn.subscription", "subs")),
+        ),
         oauth::TEMPLATE_UNLINKED => (
             t("notify.oauth_unlinked", &[]),
             Some(("notify.btn.support", "sup")),
@@ -1132,6 +1147,12 @@ pub fn letter_of(
             }
         }
         limits::TEMPLATE_LIFTED => (LetterId::TrafficLifted, Values::new()),
+        torrents::TEMPLATE_WARNING => (LetterId::TorrentWarning, Values::new()),
+        torrents::TEMPLATE_RESTRICTED => (
+            LetterId::TorrentRestricted,
+            Values::new().maybe("until", raw_until(params, offset)),
+        ),
+        torrents::TEMPLATE_LIFTED => (LetterId::TorrentLifted, Values::new()),
         templates::SUBSCRIPTION_LINK => (
             LetterId::SubscriptionLink,
             Values::new().maybe("url", raw(params, "url")),

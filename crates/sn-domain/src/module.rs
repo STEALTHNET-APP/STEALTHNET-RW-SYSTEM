@@ -33,6 +33,7 @@ pub enum ModuleId {
     ServerFinance,
     AppApi,
     Servers,
+    Torrents,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -140,7 +141,7 @@ const fn or_with(mut module: ModuleInfo, also: Permission) -> ModuleInfo {
     module
 }
 
-pub static CATALOG: [ModuleInfo; 26] = [
+pub static CATALOG: [ModuleInfo; 27] = [
     with_menu(
         info(
             ModuleId::Promo,
@@ -403,10 +404,18 @@ pub static CATALOG: [ModuleInfo; 26] = [
         "Инфраструктура · уведомления",
         false,
     ),
+    info(
+        ModuleId::Torrents,
+        ModuleGroup::Protection,
+        "Торренты",
+        "Показывает, у кого из клиентов ноды заметили торренты: отчёты плагина Torrent Blocker из Remnawave. По желанию пишет клиенту и выключает подписку на время",
+        "Клиенты",
+        false,
+    ),
 ];
 
 impl ModuleId {
-    pub const ALL: [ModuleId; 26] = [
+    pub const ALL: [ModuleId; 27] = [
         ModuleId::Promo,
         ModuleId::Gifts,
         ModuleId::Options,
@@ -433,6 +442,7 @@ impl ModuleId {
         ModuleId::ServerFinance,
         ModuleId::AppApi,
         ModuleId::Servers,
+        ModuleId::Torrents,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -463,6 +473,7 @@ impl ModuleId {
             ModuleId::ServerFinance => "server_finance",
             ModuleId::AppApi => "app_api",
             ModuleId::Servers => "servers",
+            ModuleId::Torrents => "torrents",
         }
     }
 

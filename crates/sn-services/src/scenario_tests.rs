@@ -63,6 +63,7 @@ pub(crate) mod siteverify;
 mod support_queue;
 mod telegram_bonus;
 mod telegram_link;
+mod torrents;
 mod utm;
 mod webhooks;
 

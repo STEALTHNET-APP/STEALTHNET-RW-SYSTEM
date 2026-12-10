@@ -197,6 +197,11 @@ export function ModulePage() {
           Открыть серверы в «Инфраструктуре»
         </Link>
       ) : null}
+      {view.info.id === 'torrents' && view.active ? (
+        <Link to="/admin/clients/torrents" className="md-back">
+          Открыть «Торренты» в «Клиентах»
+        </Link>
+      ) : null}
       {view.info.id === 'automations' ? <AutomationsRelease version={saved} /> : null}
       {view.info.id === 'alert_channels' && view.active ? <AlertChannels /> : null}
       {section && view.active ? (

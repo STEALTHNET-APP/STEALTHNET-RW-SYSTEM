@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { clientFrom, protectSections, seesProtect } from './sections.ts';
 
 test('разделы защиты видны только у включённых модулей', () => {
-  assert.deepEqual(protectSections(['promo', 'antibot'], true), { antibot: true, limits: false });
-  assert.deepEqual(protectSections(['limits'], true), { antibot: false, limits: true });
-  assert.deepEqual(protectSections(['antibot', 'limits'], true), { antibot: true, limits: true });
-  assert.deepEqual(protectSections(undefined, true), { antibot: false, limits: false });
+  assert.deepEqual(protectSections(['promo', 'antibot'], true), { antibot: true, limits: false, torrents: false });
+  assert.deepEqual(protectSections(['limits'], true), { antibot: false, limits: true, torrents: false });
+  assert.deepEqual(protectSections(['torrents'], true), { antibot: false, limits: false, torrents: true });
+  assert.deepEqual(protectSections(['antibot', 'limits'], true), { antibot: true, limits: true, torrents: false });
+  assert.deepEqual(protectSections(undefined, true), { antibot: false, limits: false, torrents: false });
 });
 
 test('разделы защиты открыты тем, у кого есть и «Клиенты», и «Модули»', () => {
@@ -15,7 +16,7 @@ test('разделы защиты открыты тем, у кого есть и
   for (const rights of [[], ['clients_read'], ['modules'], ['clients_read', 'clients_write', 'support']]) {
     assert.equal(seesProtect(only(rights)), false, rights.join(', '));
   }
-  assert.deepEqual(protectSections(['antibot', 'limits'], false), { antibot: false, limits: false });
+  assert.deepEqual(protectSections(['antibot', 'limits', 'torrents'], false), { antibot: false, limits: false, torrents: false });
 });
 
 test('журнал одного клиента открывается по номеру из адреса', () => {

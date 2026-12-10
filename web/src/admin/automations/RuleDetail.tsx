@@ -555,10 +555,12 @@ function Work({ rule }: { rule: Rule }) {
 
 type SetDraft = (patch: Partial<RuleInput>) => void;
 
-const SCAN_LABEL: Record<string, string> = { expiring: 'Срок', expired: 'Прошло', idle: 'Без подключений', traffic: 'Порог' };
+const SCAN_LABEL: Record<string, string> = { expiring: 'Срок', expired: 'Прошло', idle: 'Без подключений', traffic: 'Порог', torrents: 'Отчётов' };
 
 function When({ draft, set }: { draft: RuleInput; set: SetDraft }) {
+  const { me } = useSession();
   const scan = isScan(draft.trigger);
+  const scans = SCANS.filter((s) => s.kind !== 'torrents' || draft.trigger.kind === 'torrents' || (me.modules ?? []).includes('torrents'));
   const current = SCANS.find((s) => s.kind === draft.trigger.kind);
   const value = triggerValue(draft.trigger);
   const pick = (kind: TriggerKind) => set({ trigger: triggerOf(kind, draft.trigger) });
@@ -584,7 +586,7 @@ function When({ draft, set }: { draft: RuleInput; set: SetDraft }) {
       </div>
       <div className="row">
         <div className="rc bc-opts" role="radiogroup" aria-label={scan ? 'Проверка по расписанию' : 'Событие'}>
-          {(scan ? SCANS : EVENTS).map((item) => (
+          {(scan ? scans : EVENTS).map((item) => (
             <div key={item.kind}>
               <label className="bc-opt">
                 <input type="radio" name="au-trigger" checked={draft.trigger.kind === item.kind} onChange={() => pick(item.kind)} />
@@ -616,6 +618,7 @@ function When({ draft, set }: { draft: RuleInput; set: SetDraft }) {
             <span className="cap">
               От {current.min} до {current.max}
               {current.kind === 'expired' ? '. 0 — в день окончания' : ''}
+              {current.kind === 'torrents' && !(me.modules ?? []).includes('torrents') ? '. Модуль «Торренты» выключен, поэтому правило не срабатывает' : ''}
             </span>
           </div>
         </div>

@@ -34,6 +34,7 @@ const ModulePage = lazy(() => import('./modules/ModulePage').then((m) => ({ defa
 const ModuleScreen = lazy(() => import('./modules/ModuleScreen').then((m) => ({ default: m.ModuleScreen })));
 const Antibot = lazy(() => import('./protect/Antibot').then((m) => ({ default: m.Antibot })));
 const Limits = lazy(() => import('./protect/Limits').then((m) => ({ default: m.Limits })));
+const Torrents = lazy(() => import('./protect/Torrents').then((m) => ({ default: m.Torrents })));
 const Money = lazy(() => import('./money/Money').then((m) => ({ default: m.Money })));
 const SettingsGate = lazy(() => import('./pages/SettingsLayout').then((m) => ({ default: m.SettingsGate })));
 const SettingsLayout = lazy(() => import('./pages/SettingsLayout').then((m) => ({ default: m.SettingsLayout })));
@@ -278,6 +279,7 @@ export function AdminApp() {
           <Route path="clients" element={<Clients />} />
           <Route path="clients/antibot" element={<Antibot />} />
           <Route path="clients/limits" element={<Limits />} />
+          <Route path="clients/torrents" element={<Torrents />} />
           <Route path="clients/:id" element={<ClientPage />} />
           <Route path="support" element={<Support />} />
           <Route path="money/*" element={<Money />} />

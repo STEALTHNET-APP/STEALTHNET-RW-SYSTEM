@@ -372,7 +372,16 @@ impl ParsedWebhook {
             RemnaEvent::Crm(data) => serde_json::to_value(data).unwrap_or_default(),
             RemnaEvent::Service(data) => serde_json::to_value(data).unwrap_or_default(),
             RemnaEvent::Errors(data) => serde_json::to_value(data).unwrap_or_default(),
-            RemnaEvent::TorrentBlocker(data) => serde_json::to_value(data).unwrap_or_default(),
+            RemnaEvent::TorrentBlocker(data) => {
+                let mut value = serde_json::to_value(data).unwrap_or_default();
+                if let Some(action) = value
+                    .pointer_mut("/report/actionReport")
+                    .and_then(serde_json::Value::as_object_mut)
+                {
+                    action.remove("ip");
+                }
+                value
+            }
             RemnaEvent::Other => serde_json::Value::Null,
             RemnaEvent::Unparsed { error, subject } => {
                 serde_json::json!({ "error": error, "subject": subject })
@@ -703,6 +712,8 @@ mod tests {
         assert_eq!(data.report.action_report.ip, "203.0.113.7");
         assert_eq!(parsed.subject(), Some(("user", "42".to_string())));
         let stored = parsed.redacted_payload().to_string();
+        assert!(!stored.contains("203.0.113.7"));
+        assert!(stored.contains("blockDuration"));
         assert!(!stored.contains("tracker.example.org"));
         assert!(!stored.contains("top-secret"));
         assert!(!stored.contains("abcdefgh12345678"));

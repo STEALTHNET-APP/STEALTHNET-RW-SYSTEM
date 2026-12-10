@@ -79,6 +79,10 @@ struct State {
     settings: Option<SubscriptionSettings>,
     torrent_reports: Vec<TorrentReport>,
     unblocked_ips: Vec<String>,
+    node_plugins: Vec<NodePlugin>,
+    plugin_nodes: Vec<PluginNode>,
+    plugins_missing: bool,
+    plugin_nodes_offline: bool,
     faults: VecDeque<Fault>,
     targeted: Vec<(String, Fault)>,
     calls: Vec<FakeCall>,
@@ -427,6 +431,24 @@ impl FakeRemnawave {
 
     pub fn unblocked_ips(&self) -> Vec<String> {
         self.lock().unblocked_ips.clone()
+    }
+
+    pub fn set_node_plugins(&self, plugins: Vec<NodePlugin>, nodes: Vec<PluginNode>) {
+        let mut state = self.lock();
+        state.node_plugins = plugins;
+        state.plugin_nodes = nodes;
+    }
+
+    pub fn without_plugins(&self) {
+        self.lock().plugins_missing = true;
+    }
+
+    pub fn set_plugin_nodes_offline(&self, offline: bool) {
+        self.lock().plugin_nodes_offline = offline;
+    }
+
+    pub fn set_torrent_reports(&self, reports: Vec<TorrentReport>) {
+        self.lock().torrent_reports = reports;
     }
 
     pub fn billing_records(&self) -> Vec<BillingRecord> {
@@ -1934,16 +1956,15 @@ impl RemnawaveApi for FakeRemnawave {
         query: &TorrentReportsQuery,
     ) -> RemnaResult<TorrentReports> {
         self.run("torrent_blocker_reports", args(query), |state| {
+            if state.plugins_missing {
+                return Err(not_found("Route"));
+            }
             let start = query.start.unwrap_or(0) as usize;
             let size = query.size.unwrap_or(25) as usize;
+            let mut records = state.torrent_reports.clone();
+            records.sort_by_key(|r| std::cmp::Reverse(r.id));
             Ok(TorrentReports {
-                records: state
-                    .torrent_reports
-                    .iter()
-                    .skip(start)
-                    .take(size)
-                    .cloned()
-                    .collect(),
+                records: records.into_iter().skip(start).take(size).collect(),
                 total: state.torrent_reports.len() as i64,
             })
         })
@@ -1972,15 +1993,33 @@ impl RemnawaveApi for FakeRemnawave {
 
     async fn execute_node_plugin(&self, request: &PluginExecutorRequest) -> RemnaResult<()> {
         self.run("execute_node_plugin", args(request), |state| {
+            if state.plugins_missing || state.plugin_nodes_offline {
+                return Err(not_found("Nodes"));
+            }
             match &request.command {
                 PluginCommand::UnblockIps { ips } => {
-                    state
-                        .torrent_reports
-                        .retain(|r| !ips.contains(&r.report.action_report.ip));
                     state.unblocked_ips.extend(ips.iter().cloned());
                 }
             }
             Ok(())
+        })
+    }
+
+    async fn node_plugins(&self) -> RemnaResult<NodePlugins> {
+        self.run("node_plugins", Value::Null, |state| {
+            if state.plugins_missing {
+                return Err(not_found("Route"));
+            }
+            Ok(NodePlugins {
+                total: state.node_plugins.len() as i64,
+                node_plugins: state.node_plugins.clone(),
+            })
+        })
+    }
+
+    async fn plugin_nodes(&self) -> RemnaResult<Vec<PluginNode>> {
+        self.run("plugin_nodes", Value::Null, |state| {
+            Ok(state.plugin_nodes.clone())
         })
     }
 

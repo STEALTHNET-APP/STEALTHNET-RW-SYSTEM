@@ -30,9 +30,125 @@
   grid-template-columns: minmax(190px, 1.3fr) minmax(220px, 1.7fr) minmax(170px, 1.3fr) 150px 180px;
 }
 
+.pt-trow {
+  grid-template-columns: minmax(200px, 1.3fr) minmax(170px, 1fr) minmax(180px, 1.2fr) minmax(210px, 1.3fr) 170px;
+}
+
+.pt-nrow {
+  grid-template-columns: minmax(200px, 1.1fr) minmax(280px, 2fr) 130px;
+}
+
 .pt-strong {
   font-weight: 600;
   color: var(--ink);
+}
+
+.pt-warn,
+.pr-sub.pt-warn {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.pt-fine {
+  display: block;
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.pt-addr-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pt-addr {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.pt-more {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pt-trow .pr-act {
+  gap: 8px;
+}
+
+.pt-help {
+  margin: 0 20px 14px;
+  padding: 14px 18px;
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.pt-help ol {
+  max-width: 880px;
+  margin: 0 0 10px;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.pt-trouble {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.pt-set {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 20px;
+}
+
+.pt-set-block {
+  border-top: 1px solid var(--line);
+}
+
+.pt-set-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pt-set-text b {
+  font-weight: 700;
+}
+
+.pt-set > .b34 {
+  flex: 0 0 auto;
+}
+
+.pt-set-ask,
+.pt-set-err,
+.pt-set-form {
+  margin: 0 20px 14px;
+}
+
+.pt-set-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pt-set-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 200px));
+  gap: 12px 16px;
 }
 
 .pt-row .pt-acts {
@@ -304,6 +420,44 @@
     grid-area: acts;
     align-self: center;
   }
+
+  .pt-trow.pr-th {
+    display: none;
+  }
+
+  .pt-trow {
+    align-items: start;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) 170px;
+    grid-template-areas:
+      'who reports acts'
+      'nodes address acts';
+  }
+
+  .pt-trow > :nth-child(1) {
+    grid-area: who;
+  }
+
+  .pt-trow > :nth-child(2) {
+    grid-area: reports;
+  }
+
+  .pt-trow > :nth-child(3) {
+    grid-area: nodes;
+    color: var(--ink-2);
+  }
+
+  .pt-trow > :nth-child(4) {
+    grid-area: address;
+  }
+
+  .pt-trow > :nth-child(5) {
+    grid-area: acts;
+    align-self: center;
+  }
+
+  .pt-nrow {
+    grid-template-columns: minmax(140px, 1fr) minmax(0, 2fr) auto;
+  }
 }
 
 @media (max-width: 760px) {
@@ -328,5 +482,77 @@
     white-space: normal;
     font-size: 13.5px;
     line-height: 1.2;
+  }
+
+  .bt-tabs.pt-tabs.pt-tabs-two {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .bt-tabs.pt-tabs.pt-tabs-wrap {
+    display: flex;
+  }
+
+  .bt-tabs.pt-tabs.pt-tabs-wrap a {
+    flex: 1 1 auto;
+    padding: 6px 12px;
+    white-space: nowrap;
+  }
+
+  .pt-phone .pt-set {
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    padding: 12px 16px;
+  }
+
+  .pt-phone .pt-set-text {
+    flex: 1 1 calc(100% - 64px);
+  }
+
+  .pt-phone .pt-set .hp-pill {
+    order: 3;
+    flex: 0 0 auto;
+  }
+
+  .pt-phone .pt-set-block:first-child {
+    border-top: 0;
+  }
+
+  .pt-phone .pt-set-ask,
+  .pt-phone .pt-set-err,
+  .pt-phone .pt-set-form {
+    margin: 0 16px 14px;
+  }
+
+  .pt-phone .pt-set-ask .np-ask,
+  .pt-phone .pt-pitem .np-ask,
+  .pt-phone .pt-pitem .pt-help {
+    margin: 0;
+  }
+
+  .pt-phone .pt-set-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pt-phone .pt-more {
+    min-height: 36px;
+  }
+
+  .pt-phone .segs {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+  }
+
+  .pt-phone .segs button {
+    height: 40px;
+    padding: 0 8px;
+  }
+
+  .pt-plead {
+    margin: 0;
+    padding: 0 16px 4px;
+    font-size: 14px;
+    color: var(--muted);
   }
 }

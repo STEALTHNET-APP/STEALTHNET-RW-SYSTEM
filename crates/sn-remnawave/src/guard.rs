@@ -595,6 +595,14 @@ impl<T: RemnawaveApi> RemnawaveApi for GuardedRemnawave<T> {
         self.write(|| self.inner.execute_node_plugin(request)).await
     }
 
+    async fn node_plugins(&self) -> RemnaResult<NodePlugins> {
+        self.read(|| self.inner.node_plugins()).await
+    }
+
+    async fn plugin_nodes(&self) -> RemnaResult<Vec<PluginNode>> {
+        self.read(|| self.inner.plugin_nodes()).await
+    }
+
     async fn bulk_delete_users(&self, request: &BulkUsersRequest) -> RemnaResult<()> {
         self.write(|| self.inner.bulk_delete_users(request)).await
     }
@@ -1128,6 +1136,8 @@ mod tests {
                     .await,
                 ),
             ),
+            ("node_plugins", unsupported(g.node_plugins().await)),
+            ("plugin_nodes", unsupported(g.plugin_nodes().await)),
             (
                 "bulk_revoke",
                 unsupported(g.bulk_revoke_subscriptions(&bulk).await),
@@ -1141,7 +1151,7 @@ mod tests {
             .map(|(name, _)| *name)
             .collect();
         assert!(missing.is_empty(), "не проброшены: {missing:?}");
-        assert_eq!(checks.len(), 85);
+        assert_eq!(checks.len(), 87);
         let created = g
             .create_user(&CreateUserRequest {
                 username: "sn_new".into(),

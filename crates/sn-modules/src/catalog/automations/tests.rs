@@ -1065,3 +1065,101 @@ async fn включение_правила_с_мерами_требует_под
     assert!(core.quiet());
     db.cleanup().await;
 }
+
+async fn torrent_reports(store: &Store, who: (ClientId, i64), n: i32, from: DateTime<Utc>) {
+    let mut conn = store.conn().await.unwrap();
+    sqlx::query(
+        "INSERT INTO torrent_reports (client_id, subscription_id, remna_user_id, node_uuid, node_name, \
+             address, blocked, happened_at) \
+         SELECT $1, $2, $2, '00000000-0000-0000-0000-000000000002', 'NL-2', '203.0.113.7', true, \
+                $4 + k * interval '1 minute' FROM generate_series(1, $3) k",
+    )
+    .bind(who.0.0)
+    .bind(who.1)
+    .bind(n)
+    .bind(from)
+    .execute(conn.conn())
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn правило_о_торрентах_срабатывает_один_раз_на_свои_отчёты() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let store = &db.store;
+    let now = db_now(store).await;
+    let core = Core::new(now);
+    let ctx = context(store, &core);
+    switch_module(store, true, serde_json::json!({})).await;
+    let mut people = Vec::new();
+    for _ in 0..2 {
+        let who = client(store).await;
+        let sub = subscription(store, who, now + chrono::Duration::days(30)).await;
+        people.push((who, sub));
+    }
+    rule(
+        store,
+        &RuleInput {
+            name: "Торренты".into(),
+            trigger: Trigger::Torrents { reports: 3 },
+            ..expiring(vec![step(0, notify())])
+        },
+        true,
+    )
+    .await;
+    torrent_reports(store, people[0], 3, now - chrono::Duration::hours(2)).await;
+    torrent_reports(store, people[1], 2, now - chrono::Duration::hours(2)).await;
+    torrent_reports(store, people[1], 4, now - chrono::Duration::days(8)).await;
+    assert_eq!(
+        scan(&ctx).await.unwrap().fired,
+        0,
+        "без модуля «Торренты» правило молчит"
+    );
+    {
+        let mut conn = store.conn().await.unwrap();
+        conn.modules()
+            .set_enabled(ModuleId::Torrents.as_str(), true, None)
+            .await
+            .unwrap();
+    }
+    assert_eq!(scan(&ctx).await.unwrap().fired, 1);
+    assert_eq!(scan(&ctx).await.unwrap().fired, 0);
+    let fired: Vec<i64> = {
+        let mut conn = store.conn().await.unwrap();
+        sqlx::query_scalar("SELECT client_id FROM automation_fires ORDER BY id")
+            .fetch_all(conn.conn())
+            .await
+            .unwrap()
+    };
+    assert_eq!(fired, [people[0].0.0]);
+    core.at(now + chrono::Duration::hours(30));
+    assert_eq!(
+        scan(&ctx).await.unwrap().fired,
+        0,
+        "те же отчёты второй раз не считаются"
+    );
+    torrent_reports(store, people[0], 3, now + chrono::Duration::hours(29)).await;
+    assert_eq!(scan(&ctx).await.unwrap().fired, 1);
+    assert_eq!(scan(&ctx).await.unwrap().fired, 0);
+    db.cleanup().await;
+}
+
+#[test]
+fn правило_о_торрентах_проверяет_порог() {
+    for (reports, ok) in [(0, false), (1, true), (1_000, true), (1_001, false)] {
+        let input = RuleInput {
+            trigger: Trigger::Torrents { reports },
+            ..expiring(vec![step(0, notify())])
+        };
+        assert_eq!(validate(&input).is_ok(), ok, "{reports}");
+    }
+    assert_eq!(
+        Trigger::Torrents { reports: 3 }.describe(),
+        "За 7 дней 3\u{a0}отчёта о торрентах"
+    );
+    let read: Trigger =
+        serde_json::from_value(serde_json::json!({"kind": "torrents", "reports": 5})).unwrap();
+    assert_eq!(read, Trigger::Torrents { reports: 5 });
+}

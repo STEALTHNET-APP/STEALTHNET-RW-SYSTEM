@@ -3,6 +3,7 @@ use crate::limits::{RATE_LIMITED, RateRule};
 use crate::services::Services;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use sn_domain::alerts::AlertKind;
 use sn_domain::events::DomainEvent;
 use sn_domain::ids::{ClientId, OrderId, SubscriptionId};
 use sn_domain::jobs::JobPayload;
@@ -12,10 +13,11 @@ use sn_domain::money::{Currency, Money};
 use sn_domain::settings::CoreSettings;
 use sn_modules::context::RateLimit;
 use sn_modules::{
-    BalanceChange, BotSender, CoreApi, GrantPreview, GrantRefusal, GrantedOrder, HostingPayment,
-    IpBookState, IpNetwork, Lifted, MailSender, MethodTitle, ModuleConfig, ModuleError, NodeDaily,
-    NodeOnline, NodeTraffic, Notification, PaymentTitle, ReachNode, Restricted, SubscriptionGrant,
-    TrafficReading, TrafficRestriction,
+    AddressesUnblocked, AlertSwitch, BalanceChange, BotSender, CoreApi, GrantPreview, GrantRefusal,
+    GrantedOrder, HostingPayment, IpBookState, IpNetwork, Lifted, MailSender, MethodTitle,
+    ModuleConfig, ModuleError, NodeDaily, NodeOnline, NodeTraffic, Notification, PaymentTitle,
+    PluginNodeState, ReachNode, Restricted, SubscriptionGrant, SuspendCause, Suspended,
+    TorrentSighting, TrafficReading, TrafficRestriction,
 };
 use sn_payments::ProviderConfig;
 use sn_store::{Db, StoreError, Tx};
@@ -298,6 +300,69 @@ impl CoreApi for Services {
             .lift_traffic(subscription_id, restriction)
             .await
             .map_err(traffic_error)
+    }
+
+    async fn suspend_subscription(
+        &self,
+        subscription_id: SubscriptionId,
+        cause: SuspendCause,
+    ) -> Result<Suspended, ModuleError> {
+        self.subscriptions()
+            .suspend(subscription_id, cause)
+            .await
+            .map_err(traffic_error)
+    }
+
+    async fn resume_subscription(
+        &self,
+        subscription_id: SubscriptionId,
+        cause: SuspendCause,
+    ) -> Result<Lifted, ModuleError> {
+        self.subscriptions()
+            .resume(subscription_id, cause)
+            .await
+            .map_err(traffic_error)
+    }
+
+    async fn torrent_sightings(
+        &self,
+        start: u32,
+        size: u32,
+    ) -> Result<Option<Vec<TorrentSighting>>, ModuleError> {
+        crate::node_plugins::torrent_sightings(self, start, size)
+            .await
+            .map_err(traffic_error)
+    }
+
+    async fn plugin_nodes(&self) -> Result<Option<Vec<PluginNodeState>>, ModuleError> {
+        crate::node_plugins::plugin_nodes(self)
+            .await
+            .map_err(traffic_error)
+    }
+
+    async fn unblock_addresses(
+        &self,
+        addresses: Vec<String>,
+    ) -> Result<AddressesUnblocked, ModuleError> {
+        crate::node_plugins::unblock_addresses(self, addresses)
+            .await
+            .map_err(traffic_error)
+    }
+
+    async fn alert_switch(&self, kind: AlertKind) -> Result<AlertSwitch, ModuleError> {
+        self.alerts().switch(kind).await.map_err(grant_error)
+    }
+
+    async fn set_alert(
+        &self,
+        kind: AlertKind,
+        on: bool,
+        admin: sn_domain::ids::AdminId,
+    ) -> Result<(), ModuleError> {
+        self.alerts()
+            .set_switch(kind, on, admin)
+            .await
+            .map_err(grant_error)
     }
 
     async fn client_devices(&self, client_id: ClientId) -> Result<Vec<String>, ModuleError> {

@@ -322,6 +322,29 @@ fn уведомления_и_их_параметры_по_английски() {
         plain.starts_with("Сегодня через VPN прошло 52\u{a0}ГБ"),
         "{plain}"
     );
+    let torrents = |template: &str| {
+        let params = serde_json::json!({
+            "until": "11.12 в 12:30", "until_at": "2026-12-11T12:30:00Z", "also_mail": true
+        });
+        let (english, russian) = (
+            render(template, params.clone()),
+            crate::notify::render(&russian.content, template, &params, offset)
+                .unwrap()
+                .text,
+        );
+        (english, russian)
+    };
+    let (english, russian) = torrents("torrent_restricted");
+    assert!(!english.contains("11.12 в"), "{english}");
+    assert!(russian.contains("11.12 в"), "{russian}");
+    for template in ["torrent_warning", "torrent_lifted"] {
+        let (english, russian) = torrents(template);
+        assert!(
+            !english.chars().any(|c| ('а'..='я').contains(&c)),
+            "{english}"
+        );
+        assert!(russian.to_lowercase().contains("торрент"), "{russian}");
+    }
 }
 
 #[tokio::test]

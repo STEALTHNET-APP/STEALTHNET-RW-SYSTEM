@@ -86,6 +86,9 @@ pub enum LetterId {
     TrafficRestricted,
     TrafficLifted,
     SubscriptionLink,
+    TorrentWarning,
+    TorrentRestricted,
+    TorrentLifted,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -320,7 +323,7 @@ const NEW_EMAIL: Var = var(
     Sample::Text("n***@example.com", "n***@example.com"),
 );
 
-pub const CATALOG: [Spec; 34] = [
+pub const CATALOG: [Spec; 37] = [
     Spec {
         id: LetterId::LoginCode,
         group: Group::Login,
@@ -1087,6 +1090,71 @@ pub const CATALOG: [Spec; 34] = [
             button: "Open your account",
         },
     },
+    Spec {
+        id: LetterId::TorrentWarning,
+        group: Group::Service,
+        title: "Торренты через VPN",
+        when: "Ноды заметили торренты, доступ пока открыт",
+        vars: &[],
+        required: &[],
+        path: &["/cabinet"],
+        ru: Texts {
+            subject: &["Торренты через VPN"],
+            text: &[
+                "Похоже, через ваш VPN качают торренты. Пожалуйста, закройте торрент-клиент на всех устройствах или пустите его мимо VPN, иначе доступ могут временно отключить.",
+            ],
+            button: "Открыть кабинет",
+        },
+        en: Texts {
+            subject: &["Torrents over your VPN"],
+            text: &[
+                "It looks like torrents are being downloaded over your VPN. Please close the torrent app on all your devices or keep it outside the VPN, or access may be turned off for a while.",
+            ],
+            button: "Open your account",
+        },
+    },
+    Spec {
+        id: LetterId::TorrentRestricted,
+        group: Group::Service,
+        title: "Доступ отключён из-за торрентов",
+        when: "Сработала мера модуля «Торренты»",
+        vars: &[UNTIL],
+        required: &[],
+        path: &["/cabinet"],
+        ru: Texts {
+            subject: &["Доступ временно отключён"],
+            text: &[
+                "Через ваш VPN качали торренты, поэтому доступ отключён до {until}. Потом он включится сам.",
+            ],
+            button: "Открыть кабинет",
+        },
+        en: Texts {
+            subject: &["Access is off for a while"],
+            text: &[
+                "Torrents were downloaded over your VPN, so access is off until {until}. It comes back on its own.",
+            ],
+            button: "Open your account",
+        },
+    },
+    Spec {
+        id: LetterId::TorrentLifted,
+        group: Group::Service,
+        title: "Доступ после торрентов снова открыт",
+        when: "Мера модуля «Торренты» закончилась",
+        vars: &[],
+        required: &[],
+        path: &["/cabinet"],
+        ru: Texts {
+            subject: &["Доступ снова открыт"],
+            text: &["Доступ снова открыт. Пожалуйста, не качайте торренты через VPN."],
+            button: "Открыть кабинет",
+        },
+        en: Texts {
+            subject: &["Access is back"],
+            text: &["Access is back. Please don't download torrents over the VPN."],
+            button: "Open your account",
+        },
+    },
 ];
 
 impl LetterId {
@@ -1126,6 +1194,9 @@ impl LetterId {
             LetterId::TrafficRestricted => "traffic_restricted",
             LetterId::TrafficLifted => "traffic_lifted",
             LetterId::SubscriptionLink => "subscription_link",
+            LetterId::TorrentWarning => "torrent_warning",
+            LetterId::TorrentRestricted => "torrent_restricted",
+            LetterId::TorrentLifted => "torrent_lifted",
         }
     }
 

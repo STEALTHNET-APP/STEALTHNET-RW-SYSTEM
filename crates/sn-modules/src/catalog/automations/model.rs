@@ -15,6 +15,8 @@ pub const RUN_LIMIT_MAX: u32 = 500;
 pub const EXPIRING_MAX_DAYS: u32 = 60;
 pub const EXPIRED_MAX_DAYS: u32 = 90;
 pub const IDLE_MAX_DAYS: u32 = 180;
+pub const TORRENT_DAYS: u32 = 7;
+pub const TORRENTS_MAX: u32 = 1_000;
 pub const MONEY_MAX_MINOR: i64 = 10_000_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +31,7 @@ pub enum Trigger {
     Expired { days: u32 },
     Idle { days: u32 },
     Traffic { percent: u32 },
+    Torrents { reports: u32 },
 }
 
 impl Trigger {
@@ -39,6 +42,7 @@ impl Trigger {
                 | Trigger::Expired { .. }
                 | Trigger::Idle { .. }
                 | Trigger::Traffic { .. }
+                | Trigger::Torrents { .. }
         )
     }
 
@@ -57,6 +61,7 @@ impl Trigger {
             Trigger::Expired { .. } => "expired",
             Trigger::Idle { .. } => "idle",
             Trigger::Traffic { .. } => "traffic",
+            Trigger::Torrents { .. } => "torrents",
         }
     }
 
@@ -79,6 +84,10 @@ impl Trigger {
             Trigger::Expired { days } => format!("Подписка закончилась {} назад", days_text(days)),
             Trigger::Idle { days } => format!("Нет подключений {}", days_text(days)),
             Trigger::Traffic { percent } => format!("Израсходовано {percent}\u{a0}% трафика"),
+            Trigger::Torrents { reports } => format!(
+                "За {TORRENT_DAYS} дней {reports}\u{a0}{} о торрентах",
+                plural_ru(u64::from(reports), "отчёт", "отчёта", "отчётов")
+            ),
         }
     }
 
@@ -97,6 +106,9 @@ impl Trigger {
             Trigger::Traffic { percent } if percent == 0 || percent > 100 => {
                 bad("Доля трафика — от 1 до 100 %")
             }
+            Trigger::Torrents { reports } if reports == 0 || reports > TORRENTS_MAX => bad(
+                &format!("Число отчётов о торрентах — от 1 до {TORRENTS_MAX}"),
+            ),
             _ => Ok(()),
         }
     }

@@ -1,4 +1,4 @@
-use super::model::{Action, Facts, RuleInput, Trigger};
+use super::model::{Action, Facts, RuleInput, TORRENT_DAYS, Trigger};
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 use sn_domain::ids::ClientId;
@@ -978,6 +978,22 @@ pub fn scan_sql(trigger: Trigger) -> Option<String> {
                     OR s.traffic_limit_bytes > coalesce((last.facts ->> 'traffic_limit')::bigint, 0)) \
              ORDER BY s.id LIMIT $5"
         ),
+        Trigger::Torrents { .. } => format!(
+            "SELECT s.client_id, s.id AS subscription_id, \
+                 'torrents:' || s.id || ':' || coalesce(last.id, 0) AS case_key, {extra} \
+             FROM (SELECT r.subscription_id, count(*) FROM torrent_reports r \
+                   WHERE r.happened_at > $1 - interval '{TORRENT_DAYS} days' \
+                   GROUP BY r.subscription_id HAVING count(*) >= $3::int) seen \
+             JOIN subscriptions s ON s.id = seen.subscription_id {CLIENT_OK} \
+             LEFT JOIN LATERAL (SELECT f.id, f.fired_at FROM automation_fires f \
+                 WHERE f.subscription_id = s.id AND f.rule_id = $4 ORDER BY f.id DESC LIMIT 1) last ON true \
+             WHERE {LIVE} AND s.expire_at > $1 AND $2::timestamptz <= $1 \
+               AND EXISTS (SELECT 1 FROM module_states m WHERE m.module = 'torrents' AND m.enabled) \
+               AND (last.id IS NULL \
+                    OR (SELECT count(*) FROM torrent_reports r WHERE r.subscription_id = s.id \
+                          AND r.happened_at > greatest(last.fired_at, $1 - interval '{TORRENT_DAYS} days')) >= $3::int) \
+             ORDER BY s.id LIMIT $5"
+        ),
         _ => return None,
     })
 }
@@ -986,6 +1002,7 @@ pub fn scan_param(trigger: Trigger) -> i32 {
     let value = match trigger {
         Trigger::Expiring { days } | Trigger::Expired { days } | Trigger::Idle { days } => days,
         Trigger::Traffic { percent } => percent,
+        Trigger::Torrents { reports } => reports,
         _ => 0,
     };
     i32::try_from(value).unwrap_or(i32::MAX)
@@ -1006,7 +1023,7 @@ pub async fn scan_candidates(
         .bind(now)
         .bind(from)
         .bind(scan_param(trigger));
-    let query = if matches!(trigger, Trigger::Traffic { .. }) {
+    let query = if matches!(trigger, Trigger::Traffic { .. } | Trigger::Torrents { .. }) {
         query.bind(rule_id).bind(limit)
     } else {
         query.bind(limit)

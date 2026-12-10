@@ -774,6 +774,13 @@ pub fn default(key: &str) -> Option<&'static str> {
             "{when} you've used {used} with a limit of {limit} {per}. Access is restricted until {until} and comes back on its own."
         }
         "notify.traffic_lifted" => "The traffic restriction is lifted, the VPN works again.",
+        "notify.torrent_warning" => {
+            "It looks like torrents are being downloaded over your VPN. Please close the torrent app on all your devices or keep it outside the VPN, or access may be turned off for a while."
+        }
+        "notify.torrent_restricted" => {
+            "Torrents were downloaded over your VPN, so access is off until {until}. It comes back on its own."
+        }
+        "notify.torrent_lifted" => "Access is back. Please don't download torrents over the VPN.",
         "notify.btn.subscription" => "Subscription",
         "notify.btn.balance" => "Balance",
         "notify.btn.extend" => "Renew",

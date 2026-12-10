@@ -284,6 +284,14 @@ pub trait RemnawaveApi: Send + Sync {
         Err(RemnaError::Unsupported("node_plugins.executor"))
     }
 
+    async fn node_plugins(&self) -> RemnaResult<NodePlugins> {
+        Err(RemnaError::Unsupported("node_plugins.list"))
+    }
+
+    async fn plugin_nodes(&self) -> RemnaResult<Vec<PluginNode>> {
+        Err(RemnaError::Unsupported("node_plugins.nodes"))
+    }
+
     async fn bulk_delete_users(&self, _request: &BulkUsersRequest) -> RemnaResult<()> {
         Err(RemnaError::Unsupported("users.bulk_delete"))
     }

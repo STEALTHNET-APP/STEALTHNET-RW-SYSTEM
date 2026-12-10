@@ -2136,6 +2136,108 @@ impl PluginExecutorRequest {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentBlockerPlugin {
+    #[serde(default, deserialize_with = "nullable")]
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodePluginConfig {
+    #[serde(default, deserialize_with = "nullable")]
+    pub torrent_blocker: TorrentBlockerPlugin,
+}
+
+fn plugin_config<'de, D: Deserializer<'de>>(deserializer: D) -> Result<NodePluginConfig, D::Error> {
+    Ok(lenient_option(deserializer)?.unwrap_or_default())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodePlugin {
+    pub uuid: Uuid,
+    #[serde(default, deserialize_with = "nullable")]
+    pub name: String,
+    #[serde(default, deserialize_with = "plugin_config")]
+    pub plugin_config: NodePluginConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodePlugins {
+    #[serde(default, deserialize_with = "nullable")]
+    pub total: i64,
+    #[serde(default, deserialize_with = "nullable")]
+    pub node_plugins: Vec<NodePlugin>,
+}
+
+fn sniffing_on<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<bool>, D::Error> {
+    let raw = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(raw.filter(|v| v.is_object()).map(|inbound| {
+        inbound
+            .pointer("/sniffing/enabled")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    }))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginInbound {
+    #[serde(default, deserialize_with = "nullable")]
+    pub tag: String,
+    #[serde(rename = "type", default, deserialize_with = "nullable")]
+    pub kind: String,
+    #[serde(
+        rename(deserialize = "rawInbound"),
+        default,
+        deserialize_with = "sniffing_on"
+    )]
+    pub sniffing: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginNodeProfile {
+    #[serde(default, deserialize_with = "nullable")]
+    pub active_inbounds: Vec<PluginInbound>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginNodeOs {
+    #[serde(default, deserialize_with = "nullable")]
+    pub release: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginNodeSystem {
+    #[serde(default, deserialize_with = "nullable")]
+    pub info: PluginNodeOs,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginNode {
+    pub uuid: Uuid,
+    pub name: String,
+    pub is_connected: bool,
+    pub is_disabled: bool,
+    #[serde(default, deserialize_with = "nullable")]
+    pub view_position: i64,
+    #[serde(default, deserialize_with = "nullable")]
+    pub active_plugin_uuid: Option<Uuid>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub versions: Option<NodeVersions>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub system: Option<PluginNodeSystem>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub config_profile: Option<PluginNodeProfile>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -954,6 +954,14 @@ impl RemnawaveApi for RemnawaveClient {
             .await
     }
 
+    async fn node_plugins(&self) -> RemnaResult<NodePlugins> {
+        self.get("/api/node-plugins").await
+    }
+
+    async fn plugin_nodes(&self) -> RemnaResult<Vec<PluginNode>> {
+        self.get("/api/nodes").await
+    }
+
     async fn bulk_delete_users(&self, request: &BulkUsersRequest) -> RemnaResult<()> {
         self.post_accepted("/api/users/bulk/delete", request).await
     }
@@ -2425,6 +2433,106 @@ mod tests {
         ]))
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn плагины_нод_и_ноды_с_ними_без_ключей_inbound() {
+        let server = MockServer::start().await;
+        let plugin = "3b7c1f0e-2a54-4d2b-9f51-0d5a4a1b7c90";
+        Mock::given(method("GET"))
+            .and(path("/api/node-plugins"))
+            .respond_with(wrapped(serde_json::json!({
+                "total": 2,
+                "nodePlugins": [
+                    {
+                        "uuid": plugin, "viewPosition": 1, "name": "Default", "tags": [],
+                        "pluginConfig": {
+                            "ingressFilter": {"enabled": false, "blockedIps": []},
+                            "torrentBlocker": {
+                                "enabled": true, "blockDuration": 3600,
+                                "ignoreLists": {"ip": [], "userId": []},
+                                "webhookUrl": "https://example.com/secret"
+                            }
+                        }
+                    },
+                    {"uuid": NODE, "viewPosition": 2, "name": "Странный", "tags": [], "pluginConfig": "не объект"}
+                ]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/nodes"))
+            .respond_with(wrapped(serde_json::json!([
+                {
+                    "uuid": NODE, "name": "NL-1", "address": "198.51.100.10", "isConnected": true,
+                    "isDisabled": false, "viewPosition": 3, "activePluginUuid": plugin,
+                    "versions": {"xray": "26.3.27", "node": "3.4.1"},
+                    "system": {"info": {"release": "6.8.0-45-generic", "type": "Linux"}, "stats": {}},
+                    "configProfile": {"activeConfigProfileUuid": null, "activeInbounds": [
+                        {"uuid": NODE, "tag": "VLESS", "type": "vless", "rawInbound": {
+                            "sniffing": {"enabled": true, "destOverride": ["http", "tls", "quic"]},
+                            "streamSettings": {"realitySettings": {"privateKey": "секрет"}}
+                        }},
+                        {"uuid": NODE, "tag": "TROJAN", "type": "trojan", "rawInbound": {"port": 443}},
+                        {"uuid": NODE, "tag": "SS", "type": "shadowsocks", "rawInbound": null}
+                    ]}
+                },
+                {
+                    "uuid": plugin, "name": "Старая", "address": "198.51.100.11",
+                    "isConnected": false, "isDisabled": true
+                }
+            ])))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let api = client(&server);
+        let plugins = api.node_plugins().await.unwrap();
+        assert_eq!(plugins.node_plugins.len(), 2);
+        assert!(
+            plugins.node_plugins[0]
+                .plugin_config
+                .torrent_blocker
+                .enabled
+        );
+        assert!(
+            !plugins.node_plugins[1]
+                .plugin_config
+                .torrent_blocker
+                .enabled
+        );
+        let nodes = api.plugin_nodes().await.unwrap();
+        assert_eq!(nodes[0].active_plugin_uuid, Some(uuid(plugin)));
+        assert_eq!(
+            nodes[0].system.as_ref().unwrap().info.release,
+            "6.8.0-45-generic"
+        );
+        let sniffing: Vec<Option<bool>> = nodes[0]
+            .config_profile
+            .as_ref()
+            .unwrap()
+            .active_inbounds
+            .iter()
+            .map(|i| i.sniffing)
+            .collect();
+        assert_eq!(sniffing, [Some(true), Some(false), None]);
+        assert!(!format!("{nodes:?}").contains("секрет"));
+        assert!(!format!("{plugins:?}").contains("example.com"));
+        assert!(nodes[1].active_plugin_uuid.is_none() && nodes[1].versions.is_none());
+    }
+
+    #[tokio::test]
+    async fn старая_remnawave_без_плагинов_отвечает_не_найдено() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/node-plugins"))
+            .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({
+                "statusCode": 404, "message": "Cannot GET /api/node-plugins", "error": "Not Found"
+            })))
+            .mount(&server)
+            .await;
+        let err = client(&server).node_plugins().await.unwrap_err();
+        assert!(err.is_not_found(), "{err:?}");
     }
 
     #[tokio::test]

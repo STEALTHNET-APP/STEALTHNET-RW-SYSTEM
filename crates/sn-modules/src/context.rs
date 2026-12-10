@@ -4,8 +4,9 @@ use crate::sender::{BotSender, MailSender};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use sn_domain::alerts::AlertKind;
 use sn_domain::ids::{
-    AdminId, ClientId, OrderId, PaymentId, PeriodId, SquadId, SubscriptionId, TariffId,
+    AdminId, ClientId, OrderId, PaymentId, PeriodId, RemnaUserId, SquadId, SubscriptionId, TariffId,
 };
 use sn_domain::jobs::JobPayload;
 use sn_domain::ledger::{LedgerKind, Wallet};
@@ -150,6 +151,65 @@ pub enum Lifted {
     Changed(String),
     Blocked,
     Ended,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SuspendCause {
+    Torrents,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Suspended {
+    Applied,
+    AlreadyOff,
+    Skipped(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TorrentSighting {
+    pub id: i64,
+    pub remna_user: RemnaUserId,
+    pub node: Uuid,
+    pub node_name: String,
+    pub address: String,
+    pub blocked: bool,
+    pub until: Option<DateTime<Utc>>,
+    pub at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginTrouble {
+    NoPlugin,
+    BlockerOff,
+    Offline,
+    OldNode,
+    OldXray,
+    OldKernel,
+    NoSniffing,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PluginNodeState {
+    pub uuid: Uuid,
+    pub name: String,
+    pub plugin: Option<String>,
+    pub trouble: Option<PluginTrouble>,
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AddressesUnblocked {
+    Sent,
+    NoNodes,
+    Unsupported,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct AlertSwitch {
+    pub on: bool,
+    pub ready: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -350,6 +410,60 @@ pub trait CoreApi: Send + Sync {
     ) -> Result<Lifted, ModuleError> {
         Err(ModuleError::NotImplemented(
             "ядро не умеет снимать ограничение подписки",
+        ))
+    }
+
+    async fn suspend_subscription(
+        &self,
+        _subscription_id: SubscriptionId,
+        _cause: SuspendCause,
+    ) -> Result<Suspended, ModuleError> {
+        Err(ModuleError::NotImplemented(
+            "ядро не умеет выключать подписки по просьбе модуля",
+        ))
+    }
+
+    async fn resume_subscription(
+        &self,
+        _subscription_id: SubscriptionId,
+        _cause: SuspendCause,
+    ) -> Result<Lifted, ModuleError> {
+        Err(ModuleError::NotImplemented(
+            "ядро не умеет включать подписки по просьбе модуля",
+        ))
+    }
+
+    async fn torrent_sightings(
+        &self,
+        _start: u32,
+        _size: u32,
+    ) -> Result<Option<Vec<TorrentSighting>>, ModuleError> {
+        Ok(None)
+    }
+
+    async fn plugin_nodes(&self) -> Result<Option<Vec<PluginNodeState>>, ModuleError> {
+        Ok(None)
+    }
+
+    async fn unblock_addresses(
+        &self,
+        _addresses: Vec<String>,
+    ) -> Result<AddressesUnblocked, ModuleError> {
+        Ok(AddressesUnblocked::Unsupported)
+    }
+
+    async fn alert_switch(&self, _kind: AlertKind) -> Result<AlertSwitch, ModuleError> {
+        Ok(AlertSwitch::default())
+    }
+
+    async fn set_alert(
+        &self,
+        _kind: AlertKind,
+        _on: bool,
+        _admin: AdminId,
+    ) -> Result<(), ModuleError> {
+        Err(ModuleError::NotImplemented(
+            "ядро не умеет переключать уведомления",
         ))
     }
 

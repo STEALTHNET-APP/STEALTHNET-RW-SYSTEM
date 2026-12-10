@@ -6,7 +6,7 @@ use crate::error::{ServiceError, ServiceResult};
 use crate::remna_sync::store_user;
 use serde_json::json;
 use sn_domain::ids::{ClientId, RemnaUserId, SubscriptionId};
-use sn_modules::{Lifted, Restricted, TrafficReading, TrafficRestriction};
+use sn_modules::{Lifted, Restricted, SuspendCause, Suspended, TrafficReading, TrafficRestriction};
 use sn_remnawave::{RemnaUser, UpdateUserRequest, UserStatus, UsersStreamQuery};
 use sn_store::{ActorKind, AuditEntry, Db};
 use std::collections::HashMap;
@@ -18,6 +18,8 @@ const MAX_PAGES: usize = 20_000;
 pub mod actions {
     pub const RESTRICTED: &str = "subscription.traffic_restricted";
     pub const LIFTED: &str = "subscription.traffic_lifted";
+    pub const TORRENTS_OFF: &str = "subscription.torrents_off";
+    pub const TORRENTS_ON: &str = "subscription.torrents_on";
 }
 
 fn squads_of(user: &RemnaUser) -> Vec<Uuid> {
@@ -190,6 +192,87 @@ impl SubscriptionOps<'_> {
         Ok(Restricted::Applied {
             previous_squads: previous,
         })
+    }
+
+    pub async fn suspend(
+        &self,
+        id: SubscriptionId,
+        cause: SuspendCause,
+    ) -> ServiceResult<Suspended> {
+        let Some((_, user_id, blocked)) = self.traffic_target(id).await? else {
+            return Ok(Suspended::Skipped("подписка закончилась".into()));
+        };
+        if blocked {
+            return Ok(Suspended::Skipped("клиент заблокирован".into()));
+        }
+        let remna = self.services.remna()?;
+        let result = with_subscription_lock(self.services, id, async {
+            let current = remna.get_user(user_id).await?;
+            match current.status {
+                UserStatus::Active => {}
+                UserStatus::Disabled => return Ok::<_, ServiceError>(Err(Suspended::AlreadyOff)),
+                _ => return Ok(Err(Suspended::Skipped("подписка не активна".into()))),
+            }
+            let user = match disable_remna_user(&*remna, user_id).await {
+                Ok(user) => user,
+                Err(err) => {
+                    confirm(&*remna, user_id, err, |u| u.status == UserStatus::Disabled).await?
+                }
+            };
+            Ok(Ok(user))
+        })
+        .await?;
+        let user = match result {
+            Ok(user) => user,
+            Err(outcome) => return Ok(outcome),
+        };
+        if let Err(err) = drop_everywhere(&*remna, vec![user_id]).await {
+            tracing::warn!(subscription = %id, error = %err, "подключения выключенной подписки не сброшены");
+        }
+        let action = match cause {
+            SuspendCause::Torrents => actions::TORRENTS_OFF,
+        };
+        self.traffic_audit(id, &user, action, json!({})).await?;
+        Ok(Suspended::Applied)
+    }
+
+    pub async fn resume(&self, id: SubscriptionId, cause: SuspendCause) -> ServiceResult<Lifted> {
+        let Some((_, user_id, blocked)) = self.traffic_target(id).await? else {
+            return Ok(Lifted::Ended);
+        };
+        if blocked {
+            return Ok(Lifted::Blocked);
+        }
+        let remna = self.services.remna()?;
+        let result = with_subscription_lock(self.services, id, async {
+            let current = match remna.get_user(user_id).await {
+                Ok(user) => user,
+                Err(err) if err.is_not_found() => return Ok::<_, ServiceError>(Err(Lifted::Ended)),
+                Err(err) => return Err(err.into()),
+            };
+            if current.status != UserStatus::Disabled {
+                return Ok(Err(Lifted::Changed(
+                    "подписку уже включили другим действием".into(),
+                )));
+            }
+            let user = match enable_remna_user(&*remna, user_id).await {
+                Ok(user) => user,
+                Err(err) => {
+                    confirm(&*remna, user_id, err, |u| u.status != UserStatus::Disabled).await?
+                }
+            };
+            Ok(Ok(user))
+        })
+        .await?;
+        let user = match result {
+            Ok(user) => user,
+            Err(outcome) => return Ok(outcome),
+        };
+        let action = match cause {
+            SuspendCause::Torrents => actions::TORRENTS_ON,
+        };
+        self.traffic_audit(id, &user, action, json!({})).await?;
+        Ok(Lifted::Restored)
     }
 
     pub async fn lift_traffic(

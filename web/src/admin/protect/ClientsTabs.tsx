@@ -12,12 +12,14 @@ export function useProtectSections(): Sections {
 export function ClientsTabs() {
   const available = useProtectSections();
   const { pathname } = useLocation();
-  if (!available.antibot && !available.limits) {
+  const extra = Object.values(available).filter(Boolean).length;
+  if (extra === 0) {
     return null;
   }
   const here = (path: string) => (pathname === path ? 'page' : undefined);
+  const rows = extra === 3 ? ' pt-tabs-two' : extra > 3 ? ' pt-tabs-wrap' : '';
   return (
-    <nav aria-label="Разделы клиентов" className="bt-tabs pt-tabs">
+    <nav aria-label="Разделы клиентов" className={`bt-tabs pt-tabs${rows}`}>
       <Link to="/admin/clients" className="hov" aria-current={here('/admin/clients')}>
         Все клиенты
       </Link>
@@ -29,6 +31,11 @@ export function ClientsTabs() {
       {available.limits ? (
         <Link to="/admin/clients/limits" className="hov" aria-current={here('/admin/clients/limits')}>
           Лимиты трафика
+        </Link>
+      ) : null}
+      {available.torrents ? (
+        <Link to="/admin/clients/torrents" className="hov" aria-current={here('/admin/clients/torrents')}>
+          Торренты
         </Link>
       ) : null}
     </nav>

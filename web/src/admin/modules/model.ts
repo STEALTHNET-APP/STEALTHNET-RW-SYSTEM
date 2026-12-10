@@ -47,6 +47,7 @@ const ELSEWHERE: Record<string, string> = {
   limits: '/admin/clients/limits',
   landing: '/admin/settings/landing',
   roulette: '/admin/m/roulette',
+  torrents: '/admin/clients/torrents',
 };
 
 export function setupLink(m: ModuleView): string {

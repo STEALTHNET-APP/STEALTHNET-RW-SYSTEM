@@ -7,7 +7,7 @@ use sn_domain::ids::AdminId;
 use sn_domain::module::ModuleId;
 use sn_domain::payment::providers;
 use sn_domain::settings::{ClientAccess, SupportMode, keys};
-use sn_modules::catalog::{contests, gifts, limits, oauth};
+use sn_modules::catalog::{contests, gifts, limits, oauth, torrents};
 use sn_services::bot_layout::LayoutUpdate;
 use sn_services::settings::{CoreUpdate, ModuleConfigUpdate};
 
@@ -193,6 +193,19 @@ fn cases() -> Vec<Case> {
         case(limits::TEMPLATE_WARNING, traffic.clone(), "subs", Some("")),
         case(limits::TEMPLATE_RESTRICTED, traffic, "subs", Some("")),
         case(limits::TEMPLATE_LIFTED, json!({}), "subs", Some("")),
+        case(
+            torrents::TEMPLATE_WARNING,
+            json!({}),
+            "sup",
+            Some("/support"),
+        ),
+        case(
+            torrents::TEMPLATE_RESTRICTED,
+            json!({"until": "завтра в 00:00"}),
+            "sup",
+            Some("/support"),
+        ),
+        case(torrents::TEMPLATE_LIFTED, json!({}), "subs", Some("")),
         case(
             templates::TOPUP_DONE,
             json!({"amount": "100 ₽"}),

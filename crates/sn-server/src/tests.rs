@@ -121,6 +121,7 @@ mod support_replies;
 mod support_role;
 mod telegram_link;
 mod telegram_webhook;
+mod torrents;
 mod tribute;
 mod username_template;
 mod utm;

@@ -51,6 +51,7 @@ const AUTO_REFUND_CURSOR: &str = "alerts.cursor.auto_refunds";
 const PROMO_OVERUSE_CURSOR: &str = "alerts.cursor.promo_overuse";
 const PAYMENTS_CURSOR: &str = "alerts.cursor.payments";
 const TRAFFIC_CURSOR: &str = "alerts.cursor.traffic";
+const TORRENTS_CURSOR: &str = "alerts.cursor.torrents";
 const TRAFFIC_SETTLE_SECONDS: i64 = 60;
 const BODY_MAX: usize = 300;
 const REASON_MAX: usize = 200;
@@ -662,6 +663,13 @@ fn summary(kind: AlertKind, rest: usize) -> Alert {
                 format::plural_ru(n, "уведомление", "уведомления", "уведомлений")
             ),
             servers::PAGE_PATH,
+        ),
+        AlertKind::Torrents => (
+            format!(
+                "Торренты ещё у {rest} {}",
+                format::plural_ru(n, "клиента", "клиентов", "клиентов")
+            ),
+            sn_modules::catalog::torrents::PAGE_PATH,
         ),
     };
     Alert {
@@ -1378,6 +1386,7 @@ impl<'a> AlertsOps<'a> {
             .filter(|kind| finance || *kind != AlertKind::ServerPayments)
             .filter(|kind| reports || *kind != AlertKind::Reports)
             .filter(|kind| self.servers_on() || *kind != AlertKind::Servers)
+            .filter(|kind| self.torrents_on() || *kind != AlertKind::Torrents)
             .collect()
     }
 
@@ -1435,6 +1444,30 @@ impl<'a> AlertsOps<'a> {
         self.save(&config, Some(admin)).await?;
         self.move_topics(&before.topic_renames(&config)).await?;
         self.view().await
+    }
+
+    pub async fn switch(&self, kind: AlertKind) -> ServiceResult<sn_modules::AlertSwitch> {
+        let config = self.config().await?;
+        Ok(sn_modules::AlertSwitch {
+            on: config.route(kind).on,
+            ready: config.chat_id.is_some(),
+        })
+    }
+
+    pub async fn set_switch(&self, kind: AlertKind, on: bool, admin: AdminId) -> ServiceResult<()> {
+        let mut config = self.config().await?;
+        let route = config.route(kind);
+        if route.on == on {
+            return Ok(());
+        }
+        config.set_route(
+            kind,
+            AlertRoute {
+                on,
+                topic: route.topic,
+            },
+        );
+        self.save(&config, Some(admin)).await
     }
 
     async fn move_topics(&self, renames: &[(String, String)]) -> ServiceResult<()> {
@@ -1878,6 +1911,56 @@ impl<'a> AlertsOps<'a> {
         out.extend(self.automations(&config).await?);
         out.extend(self.server_finance(&config).await?);
         out.extend(self.servers(&config).await?);
+        out.extend(self.torrents(&config).await?);
+        Ok(out)
+    }
+
+    fn torrents_on(&self) -> bool {
+        self.services
+            .modules()
+            .is_enabled(sn_domain::module::ModuleId::Torrents)
+    }
+
+    async fn torrents(&self, config: &AlertsConfig) -> ServiceResult<Vec<Alert>> {
+        use sn_modules::catalog::torrents;
+        if !self.torrents_on() {
+            return Ok(Vec::new());
+        }
+        let cursor = self.state(TORRENTS_CURSOR).await?.and_then(|v| v.as_i64());
+        let mut conn = self.services.store().conn().await?;
+        let newest = torrents::store::newest(&mut conn).await?;
+        if cursor.is_some_and(|cursor| newest <= cursor) {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        if let Some(cursor) = cursor
+            && config.route(AlertKind::Torrents).on
+        {
+            let found =
+                torrents::store::newcomers(&mut conn, cursor, newest, self.services.now()).await?;
+            for row in found.iter().take(PER_KIND) {
+                out.push(Alert {
+                    kind: AlertKind::Torrents,
+                    html: [
+                        "<b>Торренты у клиента</b>".to_string(),
+                        format!(
+                            "Клиент: {}",
+                            escape(&client_label(&mut conn, row.client_id).await)
+                        ),
+                        format!("Нода: {}", escape(&cut(&row.node_name, REASON_MAX))),
+                        format!("Отчётов за 7 дней: {}", row.week),
+                    ]
+                    .join("\n"),
+                    path: torrents::PAGE_PATH.to_string(),
+                });
+            }
+            if found.len() > PER_KIND {
+                out.push(summary(AlertKind::Torrents, found.len() - PER_KIND));
+            }
+        }
+        drop(conn);
+        self.put_state(TORRENTS_CURSOR, &serde_json::json!(newest))
+            .await?;
         Ok(out)
     }
 
@@ -3049,7 +3132,8 @@ impl<'a> AlertsOps<'a> {
             | AlertKind::Automations
             | AlertKind::ServerPayments
             | AlertKind::Reports
-            | AlertKind::Servers => {}
+            | AlertKind::Servers
+            | AlertKind::Torrents => {}
         }
         Ok(items)
     }

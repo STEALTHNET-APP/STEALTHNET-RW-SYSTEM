@@ -622,7 +622,10 @@ pub async fn dry_run(
                 CANDIDATES_MAX,
             )
             .await?,
-            if matches!(input.trigger, Trigger::Traffic { .. }) {
+            if matches!(
+                input.trigger,
+                Trigger::Traffic { .. } | Trigger::Torrents { .. }
+            ) {
                 "подписки, которые сейчас выше порога"
             } else {
                 "срок наступил за последние сутки"
@@ -786,6 +789,7 @@ fn still_triggered(trigger: Trigger, loaded: &Loaded, facts: &Facts, now: DateTi
                     .is_some_and(|p| p >= i64::from(percent))
         }
         Trigger::StatusChanged { status } => facts.status.as_deref() == Some(status.as_str()),
+        Trigger::Torrents { .. } => loaded.live_subscription,
         _ => true,
     }
 }
