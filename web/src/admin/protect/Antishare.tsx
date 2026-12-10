@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../../lib/api';
 import { count, dateLong, days } from '../../lib/format';
@@ -30,7 +30,10 @@ import {
   type ShareSummary,
   type Skip,
 } from './shareModel';
+import { anyOn, type Measures } from './shareMeasures';
 import { forecastAt, sinceDays, type Forecast } from './shareTime';
+import { AntishareHalt, AntishareMeasures, AntishareMeasuresPhone } from './AntishareMeasures';
+import { AntishareSlider } from './AntishareSlider';
 import { ClientsTabs } from './ClientsTabs';
 import { failText, isOff } from './model';
 import { PROTECT_CLOSED, seesProtect } from './sections';
@@ -50,6 +53,7 @@ type Shown = 'open' | 'done';
 function useShares() {
   const [summary, setSummary] = useState<ShareSummary | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [measures, setMeasures] = useState<Measures | null>(null);
   const [shown, setShown] = useState<Shown>('open');
   const [list, setList] = useState<CasePage | null>(null);
   const [off, setOff] = useState(false);
@@ -60,9 +64,14 @@ function useShares() {
 
   const loadState = useCallback(async () => {
     try {
-      const [state, forecast] = await Promise.all([api<ShareSummary>(`${ANTISHARE}/summary`), api<Preview>(`${ANTISHARE}/preview`)]);
+      const [state, forecast, rules] = await Promise.all([
+        api<ShareSummary>(`${ANTISHARE}/summary`),
+        api<Preview>(`${ANTISHARE}/preview`),
+        api<Measures>(`${ANTISHARE}/measures`),
+      ]);
       setSummary(state);
       setPreview(forecast);
+      setMeasures(rules);
       setOff(false);
       setError(null);
     } catch (err) {
@@ -139,7 +148,7 @@ function useShares() {
     }
   };
 
-  return { summary, preview, shown, show, list, off, error, more, loadMore, refresh };
+  return { summary, preview, measures, shown, show, list, off, error, more, loadMore, refresh };
 }
 
 type Data = ReturnType<typeof useShares>;
@@ -330,20 +339,16 @@ function useThreshold(summary: ShareSummary, onSaved: () => Promise<void>) {
 }
 
 function Slider({ value, onChange }: { value: number; onChange: (value: number) => void }) {
-  return (
-    <input
-      type="range"
-      className="as-range"
-      min={20}
-      max={80}
-      step={5}
-      value={value}
-      onChange={(event) => onChange(Number(event.target.value))}
-      style={{ '--as-k': (value - 20) / 60 } as CSSProperties}
-      aria-label="С какого балла показывать"
-      aria-valuetext={`${value} из 100`}
-    />
-  );
+  return <AntishareSlider value={value} onChange={onChange} min={20} max={80} label="С какого балла показывать" />;
+}
+
+function leadText(measures: Measures | null, phone: boolean): string {
+  if (measures && anyOn(measures)) {
+    return `${ANTISHARE_LEAD} Сама панель делает с ними только то, что включено ниже.`;
+  }
+  return phone
+    ? `${ANTISHARE_LEAD} Клиентам панель сама ничего не сделает.`
+    : `${ANTISHARE_LEAD} Панель только показывает их: писать клиенту или отключать его она сама не будет.`;
 }
 
 type AlertKind = { kind: string; on: boolean; topic: string | null };
@@ -543,7 +548,7 @@ function SettingsCard({ data, summary }: { data: Data; summary: ShareSummary }) 
 }
 
 function AntishareDesk({ data }: { data: Data }) {
-  const { summary, list, shown } = data;
+  const { summary, list, shown, measures } = data;
   const items = list?.items ?? [];
   return (
     <div className="pr-page">
@@ -553,7 +558,7 @@ function AntishareDesk({ data }: { data: Data }) {
         <AntishareOff />
       ) : (
         <>
-          <p className="rf-lead as-lead">{ANTISHARE_LEAD} Панель только показывает их: писать клиенту или отключать его она сама не будет.</p>
+          <p className="rf-lead as-lead">{leadText(measures, false)}</p>
           {data.error ? (
             <p className="rf-lead" role="alert">
               <span className="err rf-err">{data.error}</span>
@@ -566,6 +571,7 @@ function AntishareDesk({ data }: { data: Data }) {
                 </p>
               ))
             : null}
+          {measures ? <AntishareHalt measures={measures} onSaved={data.refresh} /> : null}
           <section className="card pr-list" aria-labelledby="as-list-h">
             <div className="pr-top">
               <span className="pr-cell">
@@ -609,6 +615,7 @@ function AntishareDesk({ data }: { data: Data }) {
               </div>
             ) : null}
           </section>
+          {summary && measures ? <AntishareMeasures measures={measures} threshold={summary.threshold} onSaved={data.refresh} /> : null}
           {summary ? <SettingsCard data={data} summary={summary} /> : null}
         </>
       )}
@@ -680,7 +687,7 @@ function PhoneSettings({ data, summary }: { data: Data; summary: ShareSummary })
 }
 
 function AntisharePhone({ data }: { data: Data }) {
-  const { summary, list, shown } = data;
+  const { summary, list, shown, measures } = data;
   const items = list?.items ?? [];
   const total = shown === 'open' ? summary?.open : summary?.done;
   const other = shown === 'open' ? summary?.done : summary?.open;
@@ -692,7 +699,7 @@ function AntisharePhone({ data }: { data: Data }) {
         <AntishareOff phone />
       ) : (
         <>
-          <p className="as-plead">{ANTISHARE_LEAD} Клиентам панель сама ничего не сделает.</p>
+          <p className="as-plead">{leadText(measures, true)}</p>
           {data.error ? (
             <p className="hp-quiet hp-card" role="alert">
               <span className="err">{data.error}</span>
@@ -705,6 +712,7 @@ function AntisharePhone({ data }: { data: Data }) {
                 </p>
               ))
             : null}
+          {measures ? <AntishareHalt measures={measures} onSaved={data.refresh} phone /> : null}
           <section className="hp-group" aria-labelledby="as-plist-h">
             <h2 id="as-plist-h" className="hp-h2">
               {total ? `${title}: ${total}` : title}
@@ -730,6 +738,7 @@ function AntisharePhone({ data }: { data: Data }) {
               </button>
             ) : null}
           </section>
+          {summary && measures ? <AntishareMeasuresPhone measures={measures} threshold={summary.threshold} onSaved={data.refresh} /> : null}
           {summary ? <PhoneSettings data={data} summary={summary} /> : null}
         </>
       )}

@@ -89,6 +89,9 @@ pub enum LetterId {
     TorrentWarning,
     TorrentRestricted,
     TorrentLifted,
+    SharingWarning,
+    SharingSuspended,
+    SharingResumed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -323,7 +326,7 @@ const NEW_EMAIL: Var = var(
     Sample::Text("n***@example.com", "n***@example.com"),
 );
 
-pub const CATALOG: [Spec; 37] = [
+pub const CATALOG: [Spec; 40] = [
     Spec {
         id: LetterId::LoginCode,
         group: Group::Login,
@@ -1155,6 +1158,71 @@ pub const CATALOG: [Spec; 37] = [
             button: "Open your account",
         },
     },
+    Spec {
+        id: LetterId::SharingWarning,
+        group: Group::Service,
+        title: "Подпиской пользуются посторонние",
+        when: "Модуль «Анти-шаринг» заметил посторонних, доступ пока открыт",
+        vars: &[],
+        required: &[],
+        path: &["/cabinet"],
+        ru: Texts {
+            subject: &["Вашей подпиской пользуется кто-то ещё"],
+            text: &[
+                "Похоже, вашей подпиской пользуется кто-то ещё. Пожалуйста, не передавайте ссылку другим, иначе доступ могут временно отключить. Если это ошибка, напишите в поддержку.",
+            ],
+            button: "Открыть кабинет",
+        },
+        en: Texts {
+            subject: &["Someone else is using your subscription"],
+            text: &[
+                "It looks like someone else is using your subscription. Please don't share your link, or access may be turned off for a while. If this is a mistake, contact support.",
+            ],
+            button: "Open your account",
+        },
+    },
+    Spec {
+        id: LetterId::SharingSuspended,
+        group: Group::Service,
+        title: "Доступ отключён из-за посторонних",
+        when: "Модуль «Анти-шаринг» выключил подписку на время",
+        vars: &[UNTIL],
+        required: &[],
+        path: &["/cabinet"],
+        ru: Texts {
+            subject: &["Доступ временно отключён"],
+            text: &[
+                "Похоже, вашей подпиской пользуется кто-то ещё, поэтому доступ отключён до {until}. Потом он включится сам. Если это ошибка, напишите в поддержку.",
+            ],
+            button: "Открыть кабинет",
+        },
+        en: Texts {
+            subject: &["Access is off for a while"],
+            text: &[
+                "It looks like someone else is using your subscription, so access is off until {until}. It comes back on its own. If this is a mistake, contact support.",
+            ],
+            button: "Open your account",
+        },
+    },
+    Spec {
+        id: LetterId::SharingResumed,
+        group: Group::Service,
+        title: "Доступ после отключения за посторонних снова открыт",
+        when: "Модуль «Анти-шаринг» включил подписку обратно",
+        vars: &[],
+        required: &[],
+        path: &["/cabinet"],
+        ru: Texts {
+            subject: &["Доступ снова открыт"],
+            text: &["Доступ снова открыт. Пожалуйста, не передавайте ссылку на подписку другим."],
+            button: "Открыть кабинет",
+        },
+        en: Texts {
+            subject: &["Access is back"],
+            text: &["Access is back. Please don't share your subscription link with others."],
+            button: "Open your account",
+        },
+    },
 ];
 
 impl LetterId {
@@ -1197,6 +1265,9 @@ impl LetterId {
             LetterId::TorrentWarning => "torrent_warning",
             LetterId::TorrentRestricted => "torrent_restricted",
             LetterId::TorrentLifted => "torrent_lifted",
+            LetterId::SharingWarning => "sharing_warning",
+            LetterId::SharingSuspended => "sharing_suspended",
+            LetterId::SharingResumed => "sharing_resumed",
         }
     }
 

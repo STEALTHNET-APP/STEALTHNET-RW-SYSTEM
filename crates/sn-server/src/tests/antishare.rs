@@ -42,7 +42,15 @@ fn reads(client: ClientId, id: i64) -> Vec<String> {
         format!("{BASE}/cases/{id}"),
         format!("{BASE}/clients/{}", client.0),
         format!("{BASE}/skips"),
+        format!("{BASE}/measures"),
     ]
+}
+
+fn measures() -> Value {
+    json!({
+        "score": 80, "warn": true, "drop": false, "suspend": false, "hours": 24,
+        "pause_hours": 24, "spare_paying": true, "hourly": 20, "confirmed": true,
+    })
 }
 
 fn writes(client: ClientId, id: i64) -> Vec<(Method, String, Value)> {
@@ -69,6 +77,9 @@ fn writes(client: ClientId, id: i64) -> Vec<(Method, String, Value)> {
             format!("{BASE}/skips/{}", client.0),
             json!({}),
         ),
+        (Method::PUT, format!("{BASE}/measures"), measures()),
+        (Method::POST, format!("{BASE}/measures/resume"), json!({})),
+        (Method::POST, format!("{BASE}/measures/1/lift"), json!({})),
     ]
 }
 
@@ -156,6 +167,7 @@ async fn анти_шаринг_открыт_только_с_правами_на_
     assert_eq!(status, StatusCode::OK, "{created}");
     let key = created["token"].as_str().unwrap().to_string();
 
+    let preview = format!("{BASE}/measures/preview");
     for (who, token) in [
         ("поддержка", &support),
         ("поддержка с деньгами", &richer),
@@ -173,11 +185,15 @@ async fn анти_шаринг_открыт_только_с_правами_на_
             let (status, body) = h.write(method, &path, token, body).await;
             assert_eq!(status, StatusCode::FORBIDDEN, "{who} → {path}: {body}");
         }
+        let (status, body) = h.write(Method::POST, &preview, token, measures()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{who} → {preview}: {body}");
     }
     for path in reads(client, id) {
         let (status, body) = h.get(&path, &watcher).await;
         assert_eq!(status, StatusCode::OK, "{path}: {body}");
     }
+    let (status, body) = h.write(Method::POST, &preview, &watcher, measures()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     for (method, path, body) in writes(client, id) {
         let (status, body) = h.write(method, &path, &watcher, body).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");

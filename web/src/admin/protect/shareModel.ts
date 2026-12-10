@@ -23,7 +23,17 @@ export type Reason = {
   };
 };
 
-export type Decision = 'warned' | 'dismissed' | 'skipped';
+export type Decision = 'warned' | 'dismissed' | 'skipped' | 'measured';
+
+export type CaseMeasure = {
+  id: number;
+  step: 'warn' | 'drop' | 'suspend';
+  at: string;
+  done: boolean;
+  until: string | null;
+  closed_at: string | null;
+  close_reason: string | null;
+};
 
 export type Case = {
   subscription_id: number;
@@ -46,6 +56,7 @@ export type Case = {
   expire_at: string | null;
   tariff: string | null;
   limit: number | null;
+  measure: CaseMeasure | null;
 };
 
 export type CasePage = { items: Case[]; next: number | null };
@@ -116,7 +127,9 @@ export type CaseDetails = Case & {
 
 export type Skip = { client_id: number; client: Person | null; created_at: string };
 
-export type ClientShare = { skipped: boolean; cases: Case[] };
+export type Suspended = { id: number; subscription_id: number; until: string | null };
+
+export type ClientShare = { skipped: boolean; cases: Case[]; suspended: Suspended[] };
 
 const DECADE_MS = 30 * 365 * 86_400_000;
 
@@ -269,13 +282,39 @@ export function doneLine(item: Case): string | null {
   return parts.length ? parts.join(' ') : null;
 }
 
+const LIFTED: Record<string, string> = {
+  changed: 'её уже меняли вручную',
+  blocked: 'клиент заблокирован',
+  ended: 'за это время она закончилась',
+};
+
+export function heldUntil(item: Case): string | null {
+  return item.measure?.step === 'suspend' ? item.measure.until : null;
+}
+
+export function heldText(until: string): string {
+  return Date.parse(until) > Date.now() ? `доступ вернётся ${lower(dateTime(until))}` : 'доступ вернётся через пару минут';
+}
+
+function measuredText(measure: CaseMeasure | null, again: string): { title: string; note: string } {
+  if (measure?.step === 'suspend') {
+    if (measure.until) {
+      return { title: 'Панель выключила подписку', note: heldText(measure.until) };
+    }
+    const back = LIFTED[measure.close_reason ?? ''] ?? (measure.closed_at ? `доступ вернулся ${lower(dateTime(measure.closed_at))}` : '');
+    return { title: 'Панель выключала подписку', note: back };
+  }
+  return { title: measure?.step === 'drop' ? 'Панель сбросила подключения' : 'Панель предупредила клиента', note: again };
+}
+
 export function decisionText(item: Case): { title: string; note: string } {
   const until = item.quiet_until && Date.parse(item.quiet_until) > Date.now() ? item.quiet_until : null;
+  const again = until ? `вернётся ${lower(dateTime(until))}, если не прекратится` : 'вернётся, если не прекратится';
+  if (item.decision === 'measured') {
+    return measuredText(item.measure, again);
+  }
   if (item.decision === 'warned') {
-    return {
-      title: 'Клиенту написали',
-      note: until ? `вернётся ${lower(dateTime(until))}, если не прекратится` : 'вернётся, если не прекратится',
-    };
+    return { title: 'Клиенту написали', note: again };
   }
   if (item.decision === 'skipped') {
     return { title: 'Клиент не проверяется', note: item.decided_at ? `с ${dateLong(item.decided_at)}` : '' };

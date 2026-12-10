@@ -1681,6 +1681,41 @@ pub const ACTIONS: &[ActionLabel] = &[
         "Анти-шаринг: клиент снова проверяется",
         Area::Modules,
     ),
+    a(
+        "antishare.measures",
+        "Анти-шаринг: изменены меры",
+        Area::Modules,
+    ),
+    a(
+        "antishare.halted",
+        "Анти-шаринг: меры остановлены, слишком много новых нарушителей",
+        Area::Modules,
+    ),
+    a(
+        "antishare.resumed",
+        "Анти-шаринг: меры снова работают",
+        Area::Modules,
+    ),
+    a(
+        "antishare.auto_warned",
+        "Анти-шаринг: панель предупредила клиента",
+        Area::Modules,
+    ),
+    a(
+        "antishare.lifted",
+        "Анти-шаринг: подписка включена раньше срока",
+        Area::Modules,
+    ),
+    a(
+        "subscription.sharing_off",
+        "Подписка выключена за шаринг",
+        Area::Subscriptions,
+    ),
+    a(
+        "subscription.sharing_on",
+        "Подписка снова включена после шаринга",
+        Area::Subscriptions,
+    ),
 ];
 
 const PREFIX_AREAS: &[(&str, Area)] = &[
@@ -2358,6 +2393,27 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
         "infra.server_changed",
         "ports",
         "Порты, к которым подключаются клиенты",
+    ),
+    ("antishare.measures", "warn", "Предупредить клиента"),
+    ("antishare.measures", "drop", "Сбросить подключения"),
+    ("antishare.measures", "suspend", "Выключить подписку"),
+    ("antishare.measures", "score", "Балл для мер"),
+    ("antishare.measures", "hours", "На сколько выключать, часов"),
+    (
+        "antishare.measures",
+        "pause_hours",
+        "Перерыв между мерами, часов",
+    ),
+    ("antishare.measures", "spare_paying", "Не трогать платящих"),
+    (
+        "antishare.measures",
+        "hourly",
+        "Новых нарушителей за час, не больше",
+    ),
+    (
+        "antishare.halted",
+        "hourly",
+        "Новых нарушителей за час, не больше",
     ),
 ];
 

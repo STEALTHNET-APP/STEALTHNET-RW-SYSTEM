@@ -555,13 +555,23 @@ function Work({ rule }: { rule: Rule }) {
 
 type SetDraft = (patch: Partial<RuleInput>) => void;
 
-const SCAN_LABEL: Record<string, string> = { expiring: 'Срок', expired: 'Прошло', idle: 'Без подключений', traffic: 'Порог', torrents: 'Отчётов' };
+const SCAN_LABEL: Record<string, string> = { expiring: 'Срок', expired: 'Прошло', idle: 'Без подключений', traffic: 'Порог', torrents: 'Отчётов', sharing: 'Порог' };
+
+const NEEDS: Partial<Record<TriggerKind, { id: string; title: string }>> = {
+  torrents: { id: 'torrents', title: 'Торренты' },
+  sharing: { id: 'antishare', title: 'Анти-шаринг' },
+};
 
 function When({ draft, set }: { draft: RuleInput; set: SetDraft }) {
   const { me } = useSession();
   const scan = isScan(draft.trigger);
-  const scans = SCANS.filter((s) => s.kind !== 'torrents' || draft.trigger.kind === 'torrents' || (me.modules ?? []).includes('torrents'));
+  const missing = (kind: TriggerKind) => {
+    const need = NEEDS[kind];
+    return need && !(me.modules ?? []).includes(need.id) ? need.title : null;
+  };
+  const scans = SCANS.filter((s) => s.kind === draft.trigger.kind || !missing(s.kind));
   const current = SCANS.find((s) => s.kind === draft.trigger.kind);
+  const lacks = missing(draft.trigger.kind);
   const value = triggerValue(draft.trigger);
   const pick = (kind: TriggerKind) => set({ trigger: triggerOf(kind, draft.trigger) });
   return (
@@ -618,7 +628,7 @@ function When({ draft, set }: { draft: RuleInput; set: SetDraft }) {
             <span className="cap">
               От {current.min} до {current.max}
               {current.kind === 'expired' ? '. 0 — в день окончания' : ''}
-              {current.kind === 'torrents' && !(me.modules ?? []).includes('torrents') ? '. Модуль «Торренты» выключен, поэтому правило не срабатывает' : ''}
+              {lacks ? `. Модуль «${lacks}» выключен, поэтому правило не срабатывает` : ''}
             </span>
           </div>
         </div>

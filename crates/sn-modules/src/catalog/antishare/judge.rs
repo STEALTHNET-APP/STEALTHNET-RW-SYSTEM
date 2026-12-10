@@ -405,6 +405,16 @@ pub struct Episode {
     pub ended_at: DateTime<Utc>,
 }
 
+impl Episode {
+    pub fn strong(&self) -> bool {
+        match self.kind {
+            Kind::Networks => true,
+            Kind::Countries => self.details.over == Some(true),
+            Kind::Device | Kind::Travel | Kind::Hosting => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reason {
     pub kind: String,
@@ -548,9 +558,7 @@ pub fn assess(
         if episode.ended_at < fresh {
             continue;
         }
-        let strong = episode.kind == Kind::Networks
-            || (episode.kind == Kind::Countries && episode.details.over == Some(true));
-        if strong {
+        if episode.strong() {
             let mut day = episode
                 .started_at
                 .max(from)
@@ -608,8 +616,18 @@ pub fn best_score(
     now: DateTime<Utc>,
     offset: FixedOffset,
 ) -> i32 {
+    best_score_when(episodes, |_| true, from, now, offset)
+}
+
+pub fn best_score_when(
+    episodes: &[Episode],
+    counted: impl Fn(&Episode) -> bool,
+    from: DateTime<Utc>,
+    now: DateTime<Utc>,
+    offset: FixedOffset,
+) -> i32 {
     let mut days: BTreeMap<NaiveDate, DateTime<Utc>> = BTreeMap::new();
-    for episode in episodes.iter().filter(|e| e.ended_at >= from) {
+    for episode in episodes.iter().filter(|e| e.ended_at >= from && counted(e)) {
         let at = episode.ended_at.min(now);
         days.entry(at.with_timezone(&offset).date_naive())
             .and_modify(|kept| *kept = (*kept).max(at))

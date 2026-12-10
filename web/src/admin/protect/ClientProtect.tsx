@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import { api } from '../../lib/api';
 import { dateTime } from '../../lib/format';
 import { useSession } from '../session';
-import { ANTISHARE, ANTISHARE_PAGE, caseBrief, mainReason, type ClientShare } from './shareModel';
+import { ANTISHARE, ANTISHARE_PAGE, caseBrief, heldText, mainReason, type ClientShare } from './shareModel';
 import { ANTIBOT, exceedState, failText, LIMITS, reasonsText, usageText, type ClientMark, type Exceed, type Page } from './model';
 import { protectSections, seesProtect } from './sections';
 import './protect.css';
@@ -16,6 +16,7 @@ export function ClientProtect({ clientId, phone, onChanged }: Props) {
   const [mark, setMark] = useState<ClientMark | null>(null);
   const [limited, setLimited] = useState<Exceed[]>([]);
   const [shared, setShared] = useState<ClientShare['cases']>([]);
+  const [held, setHeld] = useState<ClientShare['suspended']>([]);
   const [asking, setAsking] = useState<'mark' | number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -31,6 +32,7 @@ export function ClientProtect({ clientId, phone, onChanged }: Props) {
       setMark(null);
       setLimited([]);
       setShared([]);
+      setHeld([]);
       return;
     }
     const [found, page, share] = await Promise.all([
@@ -41,6 +43,7 @@ export function ClientProtect({ clientId, phone, onChanged }: Props) {
     setMark(found);
     setLimited((page?.items ?? []).filter((e) => exceedState(e).active));
     setShared(share?.cases ?? []);
+    setHeld(share?.suspended ?? []);
   }, [clientId, antibot, limits, antishare]);
 
   useEffect(() => {
@@ -63,7 +66,7 @@ export function ClientProtect({ clientId, phone, onChanged }: Props) {
   };
 
   const marked = mark?.marked ? mark : null;
-  if (!marked && limited.length === 0 && shared.length === 0) {
+  if (!marked && limited.length === 0 && shared.length === 0 && held.length === 0) {
     return null;
   }
   const box = phone ? 'pc-group' : 'cc-sec cc-box';
@@ -140,6 +143,29 @@ export function ClientProtect({ clientId, phone, onChanged }: Props) {
                   Снять ограничение
                 </button>
               )
+            ) : null}
+          </div>
+        </section>
+      ))}
+      {held.map((item) => (
+        <section key={`off-${item.id}`} className={box} aria-labelledby={`as-off-h-${item.id}`}>
+          <h2 id={`as-off-h-${item.id}`} className={title}>
+            Анти-шаринг
+          </h2>
+          <div className={body}>
+            <span className="pt-card-text">Панель выключила подписку{item.until ? `, ${heldText(item.until)}` : ''}.</span>
+            <Link to={`${ANTISHARE_PAGE}/${item.subscription_id}`} className="pr-inline-link">
+              Посмотреть улики
+            </Link>
+            {writable ? (
+              <button
+                type="button"
+                className="b36 hov pt-pbtn"
+                disabled={busy}
+                onClick={() => void act(() => api(`${ANTISHARE}/measures/${item.id}/lift`, { method: 'POST', body: {} }))}
+              >
+                {busy ? 'Возвращаем…' : 'Вернуть доступ'}
+              </button>
             ) : null}
           </div>
         </section>

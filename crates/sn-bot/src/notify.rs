@@ -13,6 +13,7 @@ use sn_domain::lang;
 use sn_domain::mail_letters::{LetterId, Values};
 use sn_domain::money::{Money, Stars};
 use sn_domain::settings::CoreSettings;
+use sn_modules::catalog::antishare::measures as sharing;
 use sn_modules::catalog::{contests, gifts, limits, oauth, referral, torrents};
 use sn_services::Services;
 use sn_services::bot_layout::Install;
@@ -598,6 +599,21 @@ pub fn render(
             t("notify.torrent_lifted", &[]),
             Some(("notify.btn.subscription", "subs")),
         ),
+        sharing::TEMPLATE_WARNING => (
+            t("notify.sharing_warning", &[]),
+            Some(("notify.btn.support", "sup")),
+        ),
+        sharing::TEMPLATE_SUSPENDED => (
+            t(
+                "notify.sharing_suspended",
+                &[("until", Html(&until_param(params, offset)?))],
+            ),
+            Some(("notify.btn.support", "sup")),
+        ),
+        sharing::TEMPLATE_RESUMED => (
+            t("notify.sharing_resumed", &[]),
+            Some(("notify.btn.subscription", "subs")),
+        ),
         oauth::TEMPLATE_UNLINKED => (
             t("notify.oauth_unlinked", &[]),
             Some(("notify.btn.support", "sup")),
@@ -1153,6 +1169,12 @@ pub fn letter_of(
             Values::new().maybe("until", raw_until(params, offset)),
         ),
         torrents::TEMPLATE_LIFTED => (LetterId::TorrentLifted, Values::new()),
+        sharing::TEMPLATE_WARNING => (LetterId::SharingWarning, Values::new()),
+        sharing::TEMPLATE_SUSPENDED => (
+            LetterId::SharingSuspended,
+            Values::new().maybe("until", raw_until(params, offset)),
+        ),
+        sharing::TEMPLATE_RESUMED => (LetterId::SharingResumed, Values::new()),
         templates::SUBSCRIPTION_LINK => (
             LetterId::SubscriptionLink,
             Values::new().maybe("url", raw(params, "url")),

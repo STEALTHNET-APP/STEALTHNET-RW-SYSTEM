@@ -657,10 +657,11 @@ impl CoreApi for Services {
     async fn drop_connections(
         &self,
         subscription_id: SubscriptionId,
-        admin: AdminId,
+        admin: Option<AdminId>,
     ) -> Result<(), ModuleError> {
+        let actor = admin.map_or(crate::Actor::System, crate::Actor::Admin);
         self.subscriptions()
-            .drop_connections(subscription_id, crate::Actor::Admin(admin))
+            .drop_connections(subscription_id, actor)
             .await
             .map_err(addon_error)
     }

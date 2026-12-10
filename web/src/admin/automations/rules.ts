@@ -7,7 +7,7 @@ export const MODULE_PAGE = '/admin/modules/automations';
 
 export type Status = 'active' | 'limited' | 'expired' | 'disabled';
 export type EventKind = 'payment_paid' | 'payment_refunded' | 'ticket_opened' | 'status_changed' | 'client_registered';
-export type ScanKind = 'expiring' | 'expired' | 'idle' | 'traffic' | 'torrents';
+export type ScanKind = 'expiring' | 'expired' | 'idle' | 'traffic' | 'torrents' | 'sharing';
 export type TriggerKind = EventKind | ScanKind;
 
 export type Trigger =
@@ -15,7 +15,8 @@ export type Trigger =
   | { kind: 'status_changed'; status: Status }
   | { kind: 'expiring' | 'expired' | 'idle'; days: number }
   | { kind: 'traffic'; percent: number }
-  | { kind: 'torrents'; reports: number };
+  | { kind: 'torrents'; reports: number }
+  | { kind: 'sharing'; score: number };
 
 export type Op = 'eq' | 'ne' | 'gt' | 'ge' | 'lt' | 'le' | 'in' | 'not_in';
 export type Shape = 'number' | 'money' | 'flag' | 'choice' | 'tariff';
@@ -171,6 +172,7 @@ export const SCANS: Array<{ kind: ScanKind; title: string; unit: string; min: nu
   { kind: 'idle', title: 'Нет подключений', unit: 'дн.', min: 1, max: 180, initial: 7, hint: 'Клиент не подключался столько дней' },
   { kind: 'traffic', title: 'Трафик на исходе', unit: '%', min: 1, max: 100, initial: 90, hint: 'Израсходована такая доля лимита трафика' },
   { kind: 'torrents', title: 'Торренты', unit: 'за 7 дней', min: 1, max: 1000, initial: 3, hint: 'Ноды прислали столько отчётов о торрентах за 7 дней' },
+  { kind: 'sharing', title: 'Анти-шаринг', unit: 'баллов', min: 20, max: 95, initial: 80, hint: 'Подозрение набрало столько баллов' },
 ];
 
 export const STATUSES: Array<{ status: Status; title: string }> = [
@@ -236,13 +238,15 @@ export function hasSubscription(trigger: Trigger): boolean {
 export function triggerOf(kind: TriggerKind, previous?: Trigger): Trigger {
   const scan = SCANS.find((s) => s.kind === kind);
   if (scan) {
-    const unit = (trigger: Trigger) => ('percent' in trigger ? 'percent' : 'reports' in trigger ? 'reports' : 'days');
+    const unit = (trigger: Trigger) => ('percent' in trigger ? 'percent' : 'reports' in trigger ? 'reports' : 'score' in trigger ? 'score' : 'days');
     const blank: Trigger =
       kind === 'traffic'
         ? { kind: 'traffic', percent: scan.initial }
         : kind === 'torrents'
           ? { kind: 'torrents', reports: scan.initial }
-          : { kind: kind as 'expiring' | 'expired' | 'idle', days: scan.initial };
+          : kind === 'sharing'
+            ? { kind: 'sharing', score: scan.initial }
+            : { kind: kind as 'expiring' | 'expired' | 'idle', days: scan.initial };
     const old = previous && unit(previous) === unit(blank) ? triggerValue(previous) : null;
     return old !== null && old >= scan.min && old <= scan.max ? withValue(blank, old) : blank;
   }
@@ -262,6 +266,9 @@ export function triggerValue(trigger: Trigger): number | null {
   if ('reports' in trigger) {
     return trigger.reports;
   }
+  if ('score' in trigger) {
+    return trigger.score;
+  }
   return null;
 }
 
@@ -274,6 +281,9 @@ export function withValue(trigger: Trigger, value: number): Trigger {
   }
   if ('reports' in trigger) {
     return { ...trigger, reports: value };
+  }
+  if ('score' in trigger) {
+    return { ...trigger, score: value };
   }
   return trigger;
 }

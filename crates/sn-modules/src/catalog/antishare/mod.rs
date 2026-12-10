@@ -4,12 +4,15 @@ mod evidence_tests;
 pub mod judge;
 #[cfg(test)]
 mod judge_tests;
+pub mod measure_store;
+pub mod measures;
 pub mod round;
 mod routes;
 pub mod store;
 #[cfg(test)]
 mod tests;
 
+pub use measures::{Step, take_halt};
 pub use store::{Notice, take_notices};
 
 use crate::catalog::config_number;
@@ -29,6 +32,7 @@ pub const ROUND_TASK: &str = "round";
 pub const DEVICES_TASK: &str = "devices";
 pub const NETWORKS_TASK: &str = "networks";
 pub const PRUNE_TASK: &str = "prune";
+pub const LIFT_TASK: &str = "lift";
 pub const PAGE_PATH: &str = "/admin/clients/antishare";
 
 pub const THRESHOLD_DEFAULT: i64 = 50;
@@ -228,10 +232,16 @@ impl Module for AntishareModule {
     }
 
     fn cleanup_tasks(&self) -> Vec<ScheduledTask> {
-        vec![ScheduledTask {
-            name: PRUNE_TASK,
-            every: Duration::from_secs(60 * 60),
-        }]
+        vec![
+            ScheduledTask {
+                name: PRUNE_TASK,
+                every: Duration::from_secs(60 * 60),
+            },
+            ScheduledTask {
+                name: LIFT_TASK,
+                every: Duration::from_secs(120),
+            },
+        ]
     }
 
     async fn run_task(&self, ctx: &ModuleContext, task: &str) -> Result<(), ModuleError> {
@@ -241,6 +251,7 @@ impl Module for AntishareModule {
             NETWORKS_TASK if !ctx.core.module_enabled(ModuleId::Antishare) => Ok(()),
             NETWORKS_TASK => ctx.core.refresh_ip_book().await.map(|_| ()),
             PRUNE_TASK => round::prune(ctx).await,
+            LIFT_TASK => measures::lift_task(ctx).await.map(|_| ()),
             other => Err(ModuleError::Invalid(format!("у модуля нет задачи {other}"))),
         }
     }

@@ -3,9 +3,14 @@ use crate::alerts::{Alert, AlertsUpdate, RouteInput};
 use crate::ip_book::Source;
 use sn_domain::alerts::AlertKind;
 use sn_domain::ids::{RemnaUserId, SubscriptionId};
-use sn_modules::catalog::antishare::{
-    AntishareModule, DEVICES_TASK, NETWORKS_TASK, PRUNE_TASK, ROUND_TASK,
+use sn_modules::catalog::antishare::measures::{
+    self, MeasuresInput, SETTINGS_KEY, TEMPLATE_RESUMED, TEMPLATE_SUSPENDED, TEMPLATE_WARNING,
 };
+use sn_modules::catalog::antishare::{
+    AntishareModule, DEVICES_TASK, LIFT_TASK, NETWORKS_TASK, PAGE_PATH, PRUNE_TASK, ROUND_TASK,
+    Settings,
+};
+use sn_remnawave::UserStatus;
 use sn_remnawave::fake::{Fault, sample_device, sample_node};
 use sn_remnawave::models::{ConnectionIp, NodeUserIps};
 use std::io::Write;
@@ -147,6 +152,53 @@ impl Stand {
             .unwrap();
     }
 
+    async fn measures(&self, warn: bool, drop: bool, suspend: bool) {
+        let services = &self.env.services;
+        let settings = Settings::from_config(&services.modules().config(ModuleId::Antishare));
+        let input = MeasuresInput {
+            score: 65,
+            warn,
+            drop,
+            suspend,
+            hours: 24,
+            pause_hours: 24,
+            spare_paying: false,
+            hourly: 20,
+            confirmed: true,
+        };
+        let mut tx = services.store().begin().await.unwrap();
+        measures::change(&mut tx, &settings, &input, self.admin, self.env.clock.now())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    fn later(&self, hours: i64) {
+        self.env
+            .clock
+            .set(self.env.clock.now() + Duration::hours(hours));
+    }
+
+    fn status(&self) -> UserStatus {
+        self.env.remna.user(self.user).unwrap().status
+    }
+
+    fn dropped(&self) -> usize {
+        self.env.remna.calls_of("drop_connections").len()
+    }
+
+    async fn told(&self) -> Vec<String> {
+        let mut conn = self.env.services.store().conn().await.unwrap();
+        sqlx::query_scalar(
+            "SELECT payload ->> 'template' FROM jobs WHERE kind = 'notify' \
+                 AND (payload ->> 'client_id')::bigint = $1 ORDER BY id",
+        )
+        .bind(self.client.0)
+        .fetch_all(conn.conn())
+        .await
+        .unwrap()
+    }
+
     async fn text(&self, sql: &str) -> String {
         let mut conn = self.env.services.store().conn().await.unwrap();
         sqlx::query_scalar(sql)
@@ -162,7 +214,13 @@ async fn выключенный_анти_шаринг_никуда_не_ходи
     let services = &stand.env.services;
     assert!(!services.modules().is_enabled(ModuleId::Antishare));
     let before = stand.env.remna.calls().len();
-    for task in [ROUND_TASK, DEVICES_TASK, NETWORKS_TASK, PRUNE_TASK] {
+    for task in [
+        ROUND_TASK,
+        DEVICES_TASK,
+        NETWORKS_TASK,
+        PRUNE_TASK,
+        LIFT_TASK,
+    ] {
         stand.task(task).await;
     }
     assert_eq!(stand.env.remna.calls().len(), before);
@@ -272,6 +330,123 @@ async fn подозрение_доходит_от_нод_до_группы_бе�
 }
 
 #[tokio::test]
+async fn меры_идут_по_очереди_и_доступ_возвращается_сам() {
+    let Some(stand) = stand().await else { return };
+    stand.module(true).await;
+    stand.task(NETWORKS_TASK).await;
+    stand.rounds(4).await;
+    assert!(stand.told().await.is_empty());
+    assert_eq!((stand.status(), stand.dropped()), (UserStatus::Active, 0));
+
+    stand.measures(true, true, true).await;
+    stand.rounds(1).await;
+    assert_eq!(stand.told().await, [TEMPLATE_WARNING]);
+    assert_eq!((stand.status(), stand.dropped()), (UserStatus::Active, 0));
+
+    stand.later(24);
+    stand.rounds(4).await;
+    assert_eq!((stand.status(), stand.dropped()), (UserStatus::Active, 1));
+    stand.later(24);
+    stand.rounds(4).await;
+    assert_eq!(stand.status(), UserStatus::Disabled);
+    assert_eq!(stand.told().await, [TEMPLATE_WARNING, TEMPLATE_SUSPENDED]);
+
+    stand.later(23);
+    stand.task(LIFT_TASK).await;
+    assert_eq!(stand.status(), UserStatus::Disabled);
+    stand.later(1);
+    stand.task(LIFT_TASK).await;
+    assert_eq!(stand.status(), UserStatus::Active);
+    assert_eq!(
+        stand.told().await,
+        [TEMPLATE_WARNING, TEMPLATE_SUSPENDED, TEMPLATE_RESUMED]
+    );
+    let journal = "SELECT string_agg(action || ' ' || actor_kind, ', ' ORDER BY id) FROM audit_log \
+         WHERE action LIKE 'subscription.%'";
+    assert_eq!(
+        stand.text(journal).await,
+        "subscription.drop_connections system, subscription.sharing_off system, \
+         subscription.sharing_on system"
+    );
+    stand.env.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn группа_узнаёт_что_панель_сделала_с_подпиской() {
+    let Some(stand) = stand().await else { return };
+    stand.module(true).await;
+    stand.task(NETWORKS_TASK).await;
+    stand.route(true).await;
+    stand.measures(false, false, true).await;
+    stand.rounds(3).await;
+    assert_eq!(stand.status(), UserStatus::Disabled);
+    let alerts = stand.alerts().await;
+    assert_eq!(alerts.len(), 1);
+    let lines: Vec<&str> = alerts[0].html.lines().collect();
+    assert_eq!(lines[0], "<b>Похоже, подпиской пользуются посторонние</b>");
+    assert_eq!(lines[3], "Балл: 65 из 100");
+    assert!(
+        lines[4].starts_with("Панель выключила подписку до "),
+        "{}",
+        lines[4]
+    );
+    assert!(stand.alerts().await.is_empty());
+
+    let stop = async |told: bool| {
+        let mut conn = stand.env.services.store().conn().await.unwrap();
+        sqlx::query("UPDATE settings SET value = value || $2 WHERE key = $1")
+            .bind(SETTINGS_KEY)
+            .bind(serde_json::json!({ "halted": { "at": stand.env.clock.now(), "told": told } }))
+            .execute(conn.conn())
+            .await
+            .unwrap();
+    };
+    stop(false).await;
+    let alerts = stand.alerts().await;
+    assert_eq!(alerts.len(), 1);
+    assert_eq!(
+        alerts[0].html,
+        "<b>Анти-шаринг: меры на паузе</b>\n\
+         За час набралось больше 20 новых нарушителей, и панель остановилась. \
+         Проверьте список и нажмите «Продолжить»"
+    );
+    assert_eq!(alerts[0].path, PAGE_PATH);
+    assert!(stand.alerts().await.is_empty());
+    stand.route(false).await;
+    stop(false).await;
+    assert!(stand.alerts().await.is_empty());
+    stand.route(true).await;
+    assert!(
+        stand.alerts().await.is_empty(),
+        "о паузе до включения уведомлений группа не узнаёт"
+    );
+    stand.env.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn выключенный_модуль_возвращает_подписку_молча() {
+    let Some(stand) = stand().await else { return };
+    stand.module(true).await;
+    stand.task(NETWORKS_TASK).await;
+    stand.measures(false, false, true).await;
+    stand.rounds(3).await;
+    assert_eq!(stand.status(), UserStatus::Disabled);
+    stand.module(false).await;
+    stand.task(LIFT_TASK).await;
+    assert_eq!(stand.status(), UserStatus::Active);
+    assert_eq!(stand.told().await, [TEMPLATE_SUSPENDED]);
+    stand.module(true).await;
+    stand.later(48);
+    stand.rounds(4).await;
+    assert_eq!(
+        stand.status(),
+        UserStatus::Active,
+        "после повторного включения модуля меры выключены"
+    );
+    stand.env.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn сбой_remnawave_виден_оператору_и_не_повторяется_до_срока() {
     let Some(stand) = stand().await else { return };
     stand.module(true).await;
@@ -337,7 +512,7 @@ async fn устройства_и_сброс_подключений_идут_че
     assert!(!stored.contains("shared-device-0001"), "{stored}");
 
     let core = services.module_context().core;
-    core.drop_connections(stand.subscription, stand.admin)
+    core.drop_connections(stand.subscription, Some(stand.admin))
         .await
         .unwrap();
     assert_eq!(stand.env.remna.calls_of("drop_connections").len(), 1);
@@ -353,7 +528,7 @@ async fn устройства_и_сброс_подключений_идут_че
         .remna
         .fail_on("drop_connections", Fault::Unauthorized);
     assert!(
-        core.drop_connections(stand.subscription, stand.admin)
+        core.drop_connections(stand.subscription, Some(stand.admin))
             .await
             .is_err()
     );

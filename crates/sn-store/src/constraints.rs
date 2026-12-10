@@ -103,6 +103,7 @@ pub const UNIQUE_FIELDS: &[(&str, Option<&str>)] = &[
     ("ip_blocks_live_key", None),
     ("device_bans_hwid_key", None),
     ("device_hits_key", None),
+    ("antishare_measures_open_key", None),
 ];
 
 pub fn field_for(constraint: &str) -> Option<&'static str> {

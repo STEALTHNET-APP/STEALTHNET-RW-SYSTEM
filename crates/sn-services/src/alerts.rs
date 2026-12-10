@@ -1043,6 +1043,22 @@ fn sign_text(sign: servers::Sign) -> &'static str {
     }
 }
 
+fn sharing_measure(
+    step: antishare::Step,
+    until: Option<DateTime<Utc>>,
+    offset: FixedOffset,
+) -> String {
+    match (step, until) {
+        (antishare::Step::Warn, _) => "Панель предупредила клиента".to_string(),
+        (antishare::Step::Drop, _) => "Панель сбросила подключения".to_string(),
+        (antishare::Step::Suspend, Some(until)) => {
+            let until = sn_modules::catalog::limits::until_text(until, offset);
+            format!("Панель выключила подписку до {until}")
+        }
+        (antishare::Step::Suspend, None) => "Панель выключила подписку".to_string(),
+    }
+}
+
 fn server_alert(notice: &ServerNotice, offset: FixedOffset, now: DateTime<Utc>) -> Alert {
     use servers::{Kind, Notice};
     let name = escape(&cut(&notice.name, 80));
@@ -2206,10 +2222,24 @@ impl<'a> AlertsOps<'a> {
             &modules.config(sn_domain::module::ModuleId::Antishare),
         );
         let send = config.route(AlertKind::Antishare).on;
+        let offset = self.services.settings().remna_offset();
         let mut tx = self.services.store().begin().await?;
         let notices =
             antishare::take_notices(&mut tx, send, settings.threshold, self.services.now()).await?;
         let mut out = Vec::new();
+        if let Some(hourly) = antishare::take_halt(&mut tx).await?
+            && send
+        {
+            out.push(Alert {
+                kind: AlertKind::Antishare,
+                html: format!(
+                    "<b>Анти-шаринг: меры на паузе</b>\n\
+                     За час набралось больше {hourly} новых нарушителей, и панель остановилась. \
+                     Проверьте список и нажмите «Продолжить»"
+                ),
+                path: antishare::PAGE_PATH.to_string(),
+            });
+        }
         for notice in notices.iter().take(PER_KIND) {
             let mut lines = vec![
                 "<b>Похоже, подпиской пользуются посторонние</b>".to_string(),
@@ -2222,6 +2252,9 @@ impl<'a> AlertsOps<'a> {
                 lines.push(format!("Причина: {}", escape(&cut(reason, REASON_MAX))));
             }
             lines.push(format!("Балл: {} из 100", notice.score));
+            if let Some(step) = notice.measure {
+                lines.push(sharing_measure(step, notice.until, offset));
+            }
             out.push(Alert {
                 kind: AlertKind::Antishare,
                 html: lines.join("\n"),

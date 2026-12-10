@@ -345,6 +345,26 @@ fn уведомления_и_их_параметры_по_английски() {
         );
         assert!(russian.to_lowercase().contains("торрент"), "{russian}");
     }
+    let (english, russian) = torrents("sharing_suspended");
+    assert!(
+        english.contains("11\u{a0}December, 12:30") && english.contains("contact support"),
+        "{english}"
+    );
+    assert!(
+        russian.contains("11.12 в") && russian.contains("напишите в поддержку"),
+        "{russian}"
+    );
+    for (template, word) in [
+        ("sharing_warning", "пользуется кто-то ещё"),
+        ("sharing_resumed", "снова открыт"),
+    ] {
+        let (english, russian) = torrents(template);
+        assert!(
+            !english.chars().any(|c| ('а'..='я').contains(&c)),
+            "{english}"
+        );
+        assert!(russian.contains(word), "{russian}");
+    }
 }
 
 #[tokio::test]

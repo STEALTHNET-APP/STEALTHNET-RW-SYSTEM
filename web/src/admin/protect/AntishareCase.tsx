@@ -18,6 +18,8 @@ import {
   caseLine,
   decisionText,
   doneLine,
+  heldText,
+  heldUntil,
   ipsText,
   mainReason,
   networkName,
@@ -141,11 +143,11 @@ function CasePage() {
     await load();
   };
 
-  const reopen = async () => {
+  const act = async (path: string, text: string) => {
     setBusy(true);
     try {
-      await api(`${ANTISHARE}/cases/${data.subscription_id}/reopen`, { method: 'POST', body: {} });
-      await done('Подписка снова проверяется');
+      await api(`${ANTISHARE}/${path}`, { method: 'POST', body: {} });
+      await done(text);
     } catch (err) {
       setNotice(failText(err, 'Не получилось'));
     } finally {
@@ -155,13 +157,24 @@ function CasePage() {
 
   const writable = can('clients_write');
   const open = data.decision === null;
+  const held = heldUntil(data);
   const buttons: Array<{ key: Asking; text: string }> = [];
   if (writable && open) {
     buttons.push({ key: 'warn', text: 'Предупредить' });
   }
-  if (writable && (open || data.decision === 'warned')) {
-    buttons.push({ key: 'drop', text: 'Сбросить подключения' }, { key: 'dismiss', text: 'Это не нарушение' });
+  if (writable && (open || data.decision === 'warned' || data.decision === 'measured')) {
+    if (!held) {
+      buttons.push({ key: 'drop', text: 'Сбросить подключения' });
+    }
+    buttons.push({ key: 'dismiss', text: 'Это не нарушение' });
   }
+  const back: BackButton | null = !writable
+    ? null
+    : held && data.measure
+      ? { text: 'Вернуть доступ', busy: 'Возвращаем…', run: () => void act(`measures/${data.measure?.id}/lift`, 'Доступ вернулся') }
+      : open
+        ? null
+        : { text: 'Вернуть в список', busy: 'Возвращаем…', run: () => void act(`cases/${data.subscription_id}/reopen`, 'Подписка снова проверяется') };
 
   const dialog =
     asking === 'warn' ? (
@@ -181,7 +194,7 @@ function CasePage() {
       <DismissDialog data={data} onClose={() => setAsking(null)} onDone={(text) => void done(text)} />
     ) : null;
 
-  const props: ViewProps = { found, data, buttons, ask: setAsking, notice, hideNotice: () => setNotice(null), reopen: writable && !open ? () => void reopen() : null, busy };
+  const props: ViewProps = { found, data, buttons, ask: setAsking, notice, hideNotice: () => setNotice(null), back, busy };
   return (
     <>
       {phone ? <CasePhone {...props} /> : <CaseDesk {...props} />}
@@ -190,6 +203,8 @@ function CasePage() {
   );
 }
 
+type BackButton = { text: string; busy: string; run: () => void };
+
 type ViewProps = {
   found: ReturnType<typeof useCase>;
   data: CaseDetails;
@@ -197,7 +212,7 @@ type ViewProps = {
   ask: (what: Asking) => void;
   notice: string | null;
   hideNotice: () => void;
-  reopen: (() => void) | null;
+  back: BackButton | null;
   busy: boolean;
 };
 
@@ -228,20 +243,21 @@ function Subline({ data }: { data: CaseDetails }) {
   );
 }
 
-function Decided({ data, reopen, busy, className }: { data: CaseDetails; reopen: (() => void) | null; busy: boolean; className: string }) {
-  if (data.decision === null) {
+function Decided({ data, back, busy, phone = false }: { data: CaseDetails; back: BackButton | null; busy: boolean; phone?: boolean }) {
+  const held = heldUntil(data);
+  if (data.decision === null && !held) {
     return null;
   }
-  const { title, note } = decisionText(data);
+  const { title, note } = held ? { title: 'Панель выключила подписку', note: heldText(held) } : decisionText(data);
   return (
-    <div className={className}>
-      <span className="cc-note-text wide">
+    <div className={phone ? 'hp-card as-pnote as-pheld' : 'cc-note'}>
+      <span className={phone ? undefined : 'cc-note-text wide'}>
         <strong>{title}</strong>
         {note ? `, ${note}` : ''}.
       </span>
-      {reopen ? (
-        <button type="button" className="b34 on-surface" onClick={reopen} disabled={busy}>
-          {busy ? 'Возвращаем…' : 'Вернуть в список'}
+      {back ? (
+        <button type="button" className={phone ? 'hp-pill press' : 'b34 on-surface'} onClick={back.run} disabled={busy}>
+          <span>{busy ? back.busy : back.text}</span>
         </button>
       ) : null}
     </div>
@@ -412,7 +428,7 @@ function Devices({ devices, phone = false }: { devices: DeviceUse[]; phone?: boo
   ));
 }
 
-function CaseDesk({ found, data, buttons, ask, notice, hideNotice, reopen, busy }: ViewProps) {
+function CaseDesk({ found, data, buttons, ask, notice, hideNotice, back, busy }: ViewProps) {
   const name = personName(data.client, data.client_id);
   const past = doneLine(data);
   return (
@@ -444,7 +460,7 @@ function CaseDesk({ found, data, buttons, ask, notice, hideNotice, reopen, busy 
           </button>
         </div>
       ) : null}
-      <Decided data={data} reopen={reopen} busy={busy} className="cc-note" />
+      <Decided data={data} back={back} busy={busy} />
       {found.error ? (
         <p className="err" role="alert">
           {found.error}
@@ -513,7 +529,7 @@ function PhoneGroup({ id, title, children }: { id: string; title: string; childr
   );
 }
 
-function CasePhone({ found, data, buttons, ask, notice, hideNotice, reopen, busy }: ViewProps) {
+function CasePhone({ found, data, buttons, ask, notice, hideNotice, back, busy }: ViewProps) {
   const name = personName(data.client, data.client_id);
   const past = doneLine(data);
   const [counted, rest] = split(data.evidence.addresses);
@@ -547,7 +563,7 @@ function CasePhone({ found, data, buttons, ask, notice, hideNotice, reopen, busy
           </button>
         </div>
       ) : null}
-      <Decided data={data} reopen={reopen} busy={busy} className="hp-card as-pnote" />
+      <Decided data={data} back={back} busy={busy} phone />
       {found.error ? (
         <p className="hp-quiet hp-card" role="alert">
           <span className="err">{found.error}</span>
@@ -678,6 +694,7 @@ function DismissDialog({ data, onClose, onDone }: { data: CaseDetails; onClose: 
   };
   return (
     <Dialog title="Это не нарушение" busy={busy} onClose={onClose}>
+      {heldUntil(data) ? <p className="muted">Подписка сразу включится.</p> : null}
       <fieldset className="pt-modes" disabled={busy}>
         <legend className="sr-only">На сколько убрать из списка</legend>
         {QUIET.map((q) => (

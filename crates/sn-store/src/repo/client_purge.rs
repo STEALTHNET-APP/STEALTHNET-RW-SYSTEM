@@ -49,7 +49,7 @@ const BY_FREE_EMAIL: [&str; 4] = [
 const HELD_SINCE: &str = "SELECT 1 FROM client_identities i JOIN clients c ON c.id = i.client_id \
      AND c.deleted_at IS NULL WHERE i.created_at <= x.deleted_at";
 
-const BY_CLIENT: [&str; 48] = [
+const BY_CLIENT: [&str; 49] = [
     "DELETE FROM client_credentials t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
     "DELETE FROM client_sessions t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
     "DELETE FROM client_passwords t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
@@ -106,6 +106,8 @@ const BY_CLIENT: [&str; 48] = [
      WHERE i.subscription_id = s.id AND s.client_id = ANY($1)",
     "DELETE FROM antishare_skips t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
     "DELETE FROM device_hits t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
+    "DELETE FROM antishare_measures i USING subscriptions s \
+     WHERE i.subscription_id = s.id AND s.client_id = ANY($1)",
 ];
 
 const SCRUB: [&str; 7] = [

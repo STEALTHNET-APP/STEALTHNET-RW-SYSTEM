@@ -1,4 +1,6 @@
 use super::evidence::{self, Evidence, Facts};
+use super::measure_store::{self, Measure};
+use super::measures::{self, Change, Measures, MeasuresInput, Step};
 use super::store::{self, Case, Decision, DeviceOwner, Filter, Forecast};
 use super::{KEEP_RANGE, Settings, THRESHOLD_RANGE, round};
 use crate::catalog::limits::store::offset_minutes;
@@ -7,6 +9,7 @@ use crate::context::ModuleContext;
 use crate::error::ModuleError;
 use crate::ip_networks::IpBookState;
 use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Duration, Utc};
@@ -22,6 +25,7 @@ pub const PAGE: i64 = 30;
 pub const DISMISS_DAYS: [i64; 2] = [7, 30];
 const CLIENTS_PER_IP_HOURS: i64 = 24;
 const HISTORY_MAX: usize = 200;
+const PREVIEW_CLIENTS: usize = 10;
 
 pub fn admin(ctx: ModuleContext) -> Router {
     Router::new()
@@ -34,6 +38,10 @@ pub fn admin(ctx: ModuleContext) -> Router {
         .route("/cases/{id}/dismiss", post(dismiss))
         .route("/cases/{id}/reopen", post(reopen))
         .route("/clients/{id}", get(client))
+        .route("/measures", get(measures_state).put(save_measures))
+        .route("/measures/preview", post(preview_measures))
+        .route("/measures/resume", post(resume_measures))
+        .route("/measures/{id}/lift", post(lift))
         .route("/skips", get(skips).post(skip))
         .route("/skips/{client}", delete(unskip))
         .with_state(ctx)
@@ -158,18 +166,47 @@ async fn preview(
 }
 
 #[derive(Serialize)]
+struct MeasureView {
+    id: i64,
+    step: Step,
+    at: DateTime<Utc>,
+    done: bool,
+    until: Option<DateTime<Utc>>,
+    closed_at: Option<DateTime<Utc>>,
+    close_reason: Option<String>,
+}
+
+impl From<Measure> for MeasureView {
+    fn from(measure: Measure) -> Self {
+        MeasureView {
+            id: measure.id,
+            step: measure.step,
+            at: measure.done_at.unwrap_or(measure.created_at),
+            done: measure.done_at.is_some(),
+            until: measure.due_at.filter(|_| measure.holding()),
+            closed_at: measure.closed_at,
+            close_reason: measure.close_reason,
+        }
+    }
+}
+
+#[derive(Serialize)]
 struct CaseView {
     #[serde(flatten)]
     case: Case,
     client: Option<ClientPerson>,
+    measure: Option<MeasureView>,
 }
 
 async fn views(db: &mut impl Db, cases: Vec<Case>) -> Result<Vec<CaseView>, WebError> {
     let people = people(db, cases.iter().map(|case| case.client_id)).await?;
+    let ids: Vec<i64> = cases.iter().map(|case| case.subscription_id).collect();
+    let mut taken = measure_store::latest(db, &ids).await?;
     Ok(cases
         .into_iter()
         .map(|case| CaseView {
             client: people.get(&ClientId(case.client_id)).cloned(),
+            measure: taken.remove(&case.subscription_id).map(MeasureView::from),
             case,
         })
         .collect())
@@ -405,7 +442,9 @@ async fn drop_connections(
         let mut conn = ctx.store.conn().await?;
         found(&mut conn, id).await?;
     }
-    ctx.core.drop_connections(SubscriptionId(id), admin).await?;
+    ctx.core
+        .drop_connections(SubscriptionId(id), Some(admin))
+        .await?;
     let mut conn = ctx.store.conn().await?;
     store::dropped(&mut conn, id, ctx.core.now()).await?;
     Ok(DONE)
@@ -450,6 +489,7 @@ async fn dismiss(
         ))
         .await?;
     tx.commit().await?;
+    measures::forgive(&ctx, &[id], admin).await?;
     Ok(DONE)
 }
 
@@ -490,6 +530,14 @@ async fn reopen(
 struct ClientView {
     skipped: bool,
     cases: Vec<CaseView>,
+    suspended: Vec<SuspendedView>,
+}
+
+#[derive(Serialize)]
+struct SuspendedView {
+    id: i64,
+    subscription_id: i64,
+    until: Option<DateTime<Utc>>,
 }
 
 async fn client(
@@ -503,6 +551,15 @@ async fn client(
     Ok(Json(ClientView {
         skipped: store::is_skipped(&mut conn, id).await?,
         cases: views(&mut conn, cases).await?,
+        suspended: measure_store::holding_client(&mut conn, id)
+            .await?
+            .into_iter()
+            .map(|measure| SuspendedView {
+                id: measure.id,
+                subscription_id: measure.subscription_id,
+                until: measure.due_at,
+            })
+            .collect(),
     }))
 }
 
@@ -546,9 +603,10 @@ async fn skip(
     let now = ctx.core.now();
     let mut tx = ctx.store.begin().await?;
     let client = tx.clients().get(ClientId(body.client_id)).await?;
+    let ids = store::cases_of(&mut tx, client.id.0).await?;
     if store::skip(&mut tx, client.id.0, admin, now).await? {
-        for id in store::cases_of(&mut tx, client.id.0).await? {
-            store::decide(&mut tx, id, Decision::Skipped, None, admin, now).await?;
+        for id in &ids {
+            store::decide(&mut tx, *id, Decision::Skipped, None, admin, now).await?;
         }
         tx.audit()
             .record(&entry(
@@ -560,6 +618,7 @@ async fn skip(
             .await?;
     }
     tx.commit().await?;
+    measures::forgive(&ctx, &ids, admin).await?;
     Ok(DONE)
 }
 
@@ -583,5 +642,154 @@ async fn unskip(
             .await?;
     }
     tx.commit().await?;
+    Ok(DONE)
+}
+
+#[derive(Serialize)]
+struct MeasuresView {
+    score: i32,
+    warn: bool,
+    drop: bool,
+    suspend: bool,
+    hours: u32,
+    pause_hours: u32,
+    spare_paying: bool,
+    hourly: u32,
+    halted_at: Option<DateTime<Utc>>,
+    waiting: usize,
+    suspended: i64,
+    month: Vec<Forecast>,
+    since: Option<DateTime<Utc>>,
+}
+
+async fn measures_view(ctx: &ModuleContext) -> Result<Json<MeasuresView>, WebError> {
+    let settings = settings(ctx);
+    let now = ctx.core.now();
+    let mut conn = ctx.store.conn().await?;
+    let offset = round::offset(&mut conn).await?;
+    let rules = Measures::load(&mut conn).await?;
+    let waiting = match rules.halted {
+        Some(_) => measures::waiting(&mut conn, &settings, now).await?,
+        None => 0,
+    };
+    Ok(Json(MeasuresView {
+        score: rules.score(&settings),
+        warn: rules.warn,
+        drop: rules.drop,
+        suspend: rules.suspend,
+        hours: rules.hours,
+        pause_hours: rules.pause_hours,
+        spare_paying: rules.spare_paying,
+        hourly: rules.hourly,
+        halted_at: rules.halted.map(|halt| halt.at),
+        waiting,
+        suspended: measure_store::holding_count(&mut conn).await?,
+        month: store::measure_forecast(&mut conn, now, offset, measures::SCORE_RANGE).await?,
+        since: store::round_state(&mut conn).await?.since,
+    }))
+}
+
+async fn measures_state(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+) -> Result<Json<MeasuresView>, WebError> {
+    look(&admin)?;
+    measures_view(&ctx).await
+}
+
+#[derive(Serialize)]
+struct TargetView {
+    subscription_id: i64,
+    client_id: i64,
+    client: Option<ClientPerson>,
+    score: i32,
+    paying: bool,
+}
+
+#[derive(Serialize)]
+struct MeasuresPreview {
+    confirm: bool,
+    now: usize,
+    now_paying: usize,
+    month: u32,
+    month_paying: u32,
+    clients: Vec<TargetView>,
+}
+
+async fn preview_measures(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Json(body): Json<MeasuresInput>,
+) -> Result<Json<MeasuresPreview>, WebError> {
+    look(&admin)?;
+    let mut conn = ctx.store.conn().await?;
+    let found = measures::preview(&mut conn, &settings(&ctx), &body, ctx.core.now()).await?;
+    let mut clients: HashMap<i64, bool> = HashMap::new();
+    for target in &found.now {
+        *clients.entry(target.client_id).or_default() |= target.paying;
+    }
+    let shown = &found.now[..found.now.len().min(PREVIEW_CLIENTS)];
+    let people = people(&mut conn, shown.iter().map(|target| target.client_id)).await?;
+    Ok(Json(MeasuresPreview {
+        confirm: found.confirm,
+        now: clients.len(),
+        now_paying: clients.values().filter(|paying| **paying).count(),
+        month: found.month.clients,
+        month_paying: found.month.paying,
+        clients: shown
+            .iter()
+            .map(|target| TargetView {
+                subscription_id: target.subscription_id,
+                client_id: target.client_id,
+                client: people.get(&ClientId(target.client_id)).cloned(),
+                score: target.score,
+                paying: target.paying,
+            })
+            .collect(),
+    }))
+}
+
+async fn save_measures(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Json(body): Json<MeasuresInput>,
+) -> Result<Json<MeasuresView>, WebError> {
+    let admin = act(&admin)?;
+    let mut tx = ctx.store.begin().await?;
+    let change = measures::change(&mut tx, &settings(&ctx), &body, admin, ctx.core.now()).await?;
+    if change == Change::Unconfirmed {
+        return Err(WebError::new(
+            StatusCode::CONFLICT,
+            "antishare.confirm_required",
+            "Мера коснётся клиентов: подтвердите, что её нужно включить",
+        ));
+    }
+    tx.commit().await?;
+    measures_view(&ctx).await
+}
+
+async fn resume_measures(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+) -> Result<Json<MeasuresView>, WebError> {
+    let admin = act(&admin)?;
+    let mut tx = ctx.store.begin().await?;
+    measures::resume(&mut tx, &settings(&ctx), admin, ctx.core.now()).await?;
+    tx.commit().await?;
+    measures_view(&ctx).await
+}
+
+async fn lift(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Path(id): Path<i64>,
+) -> Result<Json<Done>, WebError> {
+    let admin = act(&admin)?;
+    if !measures::give_back(&ctx, id, admin).await? {
+        return Err(WebError::rejected(
+            "antishare.not_suspended",
+            "Подписка уже работает: доступ вернули или срок вышел",
+        ));
+    }
     Ok(DONE)
 }

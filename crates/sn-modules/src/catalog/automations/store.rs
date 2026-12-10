@@ -773,6 +773,23 @@ pub async fn paid_after(
     .await?)
 }
 
+pub async fn sharing_cleared(
+    db: &mut impl Db,
+    client_id: i64,
+    subscription_id: Option<i64>,
+) -> StoreResult<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT NOT EXISTS (SELECT 1 FROM module_states WHERE module = 'antishare' AND enabled) \
+             OR EXISTS (SELECT 1 FROM antishare_skips WHERE client_id = $1) \
+             OR EXISTS (SELECT 1 FROM antishare_cases WHERE subscription_id = $2 \
+                 AND decision IN ('dismissed', 'skipped'))",
+    )
+    .bind(client_id)
+    .bind(subscription_id)
+    .fetch_one(db.conn())
+    .await?)
+}
+
 pub async fn wrote_after(
     db: &mut impl Db,
     client_id: i64,
@@ -994,6 +1011,22 @@ pub fn scan_sql(trigger: Trigger) -> Option<String> {
                           AND r.happened_at > greatest(last.fired_at, $1 - interval '{TORRENT_DAYS} days')) >= $3::int) \
              ORDER BY s.id LIMIT $5"
         ),
+        Trigger::Sharing { .. } => format!(
+            "SELECT s.client_id, s.id AS subscription_id, \
+                 'sharing:' || s.id || ':' || coalesce(last.id, 0) AS case_key, {extra} \
+             FROM antishare_cases a JOIN subscriptions s ON s.id = a.subscription_id {CLIENT_OK} \
+             LEFT JOIN LATERAL (SELECT f.id, f.fired_at FROM automation_fires f \
+                 WHERE f.subscription_id = s.id AND f.rule_id = $4 ORDER BY f.id DESC LIMIT 1) last ON true \
+             WHERE {LIVE} AND s.expire_at > $1 AND $2::timestamptz <= $1 \
+               AND EXISTS (SELECT 1 FROM module_states m WHERE m.module = 'antishare' AND m.enabled) \
+               AND a.score >= $3::int AND (a.decision IS NULL OR a.decision = 'measured') \
+               AND a.last_at > $1 - interval '1 day' \
+               AND NOT EXISTS (SELECT 1 FROM antishare_skips k WHERE k.client_id = s.client_id) \
+               AND (last.id IS NULL OR EXISTS (SELECT 1 FROM antishare_episodes e \
+                   WHERE e.subscription_id = s.id AND e.kind <> 'hosting' \
+                     AND e.started_at > last.fired_at + interval '1 day')) \
+             ORDER BY s.id LIMIT $5"
+        ),
         _ => return None,
     })
 }
@@ -1003,6 +1036,7 @@ pub fn scan_param(trigger: Trigger) -> i32 {
         Trigger::Expiring { days } | Trigger::Expired { days } | Trigger::Idle { days } => days,
         Trigger::Traffic { percent } => percent,
         Trigger::Torrents { reports } => reports,
+        Trigger::Sharing { score } => score,
         _ => 0,
     };
     i32::try_from(value).unwrap_or(i32::MAX)
@@ -1023,7 +1057,10 @@ pub async fn scan_candidates(
         .bind(now)
         .bind(from)
         .bind(scan_param(trigger));
-    let query = if matches!(trigger, Trigger::Traffic { .. } | Trigger::Torrents { .. }) {
+    let query = if matches!(
+        trigger,
+        Trigger::Traffic { .. } | Trigger::Torrents { .. } | Trigger::Sharing { .. }
+    ) {
         query.bind(rule_id).bind(limit)
     } else {
         query.bind(limit)

@@ -1163,3 +1163,187 @@ fn правило_о_торрентах_проверяет_порог() {
         serde_json::from_value(serde_json::json!({"kind": "torrents", "reports": 5})).unwrap();
     assert_eq!(read, Trigger::Torrents { reports: 5 });
 }
+
+async fn suspicion(store: &Store, sub: i64, score: i32, at: DateTime<Utc>) {
+    let mut conn = store.conn().await.unwrap();
+    sqlx::query(
+        "INSERT INTO antishare_cases (subscription_id, score, first_at, last_at) \
+         VALUES ($1, $2, $3, $3) ON CONFLICT (subscription_id) DO UPDATE \
+         SET score = EXCLUDED.score, last_at = EXCLUDED.last_at",
+    )
+    .bind(sub)
+    .bind(score)
+    .bind(at)
+    .execute(conn.conn())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO antishare_episodes (subscription_id, kind, started_at, ended_at) \
+         VALUES ($1, 'networks', $2, $2)",
+    )
+    .bind(sub)
+    .bind(at)
+    .execute(conn.conn())
+    .await
+    .unwrap();
+}
+
+async fn antishare(store: &Store, enabled: bool) {
+    let mut conn = store.conn().await.unwrap();
+    conn.modules()
+        .set_enabled(ModuleId::Antishare.as_str(), enabled, None)
+        .await
+        .unwrap();
+}
+
+async fn sharing_rule(store: &Store, steps: Vec<Step>) -> Rule {
+    rule(
+        store,
+        &RuleInput {
+            name: "Шаринг".into(),
+            trigger: Trigger::Sharing { score: 70 },
+            ..expiring(steps)
+        },
+        true,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn правило_о_шаринге_срабатывает_один_раз_на_нарушение() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let store = &db.store;
+    let now = db_now(store).await;
+    let core = Core::new(now);
+    let ctx = context(store, &core);
+    switch_module(store, true, serde_json::json!({})).await;
+    let mut people = Vec::new();
+    for _ in 0..6 {
+        let who = client(store).await;
+        let sub = subscription(store, who, now + chrono::Duration::days(30)).await;
+        people.push((who, sub));
+    }
+    let hour = chrono::Duration::hours(1);
+    sharing_rule(store, vec![step(0, notify())]).await;
+    suspicion(store, people[0].1, 85, now - hour).await;
+    suspicion(store, people[1].1, 69, now - hour).await;
+    suspicion(store, people[2].1, 95, now - hour * 25).await;
+    for (n, sub) in [
+        (
+            2,
+            "UPDATE antishare_cases SET decision = 'dismissed', decided_at = now() WHERE subscription_id = $1",
+        ),
+        (
+            3,
+            "INSERT INTO antishare_skips (client_id) SELECT client_id FROM subscriptions WHERE id = $1",
+        ),
+        (
+            4,
+            "UPDATE subscriptions SET status = 'disabled' WHERE id = $1",
+        ),
+    ] {
+        suspicion(store, people[n].1, 95, now - hour).await;
+        let mut conn = store.conn().await.unwrap();
+        sqlx::query(sub)
+            .bind(people[n].1)
+            .execute(conn.conn())
+            .await
+            .unwrap();
+    }
+    suspicion(store, people[5].1, 99, now - hour * 25).await;
+    assert_eq!(
+        scan(&ctx).await.unwrap().fired,
+        0,
+        "без модуля «Анти-шаринг» правило молчит"
+    );
+    antishare(store, true).await;
+    assert_eq!(scan(&ctx).await.unwrap().fired, 1);
+    assert_eq!(scan(&ctx).await.unwrap().fired, 0);
+    let fired: Vec<i64> = {
+        let mut conn = store.conn().await.unwrap();
+        sqlx::query_scalar("SELECT client_id FROM automation_fires ORDER BY id")
+            .fetch_all(conn.conn())
+            .await
+            .unwrap()
+    };
+    assert_eq!(fired, [people[0].0.0]);
+    core.at(now + hour * 20);
+    suspicion(store, people[0].1, 90, now + hour * 19).await;
+    assert_eq!(
+        scan(&ctx).await.unwrap().fired,
+        0,
+        "то же нарушение второй раз не считается"
+    );
+    core.at(now + hour * 30);
+    suspicion(store, people[0].1, 90, now + hour * 29).await;
+    assert_eq!(scan(&ctx).await.unwrap().fired, 1);
+    assert_eq!(scan(&ctx).await.unwrap().fired, 0);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn шаги_правила_о_шаринге_не_идут_после_отметки_не_нарушение() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let store = &db.store;
+    let now = db_now(store).await;
+    let core = Core::new(now);
+    let ctx = context(store, &core);
+    switch_module(store, true, serde_json::json!({})).await;
+    antishare(store, true).await;
+    let mut people = Vec::new();
+    for _ in 0..2 {
+        let who = client(store).await;
+        let sub = subscription(store, who, now + chrono::Duration::days(30)).await;
+        suspicion(store, sub, 85, now).await;
+        people.push((who, sub));
+    }
+    sharing_rule(store, vec![step(0, notify()), step(1, Action::Disable)]).await;
+    assert_eq!(scan(&ctx).await.unwrap().fired, 2);
+    assert_eq!(tick(&ctx).await.unwrap().done, 2);
+    {
+        let mut conn = store.conn().await.unwrap();
+        sqlx::query(
+            "UPDATE antishare_cases SET decision = 'dismissed', decided_at = now() \
+             WHERE subscription_id = $1",
+        )
+        .bind(people[0].1)
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    }
+    core.at(now + chrono::Duration::hours(2));
+    let report = tick(&ctx).await.unwrap();
+    assert_eq!((report.canceled, report.done), (1, 1));
+    assert_eq!(core.restricts(), [(people[1].1, "disable")]);
+    assert_eq!(
+        count(
+            store,
+            "SELECT count(*) FROM automation_steps WHERE note = 'подозрение на шаринг снято'"
+        )
+        .await,
+        1
+    );
+    db.cleanup().await;
+}
+
+#[test]
+fn правило_о_шаринге_проверяет_порог() {
+    for (score, ok) in [(19, false), (20, true), (95, true), (96, false)] {
+        let input = RuleInput {
+            trigger: Trigger::Sharing { score },
+            ..expiring(vec![step(0, notify())])
+        };
+        assert_eq!(validate(&input).is_ok(), ok, "{score}");
+    }
+    assert_eq!(
+        Trigger::Sharing { score: 80 }.describe(),
+        "Подозрение на шаринг: балл 80 и выше"
+    );
+    let read: Trigger =
+        serde_json::from_value(serde_json::json!({"kind": "sharing", "score": 75})).unwrap();
+    assert_eq!(read, Trigger::Sharing { score: 75 });
+}

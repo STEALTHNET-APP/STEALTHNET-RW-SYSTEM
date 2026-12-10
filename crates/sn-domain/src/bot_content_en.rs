@@ -799,6 +799,15 @@ pub fn default(key: &str) -> Option<&'static str> {
             "Torrents were downloaded over your VPN, so access is off until {until}. It comes back on its own."
         }
         "notify.torrent_lifted" => "Access is back. Please don't download torrents over the VPN.",
+        "notify.sharing_warning" => {
+            "It looks like someone else is using your subscription. Please don't share your link, or access may be turned off for a while. If this is a mistake, contact support."
+        }
+        "notify.sharing_suspended" => {
+            "It looks like someone else is using your subscription, so access is off until {until}. It comes back on its own. If this is a mistake, contact support."
+        }
+        "notify.sharing_resumed" => {
+            "Access is back. Please don't share your subscription link with others."
+        }
         "notify.btn.subscription" => "Subscription",
         "notify.btn.balance" => "Balance",
         "notify.btn.extend" => "Renew",

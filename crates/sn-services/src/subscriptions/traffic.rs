@@ -22,6 +22,8 @@ pub mod actions {
     pub const TORRENTS_ON: &str = "subscription.torrents_on";
     pub const DEVICE_OFF: &str = "subscription.device_off";
     pub const DEVICE_ON: &str = "subscription.device_on";
+    pub const SHARING_OFF: &str = "subscription.sharing_off";
+    pub const SHARING_ON: &str = "subscription.sharing_on";
 }
 
 fn squads_of(user: &RemnaUser) -> Vec<Uuid> {
@@ -234,6 +236,7 @@ impl SubscriptionOps<'_> {
         let action = match cause {
             SuspendCause::Torrents => actions::TORRENTS_OFF,
             SuspendCause::Device => actions::DEVICE_OFF,
+            SuspendCause::Sharing => actions::SHARING_OFF,
         };
         self.traffic_audit(id, &user, action, json!({})).await?;
         Ok(Suspended::Applied)
@@ -274,6 +277,7 @@ impl SubscriptionOps<'_> {
         let action = match cause {
             SuspendCause::Torrents => actions::TORRENTS_ON,
             SuspendCause::Device => actions::DEVICE_ON,
+            SuspendCause::Sharing => actions::SHARING_ON,
         };
         self.traffic_audit(id, &user, action, json!({})).await?;
         Ok(Lifted::Restored)

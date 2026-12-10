@@ -1,6 +1,7 @@
 use super::Settings;
 use super::judge::{self, Details, Found, Kind, Moment, Place, Presence, Watch};
 use super::store::{self, Refresh, SeenNow, SharedDevice, Subscriber};
+use super::{measure_store, measures};
 use crate::catalog::limits;
 use crate::context::{LiveIps, ModuleContext, RemnaDevice};
 use crate::error::ModuleError;
@@ -465,6 +466,9 @@ pub async fn round(ctx: &ModuleContext, memory: &Memory) -> Result<bool, ModuleE
     )
     .await?;
     tx.commit().await?;
+    if let Err(err) = measures::apply(ctx, &settings, now).await {
+        tracing::warn!(error = %err, "анти-шаринг: меры не применены");
+    }
     Ok(true)
 }
 
@@ -721,6 +725,7 @@ pub async fn prune(ctx: &ModuleContext) -> Result<(), ModuleError> {
     }
     let mut tx = ctx.store.begin().await?;
     store::prune(&mut tx, now, settings.keep).await?;
+    measure_store::prune(&mut tx, now).await?;
     if ctx.core.module_enabled(ModuleId::Antishare) {
         let ids = store::all_cases(&mut tx).await?;
         let refresh = refresh(&mut tx, &settings, now).await?;

@@ -11,6 +11,75 @@
   line-height: 1.45;
 }
 
+.as-halt {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.as-halt-top {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.as-halt b {
+  font-weight: 700;
+}
+
+.as-halt.phone {
+  padding: 14px 16px;
+  line-height: 1.45;
+}
+
+.as-halt.phone .as-halt-top {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.as-halt .np-ask {
+  margin: 0;
+}
+
+.as-mform {
+  padding-top: 2px;
+}
+
+.as-mscore {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 420px);
+  align-items: center;
+  gap: 8px 28px;
+}
+
+.as-mscore b {
+  font-weight: 700;
+}
+
+.as-mscore p {
+  margin: 2px 0 0;
+  color: var(--ink-2);
+  line-height: 1.45;
+}
+
+.as-mform .pt-set-fields {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 230px));
+  align-items: end;
+}
+
+.pt-phone .as-mform .pt-set-fields {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.as-mform .pt-set-ask {
+  margin: 0;
+}
+
+.as-merr {
+  margin: 0;
+}
+
 .as-row {
   position: relative;
   grid-template-columns: minmax(200px, 1.15fr) minmax(300px, 2fr) minmax(190px, 1.1fr) minmax(180px, 1.05fr) 92px;
@@ -581,6 +650,14 @@ li + li > .as-pitem {
   line-height: 1.4;
 }
 
+.as-pnote.as-pheld {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 16px;
+  line-height: 1.45;
+}
+
 .as-pnote > span:first-child {
   flex: 1 1 auto;
   min-width: 0;
@@ -744,7 +821,8 @@ li + li > .as-pitem {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .as-limit {
+  .as-limit,
+  .as-mscore {
     grid-template-columns: minmax(0, 1fr);
   }
 }

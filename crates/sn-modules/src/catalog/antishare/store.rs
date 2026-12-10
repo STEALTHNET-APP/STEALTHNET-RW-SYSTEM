@@ -1,4 +1,5 @@
 use super::judge::{self, Assessment, Details, Episode, Found, Kind, Mark, Reason, Watch};
+use super::measures::Step;
 use chrono::{DateTime, Duration, FixedOffset, Utc};
 use serde::Serialize;
 use sn_domain::ids::{AdminId, ClientId};
@@ -180,7 +181,7 @@ pub async fn quiet(db: &mut impl Db, now: DateTime<Utc>) -> StoreResult<HashSet<
 pub async fn suspects(db: &mut impl Db) -> StoreResult<HashSet<i64>> {
     Ok(sqlx::query_scalar(
         "SELECT subscription_id FROM antishare_cases \
-         WHERE score >= $1 AND (decision IS NULL OR decision = 'warned')",
+         WHERE score >= $1 AND (decision IS NULL OR decision IN ('warned', 'measured'))",
     )
     .bind(judge::SUSPECT)
     .fetch_all(db.conn())
@@ -437,6 +438,7 @@ pub enum Decision {
     Warned,
     Dismissed,
     Skipped,
+    Measured,
 }
 
 impl Decision {
@@ -445,13 +447,19 @@ impl Decision {
             Decision::Warned => "warned",
             Decision::Dismissed => "dismissed",
             Decision::Skipped => "skipped",
+            Decision::Measured => "measured",
         }
     }
 
     fn parse(raw: &str) -> Option<Decision> {
-        [Decision::Warned, Decision::Dismissed, Decision::Skipped]
-            .into_iter()
-            .find(|d| d.as_str() == raw)
+        [
+            Decision::Warned,
+            Decision::Dismissed,
+            Decision::Skipped,
+            Decision::Measured,
+        ]
+        .into_iter()
+        .find(|d| d.as_str() == raw)
     }
 }
 
@@ -516,7 +524,7 @@ impl Refresh {
         let decision = case.decision.as_deref().and_then(Decision::parse);
         let again = match decision {
             None | Some(Decision::Skipped) => false,
-            Some(Decision::Warned | Decision::Dismissed) => {
+            Some(Decision::Warned | Decision::Dismissed | Decision::Measured) => {
                 found.score >= judge::SUSPECT
                     && case.quiet_until.is_none_or(|until| {
                         until <= self.now && found.last_at.is_some_and(|at| at > until)
@@ -644,6 +652,8 @@ pub struct Notice {
     pub client_id: i64,
     pub score: i32,
     pub reason: Option<String>,
+    pub measure: Option<Step>,
+    pub until: Option<DateTime<Utc>>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -654,6 +664,8 @@ struct NoticeRow {
     reasons: Json<Vec<Reason>>,
     decision: Option<String>,
     notice_at: DateTime<Utc>,
+    step: Option<String>,
+    due_at: Option<DateTime<Utc>>,
 }
 
 pub async fn take_notices(
@@ -663,8 +675,11 @@ pub async fn take_notices(
     now: DateTime<Utc>,
 ) -> StoreResult<Vec<Notice>> {
     let rows: Vec<NoticeRow> = sqlx::query_as(
-        "SELECT c.subscription_id, s.client_id, c.score, c.reasons, c.decision, c.notice_at \
+        "SELECT c.subscription_id, s.client_id, c.score, c.reasons, c.decision, c.notice_at, m.step, m.due_at \
          FROM antishare_cases c JOIN subscriptions s ON s.id = c.subscription_id \
+         LEFT JOIN LATERAL (SELECT x.step, x.due_at FROM antishare_measures x \
+             WHERE x.subscription_id = c.subscription_id AND x.done_at >= c.notice_at \
+             ORDER BY x.id DESC LIMIT 1) m ON true \
          WHERE c.notice_at IS NOT NULL ORDER BY c.score DESC, c.subscription_id \
          LIMIT 500 FOR UPDATE OF c SKIP LOCKED",
     )
@@ -684,12 +699,19 @@ pub async fn take_notices(
     let fresh = now - Duration::hours(24);
     Ok(rows
         .into_iter()
-        .filter(|r| r.decision.is_none() && r.score >= threshold && r.notice_at >= fresh)
+        .filter(|r| {
+            let decision = r.decision.as_deref().and_then(Decision::parse);
+            matches!(decision, None | Some(Decision::Measured))
+                && r.score >= threshold
+                && r.notice_at >= fresh
+        })
         .map(|r| Notice {
             subscription_id: r.subscription_id,
             client_id: r.client_id,
             score: r.score,
             reason: judge::headline(&r.reasons.0).map(|reason| reason.text.clone()),
+            measure: r.step.as_deref().and_then(Step::parse),
+            until: r.due_at,
         })
         .collect())
 }
@@ -857,6 +879,30 @@ pub async fn cases_of(db: &mut impl Db, client: i64) -> StoreResult<Vec<i64>> {
     .bind(client)
     .fetch_all(db.conn())
     .await?)
+}
+
+pub async fn settle(
+    db: &mut impl Db,
+    subscription: i64,
+    step: Step,
+    quiet_until: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> StoreResult<()> {
+    sqlx::query(
+        "UPDATE antishare_cases SET decision = 'measured', decided_at = $3, decided_by = NULL, \
+             quiet_until = $4, current_since = NULL, \
+             warned_at = CASE WHEN $2 = 'warn' THEN $3 ELSE warned_at END, \
+             dropped_at = CASE WHEN $2 = 'drop' THEN $3 ELSE dropped_at END, \
+             notice_at = COALESCE(notice_at, $3) \
+         WHERE subscription_id = $1 AND (decision IS NULL OR decision = 'measured')",
+    )
+    .bind(subscription)
+    .bind(step.as_str())
+    .bind(now)
+    .bind(quiet_until)
+    .execute(db.conn())
+    .await?;
+    Ok(())
 }
 
 pub async fn decide(
@@ -1107,12 +1153,13 @@ pub struct Forecasts {
     pub month: Vec<Forecast>,
 }
 
-pub async fn forecasts(
-    db: &mut impl Db,
-    now: DateTime<Utc>,
-    offset: FixedOffset,
-    range: (i32, i32),
-) -> StoreResult<Forecasts> {
+struct Recorded {
+    client: i64,
+    paying: bool,
+    episodes: Vec<Episode>,
+}
+
+async fn recorded(db: &mut impl Db, now: DateTime<Utc>) -> StoreResult<Vec<Recorded>> {
     let rows: Vec<ForecastRow> = sqlx::query_as(&format!(
         "SELECT {EPISODE_COLUMNS}, s.client_id, \
              (s.kind <> 'trial' AND COALESCE({status}, '') IN ('active', 'limited')) AS paying \
@@ -1127,11 +1174,15 @@ pub async fn forecasts(
     .bind(now - Duration::days(EPISODE_DAYS))
     .fetch_all(db.conn())
     .await?;
-    let mut grouped: BTreeMap<i64, (i64, bool, Vec<Episode>)> = BTreeMap::new();
+    let mut grouped: BTreeMap<i64, Recorded> = BTreeMap::new();
     for row in rows {
         let entry = grouped
             .entry(row.subscription_id)
-            .or_insert_with(|| (row.client_id, row.paying, Vec::new()));
+            .or_insert_with(|| Recorded {
+                client: row.client_id,
+                paying: row.paying,
+                episodes: Vec::new(),
+            });
         if let Some((_, _, episode)) = (EpisodeRow {
             id: row.id,
             subscription_id: row.subscription_id,
@@ -1142,38 +1193,69 @@ pub async fn forecasts(
         })
         .read()
         {
-            entry.2.push(episode);
+            entry.episodes.push(episode);
         }
     }
-    let within = |days: i64| -> Vec<Forecast> {
+    Ok(grouped.into_values().collect())
+}
+
+fn forecast(
+    recorded: &[Recorded],
+    range: (i32, i32),
+    score: impl Fn(&[Episode]) -> i32,
+) -> Vec<Forecast> {
+    let mut clients: HashMap<i64, (i32, bool)> = HashMap::new();
+    for record in recorded {
+        let entry = clients.entry(record.client).or_insert((0, false));
+        entry.0 = entry.0.max(score(&record.episodes));
+        entry.1 |= record.paying;
+    }
+    (range.0..=range.1)
+        .step_by(THRESHOLD_STEP as usize)
+        .map(|threshold| {
+            let shown: Vec<bool> = clients
+                .values()
+                .filter(|(score, _)| *score >= threshold)
+                .map(|(_, paying)| *paying)
+                .collect();
+            Forecast {
+                threshold,
+                clients: u32::try_from(shown.len()).unwrap_or(u32::MAX),
+                paying: u32::try_from(shown.iter().filter(|p| **p).count()).unwrap_or(u32::MAX),
+            }
+        })
+        .collect()
+}
+
+pub async fn forecasts(
+    db: &mut impl Db,
+    now: DateTime<Utc>,
+    offset: FixedOffset,
+    range: (i32, i32),
+) -> StoreResult<Forecasts> {
+    let recorded = recorded(db, now).await?;
+    let within = |days: i64| {
         let from = now - Duration::days(days);
-        let mut clients: HashMap<i64, (i32, bool)> = HashMap::new();
-        for (client, paying, list) in grouped.values() {
-            let score = judge::best_score(list, from, now, offset);
-            let entry = clients.entry(*client).or_insert((0, false));
-            entry.0 = entry.0.max(score);
-            entry.1 |= *paying;
-        }
-        (range.0..=range.1)
-            .step_by(THRESHOLD_STEP as usize)
-            .map(|threshold| {
-                let shown: Vec<bool> = clients
-                    .values()
-                    .filter(|(score, _)| *score >= threshold)
-                    .map(|(_, paying)| *paying)
-                    .collect();
-                Forecast {
-                    threshold,
-                    clients: u32::try_from(shown.len()).unwrap_or(u32::MAX),
-                    paying: u32::try_from(shown.iter().filter(|p| **p).count()).unwrap_or(u32::MAX),
-                }
-            })
-            .collect()
+        forecast(&recorded, range, |list| {
+            judge::best_score(list, from, now, offset)
+        })
     };
     Ok(Forecasts {
         week: within(7),
         month: within(EPISODE_DAYS),
     })
+}
+
+pub async fn measure_forecast(
+    db: &mut impl Db,
+    now: DateTime<Utc>,
+    offset: FixedOffset,
+    range: (i32, i32),
+) -> StoreResult<Vec<Forecast>> {
+    let from = now - Duration::days(EPISODE_DAYS);
+    Ok(forecast(&recorded(db, now).await?, range, |list| {
+        judge::best_score_when(list, Episode::strong, from, now, offset)
+    }))
 }
 
 pub async fn prune(db: &mut impl Db, now: DateTime<Utc>, keep: Duration) -> StoreResult<()> {

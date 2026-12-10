@@ -1,7 +1,11 @@
+#[path = "measures_tests.rs"]
+mod measures_tests;
+
 use super::*;
 use crate::catalog::testing::client;
 use crate::context::{
-    BalanceChange, CoreApi, LiveIp, LiveIps, ModuleContext, Notification, RemnaDevice, RemnaDevices,
+    BalanceChange, CoreApi, Lifted, LiveIp, LiveIps, ModuleContext, Notification, RemnaDevice,
+    RemnaDevices, SuspendCause, Suspended,
 };
 use crate::ip_networks::{IpBookState, IpNetwork, NetworkKind};
 use crate::registry::ModuleRegistry;
@@ -14,7 +18,8 @@ use sn_domain::ids::{AdminId, ClientId, SubscriptionId};
 use sn_domain::jobs::JobPayload;
 use sn_domain::money::{Currency, Money};
 use sn_store::testing::{TestDb, test_store};
-use sn_store::{Db, Store};
+use sn_store::{Db, Store, Tx};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
@@ -28,6 +33,9 @@ struct Asked {
     book: usize,
     messages: Vec<(i64, String)>,
     dropped: Vec<i64>,
+    notices: Vec<(i64, String, Value)>,
+    suspended: Vec<i64>,
+    resumed: Vec<i64>,
 }
 
 struct Core {
@@ -39,6 +47,9 @@ struct Core {
     devices: Mutex<Result<Vec<RemnaDevice>, String>>,
     book: AtomicBool,
     mute: AtomicBool,
+    paused: AtomicBool,
+    off: Mutex<HashSet<i64>>,
+    meanwhile: Mutex<Option<(Store, String)>>,
     asked: Mutex<Asked>,
 }
 
@@ -175,13 +186,72 @@ impl CoreApi for Core {
     async fn drop_connections(
         &self,
         subscription_id: SubscriptionId,
-        _admin: AdminId,
+        _admin: Option<AdminId>,
     ) -> Result<(), ModuleError> {
         if self.mute.load(Ordering::SeqCst) {
             return Err(ModuleError::Core("Remnawave недоступна".into()));
         }
         self.asked.lock().unwrap().dropped.push(subscription_id.0);
         Ok(())
+    }
+
+    async fn notify_in(
+        &self,
+        _tx: &mut Tx,
+        client_id: ClientId,
+        notification: Notification,
+    ) -> Result<(), ModuleError> {
+        self.asked.lock().unwrap().notices.push((
+            client_id.0,
+            notification.template,
+            notification.params,
+        ));
+        Ok(())
+    }
+
+    fn paused(&self) -> bool {
+        self.paused.load(Ordering::SeqCst)
+    }
+
+    async fn suspend_subscription(
+        &self,
+        subscription_id: SubscriptionId,
+        cause: SuspendCause,
+    ) -> Result<Suspended, ModuleError> {
+        assert_eq!(cause, SuspendCause::Sharing);
+        self.asked.lock().unwrap().suspended.push(subscription_id.0);
+        let meanwhile = self.meanwhile.lock().unwrap().take();
+        if let Some((store, sql)) = meanwhile {
+            let mut conn = store.conn().await?;
+            sqlx::query(&sql)
+                .execute(conn.conn())
+                .await
+                .map_err(sn_store::StoreError::from)?;
+        }
+        if self.mute.load(Ordering::SeqCst) {
+            return Err(ModuleError::Core("Remnawave недоступна".into()));
+        }
+        Ok(if self.off.lock().unwrap().insert(subscription_id.0) {
+            Suspended::Applied
+        } else {
+            Suspended::AlreadyOff
+        })
+    }
+
+    async fn resume_subscription(
+        &self,
+        subscription_id: SubscriptionId,
+        cause: SuspendCause,
+    ) -> Result<Lifted, ModuleError> {
+        assert_eq!(cause, SuspendCause::Sharing);
+        if self.mute.load(Ordering::SeqCst) {
+            return Err(ModuleError::Core("Remnawave недоступна".into()));
+        }
+        if !self.off.lock().unwrap().remove(&subscription_id.0) {
+            return Ok(Lifted::Changed("подписку уже включили".into()));
+        }
+        self.asked.lock().unwrap().resumed.push(subscription_id.0);
+        Ok(Lifted::Restored)
     }
 }
 
@@ -226,6 +296,10 @@ async fn panel() -> Option<Panel> {
             .await
             .unwrap()
             .id;
+        conn.modules()
+            .set_enabled(ModuleId::Antishare.as_str(), true, None)
+            .await
+            .unwrap();
         (now, admin)
     };
     let core = Arc::new(Core {
@@ -237,6 +311,9 @@ async fn panel() -> Option<Panel> {
         devices: Mutex::new(Ok(Vec::new())),
         book: AtomicBool::new(true),
         mute: AtomicBool::new(false),
+        paused: AtomicBool::new(false),
+        off: Mutex::new(HashSet::new()),
+        meanwhile: Mutex::new(None),
         asked: Mutex::new(Asked::default()),
     });
     let ctx = ModuleContext {
@@ -452,7 +529,7 @@ fn модуль_выключен_по_умолчанию() {
             .iter()
             .map(|t| t.name)
             .collect::<Vec<_>>(),
-        [PRUNE_TASK]
+        [PRUNE_TASK, LIFT_TASK]
     );
 }
 
@@ -523,7 +600,20 @@ async fn выключенный_модуль_никого_не_спрашива�
     let person = panel.paid(1).await;
     panel.core.enabled.store(false, Ordering::SeqCst);
     panel.online(&[(person, THREE_HOMES)]);
-    for task in [ROUND_TASK, DEVICES_TASK, NETWORKS_TASK, PRUNE_TASK] {
+    {
+        let mut conn = panel.db.store.conn().await.unwrap();
+        sqlx::query("DELETE FROM module_states")
+            .execute(conn.conn())
+            .await
+            .unwrap();
+    }
+    for task in [
+        ROUND_TASK,
+        DEVICES_TASK,
+        NETWORKS_TASK,
+        PRUNE_TASK,
+        LIFT_TASK,
+    ] {
         panel.task(task).await;
     }
     {
@@ -532,6 +622,7 @@ async fn выключенный_модуль_никого_не_спрашива�
             (asked.live, asked.own, asked.devices, asked.book),
             (0, 0, 0, 0)
         );
+        assert!(asked.suspended.is_empty() && asked.resumed.is_empty());
     }
     for table in [
         "client_ips",
@@ -541,6 +632,8 @@ async fn выключенный_модуль_никого_не_спрашива�
         "antishare_episodes",
         "antishare_cases",
         "antishare_devices",
+        "antishare_measures",
+        "settings",
         "audit_log",
         "jobs",
     ] {
@@ -555,6 +648,7 @@ async fn выключенный_модуль_никого_не_спрашива�
         "/cases",
         "/preview",
         "/skips",
+        "/measures",
         "/clients/1",
         "/cases/1",
     ] {
@@ -628,7 +722,10 @@ async fn нарушение_попадает_в_список_после_трёх
     let shown = panel.get(&format!("/clients/{}", person.client)).await;
     assert_eq!(shown["cases"][0]["score"], 65);
     let quiet = panel.get(&format!("/clients/{}", calm.client)).await;
-    assert_eq!(quiet, json!({ "skipped": false, "cases": [] }));
+    assert_eq!(
+        quiet,
+        json!({ "skipped": false, "cases": [], "suspended": [] })
+    );
     panel.rounds(1, &[(person, &["192.0.2.10"])]).await;
     panel.later(15);
     panel.online(&[]);
@@ -1106,7 +1203,10 @@ async fn клиента_можно_больше_не_проверять() {
     assert_eq!(skips[0]["client_id"], person.client.0);
     assert_eq!(panel.get("/summary").await["skipped"], 1);
     let shown = panel.get(&format!("/clients/{}", person.client)).await;
-    assert_eq!(shown, json!({ "skipped": true, "cases": [] }));
+    assert_eq!(
+        shown,
+        json!({ "skipped": true, "cases": [], "suspended": [] })
+    );
     panel.rounds(6, &[(person, THREE_HOMES)]).await;
     assert!(panel.listed().await.is_empty());
     let (status, _) = panel
@@ -1137,8 +1237,16 @@ async fn поддержке_и_ключам_api_раздел_не_отвечае
         format!("/cases/{}", person.id),
         format!("/clients/{}", person.client),
         "/skips".into(),
+        "/measures".into(),
     ];
+    let measures = json!({
+        "score": 80, "warn": true, "drop": true, "suspend": true, "hours": 24,
+        "pause_hours": 24, "spare_paying": false, "hourly": 20, "confirmed": true,
+    });
     let writes = [
+        ("PUT", "/measures".into(), measures.clone()),
+        ("POST", "/measures/resume".into(), json!({})),
+        ("POST", "/measures/1/lift".into(), json!({})),
         (
             "POST",
             format!("/cases/{}/warn", person.id),
@@ -1188,6 +1296,23 @@ async fn поддержке_и_ключам_api_раздел_не_отвечае
         let (status, _) = panel.ask_as(watcher.clone(), "GET", uri, None).await;
         assert_eq!(status, StatusCode::OK, "{uri}");
     }
+    for (who, expected) in [
+        (&support, StatusCode::FORBIDDEN),
+        (&viewer, StatusCode::FORBIDDEN),
+        (&key, StatusCode::FORBIDDEN),
+        (&modules_only, StatusCode::FORBIDDEN),
+        (&watcher, StatusCode::OK),
+    ] {
+        let (status, _) = panel
+            .ask_as(
+                who.clone(),
+                "POST",
+                "/measures/preview",
+                Some(measures.clone()),
+            )
+            .await;
+        assert_eq!(status, expected, "{:?}", who.role);
+    }
     for who in [&support, &key, &modules_only, &watcher, &viewer] {
         for (method, uri, body) in &writes {
             let (status, _) = panel
@@ -1200,6 +1325,7 @@ async fn поддержке_и_ключам_api_раздел_не_отвечае
         let asked = panel.core.asked.lock().unwrap();
         assert!(asked.messages.is_empty() && asked.dropped.is_empty());
     }
+    assert_eq!(panel.get("/measures").await["warn"], false);
     assert_eq!(panel.listed().await.len(), 1);
     panel.done().await;
 }
@@ -1276,6 +1402,8 @@ async fn уведомление_готовится_один_раз_и_тольк
             client_id: person.client.0,
             score: 65,
             reason: Some("3 сети одновременно, а устройство в тарифе одно".into()),
+            measure: None,
+            until: None,
         }]
     );
     assert!(take(true).await.is_empty());
@@ -1392,6 +1520,14 @@ async fn вместе_с_клиентом_удаляется_всё_про_не�
             .execute(conn.conn())
             .await
             .unwrap();
+        sqlx::query(
+            "INSERT INTO antishare_measures (step, subscription_id, score, created_at) \
+             VALUES ('warn', $1, 85, now())",
+        )
+        .bind(person.id)
+        .execute(conn.conn())
+        .await
+        .unwrap();
         assert!(panel.listed().await.is_empty());
         conn.clients().purge(&[person.client]).await.unwrap();
     }
@@ -1402,6 +1538,7 @@ async fn вместе_с_клиентом_удаляется_всё_про_не�
         "antishare_episodes",
         "antishare_watch",
         "antishare_devices",
+        "antishare_measures",
     ] {
         let sql = format!(
             "SELECT count(*) FROM {table} WHERE subscription_id = {}",

@@ -157,6 +157,7 @@ pub enum Lifted {
 pub enum SuspendCause {
     Torrents,
     Device,
+    Sharing,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -793,7 +794,7 @@ pub trait CoreApi: Send + Sync {
     async fn drop_connections(
         &self,
         _subscription_id: SubscriptionId,
-        _admin: AdminId,
+        _admin: Option<AdminId>,
     ) -> Result<(), ModuleError> {
         Err(ModuleError::NotImplemented(
             "ядро не умеет сбрасывать подключения",

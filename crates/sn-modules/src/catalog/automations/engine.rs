@@ -624,7 +624,7 @@ pub async fn dry_run(
             .await?,
             if matches!(
                 input.trigger,
-                Trigger::Traffic { .. } | Trigger::Torrents { .. }
+                Trigger::Traffic { .. } | Trigger::Torrents { .. } | Trigger::Sharing { .. }
             ) {
                 "подписки, которые сейчас выше порога"
             } else {
@@ -789,7 +789,7 @@ fn still_triggered(trigger: Trigger, loaded: &Loaded, facts: &Facts, now: DateTi
                     .is_some_and(|p| p >= i64::from(percent))
         }
         Trigger::StatusChanged { status } => facts.status.as_deref() == Some(status.as_str()),
-        Trigger::Torrents { .. } => loaded.live_subscription,
+        Trigger::Torrents { .. } | Trigger::Sharing { .. } => loaded.live_subscription,
         _ => true,
     }
 }
@@ -917,6 +917,10 @@ async fn run_step(
             && store::wrote_after(&mut conn, step.client_id, step.fired_at).await?
         {
             Some("клиент написал в поддержку")
+        } else if matches!(rule.input.trigger, Trigger::Sharing { .. })
+            && store::sharing_cleared(&mut conn, step.client_id, step.subscription_id).await?
+        {
+            Some("подозрение на шаринг снято")
         } else if step.due_at > step.fired_at
             && !store::chain_acted(&mut conn, step.fire_id, step.position).await?
         {
