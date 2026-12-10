@@ -1,8 +1,8 @@
 use super::facts::crypto_cond;
 use super::labels;
 use super::metric::{
-    BRow, Breakdown, Column, Detail, Group, ListRef, Metric, Point, Row, Unit, num, pct_text,
-    ratio, share,
+    BRow, BTotal, Breakdown, Column, Detail, Group, ListRef, Metric, Point, Row, Unit, num,
+    pct_text, ratio, share,
 };
 use super::query::{Arg, PAYMENT_DIMS, SUBSCRIPTION_DIMS, Sql, local_day, rows};
 use super::tab::{Ctx, Series, Window, both, prev_points, prev_total};
@@ -170,27 +170,24 @@ fn breakdowns(
         .iter()
         .map(|(set, key, title, slice)| {
             let prev = before.map(|b| cuts(c, b, *set));
-            Breakdown {
-                key,
-                title,
-                rows: cuts(c, now, *set)
-                    .into_iter()
-                    .map(|cut| BRow {
-                        prev: prev
-                            .as_ref()
-                            .map(|p| p.iter().find(|x| x.key == cut.key).map_or(0.0, |x| x.value)),
-                        list: Some(
-                            ListRef::payments(set_name)
-                                .slice(format!("{slice}:{}", cut.key))
-                                .dates(c.range.dates.from, c.range.dates.to),
-                        ),
-                        key: cut.key,
-                        label: cut.label,
-                        value: cut.value,
-                        count: Some(cut.count),
-                    })
-                    .collect(),
-            }
+            let rows: Vec<BRow> = cuts(c, now, *set)
+                .into_iter()
+                .map(|cut| BRow {
+                    prev: prev
+                        .as_ref()
+                        .map(|p| p.iter().find(|x| x.key == cut.key).map_or(0.0, |x| x.value)),
+                    list: Some(
+                        ListRef::payments(set_name)
+                            .slice(format!("{slice}:{}", cut.key))
+                            .dates(c.range.dates.from, c.range.dates.to),
+                    ),
+                    key: cut.key,
+                    label: cut.label,
+                    value: cut.value,
+                    count: Some(cut.count),
+                })
+                .collect();
+            Breakdown::new(key, title, rows).summed(prev.map(|p| p.iter().map(|x| x.value).sum()))
         })
         .collect()
 }
@@ -665,30 +662,32 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
     };
     let moves_metric = Metric::new("mrr_moves", "Движение MRR", Unit::Money, Some(moved))
         .note_opt(sub_note.clone())
-        .detail(Detail::Table {
-            columns: vec![
-                Column::new("MRR", Unit::Money),
-                Column::new("Клиентов", Unit::Count),
-            ],
-            rows: vec![
-                move_row("Новые", moves.new, 1.0, "mrr_new"),
-                move_row("Рост", moves.expansion, 1.0, "mrr_up"),
-                move_row("Снижение", moves.contraction, -1.0, "mrr_down"),
-                move_row("Ушли", moves.churn, -1.0, "mrr_churn"),
-                move_row("Вернулись", moves.returned, 1.0, "mrr_back"),
-                Row {
-                    label: "Итого".into(),
-                    sub: None,
-                    cells: vec![Some(moved), None],
-                    list: None,
-                    children: Vec::new(),
-                },
-            ],
-            note: Some(
+        .detail(
+            Detail::table(
+                vec![
+                    Column::new("MRR", Unit::Money),
+                    Column::new("Клиентов", Unit::Count),
+                ],
+                vec![
+                    move_row("Новые", moves.new, 1.0, "mrr_new"),
+                    move_row("Рост", moves.expansion, 1.0, "mrr_up"),
+                    move_row("Снижение", moves.contraction, -1.0, "mrr_down"),
+                    move_row("Ушли", moves.churn, -1.0, "mrr_churn"),
+                    move_row("Вернулись", moves.returned, 1.0, "mrr_back"),
+                    Row {
+                        label: "Итого".into(),
+                        sub: None,
+                        cells: vec![Some(moved), None],
+                        list: None,
+                        children: Vec::new(),
+                    },
+                ],
+            )
+            .footnote(Some(
                 "Сравнение месячной стоимости подписок каждого клиента в начале и в конце периода"
                     .into(),
-            ),
-        });
+            )),
+        );
     let check = Metric::new("check", "Средний чек", Unit::Money, ratio(gross, pays))
         .prev(
             prev.as_ref()
@@ -708,9 +707,9 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
             list: None,
         });
     let table2 = |a: &str, av: f64, au: Unit, b: &str, bv: f64, total: &str, tv: Option<f64>| {
-        Detail::Table {
-            columns: vec![Column::new("Значение", Unit::Money)],
-            rows: vec![
+        Detail::table(
+            vec![Column::new("Значение", Unit::Money)],
+            vec![
                 Row {
                     label: a.into(),
                     sub: None,
@@ -736,8 +735,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
                     children: Vec::new(),
                 },
             ],
-            note: None,
-        }
+        )
     };
     let arpu = Metric::new(
         "arpu",
@@ -843,10 +841,10 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
                 .as_ref()
                 .map(|p| p.points(0))
                 .unwrap_or_default(),
-            breakdowns: vec![Breakdown {
-                key: "kind",
-                title: "Куда",
-                rows: vec![
+            breakdowns: vec![Breakdown::new(
+                "kind",
+                "Куда",
+                vec![
                     BRow {
                         key: "accrued".into(),
                         label: "Начислено".into(),
@@ -872,7 +870,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
                         list: None,
                     },
                 ],
-            }],
+            )],
             list: None,
         });
     let refunds_sum = loss.refunds.total(0);
@@ -891,44 +889,51 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
                 .as_ref()
                 .map(|p| p.points(0))
                 .unwrap_or_default(),
-            breakdowns: vec![Breakdown {
-                key: "kind",
-                title: "Вид",
-                rows: vec![
-                    BRow {
-                        key: "balance".into(),
-                        label: "Возвраты на баланс".into(),
-                        value: loss.refunds.total(2),
-                        count: None,
-                        prev: None,
-                        list: None,
-                    },
-                    BRow {
-                        key: "provider".into(),
-                        label: "Возвраты в платёжку".into(),
-                        value: loss.refunds.total(3),
-                        count: None,
-                        prev: None,
-                        list: None,
-                    },
-                    BRow {
-                        key: "disputes".into(),
-                        label: "Споры и чарджбэки".into(),
-                        value: loss.disputes.1,
-                        count: Some(loss.disputes.0 as i64),
-                        prev: None,
-                        list: None,
-                    },
-                    BRow {
-                        key: "declined".into(),
-                        label: "Платёжка отказала в возврате".into(),
-                        value: 0.0,
-                        count: Some(loss.declined as i64),
-                        prev: None,
-                        list: None,
-                    },
-                ],
-            }],
+            breakdowns: vec![
+                Breakdown::new(
+                    "kind",
+                    "Вид",
+                    vec![
+                        BRow {
+                            key: "balance".into(),
+                            label: "Возвраты на баланс".into(),
+                            value: loss.refunds.total(2),
+                            count: None,
+                            prev: None,
+                            list: None,
+                        },
+                        BRow {
+                            key: "provider".into(),
+                            label: "Возвраты в платёжку".into(),
+                            value: loss.refunds.total(3),
+                            count: None,
+                            prev: None,
+                            list: None,
+                        },
+                        BRow {
+                            key: "disputes".into(),
+                            label: "Споры и чарджбэки".into(),
+                            value: loss.disputes.1,
+                            count: Some(loss.disputes.0 as i64),
+                            prev: None,
+                            list: None,
+                        },
+                        BRow {
+                            key: "declined".into(),
+                            label: "Платёжка отказала в возврате".into(),
+                            value: 0.0,
+                            count: Some(loss.declined as i64),
+                            prev: None,
+                            list: None,
+                        },
+                    ],
+                )
+                .total(BTotal {
+                    value: lost,
+                    count: None,
+                    prev: None,
+                }),
+            ],
             list: Some(ListRef::payments("refunds").dates(c.range.dates.from, c.range.dates.to)),
         });
     let stars = Metric::new(
@@ -979,16 +984,15 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
         extra.push(
             Metric::new("forecast", &format!("Прогноз на {month}"), Unit::Money, Some(fc.total()))
                 .note("оценка")
-                .detail(Detail::Table {
-                    columns: vec![Column::new("Сумма", Unit::Money)],
-                    rows: vec![
+                .detail(Detail::table(
+                    vec![Column::new("Сумма", Unit::Money)],
+                    vec![
                         Row { label: "Уже получено".into(), sub: None, cells: vec![Some(fc.received)], list: None, children: Vec::new() },
                         Row { label: "Ожидаем продлений".into(), sub: Some("подписки, которые закончатся до конца месяца, с поправкой на долю продлений за 3 месяца".into()), cells: vec![Some(fc.renewals)], list: None, children: Vec::new() },
                         Row { label: "Ожидаем других оплат".into(), sub: Some("новые продажи, пополнения и допы — по среднему за последние 4 недели".into()), cells: vec![Some(fc.other)], list: None, children: Vec::new() },
                         Row { label: "Прогноз".into(), sub: None, cells: vec![Some(fc.total())], list: None, children: Vec::new() },
                     ],
-                    note: None,
-                }),
+                )),
         );
     }
     Ok(vec![

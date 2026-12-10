@@ -1,5 +1,5 @@
 use super::labels;
-use super::metric::{BRow, Breakdown, Column, Detail, Group, Metric, Unit, num, points};
+use super::metric::{BRow, Breakdown, Column, Detail, Group, Metric, Row, Unit, num, points};
 use super::nodes::{self, Online, Outage, Peak, UNREACHABLE, row};
 use super::tab::Ctx;
 use crate::catalog::reach::store::{Block, blocks};
@@ -114,6 +114,8 @@ fn uptime_metric(
         })
         .collect();
     lines.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    let seconds: f64 = lines.iter().map(|l| num(l.2)).sum();
+    let times: f64 = lines.iter().map(|l| num(l.3)).sum();
     let note = if online.is_err() {
         UNREACHABLE.to_string()
     } else {
@@ -128,32 +130,48 @@ fn uptime_metric(
     .prev(prev.and_then(|w| average(roster, outages, w)))
     .note(note)
     .hint(FROM_EVENTS)
-    .detail(Detail::Table {
-        columns: vec![
-            Column::new("Аптайм", Unit::Percent),
-            Column::new("Не отвечала", Unit::Seconds),
-            Column::new("Раз", Unit::Count),
-        ],
-        rows: lines
-            .into_iter()
-            .map(|(name, up, seconds, times)| {
-                row(
-                    name,
-                    None,
-                    vec![
-                        Some(floor1(up)),
-                        (seconds > 0).then(|| num(seconds)),
-                        (times > 0).then(|| num(times)),
-                    ],
-                )
-            })
-            .collect(),
-        note: Some("Аптайм вкладки — среднее по нодам".into()),
-    })
+    .detail(
+        Detail::table(
+            vec![
+                Column::new("Аптайм", Unit::Percent),
+                Column::new("Не отвечала", Unit::Seconds),
+                Column::new("Раз", Unit::Count),
+            ],
+            lines
+                .into_iter()
+                .map(|(name, up, seconds, times)| {
+                    row(
+                        name,
+                        None,
+                        vec![
+                            Some(floor1(up)),
+                            (seconds > 0).then(|| num(seconds)),
+                            (times > 0).then(|| num(times)),
+                        ],
+                    )
+                })
+                .collect(),
+        )
+        .total(Row::total(vec![
+            None,
+            (seconds > 0.0).then_some(seconds),
+            (times > 0.0).then_some(times),
+        ]))
+        .footnote(Some("Аптайм вкладки — среднее по нодам".into())),
+    )
 }
 
 fn more_note(shown: usize, all: usize) -> Option<String> {
     (all > shown).then(|| format!("Показаны последние {shown} из {all}"))
+}
+
+fn period_total(inside: i64, whole: i64) -> Row {
+    let line = Row::total(vec![Some(num(inside))]);
+    if inside == whole {
+        line
+    } else {
+        line.caption("только время внутри периода")
+    }
 }
 
 fn outages_metric(c: &Ctx<'_>, outages: &[Outage], now: Window, prev: Option<Window>) -> Metric {
@@ -171,6 +189,10 @@ fn outages_metric(c: &Ctx<'_>, outages: &[Outage], now: Window, prev: Option<Win
             .map(|o| w.overlap(o.started_at, o.ended_at))
             .sum::<i64>()
     });
+    let whole: i64 = current
+        .iter()
+        .map(|o| lasted(o.started_at, o.ended_at, c.range.now))
+        .sum();
     let year = c.range.today.year();
     let rows = current
         .iter()
@@ -192,11 +214,11 @@ fn outages_metric(c: &Ctx<'_>, outages: &[Outage], now: Window, prev: Option<Win
         .prev(prev_total.map(num))
         .note(labels::count(current.len() as i64, "раз", "раза", "раз"))
         .hint(FROM_EVENTS)
-        .detail(Detail::Table {
-            columns: vec![Column::new("Длительность", Unit::Seconds)],
-            rows,
-            note: more_note(LIST_MAX, current.len()),
-        })
+        .detail(
+            Detail::table(vec![Column::new("Длительность", Unit::Seconds)], rows)
+                .total(period_total(total, whole))
+                .footnote(more_note(LIST_MAX, current.len())),
+        )
 }
 
 fn reach_metric(c: &Ctx<'_>, found: &[Block], enabled: bool, now: Window) -> Metric {
@@ -216,6 +238,10 @@ fn reach_metric(c: &Ctx<'_>, found: &[Block], enabled: bool, now: Window) -> Met
     let total: i64 = sorted
         .iter()
         .map(|b| now.overlap(b.started_at, b.ended_at))
+        .sum();
+    let whole: i64 = sorted
+        .iter()
+        .map(|b| lasted(b.started_at, b.ended_at, c.range.now))
         .sum();
     let year = c.range.today.year();
     let rows = sorted
@@ -242,13 +268,13 @@ fn reach_metric(c: &Ctx<'_>, found: &[Block], enabled: bool, now: Window) -> Met
     Metric::new("reach", title, Unit::Seconds, Some(num(total)))
         .note(note)
         .hint("Проверка через прокси в России, модуль «Проверка из РФ»")
-        .detail(Detail::Table {
-            columns: vec![Column::new("Длительность", Unit::Seconds)],
-            rows,
-            note: more_note(LIST_MAX, sorted.len()).or_else(|| {
-                (!enabled).then(|| "Модуль «Проверка из РФ» сейчас выключен".to_string())
-            }),
-        })
+        .detail(
+            Detail::table(vec![Column::new("Длительность", Unit::Seconds)], rows)
+                .total(period_total(total, whole))
+                .footnote(more_note(LIST_MAX, sorted.len()).or_else(|| {
+                    (!enabled).then(|| "Модуль «Проверка из РФ» сейчас выключен".to_string())
+                })),
+        )
 }
 
 struct Spread {
@@ -325,11 +351,13 @@ fn traffic_metric(
                 .as_ref()
                 .map(|(l, b)| points(l, &b.values))
                 .unwrap_or_default(),
-            breakdowns: vec![Breakdown {
-                key: "node",
-                title: "По нодам",
-                rows,
-            }],
+            breakdowns: vec![
+                Breakdown::new("node", "По нодам", rows).summed(
+                    before
+                        .as_ref()
+                        .map(|(_, b)| b.nodes.iter().map(|n| n.2).sum()),
+                ),
+            ],
             list: None,
         })
 }

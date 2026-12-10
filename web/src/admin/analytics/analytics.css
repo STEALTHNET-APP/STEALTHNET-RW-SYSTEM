@@ -126,6 +126,10 @@
   flex-direction: column;
 }
 
+.an-csv-menu[role='menu'] {
+  width: max-content;
+}
+
 .an-csv-menu button {
   height: 38px;
   padding: 0 12px;
@@ -1553,4 +1557,105 @@ a.dr-row {
 
 .ax-facts-line {
   color: var(--ink-2);
+}
+
+.ax-wide {
+  margin: 0 -10px;
+}
+
+.ax-lines {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.ax-lines th:first-child,
+.ax-lines td:first-child {
+  padding-left: 10px;
+}
+
+.ax-lines th:last-child,
+.ax-lines td:last-child {
+  padding-right: 10px;
+}
+
+.ax-table.ax-lines th {
+  height: 44px;
+  padding-bottom: 8px;
+  line-height: 1.25;
+  vertical-align: bottom;
+  white-space: normal;
+}
+
+.ax-table.ax-lines th:not(:first-child, :last-child),
+.ax-table.ax-lines td:not(:first-child, :last-child) {
+  padding-right: 7px;
+  padding-left: 7px;
+}
+
+.ax-lines th:first-child,
+.ax-lines td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+}
+
+.ax-lines .an-exp-pad.sub {
+  padding-left: 42px;
+}
+
+.ax-lines .ax-total td {
+  height: 58px;
+  border: 0 solid transparent;
+  border-width: 5px 0;
+  background: var(--surface-2);
+  background-clip: padding-box;
+  font-weight: 700;
+}
+
+.ax-lines .ax-total td:first-child {
+  border-radius: 10px 0 0 10px / 15px 0 0 15px;
+}
+
+.ax-lines .ax-total td:last-child {
+  border-radius: 0 10px 10px 0 / 0 15px 15px 0;
+}
+
+.hp-card.ax-total,
+.anp-row.ax-total {
+  background: var(--surface-2);
+}
+
+.anp-row.ax-total + .anp-row {
+  border-top: 0;
+}
+
+.ax-beside {
+  color: var(--ink-2);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.ax-menu-error {
+  max-width: 280px;
+  margin: 0;
+  padding: 6px 12px 8px;
+  color: var(--bad);
+  font-size: 13.5px;
+}
+
+@media (min-width: 1101px) and (max-width: 1500px) {
+  .ax-pane {
+    grid-template-columns: 336px minmax(0, 1fr);
+  }
+
+  .ax-table.ax-lines th {
+    font-size: 12px;
+  }
+
+  .ax-table.ax-lines th:not(:first-child, :last-child),
+  .ax-table.ax-lines td:not(:first-child, :last-child) {
+    padding-right: 5px;
+    padding-left: 5px;
+  }
 }

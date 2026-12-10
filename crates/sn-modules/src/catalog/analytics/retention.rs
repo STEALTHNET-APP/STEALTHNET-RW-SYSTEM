@@ -495,25 +495,28 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
             breakdowns: Vec::new(),
             list: Some(ListRef::clients("returned").dates(from, to)),
         });
-    let exp_table = |a: f64, m: f64, set: &str| Detail::Table {
-        columns: vec![Column::new("Подписок", Unit::Count)],
-        rows: vec![
-            Row {
-                label: "С автопродлением".into(),
-                sub: None,
-                cells: vec![Some(a)],
-                list: Some(ListRef::clients(set).slice("auto:on")),
-                children: Vec::new(),
-            },
-            Row {
-                label: "Без автопродления".into(),
-                sub: None,
-                cells: vec![Some(m)],
-                list: Some(ListRef::clients(set).slice("auto:off")),
-                children: Vec::new(),
-            },
-        ],
-        note: Some("Сумма — по последней оплате каждой подписки".into()),
+    let exp_table = |a: f64, m: f64, set: &str| {
+        Detail::table(
+            vec![Column::new("Подписок", Unit::Count)],
+            vec![
+                Row {
+                    label: "С автопродлением".into(),
+                    sub: None,
+                    cells: vec![Some(a)],
+                    list: Some(ListRef::clients(set).slice("auto:on")),
+                    children: Vec::new(),
+                },
+                Row {
+                    label: "Без автопродления".into(),
+                    sub: None,
+                    cells: vec![Some(m)],
+                    list: Some(ListRef::clients(set).slice("auto:off")),
+                    children: Vec::new(),
+                },
+            ],
+        )
+        .summed()
+        .footnote(Some("Сумма — по последней оплате каждой подписки".into()))
     };
     let exp7 = Metric::new(
         "expiring7",

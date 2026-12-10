@@ -3,6 +3,7 @@ import { groupDigits } from '../../lib/format';
 import { Icon } from '../../lib/icons';
 import type { Currency } from '../../lib/types';
 import { SeriesChart, ShareBar } from './charts';
+import { breakdownLines, tableLines } from './lines';
 import {
   change,
   compareText,
@@ -183,15 +184,15 @@ function BreakdownTable({ all, breakdown, setBy, metric, currency, onList, compa
       </div>
       {compact ? (
         <div className="hp-card hp-list">
-          {breakdown.rows.map((r) => {
-            const part = total > 0 ? (Math.max(0, r.value) / total) * 100 : 0;
+          {breakdownLines(breakdown).map(({ row: r, total: sum }) => {
+            const part = sum ? 100 : total > 0 ? (Math.max(0, r.value) / total) * 100 : 0;
             const body = (
               <span className="anp-row-main">
                 <span className="anp-row-top">
                   <span className="anp-row-name">{r.label}</span>
                   <span className="num anp-row-sum">{format(r.value, metric.unit, currency)}</span>
                 </span>
-                {total > 0 ? <ShareBar value={part} /> : null}
+                {total > 0 && !sum ? <ShareBar value={part} /> : null}
                 <span className="anp-row-sub">
                   {total > 0 ? `${format(part, 'percent', currency)}` : ''}
                   {r.count !== undefined ? ` · ${groupDigits(r.count)}` : ''}
@@ -205,15 +206,15 @@ function BreakdownTable({ all, breakdown, setBy, metric, currency, onList, compa
                 <Icon name="chevron-right" size={16} stroke={2.2} className="anp-chev" />
               </button>
             ) : (
-              <div key={r.key} className="anp-row">
+              <div key={sum ? ' total' : r.key} className={sum ? 'anp-row ax-total' : 'anp-row'}>
                 {body}
               </div>
             );
           })}
         </div>
       ) : (
-        <div className="an-tw">
-          <table className="an-t">
+        <div className="an-tw ax-wide">
+          <table className="an-t ax-lines">
             <thead>
               <tr>
                 <th />
@@ -224,8 +225,8 @@ function BreakdownTable({ all, breakdown, setBy, metric, currency, onList, compa
               </tr>
             </thead>
             <tbody>
-              {breakdown.rows.map((r) => (
-                <tr key={r.key}>
+              {breakdownLines(breakdown).map(({ row: r, total: sum }) => (
+                <tr key={sum ? ' total' : r.key} className={sum ? 'ax-total' : undefined}>
                   <td className="strong">{r.label}</td>
                   <td className="r num">
                     {r.list ? (
@@ -237,7 +238,14 @@ function BreakdownTable({ all, breakdown, setBy, metric, currency, onList, compa
                     )}
                   </td>
                   <td className="an-t-share">
-                    {total > 0 ? (
+                    {sum ? (
+                      total > 0 ? (
+                        <span className="an-share-row">
+                          <span />
+                          <span className="num">{format(100, 'percent', currency)}</span>
+                        </span>
+                      ) : null
+                    ) : total > 0 ? (
                       <span className="an-share-row">
                         <ShareBar value={(Math.max(0, r.value) / total) * 100} />
                         <span className="num">{format((Math.max(0, r.value) / total) * 100, 'percent', currency)}</span>
@@ -322,6 +330,7 @@ function TableDetail({ metric, report, onList, compact }: Props) {
     };
     return (
       <>
+        {d.total ? <div className="hp-card hp-list ax-total">{item(d.total, false)}</div> : null}
         {d.rows.length ? (
           <div className="hp-card hp-list">
             {d.rows.map((r, i) => (
@@ -341,8 +350,8 @@ function TableDetail({ metric, report, onList, compact }: Props) {
   return (
     <>
       {d.rows.length ? (
-        <div className="an-tw">
-          <table className="an-t ax-table">
+        <div className="an-tw ax-wide">
+          <table className="an-t ax-table ax-lines">
             <thead>
               <tr>
                 <th />
@@ -354,9 +363,9 @@ function TableDetail({ metric, report, onList, compact }: Props) {
               </tr>
             </thead>
             <tbody>
-              {d.rows.map((r, i) => (
+              {tableLines(d).map(({ row: r, total }, i) => (
                 <Fragment key={`${i}:${r.label}`}>
-                  <tr>
+                  <tr className={total ? 'ax-total' : undefined}>
                     <td>
                       {r.children?.length ? (
                         <button type="button" className="an-exp" aria-expanded={open.has(r.label)} onClick={() => toggle(r.label)}>
@@ -364,7 +373,7 @@ function TableDetail({ metric, report, onList, compact }: Props) {
                           {r.label}
                         </button>
                       ) : (
-                        <span className={r.list ? 'strong' : 'strong'}>{r.label}</span>
+                        <span className="strong">{r.label}</span>
                       )}
                       {r.sub ? <span className="ax-sub ax-rowsub">{r.sub}</span> : null}
                     </td>

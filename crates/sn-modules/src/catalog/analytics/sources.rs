@@ -16,6 +16,8 @@ pub struct SourceStat {
     pub trials: i64,
     pub connected: i64,
     pub paid: i64,
+    pub trial_live: i64,
+    pub paid_live: i64,
     pub revenue: i64,
     pub revenue_all: i64,
     pub kept_base: i64,
@@ -30,6 +32,8 @@ impl SourceStat {
         self.trials += o.trials;
         self.connected += o.connected;
         self.paid += o.paid;
+        self.trial_live += o.trial_live;
+        self.paid_live += o.paid_live;
         self.revenue += o.revenue;
         self.revenue_all += o.revenue_all;
         self.kept_base += o.kept_base;
@@ -67,7 +71,14 @@ type StatRow = (
     i64,
     i64,
     i64,
+    i64,
+    i64,
 );
+
+const LIVE: &str = "s.ended_at IS NULL AND COALESCE(s.status, 'active') IN ('active', 'limited')";
+
+const IN_GRACE: &str = "EXISTS (SELECT 1 FROM subscription_grace g WHERE g.subscription_id = s.id \
+     AND g.status = 'granted' AND abs(extract(epoch FROM g.grace_until - s.expire_at)) < 1)";
 
 type Since = (String, String, String, DateTime<Utc>);
 
@@ -90,12 +101,19 @@ pub async fn stats(
     let s = sql.time(start);
     let e = sql.time(end);
     let n = sql.time(now - Duration::days(30));
+    let today = sql.time(now);
     let f = filters.source_cond(&mut sql, "ac");
     let text = format!(
         "WITH cohort AS ( \
            SELECT ac.client_id, ac.source_type, ac.source_key, ac.utm_medium, ac.utm_campaign, ac.first_paid_at, \
              ac.trial_at, ac.connected_at, ac.first_island_at, ac.kept30 \
            FROM analytics_clients ac WHERE ac.created_at >= {s} AND ac.created_at < {e} AND NOT ac.deleted AND {f}), \
+         live AS ( \
+           SELECT s.client_id, bool_or(s.kind = 'trial') AS trial, \
+             bool_or(s.kind = 'paid' AND NOT {IN_GRACE}) AS paid \
+           FROM cohort JOIN subscriptions s USING (client_id) \
+           WHERE s.kind IN ('trial', 'paid') AND {LIVE} AND (s.expire_at IS NULL OR s.expire_at > {today}) \
+           GROUP BY s.client_id), \
          money AS ( \
            SELECT p.client_id, \
              COALESCE(sum(p.amount_minor - p.refunded_minor) FILTER (WHERE p.paid_at >= {s} AND p.paid_at < {e}), 0) AS in_range, \
@@ -105,10 +123,12 @@ pub async fn stats(
          SELECT c.source_type, c.source_key, c.utm_medium, c.utm_campaign, count(*)::bigint, \
            count(c.trial_at)::bigint, count(c.connected_at)::bigint, \
            count(*) FILTER (WHERE c.first_paid_at IS NOT NULL)::bigint, \
+           count(*) FILTER (WHERE c.connected_at IS NOT NULL AND l.trial)::bigint, \
+           count(*) FILTER (WHERE c.first_paid_at IS NOT NULL AND l.paid)::bigint, \
            COALESCE(sum(m.in_range), 0)::bigint, COALESCE(sum(m.total), 0)::bigint, \
            count(*) FILTER (WHERE c.first_island_at <= {n})::bigint, \
            count(*) FILTER (WHERE c.first_island_at <= {n} AND c.kept30)::bigint \
-         FROM cohort c LEFT JOIN money m USING (client_id) \
+         FROM cohort c LEFT JOIN money m USING (client_id) LEFT JOIN live l USING (client_id) \
          GROUP BY 1, 2, 3, 4"
     );
     let mut conn = store.conn().await?;
@@ -116,7 +136,22 @@ pub async fn stats(
     let mut out: Vec<SourceStat> = found
         .into_iter()
         .map(
-            |(t, k, m, c, regs, trials, connected, paid, rev, all, base, kept)| SourceStat {
+            |(
+                t,
+                k,
+                m,
+                c,
+                regs,
+                trials,
+                connected,
+                paid,
+                trial_live,
+                paid_live,
+                rev,
+                all,
+                base,
+                kept,
+            )| SourceStat {
                 source_type: t,
                 source_key: k,
                 medium: m,
@@ -125,6 +160,8 @@ pub async fn stats(
                 trials,
                 connected,
                 paid,
+                trial_live,
+                paid_live,
                 revenue: rev,
                 revenue_all: all,
                 kept_base: base,
@@ -248,6 +285,17 @@ pub fn age(since: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Option<String> {
     })
 }
 
+const NOTE: &str = "Клиенты, пришедшие за период, и что они сделали потом: взяли пробный период, подключили VPN, оплатили. Доли — от пришедших. Перешли — нажали «Старт» в боте, открыли мини-приложение или сайт по ссылке с меткой. Метке меньше 30 дней — рано судить.";
+
+const LIVE_BOTH: &str = "«Действуют» — у скольких из подключившихся сейчас идёт пробный период, «Активные» — у скольких из оплативших сейчас действует платная подписка; оба числа — на сегодня.";
+
+const LIVE_PAID: &str =
+    "«Активные» — у скольких из оплативших сейчас действует платная подписка; число — на сегодня.";
+
+fn note_text(trials: bool) -> String {
+    format!("{} {NOTE}", if trials { LIVE_BOTH } else { LIVE_PAID })
+}
+
 const TYPES: [&str; 5] = ["utm", "promo", "ref", "gift", "none"];
 
 fn columns(trials: bool) -> Vec<Column> {
@@ -258,9 +306,13 @@ fn columns(trials: bool) -> Vec<Column> {
     if trials {
         out.push(Column::new("Попробовали", Unit::Count).share_of(1));
     }
+    out.push(Column::new("Подключились", Unit::Count).share_of(1));
+    if trials {
+        out.push(Column::new("Действуют", Unit::Count));
+    }
     out.extend([
-        Column::new("Подключились", Unit::Count).share_of(1),
         Column::new("Оплатили", Unit::Count).share_of(1),
+        Column::new("Активные", Unit::Count),
         Column::new("Выручка за период", Unit::Money),
         Column::new("LTV", Unit::Money),
         Column::new("Платят через месяц", Unit::Percent),
@@ -276,9 +328,13 @@ fn cells(s: &SourceStat, with_clicks: bool, trials: bool) -> Vec<Option<f64>> {
     if trials {
         out.push(Some(num(s.trials)));
     }
+    out.push(Some(num(s.connected)));
+    if trials {
+        out.push(Some(num(s.trial_live)));
+    }
     out.extend([
-        Some(num(s.connected)),
         Some(num(s.paid)),
+        Some(num(s.paid_live)),
         Some(num(s.revenue)),
         s.ltv(),
         s.kept_share(),
@@ -424,14 +480,12 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
         trial_on(&mut conn).await? || now.iter().any(|s| s.trials > 0)
     };
     let table = |kind: Option<&str>| {
-        Detail::Table {
-        columns: columns(trials),
-        rows: rows_for(&now, kind, &c.names, c, trials),
-        note: Some(
-            "Клиенты, пришедшие за период, и что они сделали потом: взяли пробный период, подключили VPN, оплатили. Доли — от пришедших. Перешли — нажали «Старт» в боте, открыли мини-приложение или сайт по ссылке с меткой. Метке меньше 30 дней — рано судить."
-                .into(),
-        ),
-    }
+        let labeled = now
+            .iter()
+            .any(|s| s.source_type == "utm" && kind.is_none_or(|k| k == "utm"));
+        Detail::table(columns(trials), rows_for(&now, kind, &c.names, c, trials))
+            .total(Row::total(cells(&sum(&now, kind), labeled, trials)))
+            .footnote(Some(note_text(trials)))
     };
     let mut metrics = vec![
         Metric::new(

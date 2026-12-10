@@ -1,4 +1,4 @@
-use super::metric::{Column, Detail, Group, Metric, Unit, num, ratio, share};
+use super::metric::{Column, Detail, Group, Metric, Row, Unit, column_sum, num, ratio, share};
 use super::nodes::{
     UNREACHABLE, clients_by_node, clients_metric, down_metric, downtime, online_metric, outages,
     peaks, row,
@@ -46,18 +46,19 @@ fn other_metric(other: &OtherCosts) -> Metric {
     )
     .note(note)
     .hint("Оплаты прочих расходов из «Инфраструктура → Оплата серверов»: домены, лицензии, сервер панели. Суммы в другой валюте пересчитаны по курсу на день оплаты")
-    .detail(Detail::Table {
-        columns: vec![
+    .detail(Detail::table(
+        vec![
             Column::new("Сумма", Unit::Money),
             Column::new("Оплат", Unit::Count),
         ],
-        rows: other
+        other
             .by_title
             .iter()
             .map(|(title, sum, n)| row(title.clone(), None, vec![Some(num(*sum)), Some(num(*n))]))
             .collect(),
-        note: None,
-    })
+        )
+        .summed(),
+    )
 }
 
 fn node_costs_metric(
@@ -115,6 +116,13 @@ fn node_costs_metric(
     let average =
         (bytes_sum > 0.0 && cost_sum > 0.0).then(|| (cost_sum / (bytes_sum / TB)).round());
     let per_client = ratio(cost_sum, clients_sum);
+    let total = Row::total(vec![
+        column_sum(&rows, 0),
+        column_sum(&rows, 1),
+        average,
+        column_sum(&rows, 3),
+        per_client.filter(|_| cost_sum > 0.0),
+    ]);
     Metric::new("node_costs", title, Unit::Money, average)
         .note_opt(Some(match per_client {
             Some(value) => format!(
@@ -124,8 +132,8 @@ fn node_costs_metric(
             None => "за 1 ТБ в среднем".to_string(),
         }))
         .hint("Цена ноды из «Инфраструктура → Оплата серверов», за дни периода; трафик — из Remnawave")
-        .detail(Detail::Table {
-            columns: vec![
+        .detail(Detail::table(
+            vec![
                 Column::new("Расход", Unit::Money),
                 Column::new("Трафик", Unit::Bytes),
                 Column::new("За 1 ТБ", Unit::Money),
@@ -133,8 +141,9 @@ fn node_costs_metric(
                 Column::new("На клиента", Unit::Money),
             ],
             rows,
-            note: None,
-        })
+            )
+            .total(total),
+        )
 }
 
 struct MoneySide {
@@ -241,47 +250,54 @@ pub async fn build(c: &Ctx<'_>, core: &dyn CoreApi) -> StoreResult<Vec<Group>> {
     let hosting_metric = Metric::new("hosting", "Оплата хостинга", Unit::Money, hosting_sum)
         .hint("Записи из «Инфраструктура → Оплата»")
         .note_opt(hosting.is_err().then(|| UNREACHABLE.to_string()))
-        .detail(Detail::Table {
-            columns: vec![
-                Column::new("Сумма", Unit::Money),
-                Column::new("Оплат", Unit::Count),
-            ],
-            rows: by_provider
-                .into_iter()
-                .map(|(n, s, k)| row(n, None, vec![Some(s), Some(k)]))
-                .collect(),
-            note: None,
-        });
+        .detail(
+            Detail::table(
+                vec![
+                    Column::new("Сумма", Unit::Money),
+                    Column::new("Оплат", Unit::Count),
+                ],
+                by_provider
+                    .into_iter()
+                    .map(|(n, s, k)| row(n, None, vec![Some(s), Some(k)]))
+                    .collect(),
+            )
+            .summed(),
+        );
     let traffic_sum: Option<f64> = traffic
         .as_ref()
         .ok()
         .map(|t| t.iter().map(|n| num(n.bytes)).sum());
     let traffic_metric = Metric::new("node_traffic", "Трафик по нодам", Unit::Bytes, traffic_sum)
         .note_opt(traffic.is_err().then(|| UNREACHABLE.to_string()))
-        .detail(Detail::Table {
-            columns: vec![
-                Column::new("Трафик", Unit::Bytes),
-                Column::new("Доля", Unit::Percent),
-            ],
-            rows: traffic
-                .as_ref()
-                .map(|t| {
-                    t.iter()
-                        .map(|n| {
-                            row(
-                                n.name.clone(),
-                                None,
-                                vec![
-                                    Some(num(n.bytes)),
-                                    share(num(n.bytes), traffic_sum.unwrap_or(0.0)),
-                                ],
-                            )
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
-            note: None,
-        });
+        .detail(
+            Detail::table(
+                vec![
+                    Column::new("Трафик", Unit::Bytes),
+                    Column::new("Доля", Unit::Percent),
+                ],
+                traffic
+                    .as_ref()
+                    .map(|t| {
+                        t.iter()
+                            .map(|n| {
+                                row(
+                                    n.name.clone(),
+                                    None,
+                                    vec![
+                                        Some(num(n.bytes)),
+                                        share(num(n.bytes), traffic_sum.unwrap_or(0.0)),
+                                    ],
+                                )
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            )
+            .total(Row::total(vec![
+                traffic_sum,
+                traffic_sum.and_then(|sum| share(sum, sum)),
+            ])),
+        );
     let online_metric = online_metric(c, &online, &peak).await?;
     let clients_nodes = clients_metric(&by_node, &online, &peak);
     let down_metric = down_metric(&down);
@@ -359,11 +375,10 @@ pub async fn build(c: &Ctx<'_>, core: &dyn CoreApi) -> StoreResult<Vec<Group>> {
     let margin_metric = Metric::new("margin", "Маржа", Unit::Money, Some(margin))
         .note_opt(share(margin, net).map(|s| format!("{} выручки", super::metric::pct_text(s))))
         .hint("Без комиссий платёжек: панель их не знает")
-        .detail(Detail::Table {
-            columns: vec![Column::new("Сумма", Unit::Money)],
-            rows: margin_rows,
-            note: None,
-        });
+        .detail(Detail::table(
+            vec![Column::new("Сумма", Unit::Money)],
+            margin_rows,
+        ));
     let mut money = vec![hosting_metric];
     if let Some(other) = &other {
         money.push(other_metric(other));

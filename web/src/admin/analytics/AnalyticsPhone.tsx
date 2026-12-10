@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Icon } from '../../lib/icons';
 import { NoAccess } from '../promo/Promo';
 import { PhoneHeader } from '../phone';
-import { Chips, CompareSelect, CustomDates, FilterFields, NO_ACCESS, Off, PREPARING, PeriodSelect, comparison, rowChange, type Page } from './Analytics';
+import { Chips, CompareSelect, CustomDates, FilterFields, NO_ACCESS, Off, PREPARING, PeriodSelect, SOURCES_TAB, comparison, rowChange, useSourcesFile, type Page } from './Analytics';
 import { downloadRows, metricRows } from './csv';
 import { MetricDetail } from './detail';
 import { ListDrawer } from './ListDrawer';
@@ -14,6 +14,7 @@ export function AnalyticsPhone({ page }: { page: Page }) {
   const { tab, setTab, tabs, data, metric, select } = page;
   const [detail, setDetail] = useState(false);
   const [filters, setFilters] = useState(false);
+  const file = useSourcesFile(page);
   const report = data.report;
   if (!data.allowed) {
     return <NoAccess title="Аналитика" text={NO_ACCESS} />;
@@ -45,15 +46,26 @@ export function AnalyticsPhone({ page }: { page: Page }) {
           ) : (
             big
           )}
+          {metric.beside ? <span className="axp-vs">{metric.beside}</span> : null}
           {metric.detail.type === 'cohorts' ? null : sentence ? (
             <span className="axp-vs">{sentence}</span>
-          ) : metric.note ? (
+          ) : metric.note && !metric.beside ? (
             <span className="axp-vs">{metric.note}</span>
           ) : null}
           {metric.hint && metric.detail.type !== 'cohorts' ? <span className="hp-cap">{metric.hint}</span> : null}
         </section>
         <div className={data.loading ? 'anp-body busy' : 'anp-body'}>
           <MetricDetail metric={metric} report={report} q={page.q} setQ={page.setQ} onList={(ref, title) => page.open({ ref, title })} compact />
+          {tab === SOURCES_TAB ? (
+            <button type="button" className="axp-open" disabled={file.busy} onClick={() => void file.run()}>
+              {file.busy ? 'Готовим файл…' : 'Короткий отчёт по меткам в Excel'}
+            </button>
+          ) : null}
+          {file.error ? (
+            <p className="anp-note ax-menu-error" role="alert">
+              {file.error}
+            </p>
+          ) : null}
         </div>
         <ListDrawer opened={page.opened} q={page.q} currency={report.currency} onClose={() => page.open(null)} phone />
       </div>

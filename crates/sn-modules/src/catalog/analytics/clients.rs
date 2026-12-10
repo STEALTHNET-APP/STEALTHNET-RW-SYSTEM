@@ -115,27 +115,24 @@ fn reg_breakdowns(c: &Ctx<'_>, now: &[GroupRow], before: Option<&Vec<GroupRow>>)
                 out
             };
             let prev = before.map(|b| pick(b));
-            Breakdown {
-                key,
-                title,
-                rows: pick(now)
-                    .into_iter()
-                    .map(|(k, l, n)| BRow {
-                        prev: prev
-                            .as_ref()
-                            .map(|p| p.iter().find(|x| x.1 == l).map_or(0.0, |x| num(x.2))),
-                        list: Some(
-                            ListRef::clients("registered")
-                                .slice(format!("{key}:{k}"))
-                                .dates(c.range.dates.from, c.range.dates.to),
-                        ),
-                        key: k,
-                        label: l,
-                        value: num(n),
-                        count: None,
-                    })
-                    .collect(),
-            }
+            let rows: Vec<BRow> = pick(now)
+                .into_iter()
+                .map(|(k, l, n)| BRow {
+                    prev: prev
+                        .as_ref()
+                        .map(|p| p.iter().find(|x| x.1 == l).map_or(0.0, |x| num(x.2))),
+                    list: Some(
+                        ListRef::clients("registered")
+                            .slice(format!("{key}:{k}"))
+                            .dates(c.range.dates.from, c.range.dates.to),
+                    ),
+                    key: k,
+                    label: l,
+                    value: num(n),
+                    count: None,
+                })
+                .collect();
+            Breakdown::new(key, title, rows).summed(prev.map(|p| p.iter().map(|x| num(x.2)).sum()))
         })
         .collect()
 }
@@ -532,21 +529,24 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
     .detail(Detail::Series {
         points: history.0,
         prev: Vec::new(),
-        breakdowns: vec![Breakdown {
-            key: "kind",
-            title: "Вид",
-            rows: by_kind
-                .iter()
-                .map(|(k, v)| BRow {
-                    key: k.clone(),
-                    label: labels::subscription_kind(k).into(),
-                    value: *v,
-                    count: None,
-                    prev: None,
-                    list: Some(ListRef::clients("active").slice(format!("kind:{k}"))),
-                })
-                .collect(),
-        }],
+        breakdowns: vec![
+            Breakdown::new(
+                "kind",
+                "Вид",
+                by_kind
+                    .iter()
+                    .map(|(k, v)| BRow {
+                        key: k.clone(),
+                        label: labels::subscription_kind(k).into(),
+                        value: *v,
+                        count: None,
+                        prev: None,
+                        list: Some(ListRef::clients("active").slice(format!("kind:{k}"))),
+                    })
+                    .collect(),
+            )
+            .summed(None),
+        ],
         list: Some(ListRef::clients("active")),
     })
     .hint(
@@ -563,14 +563,16 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
     .note("платных")
     .sub()
     .note_opt(sub_note.clone())
-    .detail(Detail::Table {
-        columns: vec![
-            Column::new("Платных", Unit::Count),
-            Column::new("Всего", Unit::Count),
-        ],
-        rows: tariff_rows,
-        note: None,
-    });
+    .detail(
+        Detail::table(
+            vec![
+                Column::new("Платных", Unit::Count),
+                Column::new("Всего", Unit::Count),
+            ],
+            tariff_rows,
+        )
+        .summed(),
+    );
     let multi_metric = Metric::new("multi", "Несколько подписок", Unit::Count, Some(multi))
         .note("клиентов")
         .sub()
@@ -705,6 +707,10 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
             children: Vec::new(),
         });
     }
+    let mut balance_total = Row::total(vec![Some(wal.main.0 + wal.referral.0), None]);
+    if balance_rows.len() > 2 {
+        balance_total = balance_total.caption("сейчас на балансах, без бонусов за период");
+    }
     let balances = Metric::new(
         "balances",
         "Деньги на балансах",
@@ -715,14 +721,16 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
         "у {}",
         labels::count(wal.main.1 as i64, "клиента", "клиентов", "клиентов")
     ))
-    .detail(Detail::Table {
-        columns: vec![
-            Column::new("Сумма", Unit::Money),
-            Column::new("Клиентов", Unit::Count),
-        ],
-        rows: balance_rows,
-        note: None,
-    });
+    .detail(
+        Detail::table(
+            vec![
+                Column::new("Сумма", Unit::Money),
+                Column::new("Клиентов", Unit::Count),
+            ],
+            balance_rows,
+        )
+        .total(balance_total),
+    );
     let blocked = Metric::new(
         "blocked",
         "Заблокированы",

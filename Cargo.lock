@@ -2462,6 +2462,7 @@ dependencies = [
  "async-trait",
  "axum",
  "chrono",
+ "flate2",
  "hex",
  "idna",
  "jsonwebtoken",
@@ -2483,6 +2484,7 @@ dependencies = [
  "uuid",
  "webpki-roots 1.0.12",
  "wiremock",
+ "zip",
 ]
 
 [[package]]

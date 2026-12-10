@@ -1,3 +1,4 @@
+mod campaigns;
 mod clients;
 mod days;
 mod infra;
@@ -8,6 +9,7 @@ mod retention;
 mod sources;
 mod support;
 mod tariffs;
+mod totals;
 mod utm;
 
 use super::labels;
@@ -351,6 +353,13 @@ pub fn table(r: &TabReport, key: &str) -> Vec<(String, Vec<Option<f64>>)> {
             .map(|r| (r.label.clone(), r.cells.clone()))
             .collect(),
         _ => Vec::new(),
+    }
+}
+
+pub fn table_total(r: &TabReport, key: &str) -> Option<Vec<Option<f64>>> {
+    match &metric(r, key).detail {
+        Detail::Table { total, .. } => total.as_ref().map(|t| t.cells.clone()),
+        _ => None,
     }
 }
 

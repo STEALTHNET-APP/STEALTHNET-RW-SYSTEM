@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
+import { ApiError, fetchBlob } from '../../lib/api';
 import { Icon } from '../../lib/icons';
 import { usePhone } from '../../lib/media';
 import { NoAccess } from '../promo/Promo';
 import { useSession } from '../session';
 import { AnalyticsPhone } from './AnalyticsPhone';
-import { downloadRows, metricRows, tabRows } from './csv';
+import { downloadRows, metricRows, saveFile, tabRows } from './csv';
 import { MetricDetail } from './detail';
 import { ListDrawer, type Opened } from './ListDrawer';
 import { Picker } from './Picker';
@@ -18,6 +19,7 @@ import {
   PRESETS,
   periodText,
   presetFromParam,
+  queryString,
   TABS,
   useOptions,
   useQueryState,
@@ -210,8 +212,34 @@ function FiltersButton({ page }: { page: Page }) {
   );
 }
 
+export const SOURCES_TAB = 'sources';
+
+export function useSourcesFile(page: Page): { busy: boolean; error: string | null; run: () => Promise<boolean> } {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = async () => {
+    const range = page.data.report?.range;
+    if (busy || !range) {
+      return false;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      saveFile(`Источники ${range.from} ${range.to}`, 'xlsx', await fetchBlob(`/api/admin/m/analytics/sources.xlsx?${queryString(page.q)}`));
+      return true;
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Не получилось скачать файл, попробуйте ещё раз');
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, error, run };
+}
+
 function CsvButton({ page }: { page: Page }) {
   const [open, setOpen] = useState(false);
+  const file = useSourcesFile(page);
   const box = useOutside(open, () => setOpen(false));
   const report = page.data.report;
   const metric = page.metric;
@@ -235,6 +263,16 @@ function CsvButton({ page }: { page: Page }) {
           <button type="button" role="menuitem" className="hov" onClick={() => { downloadRows(`${label} ${report.range.from} ${report.range.to}`, tabRows(report)); setOpen(false); }}>
             {`Все показатели вкладки «${label}»`}
           </button>
+          {page.tab === SOURCES_TAB ? (
+            <button type="button" role="menuitem" className="hov" disabled={file.busy} onClick={() => void file.run().then((done) => done && setOpen(false))}>
+              {file.busy ? 'Готовим файл…' : 'Короткий отчёт по меткам в Excel'}
+            </button>
+          ) : null}
+          {file.error ? (
+            <p className="ax-menu-error" role="alert">
+              {file.error}
+            </p>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -417,7 +455,8 @@ function DeskDetail({ page, metric, report }: { page: Page; metric: Metric; repo
           ) : (
             <strong className="ax-big num">{format(metric.value, metric.unit, report.currency)}</strong>
           )}
-          {sentence ? <span className="ax-vs">{sentence}</span> : metric.note ? <span className="ax-vs">{metric.note}</span> : null}
+          {metric.beside ? <span className="ax-beside">{metric.beside}</span> : null}
+          {sentence ? <span className="ax-vs">{sentence}</span> : metric.note && !metric.beside ? <span className="ax-vs">{metric.note}</span> : null}
         </div>
       ) : null}
       <MetricDetail metric={metric} report={report} q={page.q} setQ={page.setQ} onList={(ref, title) => page.open({ ref, title })} />

@@ -179,7 +179,9 @@ async fn воронка_метки_считает_пробные_подключ�
             "Пришли",
             "Попробовали",
             "Подключились",
+            "Действуют",
             "Оплатили",
+            "Активные",
             "Выручка за период",
             "LTV",
             "Платят через месяц"
@@ -187,19 +189,26 @@ async fn воронка_метки_считает_пробные_подключ�
     );
     assert_eq!(columns[2].share_of, Some(1));
     assert_eq!(columns[3].share_of, Some(1));
-    assert_eq!(columns[4].share_of, Some(1));
+    assert_eq!(columns[4].share_of, None);
+    assert_eq!(columns[5].share_of, Some(1));
+    assert_eq!(columns[6].share_of, None);
     let ivan = rows.iter().find(|r| r.label == "blogger_ivan").unwrap();
     assert_eq!(
-        ivan.cells[..5],
-        [Some(0.0), Some(5.0), Some(3.0), Some(3.0), Some(2.0)]
+        ivan.cells[..7],
+        [
+            Some(0.0),
+            Some(5.0),
+            Some(3.0),
+            Some(3.0),
+            Some(1.0),
+            Some(2.0),
+            Some(2.0)
+        ]
     );
-    assert_eq!(ivan.cells[5], Some(60_000.0));
+    assert_eq!(ivan.cells[7], Some(60_000.0));
     assert_eq!(ivan.sub.as_deref(), Some("UTM-метка · идёт 44 дня"));
     let fresh = rows.iter().find(|r| r.label == "tg_ads_nov").unwrap();
-    assert_eq!(
-        fresh.cells[1..5],
-        [Some(0.0), Some(0.0), Some(0.0), Some(0.0)]
-    );
+    assert_eq!(fresh.cells[1..7], [Some(0.0); 6]);
     assert_eq!(
         fresh.sub.as_deref(),
         Some("UTM-метка · идёт 5 дней · рано судить")

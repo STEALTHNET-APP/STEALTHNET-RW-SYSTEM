@@ -1,8 +1,8 @@
 import type { Currency } from '../../lib/types';
 import { csvCell } from './csvCell';
+import { breakdownRows, tableRows, type Cell } from './csvTable';
+import { breakdownLines, tableLines } from './lines';
 import { format, shareOf, type Metric, type TabReport } from './model';
-
-type Cell = string | number | null;
 
 function plain(value: number | null | undefined, unit: Metric['unit'], currency: Currency): string {
   if (value === null || value === undefined) {
@@ -18,17 +18,20 @@ function plain(value: number | null | undefined, unit: Metric['unit'], currency:
   return format(value, unit, currency).replace(/\s/g, '');
 }
 
-export function downloadRows(title: string, rows: Cell[][]): void {
-  const text = `﻿${rows.map((r) => r.map(csvCell).join(';')).join('\r\n')}\r\n`;
-  const blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
+export function saveFile(title: string, ext: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${title.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'analytics'}.csv`;
+  a.download = `${title.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'analytics'}.${ext}`;
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function downloadRows(title: string, rows: Cell[][]): void {
+  const text = `﻿${rows.map((r) => r.map(csvCell).join(';')).join('\r\n')}\r\n`;
+  saveFile(title, 'csv', new Blob([text], { type: 'text/csv;charset=utf-8' }));
 }
 
 export function metricRows(metric: Metric, report: TabReport): Cell[][] {
@@ -42,30 +45,13 @@ export function metricRows(metric: Metric, report: TabReport): Cell[][] {
       d.points.forEach((p, i) => out.push([p.at, plain(p.value, metric.unit, c), d.prev[i] ? plain(d.prev[i].value, metric.unit, c) : '']));
       for (const b of d.breakdowns) {
         out.push([]);
-        out.push([b.title, 'Значение', 'Штук', 'Прошлый период']);
-        b.rows.forEach((r) => out.push([r.label, plain(r.value, metric.unit, c), r.count ?? '', r.prev === undefined ? '' : plain(r.prev, metric.unit, c)]));
+        out.push(...breakdownRows(b, breakdownLines(b), metric.unit, (v, unit) => plain(v, unit, c)));
       }
       break;
-    case 'table': {
-      const subs = d.rows.some((r) => r.sub || r.children?.some((ch) => ch.sub));
-      const line = (label: string, sub: string | undefined, cells: Array<number | null>): Cell[] => [
-        label,
-        ...(subs ? [sub ?? ''] : []),
-        ...d.columns.flatMap((col, i) => {
-          const v = plain(cells[i] ?? null, col.unit, c);
-          return col.share_of === undefined ? [v] : [v, shareOf(cells, col, i) ?? ''];
-        }),
-      ];
+    case 'table':
       out.push([]);
-      out.push(['', ...(subs ? [''] : []), ...d.columns.flatMap((col) => (col.share_of === undefined ? [col.title] : [col.title, `${col.title}, доля`]))]);
-      for (const r of d.rows) {
-        out.push(line(r.label, r.sub, r.cells));
-        for (const ch of r.children ?? []) {
-          out.push(line(`  ${ch.label}`, ch.sub, ch.cells));
-        }
-      }
+      out.push(...tableRows(d, tableLines(d), (v, unit) => plain(v, unit, c), shareOf));
       break;
-    }
     case 'bars':
       out.push([]);
       d.bars.forEach((b) => out.push([b.label, b.value]));

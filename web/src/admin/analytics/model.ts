@@ -16,7 +16,7 @@ export type Compare = 'prev' | 'year' | 'none';
 export type ListRef = { kind: 'payments' | 'clients'; set: string; slice?: string; from?: string; to?: string; title?: string };
 export type Point = { at: string; value: number };
 export type BRow = { key: string; label: string; value: number; count?: number; prev?: number; list?: ListRef };
-export type Breakdown = { key: string; title: string; rows: BRow[] };
+export type Breakdown = { key: string; title: string; rows: BRow[]; total?: { value: number; count?: number; prev?: number } };
 export type Column = { title: string; unit: Unit; share_of?: number };
 export type Row = { label: string; sub?: string; cells: Array<number | null>; list?: ListRef; children?: Row[] };
 export type Bar = { label: string; value: number; list?: ListRef };
@@ -25,7 +25,7 @@ export type CohortRow = { month: string; size: number; kept: Array<number | null
 export type Detail =
   | { type: 'none' }
   | { type: 'series'; points: Point[]; prev: Point[]; breakdowns: Breakdown[]; list?: ListRef }
-  | { type: 'table'; columns: Column[]; rows: Row[]; note?: string }
+  | { type: 'table'; columns: Column[]; rows: Row[]; total?: Row; note?: string }
   | { type: 'bars'; bars: Bar[]; note?: string; list?: ListRef }
   | { type: 'cohorts'; columns: number; rows: CohortRow[] };
 
@@ -37,6 +37,7 @@ export type Metric = {
   prev?: number | null;
   note?: string;
   hint?: string;
+  beside?: string;
   sub: boolean;
   detail: Detail;
 };

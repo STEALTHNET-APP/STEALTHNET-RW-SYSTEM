@@ -230,6 +230,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
             .total_cmp(&a.cells[1].unwrap_or(0.0))
     });
     let total_sales: f64 = sold.iter().map(|r| num(r.2)).sum();
+    let total_sum: f64 = sold.iter().map(|r| r.3).sum();
     let sales_metric = Metric::new(
         "sales",
         "Продажи по тарифам",
@@ -238,15 +239,24 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
     )
     .note("новые, продления и смена тарифа")
     .note_opt(note.clone())
-    .detail(Detail::Table {
-        columns: vec![
-            Column::new("Продаж", Unit::Count),
-            Column::new("Сумма", Unit::Money),
-            Column::new("Средняя цена", Unit::Money),
-        ],
-        rows: tariff_rows,
-        note: Some("Средняя цена — после скидок. Нажмите на тариф, чтобы увидеть сроки.".into()),
-    });
+    .detail(
+        Detail::table(
+            vec![
+                Column::new("Продаж", Unit::Count),
+                Column::new("Сумма", Unit::Money),
+                Column::new("Средняя цена", Unit::Money),
+            ],
+            tariff_rows,
+        )
+        .total(Row::total(vec![
+            Some(total_sales),
+            Some(total_sum),
+            ratio(total_sum, total_sales),
+        ]))
+        .footnote(Some(
+            "Средняя цена — после скидок. Нажмите на тариф, чтобы увидеть сроки.".into(),
+        )),
+    );
     let total_moves: f64 = moved.iter().map(|r| num(r.2)).sum();
     let changes_metric = Metric::new(
         "changes",
@@ -254,21 +264,23 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
         Unit::Count,
         Some(total_moves),
     )
-    .detail(Detail::Table {
-        columns: vec![Column::new("Переходов", Unit::Count)],
-        rows: moved
-            .iter()
-            .map(|(a, b, n)| {
-                row(
-                    format!("{} → {}", c.names.tariff(*a), c.names.tariff(*b)),
-                    None,
-                    vec![Some(num(*n))],
-                    None,
-                )
-            })
-            .collect(),
-        note: None,
-    });
+    .detail(
+        Detail::table(
+            vec![Column::new("Переходов", Unit::Count)],
+            moved
+                .iter()
+                .map(|(a, b, n)| {
+                    row(
+                        format!("{} → {}", c.names.tariff(*a), c.names.tariff(*b)),
+                        None,
+                        vec![Some(num(*n))],
+                        None,
+                    )
+                })
+                .collect(),
+        )
+        .summed(),
+    );
     let devices = Metric::new(
         "addon_devices",
         "Доп. устройства",
@@ -293,43 +305,45 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
             "скидок на {}",
             labels::money_short(cost, c.currency)
         ))
-        .detail(Detail::Table {
-            columns: vec![
-                Column::new("Применений", Unit::Count),
-                Column::new("Скидка", Unit::Money),
-                Column::new("Выручка с ними", Unit::Money),
-                Column::new("Дней подарено", Unit::Days),
-            ],
-            rows: promo
-                .iter()
-                .map(|(code, kind, n, disc, rev, days)| {
-                    row(
-                        code.clone(),
-                        Some(match kind.as_str() {
-                            "percent" => "скидка в процентах".into(),
-                            "fixed" => "скидка суммой".into(),
-                            _ => "дни подписки".into(),
-                        }),
-                        vec![
-                            Some(num(*n)),
-                            Some(num(*disc)),
-                            Some(num(*rev)),
-                            Some(num(*days)),
-                        ],
-                        None,
-                    )
-                })
-                .collect(),
-            note: None,
-        });
+        .detail(
+            Detail::table(
+                vec![
+                    Column::new("Применений", Unit::Count),
+                    Column::new("Скидка", Unit::Money),
+                    Column::new("Выручка с ними", Unit::Money),
+                    Column::new("Дней подарено", Unit::Days),
+                ],
+                promo
+                    .iter()
+                    .map(|(code, kind, n, disc, rev, days)| {
+                        row(
+                            code.clone(),
+                            Some(match kind.as_str() {
+                                "percent" => "скидка в процентах".into(),
+                                "fixed" => "скидка суммой".into(),
+                                _ => "дни подписки".into(),
+                            }),
+                            vec![
+                                Some(num(*n)),
+                                Some(num(*disc)),
+                                Some(num(*rev)),
+                                Some(num(*days)),
+                            ],
+                            None,
+                        )
+                    })
+                    .collect(),
+            )
+            .summed(),
+        );
     let gifts_metric = Metric::new("gifts_sold", "Подарки", Unit::Count, Some(gift.bought))
         .note(format!(
             "на {}",
             labels::money_short(gift.bought_sum, c.currency)
         ))
-        .detail(Detail::Table {
-            columns: vec![Column::new("Подарков", Unit::Count)],
-            rows: vec![
+        .detail(Detail::table(
+            vec![Column::new("Подарков", Unit::Count)],
+            vec![
                 row("Куплено".into(), None, vec![Some(gift.bought)], None),
                 row("Активировано".into(), None, vec![Some(gift.redeemed)], None),
                 row("Отменено".into(), None, vec![Some(gift.canceled)], None),
@@ -340,8 +354,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
                     None,
                 ),
             ],
-            note: None,
-        });
+        ));
     let prize_money = prize.contest_money + prize.roulette_money;
     let prizes_metric = Metric::new(
         "prizes",
@@ -353,33 +366,36 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
         "и {} подписки",
         labels::count(prize.roulette_days as i64, "день", "дня", "дней")
     ))
-    .detail(Detail::Table {
-        columns: vec![
-            Column::new("Деньгами", Unit::Money),
-            Column::new("Призов или дней", Unit::Count),
-        ],
-        rows: vec![
-            row(
-                "Конкурсы".into(),
-                Some("деньги на баланс · выдано призов".into()),
-                vec![Some(prize.contest_money), Some(prize.contest_issued)],
-                None,
-            ),
-            row(
-                "Рулетка".into(),
-                Some("деньги на баланс · дней подписки".into()),
-                vec![Some(prize.roulette_money), Some(prize.roulette_days)],
-                None,
-            ),
-            row(
-                "Вращений рулетки".into(),
-                None,
-                vec![None, Some(prize.spins)],
-                None,
-            ),
-        ],
-        note: Some("Дни подписки в деньги не пересчитаны".into()),
-    });
+    .detail(
+        Detail::table(
+            vec![
+                Column::new("Деньгами", Unit::Money),
+                Column::new("Призов или дней", Unit::Count),
+            ],
+            vec![
+                row(
+                    "Конкурсы".into(),
+                    Some("деньги на баланс · выдано призов".into()),
+                    vec![Some(prize.contest_money), Some(prize.contest_issued)],
+                    None,
+                ),
+                row(
+                    "Рулетка".into(),
+                    Some("деньги на баланс · дней подписки".into()),
+                    vec![Some(prize.roulette_money), Some(prize.roulette_days)],
+                    None,
+                ),
+                row(
+                    "Вращений рулетки".into(),
+                    None,
+                    vec![None, Some(prize.spins)],
+                    None,
+                ),
+            ],
+        )
+        .total(Row::total(vec![Some(prize_money), None]))
+        .footnote(Some("Дни подписки в деньги не пересчитаны".into())),
+    );
     Ok(vec![
         Group::new(None, vec![sales_metric, changes_metric]),
         Group::new(Some("Допы"), vec![devices, traffic]),

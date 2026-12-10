@@ -1,3 +1,4 @@
+pub mod campaigns;
 pub mod clients;
 pub mod economy;
 pub mod facts;
@@ -25,8 +26,11 @@ use crate::catalog::web::{Admin, WebError};
 use crate::context::ModuleContext;
 use crate::error::ModuleError;
 use crate::module::{Module, ScheduledTask};
+use crate::xlsx;
 use async_trait::async_trait;
 use axum::extract::{Path, Query, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Offset, Utc};
@@ -46,6 +50,7 @@ const REFRESH_TASK: &str = "refresh";
 const NODES_TASK: &str = "nodes";
 const REFRESH_EVERY_SECS: u64 = 600;
 const REBUILD_HOURS: i64 = 24;
+const PREPARING: &str = "Аналитика ещё считается в первый раз. Скачайте файл через пару минут";
 
 static BUILDING: AtomicBool = AtomicBool::new(false);
 
@@ -320,6 +325,47 @@ async fn options_route(
     Ok(Json(lists::options(&ctx).await?))
 }
 
+async fn campaigns_route(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Query(query): Query<TabQuery>,
+) -> Result<Response, WebError> {
+    admin.require(Permission::Money)?;
+    let now = db_now(&ctx).await?;
+    let offset = {
+        let mut conn = ctx.store.conn().await?;
+        offset(&mut conn).await?
+    };
+    let range = range(&query, offset, now)?;
+    let filter = query.filters().source;
+    let Some(found) =
+        campaigns::collect(&ctx.store, range.start(), range.end(), now, filter.as_ref()).await?
+    else {
+        return Err(WebError::rejected("analytics.preparing", PREPARING));
+    };
+    let body = campaigns::workbook(&found).map_err(|err| {
+        tracing::error!(error = %err, "аналитика: файл Excel не собрался");
+        WebError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "analytics.file",
+            "Не получилось собрать файл",
+        )
+    })?;
+    let name = format!("sources-{}-{}.xlsx", range.dates.from, range.dates.to);
+    Ok((
+        [
+            (header::CONTENT_TYPE, xlsx::CONTENT_TYPE.to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{name}\""),
+            ),
+            (header::CACHE_CONTROL, "no-store".to_string()),
+        ],
+        body,
+    )
+        .into_response())
+}
+
 pub struct AnalyticsModule;
 
 #[async_trait]
@@ -334,6 +380,7 @@ impl Module for AnalyticsModule {
                 .route("/tab/{tab}", get(tab_route))
                 .route("/list", get(list_route))
                 .route("/options", get(options_route))
+                .route("/sources.xlsx", get(campaigns_route))
                 .with_state(ctx),
         )
     }

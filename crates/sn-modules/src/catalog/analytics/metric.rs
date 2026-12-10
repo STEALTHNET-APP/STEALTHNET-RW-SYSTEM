@@ -100,6 +100,46 @@ pub struct Breakdown {
     pub key: &'static str,
     pub title: &'static str,
     pub rows: Vec<BRow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<BTotal>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct BTotal {
+    pub value: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prev: Option<f64>,
+}
+
+impl Breakdown {
+    pub fn new(key: &'static str, title: &'static str, rows: Vec<BRow>) -> Breakdown {
+        Breakdown {
+            key,
+            title,
+            rows,
+            total: None,
+        }
+    }
+
+    pub fn total(mut self, total: BTotal) -> Breakdown {
+        if self.rows.len() > 1 {
+            self.total = Some(total);
+        }
+        self
+    }
+
+    pub fn summed(self, prev: Option<f64>) -> Breakdown {
+        let value = self.rows.iter().map(|r| r.value).sum();
+        let count = self
+            .rows
+            .iter()
+            .map(|r| r.count)
+            .sum::<Option<i64>>()
+            .filter(|_| !self.rows.is_empty());
+        self.total(BTotal { value, count, prev })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -137,6 +177,25 @@ pub struct Row {
     pub children: Vec<Row>,
 }
 
+pub const TOTAL: &str = "Итого";
+
+impl Row {
+    pub fn total(cells: Vec<Option<f64>>) -> Row {
+        Row {
+            label: TOTAL.into(),
+            sub: None,
+            cells,
+            list: None,
+            children: Vec::new(),
+        }
+    }
+
+    pub fn caption(mut self, text: impl Into<String>) -> Row {
+        self.sub = Some(text.into());
+        self
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Bar {
     pub label: String,
@@ -168,6 +227,8 @@ pub enum Detail {
         columns: Vec<Column>,
         rows: Vec<Row>,
         #[serde(skip_serializing_if = "Option::is_none")]
+        total: Option<Box<Row>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         note: Option<String>,
     },
     Bars {
@@ -183,6 +244,61 @@ pub enum Detail {
     },
 }
 
+impl Detail {
+    pub fn table(columns: Vec<Column>, rows: Vec<Row>) -> Detail {
+        Detail::Table {
+            columns,
+            rows,
+            total: None,
+            note: None,
+        }
+    }
+
+    pub fn total(self, line: Row) -> Detail {
+        match self {
+            Detail::Table {
+                columns,
+                rows,
+                note,
+                ..
+            } => {
+                let total = (rows.len() > 1 && line.cells.iter().any(Option::is_some))
+                    .then(|| Box::new(line));
+                Detail::Table {
+                    columns,
+                    rows,
+                    total,
+                    note,
+                }
+            }
+            other => other,
+        }
+    }
+
+    pub fn summed(self) -> Detail {
+        let cells = match &self {
+            Detail::Table { columns, rows, .. } => {
+                (0..columns.len()).map(|i| column_sum(rows, i)).collect()
+            }
+            _ => Vec::new(),
+        };
+        self.total(Row::total(cells))
+    }
+
+    pub fn footnote(mut self, text: Option<String>) -> Detail {
+        if let Detail::Table { note, .. } = &mut self {
+            *note = text;
+        }
+        self
+    }
+}
+
+pub fn column_sum(rows: &[Row], column: usize) -> Option<f64> {
+    rows.iter()
+        .filter_map(|r| r.cells.get(column).copied().flatten())
+        .reduce(|a, b| a + b)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Metric {
     pub key: &'static str,
@@ -195,6 +311,8 @@ pub struct Metric {
     pub note: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beside: Option<String>,
     pub sub: bool,
     pub detail: Detail,
 }
@@ -209,6 +327,7 @@ impl Metric {
             prev: None,
             note: None,
             hint: None,
+            beside: None,
             sub: false,
             detail: Detail::None,
         }
@@ -233,6 +352,11 @@ impl Metric {
 
     pub fn hint(mut self, hint: impl Into<String>) -> Metric {
         self.hint = Some(hint.into());
+        self
+    }
+
+    pub fn beside(mut self, text: impl Into<String>) -> Metric {
+        self.beside = Some(text.into());
         self
     }
 

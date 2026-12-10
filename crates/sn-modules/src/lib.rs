@@ -7,6 +7,7 @@ pub mod module;
 pub mod placeholder;
 pub mod registry;
 pub mod sender;
+pub mod xlsx;
 
 pub use context::{
     AddressOrder, AlertSwitch, BalanceChange, BillingNode, BlockNode, ClientDevice, CoreApi,

@@ -168,23 +168,25 @@ pub fn down_metric(down: &[Down]) -> Metric {
     let total: f64 = down.iter().map(|d| num(d.seconds)).sum();
     Metric::new("downtime", "Простои нод", Unit::Seconds, Some(total))
         .note(format!("{} раз", down.iter().map(|d| d.times).sum::<i64>()))
-        .detail(Detail::Table {
-            columns: vec![
-                Column::new("Не отвечала", Unit::Seconds),
-                Column::new("Раз", Unit::Count),
-            ],
-            rows: down
-                .iter()
-                .map(|d| {
-                    row(
-                        d.name.clone(),
-                        None,
-                        vec![Some(num(d.seconds)), Some(num(d.times))],
-                    )
-                })
-                .collect(),
-            note: Some("По событиям Remnawave о потере связи с нодой".into()),
-        })
+        .detail(
+            Detail::table(
+                vec![
+                    Column::new("Не отвечала", Unit::Seconds),
+                    Column::new("Раз", Unit::Count),
+                ],
+                down.iter()
+                    .map(|d| {
+                        row(
+                            d.name.clone(),
+                            None,
+                            vec![Some(num(d.seconds)), Some(num(d.times))],
+                        )
+                    })
+                    .collect(),
+            )
+            .summed()
+            .footnote(Some("По событиям Remnawave о потере связи с нодой".into())),
+        )
 }
 
 fn names(online: &Online) -> HashMap<Uuid, String> {
@@ -242,15 +244,18 @@ pub async fn online_metric(c: &Ctx<'_>, online: &Online, peak: &[Peak]) -> Store
                     )
                 })
             })
-            .detail(Detail::Table {
-                columns: vec![
-                    Column::new("Сейчас", Unit::Count),
-                    Column::new("Пик за период", Unit::Count),
-                    Column::new("В среднем", Unit::Count),
-                ],
-                rows: online_rows,
-                note: Some("Пики и среднее — по замерам раз в 10 минут".into()),
-            }),
+            .detail(
+                Detail::table(
+                    vec![
+                        Column::new("Сейчас", Unit::Count),
+                        Column::new("Пик за период", Unit::Count),
+                        Column::new("В среднем", Unit::Count),
+                    ],
+                    online_rows,
+                )
+                .total(Row::total(vec![online_now, None, None]))
+                .footnote(Some("Пики и среднее — по замерам раз в 10 минут".into())),
+            ),
     )
 }
 
@@ -277,9 +282,5 @@ pub fn clients_metric(by_node: &[(Option<Uuid>, i64)], online: &Online, peak: &[
         Some(by_node.iter().map(|r| num(r.1)).sum()),
     )
     .note("по последнему подключению")
-    .detail(Detail::Table {
-        columns: vec![Column::new("Подписок", Unit::Count)],
-        rows: node_rows,
-        note: None,
-    })
+    .detail(Detail::table(vec![Column::new("Подписок", Unit::Count)], node_rows).summed())
 }

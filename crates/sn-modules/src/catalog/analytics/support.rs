@@ -166,21 +166,24 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
         .detail(Detail::Series {
             points: series.points(0),
             prev: prev_points(&prev, 0),
-            breakdowns: vec![Breakdown {
-                key: "channel",
-                title: "Откуда",
-                rows: by_channel
-                    .iter()
-                    .map(|(k, v)| BRow {
-                        key: k.clone(),
-                        label: channel(k).into(),
-                        value: *v,
-                        count: None,
-                        prev: None,
-                        list: None,
-                    })
-                    .collect(),
-            }],
+            breakdowns: vec![
+                Breakdown::new(
+                    "channel",
+                    "Откуда",
+                    by_channel
+                        .iter()
+                        .map(|(k, v)| BRow {
+                            key: k.clone(),
+                            label: channel(k).into(),
+                            value: *v,
+                            count: None,
+                            prev: None,
+                            list: None,
+                        })
+                        .collect(),
+                )
+                .summed(None),
+            ],
             list: None,
         });
     let to_bars = |values: &[f64]| {
@@ -222,20 +225,23 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
         st.by_ai as i64, st.answered as i64
     ))
     .hint("Обращения, где ответил только ИИ, без человека")
-    .detail(Detail::Table {
-        columns: vec![Column::new("Обращений", Unit::Count)],
-        rows: reasons
-            .iter()
-            .map(|(l, n)| Row {
-                label: l.clone(),
-                sub: Some("передано человеку".into()),
-                cells: vec![Some(*n)],
-                list: None,
-                children: Vec::new(),
-            })
-            .collect(),
-        note: Some("Почему ИИ передал обращение человеку".into()),
-    });
+    .detail(
+        Detail::table(
+            vec![Column::new("Обращений", Unit::Count)],
+            reasons
+                .iter()
+                .map(|(l, n)| Row {
+                    label: l.clone(),
+                    sub: Some("передано человеку".into()),
+                    cells: vec![Some(*n)],
+                    list: None,
+                    children: Vec::new(),
+                })
+                .collect(),
+        )
+        .summed()
+        .footnote(Some("Почему ИИ передал обращение человеку".into())),
+    );
     let per_1000 = Metric::new(
         "per_1000",
         "На 1 000 платящих",

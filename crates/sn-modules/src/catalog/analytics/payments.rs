@@ -2,9 +2,12 @@ use super::labels;
 use super::metric::{Bar, Column, Detail, Group, ListRef, Metric, Row, Unit, num, share};
 use super::query::{Arg, Dim, Sql, rows};
 use super::tab::{Ctx, both, prev_points, prev_total};
+use sn_domain::format::{group_digits, plural_ru};
 use sn_store::StoreResult;
 
 const APPLIES: [Dim; 4] = [Dim::Provider, Dim::Method, Dim::Channel, Dim::Source];
+
+const NOTE: &str = "Счёт — попытка оплаты, созданная за период. Брошенный — клиент открыл и не оплатил, срок истёк. Время до оплаты — медиана. Нажмите на платёжку — откроются её счета. Выручка может не совпасть с «Деньги → Выручка»: здесь — оплаты счетов, созданных за период, а там — все оплаты за период, в том числе по более ранним счетам и отмеченные вручную.";
 
 const PAID: &str = "p.status IN ('paid', 'partially_refunded', 'refunded')";
 
@@ -165,22 +168,26 @@ impl Line {
         }
     }
 
+    fn cells(&self, total: f64) -> Vec<Option<f64>> {
+        vec![
+            Some(self.revenue),
+            share(self.revenue, total),
+            Some(self.paid),
+            Some(self.invoices),
+            share(self.paid, self.invoices),
+            Some(self.abandoned),
+            Some(self.failed),
+            self.wait,
+            Some(self.refunded),
+            Some(self.disputes),
+        ]
+    }
+
     fn row(&self, label: String, list: ListRef, total: f64, children: Vec<Row>) -> Row {
         Row {
             label,
             sub: None,
-            cells: vec![
-                Some(self.revenue),
-                share(self.revenue, total),
-                Some(self.invoices),
-                Some(self.paid),
-                share(self.paid, self.invoices),
-                Some(self.abandoned),
-                Some(self.failed),
-                self.wait,
-                Some(self.refunded),
-                Some(self.disputes),
-            ],
+            cells: self.cells(total),
             list: Some(list),
             children,
         }
@@ -276,8 +283,8 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
     let columns = vec![
         Column::new("Выручка", Unit::Money),
         Column::new("Доля выручки", Unit::Percent),
-        Column::new("Счетов", Unit::Count),
         Column::new("Оплачено", Unit::Count),
+        Column::new("Счетов", Unit::Count),
         Column::new("Доля оплаченных", Unit::Percent),
         Column::new("Брошено", Unit::Count),
         Column::new("Ошибки", Unit::Count),
@@ -286,19 +293,31 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
         Column::new("Споры", Unit::Count),
     ];
     let note = c.filters.ignored(&APPLIES);
-    let table = Detail::Table {
-        columns,
-        rows: table_rows,
-        note: Some("Счёт — попытка оплаты, созданная за период. Брошенный — клиент открыл и не оплатил, срок истёк. Время до оплаты — медиана. Нажмите на платёжку — откроются её счета.".into()),
+    let whole = Line {
+        disputes: providers.iter().map(|p| p.1.disputes).sum(),
+        ..total.clone()
     };
+    let table = Detail::table(columns, table_rows)
+        .total(Row::total(whole.cells(total.revenue)))
+        .footnote(Some(NOTE.into()));
+    let created = inv.total(0) as u64;
+    let out_of = format!(
+        "из {} {}",
+        group_digits(created),
+        plural_ru(created, "счёта", "счетов", "счетов")
+    );
     let invoices_metric = Metric::new(
         "invoices",
-        "Счета и оплаты",
+        "Оплаченные счета",
         Unit::Count,
-        Some(inv.total(0)),
+        Some(inv.total(3)),
     )
-    .prev(prev_total(&inv_prev, 0))
-    .note_opt(note.clone())
+    .prev(prev_total(&inv_prev, 3))
+    .note(match &note {
+        Some(text) => format!("{out_of} · {text}"),
+        None => out_of.clone(),
+    })
+    .beside(out_of)
     .detail(table.clone());
     let paid_share = Metric::new(
         "paid_share",
@@ -337,21 +356,24 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
     });
     let errors = Metric::new("failed", "Ошибки оплаты", Unit::Count, Some(inv.total(2)))
         .prev(prev_total(&inv_prev, 2))
-        .detail(Detail::Table {
-            columns: vec![Column::new("Раз", Unit::Count)],
-            rows: reasons
-                .iter()
-                .take(30)
-                .map(|(p, reason, n)| Row {
-                    label: reason.clone(),
-                    sub: Some(labels::provider(&c.titles, p)),
-                    cells: vec![Some(*n)],
-                    list: None,
-                    children: Vec::new(),
-                })
-                .collect(),
-            note: Some("Причины — как их прислала платёжка".into()),
-        });
+        .detail(
+            Detail::table(
+                vec![Column::new("Раз", Unit::Count)],
+                reasons
+                    .iter()
+                    .take(30)
+                    .map(|(p, reason, n)| Row {
+                        label: reason.clone(),
+                        sub: Some(labels::provider(&c.titles, p)),
+                        cells: vec![Some(*n)],
+                        list: None,
+                        children: Vec::new(),
+                    })
+                    .collect(),
+            )
+            .total(Row::total(vec![Some(inv.total(2))]))
+            .footnote(Some("Причины — как их прислала платёжка".into())),
+        );
     let (p90, quick, few, quarter, hour, longer) = wait
         .iter()
         .find(|w| w.2 == 3)
@@ -390,20 +412,21 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
         Some(rejected_total),
     )
     .hint("Уведомления платёжек, которые панель не приняла. Журнал хранится 30 дней.")
-    .detail(Detail::Table {
-        columns: vec![Column::new("Раз", Unit::Count)],
-        rows: rej
-            .iter()
-            .map(|(source, outcome, n)| Row {
-                label: labels::outcome(outcome).into(),
-                sub: Some(labels::provider(&c.titles, source)),
-                cells: vec![Some(num(*n))],
-                list: None,
-                children: Vec::new(),
-            })
-            .collect(),
-        note: None,
-    });
+    .detail(
+        Detail::table(
+            vec![Column::new("Раз", Unit::Count)],
+            rej.iter()
+                .map(|(source, outcome, n)| Row {
+                    label: labels::outcome(outcome).into(),
+                    sub: Some(labels::provider(&c.titles, source)),
+                    cells: vec![Some(num(*n))],
+                    list: None,
+                    children: Vec::new(),
+                })
+                .collect(),
+        )
+        .summed(),
+    );
     let refunds = Metric::new(
         "provider_refunds",
         "Возвраты",
