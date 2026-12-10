@@ -662,6 +662,10 @@
   max-width: 100%;
 }
 
+.pay-bonus-field.pay-fee-method {
+  width: 168px;
+}
+
 .pay-bonus-field .field {
   height: 36px;
 }

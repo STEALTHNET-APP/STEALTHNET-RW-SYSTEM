@@ -10,6 +10,7 @@ use sn_domain::jobs::JobPayload;
 use sn_domain::ledger::NewLedgerEntry;
 use sn_domain::module::ModuleId;
 use sn_domain::money::{Currency, Money};
+use sn_domain::payment::ProviderFees;
 use sn_domain::settings::CoreSettings;
 use sn_modules::context::RateLimit;
 use sn_modules::{
@@ -23,6 +24,7 @@ use sn_modules::{
 use sn_payments::ProviderConfig;
 use sn_remnawave::RemnaError;
 use sn_store::{Db, StoreError, Tx};
+use std::collections::HashMap;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -488,6 +490,16 @@ impl CoreApi for Services {
                     methods,
                 }
             })
+            .collect()
+    }
+
+    fn payment_fees(&self) -> HashMap<String, ProviderFees> {
+        self.payments()
+            .snapshot()
+            .states
+            .iter()
+            .filter(|(_, state)| !state.fees.is_empty())
+            .map(|(id, state)| (id.clone(), state.fees.clone()))
             .collect()
     }
 

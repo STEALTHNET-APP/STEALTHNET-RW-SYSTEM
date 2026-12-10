@@ -1,6 +1,6 @@
 use crate::context::{
-    BalanceChange, CoreApi, GrantPreview, GrantRefusal, GrantedOrder, ModuleContext, Notification,
-    SubscriptionGrant,
+    BalanceChange, CoreApi, GrantPreview, GrantRefusal, GrantedOrder, HostingPayment,
+    ModuleContext, Notification, SubscriptionGrant,
 };
 use crate::error::ModuleError;
 use async_trait::async_trait;
@@ -10,11 +10,12 @@ use sn_domain::jobs::JobPayload;
 use sn_domain::ledger::NewLedgerEntry;
 use sn_domain::money::{Amount, Currency, Money};
 use sn_domain::order::{NewOrder, Order, OrderKind, OrderStatus, PurchaseIntent};
-use sn_domain::payment::{NewPayment, Payment, PaymentStatus, ProviderId};
+use sn_domain::payment::{NewPayment, Payment, PaymentStatus, ProviderFees, ProviderId};
 use sn_domain::plan::PlanKind;
 use sn_domain::pricing::Quote;
 use sn_store::testing::TestDb;
 use sn_store::{Db, NewClient, Store, StoreError, StoreOptions, Tx};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -41,6 +42,8 @@ pub struct TestCore {
     pub device_lookups: AtomicU64,
     pub multi: AtomicBool,
     pub grant_lands: Mutex<Option<SubscriptionId>>,
+    pub fees: Mutex<HashMap<String, ProviderFees>>,
+    pub hosting: Mutex<Vec<HostingPayment>>,
 }
 
 impl TestCore {
@@ -57,6 +60,8 @@ impl TestCore {
             device_lookups: AtomicU64::new(0),
             multi: AtomicBool::new(false),
             grant_lands: Mutex::new(None),
+            fees: Mutex::new(HashMap::new()),
+            hosting: Mutex::new(Vec::new()),
         })
     }
 
@@ -97,6 +102,14 @@ impl TestCore {
 
 #[async_trait]
 impl CoreApi for TestCore {
+    fn payment_fees(&self) -> HashMap<String, ProviderFees> {
+        self.fees.lock().map(|f| f.clone()).unwrap_or_default()
+    }
+
+    async fn hosting_payments(&self) -> Result<Vec<HostingPayment>, ModuleError> {
+        Ok(self.hosting.lock().map(|h| h.clone()).unwrap_or_default())
+    }
+
     async fn client_devices(&self, client_id: ClientId) -> Result<Vec<String>, ModuleError> {
         self.store.ping().await?;
         self.device_lookups.fetch_add(1, Ordering::SeqCst);

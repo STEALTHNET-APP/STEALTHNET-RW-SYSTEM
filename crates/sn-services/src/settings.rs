@@ -18,8 +18,8 @@ use sn_domain::miniapp::MiniAppConfig;
 use sn_domain::module::ModuleId;
 use sn_domain::money::{Currency, Money};
 use sn_domain::payment::{
-    ButtonLabel, LABEL_HINT_MAX, METHOD_TITLE_MAX, MethodChoice, PaymentChannels, TopupBonus,
-    TopupBonuses, providers,
+    ButtonLabel, LABEL_HINT_MAX, METHOD_TITLE_MAX, MethodChoice, PaymentChannels, PaymentFee,
+    ProviderFee, ProviderFees, TopupBonus, TopupBonuses, providers,
 };
 use sn_domain::pricing::{TOPUP_BONUS_MAX, TopUpLimits, check_topup_amounts, topup_steps};
 use sn_domain::settings::{
@@ -45,7 +45,7 @@ use sn_remnawave::{
     UpdateSubscriptionSettingsRequest,
 };
 use sn_store::{Db, ModuleStateRow, SecretBox};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 pub const SETTINGS_CHANNEL: &str = "settings_changed";
@@ -105,6 +105,8 @@ pub struct ProviderSettings {
     pub label: ButtonLabel,
     #[serde(default)]
     pub topup_bonus: TopupBonuses,
+    #[serde(default, skip_serializing_if = "ProviderFees::is_empty")]
+    pub fees: ProviderFees,
 }
 
 fn parse<T: serde::de::DeserializeOwned>(key: &str, value: Value) -> Option<T> {
@@ -902,6 +904,103 @@ pub fn clean_topup_bonus(
     })
 }
 
+pub const FEE_PERCENT_MAX: u32 = 50 * PaymentFee::PERCENT_UNIT;
+pub const FEE_FIXED_MAX: i64 = 1_000_000;
+
+pub fn clean_fee(
+    provider: &dyn PaymentProvider,
+    update: &ProviderFeeUpdate,
+    currency: Currency,
+) -> ServiceResult<ProviderFee> {
+    if provider.kind() != ProviderKind::External {
+        return Err(ServiceError::rejected(
+            "settings.fee_kind",
+            "Для этого способа комиссия не задаётся",
+        ));
+    }
+    let percent = |value: u32| {
+        if value <= FEE_PERCENT_MAX {
+            Ok(value)
+        } else {
+            Err(ServiceError::rejected(
+                "settings.fee_percent",
+                "Комиссия — от 0 до 50 %, не больше двух знаков после запятой",
+            ))
+        }
+    };
+    let fixed = update.fixed_minor.unwrap_or(0);
+    if !(0..=FEE_FIXED_MAX).contains(&fixed) {
+        return Err(ServiceError::rejected(
+            "settings.fee_fixed",
+            format!(
+                "Комиссия с каждой оплаты — не больше {}",
+                format::money(Money::new(FEE_FIXED_MAX, currency))
+            ),
+        ));
+    }
+    let base = match update.percent {
+        Some(value) => Some(PaymentFee {
+            percent: percent(value)?,
+            fixed_minor: fixed,
+        }),
+        None if fixed > 0 => Some(PaymentFee {
+            percent: 0,
+            fixed_minor: fixed,
+        }),
+        None => None,
+    };
+    let available = provider.methods(currency);
+    let mut methods = BTreeMap::new();
+    for (code, value) in &update.methods {
+        if !available.iter().any(|m| m.code == code) {
+            return Err(ServiceError::rejected(
+                "settings.fee_methods",
+                format!("У {} нет способа оплаты «{code}»", provider.title()),
+            ));
+        }
+        methods.insert(code.clone(), percent(*value)?);
+    }
+    Ok(ProviderFee { base, methods })
+}
+
+fn fee_percent(value: u32) -> String {
+    let (whole, rest) = (
+        value / PaymentFee::PERCENT_UNIT,
+        value % PaymentFee::PERCENT_UNIT,
+    );
+    match rest {
+        0 => format!("{whole} %"),
+        r if r % 10 == 0 => format!("{whole},{} %", r / 10),
+        r => format!("{whole},{r:02} %"),
+    }
+}
+
+fn fee_text(provider: &dyn PaymentProvider, fee: &ProviderFee, currency: Currency) -> String {
+    let mut parts = Vec::new();
+    if let Some(base) = fee.base {
+        parts.push(fee_percent(base.percent));
+        if base.fixed_minor > 0 {
+            parts.push(format!(
+                "{} с оплаты",
+                format::money(Money::new(base.fixed_minor, currency))
+            ));
+        }
+    }
+    let titles = provider.methods(currency);
+    for (code, percent) in &fee.methods {
+        let title = titles
+            .iter()
+            .find(|m| m.code == code)
+            .map_or(code.as_str(), |m| m.title);
+        parts.push(format!("{title} — {}", fee_percent(*percent)));
+    }
+    if parts.is_empty() {
+        "не указана".into()
+    } else {
+        parts.join(", ")
+    }
+}
+
 fn bonus_limit(limit: Option<i64>, currency: Currency) -> Value {
     match limit {
         Some(minor) => serde_json::json!(Money::new(minor, currency)),
@@ -1013,6 +1112,7 @@ pub async fn registry_snapshot(
                 methods: stored.methods,
                 label: stored.label,
                 topup_bonus: stored.topup_bonus,
+                fees: stored.fees,
             },
         );
     }
@@ -1519,7 +1619,19 @@ pub struct ProviderUpdate {
     #[serde(default)]
     pub topup_bonus: Option<TopupBonusUpdate>,
     #[serde(default)]
+    pub fee: Option<ProviderFeeUpdate>,
+    #[serde(default)]
     pub currency: Option<Currency>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ProviderFeeUpdate {
+    #[serde(default)]
+    pub percent: Option<u32>,
+    #[serde(default)]
+    pub fixed_minor: Option<i64>,
+    #[serde(default)]
+    pub methods: BTreeMap<String, u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -2680,12 +2792,13 @@ impl<'a> SettingsOps<'a> {
                 provider.currencies().first().copied().unwrap_or(service)
             }
         });
-        let priced = update.methods.is_some() || update.topup_bonus.is_some();
+        let priced =
+            update.methods.is_some() || update.topup_bonus.is_some() || update.fee.is_some();
         if priced && !provider.currencies().contains(&currency) {
             return Err(ServiceError::rejected(
                 "settings.provider_currency",
                 format!(
-                    "{} не принимает {}: способы оплаты и бонус для этой валюты не задаются",
+                    "{} не принимает {}: способы оплаты, бонус и комиссия для этой валюты не задаются",
                     provider.title(),
                     currency_name(currency)
                 ),
@@ -2733,6 +2846,12 @@ impl<'a> SettingsOps<'a> {
                 currency,
                 clean_topup_bonus(provider.as_ref(), bonus, currency)?,
             );
+        }
+        let fee_before = stored.fees.get(currency);
+        if let Some(fee) = &update.fee {
+            stored
+                .fees
+                .set(currency, clean_fee(provider.as_ref(), fee, currency)?);
         }
         let secrets = self.services.secrets();
         let mut merged = stored.config.clone();
@@ -2843,6 +2962,19 @@ impl<'a> SettingsOps<'a> {
                 &stored.topup_bonus.get(currency),
                 currency,
                 details,
+            );
+        }
+        let fee_now = stored.fees.get(currency);
+        if fee_before != fee_now
+            && let Some(details) = details.as_object_mut()
+        {
+            details.insert(
+                "fee_before".into(),
+                fee_text(provider.as_ref(), &fee_before, currency).into(),
+            );
+            details.insert(
+                "fee".into(),
+                fee_text(provider.as_ref(), &fee_now, currency).into(),
             );
         }
         tx.audit()

@@ -427,3 +427,94 @@ async fn бонус_к_пополнению_задаётся_у_платёжки
     assert!(options["methods"][0].get("bonus").is_none());
     h.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn комиссия_задаётся_у_платёжки_и_пишется_в_журнал() {
+    let api = crypto_api().await;
+    let Some(h) = check_http(&api).await else {
+        return;
+    };
+    let owner = h.owner().await;
+    set_token(&h, &owner, "1234:AAA").await;
+    let path = "/api/admin/payments/providers/cryptopay";
+    let (_, before) = h.get(path, &owner).await;
+    assert!(
+        before["provider"]
+            .get("fees")
+            .is_none_or(|f| f == &json!({}))
+    );
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            path,
+            &owner,
+            json!({"currency": "RUB", "fee": {"percent": 350, "fixed_minor": 1000}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["provider"]["fees"],
+        json!({"RUB": {"base": {"percent": 350, "fixed_minor": 1000}}})
+    );
+    assert_eq!(body["provider"]["enabled"], true);
+    let written: serde_json::Value = {
+        let mut conn = h.db.store.conn().await.unwrap();
+        sqlx::query_scalar(
+            "SELECT details FROM audit_log WHERE details ? 'fee' ORDER BY id DESC LIMIT 1",
+        )
+        .fetch_one(conn.conn())
+        .await
+        .unwrap()
+    };
+    assert_eq!(written["fee_before"], "не указана");
+    assert!(written["fee"].as_str().unwrap().starts_with("3,5 %"));
+    for (wrong, code) in [
+        (json!({"percent": 5001}), "settings.fee_percent"),
+        (
+            json!({"percent": 1, "fixed_minor": -1}),
+            "settings.fee_fixed",
+        ),
+        (
+            json!({"percent": 1, "methods": {"none": 100}}),
+            "settings.fee_methods",
+        ),
+    ] {
+        let (status, body) = h
+            .write(Method::PUT, path, &owner, json!({"fee": wrong}))
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(body["error"]["code"], code);
+    }
+    let (_, body) = h
+        .write(
+            Method::PUT,
+            "/api/admin/payments/providers/stars",
+            &owner,
+            json!({"fee": {"percent": 5}}),
+        )
+        .await;
+    assert_eq!(body["error"]["code"], "settings.fee_kind");
+    let (_, kept) = h
+        .write(
+            Method::PUT,
+            path,
+            &owner,
+            json!({"topup_bonus": {"enabled": false, "percent": 5}}),
+        )
+        .await;
+    assert_eq!(kept["provider"]["fees"]["RUB"]["base"]["percent"], 350);
+    let (_, cleared) = h
+        .write(
+            Method::PUT,
+            path,
+            &owner,
+            json!({"currency": "RUB", "fee": {}}),
+        )
+        .await;
+    assert!(
+        cleared["provider"]
+            .get("fees")
+            .is_none_or(|f| f == &json!({}))
+    );
+    h.db.cleanup().await;
+}

@@ -12,11 +12,13 @@ use sn_domain::jobs::JobPayload;
 use sn_domain::ledger::{LedgerKind, Wallet};
 use sn_domain::module::ModuleId;
 use sn_domain::money::{Currency, Money};
+use sn_domain::payment::ProviderFees;
 use sn_domain::plan::PlanKind;
 use sn_domain::settings::CoreSettings;
 use sn_domain::subscription::{SubscriptionKind, SubscriptionStatus};
 use sn_domain::traffic::TrafficPolicy;
 use sn_store::{Store, Tx};
+use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -629,6 +631,10 @@ pub trait CoreApi: Send + Sync {
 
     fn payment_titles(&self) -> Vec<PaymentTitle> {
         Vec::new()
+    }
+
+    fn payment_fees(&self) -> HashMap<String, ProviderFees> {
+        HashMap::new()
     }
 
     fn paused(&self) -> bool {

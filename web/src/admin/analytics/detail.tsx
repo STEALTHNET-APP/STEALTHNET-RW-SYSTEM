@@ -268,6 +268,15 @@ function cellText(value: number | null, column: Column, currency: Currency): str
   return value === null ? '' : format(value, column.unit, currency);
 }
 
+function TableNote({ metric, className }: { metric: Metric; className: string }) {
+  const note = metric.detail.type === 'table' ? metric.detail.note : undefined;
+  return note ? (
+    <p className={className}>
+      {note} {metric.key === 'margin' ? <Link to="/admin/settings/payments">Указать в «Платёжных системах»</Link> : null}
+    </p>
+  ) : null;
+}
+
 function TableDetail({ metric, report, onList, compact }: Props) {
   const d = metric.detail;
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -395,7 +404,7 @@ function TableDetail({ metric, report, onList, compact }: Props) {
         ) : (
           <p className="muted ax-empty">За этот период ничего нет</p>
         )}
-        {d.note ? <p className="anp-note">{d.note}</p> : null}
+        <TableNote metric={metric} className="anp-note" />
       </>
     );
   }
@@ -454,7 +463,7 @@ function TableDetail({ metric, report, onList, compact }: Props) {
       ) : (
         <p className="muted ax-empty">За этот период ничего нет</p>
       )}
-      {d.note ? <p className="ax-note muted">{d.note}</p> : null}
+      <TableNote metric={metric} className="ax-note muted" />
     </>
   );
 }

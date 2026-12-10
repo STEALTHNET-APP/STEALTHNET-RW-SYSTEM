@@ -113,7 +113,7 @@ fn month_number(day: NaiveDate) -> u32 {
     u32::try_from(day.year()).unwrap_or(0) * 12 + day.month0()
 }
 
-fn month_end(day: NaiveDate) -> Option<NaiveDate> {
+pub fn month_end(day: NaiveDate) -> Option<NaiveDate> {
     day.with_day(1)?
         .checked_add_months(Months::new(1))?
         .pred_opt()

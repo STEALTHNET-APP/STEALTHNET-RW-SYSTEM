@@ -270,7 +270,15 @@ async fn расход_на_рекламу_вычитается_из_маржи()
         .into_iter()
         .find(|r| r.0 == "Реклама")
         .unwrap();
-    assert_eq!(row.1, vec![Some(-12_000.0)]);
+    assert_eq!(row.1[0], Some(-12_000.0));
+    let march = |r: &TabReport| {
+        table(r, "profit_months")
+            .into_iter()
+            .find(|row| row.0 == "Март 2026")
+            .unwrap()
+            .1[2]
+    };
+    assert_eq!(march(&after), march(&before).map(|v| v - 12_000.0));
     assert_eq!(value(&after, "margin"), value(&before, "margin") - 12_000.0);
     db.cleanup().await;
 }

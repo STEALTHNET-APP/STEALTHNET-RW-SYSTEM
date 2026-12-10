@@ -10,6 +10,7 @@ pub mod metric;
 pub mod money;
 pub mod nodes;
 pub mod payments;
+pub mod profit;
 pub mod query;
 pub mod referrals;
 pub mod retention;

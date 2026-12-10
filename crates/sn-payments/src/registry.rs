@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use sn_domain::access::ClientChannel;
 use sn_domain::money::{Amount, Currency, Money, Stars};
 use sn_domain::payment::{
-    ButtonLabel, MethodChoice, PaymentChannels, TopupBonusView, TopupBonuses,
+    ButtonLabel, MethodChoice, PaymentChannels, ProviderFee, ProviderFees, TopupBonusView,
+    TopupBonuses,
 };
 use sn_domain::pricing::{BalanceCheck, BonusTerms, balance_check};
 use std::collections::{BTreeMap, HashMap};
@@ -21,6 +22,7 @@ pub struct ProviderState {
     pub methods: Vec<MethodChoice>,
     pub label: ButtonLabel,
     pub topup_bonus: TopupBonuses,
+    pub fees: ProviderFees,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -158,6 +160,7 @@ pub struct ProviderView {
     pub label: ClientLabel,
     pub custom_label: ButtonLabel,
     pub topup_bonus: BTreeMap<Currency, TopupBonusView>,
+    pub fees: BTreeMap<Currency, ProviderFee>,
     pub check: Option<CheckRecord>,
     pub own_api_url: Option<String>,
 }
@@ -183,6 +186,7 @@ impl ProviderRegistry {
                         methods: Vec::new(),
                         label: ButtonLabel::default(),
                         topup_bonus: TopupBonuses::default(),
+                        fees: ProviderFees::default(),
                     },
                 )
             })
@@ -366,6 +370,7 @@ impl ProviderRegistry {
                         .iter()
                         .map(|c| (*c, state.topup_bonus.get(*c).view(*c)))
                         .collect(),
+                    fees: state.fees.0.clone(),
                     check: self.check(p.id()),
                     own_api_url: p.own_api_url(&state.config),
                 }
@@ -654,6 +659,7 @@ mod tests {
                         methods: Vec::new(),
                         label: ButtonLabel::default(),
                         topup_bonus: TopupBonuses::default(),
+                        fees: ProviderFees::default(),
                     },
                 )
             })
@@ -959,6 +965,7 @@ mod tests {
                                 methods: Vec::new(),
                                 label: ButtonLabel::default(),
                                 topup_bonus: TopupBonuses::default(),
+                                fees: ProviderFees::default(),
                             },
                         )
                     })

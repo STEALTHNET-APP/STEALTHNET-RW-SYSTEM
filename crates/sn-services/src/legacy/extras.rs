@@ -1343,6 +1343,7 @@ impl<'a> Extras<'a> {
             let on = enable && missing.is_empty();
             let update = ProviderUpdate {
                 topup_bonus: None,
+                fee: None,
                 currency: None,
                 enabled: Some(on),
                 config: config.clone(),

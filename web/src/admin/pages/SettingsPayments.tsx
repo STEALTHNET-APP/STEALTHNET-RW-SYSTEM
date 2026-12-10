@@ -11,6 +11,8 @@ import { Switch } from '../ui';
 import '../form.css';
 import { needText, SettingsLayout } from './SettingsLayout';
 import { LavaSetup, lavaPlans, type LavaPlan } from './LavaSetup';
+import { ProviderFeeFields } from './ProviderFee';
+import { feeBody, feeForm, NO_FEE, type FeeForm, type ProviderFees } from './providerFees';
 import { PlategaSetup } from './PlategaSetup';
 import { TributeSetup, tributeValue, type TributeValue } from './TributeSetup';
 
@@ -119,6 +121,7 @@ type Provider = {
   label?: { title: string; hint: string };
   custom_label?: { title?: string | null; hint?: string | null };
   topup_bonus?: TopupBonuses;
+  fees?: ProviderFees;
   check?: CheckRecord | null;
   own_api_url?: string | null;
 };
@@ -937,6 +940,8 @@ function ProviderSetup({ provider, currency, publicUrl, onClose, onSaved, onChec
   const [saved, setSaved] = useState(false);
   const [bonus, setBonus] = useState<BonusForm>(NO_BONUS);
   const [savedBonus, setSavedBonus] = useState(JSON.stringify(NO_BONUS));
+  const [fee, setFee] = useState<FeeForm>(NO_FEE);
+  const [savedFee, setSavedFee] = useState(JSON.stringify(NO_FEE));
   const [tribute, setTribute] = useState<TributeValue>({ products: [], plans: [] });
   const [savedTribute, setSavedTribute] = useState(JSON.stringify({ products: [], plans: [] }));
   const withTribute = provider.id === 'tribute';
@@ -956,6 +961,7 @@ function ProviderSetup({ provider, currency, publicUrl, onClose, onSaved, onChec
   const bonusMethods = bonus.methods.filter((code) => rows.some((r) => r.code === code));
   const bonusRows = offered.length > 0 ? rows.filter((r) => r.on || bonus.methods.includes(r.code)) : rows;
   const bonusPending = withBonus && JSON.stringify(bonus) !== savedBonus;
+  const feePending = withBonus && JSON.stringify(fee) !== savedFee;
 
   useEffect(() => {
     api<{ provider: Provider; schema: SettingField[] }>(`/api/admin/payments/providers/${provider.id}?currency=${currency}`)
@@ -980,6 +986,9 @@ function ProviderSetup({ provider, currency, publicUrl, onClose, onSaved, onChec
         const loadedBonus = bonusForm(d.provider.topup_bonus?.[currency], currency);
         setBonus(loadedBonus);
         setSavedBonus(JSON.stringify(loadedBonus));
+        const loadedFee = feeForm(d.provider.fees?.[currency]);
+        setFee(loadedFee);
+        setSavedFee(JSON.stringify(loadedFee));
       })
       .catch((err) => setError(failText(err, 'Настройки системы не загрузились')));
   }, [provider.id, currency]);
@@ -1037,6 +1046,7 @@ function ProviderSetup({ provider, currency, publicUrl, onClose, onSaved, onChec
     tributePending ||
     lavaPending ||
     bonusPending ||
+    feePending ||
     JSON.stringify(chosenMethods(rows)) !== savedRows ||
     JSON.stringify([labelTitle.trim(), labelHint.trim()]) !== savedLabel;
   const checkable = provider.kind !== 'balance';
@@ -1078,6 +1088,16 @@ function ProviderSetup({ provider, currency, publicUrl, onClose, onSaved, onChec
         return;
       }
     }
+    const feeNow = feePending
+      ? feeBody(
+          fee,
+          rows.map((r) => r.code),
+        )
+      : undefined;
+    if (feeNow === null) {
+      setError('Комиссия — число от 0 до 50 процентов, пустое поле — не считать');
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -1106,6 +1126,7 @@ function ProviderSetup({ provider, currency, publicUrl, onClose, onSaved, onChec
                 },
               }
             : {}),
+          ...(feeNow ? { fee: feeNow } : {}),
           ...(JSON.stringify(label) !== savedLabel ? { label: { title: label[0] || null, hint: label[1] || null } } : {}),
         },
       });
@@ -1124,6 +1145,9 @@ function ProviderSetup({ provider, currency, publicUrl, onClose, onSaved, onChec
       const keptBonus = bonusForm(result.provider.topup_bonus?.[currency], currency);
       setBonus(keptBonus);
       setSavedBonus(JSON.stringify(keptBonus));
+      const keptFee = feeForm(result.provider.fees?.[currency]);
+      setFee(keptFee);
+      setSavedFee(JSON.stringify(keptFee));
       setConnected(true);
       setCheck(null);
       setSaved(true);
@@ -1306,6 +1330,17 @@ function ProviderSetup({ provider, currency, publicUrl, onClose, onSaved, onChec
             </>
           ) : null}
         </div>
+      ) : null}
+      {schema && withBonus ? (
+        <ProviderFeeFields
+          id={provider.id}
+          title={provider.title}
+          currency={currency}
+          methods={rows.map((r) => ({ code: r.code, title: r.custom.trim() || r.title }))}
+          form={fee}
+          onChange={setFee}
+          busy={busy}
+        />
       ) : null}
       {hooks.length ? (
         <div className="sf-field" style={{ maxWidth: 'none' }}>

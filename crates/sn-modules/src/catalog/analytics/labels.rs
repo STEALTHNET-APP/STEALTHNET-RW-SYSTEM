@@ -121,6 +121,27 @@ pub fn date_text(day: chrono::NaiveDate) -> String {
     )
 }
 
+const MONTHS: [&str; 12] = [
+    "Январь",
+    "Февраль",
+    "Март",
+    "Апрель",
+    "Май",
+    "Июнь",
+    "Июль",
+    "Август",
+    "Сентябрь",
+    "Октябрь",
+    "Ноябрь",
+    "Декабрь",
+];
+
+pub fn month_title(day: chrono::NaiveDate) -> String {
+    use chrono::Datelike;
+    let name = MONTHS.get(day.month0() as usize).copied().unwrap_or("");
+    format!("{name} {}", day.year())
+}
+
 pub fn moment_text(
     at: chrono::DateTime<chrono::Utc>,
     offset: chrono::FixedOffset,

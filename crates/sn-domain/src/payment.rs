@@ -197,6 +197,71 @@ impl<'de> Deserialize<'de> for TopupBonuses {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaymentFee {
+    #[serde(default)]
+    pub percent: u32,
+    #[serde(default)]
+    pub fixed_minor: i64,
+}
+
+impl PaymentFee {
+    pub const PERCENT_UNIT: u32 = 100;
+
+    pub fn charged(self, amount_minor: i64, payments: i64) -> i64 {
+        let scale = i128::from(Self::PERCENT_UNIT) * 100;
+        let share = (i128::from(amount_minor) * i128::from(self.percent) + scale / 2) / scale;
+        let fixed = i128::from(self.fixed_minor) * i128::from(payments);
+        i64::try_from(share + fixed).unwrap_or(i64::MAX)
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderFee {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<PaymentFee>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub methods: BTreeMap<String, u32>,
+}
+
+impl ProviderFee {
+    pub fn is_empty(&self) -> bool {
+        self.base.is_none() && self.methods.is_empty()
+    }
+
+    pub fn of(&self, method: &str) -> Option<PaymentFee> {
+        match self.methods.get(method) {
+            Some(percent) => Some(PaymentFee {
+                percent: *percent,
+                fixed_minor: self.base.map_or(0, |b| b.fixed_minor),
+            }),
+            None => self.base,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ProviderFees(pub BTreeMap<Currency, ProviderFee>);
+
+impl ProviderFees {
+    pub fn get(&self, currency: Currency) -> ProviderFee {
+        self.0.get(&currency).cloned().unwrap_or_default()
+    }
+
+    pub fn set(&mut self, currency: Currency, fee: ProviderFee) {
+        if fee.is_empty() {
+            self.0.remove(&currency);
+        } else {
+            self.0.insert(currency, fee);
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PaymentChannels {
     #[serde(default = "shown")]

@@ -122,10 +122,6 @@ async fn бонусы_за_пополнения_видны_отдельно_и_�
             .and_then(|(_, cells)| cells[0])
     };
     assert_eq!(cell("Бонусы за пополнения"), Some(-2_200.0));
-    let parts: f64 = rows
-        .iter()
-        .filter(|(name, _)| name != "Маржа")
-        .filter_map(|(_, cells)| cells[0])
-        .sum();
-    assert_eq!(cell("Маржа"), Some(parts));
+    let parts: f64 = rows.iter().filter_map(|(_, cells)| cells[0]).sum();
+    assert_eq!(value(&costs, "margin"), parts);
 }

@@ -3,10 +3,10 @@ use super::nodes::{
     UNREACHABLE, clients_by_node, clients_metric, down_metric, downtime, online_metric, outages,
     peaks, row,
 };
+use super::profit;
 use super::query::{Sql, grid};
 use super::tab::Ctx;
 use crate::catalog::server_finance;
-use crate::catalog::utm::spend;
 use crate::context::{BillingNode, CoreApi, HostingPayment, NodeOnline, NodeTraffic};
 use sn_domain::format::plural_ru;
 use sn_domain::module::ModuleId;
@@ -147,81 +147,31 @@ fn node_costs_metric(
         )
 }
 
-struct MoneySide {
-    net: f64,
-    referral: f64,
-    prizes: f64,
-    paying: f64,
-    bonuses: f64,
-    email_bonuses: f64,
-    channel_bonuses: f64,
-    telegram_bonuses: f64,
-}
-
-async fn money_side(c: &Ctx<'_>) -> StoreResult<MoneySide> {
+async fn paying_clients(c: &Ctx<'_>) -> StoreResult<f64> {
     let mut sql = Sql::default();
     let s = sql.time(c.range.start());
     let e = sql.time(c.range.end());
-    let cur = sql.text(c.currency.code());
-    let f = c.filters.facts(&mut sql, "f");
-    let fs = c.filters.spans(&mut sql, "sp");
+    let f = c.filters.spans(&mut sql, "sp");
     let text = format!(
-        "SELECT 0, \
-           (SELECT COALESCE(sum(f.amount_minor - f.refunded_minor), 0) FROM analytics_payments f \
-              WHERE f.paid_at >= {s} AND f.paid_at < {e} AND NOT f.stars AND f.provider <> 'balance' AND {f})::float8, \
-           (SELECT COALESCE(sum(r.amount_minor - r.reversed_minor), 0) FROM referral_credits r \
-              WHERE r.credited_at >= {s} AND r.credited_at < {e} AND r.currency = {cur})::float8, \
-           (SELECT COALESCE(sum(b.delta_minor), 0) FROM balance_entries b WHERE b.kind IN ('contest', 'roulette') \
-              AND b.delta_minor > 0 AND b.currency = {cur} AND b.created_at >= {s} AND b.created_at < {e})::float8, \
-           (SELECT count(DISTINCT sp.client_id) FROM analytics_spans sp \
-              WHERE sp.starts_at < {e} AND sp.ends_at > {s} AND {fs})::float8, \
-           (SELECT COALESCE(sum(b.delta_minor), 0) FROM balance_entries b \
-              WHERE b.kind IN ('topup_bonus', 'topup_bonus_reversal') \
-              AND b.currency = {cur} AND b.created_at >= {s} AND b.created_at < {e})::float8, \
-           (SELECT COALESCE(sum(b.delta_minor), 0) FROM balance_entries b WHERE b.kind = 'email_bonus' \
-              AND b.currency = {cur} AND b.created_at >= {s} AND b.created_at < {e})::float8, \
-           (SELECT COALESCE(sum(b.delta_minor), 0) FROM balance_entries b WHERE b.kind = 'channel_bonus' \
-              AND b.currency = {cur} AND b.created_at >= {s} AND b.created_at < {e})::float8, \
-           (SELECT COALESCE(sum(b.delta_minor), 0) FROM balance_entries b WHERE b.kind = 'telegram_bonus' \
-              AND b.currency = {cur} AND b.created_at >= {s} AND b.created_at < {e})::float8"
+        "SELECT 0, count(DISTINCT sp.client_id)::float8 FROM analytics_spans sp \
+         WHERE sp.starts_at < {e} AND sp.ends_at > {s} AND {f}"
     );
     let mut conn = c.store.conn().await?;
-    let r = grid(&mut conn, &sql, &text, 8).await?;
-    let v = r
+    Ok(grid(&mut conn, &sql, &text, 1)
+        .await?
         .first()
-        .map(|r| r.1.clone())
-        .unwrap_or_else(|| vec![0.0; 8]);
-    Ok(MoneySide {
-        net: v[0],
-        referral: v[1],
-        prizes: v[2],
-        paying: v[3],
-        bonuses: v[4],
-        email_bonuses: v[5],
-        channel_bonuses: v[6],
-        telegram_bonuses: v[7],
-    })
+        .map_or(0.0, |r| r.1[0]))
 }
 
 pub async fn build(c: &Ctx<'_>, core: &dyn CoreApi) -> StoreResult<Vec<Group>> {
     let (start, moment) = (c.range.start(), c.range.moment());
-    let (peak, by_node, outages, side) = tokio::try_join!(
+    let (peak, by_node, outages, paying) = tokio::try_join!(
         peaks(c),
         clients_by_node(c),
         outages(c, start, moment),
-        money_side(c)
+        paying_clients(c)
     )?;
     let down = downtime(&outages, start, moment);
-    let MoneySide {
-        net,
-        referral,
-        prizes,
-        paying,
-        bonuses,
-        email_bonuses,
-        channel_bonuses,
-        telegram_bonuses,
-    } = side;
     let online: Result<Vec<NodeOnline>, _> = core.nodes_online().await;
     let traffic: Result<Vec<NodeTraffic>, _> = core
         .nodes_traffic(c.range.dates.from, c.range.dates.to)
@@ -313,71 +263,15 @@ pub async fn build(c: &Ctx<'_>, core: &dyn CoreApi) -> StoreResult<Vec<Group>> {
     } else {
         None
     };
-    let ads_sum = {
-        let mut conn = c.store.conn().await?;
-        num(spend::total(
-            &mut conn,
-            c.range.dates.from,
-            c.range.dates.to,
-            c.range.offset,
-            c.currency,
-        )
-        .await?)
-    };
-    let other_sum = other.as_ref().map_or(0.0, |o| num(o.spent.minor));
-    let margin = net
-        - hosting_sum.unwrap_or(0.0)
-        - other_sum
-        - ads_sum
-        - referral
-        - prizes
-        - bonuses
-        - email_bonuses
-        - channel_bonuses
-        - telegram_bonuses;
-    let mut margin_rows = vec![
-        row("Выручка без возвратов".into(), None, vec![Some(net)]),
-        row("Хостинг".into(), None, vec![hosting_sum.map(|h| -h)]),
-    ];
-    if other.is_some() {
-        margin_rows.push(row("Прочие расходы".into(), None, vec![Some(-other_sum)]));
-    }
-    if ads_sum != 0.0 {
-        margin_rows.push(row("Реклама".into(), None, vec![Some(-ads_sum)]));
-    }
-    margin_rows.extend([
-        row("Начислено рефералам".into(), None, vec![Some(-referral)]),
-        row("Денежные призы".into(), None, vec![Some(-prizes)]),
-    ]);
-    if bonuses != 0.0 {
-        margin_rows.push(row(
-            "Бонусы за пополнения".into(),
-            None,
-            vec![Some(-bonuses)],
-        ));
-    }
-    if email_bonuses != 0.0 {
-        margin_rows.push(row(
-            "Бонусы за привязку почты".into(),
-            None,
-            vec![Some(-email_bonuses)],
-        ));
-    }
-    if channel_bonuses != 0.0 {
-        margin_rows.push(row(
-            "Бонусы за подписку на канал".into(),
-            None,
-            vec![Some(-channel_bonuses)],
-        ));
-    }
-    if telegram_bonuses != 0.0 {
-        margin_rows.push(row(
-            "Бонусы за привязку Telegram".into(),
-            None,
-            vec![Some(-telegram_bonuses)],
-        ));
-    }
-    margin_rows.push(row("Маржа".into(), None, vec![Some(margin)]));
+    let profit = profit::build(
+        c,
+        &profit::Inputs {
+            fees: core.payment_fees(),
+            hosting: hosting.as_deref().ok(),
+            finance,
+        },
+    )
+    .await?;
     let cost_client = Metric::new(
         "cost_client",
         "Хостинг на платящего",
@@ -388,18 +282,12 @@ pub async fn build(c: &Ctx<'_>, core: &dyn CoreApi) -> StoreResult<Vec<Group>> {
     .detail(Detail::None);
     let cost_tb =
         Metric::new("cost_tb", "Хостинг на 1 ТБ трафика", Unit::Money, per_tb).detail(Detail::None);
-    let margin_metric = Metric::new("margin", "Маржа", Unit::Money, Some(margin))
-        .note_opt(share(margin, net).map(|s| format!("{} выручки", super::metric::pct_text(s))))
-        .hint("Без комиссий платёжек: панель их не знает")
-        .detail(Detail::table(
-            vec![Column::new("Сумма", Unit::Money)],
-            margin_rows,
-        ));
     let mut money = vec![hosting_metric];
     if let Some(other) = &other {
         money.push(other_metric(other));
     }
-    money.extend([cost_client, cost_tb, margin_metric]);
+    money.extend([cost_client, cost_tb]);
+    money.extend(profit.metrics);
     let mut nodes = vec![online_metric, traffic_metric, clients_nodes, down_metric];
     if finance {
         let billing = core.billing_nodes().await;

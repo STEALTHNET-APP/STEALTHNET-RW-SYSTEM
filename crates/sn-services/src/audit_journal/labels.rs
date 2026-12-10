@@ -1838,6 +1838,8 @@ const FIELDS: &[(&str, &str)] = &[
     ("topup_bonus_min", "Бонус от суммы пополнения"),
     ("topup_bonus_max", "Бонус не больше"),
     ("topup_bonus_methods", "Способы с бонусом"),
+    ("fee_before", "Комиссия была"),
+    ("fee", "Комиссия"),
     ("bonus", "Бонус за пополнение"),
     ("bonus_debited", "Снято бонуса"),
     ("description", "Описание"),

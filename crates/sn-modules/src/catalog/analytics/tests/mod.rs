@@ -6,6 +6,7 @@ mod infra;
 mod lists;
 mod money;
 mod payments;
+mod profit;
 mod referrals;
 mod retention;
 mod sources;

@@ -104,18 +104,38 @@ pub async fn by_tags(
         .collect())
 }
 
-pub async fn total(
+pub async fn events(
     db: &mut impl Db,
-    from: NaiveDate,
-    to: NaiveDate,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
     offset: FixedOffset,
     currency: Currency,
-) -> StoreResult<i64> {
-    Ok(by_tags(db, from, to, offset, currency)
-        .await?
-        .iter()
-        .map(|s| s.minor)
-        .sum())
+) -> StoreResult<Vec<(DateTime<Utc>, i64)>> {
+    let own: Vec<(NaiveDate, i64)> = sqlx::query_as(
+        "SELECT spent_on, sum(amount_minor)::bigint FROM utm_spends \
+         WHERE currency = $1 AND spent_on BETWEEN $2 AND $3 GROUP BY spent_on",
+    )
+    .bind(currency.code())
+    .bind(local_day(start, offset))
+    .bind(local_day(end, offset))
+    .fetch_all(db.conn())
+    .await?;
+    let budgets: Vec<(DateTime<Utc>, i64)> = sqlx::query_as(
+        "SELECT l.created_at, l.budget_minor FROM utm_links l \
+         WHERE l.budget_currency = $1 AND l.created_at >= $2 AND l.created_at < $3 \
+           AND NOT EXISTS (SELECT 1 FROM utm_spends s WHERE s.link_id = l.id)",
+    )
+    .bind(currency.code())
+    .bind(start)
+    .bind(end)
+    .fetch_all(db.conn())
+    .await?;
+    Ok(own
+        .into_iter()
+        .map(|(day, minor)| (midnight(day, offset), minor))
+        .chain(budgets)
+        .filter(|(at, _)| *at >= start && *at < end)
+        .collect())
 }
 
 pub async fn attach(store: &Store, rows: &mut [LinkRow], currency: Currency) -> StoreResult<()> {

@@ -2396,6 +2396,7 @@ async fn настройки_новой_панели_не_затираются_п
                 channels: None,
                 methods: None,
                 label: None,
+                fee: None,
             },
             admin,
         )
