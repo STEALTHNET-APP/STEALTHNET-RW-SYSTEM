@@ -406,7 +406,7 @@ async fn delete_client(
     Path(id): Path<i64>,
 ) -> ApiResult<Json<serde_json::Value>> {
     admin.require(Permission::ClientsWrite)?;
-    admin.require(Permission::Money)?;
+    admin.require(Permission::ClientsDelete)?;
     state
         .services
         .clients()
@@ -432,10 +432,15 @@ async fn bulk_delete_preview(
     ApiJson(body): ApiJson<BulkRequest>,
 ) -> ApiResult<Json<sn_services::clients::DeletePreview>> {
     admin.require(Permission::ClientsWrite)?;
-    admin.require(Permission::Money)?;
-    Ok(Json(
-        state.services.clients().delete_preview(&body.ids()).await?,
-    ))
+    admin.require(Permission::ClientsDelete)?;
+    let mut preview = state.services.clients().delete_preview(&body.ids()).await?;
+    if !admin.can(Permission::Money) {
+        preview.hide_payments();
+    }
+    if !admin.0.sees_client_balance() {
+        preview.hide_balance();
+    }
+    Ok(Json(preview))
 }
 
 async fn bulk_delete(
@@ -444,7 +449,7 @@ async fn bulk_delete(
     ApiJson(body): ApiJson<BulkRequest>,
 ) -> ApiResult<Json<serde_json::Value>> {
     admin.require(Permission::ClientsWrite)?;
-    admin.require(Permission::Money)?;
+    admin.require(Permission::ClientsDelete)?;
     let outcome = state
         .services
         .clients()
@@ -767,7 +772,7 @@ async fn subscription_action(
         Permission::ClientsWrite
     })?;
     if action == "delete" {
-        admin.require(Permission::Money)?;
+        admin.require(Permission::ClientsDelete)?;
     }
     let body = body.map(|b| b.0).unwrap_or_default();
     let ops = state.services.subscriptions();

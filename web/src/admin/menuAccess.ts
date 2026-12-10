@@ -10,7 +10,7 @@ const MODULE_NEED: Record<string, Permission | Permission[]> = {
   contests: 'contests',
   roulette: 'roulette',
   utm: 'utm',
-  automations: 'clients_read',
+  automations: 'modules',
 };
 
 const INSIDE: Array<{ module: string; label: string; icon: string; host: string | null }> = [

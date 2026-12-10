@@ -2208,7 +2208,7 @@ async fn настройки_админы_подарки_выводы_и_авто
         2
     );
     assert_eq!(
-        scalar(s, "SELECT count(*) FROM admins WHERE email = 'man@example.com' AND role = 'readonly' AND permissions @> ARRAY['clients_write', 'support']").await,
+        scalar(s, "SELECT count(*) FROM admins WHERE email = 'man@example.com' AND role = 'custom' AND permissions @> ARRAY['clients_read', 'clients_write', 'support'] AND NOT permissions @> ARRAY['clients_delete']").await,
         1
     );
     assert_eq!(

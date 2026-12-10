@@ -70,7 +70,8 @@ export type Permission =
   | 'contests'
   | 'roulette'
   | 'utm'
-  | 'clients_export';
+  | 'clients_export'
+  | 'clients_delete';
 
 export type AdminRole = 'owner' | 'admin' | 'support' | 'read_only' | 'custom';
 

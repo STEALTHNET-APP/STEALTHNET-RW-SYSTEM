@@ -29,6 +29,18 @@ pub struct DeletePreview {
     pub autorenew: i64,
 }
 
+impl DeletePreview {
+    pub fn hide_balance(&mut self) {
+        self.balance_clients = 0;
+        self.balance = Money::zero(self.balance.currency);
+    }
+
+    pub fn hide_payments(&mut self) {
+        self.paid_clients = 0;
+        self.paid = Money::zero(self.paid.currency);
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct BulkDelete {
     pub deleted: Vec<ClientId>,

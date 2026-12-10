@@ -220,15 +220,14 @@ pub const fn permission_title(permission: Permission) -> &'static str {
         Permission::Roulette => "Рулетка",
         Permission::Utm => "UTM-метки",
         Permission::ClientsExport => "Клиенты: выгрузка",
+        Permission::ClientsDelete => "Клиенты: удаление",
     }
 }
 
 pub const fn permission_about(permission: Permission) -> &'static str {
     match permission {
         Permission::ClientsRead => "видеть клиентов, их подписки и историю",
-        Permission::ClientsWrite => {
-            "менять подписки и баланс клиентов, писать им, блокировать и удалять"
-        }
+        Permission::ClientsWrite => "менять подписки и баланс клиентов, писать им и блокировать",
         Permission::Money => "видеть оплаты, заказы и выручку, разбирать спорные оплаты",
         Permission::Refunds => "возвращать клиентам деньги",
         Permission::Tariffs => "менять тарифы и цены",
@@ -257,6 +256,7 @@ pub const fn permission_about(permission: Permission) -> &'static str {
         Permission::Roulette => "менять призы рулетки и смотреть вращения",
         Permission::Utm => "ссылки с UTM-метками и цифры по ним",
         Permission::ClientsExport => "выгружать список клиентов в CSV и JSON",
+        Permission::ClientsDelete => "удалять клиентов и их подписки",
     }
 }
 

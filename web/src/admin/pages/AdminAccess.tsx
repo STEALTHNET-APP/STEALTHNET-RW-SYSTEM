@@ -10,6 +10,7 @@ export const ACCESS_GROUPS: Array<{ title: string; items: Array<[Permission, str
     items: [
       ['clients_read', 'Просмотр'],
       ['clients_write', 'Изменения'],
+      ['clients_delete', 'Удаление клиентов и подписок'],
       ['clients_login', 'Вход за клиента'],
       ['clients_export', 'Выгрузка в CSV и JSON'],
     ],
@@ -54,17 +55,18 @@ export const ACCESS_GROUPS: Array<{ title: string; items: Array<[Permission, str
   },
 ];
 
-const NEEDS_READ: Permission[] = ['clients_write', 'clients_login', 'clients_export'];
+const NEEDS: Partial<Record<Permission, Permission[]>> = {
+  clients_write: ['clients_read'],
+  clients_login: ['clients_read'],
+  clients_export: ['clients_read'],
+  clients_delete: ['clients_read', 'clients_write'],
+};
 
 export function toggled(access: Access, permission: Permission): Access {
   const on = access.permissions.includes(permission);
-  let permissions = on ? access.permissions.filter((p) => p !== permission) : [...access.permissions, permission];
-  if (!on && NEEDS_READ.includes(permission) && !permissions.includes('clients_read')) {
-    permissions = [...permissions, 'clients_read'];
-  }
-  if (on && permission === 'clients_read') {
-    permissions = permissions.filter((p) => !NEEDS_READ.includes(p));
-  }
+  const permissions = on
+    ? access.permissions.filter((p) => p !== permission && !NEEDS[p]?.includes(permission))
+    : [...new Set([...access.permissions, permission, ...(NEEDS[permission] ?? [])])];
   const utm_links = permissions.includes('utm') ? access.utm_links : null;
   return { permissions, utm_links, utm_sums: utm_links !== null && access.utm_sums };
 }

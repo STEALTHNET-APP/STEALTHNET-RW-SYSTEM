@@ -47,7 +47,7 @@ async fn access_http_env(db: TestDb, env: EnvFallbacks) -> Http {
     }
 }
 
-async fn access_http() -> Option<Http> {
+pub(super) async fn access_http() -> Option<Http> {
     Some(access_http_on(test_store().await?).await)
 }
 
@@ -629,7 +629,7 @@ async fn рекламщик_и_его_ключ_видят_только_выбр�
 }
 
 #[tokio::test]
-async fn старые_администраторы_и_ключи_после_обновления_сохраняют_права() {
+async fn старые_администраторы_после_обновления_без_скрытых_прав() {
     let Some(db) = sn_store::testing::empty_test_store().await else {
         return;
     };
@@ -669,10 +669,12 @@ async fn старые_администраторы_и_ключи_после_об
         .unwrap();
         ids.push(id);
     }
-    let keys: [(i64, &[&str]); 3] = [
+    let keys: [(i64, &[&str]); 5] = [
         (ids[1], &["marketing", "clients_read"]),
         (ids[4], &["marketing"]),
         (ids[2], &["support"]),
+        (ids[1], &["clients_write", "money"]),
+        (ids[1], &["clients_write"]),
     ];
     let mut tokens = Vec::new();
     for (n, (owner, permissions)) in keys.into_iter().enumerate() {
@@ -691,12 +693,7 @@ async fn старые_администраторы_и_ключи_после_об
         .unwrap();
         tokens.push(token);
     }
-    let admins_before: Vec<(i64, String, Vec<String>)> =
-        sqlx::query_as("SELECT id, role, permissions FROM admins ORDER BY id")
-            .fetch_all(db.store.pool())
-            .await
-            .unwrap();
-    let keys_before: Vec<(i64, Vec<String>)> =
+    let mut keys_want: Vec<(i64, Vec<String>)> =
         sqlx::query_as("SELECT id, permissions FROM api_keys ORDER BY id")
             .fetch_all(db.store.pool())
             .await
@@ -712,14 +709,53 @@ async fn старые_администраторы_и_ключи_после_об
             .fetch_all(db.store.pool())
             .await
             .unwrap();
+    let row = |n: usize, role: &str, permissions: &[&str]| -> AdminRow {
+        let permissions = permissions.iter().map(|p| p.to_string()).collect();
+        (ids[n], role.to_string(), permissions, None)
+    };
     assert_eq!(
         admins_after,
-        admins_before
-            .into_iter()
-            .map(|(id, role, permissions)| (id, role, permissions, None))
-            .collect::<Vec<_>>()
+        [
+            row(0, "owner", &[]),
+            row(1, "admin", &["remna_sync", "audit_log"]),
+            row(2, "support", &[]),
+            row(
+                3,
+                "custom",
+                &[
+                    "broadcast",
+                    "clients_read",
+                    "contests",
+                    "gifts",
+                    "promo",
+                    "promolinks",
+                    "roulette",
+                    "utm",
+                ],
+            ),
+            row(4, "support", &[]),
+        ]
     );
-    assert_eq!(keys_after, keys_before);
+    let changed: Vec<(i64, Value)> = sqlx::query_as(
+        "SELECT entity_id, details FROM audit_log \
+         WHERE action = 'admin.access_changed' AND actor_kind = 'system' ORDER BY entity_id",
+    )
+    .fetch_all(db.store.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        changed.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        [ids[3], ids[4]]
+    );
+    assert_eq!(
+        changed[1].1,
+        json!({
+            "from": { "role": "support", "permissions": ["marketing", "money"], "utm_links": null },
+            "to": { "role": "support", "permissions": [], "utm_links": null },
+        })
+    );
+    keys_want[3].1.push("clients_delete".into());
+    assert_eq!(keys_after, keys_want);
     let h = access_http_on(db).await;
     let owner = h.login("owner@example.com").await;
     enable(&h, &owner, &all_sections()).await;
@@ -760,6 +796,7 @@ async fn старые_администраторы_и_ключи_после_об
                 "audit_log",
                 "bot_management",
                 "clients_export",
+                "clients_delete",
             ]),
         ),
         (
@@ -767,6 +804,7 @@ async fn старые_администраторы_и_ключи_после_об
             with_parts(&[
                 "clients_read",
                 "clients_write",
+                "clients_delete",
                 "money",
                 "refunds",
                 "tariffs",
@@ -790,13 +828,7 @@ async fn старые_администраторы_и_ключи_после_об
         ),
         (
             "helper@example.com",
-            with_parts(&[
-                "clients_read",
-                "clients_write",
-                "money",
-                "support",
-                "marketing",
-            ]),
+            with_parts(&["clients_read", "clients_write", "support"]),
         ),
     ];
     let mut sessions = Vec::new();
@@ -820,7 +852,7 @@ async fn старые_администраторы_и_ключи_после_об
     for (_, path) in SECTIONS {
         for (n, token) in sessions.iter().enumerate() {
             let (status, body) = h.get(path, token).await;
-            let expected = if n == 2 {
+            let expected = if n == 2 || n == 4 {
                 StatusCode::FORBIDDEN
             } else {
                 StatusCode::OK
@@ -829,10 +861,10 @@ async fn старые_администраторы_и_ключи_после_об
         }
         for (n, token) in tokens.iter().enumerate() {
             let (status, body) = h.get(path, token).await;
-            let expected = if n == 2 {
-                StatusCode::FORBIDDEN
-            } else {
+            let expected = if n == 0 {
                 StatusCode::OK
+            } else {
+                StatusCode::FORBIDDEN
             };
             assert_eq!(status, expected, "ключ {n} → {path}: {body}");
         }
@@ -841,10 +873,25 @@ async fn старые_администраторы_и_ключи_после_об
     assert_eq!(status, StatusCode::OK);
     let (status, _) = h.get("/api/admin/clients", &tokens[1]).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+    for (n, expected) in [(3, StatusCode::OK), (4, StatusCode::FORBIDDEN)] {
+        let (status, body) = h
+            .write(
+                Method::POST,
+                "/api/admin/clients/bulk-delete/preview",
+                &tokens[n],
+                json!({ "ids": [1] }),
+            )
+            .await;
+        assert_eq!(status, expected, "ключ {n}: {body}");
+    }
     let (status, list) = h.get("/api/admin/admins", &sessions[0]).await;
     assert_eq!(status, StatusCode::OK, "{list}");
     for admin in list.as_array().unwrap() {
-        assert!(admin.get("permissions").is_none(), "{admin}");
+        assert_eq!(
+            admin.get("permissions").is_some(),
+            admin["role"] == "custom",
+            "{admin}"
+        );
         assert!(admin.get("utm_links").is_none(), "{admin}");
     }
 }
@@ -1180,8 +1227,17 @@ async fn база_до_галочки_сумм_обновляется_без_и�
         ),
         (
             "helper@example.com",
-            "support",
-            &["marketing", "money"],
+            "custom",
+            &[
+                "broadcast",
+                "contests",
+                "gifts",
+                "money",
+                "promo",
+                "promolinks",
+                "roulette",
+                "utm",
+            ],
             None,
         ),
     ];

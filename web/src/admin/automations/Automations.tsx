@@ -1,4 +1,6 @@
 import { Route, Routes } from 'react-router';
+import { NoAccess } from '../promo/Promo';
+import { useSession } from '../session';
 import { Journal } from './Journal';
 import { RuleDetail } from './RuleDetail';
 import { RuleList } from './RuleList';
@@ -11,6 +13,10 @@ import '../broadcast/broadcast.css';
 import './automations.css';
 
 export function Automations() {
+  const { can } = useSession();
+  if (!can('modules')) {
+    return <NoAccess title="Автоматизации" text="Раздел доступен администраторам с правом «Модули»." />;
+  }
   return (
     <Routes>
       <Route index element={<RuleList />} />

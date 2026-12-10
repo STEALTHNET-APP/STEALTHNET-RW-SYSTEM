@@ -1,7 +1,7 @@
 use super::*;
 use crate::admins::NewAdminRequest;
 use crate::auth::RequestMeta;
-use sn_domain::access::AdminRole;
+use sn_domain::access::{AdminRole, Permission};
 
 async fn add(
     services: &Services,
@@ -114,6 +114,53 @@ async fn себя_и_последнего_владельца_не_отключи
         code(ops.set_role(second, owner, AdminRole::Admin).await),
         "admins.last_owner"
     );
+    env.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn смена_роли_снимает_прежние_добавки_и_это_видно_в_журнале() {
+    let Some(env) = env().await else { return };
+    let services = &env.services;
+    let owner = owner(services).await;
+    let ops = services.admins();
+    let (id, _) = add(services, owner, "moved@example.com", AdminRole::ReadOnly).await;
+    {
+        let mut conn = services.store().conn().await.unwrap();
+        conn.admins()
+            .set_role(
+                id,
+                AdminRole::ReadOnly,
+                &[
+                    Permission::ClientsWrite,
+                    Permission::Money,
+                    Permission::Backups,
+                ],
+            )
+            .await
+            .unwrap();
+    }
+    let support = ops.set_role(owner, id, AdminRole::Support).await.unwrap();
+    assert_eq!(support.role, AdminRole::Support);
+    assert!(!support.backups);
+    let mut conn = services.store().conn().await.unwrap();
+    assert!(conn.admins().get(id).await.unwrap().permissions.is_empty());
+    let details: serde_json::Value = sqlx::query_scalar(
+        "SELECT details FROM audit_log WHERE action = 'admin.role_changed' AND entity_id = $1",
+    )
+    .bind(id.0)
+    .fetch_one(conn.conn())
+    .await
+    .unwrap();
+    assert_eq!(
+        details,
+        serde_json::json!({
+            "from": "readonly",
+            "to": "support",
+            "permissions_before": ["clients_write", "money", "backups"],
+            "permissions": [],
+        })
+    );
+    drop(conn);
     env.db.cleanup().await;
 }
 

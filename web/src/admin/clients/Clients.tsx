@@ -197,6 +197,7 @@ export function Clients() {
   const exportOk = can('clients_export');
   const writable = can('clients_write');
   const moneyOk = can('money');
+  const deleteOk = can('clients_delete');
   const balanceOk = moneyOk || can('support');
   const access = useMemo(() => ({ balance: balanceOk, money: moneyOk }), [balanceOk, moneyOk]);
   const sort = useMemo(() => parseSort(new URLSearchParams(paramsKey).get('sort'), access), [paramsKey, access]);
@@ -632,7 +633,7 @@ export function Clients() {
                 Заблокировать
               </button>
             )}
-            {moneyOk ? (
+            {deleteOk ? (
               <button type="button" className="b3 hov" style={{ color: 'var(--bad)' }} onClick={() => setDeleting(true)}>
                 Удалить
               </button>

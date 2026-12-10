@@ -1,4 +1,5 @@
 use super::*;
+use sn_domain::access::Permission;
 use sn_remnawave::Node;
 
 async fn remna_event(h: &Http, scope: &str, event: &str, data: Value) {
@@ -69,7 +70,14 @@ async fn поддержка_не_видит_utm_ноды_сервер_панел
     let (status, me) = h.get("/api/admin/me", &support).await;
     assert_eq!(status, StatusCode::OK);
     let support_menu = menu_modules(&me);
-    for hidden in ["utm", "promo", "broadcast", "referral", "analytics"] {
+    for hidden in [
+        "utm",
+        "promo",
+        "broadcast",
+        "referral",
+        "analytics",
+        "automations",
+    ] {
         assert!(
             !support_menu.contains(&hidden.to_string()),
             "{hidden}: {support_menu:?}"
@@ -156,5 +164,96 @@ async fn поддержка_не_видит_utm_ноды_сервер_панел
             "{kind}: {feed}"
         );
     }
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn поддержке_закрыты_автоматизации_и_удаление_даже_с_правом_на_деньги() {
+    let Some(h) = admin_access::access_http().await else {
+        return;
+    };
+    let owner = h.owner().await;
+    let support = h.admin("support@example.com", AdminRole::Support).await;
+    let richer = h.admin("richer@example.com", AdminRole::Support).await;
+    {
+        let mut conn = h.services().store().conn().await.unwrap();
+        let admin = conn
+            .admins()
+            .by_email("richer@example.com")
+            .await
+            .unwrap()
+            .unwrap();
+        conn.admins()
+            .set_role(admin.id, AdminRole::Support, &[Permission::Money])
+            .await
+            .unwrap();
+    }
+    let (status, body) = h
+        .write(
+            Method::PATCH,
+            "/api/admin/modules/automations",
+            &owner,
+            json!({ "enabled": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, me) = h.get("/api/admin/me", &owner).await;
+    assert!(menu_modules(&me).contains(&"automations".to_string()));
+    let client = h.client(5_093_118_500).await;
+    let remove = format!("/api/admin/clients/{}/delete", client.0);
+
+    for (who, token) in [("поддержка", &support), ("поддержка с деньгами", &richer)]
+    {
+        let (_, me) = h.get("/api/admin/me", token).await;
+        assert!(
+            !menu_modules(&me).contains(&"automations".to_string()),
+            "{who}: {me}"
+        );
+        for path in [
+            "summary",
+            "options",
+            "rules",
+            "templates",
+            "journal",
+            "measures",
+            "release",
+        ] {
+            let (status, body) = h
+                .get(&format!("/api/admin/m/automations/{path}"), token)
+                .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{who} → {path}: {body}");
+        }
+        for path in ["chains/1/cancel", "measures/1/lift", "release"] {
+            let (status, body) = h
+                .write(
+                    Method::POST,
+                    &format!("/api/admin/m/automations/{path}"),
+                    token,
+                    json!({}),
+                )
+                .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{who} → {path}: {body}");
+        }
+        for path in [
+            remove.as_str(),
+            "/api/admin/clients/bulk-delete/preview",
+            "/api/admin/clients/bulk-delete",
+            "/api/admin/subscriptions/1/actions/delete",
+        ] {
+            let (status, body) = h
+                .write(Method::POST, path, token, json!({ "ids": [client.0] }))
+                .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{who} → {path}: {body}");
+        }
+        let (status, body) = h
+            .get(&format!("/api/admin/clients/{}", client.0), token)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{who}: {body}");
+    }
+
+    let (status, body) = h.get("/api/admin/m/automations/summary", &owner).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = h.write(Method::POST, &remove, &owner, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     h.db.cleanup().await;
 }

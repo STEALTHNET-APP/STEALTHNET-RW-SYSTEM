@@ -177,7 +177,7 @@ fn permissions_of(admin: &LAdmin) -> (AdminRole, Vec<Permission>) {
     if admin.full_access {
         return (AdminRole::Admin, Vec::new());
     }
-    let mut out = BTreeSet::new();
+    let mut out = BTreeSet::from([Permission::ClientsRead]);
     for raw in &admin.sections {
         let section = raw.trim().to_ascii_lowercase();
         let name = section.strip_prefix("action:").unwrap_or(&section);
@@ -212,7 +212,13 @@ fn permissions_of(admin: &LAdmin) -> (AdminRole, Vec<Permission>) {
         };
         out.extend(grants.iter().copied());
     }
-    (AdminRole::ReadOnly, out.into_iter().collect())
+    if out.len() == 1 {
+        return (AdminRole::ReadOnly, Vec::new());
+    }
+    if out.remove(&Permission::Marketing) {
+        out.extend(Permission::MARKETING_PARTS);
+    }
+    (AdminRole::Custom, out.into_iter().collect())
 }
 
 fn trigger_of(rule: &LAutoRule) -> Option<(Trigger, Delay)> {
@@ -1924,7 +1930,7 @@ mod tests {
             ],
         };
         let (role, perms) = permissions_of(&admin);
-        assert_eq!(role, AdminRole::ReadOnly);
+        assert_eq!(role, AdminRole::Custom);
         assert_eq!(
             perms,
             [
@@ -1932,8 +1938,38 @@ mod tests {
                 Permission::ClientsWrite,
                 Permission::Refunds,
                 Permission::Support,
-                Permission::Marketing
+                Permission::Broadcast,
+                Permission::Promo,
+                Permission::Promolinks,
+                Permission::Gifts,
+                Permission::Contests,
+                Permission::Roulette,
+                Permission::Utm,
             ]
         );
+        for (sections, role) in [
+            (vec!["dashboard", "что-то новое"], AdminRole::ReadOnly),
+            (Vec::new(), AdminRole::ReadOnly),
+            (vec!["tickets"], AdminRole::Custom),
+        ] {
+            let admin = LAdmin {
+                sections: sections.into_iter().map(str::to_string).collect(),
+                ..admin.clone()
+            };
+            let (got, perms) = permissions_of(&admin);
+            assert_eq!(got, role, "{:?}", admin.sections);
+            assert!(!perms.contains(&Permission::ClientsDelete));
+            match role {
+                AdminRole::Custom => {
+                    assert_eq!(perms, [Permission::ClientsRead, Permission::Support])
+                }
+                _ => assert!(perms.is_empty(), "{perms:?}"),
+            }
+        }
+        let boss = LAdmin {
+            full_access: true,
+            ..admin
+        };
+        assert_eq!(permissions_of(&boss), (AdminRole::Admin, Vec::new()));
     }
 }

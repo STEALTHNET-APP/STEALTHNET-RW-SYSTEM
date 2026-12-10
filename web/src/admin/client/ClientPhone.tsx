@@ -116,7 +116,7 @@ export function ClientPhone() {
   const { can, me } = useSession();
   const writable = can('clients_write');
   const loginOk = can('clients_login');
-  const moneyOk = can('money');
+  const deleteOk = can('clients_delete');
   const refundsOk = can('refunds');
   const [refundFor, setRefundFor] = useState<number | null>(null);
   const [card, setCard] = useState<ClientCard | null>(null);
@@ -950,12 +950,12 @@ export function ClientPhone() {
                 Новый пароль для сайта
               </button>
             ) : null}
-            {moneyOk && sub ? (
+            {deleteOk && sub ? (
               <button type="button" className="pc-dbtn wide press" onClick={() => setDialog('delete-sub')}>
                 Удалить подписку
               </button>
             ) : null}
-            {moneyOk ? (
+            {deleteOk ? (
               <button type="button" className="pc-dbtn wide press" onClick={() => setDialog('delete')}>
                 Удалить клиента
               </button>

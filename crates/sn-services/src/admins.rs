@@ -390,17 +390,23 @@ impl<'a> AdminsOps<'a> {
             if admin.role == AdminRole::Owner && admin.disabled_at.is_none() && owners <= 1 {
                 return Err(last_owner());
             }
-            if admin.role == AdminRole::Custom {
-                tx.admins().set_access(id, role, &[], None, false).await?;
-            } else {
-                tx.admins().set_role(id, role, &admin.permissions).await?;
+            tx.admins().set_access(id, role, &[], None, false).await?;
+            let mut details =
+                serde_json::json!({ "from": admin.role.as_str(), "to": role.as_str() });
+            if !admin.permissions.is_empty() {
+                details["permissions_before"] = admin
+                    .permissions
+                    .iter()
+                    .map(|p| p.as_str())
+                    .collect::<serde_json::Value>();
+                details["permissions"] = serde_json::json!([]);
             }
             tx.audit()
                 .record(&Actor::Admin(actor).audit(
                     "admin.role_changed",
                     "admin",
                     Some(id.0),
-                    serde_json::json!({ "from": admin.role.as_str(), "to": role.as_str() }),
+                    details,
                 ))
                 .await?;
         }

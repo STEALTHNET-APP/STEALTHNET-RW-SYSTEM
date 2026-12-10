@@ -13,6 +13,13 @@ test('поддержка не видит в меню разделы маркет
   }
 });
 
+test('«Автоматизации» видны только с правом «Модули»', () => {
+  const only = (list) => (permission) => list.includes(permission);
+  assert.equal(menuAllowed('automations', support), false);
+  assert.equal(menuAllowed('automations', only(['clients_read'])), false);
+  assert.equal(menuAllowed('automations', only(['modules'])), true);
+});
+
 test('маркетинг видит свои разделы, но не деньги', () => {
   assert.equal(menuAllowed('broadcast', marketer), true);
   assert.equal(menuAllowed('promo', marketer), true);

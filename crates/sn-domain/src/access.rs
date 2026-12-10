@@ -39,10 +39,11 @@ pub enum Permission {
     Roulette,
     Utm,
     ClientsExport,
+    ClientsDelete,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 24] = [
+    pub const ALL: [Permission; 25] = [
         Permission::ClientsRead,
         Permission::ClientsWrite,
         Permission::Money,
@@ -67,6 +68,7 @@ impl Permission {
         Permission::Roulette,
         Permission::Utm,
         Permission::ClientsExport,
+        Permission::ClientsDelete,
     ];
 
     pub const MARKETING_PARTS: [Permission; 7] = [
@@ -105,6 +107,7 @@ impl Permission {
             Permission::Roulette => "roulette",
             Permission::Utm => "utm",
             Permission::ClientsExport => "clients_export",
+            Permission::ClientsDelete => "clients_delete",
         }
     }
 
@@ -346,6 +349,41 @@ mod tests {
         );
         let key = principal(AdminRole::Owner, &[Permission::ClientsRead], Some(4));
         assert!(!key.can(Permission::ClientsExport));
+    }
+
+    #[test]
+    fn удалять_клиентов_сначала_могут_только_владелец_и_администратор() {
+        assert_eq!(
+            Permission::parse("clients_delete").unwrap(),
+            Permission::ClientsDelete
+        );
+        for role in [AdminRole::Owner, AdminRole::Admin] {
+            assert!(role.allows(Permission::ClientsDelete), "{role:?}");
+        }
+        let staff = [
+            Permission::ClientsRead,
+            Permission::ClientsWrite,
+            Permission::Support,
+            Permission::Money,
+        ];
+        for role in [AdminRole::Support, AdminRole::ReadOnly, AdminRole::Custom] {
+            assert!(!role.allows(Permission::ClientsDelete), "{role:?}");
+            assert!(
+                !is_allowed(role, &staff, Permission::ClientsDelete),
+                "{role:?}"
+            );
+        }
+        assert!(is_allowed(
+            AdminRole::Custom,
+            &[Permission::ClientsWrite, Permission::ClientsDelete],
+            Permission::ClientsDelete
+        ));
+        let key = principal(
+            AdminRole::Owner,
+            &[Permission::ClientsWrite, Permission::Money],
+            Some(4),
+        );
+        assert!(!key.can(Permission::ClientsDelete));
     }
 
     const OLD: [Permission; 16] = [

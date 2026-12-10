@@ -33,6 +33,7 @@ const NEED_TITLE: Record<Permission, string> = {
   roulette: 'Рулетка',
   utm: 'UTM-метки',
   clients_export: 'Клиенты: выгрузка',
+  clients_delete: 'Клиенты: удаление',
 };
 
 export function needText(need: Permission[]): string {

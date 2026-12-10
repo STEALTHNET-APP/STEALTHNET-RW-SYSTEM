@@ -368,7 +368,7 @@ pub static CATALOG: [ModuleInfo; 25] = [
         "Автоматизации",
         "zap",
         8,
-        Permission::ClientsRead,
+        Permission::Modules,
     ),
     info(
         ModuleId::AlertChannels,

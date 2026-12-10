@@ -40,8 +40,7 @@ async fn granted(h: &Http, owner: &str, client: ClientId, tariff: &Tariff) -> i6
         .unwrap()
 }
 
-async fn cashier(h: &Http) -> String {
-    let email = "cashier@example.com";
+async fn staff(h: &Http, email: &str, permissions: &[Permission]) -> String {
     let hash = sn_services::auth::hash_password(PASSWORD).unwrap();
     {
         let mut conn = h.services().store().conn().await.unwrap();
@@ -50,13 +49,13 @@ async fn cashier(h: &Http) -> String {
             .create(&NewAdmin {
                 email: email.into(),
                 password_hash: hash,
-                role: AdminRole::ReadOnly,
+                role: AdminRole::Custom,
                 must_change_password: false,
             })
             .await
             .unwrap();
         conn.admins()
-            .set_role(admin.id, AdminRole::ReadOnly, &[Permission::Money])
+            .set_access(admin.id, AdminRole::Custom, permissions, None, false)
             .await
             .unwrap();
     }
@@ -74,7 +73,33 @@ async fn удаление_отмеченных_права_предел_свод�
     let Some(h) = http().await else { return };
     let owner = h.owner().await;
     let support = h.admin("support@example.com", AdminRole::Support).await;
-    let cashier = cashier(&h).await;
+    let manager = staff(
+        &h,
+        "manager@example.com",
+        &[
+            Permission::ClientsRead,
+            Permission::ClientsWrite,
+            Permission::Support,
+            Permission::Money,
+        ],
+    )
+    .await;
+    let reader = staff(
+        &h,
+        "reader@example.com",
+        &[Permission::ClientsRead, Permission::ClientsDelete],
+    )
+    .await;
+    let cleaner = staff(
+        &h,
+        "cleaner@example.com",
+        &[
+            Permission::ClientsRead,
+            Permission::ClientsWrite,
+            Permission::ClientsDelete,
+        ],
+    )
+    .await;
     squads(&h);
     let tariff = h.tariff().await;
     let empty = h.client(5_200_000_001).await;
@@ -102,7 +127,7 @@ async fn удаление_отмеченных_права_предел_свод�
     assert_eq!(status, StatusCode::OK, "{body}");
     let ids = json!({ "ids": [empty.0, subscribed.0, paid.0, open.0] });
 
-    for token in [&support, &cashier] {
+    for token in [&support, &manager, &reader] {
         let (status, body) = h.write(Method::POST, PREVIEW, token, ids.clone()).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
         let (status, body) = h.write(Method::POST, DELETE, token, ids.clone()).await;
@@ -138,6 +163,14 @@ async fn удаление_отмеченных_права_предел_свод�
     assert_eq!(preview["balance"]["minor"], 15_000);
     assert_eq!(preview["paid_clients"], 1);
     assert_eq!(preview["paid"]["minor"], payment.amount.minor);
+    let (status, masked) = h.write(Method::POST, PREVIEW, &cleaner, ids.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{masked}");
+    assert_eq!(masked["found"], 4);
+    assert_eq!(masked["remna_users"], 1);
+    for hidden in ["balance", "paid"] {
+        assert_eq!(masked[format!("{hidden}_clients")], 0, "{masked}");
+        assert_eq!(masked[hidden]["minor"], 0, "{masked}");
+    }
     assert_eq!(preview["autorenew"], 0);
 
     let (status, result) = h.write(Method::POST, DELETE, &owner, ids.clone()).await;

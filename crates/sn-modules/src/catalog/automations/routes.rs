@@ -108,7 +108,7 @@ async fn summary(
     State(ctx): State<ModuleContext>,
     admin: Admin,
 ) -> Result<Json<Summary>, WebError> {
-    admin.require(Permission::ClientsRead)?;
+    admin.require(Permission::Modules)?;
     let mut conn = ctx.store.conn().await?;
     let ModuleState { settings, .. } = state(&mut conn).await?;
     let rules = store::rules(&mut conn).await?;
@@ -153,7 +153,7 @@ async fn options(
     State(ctx): State<ModuleContext>,
     admin: Admin,
 ) -> Result<Json<Options>, WebError> {
-    admin.require(Permission::ClientsRead)?;
+    admin.require(Permission::Modules)?;
     let mut conn = ctx.store.conn().await?;
     let tariffs = conn
         .tariffs()
@@ -245,7 +245,7 @@ async fn rules(
     State(ctx): State<ModuleContext>,
     admin: Admin,
 ) -> Result<Json<Vec<RuleView>>, WebError> {
-    admin.require(Permission::ClientsRead)?;
+    admin.require(Permission::Modules)?;
     let mut conn = ctx.store.conn().await?;
     let tariffs = tariff_names(&mut conn).await?;
     let mut counts = store::rule_counts(&mut conn).await?;
@@ -460,7 +460,7 @@ async fn dry_run(
     admin: Admin,
     Json(body): Json<DryBody>,
 ) -> Result<Json<DryRun>, WebError> {
-    admin.require(Permission::ClientsRead)?;
+    admin.require(Permission::Modules)?;
     let input = model::validate(&body.rule)?;
     Ok(Json(engine::dry_run(&ctx, &input, body.id).await?))
 }
@@ -477,7 +477,7 @@ struct TemplateView {
 }
 
 async fn templates(admin: Admin) -> Result<Json<Vec<TemplateView>>, WebError> {
-    admin.require(Permission::ClientsRead)?;
+    admin.require(Permission::Modules)?;
     Ok(Json(
         TEMPLATES
             .iter()
@@ -547,7 +547,7 @@ async fn journal(
     admin: Admin,
     Query(query): Query<JournalQuery>,
 ) -> Result<Json<Page<JournalItem>>, WebError> {
-    admin.require(Permission::ClientsRead)?;
+    admin.require(Permission::Modules)?;
     let mut conn = ctx.store.conn().await?;
     Ok(Json(
         store::journal(
@@ -568,6 +568,7 @@ async fn cancel_chain(
     admin: Admin,
     Path(id): Path<i64>,
 ) -> Result<Json<serde_json::Value>, WebError> {
+    admin.require(Permission::Modules)?;
     admin.require(Permission::ClientsWrite)?;
     let now = ctx.core.now();
     let mut tx = ctx.store.begin().await?;
@@ -606,7 +607,7 @@ async fn measures(
     State(ctx): State<ModuleContext>,
     admin: Admin,
 ) -> Result<Json<MeasureList>, WebError> {
-    admin.require(Permission::ClientsRead)?;
+    admin.require(Permission::Modules)?;
     let mut conn = ctx.store.conn().await?;
     let list = store::active_measures(&mut conn, MEASURES_MAX).await?;
     let ids: Vec<ClientId> = list.iter().map(|m| ClientId(m.client_id)).collect();
@@ -629,6 +630,7 @@ async fn lift(
     admin: Admin,
     Path(id): Path<i64>,
 ) -> Result<Json<LiftOutcome>, WebError> {
+    admin.require(Permission::Modules)?;
     admin.require(Permission::ClientsWrite)?;
     let measure = {
         let mut conn = ctx.store.conn().await?;
@@ -645,7 +647,7 @@ async fn release_info(
     State(ctx): State<ModuleContext>,
     admin: Admin,
 ) -> Result<Json<Totals>, WebError> {
-    admin.require(Permission::ClientsRead)?;
+    admin.require(Permission::Modules)?;
     let mut conn = ctx.store.conn().await?;
     Ok(Json(store::totals(&mut conn).await?))
 }
@@ -654,6 +656,7 @@ async fn release(
     State(ctx): State<ModuleContext>,
     admin: Admin,
 ) -> Result<Json<Released>, WebError> {
+    admin.require(Permission::Modules)?;
     admin.require(Permission::ClientsWrite)?;
     Ok(Json(engine::release(&ctx, admin.0.admin_id).await?))
 }
