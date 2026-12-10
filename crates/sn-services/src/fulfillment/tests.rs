@@ -2550,3 +2550,93 @@ async fn лимит_устройств_без_тарифа_и_вне_преде�
     assert_eq!(err.code(), "auth.forbidden");
     kit.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn новая_ссылка_не_меняет_срок_подписки() {
+    const SECRET: &str = "0123456789abcdef0123456789abcdef";
+    let started = moment(Days::zero());
+    for trial in [false, true] {
+        let clock = std::sync::Arc::new(crate::FixedClock::new(started));
+        let Some(kit) = kit_clocked(Vec::new(), clock.clone()).await else {
+            return;
+        };
+        crate::grace::tests::set_grace(&kit, 2).await;
+        kit.services.set_remna_webhook_secret(Some(SECRET.into()));
+        let client_id = client(&kit.services, 132).await;
+        let tariff = standard(&kit.services).await;
+        let order_id = if trial {
+            kit.services
+                .checkout()
+                .start_trial(client_id, None)
+                .await
+                .unwrap()
+        } else {
+            credit(&kit.services, client_id, 10_000).await;
+            buy_with_balance(&kit.services, client_id, cart(&tariff, 30, None))
+                .await
+                .id
+        };
+        let fulfillment = kit.services.fulfillment();
+        fulfillment.run(order_id).await.unwrap();
+        let subscription = subscription(&kit.services, &order(&kit.services, order_id).await).await;
+        let before = remna_user(&kit, &subscription).await;
+        let writes = || {
+            ["update_user", "create_user", "extend_user", "enable_user"]
+                .map(|call| kit.remna.calls_of(call).len())
+        };
+        let written = writes();
+        clock.set(started + Days::days(2));
+
+        kit.services
+            .subscriptions()
+            .reissue_link(subscription.id, Actor::Client(client_id))
+            .await
+            .unwrap();
+        let after = remna_user(&kit, &subscription).await;
+        assert_ne!(after.short_uuid, before.short_uuid);
+        assert_eq!(after.expire_at, before.expire_at);
+
+        for event in ["user.revoked", "user.modified", "user.revoked"] {
+            let body = sn_remnawave::fake::user_webhook(event, &after, Utc::now());
+            let signature = sn_remnawave::webhook::sign(SECRET, &body);
+            let accepted = kit
+                .services
+                .remna_sync()
+                .accept_webhook(Some(&signature), &body)
+                .await
+                .unwrap();
+            let crate::remna_sync::RemnaWebhookResult::Accepted { event_id } = accepted else {
+                panic!("событие {event} не принято: {accepted:?}");
+            };
+            kit.services
+                .remna_sync()
+                .process_event(event_id)
+                .await
+                .unwrap();
+        }
+        let sync = kit.services.remna_sync();
+        sync.refresh_subscription(subscription.id).await.unwrap();
+        sync.reconcile(100).await.unwrap();
+        fulfillment.run(order_id).await.unwrap();
+        fulfillment.redeliver(order_id, ADMIN).await.unwrap_err();
+        let now = started + Days::days(2);
+        let autorenew = kit.services.autorenew();
+        autorenew.run_due(now).await.unwrap();
+        autorenew.grant_grace(now).await.unwrap();
+        autorenew.end_expired(now).await.unwrap();
+
+        assert_eq!(writes(), written);
+        assert_eq!(
+            remna_user(&kit, &subscription).await.expire_at,
+            before.expire_at
+        );
+        let card = kit
+            .services
+            .subscriptions()
+            .view(subscription.id, Actor::Client(client_id), true)
+            .await
+            .unwrap();
+        assert_eq!(card.subscription.mirror.expire_at, Some(before.expire_at));
+        kit.db.cleanup().await;
+    }
+}
