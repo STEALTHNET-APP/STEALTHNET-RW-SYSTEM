@@ -13,7 +13,7 @@ use sn_modules::catalog::blocks::{
 use sn_modules::{CoreApi, Module, ModuleError, NodesReply, OwnPlace, PluginTrouble};
 use sn_remnawave::UserStatus;
 use sn_remnawave::fake::{Fault, sample_device, sample_user, webhook_body};
-use sn_remnawave::models::{NodeVersions, PluginNode, PluginNodeOs, PluginNodeSystem};
+use sn_remnawave::models::{NodePlugin, NodeVersions, PluginNode, PluginNodeOs, PluginNodeSystem};
 use sn_remnawave::webhook::{events, scopes, sign};
 use sn_store::Db;
 use std::sync::Arc;
@@ -657,6 +657,31 @@ async fn ноды_со_старой_версией_и_ядром_пропуск�
     env.run(NODES_TASK).await.unwrap();
     assert_eq!(env.addresses(nl()), [HOME]);
     assert!(env.rules(tr()).is_empty());
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn блокировкам_настройки_плагинов_не_нужны() {
+    let Some(env) = env(true).await else { return };
+    let plugin = Uuid::from_u128(77);
+    env.kit.remna.set_node_plugins(
+        vec![NodePlugin {
+            uuid: plugin,
+            name: "Default".into(),
+            plugin_config: None,
+        }],
+        vec![PluginNode {
+            active_plugin_uuid: Some(plugin),
+            ..node(nl(), "NL-1", true)
+        }],
+    );
+    assert!(CoreApi::plugins_supported(env.services()).await.unwrap());
+    let found = CoreApi::block_nodes(env.services()).await.unwrap();
+    assert!(found.iter().all(|n| n.ready()), "{found:?}");
+    env.block(HOME, None, None).await;
+    env.run(NODES_TASK).await.unwrap();
+    assert_eq!(env.addresses(nl()), [HOME]);
+    assert!(env.kit.remna.calls_of("node_plugin").is_empty());
     env.finish().await;
 }
 

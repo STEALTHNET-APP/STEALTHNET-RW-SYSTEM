@@ -11,7 +11,7 @@ use sn_modules::catalog::torrents::{
     self, LIFT_TASK, LastPoll, MEASURES_KEY, Measures, MeasuresInput, POLL_KEY, POLL_TASK,
     RestrictInput, TorrentsModule, WarnInput,
 };
-use sn_modules::{CoreApi, Module, NodesReply};
+use sn_modules::{CoreApi, Module, NodesReply, PluginTrouble};
 use sn_remnawave::UserStatus;
 use sn_remnawave::fake::Fault;
 use sn_remnawave::models::{
@@ -243,6 +243,7 @@ fn plugin_calls(env: &Env) -> Vec<String> {
                 "torrent_blocker_reports",
                 "torrent_blocker_stats",
                 "node_plugins",
+                "node_plugin",
                 "plugin_nodes",
                 "execute_node_plugin",
             ]
@@ -798,27 +799,40 @@ async fn состояние_плагина_по_нодам_без_настрое
         system: None,
         config_profile: None,
     };
+    let plugin = |n: u128, name: &str, enabled: bool| NodePlugin {
+        uuid: Uuid::from_u128(n),
+        name: name.into(),
+        plugin_config: Some(NodePluginConfig {
+            torrent_blocker: TorrentBlockerPlugin { enabled },
+        }),
+    };
     env.kit.remna.set_node_plugins(
-        vec![NodePlugin {
-            uuid: Uuid::from_u128(77),
-            name: "Default".into(),
-            plugin_config: NodePluginConfig {
-                torrent_blocker: TorrentBlockerPlugin { enabled: true },
-            },
-        }],
-        vec![node(1, "NL-1", Some(77)), node(2, "TR-1", None)],
+        vec![plugin(77, "Default", true), plugin(78, "Запасной", false)],
+        vec![
+            node(1, "NL-1", Some(77)),
+            node(2, "TR-1", None),
+            node(3, "DE-1", Some(78)),
+        ],
     );
     let found = CoreApi::plugin_nodes(env.services())
         .await
         .unwrap()
         .unwrap();
-    let short: Vec<(&str, Option<&str>, bool)> = found
+    let short: Vec<(&str, Option<&str>, Option<PluginTrouble>)> = found
         .iter()
-        .map(|n| (n.name.as_str(), n.plugin.as_deref(), n.trouble.is_some()))
+        .map(|n| (n.name.as_str(), n.plugin.as_deref(), n.trouble))
         .collect();
     assert_eq!(
         short,
-        [("NL-1", Some("Default"), false), ("TR-1", None, true)]
+        [
+            ("NL-1", Some("Default"), None),
+            ("TR-1", None, Some(PluginTrouble::NoPlugin)),
+            ("DE-1", Some("Запасной"), Some(PluginTrouble::BlockerOff)),
+        ]
+    );
+    assert_eq!(
+        plugin_calls(&env),
+        ["node_plugins", "plugin_nodes", "node_plugin", "node_plugin"]
     );
     env.finish().await;
 }

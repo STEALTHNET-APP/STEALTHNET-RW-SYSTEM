@@ -1,11 +1,13 @@
 use crate::error::ServiceResult;
 use crate::services::Services;
 use sn_modules::{NodesReply, PluginNodeState, PluginTrouble, TorrentSighting};
-use sn_remnawave::RemnaError;
 use sn_remnawave::models::{
     NodePlugin, PluginExecutorRequest, PluginNode, TorrentReport, TorrentReportsQuery,
 };
 use sn_remnawave::webhook::{ParsedWebhook, RemnaEvent};
+use sn_remnawave::{RemnaError, RemnawaveApi};
+use std::collections::BTreeSet;
+use uuid::Uuid;
 
 pub const NODE_MIN: &str = "2.7.0";
 pub const XRAY_MIN: &str = "26.3.27";
@@ -50,7 +52,10 @@ fn trouble(
     let Some(plugin) = plugin else {
         return Some((PluginTrouble::NoPlugin, None));
     };
-    if !plugin.plugin_config.torrent_blocker.enabled {
+    let Some(config) = plugin.plugin_config.as_ref() else {
+        return Some((PluginTrouble::Unknown, None));
+    };
+    if !config.torrent_blocker.enabled {
         return Some((PluginTrouble::BlockerOff, None));
     }
     if !node.is_connected {
@@ -171,14 +176,44 @@ pub async fn torrent_sightings(
     }
 }
 
+fn only_this_plugin(err: &RemnaError) -> bool {
+    matches!(
+        err,
+        RemnaError::NotFound { .. } | RemnaError::BadRequest { .. } | RemnaError::Decode(_)
+    )
+}
+
+async fn read_configs(remna: &dyn RemnawaveApi, plugins: &mut [NodePlugin], nodes: &[PluginNode]) {
+    let assigned: BTreeSet<Uuid> = nodes
+        .iter()
+        .filter(|node| !node.is_disabled)
+        .filter_map(|node| node.active_plugin_uuid)
+        .collect();
+    for plugin in plugins {
+        if plugin.plugin_config.is_some() || !assigned.contains(&plugin.uuid) {
+            continue;
+        }
+        match remna.node_plugin(plugin.uuid).await {
+            Ok(found) => plugin.plugin_config = found.plugin_config,
+            Err(err) => {
+                tracing::warn!(plugin = %plugin.uuid, error = %err, "настройки плагина нод не прочитаны");
+                if !only_this_plugin(&err) {
+                    break;
+                }
+            }
+        }
+    }
+}
+
 pub async fn plugin_nodes(services: &Services) -> ServiceResult<Option<Vec<PluginNodeState>>> {
     let remna = services.remna()?;
-    let plugins = match remna.node_plugins().await {
+    let mut plugins = match remna.node_plugins().await {
         Ok(plugins) => plugins.node_plugins,
         Err(err) if unsupported(&err) => return Ok(None),
         Err(err) => return Err(err.into()),
     };
     let nodes = remna.plugin_nodes().await?;
+    read_configs(remna.as_ref(), &mut plugins, &nodes).await;
     Ok(Some(states(nodes, &plugins)))
 }
 
@@ -215,20 +250,35 @@ pub async fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sn_remnawave::fake::{FakeRemnawave, Fault};
     use sn_remnawave::models::{
         NodePluginConfig, NodeVersions, PluginInbound, PluginNodeOs, PluginNodeProfile,
         PluginNodeSystem, TorrentBlockerPlugin,
     };
-    use uuid::Uuid;
+    use sn_remnawave::{BreakerState, GuardedRemnawave};
 
-    fn plugin(n: u128, on: bool) -> NodePlugin {
+    fn plugin(n: u128, on: Option<bool>) -> NodePlugin {
         NodePlugin {
             uuid: Uuid::from_u128(n),
             name: format!("Плагин {n}"),
-            plugin_config: NodePluginConfig {
-                torrent_blocker: TorrentBlockerPlugin { enabled: on },
-            },
+            plugin_config: on.map(|enabled| NodePluginConfig {
+                torrent_blocker: TorrentBlockerPlugin { enabled },
+            }),
         }
+    }
+
+    fn unread(count: u128) -> Vec<NodePlugin> {
+        (1..=count).map(|n| plugin(n, None)).collect()
+    }
+
+    fn one_node_each(count: u128) -> Vec<PluginNode> {
+        (1..=count)
+            .map(|n| node(&format!("Нода {n}"), n as i64, Some(n)))
+            .collect()
+    }
+
+    fn troubles(nodes: Vec<PluginNode>, plugins: &[NodePlugin]) -> Vec<Option<PluginTrouble>> {
+        states(nodes, plugins).iter().map(|s| s.trouble).collect()
     }
 
     fn versions(xray: &str, node: &str) -> Option<NodeVersions> {
@@ -286,7 +336,11 @@ mod tests {
 
     #[test]
     fn у_каждой_ноды_видно_чего_не_хватает() {
-        let plugins = [plugin(1, true), plugin(2, false)];
+        let plugins = [
+            plugin(1, Some(true)),
+            plugin(2, Some(false)),
+            plugin(3, None),
+        ];
         let off = PluginNode {
             is_disabled: true,
             ..node("Выключена", 9, None)
@@ -319,6 +373,7 @@ mod tests {
                 old_node,
                 old_xray,
                 old_kernel,
+                node("Не прочитался", 10, Some(3)),
             ],
             &plugins,
         );
@@ -346,10 +401,115 @@ mod tests {
                     Some("5.4.0-200-generic")
                 ),
                 ("Без sniffing", Some(PluginTrouble::NoSniffing), None),
+                ("Не прочитался", Some(PluginTrouble::Unknown), None),
             ]
         );
         assert_eq!(found[0].plugin.as_deref(), Some("Плагин 1"));
         assert_eq!(found[2].plugin.as_deref(), Some("Плагин 2"));
         assert_eq!(found[3].plugin, None);
+    }
+
+    #[tokio::test]
+    async fn настройки_читаются_один_раз_и_только_у_плагинов_включённых_нод() {
+        let fake = FakeRemnawave::new();
+        let nodes = vec![
+            node("NL-1", 1, Some(1)),
+            node("NL-2", 2, Some(1)),
+            node("NL-3", 3, None),
+            PluginNode {
+                is_disabled: true,
+                ..node("NL-4", 4, Some(2))
+            },
+        ];
+        let on = (1..=3).map(|n| plugin(n, Some(true))).collect();
+        fake.set_node_plugins(on, nodes.clone());
+        let mut plugins = fake.node_plugins().await.unwrap().node_plugins;
+        assert!(plugins.iter().all(|p| p.plugin_config.is_none()));
+        read_configs(&fake, &mut plugins, &nodes).await;
+        assert_eq!(
+            fake.calls_of("node_plugin"),
+            [serde_json::json!({ "uuid": Uuid::from_u128(1) })]
+        );
+        assert_eq!(
+            troubles(nodes, &plugins),
+            [None, None, Some(PluginTrouble::NoPlugin)]
+        );
+    }
+
+    #[tokio::test]
+    async fn если_настройки_есть_в_списке_второй_раз_их_не_спрашивают() {
+        let fake = FakeRemnawave::new();
+        let nodes = one_node_each(2);
+        fake.set_node_plugins(
+            vec![plugin(1, Some(true)), plugin(2, Some(false))],
+            nodes.clone(),
+        );
+        fake.list_plugins_with_configs();
+        let mut plugins = fake.node_plugins().await.unwrap().node_plugins;
+        read_configs(&fake, &mut plugins, &nodes).await;
+        assert!(fake.calls_of("node_plugin").is_empty());
+        assert_eq!(
+            troubles(nodes, &plugins),
+            [None, Some(PluginTrouble::BlockerOff)]
+        );
+    }
+
+    #[tokio::test]
+    async fn непрочитанный_плагин_не_мешает_остальным() {
+        let fake = FakeRemnawave::new();
+        let nodes = one_node_each(5);
+        fake.set_node_plugins(
+            vec![
+                plugin(1, Some(true)),
+                plugin(2, None),
+                plugin(4, Some(true)),
+                plugin(5, Some(false)),
+            ],
+            nodes.clone(),
+        );
+        fake.fail_on("node_plugin", Fault::Decode);
+        let mut plugins = unread(5);
+        read_configs(&fake, &mut plugins, &nodes).await;
+        assert_eq!(fake.calls_of("node_plugin").len(), 5);
+        assert_eq!(
+            troubles(nodes, &plugins),
+            [
+                Some(PluginTrouble::Unknown),
+                Some(PluginTrouble::Unknown),
+                Some(PluginTrouble::Unknown),
+                None,
+                Some(PluginTrouble::BlockerOff),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn сбой_remnawave_останавливает_чтение_и_не_отключает_её_целиком() {
+        for fault in [
+            Fault::Timeout,
+            Fault::Unavailable,
+            Fault::ServerError,
+            Fault::RateLimited,
+            Fault::Unauthorized,
+        ] {
+            let guard = GuardedRemnawave::new(FakeRemnawave::new());
+            for _ in 0..20 {
+                guard.inner().fail_on("node_plugin", fault);
+            }
+            let nodes = one_node_each(6);
+            let mut plugins = unread(6);
+            read_configs(&guard, &mut plugins, &nodes).await;
+            assert_eq!(guard.state(), BreakerState::Closed, "{fault:?}");
+            let asked = guard.inner().calls_of("node_plugin");
+            assert!(
+                asked.iter().all(|call| call == &asked[0]),
+                "{fault:?}: {asked:?}"
+            );
+            assert_eq!(
+                troubles(nodes, &plugins),
+                [Some(PluginTrouble::Unknown); 6],
+                "{fault:?}"
+            );
+        }
     }
 }

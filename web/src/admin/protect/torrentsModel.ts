@@ -23,7 +23,7 @@ export type TorrentClient = {
 
 export type TorrentPage = { items: TorrentClient[]; total: number; next: number | null; days: number };
 
-export type Trouble = 'no_plugin' | 'blocker_off' | 'offline' | 'old_node' | 'old_xray' | 'old_kernel' | 'no_sniffing';
+export type Trouble = 'no_plugin' | 'blocker_off' | 'unknown' | 'offline' | 'old_node' | 'old_xray' | 'old_kernel' | 'no_sniffing';
 
 export type PluginNode = { uuid: string; name: string; plugin: string | null; trouble: Trouble | null; version: string | null };
 
@@ -165,6 +165,16 @@ export function troubleText(node: PluginNode): TroubleText | null {
           SERVER_STEP,
         ],
       };
+    case 'unknown':
+      return {
+        title: 'Проверить не удалось',
+        note: `Remnawave не отдала настройки плагина${node.plugin ? ` ${plugin}` : ''}`,
+        steps: [
+          'Откройте «Торренты» ещё раз через минуту: Remnawave могла не успеть ответить.',
+          `Включён ли Torrent Blocker, видно в Remnawave: «Ноды → Плагины», там — ${plugin}, в блоке torrentBlocker должно стоять "enabled": true.`,
+          'Если так каждый раз, проверьте права API-токена панели в Remnawave: ему нужно чтение node-plugins.',
+        ],
+      };
     case 'offline':
       return { title: 'Не в сети', note: 'Плагин включён, но нода не отвечает Remnawave', steps: null };
     case 'old_node':
@@ -201,9 +211,15 @@ export function nodesLead(nodes: PluginNode[]): string {
   if (nodes.length === 0) {
     return 'В Remnawave нет включённых нод';
   }
+  const tail = 'Включается в Remnawave, панель его настройки не меняет';
   const working = nodes.filter((node) => !node.trouble).length;
+  const unknown = nodes.filter((node) => node.trouble === 'unknown').length;
+  if (unknown && !working) {
+    return `Проверить плагин не удалось${unknown === nodes.length ? '' : ` на ${unknown} из ${nodes.length}`}. ${tail}`;
+  }
   const where = working === nodes.length ? 'на всех нодах' : `на ${working} из ${nodes.length}`;
-  return `Плагин работает ${where}. Включается в Remnawave, панель его настройки не меняет`;
+  const rest = unknown ? `, ещё на ${unknown} проверить не удалось` : '';
+  return `Плагин работает ${where}${rest}. ${tail}`;
 }
 
 function afterText(rule: { reports: number; days: number }): string {

@@ -1,5 +1,6 @@
 use super::*;
 use sn_domain::module::ModuleId;
+use sn_remnawave::models::{NodePlugin, NodePluginConfig, PluginNode, TorrentBlockerPlugin};
 
 const BASE: &str = "/api/admin/m/torrents";
 const ADDRESS: &str = "203.0.113.7";
@@ -323,6 +324,72 @@ async fn меры_включаются_отдельно_и_попадают_в_�
     assert_eq!(status, StatusCode::OK, "{page}");
     let text = page.to_string();
     assert!(text.contains("Торренты: изменены меры"), "{text}");
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn непрочитанные_настройки_плагина_не_выдаются_за_выключенные() {
+    let Some(h) = torrents_http().await else {
+        return;
+    };
+    enable(&h).await;
+    let owner = h.owner().await;
+    let node = |n: u128, name: &str, plugin: u128| PluginNode {
+        uuid: Uuid::from_u128(n),
+        name: name.into(),
+        address: String::new(),
+        ips: Vec::new(),
+        is_connected: true,
+        is_disabled: false,
+        last_status_change: None,
+        xray_uptime: 0.0,
+        view_position: i64::try_from(n).unwrap(),
+        active_plugin_uuid: Some(Uuid::from_u128(plugin)),
+        versions: None,
+        system: None,
+        config_profile: None,
+    };
+    let plugin = |n: u128, name: &str, enabled: Option<bool>| NodePlugin {
+        uuid: Uuid::from_u128(n),
+        name: name.into(),
+        plugin_config: enabled.map(|enabled| NodePluginConfig {
+            torrent_blocker: TorrentBlockerPlugin { enabled },
+        }),
+    };
+    h.remna.set_node_plugins(
+        vec![
+            plugin(77, "Default", Some(true)),
+            plugin(78, "Запасной", Some(false)),
+            plugin(79, "Пустой", None),
+        ],
+        vec![
+            node(1, "NL-1", 77),
+            node(2, "DE-1", 78),
+            node(3, "TR-1", 79),
+        ],
+    );
+    let (status, body) = h.get(&format!("{BASE}/nodes"), &owner).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let found: Vec<(&str, &str, &Value)> = body["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| {
+            (
+                n["name"].as_str().unwrap(),
+                n["plugin"].as_str().unwrap(),
+                &n["trouble"],
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("NL-1", "Default", &Value::Null),
+            ("DE-1", "Запасной", &json!("blocker_off")),
+            ("TR-1", "Пустой", &json!("unknown")),
+        ]
+    );
     h.db.cleanup().await;
 }
 

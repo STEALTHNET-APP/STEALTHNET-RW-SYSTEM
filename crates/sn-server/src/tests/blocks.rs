@@ -55,9 +55,9 @@ async fn blocks_http(enabled: bool) -> Option<Http> {
         vec![NodePlugin {
             uuid: Uuid::from_u128(77),
             name: "Default".into(),
-            plugin_config: NodePluginConfig {
+            plugin_config: Some(NodePluginConfig {
                 torrent_blocker: TorrentBlockerPlugin { enabled: true },
-            },
+            }),
         }],
         vec![node(nl(), "NL-1", true), node(tr(), "TR-1", true)],
     );

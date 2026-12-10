@@ -2198,18 +2198,14 @@ pub struct NodePluginConfig {
     pub torrent_blocker: TorrentBlockerPlugin,
 }
 
-fn plugin_config<'de, D: Deserializer<'de>>(deserializer: D) -> Result<NodePluginConfig, D::Error> {
-    Ok(lenient_option(deserializer)?.unwrap_or_default())
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NodePlugin {
     pub uuid: Uuid,
     #[serde(default, deserialize_with = "nullable")]
     pub name: String,
-    #[serde(default, deserialize_with = "plugin_config")]
-    pub plugin_config: NodePluginConfig,
+    #[serde(default, deserialize_with = "lenient_option")]
+    pub plugin_config: Option<NodePluginConfig>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

@@ -123,10 +123,13 @@ test('сколько нод работает', () => {
   assert.equal(nodesLead([]), 'В Remnawave нет включённых нод');
   assert.match(nodesLead([node(null), node('no_plugin'), node(null)]), /^Плагин работает на 2 из 3\./);
   assert.match(nodesLead([node(null)]), /^Плагин работает на всех нодах\./);
+  assert.match(nodesLead([node(null), node('unknown'), node('no_plugin')]), /^Плагин работает на 1 из 3, ещё на 1 проверить не удалось\./);
+  assert.match(nodesLead([node('unknown'), node('no_plugin')]), /^Проверить плагин не удалось на 1 из 2\./);
+  assert.match(nodesLead([node('unknown'), node('unknown')]), /^Проверить плагин не удалось\./);
 });
 
 test('у каждой неполадки есть понятное объяснение', () => {
-  for (const trouble of ['no_plugin', 'blocker_off', 'offline', 'old_node', 'old_xray', 'old_kernel', 'no_sniffing']) {
+  for (const trouble of ['no_plugin', 'blocker_off', 'unknown', 'offline', 'old_node', 'old_xray', 'old_kernel', 'no_sniffing']) {
     const text = troubleText({ uuid: 'n', name: 'TR-1 Стамбул', plugin: 'Default', trouble, version: '5.4.0' });
     assert.ok(text.title && text.note, trouble);
     assert.equal(text.steps === null, trouble === 'offline', trouble);
@@ -136,6 +139,10 @@ test('у каждой неполадки есть понятное объясн�
     troubleText({ uuid: 'n', name: 'US-1', plugin: 'Default', trouble: 'blocker_off', version: null }).note,
     'Плагин «Default» назначен, но блокировка торрентов в нём не включена',
   );
+  const unread = (plugin) => troubleText({ uuid: 'n', name: 'US-1', plugin, trouble: 'unknown', version: null });
+  assert.equal(unread('Default').title, 'Проверить не удалось');
+  assert.equal(unread('Default').note, 'Remnawave не отдала настройки плагина «Default»');
+  assert.equal(unread('').note, 'Remnawave не отдала настройки плагина');
   assert.equal(troubleText({ uuid: 'n', name: 'US-1', plugin: 'A', trouble: 'old_kernel', version: '5.4.0' }).note, 'Сейчас 5.4.0, плагинам нужно 5.7 или новее');
 });
 

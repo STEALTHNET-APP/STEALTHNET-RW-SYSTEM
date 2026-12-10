@@ -184,6 +184,7 @@ pub struct TorrentSighting {
 pub enum PluginTrouble {
     NoPlugin,
     BlockerOff,
+    Unknown,
     Offline,
     OldNode,
     OldXray,

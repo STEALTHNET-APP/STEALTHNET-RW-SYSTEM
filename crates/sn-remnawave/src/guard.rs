@@ -607,6 +607,10 @@ impl<T: RemnawaveApi> RemnawaveApi for GuardedRemnawave<T> {
         self.read(|| self.inner.node_plugins()).await
     }
 
+    async fn node_plugin(&self, uuid: Uuid) -> RemnaResult<NodePlugin> {
+        self.read(|| self.inner.node_plugin(uuid)).await
+    }
+
     async fn plugin_nodes(&self) -> RemnaResult<Vec<PluginNode>> {
         self.read(|| self.inner.plugin_nodes()).await
     }
@@ -1150,6 +1154,7 @@ mod tests {
             ),
             ("by_hwid", unsupported(g.devices_by_hwid("hwid-x").await)),
             ("node_plugins", unsupported(g.node_plugins().await)),
+            ("node_plugin", unsupported(g.node_plugin(node).await)),
             ("plugin_nodes", unsupported(g.plugin_nodes().await)),
             (
                 "bulk_revoke",
@@ -1164,7 +1169,7 @@ mod tests {
             .map(|(name, _)| *name)
             .collect();
         assert!(missing.is_empty(), "не проброшены: {missing:?}");
-        assert_eq!(checks.len(), 89);
+        assert_eq!(checks.len(), 90);
         let created = g
             .create_user(&CreateUserRequest {
                 username: "sn_new".into(),

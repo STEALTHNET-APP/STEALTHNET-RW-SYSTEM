@@ -83,6 +83,7 @@ struct State {
     node_plugins: Vec<NodePlugin>,
     plugin_nodes: Vec<PluginNode>,
     plugins_missing: bool,
+    plugin_list_full: bool,
     plugin_nodes_offline: bool,
     connections: BTreeMap<Uuid, Vec<NodeUserIps>>,
     connections_silent: BTreeSet<Uuid>,
@@ -467,6 +468,10 @@ impl FakeRemnawave {
 
     pub fn without_plugins(&self) {
         self.lock().plugins_missing = true;
+    }
+
+    pub fn list_plugins_with_configs(&self) {
+        self.lock().plugin_list_full = true;
     }
 
     pub fn set_plugin_nodes_offline(&self, offline: bool) {
@@ -2125,8 +2130,23 @@ impl RemnawaveApi for FakeRemnawave {
             }
             Ok(NodePlugins {
                 total: state.node_plugins.len() as i64,
-                node_plugins: state.node_plugins.clone(),
+                node_plugins: state
+                    .node_plugins
+                    .iter()
+                    .cloned()
+                    .map(|plugin| NodePlugin {
+                        plugin_config: plugin.plugin_config.filter(|_| state.plugin_list_full),
+                        ..plugin
+                    })
+                    .collect(),
             })
+        })
+    }
+
+    async fn node_plugin(&self, uuid: Uuid) -> RemnaResult<NodePlugin> {
+        self.run("node_plugin", json!({ "uuid": uuid }), |state| {
+            let found = state.node_plugins.iter().find(|p| p.uuid == uuid);
+            found.cloned().ok_or_else(|| not_found("Node plugin"))
         })
     }
 

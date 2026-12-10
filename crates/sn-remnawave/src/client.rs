@@ -978,6 +978,10 @@ impl RemnawaveApi for RemnawaveClient {
         self.get("/api/node-plugins").await
     }
 
+    async fn node_plugin(&self, uuid: Uuid) -> RemnaResult<NodePlugin> {
+        self.get(&format!("/api/node-plugins/{uuid}")).await
+    }
+
     async fn plugin_nodes(&self) -> RemnaResult<Vec<PluginNode>> {
         self.get("/api/nodes").await
     }
@@ -2564,18 +2568,8 @@ mod tests {
             .respond_with(wrapped(serde_json::json!({
                 "total": 2,
                 "nodePlugins": [
-                    {
-                        "uuid": plugin, "viewPosition": 1, "name": "Default", "tags": [],
-                        "pluginConfig": {
-                            "ingressFilter": {"enabled": false, "blockedIps": []},
-                            "torrentBlocker": {
-                                "enabled": true, "blockDuration": 3600,
-                                "ignoreLists": {"ip": [], "userId": []},
-                                "webhookUrl": "https://example.com/secret"
-                            }
-                        }
-                    },
-                    {"uuid": NODE, "viewPosition": 2, "name": "Странный", "tags": [], "pluginConfig": "не объект"}
+                    {"uuid": plugin, "viewPosition": 1, "name": "Default", "tags": [], "pluginConfig": null},
+                    {"uuid": NODE, "viewPosition": 2, "name": "Запасной", "tags": [], "pluginConfig": null}
                 ]
             })))
             .expect(1)
@@ -2609,17 +2603,12 @@ mod tests {
         let api = client(&server);
         let plugins = api.node_plugins().await.unwrap();
         assert_eq!(plugins.node_plugins.len(), 2);
+        assert_eq!(plugins.node_plugins[0].name, "Default");
         assert!(
-            plugins.node_plugins[0]
-                .plugin_config
-                .torrent_blocker
-                .enabled
-        );
-        assert!(
-            !plugins.node_plugins[1]
-                .plugin_config
-                .torrent_blocker
-                .enabled
+            plugins
+                .node_plugins
+                .iter()
+                .all(|p| p.plugin_config.is_none())
         );
         let nodes = api.plugin_nodes().await.unwrap();
         assert_eq!(nodes[0].active_plugin_uuid, Some(uuid(plugin)));
@@ -2637,8 +2626,79 @@ mod tests {
             .collect();
         assert_eq!(sniffing, [Some(true), Some(false), None]);
         assert!(!format!("{nodes:?}").contains("секрет"));
-        assert!(!format!("{plugins:?}").contains("example.com"));
         assert!(nodes[1].active_plugin_uuid.is_none() && nodes[1].versions.is_none());
+    }
+
+    #[tokio::test]
+    async fn настройки_плагина_нод_читаются_по_uuid() {
+        let server = MockServer::start().await;
+        let id = |n: usize| format!("3b7c1f0e-2a54-4d2b-9f51-0d5a4a1b7c9{n}");
+        let blocker = |enabled: bool| {
+            serde_json::json!({
+                "ingressFilter": {"enabled": false, "blockedIps": []},
+                "egressFilter": {"enabled": false, "blockedIps": [], "blockedPorts": []},
+                "torrentBlocker": {
+                    "enabled": enabled, "blockDuration": 3600,
+                    "ignoreLists": {"ip": [], "userId": []},
+                    "webhookUrl": "https://example.com/secret"
+                },
+                "connectionDrop": {"enabled": false, "whitelistIps": []}
+            })
+        };
+        let configs = [
+            blocker(true),
+            blocker(false),
+            serde_json::json!({"ingressFilter": {"enabled": true, "blockedIps": []}}),
+            serde_json::Value::Null,
+            serde_json::json!("не объект"),
+        ];
+        for (n, config) in configs.iter().enumerate() {
+            Mock::given(method("GET"))
+                .and(path(format!("/api/node-plugins/{}", id(n))))
+                .respond_with(wrapped(serde_json::json!({
+                    "uuid": id(n), "viewPosition": 1, "name": "Default", "tags": [], "pluginConfig": config
+                })))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        Mock::given(method("GET"))
+            .and(path(format!("/api/node-plugins/{}", id(configs.len()))))
+            .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({
+                "timestamp": "2026-12-10T12:00:00.000Z", "path": "/api/node-plugins",
+                "message": "Node plugin not found", "errorCode": "A220"
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/node-plugins"))
+            .respond_with(wrapped(serde_json::json!({
+                "total": 1,
+                "nodePlugins": [{"uuid": id(0), "name": "Default", "pluginConfig": blocker(true)}]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let api = client(&server);
+        let mut found = api.node_plugins().await.unwrap().node_plugins;
+        for n in 0..configs.len() {
+            found.push(api.node_plugin(uuid(&id(n))).await.unwrap());
+        }
+        assert!(!format!("{found:?}").contains("example.com"));
+        let enabled: Vec<Option<bool>> = found
+            .iter()
+            .map(|p| p.plugin_config.as_ref().map(|c| c.torrent_blocker.enabled))
+            .collect();
+        assert_eq!(
+            enabled,
+            [Some(true), Some(true), Some(false), Some(false), None, None]
+        );
+        let gone = api.node_plugin(uuid(&id(configs.len()))).await.unwrap_err();
+        assert!(
+            gone.is_not_found() && gone.code() == Some("A220"),
+            "{gone:?}"
+        );
     }
 
     #[tokio::test]

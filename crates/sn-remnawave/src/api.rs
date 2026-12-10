@@ -296,6 +296,10 @@ pub trait RemnawaveApi: Send + Sync {
         Err(RemnaError::Unsupported("node_plugins.list"))
     }
 
+    async fn node_plugin(&self, _uuid: Uuid) -> RemnaResult<NodePlugin> {
+        Err(RemnaError::Unsupported("node_plugins.get"))
+    }
+
     async fn plugin_nodes(&self) -> RemnaResult<Vec<PluginNode>> {
         Err(RemnaError::Unsupported("node_plugins.nodes"))
     }
