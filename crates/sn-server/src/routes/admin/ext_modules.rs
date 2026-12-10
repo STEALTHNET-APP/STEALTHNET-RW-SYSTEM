@@ -145,26 +145,46 @@ fn too_big() -> ApiError {
 async fn save_part(path: &std::path::Path, body: Body, append: bool) -> ApiResult<u64> {
     let mut options = tokio::fs::OpenOptions::new();
     if append {
-        options.append(true);
+        options.read(true).append(true);
     } else {
         options.write(true).create_new(true);
         #[cfg(unix)]
         options.mode(0o600);
     }
-    let mut file = options.open(path).await.map_err(|_| {
+    let file = options.open(path).await.map_err(|_| {
         ApiError::new(
             StatusCode::NOT_FOUND,
             "ext_modules.upload_gone",
             "Загрузка не найдена: выберите архив ещё раз",
         )
     })?;
-    let mut size = file.metadata().await.map(|m| m.len()).unwrap_or(0);
+    let file = file.into_std().await;
+    file.try_lock().map_err(|err| match err {
+        std::fs::TryLockError::WouldBlock => ApiError::new(
+            StatusCode::CONFLICT,
+            "ext_modules.upload_busy",
+            "Предыдущая часть архива ещё загружается",
+        ),
+        std::fs::TryLockError::Error(err) => ApiError::from(ServiceError::Internal(format!(
+            "не удалось заблокировать файл загрузки: {err}"
+        ))),
+    })?;
+    let mut file = tokio::fs::File::from_std(file);
+    let mut size = file
+        .metadata()
+        .await
+        .map_err(|err| {
+            ApiError::from(ServiceError::Internal(format!(
+                "не удалось проверить размер архива: {err}"
+            )))
+        })?
+        .len();
     let mut stream = body.into_data_stream();
     let failed = loop {
         match stream.next().await {
             None => break None,
             Some(Ok(chunk)) => {
-                size += chunk.len() as u64;
+                size = size.saturating_add(chunk.len() as u64);
                 if size > PACKAGE_MAX_BYTES {
                     break Some(too_big());
                 }
@@ -183,7 +203,6 @@ async fn save_part(path: &std::path::Path, body: Body, append: bool) -> ApiResul
         }
     };
     let flushed = file.flush().await;
-    drop(file);
     if let Some(err) = failed {
         let _ = tokio::fs::remove_file(path).await;
         return Err(err);

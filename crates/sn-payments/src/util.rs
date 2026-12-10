@@ -231,10 +231,16 @@ pub(crate) struct Reply {
     pub(crate) body: Bytes,
 }
 
+pub(crate) async fn response_body(response: reqwest::Response) -> PaymentResult<Bytes> {
+    sn_egress::read_body(response, 4 * 1024 * 1024)
+        .await
+        .map_err(|err| PaymentError::Transport(err.to_string()))
+}
+
 pub(crate) async fn send(request: reqwest::RequestBuilder) -> PaymentResult<Reply> {
     let response = request.send().await.map_err(PaymentError::transport)?;
     let status = response.status().as_u16();
-    let body = response.bytes().await.map_err(PaymentError::transport)?;
+    let body = response_body(response).await?;
     Ok(Reply { status, body })
 }
 

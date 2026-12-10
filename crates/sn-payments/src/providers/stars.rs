@@ -437,9 +437,12 @@ impl PaymentProvider for TelegramStars {
             .await
             .map_err(PaymentError::transport)?;
         let status = response.status();
-        let parsed: BotReply<String> = response.json().await.map_err(|_| PaymentError::Http {
-            status: status.as_u16(),
-        })?;
+        let parsed: BotReply<String> =
+            serde_json::from_slice(&crate::util::response_body(response).await?).map_err(|_| {
+                PaymentError::Http {
+                    status: status.as_u16(),
+                }
+            })?;
         match (parsed.ok, parsed.result) {
             (true, Some(link)) => Ok(Invoice {
                 pay_url: link,

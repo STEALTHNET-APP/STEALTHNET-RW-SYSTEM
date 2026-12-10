@@ -262,8 +262,10 @@ impl PaymentProvider for CryptoPay {
             .map_err(PaymentError::transport)?;
         let status = response.status();
         let parsed: ApiResponse<CreatedInvoice> =
-            response.json().await.map_err(|_| PaymentError::Http {
-                status: status.as_u16(),
+            serde_json::from_slice(&crate::util::response_body(response).await?).map_err(|_| {
+                PaymentError::Http {
+                    status: status.as_u16(),
+                }
             })?;
         match (parsed.ok, parsed.result) {
             (true, Some(invoice)) => {
@@ -313,9 +315,12 @@ impl PaymentProvider for CryptoPay {
             .await
             .map_err(PaymentError::transport)?;
         let status = response.status();
-        let parsed: ApiResponse<bool> = response.json().await.map_err(|_| PaymentError::Http {
-            status: status.as_u16(),
-        })?;
+        let parsed: ApiResponse<bool> =
+            serde_json::from_slice(&crate::util::response_body(response).await?).map_err(|_| {
+                PaymentError::Http {
+                    status: status.as_u16(),
+                }
+            })?;
         match (parsed.ok, parsed.result) {
             (true, Some(true)) => Ok(()),
             _ => Err(PaymentError::Rejected(

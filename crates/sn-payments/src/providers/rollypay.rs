@@ -364,7 +364,7 @@ impl RollyPay {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| DateTime::parse_from_rfc2822(v.trim()).ok())
             .map(|d| d.with_timezone(&Utc));
-        let body = response.bytes().await.map_err(PaymentError::transport)?;
+        let body = util::response_body(response).await?;
         Ok(Answer {
             reply: util::Reply { status, body },
             date,

@@ -2,7 +2,7 @@ use super::*;
 use crate::test_support::*;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use rsa::RsaPrivateKey;
+use rsa::PrivateKey;
 use rsa::pkcs1::EncodeRsaPrivateKey;
 use rsa::pkcs8::DecodePrivateKey;
 use serde_json::{Value, json};
@@ -208,7 +208,7 @@ fn ключ_принимается_в_любом_виде_в_котором_ег
     let windows = MERCHANT.replace('\n', "\r\n");
     let spaced = format!("  {}  ", MERCHANT.trim_end().replace('\n', " "));
     let pkcs1 = STANDARD.encode(
-        RsaPrivateKey::from_pkcs8_der(&STANDARD.decode(bare(MERCHANT)).unwrap())
+        PrivateKey::from_pkcs8_der(&STANDARD.decode(bare(MERCHANT)).unwrap())
             .unwrap()
             .to_pkcs1_der()
             .unwrap()

@@ -104,7 +104,7 @@ jobs:
         with:
           persist-credentials: false
       - name: install before this commit has an image
-        run: SN_OWNER_EMAIL=owner@example.com SN_DOMAIN=panel.localhost ./install.sh | tee "$RUNNER_TEMP/install.log"
+        run: SN_OWNER_EMAIL=owner@example.com SN_DOMAIN=panel.localhost ./install.sh > "$RUNNER_TEMP/install.log"
       - name: a published image was used and it works
         run: |
           grep -q 'готовая сборка скачана' "$RUNNER_TEMP/install.log"
@@ -140,21 +140,20 @@ jobs:
           docker push "$LOCAL:sha-$GITHUB_SHA"
           docker image rm "$LOCAL:sha-$GITHUB_SHA" "$PUBLISHED:check-$GITHUB_SHA"
       - name: install as root
-        run: sudo SN_IMAGE_REPO="$LOCAL" SN_OWNER_EMAIL=owner@example.com SN_DOMAIN=panel.localhost SN_WWW=1 ./install.sh | tee "$RUNNER_TEMP/install.log"
+        run: sudo SN_IMAGE_REPO="$LOCAL" SN_OWNER_EMAIL=owner@example.com SN_DOMAIN=panel.localhost SN_WWW=1 ./install.sh > "$RUNNER_TEMP/install.log"
       - name: the stealthnet command works from any folder
         run: |
           grep -q 'готовая сборка скачана' "$RUNNER_TEMP/install.log"
           grep -q '^  stealthnet reset-password$' "$RUNNER_TEMP/install.log"
           test -x /usr/local/bin/stealthnet
           cd /
-          sudo stealthnet reset-password | tee "$RUNNER_TEMP/reset.log"
+          sudo stealthnet reset-password > "$RUNNER_TEMP/reset.log"
           password=$(sed -n 's/^ *Пароль владельца: *//p' "$RUNNER_TEMP/reset.log" | tail -n 1)
           test "${#password}" -eq 20
           curl -fsS -o /dev/null -H 'content-type: application/json' \
             -d "{\"email\":\"owner@example.com\",\"password\":\"$password\"}" "$LOGIN_URL"
       - name: the domain answers over HTTPS
         run: |
-          set -x
           grep -q 'сертификат выпущен, https://panel.localhost открывается' "$RUNNER_TEMP/install.log"
           site="--resolve panel.localhost:443:127.0.0.1 --resolve panel.localhost:80:127.0.0.1"
           test "$(curl -sk $site https://panel.localhost/api/health)" = '{"status":"ok"}'
@@ -221,7 +220,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: install from source
-        run: SN_BUILD=1 SN_OWNER_EMAIL=owner@example.com SN_DOMAIN=panel.localhost ./install.sh | tee "$RUNNER_TEMP/install.log"
+        run: SN_BUILD=1 SN_OWNER_EMAIL=owner@example.com SN_DOMAIN=panel.localhost ./install.sh > "$RUNNER_TEMP/install.log"
       - name: sign in with the generated password
         run: |
           password=$(sed -n 's/^ *Пароль владельца: *//p' "$RUNNER_TEMP/install.log" | tail -n 1)
@@ -235,7 +234,7 @@ jobs:
       - name: rerun keeps secrets and the owner
         run: |
           cp deploy/.env "$RUNNER_TEMP/before.env"
-          SN_BUILD=1 SN_OWNER_EMAIL=other@example.com ./install.sh | tee "$RUNNER_TEMP/rerun.log"
+          SN_BUILD=1 SN_OWNER_EMAIL=other@example.com ./install.sh > "$RUNNER_TEMP/rerun.log"
           cmp deploy/.env "$RUNNER_TEMP/before.env"
           grep -q 'уже создан: owner@example.com' "$RUNNER_TEMP/rerun.log"
           if grep -q 'Пароль владельца:' "$RUNNER_TEMP/rerun.log"; then exit 1; fi
@@ -243,7 +242,7 @@ jobs:
             -d "{\"email\":\"owner@example.com\",\"password\":\"$(cat "$RUNNER_TEMP/password.txt")\"}" "$LOGIN_URL"
       - name: reset the owner password
         run: |
-          ./install.sh --reset-password | tee "$RUNNER_TEMP/reset.log"
+          ./install.sh --reset-password > "$RUNNER_TEMP/reset.log"
           old=$(cat "$RUNNER_TEMP/password.txt")
           password=$(sed -n 's/^ *Пароль владельца: *//p' "$RUNNER_TEMP/reset.log" | tail -n 1)
           test "${#password}" -eq 20
@@ -307,7 +306,7 @@ jobs:
       - name: install from the prebuilt image
         run: |
           started=$SECONDS
-          SN_IMAGE_REPO="$LOCAL" SN_OWNER_EMAIL=owner@example.com SN_DOMAIN=panel.localhost ./install.sh | tee "$RUNNER_TEMP/install.log"
+          SN_IMAGE_REPO="$LOCAL" SN_OWNER_EMAIL=owner@example.com SN_DOMAIN=panel.localhost ./install.sh > "$RUNNER_TEMP/install.log"
           echo "install took $((SECONDS - started)) seconds"
       - name: the prebuilt image was used and it works
         run: |
@@ -360,14 +359,13 @@ jobs:
           printf 'SN_UPDATE_REGISTRY=http://%s:5000\nSN_UPDATE_REPOSITORY=stealthnet-rw-system\n' "$host" | sudo tee /opt/stealthnet-rw/deploy/.env
           sudo chmod 600 /opt/stealthnet-rw/deploy/.env
           cd /
-          sudo SN_IMAGE_REPO="$LOCAL" SN_OWNER_EMAIL=owner@example.com SN_DOMAIN=panel.localhost /opt/stealthnet-rw/install.sh | tee "$RUNNER_TEMP/install.log"
+          sudo SN_IMAGE_REPO="$LOCAL" SN_OWNER_EMAIL=owner@example.com SN_DOMAIN=panel.localhost /opt/stealthnet-rw/install.sh > "$RUNNER_TEMP/install.log"
           grep -q 'включено, обновлять может только владелец с паролем' "$RUNNER_TEMP/install.log"
           systemctl is-active stealthnet-rw-update.path
           systemctl is-enabled stealthnet-rw-recover.service
           sudo grep -q '"panel_updates":true' /var/lib/stealthnet-rw/ipc/status/helper.json
       - name: the owner updates from the admin panel and systemd runs the helper
         run: |
-          set -x
           password=$(sed -n 's/^ *Пароль владельца: *//p' "$RUNNER_TEMP/install.log" | tail -n 1)
           token=$(curl -fsS -H 'content-type: application/json' \
             -d "{\"email\":\"owner@example.com\",\"password\":\"$password\"}" "$URL/api/admin/auth/login" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
@@ -406,7 +404,6 @@ jobs:
           grep -q 'Версия:            0.1.99999 от ' "$RUNNER_TEMP/status.log"
       - name: the owner installs a module from a zip and the helper runs it
         run: |
-          set -x
           mod="$RUNNER_TEMP/module"
           mkdir -p "$mod/pack"
           printf 'FROM busybox:1.36\nRUN mkdir -p /www /data && printf ok > /www/healthz && printf "<p>module page</p>" > /www/index.html\nCMD ["httpd", "-f", "-p", "8095", "-h", "/www"]\n' > "$mod/Dockerfile"
@@ -443,7 +440,7 @@ jobs:
           sudo stealthnet modules | tee "$RUNNER_TEMP/modules.log"
           grep -q 'Модуль ci-demo: работает' "$RUNNER_TEMP/modules.log"
           page=$(curl -fsS -H "$auth" -X POST -H 'content-type: application/json' -d '{}' "$URL/api/admin/ext-modules/ci-demo/page-token" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
-          case "$page" in /m/ci-demo/*) ;; *) echo "page: $page"; exit 1 ;; esac
+          case "$page" in /m/ci-demo/*) ;; *) echo "unexpected module page URL"; exit 1 ;; esac
           curl -fsS -D "$RUNNER_TEMP/page.headers" "$URL$page" | grep -q 'module page'
           grep -qi '^content-security-policy: sandbox' "$RUNNER_TEMP/page.headers"
           curl -fsS -H "$auth" -X DELETE -H 'content-type: application/json' \

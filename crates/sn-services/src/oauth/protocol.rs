@@ -238,6 +238,12 @@ pub enum Credentials<'a> {
     Apple(&'a AppleSettings),
 }
 
+async fn provider_body(response: reqwest::Response) -> Result<bytes::Bytes, ProtocolError> {
+    sn_egress::read_body(response, 1024 * 1024)
+        .await
+        .map_err(|err| ProtocolError::Unavailable(err.to_string()))
+}
+
 pub async fn exchange_code(
     endpoints: &Endpoints,
     credentials: Credentials<'_>,
@@ -272,10 +278,7 @@ pub async fn exchange_code(
         .await
         .map_err(|err| ProtocolError::Unavailable(err.without_url().to_string()))?;
     let status = response.status();
-    let body = response
-        .bytes()
-        .await
-        .map_err(|err| ProtocolError::Unavailable(err.without_url().to_string()))?;
+    let body = provider_body(response).await?;
     if !status.is_success() {
         let reason = serde_json::from_slice::<TokenFailure>(&body)
             .ok()
@@ -338,9 +341,7 @@ pub async fn exchange_yandex(
             ProtocolError::Refused("Яндекс отклонил код".into())
         });
     }
-    let access: Access = response
-        .json()
-        .await
+    let access: Access = serde_json::from_slice(&provider_body(response).await?)
         .map_err(|_| ProtocolError::BadToken("неверный ответ обмена Яндекс".into()))?;
     if access.access_token.is_empty() || access.access_token.len() > 8192 {
         return Err(ProtocolError::BadToken("неверный токен Яндекс".into()));
@@ -362,9 +363,7 @@ pub async fn exchange_yandex(
             ProtocolError::BadToken("Яндекс не подтвердил профиль".into())
         });
     }
-    let info: Info = response
-        .json()
-        .await
+    let info: Info = serde_json::from_slice(&provider_body(response).await?)
         .map_err(|_| ProtocolError::BadToken("неверный профиль Яндекс".into()))?;
     tracing::info!(
         email = info.default_email.is_some(),
@@ -418,19 +417,19 @@ struct CachedKeys {
 static KEYS: LazyLock<Mutex<HashMap<String, CachedKeys>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn cached(url: &str, kid: &str) -> (Option<DecodingKey>, bool) {
+fn cached(url: &str, kid: &str) -> Option<DecodingKey> {
     let guard = match KEYS.lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
     };
-    let Some(entry) = guard.get(url) else {
-        return (None, false);
-    };
-    let key = entry
+    let entry = guard.get(url)?;
+    if entry.fetched.elapsed() >= KEYS_TTL {
+        return None;
+    }
+    entry
         .set
         .find(kid)
-        .and_then(|jwk| DecodingKey::from_jwk(jwk).ok());
-    (key, entry.fetched.elapsed() < KEYS_TTL)
+        .and_then(|jwk| DecodingKey::from_jwk(jwk).ok())
 }
 
 async fn fetch_keys(url: &str) -> Result<(), ProtocolError> {
@@ -445,9 +444,7 @@ async fn fetch_keys(url: &str) -> Result<(), ProtocolError> {
             response.status()
         )));
     }
-    let set: JwkSet = response
-        .json()
-        .await
+    let set: JwkSet = serde_json::from_slice(&provider_body(response).await?)
         .map_err(|err| ProtocolError::Unavailable(format!("ключи провайдера: {err}")))?;
     let mut guard = match KEYS.lock() {
         Ok(guard) => guard,
@@ -464,16 +461,11 @@ async fn fetch_keys(url: &str) -> Result<(), ProtocolError> {
 }
 
 async fn decoding_key(url: &str, kid: &str) -> Result<DecodingKey, ProtocolError> {
-    match cached(url, kid) {
-        (Some(key), true) => return Ok(key),
-        (stale, _) => {
-            if let Err(err) = fetch_keys(url).await {
-                return stale.ok_or(err);
-            }
-        }
+    if let Some(key) = cached(url, kid) {
+        return Ok(key);
     }
+    fetch_keys(url).await?;
     cached(url, kid)
-        .0
         .ok_or_else(|| ProtocolError::BadToken(format!("неизвестный ключ подписи {kid}")))
 }
 
@@ -494,6 +486,7 @@ fn flag<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
 #[derive(Debug, Deserialize)]
 struct RawClaims {
     sub: String,
+    iat: i64,
     #[serde(default)]
     nonce: Option<String>,
     #[serde(default)]
@@ -578,6 +571,11 @@ pub async fn verify_id_token(
     let data = jsonwebtoken::decode::<RawClaims>(token, &key, &validation)
         .map_err(|err| ProtocolError::BadToken(err.to_string()))?;
     let claims = data.claims;
+    if claims.iat > Utc::now().timestamp() + CLOCK_LEEWAY_SECONDS as i64 {
+        return Err(ProtocolError::BadToken(
+            "время выдачи токена в будущем".into(),
+        ));
+    }
     let expected = nonce(browser);
     if !claims.nonce.as_deref().is_some_and(|n| same(n, &expected)) {
         return Err(ProtocolError::BadToken("nonce не совпал".into()));

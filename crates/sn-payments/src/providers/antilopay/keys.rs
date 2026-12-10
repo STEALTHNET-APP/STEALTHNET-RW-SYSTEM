@@ -3,14 +3,12 @@ use base64::Engine;
 use base64::alphabet;
 use base64::engine::general_purpose::STANDARD;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
-use rsa::pkcs1::{DecodeRsaPrivateKey, DecodeRsaPublicKey};
-use rsa::pkcs1v15::{Signature, SigningKey, VerifyingKey};
-use rsa::pkcs8::{DecodePrivateKey, DecodePublicKey};
-use rsa::rand_core::OsRng;
-use rsa::signature::{RandomizedSigner, SignatureEncoding, Verifier};
+use rsa::pkcs1::{DecodeRsaPrivateKey, RsaPublicKeyRef};
+use rsa::pkcs8::der::Decode;
+use rsa::pkcs8::{DecodePrivateKey, SubjectPublicKeyInfoRef};
+use rsa::sha2::Sha256;
 use rsa::traits::PublicKeyParts;
-use rsa::{RsaPrivateKey, RsaPublicKey};
-use sha2::Sha256;
+use rsa::{BoxedUint, PrivateKey, PublicKey};
 use std::ops::RangeInclusive;
 
 const MODULUS_BITS: RangeInclusive<usize> = 496..=4096;
@@ -31,50 +29,66 @@ fn decoded(raw: &str) -> Option<Vec<u8>> {
 }
 
 fn fits(key: &impl PublicKeyParts) -> bool {
-    MODULUS_BITS.contains(&key.n().bits())
+    MODULUS_BITS.contains(&(key.n().bit_width() as usize))
 }
 
-fn private_key(raw: &str) -> Option<RsaPrivateKey> {
+fn private_key(raw: &str) -> Option<PrivateKey> {
     let der = decoded(raw)?;
-    RsaPrivateKey::from_pkcs8_der(&der)
+    PrivateKey::from_pkcs8_der(&der)
         .ok()
-        .or_else(|| RsaPrivateKey::from_pkcs1_der(&der).ok())
+        .or_else(|| PrivateKey::from_pkcs1_der(&der).ok())
         .filter(fits)
 }
 
-fn public_key(raw: &str) -> Option<RsaPublicKey> {
+fn public_key(raw: &str) -> Option<PublicKey> {
     let der = decoded(raw)?;
-    RsaPublicKey::from_public_key_der(&der)
-        .ok()
-        .or_else(|| RsaPublicKey::from_pkcs1_der(&der).ok())
-        .filter(fits)
+    let bytes = match SubjectPublicKeyInfoRef::from_der(&der) {
+        Ok(spki) => {
+            if spki.algorithm != rsa::pkcs1::ALGORITHM_ID {
+                return None;
+            }
+            spki.subject_public_key.as_bytes()?
+        }
+        Err(_) => &der,
+    };
+    let key = RsaPublicKeyRef::from_der(bytes).ok()?;
+    let uint = |value: &[u8]| {
+        let bits = u32::try_from(value.len()).ok()?.checked_mul(8)?;
+        BoxedUint::from_be_slice(value, bits).ok()
+    };
+    PublicKey::new_with_size_limits(
+        uint(key.modulus.as_bytes())?,
+        uint(key.public_exponent.as_bytes())?,
+        MODULUS_BITS,
+    )
+    .ok()
 }
 
 pub fn signature(secret_key: &str, body: &[u8]) -> Option<String> {
-    signed(&SigningKey::<Sha256>::new(private_key(secret_key)?), body)
+    signed(&private_key(secret_key)?, body)
 }
 
 pub fn verify_signature(public: &str, body: &[u8], header: &str) -> bool {
-    public_key(public).is_some_and(|key| genuine(&VerifyingKey::<Sha256>::new(key), body, header))
+    public_key(public).is_some_and(|key| genuine(&key, body, header))
 }
 
-fn signed(key: &SigningKey<Sha256>, body: &[u8]) -> Option<String> {
-    key.try_sign_with_rng(&mut OsRng, body)
+fn signed(key: &PrivateKey, body: &[u8]) -> Option<String> {
+    key.pkcs1v15_sign::<Sha256>(body)
         .ok()
-        .map(|signature| STANDARD.encode(signature.to_bytes()))
+        .map(|signature| STANDARD.encode(signature))
 }
 
-fn genuine(key: &VerifyingKey<Sha256>, body: &[u8], header: &str) -> bool {
+fn genuine(key: &PublicKey, body: &[u8], header: &str) -> bool {
     let compact: String = header.chars().filter(|c| !c.is_whitespace()).collect();
     let Ok(raw) = BASE64.decode(compact.as_bytes()) else {
         return false;
     };
-    Signature::try_from(raw.as_slice()).is_ok_and(|signature| key.verify(body, &signature).is_ok())
+    key.pkcs1v15_verify::<Sha256>(body, &raw).is_ok()
 }
 
 pub(super) struct Keys {
-    signer: SigningKey<Sha256>,
-    callback: VerifyingKey<Sha256>,
+    signer: PrivateKey,
+    callback: PublicKey,
 }
 
 impl Keys {
@@ -95,8 +109,8 @@ impl Keys {
             })
         })?;
         Ok(Keys {
-            signer: SigningKey::new(signer),
-            callback: VerifyingKey::new(checker),
+            signer,
+            callback: checker,
         })
     }
 

@@ -27,7 +27,7 @@ const STRANGER_KEY: &str = include_str!("testdata/stranger_key.pem");
 const APPLE_KEY: &str = include_str!("testdata/apple_key.p8");
 const APPLE_PUBLIC: &str = include_str!("testdata/apple_key.pub.pem");
 const GOOGLE_ID: &str = "1234-test.apps.googleusercontent.com";
-const GOOGLE_SECRET: &str = "GOCSPX-test-secret";
+const GOOGLE_SECRET: &str = "GOCSPX-test-secret-with-32-bytes-minimum";
 const SERVICES_ID: &str = "com.example.signin";
 const TEAM_ID: &str = "TEAM123456";
 const KEY_ID: &str = "KEY1234567";
@@ -951,7 +951,7 @@ async fn ответ_провайдера_проверяется_строго() {
                         "4001",
                         serde_json::json!({}),
                     ),
-                    &EncodingKey::from_secret(GOOGLE_SECRET.as_bytes()),
+                    &EncodingKey::from_secret(GOOGLE_SECRET.as_bytes()).unwrap(),
                 )
                 .unwrap()
             }),

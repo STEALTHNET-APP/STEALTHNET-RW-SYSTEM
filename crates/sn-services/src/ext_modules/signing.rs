@@ -62,7 +62,7 @@ pub fn page_token(key: &[u8], claims: &PageClaims) -> Option<String> {
     jsonwebtoken::encode(
         &Header::new(Algorithm::HS256),
         claims,
-        &EncodingKey::from_secret(key),
+        &EncodingKey::from_secret(key).ok()?,
     )
     .ok()
 }
@@ -72,10 +72,13 @@ pub fn read_page_token(key: &[u8], token: &str, module: &str, now: i64) -> Optio
     validation.set_audience(&[audience(module)]);
     validation.set_issuer(&[ISSUER]);
     validation.validate_exp = false;
-    let claims =
-        jsonwebtoken::decode::<PageClaims>(token, &DecodingKey::from_secret(key), &validation)
-            .ok()?
-            .claims;
+    let claims = jsonwebtoken::decode::<PageClaims>(
+        token,
+        &DecodingKey::from_secret(key).ok()?,
+        &validation,
+    )
+    .ok()?
+    .claims;
     (claims.exp > now && claims.iat <= now + 60).then_some(claims)
 }
 

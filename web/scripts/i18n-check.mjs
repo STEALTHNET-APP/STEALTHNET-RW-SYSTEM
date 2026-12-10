@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = new URL('..', import.meta.url).pathname;
+const root = fileURLToPath(new URL('..', import.meta.url));
 const src = join(root, 'src');
 const areas = ['cabinet', 'mini', 'site', 'pay', 'verify', 'open', 'lib'].map((dir) => join(src, dir));
 const dictDir = join(src, 'lib', 'i18n');

@@ -1,8 +1,7 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use rsa::PublicKey;
 use rsa::pkcs8::DecodePublicKey;
-use rsa::rand_core::OsRng;
-use rsa::{Pkcs1v15Encrypt, RsaPublicKey};
 use std::sync::LazyLock;
 
 pub const CRYPT4_PREFIX: &str = "happ://crypt4/";
@@ -22,9 +21,9 @@ const KEY_V4: &str = concat!(
     "oh/uZMozC65SmDw+N5p6Su8CAwEAAQ==",
 );
 
-static KEY: LazyLock<Option<RsaPublicKey>> = LazyLock::new(|| {
+static KEY: LazyLock<Option<PublicKey>> = LazyLock::new(|| {
     let der = STANDARD.decode(KEY_V4).ok()?;
-    RsaPublicKey::from_public_key_der(&der).ok()
+    PublicKey::from_public_key_der(&der).ok()
 });
 
 pub fn crypt4(url: &str) -> Option<String> {
@@ -34,18 +33,16 @@ pub fn crypt4(url: &str) -> Option<String> {
     seal(KEY.as_ref()?, url)
 }
 
-fn seal(key: &RsaPublicKey, url: &str) -> Option<String> {
-    let sealed = key
-        .encrypt(&mut OsRng, Pkcs1v15Encrypt, url.as_bytes())
-        .ok()?;
+fn seal(key: &PublicKey, url: &str) -> Option<String> {
+    let sealed = key.pkcs1v15_encrypt(url.as_bytes()).ok()?;
     Some(format!("{CRYPT4_PREFIX}{}", STANDARD.encode(sealed)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rsa::RsaPrivateKey;
     use rsa::traits::PublicKeyParts;
+    use rsa::{Generate, PrivateKey};
 
     const URL: &str = "https://sub.example.com/short931";
 
@@ -57,8 +54,8 @@ mod tests {
     #[test]
     fn ключ_happ_v4_на_4096_бит() {
         let key = KEY.as_ref().expect("ключ Happ v4 не разобрался");
-        assert_eq!(key.n().bits(), 4096);
-        assert_eq!(key.e(), &rsa::BigUint::from(65537u32));
+        assert_eq!(key.n().bit_width(), 4096);
+        assert_eq!(key.e(), &rsa::BoxedUint::from(65537u32));
     }
 
     #[test]
@@ -90,11 +87,11 @@ mod tests {
 
     #[test]
     fn закрытый_ключ_возвращает_исходную_ссылку() {
-        let private = RsaPrivateKey::new(&mut OsRng, 1024).unwrap();
-        let link = seal(&RsaPublicKey::from(&private), URL).unwrap();
+        let private = PrivateKey::generate();
+        let link = seal(&PublicKey::from(&private), URL).unwrap();
         let sealed = body(&link);
-        assert_eq!(sealed.len(), 128);
-        let opened = private.decrypt(Pkcs1v15Encrypt, &sealed).unwrap();
+        assert_eq!(sealed.len(), private.size());
+        let opened = private.pkcs1v15_decrypt(&sealed).unwrap();
         assert_eq!(opened, URL.as_bytes());
     }
 }
