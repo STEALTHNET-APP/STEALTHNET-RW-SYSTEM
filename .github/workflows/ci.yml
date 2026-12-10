@@ -45,6 +45,7 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: sn_test
+          POSTGRES_INITDB_ARGS: -c max_locks_per_transaction=256
         ports:
           - 5432:5432
         options: >-
