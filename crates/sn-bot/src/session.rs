@@ -38,6 +38,8 @@ pub struct Cart {
     pub extra_devices: u32,
     #[serde(default)]
     pub category_renew: bool,
+    #[serde(default)]
+    pub from_list: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

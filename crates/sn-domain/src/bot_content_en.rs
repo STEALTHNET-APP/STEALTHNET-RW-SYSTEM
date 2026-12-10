@@ -158,6 +158,10 @@ pub fn default(key: &str) -> Option<&'static str> {
         "buy.which" => "Which subscription do you want to renew?",
         "buy.btn.extend_item" => "Renew {tariff} · until {date}",
         "buy.btn.extend_item_open" => "Renew {tariff}",
+        "buy.renew_title" => "<b>Renewal: {tariff}</b>",
+        "buy.renew_until" => "Active until {date}",
+        "buy.renew_ended" => "Ended {date}",
+        "buy.btn.change_tariff" => "Change plan",
         "buy.btn.new" => "New subscription",
         "buy.category_renew" => {
             "You already have a subscription in “{category}”: this payment renews it."

@@ -4,21 +4,23 @@ use crate::extras::{self, DaysFrom};
 use crate::gram_wallet;
 use crate::handler::{Screen, Turn, id_arg, live, subscription_names, tariff_name};
 use crate::session::{Awaiting, Cart};
-use crate::telegram::Keyboard;
+use crate::telegram::{Button, Keyboard};
 use crate::text;
 use crate::ui::{self, Html, Lines, Text};
+use chrono::{DateTime, Utc};
 use sn_domain::bot_content::{Section, sanitize_markup};
 use sn_domain::client::Client;
 use sn_domain::client::mask_email;
 use sn_domain::devices::{CurrentDevices, DeviceChoice};
-use sn_domain::ids::{PeriodId, SubscriptionId, TariffId};
+use sn_domain::ids::{PeriodId, SquadId, SubscriptionId, TariffId};
 use sn_domain::lang;
 use sn_domain::module::ModuleId;
-use sn_domain::money::Money;
+use sn_domain::money::{Money, Stars};
 use sn_domain::payment::providers;
 use sn_domain::plan::PlanKind;
-use sn_domain::subscription::Subscription;
+use sn_domain::subscription::{Subscription, SubscriptionKind};
 use sn_domain::tariff::{DeviceDiscount, ExtraDevices, PeriodOffer, Tariff};
+use sn_domain::traffic::TrafficPolicy;
 use sn_modules::catalog::promo::{self, PromoError, PromoKind, Purpose};
 use sn_payments::Unavailable;
 use sn_services::bot_content::BotContent;
@@ -29,11 +31,14 @@ use sn_services::checkout::{
 use sn_services::clients::RECEIPT_EMAIL_INVALID;
 use sn_services::{Actor, ServiceError, Services};
 use sn_store::{Db, StoreError};
+use std::collections::BTreeSet;
 use uuid::Uuid;
+
+const ALL_TARIFFS: &str = "all:";
 
 fn back_target(cart: &Cart) -> String {
     match cart.subscription_id {
-        Some(id) => format!("buy:{id}"),
+        Some(id) => format!("buy:{ALL_TARIFFS}{id}"),
         None => "buy:new".into(),
     }
 }
@@ -73,13 +78,188 @@ async fn list_back(
     }
 }
 
+struct Renewal {
+    subscription: Subscription,
+    name: String,
+    grace_after: Option<DateTime<Utc>>,
+    terms: Vec<TariffOffer>,
+    others: bool,
+}
+
+impl Renewal {
+    fn holds(&self, tariff_id: TariffId) -> bool {
+        self.terms.iter().any(|o| o.tariff.id == tariff_id)
+    }
+
+    fn opens(&self, tariff_id: TariffId) -> bool {
+        matches!(self.terms.as_slice(), [only] if only.tariff.id == tariff_id)
+    }
+
+    fn heading(&self, services: &Services, c: &BotContent) -> String {
+        let mut lines = Lines::new();
+        lines.add(ui::text(
+            c,
+            "buy.renew_title",
+            &[("tariff", Text(&self.name))],
+        ));
+        if let Some(at) = self.grace_after.or(self.subscription.mirror.expire_at) {
+            let key = if at <= services.now() {
+                "buy.renew_ended"
+            } else {
+                "buy.renew_until"
+            };
+            let date = text::date(at, services.settings().remna_offset());
+            lines.add(ui::text(c, key, &[("date", Text(&date))]));
+        }
+        lines.text()
+    }
+
+    fn change(&self, c: &BotContent) -> Option<Button> {
+        if !self.others {
+            return None;
+        }
+        ui::button(
+            c,
+            "buy.btn.change_tariff",
+            &[],
+            format!("buy:{ALL_TARIFFS}{}", self.subscription.id),
+        )
+    }
+}
+
+#[derive(PartialEq)]
+struct PlanTerms {
+    included: u32,
+    extra: Option<(u32, Money, Option<Stars>, Vec<DeviceDiscount>)>,
+    traffic: Option<TrafficPolicy>,
+    squads: BTreeSet<SquadId>,
+    external_squad: Option<SquadId>,
+}
+
+impl PlanTerms {
+    fn of(services: &Services, tariff: &Tariff) -> PlanTerms {
+        PlanTerms {
+            included: tariff.devices.included,
+            extra: sellable(services, tariff).map(|(extra, monthly)| {
+                (
+                    extra.max,
+                    monthly,
+                    extra.monthly_stars,
+                    tariff.device_discounts.clone(),
+                )
+            }),
+            traffic: tariff.traffic.is_limited().then_some(tariff.traffic),
+            squads: tariff.squads.iter().copied().collect(),
+            external_squad: tariff.external_squad,
+        }
+    }
+}
+
+fn same_plan(services: &Services, own: &TariffOffer, offers: &[TariffOffer]) -> Vec<TariffOffer> {
+    let [period] = own.periods.as_slice() else {
+        return vec![own.clone()];
+    };
+    let terms = PlanTerms::of(services, &own.tariff);
+    let mut lengths = BTreeSet::from([period.days]);
+    offers
+        .iter()
+        .filter(|offer| {
+            if offer.tariff.id == own.tariff.id {
+                return true;
+            }
+            let [only] = offer.periods.as_slice() else {
+                return false;
+            };
+            offer.category.id == own.category.id
+                && PlanTerms::of(services, &offer.tariff) == terms
+                && lengths.insert(only.days)
+        })
+        .cloned()
+        .collect()
+}
+
+async fn renewal(
+    services: &Services,
+    client: &Client,
+    subscription_id: SubscriptionId,
+    offers: &[TariffOffer],
+) -> Result<Option<Renewal>, BotError> {
+    let views = services.subscriptions().list_for_client(client.id).await?;
+    let grace_after = views
+        .iter()
+        .find(|v| v.subscription.id == subscription_id)
+        .and_then(|v| v.grace)
+        .filter(|g| g.until > services.now())
+        .map(|g| g.ended_at);
+    let held = live(views);
+    let Some(at) = held.iter().position(|s| s.id == subscription_id) else {
+        return Ok(None);
+    };
+    let subscription = held[at].clone();
+    if subscription.kind == SubscriptionKind::Trial {
+        return Ok(None);
+    }
+    let Some(own) = offers
+        .iter()
+        .find(|o| Some(o.tariff.id) == subscription.tariff_id)
+    else {
+        return Ok(None);
+    };
+    let terms = same_plan(services, own, offers);
+    let name = subscription_names(services, &held)
+        .await
+        .into_iter()
+        .nth(at)
+        .unwrap_or_else(|| own.tariff.name.clone());
+    Ok(Some(Renewal {
+        subscription,
+        name,
+        grace_after,
+        others: offers.len() > terms.len(),
+        terms,
+    }))
+}
+
+async fn renewing(
+    services: &Services,
+    client: &Client,
+    cart: &Cart,
+    offers: &[TariffOffer],
+) -> Result<Option<Renewal>, BotError> {
+    match cart.subscription_id {
+        Some(id) if !cart.from_list => renewal(services, client, id, offers).await,
+        _ => Ok(None),
+    }
+}
+
+async fn tariff_back(
+    services: &Services,
+    client: &Client,
+    cart: &Cart,
+    tariff_id: TariffId,
+    renewal: Option<&Renewal>,
+    single_tariff: bool,
+) -> Result<Option<String>, BotError> {
+    match renewal {
+        Some(renewal) if renewal.opens(tariff_id) => single_back(services, client).await,
+        Some(renewal) => Ok(Some(format!("buy:{}", renewal.subscription.id))),
+        None => list_back(services, client, cart, single_tariff).await,
+    }
+}
+
 pub async fn start(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result<Screen, BotError> {
+    let (rest, from_list) = match rest.strip_prefix(ALL_TARIFFS) {
+        Some(rest) => (rest, true),
+        None => (rest, false),
+    };
     let services = turn.services().clone();
     let multi = services.settings().multi_subscriptions;
     let subscriptions = live(services.subscriptions().list_for_client(client.id).await?);
     let target = if rest == "new" && (multi || subscriptions.is_empty()) {
         None
-    } else if let Some(id) = id_arg(rest) {
+    } else if let Some(id) = id_arg(rest)
+        && (multi || subscriptions.iter().any(|s| s.id.0 == id))
+    {
         subscriptions.iter().find(|s| s.id.0 == id).map(|s| s.id)
     } else {
         match choice(&subscriptions, multi) {
@@ -121,9 +301,80 @@ pub async fn start(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result<S
     };
     turn.session.cart = Some(Cart {
         subscription_id: target,
+        from_list,
         ..Cart::default()
     });
-    catalog(turn, client).await
+    open(turn, client).await
+}
+
+async fn open(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> {
+    let services = turn.services().clone();
+    let offers = offers(turn).await?;
+    let cart = turn.session.cart.get_or_insert_with(Cart::default);
+    let Some(renewal) = renewing(&services, client, cart, &offers).await? else {
+        return catalog(turn, client, &offers).await;
+    };
+    match renewal.terms.as_slice() {
+        [only] => tariff_screen(turn, client, only, &offers).await,
+        _ => {
+            cart.tariff_id = None;
+            cart.period_id = None;
+            cart.extra_devices = 0;
+            terms_screen(turn, client, &renewal).await
+        }
+    }
+}
+
+async fn terms_screen(
+    turn: &Turn<'_>,
+    client: &Client,
+    renewal: &Renewal,
+) -> Result<Screen, BotError> {
+    let services = turn.services();
+    let content = turn.content();
+    let c = &*content;
+    let Some(first) = renewal.terms.first().map(|o| &o.tariff) else {
+        return Ok(Screen::notice(ui::text(c, "buy.empty", &[])).section(Section::Buy));
+    };
+    let description = description_of(first).filter(|d| {
+        renewal
+            .terms
+            .iter()
+            .all(|o| description_of(&o.tariff) == Some(d))
+    });
+    let mut rest = Lines::new();
+    rest.add(devices_included(c, first));
+    rest.add(traffic_line(c, first));
+    let mut shown = Vec::new();
+    for promotion in renewal.terms.iter().filter_map(promotion_of) {
+        if shown.contains(&promotion) {
+            continue;
+        }
+        let periods: Vec<PeriodOffer> = renewal
+            .terms
+            .iter()
+            .filter(|o| promotion_of(o) == Some(promotion))
+            .flat_map(|o| o.periods.clone())
+            .collect();
+        promotion_lines(c, &mut rest, &periods);
+        shown.push(promotion);
+    }
+    rest.add(ui::text(c, "buy.choose_period", &[]));
+    let text = tariff_text(renewal.heading(services, c), description, rest);
+    let mut keyboard = Keyboard::new();
+    for offer in &renewal.terms {
+        for period in &offer.periods {
+            keyboard = keyboard.push(period_button(c, period, format!("t:{}", offer.tariff.id)));
+        }
+    }
+    let back = single_back(services, client).await?;
+    Ok(Screen::new(text)
+        .keyboard(
+            keyboard
+                .push(renewal.change(c))
+                .pair(back.and_then(|target| ui::back(c, target)), ui::menu(c)),
+        )
+        .section(Section::Buy))
 }
 
 async fn offers(turn: &Turn<'_>) -> Result<Vec<TariffOffer>, BotError> {
@@ -134,18 +385,28 @@ async fn offers(turn: &Turn<'_>) -> Result<Vec<TariffOffer>, BotError> {
         .await?)
 }
 
-async fn catalog(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> {
+async fn catalog(
+    turn: &mut Turn<'_>,
+    client: &Client,
+    offers: &[TariffOffer],
+) -> Result<Screen, BotError> {
     let content = turn.content();
     let c = &*content;
-    let mut offers = offers(turn).await?;
     if offers.is_empty() {
         return Ok(Screen::notice(ui::text(c, "buy.empty", &[])).section(Section::Buy));
     }
-    if offers.len() == 1
-        && let Some(only) = offers.pop()
-    {
-        return tariff_screen(turn, client, only, true).await;
+    let cart = turn.session.cart.get_or_insert_with(Cart::default);
+    cart.from_list = true;
+    let target = cart.subscription_id;
+    if let [only] = offers {
+        return tariff_screen(turn, client, only, offers).await;
     }
+    let back = match target {
+        Some(id) => renewal(turn.services(), client, id, offers)
+            .await?
+            .map(|renewal| format!("buy:{}", renewal.subscription.id)),
+        None => None,
+    };
     let multiple_categories = offers
         .first()
         .is_some_and(|first| offers.iter().any(|o| o.category.id != first.category.id));
@@ -153,7 +414,7 @@ async fn catalog(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotErro
     lines.add(ui::text(c, "buy.title", &[]));
     let mut keyboard = Keyboard::new();
     let mut category = None;
-    for offer in &offers {
+    for offer in offers {
         if category != Some(offer.category.id) {
             let heading = if multiple_categories {
                 ui::text(
@@ -182,7 +443,7 @@ async fn catalog(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotErro
         ));
     }
     Ok(Screen::new(lines.text())
-        .keyboard(keyboard.push(ui::menu(c)))
+        .keyboard(keyboard.pair(back.and_then(|target| ui::back(c, target)), ui::menu(c)))
         .section(Section::Buy))
 }
 
@@ -326,6 +587,7 @@ pub async fn tariff_for(
     }
     let cart = turn.session.cart.get_or_insert_with(Cart::default);
     cart.subscription_id = Some(subscription_id);
+    cart.from_list = true;
     tariff(turn, client, tariff_id).await
 }
 
@@ -335,21 +597,33 @@ pub async fn tariff(
     tariff_id: TariffId,
 ) -> Result<Screen, BotError> {
     let offers = offers(turn).await?;
-    let single_tariff = offers.len() == 1;
-    let Some(offer) = offers.into_iter().find(|o| o.tariff.id == tariff_id) else {
+    let Some(offer) = offers.iter().find(|o| o.tariff.id == tariff_id) else {
         return start(turn, client, "").await;
     };
-    tariff_screen(turn, client, offer, single_tariff).await
+    if turn.session.cart.is_none() {
+        let services = turn.services().clone();
+        let subscriptions = live(services.subscriptions().list_for_client(client.id).await?);
+        if let Choice::Ready(target) =
+            choice(&subscriptions, services.settings().multi_subscriptions)
+        {
+            turn.session.cart = Some(Cart {
+                subscription_id: target,
+                ..Cart::default()
+            });
+        }
+    }
+    tariff_screen(turn, client, offer, &offers).await
 }
 
 async fn tariff_screen(
     turn: &mut Turn<'_>,
     client: &Client,
-    offer: TariffOffer,
-    single_tariff: bool,
+    offer: &TariffOffer,
+    offers: &[TariffOffer],
 ) -> Result<Screen, BotError> {
     let content = turn.content();
     let c = &*content;
+    let single_tariff = offers.len() == 1;
     let tariff_id = offer.tariff.id;
     let services = turn.services().clone();
     let mut renew = false;
@@ -370,6 +644,7 @@ async fn tariff_screen(
             };
             let cart = turn.session.cart.get_or_insert_with(Cart::default);
             cart.subscription_id = Some(only.id);
+            cart.from_list = true;
             renew = true;
         }
     }
@@ -378,77 +653,95 @@ async fn tariff_screen(
     cart.period_id = None;
     cart.extra_devices = 0;
     cart.category_renew = renew;
-    let back = list_back(&services, client, cart, single_tariff).await?;
+    let renewal = renewing(&services, client, cart, offers)
+        .await?
+        .filter(|renewal| renewal.holds(tariff_id));
+    let back = tariff_back(
+        &services,
+        client,
+        cart,
+        tariff_id,
+        renewal.as_ref(),
+        single_tariff,
+    )
+    .await?;
+    let first = renewal.filter(|renewal| renewal.opens(tariff_id));
     if let [only] = offer.periods.as_slice() {
         let period_id = only.period_id;
-        return single_period(turn, client, &offer, period_id, back).await;
+        return single_period(turn, client, offer, period_id, first.as_ref(), back).await;
     }
     let tariff = &offer.tariff;
     let mut rest = Lines::new();
     if renew {
         rest.add(renew_note(c, &offer.category.name));
     }
-    rest.add(ui::text(
-        c,
-        "buy.tariff_devices",
-        &[("count", Text(&tariff.devices.included.to_string()))],
-    ));
+    rest.add(devices_included(c, tariff));
     rest.add(traffic_line(c, tariff));
     promotion_lines(c, &mut rest, &offer.periods);
     rest.add(ui::text(c, "buy.choose_period", &[]));
-    let text = tariff_text(c, tariff, rest);
+    let text = tariff_text(
+        tariff_heading(&services, c, tariff, first.as_ref()),
+        description_of(tariff),
+        rest,
+    );
     let mut keyboard = Keyboard::new();
     for period in &offer.periods {
-        let days = text::days(period.days);
-        let price = text::money(period.price);
-        let per_month = text::money(period.per_month);
-        let data = format!("p:{}", period.period_id);
-        if let Some(promotion) = &period.promotion {
-            keyboard = keyboard.push(ui::button(
-                c,
-                "buy.btn.period_promo",
-                &[
-                    ("days", Text(&days)),
-                    ("price", Text(&price)),
-                    ("percent", Text(&promotion.percent.to_string())),
-                ],
-                data,
-            ));
-            continue;
-        }
-        keyboard = keyboard.push(match period.savings_percent {
-            Some(savings) => ui::button(
-                c,
-                "buy.btn.period_savings",
-                &[
-                    ("days", Text(&days)),
-                    ("price", Text(&price)),
-                    ("per_month", Text(&per_month)),
-                    ("savings", Text(&savings.to_string())),
-                ],
-                data,
-            ),
-            None if period.months > 1 => ui::button(
-                c,
-                "buy.btn.period_monthly",
-                &[
-                    ("days", Text(&days)),
-                    ("price", Text(&price)),
-                    ("per_month", Text(&per_month)),
-                ],
-                data,
-            ),
-            None => ui::button(
-                c,
-                "buy.btn.period",
-                &[("days", Text(&days)), ("price", Text(&price))],
-                data,
-            ),
-        });
+        keyboard = keyboard.push(period_button(c, period, format!("p:{}", period.period_id)));
     }
     Ok(Screen::new(text)
-        .keyboard(keyboard.pair(back.and_then(|target| ui::back(c, target)), ui::menu(c)))
+        .keyboard(
+            keyboard
+                .push(first.and_then(|renewal| renewal.change(c)))
+                .pair(back.and_then(|target| ui::back(c, target)), ui::menu(c)),
+        )
         .section(Section::Buy))
+}
+
+fn period_button(c: &BotContent, period: &PeriodOffer, data: String) -> Option<Button> {
+    let days = text::days(period.days);
+    let price = text::money(period.price);
+    let per_month = text::money(period.per_month);
+    if let Some(promotion) = &period.promotion {
+        return ui::button(
+            c,
+            "buy.btn.period_promo",
+            &[
+                ("days", Text(&days)),
+                ("price", Text(&price)),
+                ("percent", Text(&promotion.percent.to_string())),
+            ],
+            data,
+        );
+    }
+    match period.savings_percent {
+        Some(savings) => ui::button(
+            c,
+            "buy.btn.period_savings",
+            &[
+                ("days", Text(&days)),
+                ("price", Text(&price)),
+                ("per_month", Text(&per_month)),
+                ("savings", Text(&savings.to_string())),
+            ],
+            data,
+        ),
+        None if period.months > 1 => ui::button(
+            c,
+            "buy.btn.period_monthly",
+            &[
+                ("days", Text(&days)),
+                ("price", Text(&price)),
+                ("per_month", Text(&per_month)),
+            ],
+            data,
+        ),
+        None => ui::button(
+            c,
+            "buy.btn.period",
+            &[("days", Text(&days)), ("price", Text(&price))],
+            data,
+        ),
+    }
 }
 
 async fn single_period(
@@ -456,6 +749,7 @@ async fn single_period(
     client: &Client,
     offer: &TariffOffer,
     period_id: PeriodId,
+    first: Option<&Renewal>,
     back: Option<String>,
 ) -> Result<Screen, BotError> {
     let services = turn.services().clone();
@@ -473,12 +767,14 @@ async fn single_period(
             choice,
         } => {
             let mut lines = Lines::new();
-            lines.add(single_info(c, offer, renew, true));
+            let heading = tariff_heading(&services, c, &offer.tariff, first);
+            lines.add(single_info(c, heading, offer, renew, true));
             lines.blank();
             lines.add(devices_text(c, &offer.tariff, monthly, &choice));
             Ok(Screen::new(lines.text())
                 .keyboard(
                     devices_keyboard(c, &extra)
+                        .push(first.and_then(|renewal| renewal.change(c)))
                         .pair(back.and_then(|target| ui::back(c, target)), ui::menu(c)),
                 )
                 .section(Section::Buy))
@@ -504,20 +800,47 @@ fn traffic_line(c: &BotContent, tariff: &Tariff) -> String {
     }
 }
 
-fn tariff_text(c: &BotContent, tariff: &Tariff, rest: Lines) -> String {
-    let mut lines = Lines::new();
-    lines.add(ui::text(
+fn devices_included(c: &BotContent, tariff: &Tariff) -> String {
+    ui::text(
         c,
-        "buy.tariff_title",
-        &[("tariff", Text(&tariff.name))],
-    ));
-    let mut block = false;
-    if let Some(description) = tariff
+        "buy.tariff_devices",
+        &[("count", Text(&tariff.devices.included.to_string()))],
+    )
+}
+
+fn description_of(tariff: &Tariff) -> Option<&str> {
+    tariff
         .description
         .as_deref()
         .map(str::trim)
         .filter(|d| !d.is_empty())
-    {
+}
+
+fn promotion_of(offer: &TariffOffer) -> Option<(&str, &str)> {
+    offer
+        .periods
+        .iter()
+        .find_map(|p| p.promotion.as_ref())
+        .map(|p| (p.name.as_str(), p.until.as_str()))
+}
+
+fn tariff_heading(
+    services: &Services,
+    c: &BotContent,
+    tariff: &Tariff,
+    first: Option<&Renewal>,
+) -> String {
+    match first {
+        Some(renewal) => renewal.heading(services, c),
+        None => ui::text(c, "buy.tariff_title", &[("tariff", Text(&tariff.name))]),
+    }
+}
+
+fn tariff_text(heading: String, description: Option<&str>, rest: Lines) -> String {
+    let mut lines = Lines::new();
+    lines.add(heading);
+    let mut block = false;
+    if let Some(description) = description {
         block = description.contains('\n');
         if block {
             lines.blank();
@@ -532,7 +855,13 @@ fn tariff_text(c: &BotContent, tariff: &Tariff, rest: Lines) -> String {
     lines.text()
 }
 
-fn single_info(c: &BotContent, offer: &TariffOffer, renew: bool, price: bool) -> String {
+fn single_info(
+    c: &BotContent,
+    heading: String,
+    offer: &TariffOffer,
+    renew: bool,
+    price: bool,
+) -> String {
     let mut rest = Lines::new();
     if renew {
         rest.add(renew_note(c, &offer.category.name));
@@ -545,7 +874,7 @@ fn single_info(c: &BotContent, offer: &TariffOffer, renew: bool, price: bool) ->
     {
         rest.add(period_price(c, period));
     }
-    tariff_text(c, &offer.tariff, rest)
+    tariff_text(heading, description_of(&offer.tariff), rest)
 }
 
 fn period_price(c: &BotContent, period: &PeriodOffer) -> String {
@@ -829,7 +1158,7 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
         return start(turn, client, "").await;
     };
     let Some(cart_request) = request(&cart, turn.session.promo.clone()) else {
-        return catalog(turn, client).await;
+        return open(turn, client).await;
     };
     let services = turn.services().clone();
     let content = services.bot_content_in(lang::current());
@@ -858,10 +1187,10 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
                 .await
             {
                 Ok(view) => view,
-                Err(err) => return Ok(Screen::notice(text::user_error(&err))),
+                Err(err) => return refused(turn, client, &cart, &err).await,
             }
         }
-        Err(err) => return Ok(Screen::notice(text::user_error(&err))),
+        Err(err) => return refused(turn, client, &cart, &err).await,
     };
     let offset = services.settings().remna_offset();
     let quote = &view.quote;
@@ -892,8 +1221,15 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
     };
     let skip = skipped(turn, client, &cart).await?;
     let mut lines = Lines::new();
-    if let Some((offer, _)) = &skip {
-        lines.add(single_info(c, offer, cart.category_renew, false));
+    if let Some(skip) = &skip {
+        let heading = tariff_heading(&services, c, &skip.offer.tariff, skip.first.as_ref());
+        lines.add(single_info(
+            c,
+            heading,
+            &skip.offer,
+            cart.category_renew,
+            false,
+        ));
         lines.blank();
     }
     lines.add(ui::text(c, "buy.summary_title", &[]));
@@ -1024,38 +1360,78 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
             None => ui::button(c, "buy.btn.promo", &[], "promo"),
         });
     }
-    let back = match (&skip, cart.tariff_id) {
-        (Some((_, single_tariff)), _) => {
-            list_back(&services, client, &cart, *single_tariff).await?
-        }
-        (None, Some(tariff)) => Some(format!("t:{tariff}")),
-        (None, None) => Some(back_target(&cart)),
+    let (change, back) = match (skip, cart.tariff_id) {
+        (Some(skip), _) => (skip.first.and_then(|renewal| renewal.change(c)), skip.back),
+        (None, Some(tariff)) => (None, Some(format!("t:{tariff}"))),
+        (None, None) => (None, Some(back_target(&cart))),
     };
     Ok(Screen::new(lines.text())
-        .keyboard(keyboard.pair(back.and_then(|target| ui::back(c, target)), ui::menu(c)))
+        .keyboard(
+            keyboard
+                .push(change)
+                .pair(back.and_then(|target| ui::back(c, target)), ui::menu(c)),
+        )
         .section(Section::Buy))
+}
+
+async fn refused(
+    turn: &Turn<'_>,
+    client: &Client,
+    cart: &Cart,
+    err: &ServiceError,
+) -> Result<Screen, BotError> {
+    let content = turn.content();
+    let change = skipped(turn, client, cart)
+        .await?
+        .and_then(|skip| skip.first)
+        .and_then(|renewal| renewal.change(&content));
+    Ok(Screen::notice(text::user_error(err)).keyboard(Keyboard::new().push(change)))
+}
+
+struct Skipped {
+    offer: TariffOffer,
+    first: Option<Renewal>,
+    back: Option<String>,
 }
 
 async fn skipped(
     turn: &Turn<'_>,
     client: &Client,
     cart: &Cart,
-) -> Result<Option<(TariffOffer, bool)>, BotError> {
+) -> Result<Option<Skipped>, BotError> {
     let (Some(tariff_id), Some(period_id)) = (cart.tariff_id, cart.period_id) else {
         return Ok(None);
     };
+    let services = turn.services();
     let offers = offers(turn).await?;
-    let single_tariff = offers.len() == 1;
-    let Some(offer) = offers.into_iter().find(|o| {
+    let Some(offer) = offers.iter().find(|o| {
         o.tariff.id == tariff_id
             && matches!(o.periods.as_slice(), [only] if only.period_id == period_id)
     }) else {
         return Ok(None);
     };
-    match next_step(turn.services(), client, cart.subscription_id, &offer.tariff).await? {
-        Next::Summary(_) => Ok(Some((offer, single_tariff))),
-        Next::Devices { .. } => Ok(None),
+    if let Next::Devices { .. } =
+        next_step(services, client, cart.subscription_id, &offer.tariff).await?
+    {
+        return Ok(None);
     }
+    let renewal = renewing(services, client, cart, &offers)
+        .await?
+        .filter(|renewal| renewal.holds(tariff_id));
+    let back = tariff_back(
+        services,
+        client,
+        cart,
+        tariff_id,
+        renewal.as_ref(),
+        offers.len() == 1,
+    )
+    .await?;
+    Ok(Some(Skipped {
+        offer: offer.clone(),
+        first: renewal.filter(|renewal| renewal.opens(tariff_id)),
+        back,
+    }))
 }
 
 async fn devices_line(
@@ -1310,7 +1686,7 @@ pub async fn pay(turn: &mut Turn<'_>, client: &Client, target: &str) -> Result<S
         return start(turn, client, "").await;
     };
     let Some(cart_request) = request(&cart, turn.session.promo.clone()) else {
-        return catalog(turn, client).await;
+        return open(turn, client).await;
     };
     if let Some(screen) = receipt_gate(turn, client, provider, method, "sum").await? {
         return Ok(screen);

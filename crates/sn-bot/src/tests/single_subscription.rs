@@ -131,6 +131,14 @@ async fn переход_на_другую_категорию_предупреж�
     let client = client_of(&services, 701).await.unwrap();
     let only = give(&db, client.id, &standard, 77).await;
     handle_update(&ctx, callback_update(2, 701, "buy")).await;
+    let renewal = last_text(&server).await;
+    assert!(
+        renewal.starts_with("<b>Продление: Стандарт</b>\n"),
+        "{renewal}"
+    );
+    let list = format!("buy:all:{only}");
+    assert!(last_buttons(&server).await.contains(&list));
+    handle_update(&ctx, callback_update(7, 701, &list)).await;
     let catalog = last_buttons(&server).await;
     assert!(
         catalog.contains(&format!("t:{}", premium.id)),

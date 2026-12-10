@@ -315,7 +315,14 @@ async fn продление_тарифа_с_одним_сроком_подста
     let client = client_of(&services, 904).await.unwrap();
     let sub = subscribed(&db, client.id, &week, 2).await;
     handle_update(&ctx, callback_update(2, 904, "buy")).await;
-    assert!(last_text(&server).await.contains("7 Дней — $2.25"));
+    assert!(
+        last_text(&server)
+            .await
+            .starts_with("<b>Продление: 7 Дней</b>\n")
+    );
+    let terms = last_buttons(&server).await;
+    assert!(terms.contains(&format!("t:{}", week.id)), "{terms:?}");
+    assert!(terms.contains(&format!("buy:all:{sub}")), "{terms:?}");
     handle_update(&ctx, callback_update(3, 904, &format!("t:{}", week.id))).await;
     let summary = last_text(&server).await;
     assert!(
@@ -346,6 +353,13 @@ async fn продление_тарифа_с_одним_сроком_подста
     assert!(
         last_text(&server)
             .await
+            .starts_with("<b>Продление: 7 Дней</b>\n")
+    );
+    let list = format!("buy:all:{sub}");
+    handle_update(&ctx, callback_update(8, 904, &list)).await;
+    assert!(
+        last_text(&server)
+            .await
             .starts_with("<b>Выберите тариф</b>")
     );
 
@@ -359,7 +373,7 @@ async fn продление_тарифа_с_одним_сроком_подста
     );
     assert!(summary.contains("Устройств: 9"), "{summary}");
     let buttons = last_buttons(&server).await;
-    assert!(buttons.contains(&back), "{buttons:?}");
+    assert!(buttons.contains(&list), "{buttons:?}");
     assert!(!has_prefix(&buttons, "t:"), "{buttons:?}");
     db.cleanup().await;
 }
@@ -396,7 +410,11 @@ async fn заполненная_категория_предупреждает_о
     );
     assert!(summary.contains("Продление"), "{summary}");
     assert_eq!(cart(&services, 905).await.subscription_id, Some(held));
-    assert!(last_buttons(&server).await.contains(&format!("buy:{held}")));
+    assert!(
+        last_buttons(&server)
+            .await
+            .contains(&format!("buy:all:{held}"))
+    );
     handle_update(&ctx, callback_update(4, 905, "nopromo")).await;
     assert!(
         last_text(&server)
