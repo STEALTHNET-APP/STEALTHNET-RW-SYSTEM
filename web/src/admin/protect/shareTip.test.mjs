@@ -131,6 +131,30 @@ test('на фоне видно, какие сети подключены в эт
   assert.equal(plain(moment(BUSY, local(20, 0, 9)).title), '9 декабря в 20:00 подключений не видно');
 });
 
+test('у каждого нарушения своё время и своя причина', () => {
+  const extra = 'сетей больше, чем устройств в тарифе';
+  const abroad = 'подключения сразу из разных стран';
+  const found = evidence({
+    hot: [hot(local(9), local(10)), hot(local(14), local(15, 30), 'countries'), hot(local(15), local(17))],
+    lanes: [lane('Одна', [bar(local(9), local(10)), bar(local(14), local(14, 30)), bar(local(15, 40), local(17))])],
+  });
+  assert.deepEqual(
+    tips(found).map(([, , text]) => text),
+    [`Нарушение 09:00–10:00: ${extra}`, `Нарушение 14:00–17:00: ${abroad}`, `Нарушение 14:00–17:00: ${extra}`],
+  );
+  assert.deepEqual(
+    [local(9, 30), local(14, 40), local(15, 10), local(16)].map((at) => moment(found, at).text),
+    [`Нарушение 09:00–10:00: ${extra}`, `Нарушение 14:00–17:00: ${abroad}`, `Нарушение 14:00–17:00: ${extra}, и страны разные`, `Нарушение 14:00–17:00: ${extra}`],
+  );
+});
+
+test('если подключены только сети не в счёт, это видно', () => {
+  const tip = moment(evidence({ lanes: [mobile('Одна', [bar(local(16), local(17), false)])] }), local(16, 30));
+  assert.deepEqual([tip.title, tip.lanes, tip.weak], ['Подключены в 16:30', [], 'Не в счёт: Одна, мобильная']);
+  const both = moment(evidence({ lanes: [mobile('Одна', [bar(local(15), local(16)), bar(local(16), local(17), false)])] }), local(16));
+  assert.deepEqual([both.lanes.length, both.weak], [1, '']);
+});
+
 test('минута без превышения внутри нарушения объясняется', () => {
   const found = (change = {}) =>
     evidence({
@@ -148,6 +172,7 @@ test('минута без превышения внутри нарушения �
   assert.deepEqual(notes(local(15, 30), 1, { more_lanes: 2 }), [pause, 'Показаны не все сети']);
   const lands = { hot: [hot(local(15), local(16), 'countries')] };
   assert.deepEqual(notes(local(15, 10), 5, lands), [pause]);
+  assert.deepEqual(notes(local(15, 10), 1, lands), [pause]);
   const abroad = [lane('Первая', [bar(local(15), local(16))]), lane('Вторая', [bar(local(15), local(16))], { country: 'KZ' })];
   assert.deepEqual(notes(local(15, 10), 5, { ...lands, lanes: abroad }), []);
   assert.deepEqual(notes(local(15, 10), 5, { lanes: abroad }), [pause]);
@@ -167,6 +192,13 @@ test('короткая полоса нарисована шире, чем дли
   assert.deepEqual([at(local(16, 8)).at, at(local(16, 8)).lanes.length], [local(16), 1]);
   assert.deepEqual([at(local(16, 12)).at, at(local(16, 12)).lanes.length], [local(16, 12), 0]);
   assert.deepEqual([at(local(17, 55)).at, at(local(17, 55)).lanes.length], [WHOLE.to, 1]);
+  const long = evidence({ lanes: [lane('Длинная', [bar(local(15), local(16))])] });
+  assert.deepEqual(momentAt(day(long), local(16, 5), 10 * 60_000).lanes, []);
+  const pair = evidence({ lanes: [lane('Раз', [bar(local(16), local(16))]), lane('Два', [bar(local(16, 3), local(16, 3))])] });
+  assert.deepEqual(
+    momentAt(day(pair), local(16, 8), 10 * 60_000).lanes.map(({ name }) => name),
+    ['Два'],
+  );
 });
 
 test('легенда называет только то, что есть на шкале', () => {
@@ -185,6 +217,9 @@ test('легенда называет только то, что есть на ш
   assert.deepEqual(legend(lands)[0], ['hot', 'нарушение: разные страны в одно время']);
   const both = { ...lands, hot: [...lands.hot, hot(local(16), local(17))] };
   assert.equal(legend(both)[0][1], 'нарушение: сетей больше, чем устройств, или разные страны в одно время');
+  const apart = evidence({ hot: [hot(local(9), local(10)), ...lands.hot], lanes: [lane('Одна', [bar(local(9), local(17))])] });
+  assert.equal(legend(apart)[0][1], 'нарушение: сетей больше, чем устройств, или разные страны в одно время');
+  assert.equal(legendOf(chartOf(apart, true), apart, false)[0].text, 'нарушение: разные страны в одно время');
   const alone = evidence({ hot: [hot(local(16), local(17))], lanes: [mobile('Одна', [bar(local(16), local(17), false)])] });
   assert.deepEqual(legend(alone), [
     ['back', 'нарушение: сетей больше, чем устройств'],
@@ -209,6 +244,8 @@ test('под курсором находится ближняя полоса, а
   assert.deepEqual(at(499), [3, 1000, 499]);
   assert.deepEqual(at(0, Infinity), [0, 100, 50]);
   assert.equal(at(200, -1), null);
+  const edge = [piece(0, 400, 'hot'), piece(400, 800)];
+  assert.equal(nearest(edge, range, 500, 200, 5).piece, edge[0]);
   assert.deepEqual(drawn(span(1000, 1000), range, 500), { left: 496, right: 500 });
   assert.deepEqual([timeAt(-20, range, 500), timeAt(250, range, 500), timeAt(900, range, 500)], [0, 500, 1000]);
 });
@@ -224,6 +261,7 @@ test('подсказка не выходит за карточку и не за�
   assert.deepEqual(put(300, 200, 200, true), { left: 312, top: 150 });
   assert.deepEqual(put(500, 390, 390, true), { left: 288, top: 300 });
   assert.deepEqual(put(150, 200, 216, true, { ...room, right: 300 }), { left: 50, top: 88 });
+  assert.deepEqual(placed({ x: 110, top: 200, bottom: 216 }, size, room, true, true), { left: 10, top: 88 });
 });
 
 test('если места нет ни сверху, ни снизу, полоса остаётся видна, а фон можно закрыть', () => {

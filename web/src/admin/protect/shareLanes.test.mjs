@@ -69,6 +69,23 @@ test('контур «не в счёт» не ложится поверх пол�
   ]);
 });
 
+test('на крупном плане только те куски полос, что на нём видны', () => {
+  const found = evidence({ hot: [hot(1100, 1050), hot(500, 480)], lanes: [lane('Одна', bar(1200, 470)), lane('Другая', bar(1200, 900), bar(1200, 470, false))] });
+  const cut = (chart) => chart.strips.map((strip) => strip.pieces.map(({ from, to, look }) => [look, ago(from), ago(to)]));
+  assert.deepEqual(cut(chartOf(found, true)), [
+    [
+      ['calm', 1050, 500],
+      ['hot', 500, 480],
+      ['calm', 480, 470],
+    ],
+    [['weak', 900, 470]],
+  ]);
+  assert.deepEqual(
+    chartOf(found, false).strips.map((strip) => strip.pieces.length),
+    [5, 4],
+  );
+});
+
 test('два признака нарушения подряд — одна подложка', () => {
   const chart = chartOf(evidence({ hot: [hot(60, 30), { ...hot(45, 10), kind: 'countries' }], lanes: [lane('Одна', bar(60, 0))] }), true);
   assert.deepEqual(chart.hot.map(({ from, to }) => [ago(from), ago(to)]), [[60, 10]]);

@@ -157,7 +157,7 @@ export function momentTip({ at, hot, lanes, weak }: Moment, evidence: Evidence, 
     title: lanes.length + weak.length ? `Подключены ${time}` : `${upper(time)} подключений не видно`,
     lanes: lanes.map((lane) => ({ name: laneName(lane), sub: twin(lane) ? laneSub(lane) : countryText(lane.country) })),
     weak: weak.length ? `Не в счёт: ${weak.map(laneName).join('; ')}` : '',
-    text: hot ? hotText(hot, kinds.length ? kinds : kindsIn(evidence, hot), whole) : '',
+    text: hot ? hotText(hot, kinds, whole) : '',
     notes: [hot && !plain ? 'Перерывы короче получаса нарушение не прерывают' : '', evidence.more_lanes > 0 ? 'Показаны не все сети' : ''].filter(Boolean),
   };
 }
