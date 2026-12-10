@@ -25,6 +25,7 @@
     "steps.connect.text": ["Откройте ссылку подписки в приложении. Кабинет и бот подскажут, какое поставить.", "Open the subscription link in the app. Your account and the bot will tell you which one to install."],
     "plans.title": ["Тарифы", "Plans"],
     "plans.everywhere": ["Во всех вариантах: {list}.", "Every option includes {list}."],
+    "plans.own": ["В этом тарифе: {list}.", "This plan includes {list}."],
     "plans.per_month": ["{price} в месяц", "{price} a month"],
     "plans.savings": ["выгоднее на {n}%", "save {n}%"],
     "traffic.unlimited": ["трафик без лимита", "unlimited traffic"],

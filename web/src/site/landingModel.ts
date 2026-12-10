@@ -281,12 +281,20 @@ function traits(offer: Offer): Array<string | null> {
   return [count(offer.tariff.devices.included, 'устройство', 'устройства', 'устройств'), trafficText(offer), serversWhere(offer.countries)];
 }
 
+function ownTraits(offer: Offer): string[] {
+  return traits(offer).filter((part): part is string => Boolean(part));
+}
+
 export function everywhereOf(list: string[]): string {
   return list.length ? t('Во всех вариантах: {list}.', { list: list.join(', ') }) : '';
 }
 
 export function everywhere(offer: Offer): string {
-  return everywhereOf(traits(offer).filter((part): part is string => Boolean(part)));
+  return everywhereOf(ownTraits(offer));
+}
+
+export function inTariff(offer: Offer): string {
+  return t('В этом тарифе: {list}.', { list: ownTraits(offer).join(', ') });
 }
 
 export function isRow(layout: PlansLayout | null | undefined): boolean {

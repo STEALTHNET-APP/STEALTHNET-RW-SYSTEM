@@ -39,6 +39,7 @@ import {
   HERO_TITLE,
   heroLead,
   imageUrl,
+  inTariff,
   isOn,
   isRow,
   landingContext,
@@ -520,7 +521,7 @@ function LandingPage({ mode }: { mode: Mode }) {
                   {afterNote(description)}
                 </>
               ) : null}
-              {everywhere(head)}
+              {!flat && offers.length > 1 ? inTariff(head) : everywhere(head)}
             </p>
             {salePromo ? <p className="ld-sale">{promoTitle(salePromo)}</p> : null}
             {phone ? (

@@ -184,6 +184,7 @@ test('тарифы на сервере описаны так же, как на �
         assert.equal(model.serversWhere(codes), where(lang, codes), codes.join());
         const list = [counted(lang, 'device', 2), word(lang, 'traffic.unlimited'), where(lang, codes)].filter(Boolean).join(', ');
         assert.equal(model.everywhere(tariff), word(lang, 'plans.everywhere', { list }), codes.join());
+        assert.equal(model.inTariff(tariff), word(lang, 'plans.own', { list }), codes.join());
       }
       const period = { price: { minor: 49900, currency: 'RUB' }, per_month: { minor: 16633, currency: 'RUB' } };
       assert.equal(t('{price} в месяц', { price: money(period.per_month) }), word(lang, 'plans.per_month', { price: money(period.per_month) }));

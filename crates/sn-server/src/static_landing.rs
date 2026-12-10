@@ -392,6 +392,11 @@ fn everywhere(offer: &PublicOffer, lang: Locale) -> String {
     everywhere_of(&parts, lang)
 }
 
+fn in_tariff(offer: &PublicOffer, lang: Locale) -> String {
+    let parts: Vec<String> = traits(offer, lang).into_iter().flatten().collect();
+    fill(word("plans.own", lang), &[("list", &parts.join(", "))])
+}
+
 fn row_traits(row: &[&PublicOffer], lang: Locale) -> (Vec<String>, Vec<Vec<String>>) {
     let all: Vec<[Option<String>; 3]> = row.iter().map(|offer| traits(offer, lang)).collect();
     let mut common = Vec::new();
@@ -948,7 +953,12 @@ impl<'a> Page<'a> {
             if let Some(html) = &offer.tariff.description {
                 description(out, html);
             }
-            element(out, "p", &everywhere(offer, lang));
+            let traits = if offers.len() > 1 {
+                in_tariff(offer, lang)
+            } else {
+                everywhere(offer, lang)
+            };
+            element(out, "p", &traits);
             if !offer.periods.is_empty() {
                 let featured = plans.featured.and_then(|term| {
                     offer
@@ -1629,7 +1639,7 @@ mod tests {
             &[
                 "<h2>Тарифы</h2>\n<h3>Основные</h3>\n<h4>Один</h4>",
                 "<h4>Два</h4>",
-                "<h3>Для семьи</h3>\n<p>Быстрый &amp; надёжный<br>Без логов</p>\n<p>Во всех вариантах: 3 устройства, 50 ГБ в месяц.</p>",
+                "<h3>Для семьи</h3>\n<p>Быстрый &amp; надёжный<br>Без логов</p>\n<p>В этом тарифе: 3 устройства, 50 ГБ в месяц.</p>",
             ],
         );
         assert!(!html.contains("Семья</h"), "{html}");

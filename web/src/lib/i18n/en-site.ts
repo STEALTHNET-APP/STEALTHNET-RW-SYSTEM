@@ -59,6 +59,7 @@ export const SITE: Record<string, string> = {
   'серверы в {where}': 'servers in {where}',
   'серверы: {list}': 'servers: {list}',
   'Во всех вариантах: {list}.': 'Every option includes {list}.',
+  'В этом тарифе: {list}.': 'This plan includes {list}.',
   '3 месяца': '3 months',
   '90 дней': '90 days',
   'Мини-приложение в Telegram': 'Telegram mini app',
