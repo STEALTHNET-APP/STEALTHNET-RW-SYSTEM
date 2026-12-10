@@ -164,6 +164,15 @@ pub fn status_key(subscription: &Subscription, now: DateTime<Utc>) -> &'static s
     }
 }
 
+pub fn usable(subscription: &Subscription, now: DateTime<Utc>) -> bool {
+    let over = subscription.mirror.expire_at.is_some_and(|at| at <= now);
+    !over
+        && !matches!(
+            status_key(subscription, now),
+            "status.limited" | "status.expired" | "status.disabled"
+        )
+}
+
 pub fn status_mark(subscription: &Subscription, now: DateTime<Utc>) -> &'static str {
     match status_key(subscription, now) {
         "status.active" | "status.trial" => "🟢",

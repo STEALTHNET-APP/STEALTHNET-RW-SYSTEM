@@ -198,7 +198,7 @@ pub struct EntryView {
     pub kind: EntryKind,
     pub label: &'static str,
     pub default: &'static str,
-    pub vars: &'static [Var],
+    pub vars: Vec<Var>,
     pub optional: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub twin: Option<&'static str>,
@@ -418,7 +418,7 @@ impl<'a> BotContentOps<'a> {
                     kind: entry.kind,
                     label: entry.label,
                     default: entry.default,
-                    vars: entry.vars,
+                    vars: entry.all_vars().copied().collect(),
                     optional: entry.optional,
                     twin: catalog::twin(entry.key),
                     text: match entry.kind {

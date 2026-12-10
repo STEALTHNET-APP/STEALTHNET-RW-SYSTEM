@@ -101,6 +101,54 @@ async fn без_своей_раскладки_меню_идёт_стандарт
 }
 
 #[tokio::test]
+async fn кнопка_подключения_в_меню_включается_отдельно() {
+    let Some((db, services, admin)) = setup().await else {
+        return;
+    };
+    public_url(&services, "https://vpn.example.com").await;
+    let ops = services.bot_layout();
+    let slot = |view: &LayoutView| {
+        screen(view, Screen::Menu)
+            .slots
+            .iter()
+            .find(|s| s.key == "menu.btn.connect")
+            .unwrap()
+            .clone()
+    };
+    let wanted = |on: bool, menu: bool| LayoutUpdate {
+        connect: Some(BotConnect {
+            on,
+            menu,
+            apps: None,
+        }),
+        ..LayoutUpdate::default()
+    };
+    let standard = slot(&ops.view().await.unwrap());
+    assert!(standard.off.unwrap().contains("Кнопка в главном меню"));
+    assert!(standard.shown.is_empty());
+    assert_eq!(standard.audience, Audience::All);
+
+    for (on, menu) in [(true, false), (false, true)] {
+        let view = ops.update(&wanted(on, menu), admin).await.unwrap();
+        assert_eq!((view.connect.on, view.connect.menu), (on, menu));
+        assert!(slot(&view).off.is_some());
+        assert!(slot(&view).shown.is_empty());
+    }
+    let (_, details) = last_audit(&services).await;
+    assert_eq!(details["bot_connect_menu"], serde_json::json!(true));
+    assert!(crate::audit_journal::labels::field_label("bot_connect_menu").is_some());
+
+    let shown = slot(&ops.update(&wanted(true, true), admin).await.unwrap());
+    assert_eq!(shown.off, None);
+    assert_eq!(
+        shown.shown,
+        vec![ClientState::New, ClientState::Active, ClientState::Ended]
+    );
+    assert_eq!(shown.kind, Kind::Callback);
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn своя_раскладка_сохраняется_и_пишется_в_журнал() {
     let Some((db, services, admin)) = setup().await else {
         return;

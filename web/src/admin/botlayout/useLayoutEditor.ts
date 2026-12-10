@@ -126,7 +126,7 @@ export function useLayoutEditor() {
   const savedLinks = useMemo(() => (view ? linksOf(view) : []), [view]);
   const linksChanged = !sameLinks(links, savedLinks);
 
-  const connect: ConnectState = wanted ?? (view ? connectState(view.connect) : { on: false, picks: null });
+  const connect: ConnectState = wanted ?? (view ? connectState(view.connect) : { on: false, menu: false, picks: null });
   const connectChanged = view !== null && !sameConnect(connect, connectState(view.connect));
 
   const unsaved =
@@ -252,7 +252,7 @@ export function useLayoutEditor() {
         ...(Object.keys(showChanges).length > 0 ? { show: showChanges } : {}),
         ...(modeChanged ? { menu_mode: menuMode } : {}),
         ...(linksChanged ? { links } : {}),
-        ...(connectChanged ? { connect: { on: connect.on, apps: connect.picks } } : {}),
+        ...(connectChanged ? { connect: { on: connect.on, menu: connect.menu, apps: connect.picks } } : {}),
       };
       const saved = await api<LayoutView>('/api/admin/bot/layout', { method: 'PUT', body });
       apply(saved);
@@ -262,7 +262,7 @@ export function useLayoutEditor() {
     } finally {
       setBusy(false);
     }
-  }, [view, drafts, unsaved, busy, changedScreens, hiddenChanges, showChanges, modeChanged, menuMode, links, linksChanged, connect.on, connect.picks, connectChanged, apply]);
+  }, [view, drafts, unsaved, busy, changedScreens, hiddenChanges, showChanges, modeChanged, menuMode, links, linksChanged, connect.on, connect.menu, connect.picks, connectChanged, apply]);
 
   return {
     view,

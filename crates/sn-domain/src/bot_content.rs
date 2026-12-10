@@ -1,4 +1,5 @@
 use crate::client::Locale;
+use crate::recipient;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -244,6 +245,32 @@ pub struct Entry {
     pub default: &'static str,
     pub vars: &'static [Var],
     pub optional: bool,
+}
+
+pub static COMMON: [Var; 2] = [
+    Var {
+        name: recipient::ID,
+        hint: "номер клиента в Telegram",
+    },
+    Var {
+        name: recipient::USER,
+        hint: "ник в Telegram, без ника — имя",
+    },
+];
+
+impl Entry {
+    pub fn all_vars(&self) -> impl Iterator<Item = &'static Var> + Clone + use<> {
+        let own = self.vars;
+        let common: &'static [Var] = match self.kind {
+            EntryKind::Text => &COMMON,
+            EntryKind::Button => &[],
+        };
+        own.iter().chain(
+            common
+                .iter()
+                .filter(move |var| !own.iter().any(|taken| taken.name == var.name)),
+        )
+    }
 }
 
 const fn text(
@@ -834,6 +861,12 @@ pub static CATALOG: &[Entry] = &[
         Menu,
         "Кнопка «Подписка»",
         "Подписка",
+    ),
+    hideable(
+        "menu.btn.connect",
+        Menu,
+        "Кнопка подключения в главном меню",
+        "Подключиться",
     ),
     hideable(
         "menu.btn.trial",
@@ -4432,7 +4465,11 @@ fn fill(template: &str, vars: &[(&str, Value<'_>)], html: bool) -> String {
                         }
                     }
                     Some((_, Value::Html(value))) => out.push_str(value),
-                    None => {}
+                    None => match recipient::value(name) {
+                        Some(value) if html => out.push_str(&escape(&value)),
+                        Some(value) => out.push_str(&value),
+                        None => {}
+                    },
                 }
                 rest = &after[end + 1..];
             }
@@ -5062,10 +5099,9 @@ fn problem(key: &str, message: impl Into<String>) -> EntryProblem {
 
 fn check_vars(entry: &Entry, template: &str) -> Result<(), EntryProblem> {
     for name in placeholders(template) {
-        if !entry.vars.iter().any(|v| v.name == name) {
+        if !entry.all_vars().any(|v| v.name == name) {
             let allowed: Vec<String> = entry
-                .vars
-                .iter()
+                .all_vars()
                 .map(|v| format!("{{{}}}", v.name))
                 .collect();
             let message = if allowed.is_empty() {
@@ -5311,6 +5347,62 @@ mod tests {
         assert!(clean_label("menu.btn.buy", "a\nb").is_err());
         assert!(clean_label("dev.btn.disconnect", "Drop {device}").is_err());
         assert!(clean_label("menu.title", "x").is_err());
+    }
+
+    #[test]
+    fn номер_и_ник_клиента_можно_писать_во_всех_текстах_но_не_на_кнопках() {
+        for entry in CATALOG {
+            let names: Vec<&str> = entry.all_vars().map(|v| v.name).collect();
+            let unique: HashSet<&str> = names.iter().copied().collect();
+            assert_eq!(unique.len(), names.len(), "{}", entry.key);
+            let own: Vec<&str> = entry.vars.iter().map(|v| v.name).collect();
+            assert_eq!(names[..own.len()], own[..], "{}", entry.key);
+            match entry.kind {
+                EntryKind::Text => {
+                    for var in &COMMON {
+                        assert!(unique.contains(var.name), "{}", entry.key);
+                    }
+                }
+                EntryKind::Button => assert_eq!(names, own, "{}", entry.key),
+            }
+        }
+        let text = "{user}, <code>{id}</code>: до {date}";
+        assert_eq!(clean_text("sub.until", text).unwrap(), text);
+        assert!(clean_label("menu.btn.buy", "Купить, {user}").is_err());
+        let err = clean_text("sub.none", "{nick}").unwrap_err();
+        assert!(err.message.contains("можно: {id}, {user}"), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn номер_и_ник_берутся_у_получателя_а_свои_подстановки_важнее() {
+        let content = Content::new(ContentConfig {
+            texts: BTreeMap::from([
+                (
+                    "menu.greeting".to_string(),
+                    "{user} · <code>{id}</code>".to_string(),
+                ),
+                ("sup.sent".to_string(), "№{id}, {user}".to_string()),
+            ]),
+            ..ContentConfig::default()
+        });
+        let shown = || {
+            (
+                content.text("menu.greeting", &[]),
+                content.text("sup.sent", &[("id", Value::Text("7"))]),
+            )
+        };
+        assert_eq!(
+            shown(),
+            (" · <code></code>".to_string(), "№7, ".to_string())
+        );
+        let who = recipient::Recipient::telegram("42", None, "A<b>");
+        assert_eq!(
+            recipient::scope(who, async { shown() }).await,
+            (
+                "A&lt;b&gt; · <code>42</code>".to_string(),
+                "№7, A&lt;b&gt;".to_string()
+            )
+        );
     }
 
     #[test]

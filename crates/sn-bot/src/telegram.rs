@@ -3,6 +3,7 @@ use chrono::DateTime;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sn_domain::bot_content::clip_markup;
+use sn_domain::recipient::Recipient;
 use sn_services::bot_buttons::MenuButton;
 use sn_services::bot_webhook::ALLOWED_UPDATES;
 use sn_services::server_clock::ServerClock;
@@ -108,6 +109,16 @@ pub struct BotUser {
     pub language_code: Option<String>,
     #[serde(default)]
     pub is_premium: Option<bool>,
+}
+
+impl BotUser {
+    pub fn recipient(&self) -> Recipient {
+        Recipient::telegram(
+            &self.id.to_string(),
+            self.username.as_deref(),
+            &self.first_name,
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

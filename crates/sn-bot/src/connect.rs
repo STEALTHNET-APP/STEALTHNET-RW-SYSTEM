@@ -1,7 +1,9 @@
 use crate::BotError;
 use crate::account::{self, not_found};
-use crate::handler::{Screen, Turn, subscription_names};
+use crate::buy;
+use crate::handler::{Screen, Turn, live, subscription_names};
 use crate::telegram::{Button, Keyboard};
+use crate::text;
 use crate::ui::{self, Text};
 use sn_domain::bot_connect::{self, Auto, Download, PHONES, Plan};
 use sn_domain::bot_content::Section;
@@ -16,6 +18,7 @@ use sn_store::Db;
 
 pub const OPEN: &str = "con";
 pub const OTHERS: &str = "cono";
+pub const MENU: &str = "conm";
 const OTHERS_MAX: usize = 90;
 
 struct Target {
@@ -119,6 +122,27 @@ fn download_button(c: &BotContent, download: &Download<'_>) -> Option<Button> {
         ],
         download.button.url.clone(),
     )
+}
+
+pub async fn pick(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> {
+    let services = turn.services().clone();
+    let all = live(services.subscriptions().list_for_client(client.id).await?);
+    if account::trial_preparing(&services, client, &all).await? {
+        return account::subscriptions(turn, client).await;
+    }
+    let now = services.now();
+    let usable: Vec<_> = all
+        .into_iter()
+        .filter(|subscription| text::usable(subscription, now))
+        .collect();
+    match usable.as_slice() {
+        [] => buy::start(turn, client, "").await,
+        [only] => screen(turn, client, only.id.0).await,
+        many => {
+            let content = services.bot_content_in(lang::current());
+            Ok(account::choose(&services, &content, many, OPEN).await)
+        }
+    }
 }
 
 pub async fn screen(turn: &mut Turn<'_>, client: &Client, id: i64) -> Result<Screen, BotError> {

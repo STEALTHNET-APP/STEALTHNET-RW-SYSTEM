@@ -19,6 +19,7 @@ use sn_domain::ids::{SubscriptionId, TariffId};
 use sn_domain::lang;
 use sn_domain::ledger::Wallet;
 use sn_domain::money::Money;
+use sn_domain::recipient;
 use sn_domain::settings::CoreSettings;
 use sn_domain::subscription::Subscription;
 use sn_modules::catalog::antibot::signups::Refusal;
@@ -203,7 +204,8 @@ pub fn parse_command(text: &str) -> Option<(String, String)> {
 
 pub async fn handle_update(ctx: &BotCtx, update: Update) {
     let id = update.update_id;
-    if let Err(err) = Box::pin(dispatch(ctx, update)).await {
+    let who = update.sender().map(BotUser::recipient).unwrap_or_default();
+    if let Err(err) = recipient::scope(who, Box::pin(dispatch(ctx, update))).await {
         tracing::warn!(update_id = id, error = %err, "апдейт бота не обработан");
     }
 }
@@ -818,6 +820,7 @@ pub(crate) async fn callback(
             Some(id) => account::subscription(turn, client, id).await?,
             None => main_menu(turn.ctx, client).await?,
         },
+        connect::MENU => connect::pick(turn, client).await?,
         connect::OPEN => match id_arg(rest) {
             Some(id) => connect::screen(turn, client, id).await?,
             None => main_menu(turn.ctx, client).await?,
@@ -1128,6 +1131,7 @@ fn menu_button(c: &BotContent, install: &Install, key: &'static str) -> Option<B
     match key {
         "menu.btn.app" | "menu.btn.roulette" => None,
         "menu.btn.subscription" => ui::button(c, key, &[], "subs"),
+        "menu.btn.connect" => ui::button(c, key, &[], connect::MENU),
         "menu.btn.trial" => ui::button(c, key, &[], "trial"),
         "menu.btn.buy" | "menu.btn.extend" => ui::button(c, key, &[], "buy"),
         "menu.btn.balance" => ui::button(c, key, &[], "bal"),

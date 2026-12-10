@@ -100,6 +100,7 @@ const SAMPLES: Record<string, string> = {
   ends: 'до 30 ноября',
   full_price: '399 ₽',
   full_per_month: '332 ₽',
+  user: '@morozov_a',
 };
 
 const SAMPLES_EN: Record<string, string> = {
@@ -140,7 +141,10 @@ const SAMPLES_EN: Record<string, string> = {
   ends: 'until November 30',
   full_price: '$3.99',
   full_per_month: '$3.32',
+  user: '@ann_w',
 };
+
+const TELEGRAM_ID = '5093118422';
 
 function englishEntry(entry: Entry): Entry {
   return { ...entry, default: entry.default_en, text: entry.text_en };
@@ -157,10 +161,12 @@ function escapeHtml(value: string): string {
 function fill(template: string, vars: Var[], brand: string, html: boolean, lang: Lang = 'ru'): string {
   const samples = lang === 'en' ? SAMPLES_EN : SAMPLES;
   return template.replace(/\{([a-z0-9_]{1,32})\}/g, (whole, name: string) => {
-    if (!vars.some((v) => v.name === name)) {
+    const known = vars.find((v) => v.name === name);
+    if (!known) {
       return whole;
     }
-    const value = name === 'brand' ? brand : (samples[name] ?? name);
+    const sample = name === 'id' && known.hint.includes('Telegram') ? TELEGRAM_ID : samples[name];
+    const value = name === 'brand' ? brand : (sample ?? name);
     return html ? escapeHtml(value) : value;
   });
 }

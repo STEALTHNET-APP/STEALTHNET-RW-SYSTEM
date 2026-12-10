@@ -59,7 +59,7 @@ const fn slot(key: &'static str, audience: Audience, when: &'static str) -> Slot
     }
 }
 
-pub static MENU: [Slot; 17] = [
+pub static MENU: [Slot; 18] = [
     slot(
         "menu.btn.app",
         Audience::All,
@@ -136,6 +136,11 @@ pub static MENU: [Slot; 17] = [
         "menu.btn.language",
         Audience::All,
         "Если включён английский язык",
+    ),
+    slot(
+        "menu.btn.connect",
+        Audience::All,
+        "Если включены «Подключение прямо в боте» и «Кнопка в главном меню»",
     ),
 ];
 
@@ -267,6 +272,7 @@ impl Screen {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MenuFacts {
     pub miniapp: bool,
+    pub connect: bool,
     pub subscribed: bool,
     pub trial: bool,
     pub balance: bool,
@@ -286,6 +292,7 @@ impl MenuFacts {
     pub fn shows(&self, key: &str) -> bool {
         match key {
             "menu.btn.app" => self.miniapp,
+            "menu.btn.connect" => self.connect,
             "menu.btn.subscription" | "menu.btn.extend" => self.subscribed,
             "menu.btn.trial" => !self.subscribed && self.trial,
             "menu.btn.buy" => !self.subscribed,
@@ -1065,6 +1072,7 @@ mod tests {
                 ("menu.btn.support", Some("/support")),
                 ("menu.btn.email", Some("/profile/email")),
                 ("menu.btn.language", Some("/profile/language")),
+                ("menu.btn.connect", None),
             ]
         );
         assert!(SUBSCRIPTION.iter().all(|s| app_section(s.key).is_none()));
@@ -1289,10 +1297,13 @@ mod tests {
 
         let menu = standard_with(Screen::Menu, 2, &own);
         assert_eq!(menu.concat().len(), MENU.len() + own.len());
-        assert_eq!(menu.last(), Some(&vec!["link.proxy".to_string()]));
+        assert_eq!(menu.last(), Some(&own.map(str::to_string).to_vec()));
         assert_eq!(
             menu[menu.len() - 2],
-            vec!["menu.btn.language".to_string(), "link.site".to_string()]
+            vec![
+                "menu.btn.language".to_string(),
+                "menu.btn.connect".to_string()
+            ]
         );
         let sub = standard_with(Screen::Subscription, 1, &own);
         assert_eq!(

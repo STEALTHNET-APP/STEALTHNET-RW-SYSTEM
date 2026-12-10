@@ -20,6 +20,8 @@ pub type Picks = BTreeMap<Platform, Vec<String>>;
 pub struct BotConnect {
     #[serde(default)]
     pub on: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub menu: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apps: Option<Picks>,
 }
@@ -53,6 +55,7 @@ impl BotConnect {
         }
         Ok(BotConnect {
             on: self.on,
+            menu: self.menu,
             apps: Some(out).filter(|picks| !picks.is_empty()),
         })
     }
@@ -330,6 +333,7 @@ mod tests {
                 Platform::Ios,
                 vec!["b".into(), "gone".into()],
             )])),
+            ..BotConnect::default()
         };
         let plan = Plan::new(&apps, &settings);
         assert_eq!(names(&plan.autos(&PHONES)), vec!["B"]);
@@ -339,9 +343,36 @@ mod tests {
         let gone = BotConnect {
             on: true,
             apps: Some(Picks::from([(Platform::Ios, vec!["gone".into()])])),
+            ..BotConnect::default()
         };
         assert_eq!(names(&Plan::new(&apps, &gone).autos(&PHONES)), vec!["A"]);
         assert_eq!(gone.clean(&apps).unwrap().apps, None);
+    }
+
+    #[test]
+    fn кнопка_в_меню_по_умолчанию_выключена_и_не_пишется_в_настройку() {
+        let old: BotConnect = serde_json::from_value(serde_json::json!({ "on": true })).unwrap();
+        assert!(!old.menu);
+        assert_eq!(
+            serde_json::to_value(&old).unwrap(),
+            serde_json::json!({ "on": true })
+        );
+        let on = BotConnect {
+            menu: true,
+            ..old.clone()
+        };
+        assert!(!on.is_default());
+        assert_eq!(
+            serde_json::to_value(&on).unwrap(),
+            serde_json::json!({ "on": true, "menu": true })
+        );
+        let apps = list(vec![]);
+        assert!(on.clean(&apps).unwrap().menu);
+        let picked = BotConnect {
+            apps: Some(Picks::new()),
+            ..on
+        };
+        assert!(picked.clean(&apps).unwrap().menu);
     }
 
     #[test]
@@ -359,6 +390,7 @@ mod tests {
                 Platform::Ios,
                 ids.iter().map(|id| id.to_string()).collect(),
             )])),
+            ..BotConnect::default()
         };
         assert!(settings.clean(&apps).unwrap_err().contains("не больше 3"));
     }

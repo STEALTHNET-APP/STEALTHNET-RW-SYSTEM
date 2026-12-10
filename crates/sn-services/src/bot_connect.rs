@@ -30,6 +30,7 @@ pub struct ConnectPlatform {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ConnectView {
     pub on: bool,
+    pub menu: bool,
     pub off: Option<&'static str>,
     pub platforms: Vec<ConnectPlatform>,
     pub picks: Option<Picks>,
@@ -93,11 +94,16 @@ impl<'a> BotConnectOps<'a> {
         self.base()
     }
 
+    pub fn in_menu(&self) -> bool {
+        self.settings().menu && self.active().is_some()
+    }
+
     pub fn view(&self) -> ConnectView {
         let settings = self.settings();
         let apps = self.services.connect_apps().current();
         ConnectView {
             on: settings.on,
+            menu: settings.menu,
             off: self.off(),
             platforms: Platform::ALL
                 .into_iter()

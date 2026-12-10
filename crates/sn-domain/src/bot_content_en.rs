@@ -29,6 +29,7 @@ pub fn default(key: &str) -> Option<&'static str> {
         "menu.subscription" => "{mark} {n}. {tariff}: {status}, until {date}",
         "menu.subscription_open" => "{mark} {n}. {tariff}: {status}",
         "menu.btn.subscription" => "Subscription",
+        "menu.btn.connect" => "Connect",
         "menu.btn.trial" => "Try for free",
         "menu.btn.buy" => "Buy a subscription",
         "menu.btn.extend" => "Renew or change plan",

@@ -75,7 +75,7 @@ export type LayoutView = {
 export type ConnectApp = { id: string; name: string; auto: boolean; stores: Array<{ ru: string; en: string }> };
 export type ConnectPlatform = { platform: string; title: string; phone: boolean; apps: ConnectApp[] };
 export type ConnectPicks = Record<string, string[]>;
-export type ConnectState = { on: boolean; picks: ConnectPicks | null };
+export type ConnectState = { on: boolean; menu: boolean; picks: ConnectPicks | null };
 export type ConnectView = ConnectState & { off: string | null; platforms: ConnectPlatform[]; picks_max: number };
 
 export type Draft = { rows: Rows; custom: boolean };
@@ -259,11 +259,11 @@ export function linkChanges(before: LinkButton[], after: LinkButton[]): number {
 }
 
 export function connectState(view: ConnectView): ConnectState {
-  return { on: view.on, picks: view.picks };
+  return { on: view.on, menu: view.menu, picks: view.picks };
 }
 
 export function sameConnect(a: ConnectState, b: ConnectState): boolean {
-  return a.on === b.on && JSON.stringify(a.picks) === JSON.stringify(b.picks);
+  return a.on === b.on && a.menu === b.menu && JSON.stringify(a.picks) === JSON.stringify(b.picks);
 }
 
 export function chosenApps(place: ConnectPlatform, picks: ConnectPicks | null, max: number): ConnectApp[] {
@@ -334,9 +334,20 @@ const NO_PARTS: Record<string, string> = {
   'connect.btn.other': 'Нет приложений для компьютеров и телевизоров',
 };
 
+export const MENU_CONNECT = 'menu.btn.connect';
+
+const MENU_CONNECT_OFF = 'Выключена «Кнопка в главном меню» на экране «Подключение»';
+
 const APP_PLACE = /\s*(\(\{app\}\)|\{app\})/g;
 
 export function withConnect(screen: ScreenView, view: ConnectView, state: ConnectState): ScreenView {
+  if (screen.key === 'menu' && screen.slots.some((slot) => slot.key === MENU_CONNECT)) {
+    const on = state.on && state.menu && view.off === null;
+    return {
+      ...screen,
+      slots: screen.slots.map((slot) => (slot.key === MENU_CONNECT ? { ...slot, off: on ? null : MENU_CONNECT_OFF, shown: on ? screen.states : [] } : slot)),
+    };
+  }
   if (screen.key !== 'connect') {
     return screen;
   }
@@ -604,6 +615,8 @@ export const SAMPLES: Record<Lang, Samples> = {
     devices: '3',
     balance: '150 ₽',
     name: 'Алексей',
+    id: '5093118422',
+    user: '@morozov_a',
     url: 'https://sub.example.com/s/9f3c4a',
   },
   en: {
@@ -618,6 +631,8 @@ export const SAMPLES: Record<Lang, Samples> = {
     devices: '3',
     balance: '$1.50',
     name: 'Ann',
+    id: '5093118422',
+    user: '@ann_w',
     url: 'https://sub.example.com/s/9f3c4a',
   },
 };
@@ -656,7 +671,8 @@ export function hiddenTwin(view: LayoutView, slot: Slot, isHidden: (slot: Slot) 
 export function messageFor(view: LayoutView, screen: ScreenKey, state: ClientState, lang: Lang): string {
   const texts = lang === 'en' ? view.texts_en : view.texts;
   const s = SAMPLES[lang];
-  const t = (key: string, vars: Record<string, string> = {}, html: Record<string, string> = {}) => fillTemplate(texts[key] ?? '', vars, html);
+  const who = { id: s.id ?? '', user: s.user ?? '' };
+  const t = (key: string, vars: Record<string, string> = {}, html: Record<string, string> = {}) => fillTemplate(texts[key] ?? '', { ...who, ...vars }, html);
   const ended = state === 'ended';
   const status = t(ended ? 'status.expired' : 'status.active');
   const lines: string[] = [];

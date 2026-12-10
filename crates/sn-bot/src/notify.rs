@@ -12,6 +12,7 @@ use sn_domain::jobs::{JobPayload, retry_delay};
 use sn_domain::lang;
 use sn_domain::mail_letters::{LetterId, Values};
 use sn_domain::money::{Money, Stars};
+use sn_domain::recipient::{self, Recipient};
 use sn_domain::settings::CoreSettings;
 use sn_modules::catalog::antishare::measures as sharing;
 use sn_modules::catalog::{contests, gifts, limits, oauth, referral, torrents};
@@ -821,9 +822,12 @@ impl NotifyHandler {
         };
         drop(conn);
         let locale = services.locale_of(client.locale);
-        lang::scope(
-            locale,
-            self.deliver_to(services, &client, &identities, template, params, attempt),
+        recipient::scope(
+            Recipient::of(&identities),
+            lang::scope(
+                locale,
+                self.deliver_to(services, &client, &identities, template, params, attempt),
+            ),
         )
         .await
     }

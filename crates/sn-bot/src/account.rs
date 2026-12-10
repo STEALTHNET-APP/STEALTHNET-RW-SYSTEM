@@ -87,35 +87,42 @@ pub async fn subscriptions(turn: &mut Turn<'_>, client: &Client) -> Result<Scree
             )
             .section(Section::Subscription)),
         [only] => subscription(turn, client, only.id.0).await,
-        many => {
-            let offset = services.settings().remna_offset();
-            let names = subscription_names(&services, many).await;
-            let mut keyboard = Keyboard::new();
-            for (sub, name) in many.iter().zip(names) {
-                let button = match sub.mirror.expire_at {
-                    Some(at) => ui::button(
-                        c,
-                        "sub.btn.item",
-                        &[
-                            ("tariff", Text(&name)),
-                            ("date", Text(&text::day_month(at, offset))),
-                        ],
-                        format!("sub:{}", sub.id),
-                    ),
-                    None => ui::button(
-                        c,
-                        "sub.btn.item_open",
-                        &[("tariff", Text(&name))],
-                        format!("sub:{}", sub.id),
-                    ),
-                };
-                keyboard = keyboard.push(button);
-            }
-            Ok(Screen::new(ui::text(c, "sub.choose", &[]))
-                .keyboard(keyboard.push(ui::menu(c)))
-                .section(Section::Subscription))
-        }
+        many => Ok(choose(&services, c, many, "sub").await),
     }
+}
+
+pub(crate) async fn choose(
+    services: &Services,
+    c: &BotContent,
+    many: &[Subscription],
+    open: &str,
+) -> Screen {
+    let offset = services.settings().remna_offset();
+    let names = subscription_names(services, many).await;
+    let mut keyboard = Keyboard::new();
+    for (sub, name) in many.iter().zip(names) {
+        let button = match sub.mirror.expire_at {
+            Some(at) => ui::button(
+                c,
+                "sub.btn.item",
+                &[
+                    ("tariff", Text(&name)),
+                    ("date", Text(&text::day_month(at, offset))),
+                ],
+                format!("{open}:{}", sub.id),
+            ),
+            None => ui::button(
+                c,
+                "sub.btn.item_open",
+                &[("tariff", Text(&name))],
+                format!("{open}:{}", sub.id),
+            ),
+        };
+        keyboard = keyboard.push(button);
+    }
+    Screen::new(ui::text(c, "sub.choose", &[]))
+        .keyboard(keyboard.push(ui::menu(c)))
+        .section(Section::Subscription)
 }
 
 pub(crate) fn not_found(err: &ServiceError) -> bool {

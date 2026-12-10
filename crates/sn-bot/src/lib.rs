@@ -35,6 +35,7 @@ mod tests;
 
 use handler::BotCtx;
 use lanes::Lanes;
+use sn_domain::recipient;
 use sn_domain::settings::keys;
 use sn_modules::ModuleError;
 use sn_services::bot_flood::{Kind, Probe, Refusal, Verdict};
@@ -849,7 +850,8 @@ impl Bot {
                 if private {
                     let ctx = live.ctx.clone();
                     let chat = blocked.user;
-                    tokio::spawn(async move {
+                    let who = update.sender().map(BotUser::recipient).unwrap_or_default();
+                    tokio::spawn(recipient::scope(who, async move {
                         let content = ctx
                             .services
                             .bot_content_in(ctx.services.settings().languages.fallback());
@@ -857,7 +859,7 @@ impl Bot {
                         if let Err(err) = ctx.api.send_spare(chat, &text).await {
                             tracing::debug!(error = %err, "предупреждение о флуде не отправлено");
                         }
-                    });
+                    }));
                 }
             }
             Verdict::Refuse(_) => {}

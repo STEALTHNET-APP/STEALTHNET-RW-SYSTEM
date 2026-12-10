@@ -34,6 +34,15 @@ export function ConnectSection({ view, state, busy, onChange }: Props) {
           ) : null}
         </div>
       </div>
+      <div className="toggle-row">
+        <Switch on={state.menu} onToggle={() => onChange({ ...state, menu: !state.menu })} label="Кнопка в главном меню" describedBy="kb-connect-m" disabled={busy || (!state.on && !state.menu)} />
+        <div>
+          <span style={{ fontWeight: 600 }}>Кнопка в главном меню</span>
+          <span id="kb-connect-m" className="cap">
+            В меню бота появится отдельная кнопка «Подключиться»: она сразу открывает этот экран. Клиенту без действующей подписки — покупку.
+          </span>
+        </div>
+      </div>
       <div className="row">
         <span className="rl">Приложения в боте</span>
         <div className="rc">

@@ -6,9 +6,9 @@ use sn_domain::bot_connect::{BotConnect, Picks};
 use sn_domain::bot_content::ButtonOverride;
 use sn_domain::bot_layout::MenuMode;
 use sn_domain::connect::{ConnectApp, ConnectApps, LinkButton, Platform, Step, Text};
-use sn_domain::ids::RemnaUserId;
+use sn_domain::ids::{RemnaUserId, SubscriptionId};
 use sn_domain::settings::{ClientAccess, keys};
-use sn_domain::subscription::SubscriptionStatus;
+use sn_domain::subscription::{RemnaMirror, SubscriptionStatus};
 use sn_remnawave::fake::{FakeRemnawave, Fault, sample_user};
 use sn_services::bot_content::ContentUpdate;
 use sn_services::bot_layout::LayoutUpdate;
@@ -56,10 +56,48 @@ async fn switch(bench: &Bench, on: bool, picks: Option<Picks>) {
         .bot_layout()
         .update(
             &LayoutUpdate {
-                connect: Some(BotConnect { on, apps: picks }),
+                connect: Some(BotConnect {
+                    on,
+                    apps: picks,
+                    ..BotConnect::default()
+                }),
                 ..LayoutUpdate::default()
             },
             bench.admin,
+        )
+        .await
+        .unwrap();
+}
+
+async fn in_menu(bench: &Bench, menu: bool) {
+    bench
+        .services
+        .bot_layout()
+        .update(
+            &LayoutUpdate {
+                connect: Some(BotConnect {
+                    on: true,
+                    menu,
+                    apps: None,
+                }),
+                ..LayoutUpdate::default()
+            },
+            bench.admin,
+        )
+        .await
+        .unwrap();
+}
+
+async fn expire(bench: &Bench, id: i64) {
+    let mut conn = bench.db.store.conn().await.unwrap();
+    conn.subscriptions()
+        .apply_mirror(
+            SubscriptionId(id),
+            &RemnaMirror {
+                status: Some(SubscriptionStatus::Expired),
+                expire_at: Some(now() - chrono::Duration::days(1)),
+                ..RemnaMirror::default()
+            },
         )
         .await
         .unwrap();
@@ -548,7 +586,7 @@ async fn без_https_не_включается_а_веб_режим_не_уво
     let on = LayoutUpdate {
         connect: Some(BotConnect {
             on: true,
-            apps: None,
+            ..BotConnect::default()
         }),
         ..LayoutUpdate::default()
     };
@@ -596,6 +634,96 @@ async fn без_https_не_включается_а_веб_режим_не_уво
         shown.target("Открыть страницу подключения"),
         Some("https://sub.example.com/short41090")
     );
+    bench.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn кнопка_подключения_в_меню_появляется_только_после_включения() {
+    let Some(bench) = bench().await else { return };
+    public_site(&bench.services).await;
+    let remna = Arc::new(FakeRemnawave::new());
+    let person = client(&bench, &remna, 4111, "ru", 1).await;
+    let id = person.ids[0];
+    let usual = tap(&bench, &person, "m").await;
+    assert_eq!(usual.target("Подключиться"), None);
+    for menu in [false, true, false] {
+        in_menu(&bench, menu).await;
+        let shown = tap(&bench, &person, "m").await;
+        assert_eq!(shown.target("Подключиться"), menu.then_some("conm"));
+        assert_eq!(shown.text, usual.text);
+        let others: Vec<_> = shown
+            .flat()
+            .into_iter()
+            .filter(|(_, target)| *target != "conm")
+            .collect();
+        assert_eq!(others, usual.flat());
+    }
+
+    in_menu(&bench, true).await;
+    let shown = tap(&bench, &person, "conm").await;
+    let direct = tap(&bench, &person, &format!("con:{id}")).await;
+    assert!(shown.target("Автоподключение Happ").is_some());
+    assert_eq!(shown.text, direct.text);
+    assert_eq!(shown.flat(), direct.flat());
+
+    bench
+        .services
+        .bot_layout()
+        .update(
+            &LayoutUpdate {
+                menu_mode: Some(MenuMode::Web),
+                ..LayoutUpdate::default()
+            },
+            bench.admin,
+        )
+        .await
+        .unwrap();
+    let web = tap(&bench, &person, "m").await;
+    assert_eq!(web.target("Подключиться"), Some("conm"));
+
+    switch(&bench, false, None).await;
+    let card = tap(&bench, &person, &format!("sub:{id}")).await;
+    let old = tap(&bench, &person, "conm").await;
+    assert_eq!(old.text, card.text);
+    assert_eq!(old.flat(), card.flat());
+    bench.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn кнопка_подключения_без_подписки_ведёт_к_покупке_а_с_несколькими_спрашивает() {
+    let Some(bench) = bench().await else { return };
+    public_site(&bench.services).await;
+    let remna = Arc::new(FakeRemnawave::new());
+    in_menu(&bench, true).await;
+    let nobody = client(&bench, &remna, 4112, "ru", 0).await;
+    let ended = client(&bench, &remna, 4113, "ru", 0).await;
+    with_subscriptions(&bench, 4113, &[SubscriptionStatus::Expired]).await;
+    for person in [&nobody, &ended] {
+        let menu = tap(&bench, person, "m").await;
+        assert_eq!(menu.target("Подключиться"), Some("conm"));
+        let buy = tap(&bench, person, "buy").await;
+        let shown = tap(&bench, person, "conm").await;
+        assert_eq!(shown.text, buy.text);
+        assert_eq!(shown.flat(), buy.flat());
+    }
+
+    let many = client(&bench, &remna, 4114, "ru", 3).await;
+    expire(&bench, many.ids[2]).await;
+    let shown = tap(&bench, &many, "conm").await;
+    let mut targets: Vec<&str> = shown.flat().into_iter().map(|(_, target)| target).collect();
+    assert_eq!(targets.pop(), Some("m"));
+    targets.sort_unstable();
+    let mut wanted: Vec<String> = many.ids[..2].iter().map(|id| format!("con:{id}")).collect();
+    wanted.sort_unstable();
+    assert_eq!(targets, wanted);
+    let shown = tap(&bench, &many, &wanted[0]).await;
+    assert!(shown.target("Автоподключение Happ").is_some());
+
+    expire(&bench, many.ids[1]).await;
+    let only = tap(&bench, &many, "conm").await;
+    let direct = tap(&bench, &many, &format!("con:{}", many.ids[0])).await;
+    assert!(only.target("Автоподключение Happ").is_some());
+    assert_eq!(only.flat(), direct.flat());
     bench.db.cleanup().await;
 }
 

@@ -361,7 +361,7 @@ const connectScreen = () => ({
 });
 
 test('экран подключения в просмотре собирается из списка приложений', () => {
-  const screen = withConnect(connectScreen(), CONNECT, { on: true, picks: null });
+  const screen = withConnect(connectScreen(), CONNECT, { on: true, menu: false, picks: null });
   const by = Object.fromEntries(screen.slots.map((item) => [item.key, item]));
   assert.equal(by['connect.btn.auto'].text, 'Автоподключение Happ');
   assert.equal(by['connect.btn.auto'].parts.length, 1);
@@ -382,7 +382,7 @@ test('экран подключения в просмотре собираетс
     [['connect.btn.ios', 0], ['connect.btn.ios', 1], ['connect.btn.android', null]],
   ]);
   const other = { ...connectScreen(), key: 'menu' };
-  assert.equal(withConnect(other, CONNECT, { on: true, picks: null }), other);
+  assert.equal(withConnect(other, CONNECT, { on: true, menu: false, picks: null }), other);
 });
 
 test('отметки оператора меняют состав, а удалённые приложения не мешают', () => {
@@ -399,12 +399,61 @@ test('отметки оператора меняют состав, а удалё
   assert.deepEqual(both, { ios: ['happ', 'beta'], android: ['happ'] });
   assert.deepEqual(togglePick(CONNECT, both, 'android', 'happ'), { ios: ['happ', 'beta'] });
 
-  const screen = withConnect(connectScreen(), CONNECT, { on: true, picks: { ios: ['beta'] } });
+  const screen = withConnect(connectScreen(), CONNECT, { on: true, menu: false, picks: { ios: ['beta'] } });
   const by = Object.fromEntries(screen.slots.map((item) => [item.key, item]));
   assert.deepEqual(by['connect.btn.auto'].shown, []);
   assert.equal(by['connect.btn.auto'].text, 'Автоподключение');
   assert.equal(by['connect.btn.ios'].text, 'Скачать на iPhone (Beta)');
   assert.deepEqual(by['connect.btn.android'].shown, []);
-  assert.equal(sameConnect({ on: true, picks: null }, { on: true, picks: null }), true);
-  assert.equal(sameConnect({ on: true, picks: null }, { on: true, picks: {} }), false);
+  assert.equal(sameConnect({ on: true, menu: false, picks: null }, { on: true, menu: false, picks: null }), true);
+  assert.equal(sameConnect({ on: true, menu: false, picks: null }, { on: true, menu: false, picks: {} }), false);
+  assert.equal(sameConnect({ on: true, menu: false, picks: null }, { on: true, menu: true, picks: null }), false);
+});
+
+test('кнопка подключения в главном меню видна, только пока её включили', () => {
+  const states = ['new', 'active', 'ended'];
+  const menu = {
+    key: 'menu',
+    title: 'Главное меню',
+    rows: [],
+    standard: [],
+    custom: false,
+    packed: 1,
+    states,
+    slots: [slot('menu.btn.buy', ['new']), slot('menu.btn.connect', [], { off: 'Выключена' })],
+    links: [],
+  };
+  const seen = (view, state) => withConnect(menu, view, state).slots[1];
+  const on = seen(CONNECT, { on: true, menu: true, picks: null });
+  assert.deepEqual(on.shown, states);
+  assert.equal(on.off, null);
+  for (const [view, state] of [
+    [CONNECT, { on: true, menu: false, picks: null }],
+    [CONNECT, { on: false, menu: true, picks: null }],
+    [{ ...CONNECT, off: 'Не задан адрес сервиса' }, { on: true, menu: true, picks: null }],
+  ]) {
+    const off = seen(view, state);
+    assert.deepEqual(off.shown, []);
+    assert.match(off.off, /Кнопка в главном меню/);
+  }
+  assert.equal(withConnect(menu, CONNECT, { on: true, menu: true, picks: null }).slots[0], menu.slots[0]);
+});
+
+test('номер и ник клиента видны в просмотре меню, подписки и подключения', () => {
+  const view = {
+    brand: 'VPN',
+    balance: false,
+    screens: [],
+    texts: {
+      'menu.title': '{user}',
+      'menu.single_until': '<code>{id}</code>',
+      'sub.until': '{user} · {date}',
+      'connect.manual': '{id} · {user}',
+    },
+    texts_en: { 'menu.title': '{user}' },
+  };
+  assert.equal(messageFor(view, 'menu', 'active', 'ru'), '@morozov_a\n<code>5093118422</code>');
+  assert.equal(messageFor(view, 'menu', 'active', 'en'), '@ann_w');
+  assert.equal(messageFor(view, 'subscription', 'active', 'ru'), '@morozov_a · 14 февраля 2027');
+  assert.equal(messageFor(view, 'connect', 'active', 'ru'), '5093118422 · @morozov_a');
 });

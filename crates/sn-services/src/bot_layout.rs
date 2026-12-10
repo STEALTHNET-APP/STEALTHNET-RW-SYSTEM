@@ -46,6 +46,7 @@ pub struct Install {
     pub friends_screen: bool,
     pub module_buttons: Vec<crate::ext_modules::bot::ModuleButton>,
     pub connect: bool,
+    pub connect_menu: bool,
 }
 
 pub fn site_url(services: &Services) -> Option<String> {
@@ -131,6 +132,7 @@ impl Install {
             multi: settings.multi_subscriptions,
             module_buttons,
             connect: services.bot_connect().active().is_some(),
+            connect_menu: services.bot_connect().in_menu(),
             ..links
         }
     }
@@ -155,6 +157,7 @@ impl Install {
             "menu.btn.documents" => {
                 Some("Документы открываются в боте: в мини-приложении их нет".to_string())
             }
+            "menu.btn.connect" => Some("Подключение открывается прямо в боте".to_string()),
             _ => None,
         }
     }
@@ -187,6 +190,7 @@ impl Install {
     pub fn menu(&self, subscribed: bool, trial_left: bool, money: bool) -> MenuFacts {
         MenuFacts {
             miniapp: self.miniapp.is_some(),
+            connect: self.connect_menu,
             subscribed,
             trial: self.trial && trial_left,
             balance: self.balance || money,
@@ -220,6 +224,9 @@ impl Install {
         match key {
             "menu.btn.app" => self.miniapp.is_none().then(|| {
                 "Мини-приложение выключено в «Кабинет и мини-приложение» или у адреса сервиса нет https".to_string()
+            }),
+            "menu.btn.connect" => (!self.connect_menu).then(|| {
+                "Выключена «Кнопка в главном меню» на экране «Подключение»".to_string()
             }),
             "menu.btn.trial" => (!self.trial).then(|| "Пробный период выключен в «Тарифы»".to_string()),
             "menu.btn.balance" => (!self.balance).then(|| {
@@ -692,6 +699,9 @@ impl<'a> BotLayoutOps<'a> {
         }
         if next.connect.on != current.connect.on {
             details["bot_connect"] = json!(next.connect.on);
+        }
+        if next.connect.menu != current.connect.menu {
+            details["bot_connect_menu"] = json!(next.connect.menu);
         }
         if next.connect.apps != current.connect.apps {
             details["bot_connect_apps"] = json!(next.connect.apps);
