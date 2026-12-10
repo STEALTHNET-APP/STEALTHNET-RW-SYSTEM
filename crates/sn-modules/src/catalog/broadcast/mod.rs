@@ -12,6 +12,8 @@ mod auto_store;
 mod auto_tests;
 mod engine;
 mod kept;
+#[cfg(test)]
+mod leaving_tests;
 mod letter;
 mod page;
 mod presets;
@@ -27,7 +29,7 @@ mod tests;
 
 pub use routes::TEST_LETTERS;
 
-use crate::catalog::{contests, options, promo, referral};
+use crate::catalog::{contests, leaving, options, promo, referral};
 use crate::context::ModuleContext;
 use crate::error::ModuleError;
 use crate::module::{Module, ScheduledTask};
@@ -366,6 +368,7 @@ pub enum Audience {
     Trial,
     NoSubscription,
     Tariff { tariff_id: TariffId },
+    Leaving { answer: String, title: String },
     Filter(ClientConditions),
 }
 
@@ -383,6 +386,16 @@ impl Audience {
             }
             Audience::Tariff { tariff_id } if tariff_id.0 <= 0 => {
                 Err(invalid("Кому: выберите тариф"))
+            }
+            Audience::Leaving { answer, title } => {
+                let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+                if !leaving::is_key(&answer)
+                    || title.is_empty()
+                    || title.chars().count() > BUTTON_TEXT_MAX
+                {
+                    return Err(invalid("Кому: такого ответа нет"));
+                }
+                Ok(Audience::Leaving { answer, title })
             }
             Audience::Filter(conditions) => {
                 conditions
@@ -418,6 +431,7 @@ impl Audience {
                 Some(name) => format!("Тариф «{name}»"),
                 None => "Тариф удалён".into(),
             },
+            Audience::Leaving { title, .. } => format!("Ответили «{title}» на «Почему уходят»"),
             Audience::Filter(conditions) => {
                 let fallback = AudienceNames {
                     tariffs: HashMap::new(),

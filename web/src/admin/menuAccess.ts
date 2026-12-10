@@ -14,6 +14,7 @@ const MODULE_NEED: Record<string, Permission | Permission[]> = {
   antishare: 'modules',
   torrents: 'modules',
   blocks: 'modules',
+  leaving: 'clients_read',
 };
 
 const INSIDE: Array<{ module: string; label: string; icon: string; host: string | null }> = [

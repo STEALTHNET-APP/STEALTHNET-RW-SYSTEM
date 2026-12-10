@@ -7,8 +7,8 @@ use crate::telegram::{
 use crate::text::{self, escape};
 use crate::ui::{self, Html, Lines, Text, Value};
 use crate::{
-    BotError, account, buy, connect, consent, contests, email, extras, gifts, gram_wallet, link,
-    login, media,
+    BotError, account, buy, connect, consent, contests, email, extras, gifts, gram_wallet, leaving,
+    link, login, media,
 };
 use sn_domain::bot_content::{ImageSlot, Section};
 use sn_domain::bot_layout::{Screen as LayoutScreen, arrange, pack};
@@ -22,6 +22,7 @@ use sn_domain::money::Money;
 use sn_domain::settings::CoreSettings;
 use sn_domain::subscription::Subscription;
 use sn_modules::catalog::antibot::signups::Refusal;
+use sn_modules::catalog::leaving::{PRESS, SKIP};
 use sn_modules::catalog::utm::clicks::ClickChannel;
 use sn_modules::catalog::{
     antibot, broadcast, gifts as gift_module, options, promo, promolinks, referral,
@@ -499,9 +500,9 @@ fn guarded(action: &Action) -> bool {
         Action::Start(Some(param)) => !param.starts_with(login::PREFIX) && param != SUPPORT_START,
         Action::Callback(data) => {
             let head = data.split_once(':').map_or(data.as_str(), |(head, _)| head);
-            !matches!(head, "sup" | "auth")
+            !matches!(head, "sup" | "auth" | PRESS | SKIP)
         }
-        Action::Input(Awaiting::SupportMessage, _)
+        Action::Input(Awaiting::SupportMessage | Awaiting::LeavingWords, _)
         | Action::Text(_)
         | Action::File(_)
         | Action::Support
@@ -790,6 +791,7 @@ async fn input(
         Awaiting::EmailCode => email::code_entered(turn, client, text).await,
         Awaiting::SitePassword => email::password_entered(turn, client, text).await,
         Awaiting::ReceiptEmail => buy::receipt_email_entered(turn, client, text).await,
+        Awaiting::LeavingWords => leaving::entered(turn, client, text).await,
     }
 }
 
@@ -862,6 +864,8 @@ pub(crate) async fn callback(
             None => account::trial(turn, client).await?,
         },
         "ab" => account::trial_confirmed(turn, client, rest).await?,
+        PRESS => leaving::pressed(turn, client, rest).await?,
+        SKIP => leaving::skipped(turn, client, rest).await?,
         "buy" => buy::start(turn, client, rest).await?,
         "t" => match id_arg(rest) {
             Some(id) => buy::tariff(turn, client, TariffId(id)).await?,
@@ -1478,7 +1482,7 @@ pub fn support_link(settings: &CoreSettings) -> Option<&str> {
     settings.support_link().filter(|u| link_button(u))
 }
 
-fn paysupport(ctx: &BotCtx) -> Screen {
+pub fn support_buttons(ctx: &BotCtx) -> Keyboard {
     let content = ctx.services.bot_content_in(lang::current());
     let settings = ctx.services.settings();
     let mut keyboard = Keyboard::new();
@@ -1489,8 +1493,13 @@ fn paysupport(ctx: &BotCtx) -> Screen {
     if settings.support_tickets() || link.is_none() {
         keyboard = keyboard.push(ui::button(&content, "pay.btn.support_bot", &[], "sup"));
     }
+    keyboard
+}
+
+fn paysupport(ctx: &BotCtx) -> Screen {
+    let content = ctx.services.bot_content_in(lang::current());
     Screen::new(ui::text(&content, "pay.paysupport", &[]))
-        .keyboard(keyboard)
+        .keyboard(support_buttons(ctx))
         .section(Section::Support)
         .in_app()
 }

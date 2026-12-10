@@ -36,6 +36,7 @@ pub enum ModuleId {
     Torrents,
     Antishare,
     Blocks,
+    Leaving,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -143,7 +144,7 @@ const fn or_with(mut module: ModuleInfo, also: Permission) -> ModuleInfo {
     module
 }
 
-pub static CATALOG: [ModuleInfo; 29] = [
+pub static CATALOG: [ModuleInfo; 30] = [
     with_menu(
         info(
             ModuleId::Promo,
@@ -430,10 +431,24 @@ pub static CATALOG: [ModuleInfo; 29] = [
         "Клиенты",
         false,
     ),
+    with_menu(
+        info(
+            ModuleId::Leaving,
+            ModuleGroup::Marketing,
+            "Почему уходят",
+            "Бот спрашивает клиентов, которые не продлили подписку, почему они ушли. Ответы — по долям, тарифам и месяцам",
+            "Админка · бот · аналитика",
+            false,
+        ),
+        "Почему уходят",
+        "user-minus",
+        9,
+        Permission::ClientsRead,
+    ),
 ];
 
 impl ModuleId {
-    pub const ALL: [ModuleId; 29] = [
+    pub const ALL: [ModuleId; 30] = [
         ModuleId::Promo,
         ModuleId::Gifts,
         ModuleId::Options,
@@ -463,6 +478,7 @@ impl ModuleId {
         ModuleId::Torrents,
         ModuleId::Antishare,
         ModuleId::Blocks,
+        ModuleId::Leaving,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -496,6 +512,7 @@ impl ModuleId {
             ModuleId::Torrents => "torrents",
             ModuleId::Antishare => "antishare",
             ModuleId::Blocks => "blocks",
+            ModuleId::Leaving => "leaving",
         }
     }
 
@@ -613,7 +630,8 @@ mod tests {
                 "Конкурсы",
                 "Аналитика",
                 "UTM-метки",
-                "Автоматизации"
+                "Автоматизации",
+                "Почему уходят"
             ]
         );
     }

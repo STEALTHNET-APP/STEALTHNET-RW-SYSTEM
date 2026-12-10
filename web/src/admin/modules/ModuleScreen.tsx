@@ -11,6 +11,7 @@ const PromoLinks = lazy(() => import('../promolinks/PromoLinks').then((m) => ({ 
 const Referral = lazy(() => import('../referral/Referral').then((m) => ({ default: m.Referral })));
 const Roulette = lazy(() => import('../roulette/Roulette').then((m) => ({ default: m.Roulette })));
 const Utm = lazy(() => import('../utm/Utm').then((m) => ({ default: m.Utm })));
+const Leaving = lazy(() => import('../leaving/Leaving').then((m) => ({ default: m.Leaving })));
 const Automations = lazy(() => import('../automations/Automations').then((m) => ({ default: m.Automations })));
 
 export function ModuleScreen() {
@@ -36,6 +37,8 @@ export function ModuleScreen() {
       return <Utm />;
     case 'automations':
       return <Automations />;
+    case 'leaving':
+      return <Leaving />;
     default:
       return <Pending title="Модуль" />;
   }

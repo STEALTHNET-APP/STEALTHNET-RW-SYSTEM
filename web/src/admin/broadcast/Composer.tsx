@@ -35,6 +35,12 @@ function fromLink(cond: Conditions): Conditions {
   return cond.status === 'blocked' ? { ...cond, status: null } : cond;
 }
 
+function fromAnswer(params: URLSearchParams): Audience | null {
+  const answer = params.get('leaving');
+  const title = params.get('reason');
+  return answer && title ? { kind: 'leaving', answer, title } : null;
+}
+
 function nextHour(): Date {
   const date = new Date(Date.now() + 3_600_000);
   date.setMinutes(0, 0, 0);
@@ -55,7 +61,7 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
   const phone = usePhone();
   const [params] = useSearchParams();
   const limits = options.limits;
-  const start: Audience = initial?.audience ?? toAudience(fromLink(readParams(params)));
+  const start: Audience = initial?.audience ?? fromAnswer(params) ?? toAudience(fromLink(readParams(params)));
   const [id, setId] = useState<number | null>(initial?.id ?? null);
   const [message, setMessage] = useState<MessageValue>(() => messageFrom(initial));
   const [cond, setCond] = useState<Conditions>(() => conditionsOf(start));
@@ -345,9 +351,13 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
             <div className="row">
               <div className="rc">
                 <span>
-                  <b>{initial?.audience_label}</b>
+                  <b>{legacy.kind === 'leaving' ? `Ответили «${legacy.title}» на «Почему уходят»` : initial?.audience_label}</b>
                 </span>
-                <span className="cap">Условие из прежней версии рассылок, работает как раньше. Чтобы поменять, переведите его в новые условия.</span>
+                <span className="cap">
+                  {legacy.kind === 'leaving'
+                    ? 'Сообщение получат все, кто так ответил боту. Можно выбрать получателей по другим условиям.'
+                    : 'Условие из прежней версии рассылок, работает как раньше. Чтобы поменять, переведите его в новые условия.'}
+                </span>
                 <span>
                   <button type="button" className="b38" onClick={() => setLegacy(null)}>
                     Изменить условия

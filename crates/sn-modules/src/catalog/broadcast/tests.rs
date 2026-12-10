@@ -8,6 +8,7 @@ use axum::http::{Request, StatusCode};
 use sn_domain::access::{AdminPrincipal, AdminRole};
 use sn_domain::client::{IdentityKind, NewIdentity};
 use sn_domain::jobs::JobPayload;
+use sn_domain::module::ModuleId;
 use sn_domain::money::{Currency, Money};
 use sn_domain::video::sample;
 use sn_store::Store;
@@ -171,6 +172,10 @@ impl CoreApi for Core {
         let mut settings = sn_domain::settings::CoreSettings::default();
         settings.maintenance.enabled = self.held.load(Ordering::SeqCst);
         Arc::new(settings)
+    }
+
+    fn module_enabled(&self, module: ModuleId) -> bool {
+        matches!(module, ModuleId::Leaving | ModuleId::Broadcast)
     }
 }
 

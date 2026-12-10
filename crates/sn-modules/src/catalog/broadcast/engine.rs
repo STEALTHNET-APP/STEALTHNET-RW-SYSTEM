@@ -195,7 +195,12 @@ impl BotMessage {
         });
         BotMessage {
             text: Arc::from(message.text),
-            buttons: message.buttons.iter().map(ButtonSpec::out).collect(),
+            buttons: message
+                .buttons
+                .iter()
+                .map(ButtonSpec::out)
+                .chain(message.answers)
+                .collect(),
             image: message.image.map(Arc::new),
             file,
         }

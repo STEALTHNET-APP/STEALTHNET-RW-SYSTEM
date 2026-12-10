@@ -5,6 +5,7 @@ mod clients;
 mod daily;
 mod days;
 mod infra;
+mod leaving;
 mod lists;
 mod marks;
 mod money;

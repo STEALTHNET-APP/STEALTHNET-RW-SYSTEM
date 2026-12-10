@@ -1,5 +1,5 @@
 use super::{Audience, AudienceNames, ButtonSpec, Channel, Cleaned, Lane, MediaKind, Status};
-use crate::sender::{Media, MediaFile};
+use crate::sender::{Media, MediaFile, OutButton};
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 use sn_domain::client::Locale;
@@ -353,7 +353,8 @@ pub async fn delete(db: &mut impl Db, id: i64) -> StoreResult<()> {
 
 pub async fn lock(db: &mut impl Db, id: i64) -> StoreResult<Status> {
     let status: Option<String> = sqlx::query_scalar(
-        "SELECT status FROM broadcasts WHERE id = $1 AND rule_id IS NULL AND contest_message_id IS NULL FOR UPDATE",
+        "SELECT b.status FROM broadcasts b WHERE b.id = $1 AND b.rule_id IS NULL AND b.contest_message_id IS NULL \
+         AND NOT EXISTS (SELECT 1 FROM leaving_batches l WHERE l.broadcast_id = b.id) FOR UPDATE OF b",
     )
     .bind(id)
     .fetch_optional(db.conn())
@@ -448,7 +449,8 @@ async fn images_meta(db: &mut impl Db, ids: &[i64]) -> StoreResult<HashMap<i64, 
 
 pub async fn view(db: &mut impl Db, id: i64) -> StoreResult<Broadcast> {
     let row: Row = sqlx::query_as(&format!(
-        "SELECT {COLUMNS} FROM broadcasts b WHERE b.id = $1 AND b.rule_id IS NULL AND b.contest_message_id IS NULL"
+        "SELECT {COLUMNS} FROM broadcasts b WHERE b.id = $1 AND b.rule_id IS NULL AND b.contest_message_id IS NULL \
+         AND NOT EXISTS (SELECT 1 FROM leaving_batches l WHERE l.broadcast_id = b.id)"
     ))
     .bind(id)
     .fetch_optional(db.conn())
@@ -493,6 +495,7 @@ pub async fn view(db: &mut impl Db, id: i64) -> StoreResult<Broadcast> {
     let queued_behind = if parsed.status == Status::Sending {
         sqlx::query_scalar(
             "SELECT b.id FROM broadcasts b WHERE b.status = 'sending' AND b.rule_id IS NULL AND b.contest_message_id IS NULL \
+             AND NOT EXISTS (SELECT 1 FROM leaving_batches l WHERE l.broadcast_id = b.id) \
              AND (b.started_at, b.id) < ($1, $2) ORDER BY b.started_at, b.id LIMIT 1",
         )
         .bind(row.started_at)
@@ -542,7 +545,8 @@ pub async fn view(db: &mut impl Db, id: i64) -> StoreResult<Broadcast> {
 
 pub async fn list(db: &mut impl Db, page: PageRequest) -> StoreResult<Page<ListItem>> {
     let rows: Vec<Row> = sqlx::query_as(&format!(
-        "SELECT {COLUMNS} FROM broadcasts b WHERE b.rule_id IS NULL AND b.contest_message_id IS NULL AND ($1::bigint IS NULL OR b.id < $1) \
+        "SELECT {COLUMNS} FROM broadcasts b WHERE b.rule_id IS NULL AND b.contest_message_id IS NULL \
+         AND NOT EXISTS (SELECT 1 FROM leaving_batches l WHERE l.broadcast_id = b.id) AND ($1::bigint IS NULL OR b.id < $1) \
          AND NOT (b.status = 'draft' AND {TEMPLATE_NAME} IS NOT NULL) \
          ORDER BY b.id DESC LIMIT $2"
     ))
@@ -623,6 +627,10 @@ fn condition(audience: &Audience) -> String {
             "EXISTS (SELECT 1 FROM subscriptions h WHERE h.client_id = c.id AND h.ended_at IS NULL \
              AND h.remna_missing_at IS NULL AND {} = 'active' AND h.tariff_id = $3)",
             status_of("h")
+        ),
+        Audience::Leaving { answer, .. } => format!(
+            "EXISTS (SELECT 1 FROM leaving_asks l WHERE l.client_id = c.id AND l.answer = '{}')",
+            crate::catalog::leaving::key(answer)
         ),
         Audience::Filter(_) => "FALSE".into(),
     }
@@ -1350,9 +1358,10 @@ pub async fn next_sending(
 ) -> StoreResult<Option<i64>> {
     let promo = crate::catalog::prize::promo_enabled(db).await?;
     let currency = crate::catalog::installation_currency(db).await?;
-    Ok(sqlx::query_scalar(
-        "SELECT b.id FROM broadcasts b WHERE b.status = 'sending' \
-         AND (NOT $2 OR (b.rule_id IS NULL AND b.contest_message_id IS NULL)) \
+    Ok(sqlx::query_scalar(&format!(
+        "SELECT b.id FROM broadcasts b LEFT JOIN leaving_batches l ON l.broadcast_id = b.id \
+         WHERE b.status = 'sending' AND (l.broadcast_id IS NULL OR {open}) \
+         AND (NOT $2 OR (b.rule_id IS NULL AND b.contest_message_id IS NULL AND l.broadcast_id IS NULL)) \
          AND ($3 OR b.rule_id IS NULL \
              OR NOT EXISTS (SELECT 1 FROM auto_broadcast_codes k WHERE k.broadcast_id = b.id)) \
          AND NOT EXISTS (SELECT 1 FROM auto_broadcast_promos p WHERE p.rule_id = b.rule_id AND p.currency <> $4) \
@@ -1360,7 +1369,8 @@ pub async fn next_sending(
              SELECT 1 FROM broadcast_recipients r WHERE r.broadcast_id = b.id AND r.channel = $1 \
              AND r.state IN ('pending', 'sending')) \
          ORDER BY b.started_at, b.id LIMIT 1",
-    )
+        open = crate::catalog::leaving::OPEN
+    ))
     .bind(lane.as_str())
     .bind(manual_only)
     .bind(promo)
@@ -1371,7 +1381,8 @@ pub async fn next_sending(
 
 pub async fn automatic(db: &mut impl Db, id: i64) -> StoreResult<bool> {
     Ok(sqlx::query_scalar(
-        "SELECT rule_id IS NOT NULL OR contest_message_id IS NOT NULL FROM broadcasts WHERE id = $1",
+        "SELECT b.rule_id IS NOT NULL OR b.contest_message_id IS NOT NULL \
+         OR EXISTS (SELECT 1 FROM leaving_batches l WHERE l.broadcast_id = b.id) FROM broadcasts b WHERE b.id = $1",
     )
     .bind(id)
     .fetch_optional(db.conn())
@@ -1384,6 +1395,7 @@ pub struct Message {
     pub text: String,
     pub buttons: Vec<ButtonSpec>,
     pub image: Option<ImageData>,
+    pub answers: Vec<OutButton>,
 }
 
 pub async fn message(db: &mut impl Db, id: i64, bytes: bool) -> StoreResult<Message> {
@@ -1404,6 +1416,7 @@ pub async fn message(db: &mut impl Db, id: i64, bytes: bool) -> StoreResult<Mess
         text,
         buttons,
         image,
+        answers: crate::catalog::leaving::buttons(db, id).await?,
     })
 }
 
@@ -1435,7 +1448,7 @@ pub async fn client_locale(db: &mut impl Db, client: ClientId) -> StoreResult<Lo
 }
 
 pub async fn claim(db: &mut impl Db, id: i64, lane: Lane, limit: i64) -> StoreResult<Vec<Claimed>> {
-    let rows: Vec<ClaimRow> = sqlx::query_as(
+    let rows: Vec<ClaimRow> = sqlx::query_as(&format!(
         "WITH pick AS MATERIALIZED ( \
              SELECT q.client_id FROM broadcast_recipients q \
              WHERE q.broadcast_id = $1 AND q.channel = $3 AND q.state = 'pending' \
@@ -1443,12 +1456,14 @@ pub async fn claim(db: &mut impl Db, id: i64, lane: Lane, limit: i64) -> StoreRe
              ORDER BY q.client_id LIMIT $2 FOR UPDATE SKIP LOCKED) \
          UPDATE broadcast_recipients r SET state = 'sending', attempts = r.attempts + 1, claimed_at = now() \
          FROM pick WHERE r.broadcast_id = $1 AND r.channel = $3 AND r.client_id = pick.client_id \
-           AND EXISTS (SELECT 1 FROM broadcasts b WHERE b.id = $1 AND b.status = 'sending') \
+           AND EXISTS (SELECT 1 FROM broadcasts b LEFT JOIN leaving_batches l ON l.broadcast_id = b.id \
+                 WHERE b.id = $1 AND b.status = 'sending' AND (l.broadcast_id IS NULL OR {open})) \
          RETURNING r.client_id, r.chat_id, r.email, r.unsubscribe, r.attempts, \
            CASE WHEN EXISTS (SELECT 1 FROM clients c WHERE c.id = r.client_id AND c.locale = 'en') \
                  AND EXISTS (SELECT 1 FROM settings s WHERE s.key = 'core.languages' AND s.value->>'english' = 'true') \
                 THEN 'en' ELSE 'ru' END",
-    )
+        open = crate::catalog::leaving::OPEN
+    ))
     .bind(id)
     .bind(limit)
     .bind(lane.as_str())

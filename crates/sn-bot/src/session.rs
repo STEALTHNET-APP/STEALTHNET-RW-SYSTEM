@@ -22,6 +22,7 @@ pub enum Awaiting {
     EmailCode,
     SitePassword,
     ReceiptEmail,
+    LeavingWords,
 }
 
 impl Awaiting {
@@ -90,6 +91,8 @@ pub struct Session {
     pub receipt_resume: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receipt_back: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaving: Option<i64>,
 }
 
 impl Session {

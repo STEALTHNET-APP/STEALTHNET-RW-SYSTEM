@@ -7,6 +7,7 @@ pub mod economy;
 pub mod facts;
 pub mod infra;
 pub mod labels;
+pub mod leaving;
 pub mod lists;
 pub mod marks;
 pub mod metric;

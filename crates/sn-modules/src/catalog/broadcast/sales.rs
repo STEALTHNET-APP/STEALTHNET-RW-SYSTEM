@@ -97,7 +97,9 @@ pub struct Span {
 async fn waiting(db: &mut impl Db, since: DateTime<Utc>) -> StoreResult<Vec<i64>> {
     Ok(sqlx::query_scalar(
         "SELECT b.id FROM broadcasts b LEFT JOIN broadcast_sales s ON s.broadcast_id = b.id \
-         WHERE b.contest_message_id IS NULL AND b.status IN ('sending', 'done', 'canceled') \
+         WHERE b.contest_message_id IS NULL \
+           AND NOT EXISTS (SELECT 1 FROM leaving_batches l WHERE l.broadcast_id = b.id) \
+           AND b.status IN ('sending', 'done', 'canceled') \
            AND (s.broadcast_id IS NULL OR (NOT s.settled AND s.counted_at < $1)) \
          ORDER BY b.id DESC LIMIT $2",
     )

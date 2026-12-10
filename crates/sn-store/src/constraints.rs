@@ -103,6 +103,9 @@ pub const UNIQUE_FIELDS: &[(&str, Option<&str>)] = &[
     ("ip_blocks_live_key", None),
     ("device_bans_hwid_key", None),
     ("device_hits_key", None),
+    ("leaving_batches_key", None),
+    ("leaving_asks_subscription_key", None),
+    ("leaving_asks_broadcast_key", None),
     ("antishare_measures_open_key", None),
     ("payment_outages_open_idx", None),
 ];

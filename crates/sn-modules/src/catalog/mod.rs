@@ -10,6 +10,7 @@ pub mod broadcast;
 pub mod contests;
 pub mod domains;
 pub mod gifts;
+pub mod leaving;
 pub mod limits;
 pub mod mail;
 pub mod oauth;
@@ -71,6 +72,7 @@ pub fn all() -> Vec<Arc<dyn Module>> {
         Arc::new(torrents::TorrentsModule),
         Arc::new(antishare::AntishareModule::default()),
         Arc::new(blocks::BlocksModule),
+        Arc::new(leaving::LeavingModule),
     ]
 }
 
@@ -168,7 +170,8 @@ mod tests {
                 ModuleId::Servers,
                 ModuleId::Torrents,
                 ModuleId::Antishare,
-                ModuleId::Blocks
+                ModuleId::Blocks,
+                ModuleId::Leaving
             ]
         );
         let registry = ModuleRegistry::new(modules).unwrap();

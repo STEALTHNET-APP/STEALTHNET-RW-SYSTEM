@@ -53,6 +53,7 @@ export type Audience =
   | { kind: 'trial' }
   | { kind: 'no_subscription' }
   | { kind: 'tariff'; tariff_id: number }
+  | { kind: 'leaving'; answer: string; title: string }
   | FilterAudience;
 
 export type AudienceKind = Audience['kind'];
