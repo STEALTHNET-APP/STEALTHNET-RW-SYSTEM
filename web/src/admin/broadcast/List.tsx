@@ -6,6 +6,8 @@ import { Icon } from '../../lib/icons';
 import { usePhone } from '../../lib/media';
 import { PhoneHeader } from '../phone';
 import { BASE, channelLabel, failText, outcome, percent, ROOT, statusLine, type ListItem, type Options } from './model';
+import { Buyers, RowSales, useOnceSales, type BuyersOf } from './SalesView';
+import { onceLine } from './sales';
 import { BroadcastTabs } from './Tabs';
 import '../home/phone.css';
 
@@ -86,7 +88,9 @@ export function useList() {
     }
   };
 
-  return { items, next, options, error, more, loadMore };
+  const sales = useOnceSales((items ?? []).filter((item) => item.status !== 'scheduled' && item.progress.sent > 0).map((item) => item.id));
+
+  return { items, next, options, error, more, loadMore, sales };
 }
 
 export function BotWarning({ options }: { options: Options | null }) {
@@ -108,7 +112,9 @@ export function List() {
 
 type Data = ReturnType<typeof useList>;
 
-function ListDesktop({ items, next, options, error, more, loadMore }: Data) {
+function ListDesktop({ items, next, options, error, more, loadMore, sales }: Data) {
+  const [opened, setOpened] = useState<BuyersOf>(null);
+  const columns = [...sales.items.values()].some((found) => found.reached > 0);
   return (
     <>
       <div className="bc-top">
@@ -136,10 +142,11 @@ function ListDesktop({ items, next, options, error, more, loadMore }: Data) {
         ) : null}
         {items?.map((item) => {
           const status = statusLine(item);
-          return (
-            <Link key={item.id} to={`${ROOT}/${item.id}`} className="bc-row hov">
+          const title = item.preview || `Рассылка №${item.id}`;
+          const row = (
+            <Link to={`${ROOT}/${item.id}`} className="bc-row hov">
               <span className="bc-main">
-                <span className="bc-line">{item.preview || `Рассылка №${item.id}`}</span>
+                <span className="bc-line">{title}</span>
                 <span className="bc-meta">{meta(item)}</span>
               </span>
               <span className="bc-state">
@@ -157,6 +164,12 @@ function ListDesktop({ items, next, options, error, more, loadMore }: Data) {
               </span>
             </Link>
           );
+          return (
+            <div key={item.id} className="bc-rule bc-once">
+              {row}
+              {columns ? <RowSales sales={sales.items.get(item.id)} currency={sales.currency} title={title} onOpen={setOpened} /> : null}
+            </div>
+          );
         })}
         {next !== null ? (
           <div className="bc-pad">
@@ -166,11 +179,12 @@ function ListDesktop({ items, next, options, error, more, loadMore }: Data) {
           </div>
         ) : null}
       </section>
+      <Buyers of={opened} currency={sales.currency} onClose={() => setOpened(null)} />
     </>
   );
 }
 
-function ListPhone({ items, next, options, error, more, loadMore }: Data) {
+function ListPhone({ items, next, options, error, more, loadMore, sales }: Data) {
   return (
     <div className="hp bc-phone">
       <PhoneHeader title="Рассылки">
@@ -203,6 +217,7 @@ function ListPhone({ items, next, options, error, more, loadMore }: Data) {
           <div className="hp-card hp-list">
             {items.map((item) => {
               const status = statusLine(item);
+              const sold = sales.items.get(item.id);
               return (
                 <Link key={item.id} to={`${ROOT}/${item.id}`} className="hp-todo bc-prow">
                   <span className="hp-text">
@@ -215,6 +230,7 @@ function ListPhone({ items, next, options, error, more, loadMore }: Data) {
                         {item.audience_label} · {channelLabel(item.channel)}
                       </span>
                     )}
+                    {sold && sold.reached > 0 ? <span className="hp-note">{onceLine(sold, sales.currency)}</span> : null}
                   </span>
                   <Icon name="chevron-right" size={18} />
                 </Link>

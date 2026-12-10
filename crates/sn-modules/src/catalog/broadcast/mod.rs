@@ -16,6 +16,9 @@ mod letter;
 mod page;
 mod presets;
 mod routes;
+pub mod sales;
+#[cfg(test)]
+mod sales_tests;
 mod store;
 #[cfg(test)]
 mod template_tests;
@@ -1840,6 +1843,10 @@ impl Module for BroadcastModule {
                 name: AUTO_TASK,
                 every: Duration::from_secs(AUTO_EVERY_SECS),
             },
+            ScheduledTask {
+                name: sales::SALES_TASK,
+                every: Duration::from_secs(sales::SALES_EVERY_SECS),
+            },
         ]
     }
 
@@ -1867,6 +1874,7 @@ impl Module for BroadcastModule {
                 };
                 auto::check(ctx, now).await.map(|_| ())
             }
+            sales::SALES_TASK => sales::refresh(&ctx.store).await.map(|_| ()),
             other => Err(ModuleError::Invalid(format!("у модуля нет задачи {other}"))),
         }
     }

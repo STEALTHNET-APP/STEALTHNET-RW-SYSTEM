@@ -7,6 +7,8 @@ import { usePhone } from '../../lib/media';
 import { PhoneHeader } from '../phone';
 import { Switch } from '../ui';
 import { BotWarning } from './List';
+import { useRuleSales, type SalesMap } from './SalesView';
+import { ruleLine, type RuleSales } from './sales';
 import { BroadcastTabs } from './Tabs';
 import { AUTO_ROOT, BASE, at, channelLabel, clients, count, failText, type AutoReach, type Options, type RuleItem } from './model';
 import { discountText, subjectSample } from './promo';
@@ -57,6 +59,15 @@ function details(item: RuleItem): string {
     parts.push(`последнее ${at(item.stats.last_sent_at)}`);
   }
   return parts.join(' · ');
+}
+
+function soldLine(sales: SalesMap<RuleSales>, id: number): string | null {
+  const found = sales.items.get(id);
+  if (!found || found.total.reached === 0) {
+    return null;
+  }
+  const text = ruleLine(found, sales.currency);
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
 function useRules() {
@@ -132,7 +143,9 @@ function useRules() {
     }
   };
 
-  return { items, options, error, busy, toggle, presetsOff, presetsWaiting, enablePresets };
+  const sales = useRuleSales();
+
+  return { items, options, error, busy, toggle, sales, presetsOff, presetsWaiting, enablePresets };
 }
 
 type Data = ReturnType<typeof useRules>;
@@ -227,7 +240,7 @@ function Presets({ presetsOff, presetsWaiting, enablePresets, busy }: Data) {
 const EMPTY = 'Правил пока нет. Например: напомнить о продлении за 3 дня до конца подписки или написать тем, кто попробовал пробный период и ничего не купил.';
 
 function AutoDesktop(data: Data) {
-  const { items, options, error, busy, toggle } = data;
+  const { items, options, error, busy, toggle, sales } = data;
   return (
     <>
       <div className="bc-top">
@@ -258,6 +271,7 @@ function AutoDesktop(data: Data) {
         {items?.map((item) => {
           const line = state(item);
           const more = details(item);
+          const sold = soldLine(sales, item.id);
           return (
             <div key={item.id} className="bc-rule">
               <Link to={`${AUTO_ROOT}/${item.id}`} className="bc-row hov">
@@ -269,6 +283,7 @@ function AutoDesktop(data: Data) {
                 <span className="bc-state">
                   <span className={`bc-status ${line.tone}`}>{line.text}</span>
                   {more ? <span className="bc-meta">{more}</span> : null}
+                  {sold ? <span className="bc-meta num">{sold}</span> : null}
                   {item.notice ? <span className="bc-meta warn">{item.notice}</span> : null}
                 </span>
               </Link>
@@ -287,7 +302,7 @@ function AutoDesktop(data: Data) {
 }
 
 function AutoPhone(data: Data) {
-  const { items, options, error, busy, toggle } = data;
+  const { items, options, error, busy, toggle, sales } = data;
   return (
     <div className="hp bc-phone">
       <PhoneHeader title="Рассылки">
@@ -322,12 +337,14 @@ function AutoPhone(data: Data) {
           <div className="hp-card hp-list">
             {items.map((item) => {
               const line = state(item);
+              const sold = soldLine(sales, item.id);
               return (
                 <div key={item.id} className="hp-todo bc-prule">
                   <Link to={`${AUTO_ROOT}/${item.id}`} className="hp-text bc-prow">
                     <span className="hp-title">{item.title}</span>
                     <span className="hp-note muted">{meta(item)}</span>
                     <span className={`hp-note ${line.tone === 'muted' ? 'muted' : ''}`}>{line.text}</span>
+                    {sold ? <span className="hp-note bc-full">{sold}</span> : null}
                     {item.notice ? <span className="hp-note warn">{item.notice}</span> : null}
                   </Link>
                   <Switch

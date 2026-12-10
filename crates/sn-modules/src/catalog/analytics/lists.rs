@@ -4,6 +4,7 @@ use super::labels;
 use super::query::{Filters, SourceFilter, Sql, bound_after, midnight, rows};
 use super::spans::GRACE_DAYS;
 use super::{TabQuery, ads, offset, referrals};
+use crate::catalog::broadcast::sales::KEPT;
 use crate::catalog::web::WebError;
 use crate::context::ModuleContext;
 use chrono::{DateTime, Duration, FixedOffset, NaiveDate, Utc};
@@ -12,6 +13,8 @@ use sn_domain::access::{AdminPrincipal, Permission};
 use sn_store::Db;
 
 const PAGE: i64 = 50;
+
+pub const BUYERS_SET: &str = "broadcast_buyers";
 
 #[derive(Debug, Default, Clone, Deserialize)]
 pub struct ListQuery {
@@ -560,6 +563,26 @@ fn client_set(
                    (j.m1 - j.m0)::bigint AS amount FROM j WHERE {class}"
             )
         }
+        BUYERS_SET => {
+            let id = sql.int(
+                value
+                    .parse::<i64>()
+                    .map_err(|_| bad("Такого разреза нет"))?,
+            );
+            let whose = match dim {
+                "once" => format!("b.id = {id} AND b.rule_id IS NULL"),
+                "rule" => format!("b.rule_id = {id}"),
+                _ => return Err(bad("Такого разреза нет")),
+            };
+            format!(
+                "SELECT q.client_id, max(p.paid_at) AS at, 'Оплата после рассылки' AS what, \
+                   NULLIF(sum(p.amount_minor - p.refunded_minor) FILTER (WHERE p.currency = \
+                     (SELECT a.currency FROM analytics_state a WHERE a.id)), 0)::bigint AS amount \
+                 FROM broadcast_purchases q JOIN broadcasts b ON b.id = q.broadcast_id \
+                 JOIN broadcast_sales sl ON sl.broadcast_id = b.id JOIN payments p ON p.id = q.payment_id \
+                 WHERE {whose} AND sl.first_at >= {s} AND sl.first_at < {e} AND {KEPT} GROUP BY q.client_id"
+            )
+        }
         _ => return Err(bad("Такого списка нет")),
     })
 }
@@ -586,8 +609,9 @@ async fn clients(
     let mut conn = ctx.store.conn().await?;
     let found: Vec<ClientRow> = rows(&mut conn, &sql, &text).await?;
     let total = found.first().map_or(0, |r| r.5);
-    let money =
-        q.set.starts_with("mrr_") || q.set.ends_with("balance") || q.set == referrals::INVITED_SET;
+    let money = q.set.starts_with("mrr_")
+        || q.set.ends_with("balance")
+        || matches!(q.set.as_str(), referrals::INVITED_SET | BUYERS_SET);
     Ok(ListPage {
         kind: "clients",
         total,
@@ -697,7 +721,7 @@ async fn devices(
 pub fn needs_clients(set: &str) -> bool {
     matches!(
         set,
-        DEVICES_SET | ads::SUSPICIOUS_SET | referrals::INVITED_SET
+        DEVICES_SET | BUYERS_SET | ads::SUSPICIOUS_SET | referrals::INVITED_SET
     )
 }
 

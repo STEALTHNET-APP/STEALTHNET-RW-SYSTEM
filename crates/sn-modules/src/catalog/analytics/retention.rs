@@ -1,3 +1,4 @@
+use super::broadcasts;
 use super::labels;
 use super::metric::{
     Bar, CohortRow, Column, Detail, Group, ListRef, Metric, Row, Unit, num, share,
@@ -553,7 +554,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
     )
     .note(format!("на {}", labels::money_short(exp.sum30, c.currency)))
     .detail(exp_table(exp.auto30, exp.manual30, "expiring30"));
-    Ok(vec![
+    let mut groups = vec![
         Group::new(None, vec![cohorts_metric]),
         Group::new(
             Some("Удержание"),
@@ -570,5 +571,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
             Some("Уход и возврат"),
             vec![churn_metric, back_metric, exp7, exp30],
         ),
-    ])
+    ];
+    groups.extend(broadcasts::build(c).await?);
+    Ok(groups)
 }

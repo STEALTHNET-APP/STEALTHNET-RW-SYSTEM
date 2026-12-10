@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { api } from '../../lib/api';
 import { useSession } from '../session';
 import { ChannelPreview } from './Preview';
+import { OnceSalesSection } from './SalesView';
 import { SavedTemplate, TemplateAsk } from './Template';
 import { suggestName } from './templateName';
 import {
@@ -241,6 +242,8 @@ export function Report({ broadcast, options, onChange, onCopy }: Props) {
             </div>
           )}
         </section>
+
+        {b.status !== 'scheduled' && p.sent > 0 ? <OnceSalesSection id={b.id} refreshKey={b.status} /> : null}
 
         {b.problems.length ? (
           <section className="sec" aria-labelledby="bc-why-h">

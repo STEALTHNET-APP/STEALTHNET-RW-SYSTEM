@@ -1,5 +1,6 @@
 use super::auto_promo::Words;
 use super::page::{Form, page};
+use super::sales::{self, Buyers, OnceSales, RuleSales, Source};
 use super::{
     Audience, AutoReach, Broadcast, BroadcastError, ButtonSpec, Channel, Draft, EarlierQuery,
     EarlierReach, IMAGE_MAX_BYTES, ImageMeta, ListItem, MailView, MediaKind, MediaPart, Options,
@@ -15,12 +16,13 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use sn_domain::access::Permission;
 use sn_domain::client::Locale;
 use sn_domain::ids::ClientId;
 use sn_domain::lang;
+use sn_domain::money::Currency;
 use sn_domain::paging::{Page, PageRequest};
 use sn_store::ClientConditions;
 use uuid::Uuid;
@@ -78,6 +80,9 @@ pub fn admin(ctx: ModuleContext) -> Router {
             "/auto/{id}/catch-up",
             post(auto_catch_up).delete(auto_catch_up_stop),
         )
+        .route("/sales", get(sales_once))
+        .route("/sales/auto", get(sales_auto))
+        .route("/sales/buyers", get(sales_buyers))
         .with_state(ctx)
 }
 
@@ -683,6 +688,108 @@ async fn image(
         HeaderValue::from_static("default-src 'none'; sandbox"),
     );
     Ok(response)
+}
+
+const SALES_IDS_MAX: usize = 200;
+
+#[derive(Debug, Deserialize)]
+struct SalesQuery {
+    #[serde(default)]
+    ids: String,
+}
+
+#[derive(Debug, Serialize)]
+struct SalesList<T> {
+    currency: Currency,
+    money: bool,
+    items: Vec<T>,
+}
+
+async fn sales_once(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Query(query): Query<SalesQuery>,
+) -> Result<Json<SalesList<OnceSales>>, WebError> {
+    admin.require(Permission::Broadcast)?;
+    let ids: Vec<i64> = query
+        .ids
+        .split(',')
+        .filter_map(|id| id.trim().parse().ok())
+        .take(SALES_IDS_MAX)
+        .collect();
+    let (currency, mut items) = sales::of_once(&ctx, &ids).await?;
+    let money = admin.sees_money();
+    if !money {
+        for item in &mut items {
+            item.sales = item.sales.without_money();
+        }
+    }
+    Ok(Json(SalesList {
+        currency,
+        money,
+        items,
+    }))
+}
+
+async fn sales_auto(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+) -> Result<Json<SalesList<RuleSales>>, WebError> {
+    admin.require(Permission::Broadcast)?;
+    let (currency, mut items) = sales::of_rules(&ctx).await?;
+    let money = admin.sees_money();
+    if !money {
+        for item in &mut items {
+            item.total = item.total.without_money();
+            item.recent = item.recent.without_money();
+        }
+    }
+    Ok(Json(SalesList {
+        currency,
+        money,
+        items,
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+struct BuyersQuery {
+    #[serde(default)]
+    broadcast: Option<i64>,
+    #[serde(default)]
+    rule: Option<i64>,
+    #[serde(default)]
+    days: Option<i64>,
+    #[serde(default)]
+    page: Option<i64>,
+}
+
+async fn sales_buyers(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Query(query): Query<BuyersQuery>,
+) -> Result<Json<Buyers>, WebError> {
+    admin.require(Permission::Broadcast)?;
+    admin.require(Permission::ClientsRead)?;
+    let source = match (query.broadcast, query.rule) {
+        (Some(id), None) => Source::Once(id),
+        (None, Some(id)) => Source::Rule(id),
+        _ => {
+            return Err(WebError::rejected(
+                "broadcast.invalid",
+                "Укажите рассылку или правило".to_string(),
+            ));
+        }
+    };
+    let page = query.page.unwrap_or(0).clamp(0, 10_000);
+    let mut conn = ctx.store.conn().await?;
+    let mut found = sales::buyers(&mut conn, source, query.days, page).await?;
+    if !admin.sees_money() {
+        for buyer in &mut found.items {
+            buyer.amount = None;
+            buyer.stars = None;
+        }
+    }
+    Ok(Json(found))
 }
 
 pub fn public(ctx: ModuleContext) -> Router {

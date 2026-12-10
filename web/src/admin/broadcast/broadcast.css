@@ -1223,3 +1223,142 @@ video.bt-clip {
     grid-template-columns: minmax(0, 1fr) 44px;
   }
 }
+
+.bc-once {
+  align-items: stretch;
+  padding-right: 8px;
+}
+
+.bc-sold {
+  flex: 0 0 132px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 2px;
+  margin: 6px 0;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: right;
+}
+
+button.bc-sold {
+  cursor: pointer;
+}
+
+.bc-sold-n {
+  font-weight: 600;
+}
+
+.bc-buyers {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.bc-of {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.bc-sales {
+  overflow-x: auto;
+  padding: 0 20px 10px;
+}
+
+.bc-sales table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.bc-sales th,
+.bc-sales td {
+  padding: 8px 0 8px 20px;
+  text-align: right;
+}
+
+.bc-sales thead th {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+  vertical-align: bottom;
+}
+
+.bc-sales tbody th {
+  padding-left: 0;
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.bc-sales tbody td {
+  font-weight: 600;
+}
+
+.bc-sales tbody tr {
+  border-top: 1px solid var(--line);
+}
+
+.bc-prule .hp-note.bc-full {
+  white-space: normal;
+}
+
+@media (max-width: 640px) {
+  .bc-sales table,
+  .bc-sales tbody,
+  .bc-sales tbody th,
+  .bc-sales tbody td {
+    display: block;
+    padding: 0;
+  }
+
+  .bc-sales thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .bc-sales tbody tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px 16px;
+    padding: 14px 0;
+  }
+
+  .bc-sales tbody tr:first-child {
+    border-top: 0;
+  }
+
+  .bc-sales tbody th {
+    grid-column: 1 / -1;
+  }
+
+  .bc-sales tbody td {
+    text-align: left;
+  }
+
+  .bc-sales tbody td::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 14px;
+    font-weight: 400;
+    color: var(--muted);
+  }
+
+  .bc-buyers {
+    min-width: 44px;
+    min-height: 44px;
+    margin: -10px 0;
+    text-align: left;
+  }
+}

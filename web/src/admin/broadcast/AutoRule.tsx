@@ -21,6 +21,7 @@ import {
   type Note,
 } from './Message';
 import { ChannelPreview } from './Preview';
+import { RuleSalesSection } from './SalesView';
 import { CatchUpChoice, CatchUpState } from './CatchUp';
 import { pace } from './pace';
 import {
@@ -838,6 +839,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
     <div className="bc-grid">
       <div className="bc-col">
         {rule ? <Work rule={rule} stopping={busy === 'stop'} onStop={() => void stopPast()} /> : null}
+        {rule && rule.stats.progress.sent > 0 ? <RuleSalesSection id={rule.id} /> : null}
         <section className="sec" aria-labelledby="ar-when-h">
           <div className="sec-head">
             <h2 id="ar-when-h" className="section-title">
