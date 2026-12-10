@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_LEN: usize = 64;
 pub const SEPARATOR: &str = "__";
+const OLD_CAMPAIGN: &str = "_c_";
 
 fn valid_value(value: &str) -> bool {
     !value.is_empty()
@@ -24,6 +25,14 @@ pub fn segment<'a>(raw: &'a str, prefix: &str) -> Option<&'a str> {
         .find(|value| valid_value(value))
 }
 
+fn old_campaign(raw: &str) -> Option<&str> {
+    segments(raw).find_map(|s| {
+        s.strip_prefix("c_")
+            .or_else(|| s.strip_prefix("C_"))
+            .or_else(|| Some(s.strip_prefix("ref_")?.split_once(OLD_CAMPAIGN)?.1))
+    })
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Utm {
     pub source: Option<String>,
@@ -43,7 +52,23 @@ impl Utm {
             content: pick("n_"),
             term: pick("t_"),
         };
-        (!utm.is_empty()).then_some(utm)
+        if utm.is_empty() {
+            return Utm::parse_old(raw);
+        }
+        Some(utm)
+    }
+
+    fn parse_old(raw: &str) -> Option<Utm> {
+        let parts: Vec<&str> = old_campaign(raw)?
+            .split('_')
+            .filter(|part| !part.is_empty())
+            .collect();
+        let (source, rest) = parts.split_first()?;
+        let (campaign, medium) = match rest.split_last() {
+            Some((campaign, medium)) => (Some(*campaign), medium.join("_")),
+            None => (None, String::new()),
+        };
+        Utm::from_parts(Some(source), Some(&medium), campaign, None, None)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -132,7 +157,9 @@ pub fn masked(raw: &str) -> String {
 }
 
 pub fn referral_code(raw: &str) -> Option<String> {
-    segment(raw, "ref_").and_then(crate::catalog::referral::clean_code)
+    let code = segment(raw, "ref_")?;
+    let code = code.split_once(OLD_CAMPAIGN).map_or(code, |(code, _)| code);
+    crate::catalog::referral::clean_code(code)
 }
 
 #[cfg(test)]
@@ -166,6 +193,50 @@ mod tests {
         assert_eq!(referral_code("ref_A-B"), None);
         assert_eq!(referral_code("ref_ABC"), None);
         assert_eq!(referral_code(&format!("ref_{}", "A".repeat(33))), None);
+    }
+
+    #[test]
+    fn рекламные_ссылки_старой_панели_дают_метки() {
+        let tags = |source: &str, medium: Option<&str>, campaign: Option<&str>| {
+            Utm::from_parts(Some(source), medium, campaign, None, None)
+        };
+        for (raw, expected) in [
+            ("c_vk", tags("vk", None, None)),
+            ("c_vk_spring", tags("vk", None, Some("spring"))),
+            ("C_vk_winter", tags("vk", None, Some("winter"))),
+            ("c_vk_winter-sale", tags("vk", None, Some("winter-sale"))),
+            (
+                "c_vk_cpc_feed_winter",
+                tags("vk", Some("cpc_feed"), Some("winter")),
+            ),
+            (
+                "ref_REF-1A2B3C_c_vk_winter",
+                tags("vk", None, Some("winter")),
+            ),
+            ("c_vk_winter__s_tiktok", tags("tiktok", None, None)),
+            ("c_", None),
+            ("c", None),
+            ("cvk_winter", None),
+            ("ref_REF-1A2B3C", None),
+            ("auth_0123456789abcdef", None),
+            ("gift_c_vk_winter", None),
+        ] {
+            assert_eq!(Utm::parse(raw), expected, "{raw}");
+        }
+    }
+
+    #[test]
+    fn приглашение_старой_панели_находит_код_без_дефиса() {
+        for raw in [
+            "ref_REF-1A2B3C",
+            "ref_ref-1a2b3c",
+            "ref_REF_1A2B3C",
+            "ref_REF-1A2B3C__s_vk",
+            "ref_REF-1A2B3C_c_vk_winter",
+        ] {
+            assert_eq!(referral_code(raw).as_deref(), Some("REF1A2B3C"), "{raw}");
+        }
+        assert_eq!(referral_code("ref_A-B_c_vk_winter"), None);
     }
 
     #[test]

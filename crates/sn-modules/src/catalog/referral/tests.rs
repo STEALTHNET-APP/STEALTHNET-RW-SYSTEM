@@ -284,6 +284,48 @@ async fn приглашение_по_ссылке_и_три_уровня_нач�
     db.cleanup().await;
 }
 
+#[tokio::test]
+async fn ссылка_приглашения_из_старой_панели_находит_пригласившего() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    let referrer = client(&db.store).await;
+    {
+        let mut conn = db.store.conn().await.unwrap();
+        store::insert_code(&mut conn, referrer, "REF1A2B3C")
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    for (param, expected) in [
+        ("ref_REF-1A2B3C", Some(referrer)),
+        ("ref_REF-1A2B3C_c_vk_winter", Some(referrer)),
+        ("ref_REF-1A2B3D", None),
+    ] {
+        let invited = client(&db.store).await;
+        ReferralModule
+            .on_event(
+                &ctx,
+                &DomainEvent::ClientRegistered {
+                    client_id: invited,
+                    source: sn_domain::client::RegistrationSource::Bot,
+                    start_param: Some(param.into()),
+                },
+            )
+            .await
+            .unwrap();
+        let mut conn = db.store.conn().await.unwrap();
+        assert_eq!(
+            store::referrer_of(&mut conn, invited).await.unwrap(),
+            expected,
+            "{param}"
+        );
+    }
+    db.cleanup().await;
+}
+
 async fn antibot_on(store: &Store, mode: &str) {
     let mut conn = store.conn().await.unwrap();
     sqlx::query(

@@ -147,7 +147,9 @@ test('код приглашения достаётся из параметра �
   assert.equal(referralCode(`ref_${'P'.repeat(32)}`), 'P'.repeat(32));
   assert.equal(referralCode(`ref_${'P'.repeat(33)}`), null);
   assert.equal(referralCode('ref_ABC'), null);
-  assert.equal(referralCode('ref_bad-code'), null);
+  assert.equal(referralCode('ref_REF-1A2B3C'), 'REF1A2B3C');
+  assert.equal(referralCode('ref_REF-1A2B3C_c_vk_winter'), 'REF1A2B3C');
+  assert.equal(referralCode('ref_bad.code'), null);
   assert.equal(referralCode('s_tiktok'), null);
   assert.equal(referralCode(null), null);
 });

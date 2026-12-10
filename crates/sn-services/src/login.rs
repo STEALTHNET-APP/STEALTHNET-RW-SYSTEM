@@ -1445,7 +1445,8 @@ mod tests {
         assert_eq!(referral_code(&longest), Some(longest.clone()));
         assert_eq!(referral_code(&"P".repeat(33)), None);
         assert_eq!(referral_code("ABC"), None);
-        assert_eq!(referral_code("AB-CD"), None);
+        assert_eq!(referral_code("AB-C"), None);
+        assert_eq!(referral_code("REF-1A2B3C").as_deref(), Some("REF1A2B3C"));
         assert_eq!(referral_code("ЛЕТО2026"), None);
     }
 

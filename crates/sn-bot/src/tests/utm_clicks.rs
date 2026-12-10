@@ -109,3 +109,24 @@ async fn переход_через_экран_согласия_считаетс�
     assert_eq!(clicks(&services).await, vec![click("vk", "osen", 2)]);
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn рекламная_ссылка_старой_панели_даёт_метку_и_переход() {
+    let Some((db, services, _server, ctx)) = setup().await else {
+        return;
+    };
+    handle_update(&ctx, text_update(1, 630, "/start c_vk_winter")).await;
+    let client = client_of(&services, 630).await.unwrap();
+    assert_eq!(clicks(&services).await, vec![click("vk", "winter", 1)]);
+    services.events().dispatch_pending(50).await.unwrap();
+    let mut conn = db.store.conn().await.unwrap();
+    let origin = utm::for_client(&mut conn, client.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(origin.utm.source.as_deref(), Some("vk"));
+    assert_eq!(origin.utm.campaign.as_deref(), Some("winter"));
+    assert_eq!(origin.utm.medium, None);
+    drop(conn);
+    db.cleanup().await;
+}

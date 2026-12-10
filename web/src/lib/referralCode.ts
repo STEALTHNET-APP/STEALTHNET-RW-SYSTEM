@@ -7,6 +7,9 @@ export function cleanReferralCode(raw: unknown): string | null {
   if (typeof raw !== 'string') {
     return null;
   }
-  const code = raw.trim().replace(/[a-z]/g, (letter) => letter.toUpperCase());
+  const code = raw
+    .trim()
+    .replace(/[-_]/g, '')
+    .replace(/[a-z]/g, (letter) => letter.toUpperCase());
   return CODE.test(code) ? code : null;
 }

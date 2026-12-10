@@ -175,7 +175,7 @@ async fn settings(db: &mut impl Db, currency: Currency) -> Result<ReferralSettin
 }
 
 pub fn clean_code(raw: &str) -> Option<String> {
-    let code = raw.trim().to_ascii_uppercase();
+    let code = raw.trim().replace(['-', '_'], "").to_ascii_uppercase();
     ((CODE_MIN_LEN..=CODE_MAX_LEN).contains(&code.len())
         && code.bytes().all(|b| b.is_ascii_alphanumeric()))
     .then_some(code)
