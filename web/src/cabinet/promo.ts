@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { api, ApiError } from '../lib/api';
 import { days, money, type Money } from '../lib/format';
 import { t } from '../lib/i18n';
@@ -22,6 +23,43 @@ export function handedCode(state: unknown): string | null {
 
 export function checkPromo(code: string, tariffId?: number | null): Promise<PromoFound> {
   return api<PromoFound>(`${PROMO}/check`, { method: 'POST', body: tariffId ? { code, tariff_id: tariffId } : { code } });
+}
+
+export function minePromo(tariffId?: number | null): Promise<PromoFound | null> {
+  return api<{ found: PromoFound | null }>(`${PROMO}/mine${tariffId ? `?tariff_id=${tariffId}` : ''}`).then((answer) => answer.found);
+}
+
+export function useMinePromo(on: boolean, tariffId: number | null): PromoFound | null {
+  const [mine, setMine] = useState<PromoFound | null>(null);
+  useEffect(() => {
+    if (!on) {
+      setMine(null);
+      return;
+    }
+    let alive = true;
+    minePromo(tariffId)
+      .then((found) => {
+        if (alive) {
+          setMine(found);
+        }
+      })
+      .catch(() => {
+        if (alive) {
+          setMine(null);
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, [on, tariffId]);
+  return mine;
+}
+
+export function mineTitle(found: PromoFound): string {
+  if (found.type === 'percent') {
+    return t('Применить ваш промокод: скидка {percent}%', { percent: found.percent });
+  }
+  return t('Применить ваш промокод {code}', { code: found.code });
 }
 
 export function activatePromo(code: string, subscriptionId: number): Promise<Activated> {

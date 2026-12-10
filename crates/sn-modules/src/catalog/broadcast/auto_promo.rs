@@ -11,6 +11,7 @@ use sn_domain::ids::ClientId;
 use sn_domain::module::ModuleId;
 use sn_domain::promotion::until_text;
 use sn_store::{Db, LockSpace, StoreError, StoreResult};
+use std::collections::HashMap;
 
 pub const PERCENT_MAX: u16 = 90;
 pub const DAYS_MAX: u16 = 90;
@@ -390,6 +391,28 @@ pub async fn close(db: &mut impl Db, rule: Option<i64>) -> StoreResult<u64> {
     .execute(db.conn())
     .await?
     .rows_affected())
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct PromoCount {
+    pub issued: i64,
+    pub used: i64,
+}
+
+pub async fn counts(db: &mut impl Db, rules: &[i64]) -> StoreResult<HashMap<i64, PromoCount>> {
+    let rows: Vec<(i64, i64, i64)> = sqlx::query_as(
+        "SELECT k.rule_id, count(*), count(*) FILTER (WHERE EXISTS (SELECT 1 FROM promo_redemptions r \
+             WHERE r.promo_id = k.promo_id AND r.status = 'used')) \
+         FROM auto_broadcast_codes k WHERE k.rule_id = ANY($1) AND k.state IN ('issued', 'sent') \
+         GROUP BY k.rule_id",
+    )
+    .bind(rules)
+    .fetch_all(db.conn())
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(rule, issued, used)| (rule, PromoCount { issued, used }))
+        .collect())
 }
 
 pub async fn marked(db: &mut impl Db, broadcast: i64) -> StoreResult<Option<Locale>> {

@@ -579,6 +579,10 @@ const PROMO_PERCENT: Var = Var {
     name: "percent",
     hint: "скидка по акции в процентах",
 };
+const MINE_PERCENT: Var = Var {
+    name: "percent",
+    hint: "скидка по промокоду в процентах",
+};
 const PROMO_UNTIL: Var = Var {
     name: "ends",
     hint: "до какого числа идёт акция, например «до 30 ноября»",
@@ -1670,6 +1674,13 @@ pub static CATALOG: &[Entry] = &[
         Buy,
         "Кнопка ввода промокода",
         "Ввести промокод",
+    ),
+    button(
+        "buy.btn.promo_mine",
+        Buy,
+        "Кнопка личного промокода из авторассылки",
+        "Применить ваш промокод −{percent}%",
+        &[MINE_PERCENT],
     ),
     button(
         "buy.btn.promo_remove",

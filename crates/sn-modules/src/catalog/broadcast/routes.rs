@@ -1,10 +1,10 @@
 use super::auto_promo::Words;
 use super::page::{Form, page};
 use super::{
-    Audience, AutoReach, Broadcast, BroadcastError, ButtonSpec, Channel, Draft, IMAGE_MAX_BYTES,
-    ImageMeta, ListItem, MailView, MediaKind, MediaPart, Options, Reach, ReachQuery, Rule,
-    RuleDraft, RuleItem, RulePromo, TemplateDraft, TemplateItem, TestReport, TestTarget,
-    Unsubscribe, UnsubscribeView, VIDEO_MAX_BYTES, Wanted,
+    Audience, AutoReach, Broadcast, BroadcastError, ButtonSpec, Channel, Draft, EarlierQuery,
+    EarlierReach, IMAGE_MAX_BYTES, ImageMeta, ListItem, MailView, MediaKind, MediaPart, Options,
+    Reach, ReachQuery, Rule, RuleDraft, RuleItem, RulePromo, TemplateDraft, TemplateItem,
+    TestReport, TestTarget, Unsubscribe, UnsubscribeView, VIDEO_MAX_BYTES, Wanted,
 };
 use crate::catalog::web::{Admin, WebError};
 use crate::context::{ModuleContext, RateLimit};
@@ -73,6 +73,11 @@ pub fn admin(ctx: ModuleContext) -> Router {
             get(auto_view).put(auto_update).delete(auto_remove),
         )
         .route("/auto/{id}/switch", post(auto_switch))
+        .route("/auto/earlier", post(auto_earlier))
+        .route(
+            "/auto/{id}/catch-up",
+            post(auto_catch_up).delete(auto_catch_up_stop),
+        )
         .with_state(ctx)
 }
 
@@ -378,6 +383,46 @@ async fn auto_reach(
     let query: ReachQuery = parse(&body)?;
     money_conditions(&admin, query.audience.as_ref())?;
     Ok(Json(super::rule_reach(&ctx, &query).await?))
+}
+
+async fn auto_earlier(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    body: Bytes,
+) -> Result<Json<EarlierReach>, WebError> {
+    admin.require(Permission::Broadcast)?;
+    let query: EarlierQuery = parse(&body)?;
+    money_conditions(&admin, query.rule.audience.as_ref())?;
+    Ok(Json(super::rule_earlier(&ctx, &query).await?))
+}
+
+#[derive(Deserialize)]
+struct CatchUpBody {
+    expected: i64,
+}
+
+async fn auto_catch_up(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Path(id): Path<i64>,
+    body: Bytes,
+) -> Result<Json<Rule>, WebError> {
+    admin.require(Permission::Broadcast)?;
+    let body: CatchUpBody = parse(&body)?;
+    Ok(Json(
+        super::start_catch_up(&ctx, id, body.expected, Some(admin.0.admin_id)).await?,
+    ))
+}
+
+async fn auto_catch_up_stop(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Path(id): Path<i64>,
+) -> Result<Json<Rule>, WebError> {
+    admin.require(Permission::Broadcast)?;
+    Ok(Json(
+        super::stop_catch_up(&ctx, id, Some(admin.0.admin_id)).await?,
+    ))
 }
 
 #[derive(Deserialize)]

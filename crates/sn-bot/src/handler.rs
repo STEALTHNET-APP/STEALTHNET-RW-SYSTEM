@@ -879,6 +879,7 @@ pub(crate) async fn callback(
         "dv" => buy::change_devices(turn, client).await?,
         "sum" => buy::summary(turn, client).await?,
         "promo" => buy::ask_promo(turn),
+        "mypromo" => buy::promo_mine(turn, client).await?,
         "nopromo" => {
             turn.session.promo = None;
             buy::summary(turn, client).await?

@@ -525,6 +525,23 @@ pub async fn list(
     Ok(Page::from_overfetch(items, page, |item| item.code.id))
 }
 
+pub async fn mailed(
+    db: &mut impl Db,
+    client_id: ClientId,
+    now: DateTime<Utc>,
+) -> StoreResult<Vec<PromoCode>> {
+    let rows: Vec<CodeRow> = sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM auto_broadcast_codes k JOIN promo_codes p ON p.id = k.promo_id \
+         WHERE k.client_id = $1 AND k.state IN ('issued', 'sent') AND p.owner_client_id = $1 AND p.active \
+         AND (p.valid_until IS NULL OR p.valid_until > $2) ORDER BY p.percent DESC NULLS LAST, p.id LIMIT 5"
+    ))
+    .bind(client_id.0)
+    .bind(now)
+    .fetch_all(db.conn())
+    .await?;
+    rows.into_iter().map(TryInto::try_into).collect()
+}
+
 pub async fn set_active(db: &mut impl Db, id: i64, active: bool) -> StoreResult<Option<PromoCode>> {
     let row: Option<CodeRow> = sqlx::query_as(&format!(
         "UPDATE promo_codes AS p SET active = $2, \

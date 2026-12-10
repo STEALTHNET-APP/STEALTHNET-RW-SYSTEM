@@ -1,9 +1,10 @@
-use super::auto_promo::{self, PromoOptions, RulePromo, Words};
-use super::auto_store::{self, Bounds, NewCase, Probe, RuleRow, Tally};
+use super::auto_catch_up::{self, CatchUp, Earlier};
+use super::auto_promo::{self, PromoCount, PromoOptions, RulePromo, Words};
+use super::auto_store::{self, Bounds, NewCase, Parsed, Probe, RuleRow, Tally};
 use super::store::{self, ImageMeta, Problem, Progress};
 use super::{
     BroadcastError, ButtonSpec, Channel, DAYS_MAX, Lane, MediaKind, check_media_channel,
-    clean_buttons, clean_caption, clean_subject, invalid, mail_site, media_of,
+    clean_buttons, clean_caption, clean_subject, invalid, mail_site, media_of, rejected,
 };
 use crate::catalog::prize;
 use crate::context::ModuleContext;
@@ -11,10 +12,10 @@ use crate::error::ModuleError;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use sn_domain::client::{Languages, Locale};
-use sn_domain::format::plural_ru;
+use sn_domain::format::{group_digits, plural_ru};
 use sn_domain::ids::{AdminId, ClientId};
 use sn_domain::settings::keys;
-use sn_store::{ActorKind, AuditEntry, ClientConditions, Db, StoreError};
+use sn_store::{ActorKind, AuditEntry, ClientConditions, Db, StoreError, Tx};
 use std::collections::{HashMap, HashSet};
 
 pub const AUTO_TASK: &str = "auto";
@@ -155,6 +156,20 @@ impl Trigger {
         matches!(self, Trigger::TrafficLow)
     }
 
+    pub const fn catches_up(self) -> bool {
+        matches!(
+            self,
+            Trigger::NoSubscription
+                | Trigger::TrialNotConnected
+                | Trigger::TrialEnded
+                | Trigger::Expired
+                | Trigger::NoPurchase
+                | Trigger::Lapsed
+                | Trigger::NotConnected
+                | Trigger::Idle
+        )
+    }
+
     pub fn timing(self, delay: Delay, percent: Option<u8>) -> String {
         let span = delay.words();
         match self {
@@ -270,6 +285,7 @@ pub struct TriggerOption {
     pub tariff: bool,
     pub autorenew: bool,
     pub connections: bool,
+    pub catch_up: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -320,6 +336,7 @@ pub async fn options(db: &mut impl Db) -> Result<AutoOptions, StoreError> {
                 tariff: key.has_tariff(),
                 autorenew: key.has_autorenew(),
                 connections: key.has_connections(),
+                catch_up: key.catches_up(),
             })
             .collect(),
     })
@@ -418,6 +435,8 @@ pub struct Rule {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub stats: RuleStats,
+    pub promo_count: PromoCount,
+    pub catch_up: Option<CatchUp>,
     pub problems: Vec<Problem>,
 }
 
@@ -443,6 +462,8 @@ pub struct RuleItem {
     pub enabled: bool,
     pub notice: Option<String>,
     pub stats: RuleStats,
+    pub promo_count: PromoCount,
+    pub catch_up: Option<CatchUp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -462,6 +483,20 @@ pub struct ReachQuery {
     pub audience: Option<ClientConditions>,
     #[serde(default)]
     pub promo: Option<RulePromo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct EarlierQuery {
+    #[serde(flatten)]
+    pub rule: ReachQuery,
+    #[serde(default)]
+    pub channel: Channel,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct EarlierReach {
+    pub clients: i64,
+    pub minutes: i64,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -727,6 +762,13 @@ async fn view(db: &mut impl Db, id: i64) -> Result<Rule, BroadcastError> {
         .into();
     let problems = auto_store::problems(db, id).await?;
     let sending_notices = auto_store::sending_notices(db, id).await?;
+    let promo_count = auto_promo::counts(db, &[id])
+        .await?
+        .remove(&id)
+        .unwrap_or_default();
+    let catch_up = auto_catch_up::views(db, &HashMap::from([(id, parsed.channel)]))
+        .await?
+        .remove(&id);
     Ok(Rule {
         id: row.id,
         trigger: parsed.trigger,
@@ -753,17 +795,21 @@ async fn view(db: &mut impl Db, id: i64) -> Result<Rule, BroadcastError> {
         created_at: row.created_at,
         updated_at: row.updated_at,
         stats,
+        promo_count,
+        catch_up,
         problems,
     })
 }
 
 fn item(
     row: &RuleRow,
+    parsed: Parsed,
     tally: Tally,
+    promo_count: PromoCount,
+    catch_up: Option<CatchUp>,
     names: Option<&super::AudienceNames>,
-) -> Result<RuleItem, BroadcastError> {
-    let parsed = auto_store::parse(row)?;
-    Ok(RuleItem {
+) -> RuleItem {
+    RuleItem {
         id: row.id,
         trigger: parsed.trigger,
         amount: parsed.delay.amount,
@@ -788,7 +834,9 @@ fn item(
         enabled: row.enabled,
         notice: row.notice.clone(),
         stats: tally.into(),
-    })
+        promo_count,
+        catch_up,
+    }
 }
 
 pub async fn rules(ctx: &ModuleContext) -> Result<Vec<RuleItem>, BroadcastError> {
@@ -796,16 +844,30 @@ pub async fn rules(ctx: &ModuleContext) -> Result<Vec<RuleItem>, BroadcastError>
     let rows = auto_store::rows(&mut conn).await?;
     let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
     let mut tallies = auto_store::tallies(&mut conn, &ids).await?;
+    let mut counts = auto_promo::counts(&mut conn, &ids).await?;
     let names = names(&mut conn, &rows.iter().collect::<Vec<_>>()).await?;
-    rows.iter()
-        .map(|row| {
+    let parsed = rows
+        .iter()
+        .map(|row| Ok((row, auto_store::parse(row)?)))
+        .collect::<Result<Vec<_>, StoreError>>()?;
+    let channels = parsed
+        .iter()
+        .map(|(row, parsed)| (row.id, parsed.channel))
+        .collect();
+    let mut catch_ups = auto_catch_up::views(&mut conn, &channels).await?;
+    Ok(parsed
+        .into_iter()
+        .map(|(row, parsed)| {
             item(
                 row,
+                parsed,
                 tallies.remove(&row.id).unwrap_or_default(),
+                counts.remove(&row.id).unwrap_or_default(),
+                catch_ups.remove(&row.id),
                 names.as_ref(),
             )
         })
-        .collect()
+        .collect())
 }
 
 pub async fn rule(ctx: &ModuleContext, id: i64) -> Result<Rule, BroadcastError> {
@@ -872,6 +934,9 @@ pub async fn update_rule(
     if before.enabled && !draft.enabled {
         auto_store::stop_queue(&mut tx, id).await?;
     }
+    if !draft.enabled || !same_people(&before, &content) {
+        cancel_catch_up(&mut tx, id, admin).await?;
+    }
     tx.audit()
         .record(&audit(
             "broadcast.auto_updated",
@@ -900,6 +965,7 @@ pub async fn switch_rule(
         auto_store::set_enabled(&mut tx, id, enabled).await?;
         if !enabled {
             auto_store::stop_queue(&mut tx, id).await?;
+            cancel_catch_up(&mut tx, id, admin).await?;
         }
         tx.audit()
             .record(&audit(
@@ -928,6 +994,7 @@ pub async fn delete_rule(
     auto_store::lock(&mut tx, id).await?;
     auto_store::remove(&mut tx, id).await?;
     let stopped = auto_store::stop_queue(&mut tx, id).await?;
+    cancel_catch_up(&mut tx, id, admin).await?;
     tx.audit()
         .record(&audit(
             "broadcast.auto_deleted",
@@ -940,17 +1007,11 @@ pub async fn delete_rule(
     Ok(())
 }
 
-pub async fn rule_reach(
-    ctx: &ModuleContext,
-    query: &ReachQuery,
-) -> Result<AutoReach, BroadcastError> {
+async fn probe_of(db: &mut impl Db, query: &ReachQuery) -> Result<Probe, BroadcastError> {
     let (delay, percent) = check_when(query.trigger, query.amount, query.unit, query.percent)?;
     let audience = check_audience(query.trigger, query.audience.as_ref())?;
     let promo = query.promo.map(RulePromo::checked).transpose()?;
-    let mut conn = ctx.store.conn().await?;
-    let now = crate::catalog::db_now(&mut conn).await?;
-    let currency = crate::catalog::installation_currency(&mut conn).await?;
-    let probe = Probe {
+    Ok(Probe {
         trigger: query.trigger,
         delay,
         percent,
@@ -958,12 +1019,22 @@ pub async fn rule_reach(
         rule: query.id,
         english: false,
         audience,
-        currency,
+        currency: crate::catalog::installation_currency(db).await?,
         promo: promo.map(|promo| promo.repeat_days),
-    };
+        earlier: None,
+    })
+}
+
+pub async fn rule_reach(
+    ctx: &ModuleContext,
+    query: &ReachQuery,
+) -> Result<AutoReach, BroadcastError> {
+    let mut conn = ctx.store.conn().await?;
+    let now = crate::catalog::db_now(&mut conn).await?;
+    let probe = probe_of(&mut conn, query).await?;
     let bounds = Bounds::of(
         query.trigger,
-        delay.span(),
+        probe.delay.span(),
         now,
         Duration::hours(CATCH_UP_HOURS),
     );
@@ -977,6 +1048,146 @@ pub async fn rule_reach(
     })
 }
 
+async fn count_earlier(
+    db: &mut impl Db,
+    mut probe: Probe,
+    channel: Channel,
+    now: DateTime<Utc>,
+) -> Result<i64, StoreError> {
+    let until = now - probe.delay.span() - Duration::hours(CATCH_UP_HOURS);
+    probe.earlier = Some(Earlier::everyone(channel));
+    auto_store::count_clients(db, &probe, &Bounds::before(now, until)).await
+}
+
+pub async fn rule_earlier(
+    ctx: &ModuleContext,
+    query: &EarlierQuery,
+) -> Result<EarlierReach, BroadcastError> {
+    let mut conn = ctx.store.conn().await?;
+    let probe = probe_of(&mut conn, &query.rule).await?;
+    if !query.rule.trigger.catches_up() {
+        return Ok(EarlierReach::default());
+    }
+    let now = crate::catalog::db_now(&mut conn).await?;
+    let clients = count_earlier(&mut conn, probe, query.channel, now).await?;
+    Ok(EarlierReach {
+        clients,
+        minutes: auto_catch_up::minutes(clients, query.channel),
+    })
+}
+
+fn same_people(before: &RuleRow, content: &RuleContent) -> bool {
+    let repeat = |promo: &Option<RulePromo>| promo.map(|promo| promo.repeat_days);
+    auto_store::parse(before).is_ok_and(|was| {
+        was.trigger == content.trigger
+            && was.delay.span() == content.delay.span()
+            && was.percent == content.percent
+            && before.with_autorenew == content.with_autorenew
+            && was.channel == content.channel
+            && was.audience == content.audience
+            && repeat(&was.promo) == repeat(&content.promo)
+    })
+}
+
+async fn cancel_catch_up(
+    tx: &mut Tx,
+    id: i64,
+    admin: Option<AdminId>,
+) -> Result<(), BroadcastError> {
+    if let Some(queued) = auto_catch_up::cancel(tx, id).await? {
+        tx.audit()
+            .record(&audit(
+                "broadcast.auto_catch_up_stopped",
+                admin,
+                id,
+                serde_json::json!({ "queued": queued }),
+            ))
+            .await?;
+    }
+    Ok(())
+}
+
+pub async fn start_catch_up(
+    ctx: &ModuleContext,
+    id: i64,
+    expected: i64,
+    admin: Option<AdminId>,
+) -> Result<Rule, BroadcastError> {
+    let mut tx = ctx.store.begin().await?;
+    let row = auto_store::lock(&mut tx, id).await?;
+    let parsed = auto_store::parse(&row)?;
+    if !row.enabled {
+        return Err(rejected(
+            "broadcast.catch_up",
+            "Правило выключено: сначала включите его",
+        ));
+    }
+    if !parsed.trigger.catches_up() {
+        return Err(rejected(
+            "broadcast.catch_up",
+            "Это событие правило ловит целиком, отправлять отдельно некому",
+        ));
+    }
+    if auto_catch_up::lock(&mut tx, id).await?.is_some() {
+        return Err(rejected(
+            "broadcast.catch_up",
+            "Отправка тем, кто уже подходит, уже идёт",
+        ));
+    }
+    ready(ctx, parsed.channel, true)?;
+    promo_ready(&mut tx, parsed.promo.as_ref(), true).await?;
+    let now = crate::catalog::db_now(&mut tx).await?;
+    let channel = parsed.channel;
+    let probe = rule_probe(&mut tx, &row, parsed, false).await?;
+    let found = count_earlier(&mut tx, probe, channel, now).await?;
+    if found == 0 {
+        return Err(rejected(
+            "broadcast.catch_up",
+            "Таких клиентов уже нет: отправлять некому",
+        ));
+    }
+    if auto_catch_up::grew(found, expected) {
+        return Err(rejected(
+            "broadcast.catch_up_grew",
+            format!(
+                "Подходящих стало больше: {}. Проверьте число и подтвердите ещё раз",
+                group_digits(found.unsigned_abs())
+            ),
+        ));
+    }
+    auto_catch_up::start(&mut tx, id, found, now).await?;
+    tx.audit()
+        .record(&audit(
+            "broadcast.auto_catch_up_started",
+            admin,
+            id,
+            serde_json::json!({ "total": found }),
+        ))
+        .await?;
+    let view = view(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(view)
+}
+
+pub async fn stop_catch_up(
+    ctx: &ModuleContext,
+    id: i64,
+    admin: Option<AdminId>,
+) -> Result<Rule, BroadcastError> {
+    let mut tx = ctx.store.begin().await?;
+    auto_store::lock(&mut tx, id).await?;
+    cancel_catch_up(&mut tx, id, admin).await?;
+    let view = view(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(view)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    Fresh,
+    Earlier,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 struct Round {
     cases: usize,
@@ -985,11 +1196,12 @@ struct Round {
 }
 
 pub async fn check(ctx: &ModuleContext, now: DateTime<Utc>) -> Result<CheckReport, ModuleError> {
-    let (ids, english) = {
+    let (ids, catching, english) = {
         let mut conn = ctx.store.conn().await?;
         auto_promo::close(&mut conn, None).await?;
         (
             auto_store::enabled_ids(&mut conn).await?,
+            auto_catch_up::running(&mut conn).await?,
             english_on(&mut conn).await?,
         )
     };
@@ -998,13 +1210,18 @@ pub async fn check(ctx: &ModuleContext, now: DateTime<Utc>) -> Result<CheckRepor
     for id in ids {
         report.rules += 1;
         loop {
-            let round = check_rule(ctx, id, now, &mail, english).await?;
+            let round = check_rule(ctx, id, now, &mail, english, Pass::Fresh).await?;
             report.cases += round.cases;
             report.queued += round.queued;
             if !round.more {
                 break;
             }
         }
+    }
+    for id in catching {
+        let round = check_rule(ctx, id, now, &mail, english, Pass::Earlier).await?;
+        report.cases += round.cases;
+        report.queued += round.queued;
     }
     Ok(report)
 }
@@ -1031,12 +1248,39 @@ pub(super) fn traffic_mark(key: &str) -> Option<(i64, i32)> {
     Some((subscription, seq))
 }
 
+async fn rule_probe(
+    db: &mut impl Db,
+    row: &RuleRow,
+    parsed: Parsed,
+    english: bool,
+) -> Result<Probe, StoreError> {
+    let currency = match &parsed.audience {
+        Some(audience) if audience.uses_money() => {
+            crate::catalog::installation_currency(db).await?
+        }
+        _ => sn_domain::money::Currency::default(),
+    };
+    Ok(Probe {
+        trigger: parsed.trigger,
+        delay: parsed.delay,
+        percent: parsed.percent,
+        with_autorenew: row.with_autorenew,
+        rule: Some(row.id),
+        english: english && parsed.en.is_some(),
+        audience: parsed.audience,
+        currency,
+        promo: parsed.promo.map(|promo| promo.repeat_days),
+        earlier: None,
+    })
+}
+
 async fn check_rule(
     ctx: &ModuleContext,
     id: i64,
     now: DateTime<Utc>,
     mail: &Result<(), String>,
     english: bool,
+    pass: Pass,
 ) -> Result<Round, ModuleError> {
     let mut tx = ctx.store.begin().await?;
     let row = match auto_store::lock(&mut tx, id).await {
@@ -1064,31 +1308,40 @@ async fn check_rule(
     if parsed.trigger == Trigger::TrafficLow {
         auto_store::rearm_traffic(&mut tx, id, parsed.percent.unwrap_or(PERCENT_DEFAULT)).await?;
     }
-    let currency = match &parsed.audience {
-        Some(audience) if audience.uses_money() => {
-            crate::catalog::installation_currency(&mut tx).await?
-        }
-        _ => sn_domain::money::Currency::default(),
-    };
-    let probe = Probe {
-        trigger: parsed.trigger,
-        delay: parsed.delay,
-        percent: parsed.percent,
-        with_autorenew: row.with_autorenew,
-        rule: Some(id),
-        english: english && parsed.en.is_some(),
-        audience: parsed.audience.clone(),
-        currency,
-        promo: parsed.promo.map(|promo| promo.repeat_days),
-    };
-    let bounds = Bounds::of(
+    let (trigger, span, channel, promo) = (
         parsed.trigger,
         parsed.delay.span(),
-        now,
-        Duration::hours(CATCH_UP_HOURS),
+        parsed.channel,
+        parsed.promo,
     );
-    let found = auto_store::found(&mut tx, &probe, &bounds, BATCH).await?;
-    let full = i64::try_from(found.len()).unwrap_or(i64::MAX) >= BATCH;
+    let mut probe = rule_probe(&mut tx, &row, parsed, english).await?;
+    let (bounds, limit) = match pass {
+        Pass::Fresh => (
+            Bounds::of(trigger, span, now, Duration::hours(CATCH_UP_HOURS)),
+            BATCH,
+        ),
+        Pass::Earlier => {
+            let run = auto_catch_up::lock(&mut tx, id).await?;
+            let room = auto_catch_up::portion(channel) - auto_store::waiting(&mut tx, id).await?;
+            let Some(run) = run.filter(|_| room > 0 && mail_lane == channel.has(Lane::Email))
+            else {
+                tx.rollback().await?;
+                return Ok(Round::default());
+            };
+            probe.earlier = Some(Earlier {
+                last_client_id: run.last_client_id,
+                bot: bot_lane,
+                mail: mail_lane,
+            });
+            (Bounds::before(now, run.started_at - span), room)
+        }
+    };
+    let mut found = auto_store::found(&mut tx, &probe, &bounds, limit).await?;
+    let full = i64::try_from(found.len()).unwrap_or(i64::MAX) >= limit;
+    if pass == Pass::Earlier {
+        let mut clients = HashSet::new();
+        found.retain(|f| clients.insert(f.client_id));
+    }
     let targets: Vec<(Option<i64>, Option<String>, Locale)> = found
         .iter()
         .map(|f| {
@@ -1123,7 +1376,7 @@ async fn check_rule(
         .await?
         .into_iter()
         .collect();
-    let reserved = match &parsed.promo {
+    let reserved = match &promo {
         Some(promo) => {
             let mut wanted: HashMap<i64, Vec<ClientId>> = HashMap::new();
             for case in &cases {
@@ -1197,6 +1450,10 @@ async fn check_rule(
         if added > 0 {
             auto_store::open_batch(&mut tx, batch, now).await?;
         }
+    }
+    if pass == Pass::Earlier {
+        let count = i64::try_from(queued).unwrap_or(i64::MAX);
+        auto_catch_up::advance(&mut tx, id, count, !full, now).await?;
     }
     auto_store::set_checked(&mut tx, id, now, notice.as_deref()).await?;
     tx.commit().await?;

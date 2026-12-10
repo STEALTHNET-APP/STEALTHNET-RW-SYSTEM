@@ -23,7 +23,8 @@ function meta(item: RuleItem): string {
     parts.push('и с автопродлением');
   }
   if (item.promo) {
-    parts.push(`промокод ${MINUS}${item.promo.percent}%`);
+    const codes = item.promo_count;
+    parts.push(`промокод ${MINUS}${item.promo.percent}%${codes.issued > 0 ? `: выдано ${count(codes.issued)}, использовано ${count(codes.used)}` : ''}`);
   }
   if (item.audience_label) {
     parts.push(`кому: ${item.audience_label.charAt(0).toLowerCase()}${item.audience_label.slice(1)}`);
@@ -45,6 +46,9 @@ function details(item: RuleItem): string {
   const parts: string[] = [];
   if (!item.enabled && item.stats.progress.sent > 0) {
     parts.push(`отправлено ${count(item.stats.progress.sent)}`);
+  }
+  if (item.catch_up?.state === 'running') {
+    parts.push(`тем, кто уже подходит: ${count(Math.min(item.catch_up.queued, item.catch_up.total))} из ${count(item.catch_up.total)}`);
   }
   if (item.stats.progress.pending > 0) {
     parts.push(`в очереди ${count(item.stats.progress.pending)}`);

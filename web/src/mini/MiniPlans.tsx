@@ -4,7 +4,7 @@ import { api, ApiError } from '../lib/api';
 import { count, days as dayCount, money, MINUS, type Money } from '../lib/format';
 import { t } from '../lib/i18n';
 import { gbText, ladderText, linesOf, resetPlan, stars, transitionText, type Catalog, type CheckoutMethod, type Quote, type TariffOffer } from '../cabinet/model';
-import { checkPromo, handedCode, promoFailText } from '../cabinet/promo';
+import { checkPromo, handedCode, mineTitle, promoFailText, useMinePromo } from '../cabinet/promo';
 import { fullCategory, fullNote, NEWEST, newTargetNote, payTargets, remember, resolveTarget, subName, subState, targetView, type PayTarget } from '../cabinet/subs';
 import { BackHead, MINI_SUB_KEY, useMini } from './MiniApp';
 import { openExternal, webApp } from './telegram';
@@ -77,6 +77,7 @@ export function MiniPlans() {
   const [promoError, setPromoError] = useState<string | null>(null);
   const [promoDays, setPromoDays] = useState<{ code: string; days: number } | null>(null);
   const [promoBusy, setPromoBusy] = useState(false);
+  const mine = useMinePromo(promoOn && paying && tariffId !== null, tariffId);
   const [quote, setQuote] = useState<Quote | null>(null);
   const [method, setMethod] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -388,6 +389,20 @@ export function MiniPlans() {
         </div>
         {promoOn || promo || promoError || promoDays ? (
           <div className="mn-pay">
+            {mine && !promo ? (
+              <button
+                type="button"
+                className="mn-btn2 press"
+                onClick={() => {
+                  setPromoError(null);
+                  setPromoDays(null);
+                  setPromoInput(mine.code);
+                  setPromo(mine.code);
+                }}
+              >
+                {mineTitle(mine)}
+              </button>
+            ) : null}
             {promoOn || promo ? (
               <button type="button" className="mn-link mn-promo-toggle" aria-expanded={promoOpen} onClick={() => setPromoOpen(!promoOpen)}>
                 {promo ? t('Промокод {code}', { code: promo }) : t('Есть промокод?')}

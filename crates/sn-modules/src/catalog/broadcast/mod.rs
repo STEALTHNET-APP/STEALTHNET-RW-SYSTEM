@@ -1,4 +1,7 @@
 mod auto;
+mod auto_catch_up;
+#[cfg(test)]
+mod auto_catch_up_tests;
 mod auto_promo;
 #[cfg(test)]
 mod auto_promo_tests;
@@ -49,11 +52,13 @@ use std::time::Duration;
 use uuid::Uuid;
 
 pub use auto::{
-    AUTO_EVERY_SECS, AUTO_TASK, AutoReach, CATCH_UP_HOURS, CheckReport, Delay, Localized,
-    ReachQuery, Rule, RuleDraft, RuleItem, RuleStats, Trigger, Unit, check as check_rules,
-    create_rule, delete_rule, english_on, rule, rule_reach, rules, switch_rule, update_rule,
+    AUTO_EVERY_SECS, AUTO_TASK, AutoReach, CATCH_UP_HOURS, CheckReport, Delay, EarlierQuery,
+    EarlierReach, Localized, ReachQuery, Rule, RuleDraft, RuleItem, RuleStats, Trigger, Unit,
+    check as check_rules, create_rule, delete_rule, english_on, rule, rule_earlier, rule_reach,
+    rules, start_catch_up, stop_catch_up, switch_rule, update_rule,
 };
-pub use auto_promo::{PromoOptions, RulePromo};
+pub use auto_catch_up::{CatchUp, CatchUpState};
+pub use auto_promo::{PromoCount, PromoOptions, RulePromo};
 pub use auto_store::{contest_batch, contest_progress, open_batch, queue_bot, stop_contest};
 pub use engine::{Engine, EngineConfig, Sender};
 pub use letter::{Letter, unsubscribe_url};

@@ -33,4 +33,6 @@ export const PROMO: Record<string, string> = {
   'На главную': 'Home',
   'Промокод {code} добавляет {days} к подписке, при оплате он не нужен.': 'Promo code {code} adds {days} to your subscription and isn\'t needed at checkout.',
   'Добавить дни': 'Add the days',
+  'Применить ваш промокод: скидка {percent}%': 'Apply your promo code: {percent}% off',
+  'Применить ваш промокод {code}': 'Apply your promo code {code}',
 };

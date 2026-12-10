@@ -41,6 +41,7 @@ pub fn client(ctx: ModuleContext) -> Router {
     Router::new()
         .route("/check", post(check))
         .route("/activate", post(activate))
+        .route("/mine", get(mine))
         .with_state(ctx)
 }
 
@@ -116,6 +117,17 @@ struct CheckResponse {
     promo: super::PromoKind,
 }
 
+impl From<PromoCode> for CheckResponse {
+    fn from(promo: PromoCode) -> Self {
+        CheckResponse {
+            label: promo.label(),
+            discount: promo.is_discount(),
+            code: promo.code,
+            promo: promo.kind,
+        }
+    }
+}
+
 async fn check(
     State(ctx): State<ModuleContext>,
     customer: Customer,
@@ -140,11 +152,28 @@ async fn check(
         },
     )
     .await?;
-    Ok(Json(CheckResponse {
-        label: promo.label(),
-        discount: promo.is_discount(),
-        code: promo.code,
-        promo: promo.kind,
+    Ok(Json(promo.into()))
+}
+
+#[derive(Deserialize)]
+struct MineQuery {
+    #[serde(default)]
+    tariff_id: Option<TariffId>,
+}
+
+#[derive(Serialize)]
+struct MineResponse {
+    found: Option<CheckResponse>,
+}
+
+async fn mine(
+    State(ctx): State<ModuleContext>,
+    customer: Customer,
+    Query(query): Query<MineQuery>,
+) -> Result<Json<MineResponse>, WebError> {
+    let found = super::mine(&ctx, customer.0.client_id, query.tariff_id).await?;
+    Ok(Json(MineResponse {
+        found: found.map(CheckResponse::from),
     }))
 }
 

@@ -21,6 +21,8 @@ import {
   type Note,
 } from './Message';
 import { ChannelPreview } from './Preview';
+import { CatchUpChoice, CatchUpState } from './CatchUp';
+import { pace } from './pace';
 import { lastDay, strayPlace, subjectSample, textSample, type RulePromo } from './promo';
 import { FilterBar } from '../clients/Conditions';
 import { EMPTY, conditionsJson, fromAudience, type Conditions, type Kind } from '../clients/filters';
@@ -40,6 +42,7 @@ import {
   unitWord,
   type AutoReach,
   type Channel,
+  type Earlier,
   type Localized,
   type Options,
   type Rule,
@@ -112,6 +115,19 @@ export function RuleDetail() {
     };
   }, [id]);
 
+  const live = current?.catch_up?.state === 'running' ? current.id : null;
+  useEffect(() => {
+    if (live === null) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      api<Rule>(`${BASE}/auto/${live}`)
+        .then((rule) => setCurrent((shown) => (shown?.id === rule.id ? rule : shown)))
+        .catch(() => undefined);
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [live]);
+
   const saved = useCallback(
     (rule: Rule) => {
       setCurrent(rule);
@@ -175,9 +191,12 @@ function reachLine(reach: AutoReach, channel: Channel): string | null {
   return parts.length ? parts.join(' и ') : null;
 }
 
-function Work({ rule }: { rule: Rule }) {
+type WorkProps = { rule: Rule; stopping: boolean; onStop: () => void };
+
+function Work({ rule, stopping, onStop }: WorkProps) {
   const stats = rule.stats;
   const p = stats.progress;
+  const codes = rule.promo_count;
   return (
     <section className="sec" aria-labelledby="ar-work-h">
       <div className="sec-head bc-head">
@@ -228,6 +247,14 @@ function Work({ rule }: { rule: Rule }) {
                 <dt>Без связи</dt>
                 <dd className="num">{count(stats.unreachable)}</dd>
               </div>
+              {rule.promo || codes.issued > 0 ? (
+                <div>
+                  <dt>Промокодов использовано</dt>
+                  <dd className="num">
+                    {count(codes.used)} из {count(codes.issued)}
+                  </dd>
+                </div>
+              ) : null}
             </dl>
           </div>
           <p className="cap bc-note">
@@ -236,6 +263,7 @@ function Work({ rule }: { rule: Rule }) {
           </p>
         </>
       )}
+      {rule.catch_up ? <CatchUpState run={rule.catch_up} busy={stopping} onStop={onStop} /> : null}
       {rule.notice ? <p className="warn-line bc-note">{rule.notice}</p> : null}
       {rule.sending_notices.map((line) => (
         <p key={line} className="warn-line bc-note">
@@ -255,7 +283,7 @@ function Work({ rule }: { rule: Rule }) {
   );
 }
 
-type Confirm = 'enable' | 'delete' | null;
+type Confirm = 'enable' | 'earlier' | 'delete' | null;
 
 type EditorProps = {
   options: Options;
@@ -331,6 +359,9 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
   const [note, setNote] = useState<Note | null>(null);
   const [tried, setTried] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
+  const [past, setPast] = useState<Earlier | null>(null);
+  const [pastError, setPastError] = useState<string | null>(null);
+  const [withPast, setWithPast] = useState(false);
   const [withPromo, setWithPromo] = useState(rule?.promo != null);
   const [promoPercent, setPromoPercent] = useState(String(rule?.promo?.percent ?? auto.promo.start.percent));
   const [promoDays, setPromoDays] = useState(String(rule?.promo?.days ?? auto.promo.start.days));
@@ -479,8 +510,44 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
     };
   }, [probeKey]);
 
+  const catches = option?.catch_up ?? false;
+  const catching = rule?.catch_up?.state === 'running';
+  const pastKey =
+    catches && !catching && whenOk && promoOk
+      ? JSON.stringify({ ...(JSON.parse(probeKey) as object), channel })
+      : '';
+  const pastRound = rule?.catch_up?.finished_at ?? '';
+  useEffect(() => {
+    setPast(null);
+    setPastError(null);
+    setConfirm((current) => (current === 'earlier' ? null : current));
+    if (!pastKey) {
+      return;
+    }
+    let alive = true;
+    const timer = window.setTimeout(() => {
+      api<Earlier>(`${BASE}/auto/earlier`, { method: 'POST', body: JSON.parse(pastKey) as object })
+        .then((value) => {
+          if (alive) {
+            setPast(value);
+          }
+        })
+        .catch((err) => {
+          if (alive) {
+            setPastError(failText(err, 'Не получилось посчитать'));
+          }
+        });
+    }, 600);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [pastKey, pastRound]);
+  const sendPast = withPast && past !== null && past.clients > 0;
+
   const pickTrigger = (next: Trigger) => {
     setTrigger(next);
+    setWithPast(false);
     setNote(null);
     const nextOption = auto.triggers.find((t) => t.key === next);
     setWho((current) => ({
@@ -538,11 +605,11 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
     onSaved(saved);
   };
 
-  const save = async (on: boolean) => {
+  const save = async (on: boolean): Promise<Rule | null> => {
     setTried(true);
     if (!canSave) {
       setNote({ text: problemText, tone: 'bad' });
-      return;
+      return null;
     }
     setBusy('save');
     setNote(null);
@@ -554,18 +621,19 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
       apply(saved);
       setConfirm(null);
       setNote({ text: on ? (enabled ? 'Изменения сохранены' : 'Правило включено') : enabled ? 'Правило выключено' : 'Сохранено', tone: 'ok' });
+      return saved;
     } catch (err) {
       setConfirm(null);
       setNote({ text: failText(err, 'Правило не сохранилось'), tone: 'bad' });
+      return null;
     } finally {
       setBusy(null);
     }
   };
 
-  const flip = async (on: boolean) => {
+  const flip = async (on: boolean): Promise<Rule | null> => {
     if (dirty || id === null) {
-      await save(on);
-      return;
+      return save(on);
     }
     setBusy('switch');
     setNote(null);
@@ -574,32 +642,95 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
       apply(saved);
       setConfirm(null);
       setNote({ text: on ? 'Правило включено' : 'Правило выключено', tone: 'ok' });
+      return saved;
     } catch (err) {
       setConfirm(null);
       setNote({ text: failText(err, on ? 'Не получилось включить' : 'Не получилось выключить'), tone: 'bad' });
+      return null;
     } finally {
       setBusy(null);
     }
   };
 
+  const startPast = async (rule: Rule, expected: number) => {
+    setBusy('earlier');
+    try {
+      const started = await api<Rule>(`${BASE}/auto/${rule.id}/catch-up`, { method: 'POST', body: { expected } });
+      setWithPast(false);
+      onSaved(started);
+      setNote({ text: enabled ? 'Отправка началась' : 'Правило включено, отправка началась', tone: 'ok' });
+    } catch (err) {
+      setWithPast(false);
+      setPast(null);
+      const text = failText(err, 'Отправка не началась');
+      setNote({ text: enabled ? text : `Правило включено, но тем, кто уже подходит, не отправлено. ${text}`, tone: 'bad' });
+    } finally {
+      setConfirm(null);
+      setBusy(null);
+    }
+  };
+
+  const enable = async () => {
+    const expected = sendPast ? past.clients : 0;
+    const saved = await flip(true);
+    if (saved && expected > 0) {
+      await startPast(saved, expected);
+    }
+  };
+
+  const sendEarlier = async () => {
+    if (!sendPast || !rule) {
+      return;
+    }
+    const expected = past.clients;
+    const saved = dirty ? await save(true) : rule;
+    if (saved) {
+      await startPast(saved, expected);
+    }
+  };
+
+  const stopPast = async () => {
+    if (id === null) {
+      return;
+    }
+    setBusy('stop');
+    setNote(null);
+    try {
+      onSaved(await api<Rule>(`${BASE}/auto/${id}/catch-up`, { method: 'DELETE' }));
+    } catch (err) {
+      setNote({ text: failText(err, 'Не получилось остановить'), tone: 'bad' });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const stopText = !canSave
+    ? problemText
+    : checkRu.mailOff
+      ? 'Почта не отправляет: выберите «В бот» или настройте почту'
+      : 'Модуль «Промокоды» выключен: включите его или уберите промокод из правила';
+
   const askEnable = () => {
     setTried(true);
     if (!canEnable) {
-      setNote({
-        text: !canSave
-          ? problemText
-          : checkRu.mailOff
-            ? 'Почта не отправляет: выберите «В бот» или настройте почту'
-            : 'Модуль «Промокоды» выключен: включите его или уберите промокод из правила',
-        tone: 'bad',
-      });
+      setNote({ text: stopText, tone: 'bad' });
       return;
     }
-    if (waiting > 0) {
+    if (waiting > 0 || sendPast) {
       setConfirm('enable');
     } else {
       void flip(true);
     }
+  };
+
+  const askEarlier = () => {
+    setTried(true);
+    if (!canEnable) {
+      setNote({ text: stopText, tone: 'bad' });
+      return;
+    }
+    setNote(null);
+    setConfirm('earlier');
   };
 
   const remove = async () => {
@@ -672,7 +803,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
   return (
     <div className="bc-grid">
       <div className="bc-col">
-        {rule ? <Work rule={rule} /> : null}
+        {rule ? <Work rule={rule} stopping={busy === 'stop'} onStop={() => void stopPast()} /> : null}
         <section className="sec" aria-labelledby="ar-when-h">
           <div className="sec-head">
             <h2 id="ar-when-h" className="section-title">
@@ -1030,21 +1161,58 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
                 ? 'Можно сохранить выключенным и включить позже — в списке правил или здесь.'
                 : enabled
                   ? 'Включено: сообщения уходят сами. Выключение останавливает и те, что ещё ждут в очереди.'
-                  : 'Выключено: сообщения не уходят. Случаи, пропущенные больше суток назад, после включения не догоняются.'}
+                  : catches
+                    ? 'Выключено: сообщения не уходят.'
+                    : 'Выключено: сообщения не уходят. Случаи, пропущенные больше суток назад, после включения не догоняются.'}
             </span>
           </div>
+          {catches && !catching && confirm === null ? (
+            <CatchUpChoice
+              earlier={past}
+              error={pastError}
+              every={auto.every_minutes}
+              checked={withPast}
+              onChange={(on) => {
+                setWithPast(on);
+                setNote(null);
+              }}
+            />
+          ) : null}
           {confirm === 'enable' ? (
             <div className="bc-ask" role="group" aria-label="Подтверждение включения">
-              <p>
-                Правило включится, и в ближайшие {auto.every_minutes}&nbsp;минут сообщение уйдёт <strong>{recipients ?? 'получателям'}</strong> — у них событие
-                наступило за последние сутки. <span className="muted">Дальше — каждому, у кого оно наступит.</span>
-              </p>
+              {waiting > 0 ? (
+                <p>
+                  Правило включится, и в ближайшие {auto.every_minutes}&nbsp;минут сообщение уйдёт <strong>{recipients ?? 'получателям'}</strong> — у них
+                  событие наступило за последние сутки. {sendPast ? null : <span className="muted">Дальше — каждому, у кого оно наступит.</span>}
+                </p>
+              ) : null}
+              {sendPast ? (
+                <p>
+                  {waiting > 0 ? 'И ещё' : 'Правило включится, и сообщение уйдёт'} <strong>{clients(past.clients)}</strong>: событие у них наступило раньше.
+                  Отправим {pace(past.minutes, auto.every_minutes)}. <span className="muted">Дальше — каждому, у кого оно наступит.</span>
+                </p>
+              ) : null}
               <div className="bc-ask-btns">
-                <button type="button" className="btn-main btn" onClick={() => void flip(true)} disabled={busy !== null}>
-                  {busy ? 'Включаем…' : 'Включить'}
+                <button type="button" className="btn-main btn" onClick={() => void enable()} disabled={busy !== null}>
+                  {busy ? 'Включаем…' : sendPast ? 'Включить и отправить' : 'Включить'}
                 </button>
                 <button type="button" className="btn-line hov" onClick={() => setConfirm(null)} disabled={busy !== null}>
                   Не включать
+                </button>
+              </div>
+            </div>
+          ) : confirm === 'earlier' && sendPast ? (
+            <div className="bc-ask" role="group" aria-label="Подтверждение отправки">
+              <p>
+                Отправить сообщение <strong>{clients(past.clients)}</strong>? Событие у них наступило больше суток назад. Отправим{' '}
+                {pace(past.minutes, auto.every_minutes)}. <span className="muted">Остановить можно на этой странице.</span>
+              </p>
+              <div className="bc-ask-btns">
+                <button type="button" className="btn-main btn" onClick={() => void sendEarlier()} disabled={busy !== null}>
+                  {busy ? 'Отправляем…' : 'Отправить'}
+                </button>
+                <button type="button" className="btn-line hov" onClick={() => setConfirm(null)} disabled={busy !== null}>
+                  Не отправлять
                 </button>
               </div>
             </div>
@@ -1075,9 +1243,15 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
                 </>
               ) : enabled ? (
                 <>
-                  <button type="button" className="btn-main btn" onClick={() => void save(true)} disabled={busy !== null || !dirty}>
-                    {busy === 'save' ? 'Сохраняем…' : 'Сохранить изменения'}
-                  </button>
+                  {sendPast ? (
+                    <button type="button" className="btn-main btn" onClick={askEarlier} disabled={busy !== null}>
+                      {dirty ? 'Сохранить и отправить' : 'Отправить'}
+                    </button>
+                  ) : (
+                    <button type="button" className="btn-main btn" onClick={() => void save(true)} disabled={busy !== null || !dirty}>
+                      {busy === 'save' ? 'Сохраняем…' : 'Сохранить изменения'}
+                    </button>
+                  )}
                   <button type="button" className="btn-line hov" onClick={() => void flip(false)} disabled={busy !== null}>
                     {dirty ? 'Сохранить и выключить' : 'Выключить'}
                   </button>

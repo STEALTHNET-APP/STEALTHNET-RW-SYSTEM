@@ -1,4 +1,5 @@
 use super::auto::{Delay, Localized, RuleContent, Trigger, Unit};
+use super::auto_catch_up::Earlier;
 use super::auto_promo::{self, RulePromo};
 use super::store::{Problem, Progress};
 use super::{ButtonSpec, Channel, Lane};
@@ -213,6 +214,16 @@ pub async fn stop_queue(db: &mut impl Db, id: i64) -> StoreResult<u64> {
     Ok(stopped)
 }
 
+pub async fn waiting(db: &mut impl Db, id: i64) -> StoreResult<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT count(*) FROM broadcasts b JOIN broadcast_recipients r ON r.broadcast_id = b.id \
+         WHERE b.rule_id = $1 AND b.status = 'sending' AND r.state = 'pending'",
+    )
+    .bind(id)
+    .fetch_one(db.conn())
+    .await?)
+}
+
 pub async fn lock(db: &mut impl Db, id: i64) -> StoreResult<RuleRow> {
     sqlx::query_as::<_, RuleRow>(&format!(
         "SELECT {COLUMNS} FROM auto_broadcasts WHERE id = $1 AND deleted_at IS NULL FOR UPDATE"
@@ -378,6 +389,14 @@ impl Bounds {
             until,
         }
     }
+
+    pub fn before(now: DateTime<Utc>, until: DateTime<Utc>) -> Self {
+        Bounds {
+            now,
+            from: DateTime::UNIX_EPOCH,
+            until,
+        }
+    }
 }
 
 fn hour_key(column: &str) -> String {
@@ -388,7 +407,7 @@ const BOUGHT: &str = "(EXISTS (SELECT 1 FROM orders o WHERE o.client_id = {c} AN
                       AND o.kind IN ('new', 'renewal', 'change')) \
                       OR EXISTS (SELECT 1 FROM subscriptions p WHERE p.client_id = {c} AND p.kind = 'paid'))";
 
-fn bought(client: &str) -> String {
+pub fn bought(client: &str) -> String {
     BOUGHT.replace("{c}", client)
 }
 
@@ -669,13 +688,23 @@ pub struct Probe {
     pub audience: Option<ClientConditions>,
     pub currency: Currency,
     pub promo: Option<u16>,
+    pub earlier: Option<Earlier>,
 }
 
 impl Probe {
     fn tail(&self) -> String {
         self.promo
             .map(|days| auto_promo::vacant("f.client_id", days))
-            .unwrap_or_default()
+            .into_iter()
+            .chain(self.earlier.map(Earlier::tail))
+            .collect()
+    }
+
+    const fn order(&self) -> &'static str {
+        match self.earlier {
+            Some(_) => "q.due_at DESC, q.case_key",
+            None => "q.due_at, q.case_key",
+        }
     }
 
     fn seconds(&self) -> f64 {
@@ -697,8 +726,9 @@ pub async fn found(
         let mut args = probe_args(probe, bounds, Some(limit));
         let tail = audience_tail(audience, &mut args, bounds.now, probe.currency)? + &probe.tail();
         let sql = format!(
-            "SELECT * FROM ({}) q ORDER BY q.due_at, q.case_key LIMIT $9",
-            found_sql(probe.trigger, &tail)
+            "SELECT * FROM ({}) q ORDER BY {} LIMIT $9",
+            found_sql(probe.trigger, &tail),
+            probe.order()
         );
         return Ok(args
             .bind_as(sqlx::query_as::<_, Found>(&sql).persistent(false))
@@ -706,9 +736,11 @@ pub async fn found(
             .await?);
     }
     Ok(sqlx::query_as::<_, Found>(&format!(
-        "SELECT * FROM ({}) q ORDER BY q.due_at, q.case_key LIMIT $9",
-        found_sql(probe.trigger, &probe.tail())
+        "SELECT * FROM ({}) q ORDER BY {} LIMIT $9",
+        found_sql(probe.trigger, &probe.tail()),
+        probe.order()
     ))
+    .persistent(probe.earlier.is_none())
     .bind(bounds.now)
     .bind(bounds.from)
     .bind(bounds.until)
@@ -770,6 +802,25 @@ pub async fn count(db: &mut impl Db, probe: &Probe, bounds: &Bounds) -> StoreRes
         emails,
         unsubscribed,
     })
+}
+
+pub async fn count_clients(db: &mut impl Db, probe: &Probe, bounds: &Bounds) -> StoreResult<i64> {
+    let mut args = probe_args(probe, bounds, None);
+    let tail = match &probe.audience {
+        Some(audience) => {
+            audience_tail(audience, &mut args, bounds.now, probe.currency)? + &probe.tail()
+        }
+        None => probe.tail(),
+    };
+    let sql = format!(
+        "SELECT count(DISTINCT q.client_id) FROM ({}) q",
+        found_sql(probe.trigger, &tail)
+    );
+    let (clients,): (i64,) = args
+        .bind_as(sqlx::query_as(&sql).persistent(false))
+        .fetch_one(db.conn())
+        .await?;
+    Ok(clients)
 }
 
 pub async fn rearm_traffic(db: &mut impl Db, rule: i64, percent: u8) -> StoreResult<u64> {

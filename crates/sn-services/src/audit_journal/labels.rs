@@ -1014,6 +1014,16 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Marketing,
     ),
     a(
+        "broadcast.auto_catch_up_started",
+        "Авторассылка: отправка тем, кто уже подходит",
+        Area::Marketing,
+    ),
+    a(
+        "broadcast.auto_catch_up_stopped",
+        "Авторассылка: отправка тем, кто уже подходит, остановлена",
+        Area::Marketing,
+    ),
+    a(
         "promo.over_limit",
         "Промокод применён сверх лимита",
         Area::Marketing,

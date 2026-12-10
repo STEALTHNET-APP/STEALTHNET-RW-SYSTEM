@@ -8,7 +8,7 @@ import { supportTickets } from '../lib/support';
 import { Card, useCabinet } from './CabinetApp';
 import { CancelPaymentButton, CancelPaymentError, useCancelPayment } from './CancelPayment';
 import { gbText, ladderText, linesOf, resetPlan, stars, transitionText, type Catalog, type CheckoutMethod, type Quote, type QuoteLineView, type TariffOffer } from './model';
-import { checkPromo, handedCode, promoFailText } from './promo';
+import { checkPromo, handedCode, mineTitle, promoFailText, useMinePromo } from './promo';
 import { CABINET_SUB_KEY, useSubs } from './SubSwitch';
 import { fullCategory, fullNote, NEWEST, newTargetNote, payTargets, remember, resolveTarget, subName, subState, targetView, type PayTarget } from './subs';
 import { methodKey } from '../lib/methods';
@@ -67,6 +67,7 @@ export function Pay() {
   const [promoError, setPromoError] = useState<string | null>(null);
   const [promoDays, setPromoDays] = useState<{ code: string; days: number } | null>(null);
   const [promoBusy, setPromoBusy] = useState(false);
+  const mine = useMinePromo(promoOn && tariffId !== null, tariffId);
   const [quote, setQuote] = useState<Quote | null>(null);
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const [method, setMethod] = useState<string | null>(null);
@@ -705,6 +706,20 @@ export function Pay() {
                   {promo ? t('Убрать') : promoBusy ? t('Проверяем…') : t('Применить')}
                 </button>
               </form>
+            ) : null}
+            {mine && !promo ? (
+              <button
+                type="button"
+                className="cb-second"
+                onClick={() => {
+                  setPromoError(null);
+                  setPromoDays(null);
+                  setPromoInput(mine.code);
+                  setPromo(mine.code);
+                }}
+              >
+                {mineTitle(mine)}
+              </button>
             ) : null}
             {promoError ? <p className="cb-error">{promoError}</p> : null}
             {quoteNote ? <p className="cb-muted">{quoteNote}</p> : null}

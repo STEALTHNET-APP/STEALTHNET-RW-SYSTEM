@@ -388,6 +388,70 @@ async fn код_на_скидку_при_оплате_работает_как_р
     db.cleanup().await;
 }
 
+async fn mailed(db: &TestDb, client: ClientId, code: &str) {
+    let mut conn = db.store.conn().await.unwrap();
+    sqlx::query(
+        "WITH r AS (INSERT INTO auto_broadcasts (trigger, amount, text) VALUES ('lapsed', 30, 'Текст') RETURNING id), \
+         b AS (INSERT INTO broadcasts (text, audience, status, rule_id, rule_day, rule_version, rule_locale) \
+             SELECT 'Текст', '{}', 'done', id, current_date, 1, 'ru' FROM r RETURNING id, rule_id), \
+         p AS (INSERT INTO promo_codes (code, kind, percent, max_uses, owner_client_id) \
+             VALUES ($2, 'percent', 20, 1, $1) RETURNING id) \
+         INSERT INTO auto_broadcast_codes (broadcast_id, client_id, rule_id, percent, days, state, promo_id, issued_at) \
+         SELECT b.id, $1, b.rule_id, 20, 7, 'sent', p.id, now() FROM b, p",
+    )
+    .bind(client.0)
+    .bind(code)
+    .execute(conn.conn())
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn личный_код_из_рассылки_применяется_кнопкой() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    services.set_remna(Some(Arc::new(FakeRemnawave::new())));
+    let tariff = tariff(&db).await;
+    handle_update(&ctx, text_update(1, 815, "/start")).await;
+    let client = client_of(&services, 815).await.unwrap();
+    handle_update(&ctx, callback_update(2, 815, "buy")).await;
+    handle_update(&ctx, callback_update(3, 815, &format!("t:{}", tariff.id))).await;
+    assert!(last_text(&server).await.contains("К оплате: <b>$2.99</b>"));
+    assert!(!last_buttons(&server).await.contains(&"mypromo".to_string()));
+    handle_update(&ctx, callback_update(4, 815, "mypromo")).await;
+    assert!(last_text(&server).await.contains("К оплате: <b>$2.99</b>"));
+    assert_eq!(Session::load(&services, 815).await.unwrap().promo, None);
+
+    mailed(&db, client.id, "SALE-AB23CD").await;
+    handle_update(&ctx, callback_update(5, 815, "sum")).await;
+    let buttons = last_buttons(&server).await;
+    let at = |name: &str| buttons.iter().position(|b| b == name);
+    assert_eq!(at("promo"), at("mypromo").map(|at| at + 1), "{buttons:?}");
+    assert!(
+        last_labels(&server)
+            .await
+            .contains(&"Применить ваш промокод −20%".to_string())
+    );
+    handle_update(&ctx, callback_update(6, 815, "mypromo")).await;
+    let summary = last_text(&server).await;
+    assert!(summary.contains("Промокод SALE-AB23CD, −20%"), "{summary}");
+    let buttons = last_buttons(&server).await;
+    assert!(buttons.contains(&"nopromo".to_string()), "{buttons:?}");
+    assert!(!buttons.contains(&"mypromo".to_string()), "{buttons:?}");
+    assert_eq!(
+        Session::load(&services, 815)
+            .await
+            .unwrap()
+            .promo
+            .as_deref(),
+        Some("SALE-AB23CD")
+    );
+    handle_update(&ctx, callback_update(7, 815, "nopromo")).await;
+    assert!(last_buttons(&server).await.contains(&"mypromo".to_string()));
+    db.cleanup().await;
+}
+
 #[tokio::test]
 async fn в_разделе_промокод_код_на_дни_работает_как_раньше() {
     let Some((db, services, server, ctx)) = setup().await else {

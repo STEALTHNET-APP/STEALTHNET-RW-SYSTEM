@@ -525,6 +525,31 @@ async fn lookup(
     Ok(promo)
 }
 
+pub async fn mine(
+    ctx: &ModuleContext,
+    client_id: ClientId,
+    tariff: Option<TariffId>,
+) -> Result<Option<PromoCode>, ModuleError> {
+    let mut conn = ctx.store.conn().await?;
+    let now = db_now(&mut conn).await?;
+    let codes = store::mailed(&mut conn, client_id, now).await?;
+    if codes.is_empty() {
+        return Ok(None);
+    }
+    let purpose = Purpose::Check {
+        tariff,
+        currency: installation_currency(&mut conn).await?,
+    };
+    for code in codes.into_iter().filter(PromoCode::is_discount) {
+        match lookup(&mut conn, client_id, &code.code, purpose, now).await {
+            Ok(code) => return Ok(Some(code)),
+            Err(PromoError::Rejected(_)) => {}
+            Err(PromoError::Module(err)) => return Err(err),
+        }
+    }
+    Ok(None)
+}
+
 pub async fn superseded(tx: &mut Tx, order: &Order) -> Result<Vec<OrderId>, ModuleError> {
     let Some((promo_id, _)) = promo_in_quote(&order.quote) else {
         return Ok(Vec::new());

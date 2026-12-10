@@ -193,6 +193,7 @@ export type AutoOptions = {
     tariff: boolean;
     autorenew: boolean;
     connections: boolean;
+    catch_up: boolean;
   }>;
 };
 
@@ -212,6 +213,19 @@ export const AUTO_ROOT = `${ROOT}/auto`;
 export const TEMPLATES_ROOT = `${ROOT}/templates`;
 
 export type RuleStats = { cases: number; unreachable: number; progress: Progress; last_sent_at: string | null };
+
+export type PromoCount = { issued: number; used: number };
+
+export type CatchUp = {
+  state: 'running' | 'done' | 'stopped';
+  total: number;
+  queued: number;
+  minutes_left: number;
+  started_at: string;
+  finished_at: string | null;
+};
+
+export type Earlier = { clients: number; minutes: number };
 
 export type Localized = { subject: string | null; text: string; buttons: ButtonSpec[] };
 
@@ -241,6 +255,8 @@ export type Rule = {
   created_at: string;
   updated_at: string;
   stats: RuleStats;
+  promo_count: PromoCount;
+  catch_up: CatchUp | null;
   problems: Problem[];
 };
 
@@ -265,6 +281,8 @@ export type RuleItem = {
   enabled: boolean;
   notice: string | null;
   stats: RuleStats;
+  promo_count: PromoCount;
+  catch_up: CatchUp | null;
 };
 
 export type AutoReach = { cases: number; recipients: number; stopped: number; emails: number; unsubscribed: number };

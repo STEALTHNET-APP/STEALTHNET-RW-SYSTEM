@@ -9,7 +9,7 @@ use crate::catalog::promo::{self, PromoError, PromoKind, PromoRejection, Purpose
 use crate::registry::ModuleRegistry;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use sn_domain::access::AdminRole;
+use sn_domain::access::{AdminRole, ClientChannel, ClientPrincipal};
 use sn_domain::ids::TariffId;
 use sn_domain::money::Currency;
 use sn_store::Store;
@@ -18,9 +18,9 @@ use std::time::Instant;
 use tower::ServiceExt;
 
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
-struct Issued {
-    id: i64,
-    code: String,
+pub(super) struct Issued {
+    pub(super) id: i64,
+    pub(super) code: String,
     owner: i64,
     percent: i32,
     active: bool,
@@ -29,12 +29,12 @@ struct Issued {
     max_uses: Option<i32>,
 }
 
-async fn now_of(store: &Store) -> DateTime<Utc> {
+pub(super) async fn now_of(store: &Store) -> DateTime<Utc> {
     let mut conn = store.conn().await.unwrap();
     crate::catalog::db_now(&mut conn).await.unwrap()
 }
 
-async fn exec(store: &Store, sql: &str, id: i64) {
+pub(super) async fn exec(store: &Store, sql: &str, id: i64) {
     let mut conn = store.conn().await.unwrap();
     sqlx::query(sql)
         .bind(id)
@@ -43,7 +43,7 @@ async fn exec(store: &Store, sql: &str, id: i64) {
         .unwrap();
 }
 
-async fn exec_at(store: &Store, sql: &str, id: i64, at: DateTime<Utc>) {
+pub(super) async fn exec_at(store: &Store, sql: &str, id: i64, at: DateTime<Utc>) {
     let mut conn = store.conn().await.unwrap();
     sqlx::query(sql)
         .bind(id)
@@ -53,7 +53,7 @@ async fn exec_at(store: &Store, sql: &str, id: i64, at: DateTime<Utc>) {
         .unwrap();
 }
 
-async fn module(store: &Store, module: &str, on: bool) {
+pub(super) async fn module(store: &Store, module: &str, on: bool) {
     let mut conn = store.conn().await.unwrap();
     conn.modules()
         .set_enabled(module, on, None)
@@ -62,7 +62,12 @@ async fn module(store: &Store, module: &str, on: bool) {
         .unwrap();
 }
 
-async fn sub(store: &Store, client: ClientId, kind: &str, expire_at: DateTime<Utc>) -> i64 {
+pub(super) async fn sub(
+    store: &Store,
+    client: ClientId,
+    kind: &str,
+    expire_at: DateTime<Utc>,
+) -> i64 {
     let mut conn = store.conn().await.unwrap();
     sqlx::query_scalar(
         "INSERT INTO subscriptions (client_id, kind, expire_at, first_connected_at) \
@@ -76,7 +81,7 @@ async fn sub(store: &Store, client: ClientId, kind: &str, expire_at: DateTime<Ut
     .unwrap()
 }
 
-async fn registered(store: &Store, client: ClientId, source: &str, at: DateTime<Utc>) {
+pub(super) async fn registered(store: &Store, client: ClientId, source: &str, at: DateTime<Utc>) {
     let mut conn = store.conn().await.unwrap();
     sqlx::query("UPDATE clients SET registration_source = $2, created_at = $3 WHERE id = $1")
         .bind(client.0)
@@ -87,7 +92,7 @@ async fn registered(store: &Store, client: ClientId, source: &str, at: DateTime<
         .unwrap();
 }
 
-async fn quiet(store: &Store, client: ClientId, days: i64, now: DateTime<Utc>) -> i64 {
+pub(super) async fn quiet(store: &Store, client: ClientId, days: i64, now: DateTime<Utc>) -> i64 {
     let id = sub(store, client, "paid", now + Span::days(20)).await;
     let mut conn = store.conn().await.unwrap();
     sqlx::query("UPDATE subscriptions SET online_at = $2, synced_at = $3 WHERE id = $1")
@@ -100,7 +105,7 @@ async fn quiet(store: &Store, client: ClientId, days: i64, now: DateTime<Utc>) -
     id
 }
 
-async fn paid_order(store: &Store, client: ClientId, at: DateTime<Utc>) {
+pub(super) async fn paid_order(store: &Store, client: ClientId, at: DateTime<Utc>) {
     let mut conn = store.conn().await.unwrap();
     sqlx::query(
         "INSERT INTO orders (client_id, kind, status, intent, quote, currency, total_minor, paid_at, fulfilled_at) \
@@ -124,7 +129,7 @@ async fn issued(store: &Store) -> Vec<Issued> {
     .unwrap()
 }
 
-async fn code_of(store: &Store, client: ClientId) -> Issued {
+pub(super) async fn code_of(store: &Store, client: ClientId) -> Issued {
     let mut found: Vec<Issued> = issued(store)
         .await
         .into_iter()
@@ -144,7 +149,7 @@ async fn states(store: &Store) -> Vec<(i64, String)> {
     .unwrap()
 }
 
-async fn fired(store: &Store, rule: i64) -> Vec<i64> {
+pub(super) async fn fired(store: &Store, rule: i64) -> Vec<i64> {
     let mut conn = store.conn().await.unwrap();
     sqlx::query_scalar(
         "SELECT client_id FROM auto_broadcast_cases WHERE rule_id = $1 ORDER BY client_id",
@@ -155,7 +160,7 @@ async fn fired(store: &Store, rule: i64) -> Vec<i64> {
     .unwrap()
 }
 
-async fn queue(store: &Store) -> Vec<(i64, String, String, Option<String>)> {
+pub(super) async fn queue(store: &Store) -> Vec<(i64, String, String, Option<String>)> {
     let mut conn = store.conn().await.unwrap();
     sqlx::query_as(
         "SELECT client_id, channel, state, error FROM broadcast_recipients ORDER BY client_id, channel, broadcast_id",
@@ -187,19 +192,19 @@ async fn settle(store: &Store) {
     }
 }
 
-async fn send(ctx: &ModuleContext, store: &Store, sender: &Arc<FakeSender>) {
+pub(super) async fn send(ctx: &ModuleContext, store: &Store, sender: &Arc<FakeSender>) {
     let engine = spawn_engine(ctx, sender, fast());
     settle(store).await;
     engine.stop().await;
 }
 
-fn ids(clients: &[ClientId]) -> Vec<i64> {
+pub(super) fn ids(clients: &[ClientId]) -> Vec<i64> {
     let mut out: Vec<i64> = clients.iter().map(|c| c.0).collect();
     out.sort_unstable();
     out
 }
 
-fn rule_draft(trigger: Trigger, days: u16, channel: Channel) -> RuleDraft {
+pub(super) fn rule_draft(trigger: Trigger, days: u16, channel: Channel) -> RuleDraft {
     RuleDraft {
         trigger,
         amount: days,
@@ -218,7 +223,7 @@ fn rule_draft(trigger: Trigger, days: u16, channel: Channel) -> RuleDraft {
     }
 }
 
-fn plain_draft(trigger: Trigger, days: u16) -> RuleDraft {
+pub(super) fn plain_draft(trigger: Trigger, days: u16) -> RuleDraft {
     RuleDraft {
         text: "Возвращайтесь".into(),
         promo: None,
@@ -233,7 +238,7 @@ fn checkout() -> Purpose {
     }
 }
 
-async fn lapse(store: &Store, client: ClientId, days: i64, now: DateTime<Utc>) -> i64 {
+pub(super) async fn lapse(store: &Store, client: ClientId, days: i64, now: DateTime<Utc>) -> i64 {
     sub(
         store,
         client,
@@ -1493,5 +1498,119 @@ async fn коды_из_рассылок_не_мешают_в_списке_про
     let mailed = list("auto").await;
     assert_eq!(mailed, vec![issued(store).await[0].code.clone()]);
     assert!(mailed[0].starts_with("SALE-"));
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn свой_код_находится_при_оплате_без_ввода() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let store = &db.store;
+    let sender = FakeSender::new();
+    let ctx = context_with(store, Some(sender.clone()), None);
+    let now = now_of(store).await;
+    let own = tg_client(store, 7501).await;
+    let other = tg_client(store, 7502).await;
+    lapse(store, own, 30, now).await;
+    create_rule(&ctx, &rule_draft(Trigger::Lapsed, 30, Channel::Bot), None)
+        .await
+        .unwrap();
+    auto::check(&ctx, now).await.unwrap();
+    let registry = Arc::new(ModuleRegistry::new(crate::catalog::all()).unwrap());
+    let router = registry.client_router(ctx.clone());
+    let mine = async |client: ClientId, query: &str| {
+        let answer = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/promo/mine{query}"))
+                    .extension(ClientPrincipal {
+                        client_id: client,
+                        channel: ClientChannel::Cabinet,
+                        full_access: true,
+                        session_id: Some(1),
+                    })
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(answer.status(), StatusCode::OK);
+        json_of(answer).await["found"].clone()
+    };
+    let nothing = serde_json::Value::Null;
+    assert_eq!(mine(own, "").await, nothing);
+    send(&ctx, store, &sender).await;
+    let code = code_of(store, own).await;
+    let found = serde_json::json!({
+        "code": code.code,
+        "label": format!("Промокод {}, −20%", code.code),
+        "discount": true,
+        "type": "percent",
+        "percent": 20,
+    });
+    assert_eq!(mine(own, "").await, found);
+    assert_eq!(mine(own, "?tariff_id=5").await, found);
+    assert_eq!(mine(other, "").await, nothing);
+
+    exec(
+        store,
+        "UPDATE promo_codes SET tariff_ids = '{5}' WHERE id = $1",
+        code.id,
+    )
+    .await;
+    assert_eq!(mine(own, "?tariff_id=5").await, found);
+    assert_eq!(mine(own, "?tariff_id=6").await, nothing);
+    exec(
+        store,
+        "UPDATE promo_codes SET active = false WHERE id = $1",
+        code.id,
+    )
+    .await;
+    assert_eq!(mine(own, "").await, nothing);
+    exec(
+        store,
+        "UPDATE promo_codes SET active = true, valid_until = now() - interval '1 minute' WHERE id = $1",
+        code.id,
+    )
+    .await;
+    assert_eq!(mine(own, "").await, nothing);
+    exec(
+        store,
+        "UPDATE promo_codes SET valid_until = NULL WHERE id = $1",
+        code.id,
+    )
+    .await;
+    assert_eq!(mine(own, "").await, found);
+    {
+        let mut tx = store.begin().await.unwrap();
+        promo::issue_personal(
+            &mut tx,
+            PromoKind::Percent { percent: 50 },
+            None,
+            "Приз рулетки",
+            other,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+    assert_eq!(mine(other, "").await, nothing);
+    exec(
+        store,
+        "INSERT INTO promo_redemptions (promo_id, client_id, status) \
+         SELECT id, owner_client_id, 'used' FROM promo_codes WHERE id = $1",
+        code.id,
+    )
+    .await;
+    assert_eq!(mine(own, "").await, nothing);
+    let mut conn = store.conn().await.unwrap();
+    let attempts: i64 = sqlx::query_scalar("SELECT count(*) FROM promo_attempts")
+        .fetch_one(conn.conn())
+        .await
+        .unwrap();
+    assert_eq!(attempts, 0);
+    drop(conn);
     db.cleanup().await;
 }

@@ -19,7 +19,7 @@ use sn_domain::payment::providers;
 use sn_domain::plan::PlanKind;
 use sn_domain::subscription::Subscription;
 use sn_domain::tariff::{DeviceDiscount, ExtraDevices, PeriodOffer, Tariff};
-use sn_modules::catalog::promo::{self, PromoError, Purpose};
+use sn_modules::catalog::promo::{self, PromoError, PromoKind, Purpose};
 use sn_payments::Unavailable;
 use sn_services::bot_content::BotContent;
 use sn_services::checkout::{
@@ -994,6 +994,23 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
         keyboard = keyboard.push(ui::button(c, "buy.btn.change_devices", &[], "dv"));
     }
     if services.modules().is_enabled(ModuleId::Promo) {
+        if turn.session.promo.is_none() {
+            let mine = promo::mine(&services.module_context(), client.id, cart.tariff_id).await;
+            match mine.map(|code| code.map(|code| code.kind)) {
+                Ok(Some(PromoKind::Percent { percent })) => {
+                    keyboard = keyboard.push(ui::button(
+                        c,
+                        "buy.btn.promo_mine",
+                        &[("percent", Text(&percent.to_string()))],
+                        "mypromo",
+                    ));
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    tracing::warn!(client = %client.id, error = %err, "личный промокод не найден из-за ошибки");
+                }
+            }
+        }
         keyboard = keyboard.push(match turn.session.promo {
             Some(_) => ui::button(c, "buy.btn.promo_remove", &[], "nopromo"),
             None => ui::button(c, "buy.btn.promo", &[], "promo"),
@@ -1087,6 +1104,16 @@ pub fn ask_promo(turn: &mut Turn<'_>) -> Screen {
     Screen::new(ui::text(&content, "buy.ask_promo", &[]))
         .keyboard(Keyboard::new().push(ui::cancel(&content, "sum")))
         .section(Section::Buy)
+}
+
+pub async fn promo_mine(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> {
+    let tariff = turn.session.cart.as_ref().and_then(|c| c.tariff_id);
+    match promo::mine(&turn.services().module_context(), client.id, tariff).await {
+        Ok(Some(code)) => turn.session.promo = Some(code.code),
+        Ok(None) => {}
+        Err(err) => return Ok(Screen::notice(text::user_error(&err.into()))),
+    }
+    summary(turn, client).await
 }
 
 pub async fn promo_entered(
