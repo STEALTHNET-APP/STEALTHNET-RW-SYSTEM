@@ -12,7 +12,7 @@ use sn_modules::catalog::antishare::{
 };
 use sn_remnawave::UserStatus;
 use sn_remnawave::fake::{Fault, sample_device, sample_node};
-use sn_remnawave::models::{ConnectionIp, NodeUserIps};
+use sn_remnawave::models::{ConnectionIp, HwidDevice, NodeUserIps};
 use std::io::Write;
 use wiremock::matchers::method;
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -492,6 +492,7 @@ async fn устройства_и_сброс_подключений_идут_че
             .await
             .unwrap();
     }
+    let scores = "SELECT COALESCE(string_agg(score::text, ' '), '') FROM antishare_cases";
     let at = stand.env.clock.now();
     for user in [stand.user, second] {
         stand
@@ -499,17 +500,29 @@ async fn устройства_и_сброс_подключений_идут_че
             .remna
             .add_device(sample_device(user, "shared-device-0001", at));
     }
+    stand.task(NETWORKS_TASK).await;
     stand.task(DEVICES_TASK).await;
-    assert_eq!(
-        stand
-            .text("SELECT string_agg(score::text, ' ') FROM antishare_cases")
-            .await,
-        "40 40"
-    );
+    assert_eq!(stand.text(scores).await, "", "одного HWID мало");
+    for user in [stand.user, second] {
+        stand.env.remna.add_device(HwidDevice {
+            request_ip: Some("192.0.2.10".into()),
+            ..sample_device(user, "shared-device-0002", at)
+        });
+    }
+    stand.later(6);
+    stand.task(DEVICES_TASK).await;
+    assert_eq!(stand.text(scores).await, "40 40");
     let stored = stand
-        .text("SELECT string_agg(d::text, ' ') FROM antishare_devices d")
+        .text(
+            "SELECT (SELECT string_agg(d::text, ' ') FROM antishare_devices d) \
+                 || (SELECT string_agg(c::text, ' ') FROM antishare_cases c) \
+                 || (SELECT string_agg(e::text, ' ') FROM antishare_episodes e)",
+        )
         .await;
-    assert!(!stored.contains("shared-device-0001"), "{stored}");
+    assert!(stored.contains("shar…0002"), "{stored}");
+    for hidden in ["shared-device", "192.0.2.10"] {
+        assert!(!stored.contains(hidden), "{stored}");
+    }
 
     let core = services.module_context().core;
     core.drop_connections(stand.subscription, Some(stand.admin))

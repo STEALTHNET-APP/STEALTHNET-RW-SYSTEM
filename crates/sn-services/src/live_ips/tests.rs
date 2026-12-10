@@ -4,7 +4,7 @@ use crate::{Actor, ServiceError};
 use sn_domain::ids::{AdminId, RemnaUserId, SubscriptionId};
 use sn_domain::subscription::RemnaLink;
 use sn_remnawave::fake::{FakeRemnawave, Fault, sample_device, sample_node, sample_user};
-use sn_remnawave::models::{ConnectionIp, NodeUserIps};
+use sn_remnawave::models::{ConnectionIp, HwidDevice, NodeUserIps};
 use sn_remnawave::{BreakerState, GuardedRemnawave, RemnaError};
 use sn_store::Db;
 use std::net::IpAddr;
@@ -314,18 +314,29 @@ async fn адреса_нод_и_хостов_считаются_своими() {
 #[tokio::test]
 async fn устройства_читаются_страницами() {
     let Some(kit) = kit().await else { return };
+    let seen = chrono::Utc::now();
     for id in 1..=3 {
         kit.remna
             .insert_user(sample_user(id, &format!("user_{id}")));
-        kit.remna.add_device(sample_device(
-            RemnaUserId(id),
-            &format!("device-{id}-0123456789"),
-            chrono::Utc::now(),
-        ));
+        let request_ip = ["2001:db8::7", "неизвестно", ""][id as usize - 1];
+        kit.remna.add_device(HwidDevice {
+            request_ip: (id < 3).then(|| request_ip.to_string()),
+            updated_at: seen,
+            ..sample_device(
+                RemnaUserId(id),
+                &format!("device-{id}-0123456789"),
+                seen - chrono::Duration::days(40),
+            )
+        });
     }
     let first = kit.services.live_ips().devices(0).await.unwrap();
     assert_eq!((first.found.len(), first.next), (3, None));
     assert_eq!(first.found[0].model.as_deref(), Some("iPhone 15 Pro"));
+    assert_eq!(
+        first.found.iter().map(|d| d.ip).collect::<Vec<_>>(),
+        ["2001:db8::7".parse().ok(), None, None]
+    );
+    assert!(first.found.iter().all(|d| d.last_seen == seen));
     let rest = kit.services.live_ips().devices(2).await.unwrap();
     assert_eq!((rest.found.len(), rest.next), (1, None));
     let past = kit.services.live_ips().devices(9).await.unwrap();

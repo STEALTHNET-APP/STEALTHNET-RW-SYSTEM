@@ -1,3 +1,4 @@
+pub mod devices;
 pub mod evidence;
 #[cfg(test)]
 mod evidence_tests;
@@ -252,7 +253,7 @@ impl Module for AntishareModule {
     async fn run_task(&self, ctx: &ModuleContext, task: &str) -> Result<(), ModuleError> {
         match task {
             ROUND_TASK => round::round(ctx, &self.memory).await.map(|_| ()),
-            DEVICES_TASK => round::devices(ctx).await.map(|_| ()),
+            DEVICES_TASK => devices::check(ctx, &self.memory).await.map(|_| ()),
             NETWORKS_TASK if !ctx.core.module_enabled(ModuleId::Antishare) => Ok(()),
             NETWORKS_TASK => ctx.core.refresh_ip_book().await.map(|_| ()),
             PRUNE_TASK => round::prune(ctx).await,

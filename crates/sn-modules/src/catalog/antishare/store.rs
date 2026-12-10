@@ -10,6 +10,8 @@ use std::net::IpAddr;
 use uuid::Uuid;
 
 pub const EPISODE_DAYS: i64 = 30;
+pub const STRONG: &str =
+    "(e.kind = 'networks' OR (e.kind = 'countries' AND e.details ->> 'over' = 'true'))";
 pub const DEVICE_HOURS: i64 = 6;
 pub const WARNED_HOURS: i64 = 24;
 pub const THRESHOLD_STEP: i32 = 5;
@@ -646,6 +648,15 @@ pub async fn all_cases(db: &mut impl Db) -> StoreResult<Vec<i64>> {
     .await?)
 }
 
+pub async fn device_cases(db: &mut impl Db) -> StoreResult<Vec<i64>> {
+    Ok(sqlx::query_scalar(
+        "SELECT subscription_id FROM antishare_cases \
+         WHERE decision IS NULL AND reasons @> '[{\"kind\": \"device\"}]'",
+    )
+    .fetch_all(db.conn())
+    .await?)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
     pub subscription_id: i64,
@@ -1010,6 +1021,7 @@ pub async fn node_names(db: &mut impl Db) -> StoreResult<HashMap<Uuid, String>> 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SharedDevice {
     pub device: String,
+    pub hwid: String,
     pub subscription_id: i64,
     pub client_id: i64,
     pub platform: Option<String>,
@@ -1022,19 +1034,22 @@ pub async fn replace_devices(db: &mut impl Db, shared: &[SharedDevice]) -> Store
         .await?;
     for part in shared.chunks(BATCH) {
         let devices: Vec<&str> = part.iter().map(|d| d.device.as_str()).collect();
+        let hwids: Vec<&str> = part.iter().map(|d| d.hwid.as_str()).collect();
         let ids: Vec<i64> = part.iter().map(|d| d.subscription_id).collect();
         let platforms: Vec<Option<&str>> = part.iter().map(|d| d.platform.as_deref()).collect();
         let models: Vec<Option<&str>> = part.iter().map(|d| d.model.as_deref()).collect();
         sqlx::query(
-            "INSERT INTO antishare_devices (device, subscription_id, platform, model) \
-             SELECT x.device, x.id, x.platform, x.model \
-             FROM unnest($1::text[], $2::bigint[], $3::text[], $4::text[]) AS x (device, id, platform, model) \
+            "INSERT INTO antishare_devices (device, subscription_id, platform, model, hwid) \
+             SELECT x.device, x.id, x.platform, x.model, x.hwid \
+             FROM unnest($1::text[], $2::bigint[], $3::text[], $4::text[], $5::text[]) \
+                 AS x (device, id, platform, model, hwid) \
              JOIN subscriptions s ON s.id = x.id ON CONFLICT (device, subscription_id) DO NOTHING",
         )
         .bind(&devices)
         .bind(&ids)
         .bind(&platforms)
         .bind(&models)
+        .bind(&hwids)
         .execute(db.conn())
         .await?;
     }
@@ -1044,6 +1059,7 @@ pub async fn replace_devices(db: &mut impl Db, shared: &[SharedDevice]) -> Store
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct DeviceOwner {
     pub device: String,
+    pub hwid: Option<String>,
     pub platform: Option<String>,
     pub model: Option<String>,
     pub client_id: i64,
@@ -1053,8 +1069,8 @@ pub struct DeviceOwner {
 
 pub async fn device_owners(db: &mut impl Db, subscription: i64) -> StoreResult<Vec<DeviceOwner>> {
     Ok(sqlx::query_as(&format!(
-        "SELECT DISTINCT ON (d.device, o.client_id) d.device, d.platform, d.model, o.client_id, o.kind, \
-             {status} AS status \
+        "SELECT DISTINCT ON (d.device, o.client_id) d.device, d.hwid, d.platform, d.model, o.client_id, \
+             o.kind, {status} AS status \
          FROM antishare_devices d JOIN antishare_devices x ON x.device = d.device \
              AND x.subscription_id <> d.subscription_id \
          JOIN subscriptions me ON me.id = d.subscription_id \

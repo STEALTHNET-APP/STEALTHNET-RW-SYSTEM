@@ -240,6 +240,100 @@ async fn по_адресу_и_подсети_находятся_клиенты()
     assert_eq!(shared.get(&ip("203.0.113.1")), None);
 }
 
+#[tokio::test]
+async fn на_адресах_и_в_подсетях_считаются_разные_клиенты() {
+    let Some(db) = test_store().await else { return };
+    let mut conn = db.store.conn().await.unwrap();
+    let at = now();
+    let cutoff = at - Duration::days(14);
+    let (first, a) = owner(&mut conn).await;
+    let second_of_first = subscription(
+        &mut conn,
+        first,
+        Sub {
+            kind: SubscriptionKind::Trial,
+            status: None,
+            expire_at: None,
+            connected: false,
+        },
+    )
+    .await;
+    let (second, b) = owner(&mut conn).await;
+    let (_, gone) = owner(&mut conn).await;
+    conn.client_ips()
+        .record(
+            &[
+                seen(a, "192.0.2.1", NODE_A, at),
+                seen(second_of_first, "192.0.2.1", NODE_A, at),
+                seen(b, "192.0.2.1", NODE_A, at),
+                seen(gone, "192.0.2.1", NODE_A, at - Duration::days(20)),
+                seen(b, "192.0.2.2", NODE_A, at),
+                seen(a, "2001:db8:1:2::1", NODE_A, at),
+                seen(b, "2001:db8:1:2:ffff:ffff:ffff:ffff", NODE_A, at),
+                seen(b, "2001:db8:1:3::", NODE_A, at),
+            ],
+            cutoff,
+        )
+        .await
+        .unwrap();
+    conn.client_ips()
+        .record(
+            &[seen(gone, "192.0.2.1", NODE_A, cutoff - Duration::days(1))],
+            cutoff - Duration::days(2),
+        )
+        .await
+        .unwrap();
+
+    let found = conn
+        .client_ips()
+        .clients_between(
+            &[
+                (ip("192.0.2.1"), ip("192.0.2.1")),
+                (ip("203.0.113.1"), ip("203.0.113.1")),
+                (ip("2001:db8:1:2::"), ip("2001:db8:1:2:ffff:ffff:ffff:ffff")),
+                (ip("192.0.2.0"), ip("192.0.2.255")),
+                (ip("192.0.2.2"), ip("192.0.2.2")),
+            ],
+            cutoff,
+        )
+        .await
+        .unwrap();
+    assert_eq!(found, [2, 0, 2, 2, 1]);
+    assert!(
+        conn.client_ips()
+            .clients_between(&[], cutoff)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    let mut own = conn
+        .client_ips()
+        .by_subscriptions(&[a, gone], cutoff)
+        .await
+        .unwrap();
+    own.sort_by_key(|seen| seen.ip);
+    assert_eq!(
+        own.iter()
+            .map(|seen| (seen.client_id, seen.subscription_id, seen.ip))
+            .collect::<Vec<_>>(),
+        [
+            (first, a, ip("192.0.2.1")),
+            (first, a, ip("2001:db8:1:2::1"))
+        ]
+    );
+    let all = conn
+        .client_ips()
+        .by_subscriptions(&[a, b, second_of_first], cutoff)
+        .await
+        .unwrap();
+    assert_eq!(
+        all.iter().filter(|seen| seen.client_id == second).count(),
+        4
+    );
+    assert_eq!(all.len(), 7);
+}
+
 #[test]
 fn адрес_не_попадает_в_отладочный_вывод() {
     let at = now();

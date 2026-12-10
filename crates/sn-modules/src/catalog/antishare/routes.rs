@@ -265,6 +265,7 @@ async fn cases(
 #[derive(Serialize)]
 struct DeviceView {
     name: Option<String>,
+    hwid: Option<String>,
     owners: Vec<OwnerView>,
 }
 
@@ -281,6 +282,7 @@ async fn devices(db: &mut impl Db, owners: Vec<DeviceOwner>) -> Result<Vec<Devic
     for owner in owners {
         let device = out.entry(owner.device).or_insert_with(|| DeviceView {
             name: owner.model.or(owner.platform),
+            hwid: owner.hwid,
             owners: Vec::new(),
         });
         device.owners.push(OwnerView {

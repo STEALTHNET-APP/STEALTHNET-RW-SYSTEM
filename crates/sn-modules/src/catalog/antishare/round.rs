@@ -1,17 +1,16 @@
 use super::Settings;
-use super::judge::{self, Details, Found, Kind, Moment, Place, Presence, Watch};
-use super::store::{self, Refresh, SeenNow, SharedDevice, Subscriber};
+use super::judge::{self, Found, Moment, Place, Presence, Watch};
+use super::store::{self, Refresh, SeenNow, Subscriber};
 use super::{measure_store, measures};
 use crate::catalog::limits;
-use crate::context::{LiveIps, ModuleContext, RemnaDevice};
+use crate::context::{LiveIps, ModuleContext};
 use crate::error::ModuleError;
 use crate::ip_networks::{self, IpNetwork};
 use chrono::{DateTime, Duration, FixedOffset, Offset, Utc};
-use sha2::{Digest, Sha256};
 use sn_domain::ids::SubscriptionId;
 use sn_domain::module::ModuleId;
 use sn_store::{Db, SeenIp, StoreResult};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::{Mutex, MutexGuard};
 use uuid::Uuid;
@@ -23,8 +22,6 @@ const OWN_HOURS: i64 = 6;
 const USERS_BATCH: usize = 10_000;
 const PRUNE_BATCH: i64 = 10_000;
 const PRUNE_ROUNDS: usize = 200;
-const DEVICE_OWNERS_MAX: usize = 20;
-const DEVICE_ID_MIN: usize = 10;
 
 type OwnAddresses = Option<(DateTime<Utc>, HashSet<IpAddr>)>;
 
@@ -42,7 +39,7 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Memory {
-    async fn own(&self, ctx: &ModuleContext, now: DateTime<Utc>) -> HashSet<IpAddr> {
+    pub async fn own(&self, ctx: &ModuleContext, now: DateTime<Utc>) -> HashSet<IpAddr> {
         let kept = locked(&self.own).clone();
         if let Some((at, addresses)) = &kept
             && (Duration::zero()..Duration::hours(OWN_HOURS)).contains(&(now - *at))
@@ -92,7 +89,7 @@ impl Memory {
     }
 }
 
-fn core_text(err: ModuleError) -> String {
+pub fn core_text(err: ModuleError) -> String {
     match err {
         ModuleError::Core(text) => text,
         other => other.to_string(),
@@ -105,6 +102,14 @@ struct Reading {
     node: Uuid,
     at: DateTime<Utc>,
     fresh: bool,
+}
+
+pub fn client_ip(ip: IpAddr, own: &HashSet<IpAddr>, settings: &Settings) -> Option<IpAddr> {
+    let ip = ip_networks::plain(ip);
+    let foreign = ip_networks::private(ip)
+        || own.contains(&ip)
+        || settings.own.iter().any(|net| net.contains(ip));
+    (!foreign).then_some(ip)
 }
 
 fn readings(
@@ -123,13 +128,7 @@ fn readings(
     live.found
         .iter()
         .filter_map(|found| {
-            let ip = ip_networks::plain(found.ip);
-            if ip_networks::private(ip)
-                || own.contains(&ip)
-                || settings.own.iter().any(|net| net.contains(ip))
-            {
-                return None;
-            }
+            let ip = client_ip(found.ip, own, settings)?;
             let top = newest.get(&found.node).copied().unwrap_or(now);
             let base = if now - top <= Duration::minutes(SKEW_MINUTES) {
                 top
@@ -483,229 +482,6 @@ pub async fn refresh(
         offset: offset(db).await?,
         threshold: settings.threshold,
     })
-}
-
-type DeviceKey = [u8; 16];
-type DeviceName = (Option<String>, Option<String>);
-
-fn device_key(hwid: &str) -> Option<DeviceKey> {
-    let hwid = hwid.trim();
-    let first = hwid.chars().next()?;
-    if hwid.chars().count() < DEVICE_ID_MIN || hwid.chars().all(|c| c == first) {
-        return None;
-    }
-    Sha256::digest(hwid.as_bytes())[..16].try_into().ok()
-}
-
-struct Listed {
-    key: DeviceKey,
-    user: i64,
-    name: u32,
-}
-
-#[derive(Default)]
-struct Devices {
-    listed: Vec<Listed>,
-    names: Vec<DeviceName>,
-    known: HashMap<DeviceName, u32>,
-}
-
-impl Devices {
-    fn add(&mut self, device: RemnaDevice) {
-        let Some(key) = device_key(&device.hwid) else {
-            return;
-        };
-        let name = (device.platform, device.model);
-        let name = match self.known.get(&name) {
-            Some(index) => *index,
-            None => {
-                let index = u32::try_from(self.names.len()).unwrap_or(u32::MAX);
-                self.names.push(name.clone());
-                self.known.insert(name, index);
-                index
-            }
-        };
-        self.listed.push(Listed {
-            key,
-            user: device.user,
-            name,
-        });
-    }
-
-    fn name(&self, index: u32) -> DeviceName {
-        usize::try_from(index)
-            .ok()
-            .and_then(|index| self.names.get(index).cloned())
-            .unwrap_or_default()
-    }
-
-    fn keep_shared(&mut self) {
-        self.known.clear();
-        self.listed.sort_unstable_by_key(|d| (d.key, d.user));
-        self.listed.dedup_by_key(|d| (d.key, d.user));
-        self.listed = self
-            .listed
-            .chunk_by(|a, b| a.key == b.key)
-            .filter(|group| (2..=DEVICE_OWNERS_MAX).contains(&group.len()))
-            .flatten()
-            .map(|d| Listed {
-                key: d.key,
-                user: d.user,
-                name: d.name,
-            })
-            .collect();
-    }
-
-    fn users(&self) -> Vec<i64> {
-        let mut users: Vec<i64> = self.listed.iter().map(|d| d.user).collect();
-        users.sort_unstable();
-        users.dedup();
-        users
-    }
-
-    fn shared(&self, subscribers: &HashMap<i64, Subscriber>) -> Vec<SharedDevice> {
-        let mut out = Vec::new();
-        for group in self.listed.chunk_by(|a, b| a.key == b.key) {
-            let owners: BTreeSet<i64> = group
-                .iter()
-                .filter_map(|device| subscribers.get(&device.user))
-                .map(|s| s.client_id)
-                .collect();
-            if owners.len() < 2 {
-                continue;
-            }
-            out.extend(group.iter().filter_map(|device| {
-                let subscriber = subscribers.get(&device.user)?;
-                let (platform, model) = self.name(device.name);
-                Some(SharedDevice {
-                    device: hex::encode(device.key),
-                    subscription_id: subscriber.id,
-                    client_id: subscriber.client_id,
-                    platform,
-                    model,
-                })
-            }));
-        }
-        out
-    }
-}
-
-async fn listed(ctx: &ModuleContext) -> Result<Devices, ModuleError> {
-    let mut out = Devices::default();
-    let mut from = 0;
-    loop {
-        let page = ctx.core.remna_devices(from).await?;
-        for device in page.found {
-            out.add(device);
-        }
-        match page.next {
-            Some(next) if next > from => from = next,
-            _ => break,
-        }
-    }
-    out.keep_shared();
-    Ok(out)
-}
-
-fn device_findings(
-    shared: &[SharedDevice],
-    active: &HashSet<i64>,
-    now: DateTime<Utc>,
-) -> Vec<(i64, Found)> {
-    let mut owners: HashMap<&str, BTreeSet<i64>> = HashMap::new();
-    for device in shared {
-        owners
-            .entry(device.device.as_str())
-            .or_default()
-            .insert(device.client_id);
-    }
-    let mut best: BTreeMap<i64, (u32, Option<String>)> = BTreeMap::new();
-    for device in shared {
-        if !active.contains(&device.subscription_id) {
-            continue;
-        }
-        let others = owners
-            .get(device.device.as_str())
-            .map_or(0, |clients| clients.len().saturating_sub(1));
-        let others = u32::try_from(others).unwrap_or(u32::MAX);
-        let name = device.model.clone().or_else(|| device.platform.clone());
-        best.entry(device.subscription_id)
-            .and_modify(|kept| {
-                if others > kept.0 {
-                    *kept = (others, name.clone());
-                }
-            })
-            .or_insert((others, name));
-    }
-    best.into_iter()
-        .map(|(id, (clients, model))| {
-            (
-                id,
-                Found {
-                    kind: Kind::Device,
-                    since: now,
-                    details: Details {
-                        clients: Some(clients),
-                        model,
-                        ..Details::default()
-                    },
-                },
-            )
-        })
-        .collect()
-}
-
-pub async fn devices(ctx: &ModuleContext) -> Result<bool, ModuleError> {
-    if !ctx.core.module_enabled(ModuleId::Antishare) {
-        return Ok(false);
-    }
-    let settings = Settings::from_config(&ctx.core.module_config(ModuleId::Antishare));
-    {
-        let mut conn = ctx.store.conn().await?;
-        if !store::claim_devices(&mut conn, ctx.core.now()).await? {
-            return Ok(false);
-        }
-    }
-    let devices = match listed(ctx).await {
-        Ok(devices) => devices,
-        Err(err) => {
-            let mut conn = ctx.store.conn().await?;
-            store::devices_checked(&mut conn, Some(&core_text(err))).await?;
-            return Ok(true);
-        }
-    };
-    let now = ctx.core.now();
-    let users = devices.users();
-    let mut tx = ctx.store.begin().await?;
-    let mut subscribers: HashMap<i64, Subscriber> = HashMap::new();
-    for part in users.chunks(USERS_BATCH) {
-        for subscriber in store::subscribers(&mut tx, part).await? {
-            subscribers.insert(subscriber.user, subscriber);
-        }
-    }
-    let shared = devices.shared(&subscribers);
-    let skipped = store::skipped_clients(&mut tx).await?;
-    let quiet = store::quiet(&mut tx, now).await?;
-    let active: HashSet<i64> = subscribers
-        .values()
-        .filter(|s| s.active && !skipped.contains(&s.client_id) && !quiet.contains(&s.id))
-        .map(|s| s.id)
-        .collect();
-    let found = device_findings(&shared, &active, now);
-    store::replace_devices(&mut tx, &shared).await?;
-    store::record_episodes(
-        &mut tx,
-        &found,
-        now,
-        Duration::hours(judge::DEVICE_MERGE_HOURS),
-    )
-    .await?;
-    let ids: Vec<i64> = found.iter().map(|(id, _)| *id).collect();
-    let refresh = refresh(&mut tx, &settings, now).await?;
-    store::refresh_cases(&mut tx, &ids, &refresh).await?;
-    store::devices_checked(&mut tx, None).await?;
-    tx.commit().await?;
-    Ok(true)
 }
 
 pub async fn prune(ctx: &ModuleContext) -> Result<(), ModuleError> {

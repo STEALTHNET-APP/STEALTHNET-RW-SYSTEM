@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react';
 import { count, dayMonthNumeric, timeHM } from '../../lib/format';
 import { countryText, ipsText, laneName, type Evidence, type Lane } from './shareModel';
-import { common, merged, share, ticks, type Span } from './shareTime';
+import { captions, common, merged, share, ticks, type Span } from './shareTime';
 
 type Props = { evidence: Evidence; phone?: boolean };
 
@@ -56,14 +56,13 @@ export function AntishareLanes({ evidence, phone = false }: Props) {
   const range = spanOf(evidence);
   const long = range.to - range.from > 36 * 3_600_000;
   const hot = merged(evidence.hot.map(spanOf));
-  const marks = ticks(range, phone);
   return (
     <div className={phone ? 'as-lanes phone' : 'as-lanes'}>
       <div className="as-back" aria-hidden="true">
         {hot.map((span) => (
           <span key={span.from} className="as-hot" style={place(span, range)} />
         ))}
-        {phone ? null : marks.map((mark) => <span key={mark.at} className="as-tick" style={{ left: `${share(mark.at, range)}%` }} />)}
+        {phone ? null : ticks(range, false).map((mark) => <span key={mark.at} className="as-tick" style={{ left: `${share(mark.at, range)}%` }} />)}
       </div>
       <ul className="as-rows">
         {evidence.lanes.map((lane) => (
@@ -80,7 +79,7 @@ export function AntishareLanes({ evidence, phone = false }: Props) {
         ))}
       </ul>
       <div className="as-axis" aria-hidden="true">
-        {marks.map((mark) => (
+        {captions(range, phone).map((mark) => (
           <span key={mark.at} style={{ left: `${share(mark.at, range)}%` }}>
             {mark.kind === 'day' ? dayMonthNumeric(new Date(mark.at).toISOString()) : timeHM(new Date(mark.at).toISOString())}
           </span>

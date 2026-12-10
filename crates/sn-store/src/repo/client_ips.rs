@@ -196,6 +196,23 @@ impl<'c> ClientIpsRepo<'c> {
         rows.into_iter().map(|row| row.shown(since)).collect()
     }
 
+    pub async fn by_subscriptions(
+        &mut self,
+        ids: &[SubscriptionId],
+        since: DateTime<Utc>,
+    ) -> StoreResult<Vec<ClientIp>> {
+        let ids: Vec<i64> = ids.iter().map(|id| id.0).collect();
+        let rows: Vec<ClientIpRow> = sqlx::query_as(&format!(
+            "SELECT {COLUMNS} FROM client_ips i JOIN subscriptions s ON s.id = i.subscription_id \
+             WHERE i.subscription_id = ANY($1) AND i.last_seen_at >= $2"
+        ))
+        .bind(&ids)
+        .bind(since)
+        .fetch_all(&mut *self.conn)
+        .await?;
+        rows.into_iter().map(|row| row.shown(since)).collect()
+    }
+
     pub async fn by_client(
         &mut self,
         id: ClientId,
@@ -254,6 +271,36 @@ impl<'c> ClientIpsRepo<'c> {
             for (ip, clients) in rows {
                 out.insert(address(&ip)?, u32::try_from(clients).unwrap_or(u32::MAX));
             }
+        }
+        Ok(out)
+    }
+
+    pub async fn clients_between(
+        &mut self,
+        ranges: &[(IpAddr, IpAddr)],
+        since: DateTime<Utc>,
+    ) -> StoreResult<Vec<u32>> {
+        let mut out = Vec::with_capacity(ranges.len());
+        for part in ranges.chunks(BATCH) {
+            let from: Vec<String> = part.iter().map(|(from, _)| from.to_string()).collect();
+            let to: Vec<String> = part.iter().map(|(_, to)| to.to_string()).collect();
+            let clients: Vec<i64> = sqlx::query_scalar(
+                "SELECT count(DISTINCT s.client_id) \
+                 FROM unnest($1::text[]::inet[], $2::text[]::inet[]) WITH ORDINALITY AS x (low, high, n) \
+                 LEFT JOIN client_ips i ON i.ip BETWEEN x.low AND x.high AND i.last_seen_at >= $3 \
+                 LEFT JOIN subscriptions s ON s.id = i.subscription_id \
+                 GROUP BY x.n ORDER BY x.n",
+            )
+            .bind(&from)
+            .bind(&to)
+            .bind(since)
+            .fetch_all(&mut *self.conn)
+            .await?;
+            out.extend(
+                clients
+                    .into_iter()
+                    .map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
+            );
         }
         Ok(out)
     }

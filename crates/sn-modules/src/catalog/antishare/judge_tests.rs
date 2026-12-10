@@ -493,11 +493,11 @@ fn одно_устройство_у_нескольких_клиентов() {
     }
     assert_eq!(
         text(Kind::Device, &device(3)),
-        "Устройство Xiaomi 14 есть ещё у 3 клиентов"
+        "Устройство Xiaomi 14 есть ещё у 3 клиентов: совпали HWID и IP"
     );
     assert_eq!(
         text(Kind::Device, &device(1)),
-        "Устройство Xiaomi 14 есть ещё у 1 клиента"
+        "Устройство Xiaomi 14 есть ещё у 1 клиента: совпали HWID и IP"
     );
     let gone = scored(&[episode(Kind::Device, device(3), 0, 0)], 25 * 60);
     assert_eq!(gone.score, 0);

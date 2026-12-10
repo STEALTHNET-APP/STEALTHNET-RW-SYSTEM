@@ -117,7 +117,7 @@ export type Evidence = {
   more_addresses: number;
 };
 
-export type DeviceUse = { name: string | null; owners: Array<{ client_id: number; client: Person | null; active: boolean }> };
+export type DeviceUse = { name: string | null; hwid: string | null; owners: Array<{ client_id: number; client: Person | null; active: boolean }> };
 
 export type CaseDetails = Case & {
   evidence: Evidence;

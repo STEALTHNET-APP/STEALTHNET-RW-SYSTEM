@@ -1,3 +1,5 @@
+#[path = "devices_tests.rs"]
+mod devices_tests;
 #[path = "measures_tests.rs"]
 mod measures_tests;
 
@@ -955,68 +957,11 @@ fn device(person: Person, hwid: &str) -> RemnaDevice {
     RemnaDevice {
         user: person.user,
         hwid: hwid.to_string(),
-        platform: Some("Android".into()),
-        model: Some("Xiaomi 14".into()),
+        platform: Some("Windows".into()),
+        model: Some("Notebook 15_x86_64".into()),
+        ip: None,
+        last_seen: Utc::now(),
     }
-}
-
-#[tokio::test]
-async fn одно_устройство_у_нескольких_клиентов() {
-    let Some(panel) = panel().await else { return };
-    let owner = client(&panel.db.store).await;
-    let own = panel.own(owner, "paid", Some(1)).await;
-    let same = panel.own(owner, "trial", Some(1)).await;
-    let mut people = Vec::new();
-    for _ in 0..3 {
-        people.push(panel.paid(1).await);
-    }
-    let lonely = panel.paid(1).await;
-    *panel.core.devices.lock().unwrap() = Ok(vec![
-        device(own, "aaaa-1111-own-device"),
-        device(same, "aaaa-1111-own-device"),
-        device(people[0], "bbbb-2222-shared-device"),
-        device(people[1], "bbbb-2222-shared-device"),
-        device(people[2], "  bbbb-2222-shared-device "),
-        device(lonely, "cccc-3333-only-mine"),
-        device(lonely, "short"),
-        device(own, "short"),
-        device(lonely, "0000000000000000"),
-        device(own, "0000000000000000"),
-    ]);
-    panel.task(DEVICES_TASK).await;
-    assert_eq!(panel.core.asked.lock().unwrap().devices, 5);
-    let mut listed = panel.listed().await;
-    listed.sort_unstable();
-    let mut expected: Vec<(i64, i64)> = people.iter().map(|p| (p.id, 70)).collect();
-    expected.sort_unstable();
-    assert_eq!(listed, expected);
-    let details = panel.get(&format!("/cases/{}", people[0].id)).await;
-    assert_eq!(
-        details["reasons"][0]["text"],
-        "Устройство Xiaomi 14 есть ещё у 2 клиентов"
-    );
-    let owners = details["devices"][0]["owners"].as_array().unwrap();
-    assert_eq!(details["devices"][0]["name"], "Xiaomi 14");
-    assert_eq!(owners.len(), 2);
-    assert!(
-        panel
-            .count("SELECT count(*) FROM antishare_devices WHERE device LIKE '%bbbb%'")
-            .await
-            == 0
-    );
-    panel.later(60);
-    panel.task(DEVICES_TASK).await;
-    assert_eq!(panel.core.asked.lock().unwrap().devices, 5);
-    *panel.core.devices.lock().unwrap() = Err("Эта Remnawave не отдаёт список устройств".into());
-    panel.later(6 * 60);
-    panel.task(DEVICES_TASK).await;
-    let state = panel.get("/summary").await;
-    assert_eq!(
-        state["devices_problem"],
-        "Эта Remnawave не отдаёт список устройств"
-    );
-    assert_eq!(panel.listed().await.len(), 3);
-    panel.done().await;
 }
 
 #[tokio::test]
@@ -1512,8 +1457,14 @@ async fn вместе_с_клиентом_удаляется_всё_про_не�
         device(person, "bbbb-2222-shared-device"),
         device(other, "bbbb-2222-shared-device"),
     ]);
-    panel.rounds(3, &[(person, THREE_HOMES)]).await;
+    panel
+        .rounds(3, &[(person, THREE_HOMES), (other, &THREE_HOMES[..1])])
+        .await;
     panel.task(DEVICES_TASK).await;
+    assert_eq!(
+        panel.count("SELECT count(*) FROM antishare_devices").await,
+        2
+    );
     panel
         .post("/skips", json!({ "client_id": person.client.0 }))
         .await;
@@ -1551,8 +1502,12 @@ async fn вместе_с_клиентом_удаляется_всё_про_не�
         assert_eq!(panel.count(&sql).await, 0, "{table}");
     }
     assert_eq!(panel.count("SELECT count(*) FROM antishare_skips").await, 0);
+    let known = format!(
+        "SELECT count(*) FROM client_ips WHERE subscription_id = {}",
+        person.id
+    );
     panel.rounds(3, &[(person, THREE_HOMES)]).await;
-    assert_eq!(panel.count("SELECT count(*) FROM client_ips").await, 0);
+    assert_eq!(panel.count(&known).await, 0);
     panel.done().await;
 }
 

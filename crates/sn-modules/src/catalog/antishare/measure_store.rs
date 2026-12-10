@@ -1,4 +1,5 @@
 use super::measures::{Past, Step};
+use super::store::STRONG;
 use chrono::{DateTime, Duration, Utc};
 use sn_store::{Db, StoreResult, effective_status};
 use std::collections::HashMap;
@@ -49,8 +50,7 @@ pub async fn targets(
          WHERE c.decision IS NULL AND c.score >= $1 AND {status} = 'active' AND NOT m.open \
            AND NOT EXISTS (SELECT 1 FROM antishare_skips p WHERE p.client_id = s.client_id) \
            AND EXISTS (SELECT 1 FROM antishare_episodes e WHERE e.subscription_id = c.subscription_id \
-                 AND e.ended_at >= $2 AND (e.kind = 'networks' \
-                     OR (e.kind = 'countries' AND e.details ->> 'over' = 'true'))) \
+                 AND e.ended_at >= $2 AND {STRONG}) \
          ORDER BY c.score DESC, c.subscription_id LIMIT $3",
         status = effective_status("s", "now()")
     ))

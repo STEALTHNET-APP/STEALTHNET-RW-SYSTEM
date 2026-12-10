@@ -86,6 +86,11 @@ export function ticks(range: Span, narrow: boolean): Tick[] {
   return out;
 }
 
+export function captions(range: Span, narrow: boolean): Tick[] {
+  const end = narrow ? 73 : 81;
+  return ticks(range, narrow).filter((tick) => share(tick.at, range) <= end);
+}
+
 export function lasting(ms: number): string {
   const minutes = Math.floor(ms / MINUTE);
   if (minutes < 1) {

@@ -1,3 +1,4 @@
+mod antishare;
 mod app_devices;
 mod bot_marks;
 mod channel;

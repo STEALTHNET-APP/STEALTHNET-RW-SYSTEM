@@ -172,7 +172,7 @@ export const SCANS: Array<{ kind: ScanKind; title: string; unit: string; min: nu
   { kind: 'idle', title: 'Нет подключений', unit: 'дн.', min: 1, max: 180, initial: 7, hint: 'Клиент не подключался столько дней' },
   { kind: 'traffic', title: 'Трафик на исходе', unit: '%', min: 1, max: 100, initial: 90, hint: 'Израсходована такая доля лимита трафика' },
   { kind: 'torrents', title: 'Торренты', unit: 'за 7 дней', min: 1, max: 1000, initial: 3, hint: 'Ноды прислали столько отчётов о торрентах за 7 дней' },
-  { kind: 'sharing', title: 'Анти-шаринг', unit: 'баллов', min: 20, max: 95, initial: 80, hint: 'Подозрение набрало столько баллов' },
+  { kind: 'sharing', title: 'Анти-шаринг', unit: 'баллов', min: 20, max: 95, initial: 80, hint: 'Подозрение набрало столько баллов. Одного общего устройства мало: нужны лишние сети или две страны сразу' },
 ];
 
 export const STATUSES: Array<{ status: Status; title: string }> = [

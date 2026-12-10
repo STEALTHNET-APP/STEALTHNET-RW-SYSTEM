@@ -476,8 +476,12 @@ pub fn text(kind: Kind, details: &Details) -> String {
                 .map(str::trim)
                 .filter(|m| !m.is_empty())
             {
-                Some(model) => format!("Устройство {model} есть ещё у {clients} {word}"),
-                None => format!("Одно из устройств есть ещё у {clients} {word}"),
+                Some(model) => {
+                    format!("Устройство {model} есть ещё у {clients} {word}: совпали HWID и IP")
+                }
+                None => {
+                    format!("Одно из устройств есть ещё у {clients} {word}: совпали HWID и IP")
+                }
             }
         }
         Kind::Travel => match details.minutes {

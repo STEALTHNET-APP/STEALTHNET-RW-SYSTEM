@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { common, forecastAt, lasting, merged, ranges, sameDay, share, sinceDays, ticks } from './shareTime.ts';
+import { captions, common, forecastAt, lasting, merged, ranges, sameDay, share, sinceDays, ticks } from './shareTime.ts';
 
 const HOUR = 3_600_000;
 const local = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
@@ -54,6 +54,22 @@ test('сутки размечены по три часа, на телефоне 
 test('подпись не налезает на «сейчас»', () => {
   const range = { from: local(9, 18, 10), to: local(10, 18, 10) };
   assert.ok(!hours(ticks(range, false)).includes(18));
+  for (const [narrow, width] of [
+    [true, 256],
+    [false, 368],
+  ]) {
+    for (let hour = 0; hour < 24; hour += 1) {
+      for (const span of [1, 3, 14]) {
+        const day = { from: local(10, hour) - span * 24 * HOUR, to: local(10, hour) };
+        const shown = captions(day, narrow);
+        assert.ok(shown.length >= 1, `${hour} ч, ${span} дн`);
+        for (const tick of shown) {
+          const right = (share(tick.at, day) / 100) * width + 18;
+          assert.ok(right <= width - 49, `${hour} ч, ${span} дн, ${width} точек`);
+        }
+      }
+    }
+  }
 });
 
 test('несколько дней размечены днями', () => {

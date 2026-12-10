@@ -323,6 +323,8 @@ impl LiveIpOps<'_> {
                     hwid: device.hwid,
                     platform: device.platform,
                     model: device.device_model,
+                    ip: device.request_ip.and_then(|ip| ip.trim().parse().ok()),
+                    last_seen: device.updated_at,
                 })
                 .collect(),
             next: more.then_some(next),

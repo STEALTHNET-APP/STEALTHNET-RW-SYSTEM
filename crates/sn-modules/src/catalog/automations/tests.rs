@@ -1188,6 +1188,21 @@ async fn suspicion(store: &Store, sub: i64, score: i32, at: DateTime<Utc>) {
     .unwrap();
 }
 
+async fn evidence(store: &Store, sub: i64, kind: &str, details: &str, at: DateTime<Utc>) {
+    let mut conn = store.conn().await.unwrap();
+    sqlx::query(
+        "INSERT INTO antishare_episodes (subscription_id, kind, details, started_at, ended_at) \
+         VALUES ($1, $2, $3::jsonb, $4, $4)",
+    )
+    .bind(sub)
+    .bind(kind)
+    .bind(details)
+    .bind(at)
+    .execute(conn.conn())
+    .await
+    .unwrap();
+}
+
 async fn antishare(store: &Store, enabled: bool) {
     let mut conn = store.conn().await.unwrap();
     conn.modules()
@@ -1327,6 +1342,108 @@ async fn шаги_правила_о_шаринге_не_идут_после_от
         .await,
         1
     );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn одно_общее_устройство_правило_о_шаринге_не_запускает() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let store = &db.store;
+    let now = db_now(store).await;
+    let core = Core::new(now);
+    let ctx = context(store, &core);
+    switch_module(store, true, serde_json::json!({})).await;
+    antishare(store, true).await;
+    sharing_rule(store, vec![step(0, notify())]).await;
+    let (hour, day) = (chrono::Duration::hours(1), chrono::Duration::days(1));
+    let mut people = Vec::new();
+    for _ in 0..6 {
+        let who = client(store).await;
+        people.push((who, subscription(store, who, now + day * 60).await));
+    }
+    let [only_device, old_networks, pair, passing, travel, networks] = people[..] else {
+        unreachable!()
+    };
+    for (_, sub) in &people {
+        suspicion(store, *sub, 95, now - hour).await;
+        let mut conn = store.conn().await.unwrap();
+        sqlx::query("DELETE FROM antishare_episodes WHERE subscription_id = $1")
+            .bind(sub)
+            .execute(conn.conn())
+            .await
+            .unwrap();
+        drop(conn);
+        evidence(store, *sub, "device", r#"{"clients": 5}"#, now - hour).await;
+    }
+    evidence(store, old_networks.1, "networks", "{}", now - hour * 25).await;
+    evidence(
+        store,
+        pair.1,
+        "countries",
+        r#"{"over": true}"#,
+        now - hour * 2,
+    )
+    .await;
+    evidence(store, passing.1, "countries", "{}", now - hour * 2).await;
+    evidence(store, travel.1, "travel", r#"{"limit": 1}"#, now - hour * 2).await;
+    evidence(store, networks.1, "networks", "{}", now - hour * 23).await;
+    assert_eq!(scan(&ctx).await.unwrap().fired, 2);
+    let fired: Vec<i64> = {
+        let mut conn = store.conn().await.unwrap();
+        sqlx::query_scalar("SELECT subscription_id FROM automation_fires ORDER BY subscription_id")
+            .fetch_all(conn.conn())
+            .await
+            .unwrap()
+    };
+    assert_eq!(fired, [pair.1, networks.1]);
+    core.at(now + hour * 30);
+    for sub in [only_device.1, networks.1] {
+        evidence(store, sub, "device", r#"{"clients": 5}"#, now + hour * 29).await;
+    }
+    assert_eq!(scan(&ctx).await.unwrap().fired, 0);
+    evidence(store, networks.1, "networks", "{}", now + hour * 29).await;
+    assert_eq!(scan(&ctx).await.unwrap().fired, 1);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn шаги_начатые_из_за_одного_устройства_отменяются() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let store = &db.store;
+    let now = db_now(store).await;
+    let core = Core::new(now);
+    let ctx = context(store, &core);
+    switch_module(store, true, serde_json::json!({})).await;
+    antishare(store, true).await;
+    let mut people = Vec::new();
+    for _ in 0..3 {
+        let who = client(store).await;
+        let sub = subscription(store, who, now + chrono::Duration::days(30)).await;
+        suspicion(store, sub, 90, now).await;
+        people.push(sub);
+    }
+    sharing_rule(store, vec![step(0, notify()), step(1, Action::Disable)]).await;
+    assert_eq!(scan(&ctx).await.unwrap().fired, 3);
+    assert_eq!(tick(&ctx).await.unwrap().done, 3);
+    {
+        let mut conn = store.conn().await.unwrap();
+        sqlx::query("DELETE FROM antishare_episodes WHERE subscription_id = ANY($1)")
+            .bind(&people[..2])
+            .execute(conn.conn())
+            .await
+            .unwrap();
+    }
+    evidence(store, people[0], "device", r#"{"clients": 5}"#, now).await;
+    let long_ago = now - chrono::Duration::days(3);
+    evidence(store, people[1], "networks", "{}", long_ago).await;
+    core.at(now + chrono::Duration::hours(2));
+    let report = tick(&ctx).await.unwrap();
+    assert_eq!((report.canceled, report.done), (2, 1));
+    assert_eq!(core.restricts(), [(people[2], "disable")]);
     db.cleanup().await;
 }
 

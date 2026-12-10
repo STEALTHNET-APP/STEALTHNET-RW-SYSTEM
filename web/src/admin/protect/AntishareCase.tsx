@@ -414,6 +414,9 @@ function Devices({ devices, phone = false }: { devices: DeviceUse[]; phone?: boo
   return devices.map((device, index) => (
     <div key={`${device.name ?? ''}${device.owners[0]?.client_id ?? index}`} className={phone ? 'as-dev phone' : 'as-dev'}>
       <span className="pt-strong">{device.name ?? 'Устройство без названия'}</span>
+      <span className="pr-sub">
+        Совпали HWID {device.hwid ? <span className="pt-code-in">{device.hwid}</span> : null} и домашний IP
+      </span>
       <ul>
         {device.owners.map((owner) => (
           <li key={owner.client_id}>

@@ -410,6 +410,8 @@ pub struct RemnaDevice {
     pub hwid: String,
     pub platform: Option<String>,
     pub model: Option<String>,
+    pub ip: Option<IpAddr>,
+    pub last_seen: DateTime<Utc>,
 }
 
 #[derive(Clone, Default)]

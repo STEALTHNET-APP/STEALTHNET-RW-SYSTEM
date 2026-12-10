@@ -918,7 +918,13 @@ async fn run_step(
         {
             Some("клиент написал в поддержку")
         } else if matches!(rule.input.trigger, Trigger::Sharing { .. })
-            && store::sharing_cleared(&mut conn, step.client_id, step.subscription_id).await?
+            && store::sharing_cleared(
+                &mut conn,
+                step.client_id,
+                step.subscription_id,
+                step.fired_at,
+            )
+            .await?
         {
             Some("подозрение на шаринг снято")
         } else if step.due_at > step.fired_at

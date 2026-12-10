@@ -1,4 +1,5 @@
 use super::model::{Action, Facts, RuleInput, TORRENT_DAYS, Trigger};
+use crate::catalog::antishare::store::STRONG;
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 use sn_domain::ids::ClientId;
@@ -777,15 +778,19 @@ pub async fn sharing_cleared(
     db: &mut impl Db,
     client_id: i64,
     subscription_id: Option<i64>,
+    fired_at: DateTime<Utc>,
 ) -> StoreResult<bool> {
-    Ok(sqlx::query_scalar(
+    Ok(sqlx::query_scalar(&format!(
         "SELECT NOT EXISTS (SELECT 1 FROM module_states WHERE module = 'antishare' AND enabled) \
              OR EXISTS (SELECT 1 FROM antishare_skips WHERE client_id = $1) \
              OR EXISTS (SELECT 1 FROM antishare_cases WHERE subscription_id = $2 \
-                 AND decision IN ('dismissed', 'skipped'))",
-    )
+                 AND decision IN ('dismissed', 'skipped')) \
+             OR NOT EXISTS (SELECT 1 FROM antishare_episodes e WHERE e.subscription_id = $2 \
+                 AND {STRONG} AND e.ended_at > $3 - interval '1 day')"
+    ))
     .bind(client_id)
     .bind(subscription_id)
+    .bind(fired_at)
     .fetch_one(db.conn())
     .await?)
 }
@@ -1020,11 +1025,10 @@ pub fn scan_sql(trigger: Trigger) -> Option<String> {
              WHERE {LIVE} AND s.expire_at > $1 AND $2::timestamptz <= $1 \
                AND EXISTS (SELECT 1 FROM module_states m WHERE m.module = 'antishare' AND m.enabled) \
                AND a.score >= $3::int AND (a.decision IS NULL OR a.decision = 'measured') \
-               AND a.last_at > $1 - interval '1 day' \
                AND NOT EXISTS (SELECT 1 FROM antishare_skips k WHERE k.client_id = s.client_id) \
-               AND (last.id IS NULL OR EXISTS (SELECT 1 FROM antishare_episodes e \
-                   WHERE e.subscription_id = s.id AND e.kind <> 'hosting' \
-                     AND e.started_at > last.fired_at + interval '1 day')) \
+               AND EXISTS (SELECT 1 FROM antishare_episodes e WHERE e.subscription_id = s.id \
+                   AND {STRONG} AND e.ended_at > $1 - interval '1 day' \
+                   AND (last.id IS NULL OR e.started_at > last.fired_at + interval '1 day')) \
              ORDER BY s.id LIMIT $5"
         ),
         _ => return None,

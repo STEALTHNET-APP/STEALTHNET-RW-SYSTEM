@@ -564,6 +564,11 @@ async fn меры_касаются_только_явных_нарушителе�
         .iter()
         .map(|person| device(*person, "bbbb-2222-shared-device"))
         .collect());
+    let home: Vec<(Person, &[&str])> = phones
+        .iter()
+        .map(|person| (*person, &["198.51.100.77"][..]))
+        .collect();
+    panel.rounds(1, &home).await;
     panel.task(DEVICES_TASK).await;
     sharing(&panel, 3, &spared).await;
     panel
