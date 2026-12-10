@@ -9,7 +9,9 @@ use sn_domain::events::DomainEvent;
 use sn_domain::ids::{RemnaUserId, SubscriptionId};
 use sn_domain::jobs::JobPayload;
 use sn_domain::module::ModuleId;
-use sn_domain::subscription::{RemnaLink, RemnaMirror, Subscription, remna_description};
+use sn_domain::subscription::{
+    RemnaLink, RemnaMirror, Subscription, described_client, remna_description,
+};
 use sn_modules::catalog::{blocks, torrents};
 use sn_remnawave::webhook::{
     ParsedWebhook, RemnaEvent, WebhookError, events, scopes, verify_and_parse,
@@ -199,6 +201,30 @@ pub struct RemnaSync<'a> {
     services: &'a Services,
 }
 
+async fn about_deleted_client(
+    conn: &mut impl Db,
+    record: &RemnaEventRecord,
+) -> ServiceResult<bool> {
+    let Some(user_id) = record
+        .subject_id
+        .as_deref()
+        .filter(|_| record.subject_kind.as_deref() == Some("user"))
+        .and_then(|id| id.parse().ok())
+        .map(RemnaUserId)
+    else {
+        return Ok(false);
+    };
+    let described = record
+        .payload
+        .pointer("/data/user/description")
+        .and_then(serde_json::Value::as_str)
+        .and_then(described_client);
+    Ok(conn
+        .remna_events()
+        .of_deleted_client(user_id, described)
+        .await?)
+}
+
 impl<'a> RemnaSync<'a> {
     pub fn new(services: &'a Services) -> Self {
         RemnaSync { services }
@@ -325,9 +351,12 @@ impl<'a> RemnaSync<'a> {
     }
 
     pub async fn process_event(&self, event_id: i64) -> ServiceResult<()> {
-        let record = {
+        let found = {
             let mut conn = self.services.store().conn().await?;
-            conn.remna_events().get(event_id).await?
+            conn.remna_events().find(event_id).await?
+        };
+        let Some(record) = found else {
+            return Ok(());
         };
         if record.processed_at.is_some() {
             return Ok(());
@@ -338,7 +367,11 @@ impl<'a> RemnaSync<'a> {
             _ => {}
         }
         let mut conn = self.services.store().conn().await?;
-        conn.remna_events().mark_processed(event_id).await?;
+        if about_deleted_client(&mut conn, &record).await? {
+            conn.remna_events().remove(event_id).await?;
+        } else {
+            conn.remna_events().mark_processed(event_id).await?;
+        }
         Ok(())
     }
 

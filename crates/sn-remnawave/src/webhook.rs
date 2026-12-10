@@ -366,6 +366,12 @@ impl ParsedWebhook {
                 if let Some(user) = value.get_mut("user") {
                     redact_user(user);
                 }
+                if let Some(device) = value
+                    .get_mut("hwidUserDevice")
+                    .and_then(serde_json::Value::as_object_mut)
+                {
+                    device.remove("requestIp");
+                }
                 value
             }
             RemnaEvent::Node(node) => serde_json::to_value(node).unwrap_or_default(),
@@ -599,6 +605,9 @@ mod tests {
         assert!(!stored.contains("top-secret"));
         assert!(!stored.contains("abcdefgh12345678"));
         assert!(stored.contains("iPhone 15 Pro"));
+        assert!(stored.contains("Happ/3.2.1"));
+        assert!(!stored.contains("203.0.113.7"));
+        assert!(!stored.contains("requestIp"));
     }
 
     #[test]

@@ -313,3 +313,42 @@ fn вкладка_инфраструктуры_требует_своего_пр�
         );
     }
 }
+
+#[tokio::test]
+async fn чистка_журнала_remnawave_не_меняет_простои() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let seed = scene(&db.store).await;
+    seed.exec("UPDATE remna_events SET received_at = occurred_at")
+        .await;
+    seed.exec(
+        "INSERT INTO remna_events (body_sha256, scope, event, occurred_at, subject_kind, subject_id, payload, received_at) \
+         SELECT sha256(convert_to('user' || n, 'UTF8')), 'user_hwid_devices', 'user_hwid_devices.added', now(), 'user', '1', \
+                '{\"data\": {\"hwidUserDevice\": {\"hwid\": \"hw\", \"requestIp\": \"203.0.113.7\"}}}', \
+                now() - make_interval(days => n * 100) FROM generate_series(0, 1) n ORDER BY n DESC",
+    )
+    .await;
+    let core = InfraCore {
+        reach: true,
+        remna: true,
+    };
+    let shown = |r: &TabReport| {
+        (
+            table(r, "uptime"),
+            subs(r, "outages"),
+            value(r, "outages"),
+            subs(r, "reach"),
+        )
+    };
+    let before = shown(&ctx_report_with(&db.store, "infra", month(4, Compare::None), &core).await);
+    let mut conn = db.store.conn().await.unwrap();
+    let expired = conn.remna_events().expire(0, 90, 1_000).await.unwrap();
+    let scrubbed = conn.remna_events().scrub_addresses(0, 1_000).await.unwrap();
+    drop(conn);
+    assert_eq!((expired.changed, scrubbed.changed), (1, 1));
+    let after = shown(&ctx_report_with(&db.store, "infra", month(4, Compare::None), &core).await);
+    assert_eq!(before, after);
+    assert!(!after.1.is_empty());
+    db.cleanup().await;
+}

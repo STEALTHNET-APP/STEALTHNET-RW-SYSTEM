@@ -317,8 +317,18 @@ pub fn remna_spare_name(base: &str, subscription_public_id: Uuid) -> String {
     with_suffix(base, &format!("_{}", &tail[..10]))
 }
 
+const REMNA_DESCRIPTION_PREFIX: &str = "stealthnet client ";
+
 pub fn remna_description(client_public_id: Uuid) -> String {
-    format!("stealthnet client {client_public_id}")
+    format!("{REMNA_DESCRIPTION_PREFIX}{client_public_id}")
+}
+
+pub fn described_client(description: &str) -> Option<Uuid> {
+    description
+        .trim()
+        .strip_prefix(REMNA_DESCRIPTION_PREFIX)?
+        .parse()
+        .ok()
 }
 
 #[cfg(test)]
@@ -352,6 +362,14 @@ mod tests {
             ended_at: None,
             device_limit: None,
         }
+    }
+
+    #[test]
+    fn клиент_узнаётся_по_описанию_в_remnawave() {
+        let id = Uuid::new_v4();
+        assert_eq!(described_client(&remna_description(id)), Some(id));
+        assert_eq!(described_client("друг Пети"), None);
+        assert_eq!(described_client("stealthnet client "), None);
     }
 
     #[test]

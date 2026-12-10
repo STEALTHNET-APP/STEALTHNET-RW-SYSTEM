@@ -404,6 +404,7 @@ async fn периодическая_работа_не_чаще_интервал�
     assert_eq!(report["expired_payments"], 0);
     assert_eq!(report["purged_webhooks"], 0);
     assert_eq!(report["removed_sessions"], 0);
+    assert_eq!(report["swept_remna_events"]["scrubbed"], 0);
     assert_eq!(report["refunds"]["settled"], 0);
     assert_eq!(report["refunds"]["failed"], 0);
     assert_eq!(report["released_devices"], 0);

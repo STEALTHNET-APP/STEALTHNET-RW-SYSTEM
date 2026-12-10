@@ -7,6 +7,7 @@ use sn_services::audit_journal::clearing::{RETENTION_SWEEP_START, RetentionSweep
 use sn_services::checkout::cancel_if_unpaid;
 use sn_services::clients::{PURGE_BATCH, PURGE_BUDGET, REMNA_BATCH};
 use sn_services::fulfillment::abandoned_reason;
+use sn_services::remna_journal;
 use sn_services::session_sweep::{START_DELAY, SessionSweep};
 use sn_services::{Actor, ServiceError, Services};
 use sn_store::{Db, JobRecord, LockSpace, audit_entity};
@@ -567,6 +568,16 @@ impl Worker {
                 .await
                 .map(serde_json::Value::from),
         );
+        let remna_events = step(
+            "sweep_remna_events",
+            remna_journal::sweep(
+                &self.services,
+                remna_journal::SWEEP_PORTION,
+                remna_journal::SWEEP_BUDGET,
+            )
+            .await
+            .and_then(|run| serde_json::to_value(run).map_err(json_error)),
+        );
         let refunds = step(
             "poll_refunds",
             inbox
@@ -627,6 +638,7 @@ impl Worker {
             "purged_webhooks": purged,
             "removed_sessions": sessions,
             "expired_journal": journal,
+            "swept_remna_events": remna_events,
             "refunds": refunds,
             "auto_closed_tickets": tickets,
             "released_devices": devices,

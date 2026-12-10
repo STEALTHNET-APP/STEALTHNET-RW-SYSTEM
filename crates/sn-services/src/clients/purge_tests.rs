@@ -1,6 +1,7 @@
 use super::*;
 use crate::checkout::testkit::*;
 use crate::checkout::{Channel, CheckoutRequest, CheckoutResult};
+use crate::remna_sync::RemnaWebhookResult;
 use sn_domain::ids::RemnaUserId;
 use sn_domain::payment::Payment;
 use sn_domain::subscription::{AutoRenewState, RemnaLink, SubscriptionKind};
@@ -10,7 +11,8 @@ use sn_modules::catalog::referral::{self, ReferralModule};
 use sn_modules::catalog::utm::{self, GroupBy, UtmRow};
 use sn_payments::{PaymentRef, ProviderStatus, WebhookOutcome, WebhookReply};
 use sn_remnawave::RemnaUser;
-use sn_remnawave::fake::Fault;
+use sn_remnawave::fake::{Fault, user_webhook};
+use sn_remnawave::webhook::{events, sign};
 use sn_store::{NewSubscription, PRIVATE_AUDIT_KEYS};
 use std::sync::Arc;
 use std::time::Duration;
@@ -943,5 +945,74 @@ async fn удаление_не_ломается_когда_remnawave_не_отв
     assert_eq!(later.deleted, 1);
     assert!(kit.remna.user(closed_user.id).is_none());
     assert!(!linked(&kit, &closed).await);
+    kit.db.cleanup().await;
+}
+
+const HOOK_SECRET: &str = "0123456789abcdef0123456789abcdef";
+
+async fn hook(kit: &Kit, event: &str, user: &RemnaUser, minute: i64) -> i64 {
+    let at = Utc::now() - chrono::Duration::minutes(minute);
+    let body = user_webhook(event, user, at);
+    let accepted = kit
+        .services
+        .remna_sync()
+        .accept_webhook(Some(&sign(HOOK_SECRET, &body)), &body)
+        .await
+        .unwrap();
+    match accepted {
+        RemnaWebhookResult::Accepted { event_id } => event_id,
+        other => panic!("{other:?}"),
+    }
+}
+
+async fn journal(kit: &Kit, user: &RemnaUser) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM remna_events WHERE subject_kind = 'user' AND subject_id = $1",
+    )
+    .bind(user.id.to_string())
+    .fetch_one(kit.services.store().pool())
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn записи_remnawave_удаляются_вместе_с_клиентом() {
+    let Some(kit) = kit().await else { return };
+    kit.services
+        .set_remna_webhook_secret(Some(HOOK_SECRET.into()));
+    let sync = kit.services.remna_sync();
+    let tariff = standard(&kit.services).await;
+    let gone = client(&kit.services, 9_400_001).await;
+    let sub = provision(&kit, gone, &tariff, 30).await;
+    let user = remna_user(&kit, &sub).await;
+    let closed = closed_with_user(&kit, gone, &user).await;
+    let alive = client(&kit.services, 9_400_002).await;
+    let alive_sub = provision(&kit, alive, &tariff, 30).await;
+    let alive_user = remna_user(&kit, &alive_sub).await;
+
+    for (minute, owner) in [(9, &user), (8, &closed), (7, &alive_user)] {
+        let id = hook(&kit, events::USER_MODIFIED, owner, minute).await;
+        sync.process_event(id).await.unwrap();
+    }
+    let pending = hook(&kit, events::USER_ENABLED, &user, 6).await;
+    let alive_before = journal(&kit, &alive_user).await;
+    assert!(alive_before > 0);
+    assert!(journal(&kit, &user).await > 0);
+    assert!(journal(&kit, &closed).await > 0);
+
+    kit.services.clients().delete(gone, ADMIN).await.unwrap();
+    assert_eq!(journal(&kit, &user).await, 0);
+    assert_eq!(journal(&kit, &closed).await, 0);
+    assert_eq!(journal(&kit, &alive_user).await, alive_before);
+    sync.process_event(pending).await.unwrap();
+
+    let late = hook(&kit, events::USER_DELETED, &user, 1).await;
+    assert_eq!(journal(&kit, &user).await, 1);
+    sync.process_event(late).await.unwrap();
+    assert_eq!(journal(&kit, &user).await, 0);
+
+    let other = hook(&kit, events::USER_DELETED, &alive_user, 0).await;
+    sync.process_event(other).await.unwrap();
+    assert_eq!(journal(&kit, &alive_user).await, alive_before + 1);
     kit.db.cleanup().await;
 }

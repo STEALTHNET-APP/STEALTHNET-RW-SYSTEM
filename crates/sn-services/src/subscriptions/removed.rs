@@ -325,6 +325,7 @@ impl SubscriptionOps<'_> {
 mod tests {
     use super::super::tests::{ADMIN, Env, env};
     use super::*;
+    use crate::remna_journal;
     use serde_json::{Value, json};
     use sn_domain::ids::RemnaUserId;
     use sn_remnawave::fake::{sample_device, sample_user, webhook_body};
@@ -584,6 +585,43 @@ mod tests {
         assert!(list.windows(2).all(|pair| pair[0].at >= pair[1].at));
         let err = ops.removed_devices(subscription.id, own).await.unwrap_err();
         assert_eq!(err.code(), "auth.forbidden");
+        env.finish().await;
+    }
+
+    #[tokio::test]
+    async fn чистка_адресов_не_меняет_историю_отключений() {
+        let Some(env) = env().await else { return };
+        let client = env.client().await;
+        let subscription = env.linked(client.id, sample_user(1, "sn_gone")).await;
+        for hwid in ["hw-1", "hw-2"] {
+            deliver(&env, hwid).await;
+        }
+        let pool = env.services.store().pool();
+        sqlx::query(
+            "UPDATE remna_events SET payload = \
+             jsonb_set(payload, '{data,hwidUserDevice,requestIp}', '\"203.0.113.7\"')",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+        let ops = env.services.subscriptions();
+        let before = ops.removed_devices(subscription.id, ADMIN).await.unwrap();
+        assert_eq!(before.len(), 2);
+        let run = remna_journal::sweep(&env.services, 1, std::time::Duration::from_secs(60))
+            .await
+            .unwrap();
+        assert_eq!(run.scrubbed, 2);
+        let left: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM remna_events WHERE payload::text LIKE '%203.0.113.7%'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(left, 0);
+        assert_eq!(
+            ops.removed_devices(subscription.id, ADMIN).await.unwrap(),
+            before
+        );
         env.finish().await;
     }
 }
