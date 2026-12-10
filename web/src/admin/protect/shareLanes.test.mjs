@@ -50,6 +50,7 @@ test('без нарушения крупный план показывает в�
   assert.deepEqual([ago(chartOf(found, true).range.from), chartOf(found, true).now], [210, true]);
   const lost = evidence({ hot: [hot(900, 890)], lanes: [lane('Одна', bar(200, 100))] });
   assert.deepEqual(names(chartOf(lost, true)), ['Одна']);
+  assert.equal(ago(chartOf(lost, true).range.from), 945);
 });
 
 test('сети не в счёт стоят последними', () => {
@@ -84,6 +85,7 @@ test('на крупном плане только те куски полос, ч
     chartOf(found, false).strips.map((strip) => strip.pieces.length),
     [5, 4],
   );
+  assert.deepEqual([chartOf(found, true).hot.length, chartOf(found, false).hot.length], [1, 2]);
 });
 
 test('два признака нарушения подряд — одна подложка', () => {
