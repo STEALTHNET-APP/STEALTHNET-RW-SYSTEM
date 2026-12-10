@@ -2096,7 +2096,10 @@ async fn варианты_пробного_периода_через_админ�
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["error"]["code"], "trial.used");
     let (_, offer) = h.get("/api/client/trial", &token).await;
-    assert_eq!(offer, json!({ "available": false, "variants": [] }));
+    assert_eq!(
+        offer,
+        json!({ "available": false, "preparing": true, "variants": [] })
+    );
     let (status, old) = h
         .write(
             Method::PUT,

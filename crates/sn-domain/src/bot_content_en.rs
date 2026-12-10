@@ -125,6 +125,10 @@ pub fn default(key: &str) -> Option<&'static str> {
         "sub.trial_started" => {
             "Your free trial is being set up. It will show up under “Subscription” in a minute."
         }
+        "sub.trial_preparing" => {
+            "Your subscription is on its way: the free trial is being set up, it usually takes less than a minute."
+        }
+        "sub.btn.refresh" => "Refresh",
         "sub.trial_confirm" => {
             "To get the free trial, confirm you're not a robot: tap the button below."
         }

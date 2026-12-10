@@ -259,6 +259,7 @@ pub struct TrialChoice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TrialOffer {
     pub available: bool,
+    pub preparing: bool,
     pub variants: Vec<TrialChoice>,
 }
 
@@ -1803,6 +1804,11 @@ impl<'a> Checkout<'a> {
         Ok(!identities.is_empty() && !conn.trials().was_claimed(client_id, &identities).await?)
     }
 
+    pub async fn trial_preparing(&self, client_id: ClientId) -> ServiceResult<bool> {
+        let mut conn = self.services.store().conn().await?;
+        Ok(conn.orders().trial_preparing(client_id).await?)
+    }
+
     pub async fn trial_offer(&self, client_id: ClientId) -> ServiceResult<TrialOffer> {
         let offered: Vec<TrialVariant> = self
             .services
@@ -1815,6 +1821,7 @@ impl<'a> Checkout<'a> {
         if offered.is_empty() || !self.trial_open(client_id).await? {
             return Ok(TrialOffer {
                 available: false,
+                preparing: self.trial_preparing(client_id).await?,
                 variants: Vec::new(),
             });
         }
@@ -1827,6 +1834,7 @@ impl<'a> Checkout<'a> {
         let countries = self.services.client_countries(&squads).await;
         Ok(TrialOffer {
             available: true,
+            preparing: false,
             variants: offered
                 .into_iter()
                 .map(|v| {

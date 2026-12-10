@@ -1379,6 +1379,9 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
         lines.add(menu_text(c, key, &[], &common));
     }
     match subscriptions.as_slice() {
+        [] if account::trial_preparing(services, client, &[]).await? => {
+            lines.add(ui::text(c, "sub.trial_preparing", &[]));
+        }
         [] => lines.add(menu_text(c, "menu.no_subscription", &[], &common)),
         [only] => {
             let tariff = tariff_name(services, only.tariff_id).await;

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../lib/api';
 import { count, plural } from '../lib/format';
@@ -7,13 +7,13 @@ import { Icon, type IconName } from '../lib/icons';
 import { supportWay } from '../lib/support';
 import type { Site } from '../lib/types';
 import type { Referral } from '../cabinet/model';
-import { loadTrial } from '../cabinet/trial';
+import { loadTrial, NO_TRIAL, type TrialOffer } from '../cabinet/trial';
 import { friendsPath, isSection, linkIcon, linkUrl, pick, say, SECTION_ICONS, sectionPath, shownTo, type Audience, type Item, type SectionKey } from './config';
 import { actionText, rowText, tabText } from './labels';
 import { useMini } from './MiniApp';
 import { openExternal } from './telegram';
 
-export type Extras = { referral: Referral | null; gifts: boolean; spins: number | null; trial: boolean };
+export type Extras = { referral: Referral | null; gifts: boolean; spins: number | null; trial: boolean; preparing: boolean; refreshTrial: () => Promise<void> };
 
 export type Target = { to?: string; url?: string };
 
@@ -59,11 +59,11 @@ export function useGifts(wanted: boolean): boolean {
 }
 
 export function useExtras(wanted = true): Extras {
-  const { demo, site, view } = useMini();
+  const { demo, site, view, reload } = useMini();
   const [referral, setReferral] = useState<Referral | null>(null);
   const gifts = useGifts(wanted);
   const [spins, setSpins] = useState<number | null>(null);
-  const [trial, setTrial] = useState(false);
+  const [offer, setOffer] = useState<TrialOffer>(NO_TRIAL);
   const load = wanted && !demo;
   const noSub = !view;
   const trialOn = !!site.trial?.enabled;
@@ -82,19 +82,26 @@ export function useExtras(wanted = true): Extras {
 
   useEffect(() => {
     if (!load || !noSub || !trialOn) {
-      setTrial(false);
+      setOffer(NO_TRIAL);
       return;
     }
     let live = true;
     loadTrial()
-      .then((offer) => live && setTrial(offer.available))
-      .catch(() => live && setTrial(false));
+      .then((loaded) => live && setOffer(loaded))
+      .catch(() => live && setOffer(NO_TRIAL));
     return () => {
       live = false;
     };
   }, [load, noSub, trialOn]);
 
-  return demo ?? { referral, gifts, spins, trial };
+  const refreshTrial = useCallback(async () => {
+    await reload();
+    await loadTrial()
+      .then(setOffer)
+      .catch(() => undefined);
+  }, [reload]);
+
+  return demo ?? { referral, gifts, spins, trial: offer.available, preparing: offer.preparing === true, refreshTrial };
 }
 
 export function useTargets(extras: Extras): (key: SectionKey) => Target | null {

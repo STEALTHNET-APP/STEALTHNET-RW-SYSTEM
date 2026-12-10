@@ -275,3 +275,62 @@ async fn в_веб_режиме_после_пробного_периода_кн�
     assert_eq!(started(793).await, [cb("subs"), cb("m")]);
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn пока_пробный_период_не_выдан_бот_пишет_что_подписка_готовится() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    set_trial(&services, vec![variant(1, "", 3, 1, 1)]).await;
+    handle_update(&ctx, text_update(1, 801, "/start")).await;
+    handle_update(&ctx, callback_update(2, 801, "subs")).await;
+    assert!(last_text(&server).await.contains("Подписки пока нет"));
+    handle_update(&ctx, callback_update(3, 801, "trial")).await;
+    handle_update(&ctx, callback_update(4, 801, "subs")).await;
+    let waiting = last_text(&server).await;
+    assert!(waiting.contains("Подписка готовится"), "{waiting}");
+    assert_eq!(last_buttons(&server).await, ["subs", "m"]);
+    assert!(last_labels(&server).await.contains(&"Обновить".to_string()));
+    handle_update(&ctx, callback_update(5, 801, "m")).await;
+    let menu = last_text(&server).await;
+    assert!(menu.contains("Подписка готовится"), "{menu}");
+    assert!(!menu.contains("Подписки пока нет"), "{menu}");
+    let order = trial_orders(&services, 801).await.remove(0);
+    services.fulfillment().run(order.id).await.unwrap();
+    handle_update(&ctx, callback_update(6, 801, "subs")).await;
+    let ready = last_text(&server).await;
+    assert!(!ready.contains("готовится"), "{ready}");
+    assert!(ready.contains("3\u{a0}дня"), "{ready}");
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn застрявший_на_сутки_пробный_период_не_прячет_покупку() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    set_trial(&services, vec![variant(1, "", 3, 1, 1)]).await;
+    handle_update(&ctx, text_update(1, 802, "/start")).await;
+    handle_update(&ctx, callback_update(2, 802, "trial")).await;
+    let order = trial_orders(&services, 802).await.remove(0);
+    let age = async |age: &str, status: &str| {
+        let mut conn = services.store().conn().await.unwrap();
+        sqlx::query(
+            "UPDATE orders SET created_at = now() - $2::interval, status = $3 WHERE id = $1",
+        )
+        .bind(order.id.0)
+        .bind(age)
+        .bind(status)
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    };
+    age("1 hour", "review").await;
+    handle_update(&ctx, callback_update(3, 802, "subs")).await;
+    assert!(last_text(&server).await.contains("Подписка готовится"));
+    age("25 hours", "review").await;
+    handle_update(&ctx, callback_update(4, 802, "subs")).await;
+    assert!(last_text(&server).await.contains("Подписки пока нет"));
+    assert!(last_buttons(&server).await.contains(&"buy".to_string()));
+    db.cleanup().await;
+}

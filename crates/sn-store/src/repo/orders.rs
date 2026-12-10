@@ -491,6 +491,18 @@ impl<'c> OrdersRepo<'c> {
         .unwrap_or(false))
     }
 
+    pub async fn trial_preparing(&mut self, client_id: ClientId) -> StoreResult<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM orders WHERE client_id = $1 AND kind = 'trial' \
+                 AND status IN ('paid', 'review') AND created_at > now() - interval '1 day') \
+             AND NOT EXISTS (SELECT 1 FROM subscriptions WHERE client_id = $1 \
+                 AND ended_at IS NULL AND remna_user_id IS NOT NULL)",
+        )
+        .bind(client_id.0)
+        .fetch_one(&mut *self.conn)
+        .await?)
+    }
+
     pub async fn refund_pending_settled(&mut self, id: OrderId) -> StoreResult<bool> {
         sqlx::query("SELECT id FROM payments WHERE order_id = $1 ORDER BY id FOR SHARE")
             .bind(id.0)

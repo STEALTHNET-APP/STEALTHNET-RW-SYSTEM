@@ -53,11 +53,13 @@ export function MiniTrial() {
     };
   }, []);
 
+  const preparing = started || offer?.preparing === true;
+
   useEffect(() => {
-    if (started && subs.length > 0) {
+    if (preparing && subs.length > 0) {
       navigate('/app', { replace: true });
     }
-  }, [started, subs.length, navigate]);
+  }, [preparing, subs.length, navigate]);
 
   const start = async (variant: number, answer?: CheckAnswer) => {
     setBusy(true);
@@ -93,7 +95,28 @@ export function MiniTrial() {
     }
   };
 
-  const choices = offer?.available ? offer.variants : [];
+  const refresh = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await reload();
+      const loaded = await loadTrial();
+      if (alive.current) {
+        setOffer(loaded);
+        setStarted(loaded.preparing === true);
+      }
+    } catch (err) {
+      if (alive.current) {
+        setError(failText(err, t('Подписка не обновилась')));
+      }
+    } finally {
+      if (alive.current) {
+        setBusy(false);
+      }
+    }
+  };
+
+  const choices = !preparing && offer?.available ? offer.variants : [];
   const single = choices.length === 1 ? choices[0] : null;
   const picked = choices.find((choice) => choice.id === pick) ?? null;
   const singlePlaces = single ? trialPlaces(single) : [];
@@ -102,7 +125,7 @@ export function MiniTrial() {
     <main className="mn-page trial">
       <BackHead title={t('Пробный период')} />
       {!offer ? <p className="mn-muted">{t('Загружаем…')}</p> : null}
-      {offer && !offer.available && !started ? (
+      {offer && !offer.available && !preparing ? (
         <div className="mn-card mn-pad">
           <p>{t('Пробный период сейчас недоступен.')}</p>
           <Link to="/app/plans" className="mn-main sm press">
@@ -130,7 +153,7 @@ export function MiniTrial() {
             {choices.map((choice, index) => {
               const places = trialPlaces(choice);
               return (
-                <button key={choice.id} type="button" role="radio" aria-checked={pick === choice.id} className="mn-term press" onClick={() => setPick(choice.id)} disabled={busy || started}>
+                <button key={choice.id} type="button" role="radio" aria-checked={pick === choice.id} className="mn-term press" onClick={() => setPick(choice.id)} disabled={busy}>
                   <span className="mn-dot" aria-hidden="true" />
                   <span className="mn-term-text">
                     <span className="mn-term-top">
@@ -151,10 +174,16 @@ export function MiniTrial() {
         </section>
       ) : null}
       {error ? <p className="mn-error">{error}</p> : null}
-      {started ? (
-        <p className="mn-note" role="status">
-          {t('Пробный период оформляется. Подписка появится здесь через минуту.')}
-        </p>
+      {preparing ? (
+        <div className="mn-card mn-pad">
+          <strong className="mn-big">{t('Подписка готовится')}</strong>
+          <p className="mn-muted" role="status">
+            {t('Пробный период оформляется, обычно это занимает меньше минуты.')}
+          </p>
+          <button type="button" className="mn-main sm press" onClick={() => void refresh()} disabled={busy}>
+            {busy ? t('Обновляем…') : t('Обновить')}
+          </button>
+        </div>
       ) : null}
       {check && picked ? (
         <>
@@ -195,7 +224,7 @@ export function MiniTrial() {
             <Captcha widget={captcha} theme={theme} round={round} onToken={(token) => void start(picked.id, { confirm: check.token, captcha: token })} />
           )}
         </>
-      ) : choices.length && !started ? (
+      ) : choices.length ? (
         <button type="button" className="mn-main press" disabled={busy || !picked} onClick={() => picked && void start(picked.id)}>
           {busy ? t('Включаем…') : picked && choices.length > 1 ? t('Включить «{name}»', { name: trialTitle(picked, choices.indexOf(picked)) }) : choices.length > 1 ? t('Выберите вариант') : t('Включить пробный период')}
         </button>

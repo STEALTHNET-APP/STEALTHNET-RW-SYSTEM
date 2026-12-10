@@ -14,6 +14,7 @@ use sn_domain::module::ModuleId;
 use sn_domain::money::{Currency, Money, PayCurrency, parse_units};
 use sn_domain::pricing::{BonusTerms, topup_quote};
 use sn_domain::settings::{TRIAL_NAME_MAX, TrialVariant};
+use sn_domain::subscription::Subscription;
 use sn_domain::traffic::{NextReset, next_reset};
 use sn_modules::catalog::antibot;
 use sn_payments::{MethodsContext, ProviderKind};
@@ -52,11 +53,31 @@ pub fn payment_screen(c: &BotContent, result: &CheckoutResult, what: &str) -> Sc
     }
 }
 
+pub(crate) async fn trial_preparing(
+    services: &Services,
+    client: &Client,
+    live: &[Subscription],
+) -> Result<bool, BotError> {
+    if live.iter().any(|s| s.remna.is_some()) {
+        return Ok(false);
+    }
+    Ok(services.checkout().trial_preparing(client.id).await?)
+}
+
 pub async fn subscriptions(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> {
     let services = turn.services().clone();
     let content = services.bot_content_in(lang::current());
     let c = &*content;
     let list = live(services.subscriptions().list_for_client(client.id).await?);
+    if trial_preparing(&services, client, &list).await? {
+        return Ok(Screen::new(ui::text(c, "sub.trial_preparing", &[]))
+            .keyboard(
+                Keyboard::new()
+                    .push(ui::button(c, "sub.btn.refresh", &[], "subs"))
+                    .push(ui::menu(c)),
+            )
+            .section(Section::Subscription));
+    }
     match list.as_slice() {
         [] => Ok(Screen::new(ui::text(c, "sub.none", &[]))
             .keyboard(

@@ -904,6 +904,7 @@ async fn trial_offer(
     if !client.0.full_access {
         return Ok(Json(sn_services::checkout::TrialOffer {
             available: false,
+            preparing: false,
             variants: Vec::new(),
         }));
     }

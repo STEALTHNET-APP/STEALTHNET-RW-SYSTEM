@@ -1216,6 +1216,20 @@ pub static CATALOG: &[Entry] = &[
         &[],
     ),
     text(
+        "sub.trial_preparing",
+        Subscription,
+        "Пробный период ещё не готов",
+        "Подписка готовится: пробный период оформляется, обычно это занимает меньше минуты.",
+        &[],
+    ),
+    button(
+        "sub.btn.refresh",
+        Subscription,
+        "Кнопка «Обновить»",
+        "Обновить",
+        &[],
+    ),
+    text(
         "sub.trial_confirm",
         Subscription,
         "Проверка перед пробным периодом",

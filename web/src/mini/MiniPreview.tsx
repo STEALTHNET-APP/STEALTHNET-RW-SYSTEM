@@ -82,6 +82,8 @@ function demoExtras(draft: MiniDraft, site: Site, currency: Currency): Extras {
     gifts: !draft.off.includes('gifts'),
     spins: draft.off.includes('roulette') ? null : 1,
     trial: !draft.off.includes('trial'),
+    preparing: false,
+    refreshTrial: async () => undefined,
   };
 }
 

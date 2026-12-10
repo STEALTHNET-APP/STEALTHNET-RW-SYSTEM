@@ -14,11 +14,13 @@ export type TrialChoice = {
   countries: string[];
 };
 
-export type TrialOffer = { available: boolean; variants: TrialChoice[] };
+export type TrialOffer = { available: boolean; preparing?: boolean; variants: TrialChoice[] };
 
 export type TrialCheck = CheckPrompt & { again?: string };
 
 export const NO_TRIAL: TrialOffer = { available: false, variants: [] };
+
+export const TRIAL_PREPARING: TrialOffer = { available: false, preparing: true, variants: [] };
 
 export function loadTrial(): Promise<TrialOffer> {
   return api<TrialOffer>('/api/client/trial');

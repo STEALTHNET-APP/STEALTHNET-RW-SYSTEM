@@ -19,9 +19,10 @@ import { EmailReminderBlock } from './EmailReminder';
 import { TelegramReminderBlock } from './TelegramReminder';
 import { PromoBox } from './PromoBox';
 import { SubSwitch, useSubDetail, useSubs } from './SubSwitch';
+import { pendingTrial } from './subs';
 import { graceOf, paidUntil } from './grace';
 import { explanation, heldBalance, periodTitle, statusWord, trafficLine, type Catalog, type Referral } from './model';
-import { loadTrial, NO_TRIAL, requestTrial, trialFacts, trialPlaces, trialTitle, type TrialCheck, type TrialOffer } from './trial';
+import { loadTrial, NO_TRIAL, requestTrial, trialFacts, trialPlaces, trialTitle, TRIAL_PREPARING, type TrialCheck, type TrialOffer } from './trial';
 
 function failText(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
@@ -185,9 +186,10 @@ export function SubscriptionPage() {
       }
       setTrialCheck(null);
       setTrialOpen(false);
+      setTrial(TRIAL_PREPARING);
       for (let i = 0; i < 10; i += 1) {
         await new Promise((r) => window.setTimeout(r, 1500));
-        if ((await subs.reload()).length > 0) {
+        if ((await subs.reload()).some((item) => !pendingTrial(item))) {
           break;
         }
       }
@@ -199,6 +201,20 @@ export function SubscriptionPage() {
       loadTrial()
         .then(setTrial)
         .catch(() => setTrial(NO_TRIAL));
+    } finally {
+      setTrialBusy(false);
+    }
+  };
+
+  const refreshTrial = async () => {
+    setTrialBusy(true);
+    setError(null);
+    try {
+      if ((await subs.reload()).length === 0) {
+        setTrial(await loadTrial());
+      }
+    } catch (err) {
+      setError(failText(err, t('Подписка не обновилась')));
     } finally {
       setTrialBusy(false);
     }
@@ -224,6 +240,7 @@ export function SubscriptionPage() {
   }
 
   const blocked = me.client.status === 'blocked';
+  const preparing = !blocked && (pendingTrial(view) || (!view && trial.preparing === true));
   const trialChoices = trial.available ? trial.variants : [];
   const trialSingle = trialChoices.length === 1 ? trialChoices[0] : null;
   const trialPicked = trialChoices.find((choice) => choice.id === trialPick) ?? null;
@@ -321,7 +338,19 @@ export function SubscriptionPage() {
     </button>
   );
 
-  const subCard = !view ? (
+  const subCard = preparing ? (
+    <Card className="cb-sub" label={t('Подписка')}>
+      <h1 className="cb-h1">{t('Подписка готовится')}</h1>
+      <p className="cb-ink2" role="status">
+        {t('Пробный период оформляется, обычно это занимает меньше минуты.')}
+      </p>
+      <div className={phone ? 'cb-btns col' : 'cb-btns'}>
+        <button type="button" className="cb-main" onClick={() => void refreshTrial()} disabled={trialBusy}>
+          {trialBusy ? t('Обновляем…') : t('Обновить')}
+        </button>
+      </div>
+    </Card>
+  ) : !view ? (
     <Card className="cb-sub" label={t('Подписка')}>
       <h1 className="cb-h1">{t('Подписки пока нет')}</h1>
       <p className="cb-ink2">{t('Выберите тариф — подписка начнёт работать сразу после оплаты.')}</p>
@@ -545,7 +574,7 @@ export function SubscriptionPage() {
     </Card>
   ) : null;
 
-  const devicesCard = <DevicesCard view={view} devices={devices} loading={!detail.ready} onDevices={detail.setDevices} onError={setError} link={subs.link} addLink />;
+  const devicesCard = preparing && !view ? null : <DevicesCard view={view} devices={devices} loading={!detail.ready} onDevices={detail.setDevices} onError={setError} link={subs.link} addLink />;
 
   const autoSwitch = view ? (
     <button

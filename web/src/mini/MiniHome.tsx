@@ -5,6 +5,7 @@ import { BrandMark } from '../lib/brand';
 import { dateLong, money, plural } from '../lib/format';
 import { t } from '../lib/i18n';
 import { Icon, type IconName } from '../lib/icons';
+import { pendingTrial } from '../cabinet/subs';
 import { graceOf } from '../cabinet/grace';
 import { photoUrl, resetWhen, trafficMeter } from '../cabinet/model';
 import {
@@ -232,15 +233,28 @@ function Subscription({ block, extras }: { block: SubscriptionBlock; extras: Ext
   const share = !view || expired || !total ? 0 : Math.min(1, left / total);
   const expire = view?.subscription.mirror.expire_at ?? null;
   const name = view?.tariff?.name ?? (view?.subscription.kind === 'trial' ? t('Пробный период') : t('Подписка'));
-  const meter = view && !expired && !blocked ? trafficMeter(view) : null;
+  const preparing = !blocked && (pendingTrial(view) || (!view && extras.preparing));
+  const meter = view && !expired && !blocked && !preparing ? trafficMeter(view) : null;
   const tight = !!meter && (meter.exhausted || meter.share >= 0.9);
   const reset = view?.tariff?.traffic.reset ?? 'no_reset';
   const compact = block.look === 'compact';
   const shownLeft = view && !expired ? left : 0;
   const grace = graceOf(view);
 
-  const line2 = !view
-    ? { text: pick(block.empty?.line, lang, t(EMPTY_TEXTS.line)), tone: 'muted' }
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = async () => {
+    setRefreshing(true);
+    try {
+      await extras.refreshTrial();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const line2 = preparing
+    ? { text: t('Пробный период оформляется, обычно это занимает меньше минуты.'), tone: 'muted' }
+    : !view
+      ? { text: pick(block.empty?.line, lang, t(EMPTY_TEXTS.line)), tone: 'muted' }
     : blocked
       ? { text: t('Подписка заблокирована'), tone: 'bad' }
       : limited
@@ -262,7 +276,9 @@ function Subscription({ block, extras }: { block: SubscriptionBlock; extras: Ext
         ? { label: t('Продлить'), icon: 'refresh', target: { to: '/app/plans' } }
         : connect;
 
-  const title = view
+  const title = preparing
+    ? t('Подписка готовится')
+    : view
     ? expire
       ? expired
         ? t('{name} · закончилась {date}', { name, date: dateLong(expire, false) })
@@ -328,7 +344,14 @@ function Subscription({ block, extras }: { block: SubscriptionBlock; extras: Ext
 
       {view && !blocked ? <RenewalRow /> : null}
 
-      <Act button={main} className="mn-main press" size={20} part="subscription" />
+      {preparing ? (
+        <button type="button" className="mn-main press" data-part="subscription" onClick={() => void refresh()} disabled={refreshing}>
+          <Icon name="refresh" size={20} />
+          {refreshing ? t('Обновляем…') : t('Обновить')}
+        </button>
+      ) : (
+        <Act button={main} className="mn-main press" size={20} part="subscription" />
+      )}
       {!view && extras.trial ? (
         <Link to="/app/trial" className="mn-pairbtn mn-trialbtn press" data-part="subscription">
           <Icon name="gift" size={18} />

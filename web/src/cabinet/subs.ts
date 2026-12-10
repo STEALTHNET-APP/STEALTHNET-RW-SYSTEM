@@ -16,6 +16,10 @@ export function liveSubs(list: SubscriptionView[]): SubscriptionView[] {
   return byTimeLeft(list.filter((v) => !v.subscription.ended_at));
 }
 
+export function pendingTrial(view: SubscriptionView | null | undefined): boolean {
+  return view?.status === 'no_subscription' && view.subscription.kind === 'trial';
+}
+
 function baseName(view: SubscriptionView): string {
   return view.tariff?.name ?? (view.subscription.kind === 'trial' ? t('Пробный период') : t('Подписка'));
 }
