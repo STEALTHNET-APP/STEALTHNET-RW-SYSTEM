@@ -63,6 +63,7 @@ mod single_subscription;
 mod site_limits;
 mod stars;
 mod stars_review;
+mod stats;
 mod support_files;
 mod support_followup;
 mod support_mode;

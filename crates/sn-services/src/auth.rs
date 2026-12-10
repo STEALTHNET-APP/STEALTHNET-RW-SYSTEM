@@ -704,6 +704,7 @@ impl<'a> Auth<'a> {
                 api_key: None,
                 utm_links: admin.utm_links,
                 utm_sums: admin.utm_sums,
+                utm_sources: admin.utm_sources,
             },
             must_change_password: admin.must_change_password,
         })
@@ -915,6 +916,7 @@ impl<'a> Auth<'a> {
                 api_key: None,
                 utm_links: admin.utm_links,
                 utm_sums: admin.utm_sums,
+                utm_sources: admin.utm_sources,
             },
             must_change_password: false,
         })
@@ -999,6 +1001,7 @@ impl<'a> Auth<'a> {
             api_key: None,
             utm_links: admin.utm_links,
             utm_sums: admin.utm_sums,
+            utm_sources: admin.utm_sources,
         })
     }
 

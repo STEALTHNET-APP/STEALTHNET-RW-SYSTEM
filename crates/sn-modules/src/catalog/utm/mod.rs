@@ -1,5 +1,6 @@
 pub mod clicks;
 pub mod links;
+pub mod sources;
 pub mod spend;
 pub mod steps;
 pub mod visit;
@@ -235,10 +236,13 @@ async fn client_route(
 ) -> Result<Json<Option<ClientUtm>>, WebError> {
     admin.require(Permission::ClientsRead)?;
     let mut conn = ctx.store.conn().await?;
-    let mut found = for_client(&mut conn, client_id).await?;
+    let scope = admin.utm_scope();
+    let mut found = for_client(&mut conn, client_id)
+        .await?
+        .filter(|f| scope.tags(&f.utm));
     if let Some(f) = found.as_mut()
         && let Some(link) = links::by_tags_with_archived(&mut conn, &f.utm).await?
-        && admin.utm_links().is_none_or(|ids| ids.contains(&link.id))
+        && scope.link(&link)
     {
         f.link = Some(LinkRef {
             id: link.id,
@@ -263,6 +267,7 @@ impl Module for UtmModule {
                 .route("/report", get(report_route))
                 .route("/clients/{client_id}", get(client_route))
                 .route("/list", get(steps::list_route))
+                .route("/campaigns.xlsx", get(links::campaigns_route))
                 .route("/links", get(links::links_route).post(links::create_route))
                 .route(
                     "/links/{id}",
@@ -438,6 +443,7 @@ mod tests {
             api_key,
             utm_links: None,
             utm_sums: false,
+            utm_sources: None,
         }
     }
 
@@ -571,6 +577,7 @@ mod tests {
             api_key: None,
             utm_links: None,
             utm_sums: false,
+            utm_sources: None,
         };
         for path in [
             "/utm/report",
@@ -824,6 +831,7 @@ mod tests {
                 api_key,
                 utm_links: Some(vec![ids[0]]),
                 utm_sums: false,
+                utm_sources: None,
             }
         };
         for principal in [scoped(&[], None), scoped(&[], Some(7))] {
@@ -988,6 +996,7 @@ mod tests {
             api_key,
             utm_links: Some(vec![ids[0]]),
             utm_sums: sums,
+            utm_sources: None,
         };
         for principal in [scoped(false, None), scoped(false, Some(7))] {
             let page = call(&router, get("/utm/links", &principal)).await;
@@ -1060,6 +1069,7 @@ mod tests {
         let unscoped = sn_domain::access::AdminPrincipal {
             utm_links: None,
             utm_sums: true,
+            utm_sources: None,
             ..scoped(true, None)
         };
         let page = call(&router, get("/utm/links", &unscoped)).await;
@@ -1210,6 +1220,7 @@ mod tests {
             api_key: None,
             utm_links: Some(vec![ids[0]]),
             utm_sums: sums,
+            utm_sources: None,
         };
         let page = call(&router, get("/utm/links", &scoped(false))).await;
         assert_eq!(page["links"], json!([]), "{page}");

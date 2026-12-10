@@ -1,6 +1,6 @@
 use crate::error::{StoreError, StoreResult};
 use chrono::{DateTime, Utc};
-use sn_domain::access::{AdminRole, Permission, utm_sums_apply};
+use sn_domain::access::{AdminRole, Permission, utm_sources_apply, utm_sums_apply};
 use sn_domain::ids::AdminId;
 use sqlx::PgConnection;
 
@@ -38,6 +38,7 @@ pub struct ApiKeyOwner {
     pub last_used_at: Option<DateTime<Utc>>,
     pub utm_links: Option<Vec<i64>>,
     pub utm_sums: bool,
+    pub utm_sources: Option<Vec<String>>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -64,6 +65,7 @@ struct OwnerRow {
     last_used_at: Option<DateTime<Utc>>,
     utm_links: Option<Vec<i64>>,
     utm_sums: bool,
+    utm_sources: Option<Vec<String>>,
 }
 
 const COLUMNS: &str = "k.id, k.name, k.token_prefix, k.permissions, k.created_by, a.email AS created_by_email, \
@@ -148,7 +150,7 @@ impl<'c> ApiKeysRepo<'c> {
     ) -> StoreResult<Option<ApiKeyOwner>> {
         let row: Option<OwnerRow> = sqlx::query_as(
             "SELECT k.id AS key_id, k.permissions AS key_permissions, a.id AS admin_id, a.role, \
-             a.permissions AS admin_permissions, k.last_used_at, a.utm_links, a.utm_sums \
+             a.permissions AS admin_permissions, k.last_used_at, a.utm_links, a.utm_sums, a.utm_sources \
              FROM api_keys k JOIN admins a ON a.id = k.created_by \
              WHERE k.token_hash = $1 AND k.revoked_at IS NULL \
              AND (k.expires_at IS NULL OR k.expires_at > $2) AND a.disabled_at IS NULL \
@@ -170,6 +172,7 @@ impl<'c> ApiKeysRepo<'c> {
             admin_permissions: permissions(&row.admin_permissions)?,
             last_used_at: row.last_used_at,
             utm_sums: utm_sums_apply(role, row.utm_links.as_deref(), row.utm_sums),
+            utm_sources: utm_sources_apply(role, row.utm_links.as_deref(), row.utm_sources),
             utm_links: row.utm_links,
         }))
     }

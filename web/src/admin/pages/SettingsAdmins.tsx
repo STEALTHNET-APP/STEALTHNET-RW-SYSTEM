@@ -6,7 +6,7 @@ import type { AdminRole, Permission } from '../../lib/types';
 import { ROLE_LABEL, useSession } from '../session';
 import { Switch } from '../ui';
 import { AdminLinkBlock } from './AdminLink';
-import { AccessEditor, accessReady, accessSummary, type Access, type UtmLinkBrief } from './AdminAccess';
+import { AccessEditor, accessReady, accessSummary, type Access, type UtmLinkBrief, type UtmSource } from './AdminAccess';
 import '../form.css';
 import './admins.css';
 import { SettingsLayout } from './SettingsLayout';
@@ -28,6 +28,7 @@ type AdminItem = {
   clients_export: boolean;
   permissions?: Permission[];
   utm_links?: number[] | null;
+  utm_sources?: string[] | null;
   utm_sums?: boolean;
 };
 
@@ -37,10 +38,11 @@ type Ask = { id: number; kind: 'disable' | 'password' | 'totp' };
 
 const ROLES: AdminRole[] = ['owner', 'admin', 'support', 'read_only', 'custom'];
 
-const NO_ACCESS: Access = { permissions: [], utm_links: null, utm_sums: false };
+const NO_ACCESS: Access = { permissions: [], utm_links: null, utm_sources: null, utm_sums: false };
 
 function accessOf(item: AdminItem): Access {
-  return { permissions: item.permissions ?? [], utm_links: item.utm_links ?? null, utm_sums: item.utm_sums === true };
+  const utm_sources = item.utm_sources ?? null;
+  return { permissions: item.permissions ?? [], utm_links: utm_sources ? null : (item.utm_links ?? null), utm_sources, utm_sums: item.utm_sums === true };
 }
 
 const ROLE_NOTE: Record<AdminRole, string> = {
@@ -123,12 +125,16 @@ export function SettingsAdmins() {
   const [role, setRole] = useState<AdminRole>('support');
   const [editing, setEditing] = useState<{ id: number | 'new'; access: Access } | null>(null);
   const [links, setLinks] = useState<UtmLinkBrief[] | null>(null);
+  const [sources, setSources] = useState<UtmSource[] | null>(null);
   const [newAccess, setNewAccess] = useState<Access>(NO_ACCESS);
 
   useEffect(() => {
     api<UtmLinkBrief[]>('/api/admin/admins/utm-links')
       .then(setLinks)
       .catch(() => setLinks([]));
+    api<UtmSource[]>('/api/admin/admins/utm-sources')
+      .then(setSources)
+      .catch(() => setSources([]));
   }, []);
 
   const saveAccess = async (id: number, access: Access) => {
@@ -323,6 +329,7 @@ export function SettingsAdmins() {
                       value={editing.access}
                       onChange={(access) => setEditing({ id: item.id, access })}
                       links={links}
+                      sources={sources}
                       disabled={busy !== null}
                       idPrefix={`adm-${item.id}`}
                     />
@@ -463,7 +470,7 @@ export function SettingsAdmins() {
               {ROLE_LABEL[role]}: {ROLE_NOTE[role]}. Пароль придумает система и покажет один раз.
             </span>
             {role === 'custom' ? (
-              <AccessEditor value={newAccess} onChange={setNewAccess} links={links} disabled={busy !== null} idPrefix="adm-new" />
+              <AccessEditor value={newAccess} onChange={setNewAccess} links={links} sources={sources} disabled={busy !== null} idPrefix="adm-new" />
             ) : null}
             {rowError?.id === 'new' ? (
               <span className="err" role="alert">

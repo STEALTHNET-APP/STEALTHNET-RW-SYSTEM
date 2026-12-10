@@ -19,6 +19,7 @@ async fn add(
                 permissions: Vec::new(),
                 utm_links: None,
                 utm_sums: false,
+                utm_sources: None,
             },
         )
         .await
@@ -52,6 +53,7 @@ async fn владелец_добавляет_администратора_с_в�
                     permissions: Vec::new(),
                     utm_links: None,
                     utm_sums: false,
+                    utm_sources: None,
                 },
             )
             .await
@@ -68,6 +70,7 @@ async fn владелец_добавляет_администратора_с_в�
                     permissions: Vec::new(),
                     utm_links: None,
                     utm_sums: false,
+                    utm_sources: None,
                 },
             )
             .await

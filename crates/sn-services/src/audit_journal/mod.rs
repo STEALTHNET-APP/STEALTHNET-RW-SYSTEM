@@ -884,6 +884,7 @@ pub fn target_of(
                 "/admin/tariffs",
             )
         }
+        (Some("stats_bot"), _) => place("module", "Бот статистики", "/admin/m/stats_bot"),
         (Some("promotion"), _) => place(
             "promotion",
             &detail_text(details, "name")

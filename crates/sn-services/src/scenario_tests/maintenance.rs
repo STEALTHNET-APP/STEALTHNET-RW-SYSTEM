@@ -280,6 +280,7 @@ async fn telegram_id_администратора_пускает_в_бот_во_
                 permissions: Vec::new(),
                 utm_links: None,
                 utm_sums: false,
+                utm_sources: None,
             },
         )
         .await

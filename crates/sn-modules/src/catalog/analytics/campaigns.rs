@@ -76,6 +76,12 @@ fn sort(rows: &mut [CampaignRow]) {
     });
 }
 
+pub fn rows(found: &[SourceStat]) -> Vec<CampaignRow> {
+    let mut out = fold(found);
+    sort(&mut out);
+    out
+}
+
 async fn prepared(store: &Store) -> StoreResult<bool> {
     let (currency, is_ready) = {
         let mut conn = store.conn().await?;

@@ -28,7 +28,7 @@ pub mod tab;
 pub mod tariffs;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use crate::catalog::installation_currency;
 use crate::catalog::web::{Admin, WebError};
@@ -60,7 +60,7 @@ const REFRESH_TASK: &str = "refresh";
 const NODES_TASK: &str = "nodes";
 const REFRESH_EVERY_SECS: u64 = 600;
 const REBUILD_HOURS: i64 = 24;
-const PREPARING: &str = "Аналитика ещё считается в первый раз. Скачайте файл через пару минут";
+pub const PREPARING: &str = "Аналитика ещё считается в первый раз. Скачайте файл через пару минут";
 
 static BUILDING: AtomicBool = AtomicBool::new(false);
 
@@ -378,11 +378,16 @@ async fn campaigns_route(
     else {
         return Err(WebError::rejected("analytics.preparing", PREPARING));
     };
-    let body = campaigns::workbook(&found).map_err(broken_file)?;
-    Ok(excel(
-        body,
-        &format!("sources-{}-{}.xlsx", range.dates.from, range.dates.to),
-    ))
+    let name = format!("sources-{}-{}.xlsx", range.dates.from, range.dates.to);
+    workbook_response(&found, &name)
+}
+
+pub fn workbook_response(
+    rows: &[campaigns::CampaignRow],
+    name: &str,
+) -> Result<Response, WebError> {
+    let body = campaigns::workbook(rows).map_err(broken_file)?;
+    Ok(excel(body, name))
 }
 
 fn excel(body: Vec<u8>, name: &str) -> Response {

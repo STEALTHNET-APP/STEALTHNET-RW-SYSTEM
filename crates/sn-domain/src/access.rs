@@ -1,5 +1,6 @@
 use crate::DomainError;
 use crate::ids::{AdminId, ClientId};
+use crate::module::ModuleId;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -192,6 +193,8 @@ pub struct AdminPrincipal {
     pub utm_links: Option<Vec<i64>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub utm_sums: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub utm_sources: Option<Vec<String>>,
 }
 
 impl AdminPrincipal {
@@ -202,8 +205,24 @@ impl AdminPrincipal {
         is_allowed(self.role, &self.permissions, permission)
     }
 
+    pub fn own_utm_only(&self) -> bool {
+        self.utm_links.is_some() || self.utm_sources.is_some()
+    }
+
+    pub fn module_closed(&self, module: ModuleId) -> bool {
+        match module {
+            ModuleId::StatsBot => self.own_utm_only(),
+            ModuleId::Analytics => self.own_sources_only(),
+            _ => false,
+        }
+    }
+
+    pub fn own_sources_only(&self) -> bool {
+        self.utm_sources.is_some()
+    }
+
     pub fn sees_utm_sums(&self) -> bool {
-        self.can(Permission::Money) || (self.utm_sums && self.utm_links.is_some())
+        self.can(Permission::Money) || (self.utm_sums && self.own_utm_only())
     }
 
     pub fn sees_client_balance(&self) -> bool {
@@ -213,6 +232,20 @@ impl AdminPrincipal {
 
 pub fn utm_sums_apply(role: AdminRole, utm_links: Option<&[i64]>, utm_sums: bool) -> bool {
     utm_sums && role == AdminRole::Custom && utm_links.is_some()
+}
+
+pub fn utm_sources_apply(
+    role: AdminRole,
+    utm_links: Option<&[i64]>,
+    utm_sources: Option<Vec<String>>,
+) -> Option<Vec<String>> {
+    utm_sources.filter(|sources| {
+        role == AdminRole::Custom && utm_links.is_some_and(<[i64]>::is_empty) && !sources.is_empty()
+    })
+}
+
+pub fn same_source(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -439,6 +472,7 @@ mod tests {
             api_key,
             utm_links: None,
             utm_sums: false,
+            utm_sources: None,
         }
     }
 

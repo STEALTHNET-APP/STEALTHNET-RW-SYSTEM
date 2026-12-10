@@ -263,6 +263,9 @@ async fn dispatch(ctx: &BotCtx, update: Update) -> Result<(), BotError> {
     if parse_command(text).is_some_and(|(command, _)| command == "emoji") {
         return ctx.show(target, &emoji_codes(&message)).await;
     }
+    if crate::stats::answer_in_shop(ctx, &user, target.chat_id, text).await {
+        return Ok(());
+    }
     let session = Session::load(&ctx.services, target.chat_id).await?;
     let command = parse_command(text);
     let secret = command.is_none() && session.awaiting.is_some_and(Awaiting::secret);

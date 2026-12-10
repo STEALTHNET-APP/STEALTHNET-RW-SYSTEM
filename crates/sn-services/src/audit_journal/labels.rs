@@ -1596,6 +1596,41 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Settings,
     ),
     a(
+        "stats_bot.token_set",
+        "Бот статистики: бот подключён",
+        Area::Settings,
+    ),
+    a(
+        "stats_bot.token_removed",
+        "Бот статистики: бот отключён",
+        Area::Settings,
+    ),
+    a(
+        "stats_bot.person_added",
+        "Бот статистики: открыт доступ",
+        Area::Modules,
+    ),
+    a(
+        "stats_bot.person_changed",
+        "Бот статистики: изменён доступ",
+        Area::Modules,
+    ),
+    a(
+        "stats_bot.person_paused",
+        "Бот статистики: доступ приостановлен",
+        Area::Modules,
+    ),
+    a(
+        "stats_bot.person_resumed",
+        "Бот статистики: доступ снова открыт",
+        Area::Modules,
+    ),
+    a(
+        "stats_bot.person_removed",
+        "Бот статистики: доступ закрыт",
+        Area::Modules,
+    ),
+    a(
         "subscription.device_off",
         "Подписка выключена за устройство из списка блокировок",
         Area::Subscriptions,
@@ -1804,6 +1839,7 @@ const PREFIX_AREAS: &[(&str, Area)] = &[
     ("torrents.", Area::Modules),
     ("antishare.", Area::Modules),
     ("blocks.", Area::Modules),
+    ("stats_bot.", Area::Modules),
 ];
 
 pub fn label(code: &str) -> Option<&'static ActionLabel> {
@@ -1910,6 +1946,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("utm_links", "Ссылки UTM-меток"),
     ("utm_sums", "Суммы по выбранным ссылкам"),
     ("spent_on", "Дата расхода"),
+    ("utm_sources", "Источники UTM-меток"),
     ("on", "Включено"),
     ("enabled", "Включено"),
     ("on_sale", "В продаже"),
@@ -2380,6 +2417,20 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
     ("blocks.device_changed", "action", "Что делать"),
     ("blocks.device_removed", "hwid", "Код устройства"),
     ("blocks.alert", "on", "Включены"),
+    ("stats_bot.person_added", "person", "Кому"),
+    ("stats_bot.person_added", "telegram_id", "Telegram ID"),
+    ("stats_bot.person_added", "sources", "Источники"),
+    ("stats_bot.person_changed", "person", "Кому"),
+    ("stats_bot.person_changed", "telegram_id", "Telegram ID"),
+    ("stats_bot.person_changed", "name", "Имя в списке"),
+    ("stats_bot.person_changed", "sources", "Источники"),
+    ("stats_bot.person_paused", "person", "Кому"),
+    ("stats_bot.person_paused", "telegram_id", "Telegram ID"),
+    ("stats_bot.person_resumed", "person", "Кому"),
+    ("stats_bot.person_resumed", "telegram_id", "Telegram ID"),
+    ("stats_bot.person_removed", "person", "Кому"),
+    ("stats_bot.person_removed", "telegram_id", "Telegram ID"),
+    ("stats_bot.person_removed", "sources", "Источники"),
     ("automation.released", "canceled", "Отменено ждущих шагов"),
     ("subscription.disconnect_device", "title", "Устройство"),
     ("subscription.disconnect_device", "hwid", "Код устройства"),

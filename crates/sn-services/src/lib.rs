@@ -89,6 +89,7 @@ mod site_signup;
 pub mod squad_countries;
 pub mod stars_ledger;
 pub mod stars_review;
+pub mod stats_bot;
 pub mod subscriptions;
 pub mod support;
 pub mod tariffs;

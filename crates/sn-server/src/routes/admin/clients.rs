@@ -8,7 +8,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
-use sn_domain::access::Permission;
+use sn_domain::access::{Permission, same_source};
 use sn_domain::ids::{ClientId, SubscriptionId};
 use sn_domain::money::Money;
 use sn_domain::subscription::{admin_status, online_now};
@@ -93,6 +93,27 @@ pub(super) fn client_filter(
             StatusCode::FORBIDDEN,
             "auth.forbidden",
             "Условия про оплаты и баланс доступны с правом «Деньги»",
+        ));
+    }
+    if let (Some(sources), Some(asked)) = (&admin.0.utm_sources, &conditions.utm)
+        && !sources.iter().any(|own| same_source(own, asked))
+    {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "auth.forbidden",
+            "Эта метка не из ваших источников",
+        ));
+    }
+    if admin.0.own_sources_only()
+        && conditions
+            .path
+            .as_ref()
+            .is_some_and(|path| path.scope.source.is_some())
+    {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "auth.forbidden",
+            "Отбор по источнику из «Аналитики» вам не открыт",
         ));
     }
     Ok(ClientFilter {
@@ -294,7 +315,13 @@ async fn filter_options(
     State(state): State<AppState>,
 ) -> ApiResult<Json<sn_store::FilterOptions>> {
     admin.require(Permission::ClientsRead)?;
-    Ok(Json(state.services.clients().filter_options().await?))
+    let mut options = state.services.clients().filter_options().await?;
+    if let Some(sources) = &admin.0.utm_sources {
+        options
+            .utm
+            .retain(|tag| sources.iter().any(|own| same_source(own, tag)));
+    }
+    Ok(Json(options))
 }
 
 async fn card(

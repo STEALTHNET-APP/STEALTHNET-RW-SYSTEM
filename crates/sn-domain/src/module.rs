@@ -37,6 +37,7 @@ pub enum ModuleId {
     Antishare,
     Blocks,
     Leaving,
+    StatsBot,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -144,7 +145,7 @@ const fn or_with(mut module: ModuleInfo, also: Permission) -> ModuleInfo {
     module
 }
 
-pub static CATALOG: [ModuleInfo; 30] = [
+pub static CATALOG: [ModuleInfo; 31] = [
     with_menu(
         info(
             ModuleId::Promo,
@@ -445,10 +446,24 @@ pub static CATALOG: [ModuleInfo; 30] = [
         9,
         Permission::ClientsRead,
     ),
+    with_menu(
+        info(
+            ModuleId::StatsBot,
+            ModuleGroup::Marketing,
+            "Бот статистики",
+            "Рекламный партнёр пишет боту период и источник и получает файл Excel: сколько людей пришло по его меткам, попробовали, подключились и оплатили. Чужих источников не видит",
+            "Админка · бот",
+            false,
+        ),
+        "Бот статистики",
+        "file",
+        10,
+        Permission::Utm,
+    ),
 ];
 
 impl ModuleId {
-    pub const ALL: [ModuleId; 30] = [
+    pub const ALL: [ModuleId; 31] = [
         ModuleId::Promo,
         ModuleId::Gifts,
         ModuleId::Options,
@@ -479,6 +494,7 @@ impl ModuleId {
         ModuleId::Antishare,
         ModuleId::Blocks,
         ModuleId::Leaving,
+        ModuleId::StatsBot,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -513,6 +529,7 @@ impl ModuleId {
             ModuleId::Antishare => "antishare",
             ModuleId::Blocks => "blocks",
             ModuleId::Leaving => "leaving",
+            ModuleId::StatsBot => "stats_bot",
         }
     }
 
@@ -631,7 +648,8 @@ mod tests {
                 "Аналитика",
                 "UTM-метки",
                 "Автоматизации",
-                "Почему уходят"
+                "Почему уходят",
+                "Бот статистики"
             ]
         );
     }

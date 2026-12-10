@@ -10,6 +10,7 @@ const MODULE_NEED: Record<string, Permission | Permission[]> = {
   contests: 'contests',
   roulette: 'roulette',
   utm: 'utm',
+  stats_bot: 'utm',
   automations: 'modules',
   antishare: 'modules',
   torrents: 'modules',

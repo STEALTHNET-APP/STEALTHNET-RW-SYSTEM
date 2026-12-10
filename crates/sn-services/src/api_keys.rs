@@ -283,6 +283,7 @@ impl<'a> ApiKeysOps<'a> {
             api_key: Some(owner.key_id),
             utm_links: owner.utm_links,
             utm_sums: owner.utm_sums,
+            utm_sources: owner.utm_sources,
         })
     }
 }

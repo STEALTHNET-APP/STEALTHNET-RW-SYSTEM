@@ -41,6 +41,8 @@ pub struct TestCore {
     pub slow_devices_ms: AtomicU64,
     pub device_lookups: AtomicU64,
     pub multi: AtomicBool,
+    pub modules_on: AtomicBool,
+    pub limited: AtomicBool,
     pub grant_lands: Mutex<Option<SubscriptionId>>,
     pub fees: Mutex<HashMap<String, ProviderFees>>,
     pub hosting: Mutex<Vec<HostingPayment>>,
@@ -59,6 +61,8 @@ impl TestCore {
             slow_devices_ms: AtomicU64::new(0),
             device_lookups: AtomicU64::new(0),
             multi: AtomicBool::new(false),
+            modules_on: AtomicBool::new(false),
+            limited: AtomicBool::new(false),
             grant_lands: Mutex::new(None),
             fees: Mutex::new(HashMap::new()),
             hosting: Mutex::new(Vec::new()),
@@ -108,6 +112,18 @@ impl CoreApi for TestCore {
 
     async fn hosting_payments(&self) -> Result<Vec<HostingPayment>, ModuleError> {
         Ok(self.hosting.lock().map(|h| h.clone()).unwrap_or_default())
+    }
+
+    fn module_enabled(&self, _module: sn_domain::module::ModuleId) -> bool {
+        self.modules_on.load(Ordering::SeqCst)
+    }
+
+    async fn within_rate_limit(
+        &self,
+        _limit: crate::context::RateLimit,
+        _key: &str,
+    ) -> Result<bool, ModuleError> {
+        Ok(!self.limited.load(Ordering::SeqCst))
     }
 
     async fn client_devices(&self, client_id: ClientId) -> Result<Vec<String>, ModuleError> {

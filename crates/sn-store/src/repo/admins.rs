@@ -2,7 +2,7 @@ use crate::crypto::SealedSecret;
 use crate::error::{StoreError, StoreResult};
 use crate::repo::sessions::AdminLoginMethod;
 use chrono::{DateTime, Utc};
-use sn_domain::access::{AdminRole, Permission, utm_sums_apply};
+use sn_domain::access::{AdminRole, Permission, utm_sources_apply, utm_sums_apply};
 use sn_domain::ids::AdminId;
 use sqlx::PgConnection;
 use std::collections::HashMap;
@@ -22,6 +22,7 @@ pub struct AdminRecord {
     pub created_at: DateTime<Utc>,
     pub utm_links: Option<Vec<i64>>,
     pub utm_sums: bool,
+    pub utm_sources: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,10 +49,12 @@ struct AdminRow {
     created_at: DateTime<Utc>,
     utm_links: Option<Vec<i64>>,
     utm_sums: bool,
+    utm_sources: Option<Vec<String>>,
 }
 
 const COLUMNS: &str = "id, email, password_hash, role, permissions, totp_secret, totp_nonce, totp_last_step, \
-                       telegram_ids, must_change_password, disabled_at, created_at, utm_links, utm_sums";
+                       telegram_ids, must_change_password, disabled_at, created_at, utm_links, utm_sums, \
+                       utm_sources";
 
 impl TryFrom<AdminRow> for AdminRecord {
     type Error = StoreError;
@@ -80,6 +83,7 @@ impl TryFrom<AdminRow> for AdminRecord {
             disabled_at: row.disabled_at,
             created_at: row.created_at,
             utm_sums: utm_sums_apply(role, row.utm_links.as_deref(), row.utm_sums),
+            utm_sources: utm_sources_apply(role, row.utm_links.as_deref(), row.utm_sources),
             utm_links: row.utm_links,
         })
     }
@@ -214,7 +218,8 @@ impl<'c> AdminsRepo<'c> {
         sqlx::query(
             "UPDATE admins SET role = $2, permissions = $3, \
              utm_links = CASE WHEN $2 = 'custom' THEN utm_links END, \
-             utm_sums = CASE WHEN $2 = 'custom' THEN utm_sums ELSE false END WHERE id = $1",
+             utm_sums = CASE WHEN $2 = 'custom' THEN utm_sums ELSE false END, \
+             utm_sources = CASE WHEN $2 = 'custom' THEN utm_sources END WHERE id = $1",
         )
         .bind(id.0)
         .bind(role.as_str())
@@ -231,16 +236,23 @@ impl<'c> AdminsRepo<'c> {
         permissions: &[Permission],
         utm_links: Option<&[i64]>,
         utm_sums: bool,
+        utm_sources: Option<&[String]>,
     ) -> StoreResult<()> {
         let permissions: Vec<&str> = permissions.iter().map(|p| p.as_str()).collect();
         let done = sqlx::query(
-            "UPDATE admins SET role = $2, permissions = $3, utm_links = $4, utm_sums = $5 WHERE id = $1",
+            "UPDATE admins SET role = $2, permissions = $3, utm_links = $4, utm_sums = $5, utm_sources = $6 \
+             WHERE id = $1",
         )
         .bind(id.0)
         .bind(role.as_str())
         .bind(&permissions)
         .bind(utm_links)
         .bind(utm_sums_apply(role, utm_links, utm_sums))
+        .bind(utm_sources_apply(
+            role,
+            utm_links,
+            utm_sources.map(<[String]>::to_vec),
+        ))
         .execute(&mut *self.conn)
         .await?;
         if done.rows_affected() == 0 {

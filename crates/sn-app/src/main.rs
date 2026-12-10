@@ -235,6 +235,9 @@ async fn serve(config: Config, store: Store) -> Result<()> {
             )
             .run(cancel.clone()),
         ));
+        background.push(tokio::spawn(
+            sn_bot::stats::StatsBot::new(services.clone(), bot_config(&config)).run(cancel.clone()),
+        ));
         let bot = Bot::new(services.clone(), bot_config(&config));
         let token = cancel.clone();
         background.push(tokio::spawn(async move {

@@ -17,6 +17,7 @@ fn session(admin_id: AdminId, role: AdminRole, extra: &[Permission]) -> AdminPri
         api_key: None,
         utm_links: None,
         utm_sums: false,
+        utm_sources: None,
     }
 }
 

@@ -3701,6 +3701,12 @@ impl<'a> SettingsOps<'a> {
         let mut changed = Vec::new();
         if let Some(token) = optional_text(update.token.as_deref()) {
             let token = bot_token(&token)?;
+            if let Some(bot_id) = crate::bot_webhook::bot_id(&token) {
+                self.services
+                    .stats_bot()
+                    .refuse_token(&mut tx, bot_id)
+                    .await?;
+            }
             write_secret(
                 &mut tx,
                 self.services.secrets(),

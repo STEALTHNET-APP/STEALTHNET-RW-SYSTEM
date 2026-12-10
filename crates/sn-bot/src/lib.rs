@@ -23,6 +23,7 @@ pub mod photos;
 mod screens;
 pub mod session;
 pub mod stars;
+pub mod stats;
 pub mod support_files;
 pub mod telegram;
 pub mod text;

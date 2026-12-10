@@ -2,7 +2,9 @@ import type { Permission } from '../../lib/types';
 
 export type UtmLinkBrief = { id: number; title: string; source: string; medium: string | null; campaign: string | null; archived?: boolean };
 
-export type Access = { permissions: Permission[]; utm_links: number[] | null; utm_sums: boolean };
+export type UtmSource = { name: string; links: number };
+
+export type Access = { permissions: Permission[]; utm_links: number[] | null; utm_sources: string[] | null; utm_sums: boolean };
 
 export const ACCESS_GROUPS: Array<{ title: string; items: Array<[Permission, string]> }> = [
   {
@@ -67,8 +69,10 @@ export function toggled(access: Access, permission: Permission): Access {
   const permissions = on
     ? access.permissions.filter((p) => p !== permission && !NEEDS[p]?.includes(permission))
     : [...new Set([...access.permissions, permission, ...(NEEDS[permission] ?? [])])];
-  const utm_links = permissions.includes('utm') ? access.utm_links : null;
-  return { permissions, utm_links, utm_sums: utm_links !== null && access.utm_sums };
+  const utm = permissions.includes('utm');
+  const utm_links = utm ? access.utm_links : null;
+  const utm_sources = utm ? access.utm_sources : null;
+  return { permissions, utm_links, utm_sources, utm_sums: (utm_links !== null || utm_sources !== null) && access.utm_sums };
 }
 
 function tagsOf(link: UtmLinkBrief): string {
@@ -83,11 +87,20 @@ function count(n: number, one: string, few: string, many: string): string {
 }
 
 export function accessReady(access: Access): boolean {
-  return access.permissions.length > 0 && (access.utm_links === null || access.utm_links.length > 0);
+  return access.permissions.length > 0 && access.utm_links?.length !== 0 && access.utm_sources?.length !== 0;
+}
+
+function utmScope(access: Access): string | null {
+  const sums = access.utm_sums ? ', с суммами' : '';
+  if (access.utm_sources) {
+    return `${count(access.utm_sources.length, 'источник', 'источника', 'источников')}${sums}`;
+  }
+  return access.utm_links ? `${count(access.utm_links.length, 'ссылка', 'ссылки', 'ссылок')}${sums}` : null;
 }
 
 export function accessSummary(access: Access): string {
   const names: string[] = [];
+  const scope = utmScope(access);
   for (const group of ACCESS_GROUPS) {
     const on = group.items.filter(([p]) => access.permissions.includes(p));
     if (!on.length) {
@@ -95,7 +108,7 @@ export function accessSummary(access: Access): string {
     }
     if (group.title === 'Маркетинг' || group.title === 'Система' || group.title === 'Тарифы и серверы') {
       for (const [p, label] of on) {
-        names.push(p === 'utm' && access.utm_links ? `${label} (${count(access.utm_links.length, 'ссылка', 'ссылки', 'ссылок')}${access.utm_sums ? ', с суммами' : ''})` : label);
+        names.push(p === 'utm' && scope ? `${label} (${scope})` : label);
       }
     } else {
       names.push(`${group.title}: ${on.map(([, label]) => label.toLowerCase()).join(', ')}`);
@@ -108,13 +121,20 @@ type EditorProps = {
   value: Access;
   onChange: (next: Access) => void;
   links: UtmLinkBrief[] | null;
+  sources: UtmSource[] | null;
   disabled?: boolean;
   idPrefix: string;
 };
 
-export function AccessEditor({ value, onChange, links, disabled, idPrefix }: EditorProps) {
+export function AccessEditor({ value, onChange, links, sources, disabled, idPrefix }: EditorProps) {
   const utm = value.permissions.includes('utm');
-  const only = value.utm_links !== null;
+  const bySource = value.utm_sources !== null;
+  const only = !bySource && value.utm_links !== null;
+  const pickSource = (name: string) => {
+    const list = value.utm_sources ?? [];
+    onChange({ ...value, utm_sources: list.includes(name) ? list.filter((x) => x !== name) : [...list, name] });
+  };
+  const lost = (value.utm_sources ?? []).filter((name) => sources !== null && !sources.some((s) => s.name === name));
   const pick = (id: number) => {
     const list = value.utm_links ?? [];
     onChange({ ...value, utm_links: list.includes(id) ? list.filter((x) => x !== id) : [...list, id] });
@@ -143,8 +163,8 @@ export function AccessEditor({ value, onChange, links, disabled, idPrefix }: Edi
                   <input
                     type="radio"
                     name={`${idPrefix}-utm`}
-                    checked={!only}
-                    onChange={() => onChange({ ...value, utm_links: null, utm_sums: false })}
+                    checked={!only && !bySource}
+                    onChange={() => onChange({ ...value, utm_links: null, utm_sources: null, utm_sums: false })}
                     disabled={disabled}
                   />
                   <span>Все ссылки, можно создавать и менять</span>
@@ -154,11 +174,52 @@ export function AccessEditor({ value, onChange, links, disabled, idPrefix }: Edi
                     type="radio"
                     name={`${idPrefix}-utm`}
                     checked={only}
-                    onChange={() => onChange({ ...value, utm_links: value.utm_links ?? [] })}
+                    onChange={() => onChange({ ...value, utm_links: value.utm_links ?? [], utm_sources: null })}
                     disabled={disabled}
                   />
                   <span>Только выбранные ссылки, только просмотр цифр</span>
                 </label>
+                <label className="key-grant">
+                  <input
+                    type="radio"
+                    name={`${idPrefix}-utm`}
+                    checked={bySource}
+                    onChange={() => onChange({ ...value, utm_links: null, utm_sources: value.utm_sources ?? [] })}
+                    disabled={disabled}
+                  />
+                  <span>Только выбранные источники, только просмотр цифр</span>
+                </label>
+                {bySource ? (
+                  <span className="acc-links">
+                    {sources === null ? <span className="cap">Загружаем источники…</span> : null}
+                    {sources?.length === 0 && lost.length === 0 ? (
+                      <span className="cap">Источников пока нет: они появятся, когда в «UTM-метках» заведут ссылку или кто-нибудь придёт по метке.</span>
+                    ) : null}
+                    {[...(sources ?? []), ...lost.map((name) => ({ name, links: 0 }))].map((source) => (
+                      <label key={source.name} className="key-grant">
+                        <input
+                          type="checkbox"
+                          checked={(value.utm_sources ?? []).includes(source.name)}
+                          onChange={() => pickSource(source.name)}
+                          disabled={disabled}
+                        />
+                        <span>
+                          <span className="mono">{source.name}</span>{' '}
+                          <span className="muted">{source.links ? count(source.links, 'ссылка', 'ссылки', 'ссылок') : 'ссылок нет, только переходы'}</span>
+                        </span>
+                      </label>
+                    ))}
+                    <label className="key-grant acc-sums">
+                      <input type="checkbox" checked={value.utm_sums} onChange={() => onChange({ ...value, utm_sums: !value.utm_sums })} disabled={disabled} />
+                      <span>
+                        Суммы по выбранным источникам <span className="muted">выручка, бюджет и окупаемость без доступа к платежам</span>
+                      </span>
+                    </label>
+                    <span className="cap">
+                      Новые ссылки и метки этих источников откроются сами. Создавать и менять ссылки нельзя. Список клиентов — с правом «Клиенты: просмотр».
+                    </span>
+                  </span>
+                ) : null}
                 {only ? (
                   <span className="acc-links">
                     {links === null ? <span className="cap">Загружаем ссылки…</span> : null}

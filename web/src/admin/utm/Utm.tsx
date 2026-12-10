@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router';
-import { ApiError } from '../../lib/api';
+import { ApiError, fetchBlob } from '../../lib/api';
 import { count, dateLong, groupDigits, money } from '../../lib/format';
 import { Icon } from '../../lib/icons';
 import { usePhone } from '../../lib/media';
 import { QrCode } from '../../lib/qr';
 import type { Currency } from '../../lib/types';
 import { ShareBar } from '../analytics/charts';
-import { downloadRows } from '../analytics/csv';
+import { downloadRows, saveFile } from '../analytics/csv';
 import { ListDrawer } from '../analytics/ListDrawer';
 import { percentText } from '../analytics/model';
 import { Picker } from '../analytics/Picker';
@@ -537,11 +537,13 @@ function StrayDetail({ s, data, ctx, onMake }: { s: Stat; data: Data; ctx: Ctx; 
           <h2 className="ax-h2 mono">{tags([s.source_key, s.medium, s.campaign]) || 'Метка без источника'}</h2>
           <span className="ax-sub">Метка не заведена: клиенты пришли по ссылке, сделанной не здесь, — например, в рекламном кабинете или у блогера</span>
         </div>
-        <div className="ut-head-btns">
-          <button type="button" className="b36 hov" onClick={onMake}>
-            Сохранить метку
-          </button>
-        </div>
+        {ctx.scoped ? null : (
+          <div className="ut-head-btns">
+            <button type="button" className="b36 hov" onClick={onMake}>
+              Сохранить метку
+            </button>
+          </div>
+        )}
       </div>
       <div className="ut-period">
         <h3 className="ax-h3">{periodTitle(data, s.since)}</h3>
@@ -550,6 +552,24 @@ function StrayDetail({ s, data, ctx, onMake }: { s: Stat; data: Data; ctx: Ctx; 
       </div>
     </div>
   );
+}
+
+function useExcel(period: Period): { busy: boolean; error: string | null; run: () => Promise<void> } {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = async () => {
+    const { from, to } = dates(period);
+    setBusy(true);
+    setError(null);
+    try {
+      saveFile(from ? `UTM-метки ${from} ${to}` : `UTM-метки ${to}`, 'xlsx', await fetchBlob(`/api/admin/m/utm/campaigns.xlsx?${from ? `from=${from}&` : ''}to=${to}`));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Не получилось скачать файл, попробуйте ещё раз');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, error, run };
 }
 
 function csv(data: Data, currency: Currency) {
@@ -646,10 +666,15 @@ export function Utm() {
     phone,
     canList: can('clients_read'),
     seesMoney: can('money'),
-    scoped: me.admin.utm_links != null,
+    scoped: me.admin.utm_sources != null || me.admin.utm_links != null,
     open: setOpened,
   };
   const page = data.page;
+  const file = useExcel(period);
+  const strayShown = ctx.scoped ? Number.POSITIVE_INFINITY : STRAY_SHOWN;
+  const scopeNote = me.admin.utm_sources
+    ? `Вам открыты источники: ${me.admin.utm_sources.join(', ')}. Новые ссылки и метки появятся здесь сами, создавать и менять ссылки нельзя.`
+    : 'Вам открыты только эти ссылки: цифры видно, создавать и менять ссылки нельзя.';
   const archived = page?.archived ?? [];
   const ordered = [...(page?.links ?? [])].sort(
     (a, b) => b.stats.registrations - a.stats.registrations || b.link.created_at.localeCompare(a.link.created_at),
@@ -734,7 +759,7 @@ export function Utm() {
     return phone ? null : (
       <div className="ax-detail">
         <p className="muted">
-          {page?.links.length || archived.length ? 'Выберите ссылку слева.' : ctx.scoped ? 'Открытых для вас ссылок пока нет.' : 'Ссылок ещё нет. Сделайте первую — кнопка «Новая ссылка» справа вверху.'}
+          {page?.links.length || archived.length ? 'Выберите ссылку слева.' : ctx.scoped ? 'Открытых для вас меток пока нет.' : 'Ссылок ещё нет. Сделайте первую — кнопка «Новая ссылка» справа вверху.'}
         </p>
       </div>
     );
@@ -831,7 +856,7 @@ export function Utm() {
           <section className="hp-group">
             <h2 className="hp-h2">Не заведены</h2>
             <div className="hp-card hp-list">
-              {page.stray.slice(0, STRAY_SHOWN).map((s, i) => (
+              {page.stray.slice(0, strayShown).map((s, i) => (
                 <button key={`${s.source_key}/${s.medium}/${s.campaign}`} type="button" className="axp-row" onClick={() => setMode({ kind: 'stray', index: i })}>
                   <span className="ut-ptext">
                     <span className="axp-name">{tags([s.source_key, s.medium, s.campaign]) || 'без источника'}</span>
@@ -852,7 +877,7 @@ export function Utm() {
               <span>Не заведены</span>
               <span className="num">{groupDigits(page.stray.reduce((a, s) => a + s.registrations, 0))}</span>
             </div>
-            {page.stray.slice(0, STRAY_SHOWN).map((s, i) => (
+            {page.stray.slice(0, strayShown).map((s, i) => (
               <button
                 key={`${s.source_key}/${s.medium}/${s.campaign}`}
                 type="button"
@@ -865,9 +890,9 @@ export function Utm() {
                 <span className="ut-sub num">оплатили {percent(s.paid, s.registrations)}</span>
               </button>
             ))}
-            {page.stray.length > STRAY_SHOWN ? (
+            {page.stray.length > strayShown && !ctx.scoped ? (
               <RouterLink className="ut-list-note ut-rest" to="/admin/m/analytics?tab=sources&source=">
-                {`Ещё ${groupDigits(page.stray.length - STRAY_SHOWN)} — в «Аналитика → Источники»`}
+                {`Ещё ${groupDigits(page.stray.length - strayShown)} — в «Аналитика → Источники»`}
               </RouterLink>
             ) : null}
           </div>
@@ -889,7 +914,7 @@ export function Utm() {
   ) : (
     <Picker label="Период" value={period} choices={PERIODS} onChange={setPeriod} />
   );
-  const notice = page?.preparing ? 'Считаем цифры в первый раз — займёт пару минут, страница обновится сама.' : data.error;
+  const notice = page?.preparing ? 'Считаем цифры в первый раз — займёт пару минут, страница обновится сама.' : (file.error ?? data.error);
   const span = dates(period);
   const arrivedNote = span.from ? `за ${dateLong(span.from)} — ${dateLong(span.to)}` : 'с запуска каждой ссылки';
   if (phone) {
@@ -915,7 +940,11 @@ export function Utm() {
         <PhoneHeader title="UTM-метки" />
         <div className="axp-tools">
           {periodSelect}
-          {ctx.scoped ? null : (
+          {ctx.scoped ? (
+            <button type="button" className="ut-pnew" onClick={() => void file.run()} disabled={!page || file.busy}>
+              {file.busy ? 'Готовим…' : 'Excel'}
+            </button>
+          ) : (
             <button type="button" className="ut-pnew" onClick={() => startNew()}>
               Новая ссылка
             </button>
@@ -937,6 +966,10 @@ export function Utm() {
             <Icon name="arrow-down" size={17} stroke={2.1} />
             CSV
           </button>
+          <button type="button" className="b40 hov an-csv-btn" onClick={() => void file.run()} disabled={!page || file.busy} title="Короткий отчёт: пришли, попробовали, подключились, оплатили">
+            <Icon name="arrow-down" size={17} stroke={2.1} />
+            {file.busy ? 'Готовим…' : 'Excel'}
+          </button>
           {ctx.scoped ? null : (
             <button type="button" className="btn-main ut-new" onClick={() => startNew()}>
               Новая ссылка
@@ -944,7 +977,7 @@ export function Utm() {
           )}
         </div>
       </header>
-      {notice ? <p className="ax-note muted">{notice}</p> : ctx.scoped ? <p className="ax-note muted">Вам открыты только эти ссылки: цифры видно, создавать и менять ссылки нельзя.</p> : null}
+      {notice ? <p className="ax-note muted">{notice}</p> : ctx.scoped ? <p className="ax-note muted">{scopeNote}</p> : null}
       <section className={data.loading && page ? 'card ax-pane ut-pane busy' : 'card ax-pane ut-pane'}>
         <div className="ut-list">
           {mode?.kind === 'new' ? (

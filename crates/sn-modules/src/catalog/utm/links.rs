@@ -1,13 +1,15 @@
+use super::sources::Scope;
 use super::spend::Spent;
 use crate::catalog::analytics::query::{Filters, bound_after, local_day, midnight};
 use crate::catalog::analytics::sources::{SourceStat, stats};
-use crate::catalog::analytics::{self, offset};
+use crate::catalog::analytics::{self, campaigns, offset};
 use crate::catalog::installation_currency;
 use crate::catalog::start_param::{MAX_LEN, Utm};
 use crate::catalog::web::{Admin, WebError, drop_fields, json_value};
 use crate::context::ModuleContext;
 use axum::Json;
 use axum::extract::{Path, Query, State};
+use axum::response::Response;
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 use sn_domain::access::Permission;
@@ -308,7 +310,7 @@ pub async fn page(
     now: DateTime<Utc>,
     with_budget: bool,
 ) -> Result<LinksPage, WebError> {
-    page_for(ctx, q, now, with_budget, None).await
+    page_for(ctx, q, now, with_budget, Scope::All).await
 }
 
 pub async fn page_for(
@@ -316,16 +318,14 @@ pub async fn page_for(
     q: &LinksQuery,
     now: DateTime<Utc>,
     with_budget: bool,
-    only: Option<&[i64]>,
+    scope: Scope<'_>,
 ) -> Result<LinksPage, WebError> {
     let (currency, offset, links, bot, site) = {
         let mut conn = ctx.store.conn().await?;
         let currency = installation_currency(&mut conn).await?;
         let offset = offset(&mut conn).await?;
         let mut links = list(&mut conn).await?;
-        if let Some(ids) = only {
-            links.retain(|link| ids.contains(&link.id));
-        }
+        links.retain(|link| scope.link(link));
         let bot = setting_text(&mut conn, keys::BOT_USERNAME).await?;
         let site = match setting_text(&mut conn, keys::PUBLIC_URL).await? {
             Some(site) => Some(site),
@@ -404,9 +404,7 @@ pub async fn page_for(
     )
     .await?;
     let mut stray = merge(&mut rows, found);
-    if only.is_some() {
-        stray.clear();
-    }
+    stray.retain(|stat| scope.stray(stat));
     if rows.iter().any(LinkRow::costs) {
         let launch = if all {
             rows.clone()
@@ -463,7 +461,7 @@ pub async fn links_route(
         crate::catalog::db_now(&mut conn).await?
     };
     let sums = admin.sees_utm_sums();
-    let mut value = json_value(&page_for(&ctx, &q, now, sums, admin.utm_links()).await?)?;
+    let mut value = json_value(&page_for(&ctx, &q, now, sums, admin.utm_scope()).await?)?;
     if !sums {
         for key in ["links", "archived"] {
             if let Some(links) = value.get_mut(key).and_then(|l| l.as_array_mut()) {
@@ -477,6 +475,35 @@ pub async fn links_route(
         drop_fields(value.get_mut("stray"), &MONEY_FIELDS);
     }
     Ok(Json(value))
+}
+
+pub async fn campaigns_route(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Query(q): Query<LinksQuery>,
+) -> Result<Response, WebError> {
+    admin.require(Permission::Utm)?;
+    let now = {
+        let mut conn = ctx.store.conn().await?;
+        crate::catalog::db_now(&mut conn).await?
+    };
+    let page = page_for(&ctx, &q, now, false, admin.utm_scope()).await?;
+    if page.preparing {
+        return Err(bad("analytics.preparing", analytics::PREPARING));
+    }
+    let name = if page.all {
+        format!("utm-{}.xlsx", page.to)
+    } else {
+        format!("utm-{}-{}.xlsx", page.from, page.to)
+    };
+    let found: Vec<SourceStat> = page
+        .links
+        .into_iter()
+        .chain(page.archived)
+        .map(|row| row.stats)
+        .chain(page.stray)
+        .collect();
+    analytics::workbook_response(&campaigns::rows(&found), &name)
 }
 
 fn budget_of(admin: &Admin, input: &LinkInput, currency: Currency) -> Option<Option<Money>> {

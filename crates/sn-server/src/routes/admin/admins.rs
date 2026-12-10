@@ -7,6 +7,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use sn_domain::access::{AdminRole, Permission};
 use sn_domain::ids::AdminId;
+use sn_modules::catalog::utm::sources::KnownSource;
 use sn_services::admins::{
     AccessRequest, AdminView, IssuedPassword, NewAdminRequest, UtmLinkBrief,
 };
@@ -15,6 +16,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/admins", get(list).post(create))
         .route("/admins/utm-links", get(utm_links))
+        .route("/admins/utm-sources", get(utm_sources))
         .route("/admins/{id}/role", post(set_role))
         .route("/admins/{id}/access", put(set_access))
         .route("/admins/{id}/remna-sync", post(set_remna_sync))
@@ -52,6 +54,14 @@ async fn utm_links(
 ) -> ApiResult<Json<Vec<UtmLinkBrief>>> {
     admin.require(Permission::Admins)?;
     Ok(Json(state.services.admins().utm_links().await?))
+}
+
+async fn utm_sources(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<KnownSource>>> {
+    admin.require(Permission::Admins)?;
+    Ok(Json(state.services.admins().utm_sources().await?))
 }
 
 async fn set_access(

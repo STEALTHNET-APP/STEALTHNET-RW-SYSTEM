@@ -755,6 +755,16 @@ pub trait CoreApi: Send + Sync {
         ))
     }
 
+    async fn connect_stats_bot(
+        &self,
+        _token: Option<&str>,
+        _admin: AdminId,
+    ) -> Result<(), ModuleError> {
+        Err(ModuleError::NotImplemented(
+            "ядро не умеет подключать бота статистики",
+        ))
+    }
+
     fn finance_endpoints(&self) -> crate::catalog::server_finance::Endpoints {
         crate::catalog::server_finance::Endpoints::default()
     }

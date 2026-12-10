@@ -120,6 +120,7 @@ struct Inner {
     bot_updates: tokio::sync::Notify,
     extra_bots: RwLock<Arc<Vec<ExtraBot>>>,
     extra_bots_changed: tokio::sync::Notify,
+    stats_bot_changed: tokio::sync::Notify,
     extra_runtimes: std::sync::Mutex<std::collections::HashMap<i64, Arc<BotRuntime>>>,
     flood: crate::bot_flood::FloodGate,
     sieve: crate::bot_flood::Sieve,
@@ -195,6 +196,7 @@ impl Services {
                 bot_updates: tokio::sync::Notify::new(),
                 extra_bots: RwLock::new(Arc::new(Vec::new())),
                 extra_bots_changed: tokio::sync::Notify::new(),
+                stats_bot_changed: tokio::sync::Notify::new(),
                 extra_runtimes: std::sync::Mutex::new(std::collections::HashMap::new()),
                 flood: crate::bot_flood::FloodGate::default(),
                 sieve: crate::bot_flood::Sieve::default(),
@@ -398,6 +400,10 @@ impl Services {
             .iter()
             .find(|bot| bot.bot_id == bot_id)
             .map(|bot| bot.token.clone())
+    }
+
+    pub fn stats_bot_changed(&self) -> &tokio::sync::Notify {
+        &self.inner.stats_bot_changed
     }
 
     pub fn extra_bots_changed(&self) -> &tokio::sync::Notify {

@@ -1120,6 +1120,7 @@ async fn маршруты_конкурсов_под_модулем_и_право
         api_key: None,
         utm_links: None,
         utm_sums: false,
+        utm_sources: None,
     };
     let body = serde_json::json!({
         "title": "Розыгрыш через API",
@@ -2034,6 +2035,7 @@ async fn отметка_о_выдаче_своего_приза_через_ма�
         api_key: None,
         utm_links: None,
         utm_sums: false,
+        utm_sources: None,
     };
     let body = serde_json::json!({
         "title": "Мерч за первое место",

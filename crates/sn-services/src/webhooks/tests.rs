@@ -11,6 +11,7 @@ fn admin(role: AdminRole, extra: &[Permission]) -> AdminPrincipal {
         api_key: None,
         utm_links: None,
         utm_sums: false,
+        utm_sources: None,
     }
 }
 

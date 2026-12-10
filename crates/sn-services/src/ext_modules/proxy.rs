@@ -433,6 +433,7 @@ impl ExtModulesOps<'_> {
             api_key: None,
             utm_links: admin.utm_links.clone(),
             utm_sums: admin.utm_sums,
+            utm_sources: admin.utm_sources.clone(),
         };
         if !principal.can(needs) {
             return Ok(None);

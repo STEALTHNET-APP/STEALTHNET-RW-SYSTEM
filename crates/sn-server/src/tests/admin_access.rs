@@ -24,7 +24,7 @@ const CORE: [&str; 6] = [
     "/api/admin/api-keys",
 ];
 
-async fn access_http_on(db: TestDb) -> Http {
+pub(super) async fn access_http_on(db: TestDb) -> Http {
     access_http_env(db, EnvFallbacks::default()).await
 }
 
@@ -51,7 +51,7 @@ pub(super) async fn access_http() -> Option<Http> {
     Some(access_http_on(test_store().await?).await)
 }
 
-async fn enable(h: &Http, owner: &str, modules: &[&str]) {
+pub(super) async fn enable(h: &Http, owner: &str, modules: &[&str]) {
     for module in modules {
         let (status, body) = h
             .write(
@@ -69,13 +69,13 @@ fn all_sections() -> Vec<&'static str> {
     SECTIONS.iter().map(|(module, _)| *module).collect()
 }
 
-async fn admin_id(h: &Http, token: &str) -> i64 {
+pub(super) async fn admin_id(h: &Http, token: &str) -> i64 {
     let (status, me) = h.get("/api/admin/me", token).await;
     assert_eq!(status, StatusCode::OK, "{me}");
     me["admin"]["admin_id"].as_i64().unwrap()
 }
 
-async fn custom(h: &Http, owner: &str, email: &str, access: Value) -> (i64, String) {
+pub(super) async fn custom(h: &Http, owner: &str, email: &str, access: Value) -> (i64, String) {
     let token = h.admin(email, AdminRole::Custom).await;
     let id = admin_id(h, &token).await;
     let (status, body) = h
@@ -90,7 +90,13 @@ async fn custom(h: &Http, owner: &str, email: &str, access: Value) -> (i64, Stri
     (id, token)
 }
 
-async fn utm_link(h: &Http, owner: &str, title: &str, source: &str, campaign: &str) -> i64 {
+pub(super) async fn utm_link(
+    h: &Http,
+    owner: &str,
+    title: &str,
+    source: &str,
+    campaign: &str,
+) -> i64 {
     let (status, made) = h
         .write(
             Method::POST,
@@ -103,7 +109,7 @@ async fn utm_link(h: &Http, owner: &str, title: &str, source: &str, campaign: &s
     made["id"].as_i64().unwrap()
 }
 
-fn link_ids(page: &Value) -> Vec<i64> {
+pub(super) fn link_ids(page: &Value) -> Vec<i64> {
     page["links"]
         .as_array()
         .unwrap()
@@ -112,7 +118,7 @@ fn link_ids(page: &Value) -> Vec<i64> {
         .collect()
 }
 
-async fn key(h: &Http, token: &str, permissions: Value) -> (StatusCode, Value) {
+pub(super) async fn key(h: &Http, token: &str, permissions: Value) -> (StatusCode, Value) {
     h.write(
         Method::POST,
         "/api/admin/api-keys",
@@ -975,7 +981,8 @@ async fn галочка_сумм_открывает_суммы_только_по
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}: {reply}");
         assert_eq!(reply["error"]["code"], "admins.access", "{reply}");
         assert_eq!(
-            reply["error"]["message"], "Суммы открываются только вместе с выбранными ссылками",
+            reply["error"]["message"],
+            "Суммы открываются только вместе с выбранными ссылками или источниками",
             "{reply}"
         );
     }
@@ -1153,7 +1160,7 @@ async fn галочка_сумм_открывает_суммы_только_по
         ),
         (
             json!({ "email": "a@example.com", "role": "custom", "permissions": ["utm"], "utm_sums": true }),
-            "Суммы открываются только вместе с выбранными ссылками",
+            "Суммы открываются только вместе с выбранными ссылками или источниками",
         ),
     ] {
         let (status, reply) = h

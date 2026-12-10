@@ -1,4 +1,5 @@
 use super::links::first_day;
+use super::sources::Scope;
 use crate::catalog::analytics::labels;
 use crate::catalog::analytics::lists::{ListItem, ListPage, NAME, NAME_JOIN};
 use crate::catalog::analytics::offset;
@@ -9,7 +10,7 @@ use axum::Json;
 use axum::extract::{Query, State};
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use serde::Deserialize;
-use sn_domain::access::Permission;
+use sn_domain::access::{Permission, same_source};
 
 const PAGE: i64 = 50;
 
@@ -208,20 +209,25 @@ pub async fn list_route(
 ) -> Result<Json<ListPage>, WebError> {
     admin.require(Permission::Utm)?;
     admin.require(Permission::ClientsRead)?;
-    if let Some(ids) = admin.utm_links() {
-        let mut conn = ctx.store.conn().await?;
-        let open = super::links::list(&mut conn)
-            .await?
-            .into_iter()
-            .any(|link| {
-                ids.contains(&link.id)
-                    && link.source == q.source.trim()
-                    && link.medium.unwrap_or_default() == clean(&q.medium)
-                    && link.campaign.unwrap_or_default() == clean(&q.campaign)
-            });
-        if !open {
-            return Err(WebError::forbidden());
+    let scope = admin.utm_scope();
+    let open = match scope {
+        Scope::All => true,
+        Scope::Sources(sources) => sources.iter().any(|own| same_source(own, &q.source)),
+        Scope::Links(_) => {
+            let mut conn = ctx.store.conn().await?;
+            super::links::list(&mut conn)
+                .await?
+                .into_iter()
+                .any(|link| {
+                    scope.link(&link)
+                        && link.source == q.source.trim()
+                        && link.medium.unwrap_or_default() == clean(&q.medium)
+                        && link.campaign.unwrap_or_default() == clean(&q.campaign)
+                })
         }
+    };
+    if !open {
+        return Err(WebError::forbidden());
     }
     let now = {
         let mut conn = ctx.store.conn().await?;

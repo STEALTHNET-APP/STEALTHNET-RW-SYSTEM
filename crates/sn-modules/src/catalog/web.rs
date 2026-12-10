@@ -1,3 +1,4 @@
+use crate::catalog::utm::sources::Scope;
 use crate::error::ModuleError;
 use axum::Json;
 use axum::extract::FromRequestParts;
@@ -129,12 +130,16 @@ impl Admin {
         self.0.sees_utm_sums()
     }
 
-    pub fn utm_links(&self) -> Option<&[i64]> {
-        self.0.utm_links.as_deref()
+    pub fn utm_scope(&self) -> Scope<'_> {
+        match (&self.0.utm_sources, &self.0.utm_links) {
+            (Some(sources), _) => Scope::Sources(sources),
+            (None, Some(ids)) => Scope::Links(ids),
+            (None, None) => Scope::All,
+        }
     }
 
     pub fn require_all_utm_links(&self) -> Result<(), WebError> {
-        if self.0.utm_links.is_some() {
+        if self.utm_scope() != Scope::All {
             Err(WebError::forbidden())
         } else {
             Ok(())

@@ -609,6 +609,17 @@ impl CoreApi for Services {
         .map_err(grant_error)
     }
 
+    async fn connect_stats_bot(
+        &self,
+        token: Option<&str>,
+        admin: AdminId,
+    ) -> Result<(), ModuleError> {
+        self.stats_bot()
+            .connect(token, admin)
+            .await
+            .map_err(grant_error)
+    }
+
     fn finance_endpoints(&self) -> sn_modules::catalog::server_finance::Endpoints {
         Services::finance_endpoints(self).as_ref().clone()
     }

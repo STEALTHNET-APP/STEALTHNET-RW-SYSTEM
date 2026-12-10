@@ -201,6 +201,10 @@ impl<'a> MultiBotsOps<'a> {
             return Err(ServiceError::NoSecretKey);
         }
         let mut tx = self.services.store().begin().await?;
+        self.services
+            .stats_bot()
+            .refuse_token(&mut tx, bot_id)
+            .await?;
         if !tx.multi_bots().insert(bot_id, &name, admin).await? {
             return Err(ServiceError::rejected(
                 "multi_bots.exists",

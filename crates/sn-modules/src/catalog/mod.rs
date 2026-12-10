@@ -24,6 +24,7 @@ pub mod roulette;
 pub mod server_finance;
 pub mod servers;
 pub mod start_param;
+pub mod stats_bot;
 pub mod support_queue;
 pub mod ticket_files;
 pub mod torrents;
@@ -73,6 +74,7 @@ pub fn all() -> Vec<Arc<dyn Module>> {
         Arc::new(antishare::AntishareModule::default()),
         Arc::new(blocks::BlocksModule),
         Arc::new(leaving::LeavingModule),
+        Arc::new(stats_bot::StatsBotModule),
     ]
 }
 
@@ -171,7 +173,8 @@ mod tests {
                 ModuleId::Torrents,
                 ModuleId::Antishare,
                 ModuleId::Blocks,
-                ModuleId::Leaving
+                ModuleId::Leaving,
+                ModuleId::StatsBot
             ]
         );
         let registry = ModuleRegistry::new(modules).unwrap();

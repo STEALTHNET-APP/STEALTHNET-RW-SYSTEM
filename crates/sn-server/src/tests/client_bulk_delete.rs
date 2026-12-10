@@ -55,7 +55,7 @@ async fn staff(h: &Http, email: &str, permissions: &[Permission]) -> String {
             .await
             .unwrap();
         conn.admins()
-            .set_access(admin.id, AdminRole::Custom, permissions, None, false)
+            .set_access(admin.id, AdminRole::Custom, permissions, None, false, None)
             .await
             .unwrap();
     }

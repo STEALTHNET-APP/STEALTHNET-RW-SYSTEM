@@ -354,6 +354,7 @@ fn principal(admin: AdminId, role: AdminRole) -> AdminPrincipal {
         api_key: None,
         utm_links: None,
         utm_sums: false,
+        utm_sources: None,
     }
 }
 
