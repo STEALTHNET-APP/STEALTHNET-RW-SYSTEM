@@ -225,6 +225,12 @@ cd web && npm test && npm run build
 | [Релизы](https://github.com/STEALTHNET-APP/STEALTHNET-RW-SYSTEM/releases) | Версии и что в них изменилось |
 | [Сообщения об ошибках](https://github.com/STEALTHNET-APP/stealthnet-issues) | Открытый репозиторий, куда ведёт «Сообщить об ошибке» из админки |
 
+## Благодарность
+
+Спасибо [H1Cloud](https://h1cloud.pro) за поддержку проекта.
+
+Рекомендуем их серверы для VPN: есть локации в России, Европе, Азии и США, а Remnawave можно получить сразу вместе с сервером.
+
 <p align="center"><a href="https://t.me/stealthnet_admin_panel"><img src="docs/media/navigation/button-community.svg" width="174" height="58" alt="Присоединиться к группе STEALTHNET в Telegram" /></a></p>
 
 Часть экосистемы [STEALTHNET](https://github.com/STEALTHNET-APP). Лицензия [AGPL-3.0](LICENSE).
