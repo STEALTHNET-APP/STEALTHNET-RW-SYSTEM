@@ -10,11 +10,14 @@ use sn_store::Store;
 use sn_store::testing::{TestDb, empty_test_store, test_store};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use tokio::sync::Semaphore;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const TOKEN: &str = "4321:TEST";
 const BOT: &str = "123456:BOTTOKEN";
+
+static RESTORES: Semaphore = Semaphore::const_new(1);
 
 struct Env {
     db: TestDb,
@@ -32,6 +35,11 @@ impl Env {
 
     fn ops(&self) -> BackupOps<'_> {
         self.services.backups()
+    }
+
+    async fn restore(&self, path: &Path, password: Option<String>) -> ServiceResult<Value> {
+        let _turn = RESTORES.acquire().await;
+        self.ops().restore_now(path, password).await
     }
 }
 
@@ -279,7 +287,7 @@ async fn копия_и_восстановление_возвращают_баз�
     )
     .await;
     assert_ne!(fingerprint(&env.store).await, before);
-    let result = env.ops().restore_now(&made.path, None).await.unwrap();
+    let result = env.restore(&made.path, None).await.unwrap();
     let after = fingerprint(&env.store).await;
     let changed: Vec<&String> = before
         .iter()
@@ -351,7 +359,7 @@ async fn адреса_клиентов_не_попадают_в_копию() {
     assert!(!names.contains(&"torrent_reports"));
     assert!(!names.contains(&"antishare_seen"));
     assert!(names.contains(&"antishare_cases"));
-    let result = env.ops().restore_now(&made.path, None).await.unwrap();
+    let result = env.restore(&made.path, None).await.unwrap();
     assert_eq!(result["warnings"], serde_json::json!([]));
     for table in ["client_ips", "ip_book", "torrent_reports", "antishare_seen"] {
         let rows = scalar_i64(&env.store, &format!("SELECT count(*) FROM {table}")).await;
@@ -395,7 +403,7 @@ async fn замеры_серверов_не_попадают_в_копию_а_д
     ] {
         assert!(!names.contains(&skipped), "{skipped}");
     }
-    let result = env.ops().restore_now(&made.path, None).await.unwrap();
+    let result = env.restore(&made.path, None).await.unwrap();
     assert_eq!(result["warnings"], serde_json::json!([]));
     for (table, rows) in [
         ("agent_servers WHERE token_hash = '\\x01'", 1),
@@ -439,7 +447,7 @@ async fn копия_старой_версии_восстанавливается
     assert!(!preview.same_version);
     assert!(preview.migrations_to_apply > 0);
     assert_eq!(preview.keys, "same");
-    let result = fresh.ops().restore_now(&made.path, None).await.unwrap();
+    let result = fresh.restore(&made.path, None).await.unwrap();
     assert!(result["migrated"].as_u64().unwrap() > 0);
     assert_eq!(
         scalar_i64(&fresh.store, "SELECT count(*) FROM clients").await,
@@ -521,15 +529,13 @@ async fn копия_с_паролем_несёт_ключ_и_переносит_
     };
     let before = fingerprint(&target.store).await;
     let err = target
-        .ops()
-        .restore_now(&made.path, Some("неверный пароль".into()))
+        .restore(&made.path, Some("неверный пароль".into()))
         .await
         .unwrap_err();
     assert_eq!(err.code(), "backups.wrong_password");
     assert_eq!(fingerprint(&target.store).await, before);
     let result = target
-        .ops()
-        .restore_now(&made.path, Some("длинный пароль копий".into()))
+        .restore(&made.path, Some("длинный пароль копий".into()))
         .await
         .unwrap();
     assert_eq!(result["keys"], "from_copy");
@@ -582,7 +588,7 @@ async fn копия_без_пароля_на_сервере_с_другим_кл
             .iter()
             .any(|w| w.contains("придётся ввести заново"))
     );
-    let result = target.ops().restore_now(&made.path, None).await.unwrap();
+    let result = target.restore(&made.path, None).await.unwrap();
     assert_eq!(result["secrets"]["mode"], "cleared");
     assert_eq!(secret_token(&target.services).await, None);
     assert_eq!(
@@ -613,14 +619,14 @@ async fn битый_и_обрезанный_файл_не_трогают_баз�
     let at = damaged.len() / 2;
     damaged[at] ^= 0x5a;
     std::fs::write(&broken, &damaged).unwrap();
-    assert!(env.ops().restore_now(&broken, None).await.is_err());
+    assert!(env.restore(&broken, None).await.is_err());
     let cut = env.dir.join("cut.tar.gz");
     std::fs::write(&cut, &bytes[..bytes.len() - 100]).unwrap();
-    let err = env.ops().restore_now(&cut, None).await.unwrap_err();
+    let err = env.restore(&cut, None).await.unwrap_err();
     assert!(err.to_string().contains("обрезан"), "{err}");
     let foreign = env.dir.join("foreign.tar.gz");
     std::fs::write(&foreign, b"PK\x03\x04 not a backup").unwrap();
-    assert!(env.ops().restore_now(&foreign, None).await.is_err());
+    assert!(env.restore(&foreign, None).await.is_err());
     assert_eq!(fingerprint(&env.store).await, before);
     let failed = scalar_i64(
         &env.store,

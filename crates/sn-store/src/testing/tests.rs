@@ -1,4 +1,5 @@
 use super::*;
+use crate::db::LockSpace;
 use std::process::Stdio;
 use tokio::task::JoinHandle;
 
@@ -112,6 +113,39 @@ async fn схема_без_cleanup_удаляется_когда_тест_отп
     drop(db);
     assert!(!exists(&mut admin, &schema).await);
     admin.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn миграции_тестов_не_стоят_в_очереди_за_общей_блокировкой() {
+    let Some(url) = test_database_url() else {
+        return;
+    };
+    let mut other = admin(&url, "120s").await.unwrap();
+    sqlx::migrate::Migrate::lock(&mut other).await.unwrap();
+    let db = tokio::time::timeout(Duration::from_secs(60), test_store()).await;
+    other.close().await.unwrap();
+    db.expect("тест ждёт, пока другой закончит миграции")
+        .unwrap()
+        .cleanup()
+        .await;
+}
+
+#[tokio::test]
+async fn замки_одного_теста_не_мешают_другому() {
+    let (Some(db), Some(other)) = (empty_test_store().await, empty_test_store().await) else {
+        return;
+    };
+    let mut held = db.store.begin().await.unwrap();
+    held.lock(LockSpace::Worker, 1).await.unwrap();
+    let mut same = db.store.begin().await.unwrap();
+    assert!(!same.try_lock(LockSpace::Worker, 1).await.unwrap());
+    let mut foreign = other.store.begin().await.unwrap();
+    assert!(foreign.try_lock(LockSpace::Worker, 1).await.unwrap());
+    for tx in [held, same, foreign] {
+        tx.rollback().await.unwrap();
+    }
+    db.cleanup().await;
+    other.cleanup().await;
 }
 
 #[tokio::test]

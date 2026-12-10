@@ -1,14 +1,16 @@
 use crate::db::{Store, StoreOptions};
 use chrono::{DateTime, Utc};
-use sqlx::Connection;
+use sqlx::migrate::Migrator;
 use sqlx::postgres::{PgConnectOptions, PgConnection};
+use sqlx::{Connection, Executor};
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::io::Write;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, Once, PoisonError};
+use std::sync::{LazyLock, Mutex, MutexGuard, Once, PoisonError};
 use std::time::{Duration, Instant};
+use tokio::sync::Semaphore;
 
 pub const TEST_DATABASE_ENV: &str = "SN_TEST_DATABASE_URL";
 pub const HANG_ENV: &str = "SN_TEST_HANG_SECS";
@@ -26,6 +28,7 @@ const CLOSE_WAIT: Duration = Duration::from_secs(5);
 const WATCH_EVERY: Duration = Duration::from_secs(1);
 const REPORT_WAIT: Duration = Duration::from_secs(15);
 const HUNG_EXIT_CODE: i32 = 101;
+const DROP_TABLES_AT_ONCE: u32 = 50;
 
 const TERMINATE: &str = "SELECT pg_terminate_backend(a.pid) FROM pg_stat_activity a \
      WHERE a.pid <> pg_backend_pid() AND a.datname = current_database() \
@@ -35,6 +38,12 @@ const TERMINATE: &str = "SELECT pg_terminate_backend(a.pid) FROM pg_stat_activit
            WHERE l.database = (SELECT oid FROM pg_database WHERE datname = current_database()) \
              AND c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = $1)))";
 
+static UNLOCKED: LazyLock<Migrator> = LazyLock::new(|| {
+    let mut migrator = sqlx::migrate!("./migrations");
+    migrator.set_locking(false);
+    migrator
+});
+static SCHEMA_WORK: Semaphore = Semaphore::const_new(4);
 static SWEPT: AtomicBool = AtomicBool::new(false);
 static WATCHED: Mutex<BTreeMap<String, Watched>> = Mutex::new(BTreeMap::new());
 static WATCHDOG: Once = Once::new();
@@ -61,7 +70,11 @@ pub fn test_database_url() -> Option<String> {
 
 pub async fn test_store() -> Option<TestDb> {
     let db = empty_test_store().await?;
-    db.store.migrate().await.expect("миграции не применились");
+    let _turn = SCHEMA_WORK.acquire().await;
+    UNLOCKED
+        .run(db.store.pool())
+        .await
+        .expect("миграции не применились");
     Some(db)
 }
 
@@ -335,6 +348,7 @@ async fn admin(url: &str, lock_timeout: &str) -> Result<PgConnection, sqlx::Erro
 }
 
 async fn remove(url: &str, schema: &str) -> bool {
+    let _turn = SCHEMA_WORK.acquire().await;
     let Ok(mut admin) = admin(url, "10s").await else {
         return false;
     };
@@ -344,17 +358,35 @@ async fn remove(url: &str, schema: &str) -> bool {
             .bind(schema)
             .execute(&mut admin)
             .await;
-        if sqlx::query(&format!("DROP SCHEMA IF EXISTS {} CASCADE", quoted(schema)))
-            .execute(&mut admin)
-            .await
-            .is_ok()
-        {
+        if drop_schema(&mut admin, schema).await.is_ok() {
             removed = true;
             break;
         }
     }
     let _ = admin.close().await;
     removed
+}
+
+async fn drop_schema(admin: &mut PgConnection, schema: &str) -> Result<(), sqlx::Error> {
+    let tables = format!(
+        "DO $$ DECLARE tables text; BEGIN \
+         FOR tables IN \
+             SELECT string_agg(t.name, ', ') FROM ( \
+                 SELECT format('%I.%I', n.nspname, c.relname) AS name, \
+                        (row_number() OVER (ORDER BY c.oid DESC) - 1) / {DROP_TABLES_AT_ONCE} AS part \
+                 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 WHERE n.nspname = '{}' AND c.relkind IN ('r', 'p')) t \
+             GROUP BY t.part ORDER BY t.part \
+         LOOP \
+             EXECUTE 'DROP TABLE IF EXISTS ' || tables || ' CASCADE'; \
+             COMMIT; \
+         END LOOP; END $$",
+        schema.replace('\'', "''")
+    );
+    admin.execute(tables.as_str()).await?;
+    let rest = format!("DROP SCHEMA IF EXISTS {} CASCADE", quoted(schema));
+    admin.execute(rest.as_str()).await?;
+    Ok(())
 }
 
 fn sweep_once(url: &str) {

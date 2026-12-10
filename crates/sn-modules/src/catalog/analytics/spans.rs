@@ -420,11 +420,7 @@ pub async fn refresh(
     rebuild_after: Option<Duration>,
 ) -> StoreResult<Refreshed> {
     let mut tx = store.begin().await?;
-    let free: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
-        .bind(LOCK)
-        .fetch_one(tx.conn())
-        .await?;
-    if !free {
+    if !tx.try_lock_key(LOCK).await? {
         if rebuild_after.is_none() && state(&mut tx).await?.is_some() {
             tx.rollback().await?;
             return Ok(Refreshed {
@@ -433,10 +429,7 @@ pub async fn refresh(
                 clients: 0,
             });
         }
-        sqlx::query("SELECT pg_advisory_xact_lock($1)")
-            .bind(LOCK)
-            .execute(tx.conn())
-            .await?;
+        tx.lock_key(LOCK).await?;
     }
     let now: DateTime<Utc> = sqlx::query_scalar("SELECT now()")
         .fetch_one(tx.conn())

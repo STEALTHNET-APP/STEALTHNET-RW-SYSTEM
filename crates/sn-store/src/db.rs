@@ -51,6 +51,16 @@ impl Default for StoreOptions {
     }
 }
 
+#[cfg(not(any(test, feature = "test-util")))]
+const LOCK: &str = "SELECT pg_advisory_xact_lock($1)";
+#[cfg(not(any(test, feature = "test-util")))]
+const TRY_LOCK: &str = "SELECT pg_try_advisory_xact_lock($1)";
+#[cfg(any(test, feature = "test-util"))]
+const LOCK: &str = "SELECT pg_advisory_xact_lock($1 # hashtextextended(current_schema(), 0))";
+#[cfg(any(test, feature = "test-util"))]
+const TRY_LOCK: &str =
+    "SELECT pg_try_advisory_xact_lock($1 # hashtextextended(current_schema(), 0))";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LockSpace {
     Client = 1,
@@ -220,16 +230,21 @@ impl Tx {
     }
 
     pub async fn lock(&mut self, space: LockSpace, id: i64) -> StoreResult<()> {
-        sqlx::query("SELECT pg_advisory_xact_lock($1)")
-            .bind(space.key(id))
-            .execute(&mut *self.0)
-            .await?;
-        Ok(())
+        self.lock_key(space.key(id)).await
     }
 
     pub async fn try_lock(&mut self, space: LockSpace, id: i64) -> StoreResult<bool> {
-        let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
-            .bind(space.key(id))
+        self.try_lock_key(space.key(id)).await
+    }
+
+    pub async fn lock_key(&mut self, key: i64) -> StoreResult<()> {
+        sqlx::query(LOCK).bind(key).execute(&mut *self.0).await?;
+        Ok(())
+    }
+
+    pub async fn try_lock_key(&mut self, key: i64) -> StoreResult<bool> {
+        let locked: bool = sqlx::query_scalar(TRY_LOCK)
+            .bind(key)
             .fetch_one(&mut *self.0)
             .await?;
         Ok(locked)
