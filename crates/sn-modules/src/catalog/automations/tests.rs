@@ -1292,6 +1292,20 @@ async fn правило_о_шаринге_срабатывает_один_раз
         "то же нарушение второй раз не считается"
     );
     core.at(now + hour * 30);
+    {
+        let mut conn = store.conn().await.unwrap();
+        sqlx::query("UPDATE antishare_episodes SET ended_at = $2 WHERE subscription_id = $1")
+            .bind(people[0].1)
+            .bind(now + hour * 29)
+            .execute(conn.conn())
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        scan(&ctx).await.unwrap().fired,
+        0,
+        "то же нарушение тянется вторые сутки"
+    );
     suspicion(store, people[0].1, 90, now + hour * 29).await;
     assert_eq!(scan(&ctx).await.unwrap().fired, 1);
     assert_eq!(scan(&ctx).await.unwrap().fired, 0);

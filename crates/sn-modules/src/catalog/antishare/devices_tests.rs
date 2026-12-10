@@ -111,6 +111,7 @@ async fn три_подписки_на_одном_домашнем_компьют
     panel.devices(vec![
         device(own, "aaaa-1111-own-device"),
         device(same, "aaaa-1111-own-device"),
+        device(lonely, "aaaa-1111-own-device"),
         device(people[0], LAPTOP),
         device(people[1], LAPTOP),
         device(people[2], &format!("  {LAPTOP} ")),
@@ -121,7 +122,7 @@ async fn три_подписки_на_одном_домашнем_компьют
         device(own, "0000000000000000"),
     ]);
     panel.check().await;
-    assert_eq!(panel.core.asked.lock().unwrap().devices, 5);
+    assert_eq!(panel.core.asked.lock().unwrap().devices, 6);
     let mut listed = panel.listed().await;
     listed.sort_unstable();
     let mut expected: Vec<(i64, i64)> = people.iter().map(|p| (p.id, 70)).collect();
@@ -146,12 +147,16 @@ async fn три_подписки_на_одном_домашнем_компьют
     let mut others = [people[1].client.0, people[2].client.0];
     others.sort_unstable();
     assert_eq!(owners, others);
+    assert_eq!(
+        panel.count("SELECT count(*) FROM antishare_devices").await,
+        3
+    );
     let stored = "SELECT count(*) FROM antishare_devices d WHERE d::text LIKE";
     assert_eq!(panel.count(&format!("{stored} '%{LAPTOP}%'")).await, 0);
     assert_eq!(panel.count(&format!("{stored} '%192.0.2%'")).await, 0);
     panel.later(60);
     panel.check().await;
-    assert_eq!(panel.core.asked.lock().unwrap().devices, 5);
+    assert_eq!(panel.core.asked.lock().unwrap().devices, 6);
     *panel.core.devices.lock().unwrap() = Err("Эта Remnawave не отдаёт список устройств".into());
     panel.recheck().await;
     let state = panel.get("/summary").await;
