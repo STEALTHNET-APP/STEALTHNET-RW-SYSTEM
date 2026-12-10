@@ -192,6 +192,11 @@ export function ModulePage() {
           Открыть список доменов в «Инфраструктуре»
         </Link>
       ) : null}
+      {view.info.id === 'servers' && view.active ? (
+        <Link to="/admin/infra/servers" className="md-back">
+          Открыть серверы в «Инфраструктуре»
+        </Link>
+      ) : null}
       {view.info.id === 'automations' ? <AutomationsRelease version={saved} /> : null}
       {view.info.id === 'alert_channels' && view.active ? <AlertChannels /> : null}
       {section && view.active ? (

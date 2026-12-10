@@ -30,6 +30,7 @@ webpki-roots.workspace = true
 idna.workspace = true
 
 [dev-dependencies]
+sn-agent.workspace = true
 wiremock.workspace = true
 sn-domain = { workspace = true, features = ["test-util"] }
 sn-store = { workspace = true, features = ["test-util"] }

@@ -1551,6 +1551,36 @@ pub const ACTIONS: &[ActionLabel] = &[
         "Повторена выдача подарка за друга",
         Area::Marketing,
     ),
+    a(
+        "infra.server_added",
+        "Сервер добавлен в мониторинг",
+        Area::Infra,
+    ),
+    a(
+        "infra.server_changed",
+        "Изменены настройки сервера в мониторинге",
+        Area::Infra,
+    ),
+    a(
+        "infra.server_code",
+        "Выпущен новый код установки агента",
+        Area::Infra,
+    ),
+    a(
+        "infra.server_enrolled",
+        "На сервер установлен агент",
+        Area::Infra,
+    ),
+    a(
+        "infra.server_revoked",
+        "Отозван доступ агента к панели",
+        Area::Infra,
+    ),
+    a(
+        "infra.server_removed",
+        "Сервер убран из мониторинга",
+        Area::Infra,
+    ),
 ];
 
 const PREFIX_AREAS: &[(&str, Area)] = &[
@@ -1884,6 +1914,8 @@ const FIELDS: &[(&str, &str)] = &[
     ("quiet_hours", "Тихие часы"),
     ("reports", "Отчёты"),
     ("send_at", "Время отправки"),
+    ("server", "Сервер"),
+    ("server_id", "Сервер №"),
 ];
 
 const ACTION_FIELDS: &[(&str, &str, &str)] = &[
@@ -2185,6 +2217,22 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
     ("referral.model", "squads", "Сквады"),
     ("referral.reward", "referral_id", "Приглашённый №"),
     ("referral.reward_retry", "referral_id", "Приглашённый №"),
+    ("infra.server_changed", "muted", "Молчать по этому серверу"),
+    ("infra.server_changed", "offline", "Не на связи, минут"),
+    ("infra.server_changed", "cpu", "Процессор занят, %"),
+    ("infra.server_changed", "steal", "Steal, %"),
+    ("infra.server_changed", "memory", "Память занята, %"),
+    ("infra.server_changed", "disk", "Диск заполнен, %"),
+    (
+        "infra.server_changed",
+        "ratio",
+        "Атака: во сколько раз больше обычного",
+    ),
+    (
+        "infra.server_changed",
+        "packets",
+        "Атака: не меньше пакетов в секунду",
+    ),
 ];
 
 const NUMBERED: &[(&str, &str)] = &[

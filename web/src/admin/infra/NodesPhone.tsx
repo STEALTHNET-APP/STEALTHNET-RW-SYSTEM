@@ -57,6 +57,7 @@ export function NodesPhone() {
   const { can, me } = useSession();
   const panel = useRemnaPanel();
   const finance = (me.modules ?? []).includes('server_finance');
+  const watched = (me.modules ?? []).includes('servers');
   const [term, setTerm] = useState<{ billing: string; amount: number | null; next: string } | null>(null);
   const [data, setData] = useState<NodesData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -344,6 +345,25 @@ export function NodesPhone() {
                 <span className="hp-text">
                   <span className="hp-title">Хосты</span>
                   <span className="hp-note muted">Названия серверов в приложении, адреса и порядок</span>
+                </span>
+                <Icon name="chevron-right" size={18} />
+              </Link>
+            </li>
+          </ul>
+        </section>
+      ) : null}
+
+      {data && watched ? (
+        <section aria-labelledby="np-watch" className="hp-group">
+          <h2 id="np-watch" className="hp-h2">
+            Мониторинг
+          </h2>
+          <ul className="hp-card hp-list np-ul">
+            <li>
+              <Link to="/admin/infra/servers" className="hs-plink press">
+                <span className="hp-text">
+                  <span className="hp-title">Серверы</span>
+                  <span className="hp-note muted">Нагрузка, диск, сеть и атаки</span>
                 </span>
                 <Icon name="chevron-right" size={18} />
               </Link>

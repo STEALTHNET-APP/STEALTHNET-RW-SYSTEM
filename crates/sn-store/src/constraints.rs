@@ -94,6 +94,10 @@ pub const UNIQUE_FIELDS: &[(&str, Option<&str>)] = &[
     ("automation_measures_active_key", None),
     ("referral_rewards_referral_key", None),
     ("app_devices_client_key", None),
+    ("agent_servers_code", None),
+    ("agent_servers_token", None),
+    ("agent_servers_node", Some("Нода")),
+    ("agent_incidents_open", None),
 ];
 
 pub fn field_for(constraint: &str) -> Option<&'static str> {

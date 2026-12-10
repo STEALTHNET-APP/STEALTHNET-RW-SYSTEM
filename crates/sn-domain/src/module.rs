@@ -32,6 +32,7 @@ pub enum ModuleId {
     AlertChannels,
     ServerFinance,
     AppApi,
+    Servers,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -139,7 +140,7 @@ const fn or_with(mut module: ModuleInfo, also: Permission) -> ModuleInfo {
     module
 }
 
-pub static CATALOG: [ModuleInfo; 25] = [
+pub static CATALOG: [ModuleInfo; 26] = [
     with_menu(
         info(
             ModuleId::Promo,
@@ -394,10 +395,18 @@ pub static CATALOG: [ModuleInfo; 25] = [
         "Мобильное приложение",
         false,
     ),
+    info(
+        ModuleId::Servers,
+        ModuleGroup::Protection,
+        "Мониторинг серверов",
+        "Нагрузка, диск и сеть нод и других ваших серверов, предупреждения «не на связи» и «под атакой». Показатели присылает небольшой агент, он ставится одной командой",
+        "Инфраструктура · уведомления",
+        false,
+    ),
 ];
 
 impl ModuleId {
-    pub const ALL: [ModuleId; 25] = [
+    pub const ALL: [ModuleId; 26] = [
         ModuleId::Promo,
         ModuleId::Gifts,
         ModuleId::Options,
@@ -423,6 +432,7 @@ impl ModuleId {
         ModuleId::AlertChannels,
         ModuleId::ServerFinance,
         ModuleId::AppApi,
+        ModuleId::Servers,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -452,6 +462,7 @@ impl ModuleId {
             ModuleId::AlertChannels => "alert_channels",
             ModuleId::ServerFinance => "server_finance",
             ModuleId::AppApi => "app_api",
+            ModuleId::Servers => "servers",
         }
     }
 

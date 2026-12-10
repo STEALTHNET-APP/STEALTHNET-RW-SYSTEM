@@ -6,7 +6,7 @@ import '../form.css';
 import './admins.css';
 import { SettingsLayout } from './SettingsLayout';
 
-type Kind = 'support' | 'orders' | 'stars' | 'refunds' | 'withdrawals' | 'payments' | 'traffic' | 'nodes' | 'clients' | 'sales' | 'trials' | 'security' | 'sync' | 'backups' | 'bot' | 'proxy' | 'captcha' | 'domains' | 'support_late' | 'automations' | 'reports';
+type Kind = 'support' | 'orders' | 'stars' | 'refunds' | 'withdrawals' | 'payments' | 'traffic' | 'nodes' | 'clients' | 'sales' | 'trials' | 'security' | 'sync' | 'backups' | 'bot' | 'proxy' | 'captcha' | 'domains' | 'support_late' | 'automations' | 'reports' | 'servers';
 
 type KindView = { kind: Kind; title: string; default_topic: string; on: boolean; topic: string | null };
 
@@ -49,6 +49,7 @@ const ABOUT: Record<Kind, string> = {
   support_late: 'Клиент ждёт ответа дольше срока из модуля «Очередь и SLA»: тема, срок и у кого обращение в работе. Об одном ожидании — одно сообщение. Есть, пока модуль включён',
   automations: 'Правило из «Автоматизаций» дошло до шага «Уведомить администраторов» или встало на паузу, упёршись в предел срабатываний',
   reports: 'Сводка за день, неделю или месяц с изменением к прошлому периоду: деньги, клиенты, продления, поддержка. Дни и время — на странице модуля «Каналы уведомлений», цифры — из «Бизнес-аналитики»',
+  servers: 'Модуль «Мониторинг серверов»: сервер не на связи, под атакой или перегружен, кончается память или место на диске. Когда всё снова в порядке, придёт ещё одно сообщение. Пороги у каждого сервера свои, уведомления по одному серверу можно выключить: «Инфраструктура → Серверы»',
 };
 
 const CHECKS = 10;

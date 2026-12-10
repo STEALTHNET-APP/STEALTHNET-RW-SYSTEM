@@ -12,6 +12,7 @@ members = [
     "crates/sn-worker",
     "crates/sn-bot",
     "crates/sn-app",
+    "crates/sn-agent",
 ]
 
 [workspace.package]
@@ -26,6 +27,7 @@ sn-domain = { path = "crates/sn-domain" }
 sn-egress = { path = "crates/sn-egress" }
 sn-remnawave = { path = "crates/sn-remnawave" }
 sn-store = { path = "crates/sn-store" }
+sn-agent = { path = "crates/sn-agent" }
 sn-payments = { path = "crates/sn-payments" }
 sn-modules = { path = "crates/sn-modules" }
 sn-services = { path = "crates/sn-services" }
@@ -88,6 +90,12 @@ unimplemented = "deny"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+[profile.agent]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+panic = "abort"
 
 [profile.dev.package.scrypt]
 opt-level = 3

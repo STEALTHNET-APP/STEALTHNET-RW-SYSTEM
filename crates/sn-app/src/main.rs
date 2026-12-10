@@ -139,6 +139,7 @@ async fn serve(config: Config, store: Store) -> Result<()> {
     }
     services.set_update_config(Some(config.updates.clone()));
     services.set_backup_env(Some(backups::env(&config)));
+    services.set_agent_dir(config.agent_dir.clone());
     if let Err(err) = services.legacy().recover().await {
         tracing::warn!(error = %err, "состояние переноса из старого бота не восстановлено");
     }

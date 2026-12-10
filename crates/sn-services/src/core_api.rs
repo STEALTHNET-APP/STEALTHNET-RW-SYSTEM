@@ -494,6 +494,10 @@ impl CoreApi for Services {
             .await
             .map_err(traffic_error)
     }
+
+    fn agent_dir(&self) -> Option<std::path::PathBuf> {
+        Services::agent_dir(self)
+    }
 }
 
 fn grant_error(err: ServiceError) -> ModuleError {

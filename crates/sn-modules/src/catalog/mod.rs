@@ -19,6 +19,7 @@ pub mod reach;
 pub mod referral;
 pub mod roulette;
 pub mod server_finance;
+pub mod servers;
 pub mod start_param;
 pub mod support_queue;
 pub mod ticket_files;
@@ -63,6 +64,7 @@ pub fn all() -> Vec<Arc<dyn Module>> {
         Arc::new(alert_channels::AlertChannelsModule),
         Arc::new(server_finance::ServerFinanceModule),
         Arc::new(app_api::AppApiModule),
+        Arc::new(servers::ServersModule::default()),
     ]
 }
 
@@ -147,7 +149,8 @@ mod tests {
                 ModuleId::Automations,
                 ModuleId::AlertChannels,
                 ModuleId::ServerFinance,
-                ModuleId::AppApi
+                ModuleId::AppApi,
+                ModuleId::Servers
             ]
         );
         let registry = ModuleRegistry::new(modules).unwrap();

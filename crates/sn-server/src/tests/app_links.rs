@@ -357,7 +357,7 @@ async fn страница_перехода_говорит_с_клиентом_н
     h.db.cleanup().await;
 }
 
-struct Lines(Arc<Mutex<Vec<String>>>);
+pub(super) struct Lines(pub(super) Arc<Mutex<Vec<String>>>);
 
 struct Line(String);
 

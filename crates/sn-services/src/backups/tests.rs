@@ -354,6 +354,38 @@ async fn адреса_клиентов_не_попадают_в_копию() {
 }
 
 #[tokio::test]
+async fn замеры_серверов_не_попадают_в_копию_а_доступ_агентов_остаётся() {
+    let Some(env) = env().await else { return };
+    seed(&env).await;
+    let fill = "INSERT INTO agent_servers (name, token_hash, enrolled_at) VALUES ('Amsterdam', '\\x01', now());\
+         INSERT INTO agent_samples (server_id, at, cpu) SELECT id, now(), 10 FROM agent_servers;\
+         INSERT INTO agent_incidents (server_id, kind, since, seen_at) \
+           SELECT id, 'lost', now(), now() FROM agent_servers;";
+    exec(&env.store, fill).await;
+    let made = env.ops().make_now(RunKind::Manual, None).await.unwrap();
+    let names: Vec<&str> = made
+        .manifest
+        .tables
+        .iter()
+        .map(|t| t.name.as_str())
+        .collect();
+    assert!(names.contains(&"agent_servers"));
+    assert!(!names.contains(&"agent_samples"));
+    assert!(!names.contains(&"agent_incidents"));
+    let result = env.ops().restore_now(&made.path, None).await.unwrap();
+    assert_eq!(result["warnings"], serde_json::json!([]));
+    for (table, rows) in [
+        ("agent_servers WHERE token_hash = '\\x01'", 1),
+        ("agent_samples", 0),
+        ("agent_incidents", 0),
+    ] {
+        let found = scalar_i64(&env.store, &format!("SELECT count(*) FROM {table}")).await;
+        assert_eq!(found, rows, "{table}");
+    }
+    env.cleanup().await;
+}
+
+#[tokio::test]
 async fn копия_старой_версии_восстанавливается_с_обновлением_базы() {
     let key = SecretBox::generate_key_base64();
     let Some(old) = partial_env(&key, 300).await else {

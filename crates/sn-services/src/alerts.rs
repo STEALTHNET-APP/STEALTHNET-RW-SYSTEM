@@ -21,6 +21,7 @@ use sn_modules::catalog::antibot::captcha;
 use sn_modules::catalog::domains::{self as domain_checks, DomainNotice, NoticeKind};
 use sn_modules::catalog::reach::{self, ReachNotice};
 use sn_modules::catalog::server_finance::{self, FinanceNotice};
+use sn_modules::catalog::servers::{self, ServerNotice};
 use sn_modules::catalog::support_queue::{self, schedule};
 use sn_store::Db;
 use std::collections::{BTreeMap, BTreeSet};
@@ -655,6 +656,13 @@ fn summary(kind: AlertKind, rest: usize) -> Alert {
             ),
             "/admin/analytics",
         ),
+        AlertKind::Servers => (
+            format!(
+                "Ещё {rest} {} о серверах",
+                format::plural_ru(n, "уведомление", "уведомления", "уведомлений")
+            ),
+            servers::PAGE_PATH,
+        ),
     };
     Alert {
         kind,
@@ -989,6 +997,127 @@ pub(crate) fn finance_alert(notice: &FinanceNotice, offset: FixedOffset) -> Aler
     }
 }
 
+fn packets_text(value: f64) -> String {
+    let tenths = |value: f64| {
+        let text = format!("{value:.1}");
+        text.strip_suffix(".0").unwrap_or(&text).replace('.', ",")
+    };
+    match value {
+        v if v >= 999_950.0 => format!("{} млн", tenths(v / 1_000_000.0)),
+        v if v >= 9_950.0 => format!("{:.0} тыс.", v / 1000.0),
+        v if v >= 999.5 => format!("{} тыс.", tenths(v / 1000.0)),
+        v => format!("{v:.0}"),
+    }
+}
+
+fn sign_text(sign: servers::Sign) -> &'static str {
+    use servers::Sign;
+    match sign {
+        Sign::Cookies => "сервер отбивает поддельные подключения (SYN cookies)",
+        Sign::Queue => "очередь подключений переполнена",
+        Sign::Drops => "сетевая карта теряет пакеты",
+        Sign::Conntrack => "таблица соединений почти заполнена",
+    }
+}
+
+fn server_alert(notice: &ServerNotice, offset: FixedOffset, now: DateTime<Utc>) -> Alert {
+    use servers::{Kind, Notice};
+    let name = escape(&cut(&notice.name, 80));
+    let share = notice.value.map(|v| format!("{v:.0}{}%", format::NBSP));
+    let taken = |what: &str| share.as_ref().map(|share| format!("{what} {share}"));
+    let ended = notice.ended_at.unwrap_or(now);
+    let lasted = |what: &str| format!("{what} {}", outage_text(ended - notice.since));
+    let since = format!("С {}", clock_text(notice.since, offset, now));
+    let lines: Vec<String> = match (notice.notice, notice.kind) {
+        (Notice::Opened, Kind::Lost) => vec![
+            format!("<b>Сервер {name} не на связи</b>"),
+            format!(
+                "Последние данные пришли в {}",
+                clock_text(notice.since, offset, now)
+            ),
+        ],
+        (Notice::Opened, Kind::Attack) => {
+            let mut lines = vec![format!("<b>Сервер {name} под атакой</b>")];
+            if let Some(value) = notice.value {
+                lines.push(match notice.usual {
+                    Some(usual) => format!(
+                        "{} пакетов в секунду, обычно до {}",
+                        packets_text(value),
+                        packets_text(usual)
+                    ),
+                    None => format!("{} пакетов в секунду", packets_text(value)),
+                });
+            }
+            let signs: Vec<&str> = notice.signs.iter().map(|s| sign_text(*s)).collect();
+            if !signs.is_empty() {
+                lines.push(format!("Признаки: {}", signs.join(", ")));
+            }
+            lines.push(since);
+            lines
+        }
+        (Notice::Opened, Kind::Cpu) => [
+            Some(format!("<b>Сервер {name} перегружен</b>")),
+            taken("Процессор занят на"),
+            Some(since),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+        (Notice::Opened, Kind::Steal) => [
+            Some(format!("<b>Серверу {name} не хватает процессора</b>")),
+            taken("Хостер забирает у него"),
+            Some(since),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+        (Notice::Opened, Kind::Memory) => [
+            Some(format!("<b>На сервере {name} кончается память</b>")),
+            taken("Занято"),
+            Some(since),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+        (Notice::Opened, Kind::Disk) => [
+            Some(format!("<b>На сервере {name} кончается место на диске</b>")),
+            taken("Занято"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+        (Notice::Closed, Kind::Lost) => vec![
+            format!("<b>Сервер {name} снова на связи</b>"),
+            lasted("Данных не было"),
+        ],
+        (Notice::Closed, Kind::Attack) => vec![
+            format!("<b>Атака на сервер {name} закончилась</b>"),
+            lasted("Длилась"),
+        ],
+        (Notice::Closed, Kind::Cpu) => vec![
+            format!("<b>Сервер {name} больше не перегружен</b>"),
+            lasted("Процессор был занят"),
+        ],
+        (Notice::Closed, Kind::Steal) => vec![
+            format!("<b>Серверу {name} снова хватает процессора</b>"),
+            lasted("Не хватало"),
+        ],
+        (Notice::Closed, Kind::Memory) => {
+            vec![format!("<b>На сервере {name} снова хватает памяти</b>")]
+        }
+        (Notice::Closed, Kind::Disk) => {
+            vec![format!(
+                "<b>На сервере {name} снова хватает места на диске</b>"
+            )]
+        }
+    };
+    Alert {
+        kind: AlertKind::Servers,
+        html: lines.join("\n"),
+        path: format!("{}?server={}", servers::PAGE_PATH, notice.server_id),
+    }
+}
+
 fn reach_alert(notice: &ReachNotice, offset: FixedOffset, now: DateTime<Utc>) -> Alert {
     let reason = |problem: &Option<String>| {
         problem
@@ -1248,6 +1377,7 @@ impl<'a> AlertsOps<'a> {
             .filter(|kind| automations || *kind != AlertKind::Automations)
             .filter(|kind| finance || *kind != AlertKind::ServerPayments)
             .filter(|kind| reports || *kind != AlertKind::Reports)
+            .filter(|kind| self.servers_on() || *kind != AlertKind::Servers)
             .collect()
     }
 
@@ -1747,6 +1877,7 @@ impl<'a> AlertsOps<'a> {
         out.extend(self.support_late(&config).await?);
         out.extend(self.automations(&config).await?);
         out.extend(self.server_finance(&config).await?);
+        out.extend(self.servers(&config).await?);
         Ok(out)
     }
 
@@ -1921,6 +2052,33 @@ impl<'a> AlertsOps<'a> {
         self.services
             .modules()
             .is_enabled(sn_domain::module::ModuleId::ServerFinance)
+    }
+
+    fn servers_on(&self) -> bool {
+        self.services
+            .modules()
+            .is_enabled(sn_domain::module::ModuleId::Servers)
+    }
+
+    async fn servers(&self, config: &AlertsConfig) -> ServiceResult<Vec<Alert>> {
+        if !self.servers_on() {
+            return Ok(Vec::new());
+        }
+        let send = config.route(AlertKind::Servers).on;
+        let offset = self.services.settings().remna_offset();
+        let now = self.services.now();
+        let mut tx = self.services.store().begin().await?;
+        let notices = servers::take_notices(&mut tx, send, now).await?;
+        tx.commit().await?;
+        let mut out: Vec<Alert> = notices
+            .iter()
+            .take(PER_KIND)
+            .map(|notice| server_alert(notice, offset, now))
+            .collect();
+        if notices.len() > PER_KIND {
+            out.push(summary(AlertKind::Servers, notices.len() - PER_KIND));
+        }
+        Ok(out)
     }
 
     async fn server_finance(&self, config: &AlertsConfig) -> ServiceResult<Vec<Alert>> {
@@ -2890,7 +3048,8 @@ impl<'a> AlertsOps<'a> {
             | AlertKind::SupportLate
             | AlertKind::Automations
             | AlertKind::ServerPayments
-            | AlertKind::Reports => {}
+            | AlertKind::Reports
+            | AlertKind::Servers => {}
         }
         Ok(items)
     }

@@ -32,6 +32,7 @@ pub struct Config {
     pub updates: UpdateConfig,
     pub backup_dir: Option<std::path::PathBuf>,
     pub backup_host_dir: Option<String>,
+    pub agent_dir: Option<std::path::PathBuf>,
     pub warnings: Vec<String>,
 }
 
@@ -236,6 +237,7 @@ impl Config {
             updates: updates(vars)?,
             backup_dir: text(vars, "SN_BACKUP_DIR").map(std::path::PathBuf::from),
             backup_host_dir: text(vars, "SN_BACKUP_HOST_DIR"),
+            agent_dir: text(vars, "SN_AGENT_DIR").map(std::path::PathBuf::from),
             warnings,
         })
     }
@@ -321,6 +323,7 @@ mod tests {
         assert!(config.secret_key.is_none());
         assert_eq!(config.telegram_api, "https://api.telegram.org");
         assert!(config.backup_dir.is_none());
+        assert!(config.agent_dir.is_none());
         assert!(!config.env.ext_modules_loopback);
     }
 
@@ -375,6 +378,19 @@ mod tests {
         assert_eq!(
             config.backup_host_dir.as_deref(),
             Some("/opt/stealthnet/deploy/backups/panel")
+        );
+    }
+
+    #[test]
+    fn папка_с_агентом_задаётся_переменной() {
+        let config = Config::from_vars(&vars(&[
+            ("DATABASE_URL", "postgres://sn@db/sn"),
+            ("SN_AGENT_DIR", "/usr/share/stealthnet/agent"),
+        ]))
+        .unwrap();
+        assert_eq!(
+            config.agent_dir.as_deref(),
+            Some(std::path::Path::new("/usr/share/stealthnet/agent"))
         );
     }
 

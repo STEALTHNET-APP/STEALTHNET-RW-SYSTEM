@@ -1,0 +1,20 @@
+[package]
+name = "sn-agent"
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "sn_agent"
+
+[[bin]]
+name = "stealthnet-agent"
+path = "src/main.rs"
+
+[dependencies]
+rustix = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true

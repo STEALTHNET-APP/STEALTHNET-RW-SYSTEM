@@ -186,6 +186,12 @@ jobs:
           grep -q 'сертификат выпущен, https://panel.localhost открывается' "$RUNNER_TEMP/cert-force.log"
           site="--resolve panel.localhost:443:127.0.0.1"
           test "$(curl -sk $site https://panel.localhost/api/health)" = '{"status":"ok"}'
+      - name: the server agent runs without rights and leaves nothing behind
+        run: |
+          (cd deploy && sudo docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt /usr/local/share/ca-certificates/panel.crt)
+          sudo update-ca-certificates
+          password=$(sed -n 's/^ *Пароль владельца: *//p' "$RUNNER_TEMP/reset.log" | tail -n 1)
+          sudo PANEL=https://panel.localhost PASSWORD="$password" bash tests/agent/host.sh
       - name: the domain can be changed
         run: |
           set -x

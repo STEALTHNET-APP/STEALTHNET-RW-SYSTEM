@@ -506,6 +506,10 @@ pub trait CoreApi: Send + Sync {
     async fn refresh_ip_book(&self) -> Result<IpBookState, ModuleError> {
         Ok(IpBookState::default())
     }
+
+    fn agent_dir(&self) -> Option<std::path::PathBuf> {
+        None
+    }
 }
 
 #[derive(Clone)]

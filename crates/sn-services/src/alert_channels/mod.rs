@@ -74,6 +74,7 @@ const GROUPS: [(&str, &[AlertKind]); 5] = [
             AlertKind::Sync,
             AlertKind::Domains,
             AlertKind::ServerPayments,
+            AlertKind::Servers,
         ],
     ),
     ("Безопасность", &[AlertKind::Security]),

@@ -2369,6 +2369,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sn-agent"
+version = "1.0.0"
+dependencies = [
+ "rustix",
+]
+
+[[package]]
 name = "sn-app"
 version = "0.1.0"
 dependencies = [
@@ -2463,6 +2470,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sn-agent",
  "sn-domain",
  "sn-egress",
  "sn-store",

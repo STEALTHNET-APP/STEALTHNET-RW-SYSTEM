@@ -8,12 +8,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use tokio::sync::mpsc;
 
-pub const SKIPPED: [&str; 5] = [
+pub const SKIPPED: [&str; 7] = [
     "_sqlx_migrations",
     "backup_runs",
     "bot_updates",
     "client_ips",
     "ip_book",
+    "agent_samples",
+    "agent_incidents",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

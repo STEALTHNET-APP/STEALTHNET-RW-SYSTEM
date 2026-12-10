@@ -575,3 +575,249 @@ async fn домены_и_сертификаты_только_с_включённ
     assert_eq!(pending_domain_notices(services).await, 6);
     kit.db.cleanup().await;
 }
+
+fn server_notice(
+    kind: sn_modules::catalog::servers::Kind,
+    ended_minutes: Option<i64>,
+) -> sn_modules::catalog::servers::ServerNotice {
+    use chrono::{Duration, TimeZone};
+    use sn_modules::catalog::servers::{Notice, ServerNotice};
+    let since = chrono::Utc
+        .with_ymd_and_hms(2026, 12, 10, 12, 3, 20)
+        .unwrap();
+    ServerNotice {
+        notice: if ended_minutes.is_some() {
+            Notice::Closed
+        } else {
+            Notice::Opened
+        },
+        server_id: 7,
+        name: "Германия <1>".into(),
+        node: true,
+        kind,
+        since,
+        ended_at: ended_minutes.map(|n| since + Duration::minutes(n)),
+        value: Some(97.4),
+        usual: None,
+        signs: Vec::new(),
+    }
+}
+
+#[test]
+fn тексты_о_серверах() {
+    use chrono::{FixedOffset, TimeZone};
+    use sn_modules::catalog::servers::{Kind, Sign};
+    let offset = FixedOffset::east_opt(3 * 3600).unwrap();
+    let now = chrono::Utc
+        .with_ymd_and_hms(2026, 12, 10, 12, 20, 0)
+        .unwrap();
+    let text = |kind, ended| super::server_alert(&server_notice(kind, ended), offset, now).html;
+    let nb = format::NBSP;
+    for (kind, ended, expected) in [
+        (
+            Kind::Lost,
+            None,
+            "<b>Сервер Германия &lt;1&gt; не на связи</b>\nПоследние данные пришли в 15:03"
+                .to_string(),
+        ),
+        (
+            Kind::Cpu,
+            None,
+            format!(
+                "<b>Сервер Германия &lt;1&gt; перегружен</b>\nПроцессор занят на 97{nb}%\nС 15:03"
+            ),
+        ),
+        (
+            Kind::Steal,
+            None,
+            format!(
+                "<b>Серверу Германия &lt;1&gt; не хватает процессора</b>\nХостер забирает у него 97{nb}%\nС 15:03"
+            ),
+        ),
+        (
+            Kind::Memory,
+            None,
+            format!(
+                "<b>На сервере Германия &lt;1&gt; кончается память</b>\nЗанято 97{nb}%\nС 15:03"
+            ),
+        ),
+        (
+            Kind::Disk,
+            None,
+            format!(
+                "<b>На сервере Германия &lt;1&gt; кончается место на диске</b>\nЗанято 97{nb}%"
+            ),
+        ),
+        (
+            Kind::Lost,
+            Some(37),
+            "<b>Сервер Германия &lt;1&gt; снова на связи</b>\nДанных не было 37 минут".to_string(),
+        ),
+        (
+            Kind::Attack,
+            Some(61),
+            "<b>Атака на сервер Германия &lt;1&gt; закончилась</b>\nДлилась 1 ч 1 мин".to_string(),
+        ),
+        (
+            Kind::Cpu,
+            Some(15),
+            "<b>Сервер Германия &lt;1&gt; больше не перегружен</b>\nПроцессор был занят 15 минут"
+                .to_string(),
+        ),
+        (
+            Kind::Steal,
+            Some(15),
+            "<b>Серверу Германия &lt;1&gt; снова хватает процессора</b>\nНе хватало 15 минут"
+                .to_string(),
+        ),
+        (
+            Kind::Memory,
+            Some(15),
+            "<b>На сервере Германия &lt;1&gt; снова хватает памяти</b>".to_string(),
+        ),
+        (
+            Kind::Disk,
+            Some(15),
+            "<b>На сервере Германия &lt;1&gt; снова хватает места на диске</b>".to_string(),
+        ),
+    ] {
+        assert_eq!(text(kind, ended), expected);
+    }
+    let mut flood = server_notice(Kind::Attack, None);
+    flood.value = Some(372_400.0);
+    flood.usual = Some(41_260.0);
+    flood.signs = vec![Sign::Cookies, Sign::Queue, Sign::Drops, Sign::Conntrack];
+    let alert = super::server_alert(&flood, offset, now);
+    assert_eq!(
+        alert.html,
+        "<b>Сервер Германия &lt;1&gt; под атакой</b>\n\
+         372 тыс. пакетов в секунду, обычно до 41 тыс.\n\
+         Признаки: сервер отбивает поддельные подключения (SYN cookies), очередь подключений переполнена, \
+         сетевая карта теряет пакеты, таблица соединений почти заполнена\nС 15:03"
+    );
+    assert_eq!(alert.path, "/admin/infra/servers?server=7");
+    flood.value = Some(9_000.0);
+    flood.usual = None;
+    flood.signs.clear();
+    assert_eq!(
+        super::server_alert(&flood, offset, now).html,
+        "<b>Сервер Германия &lt;1&gt; под атакой</b>\n9 тыс. пакетов в секунду\nС 15:03"
+    );
+    for (value, expected) in [
+        (0.0, "0"),
+        (999.4, "999"),
+        (999.6, "1 тыс."),
+        (1_240.0, "1,2 тыс."),
+        (9_949.0, "9,9 тыс."),
+        (9_960.0, "10 тыс."),
+        (999_900.0, "1000 тыс."),
+        (1_260_000.0, "1,3 млн"),
+    ] {
+        assert_eq!(super::packets_text(value), expected);
+    }
+}
+
+async fn server_incidents(services: &Services, at: chrono::DateTime<chrono::Utc>, count: i32) {
+    let mut conn = services.store().conn().await.unwrap();
+    sqlx::query("DELETE FROM agent_servers")
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    sqlx::query(
+        "WITH added AS ( \
+             INSERT INTO agent_servers (name) \
+             SELECT 'DE-' || n FROM generate_series(1, $2) n RETURNING id \
+         ) \
+         INSERT INTO agent_incidents (server_id, kind, since, seen_at, notice) \
+         SELECT id, 'lost', $1 - interval '10 minutes', $1, 'opened' FROM added ORDER BY id",
+    )
+    .bind(at)
+    .bind(count)
+    .execute(conn.conn())
+    .await
+    .unwrap();
+}
+
+async fn pending_servers(services: &Services) -> i64 {
+    let mut conn = services.store().conn().await.unwrap();
+    sqlx::query_scalar("SELECT count(*) FROM agent_incidents WHERE notice IS NOT NULL")
+        .fetch_one(conn.conn())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn о_серверах_сообщаем_только_с_включённым_модулем_и_видом() {
+    use chrono::TimeZone;
+    use sn_domain::module::ModuleId;
+    use sn_modules::catalog::servers::ServersModule;
+    let at = chrono::Utc.with_ymd_and_hms(2026, 12, 10, 9, 0, 0).unwrap();
+    let clock = Arc::new(crate::FixedClock::new(at));
+    let Some(kit) = kit_clocked(
+        vec![Arc::new(ServersModule::default()) as Arc<dyn Module>],
+        clock.clone(),
+    )
+    .await
+    else {
+        return;
+    };
+    let services = &kit.services;
+    assert!(!services.modules().is_enabled(ModuleId::Servers));
+    assert!(!services.alerts().kinds().contains(&AlertKind::Servers));
+    server_incidents(services, at, 2).await;
+    assert!(collected(services, AlertKind::Servers).await.is_empty());
+    assert_eq!(pending_servers(services).await, 2);
+
+    let admin = owner(services).await;
+    services
+        .settings_ops()
+        .toggle_module(ModuleId::Servers, true, admin)
+        .await
+        .unwrap();
+    let view = services.alerts().view().await.unwrap();
+    let shown = view
+        .kinds
+        .iter()
+        .find(|k| k.kind == AlertKind::Servers)
+        .unwrap();
+    assert!(!shown.on);
+    assert_eq!(shown.topic.as_deref(), Some("Серверы"));
+    assert!(collected(services, AlertKind::Servers).await.is_empty());
+    assert_eq!(
+        pending_servers(services).await,
+        0,
+        "выключенный вид не копится"
+    );
+
+    route(services, AlertKind::Servers, true).await;
+    let apart = setting(services, APART_KEY).await.unwrap();
+    assert_eq!(apart["servers"]["on"], true);
+    server_incidents(services, at, 5).await;
+    let alerts = collected(services, AlertKind::Servers).await;
+    let texts: Vec<&str> = alerts.iter().map(|a| a.html.as_str()).collect();
+    let lost =
+        |name: &str| format!("<b>Сервер {name} не на связи</b>\nПоследние данные пришли в 08:50");
+    assert_eq!(
+        texts,
+        [
+            lost("DE-1").as_str(),
+            lost("DE-2").as_str(),
+            lost("DE-3").as_str(),
+            "Ещё 2 уведомления о серверах",
+        ]
+    );
+    assert_eq!(alerts[3].path, "/admin/infra/servers");
+    assert!(alerts[0].path.starts_with("/admin/infra/servers?server="));
+    assert!(collected(services, AlertKind::Servers).await.is_empty());
+
+    services
+        .settings_ops()
+        .toggle_module(ModuleId::Servers, false, admin)
+        .await
+        .unwrap();
+    assert!(!services.alerts().kinds().contains(&AlertKind::Servers));
+    server_incidents(services, at, 1).await;
+    assert!(collected(services, AlertKind::Servers).await.is_empty());
+    assert_eq!(pending_servers(services).await, 1);
+    kit.db.cleanup().await;
+}

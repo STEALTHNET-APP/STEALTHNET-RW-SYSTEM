@@ -1,0 +1,288 @@
+.sv-table {
+  min-width: 1120px;
+}
+
+.sv-row {
+  grid-template-columns: minmax(170px, 1.2fr) minmax(210px, 1.5fr) minmax(90px, 0.7fr) minmax(104px, 0.8fr) minmax(104px, 0.8fr) minmax(170px, 1.1fr) 168px;
+}
+
+.sv-off {
+  padding: 22px 18px;
+}
+
+.sv-hot {
+  color: var(--warn);
+}
+
+.sv-alarm {
+  color: var(--ink-2);
+}
+
+.sv-alarm strong {
+  font-weight: 600;
+  color: var(--bad);
+}
+
+.sv-spark {
+  display: block;
+  overflow: visible;
+}
+
+.sv-spark path {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.sv-spark circle {
+  fill: var(--ink);
+}
+
+.sv-spark.bad circle {
+  fill: var(--bad);
+}
+
+.sv-dayhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+}
+
+.sv-dayhead h3 {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.sv-charts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px 36px;
+}
+
+.sv-chart {
+  margin: 0;
+  min-width: 0;
+}
+
+.sv-chart figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 16px;
+  margin-bottom: 6px;
+}
+
+.sv-ctitle {
+  font-weight: 600;
+}
+
+.sv-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+}
+
+.sv-key {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.sv-key b {
+  min-width: 46px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+}
+
+.sv-key i {
+  align-self: center;
+  width: 14px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--ink);
+}
+
+.sv-key.second i {
+  background: var(--muted);
+}
+
+.sv-key.peak i,
+.sv-key i.band {
+  height: 10px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ink) 14%, transparent);
+}
+
+.sv-key i.attack {
+  background: color-mix(in srgb, var(--bad) 34%, transparent);
+}
+
+.sv-key i.lost {
+  background: color-mix(in srgb, var(--ink) 14%, transparent);
+}
+
+.sv-plot {
+  position: relative;
+}
+
+.sv-plot svg {
+  display: block;
+  touch-action: pan-y;
+}
+
+.sv-line {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.sv-line.second {
+  stroke: var(--muted);
+}
+
+.sv-peak {
+  fill: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+
+.sv-band.attack {
+  fill: color-mix(in srgb, var(--bad) 22%, transparent);
+}
+
+.sv-band.lost {
+  fill: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+
+.sv-cross {
+  stroke: color-mix(in srgb, var(--ink) 40%, transparent);
+  stroke-width: 1;
+}
+
+.sv-dot {
+  fill: var(--ink);
+  stroke: var(--surface-2);
+  stroke-width: 2;
+}
+
+.sv-dot.second {
+  fill: var(--muted);
+}
+
+@media (max-width: 900px) {
+  .sv-charts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.sv-cmd {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.sv-cmd .inf-cmd {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sv-cmd .b36 {
+  flex: 0 0 auto;
+  height: 46px;
+}
+
+.sv-install {
+  gap: 12px;
+}
+
+.sv-remove {
+  gap: 12px;
+  padding-top: 14px;
+  max-width: 900px;
+}
+
+@media (max-width: 760px) {
+  .sv-table {
+    min-width: 0;
+  }
+
+  .sv-row.head {
+    display: none;
+  }
+
+  .sv-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-areas:
+      'name name line'
+      'state state state'
+      'cpu memory disk'
+      'net net net';
+    gap: 8px 12px;
+    align-items: start;
+    padding: 14px 16px;
+  }
+
+  .sv-name {
+    grid-area: name;
+  }
+
+  .sv-state {
+    grid-area: state;
+  }
+
+  .sv-cell[data-label='Процессор'] {
+    grid-area: cpu;
+  }
+
+  .sv-cell[data-label='Память'] {
+    grid-area: memory;
+  }
+
+  .sv-cell[data-label='Диск'] {
+    grid-area: disk;
+  }
+
+  .sv-cell[data-label='Сеть'] {
+    grid-area: net;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 10px;
+  }
+
+  .sv-cell::before {
+    content: attr(data-label);
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  .sv-row.quiet .sv-cell,
+  .sv-row .sv-spark {
+    display: none;
+  }
+
+  .sv-line-cell {
+    grid-area: line;
+    justify-content: flex-end;
+  }
+
+  .sv-cmd {
+    flex-direction: column;
+  }
+
+  .sv-cmd .inf-cmd {
+    width: 100%;
+  }
+
+  .sv-cmd .b36 {
+    width: 100%;
+    height: 44px;
+  }
+}

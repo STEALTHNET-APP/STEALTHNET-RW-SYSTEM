@@ -85,6 +85,7 @@ struct Runtime {
     captcha_endpoints: Arc<sn_modules::catalog::antibot::captcha::Endpoints>,
     finance_endpoints: Arc<sn_modules::catalog::server_finance::Endpoints>,
     ip_book_source: Arc<crate::ip_book::Source>,
+    agent_dir: Option<std::path::PathBuf>,
 }
 
 pub struct ExtraBot {
@@ -172,6 +173,7 @@ impl Services {
             captcha_endpoints: Arc::default(),
             finance_endpoints: Arc::default(),
             ip_book_source: Arc::default(),
+            agent_dir: None,
         };
         let egress = sn_egress::Egress::new();
         let captcha_http = sn_modules::catalog::antibot::captcha::client().bound(&egress);
@@ -848,6 +850,14 @@ impl Services {
 
     pub fn set_backup_env(&self, env: Option<crate::backups::BackupEnv>) {
         self.write(|r| r.backup_env = env.map(Arc::new));
+    }
+
+    pub fn agent_dir(&self) -> Option<std::path::PathBuf> {
+        self.read(|r| r.agent_dir.clone())
+    }
+
+    pub fn set_agent_dir(&self, dir: Option<std::path::PathBuf>) {
+        self.write(|r| r.agent_dir = dir);
     }
 
     pub fn backups(&self) -> crate::backups::BackupOps<'_> {
