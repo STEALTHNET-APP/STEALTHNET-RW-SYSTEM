@@ -1237,7 +1237,8 @@ fn auto_rules(dump: &Dump, legacy: &mut Legacy) {
             old_id,
             name: row.string("name"),
             trigger: trigger.to_ascii_lowercase(),
-            days: row.i64("delay_days").unwrap_or(0),
+            delay: row.i64("delay_days").unwrap_or(0).max(0),
+            unit: DelayUnit::parse(row.text("delay_unit")),
             channel: row
                 .string("channel")
                 .unwrap_or_else(|| "telegram".into())
@@ -1245,7 +1246,11 @@ fn auto_rules(dump: &Dump, legacy: &mut Legacy) {
             subject: row.string("subject"),
             text,
             buttons,
-            enabled: row.flag("enabled"),
+            discount: row.text("promo_code_id").is_some()
+                || row
+                    .f64("personal_discount_percent")
+                    .is_some_and(|percent| percent > 0.0),
+            enabled: row.bool("enabled").unwrap_or(true),
         });
     }
     legacy.skip(

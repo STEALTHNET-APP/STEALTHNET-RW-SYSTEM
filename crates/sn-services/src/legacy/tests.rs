@@ -3790,3 +3790,248 @@ async fn с_общей_remnawave_перенос_не_видит_пользова
         2
     );
 }
+
+fn rules_dump(columns: &[&str], rows: &[&[Option<&str>]]) -> Vec<u8> {
+    let mut sql = String::from("--\n-- PostgreSQL database dump\n--\n\n");
+    sql += &copy("clients", &["id", "telegram_id", "balance"], &[]);
+    sql += &copy(
+        "promo_codes",
+        &["id", "code", "type", "discount_percent", "is_active"],
+        &[&[
+            Some("pr1"),
+            Some("OSEN20"),
+            Some("DISCOUNT"),
+            Some("20"),
+            Some("t"),
+        ]],
+    );
+    sql += &copy("auto_broadcast_rules", columns, rows);
+    sql.into_bytes()
+}
+
+async fn rules_of(services: &Services) -> Vec<(String, i32, String)> {
+    let mut conn = services.store().conn().await.unwrap();
+    sqlx::query_as("SELECT trigger, amount::int, unit FROM auto_broadcasts ORDER BY id")
+        .fetch_all(sn_store::Db::conn(&mut conn))
+        .await
+        .unwrap()
+}
+
+async fn rule_remarks(services: &Services) -> Vec<(String, String)> {
+    let run = scalar(services, "SELECT max(id) FROM import_runs").await;
+    let mut conn = services.store().conn().await.unwrap();
+    runs::issues(&mut conn, run)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|i| i.code == "rule_changed")
+        .map(|i| (i.old_id.unwrap(), i.details))
+        .collect()
+}
+
+#[tokio::test]
+async fn срок_авторассылки_переносится_в_часах_минутах_и_днях() {
+    let Some(env) = env().await else { return };
+    let admin = owner(&env.services).await;
+    let columns = [
+        "id",
+        "name",
+        "trigger_type",
+        "delay_days",
+        "delay_unit",
+        "channel",
+        "message",
+        "enabled",
+    ];
+    let rule = |id, trigger, amount, unit| -> [Option<&str>; 8] {
+        [
+            Some(id),
+            Some(id),
+            Some(trigger),
+            Some(amount),
+            unit,
+            Some("telegram"),
+            Some("Напоминание"),
+            Some("t"),
+        ]
+    };
+    let soon = "subscription_ending_soon";
+    let after = "subscription_expired";
+    let trial = "trial_used_never_paid";
+    let rows = [
+        rule("h1", soon, "73", Some("hours")),
+        rule("h2", after, "168", Some("hours")),
+        rule("h3", trial, "5", Some("HOURS")),
+        rule("h4", soon, "240", Some("hours")),
+        rule("h5", soon, "200", Some("hours")),
+        rule("m1", after, "1", Some("minutes")),
+        rule("m2", soon, "15", Some("minutes")),
+        rule("m3", trial, "90", Some("minutes")),
+        rule("m4", after, "120", Some("minutes")),
+        rule("d1", soon, "3", Some("days")),
+        rule("d2", after, "2", None),
+        rule("d3", trial, "4", Some("weeks")),
+    ];
+    let refs: Vec<&[Option<&str>]> = rows.iter().map(|r| r.as_slice()).collect();
+    let (preview, outcome) = import(&env, &rules_dump(&columns, &refs), Some(admin)).await;
+    assert_eq!(preview.counts.auto_rules, 12);
+    assert_eq!(outcome.counts.auto_rules, 12);
+    let s = &env.services;
+    assert_eq!(
+        rules_of(s).await,
+        [
+            ("expiring", 73, "hours"),
+            ("expired", 168, "hours"),
+            ("trial_ended", 5, "hours"),
+            ("expiring", 10, "days"),
+            ("expiring", 8, "days"),
+            ("expired", 0, "hours"),
+            ("expiring", 1, "hours"),
+            ("trial_ended", 2, "hours"),
+            ("expired", 2, "hours"),
+            ("expiring", 3, "days"),
+            ("expired", 2, "days"),
+            ("trial_ended", 4, "days"),
+        ]
+        .map(|(trigger, amount, unit)| (trigger.to_string(), amount, unit.to_string()))
+    );
+    assert_eq!(
+        rule_remarks(s).await,
+        [
+            ("h5", "200 часов", "за 8 дней до окончания"),
+            ("m1", "1 минута", "сразу после окончания"),
+            ("m2", "15 минут", "за 1 час до окончания"),
+            ("m3", "90 минут", "через 2 часа после окончания"),
+        ]
+        .map(|(id, old, new)| (
+            id.to_string(),
+            format!("Перенесена выключенной. Срок изменён: в старой панели {old}, здесь — {new}.")
+        ))
+    );
+}
+
+#[tokio::test]
+async fn авторассылки_из_копии_без_единицы_срока_переносятся_в_днях() {
+    let Some(env) = env().await else { return };
+    let admin = owner(&env.services).await;
+    let dump = rules_dump(
+        &["id", "trigger_type", "delay_days", "channel", "message"],
+        &[
+            &[
+                Some("r1"),
+                Some("subscription_ending_soon"),
+                Some("3"),
+                Some("telegram"),
+                Some("Подписка скоро закончится"),
+            ],
+            &[
+                Some("r2"),
+                Some("subscription_expired"),
+                Some("0"),
+                Some("telegram"),
+                Some("Подписка закончилась"),
+            ],
+        ],
+    );
+    let (_, outcome) = import(&env, &dump, Some(admin)).await;
+    assert_eq!(outcome.counts.auto_rules, 2);
+    let s = &env.services;
+    assert_eq!(
+        rules_of(s).await,
+        [("expiring", 3, "days"), ("expired", 0, "days")].map(|(trigger, amount, unit)| (
+            trigger.to_string(),
+            amount,
+            unit.to_string()
+        ))
+    );
+    assert_eq!(rule_remarks(s).await, []);
+}
+
+#[tokio::test]
+async fn отчёт_переноса_отмечает_авторассылки_со_скидкой_и_выключенные_раньше() {
+    let Some(env) = env().await else { return };
+    let admin = owner(&env.services).await;
+    let columns = [
+        "id",
+        "name",
+        "trigger_type",
+        "delay_days",
+        "delay_unit",
+        "channel",
+        "message",
+        "promo_code_id",
+        "personal_discount_percent",
+        "enabled",
+    ];
+    let rule = |id, delay, unit, text, promo, discount, enabled| -> [Option<&str>; 10] {
+        [
+            Some(id),
+            Some("Возвращайтесь"),
+            Some("subscription_expired"),
+            Some(delay),
+            Some(unit),
+            Some("telegram"),
+            Some(text),
+            promo,
+            discount,
+            Some(enabled),
+        ]
+    };
+    let plain = "Подписка закончилась";
+    let rows = [
+        rule("r1", "1", "days", plain, Some("pr1"), None, "t"),
+        rule("r2", "1", "days", plain, None, Some("15"), "t"),
+        rule("r3", "1", "days", plain, None, Some("0"), "t"),
+        rule("r4", "1", "days", plain, None, None, "f"),
+        rule(
+            "r5",
+            "90",
+            "minutes",
+            "Скидка по промокоду {{PROMOCODE}}",
+            Some("pr1"),
+            None,
+            "f",
+        ),
+        rule("r6", "1", "days", plain, None, None, "t"),
+    ];
+    let refs: Vec<&[Option<&str>]> = rows.iter().map(|r| r.as_slice()).collect();
+    let (_, outcome) = import(&env, &rules_dump(&columns, &refs), Some(admin)).await;
+    assert_eq!(outcome.counts.auto_rules, 6);
+    let s = &env.services;
+    let discount = "К правилу была привязана скидка или промокод";
+    let off = "В старой панели правило было выключено";
+    let remarks = rule_remarks(s).await;
+    let seen: Vec<(&str, bool, bool)> = remarks
+        .iter()
+        .map(|(id, text)| (id.as_str(), text.contains(discount), text.contains(off)))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("r1", true, false),
+            ("r2", true, false),
+            ("r4", false, true),
+            ("r5", true, true),
+        ],
+        "{remarks:?}"
+    );
+    let all = &remarks[3].1;
+    assert!(
+        all.contains("Срок изменён: в старой панели 90 минут")
+            && all.contains("Из текста убраны подстановки"),
+        "{all}"
+    );
+    assert_eq!(
+        scalar(
+            s,
+            "SELECT count(*) FROM import_issues WHERE concat_ws(' ', who, details) LIKE '%OSEN20%'"
+        )
+        .await,
+        0,
+        "значение промокода в отчёт не попадает"
+    );
+    assert_eq!(
+        scalar(s, "SELECT count(*) FROM auto_broadcasts WHERE enabled").await,
+        0
+    );
+}

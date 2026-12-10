@@ -1,6 +1,6 @@
 use super::mail::{self, MailPlan};
 use super::model::{
-    InvoicePurpose, LAdmin, LAutoRule, LGift, LInvoice, LWithdrawal, Legacy, Source,
+    DelayUnit, InvoicePurpose, LAdmin, LAutoRule, LGift, LInvoice, LWithdrawal, Legacy, Source,
     WithdrawalState,
 };
 use super::multi::{self, MultiPlan};
@@ -14,6 +14,7 @@ use serde_json::{Map, Value};
 use sn_domain::access::{AdminRole, Permission};
 use sn_domain::bot_content::{ButtonOverride, ButtonStyle, clean_button, clean_text, twin};
 use sn_domain::client::{Languages, Locale};
+use sn_domain::format::plural_ru;
 use sn_domain::ids::{AdminId, ClientId, OrderId, PeriodId, SquadId, SubscriptionId, TariffId};
 use sn_domain::module::ModuleId;
 use sn_domain::money::Money;
@@ -21,7 +22,7 @@ use sn_domain::order::PurchaseIntent;
 use sn_domain::settings::{SupportMode, TrialSettings};
 use sn_domain::traffic::{TrafficPolicy, TrafficReset};
 use sn_modules::catalog::broadcast::{
-    BotSection, ButtonSpec, Channel, RuleDraft, Trigger, Unit, create_rule,
+    BotSection, ButtonSpec, Channel, Delay, RuleDraft, Trigger, Unit, create_rule,
 };
 use sn_modules::catalog::gifts;
 use sn_store::Db;
@@ -214,20 +215,90 @@ fn permissions_of(admin: &LAdmin) -> (AdminRole, Vec<Permission>) {
     (AdminRole::ReadOnly, out.into_iter().collect())
 }
 
-fn trigger_of(rule: &LAutoRule) -> Option<(Trigger, u16)> {
-    let days = u16::try_from(rule.days.clamp(0, 90)).unwrap_or(0);
-    match rule.trigger.as_str() {
-        "subscription_ending_soon" | "expiring" => Some((Trigger::Expiring, days.max(1))),
-        "subscription_expired" | "expired" | "inactivity" => Some((Trigger::Expired, days)),
-        "trial_used_never_paid" | "trial_ended" | "trial_expired" => {
-            Some((Trigger::TrialEnded, days))
+fn trigger_of(rule: &LAutoRule) -> Option<(Trigger, Delay)> {
+    let trigger = match rule.trigger.as_str() {
+        "subscription_ending_soon" | "expiring" => Trigger::Expiring,
+        "subscription_expired" | "expired" | "inactivity" => Trigger::Expired,
+        "trial_used_never_paid" | "trial_ended" | "trial_expired" => Trigger::TrialEnded,
+        "no_payment" | "after_registration" | "no_purchase" if rule.delay >= 1 => {
+            Trigger::NoPurchase
         }
-        "no_payment" | "after_registration" | "no_purchase" if days >= 1 => {
-            Some((Trigger::NoPurchase, days))
-        }
-        "no_traffic" | "not_connected" => Some((Trigger::NotConnected, days.max(1))),
-        _ => None,
+        "no_traffic" | "not_connected" => Trigger::NotConnected,
+        _ => return None,
+    };
+    Some((trigger, delay_of(rule, trigger)))
+}
+
+fn delay_of(rule: &LAutoRule, trigger: Trigger) -> Delay {
+    let hours = match rule.unit {
+        DelayUnit::Days => return delay_within(rule.delay, Unit::Days, trigger),
+        DelayUnit::Hours => rule.delay,
+        DelayUnit::Minutes if rule.delay < 60 => 0,
+        DelayUnit::Minutes => nearest(rule.delay, 60),
+    };
+    if hours <= i64::from(trigger.max_amount(Unit::Hours)) {
+        delay_within(hours, Unit::Hours, trigger)
+    } else {
+        delay_within(nearest(hours, 24), Unit::Days, trigger)
     }
+}
+
+fn delay_within(amount: i64, unit: Unit, trigger: Trigger) -> Delay {
+    let (min, max) = (
+        i64::from(trigger.min_amount()),
+        i64::from(trigger.max_amount(unit)),
+    );
+    Delay {
+        amount: u16::try_from(amount.clamp(min, max)).unwrap_or(0),
+        unit,
+    }
+}
+
+fn nearest(amount: i64, step: i64) -> i64 {
+    amount.saturating_add(step / 2) / step
+}
+
+fn old_delay(rule: &LAutoRule) -> String {
+    let n = rule.delay.unsigned_abs();
+    let word = match rule.unit {
+        DelayUnit::Minutes => plural_ru(n, "минута", "минуты", "минут"),
+        DelayUnit::Hours => plural_ru(n, "час", "часа", "часов"),
+        DelayUnit::Days => plural_ru(n, "день", "дня", "дней"),
+    };
+    format!("{n} {word}")
+}
+
+fn rule_notes(rule: &LAutoRule, draft: &RuleDraft) -> Vec<String> {
+    let delay = Delay {
+        amount: draft.amount,
+        unit: draft.unit,
+    };
+    let mut notes = Vec::new();
+    if delay.span().num_minutes() != rule.delay.saturating_mul(rule.unit.minutes()) {
+        notes.push(format!(
+            "Срок изменён: в старой панели {}, здесь — {}.",
+            old_delay(rule),
+            draft.trigger.timing(delay, None)
+        ));
+    }
+    if draft.text != rule.text.trim() {
+        notes.push("Из текста убраны подстановки промокода и скидки: проверьте его.".into());
+    }
+    if draft.buttons.len() < rule.buttons.len() {
+        notes.push("Кнопка со ссылкой, которой нет в новом боте, убрана.".into());
+    }
+    if rule.discount {
+        notes.push(
+            "К правилу была привязана скидка или промокод, они не переносятся. Если текст их обещает, включите в правиле «Отправлять промокод» или поправьте текст."
+                .into(),
+        );
+    }
+    if !rule.enabled {
+        notes.push(
+            "В старой панели правило было выключено: включайте, только если оно нужно.".into(),
+        );
+    }
+    notes
 }
 
 impl<'a> Extras<'a> {
@@ -1521,7 +1592,7 @@ impl<'a> Extras<'a> {
                 continue;
             }
             let title = rule.name.clone().unwrap_or_else(|| rule.trigger.clone());
-            let Some((trigger, days)) = trigger_of(rule) else {
+            let Some((trigger, delay)) = trigger_of(rule) else {
                 self.issue(
                     "rule_skipped",
                     "auto_rule",
@@ -1534,17 +1605,10 @@ impl<'a> Extras<'a> {
                 );
                 continue;
             };
-            let text = clean_rule_text(&rule.text);
-            let buttons: Vec<ButtonSpec> = rule
-                .buttons
-                .iter()
-                .filter_map(|(label, url)| rule_button(label, url))
-                .collect();
-            let dropped = rule.buttons.len() - buttons.len();
             let draft = RuleDraft {
                 trigger,
-                amount: days,
-                unit: Unit::Days,
+                amount: delay.amount,
+                unit: delay.unit,
                 percent: None,
                 with_autorenew: false,
                 channel: match rule.channel.as_str() {
@@ -1553,9 +1617,13 @@ impl<'a> Extras<'a> {
                     _ => Channel::Bot,
                 },
                 subject: rule.subject.clone(),
-                text: text.clone(),
+                text: clean_rule_text(&rule.text),
                 image_id: None,
-                buttons,
+                buttons: rule
+                    .buttons
+                    .iter()
+                    .filter_map(|(label, url)| rule_button(label, url))
+                    .collect(),
                 en: None,
                 enabled: false,
                 audience: None,
@@ -1567,20 +1635,14 @@ impl<'a> Extras<'a> {
                     self.remember(&mut conn, "auto_rule", &rule.old_id, created.id)
                         .await?;
                     self.done.rules += 1;
-                    let mut notes = Vec::new();
-                    if text != rule.text.trim() {
-                        notes.push("подстановки промокода и скидки из старого текста убраны");
-                    }
-                    if dropped > 0 {
-                        notes.push("кнопка со ссылкой, которой нет в новом боте, убрана");
-                    }
+                    let notes = rule_notes(rule, &draft);
                     if !notes.is_empty() {
                         self.issue(
                             "rule_changed",
                             "auto_rule",
                             Some(&rule.old_id),
                             Some(title),
-                            format!("Перенесена выключенной; {} — проверьте", notes.join(", ")),
+                            format!("Перенесена выключенной. {}", notes.join(" ")),
                         );
                     }
                 }
@@ -1777,6 +1839,58 @@ mod tests {
             clean_rule_text("Скидка {{DISCOUNT}}% по {{PROMOCODE}}"),
             "Скидка % по"
         );
+    }
+
+    #[test]
+    fn срок_старой_авторассылки_приводится_к_часам_и_дням() {
+        use DelayUnit::{Days, Hours, Minutes};
+        let delay = |trigger: &str, delay, unit| {
+            let rule = LAutoRule {
+                old_id: "r1".into(),
+                name: None,
+                trigger: trigger.into(),
+                delay,
+                unit,
+                channel: "telegram".into(),
+                subject: None,
+                text: "Текст".into(),
+                buttons: Vec::new(),
+                discount: false,
+                enabled: true,
+            };
+            trigger_of(&rule).map(|(_, delay)| delay)
+        };
+        for (trigger, amount, unit, expected) in [
+            ("subscription_expired", 0, Minutes, Delay::hours(0)),
+            ("subscription_expired", 59, Minutes, Delay::hours(0)),
+            ("subscription_expired", 60, Minutes, Delay::hours(1)),
+            ("subscription_expired", 89, Minutes, Delay::hours(1)),
+            ("subscription_expired", 90, Minutes, Delay::hours(2)),
+            ("subscription_ending_soon", 5, Minutes, Delay::hours(1)),
+            ("after_registration", 10, Minutes, Delay::hours(1)),
+            ("no_traffic", 30, Minutes, Delay::hours(1)),
+            ("subscription_ending_soon", 168, Hours, Delay::hours(168)),
+            ("subscription_ending_soon", 169, Hours, Delay::days(7)),
+            ("subscription_ending_soon", 180, Hours, Delay::days(8)),
+            ("subscription_ending_soon", i64::MAX, Hours, Delay::days(90)),
+            (
+                "subscription_ending_soon",
+                i64::MAX,
+                Minutes,
+                Delay::days(90),
+            ),
+            ("subscription_ending_soon", 0, Days, Delay::days(1)),
+            ("subscription_expired", 0, Days, Delay::days(0)),
+            ("trial_used_never_paid", 91, Days, Delay::days(90)),
+        ] {
+            assert_eq!(
+                delay(trigger, amount, unit),
+                Some(expected),
+                "{trigger} {amount} {unit:?}"
+            );
+        }
+        assert_eq!(delay("after_registration", 0, Minutes), None);
+        assert_eq!(delay("welcome", 3, Hours), None);
     }
 
     #[test]

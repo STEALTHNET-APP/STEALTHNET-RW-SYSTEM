@@ -339,16 +339,43 @@ pub struct LGift {
     pub created_at: Option<DateTime<Utc>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DelayUnit {
+    Minutes,
+    Hours,
+    Days,
+}
+
+impl DelayUnit {
+    pub fn parse(raw: Option<&str>) -> Self {
+        match raw.map(str::to_ascii_lowercase).as_deref() {
+            Some("minutes") => DelayUnit::Minutes,
+            Some("hours") => DelayUnit::Hours,
+            _ => DelayUnit::Days,
+        }
+    }
+
+    pub const fn minutes(self) -> i64 {
+        match self {
+            DelayUnit::Minutes => 1,
+            DelayUnit::Hours => 60,
+            DelayUnit::Days => 24 * 60,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct LAutoRule {
     pub old_id: String,
     pub name: Option<String>,
     pub trigger: String,
-    pub days: i64,
+    pub delay: i64,
+    pub unit: DelayUnit,
     pub channel: String,
     pub subject: Option<String>,
     pub text: String,
     pub buttons: Vec<(String, String)>,
+    pub discount: bool,
     pub enabled: bool,
 }
 
