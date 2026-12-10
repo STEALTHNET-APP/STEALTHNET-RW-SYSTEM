@@ -2,9 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { servedBrand, servedLanguages, tabTitle } from './tabTitle.ts';
 
-const src = new URL('..', import.meta.url).pathname;
+const src = fileURLToPath(new URL('..', import.meta.url));
 
 const spare = { brand_name: 'Тихий VPN' };
 const loaded = { brand_name: 'Тихий VPN', title: 'Тихий VPN, доступ без блокировок' };
