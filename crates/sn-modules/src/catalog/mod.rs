@@ -2,6 +2,7 @@ pub mod ai;
 pub mod alert_channels;
 pub mod analytics;
 pub mod antibot;
+pub mod antishare;
 pub mod app_api;
 pub mod automations;
 pub mod broadcast;
@@ -67,6 +68,7 @@ pub fn all() -> Vec<Arc<dyn Module>> {
         Arc::new(app_api::AppApiModule),
         Arc::new(servers::ServersModule::default()),
         Arc::new(torrents::TorrentsModule),
+        Arc::new(antishare::AntishareModule::default()),
     ]
 }
 
@@ -153,7 +155,8 @@ mod tests {
                 ModuleId::ServerFinance,
                 ModuleId::AppApi,
                 ModuleId::Servers,
-                ModuleId::Torrents
+                ModuleId::Torrents,
+                ModuleId::Antishare
             ]
         );
         let registry = ModuleRegistry::new(modules).unwrap();

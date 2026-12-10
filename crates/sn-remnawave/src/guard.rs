@@ -567,6 +567,10 @@ impl<T: RemnawaveApi> RemnawaveApi for GuardedRemnawave<T> {
         self.read(|| self.inner.node_connections(job_id)).await
     }
 
+    async fn all_devices(&self, query: DevicesQuery) -> RemnaResult<HwidDevices> {
+        self.read(|| self.inner.all_devices(query)).await
+    }
+
     async fn nodes_usage(&self, query: &NodesUsageQuery) -> RemnaResult<NodesUsage> {
         self.read(|| self.inner.nodes_usage(query)).await
     }
@@ -1104,6 +1108,10 @@ mod tests {
             ),
             ("node_conn", unsupported(g.node_connections("node-x").await)),
             (
+                "all_devices",
+                unsupported(g.all_devices(DevicesQuery { start: 0, size: 1 }).await),
+            ),
+            (
                 "nodes_usage",
                 unsupported(
                     g.nodes_usage(&NodesUsageQuery {
@@ -1151,7 +1159,7 @@ mod tests {
             .map(|(name, _)| *name)
             .collect();
         assert!(missing.is_empty(), "не проброшены: {missing:?}");
-        assert_eq!(checks.len(), 87);
+        assert_eq!(checks.len(), 88);
         let created = g
             .create_user(&CreateUserRequest {
                 username: "sn_new".into(),

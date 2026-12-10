@@ -924,6 +924,10 @@ impl RemnawaveApi for RemnawaveClient {
             .await
     }
 
+    async fn all_devices(&self, query: DevicesQuery) -> RemnaResult<HwidDevices> {
+        self.get_query("/api/hwid/devices", &query).await
+    }
+
     async fn nodes_usage(&self, query: &NodesUsageQuery) -> RemnaResult<NodesUsage> {
         self.get_query("/api/bandwidth-stats/nodes", query).await
     }
@@ -1043,6 +1047,53 @@ mod tests {
         let refused = client.create_user_device(&request).await.unwrap_err();
         assert_eq!(refused.code(), Some(crate::error::DEVICE_LIMIT_REACHED));
         assert!(!refused.outcome_unknown());
+    }
+
+    #[tokio::test]
+    async fn устройства_всех_клиентов_читаются_страницами() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/hwid/devices"))
+            .and(query_param("start", "1000"))
+            .and(query_param("size", "1000"))
+            .respond_with(wrapped(serde_json::json!({
+                "total": 1001,
+                "devices": [{
+                    "hwid": "a1b2c3d4e5f60718", "userId": 42, "platform": "android",
+                    "osVersion": null, "deviceModel": "Pixel 9", "userAgent": null,
+                    "requestIp": null, "createdAt": "2026-12-09T10:00:00.000Z",
+                    "updatedAt": "2026-12-09T10:00:00.000Z"
+                }]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/hwid/devices"))
+            .and(query_param("start", "0"))
+            .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({
+                "message": "Cannot GET /api/hwid/devices", "statusCode": 404
+            })))
+            .mount(&server)
+            .await;
+        let client = client(&server);
+        let page = client
+            .all_devices(DevicesQuery {
+                start: 1000,
+                size: 1000,
+            })
+            .await
+            .unwrap();
+        assert_eq!((page.total, page.devices.len()), (1001, 1));
+        assert_eq!(page.devices[0].user_id, RemnaUserId(42));
+        let old = client
+            .all_devices(DevicesQuery {
+                start: 0,
+                size: 1000,
+            })
+            .await
+            .unwrap_err();
+        assert!(old.is_not_found());
     }
 
     #[test]

@@ -313,6 +313,36 @@ pub struct DomainSightings {
     pub problems: Vec<String>,
 }
 
+#[derive(Clone)]
+pub struct LiveIp {
+    pub user: i64,
+    pub ip: IpAddr,
+    pub node: Uuid,
+    pub last_seen: DateTime<Utc>,
+}
+
+#[derive(Clone, Default)]
+pub struct LiveIps {
+    pub nodes: usize,
+    pub silent: Vec<Uuid>,
+    pub found: Vec<LiveIp>,
+    pub problem: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct RemnaDevice {
+    pub user: i64,
+    pub hwid: String,
+    pub platform: Option<String>,
+    pub model: Option<String>,
+}
+
+#[derive(Clone, Default)]
+pub struct RemnaDevices {
+    pub found: Vec<RemnaDevice>,
+    pub next: Option<u32>,
+}
+
 #[async_trait]
 pub trait CoreApi: Send + Sync {
     async fn change_balance(&self, change: BalanceChange) -> Result<Money, ModuleError>;
@@ -623,6 +653,37 @@ pub trait CoreApi: Send + Sync {
 
     fn agent_dir(&self) -> Option<std::path::PathBuf> {
         None
+    }
+
+    async fn live_ips(&self) -> Result<LiveIps, ModuleError> {
+        Ok(LiveIps::default())
+    }
+
+    async fn own_addresses(&self) -> Result<Vec<IpAddr>, ModuleError> {
+        Ok(Vec::new())
+    }
+
+    async fn remna_devices(&self, _from: u32) -> Result<RemnaDevices, ModuleError> {
+        Ok(RemnaDevices::default())
+    }
+
+    async fn message_client(
+        &self,
+        _client_id: ClientId,
+        _text: &str,
+        _admin: AdminId,
+    ) -> Result<(), ModuleError> {
+        Err(ModuleError::NotImplemented("ядро не умеет писать клиенту"))
+    }
+
+    async fn drop_connections(
+        &self,
+        _subscription_id: SubscriptionId,
+        _admin: AdminId,
+    ) -> Result<(), ModuleError> {
+        Err(ModuleError::NotImplemented(
+            "ядро не умеет сбрасывать подключения",
+        ))
     }
 }
 

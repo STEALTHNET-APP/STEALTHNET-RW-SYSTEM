@@ -34,10 +34,11 @@ pub enum AlertKind {
     Reports,
     Servers,
     Torrents,
+    Antishare,
 }
 
 impl AlertKind {
-    pub const ALL: [AlertKind; 24] = [
+    pub const ALL: [AlertKind; 25] = [
         AlertKind::Support,
         AlertKind::Orders,
         AlertKind::Stars,
@@ -62,6 +63,7 @@ impl AlertKind {
         AlertKind::Reports,
         AlertKind::Servers,
         AlertKind::Torrents,
+        AlertKind::Antishare,
     ];
 
     pub const fn stored_apart(self) -> bool {
@@ -75,6 +77,7 @@ impl AlertKind {
                 | AlertKind::Reports
                 | AlertKind::Servers
                 | AlertKind::Torrents
+                | AlertKind::Antishare
         )
     }
 
@@ -88,6 +91,7 @@ impl AlertKind {
                 | AlertKind::Reports
                 | AlertKind::Servers
                 | AlertKind::Torrents
+                | AlertKind::Antishare
         )
     }
 
@@ -121,6 +125,7 @@ impl AlertKind {
             AlertKind::Reports => "reports",
             AlertKind::Servers => "servers",
             AlertKind::Torrents => "torrents",
+            AlertKind::Antishare => "antishare",
         }
     }
 
@@ -150,6 +155,7 @@ impl AlertKind {
             AlertKind::Reports => "Отчёты по расписанию",
             AlertKind::Servers => "Серверы: связь, нагрузка и атаки",
             AlertKind::Torrents => "Торренты у клиентов",
+            AlertKind::Antishare => "Анти-шаринг: новые подозрения",
         }
     }
 
@@ -179,6 +185,7 @@ impl AlertKind {
             AlertKind::Reports => "Отчёты",
             AlertKind::Servers => "Серверы",
             AlertKind::Torrents => "Торренты",
+            AlertKind::Antishare => "Анти-шаринг",
         }
     }
 
@@ -208,6 +215,7 @@ impl AlertKind {
             AlertKind::Reports => &["📰", "📉"],
             AlertKind::Servers => &["🔭", "🩺"],
             AlertKind::Torrents => &["🏴‍☠", "🔎"],
+            AlertKind::Antishare => &["🔎", "👀"],
         }
     }
 }
@@ -614,7 +622,7 @@ mod tests {
             .filter(|kind| !kind.stored_apart())
             .count();
         assert_eq!(before.routes.len(), shared);
-        assert_eq!(shared, AlertKind::ALL.len() - 8);
+        assert_eq!(shared, AlertKind::ALL.len() - 9);
         assert_eq!(
             before.routes[&KindBefore::Sales].topic.as_deref(),
             Some("Тема sales")
@@ -624,6 +632,7 @@ mod tests {
         assert!(apart.get("support_late").is_some());
         assert!(apart.get("automations").is_some());
         assert!(apart.get("server_payments").is_some());
+        assert!(apart.get("antishare").is_some());
     }
 
     #[test]
@@ -732,6 +741,37 @@ mod tests {
         assert_eq!(
             back.topic_for(AlertKind::Reports).as_deref(),
             Some("Сводки")
+        );
+    }
+
+    #[test]
+    fn анти_шаринг_выключен_по_умолчанию_и_хранится_отдельно() {
+        let mut config = AlertsConfig {
+            forum: true,
+            ..AlertsConfig::default()
+        };
+        assert!(!config.route(AlertKind::Antishare).on);
+        assert_eq!(
+            config.topic_for(AlertKind::Antishare).as_deref(),
+            Some("Анти-шаринг")
+        );
+        assert_eq!(AlertKind::parse("antishare"), Some(AlertKind::Antishare));
+        config.set_route(
+            AlertKind::Antishare,
+            AlertRoute {
+                on: true,
+                topic: Some("Безопасность".into()),
+            },
+        );
+        let saved = serde_json::to_value(&config).unwrap();
+        assert!(saved["routes"].get("antishare").is_none(), "{saved}");
+        let mut back: AlertsConfig = serde_json::from_value(saved).unwrap();
+        assert!(!back.route(AlertKind::Antishare).on);
+        back.read_apart(config.apart_value());
+        assert_eq!(back, config);
+        assert_eq!(
+            config.topic_kind("Безопасность", &AlertKind::ALL),
+            Some(AlertKind::Security)
         );
     }
 

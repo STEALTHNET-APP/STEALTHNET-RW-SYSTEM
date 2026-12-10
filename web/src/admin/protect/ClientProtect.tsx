@@ -3,9 +3,11 @@ import { Link } from 'react-router';
 import { api } from '../../lib/api';
 import { dateTime } from '../../lib/format';
 import { useSession } from '../session';
+import { ANTISHARE, ANTISHARE_PAGE, caseBrief, mainReason, type ClientShare } from './shareModel';
 import { ANTIBOT, exceedState, failText, LIMITS, reasonsText, usageText, type ClientMark, type Exceed, type Page } from './model';
 import { protectSections, seesProtect } from './sections';
 import './protect.css';
+import './antishare.css';
 
 type Props = { clientId: number; phone?: boolean; onChanged?: () => void };
 
@@ -13,6 +15,7 @@ export function ClientProtect({ clientId, phone, onChanged }: Props) {
   const { me, can } = useSession();
   const [mark, setMark] = useState<ClientMark | null>(null);
   const [limited, setLimited] = useState<Exceed[]>([]);
+  const [shared, setShared] = useState<ClientShare['cases']>([]);
   const [asking, setAsking] = useState<'mark' | number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -21,20 +24,24 @@ export function ClientProtect({ clientId, phone, onChanged }: Props) {
   const readable = can('clients_read');
 
   const { antibot, limits } = protectSections(me.modules, readable);
+  const { antishare } = protectSections(me.modules, inside);
 
   const load = useCallback(async () => {
-    if (!antibot && !limits) {
+    if (!antibot && !limits && !antishare) {
       setMark(null);
       setLimited([]);
+      setShared([]);
       return;
     }
-    const [found, page] = await Promise.all([
+    const [found, page, share] = await Promise.all([
       antibot ? api<ClientMark>(`${ANTIBOT}/marks/${clientId}`).catch(() => null) : null,
       limits ? api<Page<Exceed>>(`${LIMITS}/exceeds?state=current&client=${clientId}&limit=20`).catch(() => null) : null,
+      antishare ? api<ClientShare>(`${ANTISHARE}/clients/${clientId}`).catch(() => null) : null,
     ]);
     setMark(found);
     setLimited((page?.items ?? []).filter((e) => exceedState(e).active));
-  }, [clientId, antibot, limits]);
+    setShared(share?.cases ?? []);
+  }, [clientId, antibot, limits, antishare]);
 
   useEffect(() => {
     void load();
@@ -56,7 +63,7 @@ export function ClientProtect({ clientId, phone, onChanged }: Props) {
   };
 
   const marked = mark?.marked ? mark : null;
-  if (!marked && limited.length === 0) {
+  if (!marked && limited.length === 0 && shared.length === 0) {
     return null;
   }
   const box = phone ? 'pc-group' : 'cc-sec cc-box';
@@ -134,6 +141,24 @@ export function ClientProtect({ clientId, phone, onChanged }: Props) {
                 </button>
               )
             ) : null}
+          </div>
+        </section>
+      ))}
+      {shared.map((item) => (
+        <section key={item.subscription_id} className={box} aria-labelledby={`as-cl-h-${item.subscription_id}`}>
+          <div className="as-card-top">
+            <h2 id={`as-cl-h-${item.subscription_id}`} className={title}>
+              Анти-шаринг
+            </h2>
+            <b>{item.score}</b>
+          </div>
+          <div className={body}>
+            <span className="pt-card-text">
+              {mainReason(item)}. {caseBrief(item)}
+            </span>
+            <Link to={`${ANTISHARE_PAGE}/${item.subscription_id}`} className={phone ? 'hp-pill press as-open' : 'b36 hov as-open'}>
+              <span>Посмотреть улики</span>
+            </Link>
           </div>
         </section>
       ))}

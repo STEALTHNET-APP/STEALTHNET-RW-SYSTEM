@@ -1,6 +1,7 @@
 import { Link, useLocation } from 'react-router';
 import { useSession } from '../session';
 import { protectSections, seesProtect, type Sections } from './sections';
+import { ANTISHARE_PAGE } from './shareModel';
 import '../pages/bot.css';
 import './protect.css';
 
@@ -36,6 +37,11 @@ export function ClientsTabs() {
       {available.torrents ? (
         <Link to="/admin/clients/torrents" className="hov" aria-current={here('/admin/clients/torrents')}>
           Торренты
+        </Link>
+      ) : null}
+      {available.antishare ? (
+        <Link to={ANTISHARE_PAGE} className="hov" aria-current={here(ANTISHARE_PAGE)}>
+          Анти-шаринг
         </Link>
       ) : null}
     </nav>

@@ -49,6 +49,7 @@ pub mod ip_book;
 pub mod landing;
 pub mod legacy;
 pub mod limits;
+pub mod live_ips;
 pub mod login;
 pub mod login_admin;
 pub mod mail;

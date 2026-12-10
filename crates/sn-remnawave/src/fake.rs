@@ -83,6 +83,9 @@ struct State {
     plugin_nodes: Vec<PluginNode>,
     plugins_missing: bool,
     plugin_nodes_offline: bool,
+    connections: BTreeMap<Uuid, Vec<NodeUserIps>>,
+    connections_silent: BTreeSet<Uuid>,
+    connections_missing: bool,
     faults: VecDeque<Fault>,
     targeted: Vec<(String, Fault)>,
     calls: Vec<FakeCall>,
@@ -449,6 +452,18 @@ impl FakeRemnawave {
 
     pub fn set_torrent_reports(&self, reports: Vec<TorrentReport>) {
         self.lock().torrent_reports = reports;
+    }
+
+    pub fn set_connections(&self, node: Uuid, users: Vec<NodeUserIps>) {
+        self.lock().connections.insert(node, users);
+    }
+
+    pub fn silence_connections(&self, node: Uuid) {
+        self.lock().connections_silent.insert(node);
+    }
+
+    pub fn forget_connections_method(&self) {
+        self.lock().connections_missing = true;
     }
 
     pub fn billing_records(&self) -> Vec<BillingRecord> {
@@ -1891,6 +1906,9 @@ impl RemnawaveApi for FakeRemnawave {
             "request_node_connections",
             json!({ "uuid": uuid }),
             |state| {
+                if state.connections_missing {
+                    return Err(not_found("Cannot POST /api/connections/by-node"));
+                }
                 state.node_mut(uuid)?;
                 Ok(ConnectionsJob {
                     job_id: format!("node-{uuid}"),
@@ -1900,19 +1918,44 @@ impl RemnawaveApi for FakeRemnawave {
     }
 
     async fn node_connections(&self, job_id: &str) -> RemnaResult<NodeConnectionsStatus> {
-        self.run("node_connections", json!({ "jobId": job_id }), |_| {
+        self.run("node_connections", json!({ "jobId": job_id }), |state| {
             let node_uuid = job_id
                 .strip_prefix("node-")
                 .and_then(|v| Uuid::parse_str(v).ok())
                 .ok_or_else(|| not_found("Job"))?;
+            if state.connections_silent.contains(&node_uuid) {
+                return Ok(NodeConnectionsStatus {
+                    is_completed: false,
+                    is_failed: false,
+                    result: None,
+                });
+            }
             Ok(NodeConnectionsStatus {
                 is_completed: true,
                 is_failed: false,
                 result: Some(NodeConnectionsResult {
                     success: true,
                     node_uuid,
-                    users: Vec::new(),
+                    users: state
+                        .connections
+                        .get(&node_uuid)
+                        .cloned()
+                        .unwrap_or_default(),
                 }),
+            })
+        })
+    }
+
+    async fn all_devices(&self, query: DevicesQuery) -> RemnaResult<HwidDevices> {
+        self.run("all_devices", args(&query), |state| {
+            let all: Vec<HwidDevice> = state.devices.values().flatten().cloned().collect();
+            Ok(HwidDevices {
+                total: all.len() as i64,
+                devices: all
+                    .into_iter()
+                    .skip(query.start as usize)
+                    .take(query.size as usize)
+                    .collect(),
             })
         })
     }

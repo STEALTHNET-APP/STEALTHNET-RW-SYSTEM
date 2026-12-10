@@ -358,6 +358,12 @@ pub struct HwidDevices {
     pub devices: Vec<HwidDevice>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct DevicesQuery {
+    pub start: u32,
+    pub size: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateDeviceRequest {

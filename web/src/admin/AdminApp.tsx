@@ -35,6 +35,8 @@ const ModuleScreen = lazy(() => import('./modules/ModuleScreen').then((m) => ({ 
 const Antibot = lazy(() => import('./protect/Antibot').then((m) => ({ default: m.Antibot })));
 const Limits = lazy(() => import('./protect/Limits').then((m) => ({ default: m.Limits })));
 const Torrents = lazy(() => import('./protect/Torrents').then((m) => ({ default: m.Torrents })));
+const Antishare = lazy(() => import('./protect/Antishare').then((m) => ({ default: m.Antishare })));
+const AntishareCase = lazy(() => import('./protect/AntishareCase').then((m) => ({ default: m.AntishareCase })));
 const Money = lazy(() => import('./money/Money').then((m) => ({ default: m.Money })));
 const SettingsGate = lazy(() => import('./pages/SettingsLayout').then((m) => ({ default: m.SettingsGate })));
 const SettingsLayout = lazy(() => import('./pages/SettingsLayout').then((m) => ({ default: m.SettingsLayout })));
@@ -280,6 +282,8 @@ export function AdminApp() {
           <Route path="clients/antibot" element={<Antibot />} />
           <Route path="clients/limits" element={<Limits />} />
           <Route path="clients/torrents" element={<Torrents />} />
+          <Route path="clients/antishare" element={<Antishare />} />
+          <Route path="clients/antishare/:id" element={<AntishareCase />} />
           <Route path="clients/:id" element={<ClientPage />} />
           <Route path="support" element={<Support />} />
           <Route path="money/*" element={<Money />} />

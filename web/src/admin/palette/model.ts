@@ -20,6 +20,7 @@ const INNER: Inner[] = [
   { key: 'infra-billing', label: 'Оплата серверов', to: '/admin/infra/billing', icon: 'server', where: 'Инфраструктура', need: ['infrastructure'], words: ['хостинг'] },
   { key: 'remna-sync', label: 'Синхронизация с Remnawave', to: '/admin/settings/remnawave/sync', icon: 'refresh', where: 'Настройки', need: ['remna_sync'] },
   { key: 'bots-extra', label: 'Дополнительные боты', to: '/admin/settings/bot/extra', icon: 'sliders', where: 'Настройки', need: ['bot_management'] },
+  { key: 'antishare', label: 'Анти-шаринг', to: '/admin/clients/antishare', icon: 'users', where: 'Клиенты', need: ['clients_read', 'modules'], module: 'antishare', words: ['посторонние'] },
 ];
 
 const PROFILE: Inner[] = [

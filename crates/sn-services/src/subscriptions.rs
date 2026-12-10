@@ -56,6 +56,7 @@ pub mod actions {
     pub const BLOCK_ACCESS: &str = "subscription.block_access";
     pub const RESTORE_ACCESS: &str = "subscription.restore_access";
     pub const RELEASE_DEVICES: &str = "subscription.release_devices";
+    pub const DROP_CONNECTIONS: &str = "subscription.drop_connections";
     pub const BLOCKED_DELIVERY: &str = "subscription.blocked_delivery";
     pub const DELETED: &str = "subscription.deleted";
     pub const DEVICE_ADDON: &str = "subscription.device_addon";
@@ -887,6 +888,25 @@ impl<'a> SubscriptionOps<'a> {
             }
         }
         Ok(ConnectionsView::Pending { job_id })
+    }
+
+    pub async fn drop_connections(&self, id: SubscriptionId, actor: Actor) -> ServiceResult<()> {
+        let subscription = self.owned(id, actor).await?;
+        staff_only(actor)?;
+        ensure_live(&subscription)?;
+        let user_id = linked_user(&subscription)?;
+        let remna = self.services.remna()?;
+        drop_everywhere(remna.as_ref(), vec![user_id]).await?;
+        let mut conn = self.services.store().conn().await?;
+        conn.audit()
+            .record(&actor.audit(
+                actions::DROP_CONNECTIONS,
+                "subscription",
+                Some(id.0),
+                serde_json::json!({ "client_id": subscription.client_id }),
+            ))
+            .await?;
+        Ok(())
     }
 
     pub async fn subscription_requests(

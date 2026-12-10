@@ -11,6 +11,7 @@ const MODULE_NEED: Record<string, Permission | Permission[]> = {
   roulette: 'roulette',
   utm: 'utm',
   automations: 'modules',
+  antishare: 'modules',
 };
 
 const INSIDE: Array<{ module: string; label: string; icon: string; host: string | null }> = [

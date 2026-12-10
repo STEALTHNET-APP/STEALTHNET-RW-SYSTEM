@@ -327,6 +327,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Subscriptions,
     ),
     a(
+        "subscription.drop_connections",
+        "Сброшены подключения",
+        Area::Subscriptions,
+    ),
+    a(
         "subscription.reissue_link",
         "Выпущена новая ссылка подписки",
         Area::Subscriptions,
@@ -1611,6 +1616,31 @@ pub const ACTIONS: &[ActionLabel] = &[
         "Сервер убран из мониторинга",
         Area::Infra,
     ),
+    a(
+        "antishare.warned",
+        "Анти-шаринг: клиенту отправлено предупреждение",
+        Area::Modules,
+    ),
+    a(
+        "antishare.dismissed",
+        "Анти-шаринг: отмечено, что это не нарушение",
+        Area::Modules,
+    ),
+    a(
+        "antishare.reopened",
+        "Анти-шаринг: подозрение возвращено в список",
+        Area::Modules,
+    ),
+    a(
+        "antishare.skipped",
+        "Анти-шаринг: клиент больше не проверяется",
+        Area::Modules,
+    ),
+    a(
+        "antishare.unskipped",
+        "Анти-шаринг: клиент снова проверяется",
+        Area::Modules,
+    ),
 ];
 
 const PREFIX_AREAS: &[(&str, Area)] = &[
@@ -1650,6 +1680,7 @@ const PREFIX_AREAS: &[(&str, Area)] = &[
     ("automation.", Area::Modules),
     ("referral.", Area::Marketing),
     ("torrents.", Area::Modules),
+    ("antishare.", Area::Modules),
 ];
 
 pub fn label(code: &str) -> Option<&'static ActionLabel> {
@@ -1947,6 +1978,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("send_at", "Время отправки"),
     ("server", "Сервер"),
     ("server_id", "Сервер №"),
+    ("score", "Балл"),
 ];
 
 const ACTION_FIELDS: &[(&str, &str, &str)] = &[
@@ -2268,6 +2300,7 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
         "packets",
         "Атака: не меньше пакетов в секунду",
     ),
+    ("antishare.dismissed", "days", "Не показывать, дней"),
 ];
 
 const NUMBERED: &[(&str, &str)] = &[

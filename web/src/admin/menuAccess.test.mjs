@@ -20,6 +20,13 @@ test('«Автоматизации» видны только с правом «�
   assert.equal(menuAllowed('automations', only(['modules'])), true);
 });
 
+test('«Анти-шаринг» виден только с правом «Модули»', () => {
+  const only = (list) => (permission) => list.includes(permission);
+  assert.equal(menuAllowed('antishare', support), false);
+  assert.equal(menuAllowed('antishare', only(['clients_read', 'clients_write'])), false);
+  assert.equal(menuAllowed('antishare', only(['modules'])), true);
+});
+
 test('маркетинг видит свои разделы, но не деньги', () => {
   assert.equal(menuAllowed('broadcast', marketer), true);
   assert.equal(menuAllowed('promo', marketer), true);

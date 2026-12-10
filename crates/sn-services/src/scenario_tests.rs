@@ -37,6 +37,7 @@ mod ai_support;
 mod alert_channels;
 mod alerts;
 mod antibot;
+mod antishare;
 mod api_keys;
 mod app_links;
 mod audit_clearing;

@@ -18,6 +18,7 @@ use sn_domain::ids::{AdminId, ClientId};
 use sn_domain::money::{Amount, Currency, Money};
 use sn_domain::settings::keys;
 use sn_modules::catalog::antibot::captcha;
+use sn_modules::catalog::antishare;
 use sn_modules::catalog::domains::{self as domain_checks, DomainNotice, NoticeKind};
 use sn_modules::catalog::reach::{self, ReachNotice};
 use sn_modules::catalog::server_finance::{self, FinanceNotice};
@@ -670,6 +671,13 @@ fn summary(kind: AlertKind, rest: usize) -> Alert {
                 format::plural_ru(n, "клиента", "клиентов", "клиентов")
             ),
             sn_modules::catalog::torrents::PAGE_PATH,
+        ),
+        AlertKind::Antishare => (
+            format!(
+                "Ещё {rest} {} на шаринг",
+                format::plural_ru(n, "подозрение", "подозрения", "подозрений")
+            ),
+            antishare::PAGE_PATH,
         ),
     };
     Alert {
@@ -1374,6 +1382,10 @@ impl<'a> AlertsOps<'a> {
             .services
             .modules()
             .is_enabled(sn_domain::module::ModuleId::AlertChannels);
+        let antishare = self
+            .services
+            .modules()
+            .is_enabled(sn_domain::module::ModuleId::Antishare);
         AlertKind::ALL
             .into_iter()
             .filter(|kind| limits || *kind != AlertKind::Traffic)
@@ -1387,6 +1399,7 @@ impl<'a> AlertsOps<'a> {
             .filter(|kind| reports || *kind != AlertKind::Reports)
             .filter(|kind| self.servers_on() || *kind != AlertKind::Servers)
             .filter(|kind| self.torrents_on() || *kind != AlertKind::Torrents)
+            .filter(|kind| antishare || *kind != AlertKind::Antishare)
             .collect()
     }
 
@@ -1912,6 +1925,7 @@ impl<'a> AlertsOps<'a> {
         out.extend(self.server_finance(&config).await?);
         out.extend(self.servers(&config).await?);
         out.extend(self.torrents(&config).await?);
+        out.extend(self.antishare(&config).await?);
         Ok(out)
     }
 
@@ -2124,6 +2138,44 @@ impl<'a> AlertsOps<'a> {
             out.push(summary(AlertKind::Automations, notices.len() - PER_KIND));
         }
         tx.commit().await?;
+        Ok(out)
+    }
+
+    async fn antishare(&self, config: &AlertsConfig) -> ServiceResult<Vec<Alert>> {
+        let modules = self.services.modules();
+        if !modules.is_enabled(sn_domain::module::ModuleId::Antishare) {
+            return Ok(Vec::new());
+        }
+        let settings = antishare::Settings::from_config(
+            &modules.config(sn_domain::module::ModuleId::Antishare),
+        );
+        let send = config.route(AlertKind::Antishare).on;
+        let mut tx = self.services.store().begin().await?;
+        let notices =
+            antishare::take_notices(&mut tx, send, settings.threshold, self.services.now()).await?;
+        let mut out = Vec::new();
+        for notice in notices.iter().take(PER_KIND) {
+            let mut lines = vec![
+                "<b>Похоже, подпиской пользуются посторонние</b>".to_string(),
+                format!(
+                    "Клиент: {}",
+                    escape(&client_label(&mut tx, notice.client_id).await)
+                ),
+            ];
+            if let Some(reason) = notice.reason.as_deref() {
+                lines.push(format!("Причина: {}", escape(&cut(reason, REASON_MAX))));
+            }
+            lines.push(format!("Балл: {} из 100", notice.score));
+            out.push(Alert {
+                kind: AlertKind::Antishare,
+                html: lines.join("\n"),
+                path: format!("{}/{}", antishare::PAGE_PATH, notice.subscription_id),
+            });
+        }
+        tx.commit().await?;
+        if notices.len() > PER_KIND {
+            out.push(summary(AlertKind::Antishare, notices.len() - PER_KIND));
+        }
         Ok(out)
     }
 
@@ -3133,7 +3185,8 @@ impl<'a> AlertsOps<'a> {
             | AlertKind::ServerPayments
             | AlertKind::Reports
             | AlertKind::Servers
-            | AlertKind::Torrents => {}
+            | AlertKind::Torrents
+            | AlertKind::Antishare => {}
         }
         Ok(items)
     }

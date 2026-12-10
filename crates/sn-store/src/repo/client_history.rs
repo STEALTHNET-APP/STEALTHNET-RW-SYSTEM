@@ -29,6 +29,7 @@ pub struct ClientHistoryItem {
     pub entry: ClientHistoryEntry,
 }
 
+const HIDDEN_AUDIT: &str = "antishare.%";
 const SOURCE_AUDIT: i32 = 1;
 const SOURCE_EVENT: i32 = 2;
 const SOURCE_PAYMENT: i32 = 3;
@@ -64,7 +65,7 @@ fn feed_sql(money: bool) -> String {
     };
     format!(
         "SELECT {SOURCE_AUDIT} AS src, a.id, a.created_at AS at FROM audit_log a \
-         WHERE a.id IN ( \
+         WHERE a.action NOT LIKE '{HIDDEN_AUDIT}' AND a.id IN ( \
              SELECT x.id FROM audit_log x WHERE (x.entity_kind, x.entity_id) IN ( \
                  SELECT '{client}', $1::bigint \
                  UNION ALL SELECT '{subscription}', id FROM subscriptions WHERE client_id = $1 \

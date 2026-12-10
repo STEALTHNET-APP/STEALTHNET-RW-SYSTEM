@@ -334,7 +334,9 @@ async fn адреса_клиентов_не_попадают_в_копию() {
            SELECT client_id, id, id, '00000000-0000-4000-8000-000000000001', 'NL-1', '192.0.2.1', true, now() \
            FROM subscriptions;\
          INSERT INTO torrent_measures (kind, client_id, subscription_id, reports, hours, created_at) \
-           SELECT 'restrict', client_id, id, 10, 24, now() FROM subscriptions;";
+           SELECT 'restrict', client_id, id, 10, 24, now() FROM subscriptions;\
+         INSERT INTO antishare_seen (subscription_id, ip, started_at, ended_at) \
+           SELECT id, '192.0.2.1', now(), now() FROM subscriptions;";
     exec(&env.store, fill).await;
     let made = env.ops().make_now(RunKind::Manual, None).await.unwrap();
     let names: Vec<&str> = made
@@ -347,9 +349,11 @@ async fn адреса_клиентов_не_попадают_в_копию() {
     assert!(!names.contains(&"client_ips"));
     assert!(!names.contains(&"ip_book"));
     assert!(!names.contains(&"torrent_reports"));
+    assert!(!names.contains(&"antishare_seen"));
+    assert!(names.contains(&"antishare_cases"));
     let result = env.ops().restore_now(&made.path, None).await.unwrap();
     assert_eq!(result["warnings"], serde_json::json!([]));
-    for table in ["client_ips", "ip_book", "torrent_reports"] {
+    for table in ["client_ips", "ip_book", "torrent_reports", "antishare_seen"] {
         let rows = scalar_i64(&env.store, &format!("SELECT count(*) FROM {table}")).await;
         assert_eq!(rows, 0, "{table}");
     }

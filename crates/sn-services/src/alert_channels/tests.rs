@@ -155,6 +155,8 @@ fn критичные_виды_и_группы() {
     assert_eq!(group_of(AlertKind::ServerPayments), "Инфраструктура");
     assert_eq!(group_of(AlertKind::SupportLate), "Клиенты");
     assert_eq!(group_of(AlertKind::Automations), "Клиенты");
+    assert_eq!(group_of(AlertKind::Antishare), "Клиенты");
+    assert!(!critical(AlertKind::Antishare));
     assert_eq!(group_of(AlertKind::Reports), "Отчёты");
     assert!(!critical(AlertKind::Reports));
     let kinds = ordered(AlertKind::ALL.to_vec());

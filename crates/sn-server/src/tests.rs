@@ -32,6 +32,7 @@ mod alert_channels;
 mod alerts;
 mod analytics;
 mod antilopay;
+mod antishare;
 mod api_keys;
 mod app_links;
 mod assets;

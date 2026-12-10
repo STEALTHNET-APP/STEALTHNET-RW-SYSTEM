@@ -591,6 +591,13 @@ async fn аудит_в_истории_клиента_по_разу_и_без_ч�
             audit_entity::ADMIN,
             other.0,
         ),
+        entry(
+            ActorKind::Admin,
+            Some(other.0),
+            "antishare.warned",
+            audit_entity::CLIENT,
+            alexey.0,
+        ),
     ] {
         conn.audit().record(&record).await.unwrap();
     }

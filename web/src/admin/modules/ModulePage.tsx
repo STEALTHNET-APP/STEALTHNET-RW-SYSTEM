@@ -202,6 +202,11 @@ export function ModulePage() {
           Открыть «Торренты» в «Клиентах»
         </Link>
       ) : null}
+      {view.info.id === 'antishare' && view.active ? (
+        <Link to="/admin/clients/antishare" className="md-back">
+          Открыть список подозрений в «Клиентах»
+        </Link>
+      ) : null}
       {view.info.id === 'automations' ? <AutomationsRelease version={saved} /> : null}
       {view.info.id === 'alert_channels' && view.active ? <AlertChannels /> : null}
       {section && view.active ? (

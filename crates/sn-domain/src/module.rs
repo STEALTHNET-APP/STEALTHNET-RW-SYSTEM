@@ -34,6 +34,7 @@ pub enum ModuleId {
     AppApi,
     Servers,
     Torrents,
+    Antishare,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -141,7 +142,7 @@ const fn or_with(mut module: ModuleInfo, also: Permission) -> ModuleInfo {
     module
 }
 
-pub static CATALOG: [ModuleInfo; 27] = [
+pub static CATALOG: [ModuleInfo; 28] = [
     with_menu(
         info(
             ModuleId::Promo,
@@ -412,10 +413,18 @@ pub static CATALOG: [ModuleInfo; 27] = [
         "Клиенты",
         false,
     ),
+    info(
+        ModuleId::Antishare,
+        ModuleGroup::Protection,
+        "Анти-шаринг",
+        "Находит подписки, которыми пользуются посторонние: слишком много сетей сразу, разные страны, одно устройство у нескольких клиентов. Сам клиентов не трогает. Собирает IP-адреса клиентов, упомяните это в политике конфиденциальности",
+        "Клиенты",
+        false,
+    ),
 ];
 
 impl ModuleId {
-    pub const ALL: [ModuleId; 27] = [
+    pub const ALL: [ModuleId; 28] = [
         ModuleId::Promo,
         ModuleId::Gifts,
         ModuleId::Options,
@@ -443,6 +452,7 @@ impl ModuleId {
         ModuleId::AppApi,
         ModuleId::Servers,
         ModuleId::Torrents,
+        ModuleId::Antishare,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -474,6 +484,7 @@ impl ModuleId {
             ModuleId::AppApi => "app_api",
             ModuleId::Servers => "servers",
             ModuleId::Torrents => "torrents",
+            ModuleId::Antishare => "antishare",
         }
     }
 

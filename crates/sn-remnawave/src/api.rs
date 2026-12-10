@@ -257,6 +257,10 @@ pub trait RemnawaveApi: Send + Sync {
         Err(RemnaError::Unsupported("connections.by_node_result"))
     }
 
+    async fn all_devices(&self, _query: DevicesQuery) -> RemnaResult<HwidDevices> {
+        Err(RemnaError::Unsupported("hwid.devices"))
+    }
+
     async fn nodes_usage(&self, _query: &NodesUsageQuery) -> RemnaResult<NodesUsage> {
         Err(RemnaError::Unsupported("bandwidth_stats.nodes"))
     }

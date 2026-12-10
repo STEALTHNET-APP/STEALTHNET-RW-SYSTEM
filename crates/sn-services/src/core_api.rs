@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use sn_domain::alerts::AlertKind;
 use sn_domain::events::DomainEvent;
-use sn_domain::ids::{ClientId, OrderId, SubscriptionId};
+use sn_domain::ids::{AdminId, ClientId, OrderId, SubscriptionId};
 use sn_domain::jobs::JobPayload;
 use sn_domain::ledger::NewLedgerEntry;
 use sn_domain::module::ModuleId;
@@ -14,10 +14,10 @@ use sn_domain::settings::CoreSettings;
 use sn_modules::context::RateLimit;
 use sn_modules::{
     AddressesUnblocked, AlertSwitch, BalanceChange, BotSender, CoreApi, GrantPreview, GrantRefusal,
-    GrantedOrder, HostingPayment, IpBookState, IpNetwork, Lifted, MailSender, MethodTitle,
+    GrantedOrder, HostingPayment, IpBookState, IpNetwork, Lifted, LiveIps, MailSender, MethodTitle,
     ModuleConfig, ModuleError, NodeDaily, NodeOnline, NodeTraffic, Notification, PaymentTitle,
-    PluginNodeState, ReachNode, Restricted, SubscriptionGrant, SuspendCause, Suspended,
-    TorrentSighting, TrafficReading, TrafficRestriction,
+    PluginNodeState, ReachNode, RemnaDevices, Restricted, SubscriptionGrant, SuspendCause,
+    Suspended, TorrentSighting, TrafficReading, TrafficRestriction,
 };
 use sn_payments::ProviderConfig;
 use sn_store::{Db, StoreError, Tx};
@@ -562,6 +562,56 @@ impl CoreApi for Services {
 
     fn agent_dir(&self) -> Option<std::path::PathBuf> {
         Services::agent_dir(self)
+    }
+
+    async fn live_ips(&self) -> Result<LiveIps, ModuleError> {
+        Services::live_ips(self).read().await.map_err(remna_error)
+    }
+
+    async fn own_addresses(&self) -> Result<Vec<std::net::IpAddr>, ModuleError> {
+        Services::live_ips(self)
+            .own_addresses()
+            .await
+            .map_err(remna_error)
+    }
+
+    async fn remna_devices(&self, from: u32) -> Result<RemnaDevices, ModuleError> {
+        Services::live_ips(self)
+            .devices(from)
+            .await
+            .map_err(remna_error)
+    }
+
+    async fn message_client(
+        &self,
+        client_id: ClientId,
+        text: &str,
+        admin: AdminId,
+    ) -> Result<(), ModuleError> {
+        self.clients()
+            .send_message(client_id, text, crate::Actor::Admin(admin))
+            .await
+            .map_err(addon_error)
+    }
+
+    async fn drop_connections(
+        &self,
+        subscription_id: SubscriptionId,
+        admin: AdminId,
+    ) -> Result<(), ModuleError> {
+        self.subscriptions()
+            .drop_connections(subscription_id, crate::Actor::Admin(admin))
+            .await
+            .map_err(addon_error)
+    }
+}
+
+fn remna_error(err: ServiceError) -> ModuleError {
+    match err {
+        ServiceError::Remna(sn_remnawave::RemnaError::Decode(_)) => {
+            ModuleError::Core("не удалось разобрать ответ Remnawave".into())
+        }
+        other => traffic_error(other),
     }
 }
 

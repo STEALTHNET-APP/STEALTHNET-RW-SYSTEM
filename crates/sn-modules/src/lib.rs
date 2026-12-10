@@ -11,10 +11,10 @@ pub mod sender;
 pub use context::{
     AddressesUnblocked, AlertSwitch, BalanceChange, BillingNode, CoreApi, DomainOrigin,
     DomainSighting, DomainSightings, GrantCurrent, GrantPreview, GrantRefusal, GrantSpec,
-    GrantTarget, GrantedOrder, HostingPayment, Lifted, MethodTitle, ModuleContext, NodeDaily,
-    NodeOnline, NodeTraffic, Notification, PaymentTitle, PluginNodeState, PluginTrouble, ReachNode,
-    ReachTarget, Restricted, SubscriptionGrant, SuspendCause, Suspended, TorrentSighting,
-    TrafficReading, TrafficRestriction,
+    GrantTarget, GrantedOrder, HostingPayment, Lifted, LiveIp, LiveIps, MethodTitle, ModuleContext,
+    NodeDaily, NodeOnline, NodeTraffic, Notification, PaymentTitle, PluginNodeState, PluginTrouble,
+    ReachNode, ReachTarget, RemnaDevice, RemnaDevices, Restricted, SubscriptionGrant, SuspendCause,
+    Suspended, TorrentSighting, TrafficReading, TrafficRestriction,
 };
 pub use error::ModuleError;
 pub use ip_networks::{IpBookState, IpNetwork, NetworkKind};
