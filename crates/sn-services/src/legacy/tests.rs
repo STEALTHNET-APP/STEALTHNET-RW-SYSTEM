@@ -814,6 +814,73 @@ pub(super) async fn owner(services: &Services) -> AdminId {
 }
 
 #[tokio::test]
+async fn отметки_из_переноса_остаются_когда_пробного_бота_меняют_на_настоящего() {
+    const TRIAL: &str = "123456:TEST-trial-token-abcdefghijk";
+    const REAL: &str = "777001:TEST-real-token-abcdefghijkl";
+    let Some(env) = env().await else { return };
+    env.remna.set_squads(vec![squad(S1, "NL"), squad(S2, "DE")]);
+    let s = &env.services;
+    let admin = owner(s).await;
+    let connect = async |token: &str| {
+        s.settings_ops()
+            .update_bot(
+                &crate::settings::BotUpdate {
+                    token: Some(token.into()),
+                    ..Default::default()
+                },
+                admin,
+            )
+            .await
+            .unwrap();
+    };
+    let by_telegram = async |id: i64| {
+        let client = scalar(
+            s,
+            &format!(
+                "SELECT client_id FROM client_identities WHERE kind = 'telegram' AND value = '{id}'"
+            ),
+        )
+        .await;
+        sn_domain::ids::ClientId(client)
+    };
+    let marked = async |client: sn_domain::ids::ClientId| {
+        let found = scalar(
+            s,
+            &format!(
+                "SELECT count(*) FROM clients WHERE id = {} AND bot_unreachable",
+                client.0
+            ),
+        )
+        .await;
+        found == 1
+    };
+    connect(TRIAL).await;
+    s.set_remna(Some(env.remna.clone()));
+    import(&env, &bedolaga_dump(), Some(admin)).await;
+    let (open, stopped) = (by_telegram(2001).await, by_telegram(2002).await);
+    assert!(!marked(open).await);
+    assert!(marked(stopped).await);
+
+    for client in [open, stopped] {
+        s.multi_bots()
+            .unreachable(client, Some(123_456))
+            .await
+            .unwrap();
+        assert!(marked(client).await);
+    }
+    s.reload().await.unwrap();
+    assert!(marked(open).await);
+
+    connect(REAL).await;
+    assert!(!marked(open).await);
+    assert!(marked(stopped).await);
+
+    connect(TRIAL).await;
+    s.reload().await.unwrap();
+    assert!(marked(stopped).await);
+}
+
+#[tokio::test]
 async fn перенос_не_сливает_клиента_с_аккаунтом_где_его_почта_привязана_без_кода() {
     let Some(env) = env().await else { return };
     seed_stealthnet_remna(&env.remna);

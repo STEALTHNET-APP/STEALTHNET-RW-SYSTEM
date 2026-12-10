@@ -43,6 +43,7 @@ mod app_links;
 mod audit_clearing;
 mod auto_close;
 mod blocks;
+mod bot_change;
 mod bot_connect;
 mod client_access;
 mod client_rebind;

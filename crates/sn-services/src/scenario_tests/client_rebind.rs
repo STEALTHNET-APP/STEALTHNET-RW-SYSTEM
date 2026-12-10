@@ -272,7 +272,7 @@ async fn telegram_переносится_с_непустого_аккаунта_
     .await;
     used(
         services,
-        "UPDATE clients SET bot_unreachable = true WHERE id = $1",
+        "UPDATE clients SET bot_unreachable = true, bot_unreachable_by = 777001 WHERE id = $1",
         other,
     )
     .await;
@@ -364,8 +364,17 @@ async fn telegram_переносится_с_непустого_аккаунта_
     assert_eq!(
         scalar(
             services,
-            "SELECT count(*) FROM clients WHERE id = $1 AND bot_unreachable",
+            "SELECT count(*) FROM clients WHERE id = $1 AND bot_unreachable AND bot_unreachable_by = 777001",
             client.0
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        scalar(
+            services,
+            "SELECT count(*) FROM clients WHERE id = $1 AND NOT bot_unreachable AND bot_unreachable_by IS NULL",
+            other.0
         )
         .await,
         1

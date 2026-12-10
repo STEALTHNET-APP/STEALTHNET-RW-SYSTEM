@@ -148,7 +148,7 @@ async fn telegram_привязывается_к_аккаунту_кабинет�
     {
         let mut conn = services.store().conn().await.unwrap();
         conn.clients()
-            .set_bot_unreachable(client, true)
+            .mark_bot_unreachable(client, None)
             .await
             .unwrap();
     }

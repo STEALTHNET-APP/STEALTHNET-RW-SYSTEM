@@ -722,7 +722,7 @@ impl<'a> TelegramLinks<'a> {
             {
                 return Err(taken());
             }
-            tx.clients().set_bot_unreachable(client_id, false).await?;
+            tx.clients().clear_bot_unreachable(client_id).await?;
             notify_linked(&mut tx, client_id, profile).await?;
             let mut entry = Actor::Client(client_id).audit(
                 LINKED_AUDIT,

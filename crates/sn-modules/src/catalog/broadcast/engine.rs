@@ -268,8 +268,14 @@ impl Prepared {
     }
 }
 
+struct Reply {
+    delivery: Delivery,
+    bot: Option<i64>,
+    cached: bool,
+}
+
 enum Answer {
-    Bot(Delivery),
+    Bot(Reply),
     Mail(MailDelivery),
     Skip(&'static str),
     Hold,
@@ -278,7 +284,6 @@ enum Answer {
 struct Flight {
     recipient: Claimed,
     answer: Answer,
-    cached: bool,
 }
 
 struct State {
@@ -677,11 +682,7 @@ impl Engine {
                     match personal(&ctx, lane, broadcast_id, &recipient, locale).await {
                         Ok(words) => Some(words),
                         Err(answer) => {
-                            return Flight {
-                                cached: false,
-                                recipient,
-                                answer,
-                            };
+                            return Flight { recipient, answer };
                         }
                     }
                 }
@@ -699,6 +700,7 @@ impl Engine {
                         Some(words) => Arc::from(words.html(&text)),
                         None => text,
                     };
+                    let bot = sender.bot_id();
                     let delivery = match recipient.chat_id {
                         Some(chat_id) => {
                             sender
@@ -723,9 +725,12 @@ impl Engine {
                         },
                     };
                     Flight {
-                        cached: matches!(source, Source::Cached(..)),
                         recipient,
-                        answer: Answer::Bot(delivery),
+                        answer: Answer::Bot(Reply {
+                            delivery,
+                            bot,
+                            cached: matches!(source, Source::Cached(..)),
+                        }),
                     }
                 }
                 Some(Job::Mail {
@@ -757,13 +762,11 @@ impl Engine {
                         None => MailDelivery::Rejected("У получателя нет адреса почты".into()),
                     };
                     Flight {
-                        cached: false,
                         recipient,
                         answer: Answer::Mail(delivery),
                     }
                 }
                 None => Flight {
-                    cached: false,
                     recipient,
                     answer: Answer::Mail(MailDelivery::Off("отправитель не совпал".into())),
                 },
@@ -786,16 +789,9 @@ impl Engine {
             }
         };
         match flight.answer {
-            Answer::Bot(delivery) => {
-                self.settle_bot(
-                    id,
-                    flight.recipient,
-                    delivery,
-                    flight.cached,
-                    prepared,
-                    pace,
-                )
-                .await
+            Answer::Bot(reply) => {
+                self.settle_bot(id, flight.recipient, reply, prepared, pace)
+                    .await
             }
             Answer::Mail(delivery) => {
                 self.settle_mail(id, flight.recipient, delivery, prepared, pace)
@@ -856,13 +852,17 @@ impl Engine {
         &self,
         id: i64,
         recipient: Claimed,
-        delivery: Delivery,
-        cached: bool,
+        reply: Reply,
         prepared: &mut Prepared,
         pace: &mut Pace,
     ) -> Result<(), ModuleError> {
         let lane = Lane::Bot;
         let client = recipient.client_id;
+        let Reply {
+            delivery,
+            bot,
+            cached,
+        } = reply;
         let mut conn = self.ctx.store.conn().await?;
         match delivery {
             Delivery::Sent { file_id } => {
@@ -881,6 +881,9 @@ impl Engine {
                 }
             }
             Delivery::Blocked(reason) => {
+                if self.sender.bot_id() == bot {
+                    conn.clients().mark_bot_unreachable(client, bot).await?;
+                }
                 store::record(&mut conn, id, lane, client, &Outcome::Blocked(&reason)).await?;
             }
             Delivery::Wait(pause) => {
@@ -1075,7 +1078,11 @@ async fn personal(
             );
             let error = "Не удалось выдать промокод".to_string();
             Err(match lane {
-                Lane::Bot => Answer::Bot(Delivery::Failed { error, retry: true }),
+                Lane::Bot => Answer::Bot(Reply {
+                    delivery: Delivery::Failed { error, retry: true },
+                    bot: None,
+                    cached: false,
+                }),
                 Lane::Email => Answer::Mail(MailDelivery::Failed { error, retry: true }),
             })
         }

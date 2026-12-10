@@ -10,6 +10,8 @@ use sn_domain::subscription::Subscription;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+const NO_PRIMARY_BOT: i64 = 0;
+
 #[derive(sqlx::FromRow)]
 struct TotpRow {
     totp_nonce: Option<Vec<u8>>,
@@ -400,17 +402,60 @@ impl<'c> ClientsRepo<'c> {
         Ok(())
     }
 
-    pub async fn set_bot_unreachable(
+    pub async fn mark_bot_unreachable(
         &mut self,
         id: ClientId,
-        unreachable: bool,
+        bot: Option<i64>,
     ) -> StoreResult<()> {
-        sqlx::query("UPDATE clients SET bot_unreachable = $2 WHERE id = $1")
-            .bind(id.0)
-            .bind(unreachable)
-            .execute(&mut *self.conn)
-            .await?;
+        sqlx::query(
+            "UPDATE clients SET bot_unreachable = true, bot_unreachable_by = $2 \
+             WHERE id = $1 AND (NOT bot_unreachable OR bot_unreachable_by <> $2)",
+        )
+        .bind(id.0)
+        .bind(bot.unwrap_or(NO_PRIMARY_BOT))
+        .execute(&mut *self.conn)
+        .await?;
         Ok(())
+    }
+
+    pub async fn clear_bot_unreachable(&mut self, id: ClientId) -> StoreResult<()> {
+        sqlx::query(
+            "UPDATE clients SET bot_unreachable = false, bot_unreachable_by = NULL WHERE id = $1",
+        )
+        .bind(id.0)
+        .execute(&mut *self.conn)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn copy_bot_unreachable(&mut self, id: ClientId, from: ClientId) -> StoreResult<()> {
+        sqlx::query(
+            "UPDATE clients c SET bot_unreachable = f.bot_unreachable, \
+             bot_unreachable_by = f.bot_unreachable_by FROM clients f WHERE c.id = $1 AND f.id = $2",
+        )
+        .bind(id.0)
+        .bind(from.0)
+        .execute(&mut *self.conn)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn drop_foreign_bot_marks(
+        &mut self,
+        primary: Option<i64>,
+        extra: &[i64],
+    ) -> StoreResult<u64> {
+        Ok(sqlx::query(
+            "UPDATE clients c SET bot_unreachable = false, bot_unreachable_by = NULL \
+             WHERE c.bot_unreachable_by IS NOT NULL AND (c.bot_unreachable_by <> $1 \
+               OR EXISTS (SELECT 1 FROM client_bots b WHERE b.client_id = c.id \
+                          AND b.bot_id = ANY($2) AND NOT b.unreachable))",
+        )
+        .bind(primary)
+        .bind(extra)
+        .execute(&mut *self.conn)
+        .await?
+        .rows_affected())
     }
 
     pub async fn list(&mut self, page: PageRequest) -> StoreResult<Page<Client>> {

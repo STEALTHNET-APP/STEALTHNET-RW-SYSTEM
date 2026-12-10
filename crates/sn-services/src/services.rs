@@ -681,6 +681,7 @@ impl Services {
         if token_changed || delivery_changed || proxy_changed {
             self.inner.bot.wake();
         }
+        self.multi_bots().drop_foreign_marks().await;
         Ok(())
     }
 

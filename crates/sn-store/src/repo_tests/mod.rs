@@ -1,4 +1,5 @@
 mod app_devices;
+mod bot_marks;
 mod channel;
 mod client_filters;
 mod client_ips;

@@ -681,7 +681,7 @@ async fn enter(turn: &mut Turn<'_>, start_param: Option<&str>) -> Result<Gate, B
     }
     let mut conn = services.store().conn().await?;
     if client.bot_unreachable {
-        conn.clients().set_bot_unreachable(client.id, false).await?;
+        conn.clients().clear_bot_unreachable(client.id).await?;
     }
     if let Err(err) = conn
         .client_photos()

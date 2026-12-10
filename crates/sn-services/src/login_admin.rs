@@ -359,9 +359,10 @@ impl<'a> ClientOps<'a> {
             .find(|i| i.kind == IdentityKind::Telegram);
         let account = telegram_title(identity.as_ref(), &value);
         let username = identity.as_ref().and_then(|i| meta_text(i, "username"));
-        tx.clients()
-            .set_bot_unreachable(id, source.as_ref().is_some_and(|o| o.bot_unreachable))
-            .await?;
+        match &source {
+            Some(owner) => tx.clients().copy_bot_unreachable(id, owner.id).await?,
+            None => tx.clients().clear_bot_unreachable(id).await?,
+        }
         hand_over_bots(&mut tx, id, source.as_ref().map(|o| o.id)).await?;
         let mut chats = vec![telegram];
         chats.extend(previous.as_deref().and_then(|p| p.parse::<i64>().ok()));
@@ -380,7 +381,7 @@ impl<'a> ClientOps<'a> {
                 close_empty(&mut tx, owner.id, id, actor).await?;
                 closed = Some(owner.id);
             } else {
-                tx.clients().set_bot_unreachable(owner.id, false).await?;
+                tx.clients().clear_bot_unreachable(owner.id).await?;
                 tx.audit()
                     .record(&actor.audit(
                         TELEGRAM_MOVED_AUDIT,
@@ -485,7 +486,7 @@ impl<'a> ClientOps<'a> {
             .bind(id.0)
             .execute(tx.conn())
             .await?;
-        tx.clients().set_bot_unreachable(id, false).await?;
+        tx.clients().clear_bot_unreachable(id).await?;
         hand_over_bots(&mut tx, id, None).await?;
         forget_chats(&mut tx, &seen.into_iter().collect::<Vec<_>>()).await?;
         forget_photos(&mut tx, &[id]).await?;

@@ -176,6 +176,74 @@ async fn рассылка_уходит_через_bot_api_и_отмечает_з
 }
 
 #[tokio::test]
+async fn после_смены_бота_рассылка_доходит_до_тех_кого_не_нашёл_прежний() {
+    const REAL: &str = "777001:REAL-secret-token-abcdefgh";
+    let Some((db, services, server, _ctx)) = setup().await else {
+        return;
+    };
+    Mock::given(method("POST"))
+        .and(path_regex(r"^/bot123456:[^/]+/sendMessage$"))
+        .respond_with(fail(400, "Bad Request: chat not found", None))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let imported = person(&services, 811).await;
+    sqlx::query("UPDATE clients SET bot_unreachable = true WHERE id = $1")
+        .bind(imported.0)
+        .execute(db.store.pool())
+        .await
+        .unwrap();
+    for id in [812, 813] {
+        person(&services, id).await;
+    }
+    let draft = Draft {
+        channel: Channel::Bot,
+        subject: None,
+        text: "Подписка скоро закончится".into(),
+        image_id: None,
+        buttons: Vec::new(),
+        audience: Audience::All,
+    };
+    let trial = send_all(&services, &server, &draft).await;
+    assert_eq!((trial.progress.sent, trial.progress.blocked), (0, 2));
+    let reach = broadcast::reach(&services.module_context(), Audience::All)
+        .await
+        .unwrap();
+    assert_eq!((reach.recipients, reach.stopped), (0, 3));
+
+    let admin = services
+        .auth()
+        .upsert_owner("owner@example.com", "пароль-владельца-бота")
+        .await
+        .unwrap()
+        .0;
+    services
+        .settings_ops()
+        .update_bot(
+            &sn_services::settings::BotUpdate {
+                token: Some(REAL.into()),
+                ..Default::default()
+            },
+            admin,
+        )
+        .await
+        .unwrap();
+    let real = send_all(&services, &server, &draft).await;
+    assert_eq!((real.progress.sent, real.progress.blocked), (2, 0));
+    let mut chats: Vec<i64> = requests(&server, "sendMessage")
+        .await
+        .iter()
+        .filter(|r| r.url.path().starts_with("/bot777001:"))
+        .filter_map(|r| serde_json::from_slice::<serde_json::Value>(&r.body).ok())
+        .filter_map(|b| b["chat_id"].as_i64())
+        .collect();
+    chats.sort_unstable();
+    assert_eq!(chats, [812, 813]);
+    assert!(client_of(&services, 811).await.unwrap().bot_unreachable);
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn ответ_429_выдерживает_паузу_и_не_дублирует() {
     let Some((db, services, server, _ctx)) = setup().await else {
         return;

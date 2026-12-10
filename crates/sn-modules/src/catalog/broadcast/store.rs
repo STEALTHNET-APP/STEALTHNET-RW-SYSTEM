@@ -1503,12 +1503,6 @@ pub async fn record(
             .await?
         }
         Outcome::Blocked(error) => {
-            if lane == Lane::Bot {
-                sqlx::query("UPDATE clients SET bot_unreachable = true WHERE id = $1")
-                    .bind(client_id.0)
-                    .execute(db.conn())
-                    .await?;
-            }
             sqlx::query(
                 "UPDATE broadcast_recipients SET state = 'blocked', done_at = now(), error = $4 \
                  WHERE broadcast_id = $1 AND client_id = $2 AND channel = $3 AND state = 'sending'",

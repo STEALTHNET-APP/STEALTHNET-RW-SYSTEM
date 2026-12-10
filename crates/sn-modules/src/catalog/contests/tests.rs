@@ -532,7 +532,7 @@ async fn напоминания_уходят_скрытыми_пачками_р�
     {
         let mut conn = db.store.conn().await.unwrap();
         conn.clients()
-            .set_bot_unreachable(stopped, true)
+            .mark_bot_unreachable(stopped, None)
             .await
             .unwrap();
     }

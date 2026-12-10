@@ -30,7 +30,8 @@ pub(super) struct Sent {
 }
 
 pub(super) struct FakeSender {
-    bot: Option<i64>,
+    bot: Mutex<Option<i64>>,
+    next_bot: Mutex<Option<i64>>,
     delay: Duration,
     log: Mutex<Vec<Sent>>,
     script: Mutex<HashMap<i64, VecDeque<Delivery>>>,
@@ -43,7 +44,8 @@ impl FakeSender {
 
     fn slow(delay: Duration) -> Arc<Self> {
         Arc::new(FakeSender {
-            bot: Some(77),
+            bot: Mutex::new(Some(77)),
+            next_bot: Mutex::new(None),
             delay,
             log: Mutex::new(Vec::new()),
             script: Mutex::new(HashMap::new()),
@@ -57,6 +59,10 @@ impl FakeSender {
             .entry(chat)
             .or_default()
             .extend(deliveries);
+    }
+
+    fn change_bot_in_flight(&self, next: i64) {
+        *self.next_bot.lock().unwrap() = Some(next);
     }
 
     pub(super) fn sent(&self) -> Vec<Sent> {
@@ -73,11 +79,14 @@ impl FakeSender {
 #[async_trait]
 impl BotSender for FakeSender {
     fn bot_id(&self) -> Option<i64> {
-        self.bot
+        *self.bot.lock().unwrap()
     }
 
     async fn send(&self, chat_id: i64, message: &Outgoing<'_>) -> Delivery {
         let at = Instant::now();
+        if let Some(next) = self.next_bot.lock().unwrap().take() {
+            *self.bot.lock().unwrap() = Some(next);
+        }
         if !self.delay.is_zero() {
             tokio::time::sleep(self.delay).await;
         }
@@ -1028,12 +1037,57 @@ async fn рассылка_уходит_всем_и_отмечает_остано
     assert_eq!(first.buttons[0].section, Some(BotSection::Buy));
     assert_eq!(first.buttons[1].url.as_deref(), Some("https://t.me/news"));
     assert_eq!(first.buttons[1].section, None);
-    let mut conn = store.conn().await.unwrap();
-    assert!(conn.clients().get(people[2]).await.unwrap().bot_unreachable);
-    assert!(!conn.clients().get(people[0]).await.unwrap().bot_unreachable);
-    drop(conn);
+    assert_eq!(mark(store, people[2]).await, (true, Some(77)));
+    assert_eq!(mark(store, people[0]).await, (false, None));
     let again = reach(&ctx, Audience::All).await.unwrap();
     assert_eq!((again.recipients, again.stopped), (5, 1));
+    db.cleanup().await;
+}
+
+async fn mark(store: &Store, client: ClientId) -> (bool, Option<i64>) {
+    let mut conn = store.conn().await.unwrap();
+    sqlx::query_as("SELECT bot_unreachable, bot_unreachable_by FROM clients WHERE id = $1")
+        .bind(client.0)
+        .fetch_one(conn.conn())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn отказ_бота_которого_сменили_во_время_отправки_клиента_не_закрывает() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let store = &db.store;
+    let sender = FakeSender::new();
+    let ctx = context(store, Some(sender.clone()));
+    let client = tg_client(store, 2101).await;
+    let missing = || vec![Delivery::Blocked("Чат с клиентом не найден".into())];
+    let message = draft("Новости", Audience::All);
+
+    sender.answer(2101, missing());
+    sender.change_bot_in_flight(78);
+    let created = create(&ctx, &message, None).await.unwrap();
+    start(&ctx, created.id, None, None).await.unwrap();
+    let engine = spawn_engine(&ctx, &sender, fast());
+    let done = wait_status(store, created.id, Status::Done).await;
+    engine.stop().await;
+    assert_eq!(done.progress.blocked, 1);
+    assert_eq!(mark(store, client).await, (false, None));
+
+    sender.answer(2101, missing());
+    sender.change_bot_in_flight(79);
+    let report = send_test(&ctx, &message, TestTarget::Client(client), None)
+        .await
+        .unwrap();
+    assert_eq!(report.result, TestResult::Blocked);
+    assert_eq!(mark(store, client).await, (false, None));
+
+    sender.answer(2101, missing());
+    send_test(&ctx, &message, TestTarget::Client(client), None)
+        .await
+        .unwrap();
+    assert_eq!(mark(store, client).await, (true, Some(79)));
     db.cleanup().await;
 }
 
@@ -1485,9 +1539,7 @@ async fn проверка_уходит_выбранному_клиенту() {
         .await
         .unwrap();
     assert_eq!(blocked.result, TestResult::Blocked);
-    let mut conn = store.conn().await.unwrap();
-    assert!(conn.clients().get(client).await.unwrap().bot_unreachable);
-    drop(conn);
+    assert_eq!(mark(store, client).await, (true, Some(77)));
     let offline = context(store, None);
     assert_eq!(
         code(

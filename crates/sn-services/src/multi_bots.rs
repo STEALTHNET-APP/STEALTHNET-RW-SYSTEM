@@ -336,7 +336,31 @@ impl<'a> MultiBotsOps<'a> {
     async fn changed(&self) -> ServiceResult<()> {
         self.refresh().await?;
         self.services.extra_bots_changed().notify_waiters();
+        self.drop_foreign_marks().await;
         Ok(())
+    }
+
+    pub async fn drop_foreign_marks(&self) {
+        let primary = self.services.primary_bot_id();
+        let extra = self.enabled_ids();
+        if primary.is_none() && extra.is_empty() {
+            return;
+        }
+        let dropped = async {
+            let mut conn = self.services.store().conn().await?;
+            conn.clients().drop_foreign_bot_marks(primary, &extra).await
+        };
+        match dropped.await {
+            Ok(0) => {}
+            Ok(clients) => tracing::info!(
+                clients,
+                bot = primary,
+                "сняты отметки «клиент закрыл бота»: они не от подключённых ботов"
+            ),
+            Err(err) => {
+                tracing::warn!(error = %err, "отметки «клиент закрыл бота» от прежнего бота не сняты");
+            }
+        }
     }
 
     pub async fn refresh(&self) -> ServiceResult<()> {
@@ -516,19 +540,24 @@ impl<'a> MultiBotsOps<'a> {
 
     pub async fn unreachable(&self, client: ClientId, bot_id: Option<i64>) -> ServiceResult<bool> {
         let primary = self.services.primary_bot_id();
-        let single = !self.services.multi_bot_active() && (bot_id.is_none() || bot_id == primary);
-        let mut tx = self.services.store().begin().await?;
-        if single {
-            tx.clients().set_bot_unreachable(client, true).await?;
-            tx.commit().await?;
+        let extra = self.enabled_ids();
+        if extra.is_empty() {
+            if bot_id.is_some() && bot_id != primary {
+                return Ok(primary.is_some());
+            }
+            let mut conn = self.services.store().conn().await?;
+            conn.clients().mark_bot_unreachable(client, primary).await?;
             return Ok(false);
         }
+        let mut tx = self.services.store().begin().await?;
         if let Some(bot_id) = bot_id {
             tx.multi_bots().mark(client, bot_id, true).await?;
         }
         let rows = tx.multi_bots().of_client(client).await?;
-        let open = reachable(&rows, primary, &self.enabled_ids());
-        tx.clients().set_bot_unreachable(client, !open).await?;
+        let open = reachable(&rows, primary, &extra);
+        if !open {
+            tx.clients().mark_bot_unreachable(client, primary).await?;
+        }
         tx.commit().await?;
         Ok(open)
     }

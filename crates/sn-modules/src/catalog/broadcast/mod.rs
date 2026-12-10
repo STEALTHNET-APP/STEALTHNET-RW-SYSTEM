@@ -1232,7 +1232,9 @@ async fn test_bot(
             message: "Сообщение отправлено".into(),
         }),
         Delivery::Blocked(_) => {
-            conn.clients().set_bot_unreachable(client_id, true).await?;
+            if sender.bot_id() == bot {
+                conn.clients().mark_bot_unreachable(client_id, bot).await?;
+            }
             Ok(TestReport {
                 result: TestResult::Blocked,
                 message: "Клиент остановил бота: сообщение не дошло".into(),
