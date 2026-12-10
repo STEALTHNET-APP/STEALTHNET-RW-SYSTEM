@@ -335,12 +335,12 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
         })
         .collect();
     let columns = vec![
-        Column::new("Выручка", Unit::Money),
+        Column::new("Выручка", Unit::Money).list("revenue"),
         Column::new("Доля выручки", Unit::Percent),
         Column::new("Оплачено", Unit::Count),
-        Column::new("Счетов", Unit::Count),
+        Column::new("Счетов", Unit::Count).list("invoices"),
         Column::new("Доля оплаченных", Unit::Percent),
-        Column::new("Брошено", Unit::Count),
+        Column::new("Брошено", Unit::Count).list("abandoned"),
         Column::new("Ошибки", Unit::Count),
         Column::new("До оплаты", Unit::Seconds),
         Column::new("Возвраты", Unit::Money),

@@ -186,6 +186,48 @@ async fn год_показывается_по_дням_целиком() {
 }
 
 #[tokio::test]
+async fn списки_за_числами_платёжек_совпадают_с_числами() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    busy(&db.store).await;
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Rub);
+    let r = ctx_report(&db.store, "payments", month(3, Compare::None)).await;
+    let Detail::Table { columns, rows, .. } = &metric(&r, "invoices").detail else {
+        panic!("нет таблицы");
+    };
+    let mut seen = 0;
+    for row in rows {
+        let link = row.list.as_ref().unwrap();
+        for (i, column) in columns.iter().enumerate() {
+            let (Some(set), Some(value)) = (column.list, row.cells[i]) else {
+                continue;
+            };
+            if value <= 0.0 {
+                continue;
+            }
+            let q = ListQuery {
+                set: set.into(),
+                slice: link.slice.clone(),
+                from: link.from,
+                to: link.to,
+                ..ListQuery::default()
+            };
+            let found = page(&ctx, &owner(), &q, now()).await.unwrap();
+            if column.title == "Выручка" {
+                let sum: i64 = found.items.iter().filter_map(|x| x.amount).sum();
+                assert_eq!(sum as f64, value, "{} {}", row.label, column.title);
+            } else {
+                assert_eq!(found.total as f64, value, "{} {}", row.label, column.title);
+            }
+            seen += 1;
+        }
+    }
+    assert!(seen > 4, "{seen}");
+}
+
+#[tokio::test]
 async fn список_за_числом_дня_совпадает_с_числом() {
     let Some(db) = test_store().await else {
         return;
