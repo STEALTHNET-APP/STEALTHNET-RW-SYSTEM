@@ -186,6 +186,9 @@ pub async fn set_marks(
     nodes: &[(Uuid, String)],
     now: DateTime<Utc>,
 ) -> StoreResult<()> {
+    if nodes.is_empty() {
+        return Ok(());
+    }
     let uuids: Vec<Uuid> = nodes.iter().map(|(uuid, _)| *uuid).collect();
     let epochs: Vec<&str> = nodes.iter().map(|(_, epoch)| epoch.as_str()).collect();
     sqlx::query(

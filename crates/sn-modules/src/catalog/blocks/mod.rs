@@ -258,6 +258,13 @@ pub async fn sync(
             Ok(NodesReply::NoNodes | NodesReply::Unsupported) => report.failed += members.len(),
             Err(err) => {
                 report.failed += members.len();
+                let unsure: Vec<(Uuid, String)> = members
+                    .into_iter()
+                    .filter(|(uuid, _)| !marks.contains_key(uuid))
+                    .collect();
+                let mut conn = ctx.store.conn().await?;
+                store::set_marks(&mut conn, &unsure, now - Duration::minutes(RESEND_MINUTES))
+                    .await?;
                 broken = Some(err);
             }
         }

@@ -396,7 +396,11 @@ async fn сбой_remnawave_не_теряет_и_не_дублирует_бло�
         .fail_on("execute_node_plugin", Fault::Unavailable);
     assert!(env.run(NODES_TASK).await.is_err());
     assert!(env.rules(nl()).is_empty());
-    assert_eq!(env.number("SELECT count(*) FROM ip_block_nodes").await, 0);
+    assert_eq!(
+        env.number("SELECT count(*) FROM ip_block_nodes WHERE synced_at >= '2026-12-10T12:00:00Z'")
+            .await,
+        0
+    );
     env.kit
         .remna
         .fail_on("execute_node_plugin", Fault::TimeoutAfterApply);
@@ -428,6 +432,44 @@ async fn сбой_remnawave_не_теряет_и_не_дублирует_бло�
     .unwrap();
     assert_eq!(again, None, "один адрес — одна блокировка");
     drop(conn);
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn снятие_доходит_даже_если_ответ_на_первую_отправку_потерялся() {
+    let Some(env) = env(true).await else { return };
+    let id = env.block(HOME, None, None).await;
+    env.kit
+        .remna
+        .fail_on("execute_node_plugin", Fault::TimeoutAfterApply);
+    assert!(env.run(NODES_TASK).await.is_err());
+    assert_eq!(env.addresses(nl()), [HOME], "нода команду получила");
+    env.lift(id).await;
+    env.clock.set(at(10, 12, 1));
+    env.run(NODES_TASK).await.unwrap();
+    assert!(env.addresses(nl()).is_empty());
+    assert!(env.addresses(tr()).is_empty());
+    let sent = env.sent();
+    env.clock.set(at(10, 12, 20));
+    env.run(NODES_TASK).await.unwrap();
+    assert_eq!(env.sent(), sent, "снимать больше нечего");
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn выключенный_модуль_снимает_и_то_что_ушло_без_ответа() {
+    let Some(env) = env(true).await else { return };
+    env.block(HOME, None, None).await;
+    env.kit
+        .remna
+        .fail_on("execute_node_plugin", Fault::TimeoutAfterApply);
+    assert!(env.run(NODES_TASK).await.is_err());
+    assert_eq!(env.addresses(nl()), [HOME]);
+    env.switch(false).await;
+    env.run(SWEEP_TASK).await.unwrap();
+    assert!(env.addresses(nl()).is_empty());
+    assert!(env.addresses(tr()).is_empty());
+    assert_eq!(env.number("SELECT count(*) FROM ip_block_nodes").await, 0);
     env.finish().await;
 }
 
