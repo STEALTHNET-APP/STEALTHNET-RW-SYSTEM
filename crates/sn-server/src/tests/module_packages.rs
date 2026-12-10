@@ -292,6 +292,39 @@ async fn архив_ставит_только_владелец_с_паролем
     h.db.cleanup().await;
 }
 
+#[tokio::test]
+async fn вторая_часть_архива_ждёт_пока_пишется_первая() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let dir = helper_dir(Some(ready()));
+    configure(&h, Some(&dir.0), None, None);
+    let packages = "/api/admin/ext-modules/packages";
+    let (status, first) = raw(&h, Method::POST, packages, &owner, b"one".to_vec()).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let next = format!("{packages}/{}", first["id"].as_str().unwrap());
+    let saved = std::fs::read_dir(dir.0.join("request"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let writing = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&saved)
+        .unwrap();
+    writing.lock().unwrap();
+    let (status, body) = raw(&h, Method::POST, &next, &owner, b"two".to_vec()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"]["code"], "ext_modules.upload_busy");
+    assert_eq!(std::fs::read(&saved).unwrap(), b"one");
+    drop(writing);
+    let (status, body) = raw(&h, Method::POST, &next, &owner, b"two".to_vec()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["size"], 6);
+    assert_eq!(std::fs::read(&saved).unwrap(), b"onetwo");
+    h.db.cleanup().await;
+}
+
 async fn upload_again(h: &Http, token: &str, work: &Path) -> String {
     let bytes = build(work, &module("nodes", "1.0.1", 8095), b"other image");
     upload(h, token, &bytes).await

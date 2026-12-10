@@ -145,20 +145,37 @@ fn too_big() -> ApiError {
 async fn save_part(path: &std::path::Path, body: Body, append: bool) -> ApiResult<u64> {
     let mut options = tokio::fs::OpenOptions::new();
     if append {
-        options.append(true);
+        options.read(true).append(true);
     } else {
         options.write(true).create_new(true);
         #[cfg(unix)]
         options.mode(0o600);
     }
-    let mut file = options.open(path).await.map_err(|_| {
+    let file = options.open(path).await.map_err(|_| {
         ApiError::new(
             StatusCode::NOT_FOUND,
             "ext_modules.upload_gone",
             "Загрузка не найдена: выберите архив ещё раз",
         )
     })?;
-    let mut size = file.metadata().await.map(|m| m.len()).unwrap_or(0);
+    let file = file.into_std().await;
+    if let Err(std::fs::TryLockError::WouldBlock) = file.try_lock() {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "ext_modules.upload_busy",
+            "Предыдущая часть архива ещё загружается",
+        ));
+    }
+    let mut file = tokio::fs::File::from_std(file);
+    let mut size = file
+        .metadata()
+        .await
+        .map_err(|err| {
+            ApiError::from(ServiceError::Internal(format!(
+                "размер архива не прочитан: {err}"
+            )))
+        })?
+        .len();
     let mut stream = body.into_data_stream();
     let failed = loop {
         match stream.next().await {
@@ -183,7 +200,6 @@ async fn save_part(path: &std::path::Path, body: Body, append: bool) -> ApiResul
         }
     };
     let flushed = file.flush().await;
-    drop(file);
     if let Some(err) = failed {
         let _ = tokio::fs::remove_file(path).await;
         return Err(err);
