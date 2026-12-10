@@ -6,6 +6,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Redirect, Response};
+use sn_domain::bot_connect;
 use sn_domain::client::Locale;
 use sn_domain::format;
 use sn_domain::module::ModuleId;
@@ -470,6 +471,11 @@ pub async fn fallback(State(state): State<AppState>, request: Request<Body>) -> 
     if retired_worker(&dir, &path) {
         return retired_worker_script();
     }
+    if let Some(target) = bot_connect::old_link(&path, request.uri().query())
+        && state.services.bot_connect().active().is_some()
+    {
+        return old_connect(&target);
+    }
     if renders_page(&path) || Page::of(&path) == Page::Admin {
         let wanted = crate::lang::from_cookie(request.headers());
         if let Some(response) = document(&state, &dir, &path, request.uri().query(), wanted).await {
@@ -532,6 +538,17 @@ fn instead(path: &str, query: Option<&str>) -> Response {
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+fn old_connect(target: &str) -> Response {
+    let mut response = Redirect::temporary(target).into_response();
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
     response
 }
 

@@ -36,6 +36,7 @@ async fn save(services: &Services, admin: AdminId, screen: &str, layout: Option<
                 menu_mode: None,
                 links: None,
                 show: BTreeMap::new(),
+                connect: None,
             },
             admin,
         )
@@ -292,6 +293,7 @@ async fn в_ряду_бота_не_больше_трёх_кнопок() {
                 menu_mode: None,
                 links: None,
                 show: BTreeMap::new(),
+                connect: None,
             },
             admin,
         )

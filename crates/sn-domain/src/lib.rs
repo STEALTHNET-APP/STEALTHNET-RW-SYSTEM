@@ -1,5 +1,6 @@
 pub mod access;
 pub mod alerts;
+pub mod bot_connect;
 pub mod bot_content;
 pub mod bot_content_en;
 pub mod bot_layout;

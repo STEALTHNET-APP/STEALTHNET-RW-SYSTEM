@@ -12,7 +12,7 @@ use tracing::{Event, Metadata, Subscriber};
 const FIRST: &str = "0123456789abcdef0123456789abcdef";
 const SECOND: &str = "fedcba9876543210fedcba9876543210";
 
-async fn subscription(h: &Http, client: ClientId, remna: i64) -> SubscriptionId {
+pub(super) async fn subscription(h: &Http, client: ClientId, remna: i64) -> SubscriptionId {
     let user = sample_user(remna, &format!("sn_{remna}"));
     h.remna.insert_user(user.clone());
     let mut conn = h.services().store().conn().await.unwrap();

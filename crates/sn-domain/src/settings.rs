@@ -758,7 +758,7 @@ impl SharedRemna {
     }
 }
 
-fn short_from_url(url: &str) -> Option<&str> {
+pub fn short_from_url(url: &str) -> Option<&str> {
     let path = url.split(['?', '#']).next()?;
     let (_, rest) = path.split_once("://")?;
     let (_, path) = rest.split_once('/')?;

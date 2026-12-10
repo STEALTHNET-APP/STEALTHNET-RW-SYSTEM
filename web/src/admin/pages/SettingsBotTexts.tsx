@@ -586,7 +586,7 @@ export function SettingsBotTexts() {
               <h3 id={`bt-s-${info.key}`} className="section-title">
                 {info.title}
               </h3>
-              {info.key === 'menu' || info.key === 'subscription' ? (
+              {info.key === 'menu' || info.key === 'subscription' || info.key === 'connect' ? (
                 <Link to="/admin/settings/bot/layout" className="bt-reset hov bt-order">
                   Порядок кнопок
                 </Link>

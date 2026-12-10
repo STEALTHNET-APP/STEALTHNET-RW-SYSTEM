@@ -116,6 +116,7 @@ pub fn by_code(code: &str) -> Option<&'static str> {
             "Your email has to be confirmed first, but letters aren't being sent right now. Please contact support."
         }
         "app_link.expired" => "The link has expired. Go back to Telegram and tap the button again.",
+        "connect_link.expired" => "The link has expired. Open the bot and get a new one.",
         "app_link.taken" => {
             "This link is already open in another window. Go back to Telegram and tap the button again."
         }
@@ -253,6 +254,7 @@ mod tests {
             "auth.init_data_old",
             "auth.server_clock",
             "app_link.expired",
+            "connect_link.expired",
             "app_link.taken",
             "app_link.no_app",
             "app_link.not_ready",

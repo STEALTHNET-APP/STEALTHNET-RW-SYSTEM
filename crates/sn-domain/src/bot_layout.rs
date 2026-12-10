@@ -16,6 +16,7 @@ pub type Rows = Vec<Vec<String>>;
 pub enum Screen {
     Menu,
     Subscription,
+    Connect,
 }
 
 #[derive(
@@ -173,13 +174,44 @@ pub static SUBSCRIPTION: [Slot; 8] = [
     slot("common.btn.menu", Audience::All, "Всегда"),
 ];
 
+pub static CONNECT: [Slot; 7] = [
+    slot(
+        "connect.btn.auto",
+        Audience::All,
+        "Если у приложения для iPhone или Android есть ссылка добавления",
+    ),
+    slot(
+        "connect.btn.copy",
+        Audience::All,
+        "Если ссылка подписки не длиннее 256 знаков",
+    ),
+    slot(
+        "connect.btn.ios",
+        Audience::All,
+        "Если у приложения для iPhone есть кнопка установки",
+    ),
+    slot(
+        "connect.btn.android",
+        Audience::All,
+        "Если у приложения для Android есть кнопка установки",
+    ),
+    slot(
+        "connect.btn.other",
+        Audience::All,
+        "Если есть приложения для компьютеров или телевизоров",
+    ),
+    slot("connect.btn.page", Audience::All, "Всегда"),
+    slot("common.btn.menu", Audience::All, "Всегда"),
+];
+
 impl Screen {
-    pub const ALL: [Screen; 2] = [Screen::Menu, Screen::Subscription];
+    pub const ALL: [Screen; 3] = [Screen::Menu, Screen::Subscription, Screen::Connect];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Screen::Menu => "menu",
             Screen::Subscription => "subscription",
+            Screen::Connect => "connect",
         }
     }
 
@@ -191,6 +223,7 @@ impl Screen {
         match self {
             Screen::Menu => "Главное меню",
             Screen::Subscription => "Подписка",
+            Screen::Connect => "Подключение",
         }
     }
 
@@ -198,6 +231,7 @@ impl Screen {
         match self {
             Screen::Menu => &MENU,
             Screen::Subscription => &SUBSCRIPTION,
+            Screen::Connect => &CONNECT,
         }
     }
 
@@ -225,6 +259,7 @@ impl Screen {
                 vec!["sub.btn.renewal_off".into()],
                 vec!["sub.btn.all".into(), "common.btn.menu".into()],
             ],
+            Screen::Connect => CONNECT.iter().map(|s| vec![s.key.to_string()]).collect(),
         }
     }
 }
@@ -546,6 +581,25 @@ pub fn arrange<'a, T>(rows: &[Vec<String>], present: Vec<(&'a str, T)>) -> Vec<V
     out
 }
 
+pub fn stack<T>(rows: &[Vec<String>], present: Vec<(&str, T)>) -> Vec<Vec<T>> {
+    let mut left = present;
+    let mut out = Vec::new();
+    for row in rows {
+        let (mine, rest): (Vec<_>, Vec<_>) = left
+            .into_iter()
+            .partition(|(key, _)| row.iter().any(|k| k == key));
+        left = rest;
+        let lines = arrange(std::slice::from_ref(row), mine);
+        if row.len() == 1 {
+            out.extend(lines.into_iter().flatten().map(|value| vec![value]));
+        } else {
+            out.extend(lines);
+        }
+    }
+    out.extend(left.into_iter().map(|(_, value)| vec![value]));
+    out
+}
+
 pub fn pack<T>(present: Vec<(&str, T)>, columns: usize) -> Vec<Vec<T>> {
     let mut items = present.into_iter().map(|(_, value)| value).peekable();
     let mut out = Vec::new();
@@ -599,7 +653,7 @@ pub fn standard_with(screen: Screen, columns: usize, own: &[&str]) -> Rows {
             .chunks(columns.clamp(1, ROW_MAX))
             .map(|chunk| chunk.iter().map(|key| key.to_string()).collect())
             .collect(),
-        Screen::Subscription => {
+        Screen::Subscription | Screen::Connect => {
             let mut rows = screen.standard(columns);
             rows.extend(own.iter().map(|key| vec![key.to_string()]));
             rows
@@ -688,6 +742,24 @@ mod tests {
         let layout = rows(&[&["a", "b", "mods"]]);
         let present = vec![("a", 1), ("b", 2), ("mods", 3), ("mods", 4)];
         assert_eq!(arrange(&layout, present), vec![vec![1, 2, 3], vec![4]]);
+    }
+
+    #[test]
+    fn кнопки_одной_ячейки_стоят_столбиком_пока_ячейка_одна_в_ряду() {
+        let layout = rows(&[&["auto"], &["copy", "ios"]]);
+        let present = vec![
+            ("auto", 1),
+            ("auto", 2),
+            ("copy", 3),
+            ("ios", 4),
+            ("ios", 5),
+            ("ios", 6),
+            ("new", 7),
+        ];
+        assert_eq!(
+            stack(&layout, present),
+            vec![vec![1], vec![2], vec![3, 4, 5], vec![6], vec![7]]
+        );
     }
 
     #[test]

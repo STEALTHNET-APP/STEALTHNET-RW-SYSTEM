@@ -29,6 +29,7 @@ mod buy_catalog;
 mod captcha;
 mod channel_gate;
 mod client_letters;
+mod connect;
 mod content;
 mod contests;
 mod email_link;

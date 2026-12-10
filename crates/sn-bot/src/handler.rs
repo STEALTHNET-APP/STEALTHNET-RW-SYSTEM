@@ -7,8 +7,8 @@ use crate::telegram::{
 use crate::text::{self, escape};
 use crate::ui::{self, Html, Lines, Text, Value};
 use crate::{
-    BotError, account, buy, consent, contests, email, extras, gifts, gram_wallet, link, login,
-    media,
+    BotError, account, buy, connect, consent, contests, email, extras, gifts, gram_wallet, link,
+    login, media,
 };
 use sn_domain::bot_content::{ImageSlot, Section};
 use sn_domain::bot_layout::{Screen as LayoutScreen, arrange, pack};
@@ -811,6 +811,14 @@ pub(crate) async fn callback(
         "subs" => account::subscriptions(turn, client).await?,
         "sub" => match id_arg(rest) {
             Some(id) => account::subscription(turn, client, id).await?,
+            None => main_menu(turn.ctx, client).await?,
+        },
+        connect::OPEN => match id_arg(rest) {
+            Some(id) => connect::screen(turn, client, id).await?,
+            None => main_menu(turn.ctx, client).await?,
+        },
+        connect::OTHERS => match id_arg(rest) {
+            Some(id) => connect::others(turn, client, id).await?,
             None => main_menu(turn.ctx, client).await?,
         },
         "dev" => match id_arg(rest) {

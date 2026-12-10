@@ -22,7 +22,10 @@ pub async fn client_facing(
     next: axum::middleware::Next,
 ) -> Response {
     let path = request.uri().path();
-    if path.starts_with("/api/client") || path == crate::routes::public_app::PATH {
+    if path.starts_with("/api/client")
+        || path == crate::routes::public_app::PATH
+        || path == crate::routes::public_app::CONNECT_PATH
+    {
         CLIENT_FACING.scope(true, next.run(request)).await
     } else {
         next.run(request).await

@@ -29,6 +29,12 @@ import {
   newLinkKey,
   removeKey,
   withLinks,
+  chosenApps,
+  firstPicks,
+  sameConnect,
+  splitParts,
+  togglePick,
+  withConnect,
 } from './model.ts';
 
 const slot = (key, shown, extra = {}) => ({
@@ -320,4 +326,85 @@ test('кому показывать: кнопка видна только выб
   assert.equal(canChoose('subscription', slot('sub.btn.all', ['active', 'ended'])), false);
   assert.equal(linkSlot(blankLink('link.x', 'menu'), all).show, 'all');
   assert.equal(linkSlot({ ...blankLink('link.x', 'menu'), show: 'subscribed' }, all).show, 'subscribed');
+});
+
+const store = (ru, en = ru) => ({ ru, en });
+const appOf = (id, name, stores, auto = true) => ({ id, name, auto, stores });
+const CONNECT = {
+  on: true,
+  off: null,
+  picks: null,
+  picks_max: 3,
+  platforms: [
+    { platform: 'ios', title: 'iPhone и iPad', phone: true, apps: [appOf('happ', 'Happ', [store('App Store'), store('App Store (Россия)', 'App Store (Russia)')]), appOf('beta', 'Beta', [store('App Store')], false)] },
+    { platform: 'android', title: 'Android', phone: true, apps: [appOf('happ', 'Happ', [store('Google Play')])] },
+    { platform: 'windows', title: 'Windows', phone: false, apps: [] },
+  ],
+};
+
+const connectScreen = () => ({
+  key: 'connect',
+  title: 'Подключение',
+  rows: [['connect.btn.auto'], ['connect.btn.ios', 'connect.btn.android'], ['connect.btn.other'], ['common.btn.menu']],
+  standard: [],
+  custom: false,
+  packed: null,
+  states: ['active'],
+  slots: [
+    slot('connect.btn.auto', ['active'], { text: 'Автоподключение {app}', text_en: 'Auto-connect {app}' }),
+    slot('connect.btn.ios', ['active'], { text: 'Скачать на iPhone ({app})', text_en: 'Download for iPhone ({app})' }),
+    slot('connect.btn.android', ['active'], { text: 'Скачать на Android ({app})', text_en: 'Download for Android ({app})' }),
+    slot('connect.btn.other', ['active'], { text: 'Другие устройства', text_en: 'Other devices' }),
+    slot('common.btn.menu', ['active'], { text: 'В меню', text_en: 'Menu' }),
+  ],
+  links: [],
+});
+
+test('экран подключения в просмотре собирается из списка приложений', () => {
+  const screen = withConnect(connectScreen(), CONNECT, { on: true, picks: null });
+  const by = Object.fromEntries(screen.slots.map((item) => [item.key, item]));
+  assert.equal(by['connect.btn.auto'].text, 'Автоподключение Happ');
+  assert.equal(by['connect.btn.auto'].parts.length, 1);
+  assert.deepEqual(by['connect.btn.ios'].parts, [
+    { text: 'Скачать на iPhone (Happ, App Store)', text_en: 'Download for iPhone (Happ, App Store)' },
+    { text: 'Скачать на iPhone (Happ, App Store (Россия))', text_en: 'Download for iPhone (Happ, App Store (Russia))' },
+  ]);
+  assert.equal(by['connect.btn.android'].text, 'Скачать на Android (Happ)');
+  assert.deepEqual(by['connect.btn.other'].shown, []);
+  assert.match(by['connect.btn.other'].off, /Нет приложений/);
+  assert.equal(by['common.btn.menu'].text, 'В меню');
+
+  const rows = splitParts([[by['connect.btn.auto']], [by['connect.btn.ios']], [by['connect.btn.ios'], by['connect.btn.android']]]);
+  assert.deepEqual(rows.map((row) => row.map((item) => [item.key, item.part ?? null])), [
+    [['connect.btn.auto', null]],
+    [['connect.btn.ios', 0]],
+    [['connect.btn.ios', 1]],
+    [['connect.btn.ios', 0], ['connect.btn.ios', 1], ['connect.btn.android', null]],
+  ]);
+  const other = { ...connectScreen(), key: 'menu' };
+  assert.equal(withConnect(other, CONNECT, { on: true, picks: null }), other);
+});
+
+test('отметки оператора меняют состав, а удалённые приложения не мешают', () => {
+  const [ios, android] = CONNECT.platforms;
+  assert.deepEqual(chosenApps(ios, null, 3).map((item) => item.id), ['happ']);
+  assert.deepEqual(chosenApps(ios, { ios: ['beta'] }, 3).map((item) => item.id), ['beta']);
+  assert.deepEqual(chosenApps(ios, { ios: ['gone'] }, 3).map((item) => item.id), ['happ']);
+  assert.deepEqual(chosenApps(android, { ios: ['beta'] }, 3), []);
+  assert.deepEqual(chosenApps({ ...ios, apps: [] }, null, 3), []);
+
+  const first = firstPicks(CONNECT);
+  assert.deepEqual(first, { ios: ['happ'], android: ['happ'] });
+  const both = togglePick(CONNECT, { ...first, ios: ['happ', 'gone'] }, 'ios', 'beta');
+  assert.deepEqual(both, { ios: ['happ', 'beta'], android: ['happ'] });
+  assert.deepEqual(togglePick(CONNECT, both, 'android', 'happ'), { ios: ['happ', 'beta'] });
+
+  const screen = withConnect(connectScreen(), CONNECT, { on: true, picks: { ios: ['beta'] } });
+  const by = Object.fromEntries(screen.slots.map((item) => [item.key, item]));
+  assert.deepEqual(by['connect.btn.auto'].shown, []);
+  assert.equal(by['connect.btn.auto'].text, 'Автоподключение');
+  assert.equal(by['connect.btn.ios'].text, 'Скачать на iPhone (Beta)');
+  assert.deepEqual(by['connect.btn.android'].shown, []);
+  assert.equal(sameConnect({ on: true, picks: null }, { on: true, picks: null }), true);
+  assert.equal(sameConnect({ on: true, picks: null }, { on: true, picks: {} }), false);
 });

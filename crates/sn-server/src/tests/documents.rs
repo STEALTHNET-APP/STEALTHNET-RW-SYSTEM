@@ -1,6 +1,6 @@
 use super::*;
 
-const LIST: &str = "/api/admin/settings/documents";
+pub(super) const LIST: &str = "/api/admin/settings/documents";
 
 const DIRTY: &str = "<p>Здесь описано, какие данные получает сервис.</p>\
 <script>alert('xss')</script><img src=x onerror=\"alert(1)\">\
@@ -21,7 +21,7 @@ fn web_dir() -> std::path::PathBuf {
     dir
 }
 
-async fn with_web() -> Option<(Http, std::path::PathBuf)> {
+pub(super) async fn with_web() -> Option<(Http, std::path::PathBuf)> {
     let mut h = http().await?;
     let dir = web_dir();
     h.state.config = Arc::new(ServerConfig {
@@ -31,7 +31,7 @@ async fn with_web() -> Option<(Http, std::path::PathBuf)> {
     Some((h, dir))
 }
 
-async fn page_with(
+pub(super) async fn page_with(
     h: &Http,
     path: &str,
     headers: &[(&str, &str)],

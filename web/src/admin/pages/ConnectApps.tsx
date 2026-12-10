@@ -30,7 +30,7 @@ export type Limits = {
   svg_bytes: number;
   icon_min_side: number;
 };
-export type AppsView = { apps: Apps; standard: boolean; defaults: Apps; limits: Limits };
+export type AppsView = { apps: Apps; standard: boolean; defaults: Apps; limits: Limits; bot_connect?: boolean };
 type PageConfig = { uuid: string; name: string };
 type Preview = { name: string; apps: Apps; platforms: Array<{ platform: Platform; title: string; apps: string[] }>; total: number; notes: string[] };
 type Lang = 'ru' | 'en';

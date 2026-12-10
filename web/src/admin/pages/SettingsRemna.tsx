@@ -487,6 +487,7 @@ export function SettingsRemna() {
   const sharedHooks = !!shared?.external_squad;
 
   const hooksOn = data.check?.webhooks_enabled;
+  const listed = work.mode === 'ours' || data.apps?.bot_connect === true;
   const flagState = (value: boolean | null | undefined, on: string, off: string) =>
     value === true ? { text: on, color: 'var(--ink-2)' } : value === false ? { text: off, color: 'var(--warn)' } : { text: 'неизвестно', color: 'var(--muted)' };
   const flags = [
@@ -1073,7 +1074,15 @@ export function SettingsRemna() {
               : 'Кабинет и мини-приложение показывают кнопку «Открыть страницу подключения», она ведёт на страницу подписки Remnawave. Её оформление выбирается в самой Remnawave'}
           </span>
         </div>
-        {work.mode === 'ours' ? (
+        {data.apps ? (
+          <div className="toggle-row">
+            <span className="cap">
+              {data.apps.bot_connect ? 'Подключение прямо в боте включено: бот берёт приложения из этого списка. ' : 'Кнопки подключения можно показать прямо в боте. '}
+              <Link to="/admin/settings/bot/layout">Порядок кнопок → Подключение</Link>
+            </span>
+          </div>
+        ) : null}
+        {listed ? (
           <div className="toggle-row">
             <div>
               <span style={{ fontWeight: 600 }}>Шифровать ссылку для Happ</span>
@@ -1085,7 +1094,7 @@ export function SettingsRemna() {
             <Switch on={work.happ} label="Шифровать ссылку для Happ" describedBy="hc-d" onToggle={() => edit({ happ: !work.happ })} />
           </div>
         ) : null}
-        {work.mode === 'ours' ? (
+        {listed ? (
           data.apps ? (
             <ConnectAppsEditor apps={work.apps} defaults={fullApps(data.apps.defaults)} limits={data.apps.limits} configs={data.configs} canImport={linkOk} look={work.look} version={loads} onChange={(apps) => edit({ apps })} />
           ) : (

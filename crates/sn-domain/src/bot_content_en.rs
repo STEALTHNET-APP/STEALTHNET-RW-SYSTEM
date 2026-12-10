@@ -78,6 +78,24 @@ pub fn default(key: &str) -> Option<&'static str> {
         "sub.link_error" => "\nCan't get the link right now. {error}",
         "sub.btn.connect" => "Setup instructions",
         "sub.btn.copy_link" => "Copy link",
+        "connect.title" => {
+            "<b>Connect</b>\n\nIf the app is already installed, tap “Auto-connect”.\n\nIf you don't have the app yet, download it first, then come back here and tap “Auto-connect”."
+        }
+        "connect.manual" => {
+            "<b>Connect</b>\n\nDownload the app, then copy the key and add it to the app."
+        }
+        "connect.name" => "\nSubscription: {name}",
+        "connect.other" => {
+            "<b>Other devices</b>\n\nDownload the app on the device you need. Then open this bot there and tap “Auto-connect”, or add the key to the app by hand."
+        }
+        "connect.btn.open" => "Connect",
+        "connect.btn.auto" => "Auto-connect {app}",
+        "connect.btn.copy" => "Copy key",
+        "connect.btn.ios" => "Download for iPhone ({app})",
+        "connect.btn.android" => "Download for Android ({app})",
+        "connect.btn.other" => "Other devices",
+        "connect.btn.device" => "Download for {platform} ({app})",
+        "connect.btn.page" => "Connection page",
         "sub.btn.devices" => "Devices",
         "sub.btn.reissue" => "Get a new link",
         "sub.btn.extend" => "Renew",

@@ -3,7 +3,7 @@ export type Kind = 'callback' | 'link' | 'web_app' | 'copy';
 export type Style = 'primary' | 'success' | 'danger';
 export type Audience = 'all' | 'subscribed' | 'unsubscribed';
 export type Rows = string[][];
-export type ScreenKey = 'menu' | 'subscription';
+export type ScreenKey = 'menu' | 'subscription' | 'connect';
 export type Lang = 'ru' | 'en';
 export type MenuMode = 'classic' | 'web';
 
@@ -27,7 +27,11 @@ export type Slot = {
   own?: boolean;
   url?: string;
   twin?: string;
+  parts?: SlotPart[];
+  part?: number;
 };
+
+export type SlotPart = { text: string; text_en: string };
 
 export type LinkButton = {
   key: string;
@@ -65,7 +69,14 @@ export type LayoutView = {
   brand: string;
   texts: Record<string, string>;
   texts_en: Record<string, string>;
+  connect: ConnectView;
 };
+
+export type ConnectApp = { id: string; name: string; auto: boolean; stores: Array<{ ru: string; en: string }> };
+export type ConnectPlatform = { platform: string; title: string; phone: boolean; apps: ConnectApp[] };
+export type ConnectPicks = Record<string, string[]>;
+export type ConnectState = { on: boolean; picks: ConnectPicks | null };
+export type ConnectView = ConnectState & { off: string | null; platforms: ConnectPlatform[]; picks_max: number };
 
 export type Draft = { rows: Rows; custom: boolean };
 
@@ -247,6 +258,131 @@ export function linkChanges(before: LinkButton[], after: LinkButton[]): number {
   return count;
 }
 
+export function connectState(view: ConnectView): ConnectState {
+  return { on: view.on, picks: view.picks };
+}
+
+export function sameConnect(a: ConnectState, b: ConnectState): boolean {
+  return a.on === b.on && JSON.stringify(a.picks) === JSON.stringify(b.picks);
+}
+
+export function chosenApps(place: ConnectPlatform, picks: ConnectPicks | null, max: number): ConnectApp[] {
+  if (picks === null) {
+    return place.apps.slice(0, 1);
+  }
+  const ids = picks[place.platform];
+  if (!ids) {
+    return [];
+  }
+  const picked = place.apps.filter((app) => ids.includes(app.id)).slice(0, max);
+  return picked.length > 0 ? picked : place.apps.slice(0, 1);
+}
+
+export function firstPicks(view: ConnectView): ConnectPicks {
+  const out: ConnectPicks = {};
+  for (const place of view.platforms) {
+    const first = place.apps[0];
+    if (first) {
+      out[place.platform] = [first.id];
+    }
+  }
+  return out;
+}
+
+export function togglePick(view: ConnectView, picks: ConnectPicks, platform: string, id: string): ConnectPicks {
+  const out: ConnectPicks = {};
+  for (const place of view.platforms) {
+    const known = place.apps.map((app) => app.id);
+    const ids = (picks[place.platform] ?? []).filter((item) => known.includes(item));
+    const next = place.platform === platform ? known.filter((item) => (item === id ? !ids.includes(id) : ids.includes(item))) : ids;
+    if (next.length > 0) {
+      out[place.platform] = next.slice(0, view.picks_max);
+    }
+  }
+  return out;
+}
+
+function storeNames(places: ConnectPlatform[], picks: ConnectPicks | null, max: number): SlotPart[] {
+  return places.flatMap((place) =>
+    chosenApps(place, picks, max).flatMap((app) =>
+      app.stores.map((store) => {
+        const several = app.stores.length > 1;
+        const ru = store.ru || store.en;
+        const en = store.en || store.ru;
+        return { text: several ? `${app.name}, ${ru}` : app.name, text_en: several ? `${app.name}, ${en}` : app.name };
+      }),
+    ),
+  );
+}
+
+function autoNames(places: ConnectPlatform[], picks: ConnectPicks | null, max: number): SlotPart[] {
+  const seen = new Map<string, SlotPart>();
+  for (const place of places) {
+    for (const app of chosenApps(place, picks, max)) {
+      if (app.auto) {
+        seen.set(`${app.id} ${app.name}`, { text: app.name, text_en: app.name });
+      }
+    }
+  }
+  return [...seen.values()];
+}
+
+const NO_PARTS: Record<string, string> = {
+  'connect.btn.auto': 'У приложений для iPhone и Android нет ссылки добавления',
+  'connect.btn.ios': 'У приложения для iPhone нет кнопки установки',
+  'connect.btn.android': 'У приложения для Android нет кнопки установки',
+  'connect.btn.other': 'Нет приложений для компьютеров и телевизоров',
+};
+
+const APP_PLACE = /\s*(\(\{app\}\)|\{app\})/g;
+
+export function withConnect(screen: ScreenView, view: ConnectView, state: ConnectState): ScreenView {
+  if (screen.key !== 'connect') {
+    return screen;
+  }
+  const max = view.picks_max;
+  const picks = state.picks && Object.keys(state.picks).length > 0 ? state.picks : null;
+  const phones = view.platforms.filter((place) => place.phone);
+  const others = view.platforms.filter((place) => !place.phone);
+  const of = (platform: string) => storeNames(view.platforms.filter((place) => place.platform === platform), picks, max);
+  const names: Record<string, SlotPart[]> = {
+    'connect.btn.auto': autoNames(phones, picks, max),
+    'connect.btn.ios': of('ios'),
+    'connect.btn.android': of('android'),
+    'connect.btn.other': [...autoNames(others, picks, max), ...storeNames(others, picks, max)],
+  };
+  return {
+    ...screen,
+    slots: screen.slots.map((slot) => {
+      const found = names[slot.key];
+      if (!found) {
+        return slot;
+      }
+      const shown = found.length > 0;
+      const parts =
+        slot.key === 'connect.btn.other'
+          ? [{ text: slot.text, text_en: slot.text_en }]
+          : found.map((name) => ({ text: slot.text.replaceAll('{app}', name.text), text_en: slot.text_en.replaceAll('{app}', name.text_en) }));
+      const first = parts[0] ?? { text: slot.text.replace(APP_PLACE, ''), text_en: slot.text_en.replace(APP_PLACE, '') };
+      return { ...slot, ...first, parts, off: shown ? slot.off : (NO_PARTS[slot.key] ?? null), shown: shown ? slot.shown : [] };
+    }),
+  };
+}
+
+export function splitParts(rows: Slot[][]): Slot[][] {
+  return rows.flatMap((row) => {
+    const line = row.flatMap((slot) => (slot.parts ?? []).length > 1 ? (slot.parts ?? []).map((part, index) => ({ ...slot, ...part, part: index })) : [slot]);
+    if (row.length === 1) {
+      return line.map((slot) => [slot]);
+    }
+    const out: Slot[][] = [];
+    for (let i = 0; i < line.length; i += ROW_MAX) {
+      out.push(line.slice(i, i + ROW_MAX));
+    }
+    return out;
+  });
+}
+
 export function removeKey(rows: Rows, key: string): Rows {
   return rows.map((row) => row.filter((k) => k !== key)).filter((row) => row.length > 0);
 }
@@ -259,7 +395,19 @@ export function kindIn(slot: Slot, web: boolean): Kind {
   return web && slot.web !== null ? 'web_app' : slot.kind;
 }
 
+const CONNECT_OPENS: Record<string, string> = {
+  'connect.btn.auto': 'Страницу, которая сразу запускает приложение и добавляет в него подписку',
+  'connect.btn.ios': 'Магазин приложений',
+  'connect.btn.android': 'Магазин приложений',
+  'connect.btn.other': 'Второй экран: приложения для компьютеров и телевизоров',
+  'connect.btn.page': 'Страницу подписки в браузере',
+};
+
 export function opensText(slot: Slot, web: boolean): string {
+  const special = CONNECT_OPENS[slot.key];
+  if (special) {
+    return special;
+  }
   const kind = kindIn(slot, web);
   if (kind === 'web_app') {
     return slot.web ? `Мини-приложение, раздел «${slot.web}»` : 'Мини-приложение';
@@ -529,6 +677,9 @@ export function messageFor(view: LayoutView, screen: ScreenKey, state: ClientSta
         lines.push(m('menu.balance'));
       }
     }
+  } else if (screen === 'connect') {
+    const auto = view.screens.find((item) => item.key === 'connect')?.slots.find((slot) => slot.key === 'connect.btn.auto');
+    lines.push(t(auto && auto.shown.length > 0 && !auto.hidden ? 'connect.title' : 'connect.manual'));
   } else {
     lines.push(
       t('sub.title', { tariff: s.tariff ?? '' }, { status }),

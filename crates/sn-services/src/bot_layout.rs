@@ -1,10 +1,12 @@
 use crate::Actor;
+use crate::bot_connect::ConnectView;
 use crate::bot_content::CONTENT_KEY;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::Services;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sn_domain::bot_content::{self as catalog, ButtonStyle, Content, ContentConfig};
+use sn_domain::bot_connect::BotConnect;
+use sn_domain::bot_content::{self as catalog, ButtonStyle, Content, ContentConfig, Value};
 use sn_domain::bot_layout::{
     self as layout, AppSection, Audience, LINK_URL_MAX, LINKS_MAX, LinkButton, MenuFacts, MenuMode,
     ROW_MAX, Rows, Screen, SubscriptionFacts,
@@ -43,6 +45,7 @@ pub struct Install {
     pub support_screen: bool,
     pub friends_screen: bool,
     pub module_buttons: Vec<crate::ext_modules::bot::ModuleButton>,
+    pub connect: bool,
 }
 
 pub fn site_url(services: &Services) -> Option<String> {
@@ -127,6 +130,7 @@ impl Install {
             reissue: settings.client_access.self_reissue,
             multi: settings.multi_subscriptions,
             module_buttons,
+            connect: services.bot_connect().active().is_some(),
             ..links
         }
     }
@@ -269,8 +273,13 @@ impl Install {
         match key {
             "menu.btn.app" | "menu.btn.roulette" => Kind::WebApp,
             "menu.btn.support" if self.support.is_some() => Kind::Link,
-            "sub.btn.connect" => Kind::Link,
-            "sub.btn.copy_link" => Kind::Copy,
+            "sub.btn.connect" if self.connect => Kind::Callback,
+            "sub.btn.connect"
+            | "connect.btn.auto"
+            | "connect.btn.ios"
+            | "connect.btn.android"
+            | "connect.btn.page" => Kind::Link,
+            "sub.btn.copy_link" | "connect.btn.copy" => Kind::Copy,
             _ => Kind::Callback,
         }
     }
@@ -348,6 +357,7 @@ pub struct LayoutView {
     pub brand: String,
     pub texts: BTreeMap<&'static str, String>,
     pub texts_en: BTreeMap<&'static str, String>,
+    pub connect: ConnectView,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -362,9 +372,11 @@ pub struct LayoutUpdate {
     pub links: Option<Vec<LinkButton>>,
     #[serde(default)]
     pub show: BTreeMap<String, Audience>,
+    #[serde(default)]
+    pub connect: Option<BotConnect>,
 }
 
-const PREVIEW_TEXTS: [&str; 20] = [
+const PREVIEW_TEXTS: [&str; 22] = [
     "menu.title",
     "menu.greeting",
     "menu.no_subscription",
@@ -385,6 +397,8 @@ const PREVIEW_TEXTS: [&str; 20] = [
     "sub.autorenew_on",
     "sub.autorenew_off",
     "sub.link",
+    "connect.title",
+    "connect.manual",
 ];
 
 fn invalid(message: impl Into<String>) -> ServiceError {
@@ -405,6 +419,7 @@ fn shown_in(screen: Screen, install: &Install, key: &str) -> Vec<ClientState> {
             .into_iter()
             .filter(|_| install.subscription(true, true).shows(key))
             .collect(),
+        Screen::Connect => vec![ClientState::Active],
     }
 }
 
@@ -412,6 +427,17 @@ fn states_of(screen: Screen) -> Vec<ClientState> {
     match screen {
         Screen::Menu => vec![ClientState::New, ClientState::Active, ClientState::Ended],
         Screen::Subscription => vec![ClientState::Active, ClientState::Ended],
+        Screen::Connect => vec![ClientState::Active],
+    }
+}
+
+fn slot_label(content: &Content, install: &Install, key: &str) -> String {
+    let entry = (install.connect && key == "sub.btn.connect")
+        .then(|| content.connect_entry())
+        .flatten();
+    match entry {
+        Some(entry) => entry.text,
+        None => content.label(key, &[("app", Value::Text("{app}"))]),
     }
 }
 
@@ -459,8 +485,9 @@ fn screen_view(
                     label: entry.map(|e| e.label).unwrap_or(slot.key),
                     text: from_modules
                         .clone()
-                        .unwrap_or_else(|| plain.label(slot.key, &[])),
-                    text_en: from_modules.unwrap_or_else(|| plain_en.label(slot.key, &[])),
+                        .unwrap_or_else(|| slot_label(plain, install, slot.key)),
+                    text_en: from_modules
+                        .unwrap_or_else(|| slot_label(plain_en, install, slot.key)),
                     audience: slot.audience,
                     show: content.audience(screen, slot.key),
                     when: slot.when,
@@ -522,6 +549,7 @@ impl<'a> BotLayoutOps<'a> {
                 .into_iter()
                 .map(|key| (key, english.template(key).to_string()))
                 .collect(),
+            connect: self.services.bot_connect().view(),
         })
     }
 
@@ -636,6 +664,20 @@ impl<'a> BotLayoutOps<'a> {
             next.menu_mode = wanted;
             mode = Some(wanted);
         }
+        if let Some(wanted) = &update.connect {
+            let connect = wanted
+                .clean(&self.services.connect_apps().current())
+                .map_err(invalid)?;
+            if connect.on
+                && !current.connect.on
+                && let Some(off) = self.services.bot_connect().off()
+            {
+                return Err(invalid(format!(
+                    "Подключение в боте не включить. {off}. Адрес меняется в «Настройки → Общие → Адрес сервиса»"
+                )));
+            }
+            next.connect = connect;
+        }
         if next == current {
             return self.view().await;
         }
@@ -647,6 +689,12 @@ impl<'a> BotLayoutOps<'a> {
         });
         if let Some(mode) = mode {
             details["menu_mode"] = json!(mode);
+        }
+        if next.connect.on != current.connect.on {
+            details["bot_connect"] = json!(next.connect.on);
+        }
+        if next.connect.apps != current.connect.apps {
+            details["bot_connect_apps"] = json!(next.connect.apps);
         }
         for (audience, keys) in &show {
             let field = match audience {

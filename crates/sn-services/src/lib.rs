@@ -12,6 +12,7 @@ pub mod auth;
 pub mod autorenew;
 pub mod backups;
 pub mod bot_buttons;
+pub mod bot_connect;
 pub mod bot_content;
 pub mod bot_flood;
 pub mod bot_layout;

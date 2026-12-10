@@ -91,6 +91,14 @@ impl Platform {
         }
     }
 
+    pub fn code(self) -> &'static str {
+        match self {
+            Platform::AndroidTv => "android_tv",
+            Platform::AppleTv => "apple_tv",
+            other => other.remnawave_key(),
+        }
+    }
+
     pub fn remnawave_key(self) -> &'static str {
         match self {
             Platform::Ios => "ios",

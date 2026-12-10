@@ -12,6 +12,7 @@ pub const EMOJI_ID_MAX: usize = 32;
 pub enum Section {
     Menu,
     Subscription,
+    Connect,
     Devices,
     Buy,
     Payment,
@@ -31,9 +32,10 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 18] = [
+    pub const ALL: [Section; 19] = [
         Section::Menu,
         Section::Subscription,
+        Section::Connect,
         Section::Devices,
         Section::Buy,
         Section::Payment,
@@ -56,6 +58,7 @@ impl Section {
         match self {
             Section::Menu => "Главное меню",
             Section::Subscription => "Подписка",
+            Section::Connect => "Подключение",
             Section::Devices => "Устройства",
             Section::Buy => "Покупка",
             Section::Payment => "Счёт и оплата",
@@ -79,6 +82,7 @@ impl Section {
         match self {
             Section::Menu => "menu",
             Section::Subscription => "subscription",
+            Section::Connect => "connect",
             Section::Devices => "devices",
             Section::Buy => "buy",
             Section::Payment => "payment",
@@ -101,7 +105,9 @@ impl Section {
     pub fn image(self) -> Option<ImageSlot> {
         match self {
             Section::Menu => Some(ImageSlot::Menu),
-            Section::Subscription | Section::Devices => Some(ImageSlot::Subscription),
+            Section::Subscription | Section::Connect | Section::Devices => {
+                Some(ImageSlot::Subscription)
+            }
             Section::Buy | Section::Payment => Some(ImageSlot::Buy),
             Section::Balance => Some(ImageSlot::Balance),
             Section::Support => Some(ImageSlot::Support),
@@ -291,6 +297,24 @@ const fn button(
         default,
         vars,
         optional: false,
+    }
+}
+
+const fn hideable_with(
+    key: &'static str,
+    section: Section,
+    label: &'static str,
+    default: &'static str,
+    vars: &'static [Var],
+) -> Entry {
+    Entry {
+        key,
+        section,
+        kind: EntryKind::Button,
+        label,
+        default,
+        vars,
+        optional: true,
     }
 }
 
@@ -658,6 +682,18 @@ const MINUTES: Var = Var {
 const CABINET: Var = Var {
     name: "url",
     hint: "адрес кабинета на сайте",
+};
+const CONNECT_APP: Var = Var {
+    name: "app",
+    hint: "название приложения, а если магазинов несколько — и магазин",
+};
+const CONNECT_PLATFORM: Var = Var {
+    name: "platform",
+    hint: "устройство, например Windows",
+};
+const CONNECT_NAME: Var = Var {
+    name: "name",
+    hint: "название подписки",
 };
 const VARIANT: Var = Var {
     name: "variant",
@@ -1241,6 +1277,87 @@ pub static CATALOG: &[Entry] = &[
         "Проверка не открывается",
         "Пробный период сейчас недоступен: страница проверки не открывается. Попробуйте позже или напишите в поддержку.",
         &[],
+    ),
+    text(
+        "connect.title",
+        Connect,
+        "Экран «Подключение»",
+        "<b>Подключение</b>\n\nЕсли приложение уже установлено, нажмите «Автоподключение».\n\nЕсли приложения ещё нет, сначала скачайте его на своё устройство, затем вернитесь сюда и нажмите «Автоподключение».",
+        &[],
+    ),
+    text(
+        "connect.manual",
+        Connect,
+        "Экран «Подключение» без автоподключения",
+        "<b>Подключение</b>\n\nСкачайте приложение на своё устройство, затем скопируйте ключ и добавьте его в приложение.",
+        &[],
+    ),
+    line(
+        "connect.name",
+        Connect,
+        "Какая подписка, если их несколько",
+        "\nПодписка: {name}",
+        &[CONNECT_NAME],
+    ),
+    text(
+        "connect.other",
+        Connect,
+        "Экран «Другие устройства»",
+        "<b>Другие устройства</b>\n\nСкачайте приложение на нужное устройство. Потом откройте там этого бота и нажмите «Автоподключение» или добавьте ключ в приложение вручную.",
+        &[],
+    ),
+    button(
+        "connect.btn.open",
+        Connect,
+        "Кнопка на экране подписки, пока подключение в боте включено",
+        "Подключиться",
+        &[],
+    ),
+    hideable_with(
+        "connect.btn.auto",
+        Connect,
+        "Кнопка автоподключения",
+        "Автоподключение {app}",
+        &[CONNECT_APP],
+    ),
+    hideable(
+        "connect.btn.copy",
+        Connect,
+        "Кнопка «Скопировать ключ»",
+        "Скопировать ключ",
+    ),
+    hideable_with(
+        "connect.btn.ios",
+        Connect,
+        "Кнопка скачивания на iPhone",
+        "Скачать на iPhone ({app})",
+        &[CONNECT_APP],
+    ),
+    hideable_with(
+        "connect.btn.android",
+        Connect,
+        "Кнопка скачивания на Android",
+        "Скачать на Android ({app})",
+        &[CONNECT_APP],
+    ),
+    hideable(
+        "connect.btn.other",
+        Connect,
+        "Кнопка «Другие устройства»",
+        "Другие устройства",
+    ),
+    button(
+        "connect.btn.device",
+        Connect,
+        "Кнопка скачивания на другое устройство",
+        "Скачать на {platform} ({app})",
+        &[CONNECT_PLATFORM, CONNECT_APP],
+    ),
+    hideable(
+        "connect.btn.page",
+        Connect,
+        "Кнопка страницы подключения в браузере",
+        "Страница подключения",
     ),
     text(
         "dev.empty",
@@ -4151,6 +4268,11 @@ pub struct ContentConfig {
         skip_serializing_if = "crate::bot_layout::MenuMode::is_classic"
     )]
     pub menu_mode: crate::bot_layout::MenuMode,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::bot_connect::BotConnect::is_default"
+    )]
+    pub connect: crate::bot_connect::BotConnect,
     #[serde(default, skip_serializing_if = "Translation::is_empty")]
     pub en: Translation,
 }
@@ -4408,6 +4530,25 @@ impl Content {
             text,
             emoji_id: custom.and_then(|c| c.emoji_id.clone()),
             style: custom.and_then(|c| c.style),
+        })
+    }
+
+    fn own_label(&self, key: &str) -> Option<&str> {
+        match self.config.translation(self.locale) {
+            None => self.config.buttons.get(key)?.text.as_deref(),
+            Some(own) => own.buttons.get(key).map(String::as_str),
+        }
+    }
+
+    pub fn connect_entry(&self) -> Option<ButtonText> {
+        let usual = self.button("sub.btn.connect", &[])?;
+        let own = self.button("connect.btn.open", &[])?;
+        let keep = self.own_label("connect.btn.open").is_none()
+            && self.own_label("sub.btn.connect").is_some();
+        Some(ButtonText {
+            text: if keep { usual.text } else { own.text },
+            emoji_id: own.emoji_id.or(usual.emoji_id),
+            style: own.style.or(usual.style),
         })
     }
 

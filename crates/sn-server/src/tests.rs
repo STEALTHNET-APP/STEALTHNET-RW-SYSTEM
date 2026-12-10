@@ -41,6 +41,7 @@ mod audit_journal;
 mod backups;
 mod balance_off;
 mod blocks;
+mod bot_connect;
 mod bot_content;
 mod bot_screens;
 mod broadcast;

@@ -97,7 +97,7 @@ pub async fn subscriptions(turn: &mut Turn<'_>, client: &Client) -> Result<Scree
     }
 }
 
-fn not_found(err: &ServiceError) -> bool {
+pub(crate) fn not_found(err: &ServiceError) -> bool {
     matches!(
         err,
         ServiceError::NotFound(_) | ServiceError::Store(StoreError::NotFound(_))
@@ -302,7 +302,7 @@ pub async fn subscription(
             let button = match key {
                 "sub.btn.connect" => connect
                     .as_ref()
-                    .and_then(|url| ui::link(c, key, &[], url.clone())),
+                    .and_then(|url| crate::connect::entry(&services, c, id, url)),
                 "sub.btn.copy_link" => connect.as_ref().and_then(|url| ui::copy(c, key, url)),
                 "sub.btn.devices" => ui::button(c, key, &[], format!("dev:{id}")),
                 "sub.btn.reissue" => ui::button(c, key, &[], format!("rei:{id}")),
@@ -591,7 +591,7 @@ pub async fn reissue(turn: &mut Turn<'_>, client: &Client, id: i64) -> Result<Sc
             let mut keyboard = Keyboard::new();
             if url.starts_with("http") {
                 keyboard = keyboard
-                    .push(ui::link(c, "sub.btn.connect", &[], url.clone()))
+                    .push(crate::connect::entry(turn.services(), c, id, &url))
                     .push(ui::copy(c, "sub.btn.copy_link", &url));
             }
             Ok(

@@ -631,6 +631,50 @@
   align-self: flex-start;
 }
 
+.kb-connect > .toggle-row {
+  border-top: 0;
+}
+
+.kb-pick legend {
+  padding: 0;
+}
+
+.kb-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+  padding: 6px 0;
+}
+
+.kb-pick {
+  min-width: 150px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.kb-pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.kb-pick-app {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.kb-pick-app input {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
 .sc-head {
   display: flex;
   justify-content: space-between;

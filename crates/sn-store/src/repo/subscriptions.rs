@@ -323,6 +323,16 @@ impl<'c> SubscriptionsRepo<'c> {
             .ok_or(StoreError::NotFound("подписка"))
     }
 
+    pub async fn by_short_uuid(&mut self, short_uuid: &str) -> StoreResult<Option<Subscription>> {
+        let row: Option<SubscriptionRow> = sqlx::query_as(&format!(
+            "SELECT {COLUMNS} FROM subscriptions WHERE short_uuid = $1 AND ended_at IS NULL ORDER BY id DESC LIMIT 1"
+        ))
+        .bind(short_uuid)
+        .fetch_optional(&mut *self.conn)
+        .await?;
+        row.map(TryInto::try_into).transpose()
+    }
+
     pub async fn by_remna_username(&mut self, username: &str) -> StoreResult<Option<Subscription>> {
         let row: Option<SubscriptionRow> = sqlx::query_as(&format!(
             "SELECT {COLUMNS} FROM subscriptions WHERE remna_username = $1"

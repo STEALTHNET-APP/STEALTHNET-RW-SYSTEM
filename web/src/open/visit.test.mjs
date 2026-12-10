@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { STAY_MS, takeVisit, watchStay } from './visit.ts';
+import { sameVisit, STAY_MS, takeVisit, watchStay } from './visit.ts';
 
 const TOKEN = 'ab'.repeat(32);
 const OTHER = 'cd'.repeat(32);
@@ -78,6 +78,44 @@ test('без доступа к хранилищу первый переход р
   assert.equal(visit.token, TOKEN);
   assert.equal(addresses.length, 1);
   assert.equal(takeVisit(page), null);
+});
+
+test('код подписки из кнопки бота и из прежней ссылки уходит из адреса', () => {
+  const bot = fakePage({ hash: '#k=AbC_12-3&a=happ&p=ios' });
+  assert.deepEqual(takeVisit(bot.page), { key: 'AbC_12-3', app: 'happ', platform: 'ios' });
+  assert.deepEqual(bot.addresses, [[{ idx: 0 }, '', '/open-app']]);
+  assert.equal(bot.page.location.hash, '');
+  assert.deepEqual(takeVisit(bot.page), { key: 'AbC_12-3', app: 'happ', platform: 'ios' });
+
+  const old = fakePage({ hash: '#key=https%3A%2F%2Fsub.example.com%2FAbC&client=Happ&lang=ru' });
+  assert.deepEqual(takeVisit(old.page), { key: 'https://sub.example.com/AbC', app: 'Happ', platform: null });
+  assert.equal(old.addresses.length, 1);
+  const raw = fakePage({ hash: '#key=https://sub.example.com/AbC&client=incy' });
+  assert.deepEqual(takeVisit(raw.page), { key: 'https://sub.example.com/AbC', app: 'incy', platform: null });
+});
+
+test('без кода, со слишком длинным кодом и с мусором в хранилище открывать нечего', () => {
+  for (const hash of ['#k=', '#key=&client=happ', '#a=happ&p=ios', `#k=${'a'.repeat(2049)}`]) {
+    const { page, addresses } = fakePage({ hash });
+    assert.equal(takeVisit(page), null, hash);
+    assert.deepEqual(addresses, [], hash);
+  }
+  for (const saved of [{ key: 5 }, { key: '' }, { app: 'happ' }]) {
+    assert.equal(takeVisit(fakePage({ saved }).page), null);
+  }
+  const { page } = fakePage({ saved: { key: 'AbC', app: 7, platform: 'x'.repeat(81) } });
+  assert.deepEqual(takeVisit(page), { key: 'AbC', app: null, platform: null });
+});
+
+test('повторное нажатие той же кнопки узнаётся, другая кнопка заменяет прежнюю', () => {
+  const a = { key: 'AbC', app: 'happ', platform: 'ios' };
+  assert.equal(sameVisit(a, { ...a }), true);
+  assert.equal(sameVisit(a, { ...a, app: 'incy' }), false);
+  assert.equal(sameVisit(a, null), false);
+  assert.equal(sameVisit(a, { token: TOKEN, holder: 'x' }), false);
+  assert.equal(sameVisit({ token: TOKEN, holder: 'x' }, { token: TOKEN, holder: 'y' }), true);
+  const { page } = fakePage({ hash: '#k=AbC&a=happ', saved: { token: TOKEN, holder: 'ab'.repeat(16) } });
+  assert.deepEqual(takeVisit(page), { key: 'AbC', app: 'happ', platform: null });
 });
 
 function fakeScreen() {

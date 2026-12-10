@@ -4,6 +4,7 @@ use sn_modules::catalog::{gifts, options, promo, referral};
 use sn_services::bot_content::BotContent;
 use sn_services::bot_layout::Install;
 
+use sn_domain::bot_content::ButtonText;
 pub use sn_domain::bot_content::Value;
 pub use sn_domain::bot_content::Value::{Html, Text};
 
@@ -35,6 +36,10 @@ pub fn link(
 ) -> Option<Button> {
     let label = content.content.button(key, vars)?;
     Some(Button::url(label.text, url).look(label.emoji_id, label.style.map(|s| s.as_str())))
+}
+
+pub fn look(button: Button, label: ButtonText) -> Button {
+    button.look(label.emoji_id, label.style.map(|s| s.as_str()))
 }
 
 pub fn copy(content: &BotContent, key: &str, value: &str) -> Option<Button> {

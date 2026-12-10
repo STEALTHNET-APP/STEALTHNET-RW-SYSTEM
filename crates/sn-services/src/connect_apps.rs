@@ -61,6 +61,7 @@ pub struct ConnectAppsView {
     pub standard: bool,
     pub defaults: ConnectApps,
     pub limits: Limits,
+    pub bot_connect: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -254,6 +255,7 @@ impl<'a> ConnectAppsOps<'a> {
             standard: self.services.settings().connect_apps.is_none(),
             defaults: ConnectApps::standard(),
             limits: LIMITS,
+            bot_connect: self.services.bot_connect().active().is_some(),
         }
     }
 

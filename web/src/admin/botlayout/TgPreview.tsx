@@ -37,6 +37,10 @@ export function labelOf(slot: Slot, lang: Lang): string {
   return lang === 'en' ? slot.text_en : slot.text;
 }
 
+function partKey(slot: Slot): string {
+  return slot.part ? `${slot.key} ${slot.part}` : slot.key;
+}
+
 function TgKey({ slot, lang, marks, events }: { slot: Slot; lang: Lang; marks?: KeyMarks; events?: KeyEvents }) {
   const classes = [
     'tg-key',
@@ -99,11 +103,11 @@ export function TgPreview({ html, rows, lang, brand, compact, marks, events, ren
               const keys = (
                 <div className="tg-row">
                   {row.map((slot) => (
-                    <TgKey key={slot.key} slot={slot} lang={lang} marks={marks} events={events} />
+                    <TgKey key={partKey(slot)} slot={slot} lang={lang} marks={marks} events={events} />
                   ))}
                 </div>
               );
-              return <Fragment key={row.map((s) => s.key).join(' ')}>{renderRow ? renderRow(row, index, keys) : keys}</Fragment>;
+              return <Fragment key={row.map(partKey).join(' ')}>{renderRow ? renderRow(row, index, keys) : keys}</Fragment>;
             })}
             {after}
           </div>

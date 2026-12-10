@@ -916,6 +916,10 @@ impl Services {
         crate::connect_apps::ConnectAppsOps::new(self)
     }
 
+    pub fn bot_connect(&self) -> crate::bot_connect::BotConnectOps<'_> {
+        crate::bot_connect::BotConnectOps::new(self)
+    }
+
     pub fn app_links(&self) -> crate::app_links::AppLinks<'_> {
         crate::app_links::AppLinks::new(self)
     }

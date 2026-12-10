@@ -96,6 +96,7 @@ mod tests {
             (Method::POST, "/api/webhooks/pay/cryptopay"),
             (Method::POST, "/api/public/pay/5/check"),
             (Method::POST, "/api/public/app-link"),
+            (Method::POST, "/api/public/connect-link"),
             (Method::POST, "/api/public/verifyx"),
             (Method::PUT, "/api/admin/settings/maintenance"),
             (Method::POST, "/api/core/balance"),

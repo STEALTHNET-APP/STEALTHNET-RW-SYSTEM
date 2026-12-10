@@ -28,6 +28,7 @@ import {
   project,
   sameRows,
   SHOW_OPTIONS,
+  splitParts,
   spread,
   STATE_LABEL,
   statesOf,
@@ -43,8 +44,10 @@ import {
   type Slot,
   type Target,
   webOn,
+  withConnect,
   withLinks,
 } from './model';
+import { ConnectSection } from './ConnectSection';
 import { SCREENS_MAX, screenName, supportScreenName } from './screens';
 import { ScreenEditor, ScreensSection } from './ScreensEditor';
 import { labelOf, TgPreview } from './TgPreview';
@@ -190,7 +193,7 @@ export function SettingsBotLayout() {
 
   const { view, drafts } = editor;
   const saved = view?.screens.find((s) => s.key === screenKey) ?? null;
-  const screen = saved ? withLinks(saved, editor.links) : null;
+  const screen = saved && view ? withConnect(withLinks(saved, editor.links), view.connect, editor.connect) : null;
   const draft = drafts?.[screenKey] ?? null;
 
   useEffect(() => {
@@ -245,6 +248,8 @@ export function SettingsBotLayout() {
   };
   const web = webOn(view, editor.menuMode);
   const marked = screenKey === 'menu' ? keyboard.map((row) => row.map((slot) => ({ ...slot, kind: kindIn(slot, web) }))) : keyboard;
+  const preview = splitParts(marked);
+  const previewKeys = preview.map((row) => row.map((slot) => slot.key));
   const modeText = MENU_MODES.find((item) => item.mode === editor.menuMode)?.text ?? '';
   const projection = project(draft.rows, visible);
   const pick = selected ? (bySlot.get(selected) ?? null) : null;
@@ -254,6 +259,7 @@ export function SettingsBotLayout() {
     draft.custom !== screen.custom ||
     !sameRows(draft.rows, screen.rows) ||
     editor.modeChanged ||
+    (screenKey === 'connect' && editor.connectChanged) ||
     JSON.stringify(screen.links) !== JSON.stringify(saved?.links ?? []) ||
     screen.slots.some((slot) => editor.hidden[slot.key] !== undefined && editor.hidden[slot.key] !== slot.hidden) ||
     screen.slots.some((slot) => !slot.own && editor.shows[slot.key] !== undefined && editor.shows[slot.key] !== slot.show);
@@ -268,7 +274,8 @@ export function SettingsBotLayout() {
     }
   };
   const standardNow = !draft.custom && sameRows(draft.rows, screen.standard);
-  const text = messageFor(view, screenKey, mode === 'all' ? 'active' : mode, shownLang);
+  const seen = { ...view, screens: view.screens.map((s) => (s.key === screenKey ? { ...screen, slots: screen.slots.map((slot) => ({ ...slot, hidden: isHidden(slot) })) } : s)) };
+  const text = messageFor(seen, screenKey, mode === 'all' ? 'active' : mode, shownLang);
   const supportName = supportScreenName(screens.view);
   const supportBot = screens.view && screens.view.bots.length > 1 ? screens.view.bots.find((b) => b.bot_id === screens.view?.bot_id)?.title : undefined;
 
@@ -293,7 +300,7 @@ export function SettingsBotLayout() {
     setScreenKey(key);
     setSelected(null);
     const next = view.screens.find((s) => s.key === key);
-    if (mode !== 'all' && next && !next.states.includes(mode)) {
+    if (mode !== 'all' && next && (next.states.length < 2 || !next.states.includes(mode))) {
       setMode('all');
     }
   };
@@ -372,7 +379,7 @@ export function SettingsBotLayout() {
         onDrop={(event) => {
           event.preventDefault();
           if (dragging) {
-            finish(dragging, gapTarget(draft.rows, shownKeys, index));
+            finish(dragging, gapTarget(draft.rows, previewKeys, index));
           }
         }}
       >
@@ -631,21 +638,24 @@ export function SettingsBotLayout() {
         <ScreenEditor key={customScreen} editor={screens} screenId={customScreen} brand={view.brand} phone={phone} onOpen={(id) => setCustom(id)} />
       ) : (
         <>
-          <div className="kb-states">
-            <span className="segs" role="group" aria-label="Кого показать">
-              {(['all', ...screen.states] as Mode[]).map((value) => (
-                <button key={value} type="button" aria-pressed={mode === value} onClick={() => setMode(value)}>
-                  {value === 'all' ? 'Все кнопки' : STATE_LABEL[value]}
-                </button>
-              ))}
-            </span>
-          </div>
+          {screenKey === 'connect' ? <ConnectSection view={view.connect} state={editor.connect} busy={editor.busy} onChange={editor.setConnect} /> : null}
+          {screen.states.length > 1 ? (
+            <div className="kb-states">
+              <span className="segs" role="group" aria-label="Кого показать">
+                {(['all', ...screen.states] as Mode[]).map((value) => (
+                  <button key={value} type="button" aria-pressed={mode === value} onClick={() => setMode(value)}>
+                    {value === 'all' ? 'Все кнопки' : STATE_LABEL[value]}
+                  </button>
+                ))}
+              </span>
+            </div>
+          ) : null}
 
           <div className="kb-grid">
             <div className="kb-stage" ref={stage}>
               <TgPreview
                 html={text}
-                rows={marked}
+                rows={preview}
                 lang={shownLang}
                 brand={view.brand}
                 empty="Этому клиенту не видно ни одной кнопки"
@@ -678,7 +688,11 @@ export function SettingsBotLayout() {
               />
               {mode === 'all' ? (
                 <div className="kb-legend">
-                  <p className="cap">Пунктиром обведены кнопки, которые видны не всем клиентам. Бледные сейчас не видит никто: модуль выключен или кнопка скрыта.</p>
+                  <p className="cap">
+                    {screenKey === 'connect'
+                      ? 'Бледные кнопки клиент не видит: кнопка скрыта или в списке приложений для неё ничего нет.'
+                      : 'Пунктиром обведены кнопки, которые видны не всем клиентам. Бледные сейчас не видит никто: модуль выключен или кнопка скрыта.'}
+                  </p>
                   <span className="kb-spread">
                     <span className="cap">Разложить:</span>
                     {SPREAD.map((item) => (

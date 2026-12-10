@@ -43,6 +43,7 @@ fn update(screen: &str, layout: Option<Rows>) -> LayoutUpdate {
         menu_mode: None,
         links: None,
         show: BTreeMap::new(),
+        connect: None,
     }
 }
 
@@ -217,6 +218,7 @@ async fn кнопку_можно_скрыть_и_вернуть_из_раскл�
         menu_mode: None,
         links: None,
         show: BTreeMap::new(),
+        connect: None,
     };
     let view = ops.update(&hide, admin).await.unwrap();
     let support = screen(&view, Screen::Menu)
@@ -239,6 +241,7 @@ async fn кнопку_можно_скрыть_и_вернуть_из_раскл�
         menu_mode: None,
         links: None,
         show: BTreeMap::new(),
+        connect: None,
     };
     ops.update(&show, admin).await.unwrap();
     assert!(
@@ -255,6 +258,7 @@ async fn кнопку_можно_скрыть_и_вернуть_из_раскл�
         menu_mode: None,
         links: None,
         show: BTreeMap::new(),
+        connect: None,
     };
     assert_eq!(
         ops.update(&fixed, admin).await.unwrap_err().code(),

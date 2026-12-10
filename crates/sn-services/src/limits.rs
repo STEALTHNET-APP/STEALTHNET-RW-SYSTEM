@@ -174,6 +174,11 @@ pub mod rules {
         limit: 120,
         window_seconds: 60,
     };
+    pub const CONNECT_LINK_IP: RateRule = RateRule {
+        scope: "connect_link_ip",
+        limit: 120,
+        window_seconds: 60,
+    };
     pub const APP_GUEST_IP: RateRule = RateRule {
         scope: "app_guest_ip",
         limit: 30,

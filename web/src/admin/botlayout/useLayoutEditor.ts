@@ -2,14 +2,17 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, ApiError } from '../../lib/api';
 import {
   blankLink,
+  connectState,
   filledView,
   linkChanges,
   linkProblem,
   newLinkKey,
   removeKey,
+  sameConnect,
   sameLinks,
   sameRows,
   type Audience,
+  type ConnectState,
   type Draft,
   type LayoutView,
   type LinkButton,
@@ -45,6 +48,7 @@ export function useLayoutEditor() {
   const [shows, setShows] = useState<Record<string, Audience>>({});
   const [mode, setMode] = useState<MenuMode | null>(null);
   const [links, setLinks] = useState<LinkButton[]>([]);
+  const [wanted, setWanted] = useState<ConnectState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<Status>(null);
@@ -57,6 +61,7 @@ export function useLayoutEditor() {
     setShows({});
     setMode(null);
     setLinks(linksOf(data));
+    setWanted(null);
   }, []);
 
   useEffect(() => {
@@ -121,10 +126,14 @@ export function useLayoutEditor() {
   const savedLinks = useMemo(() => (view ? linksOf(view) : []), [view]);
   const linksChanged = !sameLinks(links, savedLinks);
 
+  const connect: ConnectState = wanted ?? (view ? connectState(view.connect) : { on: false, picks: null });
+  const connectChanged = view !== null && !sameConnect(connect, connectState(view.connect));
+
   const unsaved =
     changedScreens.length +
     new Set([...Object.keys(hiddenChanges), ...Object.keys(showChanges)]).size +
     (modeChanged ? 1 : 0) +
+    (connectChanged ? 1 : 0) +
     linkChanges(savedLinks, links);
 
   const setRows = useCallback((key: ScreenKey, rows: Rows) => {
@@ -161,6 +170,11 @@ export function useLayoutEditor() {
 
   const setMenuMode = useCallback((next: MenuMode) => {
     setMode(next);
+    setStatus(null);
+  }, []);
+
+  const setConnect = useCallback((next: ConnectState) => {
+    setWanted(next);
     setStatus(null);
   }, []);
 
@@ -238,6 +252,7 @@ export function useLayoutEditor() {
         ...(Object.keys(showChanges).length > 0 ? { show: showChanges } : {}),
         ...(modeChanged ? { menu_mode: menuMode } : {}),
         ...(linksChanged ? { links } : {}),
+        ...(connectChanged ? { connect: { on: connect.on, apps: connect.picks } } : {}),
       };
       const saved = await api<LayoutView>('/api/admin/bot/layout', { method: 'PUT', body });
       apply(saved);
@@ -247,7 +262,7 @@ export function useLayoutEditor() {
     } finally {
       setBusy(false);
     }
-  }, [view, drafts, unsaved, busy, changedScreens, hiddenChanges, showChanges, modeChanged, menuMode, links, linksChanged, apply]);
+  }, [view, drafts, unsaved, busy, changedScreens, hiddenChanges, showChanges, modeChanged, menuMode, links, linksChanged, connect.on, connect.picks, connectChanged, apply]);
 
   return {
     view,
@@ -260,6 +275,9 @@ export function useLayoutEditor() {
     modeChanged,
     links,
     linksChanged,
+    connect,
+    connectChanged,
+    setConnect,
     setMenuMode,
     setRows,
     resetScreen,
