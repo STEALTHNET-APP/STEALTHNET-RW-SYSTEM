@@ -852,6 +852,11 @@ const JOURNAL_READS: [&str; 5] = [
 
 const JOURNAL_READERS: &[(&str, usize, &str)] = &[
     (
+        "crates/sn-modules/src/catalog/analytics/marks.rs",
+        3,
+        "отметки на графиках: цены, акции и авторассылки; после очистки журнала отметок за это время просто нет",
+    ),
+    (
         "crates/sn-services/src/alerts.rs",
         10,
         "оповещения берут свежие записи по номеру; audit.cleared и audit.retention в KEPT",

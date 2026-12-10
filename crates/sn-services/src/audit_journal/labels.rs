@@ -637,6 +637,21 @@ pub const ACTIONS: &[ActionLabel] = &[
     a("tariff.create", "Создан тариф", Area::Tariffs),
     a("tariff.update", "Изменён тариф", Area::Tariffs),
     a(
+        "analytics.mark_added",
+        "Добавлена отметка на графиках",
+        Area::Money,
+    ),
+    a(
+        "analytics.mark_changed",
+        "Изменена отметка на графиках",
+        Area::Money,
+    ),
+    a(
+        "analytics.mark_removed",
+        "Удалена отметка на графиках",
+        Area::Money,
+    ),
+    a(
         "tariff.apply",
         "Изменения тарифа применены к подпискам",
         Area::Tariffs,
@@ -2080,6 +2095,13 @@ const FIELDS: &[(&str, &str)] = &[
 ];
 
 const ACTION_FIELDS: &[(&str, &str, &str)] = &[
+    ("tariff.update", "prices", "Цены"),
+    ("analytics.mark_added", "day", "День"),
+    ("analytics.mark_added", "text", "Отметка"),
+    ("analytics.mark_changed", "day", "День"),
+    ("analytics.mark_changed", "text", "Отметка"),
+    ("analytics.mark_removed", "day", "День"),
+    ("analytics.mark_removed", "text", "Отметка"),
     ("settings.bot_screens_draft", "bot_id", "Бот"),
     ("settings.bot_screens_draft", "screens", "Экраны"),
     ("settings.bot_screens_published", "bot_id", "Бот"),

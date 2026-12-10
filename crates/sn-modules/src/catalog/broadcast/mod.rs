@@ -1,4 +1,4 @@
-mod auto;
+pub(crate) mod auto;
 mod auto_catch_up;
 #[cfg(test)]
 mod auto_catch_up_tests;

@@ -74,7 +74,7 @@ export function AnalyticsPhone({ page }: { page: Page }) {
           {metric.hint && metric.detail.type !== 'cohorts' ? <span className="hp-cap">{metric.hint}</span> : null}
         </section>
         <div className={data.loading ? 'anp-body busy' : 'anp-body'}>
-          <MetricDetail metric={metric} report={report} q={page.q} setQ={page.setQ} onList={(ref, title) => page.open({ ref, title })} compact />
+          <MetricDetail metric={metric} report={report} q={page.q} setQ={page.setQ} onList={(ref, title) => page.open({ ref, title })} marks={page.marks} compact />
           {excel ? <ExcelButton excel={excel} /> : null}
         </div>
         <ListDrawer opened={page.opened} q={page.q} currency={report.currency} onClose={() => page.open(null)} phone />

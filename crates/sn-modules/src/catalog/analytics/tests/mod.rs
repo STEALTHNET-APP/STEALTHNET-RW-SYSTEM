@@ -6,6 +6,7 @@ mod daily;
 mod days;
 mod infra;
 mod lists;
+mod marks;
 mod money;
 mod payments;
 mod profit;

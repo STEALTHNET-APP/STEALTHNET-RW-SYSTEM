@@ -1692,6 +1692,185 @@ a.dr-row {
   font-size: 13.5px;
 }
 
+.ax-mark {
+  fill: var(--muted);
+  pointer-events: none;
+}
+
+.ax-mark.on {
+  fill: var(--ink);
+}
+
+.ax-tip {
+  position: absolute;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.ax-tip.flat {
+  position: static;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 14px;
+}
+
+.ax-tip p {
+  margin: 0;
+}
+
+.ax-marks-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ax-marks-head svg {
+  color: var(--muted);
+}
+
+.ax-marks-head[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.ax-marks-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+}
+
+.ax-marks-link {
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.ax-marks-link:hover {
+  color: var(--ink);
+}
+
+.ax-marks-more {
+  align-self: flex-start;
+}
+
+.ax-marks-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ax-marks-list li {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 2px 14px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+
+.ax-marks-list li:first-child {
+  border-top: 0;
+}
+
+.ax-marks-list li.editing {
+  display: block;
+}
+
+.ax-marks-list .ax-marks-link {
+  min-height: 0;
+}
+
+.ax-mark-day {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.ax-mark-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ax-mark-form {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  gap: 8px;
+  padding: 4px 0 8px;
+}
+
+.ax-mark-btns {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ax-mark-form .ax-menu-error {
+  grid-column: 1 / -1;
+  max-width: none;
+  padding: 0;
+}
+
+.ax-mark-del {
+  margin-left: auto;
+  color: var(--bad);
+}
+
+.anp .ax-marks-list li {
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: 10px 16px;
+}
+
+.anp .ax-marks-list .ax-mark-day {
+  grid-column: 1 / -1;
+  font-size: 13px;
+}
+
+.anp .ax-marks-link {
+  min-height: 44px;
+}
+
+.anp .ax-marks-list .ax-marks-link {
+  min-height: 44px;
+  margin: -12px 0;
+}
+
+.anp .ax-marks-head {
+  min-height: 44px;
+}
+
+.anp .ax-mark-form {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 @media (min-width: 1101px) and (max-width: 1500px) {
   .ax-pane {
     grid-template-columns: 336px minmax(0, 1fr);

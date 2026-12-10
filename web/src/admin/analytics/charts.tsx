@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Currency } from '../../lib/types';
-import { axisLabel, format, type Point, type Step, type Unit } from './model';
+import { placeMarks, shortList, tipLeft, type Mark } from './placing';
+import { axisLabel, dayText, format, type Point, type Step, type Unit } from './model';
 
 export function useWidth<T extends HTMLElement>(): [(node: T | null) => void, number] {
   const [width, setWidth] = useState(0);
@@ -45,11 +46,16 @@ type Props = {
   active: number | null;
   onActive: (index: number | null) => void;
   compact?: boolean;
+  marks?: Mark[];
 };
 
-export function SeriesChart({ points, prev, unit, currency, step, live, height, active, onActive, compact = false }: Props) {
+const TIP = 260;
+const MARK_ROW = 10;
+
+export function SeriesChart({ points, prev, unit, currency, step, live, height, active, onActive, compact = false, marks = [] }: Props) {
   const [ref, width] = useWidth<HTMLDivElement>();
-  const bottom = 24;
+  const placed = placeMarks(points, marks);
+  const bottom = placed.size ? 24 + MARK_ROW : 24;
   const top = 8;
   const plot = height - bottom - top;
   const values = [...points.map((p) => p.value), ...prev.map((p) => p.value)];
@@ -78,6 +84,7 @@ export function SeriesChart({ points, prev, unit, currency, step, live, height, 
     : prev.length
       ? prev.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join(' ')
       : '';
+  const here = active !== null ? placed.get(active) : undefined;
   return (
     <div className="an-chart" ref={ref} style={{ height }} onMouseLeave={() => onActive(null)}>
       {width > 0 ? (
@@ -113,13 +120,16 @@ export function SeriesChart({ points, prev, unit, currency, step, live, height, 
               </text>
             ) : null,
           )}
+          {[...placed.keys()].map((i) => (
+            <circle key={`m${points[i]?.at}`} cx={x(i)} cy={top + plot + 9} r={3} className={i === active ? 'ax-mark on' : 'ax-mark'} />
+          ))}
           {points.map((p, i) => (
             <rect
               key={`h${p.at}`}
               x={left + slot * i}
               y={top}
               width={slot}
-              height={plot}
+              height={height - top}
               fill="transparent"
               onMouseEnter={() => onActive(i)}
               onClick={() => onActive(i)}
@@ -127,6 +137,22 @@ export function SeriesChart({ points, prev, unit, currency, step, live, height, 
           ))}
         </svg>
       ) : null}
+      {here && active !== null && width > 0 && !compact ? <MarksTip marks={here} left={tipLeft(x(active), TIP, width)} days={step !== 'day'} /> : null}
+    </div>
+  );
+}
+
+export function MarksTip({ marks, left, days }: { marks: Mark[]; left?: number; days: boolean }) {
+  const { shown, more } = shortList(marks);
+  return (
+    <div className={left === undefined ? 'ax-tip flat' : 'ax-tip'} style={left === undefined ? undefined : { left, width: TIP }}>
+      {shown.map((m, i) => (
+        <p key={`${m.day}${m.kind}${i}`}>
+          {days ? <b>{dayText(m.day, false)}: </b> : null}
+          {m.text}
+        </p>
+      ))}
+      {more ? <p className="muted">{`и ещё ${more}`}</p> : null}
     </div>
   );
 }

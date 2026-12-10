@@ -3,7 +3,7 @@ use crate::error::{ServiceError, ServiceResult};
 use crate::services::Services;
 use serde::{Deserialize, Serialize};
 use sn_domain::DomainError;
-use sn_domain::format::plural_ru;
+use sn_domain::format::{self, plural_ru};
 use sn_domain::ids::{AdminId, CategoryId, PeriodId, RemnaUserId, SquadId, TariffId};
 use sn_domain::money::{Currency, Stars};
 use sn_domain::tariff::{
@@ -71,6 +71,59 @@ pub struct TariffStats {
     pub tariff_id: TariffId,
     pub sales_30d: i64,
     pub channels: TariffChannels,
+}
+
+fn prices_text(periods: &[&TariffPeriod], currency: Currency) -> String {
+    let parts: Vec<String> = periods
+        .iter()
+        .map(|p| {
+            let price = match (p.price(currency), p.stars) {
+                (Some(money), _) => format::money_compact(money),
+                (None, Some(stars)) => format!(
+                    "{}\u{a0}{}",
+                    stars.0,
+                    format::plural_ru(stars.0.unsigned_abs(), "звезда", "звезды", "звёзд")
+                ),
+                (None, None) => "без цены".to_string(),
+            };
+            format!(
+                "{price} за {}\u{a0}{}",
+                p.days,
+                format::plural_ru(u64::from(p.days), "день", "дня", "дней")
+            )
+        })
+        .collect();
+    parts.join(", ")
+}
+
+pub(crate) fn update_details(
+    name: &str,
+    before: &[TariffPeriod],
+    after: &[TariffPeriod],
+    currency: Currency,
+) -> serde_json::Value {
+    let mut pairs: Vec<(&TariffPeriod, &TariffPeriod)> = after
+        .iter()
+        .filter(|p| p.active)
+        .filter_map(|new| {
+            let old = before.iter().find(|p| p.active && p.days == new.days)?;
+            let changed = match (old.price(currency), new.price(currency)) {
+                (None, None) => old.stars != new.stars,
+                (was, now) => was != now,
+            };
+            changed.then_some((old, new))
+        })
+        .collect();
+    pairs.sort_by_key(|(old, _)| old.days);
+    if pairs.is_empty() {
+        return serde_json::json!({ "name": name });
+    }
+    let (old, new): (Vec<_>, Vec<_>) = pairs.into_iter().unzip();
+    serde_json::json!({
+        "name": name,
+        "from": { "prices": prices_text(&old, currency) },
+        "to": { "prices": prices_text(&new, currency) },
+    })
 }
 
 pub const IN_USE: &str = "tariff.in_use";
@@ -683,7 +736,12 @@ impl<'a> TariffAdmin<'a> {
                 "tariff.update",
                 "tariff",
                 Some(id.0),
-                serde_json::json!({ "name": tariff.name }),
+                update_details(
+                    &tariff.name,
+                    &current.periods,
+                    &tariff.periods,
+                    self.services.settings().currency,
+                ),
             ))
             .await?;
         tx.commit().await?;
@@ -882,6 +940,50 @@ mod tests {
                 active: true,
             }],
         }
+    }
+
+    #[test]
+    fn в_журнал_пишется_цена_только_если_изменилась_она() {
+        let period = |days, rub: Option<i64>, stars, active| TariffPeriod {
+            id: PeriodId(i64::from(days)),
+            days,
+            prices: CurrencyPrices { usd: None, rub },
+            stars,
+            sort: 0,
+            active,
+        };
+        let details = |before: &[TariffPeriod], after: &[TariffPeriod]| {
+            update_details("Плюс", before, after, Currency::Rub)
+        };
+        let before = [
+            period(90, Some(79_900), None, true),
+            period(30, Some(29_900), None, true),
+        ];
+        assert_eq!(
+            details(&before, &before),
+            serde_json::json!({ "name": "Плюс" })
+        );
+        let added = [
+            period(30, Some(29_900), Some(Stars(200)), true),
+            period(365, Some(299_000), None, true),
+        ];
+        assert_eq!(
+            details(&before, &added),
+            serde_json::json!({ "name": "Плюс" })
+        );
+        let changed = [
+            period(30, Some(34_900), None, true),
+            period(90, Some(89_900), None, false),
+        ];
+        let got = details(&before, &changed);
+        let side = |key: &str| got[key]["prices"].as_str().unwrap().replace('\u{a0}', " ");
+        assert_eq!(side("from"), "299 ₽ за 30 дней");
+        assert_eq!(side("to"), "349 ₽ за 30 дней");
+        let stars = |n| [period(30, None, Some(Stars(n)), true)];
+        let got = details(&stars(100), &stars(121));
+        let side = |key: &str| got[key]["prices"].as_str().unwrap().replace('\u{a0}', " ");
+        assert_eq!(side("from"), "100 звёзд за 30 дней");
+        assert_eq!(side("to"), "121 звезда за 30 дней");
     }
 
     #[test]

@@ -10,6 +10,7 @@ import { downloadRows, metricRows, saveFile, tabRows } from './csv';
 import { DaysTable } from './DaysTable';
 import { MetricDetail } from './detail';
 import { ListDrawer, type Opened } from './ListDrawer';
+import { useMarks, type Marks } from './Marks';
 import { Picker } from './Picker';
 import {
   change,
@@ -55,6 +56,7 @@ export type Page = {
   select: (key: string) => void;
   opened: Opened | null;
   open: (o: Opened | null) => void;
+  marks: Marks;
 };
 
 export const NO_ACCESS = 'Раздел доступен администраторам с правом «Деньги» или «Инфраструктура».';
@@ -76,7 +78,8 @@ export function Analytics() {
   const options = useOptions(data.allowed && !data.off && can('money'));
   const [metric, select] = useSelected(data.report, params.get('metric'));
   const [opened, open] = useState<Opened | null>(null);
-  const page: Page = { tab, setTab, tabs, q, setQ, data, options, metric, select, opened, open };
+  const marks = useMarks(data.report?.preparing ? undefined : data.report?.range);
+  const page: Page = { tab, setTab, tabs, q, setQ, data, options, metric, select, opened, open, marks };
   return phone ? <AnalyticsPhone page={page} /> : <AnalyticsDesk page={page} />;
 }
 
@@ -476,7 +479,7 @@ function DeskDetail({ page, metric, report }: { page: Page; metric: Metric; repo
           {sentence ? <span className="ax-vs">{sentence}</span> : metric.note && !metric.beside ? <span className="ax-vs">{metric.note}</span> : null}
         </div>
       ) : null}
-      <MetricDetail metric={metric} report={report} q={page.q} setQ={page.setQ} onList={(ref, title) => page.open({ ref, title })} />
+      <MetricDetail metric={metric} report={report} q={page.q} setQ={page.setQ} onList={(ref, title) => page.open({ ref, title })} marks={page.marks} />
     </div>
   );
 }

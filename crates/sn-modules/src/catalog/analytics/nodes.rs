@@ -80,7 +80,7 @@ pub async fn clients_by_node(c: &Ctx<'_>) -> StoreResult<Vec<(Option<Uuid>, i64)
     rows(&mut conn, &sql, &text).await
 }
 
-type NodeEvent = (Option<String>, Option<String>, String, DateTime<Utc>);
+pub type NodeEvent = (Option<String>, Option<String>, String, DateTime<Utc>);
 
 pub async fn outages(
     c: &Ctx<'_>,
@@ -96,15 +96,7 @@ pub async fn outages(
         .bind(from)
         .fetch_all(sn_store::Db::conn(&mut conn))
         .await?;
-    let inside_text = format!(
-        "SELECT subject_id, payload #>> '{{data,name}}', event, occurred_at FROM remna_events \
-         WHERE {NODE_EVENTS} AND occurred_at >= $1 AND occurred_at < $2 ORDER BY occurred_at"
-    );
-    let inside: Vec<NodeEvent> = sqlx::query_as(&inside_text)
-        .bind(from)
-        .bind(to)
-        .fetch_all(sn_store::Db::conn(&mut conn))
-        .await?;
+    let inside = events_between(&mut conn, from, to).await?;
     drop(conn);
     let mut open: HashMap<String, (String, DateTime<Utc>)> = HashMap::new();
     for (id, name, event, at) in before {
@@ -114,6 +106,36 @@ pub async fn outages(
             open.insert(id, (name, at));
         }
     }
+    let mut out = pair(open, inside);
+    out.retain(|o| o.within(from, to) > 0);
+    out.sort_by(|a, b| {
+        b.started_at
+            .cmp(&a.started_at)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    Ok(out)
+}
+
+pub async fn events_between(
+    db: &mut impl sn_store::Db,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> StoreResult<Vec<NodeEvent>> {
+    let text = format!(
+        "SELECT subject_id, payload #>> '{{data,name}}', event, occurred_at FROM remna_events \
+         WHERE {NODE_EVENTS} AND occurred_at >= $1 AND occurred_at < $2 ORDER BY occurred_at"
+    );
+    Ok(sqlx::query_as(&text)
+        .bind(from)
+        .bind(to)
+        .fetch_all(db.conn())
+        .await?)
+}
+
+pub fn pair(
+    mut open: HashMap<String, (String, DateTime<Utc>)>,
+    inside: Vec<NodeEvent>,
+) -> Vec<Outage> {
     let mut out = Vec::new();
     for (id, name, event, at) in inside {
         let id = node_key(&id.unwrap_or_default());
@@ -135,13 +157,7 @@ pub async fn outages(
         started_at: since,
         ended_at: None,
     }));
-    out.retain(|o| o.within(from, to) > 0);
-    out.sort_by(|a, b| {
-        b.started_at
-            .cmp(&a.started_at)
-            .then_with(|| a.name.cmp(&b.name))
-    });
-    Ok(out)
+    out
 }
 
 pub fn downtime(outages: &[Outage], start: DateTime<Utc>, end: DateTime<Utc>) -> Vec<Down> {

@@ -3,8 +3,10 @@ import { Link } from 'react-router';
 import { groupDigits } from '../../lib/format';
 import { Icon } from '../../lib/icons';
 import type { Currency } from '../../lib/types';
-import { SeriesChart, ShareBar } from './charts';
+import { MarksTip, SeriesChart, ShareBar } from './charts';
 import { breakdownLines, cellList, tableLines } from './lines';
+import { MarksBlock, type Marks } from './Marks';
+import { placeMarks } from './placing';
 import {
   change,
   compareText,
@@ -34,6 +36,7 @@ type Props = {
   setQ: (next: Partial<Query>) => void;
   onList: OpenList;
   compact?: boolean;
+  marks: Marks;
 };
 
 const STEPS: Array<[Step, string]> = [
@@ -53,7 +56,7 @@ function stepsFor(from: string, to: string): Array<[Step, string]> {
   return STEPS.filter(([s]) => (s === 'day' ? days <= 120 : s === 'week' ? days >= 14 && days <= 840 : days >= 60));
 }
 
-function SeriesDetail({ metric, report, setQ, onList, compact }: Props) {
+function SeriesDetail({ metric, report, setQ, onList, compact, marks }: Props) {
   const d = metric.detail;
   const [active, setActive] = useState<number | null>(null);
   const [by, setBy] = useState<string | null>(null);
@@ -68,6 +71,8 @@ function SeriesDetail({ metric, report, setQ, onList, compact }: Props) {
   const prevPoint = active !== null ? d.prev[active] : null;
   const breakdown = d.breakdowns.find((b) => b.key === by) ?? d.breakdowns[0];
   const empty = d.points.length === 0;
+  const onChart = marks.hidden ? [] : marks.list;
+  const tapped = compact && active !== null ? placeMarks(d.points, onChart).get(active) : undefined;
   return (
     <>
       {empty ? null : (
@@ -113,8 +118,11 @@ function SeriesDetail({ metric, report, setQ, onList, compact }: Props) {
           active={active}
           onActive={setActive}
           compact={compact}
+          marks={onChart}
         />
       )}
+      {tapped ? <MarksTip marks={tapped} days={range.step !== 'day'} /> : null}
+      {empty ? null : <MarksBlock marks={marks} range={range} day={point && range.step === 'day' ? point.at : null} compact={compact} />}
       {breakdown ? (
         <BreakdownTable
           all={d.breakdowns}

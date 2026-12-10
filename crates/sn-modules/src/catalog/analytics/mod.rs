@@ -8,6 +8,7 @@ pub mod facts;
 pub mod infra;
 pub mod labels;
 pub mod lists;
+pub mod marks;
 pub mod metric;
 pub mod money;
 pub mod nodes;
@@ -421,6 +422,7 @@ impl Module for AnalyticsModule {
                 .route("/options", get(options_route))
                 .route("/sources.xlsx", get(campaigns_route))
                 .route("/days.xlsx", get(days_route))
+                .merge(marks::routes())
                 .with_state(ctx),
         )
     }
