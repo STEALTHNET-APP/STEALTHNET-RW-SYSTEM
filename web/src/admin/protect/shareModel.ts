@@ -1,7 +1,7 @@
 import { ago, count, dateLong, dateTime, dayLabel, days, NBSP, plural, timeHM } from '../../lib/format';
 import { countryName, joinAnd } from '../../lib/geo';
 import type { Person } from '../home/model';
-import { lasting, sameDay, type Forecast } from './shareTime';
+import { lasting, ranges, sameDay, type Forecast } from './shareTime';
 import { trip } from './shareTrip';
 
 export const ANTISHARE = '/api/admin/m/antishare';
@@ -133,6 +133,10 @@ export type Suspended = { id: number; subscription_id: number; until: string | n
 export type ClientShare = { skipped: boolean; cases: Case[]; suspended: Suspended[] };
 
 const DECADE_MS = 30 * 365 * 86_400_000;
+const HOUR_MS = 3_600_000;
+const KEEP_FALLBACK = 14;
+
+export const DAY_HOURS = 24;
 
 function lower(text: string): string {
   return text.charAt(0).toLowerCase() + text.slice(1);
@@ -180,6 +184,18 @@ export function pointsText(reason: Reason): string {
   return reasonText(reason);
 }
 
+export function spansOf(item: CaseDetails): Array<{ hours: number; days: number }> {
+  return ranges(item.keep_days || KEEP_FALLBACK);
+}
+
+export function closeHours(item: CaseDetails, now = Date.now()): number | null {
+  if (!item.reasons.some((reason) => reason.kind === 'networks' || reason.kind === 'countries')) {
+    return null;
+  }
+  const since = item.current_since ? now : Date.parse(item.last_from ?? item.last_at);
+  return spansOf(item).find((choice) => now - since < choice.hours * HOUR_MS)?.hours ?? null;
+}
+
 export function mainReason(item: Case): string {
   const reason = headline(item);
   return reason ? reasonText(reason) : 'Признаков больше нет';
@@ -205,8 +221,12 @@ export function whenText(item: Case, now = Date.now()): { text: string; now: boo
   return { text: lower(dateTime(item.last_at)), now: false };
 }
 
+export function dayText(iso: string): string {
+  return lower(dayLabel(iso));
+}
+
 export function firstText(item: Case): string {
-  return `впервые ${lower(dayLabel(item.first_at))}`;
+  return `впервые ${dayText(item.first_at)}`;
 }
 
 const KINDS: Record<string, string> = {
@@ -268,7 +288,7 @@ export function caseBrief(item: Case, now = Date.now()): string {
 
 export function caseLine(item: Case, now = Date.now()): string {
   const again = item.times - 1;
-  const first = `Впервые замечено ${lower(dayLabel(item.first_at))}`;
+  const first = `Впервые замечено ${dayText(item.first_at)}`;
   return `${caseBrief(item, now)} ${first}${again > 0 ? `, с тех пор повторялось ${count(again, 'раз', 'раза', 'раз')}` : ''}.`;
 }
 

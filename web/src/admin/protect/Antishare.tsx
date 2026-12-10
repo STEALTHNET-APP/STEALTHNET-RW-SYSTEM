@@ -480,8 +480,8 @@ function SkipsList({ skips, phone }: { skips: SkipsData; phone?: boolean }) {
             <span className="pr-sub">с {dateLong(skip.created_at)}</span>
           </span>
           {can('clients_write') ? (
-            <button type="button" className="b34 hov" disabled={skips.busy !== null} onClick={() => void skips.back(skip.client_id)}>
-              {skips.busy === skip.client_id ? 'Возвращаем…' : 'Проверять снова'}
+            <button type="button" className={phone ? 'hp-pill press' : 'b34 hov'} disabled={skips.busy !== null} onClick={() => void skips.back(skip.client_id)}>
+              <span>{skips.busy === skip.client_id ? 'Возвращаем…' : 'Проверять снова'}</span>
             </button>
           ) : null}
         </div>

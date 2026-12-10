@@ -91,7 +91,7 @@ type AskProps = { title: string; children: ReactNode; action: string; busyText: 
 function Ask({ title, children, action, busyText, busy, onYes, onNo, phone }: AskProps) {
   const text = busy ? busyText : action;
   return phone ? (
-    <div className="np-ask">
+    <div className="np-ask as-ask">
       <p>
         <strong>{title}</strong> {children}
       </p>
@@ -105,7 +105,7 @@ function Ask({ title, children, action, busyText, busy, onYes, onNo, phone }: As
       </div>
     </div>
   ) : (
-    <div className="pr-ask">
+    <div className="pr-ask as-ask">
       <span>
         <b>{title}</b> {children}
       </span>
@@ -384,7 +384,7 @@ export function AntishareMeasuresPhone(props: Props) {
       </h2>
       <div className="hp-card hp-list">
         <div className="pt-set-block">
-          <div className="pt-set">
+          <div className="pt-set as-mtop">
             <span className="pt-set-text">{leadText(measures)}</span>
             {writable ? (
               <button type="button" className="hp-pill press" aria-expanded={editing} aria-label="Настроить меры" onClick={flip}>

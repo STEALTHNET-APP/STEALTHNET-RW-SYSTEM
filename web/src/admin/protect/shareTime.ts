@@ -28,20 +28,61 @@ export function merged(spans: Span[]): Span[] {
 }
 
 export function common(bar: Span, spans: Span[]): Span[] {
+  const point = bar.from === bar.to;
   return spans
     .map((span) => ({ from: Math.max(bar.from, span.from), to: Math.min(bar.to, span.to) }))
-    .filter((span) => span.from < span.to);
+    .filter((span) => span.from < span.to || (point && span.from === span.to));
 }
 
-function stepOf(span: number, narrow: boolean): { hours: number } | { days: number } {
-  if (span <= 36 * HOUR) {
-    return { hours: narrow ? 6 : 3 };
+export function without(bar: Span, spans: Span[]): Span[] {
+  return spans.reduce(
+    (parts, span) =>
+      parts.flatMap((part) =>
+        common(part, [span]).length
+          ? [
+              { from: part.from, to: span.from },
+              { from: span.to, to: part.to },
+            ].filter((left) => left.from < left.to)
+          : [part],
+      ),
+    [bar],
+  );
+}
+
+export function fitted(range: Span, spans: Span[]): Span {
+  if (!spans.length) {
+    return range;
   }
-  if (span <= 4 * DAY) {
-    return narrow ? { days: 1 } : { hours: 12 };
+  const first = Math.min(...spans.map((span) => span.from));
+  const lead = Math.max(5 * MINUTE, (range.to - first) * 0.05);
+  return { from: Math.max(range.from, Math.min(first - lead, range.to - HOUR)), to: range.to };
+}
+
+export function focused(range: Span, hot: Span[]): Span | null {
+  const last = hot[hot.length - 1];
+  if (!last) {
+    return null;
   }
-  const days = Math.ceil(span / DAY / (narrow ? 3 : 7));
-  return { days };
+  let first = last.from;
+  for (const span of [...hot].reverse()) {
+    if (first - span.to <= HOUR) {
+      first = Math.min(first, span.from);
+    }
+  }
+  const lead = Math.max(10 * MINUTE, (last.to - first) * 0.15);
+  const lack = Math.max(0, HOUR - (last.to - first) - lead * 2) / 2;
+  const end = last.to + lead + lack;
+  const to = range.to - end < Math.max(lead, 30 * MINUTE) ? range.to : end;
+  const from = Math.max(range.from, Math.min(first - lead - lack, to - HOUR));
+  return { from, to: Math.min(range.to, Math.max(to, from + HOUR)) };
+}
+
+const STEPS = [10, 15, 20, 30, 60, 120, 180, 360, 720];
+
+function stepOf(span: number, narrow: boolean): { minutes: number } | { days: number } {
+  const most = narrow ? 5 : 8;
+  const minutes = STEPS.find((step) => span <= step * MINUTE * most);
+  return minutes === undefined ? { days: Math.ceil(span / DAY / most) } : { minutes };
 }
 
 function nextMidnight(at: number): Date {
@@ -77,17 +118,17 @@ export function ticks(range: Span, narrow: boolean): Tick[] {
     return out;
   }
   const date = new Date(range.from);
-  date.setMinutes(0, 0, 0);
-  date.setHours(Math.floor(date.getHours() / step.hours) * step.hours);
+  const passed = date.getHours() * 60 + date.getMinutes();
+  date.setHours(0, Math.floor(passed / step.minutes) * step.minutes, 0, 0);
   while (date.getTime() < range.to) {
     push(date);
-    date.setHours(date.getHours() + step.hours);
+    date.setMinutes(date.getMinutes() + step.minutes);
   }
   return out;
 }
 
-export function captions(range: Span, narrow: boolean): Tick[] {
-  const end = narrow ? 73 : 81;
+export function captions(range: Span, narrow: boolean, dated = false): Tick[] {
+  const end = (narrow ? 73 : 81) - (dated ? 13 : 0);
   return ticks(range, narrow).filter((tick) => share(tick.at, range) <= end);
 }
 

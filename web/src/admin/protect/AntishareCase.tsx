@@ -16,6 +16,8 @@ import {
   ANTISHARE,
   ANTISHARE_PAGE,
   caseLine,
+  closeHours,
+  DAY_HOURS,
   decisionText,
   doneLine,
   heldText,
@@ -26,6 +28,7 @@ import {
   networkNote,
   pointsText,
   rangeLabel,
+  spansOf,
   subscriptionLine,
   unusedNote,
   WARN_TEXT,
@@ -35,7 +38,6 @@ import {
 } from './shareModel';
 import { AntishareOff } from './Antishare';
 import { AntishareLanes } from './AntishareLanes';
-import { ranges } from './shareTime';
 import { failText, isOff } from './model';
 import { PROTECT_CLOSED, seesProtect } from './sections';
 import '../form.css';
@@ -48,26 +50,33 @@ import './protect.css';
 import './antishare.css';
 
 const POLL_MS = 60_000;
-const KEEP_FALLBACK = 14;
 const TEXT_MAX = 3500;
 
 type Asking = 'warn' | 'drop' | 'dismiss';
 
 function useCase(id: string) {
-  const [hours, setHours] = useState(24);
+  const [hours, setHours] = useState(DAY_HOURS);
+  const [close, setClose] = useState(true);
   const [data, setData] = useState<CaseDetails | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [off, setOff] = useState(false);
   const turn = useRef(0);
+  const settled = useRef(false);
 
   const load = useCallback(async () => {
     const mine = (turn.current += 1);
     try {
       const found = await api<CaseDetails>(`${ANTISHARE}/cases/${id}?hours=${hours}`);
       if (mine === turn.current) {
-        setData(found);
+        const enough = settled.current ? hours : (closeHours(found) ?? hours);
+        settled.current = true;
         setOff(false);
         setError(null);
+        if (enough === hours) {
+          setData(found);
+        } else {
+          setHours(enough);
+        }
       }
     } catch (err) {
       if (mine === turn.current) {
@@ -91,28 +100,29 @@ function useCase(id: string) {
     return () => window.clearInterval(timer);
   }, [load]);
 
-  return { data, error, off, hours, setHours, load };
+  const spot = data ? closeHours(data) : null;
+  const show = (next: number, near = false) => {
+    setClose(near);
+    setHours(next);
+  };
+
+  return { data, error, off, hours, spot, close: close && spot !== null, show, load };
 }
 
 export function AntishareCase() {
+  const { id = '' } = useParams();
   const { can } = useSession();
-  return seesProtect(can) ? <CasePage /> : <NoAccess title="Анти-шаринг" text={PROTECT_CLOSED} />;
+  return seesProtect(can) ? <CasePage key={id} id={id} /> : <NoAccess title="Анти-шаринг" text={PROTECT_CLOSED} />;
 }
 
-function CasePage() {
+function CasePage({ id }: { id: string }) {
   const phone = usePhone();
-  const { id = '' } = useParams();
   const { can } = useSession();
   const found = useCase(id);
   const [asking, setAsking] = useState<Asking | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const { data, load } = found;
-
-  useEffect(() => {
-    setAsking(null);
-    setNotice(null);
-  }, [id]);
 
   if (!data) {
     const body = found.off ? (
@@ -265,11 +275,16 @@ function Decided({ data, back, busy, phone = false }: { data: CaseDetails; back:
 }
 
 function Range({ found, data }: { found: ViewProps['found']; data: CaseDetails }) {
-  const choices = ranges(data.keep_days || KEEP_FALLBACK);
+  const { spot } = found;
   return (
     <div role="group" aria-label="За какое время" className="segs">
-      {choices.map((choice) => (
-        <button key={choice.hours} type="button" aria-pressed={found.hours === choice.hours} onClick={() => found.setHours(choice.hours)}>
+      {spot === null ? null : (
+        <button type="button" aria-pressed={found.close} onClick={() => found.show(spot, true)}>
+          Нарушение
+        </button>
+      )}
+      {spansOf(data).map((choice) => (
+        <button key={choice.hours} type="button" aria-pressed={!found.close && found.hours === choice.hours} onClick={() => found.show(choice.hours)}>
           {rangeLabel(choice.days)}
         </button>
       ))}
@@ -277,30 +292,11 @@ function Range({ found, data }: { found: ViewProps['found']; data: CaseDetails }
   );
 }
 
-function Legend() {
-  return (
-    <div className="as-legend" aria-hidden="true">
-      <span>
-        <i className="on" />
-        сетей больше, чем устройств
-      </span>
-      <span>
-        <i />в пределах тарифа
-      </span>
-    </div>
-  );
-}
-
-function Timeline({ data, phone = false }: { data: CaseDetails; phone?: boolean }) {
+function Timeline({ found, data, phone = false }: { found: ViewProps['found']; data: CaseDetails; phone?: boolean }) {
   if (data.evidence.lanes.length === 0) {
     return <p className="muted as-none">За это время клиент не подключался или адреса уже удалены: они хранятся {days(data.keep_days)}.</p>;
   }
-  return (
-    <>
-      <AntishareLanes evidence={data.evidence} phone={phone} />
-      <Legend />
-    </>
-  );
+  return <AntishareLanes evidence={data.evidence} close={found.close} phone={phone} />;
 }
 
 function Ips({ address }: { address: Address }) {
@@ -479,7 +475,7 @@ function CaseDesk({ found, data, buttons, ask, notice, hideNotice, back, busy }:
           <Range found={found} data={data} />
         </div>
         {data.networks_ready ? null : <p className="muted">Справочник сетей ещё загружается: страна и оператор появятся позже.</p>}
-        <Timeline data={data} />
+        <Timeline found={found} data={data} />
       </section>
       <div className="as-cols">
         <Addresses data={data} />
@@ -577,7 +573,7 @@ function CasePhone({ found, data, buttons, ask, notice, hideNotice, back, busy }
         <p>{caseLine(data)}</p>
         {past ? <p>{past}</p> : null}
         <Range found={found} data={data} />
-        <Timeline data={data} phone />
+        <Timeline found={found} data={data} phone />
       </section>
       <PhoneGroup id="as-why-h" title={`Балл ${data.score}`}>
         <div className="hp-card hp-list">
@@ -715,7 +711,7 @@ function DismissDialog({ data, onClose, onDone }: { data: CaseDetails; onClose: 
           {error}
         </p>
       ) : null}
-      <div className="dialog-actions">
+      <div className="dialog-actions as-acts">
         <button type="button" className="btn-main btn" onClick={() => void save()} disabled={busy}>
           {busy ? 'Сохраняем…' : 'Убрать из списка'}
         </button>
