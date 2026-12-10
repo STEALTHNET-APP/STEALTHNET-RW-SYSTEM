@@ -1,4 +1,5 @@
-use super::report::Report;
+use super::quality::{self, measure::Batch};
+use super::report::{Report, System};
 use super::setup::{self, Files};
 use super::{PACE, secret, store};
 use crate::catalog::web::ClientAddr;
@@ -11,10 +12,12 @@ use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use sn_domain::module::ModuleId;
 use sn_store::{ActorKind, AuditEntry, Db};
 use std::sync::Arc;
 
 pub const REPORT_MAX: usize = 64 * 1024;
+pub const QUALITY_MAX: usize = 128 * 1024;
 const CODE_MAX: usize = 256;
 pub const ENROLLED_AUDIT: &str = "infra.server_enrolled";
 
@@ -26,6 +29,11 @@ const REPORTS_FROM_ADDRESS: RateLimit = RateLimit {
 const REPORTS_FROM_SERVER: RateLimit = RateLimit {
     scope: "agent_server",
     limit: 6,
+    window_seconds: 60,
+};
+const QUALITY_FROM_SERVER: RateLimit = RateLimit {
+    scope: "agent_quality",
+    limit: 20,
     window_seconds: 60,
 };
 const CODES_FROM_ADDRESS: RateLimit = RateLimit {
@@ -56,6 +64,10 @@ pub fn public(intake: Intake) -> Router {
         .route(
             "/report",
             post(report).layer(DefaultBodyLimit::max(REPORT_MAX)),
+        )
+        .route(
+            "/quality",
+            post(quality).layer(DefaultBodyLimit::max(QUALITY_MAX)),
         )
         .with_state(intake)
 }
@@ -180,6 +192,27 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
         .filter(|token| secret::looks_like_token(token))
 }
 
+async fn sender(
+    ctx: &ModuleContext,
+    addr: &ClientAddr,
+    headers: &HeaderMap,
+    limit: RateLimit,
+) -> Result<(i64, System), Refused> {
+    within(ctx, REPORTS_FROM_ADDRESS, addr.limit_network()).await?;
+    let token = bearer(headers).ok_or(Refused(StatusCode::UNAUTHORIZED))?;
+    let mut conn = ctx.store.conn().await?;
+    let (id, system) = store::by_token(&mut conn, &secret::hash(token))
+        .await?
+        .ok_or(Refused(StatusCode::UNAUTHORIZED))?;
+    drop(conn);
+    within(ctx, limit, Some(id.to_string())).await?;
+    Ok((id, system))
+}
+
+fn measuring(ctx: &ModuleContext) -> bool {
+    quality::on(&ctx.core.module_config(ModuleId::Servers))
+}
+
 async fn report(
     Shared(intake): Shared<Intake>,
     addr: ClientAddr,
@@ -187,20 +220,39 @@ async fn report(
     body: Bytes,
 ) -> Result<Response, Refused> {
     let ctx = &intake.ctx;
-    within(ctx, REPORTS_FROM_ADDRESS, addr.limit_network()).await?;
-    let token = bearer(&headers).ok_or(Refused(StatusCode::UNAUTHORIZED))?;
-    let mut conn = ctx.store.conn().await?;
-    let (id, system) = store::by_token(&mut conn, &secret::hash(token))
-        .await?
-        .ok_or(Refused(StatusCode::UNAUTHORIZED))?;
-    drop(conn);
-    within(ctx, REPORTS_FROM_SERVER, Some(id.to_string())).await?;
+    let (id, system) = sender(ctx, &addr, &headers, REPORTS_FROM_SERVER).await?;
     let report = Report::parse(&body).ok_or(Refused(StatusCode::BAD_REQUEST))?;
     let mut tx = ctx.store.begin().await?;
     if report.system != system {
         store::describe(&mut tx, id, &report.system).await?;
     }
     store::keep(&mut tx, id, ctx.core.now(), &report).await?;
+    let ports = if measuring(ctx) {
+        quality::store::one(&mut tx, id).await?.ports().to_vec()
+    } else {
+        Vec::new()
+    };
     tx.commit().await?;
-    Ok(plain(format!("interval={PACE}\n")))
+    let mut reply = format!("interval={PACE}\n");
+    if !ports.is_empty() {
+        let list: Vec<String> = ports.iter().map(u16::to_string).collect();
+        reply.push_str(&format!("ports={}\n", list.join(",")));
+    }
+    Ok(plain(reply))
+}
+
+async fn quality(
+    Shared(intake): Shared<Intake>,
+    addr: ClientAddr,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, Refused> {
+    let ctx = &intake.ctx;
+    let (id, _) = sender(ctx, &addr, &headers, QUALITY_FROM_SERVER).await?;
+    if !measuring(ctx) {
+        return Err(Refused(StatusCode::NOT_FOUND));
+    }
+    let batch = Batch::parse(&body).ok_or(Refused(StatusCode::BAD_REQUEST))?;
+    quality::accept(ctx, id, &batch).await?;
+    Ok(plain(String::new()))
 }

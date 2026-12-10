@@ -1,0 +1,239 @@
+.qa-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+
+.qa-top > :first-child {
+  flex: 1 1 420px;
+  min-width: 0;
+}
+
+.sv-alarm strong.qa-warn,
+.qa-warn {
+  color: var(--warn);
+}
+
+.qa-bad {
+  color: var(--bad);
+}
+
+.qa-note {
+  max-width: 900px;
+}
+
+.qa-scroll {
+  container-type: inline-size;
+}
+
+.qa {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.qa caption {
+  padding: 16px 18px 4px;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.qa caption span {
+  position: sticky;
+  left: 18px;
+}
+
+.qa thead th {
+  padding: 8px 11px 10px;
+  text-align: left;
+  vertical-align: bottom;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.qa thead th .inf-sub {
+  display: block;
+  font-weight: 500;
+}
+
+.qa tbody tr > * {
+  border-top: 1px solid var(--line);
+}
+
+.qa td {
+  padding: 4px 3px;
+}
+
+.qa td:last-child {
+  padding-right: 10px;
+}
+
+.qa .qa-node {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: 150px;
+  padding: 6px 12px 6px 18px;
+  background: var(--surface);
+  box-shadow: -2px 0 0 var(--surface);
+  text-align: left;
+  font-weight: 700;
+}
+
+.qa .qa-node .inf-sub {
+  display: block;
+  font-weight: 500;
+}
+
+.qa-name {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.qa-name:hover {
+  text-decoration: underline;
+}
+
+.qa-c {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  width: 100%;
+  min-width: 92px;
+  min-height: 46px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.qa-c:hover {
+  background: var(--surface-2);
+}
+
+.qa-c.bad {
+  background: color-mix(in srgb, var(--bad) 26%, transparent);
+}
+
+.qa-c.warn {
+  background: color-mix(in srgb, var(--warn) 22%, transparent);
+}
+
+.qa-c.open {
+  border-color: color-mix(in srgb, var(--ink) 45%, transparent);
+}
+
+.qa-c span {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.qa-none {
+  padding: 0 9px;
+  color: var(--muted);
+}
+
+.qa td.qa-more {
+  padding: 18px 0 24px;
+}
+
+.qa-pair {
+  position: sticky;
+  left: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: 20px 48px;
+  align-items: start;
+  width: 100cqw;
+  padding: 0 18px;
+}
+
+.qa-graph {
+  gap: 14px;
+  min-width: 0;
+}
+
+.qa-graph > .segs {
+  align-self: flex-start;
+}
+
+.qa-wait {
+  min-height: 160px;
+}
+
+.qa-facts {
+  width: 100%;
+  max-width: 480px;
+  border-collapse: collapse;
+}
+
+.qa .qa-facts th,
+.qa .qa-facts td {
+  padding: 7px 8px 7px 0;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  font-weight: 500;
+}
+
+.qa .qa-facts thead th {
+  padding-top: 0;
+  border-top: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.qa .qa-facts thead td {
+  border-top: 0;
+}
+
+.qa .qa-facts tbody th {
+  color: var(--muted);
+}
+
+.qa .qa-facts tbody td {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.qa .qa-facts tbody td.muted {
+  font-weight: 500;
+}
+
+.qa-skipped {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.qa-foot {
+  max-width: 900px;
+  font-size: 13.5px;
+}
+
+@media (max-width: 760px) {
+  .qa .qa-node {
+    min-width: 108px;
+    padding-left: 14px;
+  }
+
+  .qa-pair {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0 14px;
+  }
+}

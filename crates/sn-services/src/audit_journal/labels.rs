@@ -2352,6 +2352,11 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
         "Атака: не меньше пакетов в секунду",
     ),
     ("antishare.dismissed", "days", "Не показывать, дней"),
+    (
+        "infra.server_changed",
+        "ports",
+        "Порты, к которым подключаются клиенты",
+    ),
 ];
 
 const NUMBERED: &[(&str, &str)] = &[

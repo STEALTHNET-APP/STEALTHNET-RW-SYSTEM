@@ -5,7 +5,8 @@ use std::io::{self, Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-pub const PATH: &str = "/api/public/m/servers/report";
+pub const REPORT: &str = "/api/public/m/servers/report";
+pub const QUALITY: &str = "/api/public/m/servers/quality";
 const CONNECT_SECONDS: u64 = 10;
 const TOTAL_SECONDS: u64 = 25;
 const PATIENCE: Duration = Duration::from_secs(TOTAL_SECONDS + 10);
@@ -29,8 +30,8 @@ fn quoted(text: &str) -> String {
     out
 }
 
-pub fn request(config: &Config, body: &str) -> String {
-    let url = format!("{}{PATH}", config.panel);
+pub fn request(config: &Config, path: &str, body: &str) -> String {
+    let url = format!("{}{path}", config.panel);
     let lines = [
         format!("url = {}", quoted(&url)),
         format!(
@@ -84,7 +85,7 @@ fn read_all(stream: Option<impl Read>) -> String {
 }
 
 impl Sending {
-    pub fn start(config: &Config, body: &str) -> io::Result<Self> {
+    pub fn start(config: &Config, path: &str, body: &str) -> io::Result<Self> {
         let mut child = Command::new("curl")
             .args(["-q", "--config", "-"])
             .env("HOME", "/")
@@ -93,7 +94,7 @@ impl Sending {
             .stderr(Stdio::piped())
             .spawn()?;
         if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(request(config, body).as_bytes());
+            let _ = stdin.write_all(request(config, path, body).as_bytes());
         }
         Ok(Sending {
             child,
@@ -132,7 +133,7 @@ mod tests {
 
     #[test]
     fn запрос_только_по_https_и_без_перенаправлений() {
-        let text = request(&config(), "{\"os\":\"Debian \\\"12\\\"\"}");
+        let text = request(&config(), REPORT, "{\"os\":\"Debian \\\"12\\\"\"}");
         assert!(text.contains("url = \"https://panel.example.com/api/public/m/servers/report\"\n"));
         assert!(text.contains("header = \"Authorization: Bearer sna_secret\"\n"));
         assert!(text.contains("proto = \"=https\"\n"));
@@ -174,6 +175,7 @@ mod tests {
                 panel: "https://127.0.0.1:1".into(),
                 token: "sna_secret".into(),
             },
+            REPORT,
             "{}",
         );
         let Ok(mut sending) = sending else {

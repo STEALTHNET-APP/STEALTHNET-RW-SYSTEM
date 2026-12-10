@@ -1,9 +1,10 @@
 use super::intake::Intake;
 use super::judge::{Kind, Sign};
 use super::limits::{self, Limits};
+use super::quality::store::Watched;
 use super::report::System;
 use super::store::{self, DaySlot, Incident, Place, Reading, ServerRow};
-use super::{AGENT, secret, setup};
+use super::{AGENT, quality, secret, setup};
 use crate::catalog::web::{Admin, WebError};
 use crate::context::ModuleContext;
 use axum::extract::{Path, State as Shared};
@@ -33,6 +34,7 @@ pub fn admin(intake: Intake) -> Router {
         .route("/{id}/day", get(day))
         .route("/{id}/code", post(code))
         .route("/{id}/revoke", post(revoke))
+        .merge(quality::routes::admin())
         .with_state(intake)
 }
 
@@ -70,6 +72,8 @@ pub struct ServerView {
     pub last: Option<Reading>,
     pub line: Vec<Option<i64>>,
     pub limits: Map<String, Value>,
+    pub ports: Vec<u16>,
+    pub node_ports: Vec<u16>,
 }
 
 #[derive(Debug, Serialize)]
@@ -78,6 +82,7 @@ pub struct Status {
     pub address: Option<String>,
     pub ready: bool,
     pub agent: &'static str,
+    pub quality: bool,
     pub limits: Limits,
     pub servers: Vec<ServerView>,
 }
@@ -98,7 +103,12 @@ fn window(now: DateTime<Utc>, step: i64, slots: usize) -> DateTime<Utc> {
     floor(now, step) - Duration::seconds(step.saturating_mul(back))
 }
 
-fn state(row: &ServerRow, last: Option<&Reading>, limits: &Limits, now: DateTime<Utc>) -> State {
+pub fn state(
+    row: &ServerRow,
+    last: Option<&Reading>,
+    limits: &Limits,
+    now: DateTime<Utc>,
+) -> State {
     let patience = match limits.offline {
         0 => Limits::default().offline,
         minutes => minutes,
@@ -116,6 +126,7 @@ fn view(
     last: Option<Reading>,
     line: Option<Vec<Option<i64>>>,
     open: &[Incident],
+    watched: Watched,
     common: &Limits,
     now: DateTime<Utc>,
 ) -> ServerView {
@@ -150,13 +161,16 @@ fn view(
         last,
         line: line.unwrap_or_else(|| vec![None; store::LINE_SLOTS]),
         limits: row.limits.0,
+        ports: watched.own,
+        node_ports: watched.node,
     }
 }
 
 async fn status_of(intake: &Intake) -> Result<Status, WebError> {
     let ctx = &intake.ctx;
     let now = ctx.core.now();
-    let common = Limits::from_config(&ctx.core.module_config(ModuleId::Servers));
+    let config = ctx.core.module_config(ModuleId::Servers);
+    let common = Limits::from_config(&config);
     let sums = intake.files.sums(ctx.core.agent_dir().as_deref()).await;
     let mut conn = ctx.store.conn().await?;
     let rows = store::all(&mut conn).await?;
@@ -164,11 +178,13 @@ async fn status_of(intake: &Intake) -> Result<Status, WebError> {
     let from = window(now, store::LINE_STEP, store::LINE_SLOTS);
     let mut lines = store::lines(&mut conn, from).await?;
     let open = store::open(&mut conn).await?;
+    let mut watched = quality::store::all(&mut conn).await?;
     Ok(Status {
         now,
         address: setup::address(ctx),
         ready: !sums.is_empty(),
         agent: AGENT,
+        quality: quality::on(&config),
         limits: common,
         servers: rows
             .into_iter()
@@ -179,6 +195,7 @@ async fn status_of(intake: &Intake) -> Result<Status, WebError> {
                     last.remove(&id),
                     lines.remove(&id),
                     &open,
+                    watched.remove(&id).unwrap_or_default(),
                     &common,
                     now,
                 )
@@ -375,6 +392,30 @@ pub struct ChangeBody {
     pub name: Option<String>,
     #[serde(default, deserialize_with = "given")]
     pub node: Option<Option<Uuid>>,
+    #[serde(default)]
+    pub ports: Option<Vec<i64>>,
+}
+
+fn checked(raw: &[i64]) -> Result<Vec<u16>, WebError> {
+    let mut ports = raw
+        .iter()
+        .map(|port| u16::try_from(*port).ok().filter(|port| *port > 0))
+        .collect::<Option<Vec<u16>>>()
+        .ok_or_else(|| invalid("Порт — число от 1 до 65535"))?;
+    ports.sort_unstable();
+    ports.dedup();
+    if ports.len() > quality::PORTS_MOST {
+        return Err(invalid(format!(
+            "Портов может быть не больше {}",
+            quality::PORTS_MOST
+        )));
+    }
+    Ok(ports)
+}
+
+fn listed(ports: &[u16]) -> Option<String> {
+    let list: Vec<String> = ports.iter().map(u16::to_string).collect();
+    (!list.is_empty()).then(|| list.join(", "))
 }
 
 #[derive(Default)]
@@ -406,6 +447,7 @@ async fn change(
         Some(raw) => Some(limits::own(raw).map_err(invalid)?),
         None => None,
     };
+    let ports = body.ports.as_deref().map(checked).transpose()?;
     let title = {
         let mut conn = ctx.store.conn().await?;
         let before = store::all(&mut conn)
@@ -434,6 +476,13 @@ async fn change(
                 row.limits.0.get(rule.key).cloned(),
                 own.get(rule.key).cloned(),
             );
+        }
+    }
+    if let Some(ports) = ports {
+        let before = quality::store::one(&mut tx, id).await?.own;
+        if ports != before {
+            quality::store::set_own(&mut tx, id, &ports).await?;
+            diff.note("ports", listed(&before), listed(&ports));
         }
     }
     let renamed = name.filter(|name| *name != row.name);

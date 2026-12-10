@@ -7,6 +7,7 @@ import { Icon } from '../../lib/icons';
 import { useSession } from '../session';
 import { failText } from './hosts';
 import { InfraHead } from './InfraHead';
+import { portsFrom } from './quality';
 import { DayCharts, Spark } from './ServerCharts';
 import {
   daysText,
@@ -33,6 +34,7 @@ import {
   type ServerView,
   type Tone,
 } from './servers';
+import { ServersOff, useNodes } from './serversShared';
 import '../form.css';
 import '../analytics/analytics.css';
 import './infra.css';
@@ -45,32 +47,7 @@ const TONES: Record<Tone, string> = { ok: 'var(--ink-2)', bad: 'var(--bad)', war
 
 export function InfraServers() {
   const { me } = useSession();
-  if (!(me.modules ?? []).includes('servers')) {
-    return (
-      <div className="inf">
-        <InfraHead current="servers" />
-        <section className="inf-card">
-          <p className="inf-empty sv-off">
-            Модуль «Мониторинг серверов» выключен.{' '}
-            <Link className="link" to="/admin/modules/servers">
-              Включить в «Модулях»
-            </Link>
-          </p>
-        </section>
-      </div>
-    );
-  }
-  return <ServersPage />;
-}
-
-function useNodes(): NodeChoice[] {
-  const [nodes, setNodes] = useState<NodeChoice[]>([]);
-  useEffect(() => {
-    api<{ nodes: Array<{ node: { uuid: string; name: string; countryCode: string } }> }>('/api/admin/infra/nodes')
-      .then((r) => setNodes(r.nodes.map((n) => ({ uuid: n.node.uuid, name: n.node.name, country: n.node.countryCode }))))
-      .catch(() => setNodes([]));
-  }, []);
-  return nodes;
+  return (me.modules ?? []).includes('servers') ? <ServersPage /> : <ServersOff current="servers" />;
 }
 
 function ServersPage() {
@@ -333,8 +310,9 @@ function Details({ server, status, nodes, country, onChanged, onReload }: Detail
         <EditForm
           server={server}
           nodes={nodes}
+          ports={status.quality}
           busy={busy}
-          onSave={(name, node) => void send('PUT', '', { name, node }, 'Изменения не сохранились').then((ok) => ok && setPanel(''))}
+          onSave={(change) => void send('PUT', '', change, 'Изменения не сохранились').then((ok) => ok && setPanel(''))}
           onClose={() => setPanel('')}
         />
       ) : null}
@@ -624,13 +602,25 @@ function AddServer({ status, nodes, onClose, onAdded }: AddProps) {
   );
 }
 
-function EditForm({ server, nodes, busy, onSave, onClose }: { server: ServerView; nodes: NodeChoice[]; busy: boolean; onSave: (name: string, node: string | null) => void; onClose: () => void }) {
+type Change = { name: string; node: string | null; ports?: number[] };
+
+type EditProps = { server: ServerView; nodes: NodeChoice[]; ports: boolean; busy: boolean; onSave: (change: Change) => void; onClose: () => void };
+
+function EditForm({ server, nodes, ports, busy, onSave, onClose }: EditProps) {
   const [name, setName] = useState(server.name);
   const [node, setNode] = useState(server.node ?? '');
+  const [list, setList] = useState(server.ports.join(', '));
+  const [error, setError] = useState<string | null>(null);
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    const read = portsFrom(list);
+    if (ports && typeof read === 'string') {
+      setError(read);
+      return;
+    }
+    setError(null);
     if (name.trim()) {
-      onSave(name.trim(), node || null);
+      onSave({ name: name.trim(), node: node || null, ...(ports && typeof read !== 'string' ? { ports: read } : {}) });
     }
   };
   return (
@@ -644,7 +634,26 @@ function EditForm({ server, nodes, busy, onSave, onClose }: { server: ServerView
           <span>Нода Remnawave</span>
           <NodeSelect nodes={nodes} value={node} busy={busy} onChange={setNode} />
         </label>
+        {ports ? (
+          <label className="tf-field sv-ports">
+            <span>Порты, к которым подключаются клиенты</span>
+            <input
+              className="field num"
+              inputMode="numeric"
+              value={list}
+              maxLength={120}
+              placeholder={server.node_ports.length ? `Из Remnawave: ${server.node_ports.join(', ')}` : node ? 'Пусто: возьмём из хостов Remnawave' : 'Например, 443, 8443'}
+              onChange={(e) => setList(e.target.value)}
+              disabled={busy}
+            />
+          </label>
+        ) : null}
       </div>
+      {error ? (
+        <p className="err" role="alert">
+          {error}
+        </p>
+      ) : null}
       <div className="cc-btns" style={{ gap: 10 }}>
         <button type="submit" className="btn-main btn" disabled={busy || !name.trim()}>
           {busy ? 'Сохраняем…' : 'Сохранить'}

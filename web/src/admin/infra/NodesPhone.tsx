@@ -368,6 +368,15 @@ export function NodesPhone() {
                 <Icon name="chevron-right" size={18} />
               </Link>
             </li>
+            <li>
+              <Link to="/admin/infra/quality" className="hs-plink press">
+                <span className="hp-text">
+                  <span className="hp-title">Качество связи</span>
+                  <span className="hp-note muted">Скорость и потери у операторов</span>
+                </span>
+                <Icon name="chevron-right" size={18} />
+              </Link>
+            </li>
           </ul>
         </section>
       ) : null}

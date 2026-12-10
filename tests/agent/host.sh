@@ -139,6 +139,50 @@ if journalctl -u "$name" --no-pager | grep -qE "sna_|$secret"; then stop 'a secr
 if systemctl show "$name" | grep -qE "sna_|$secret"; then stop 'a secret is in the unit'; fi
 systemctl show -p MemoryCurrent -p CPUUsageNSec "$name"
 
+cat >"$work/talk.py" <<'PY'
+import socket, threading, time
+server = socket.socket()
+server.bind(("203.0.113.1", 443))
+server.listen(1)
+def serve():
+    peer, _ = server.accept()
+    while True:
+        peer.sendall(b"x" * 100_000)
+        time.sleep(0.1)
+threading.Thread(target=serve, daemon=True).start()
+client = socket.create_connection(("203.0.113.1", 443), source_address=("203.0.113.2", 0))
+while client.recv(65536):
+    pass
+PY
+cat >"$work/measure.sh" <<'NET'
+ip link set lo up
+ip addr add 203.0.113.1/32 dev lo
+ip addr add 203.0.113.2/32 dev lo
+python3 "$1" &
+for _ in $(seq 1 100); do
+    if ss -Htn state established 'sport = :443' | grep -q .; then break; fi
+    sleep 0.1
+done
+sleep 1
+runuser -u nobody -- "$2" --print 443 | tail -n 1
+kill $!
+NET
+unshare -n bash "$work/measure.sh" "$work/talk.py" /usr/local/bin/$name >"$work/quality.json"
+cat "$work/quality.json"
+python3 - "$work/quality.json" <<'PY' || stop 'the agent did not measure a connection'
+import json, sys
+found = json.load(open(sys.argv[1]))
+assert found["failed"] is False
+[row] = found["rows"]
+assert row[:3] == ["203.0.113.0", 1, 1] and row[3] > 0 and row[7] == 1 and row[9:] == [0, 0], row
+PY
+[ "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" -d '{"rows":[]}' "$public/quality")" = 404 ] || stop 'measurements are accepted while they are off'
+call PUT /api/admin/modules/servers/config '{"config":{"quality":"true"},"clear":[]}' >/dev/null
+call PUT "/api/admin/m/servers/$id" '{"ports":[443]}' >/dev/null
+[ "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" -d '{"rows":[]}' "$public/quality")" = 200 ] || stop 'measurements are refused while they are on'
+[ "$(call GET /api/admin/m/servers/quality | value servers.0.state)" = ok ] || stop 'the panel did not take the measurements'
+call PUT /api/admin/modules/servers/config '{"config":{"quality":"false"},"clear":[]}' >/dev/null
+
 snapshot during
 { diff "$work/before.files" "$work/during.files" || true; } | sed -n 's/^[<>] //p' | cut -d' ' -f1 | sort -u >"$work/added"
 printf '%s\n' /etc/$name /etc/$name/config /etc/systemd/system/$name.service \

@@ -3,6 +3,7 @@ use crate::config::fields;
 pub const INTERVAL: u64 = 60;
 pub const SHORTEST: u64 = 30;
 pub const LONGEST: u64 = 900;
+pub const PORTS_MOST: usize = 16;
 const REFUSED: [u64; 4] = [60, 120, 300, 900];
 const PATIENT_TRIES: u32 = 10;
 const UNREACHABLE: u64 = 180;
@@ -17,6 +18,7 @@ pub enum Outcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pace {
     interval: u64,
+    ports: Vec<u16>,
     refusals: usize,
     failures: u32,
     trouble: Option<String>,
@@ -27,6 +29,7 @@ impl Default for Pace {
     fn default() -> Self {
         Pace {
             interval: INTERVAL,
+            ports: Vec::new(),
             refusals: 0,
             failures: 0,
             trouble: None,
@@ -41,15 +44,36 @@ pub struct Step {
     pub say: Option<String>,
 }
 
+pub fn ports(list: &str) -> Vec<u16> {
+    let mut out: Vec<u16> = list
+        .split(',')
+        .filter_map(|port| port.trim().parse().ok())
+        .filter(|port| *port > 0)
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out.truncate(PORTS_MOST);
+    out
+}
+
 impl Pace {
+    pub fn ports(&self) -> &[u16] {
+        &self.ports
+    }
+
     pub fn next(&mut self, outcome: Outcome) -> Step {
         match outcome {
             Outcome::Accepted(reply) => {
+                self.ports.clear();
                 for (key, value) in fields(&reply) {
-                    if key == "interval"
-                        && let Ok(seconds) = value.parse::<u64>()
-                    {
-                        self.interval = seconds.clamp(SHORTEST, LONGEST);
+                    match key {
+                        "interval" => {
+                            if let Ok(seconds) = value.parse::<u64>() {
+                                self.interval = seconds.clamp(SHORTEST, LONGEST);
+                            }
+                        }
+                        "ports" => self.ports = ports(value),
+                        _ => {}
                     }
                 }
                 self.refusals = 0;
@@ -62,6 +86,7 @@ impl Pace {
                 }
             }
             Outcome::Refused(code) => {
+                self.ports.clear();
                 self.failures = 0;
                 let wait = REFUSED[self.refusals.min(REFUSED.len() - 1)];
                 self.refusals += 1;
@@ -124,6 +149,38 @@ mod tests {
                 "{reply}"
             );
         }
+    }
+
+    #[test]
+    fn порты_от_панели_в_своих_пределах() {
+        let mut pace = Pace::default();
+        let many: Vec<String> = (1..=40).map(|n| n.to_string()).collect();
+        for (reply, expected) in [
+            (
+                "interval=60\nports=8443, 443\n".to_string(),
+                vec![443, 8443],
+            ),
+            (
+                "ports=443,443,0,70000,-5,ssh,`id`,443".to_string(),
+                vec![443],
+            ),
+            ("ports=".to_string(), vec![]),
+            (format!("ports={}", many.join(",")), (1..=16).collect()),
+            ("interval=60\n".to_string(), vec![]),
+        ] {
+            pace.next(Outcome::Accepted(reply.clone()));
+            assert_eq!(pace.ports(), expected, "{reply}");
+        }
+    }
+
+    #[test]
+    fn отказ_панели_останавливает_замеры_а_обрыв_нет() {
+        let mut pace = Pace::default();
+        pace.next(Outcome::Accepted("ports=443".into()));
+        pace.next(Outcome::Failed("502".into()));
+        assert_eq!(pace.ports(), [443]);
+        pace.next(Outcome::Refused(404));
+        assert!(pace.ports().is_empty());
     }
 
     #[test]

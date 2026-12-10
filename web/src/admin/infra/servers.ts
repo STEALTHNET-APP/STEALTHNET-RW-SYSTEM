@@ -43,6 +43,8 @@ export type ServerView = {
   last: Reading | null;
   line: Array<number | null>;
   limits: Partial<Limits>;
+  ports: number[];
+  node_ports: number[];
 };
 
 export type ServersStatus = {
@@ -50,6 +52,7 @@ export type ServersStatus = {
   address: string | null;
   ready: boolean;
   agent: string;
+  quality: boolean;
   limits: Limits;
   servers: ServerView[];
 };

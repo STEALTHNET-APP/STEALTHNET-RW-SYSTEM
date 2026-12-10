@@ -1,7 +1,8 @@
 use super::store::{KEEP_HOURS, SERVERS_MAX};
 use super::*;
 use crate::catalog::web::ClientAddr;
-use crate::context::{BalanceChange, CoreApi, NodeOnline, Notification, RateLimit};
+use crate::context::{BalanceChange, CoreApi, NodeOnline, Notification, RateLimit, ReachNode};
+use crate::ip_networks::{IpBookState, IpNetwork};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use chrono::{Duration as Span, TimeZone};
@@ -17,6 +18,8 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 use tower::ServiceExt;
 use uuid::Uuid;
+
+mod quality;
 
 const PANEL: &str = "https://panel.example.com";
 const FROM: &str = "203.0.113.7";
@@ -46,6 +49,9 @@ struct ServersCore {
     address: Mutex<Option<String>>,
     dir: Mutex<Option<PathBuf>>,
     nodes: Vec<NodeOnline>,
+    reach: Mutex<Vec<ReachNode>>,
+    book: Mutex<bool>,
+    calls: Mutex<Vec<&'static str>>,
     hits: Mutex<HashMap<(&'static str, String), u32>>,
 }
 
@@ -96,6 +102,31 @@ impl CoreApi for ServersCore {
 
     async fn nodes_online(&self) -> Result<Vec<NodeOnline>, ModuleError> {
         Ok(self.nodes.clone())
+    }
+
+    async fn reach_nodes(&self) -> Result<Vec<ReachNode>, ModuleError> {
+        self.calls.lock().unwrap().push("reach_nodes");
+        Ok(self.reach.lock().unwrap().clone())
+    }
+
+    async fn ip_networks(&self, ips: &[IpAddr]) -> Result<Vec<IpNetwork>, ModuleError> {
+        let ready = *self.book.lock().unwrap();
+        Ok(ips
+            .iter()
+            .map(|ip| quality::network(*ip).filter(|_| ready).unwrap_or_default())
+            .collect())
+    }
+
+    async fn ip_book(&self) -> Result<IpBookState, ModuleError> {
+        Ok(IpBookState {
+            ready: *self.book.lock().unwrap(),
+            ..IpBookState::default()
+        })
+    }
+
+    async fn refresh_ip_book(&self) -> Result<IpBookState, ModuleError> {
+        self.calls.lock().unwrap().push("refresh_ip_book");
+        self.ip_book().await
     }
 
     fn module_config(&self, _module: ModuleId) -> ModuleConfig {
@@ -149,6 +180,9 @@ async fn bench() -> Option<Bench> {
         address: Mutex::new(Some(format!("{PANEL}/"))),
         dir: Mutex::new(Some(dir.0.clone())),
         nodes: vec![node("Германия"), node("Финляндия")],
+        reach: Mutex::default(),
+        book: Mutex::new(true),
+        calls: Mutex::default(),
         hits: Mutex::default(),
     });
     let ctx = ModuleContext {
@@ -261,10 +295,14 @@ impl Bench {
     }
 
     async fn report(&self, token: &str, body: impl Into<Body>) -> (StatusCode, String) {
+        self.post("/report", token, body).await
+    }
+
+    async fn post(&self, uri: &str, token: &str, body: impl Into<Body>) -> (StatusCode, String) {
         let address: IpAddr = FROM.parse().unwrap();
         send(
             &self.public,
-            Request::post("/report")
+            Request::post(uri)
                 .header("authorization", format!("Bearer {token}"))
                 .header("content-type", "application/json")
                 .extension(ClientAddr(Some(address)))
@@ -392,7 +430,7 @@ fn with(changes: Value) -> Value {
 fn агент_и_панель_понимают_друг_друга() {
     assert_eq!(sn_agent::VERSION, AGENT);
     assert_eq!(
-        sn_agent::send::PATH,
+        sn_agent::send::REPORT,
         format!("/api/public/m/{}/report", ModuleId::Servers.as_str())
     );
     let sent = sn_agent::report::Report {
@@ -832,6 +870,8 @@ async fn раздел_закрыт_правом_и_изменения_в_жур�
         ("GET", "/status".to_string()),
         ("POST", "/add".to_string()),
         ("GET", format!("/{id}/day")),
+        ("GET", "/quality".to_string()),
+        ("GET", format!("/quality/{id}")),
         ("POST", format!("/{id}/code")),
         ("PUT", format!("/{id}")),
         ("POST", format!("/{id}/revoke")),
@@ -1322,6 +1362,6 @@ fn пороги_в_настройках_проверяются() {
             .validate_config(&config(json!({ "ratio": "много" })))
             .is_err()
     );
-    assert_eq!(module.settings_schema().len(), 7);
+    assert_eq!(module.settings_schema().len(), 8);
     assert!(module.cleanup_tasks().is_empty());
 }

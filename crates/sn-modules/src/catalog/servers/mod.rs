@@ -1,6 +1,7 @@
 mod intake;
 mod judge;
 mod limits;
+mod quality;
 mod report;
 mod routes;
 mod secret;
@@ -31,10 +32,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use store::Incident;
 
-pub const AGENT: &str = "1.0.0";
+pub const AGENT: &str = "1.1.0";
 pub const PACE: u64 = 60;
 pub const CHECK_TASK: &str = "check";
 pub const CLEAN_TASK: &str = "clean";
+pub const QUALITY_TASK: &str = "quality";
 pub const PAGE_PATH: &str = "/admin/infra/servers";
 const WATCH_GAP_SECONDS: i64 = 180;
 const GRACE_MINUTES: i64 = 20;
@@ -59,6 +61,7 @@ impl Watch {
 #[derive(Default)]
 pub struct ServersModule {
     watch: Watch,
+    aim: quality::Aim,
     files: Arc<Files>,
 }
 
@@ -185,6 +188,7 @@ async fn check(ctx: &ModuleContext, watch: &Watch) -> Result<(), ModuleError> {
 async fn clean(ctx: &ModuleContext) -> Result<(), ModuleError> {
     let mut conn = ctx.store.conn().await?;
     store::forget(&mut conn, ctx.core.now()).await?;
+    quality::store::forget(&mut conn, ctx.core.now()).await?;
     Ok(())
 }
 
@@ -195,7 +199,9 @@ impl Module for ServersModule {
     }
 
     fn settings_schema(&self) -> Vec<SettingField> {
-        limits::fields()
+        let mut fields = vec![quality::field()];
+        fields.extend(limits::fields());
+        fields
     }
 
     fn validate_config(&self, config: &ModuleConfig) -> Result<(), ModuleError> {
@@ -225,6 +231,10 @@ impl Module for ServersModule {
                 name: CLEAN_TASK,
                 every: Duration::from_secs(3600),
             },
+            ScheduledTask {
+                name: QUALITY_TASK,
+                every: Duration::from_secs(60),
+            },
         ]
     }
 
@@ -232,6 +242,7 @@ impl Module for ServersModule {
         match task {
             CHECK_TASK => check(ctx, &self.watch).await,
             CLEAN_TASK => clean(ctx).await,
+            QUALITY_TASK => quality::aim(ctx, &self.aim).await,
             other => Err(ModuleError::Invalid(format!("у модуля нет задачи {other}"))),
         }
     }

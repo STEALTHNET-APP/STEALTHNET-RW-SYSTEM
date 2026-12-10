@@ -1,5 +1,5 @@
 import { useState, type PointerEvent } from 'react';
-import { groupDigits, NBSP, timeHM } from '../../lib/format';
+import { dayMonthNumeric, groupDigits, NBSP, timeHM } from '../../lib/format';
 import { useWidth } from '../analytics/charts';
 import { packetsText, percent, speed, type DaySeries } from './servers';
 
@@ -30,7 +30,8 @@ function linePath(values: Values, x: (i: number) => number, y: (v: number) => nu
       pen = false;
       return;
     }
-    out += `${pen ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`;
+    const alone = !pen && (values[i + 1] ?? null) === null;
+    out += `${pen ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}${alone ? 'h0' : ''}`;
     pen = true;
   });
   return out;
@@ -75,37 +76,46 @@ function niceCeil(value: number): number {
 
 type Series = { label: string; values: Values; kind: 'main' | 'second' | 'peak' };
 
+type Frame = { from: string; step: number; length: number; spans: DaySeries['spans'] };
+
 type ChartProps = {
   title: string;
+  label?: string;
   series: Series[];
   show: (value: number) => string;
   axis: (value: number) => string;
   fixed?: number;
+  least?: number;
   unit?: number;
-  day: DaySeries;
+  usual?: number | null;
+  frame: Frame;
   hover: number | null;
   onHover: (index: number | null) => void;
 };
 
-function Chart({ title, series, show, axis, fixed, unit = 1, day, hover, onHover }: ChartProps) {
+const LONG_SECONDS = 2 * 86_400;
+const EDGE = 24;
+
+export function Chart({ title, label = `${title} за сутки`, series, show, axis, fixed, least = 0, unit = 1, usual = null, frame, hover, onHover }: ChartProps) {
   const [ref, width] = useWidth<HTMLDivElement>();
-  const n = day.cpu.length;
+  const n = frame.length;
   const left = 62;
   const top = 6;
   const plot = 104;
   const height = top + plot + 22;
   const inner = Math.max(0, width - left - 6);
-  const peak = Math.max(0, ...series.flatMap((s) => s.values.map((v) => v ?? 0)));
+  const peak = Math.max(least, usual ?? 0, ...series.flatMap((s) => s.values.map((v) => v ?? 0)));
   const ceil = fixed ?? niceCeil((peak || 1) * unit) / unit;
   const x = (i: number) => left + (n > 1 ? (i / (n - 1)) * inner : 0);
   const y = (v: number) => top + plot - (Math.min(v, ceil) / ceil) * plot;
-  const start = Date.parse(day.from);
-  const at = (i: number) => new Date(start + i * day.step * 1000).toISOString();
-  const place = (iso: string) => Math.max(0, Math.min(n - 1, (Date.parse(iso) - start) / (day.step * 1000)));
+  const start = Date.parse(frame.from);
+  const at = (i: number) => new Date(start + i * frame.step * 1000).toISOString();
+  const place = (iso: string) => Math.max(0, Math.min(n - 1, (Date.parse(iso) - start) / (frame.step * 1000)));
+  const long = n * frame.step > LONG_SECONDS;
   const ticks: number[] = [];
   for (let i = 0; i < n; i += 1) {
-    const date = new Date(start + i * day.step * 1000);
-    if (date.getMinutes() === 0 && date.getHours() % (width < 420 ? 6 : 4) === 0) {
+    const date = new Date(start + i * frame.step * 1000);
+    if (date.getMinutes() * 60 < frame.step && date.getHours() % (long ? 24 : width < 420 ? 6 : 4) === 0) {
       ticks.push(i);
     }
   }
@@ -132,12 +142,18 @@ function Chart({ title, series, show, axis, fixed, unit = 1, day, hover, onHover
                 </span>
               );
             })}
+          {usual !== null ? (
+            <span className="sv-key">
+              <i className="usual" aria-hidden="true" />
+              обычно <b>{show(usual)}</b>
+            </span>
+          ) : null}
         </span>
       </figcaption>
       <div ref={ref} className="sv-plot" style={{ height }}>
         {width > 0 ? (
-          <svg width={width} height={height} role="img" aria-label={`${title} за сутки`} onPointerMove={move} onPointerLeave={() => onHover(null)}>
-            {day.spans.map((span) => {
+          <svg width={width} height={height} role="img" aria-label={label} onPointerMove={move} onPointerLeave={() => onHover(null)}>
+            {frame.spans.map((span) => {
               const a = x(place(span.from));
               const b = x(span.to ? place(span.to) : n - 1);
               return <rect key={span.from} x={a} y={top} width={Math.max(3, b - a)} height={plot} className={`sv-band ${span.kind}`} />;
@@ -151,10 +167,11 @@ function Chart({ title, series, show, axis, fixed, unit = 1, day, hover, onHover
               </g>
             ))}
             {ticks.map((i) => (
-              <text key={i} x={x(i)} y={height - 4} textAnchor="middle" className="an-axis">
-                {timeHM(at(i))}
+              <text key={i} x={x(i)} y={height - 4} textAnchor={x(i) > width - EDGE ? 'end' : 'middle'} className="an-axis">
+                {long ? dayMonthNumeric(at(i)) : timeHM(at(i))}
               </text>
             ))}
+            {usual !== null ? <line x1={left} x2={width - 6} y1={y(usual)} y2={y(usual)} className="sv-usual" /> : null}
             {series
               .filter((s) => s.kind === 'peak')
               .map((s) => (
@@ -184,7 +201,7 @@ function Chart({ title, series, show, axis, fixed, unit = 1, day, hover, onHover
 
 export function DayCharts({ day }: { day: DaySeries }) {
   const [hover, setHover] = useState<number | null>(null);
-  const common = { day, hover, onHover: setHover };
+  const common = { frame: { from: day.from, step: day.step, length: day.cpu.length, spans: day.spans }, hover, onHover: setHover };
   const moment = hover === null ? null : new Date(Date.parse(day.from) + Math.min(hover, day.cpu.length - 1) * day.step * 1000).toISOString();
   const spans = [
     day.spans.some((s) => s.kind === 'attack') ? { kind: 'attack', label: 'атака' } : null,

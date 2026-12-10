@@ -10,6 +10,17 @@
   padding: 22px 18px;
 }
 
+.sv-off .link,
+.qa-skipped .link {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.sv-off .link:hover,
+.qa-skipped .link:hover {
+  text-decoration: underline;
+}
+
 .sv-hot {
   color: var(--warn);
 }
@@ -124,6 +135,13 @@
   background: color-mix(in srgb, var(--bad) 34%, transparent);
 }
 
+.sv-key i.usual {
+  height: 0;
+  border-top: 1px dashed var(--muted);
+  border-radius: 0;
+  background: none;
+}
+
 .sv-key i.lost {
   background: color-mix(in srgb, var(--ink) 14%, transparent);
 }
@@ -159,6 +177,12 @@
 
 .sv-band.lost {
   fill: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+
+.sv-usual {
+  stroke: var(--muted);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
 }
 
 .sv-cross {

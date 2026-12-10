@@ -371,7 +371,12 @@ async fn замеры_серверов_не_попадают_в_копию_а_д
     let fill = "INSERT INTO agent_servers (name, token_hash, enrolled_at) VALUES ('Amsterdam', '\\x01', now());\
          INSERT INTO agent_samples (server_id, at, cpu) SELECT id, now(), 10 FROM agent_servers;\
          INSERT INTO agent_incidents (server_id, kind, since, seen_at) \
-           SELECT id, 'lost', now(), now() FROM agent_servers;";
+           SELECT id, 'lost', now(), now() FROM agent_servers;\
+         INSERT INTO agent_ports (server_id, own_ports) SELECT id, '{443}' FROM agent_servers;\
+         INSERT INTO agent_networks (asn, name, kind) VALUES (64500, 'Example', 'mobile');\
+         INSERT INTO agent_quality (server_id, at, asn, people, active, sent, lost, speeds, speed, \
+           delays, delay, passed, stuck) \
+           SELECT id, now(), 64500, 3, 3, 10, 1, 1, 1, 1, 1, 1, 0 FROM agent_servers;";
     exec(&env.store, fill).await;
     let made = env.ops().make_now(RunKind::Manual, None).await.unwrap();
     let names: Vec<&str> = made
@@ -381,14 +386,24 @@ async fn замеры_серверов_не_попадают_в_копию_а_д
         .map(|t| t.name.as_str())
         .collect();
     assert!(names.contains(&"agent_servers"));
-    assert!(!names.contains(&"agent_samples"));
-    assert!(!names.contains(&"agent_incidents"));
+    assert!(names.contains(&"agent_ports"));
+    for skipped in [
+        "agent_samples",
+        "agent_incidents",
+        "agent_quality",
+        "agent_networks",
+    ] {
+        assert!(!names.contains(&skipped), "{skipped}");
+    }
     let result = env.ops().restore_now(&made.path, None).await.unwrap();
     assert_eq!(result["warnings"], serde_json::json!([]));
     for (table, rows) in [
         ("agent_servers WHERE token_hash = '\\x01'", 1),
+        ("agent_ports WHERE own_ports = '{443}'", 1),
         ("agent_samples", 0),
         ("agent_incidents", 0),
+        ("agent_quality", 0),
+        ("agent_networks", 0),
     ] {
         let found = scalar_i64(&env.store, &format!("SELECT count(*) FROM {table}")).await;
         assert_eq!(found, rows, "{table}");

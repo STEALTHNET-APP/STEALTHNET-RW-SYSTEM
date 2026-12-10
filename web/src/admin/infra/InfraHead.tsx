@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import { api } from '../../lib/api';
 import { useSession } from '../session';
 
-type Props = { current: 'nodes' | 'squads' | 'hosts' | 'billing' | 'domains' | 'servers'; nodes?: number; squads?: number; hosts?: number; action?: ReactNode };
+type Props = { current: 'nodes' | 'squads' | 'hosts' | 'billing' | 'domains' | 'servers' | 'quality'; nodes?: number; squads?: number; hosts?: number; action?: ReactNode };
 
 let panelCache: string | null | undefined;
 
@@ -75,8 +75,8 @@ export function InfraHead({ current, nodes, squads, hosts, action }: Props) {
   if ((me.modules ?? []).includes('domains') || current === 'domains') {
     tabs.push(['domains', 'Домены', '/admin/infra/domains', null]);
   }
-  if ((me.modules ?? []).includes('servers') || current === 'servers') {
-    tabs.push(['servers', 'Серверы', '/admin/infra/servers', null]);
+  if ((me.modules ?? []).includes('servers') || current === 'servers' || current === 'quality') {
+    tabs.push(['servers', 'Серверы', '/admin/infra/servers', null], ['quality', 'Качество связи', '/admin/infra/quality', null]);
   }
 
   return (

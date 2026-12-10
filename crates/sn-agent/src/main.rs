@@ -2,9 +2,11 @@ use sn_agent::VERSION;
 use sn_agent::config::Config;
 use sn_agent::machine::Machine;
 use sn_agent::meter::Meter;
-use sn_agent::pace::{Outcome, Pace};
+use sn_agent::pace::{self, Outcome, Pace};
+use sn_agent::quality::Quality;
 use sn_agent::report::Report;
-use sn_agent::send::Sending;
+use sn_agent::send::{self, Sending};
+use std::collections::VecDeque;
 use std::io::{self, Read};
 use std::process::ExitCode;
 use std::thread::sleep;
@@ -12,6 +14,7 @@ use std::time::{Duration, Instant};
 
 const TICK: Duration = Duration::from_secs(1);
 const FIRST: Duration = Duration::from_secs(3);
+const SAMPLE: Duration = Duration::from_secs(10);
 const CONFIG_LARGEST: u64 = 8192;
 const BAD_CONFIG: u8 = 78;
 
@@ -52,34 +55,97 @@ impl Watch {
     }
 }
 
+enum Letter {
+    Report,
+    Quality,
+}
+
+fn look(quality: &mut Quality, trouble: &mut Option<String>) {
+    let Some(looked) = quality.look(Instant::now()) else {
+        return;
+    };
+    let problem = looked
+        .err()
+        .map(|err| format!("ядро не показало соединения: {err}"));
+    if let Some(problem) = problem.as_ref().filter(|p| Some(*p) != trouble.as_ref()) {
+        eprintln!("{problem}");
+    }
+    *trouble = problem;
+}
+
 fn run(config: &Config) -> ! {
     let mut watch = Watch::start();
     let mut pace = Pace::default();
+    let mut quality = Quality::default();
+    let mut trouble: Option<String> = None;
     let mut due = Instant::now() + FIRST;
-    let mut sending: Option<Sending> = None;
+    let mut queue: VecDeque<String> = VecDeque::new();
+    let mut sending: Option<(Letter, Sending)> = None;
     loop {
         watch.tick();
-        let outcome = match &mut sending {
-            Some(current) => current.poll(),
-            None if Instant::now() < due => None,
-            None => match watch.report().map(|body| Sending::start(config, &body)) {
-                Some(Ok(started)) => {
-                    sending = Some(started);
-                    None
-                }
-                Some(Err(err)) => Some(Outcome::Failed(format!("curl не запустился: {err}"))),
-                None => None,
-            },
-        };
-        if let Some(outcome) = outcome {
-            sending = None;
-            let step = pace.next(outcome);
-            due = Instant::now() + Duration::from_secs(step.wait);
-            if let Some(text) = step.say {
-                eprintln!("{text}");
+        look(&mut quality, &mut trouble);
+        queue.extend(quality.ready(Instant::now()));
+        if !quality.on() {
+            queue.clear();
+        }
+
+        if let Some((letter, current)) = &mut sending {
+            let Some(outcome) = current.poll() else {
+                continue;
+            };
+            match letter {
+                Letter::Report => due = settle(&mut pace, &mut quality, outcome),
+                Letter::Quality if matches!(outcome, Outcome::Accepted(_)) => {}
+                Letter::Quality => queue.clear(),
             }
+            sending = None;
+        } else if Instant::now() >= due {
+            let Some(body) = watch.report() else {
+                continue;
+            };
+            match Sending::start(config, send::REPORT, &body) {
+                Ok(started) => sending = Some((Letter::Report, started)),
+                Err(err) => {
+                    let outcome = Outcome::Failed(format!("curl не запустился: {err}"));
+                    due = settle(&mut pace, &mut quality, outcome);
+                }
+            }
+        } else if let Some(body) = queue.pop_front() {
+            sending = Sending::start(config, send::QUALITY, &body)
+                .ok()
+                .map(|started| (Letter::Quality, started));
         }
     }
+}
+
+fn settle(pace: &mut Pace, quality: &mut Quality, outcome: Outcome) -> Instant {
+    let step = pace.next(outcome);
+    if let Some(text) = step.say {
+        eprintln!("{text}");
+    }
+    let now = Instant::now();
+    quality.watch(pace.ports(), now);
+    now + Duration::from_secs(step.wait)
+}
+
+fn print(ports: Option<String>) -> io::Result<ExitCode> {
+    let mut watch = Watch::start();
+    watch.tick();
+    let Some(json) = watch.report() else {
+        return Ok(ExitCode::FAILURE);
+    };
+    println!("{json}");
+    if let Some(list) = ports {
+        let mut quality = Quality::default();
+        quality.watch(&pace::ports(&list), Instant::now());
+        quality.look_now()?;
+        sleep(SAMPLE);
+        quality.look_now()?;
+        for body in quality.take() {
+            println!("{body}");
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn main() -> ExitCode {
@@ -102,20 +168,16 @@ fn main() -> ExitCode {
             println!("stealthnet-agent {VERSION}");
             ExitCode::SUCCESS
         }
-        Some("--print") => {
-            let mut watch = Watch::start();
-            watch.tick();
-            match watch.report() {
-                Some(json) => {
-                    println!("{json}");
-                    ExitCode::SUCCESS
-                }
-                None => ExitCode::FAILURE,
+        Some("--print") => match print(std::env::args().nth(2)) {
+            Ok(code) => code,
+            Err(err) => {
+                eprintln!("ядро не показало соединения: {err}");
+                ExitCode::FAILURE
             }
-        }
+        },
         Some(_) => {
             eprintln!(
-                "stealthnet-agent {VERSION}: запускается службой systemd.\n--print показывает, что агент отправляет панели"
+                "stealthnet-agent {VERSION}: запускается службой systemd.\n--print показывает, что агент отправляет панели, --print 443 — вместе с замерами связи на порту 443"
             );
             ExitCode::from(2)
         }

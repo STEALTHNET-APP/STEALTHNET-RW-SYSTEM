@@ -6,7 +6,14 @@ use std::sync::Mutex;
 const ADMIN: &str = "/api/admin/m/servers";
 const PUBLIC: &str = "/api/public/m/servers";
 const PANEL: &str = "https://panel.example.com";
-const TABLES: [&str; 3] = ["agent_servers", "agent_samples", "agent_incidents"];
+const TABLES: [&str; 6] = [
+    "agent_servers",
+    "agent_samples",
+    "agent_incidents",
+    "agent_ports",
+    "agent_networks",
+    "agent_quality",
+];
 
 struct Agents(std::path::PathBuf);
 
@@ -139,6 +146,8 @@ async fn выключенный_модуль_ничего_не_принимае�
         (Method::GET, format!("{ADMIN}/status")),
         (Method::POST, format!("{ADMIN}/add")),
         (Method::GET, format!("{ADMIN}/1/day")),
+        (Method::GET, format!("{ADMIN}/quality")),
+        (Method::GET, format!("{ADMIN}/quality/1")),
         (Method::POST, format!("{ADMIN}/1/code")),
         (Method::POST, format!("{ADMIN}/1/revoke")),
         (Method::PUT, format!("{ADMIN}/1")),
@@ -154,6 +163,7 @@ async fn выключенный_модуль_ничего_не_принимае�
         (Method::GET, format!("{PUBLIC}/agent/x86_64")),
         (Method::POST, format!("{PUBLIC}/enroll")),
         (Method::POST, format!("{PUBLIC}/report")),
+        (Method::POST, format!("{PUBLIC}/quality")),
     ] {
         let (status, _) = plain(&h, method.clone(), &path, Some("sna_нет"), "{}").await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
@@ -196,7 +206,7 @@ async fn после_выключения_агент_получает_отказ_
 
     switch(&h, &owner, false).await;
     h.clock.set(start() + chrono::Duration::minutes(1));
-    for path in ["report", "enroll"] {
+    for path in ["report", "enroll", "quality"] {
         let (status, reply) = plain(
             &h,
             Method::POST,
@@ -314,5 +324,119 @@ async fn токен_и_код_установки_не_попадают_в_лог
             assert!(!line.contains(secret), "{line}");
         }
     }
+    h.db.cleanup().await;
+}
+
+const CLIENT: &str = "203.0.113.0";
+
+fn measured(rows: usize) -> String {
+    let row = json!([CLIENT, 9, 60, 9000, 90, 40, 596_000, 60, 660_000, 50, 1]);
+    json!({ "agent": "1.1.0", "failed": false, "rows": vec![row; rows] }).to_string()
+}
+
+async fn measuring(h: &Http, owner: &str, on: bool) {
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            "/api/admin/modules/servers/config",
+            owner,
+            json!({ "config": { "quality": if on { "true" } else { "false" } }, "clear": [] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn качество_связи_включается_отдельно_и_отвечает_отказом_без_него() {
+    let agents = Agents::new();
+    let Some(h) = servers_http(&agents).await else {
+        return;
+    };
+    let owner = h.owner().await;
+    switch(&h, &owner, true).await;
+    let token = joined(&h, &owner).await;
+    let (_, status) = h.get(&format!("{ADMIN}/status"), &owner).await;
+    let id = status["servers"][0]["id"].as_i64().unwrap();
+    let (code, _) = h
+        .write(
+            Method::PUT,
+            &format!("{ADMIN}/{id}"),
+            &owner,
+            json!({ "ports": [443] }),
+        )
+        .await;
+    assert_eq!(code, StatusCode::OK);
+    let quality = format!("{PUBLIC}/quality");
+    let report = format!("{PUBLIC}/report");
+    let body = r#"{"agent":"1.1.0","cpu":10}"#;
+
+    let (status, _) = plain(&h, Method::POST, &quality, Some(&token), &measured(1)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, reply) = plain(&h, Method::POST, &report, Some(&token), body).await;
+    assert_eq!(reply, "interval=60\n");
+    let (_, view) = h.get(&format!("{ADMIN}/quality"), &owner).await;
+    assert_eq!(view["on"], false);
+
+    measuring(&h, &owner, true).await;
+    h.clock.set(start() + chrono::Duration::minutes(1));
+    let (_, reply) = plain(&h, Method::POST, &report, Some(&token), body).await;
+    assert_eq!(reply, "interval=60\nports=443\n");
+    let (status, _) = plain(&h, Method::POST, &quality, Some(&token), &measured(600)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = plain(&h, Method::POST, &quality, Some(&token), &measured(3500)).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    let (status, _) = plain(&h, Method::POST, &quality, Some(&owner), &measured(1)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = plain(&h, Method::GET, &quality, Some(&token), "").await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    let (status, view) = h.get(&format!("{ADMIN}/quality?span=week"), &owner).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!((&view["on"], &view["ready"]), (&json!(true), &json!(false)));
+    assert_eq!(view["servers"][0]["state"], "ok");
+    let (status, _) = h.get(&format!("{ADMIN}/quality?span=year"), &owner).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    measuring(&h, &owner, false).await;
+    h.clock.set(start() + chrono::Duration::minutes(2));
+    let (_, reply) = plain(&h, Method::POST, &report, Some(&token), body).await;
+    assert_eq!(reply, "interval=60\n");
+    let (status, _) = plain(&h, Method::POST, &quality, Some(&token), &measured(1)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn сети_клиентов_не_попадают_в_логи_и_журнал() {
+    let agents = Agents::new();
+    let Some(h) = servers_http(&agents).await else {
+        return;
+    };
+    let owner = h.owner().await;
+    switch(&h, &owner, true).await;
+    measuring(&h, &owner, true).await;
+    let token = joined(&h, &owner).await;
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let second = tracing::Dispatch::new(Lines(Arc::default()));
+    let journal = tracing::Dispatch::new(Lines(lines.clone()));
+    let guard = tracing::dispatcher::set_default(&journal);
+    let quality = format!("{PUBLIC}/quality");
+    for body in [measured(1), format!("не json {CLIENT}")] {
+        plain(&h, Method::POST, &quality, Some(&token), &body).await;
+    }
+    drop(guard);
+    drop(second);
+    let lines = lines.lock().unwrap().clone();
+    assert!(
+        lines.iter().any(|line| line.contains(&quality)),
+        "журнал не собран: {lines:?}"
+    );
+    assert!(lines.iter().all(|line| !line.contains("203.0.113")));
+    let mut conn = h.services().store().conn().await.unwrap();
+    let audit: Vec<String> = sqlx::query_scalar("SELECT row_to_json(t)::text FROM audit_log t")
+        .fetch_all(conn.conn())
+        .await
+        .unwrap();
+    assert!(audit.iter().all(|line| !line.contains("203.0.113")));
+    drop(conn);
     h.db.cleanup().await;
 }
