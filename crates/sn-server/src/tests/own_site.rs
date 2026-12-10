@@ -332,6 +332,8 @@ async fn свой_сайт_на_главной_не_перекрывает_па�
         "/nope",
         "/.env",
         "/img/missing.png",
+        "/assets/missing-1a2b.js",
+        "/assets/missing",
         "/%2e%2e/%2e%2e/etc/passwd",
         "/blog/../.env",
     ] {
@@ -383,6 +385,51 @@ async fn свой_сайт_на_главной_не_перекрывает_па�
         let (_, headers, _) = text(&state, path).await;
         assert_eq!(headers["x-robots-tag"], "noindex, nofollow", "{path}");
     }
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn папка_assets_своего_сайта_открывается_а_без_файла_отвечает_404() {
+    let Some(h) = own_http().await else { return };
+    let owner = h.owner().await;
+    let state = web(&h);
+    let archive = zip_of(&[
+        ("index.html", OWN_INDEX.as_bytes()),
+        ("assets/index.html", b"<p>own assets</p>"),
+        ("assets/guide.html", b"<p>own guide</p>"),
+        ("assets/docs/index.html", b"<p>own docs</p>"),
+    ]);
+    let (status, view) = upload(&h, &owner, archive).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(switch(&h, &owner, true).await.0, StatusCode::OK);
+    module(&h, &owner, "landing", false).await;
+    for (path, expected) in [
+        ("/assets/", "<p>own assets</p>"),
+        ("/assets/guide", "<p>own guide</p>"),
+        ("/assets/guide.html", "<p>own guide</p>"),
+        ("/assets/docs/", "<p>own docs</p>"),
+        ("/assets/main-1a2b.js", "console.log(1)"),
+    ] {
+        let (status, _, body) = text(&state, path).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(body, expected, "{path}");
+    }
+    let (status, headers, _) = text(&state, "/assets/docs").await;
+    assert_eq!(status, StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(headers[header::LOCATION], "/assets/docs/");
+    for path in [
+        "/assets/missing-1a2b.js",
+        "/assets/missing",
+        "/assets/docs/missing.png",
+    ] {
+        let (status, headers, body) = text(&state, path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(body, "", "{path}");
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store", "{path}");
+    }
+    let (status, _, body) = text(&state, "/missing").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("STEALTHNET"), "{body}");
     h.db.cleanup().await;
 }
 

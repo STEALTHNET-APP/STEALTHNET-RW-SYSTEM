@@ -98,6 +98,7 @@ pub async fn hidden_api(
     response
 }
 const REVALIDATE: &str = "no-cache";
+const NO_STORE: &str = "no-store";
 const ICON: &str = "/api/public/icon.svg";
 const MINI_APP: &str = "/app";
 const CABINET: &str = "/cabinet";
@@ -169,6 +170,9 @@ fn hashed_asset(path: &str) -> bool {
 }
 
 fn renders_page(path: &str) -> bool {
+    if hashed_asset(path) {
+        return false;
+    }
     path == "/index.html"
         || !path
             .rsplit('/')
@@ -636,22 +640,27 @@ fn captcha_origin(state: &AppState) -> Option<crate::security::CaptchaSource> {
 }
 
 async fn serve(state: &AppState, dir: &Path, path: &str, request: Request<Body>) -> Response {
-    let index = dir.join("index.html");
-    let service = ServeDir::new(dir)
-        .precompressed_br()
-        .precompressed_gzip()
-        .fallback(ServeFile::new(index));
-    let mut response = match service.oneshot(request).await {
+    let asset = hashed_asset(path);
+    let files = ServeDir::new(dir).precompressed_br().precompressed_gzip();
+    let served = if asset {
+        files.oneshot(request).await
+    } else {
+        files
+            .fallback(ServeFile::new(dir.join("index.html")))
+            .oneshot(request)
+            .await
+    };
+    let mut response = match served {
         Ok(response) => response.map(Body::new),
         Err(never) => match never {},
     };
-    let cache = if hashed_asset(path) && response.status() == StatusCode::OK {
-        IMMUTABLE
-    } else {
-        REVALIDATE
+    let cache = match response.status() {
+        StatusCode::OK if asset => IMMUTABLE,
+        StatusCode::NOT_FOUND if asset => NO_STORE,
+        _ => REVALIDATE,
     };
     protect(&mut response, state, path, cache);
-    if !hashed_asset(path) {
+    if !asset {
         robots_header(response.headers_mut(), UNSEARCHABLE);
     }
     response
@@ -816,6 +825,10 @@ mod tests {
         assert!(renders_page("/cabinet/pay"));
         assert!(renders_page("/admin/clients/12"));
         assert!(!renders_page("/assets/index-1a2b.js"));
+        assert!(!renders_page("/assets/index-1a2b"));
+        assert!(!renders_page("/assets/"));
+        assert!(renders_page("/assets"));
+        assert!(renders_page("/assetsless/index-1a2b"));
         assert!(!renders_page("/favicon.ico"));
         assert_eq!(Page::of("/"), Page::Landing);
         assert_eq!(Page::of("/cabinet"), Page::Cabinet);

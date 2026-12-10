@@ -34,6 +34,7 @@ mod analytics;
 mod antilopay;
 mod api_keys;
 mod app_links;
+mod assets;
 mod audit_clearing;
 mod audit_journal;
 mod backups;
