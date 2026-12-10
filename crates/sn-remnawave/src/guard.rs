@@ -276,6 +276,16 @@ impl<T: RemnawaveApi> RemnawaveApi for GuardedRemnawave<T> {
             .await
     }
 
+    async fn connection_keys(&self, id: RemnaUserId) -> RemnaResult<ConnectionKeys> {
+        self.admit()?;
+        let result = self.inner.connection_keys(id).await;
+        self.settle(match &result {
+            Err(RemnaError::Unauthorized(403)) => Verdict::Success,
+            other => verdict(other),
+        });
+        result
+    }
+
     async fn user_usage(&self, id: RemnaUserId, range: DateRange) -> RemnaResult<UserUsage> {
         self.read(|| self.inner.user_usage(id, range)).await
     }
@@ -763,6 +773,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn нет_права_на_ключи_не_отключает_remnawave() {
+        let (guard, _clock) = guarded();
+        for _ in 0..4 {
+            guard.inner().fail_next(Fault::Forbidden);
+            assert_eq!(
+                guard.connection_keys(RemnaUserId(1)).await,
+                Err(RemnaError::Unauthorized(403))
+            );
+        }
+        assert_eq!(guard.state(), BreakerState::Closed);
+        for _ in 0..3 {
+            guard.inner().fail_next(Fault::Timeout);
+            assert!(guard.connection_keys(RemnaUserId(1)).await.is_err());
+        }
+        assert_eq!(guard.state(), BreakerState::Open);
+    }
+
+    #[tokio::test]
     async fn чтение_повторяется_один_раз_при_обрыве_а_изменение_нет() {
         let (guard, _clock) = guarded();
         guard.inner().fail_next(Fault::Unavailable);
@@ -847,6 +875,7 @@ mod tests {
                 ),
             ),
             ("devices", unsupported(g.user_devices(id).await)),
+            ("connection_keys", unsupported(g.connection_keys(id).await)),
             (
                 "create_device",
                 unsupported(
@@ -1169,7 +1198,7 @@ mod tests {
             .map(|(name, _)| *name)
             .collect();
         assert!(missing.is_empty(), "не проброшены: {missing:?}");
-        assert_eq!(checks.len(), 90);
+        assert_eq!(checks.len(), 91);
         let created = g
             .create_user(&CreateUserRequest {
                 username: "sn_new".into(),

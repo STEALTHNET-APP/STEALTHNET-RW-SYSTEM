@@ -1,10 +1,10 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
-import { encode } from 'uqr';
 import { api, ApiError } from '../../lib/api';
 import { count, days, groupDigits, money, periodLabel, type Money } from '../../lib/format';
 import type { Currency } from '../../lib/types';
 import type { Subscription } from '../clients/types';
 import { useAppLinks } from './AppLinks';
+import { QrCode } from './QrCode';
 import { appLinkName } from './subscriptionText';
 import type { TariffBrief } from './types';
 import '../form.css';
@@ -348,30 +348,6 @@ export function LimitsDialog({ subscription, tariff, trafficLimit, onClose, onDo
         </button>
       </div>
     </Dialog>
-  );
-}
-
-const WIDE_QR = 77;
-
-function QrCode({ url, label }: { url: string; label: string }) {
-  const code = useMemo(() => encode(url, { border: 2 }), [url]);
-  const path = useMemo(() => {
-    const parts: string[] = [];
-    code.data.forEach((row, y) => {
-      row.forEach((dark, x) => {
-        if (dark) {
-          parts.push(`M${x} ${y}h1v1h-1z`);
-        }
-      });
-    });
-    return parts.join('');
-  }, [code]);
-  const side = code.size > WIDE_QR ? 320 : 240;
-  return (
-    <svg viewBox={`0 0 ${code.size} ${code.size}`} width={side} height={side} role="img" aria-label={label} className="qr">
-      <rect width={code.size} height={code.size} fill="#ffffff" />
-      <path d={path} fill="#000000" shapeRendering="crispEdges" />
-    </svg>
   );
 }
 

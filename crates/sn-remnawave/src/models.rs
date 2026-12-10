@@ -832,6 +832,17 @@ pub struct SubscriptionRequests {
     pub records: Vec<SubscriptionRequest>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionKeys {
+    #[serde(default)]
+    pub enabled_keys: Vec<Secret>,
+    #[serde(default)]
+    pub disabled_keys: Vec<Secret>,
+    #[serde(default)]
+    pub hidden_keys: Vec<Secret>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct DateRange {
     pub start: NaiveDate,

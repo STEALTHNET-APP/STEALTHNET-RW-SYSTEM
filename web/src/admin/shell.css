@@ -967,6 +967,10 @@ a.btn-line {
   cursor: pointer;
 }
 
+a.psheet-row {
+  text-decoration: none;
+}
+
 .psheet-row:first-child {
   border-top: 0;
 }

@@ -16,6 +16,7 @@ import { TelegramDialog } from './TelegramDialog';
 import { RefundDialog } from './RefundDialog';
 import { devicesWord, emailOf, liveSubscriptions, nextReset, oauthLogins, personName, positive, seenText, tariffOf, telegramOf } from './model';
 import { AppLinkSheet } from './AppLinks';
+import { KeysDrawer } from './KeysDrawer';
 import { RemnaAddDialog, RemnaLinkNote } from './RemnaLink';
 import { RemovedPhone } from './RemovedDevices';
 import { planTitle, renewalLine, renewalNote } from './SubscriptionBlock';
@@ -46,6 +47,7 @@ type Dialogs =
   | 'reissue'
   | 'passwords'
   | 'app-links'
+  | 'keys'
   | 'renewal'
   | 'block'
   | 'reset-2fa'
@@ -58,7 +60,7 @@ type Dialogs =
   | 'telegram';
 type Drop = { device: Device; index: number; subId: number; timer: number };
 type Tone = 'ink2' | 'warn' | 'muted' | 'bad';
-type SheetItem = { key: Dialogs; icon: IconName; label: string };
+type SheetItem = { key: Dialogs; icon: IconName; label: string; href?: string };
 
 const TOAST_MS = 6000;
 const FIRST_PAGE = 3;
@@ -245,6 +247,8 @@ export function ClientPhone() {
     return () => document.removeEventListener('keydown', onKey);
   }, [sheet]);
 
+  const closeDialog = useCallback(() => setDialog(''), []);
+
   const show = useCallback((t: Omit<Toast, 'id'>) => {
     seq.current += 1;
     setToast({ ...t, id: seq.current });
@@ -410,6 +414,9 @@ export function ClientPhone() {
   }
   if (url) {
     sheetItems.push({ key: 'app-links', icon: 'external', label: 'Ссылки для приложений' });
+  }
+  if (details?.remna_page) {
+    sheetItems.push({ key: '', icon: 'external', label: 'Открыть в Remnawave', href: details.remna_page });
   }
   if (writable && !blocked && sub && card.multi_subscriptions) {
     sheetItems.push({ key: 'grant', icon: 'plus', label: 'Выдать ещё подписку' });
@@ -821,13 +828,16 @@ export function ClientPhone() {
         ) : null}
         {url ? (
           <div className="pc-link">
-            <span className="pc-link-top">
-              <dt>Ссылка подписки</dt>
+            <dt>Ссылка подписки</dt>
+            <dd className={fullLink ? 'pc-url mono full' : 'pc-url mono'}>{fullLink ? url : shortLink(url)}</dd>
+            <dd className="pc-link-btns">
               <button type="button" className="hp-pill press" onClick={() => void copy()}>
                 <span>{copied ? 'Скопировано' : 'Скопировать'}</span>
               </button>
-            </span>
-            <dd className={fullLink ? 'pc-url mono full' : 'pc-url mono'}>{fullLink ? url : shortLink(url)}</dd>
+              <button type="button" className="hp-pill press" aria-haspopup="dialog" onClick={() => setDialog('keys')}>
+                <span>Ключи</span>
+              </button>
+            </dd>
           </div>
         ) : null}
       </dl>
@@ -987,20 +997,27 @@ export function ClientPhone() {
         <div className="psheet-back" role="presentation" onClick={() => setSheet(false)}>
           <div className="psheet" role="dialog" aria-modal="true" aria-label="Ещё действия" onClick={(event) => event.stopPropagation()}>
             <div className="psheet-list">
-              {sheetItems.map((item) => (
-                <button
-                  key={item.key}
-                  type="button"
-                  className="psheet-row press"
-                  onClick={() => {
-                    setSheet(false);
-                    setDialog(item.key);
-                  }}
-                >
-                  <Icon name={item.icon} size={21} />
-                  <span className="psheet-name">{item.label}</span>
-                </button>
-              ))}
+              {sheetItems.map((item) =>
+                item.href ? (
+                  <a key={item.href} className="psheet-row press" href={item.href} target="_blank" rel="noreferrer" onClick={() => setSheet(false)}>
+                    <Icon name={item.icon} size={21} />
+                    <span className="psheet-name">{item.label}</span>
+                  </a>
+                ) : (
+                  <button
+                    key={item.key}
+                    type="button"
+                    className="psheet-row press"
+                    onClick={() => {
+                      setSheet(false);
+                      setDialog(item.key);
+                    }}
+                  >
+                    <Icon name={item.icon} size={21} />
+                    <span className="psheet-name">{item.label}</span>
+                  </button>
+                ),
+              )}
             </div>
           </div>
         </div>
@@ -1111,6 +1128,7 @@ export function ClientPhone() {
           }}
         />
       ) : null}
+      {dialog === 'keys' && sub ? <KeysDrawer subId={sub.id} onClose={closeDialog} /> : null}
       {dialog === 'app-links' && sub ? <AppLinkSheet subId={sub.id} onClose={() => setDialog('')} /> : null}
       {dialog === 'renewal' && sub && details?.renewal ? (
         <ConfirmDialog

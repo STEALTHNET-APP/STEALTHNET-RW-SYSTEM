@@ -323,19 +323,18 @@
 
 .pc-link {
   margin-left: 16px;
-  padding: 6px 10px 10px 0;
+  padding: 12px 10px 8px 0;
   border-top: 1px solid var(--line);
 }
 
-.pc-link-top {
+.pc-link-btns {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
+  margin: 4px 0 0;
 }
 
 .pc-url {
-  margin: 0;
+  margin: 4px 0 0;
   padding-right: 6px;
   font-size: 13px;
   line-height: 18px;

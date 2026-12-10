@@ -61,6 +61,7 @@ mod client_fields;
 mod client_payments;
 mod client_rebind;
 mod client_referrals;
+mod client_remna;
 mod client_seen;
 mod client_sort;
 mod client_views;

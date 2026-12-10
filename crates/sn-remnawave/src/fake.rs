@@ -20,6 +20,7 @@ pub enum Fault {
     Unavailable,
     ServerError,
     Unauthorized,
+    Forbidden,
     RateLimited,
     Redirected,
     Decode,
@@ -35,6 +36,7 @@ impl Fault {
                 message: "fake".into(),
             },
             Fault::Unauthorized => RemnaError::Unauthorized(401),
+            Fault::Forbidden => RemnaError::Unauthorized(403),
             Fault::RateLimited => RemnaError::RateLimited,
             Fault::Redirected => {
                 RemnaError::Redirected("https://panel.internal.example/login".into())
@@ -65,6 +67,7 @@ struct State {
     devices: BTreeMap<i64, Vec<HwidDevice>>,
     usage: BTreeMap<i64, UserUsage>,
     requests: BTreeMap<i64, SubscriptionRequests>,
+    keys: BTreeMap<i64, ConnectionKeys>,
     nodes: Vec<NodeDetails>,
     squads: Vec<InternalSquad>,
     external_squads: Vec<ExternalSquad>,
@@ -370,6 +373,10 @@ impl FakeRemnawave {
 
     pub fn set_usage(&self, id: RemnaUserId, usage: UserUsage) {
         self.lock().usage.insert(id.0, usage);
+    }
+
+    pub fn set_connection_keys(&self, id: RemnaUserId, keys: ConnectionKeys) {
+        self.lock().keys.insert(id.0, keys);
     }
 
     pub fn set_requests(&self, id: RemnaUserId, records: Vec<SubscriptionRequest>) {
@@ -945,6 +952,15 @@ impl RemnawaveApi for FakeRemnawave {
     ) -> RemnaResult<SubscriptionRequests> {
         self.run("user_subscription_requests", json!({ "id": id }), |state| {
             Ok(state.requests.get(&id.0).cloned().unwrap_or_default())
+        })
+    }
+
+    async fn connection_keys(&self, id: RemnaUserId) -> RemnaResult<ConnectionKeys> {
+        self.run("connection_keys", json!({ "id": id }), |state| {
+            if !state.users.contains_key(&id.0) {
+                return Err(not_found("User"));
+            }
+            Ok(state.keys.get(&id.0).cloned().unwrap_or_default())
         })
     }
 

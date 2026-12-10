@@ -7,6 +7,7 @@ import { ConnectAppsEditor, appsProblem, fullApps, sameApps, type Apps, type App
 import { NAMES_PATH, NO_NAMES, RemnaNames, useNamesPreview, type NamesView } from './RemnaNames';
 import { parseDomain } from './linkDomain';
 import { DomainRow, MoveRow, SHARED_PATH, SquadRow, type MoveView, type SharedView } from './RemnaShared';
+import { forgetRemnaPanel } from '../infra/InfraHead';
 import { SettingsLayout } from './SettingsLayout';
 import { SYNC_PATH } from './SettingsRemnaSync';
 import { Link } from 'react-router';
@@ -17,6 +18,8 @@ type Guard = 'none' | 'cookie' | 'tinyauth' | 'portal';
 type RemnaView = {
   url: string | null;
   url_from_env: boolean;
+  browser_url: string | null;
+  panel_url: string | null;
   token_set: boolean;
   token_from_env: boolean;
   cookie_set: boolean;
@@ -88,6 +91,7 @@ const GUARD_NOTE: Record<Guard, string> = {
 
 type Work = {
   addr: string;
+  browser: string;
   token: string | null;
   guard: Guard;
   cookie: string;
@@ -128,6 +132,7 @@ function workFrom(data: Loaded): Work {
   }
   return {
     addr: data.remna.url ?? '',
+    browser: data.remna.browser_url ?? '',
     token: null,
     guard: data.remna.guard,
     cookie: '',
@@ -296,6 +301,8 @@ export function SettingsRemna() {
   const guardChanged = work.guard !== data.remna.guard || (!guardKeep && guardTouched(work));
   const guardBad = guardChanged && !guardKeep && !guardFilled(work);
   const linkChanged = work.addr.trim() !== base.addr.trim() || (work.token !== null && work.token.trim() !== '') || guardChanged;
+  const browserChanged = work.browser.trim() !== base.browser;
+  const browserBad = browserChanged && !!work.browser.trim() && !/^https?:\/\/[^\s/]+/i.test(work.browser.trim());
   const connectChanged = work.mode !== base.mode || work.happ !== base.happ;
   const appsChanged = !!data.apps && !sameApps(work.apps, base.apps);
   const appsIssue = appsChanged ? appsProblem(work.apps) : null;
@@ -307,11 +314,11 @@ export function SettingsRemna() {
   const sharedChanged = !!shared && (squadChanged || (domain.value ?? '') !== base.domain);
   const domainBad = !!shared && !!domain.problem;
   const squadMissing = !!shared && work.sharedOn && !work.squad;
-  const dirty = remChanged || devChanged || linkChanged || connectChanged || appsChanged || namesChanged || sharedChanged;
+  const dirty = remChanged || devChanged || linkChanged || browserChanged || connectChanged || appsChanged || namesChanged || sharedChanged;
   const addrBad = noAddr;
   const remBad = work.remOn && REMARKS.some(([key]) => !work.rem[key].trim());
   const limBad = work.devOn && limitBad(work.devLimit);
-  const invalid = addrBad || remBad || limBad || guardBad || !!appsIssue || namesBad || domainBad || squadMissing;
+  const invalid = addrBad || browserBad || remBad || limBad || guardBad || !!appsIssue || namesBad || domainBad || squadMissing;
   const blocked = (!linkOk || subMissing) && (remChanged || devChanged) && !linkChanged;
 
   let statusText: string;
@@ -384,6 +391,12 @@ export function SettingsRemna() {
       }
       if (sharedChanged) {
         await api(SHARED_PATH, { method: 'PUT', body: { external_squad: work.squad || null, link_domain: domain.value } });
+      }
+      if (browserChanged) {
+        await api('/api/admin/settings/remnawave', { method: 'PUT', body: { browser_url: work.browser.trim() } });
+      }
+      if (browserChanged || linkChanged) {
+        forgetRemnaPanel();
       }
       if (linkChanged) {
         const body: Record<string, unknown> = { url: work.addr.trim() };
@@ -599,6 +612,8 @@ export function SettingsRemna() {
         ? 'Заполните пустые поля'
         : squadMissing
           ? 'Выберите внешний сквад панели'
+          : browserBad
+            ? 'Исправьте адрес панели для браузера'
           : domainBad
             ? 'Исправьте домен ссылки'
             : appsIssue
@@ -658,6 +673,30 @@ export function SettingsRemna() {
               </span>
             ) : null}
             {data.remna.url_from_env && work.addr === base.addr ? <span className="cap">Адрес взят из переменной REMNAWAVE_URL</span> : null}
+          </div>
+        </div>
+        <div className="row">
+          <label htmlFor="rw-browser" className="rl">
+            Адрес панели для браузера
+          </label>
+          <div className="rc">
+            <input
+              id="rw-browser"
+              className="field mono"
+              type="url"
+              value={work.browser}
+              maxLength={200}
+              placeholder="https://"
+              aria-invalid={browserBad}
+              aria-describedby="rw-browser-d"
+              onChange={(e) => edit({ browser: e.target.value })}
+            />
+            {browserBad ? <span className="err">Адрес начинается с https:// или http://</span> : null}
+            <span id="rw-browser-d" className="cap">
+              {data.remna.url && !data.remna.panel_url
+                ? 'Адрес выше внутренний, в браузере он не откроется. Укажите здесь тот, по которому вы входите в Remnawave, и в карточке клиента появится кнопка «Открыть в Remnawave»'
+                : 'Необязательно. Нужен, если вы входите в Remnawave по другому адресу: его открывает кнопка «Открыть в Remnawave»'}
+            </span>
           </div>
         </div>
         <div className="row">

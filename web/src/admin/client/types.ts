@@ -68,6 +68,7 @@ export type SubscriptionDetails = {
   usage?: Usage | null;
   remna_reachable: boolean;
   remna_missing_at: string | null;
+  remna_page?: string | null;
   renewal?: Renewal | null;
   grace?: Grace | null;
 };

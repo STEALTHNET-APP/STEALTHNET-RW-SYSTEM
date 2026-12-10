@@ -34,6 +34,7 @@ pub trait RemnawaveApi: Send + Sync {
         &self,
         id: RemnaUserId,
     ) -> RemnaResult<SubscriptionRequests>;
+    async fn connection_keys(&self, id: RemnaUserId) -> RemnaResult<ConnectionKeys>;
     async fn user_usage(&self, id: RemnaUserId, range: DateRange) -> RemnaResult<UserUsage>;
 
     async fn user_devices(&self, id: RemnaUserId) -> RemnaResult<HwidDevices>;

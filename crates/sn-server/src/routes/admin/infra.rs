@@ -17,6 +17,7 @@ use uuid::Uuid;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/remnawave/status", get(remna_status))
+        .route("/remnawave/panel", get(remna_panel))
         .route("/infra/nodes", get(nodes).post(create_node))
         .route("/infra/nodes/{uuid}", axum::routing::put(update_node))
         .route("/infra/hosts", get(hosts).post(create_host))
@@ -55,6 +56,17 @@ async fn remna_status(
             .check_remnawave(&Default::default())
             .await?,
     ))
+}
+
+async fn remna_panel(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+) -> ApiResult<Json<serde_json::Value>> {
+    if !admin.can(Permission::Settings) {
+        admin.require(Permission::Infrastructure)?;
+    }
+    let url = state.services.settings_ops().remna_panel().await?;
+    Ok(Json(serde_json::json!({ "url": url })))
 }
 
 async fn nodes(

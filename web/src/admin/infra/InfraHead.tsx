@@ -12,22 +12,27 @@ type Props = TabsProps & { action?: ReactNode };
 
 let panelCache: string | null | undefined;
 
+export function forgetRemnaPanel(): void {
+  panelCache = undefined;
+}
+
 export function useRemnaPanel(): string | null {
   const { can } = useSession();
+  const allowed = can('settings') || can('infrastructure');
   const [panel, setPanel] = useState<string | null>(panelCache ?? null);
   useEffect(() => {
-    if (!can('settings') || panelCache !== undefined) {
+    if (!allowed || panelCache !== undefined) {
       return;
     }
-    api<{ base_url?: string | null; url?: string | null }>('/api/admin/settings/remnawave')
+    api<{ url: string | null }>('/api/admin/remnawave/panel')
       .then((r) => {
-        panelCache = r.base_url ?? r.url ?? null;
+        panelCache = r.url;
         setPanel(panelCache);
       })
       .catch(() => {
         panelCache = null;
       });
-  }, [can]);
+  }, [allowed]);
   return panel;
 }
 

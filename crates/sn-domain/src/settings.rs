@@ -1212,6 +1212,7 @@ pub mod keys {
     pub const SUPPORT_MODE: &str = "core.support_mode";
     pub const SUPPORT_AUTO_CLOSE: &str = "core.support_auto_close";
     pub const REMNA_URL: &str = "remnawave.url";
+    pub const REMNA_BROWSER_URL: &str = "remnawave.browser_url";
     pub const REMNA_GUARD: &str = "remnawave.guard";
     pub const REMNA_UTC_OFFSET: &str = "remnawave.utc_offset_minutes";
     pub const REMNA_USERNAME_TEMPLATE: &str = "remnawave.username_template";

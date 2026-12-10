@@ -6,6 +6,7 @@ import type { Grace, Renewal, Subscription } from '../clients/types';
 import { LimitsDialog, QrDialog } from './dialogs';
 import { historyWhen } from './history';
 import { devicesWord, nextReset, platformName, responseText } from './model';
+import { KeysDrawer } from './KeysDrawer';
 import { RemnaLinkNote } from './RemnaLink';
 import { RemoveDaysDialog } from './RemoveDaysDialog';
 import { RemovedDevices } from './RemovedDevices';
@@ -111,6 +112,7 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [qr, setQr] = useState(false);
+  const [keys, setKeys] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false);
   const [limits, setLimits] = useState(false);
   const [removing, setRemoving] = useState(false);
@@ -123,6 +125,7 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
     setMessage(null);
     setError(null);
     setUsageOpen(false);
+    setKeys(false);
   }, [sub.id]);
 
   const base = `/api/admin/subscriptions/${sub.id}/actions`;
@@ -264,6 +267,7 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
       'Пароли не сменились',
     );
 
+  const closeKeys = useCallback(() => setKeys(false), []);
   const url = details?.subscription_url ?? null;
   const usage = details?.usage;
   const copy = async () => {
@@ -327,11 +331,18 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
               {planTitle(sub, tariff)}
             </h2>
           </div>
-          {writable && live ? (
-            <button type="button" className="b36 hov" onClick={onChangeTariff} disabled={busy}>
-              Сменить тариф
-            </button>
-          ) : null}
+          <div className="cc-btns">
+            {details?.remna_page ? (
+              <a className="b36 hov cc-out" href={details.remna_page} target="_blank" rel="noreferrer">
+                Открыть в Remnawave
+              </a>
+            ) : null}
+            {writable && live ? (
+              <button type="button" className="b36 hov" onClick={onChangeTariff} disabled={busy}>
+                Сменить тариф
+              </button>
+            ) : null}
+          </div>
         </div>
         {details ? (
           <RemnaLinkNote
@@ -446,6 +457,9 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
               <button type="button" className="b34 hov" onClick={() => setQr(true)} disabled={!url}>
                 QR-код
               </button>
+              <button type="button" className="b34 hov" aria-haspopup="dialog" onClick={() => setKeys(true)} disabled={!url}>
+                Ключи
+              </button>
               {writable ? (
                 <button type="button" className="b34 hov" aria-expanded={ask === 'link'} onClick={() => setAsk(ask === 'link' ? '' : 'link')} disabled={!canAct}>
                   Выпустить новую ссылку
@@ -543,6 +557,7 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
       />
 
       {qr && url ? <QrDialog subId={sub.id} url={url} onClose={() => setQr(false)} /> : null}
+      {keys ? <KeysDrawer subId={sub.id} onClose={closeKeys} /> : null}
       {removing ? <RemoveDaysDialog until={sub.mirror.expire_at} onRemove={removeDays} onClose={() => setRemoving(false)} /> : null}
       {limits ? (
         <LimitsDialog

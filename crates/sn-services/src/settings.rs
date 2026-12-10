@@ -352,6 +352,14 @@ pub async fn secret_or(
     Ok(read_secret(db, secrets, key).await?.or(fallback))
 }
 
+async fn stored_text(db: &mut impl Db, key: &str) -> ServiceResult<Option<String>> {
+    Ok(db
+        .settings()
+        .get_as::<String>(key)
+        .await?
+        .filter(|value| !value.trim().is_empty()))
+}
+
 pub async fn remna_connection(
     db: &mut impl Db,
     secrets: Option<&SecretBox>,
@@ -1644,6 +1652,8 @@ pub struct ProviderDetails {
 pub struct RemnaSettingsView {
     pub url: Option<String>,
     pub url_from_env: bool,
+    pub browser_url: Option<String>,
+    pub panel_url: Option<String>,
     pub token_set: bool,
     pub token_from_env: bool,
     pub cookie_set: bool,
@@ -1720,6 +1730,8 @@ pub struct UsernamePreview {
 pub struct RemnaUpdate {
     #[serde(default)]
     pub url: Option<String>,
+    #[serde(default)]
+    pub browser_url: Option<String>,
     #[serde(default)]
     pub token: Option<String>,
     #[serde(default)]
@@ -3128,11 +3140,8 @@ impl<'a> SettingsOps<'a> {
     pub async fn remnawave(&self) -> ServiceResult<RemnaSettingsView> {
         let env = self.services.env().remna.clone().unwrap_or_default();
         let mut conn = self.services.store().conn().await?;
-        let stored_url = conn
-            .settings()
-            .get_as::<String>(keys::REMNA_URL)
-            .await?
-            .filter(|u| !u.trim().is_empty());
+        let stored_url = stored_text(&mut conn, keys::REMNA_URL).await?;
+        let browser_url = stored_text(&mut conn, keys::REMNA_BROWSER_URL).await?;
         let secrets = self.services.secrets();
         let token = read_secret(&mut conn, secrets, secret_keys::REMNA_TOKEN).await?;
         let guard = stored_guard(&mut conn, secrets, &env).await?;
@@ -3142,7 +3151,9 @@ impl<'a> SettingsOps<'a> {
         let url = stored_url.clone().or_else(|| optional_text(Some(&env.url)));
         Ok(RemnaSettingsView {
             url_from_env: stored_url.is_none() && url.is_some(),
+            panel_url: crate::remna_page::panel(browser_url.as_deref(), url.as_deref()),
             url,
+            browser_url,
             token_set: token.is_some() || !env.token.trim().is_empty(),
             token_from_env: token.is_none() && !env.token.trim().is_empty(),
             cookie_set: guard.cookie.is_some(),
@@ -3159,6 +3170,16 @@ impl<'a> SettingsOps<'a> {
                 .map(|secret| webhook_env(public_url.as_deref(), &mask_secret(secret))),
             utc_offset_minutes: self.services.settings().remna_utc_offset_minutes,
         })
+    }
+
+    pub async fn remna_panel(&self) -> ServiceResult<Option<String>> {
+        let mut conn = self.services.store().conn().await?;
+        let browser = stored_text(&mut conn, keys::REMNA_BROWSER_URL).await?;
+        let url = stored_text(&mut conn, keys::REMNA_URL).await?.or_else(|| {
+            let env = self.services.env().remna.as_ref()?;
+            optional_text(Some(&env.url))
+        });
+        Ok(crate::remna_page::panel(browser.as_deref(), url.as_deref()))
     }
 
     pub fn webhook_env_full(&self) -> Option<String> {
@@ -3239,6 +3260,25 @@ impl<'a> SettingsOps<'a> {
                 }
             }
             changed.push("url");
+        }
+        if let Some(raw) = &update.browser_url {
+            match optional_text(Some(raw)) {
+                Some(raw) => {
+                    let url = crate::remna_page::base(&raw).ok_or_else(|| {
+                        field_error(
+                            "Адрес панели для браузера",
+                            "начинается с https:// или http://, например https://panel.example.com",
+                        )
+                    })?;
+                    tx.settings()
+                        .set_as(keys::REMNA_BROWSER_URL, &url, Some(admin))
+                        .await?;
+                }
+                None => {
+                    tx.settings().delete(keys::REMNA_BROWSER_URL).await?;
+                }
+            }
+            changed.push("browser_url");
         }
         if let Some(token) = token {
             if token.contains(char::is_whitespace) {

@@ -582,6 +582,15 @@ impl RemnawaveApi for RemnawaveClient {
             .await
     }
 
+    async fn connection_keys(&self, id: RemnaUserId) -> RemnaResult<ConnectionKeys> {
+        self.get(&format!("/api/subscriptions/connection-keys/{id}"))
+            .await
+            .map_err(|err| match err {
+                RemnaError::Decode(_) => RemnaError::Decode("ключи подключения".into()),
+                other => other,
+            })
+    }
+
     async fn user_usage(&self, id: RemnaUserId, range: DateRange) -> RemnaResult<UserUsage> {
         self.call(
             self.request(Method::GET, &format!("/api/bandwidth-stats/users/{id}"))
@@ -1018,6 +1027,59 @@ mod tests {
         let mut config = RemnaConfig::new(server.uri(), "token-123");
         config.cookie = Some("guard:secret".into());
         RemnawaveClient::new(config).unwrap()
+    }
+
+    #[tokio::test]
+    async fn ключи_подключения_читаются_и_не_попадают_в_отладку_и_ошибки() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/subscriptions/connection-keys/42"))
+            .and(header("authorization", "Bearer token-123"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "response": {
+                    "enabledKeys": ["vless://key-one@node.example.com:443#A", "trojan://key-two@node.example.com:443#B"],
+                    "hiddenKeys": ["vless://key-three@node.example.com:443#C"],
+                    "disabledKeys": []
+                }
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/subscriptions/connection-keys/43"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "response": { "enabledKeys": "vless://key-four@node.example.com:443#D" }
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/subscriptions/connection-keys/44"))
+            .respond_with(ResponseTemplate::new(403).set_body_json(serde_json::json!({
+                "message": "Forbidden", "errorCode": "A004"
+            })))
+            .mount(&server)
+            .await;
+        let api = client(&server);
+        let keys = api.connection_keys(RemnaUserId(42)).await.unwrap();
+        assert_eq!(
+            keys.enabled_keys[0].expose(),
+            "vless://key-one@node.example.com:443#A"
+        );
+        assert_eq!(
+            (
+                keys.enabled_keys.len(),
+                keys.hidden_keys.len(),
+                keys.disabled_keys.len()
+            ),
+            (2, 1, 0)
+        );
+        assert!(!format!("{keys:?}").contains("key-"), "{keys:?}");
+        let broken = api.connection_keys(RemnaUserId(43)).await.unwrap_err();
+        assert!(matches!(broken, RemnaError::Decode(_)), "{broken:?}");
+        assert!(!format!("{broken:?} {broken}").contains("key-"));
+        assert_eq!(
+            api.connection_keys(RemnaUserId(44)).await.unwrap_err(),
+            RemnaError::Unauthorized(403)
+        );
     }
 
     #[tokio::test]

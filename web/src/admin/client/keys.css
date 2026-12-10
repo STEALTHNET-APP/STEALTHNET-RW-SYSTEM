@@ -1,0 +1,135 @@
+.ck-back {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.ck {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(520px, 100%);
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.ck-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 14px;
+}
+
+.ck-x {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  margin: -4px -8px -4px 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.ck-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 20px 14px;
+}
+
+.ck-tools .field {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.ck-tools .b40 {
+  height: 44px;
+}
+
+.ck-say {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 20px;
+}
+
+.ck-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--line);
+  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+}
+
+.ck-group {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 14px 20px 8px;
+  background: var(--surface);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.ck-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ck-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 20px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.ck-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ck-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ck-key {
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ck-qr {
+  padding: 8px 0 4px;
+}
+
+@media (max-width: 640px) {
+  .ck {
+    width: 100%;
+    border-left: 0;
+  }
+
+  .ck-head {
+    padding-top: calc(14px + env(safe-area-inset-top, 0px));
+  }
+}

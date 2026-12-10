@@ -7,7 +7,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sn_domain::access::Permission;
 use sn_domain::ids::{ClientId, SubscriptionId};
 use sn_domain::money::Money;
@@ -45,6 +45,7 @@ pub fn routes() -> Router<AppState> {
             put(set_telegram).delete(remove_telegram),
         )
         .route("/subscriptions/{id}", get(subscription))
+        .route("/subscriptions/{id}/connection-keys", get(connection_keys))
         .route(
             "/subscriptions/{id}/actions/{action}",
             post(subscription_action),
@@ -727,19 +728,60 @@ async fn remove_email(
     ))
 }
 
+#[derive(Serialize)]
+struct SubscriptionCard {
+    #[serde(flatten)]
+    details: sn_services::subscriptions::AdminSubscriptionView,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remna_page: Option<String>,
+}
+
 async fn subscription(
     admin: CurrentAdmin,
     State(state): State<AppState>,
     Path(id): Path<i64>,
-) -> ApiResult<Json<sn_services::subscriptions::AdminSubscriptionView>> {
+) -> ApiResult<Json<SubscriptionCard>> {
     admin.require(Permission::ClientsRead)?;
-    Ok(Json(
-        state
+    let details = state
+        .services
+        .subscriptions()
+        .admin_view(SubscriptionId(id), admin.actor())
+        .await?;
+    let link = details
+        .view
+        .subscription
+        .remna
+        .as_ref()
+        .filter(|_| details.remna_missing_at.is_none())
+        .filter(|_| admin.can(Permission::Infrastructure) || admin.can(Permission::Settings));
+    let remna_page = match link {
+        Some(link) => state
             .services
-            .subscriptions()
-            .admin_view(SubscriptionId(id), admin.actor())
-            .await?,
-    ))
+            .settings_ops()
+            .remna_panel()
+            .await?
+            .map(|panel| sn_services::remna_page::user(&panel, link.user_id)),
+        None => None,
+    };
+    Ok(Json(SubscriptionCard {
+        details,
+        remna_page,
+    }))
+}
+
+async fn connection_keys(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Response> {
+    admin.require(Permission::ClientsRead)?;
+    admin.require_session()?;
+    let keys = state
+        .services
+        .subscriptions()
+        .connection_keys(SubscriptionId(id), admin.actor())
+        .await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(keys)).into_response())
 }
 
 #[derive(Deserialize, Default)]
