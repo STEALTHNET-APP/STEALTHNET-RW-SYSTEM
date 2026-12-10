@@ -68,6 +68,7 @@ pub enum LockSpace {
     SupportReplies = 13,
     BotScreens = 14,
     AppDevice = 15,
+    Alerts = 20,
 }
 
 impl LockSpace {

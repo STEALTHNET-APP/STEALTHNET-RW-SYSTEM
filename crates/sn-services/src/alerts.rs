@@ -28,10 +28,18 @@ use sn_store::Db;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod digest;
+mod pay_watch;
+mod revenue_watch;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod watch_db_tests;
+#[cfg(test)]
+mod watch_tests;
 
 pub use digest::BATCH_LINES;
+pub use pay_watch::PAYMENTS_PATH;
+pub use revenue_watch::{REVENUE_BELOW_KEY, RevenueBelow};
 
 pub const LINK_TTL_MINUTES: i64 = 30;
 pub const PER_KIND: usize = 3;
@@ -197,6 +205,7 @@ pub struct AlertsView {
     pub bot_username: Option<String>,
     pub kinds: Vec<KindView>,
     pub test_pending: bool,
+    pub revenue_below: RevenueBelow,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -685,6 +694,20 @@ fn summary(kind: AlertKind, rest: usize) -> Alert {
                 format::plural_ru(n, "клиента", "клиентов", "клиентов")
             ),
             sn_modules::catalog::blocks::PAGE_PATH,
+        ),
+        AlertKind::PaymentsDown => (
+            format!(
+                "Не принимают оплаты ещё {rest} {}",
+                format::plural_ru(n, "платёжка", "платёжки", "платёжек")
+            ),
+            PAYMENTS_PATH,
+        ),
+        AlertKind::RevenueLow => (
+            format!(
+                "Ещё {rest} {} о выручке",
+                format::plural_ru(n, "уведомление", "уведомления", "уведомлений")
+            ),
+            revenue_watch::MONEY_PATH,
         ),
     };
     Alert {
@@ -1458,6 +1481,7 @@ impl<'a> AlertsOps<'a> {
             bot_username: self.bot_username().await?,
             kinds,
             test_pending: self.state(TEST_KEY).await?.is_some(),
+            revenue_below: self.revenue_below().await?,
         })
     }
 
@@ -1951,6 +1975,8 @@ impl<'a> AlertsOps<'a> {
         out.extend(self.torrents(&config).await?);
         out.extend(self.antishare(&config).await?);
         out.extend(self.blocked_devices(&config).await?);
+        out.extend(self.payments_down(&config).await?);
+        out.extend(self.revenue_low(&config).await?);
         Ok(out)
     }
 
@@ -3276,7 +3302,9 @@ impl<'a> AlertsOps<'a> {
             | AlertKind::Servers
             | AlertKind::Torrents
             | AlertKind::Antishare
-            | AlertKind::Blocks => {}
+            | AlertKind::Blocks
+            | AlertKind::PaymentsDown
+            | AlertKind::RevenueLow => {}
         }
         Ok(items)
     }

@@ -12,6 +12,6 @@ mod test_support;
 mod util;
 
 pub use api_address::{ApiAddress, api_origin};
-pub use error::{PaymentError, PaymentResult};
+pub use error::{INVOICE_FAILED, PaymentError, PaymentResult};
 pub use provider::*;
 pub use registry::*;

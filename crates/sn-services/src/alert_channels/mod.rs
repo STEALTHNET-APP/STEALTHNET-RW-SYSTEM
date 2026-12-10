@@ -31,12 +31,13 @@ pub const CHANNELS_MAX: i64 = 10;
 pub const NAME_MAX: usize = 80;
 pub const STALE_HOURS: i64 = 24;
 pub const KEEP_DAYS: i64 = 7;
-pub const CRITICAL: [AlertKind; 5] = [
+pub const CRITICAL: [AlertKind; 6] = [
     AlertKind::Nodes,
     AlertKind::Proxy,
     AlertKind::Bot,
     AlertKind::Captcha,
     AlertKind::Security,
+    AlertKind::PaymentsDown,
 ];
 
 const OTHER_GROUP: &str = "Другое";
@@ -50,6 +51,8 @@ const GROUPS: [(&str, &[AlertKind]); 5] = [
             AlertKind::Refunds,
             AlertKind::Withdrawals,
             AlertKind::Payments,
+            AlertKind::PaymentsDown,
+            AlertKind::RevenueLow,
         ],
     ),
     (

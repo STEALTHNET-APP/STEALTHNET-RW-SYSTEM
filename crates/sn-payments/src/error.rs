@@ -24,6 +24,8 @@ pub enum PaymentError {
     EmailRequired,
 }
 
+pub const INVOICE_FAILED: &str = "Счёт не выставлен";
+
 impl PaymentError {
     pub fn invoice_failure(&self) -> String {
         let cause = match self {
@@ -33,7 +35,7 @@ impl PaymentError {
             }
             other => other.to_string(),
         };
-        format!("Счёт не выставлен: {cause}")
+        format!("{INVOICE_FAILED}: {cause}")
     }
 
     pub const fn is_retryable(&self) -> bool {

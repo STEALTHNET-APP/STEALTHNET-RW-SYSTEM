@@ -36,10 +36,12 @@ pub enum AlertKind {
     Torrents,
     Antishare,
     Blocks,
+    PaymentsDown,
+    RevenueLow,
 }
 
 impl AlertKind {
-    pub const ALL: [AlertKind; 26] = [
+    pub const ALL: [AlertKind; 28] = [
         AlertKind::Support,
         AlertKind::Orders,
         AlertKind::Stars,
@@ -66,6 +68,8 @@ impl AlertKind {
         AlertKind::Torrents,
         AlertKind::Antishare,
         AlertKind::Blocks,
+        AlertKind::PaymentsDown,
+        AlertKind::RevenueLow,
     ];
 
     pub const fn stored_apart(self) -> bool {
@@ -81,6 +85,8 @@ impl AlertKind {
                 | AlertKind::Torrents
                 | AlertKind::Antishare
                 | AlertKind::Blocks
+                | AlertKind::PaymentsDown
+                | AlertKind::RevenueLow
         )
     }
 
@@ -96,6 +102,8 @@ impl AlertKind {
                 | AlertKind::Torrents
                 | AlertKind::Antishare
                 | AlertKind::Blocks
+                | AlertKind::PaymentsDown
+                | AlertKind::RevenueLow
         )
     }
 
@@ -131,6 +139,8 @@ impl AlertKind {
             AlertKind::Torrents => "torrents",
             AlertKind::Antishare => "antishare",
             AlertKind::Blocks => "blocks",
+            AlertKind::PaymentsDown => "payments_down",
+            AlertKind::RevenueLow => "revenue_low",
         }
     }
 
@@ -162,6 +172,8 @@ impl AlertKind {
             AlertKind::Torrents => "Торренты у клиентов",
             AlertKind::Antishare => "Анти-шаринг: новые подозрения",
             AlertKind::Blocks => "Устройства из списка блокировок",
+            AlertKind::PaymentsDown => "Платёжка не принимает оплаты",
+            AlertKind::RevenueLow => "Выручка ниже обычной",
         }
     }
 
@@ -193,6 +205,8 @@ impl AlertKind {
             AlertKind::Torrents => "Торренты",
             AlertKind::Antishare => "Анти-шаринг",
             AlertKind::Blocks => "Блокировки",
+            AlertKind::PaymentsDown => "Сбои платёжек",
+            AlertKind::RevenueLow => "Выручка",
         }
     }
 
@@ -224,6 +238,8 @@ impl AlertKind {
             AlertKind::Torrents => &["🏴‍☠", "🔎"],
             AlertKind::Antishare => &["🔎", "👀"],
             AlertKind::Blocks => &["📱", "🪖"],
+            AlertKind::PaymentsDown => &["❗", "⁉"],
+            AlertKind::RevenueLow => &["📉", "💸"],
         }
     }
 }
@@ -630,7 +646,7 @@ mod tests {
             .filter(|kind| !kind.stored_apart())
             .count();
         assert_eq!(before.routes.len(), shared);
-        assert_eq!(shared, AlertKind::ALL.len() - 10);
+        assert_eq!(shared, AlertKind::ALL.len() - 12);
         assert_eq!(
             before.routes[&KindBefore::Sales].topic.as_deref(),
             Some("Тема sales")
@@ -641,6 +657,8 @@ mod tests {
         assert!(apart.get("automations").is_some());
         assert!(apart.get("server_payments").is_some());
         assert!(apart.get("antishare").is_some());
+        assert!(apart.get("payments_down").is_some());
+        assert!(apart.get("revenue_low").is_some());
     }
 
     #[test]

@@ -6,7 +6,9 @@ import '../form.css';
 import './admins.css';
 import { SettingsLayout } from './SettingsLayout';
 
-type Kind = 'support' | 'orders' | 'stars' | 'refunds' | 'withdrawals' | 'payments' | 'traffic' | 'nodes' | 'clients' | 'sales' | 'trials' | 'security' | 'sync' | 'backups' | 'bot' | 'proxy' | 'captcha' | 'domains' | 'support_late' | 'automations' | 'reports' | 'servers' | 'torrents' | 'antishare' | 'blocks';
+type Kind = 'support' | 'orders' | 'stars' | 'refunds' | 'withdrawals' | 'payments' | 'traffic' | 'nodes' | 'clients' | 'sales' | 'trials' | 'security' | 'sync' | 'backups' | 'bot' | 'proxy' | 'captcha' | 'domains' | 'support_late' | 'automations' | 'reports' | 'servers' | 'torrents' | 'antishare' | 'blocks' | 'payments_down' | 'revenue_low';
+
+type Below = 'third' | 'half' | 'two_thirds';
 
 type KindView = { kind: Kind; title: string; default_topic: string; on: boolean; topic: string | null };
 
@@ -23,6 +25,7 @@ type View = {
   bot_username: string | null;
   kinds: KindView[];
   test_pending: boolean;
+  revenue_below?: Below;
 };
 
 type Route = { on: boolean; topic: string };
@@ -53,7 +56,15 @@ const ABOUT: Record<Kind, string> = {
   servers: 'Модуль «Мониторинг серверов»: сервер не на связи, под атакой или перегружен, кончается память или место на диске. Когда всё снова в порядке, придёт ещё одно сообщение. Пороги у каждого сервера свои, уведомления по одному серверу можно выключить: «Инфраструктура → Серверы»',
   torrents: 'Модуль «Торренты»: ноды заметили торренты у клиента. Кто, на какой ноде и сколько отчётов за 7 дней, без адреса. Об одном клиенте — не чаще раза в сутки',
   blocks: 'Модуль «Блокировки»: у клиента появилось устройство из списка блокировок, и что панель с ним сделала. Без кода устройства и адреса. Об одном клиенте и одном устройстве — не чаще раза в сутки',
+  payments_down: 'Платёжная система перестала выставлять счета, или счета создаются, а оплат давно нет. Панель сравнивает с тем, как через эту систему платят обычно, поэтому при малом числе оплат сообщит только об ошибках. Одно сообщение о сбое и одно, когда оплаты пошли снова',
+  revenue_low: 'За день пришло заметно меньше, чем в такие же дни недели к этому часу. С 10:00 до 23:00, не больше одного сообщения в день. Нужны три недели истории и хотя бы 10 оплат к этому часу',
 };
+
+const BELOW: Array<[Below, string]> = [
+  ['two_thirds', 'Когда ниже на треть'],
+  ['half', 'Когда ниже вдвое'],
+  ['third', 'Когда ниже втрое'],
+];
 
 const CHECKS = 10;
 const CHECK_EVERY = 2000;
@@ -105,6 +116,7 @@ function routesOf(view: View): Record<string, Route> {
 export function SettingsAlerts() {
   const [view, setView] = useState<View | null>(null);
   const [routes, setRoutes] = useState<Record<string, Route>>({});
+  const [below, setBelow] = useState<Below>('half');
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<{ text: string; bad: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -118,6 +130,7 @@ export function SettingsAlerts() {
       const next = await api<View>('/api/admin/alerts');
       setView(next);
       setRoutes(routesOf(next));
+      setBelow(next.revenue_below ?? 'half');
       setError(null);
       return next;
     } catch (err) {
@@ -163,6 +176,7 @@ export function SettingsAlerts() {
           setLink(null);
           setView(next);
           setRoutes(routesOf(next));
+          setBelow(next.revenue_below ?? 'half');
           setStatus({ text: `Группа «${next.title ?? 'без названия'}» подключена`, bad: false });
         }
       }, 3000);
@@ -179,6 +193,7 @@ export function SettingsAlerts() {
       const next = await api<View>('/api/admin/alerts/link', { method: 'DELETE' });
       setView(next);
       setRoutes(routesOf(next));
+      setBelow(next.revenue_below ?? 'half');
       setAsk(false);
       setStatus({ text: 'Группа отключена, уведомления больше не отправляются', bad: false });
     } catch (err) {
@@ -249,10 +264,11 @@ export function SettingsAlerts() {
     try {
       const next = await api<View>('/api/admin/alerts', {
         method: 'PUT',
-        body: { routes: view.kinds.map((k) => ({ kind: k.kind, on: routes[k.kind]?.on ?? k.on, topic: routes[k.kind]?.topic ?? '' })) },
+        body: { routes: view.kinds.map((k) => ({ kind: k.kind, on: routes[k.kind]?.on ?? k.on, topic: routes[k.kind]?.topic ?? '' })), revenue_below: below },
       });
       setView(next);
       setRoutes(routesOf(next));
+      setBelow(next.revenue_below ?? 'half');
       setStatus({ text: 'Сохранено', bad: false });
     } catch (err) {
       setStatus({ text: failText(err, 'Настройки не сохранились'), bad: true });
@@ -387,6 +403,21 @@ export function SettingsAlerts() {
                 <span className="adm-who">
                   <span className="adm-email">{k.title}</span>
                   <span className="adm-status">{ABOUT[k.kind]}</span>
+                  {k.kind === 'revenue_low' && route.on ? (
+                    <select
+                      className="field alerts-below"
+                      aria-label="Когда сообщать о выручке"
+                      value={below}
+                      onChange={(e) => setBelow(e.target.value as Below)}
+                      disabled={busy}
+                    >
+                      {BELOW.map(([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
                 </span>
                 <span className="adm-acts">
                   <input

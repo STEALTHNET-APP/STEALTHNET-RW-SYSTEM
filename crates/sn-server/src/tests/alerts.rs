@@ -6,7 +6,16 @@ async fn настройка_уведомлений_в_группу_через_ht
     let owner = h.owner().await;
     let (status, view) = h.get("/api/admin/alerts", &owner).await;
     assert_eq!(status, StatusCode::OK, "{view}");
-    assert_eq!(view["kinds"].as_array().map(Vec::len), Some(13));
+    assert_eq!(view["kinds"].as_array().map(Vec::len), Some(15));
+    for kind in ["payments_down", "revenue_low"] {
+        let found = view["kinds"]
+            .as_array()
+            .and_then(|kinds| kinds.iter().find(|k| k["kind"] == kind))
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(found["on"], false, "{kind}");
+    }
+    assert_eq!(view["revenue_below"], "half");
     for (kind, topic) in [
         ("nodes", "Ноды"),
         ("clients", "Клиенты"),
@@ -54,10 +63,11 @@ async fn настройка_уведомлений_в_группу_через_ht
             json!({ "routes": [
                 { "kind": "orders", "on": true, "topic": "Деньги" },
                 { "kind": "stars", "on": false, "topic": "Деньги" }
-            ] }),
+            ], "revenue_below": "third" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["revenue_below"], "third");
     let orders = view["kinds"]
         .as_array()
         .unwrap()
