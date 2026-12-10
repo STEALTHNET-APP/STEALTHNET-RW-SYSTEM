@@ -49,23 +49,25 @@ test('с одним правом «UTM-метки» в палитре тольк
   assert.equal(clientQuery('12345', false), null);
 });
 
-test('поддержка видит клиентов и их вкладки, но не инфраструктуру и настройки', () => {
+test('поддержка видит клиентов и обращения, но не вкладки защиты, инфраструктуру и настройки', () => {
   const nav = OWNER_NAV.filter((item) => ['home', 'clients', 'support'].includes(item.key));
   const can = only(['clients_read', 'clients_write', 'support']);
   const targets = paths(paletteTargets(nav, SECTIONS, ['antibot', 'limits'], can));
-  assert.ok(targets.includes('/admin/clients/antibot'));
-  assert.ok(targets.includes('/admin/clients/limits'));
-  for (const hidden of ['/admin/infra/squads', '/admin/infra/hosts', '/admin/infra/billing', '/admin/settings/general', '/admin/settings/admins', '/admin/settings/remnawave/sync']) {
+  assert.ok(targets.includes('/admin/clients'));
+  for (const hidden of ['/admin/clients/antibot', '/admin/clients/limits', '/admin/infra/squads', '/admin/infra/hosts', '/admin/infra/billing', '/admin/settings/general', '/admin/settings/admins', '/admin/settings/remnawave/sync']) {
     assert.equal(targets.includes(hidden), false, hidden);
   }
   assert.equal(clientQuery('Иван', true), 'Иван');
 });
 
-test('вкладки клиентов видны только при включённом модуле и праве «Клиенты»', () => {
+test('вкладки клиентов видны только при включённом модуле и правах «Клиенты» и «Модули»', () => {
   const nav = OWNER_NAV.filter((item) => item.key === 'clients');
-  assert.deepEqual(paths(paletteTargets(nav, SECTIONS, [], only(['clients_read']))).includes('/admin/clients/antibot'), false);
-  assert.deepEqual(paths(paletteTargets([], SECTIONS, ['antibot'], only(['utm']))).includes('/admin/clients/antibot'), false);
-  assert.deepEqual(paths(paletteTargets(nav, SECTIONS, ['antibot'], only(['clients_read']))).includes('/admin/clients/antibot'), true);
+  const antibot = (modules, rights) => paths(paletteTargets(nav, SECTIONS, modules, only(rights))).includes('/admin/clients/antibot');
+  assert.equal(antibot([], ['clients_read', 'modules']), false);
+  assert.equal(antibot(['antibot'], ['utm']), false);
+  assert.equal(antibot(['antibot'], ['clients_read']), false);
+  assert.equal(antibot(['antibot'], ['modules']), false);
+  assert.equal(antibot(['antibot'], ['clients_read', 'modules']), true);
 });
 
 test('разделы настроек открываются по своим правам', () => {

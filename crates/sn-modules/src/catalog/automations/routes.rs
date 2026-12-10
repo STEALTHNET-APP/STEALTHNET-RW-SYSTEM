@@ -108,7 +108,7 @@ async fn summary(
     State(ctx): State<ModuleContext>,
     admin: Admin,
 ) -> Result<Json<Summary>, WebError> {
-    admin.require(Permission::Modules)?;
+    admin.require_client_module()?;
     let mut conn = ctx.store.conn().await?;
     let ModuleState { settings, .. } = state(&mut conn).await?;
     let rules = store::rules(&mut conn).await?;
@@ -153,7 +153,7 @@ async fn options(
     State(ctx): State<ModuleContext>,
     admin: Admin,
 ) -> Result<Json<Options>, WebError> {
-    admin.require(Permission::Modules)?;
+    admin.require_client_module()?;
     let mut conn = ctx.store.conn().await?;
     let tariffs = conn
         .tariffs()
@@ -245,7 +245,7 @@ async fn rules(
     State(ctx): State<ModuleContext>,
     admin: Admin,
 ) -> Result<Json<Vec<RuleView>>, WebError> {
-    admin.require(Permission::Modules)?;
+    admin.require_client_module()?;
     let mut conn = ctx.store.conn().await?;
     let tariffs = tariff_names(&mut conn).await?;
     let mut counts = store::rule_counts(&mut conn).await?;
@@ -266,7 +266,7 @@ async fn create(
     admin: Admin,
     Json(body): Json<RuleInput>,
 ) -> Result<Json<RuleView>, WebError> {
-    admin.require(Permission::Modules)?;
+    admin.require_client_module()?;
     let input = model::validate(&body)?;
     let mut tx = ctx.store.begin().await?;
     let rule = store::insert_rule(&mut tx, &input, None, Some(admin.0.admin_id.0))
@@ -299,7 +299,7 @@ async fn update(
     Path(id): Path<i64>,
     Json(body): Json<UpdateBody>,
 ) -> Result<Json<RuleView>, WebError> {
-    admin.require(Permission::Modules)?;
+    admin.require_client_module()?;
     let input = model::validate(&body.input)?;
     let now = ctx.core.now();
     let mut tx = ctx.store.begin().await?;
@@ -347,7 +347,7 @@ async fn remove(
     admin: Admin,
     Path(id): Path<i64>,
 ) -> Result<Json<serde_json::Value>, WebError> {
-    admin.require(Permission::Modules)?;
+    admin.require_client_module()?;
     let now = ctx.core.now();
     let mut tx = ctx.store.begin().await?;
     let rule = store::rule_locked(&mut tx, id)
@@ -382,7 +382,7 @@ async fn switch(
     Path(id): Path<i64>,
     Json(body): Json<SwitchBody>,
 ) -> Result<Json<RuleView>, WebError> {
-    admin.require(Permission::Modules)?;
+    admin.require_client_module()?;
     let now = ctx.core.now();
     let mut tx = ctx.store.begin().await?;
     let old = store::rule_locked(&mut tx, id)
@@ -435,7 +435,7 @@ async fn run(
     admin: Admin,
     Path(id): Path<i64>,
 ) -> Result<Json<RunOutcome>, WebError> {
-    admin.require(Permission::Modules)?;
+    admin.require_client_module()?;
     let rule = {
         let mut conn = ctx.store.conn().await?;
         store::rule(&mut conn, id)
@@ -460,7 +460,7 @@ async fn dry_run(
     admin: Admin,
     Json(body): Json<DryBody>,
 ) -> Result<Json<DryRun>, WebError> {
-    admin.require(Permission::Modules)?;
+    admin.require_client_module()?;
     let input = model::validate(&body.rule)?;
     Ok(Json(engine::dry_run(&ctx, &input, body.id).await?))
 }
@@ -477,7 +477,7 @@ struct TemplateView {
 }
 
 async fn templates(admin: Admin) -> Result<Json<Vec<TemplateView>>, WebError> {
-    admin.require(Permission::Modules)?;
+    admin.require_client_module()?;
     Ok(Json(
         TEMPLATES
             .iter()
@@ -503,7 +503,7 @@ async fn from_template(
     admin: Admin,
     Path(key): Path<String>,
 ) -> Result<Json<RuleView>, WebError> {
-    admin.require(Permission::Modules)?;
+    admin.require_client_module()?;
     let template = model::template(&key).ok_or(ModuleError::NotFound("шаблон"))?;
     let input = model::validate(&(template.input)())?;
     let mut tx = ctx.store.begin().await?;
@@ -547,7 +547,7 @@ async fn journal(
     admin: Admin,
     Query(query): Query<JournalQuery>,
 ) -> Result<Json<Page<JournalItem>>, WebError> {
-    admin.require(Permission::Modules)?;
+    admin.require_client_module()?;
     let mut conn = ctx.store.conn().await?;
     Ok(Json(
         store::journal(
@@ -568,7 +568,7 @@ async fn cancel_chain(
     admin: Admin,
     Path(id): Path<i64>,
 ) -> Result<Json<serde_json::Value>, WebError> {
-    admin.require(Permission::Modules)?;
+    admin.require_client_module()?;
     admin.require(Permission::ClientsWrite)?;
     let now = ctx.core.now();
     let mut tx = ctx.store.begin().await?;
@@ -607,7 +607,7 @@ async fn measures(
     State(ctx): State<ModuleContext>,
     admin: Admin,
 ) -> Result<Json<MeasureList>, WebError> {
-    admin.require(Permission::Modules)?;
+    admin.require_client_module()?;
     let mut conn = ctx.store.conn().await?;
     let list = store::active_measures(&mut conn, MEASURES_MAX).await?;
     let ids: Vec<ClientId> = list.iter().map(|m| ClientId(m.client_id)).collect();
@@ -630,7 +630,7 @@ async fn lift(
     admin: Admin,
     Path(id): Path<i64>,
 ) -> Result<Json<LiftOutcome>, WebError> {
-    admin.require(Permission::Modules)?;
+    admin.require_client_module()?;
     admin.require(Permission::ClientsWrite)?;
     let measure = {
         let mut conn = ctx.store.conn().await?;
@@ -647,7 +647,7 @@ async fn release_info(
     State(ctx): State<ModuleContext>,
     admin: Admin,
 ) -> Result<Json<Totals>, WebError> {
-    admin.require(Permission::Modules)?;
+    admin.require_client_module()?;
     let mut conn = ctx.store.conn().await?;
     Ok(Json(store::totals(&mut conn).await?))
 }
@@ -656,7 +656,7 @@ async fn release(
     State(ctx): State<ModuleContext>,
     admin: Admin,
 ) -> Result<Json<Released>, WebError> {
-    admin.require(Permission::Modules)?;
+    admin.require_client_module()?;
     admin.require(Permission::ClientsWrite)?;
     Ok(Json(engine::release(&ctx, admin.0.admin_id).await?))
 }

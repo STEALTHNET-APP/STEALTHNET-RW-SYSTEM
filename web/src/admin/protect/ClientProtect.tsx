@@ -4,7 +4,7 @@ import { api } from '../../lib/api';
 import { dateTime } from '../../lib/format';
 import { useSession } from '../session';
 import { ANTIBOT, exceedState, failText, LIMITS, reasonsText, usageText, type ClientMark, type Exceed, type Page } from './model';
-import { protectSections } from './sections';
+import { protectSections, seesProtect } from './sections';
 import './protect.css';
 
 type Props = { clientId: number; phone?: boolean; onChanged?: () => void };
@@ -16,7 +16,8 @@ export function ClientProtect({ clientId, phone, onChanged }: Props) {
   const [asking, setAsking] = useState<'mark' | number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const writable = can('clients_write');
+  const inside = seesProtect(can);
+  const writable = inside && can('clients_write');
   const readable = can('clients_read');
 
   const { antibot, limits } = protectSections(me.modules, readable);
@@ -74,9 +75,11 @@ export function ClientProtect({ clientId, phone, onChanged }: Props) {
               Отмечен как подозрительный: {reasonsText(marked.reasons)}.{' '}
               {marked.confirmed_at ? `Прошёл проверку «Я не робот» ${dateTime(marked.confirmed_at).toLowerCase()}.` : ''}
             </span>
-            <Link to={`/admin/clients/antibot?client=${clientId}`} className="pr-inline-link">
-              Журнал антибота
-            </Link>
+            {inside ? (
+              <Link to={`/admin/clients/antibot?client=${clientId}`} className="pr-inline-link">
+                Журнал антибота
+              </Link>
+            ) : null}
             {writable ? (
               asking === 'mark' ? (
                 <div className="pr-ask">

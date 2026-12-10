@@ -193,7 +193,7 @@ async fn summary(
     admin: Admin,
     address: ClientAddr,
 ) -> Result<Json<SummaryView>, WebError> {
-    admin.require(Permission::ClientsRead)?;
+    admin.require_client_module()?;
     let mut conn = ctx.store.conn().await?;
     let settings = active(&mut conn).await?.unwrap_or_default();
     let counts = store::summary(&mut conn).await?;
@@ -225,7 +225,7 @@ async fn journal(
     admin: Admin,
     Query(query): Query<JournalQuery>,
 ) -> Result<Json<Page<JournalItem>>, WebError> {
-    admin.require(Permission::ClientsRead)?;
+    admin.require_client_module()?;
     let filter = JournalFilter::parse(query.kind.as_deref()).ok_or_else(|| {
         WebError::rejected(
             "validation.invalid_value",
@@ -257,7 +257,7 @@ async fn marks(
     admin: Admin,
     Query(query): Query<PageQuery>,
 ) -> Result<Json<Page<MarkItem>>, WebError> {
-    admin.require(Permission::ClientsRead)?;
+    admin.require_client_module()?;
     let mut conn = ctx.store.conn().await?;
     Ok(Json(
         store::open_marks(&mut conn, PageRequest::new(query.limit, query.after)).await?,
@@ -304,6 +304,7 @@ async fn clear(
     admin: Admin,
     Path(client_id): Path<i64>,
 ) -> Result<Json<serde_json::Value>, WebError> {
+    admin.require_client_module()?;
     admin.require(Permission::ClientsWrite)?;
     let cleared = super::clear(&ctx, ClientId(client_id), Some(admin.0.admin_id)).await?;
     Ok(Json(serde_json::json!({ "cleared": cleared })))

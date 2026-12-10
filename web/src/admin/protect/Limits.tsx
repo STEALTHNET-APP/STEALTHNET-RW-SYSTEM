@@ -6,6 +6,7 @@ import { usePhone } from '../../lib/media';
 import { Avatar } from '../Avatar';
 import { personName } from '../home/model';
 import { PhoneHeader } from '../phone';
+import { NoAccess } from '../promo/Promo';
 import { contactLine } from '../referral/model';
 import { useSession } from '../session';
 import { ClientsTabs } from './ClientsTabs';
@@ -31,6 +32,7 @@ import {
   type RuleInput,
   type Squad,
 } from './model';
+import { PROTECT_CLOSED, seesProtect } from './sections';
 import '../form.css';
 import '../promo/promo.css';
 import '../referral/referral.css';
@@ -128,6 +130,11 @@ function useLimits() {
 type Data = ReturnType<typeof useLimits>;
 
 export function Limits() {
+  const { can } = useSession();
+  return seesProtect(can) ? <LimitsPage /> : <NoAccess title="Лимиты трафика" text={PROTECT_CLOSED} />;
+}
+
+function LimitsPage() {
   const phone = usePhone();
   const data = useLimits();
   return phone ? <LimitsPhone data={data} /> : <LimitsDesk data={data} />;

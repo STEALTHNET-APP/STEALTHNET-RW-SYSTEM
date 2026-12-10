@@ -12,8 +12,8 @@ type Can = (permission: Permission) => boolean;
 type Inner = { key: string; label: string; to: string; icon: IconName; where: string; need: Permission[]; module?: string; words?: string[] };
 
 const INNER: Inner[] = [
-  { key: 'antibot', label: 'Антибот', to: '/admin/clients/antibot', icon: 'users', where: 'Клиенты', need: ['clients_read'], module: 'antibot' },
-  { key: 'limits', label: 'Лимиты трафика', to: '/admin/clients/limits', icon: 'users', where: 'Клиенты', need: ['clients_read'], module: 'limits' },
+  { key: 'antibot', label: 'Антибот', to: '/admin/clients/antibot', icon: 'users', where: 'Клиенты', need: ['clients_read', 'modules'], module: 'antibot' },
+  { key: 'limits', label: 'Лимиты трафика', to: '/admin/clients/limits', icon: 'users', where: 'Клиенты', need: ['clients_read', 'modules'], module: 'limits' },
   { key: 'infra-squads', label: 'Сквады', to: '/admin/infra/squads', icon: 'server', where: 'Инфраструктура', need: ['infrastructure'] },
   { key: 'infra-hosts', label: 'Хосты', to: '/admin/infra/hosts', icon: 'server', where: 'Инфраструктура', need: ['infrastructure'] },
   { key: 'infra-billing', label: 'Оплата серверов', to: '/admin/infra/billing', icon: 'server', where: 'Инфраструктура', need: ['infrastructure'], words: ['хостинг'] },

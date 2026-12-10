@@ -1,7 +1,15 @@
+import type { Permission } from '../../lib/types';
+
 export type Sections = { antibot: boolean; limits: boolean };
 
-export function protectSections(modules: readonly string[] | undefined, canRead: boolean): Sections {
-  const enabled = canRead ? (modules ?? []) : [];
+export const PROTECT_CLOSED = 'Раздел доступен администраторам с правами «Клиенты» и «Модули».';
+
+export function seesProtect(can: (permission: Permission) => boolean): boolean {
+  return can('clients_read') && can('modules');
+}
+
+export function protectSections(modules: readonly string[] | undefined, allowed: boolean): Sections {
+  const enabled = allowed ? (modules ?? []) : [];
   return { antibot: enabled.includes('antibot'), limits: enabled.includes('limits') };
 }
 

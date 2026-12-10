@@ -116,6 +116,11 @@ impl Admin {
         }
     }
 
+    pub fn require_client_module(&self) -> Result<(), WebError> {
+        self.require(Permission::ClientsRead)?;
+        self.require(Permission::Modules)
+    }
+
     pub fn sees_money(&self) -> bool {
         self.0.can(Permission::Money)
     }

@@ -1,12 +1,12 @@
 import { Link, useLocation } from 'react-router';
 import { useSession } from '../session';
-import { protectSections, type Sections } from './sections';
+import { protectSections, seesProtect, type Sections } from './sections';
 import '../pages/bot.css';
 import './protect.css';
 
 export function useProtectSections(): Sections {
   const { me, can } = useSession();
-  return protectSections(me.modules, can('clients_read'));
+  return protectSections(me.modules, seesProtect(can));
 }
 
 export function ClientsTabs() {

@@ -33,7 +33,7 @@ async fn summary(
     State(ctx): State<ModuleContext>,
     admin: Admin,
 ) -> Result<Json<SummaryView>, WebError> {
-    admin.require(Permission::ClientsRead)?;
+    admin.require_client_module()?;
     let mut conn = ctx.store.conn().await?;
     let now = ctx.core.now();
     Ok(Json(SummaryView {
@@ -63,7 +63,7 @@ async fn rules(
     State(ctx): State<ModuleContext>,
     admin: Admin,
 ) -> Result<Json<Vec<RuleView>>, WebError> {
-    admin.require(Permission::ClientsRead)?;
+    admin.require_client_module()?;
     let mut conn = ctx.store.conn().await?;
     Ok(Json(
         store::rules(&mut conn, false)
@@ -79,7 +79,7 @@ async fn create(
     admin: Admin,
     Json(body): Json<RuleInput>,
 ) -> Result<Json<RuleView>, WebError> {
-    admin.require(Permission::Modules)?;
+    admin.require_client_module()?;
     let rule = validate(&body, ctx.core.now())?;
     let mut conn = ctx.store.conn().await?;
     let saved = store::save_rule(&mut conn, None, &rule, Some(admin.0.admin_id))
@@ -94,7 +94,7 @@ async fn update(
     Path(id): Path<i64>,
     Json(body): Json<RuleInput>,
 ) -> Result<Json<RuleView>, WebError> {
-    admin.require(Permission::Modules)?;
+    admin.require_client_module()?;
     let rule = validate(&body, ctx.core.now())?;
     let mut conn = ctx.store.conn().await?;
     let saved = store::save_rule(&mut conn, Some(id), &rule, Some(admin.0.admin_id))
@@ -108,7 +108,7 @@ async fn remove(
     admin: Admin,
     Path(id): Path<i64>,
 ) -> Result<Json<serde_json::Value>, WebError> {
-    admin.require(Permission::Modules)?;
+    admin.require_client_module()?;
     let mut conn = ctx.store.conn().await?;
     if !store::delete_rule(&mut conn, id).await? {
         return Err(ModuleError::NotFound("правило").into());
@@ -140,7 +140,10 @@ async fn exceeds(
     admin: Admin,
     Query(query): Query<ExceedQuery>,
 ) -> Result<Json<ExceedPage>, WebError> {
-    admin.require(Permission::ClientsRead)?;
+    match query.client {
+        Some(_) => admin.require(Permission::ClientsRead)?,
+        None => admin.require_client_module()?,
+    }
     let filter = ExceedFilter::parse(query.state.as_deref()).ok_or_else(|| {
         WebError::rejected("validation.invalid_value", "state: current или history")
     })?;
@@ -165,6 +168,7 @@ async fn lift(
     admin: Admin,
     Path(id): Path<i64>,
 ) -> Result<Json<Exceed>, WebError> {
+    admin.require_client_module()?;
     admin.require(Permission::ClientsWrite)?;
     Ok(Json(lift_by_admin(&ctx, id, admin.0.admin_id).await?))
 }

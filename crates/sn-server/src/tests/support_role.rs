@@ -257,3 +257,115 @@ async fn поддержке_закрыты_автоматизации_и_уда�
     assert_eq!(status, StatusCode::OK, "{body}");
     h.db.cleanup().await;
 }
+
+async fn custom(h: &Http, email: &str, rights: &[Permission]) -> String {
+    let token = h.admin(email, AdminRole::Custom).await;
+    let mut conn = h.services().store().conn().await.unwrap();
+    let admin = conn.admins().by_email(email).await.unwrap().unwrap();
+    conn.admins()
+        .set_role(admin.id, AdminRole::Custom, rights)
+        .await
+        .unwrap();
+    token
+}
+
+#[tokio::test]
+async fn антибот_лимиты_и_автоматизации_открыты_только_с_правами_клиенты_и_модули() {
+    use Permission::{ClientsRead, ClientsWrite, Modules};
+
+    let Some(h) = admin_access::access_http().await else {
+        return;
+    };
+    let owner = h.owner().await;
+    for module in ["antibot", "limits", "automations"] {
+        let (status, body) = h
+            .write(
+                Method::PATCH,
+                &format!("/api/admin/modules/{module}"),
+                &owner,
+                json!({ "enabled": true }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{module}: {body}");
+    }
+    let client = h.client(5_093_118_501).await;
+    sqlx::query("INSERT INTO antibot_marks (client_id, reasons) VALUES ($1, $2)")
+        .bind(client.0)
+        .bind(json!(["burst"]))
+        .execute(h.db.store.pool())
+        .await
+        .unwrap();
+    let mark = format!("/api/admin/m/antibot/marks/{}", client.0);
+    let exceeds = format!(
+        "/api/admin/m/limits/exceeds?state=current&client={}",
+        client.0
+    );
+    let views = [
+        "antibot/summary",
+        "antibot/journal",
+        "antibot/marks",
+        "limits/summary",
+        "limits/rules",
+        "limits/exceeds",
+        "limits/exceeds?state=history",
+        "automations/rules",
+        "automations/journal",
+        "automations/measures",
+    ];
+    let clear = format!("{mark}/clear");
+    let actions = [
+        clear.as_str(),
+        "/api/admin/m/limits/exceeds/1/lift",
+        "/api/admin/m/automations/measures/1/lift",
+    ];
+
+    let support = h.admin("support@example.com", AdminRole::Support).await;
+    let viewer = h.admin("viewer@example.com", AdminRole::ReadOnly).await;
+    let manager = custom(&h, "manager@example.com", &[ClientsRead, ClientsWrite]).await;
+    let engineer = custom(&h, "engineer@example.com", &[Modules]).await;
+    for (who, token, sees_clients) in [
+        ("поддержка", &support, true),
+        ("наблюдатель", &viewer, true),
+        ("только клиенты", &manager, true),
+        ("только модули", &engineer, false),
+    ] {
+        for path in views {
+            let (status, body) = h.get(&format!("/api/admin/m/{path}"), token).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{who} → {path}: {body}");
+        }
+        for path in actions {
+            let (status, body) = h.write(Method::POST, path, token, json!({})).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{who} → {path}: {body}");
+        }
+        let expected = if sees_clients {
+            StatusCode::OK
+        } else {
+            StatusCode::FORBIDDEN
+        };
+        let (status, body) = h.get(&exceeds, token).await;
+        assert_eq!(status, expected, "{who} → {exceeds}: {body}");
+        let (status, body) = h.get(&mark, token).await;
+        assert_eq!(status, expected, "{who} → {mark}: {body}");
+        if sees_clients {
+            assert_eq!(body["marked"], json!(true), "{who}: {body}");
+            assert_eq!(body["reasons"][0]["code"], json!("burst"), "{who}: {body}");
+        }
+    }
+
+    let lead = custom(
+        &h,
+        "lead@example.com",
+        &[ClientsRead, ClientsWrite, Modules],
+    )
+    .await;
+    for (who, token) in [("владелец", &owner), ("клиенты и модули", &lead)] {
+        for path in views {
+            let (status, body) = h.get(&format!("/api/admin/m/{path}"), token).await;
+            assert_eq!(status, StatusCode::OK, "{who} → {path}: {body}");
+        }
+    }
+    let (status, body) = h.write(Method::POST, &clear, &lead, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["cleared"], json!(true), "{body}");
+    h.db.cleanup().await;
+}

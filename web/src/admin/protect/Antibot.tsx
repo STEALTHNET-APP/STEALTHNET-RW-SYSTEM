@@ -6,6 +6,7 @@ import { usePhone } from '../../lib/media';
 import { Avatar } from '../Avatar';
 import { personName } from '../home/model';
 import { PhoneHeader } from '../phone';
+import { NoAccess } from '../promo/Promo';
 import { contactLine } from '../referral/model';
 import { useSession } from '../session';
 import { Switch } from '../ui';
@@ -30,7 +31,7 @@ import {
   type Mode,
   type Page,
 } from './model';
-import { clientFrom } from './sections';
+import { clientFrom, PROTECT_CLOSED, seesProtect } from './sections';
 import { dayLimited, hiddenShort, hiddenText, PACE_NUMBERS, paceError, pacesOf, siteLine, SITE_NUMBERS, type SiteLimits } from './siteLimits';
 import '../form.css';
 import '../promo/promo.css';
@@ -143,6 +144,11 @@ function useAntibot(client: number | null) {
 type Data = ReturnType<typeof useAntibot>;
 
 export function Antibot() {
+  const { can } = useSession();
+  return seesProtect(can) ? <AntibotPage /> : <NoAccess title="Антибот" text={PROTECT_CLOSED} />;
+}
+
+function AntibotPage() {
   const phone = usePhone();
   const [params] = useSearchParams();
   const data = useAntibot(clientFrom(params.get('client')));

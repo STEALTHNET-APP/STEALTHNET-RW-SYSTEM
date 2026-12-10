@@ -14,8 +14,8 @@ import './automations.css';
 
 export function Automations() {
   const { can } = useSession();
-  if (!can('modules')) {
-    return <NoAccess title="Автоматизации" text="Раздел доступен администраторам с правом «Модули»." />;
+  if (!can('clients_read') || !can('modules')) {
+    return <NoAccess title="Автоматизации" text="Раздел доступен администраторам с правами «Клиенты» и «Модули»." />;
   }
   return (
     <Routes>
