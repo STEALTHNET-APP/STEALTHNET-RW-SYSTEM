@@ -60,6 +60,7 @@ struct Case {
     networks: Vec<(&'static str, &'static str, NetworkKind)>,
     clients: Vec<(&'static str, u32)>,
     stale: bool,
+    late: i64,
 }
 
 fn show(case: &Case) -> Evidence {
@@ -85,7 +86,7 @@ fn show(case: &Case) -> Evidence {
     ]);
     evidence(&Facts {
         from: at(-24 * 60),
-        to: at(0),
+        to: at(case.late),
         gap: Duration::minutes(12),
         checked_at: (!case.stale).then(|| at(0)),
         seen: &case.seen,
@@ -98,6 +99,10 @@ fn show(case: &Case) -> Evidence {
 }
 
 const HOME: NetworkKind = NetworkKind::Home;
+
+fn marks(shown: &Evidence) -> Vec<Mark> {
+    shown.lanes.iter().map(|lane| lane.mark).collect()
+}
 
 #[test]
 fn ipv6_и_ipv4_одного_оператора_на_одной_дорожке() {
@@ -166,6 +171,7 @@ fn телефон_на_ходу_одной_строкой_и_не_в_счёт() 
     });
     assert_eq!(shown.lanes.len(), 2);
     assert!(shown.lanes[0].counted && !shown.lanes[1].counted);
+    assert_eq!(marks(&shown), [Mark::Counted, Mark::Mobile]);
     assert_eq!(shown.lanes[1].ips.len(), 3);
     assert_eq!(shown.lanes[1].bars.len(), 1);
     assert_eq!(shown.addresses.len(), 2);
@@ -200,6 +206,12 @@ fn общие_чужие_и_служебные_сети_внизу_и_не_в_с
             .map(|lane| lane.counted)
             .collect::<Vec<_>>(),
         [true, false, false, false]
+    );
+    let mut reasons = marks(&shown);
+    reasons[1..].sort_unstable_by_key(|mark| mark.as_str());
+    assert_eq!(
+        reasons,
+        [Mark::Counted, Mark::Cdn, Mark::Hosting, Mark::Shared]
     );
     assert_eq!(shown.addresses[0].ips, ["192.0.2.10"]);
     assert!(shown.addresses[1..].iter().all(|a| !a.counted));
@@ -252,6 +264,67 @@ fn полосы_склеиваются_через_пропущенный_опр�
             (at(-600), at(-400), Kind::Networks),
             (at(-500), at(-420), Kind::Countries),
         ]
+    );
+}
+
+#[test]
+fn общий_мобильный_адрес_не_выдаётся_за_телефон() {
+    let shown = show(&Case {
+        seen: vec![
+            seen("198.51.100.1", -90, -60, Mark::Shared),
+            seen("203.0.113.5", -50, -30, Mark::Mobile),
+            seen("203.0.113.5", -20, 0, Mark::Counted),
+        ],
+        networks: vec![
+            ("198.51.100.1", "МТС", NetworkKind::Mobile),
+            ("203.0.113.5", "МТС", NetworkKind::Mobile),
+        ],
+        ..Case::default()
+    });
+    assert_eq!(marks(&shown), [Mark::Mobile, Mark::Shared]);
+    let counted: Vec<bool> = shown.lanes[0].bars.iter().map(|bar| bar.counted).collect();
+    assert_eq!(counted, [false, true]);
+}
+
+#[test]
+fn то_что_видно_в_последней_проверке_тянется_до_конца_шкалы() {
+    let case = Case {
+        seen: vec![
+            seen("192.0.2.10", -60, 0, Mark::Counted),
+            seen("198.51.100.10", -60, -5, Mark::Counted),
+            seen("203.0.113.70", -60, 0, Mark::Hosting),
+        ],
+        episodes: vec![
+            episode(Kind::Networks, -60, 0),
+            episode(Kind::Countries, -60, -5),
+        ],
+        networks: vec![
+            ("192.0.2.10", "Ростелеком", HOME),
+            ("198.51.100.10", "Дом.ру", HOME),
+            ("203.0.113.70", "Hetzner", NetworkKind::Hosting),
+        ],
+        late: 4,
+        ..Case::default()
+    };
+    let ends = |shown: &Evidence| -> (Vec<DateTime<Utc>>, Vec<DateTime<Utc>>) {
+        (
+            shown.lanes.iter().map(|lane| lane.bars[0].to).collect(),
+            shown.hot.iter().map(|hot| hot.to).collect(),
+        )
+    };
+    let shown = show(&case);
+    assert_eq!(
+        ends(&shown),
+        (vec![at(4), at(-5), at(4)], vec![at(-5), at(4)])
+    );
+    assert_eq!(shown.addresses[0].last_at, at(0));
+    let stale = show(&Case {
+        stale: true,
+        ..case
+    });
+    assert_eq!(
+        ends(&stale),
+        (vec![at(0), at(-5), at(0)], vec![at(-5), at(0)])
     );
 }
 

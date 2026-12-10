@@ -23,6 +23,7 @@ pub struct Lane {
     pub name: Option<String>,
     pub country: Option<String>,
     pub kind: NetworkKind,
+    pub mark: Mark,
     pub counted: bool,
     pub ips: Vec<String>,
     pub bars: Vec<Bar>,
@@ -81,6 +82,32 @@ enum Class {
     Shared,
     Hosting,
     Cdn,
+}
+
+impl Class {
+    const fn mark(self) -> Mark {
+        match self {
+            Class::Home => Mark::Counted,
+            Class::Mobile => Mark::Mobile,
+            Class::Shared => Mark::Shared,
+            Class::Hosting => Mark::Hosting,
+            Class::Cdn => Mark::Cdn,
+        }
+    }
+}
+
+impl Facts<'_> {
+    fn now(&self, at: DateTime<Utc>) -> bool {
+        self.checked_at.is_some_and(|checked| at >= checked)
+    }
+
+    fn end(&self, at: DateTime<Utc>) -> DateTime<Utc> {
+        if self.now(at) {
+            self.to
+        } else {
+            at.clamp(self.from, self.to)
+        }
+    }
 }
 
 fn class(network: &IpNetwork, mark: Mark) -> Class {
@@ -171,16 +198,17 @@ fn lanes(facts: &Facts<'_>) -> (Vec<Lane>, usize) {
         }
         draft.bars.push(Bar {
             from: seen.started_at.max(facts.from),
-            to: seen.ended_at.clamp(facts.from, facts.to),
+            to: facts.end(seen.ended_at),
             counted: seen.mark == Mark::Counted,
         });
     }
     let mut out: Vec<Lane> = paired(drafts)
         .into_iter()
-        .map(|(_, draft)| Lane {
+        .map(|(key, draft)| Lane {
             name: draft.network.name,
             country: draft.network.country,
             kind: draft.network.kind,
+            mark: key.0.mark(),
             counted: draft.bars.iter().any(|bar| bar.counted),
             ips: draft.ips.iter().map(IpAddr::to_string).collect(),
             bars: joined(draft.bars, facts.gap),
@@ -205,7 +233,7 @@ fn hot(facts: &Facts<'_>) -> Vec<Hot> {
         .filter(|episode| episode.kind.lasts() && episode.ended_at >= facts.from)
         .map(|episode| Hot {
             from: episode.started_at.clamp(facts.from, facts.to),
-            to: episode.ended_at.clamp(facts.from, facts.to),
+            to: facts.end(episode.ended_at),
             kind: episode.kind,
         })
         .collect();
@@ -237,7 +265,7 @@ struct Row {
 fn rows(facts: &Facts<'_>) -> Vec<Row> {
     let mut out: BTreeMap<IpAddr, Row> = BTreeMap::new();
     for seen in facts.seen {
-        let now = facts.checked_at.is_some_and(|at| seen.ended_at >= at);
+        let now = facts.now(seen.ended_at);
         match out.get_mut(&seen.ip) {
             Some(row) => {
                 for node in &seen.nodes {

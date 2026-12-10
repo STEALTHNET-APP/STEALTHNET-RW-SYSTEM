@@ -11,7 +11,7 @@ registerHooks({
   },
 });
 
-const { closeHours, decisionText, heldText, heldUntil } = await import('./shareModel.ts');
+const { closeHours, decisionText, heldText, heldUntil, limitOf } = await import('./shareModel.ts');
 
 const HOUR = 3_600_000;
 const at = (ms) => new Date(ms).toISOString();
@@ -67,4 +67,12 @@ test('крупный план берёт самый короткий срок, �
   assert.equal(hours(9, { reasons: [{ kind: 'device' }, { kind: 'countries' }] }), 24);
   assert.equal(hours(9, { reasons: [{ kind: 'device' }, { kind: 'travel' }] }), null);
   assert.equal(hours(9, { reasons: [] }), null);
+});
+
+test('сколько устройств разрешено, берётся из самого нарушения', () => {
+  const networks = { kind: 'networks', points: 46, text: '', details: { places: 4, limit: 2 } };
+  const device = { kind: 'device', points: 40, text: '', details: {} };
+  assert.equal(limitOf({ reasons: [device, networks], limit: 5 }), 2);
+  assert.equal(limitOf({ reasons: [device], limit: 5 }), 5);
+  assert.equal(limitOf({ reasons: [], limit: null }), 1);
 });

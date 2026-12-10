@@ -84,10 +84,13 @@ export type Preview = { since: string | null; week: Forecast[]; month: Forecast[
 
 export type NetKind = 'unknown' | 'home' | 'mobile' | 'hosting' | 'cdn' | 'private';
 
+export type Mark = 'counted' | 'mobile' | 'shared' | 'hosting' | 'cdn';
+
 export type Lane = {
   name: string | null;
   country: string | null;
   kind: NetKind;
+  mark: Mark;
   counted: boolean;
   ips: string[];
   bars: Array<{ from: string; to: string; counted: boolean }>;
@@ -103,7 +106,7 @@ export type Address = {
   last_at: string;
   now: boolean;
   counted: boolean;
-  mark: 'counted' | 'mobile' | 'shared' | 'hosting' | 'cdn';
+  mark: Mark;
   clients: number;
 };
 
@@ -142,12 +145,16 @@ function lower(text: string): string {
   return text.charAt(0).toLowerCase() + text.slice(1);
 }
 
-function upper(text: string): string {
+export function upper(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 export function headline(item: Case): Reason | null {
   return item.reasons.find((r) => r.kind === 'networks') ?? item.reasons[0] ?? null;
+}
+
+export function limitOf(item: Case): number {
+  return headline(item)?.details.limit ?? item.limit ?? 1;
 }
 
 function named(codes: string[] | undefined): string[] {
@@ -376,6 +383,14 @@ export function networkName(name: string | null, kind: NetKind): string {
 export function laneName(lane: Lane): string {
   const name = networkName(lane.name, lane.kind);
   return lane.kind === 'mobile' ? `${name}, мобильная` : name;
+}
+
+export function laneSub(lane: Lane): string {
+  return [countryText(lane.country), ipsText(lane.ips)].filter(Boolean).join(', ');
+}
+
+export function laneKey(lane: Lane): string {
+  return `${lane.name ?? ''}${lane.country ?? ''}${lane.kind}${lane.mark}${lane.ips[0] ?? ''}`;
 }
 
 export function ipsText(ips: string[]): string {

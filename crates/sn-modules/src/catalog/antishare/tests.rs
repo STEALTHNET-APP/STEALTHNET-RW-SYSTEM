@@ -1008,6 +1008,14 @@ async fn улики_показывают_сети_адреса_и_время() {
     counted.sort_unstable();
     assert_eq!(counted, ["Билайн", "Дом.ру", "Казахтелеком", "Ростелеком"]);
     assert!(names.iter().rev().take(2).all(|(_, counted)| !counted));
+    let mut reasons: Vec<&str> = lanes
+        .iter()
+        .skip(4)
+        .map(|lane| lane["mark"].as_str().unwrap())
+        .collect();
+    reasons.sort_unstable();
+    assert_eq!(reasons, ["cdn", "mobile"]);
+    assert!(lanes.iter().take(4).any(|lane| lane["mark"] == "counted"));
     let hot = evidence["hot"].as_array().unwrap();
     assert!(!hot.is_empty());
     assert!(hot.iter().any(|h| h["kind"] == "networks"));

@@ -23,6 +23,7 @@ import {
   heldText,
   heldUntil,
   ipsText,
+  limitOf,
   mainReason,
   networkName,
   networkNote,
@@ -296,7 +297,7 @@ function Timeline({ found, data, phone = false }: { found: ViewProps['found']; d
   if (data.evidence.lanes.length === 0) {
     return <p className="muted as-none">За это время клиент не подключался или адреса уже удалены: они хранятся {days(data.keep_days)}.</p>;
   }
-  return <AntishareLanes evidence={data.evidence} close={found.close} phone={phone} />;
+  return <AntishareLanes evidence={data.evidence} limit={limitOf(data)} close={found.close} phone={phone} />;
 }
 
 function Ips({ address }: { address: Address }) {
