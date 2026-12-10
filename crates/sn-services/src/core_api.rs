@@ -13,9 +13,9 @@ use sn_domain::settings::CoreSettings;
 use sn_modules::context::RateLimit;
 use sn_modules::{
     BalanceChange, BotSender, CoreApi, GrantPreview, GrantRefusal, GrantedOrder, HostingPayment,
-    Lifted, MailSender, MethodTitle, ModuleConfig, ModuleError, NodeDaily, NodeOnline, NodeTraffic,
-    Notification, PaymentTitle, ReachNode, Restricted, SubscriptionGrant, TrafficReading,
-    TrafficRestriction,
+    IpBookState, IpNetwork, Lifted, MailSender, MethodTitle, ModuleConfig, ModuleError, NodeDaily,
+    NodeOnline, NodeTraffic, Notification, PaymentTitle, ReachNode, Restricted, SubscriptionGrant,
+    TrafficReading, TrafficRestriction,
 };
 use sn_payments::ProviderConfig;
 use sn_store::{Db, StoreError, Tx};
@@ -478,6 +478,21 @@ impl CoreApi for Services {
 
     fn finance_http(&self) -> sn_egress::Http {
         Services::finance_http(self)
+    }
+
+    async fn ip_networks(&self, ips: &[std::net::IpAddr]) -> Result<Vec<IpNetwork>, ModuleError> {
+        self.ip_book().networks(ips).await.map_err(traffic_error)
+    }
+
+    async fn ip_book(&self) -> Result<IpBookState, ModuleError> {
+        Services::ip_book(self).state().await.map_err(traffic_error)
+    }
+
+    async fn refresh_ip_book(&self) -> Result<IpBookState, ModuleError> {
+        Services::ip_book(self)
+            .refresh()
+            .await
+            .map_err(traffic_error)
     }
 }
 

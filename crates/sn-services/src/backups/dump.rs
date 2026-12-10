@@ -8,7 +8,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use tokio::sync::mpsc;
 
-pub const SKIPPED: [&str; 3] = ["_sqlx_migrations", "backup_runs", "bot_updates"];
+pub const SKIPPED: [&str; 5] = [
+    "_sqlx_migrations",
+    "backup_runs",
+    "bot_updates",
+    "client_ips",
+    "ip_book",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Table {

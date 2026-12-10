@@ -385,6 +385,14 @@ pub trait Db: Send {
     fn client_views(&mut self) -> ClientViewsRepo<'_> {
         ClientViewsRepo::new(self.conn())
     }
+
+    fn client_ips(&mut self) -> ClientIpsRepo<'_> {
+        ClientIpsRepo::new(self.conn())
+    }
+
+    fn ip_book(&mut self) -> IpBookRepo<'_> {
+        IpBookRepo::new(self.conn())
+    }
 }
 
 impl Db for Conn {

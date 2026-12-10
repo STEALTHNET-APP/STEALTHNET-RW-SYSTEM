@@ -2,6 +2,7 @@ pub mod catalog;
 pub mod context;
 pub mod error;
 pub mod gate;
+pub mod ip_networks;
 pub mod module;
 pub mod placeholder;
 pub mod registry;
@@ -15,6 +16,7 @@ pub use context::{
     TrafficRestriction,
 };
 pub use error::ModuleError;
+pub use ip_networks::{IpBookState, IpNetwork, NetworkKind};
 pub use module::{BotEntry, ItemHook, Module, ModuleConfig, QuoteHook, QuoteOrigin, ScheduledTask};
 pub use placeholder::Placeholder;
 pub use registry::{MenuItem, ModuleRegistry, ModuleView};

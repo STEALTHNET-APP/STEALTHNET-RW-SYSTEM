@@ -1,4 +1,5 @@
 use crate::error::ModuleError;
+use crate::ip_networks::{IpBookState, IpNetwork};
 use crate::sender::{BotSender, MailSender};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -15,6 +16,7 @@ use sn_domain::settings::CoreSettings;
 use sn_domain::subscription::{SubscriptionKind, SubscriptionStatus};
 use sn_domain::traffic::TrafficPolicy;
 use sn_store::{Store, Tx};
+use std::net::IpAddr;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -491,6 +493,18 @@ pub trait CoreApi: Send + Sync {
 
     fn finance_http(&self) -> sn_egress::Http {
         crate::catalog::server_finance::client()
+    }
+
+    async fn ip_networks(&self, ips: &[IpAddr]) -> Result<Vec<IpNetwork>, ModuleError> {
+        Ok(ips.iter().map(|ip| IpNetwork::without_book(*ip)).collect())
+    }
+
+    async fn ip_book(&self) -> Result<IpBookState, ModuleError> {
+        Ok(IpBookState::default())
+    }
+
+    async fn refresh_ip_book(&self) -> Result<IpBookState, ModuleError> {
+        Ok(IpBookState::default())
     }
 }
 

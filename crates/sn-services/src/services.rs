@@ -84,6 +84,7 @@ struct Runtime {
     oauth_endpoints: Arc<crate::oauth::OauthEndpoints>,
     captcha_endpoints: Arc<sn_modules::catalog::antibot::captcha::Endpoints>,
     finance_endpoints: Arc<sn_modules::catalog::server_finance::Endpoints>,
+    ip_book_source: Arc<crate::ip_book::Source>,
 }
 
 pub struct ExtraBot {
@@ -127,6 +128,8 @@ struct Inner {
     egress: sn_egress::Egress,
     captcha_http: sn_egress::Http,
     finance_http: sn_egress::Http,
+    ip_book_http: sn_egress::Http,
+    ip_book: crate::ip_book::Shelf,
     server_clock: Arc<ServerClock>,
     support_live: crate::support::live::SupportLive,
     own_site: crate::own_site::SiteCache,
@@ -168,10 +171,12 @@ impl Services {
             oauth_endpoints: Arc::default(),
             captcha_endpoints: Arc::default(),
             finance_endpoints: Arc::default(),
+            ip_book_source: Arc::default(),
         };
         let egress = sn_egress::Egress::new();
         let captcha_http = sn_modules::catalog::antibot::captcha::client().bound(&egress);
         let finance_http = sn_modules::catalog::server_finance::client().bound(&egress);
+        let ip_book_http = crate::ip_book::client().bound(&egress);
         let server_clock = Arc::new(ServerClock::new(deps.clock.clone()));
         Services {
             scope: None,
@@ -197,6 +202,8 @@ impl Services {
                 egress,
                 captcha_http,
                 finance_http,
+                ip_book_http,
+                ip_book: crate::ip_book::Shelf::default(),
                 server_clock,
                 support_live: crate::support::live::SupportLive::default(),
                 own_site: crate::own_site::SiteCache::default(),
@@ -521,6 +528,26 @@ impl Services {
 
     pub fn set_finance_endpoints(&self, endpoints: sn_modules::catalog::server_finance::Endpoints) {
         self.write(|r| r.finance_endpoints = Arc::new(endpoints));
+    }
+
+    pub fn ip_book(&self) -> crate::ip_book::IpBookOps<'_> {
+        crate::ip_book::IpBookOps::new(self)
+    }
+
+    pub(crate) fn ip_book_shelf(&self) -> &crate::ip_book::Shelf {
+        &self.inner.ip_book
+    }
+
+    pub(crate) fn ip_book_http(&self) -> &sn_egress::Http {
+        &self.inner.ip_book_http
+    }
+
+    pub fn ip_book_source(&self) -> Arc<crate::ip_book::Source> {
+        self.read(|r| r.ip_book_source.clone())
+    }
+
+    pub fn set_ip_book_source(&self, source: crate::ip_book::Source) {
+        self.write(|r| r.ip_book_source = Arc::new(source));
     }
 
     pub async fn client_countries(

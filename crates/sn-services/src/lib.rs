@@ -45,6 +45,7 @@ pub mod grants;
 pub mod happ;
 pub mod inbox;
 pub mod infra;
+pub mod ip_book;
 pub mod landing;
 pub mod legacy;
 pub mod limits;

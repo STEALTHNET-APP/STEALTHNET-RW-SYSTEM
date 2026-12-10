@@ -1,6 +1,7 @@
 mod app_devices;
 mod channel;
 mod client_filters;
+mod client_ips;
 mod client_purge;
 mod client_sort;
 mod clients;

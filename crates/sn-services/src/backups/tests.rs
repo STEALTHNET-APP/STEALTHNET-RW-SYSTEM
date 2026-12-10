@@ -323,6 +323,37 @@ async fn копия_и_восстановление_возвращают_баз�
 }
 
 #[tokio::test]
+async fn адреса_клиентов_не_попадают_в_копию() {
+    let Some(env) = env().await else { return };
+    seed(&env).await;
+    let fill = "INSERT INTO client_ips (subscription_id, ip, first_seen_at, last_seen_at) \
+           SELECT id, '192.0.2.1', now(), now() FROM subscriptions;\
+         INSERT INTO ip_book (data, loaded_at) VALUES ('\\x00', now());";
+    exec(&env.store, fill).await;
+    let made = env.ops().make_now(RunKind::Manual, None).await.unwrap();
+    let names: Vec<&str> = made
+        .manifest
+        .tables
+        .iter()
+        .map(|t| t.name.as_str())
+        .collect();
+    assert!(names.contains(&"subscriptions"));
+    assert!(!names.contains(&"client_ips"));
+    assert!(!names.contains(&"ip_book"));
+    let result = env.ops().restore_now(&made.path, None).await.unwrap();
+    assert_eq!(result["warnings"], serde_json::json!([]));
+    for table in ["client_ips", "ip_book"] {
+        let rows = scalar_i64(&env.store, &format!("SELECT count(*) FROM {table}")).await;
+        assert_eq!(rows, 0, "{table}");
+    }
+    assert_eq!(
+        scalar_i64(&env.store, "SELECT count(*) FROM subscriptions").await,
+        2
+    );
+    env.cleanup().await;
+}
+
+#[tokio::test]
 async fn копия_старой_версии_восстанавливается_с_обновлением_базы() {
     let key = SecretBox::generate_key_base64();
     let Some(old) = partial_env(&key, 300).await else {
