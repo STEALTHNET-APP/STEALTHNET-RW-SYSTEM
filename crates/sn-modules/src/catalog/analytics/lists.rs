@@ -1,16 +1,19 @@
 use super::clients::{DEVICE_SLOTS, DEVICES_FULL, DEVICES_FULL_COND, DEVICES_SET};
 use super::facts::crypto_cond;
 use super::labels;
+use super::path::{PATH_SET, recorded_since, scope};
 use super::query::{Filters, SourceFilter, Sql, bound_after, midnight, rows};
+use super::retention::{REPEAT_SET, TARIFF_NONE, repeat_base};
 use super::spans::GRACE_DAYS;
 use super::{TabQuery, ads, offset, referrals};
 use crate::catalog::broadcast::sales::KEPT;
 use crate::catalog::web::WebError;
-use crate::context::ModuleContext;
+use crate::context::{ModuleContext, PaymentTitle};
 use chrono::{DateTime, Duration, FixedOffset, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sn_domain::access::{AdminPrincipal, Permission};
-use sn_store::Db;
+use sn_store::{Db, PathScope, PathStop};
+use std::collections::HashMap;
 
 const PAGE: i64 = 50;
 
@@ -354,6 +357,86 @@ async fn invoices(
     })
 }
 
+fn path_set(
+    sql: &mut Sql,
+    q: &ListQuery,
+    scope: &PathScope,
+    now: DateTime<Utc>,
+) -> Result<String, WebError> {
+    let slice = q.slice.as_deref().unwrap_or_default();
+    let key = slice.strip_suffix(super::path::AGAIN).unwrap_or(slice);
+    let stop = PathStop::parse(key).ok_or_else(|| bad("Такого шага нет"))?;
+    if let Some(step) = stop.purchase_step() {
+        let inner = scope.stopped_purchases(sql, now)?;
+        let what = match step {
+            1 => "Открыли тарифы",
+            2 => "Выбрали тариф и срок",
+            3 => "Дошли до оплаты",
+            _ => "Создали счёт",
+        };
+        return Ok(format!(
+            "SELECT w.client_id, w.at, '{what}' AS what, NULL::bigint AS amount FROM ({inner}) w WHERE w.step = {step}"
+        ));
+    }
+    let (at, what) = match stop {
+        PathStop::Came => ("w.created_at", "Регистрация"),
+        PathStop::Tried => ("w.trial_at", "Пробный период"),
+        PathStop::Connected | PathStop::Free => ("w.connected_at", "Первое подключение"),
+        PathStop::Nosub => ("w.first_paid_at", "Первая оплата"),
+        PathStop::Early => ("w.e1", "Первый срок закончится"),
+        PathStop::Lapsed => ("w.e1", "Первый срок закончился"),
+        PathStop::EarlyTwice => ("w.e2", "Второй срок закончится"),
+        _ => ("w.e2", "Второй срок закончился"),
+    };
+    Ok(format!(
+        "SELECT w.client_id, {at} AS at, '{what}' AS what, NULL::bigint AS amount FROM ({}) w WHERE w.stop = '{}'",
+        scope.journey(sql, now)?,
+        stop.as_str()
+    ))
+}
+
+fn repeat_set(
+    sql: &mut Sql,
+    q: &ListQuery,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+) -> Result<String, WebError> {
+    let base = repeat_base(sql, &q.filters(), start, end);
+    let wrong = || bad("Такого разреза нет");
+    let (dim, value) = q
+        .slice
+        .as_deref()
+        .and_then(|s| s.split_once(':'))
+        .ok_or_else(wrong)?;
+    Ok(match dim {
+        "number" => {
+            let (cond, from) = match value {
+                "2" => ("b.last = 2", "t.number = 2"),
+                "3" => ("b.last = 3", "t.number = 3"),
+                "4" => ("b.last >= 4", "t.number = b.last"),
+                _ => return Err(wrong()),
+            };
+            format!(
+                "SELECT b.client_id, t.paid_at AS at, 'Заплатили раз: ' || b.last AS what, NULL::bigint AS amount \
+                 FROM ({base}) b JOIN analytics_terms t ON t.client_id = b.client_id AND {from} WHERE {cond}"
+            )
+        }
+        "tariff" => {
+            let cond = if value == TARIFF_NONE {
+                "b.tariff_id IS NULL".to_string()
+            } else {
+                let id: i64 = value.parse().map_err(|_| wrong())?;
+                format!("b.tariff_id = {}", sql.int(id))
+            };
+            format!(
+                "SELECT b.client_id, b.paid_at AS at, 'Заплатили раз: ' || b.last AS what, NULL::bigint AS amount \
+                 FROM ({base}) b WHERE {cond}"
+            )
+        }
+        _ => return Err(wrong()),
+    })
+}
+
 fn client_set(
     sql: &mut Sql,
     q: &ListQuery,
@@ -402,6 +485,7 @@ fn client_set(
                  WHERE ac.created_at >= {s} AND ac.created_at < {e} AND NOT ac.deleted AND {cond}"
             )
         }
+        REPEAT_SET => repeat_set(sql, q, start, end)?,
         "registered" | "source" => {
             let mut cond = filters.source_cond(sql, "ac");
             match (q.set.as_str(), dim) {
@@ -589,16 +673,44 @@ fn client_set(
 
 type ClientRow = (i64, String, String, Option<i64>, Option<DateTime<Utc>>, i64);
 
+async fn path_scope(
+    ctx: &ModuleContext,
+    q: &ListQuery,
+    from: NaiveDate,
+    to: NaiveDate,
+    offset: FixedOffset,
+) -> Result<PathScope, WebError> {
+    let again = q
+        .slice
+        .as_deref()
+        .is_some_and(|s| s.ends_with(super::path::AGAIN));
+    let mut conn = ctx.store.conn().await?;
+    let since = recorded_since(&mut conn)
+        .await?
+        .filter(|at| *at < bound_after(to, offset) && *at > midnight(from, offset));
+    Ok(scope(from, to, offset, &q.filters(), again, since))
+}
+
 async fn clients(
     ctx: &ModuleContext,
     q: &ListQuery,
-    start: DateTime<Utc>,
-    end: DateTime<Utc>,
+    (from, to, offset): (NaiveDate, NaiveDate, FixedOffset),
     now: DateTime<Utc>,
 ) -> Result<ListPage, WebError> {
     let page = q.page.unwrap_or(0).max(0);
+    let start = midnight(from, offset);
+    let end = bound_after(to, offset);
     let mut sql = Sql::default();
-    let set = client_set(&mut sql, q, start, end, now)?;
+    let set = if q.set == PATH_SET {
+        path_set(
+            &mut sql,
+            q,
+            &path_scope(ctx, q, from, to, offset).await?,
+            now,
+        )?
+    } else {
+        client_set(&mut sql, q, start, end, now)?
+    };
     let limit = sql.int(PAGE);
     let skip = sql.int(page * PAGE);
     let text = format!(
@@ -609,9 +721,22 @@ async fn clients(
     let mut conn = ctx.store.conn().await?;
     let found: Vec<ClientRow> = rows(&mut conn, &sql, &text).await?;
     let total = found.first().map_or(0, |r| r.5);
-    let money = q.set.starts_with("mrr_")
+    let invoice = q.set == PATH_SET
+        && q.slice
+            .as_deref()
+            .is_some_and(|s| s.starts_with(PathStop::Invoice.as_str()));
+    let money = invoice
+        || q.set.starts_with("mrr_")
         || q.set.ends_with("balance")
         || matches!(q.set.as_str(), referrals::INVITED_SET | BUYERS_SET);
+    let titles = ctx.core.payment_titles();
+    let bills = if invoice {
+        let seen: Vec<(i64, DateTime<Utc>)> =
+            found.iter().filter_map(|r| Some((r.0, r.4?))).collect();
+        last_bills(&mut conn, &seen).await?
+    } else {
+        HashMap::new()
+    };
     Ok(ListPage {
         kind: "clients",
         total,
@@ -619,17 +744,64 @@ async fn clients(
         more: (page + 1) * PAGE < total,
         items: found
             .into_iter()
-            .map(|(client_id, name, what, amount, at, _)| ListItem {
-                client_id,
-                name,
-                what,
-                amount: if money { amount } else { None },
-                stars: false,
-                at,
-                devices: None,
+            .map(|(client_id, name, what, amount, at, _)| {
+                let bill = bills.get(&client_id);
+                let what = bill.map_or(what, |b| b.text(&titles));
+                let stars = bill.is_some_and(|b| b.currency == "XTR");
+                let amount = bill.map_or(amount, |b| Some(b.amount));
+                ListItem {
+                    client_id,
+                    name,
+                    what,
+                    amount: if money { amount } else { None },
+                    stars,
+                    at,
+                    devices: None,
+                }
             })
             .collect(),
     })
+}
+
+#[derive(sqlx::FromRow)]
+struct Bill {
+    client_id: i64,
+    provider: String,
+    method: String,
+    amount: i64,
+    currency: String,
+}
+
+impl Bill {
+    fn text(&self, titles: &[PaymentTitle]) -> String {
+        let mut text = labels::provider(titles, &self.provider);
+        if !self.method.is_empty() {
+            text.push_str(" · ");
+            text.push_str(&labels::method(titles, &self.provider, &self.method));
+        }
+        text
+    }
+}
+
+async fn last_bills(
+    db: &mut impl Db,
+    seen: &[(i64, DateTime<Utc>)],
+) -> Result<HashMap<i64, Bill>, WebError> {
+    let found: Vec<Bill> = sqlx::query_as(
+        "SELECT w.client_id, l.provider, l.method, l.amount, l.currency \
+         FROM unnest($1::bigint[], $2::timestamptz[]) w(client_id, at) \
+         CROSS JOIN LATERAL (SELECT p.provider, COALESCE(p.pay_method, '') AS method, \
+             p.amount_minor AS amount, p.currency FROM payments p \
+           JOIN orders o ON o.id = p.order_id AND o.kind IN ('new', 'renewal', 'change') \
+           WHERE p.client_id = w.client_id AND p.provider NOT IN ('balance', 'manual') AND p.created_at <= w.at \
+           ORDER BY p.id DESC LIMIT 1) l",
+    )
+    .bind(seen.iter().map(|s| s.0).collect::<Vec<_>>())
+    .bind(seen.iter().map(|s| s.1).collect::<Vec<_>>())
+    .fetch_all(db.conn())
+    .await
+    .map_err(sn_store::StoreError::from)?;
+    Ok(found.into_iter().map(|b| (b.client_id, b)).collect())
 }
 
 type DeviceRow = (
@@ -721,7 +893,12 @@ async fn devices(
 pub fn needs_clients(set: &str) -> bool {
     matches!(
         set,
-        DEVICES_SET | BUYERS_SET | ads::SUSPICIOUS_SET | referrals::INVITED_SET
+        DEVICES_SET
+            | PATH_SET
+            | REPEAT_SET
+            | BUYERS_SET
+            | ads::SUSPICIOUS_SET
+            | referrals::INVITED_SET
     )
 }
 
@@ -752,7 +929,7 @@ pub async fn page(
         }
         "invoices" | "abandoned" => invoices(ctx, q, start, end).await,
         DEVICES_SET => devices(ctx, q, now, offset).await,
-        _ => clients(ctx, q, start, end, now).await,
+        _ => clients(ctx, q, (from, to, offset), now).await,
     }
 }
 

@@ -1,10 +1,11 @@
 use chrono::{DateTime, Duration, Utc};
 use sn_domain::money::Currency;
 use sn_store::{Db, Store, StoreResult};
+use std::collections::{BTreeMap, HashMap};
 
 pub const GRACE_DAYS: i64 = 3;
 pub const MONTH_DAYS: i64 = 30;
-pub const VERSION: i32 = 5;
+pub const VERSION: i32 = 6;
 const LOCK: i64 = 7_240_001;
 const OVERLAP_MINUTES: i64 = 10;
 const CHUNK: usize = 2_000;
@@ -59,6 +60,16 @@ pub struct Span {
     pub tariff_id: Option<i64>,
     pub days: i64,
     pub gap_seconds: Option<i64>,
+    pub chain: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Term {
+    pub number: i32,
+    pub order_id: i64,
+    pub tariff_id: Option<i64>,
+    pub paid_at: DateTime<Utc>,
+    pub ends_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,6 +121,7 @@ pub fn build(mut purchases: Vec<Purchase>) -> (Vec<Span>, Vec<Island>) {
             tariff_id: p.tariff_id,
             days: p.days,
             gap_seconds: None,
+            chain: key,
         });
         last = Some(spans.len() - 1);
     }
@@ -141,6 +153,37 @@ pub fn build(mut purchases: Vec<Purchase>) -> (Vec<Span>, Vec<Island>) {
         }
     }
     (spans, islands)
+}
+
+pub fn terms(spans: &[Span]) -> Vec<Term> {
+    let mut order: Vec<&Span> = spans.iter().collect();
+    order.sort_by_key(|s| (s.paid_at, s.order_id));
+    let mut chains: HashMap<i64, (i32, DateTime<Utc>)> = HashMap::new();
+    let mut reached = 0;
+    let mut covered: Option<DateTime<Utc>> = None;
+    let mut out: BTreeMap<i32, Term> = BTreeMap::new();
+    for s in order {
+        let number = match chains.get(&s.chain) {
+            Some((number, ends)) if s.kind == Kind::Renewal || s.paid_at >= *ends => number + 1,
+            Some((number, _)) => *number,
+            None if covered.is_some_and(|ends| s.paid_at >= ends) => reached + 1,
+            None => 1,
+        };
+        let until = s.starts_at + Duration::days(s.days);
+        chains.insert(s.chain, (number, until));
+        reached = reached.max(number);
+        covered = Some(covered.map_or(until, |ends| ends.max(until)));
+        out.entry(number)
+            .and_modify(|t| t.ends_at = t.ends_at.max(s.ends_at))
+            .or_insert(Term {
+                number,
+                order_id: s.order_id,
+                tariff_id: s.tariff_id,
+                paid_at: s.paid_at,
+                ends_at: s.ends_at,
+            });
+    }
+    out.into_values().collect()
 }
 
 type OrderRow = (
@@ -179,7 +222,12 @@ async fn rebuild(db: &mut impl Db, clients: &[i64], currency: Currency) -> Store
         .bind(clients)
         .execute(db.conn())
         .await?;
+    sqlx::query("DELETE FROM analytics_terms WHERE client_id = ANY($1)")
+        .bind(clients)
+        .execute(db.conn())
+        .await?;
     let mut span_cols = SpanColumns::default();
+    let mut term_cols = TermColumns::default();
     let mut island_cols = IslandColumns::default();
     let mut start = 0;
     while start < rows.len() {
@@ -204,6 +252,7 @@ async fn rebuild(db: &mut impl Db, clients: &[i64], currency: Currency) -> Store
             .collect();
         let (spans, islands) = build(purchases);
         span_cols.push(client_id, &spans);
+        term_cols.push(client_id, &terms(&spans));
         island_cols.push(client_id, &islands);
         start = end;
     }
@@ -225,6 +274,21 @@ async fn rebuild(db: &mut impl Db, clients: &[i64], currency: Currency) -> Store
         .bind(&span_cols.tariff)
         .bind(&span_cols.days)
         .bind(&span_cols.gap)
+        .execute(db.conn())
+        .await?;
+    }
+    if !term_cols.client.is_empty() {
+        sqlx::query(
+            "INSERT INTO analytics_terms (client_id, number, order_id, tariff_id, paid_at, ends_at) \
+             SELECT * FROM unnest($1::bigint[], $2::int[], $3::bigint[], $4::bigint[], $5::timestamptz[], \
+               $6::timestamptz[])",
+        )
+        .bind(&term_cols.client)
+        .bind(&term_cols.number)
+        .bind(&term_cols.order)
+        .bind(&term_cols.tariff)
+        .bind(&term_cols.paid)
+        .bind(&term_cols.ends)
         .execute(db.conn())
         .await?;
     }
@@ -272,6 +336,29 @@ impl SpanColumns {
             self.tariff.push(s.tariff_id);
             self.days.push(i32::try_from(s.days).unwrap_or(i32::MAX));
             self.gap.push(s.gap_seconds);
+        }
+    }
+}
+
+#[derive(Default)]
+struct TermColumns {
+    client: Vec<i64>,
+    number: Vec<i32>,
+    order: Vec<i64>,
+    tariff: Vec<Option<i64>>,
+    paid: Vec<DateTime<Utc>>,
+    ends: Vec<DateTime<Utc>>,
+}
+
+impl TermColumns {
+    fn push(&mut self, client_id: i64, terms: &[Term]) {
+        for t in terms {
+            self.client.push(client_id);
+            self.number.push(t.number);
+            self.order.push(t.order_id);
+            self.tariff.push(t.tariff_id);
+            self.paid.push(t.paid_at);
+            self.ends.push(t.ends_at);
         }
     }
 }
@@ -381,6 +468,9 @@ pub async fn refresh(
             sqlx::query("DELETE FROM analytics_islands")
                 .execute(tx.conn())
                 .await?;
+            sqlx::query("DELETE FROM analytics_terms")
+                .execute(tx.conn())
+                .await?;
             sqlx::query_scalar(
                 "SELECT DISTINCT client_id FROM orders \
                  WHERE kind IN ('new', 'renewal', 'change') AND paid_at IS NOT NULL",
@@ -393,7 +483,7 @@ pub async fn refresh(
         rebuild(&mut tx, chunk, currency).await?;
     }
     if since.is_none() || clients.len() >= ANALYZE_AFTER {
-        sqlx::query("ANALYZE analytics_spans, analytics_islands")
+        sqlx::query("ANALYZE analytics_spans, analytics_islands, analytics_terms")
             .execute(tx.conn())
             .await?;
     }
@@ -509,5 +599,68 @@ mod tests {
         assert_eq!(islands.len(), 1);
         assert_eq!(islands[0].ends_at, at(40));
         assert!(spans.iter().any(|s| s.order_id == 2 && s.continues));
+    }
+
+    fn numbers(purchases: Vec<Purchase>) -> Vec<(i32, i64)> {
+        terms(&build(purchases).0)
+            .iter()
+            .map(|t| (t.number, t.order_id))
+            .collect()
+    }
+
+    #[test]
+    fn продления_считаются_по_порядку() {
+        let found = terms(
+            &build(vec![
+                buy(1, 7, Kind::New, 1, 30, 30_000),
+                buy(2, 7, Kind::Renewal, 25, 30, 30_000),
+                buy(3, 7, Kind::Renewal, 80, 30, 30_000),
+            ])
+            .0,
+        );
+        assert_eq!(found.len(), 3);
+        assert_eq!((found[0].order_id, found[0].ends_at), (1, at(31)));
+        assert_eq!((found[1].paid_at, found[1].ends_at), (at(25), at(61)));
+        assert_eq!((found[2].paid_at, found[2].ends_at), (at(80), at(110)));
+    }
+
+    #[test]
+    fn смена_тарифа_посреди_срока_не_вторая_оплата() {
+        let found = terms(
+            &build(vec![
+                buy(1, 7, Kind::New, 1, 30, 30_000),
+                buy(2, 7, Kind::Change, 11, 90, 80_000),
+            ])
+            .0,
+        );
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].ends_at, at(101));
+        assert_eq!(
+            numbers(vec![
+                buy(1, 7, Kind::New, 1, 30, 30_000),
+                buy(2, 7, Kind::Change, 40, 90, 80_000),
+            ]),
+            vec![(1, 1), (2, 2)]
+        );
+    }
+
+    #[test]
+    fn вторая_подписка_рядом_не_продление_а_после_перерыва_вторая_оплата() {
+        assert_eq!(
+            numbers(vec![
+                buy(1, 7, Kind::New, 1, 30, 30_000),
+                buy(2, 8, Kind::New, 10, 30, 30_000),
+                buy(3, 8, Kind::Renewal, 38, 30, 30_000),
+                buy(4, 7, Kind::Renewal, 30, 30, 30_000),
+            ]),
+            vec![(1, 1), (2, 4)]
+        );
+        assert_eq!(
+            numbers(vec![
+                buy(1, 7, Kind::New, 1, 30, 30_000),
+                buy(2, 8, Kind::New, 60, 30, 30_000),
+            ]),
+            vec![(1, 1), (2, 2)]
+        );
     }
 }

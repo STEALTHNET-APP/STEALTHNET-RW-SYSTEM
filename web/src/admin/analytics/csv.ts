@@ -3,6 +3,7 @@ import { csvCell } from './csvCell';
 import { breakdownRows, tableRows, type Cell } from './csvTable';
 import { daysRows } from './days';
 import { breakdownLines, tableLines } from './lines';
+import { pathRows } from './path';
 import { format, shareOf, type Metric, type TabReport } from './model';
 
 function plain(value: number | null | undefined, unit: Metric['unit'], currency: Currency): string {
@@ -75,6 +76,9 @@ export function metricRows(metric: Metric, report: TabReport): Cell[][] {
 }
 
 export function tabRows(report: TabReport): Cell[][] {
+  if (report.path) {
+    return pathRows(report.path);
+  }
   const c = report.currency;
   const out: Cell[][] = [['Показатель', 'Значение', 'Прошлый период', 'Заметка']];
   for (const g of report.groups) {

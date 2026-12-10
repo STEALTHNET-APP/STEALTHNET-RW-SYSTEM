@@ -4,6 +4,7 @@ export const TABS: Array<[string, string]> = [
   ['money', 'Деньги'],
   ['days', 'По дням'],
   ['clients', 'Клиенты'],
+  ['path', 'Путь клиента'],
   ['retention', 'Удержание'],
   ['payments', 'Платёжки'],
   ['sources', 'Источники'],
@@ -14,6 +15,7 @@ export const TABS: Array<[string, string]> = [
 ];
 
 export const DAYS_TAB = 'days';
+export const PATH_TAB = 'path';
 export const INFRA_TAB = 'infra';
 
 export function tabNeed(tab: string): Permission {

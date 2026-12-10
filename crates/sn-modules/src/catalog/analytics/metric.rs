@@ -1,3 +1,4 @@
+use super::path::PathReport;
 use super::query::{Dates, Range, Step};
 use chrono::NaiveDate;
 use serde::Serialize;
@@ -462,6 +463,8 @@ pub struct TabReport {
     pub groups: Vec<Group>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<PathReport>,
     pub preparing: bool,
 }
 

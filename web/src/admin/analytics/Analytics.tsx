@@ -11,6 +11,7 @@ import { DaysTable } from './DaysTable';
 import { MetricDetail } from './detail';
 import { ListDrawer, type Opened } from './ListDrawer';
 import { useMarks, type Marks } from './Marks';
+import { PathView } from './PathView';
 import { Picker } from './Picker';
 import {
   change,
@@ -31,6 +32,7 @@ import {
   useTab,
   metricList,
   openTabs,
+  PATH_TAB,
   startTab,
   usesFilters,
   type Compare,
@@ -277,7 +279,7 @@ function CsvButton({ page }: { page: Page }) {
           ) : null}
           {page.tab === DAYS_TAB ? null : (
             <button type="button" role="menuitem" className="hov" onClick={() => { downloadRows(`${label} ${report.range.from} ${report.range.to}`, tabRows(report)); setOpen(false); }}>
-              {`Все показатели вкладки «${label}»`}
+              {report.path ? `Вкладка «${label}»` : `Все показатели вкладки «${label}»`}
             </button>
           )}
           {excel ? (
@@ -372,7 +374,7 @@ function AnalyticsDesk({ page }: { page: Page }) {
         {data.off ? null : (
           <div className="an-tools">
             <PeriodSelect page={page} />
-            {tab === DAYS_TAB ? null : <CompareSelect page={page} />}
+            {tab === DAYS_TAB || tab === PATH_TAB ? null : <CompareSelect page={page} />}
             {usesFilters(tab) ? <FiltersButton page={page} /> : null}
             <CsvButton page={page} />
           </div>
@@ -410,6 +412,10 @@ function AnalyticsDesk({ page }: { page: Page }) {
             </section>
           ) : report && days ? (
             <DaysTable days={days} report={report} setQ={page.setQ} onList={(ref, title) => page.open({ ref, title })} busy={data.loading} />
+          ) : report?.path ? (
+            <div className={data.loading ? 'pt-body busy' : 'pt-body'} aria-busy={data.loading}>
+              <PathView path={report.path} onList={page.open} />
+            </div>
           ) : report ? (
             <section className={data.loading ? 'card ax-pane busy' : 'card ax-pane'} aria-busy={data.loading}>
               <div className="ax-list" role="list">

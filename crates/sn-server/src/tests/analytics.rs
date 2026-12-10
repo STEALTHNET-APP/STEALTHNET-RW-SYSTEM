@@ -1,5 +1,6 @@
 use super::*;
 use sn_domain::client::Locale;
+use sn_domain::module::ModuleId;
 use sn_domain::money::{Amount, Money, PayCurrency};
 use sn_domain::order::OrderStatus;
 use sn_domain::payment::PaymentStatus;
@@ -450,5 +451,82 @@ async fn кто_упёрся_в_лимит_устройств_видят_тол�
             "{list}"
         );
     }
+    h.db.cleanup().await;
+}
+
+async fn steps_left(h: &Http, wanted: usize) -> Vec<(String, i16, Option<i64>)> {
+    let mut found = Vec::new();
+    for _ in 0..100 {
+        let mut conn = h.services().store().conn().await.unwrap();
+        found = sqlx::query_as(
+            "SELECT channel, step, tariff_id FROM purchase_steps ORDER BY client_id, channel, step",
+        )
+        .fetch_all(conn.conn())
+        .await
+        .unwrap();
+        if found.len() >= wanted && wanted > 0 {
+            break;
+        }
+        drop(conn);
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    found
+}
+
+#[tokio::test]
+async fn шаги_покупки_записываются_только_со_включённой_аналитикой() {
+    let Some(h) = with_modules().await else {
+        return;
+    };
+    let tariff = h.tariff().await;
+    let client = h.client(5_093_118_477).await;
+    let token = h.client_token(client).await;
+    let cart = json!({
+        "tariff_id": tariff.id.0,
+        "period_id": tariff.periods[0].id.0,
+        "extra_devices": 0
+    });
+    let store = h.services().store().clone();
+    let walk = async || {
+        for path in [
+            "/api/client/catalog",
+            "/api/client/catalog?step=opened",
+            "/api/client/catalog?step=unknown",
+        ] {
+            let (status, body) = h.get(path, &token).await;
+            assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        }
+        for path in [
+            "/api/client/quote",
+            "/api/client/quote?step=picked",
+            "/api/client/quote?step=checkout",
+        ] {
+            let (status, body) = h.write(Method::POST, path, &token, cart.clone()).await;
+            assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        }
+    };
+
+    h.services()
+        .modules()
+        .set_enabled(&store, ModuleId::Analytics, false, None)
+        .await
+        .unwrap();
+    walk().await;
+    assert_eq!(steps_left(&h, 0).await, Vec::new());
+
+    h.services()
+        .modules()
+        .set_enabled(&store, ModuleId::Analytics, true, None)
+        .await
+        .unwrap();
+    walk().await;
+    assert_eq!(
+        steps_left(&h, 3).await,
+        vec![
+            ("cabinet".to_string(), 1, None),
+            ("cabinet".to_string(), 2, Some(tariff.id.0)),
+            ("cabinet".to_string(), 3, Some(tariff.id.0)),
+        ]
+    );
     h.db.cleanup().await;
 }

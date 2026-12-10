@@ -3,7 +3,7 @@ use super::labels;
 use super::metric::{
     Bar, CohortRow, Column, Detail, Group, ListRef, Metric, Row, Unit, num, share,
 };
-use super::query::{SUBSCRIPTION_DIMS, Sql, grid, local_day, midnight, rows};
+use super::query::{Filters, SUBSCRIPTION_DIMS, Sql, grid, local_day, midnight, rows};
 use super::spans::{GRACE_DAYS, MONTH_DAYS};
 use super::tab::{Ctx, Series, both, prev_points, prev_total};
 use chrono::{DateTime, Datelike, Duration, Months, NaiveDate, Utc};
@@ -305,6 +305,211 @@ pub async fn renewed(c: &Ctx<'_>) -> StoreResult<(Series, Option<Series>)> {
     .await
 }
 
+pub const REPEAT_SET: &str = "repeat";
+pub const TARIFF_NONE: &str = "none";
+
+pub fn repeat_base(
+    sql: &mut Sql,
+    filters: &Filters,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+) -> String {
+    let s = sql.time(start);
+    let e = sql.time(end);
+    let tariff = filters.tariff_cond(sql, "t1.tariff_id");
+    let client = filters.client(sql, "t1.client_id");
+    format!(
+        "SELECT t1.client_id, t1.tariff_id, t1.paid_at, t1.ends_at, t2.paid_at AS again_at, \
+           (SELECT max(tm.number) FROM analytics_terms tm WHERE tm.client_id = t1.client_id) AS last \
+         FROM analytics_terms t1 LEFT JOIN analytics_terms t2 ON t2.client_id = t1.client_id AND t2.number = 2 \
+         WHERE t1.number = 1 AND t1.paid_at >= {s} AND t1.paid_at < {e} AND {tariff} AND {client}"
+    )
+}
+
+type RepeatRow = (Option<i64>, i64, i64, i64, i64, i64, i64, i64, Option<f64>);
+
+struct Repeat {
+    bought: i64,
+    early: i64,
+    twice: i64,
+    three: i64,
+    due: i64,
+    due_twice: i64,
+    renewed: i64,
+    more: i64,
+    days: f64,
+}
+
+impl Repeat {
+    const ZERO: Repeat = Repeat {
+        bought: 0,
+        early: 0,
+        twice: 0,
+        three: 0,
+        due: 0,
+        due_twice: 0,
+        renewed: 0,
+        more: 0,
+        days: 0.0,
+    };
+
+    fn add(&mut self, other: &Repeat) {
+        self.bought += other.bought;
+        self.early += other.early;
+        self.twice += other.twice;
+        self.three += other.three;
+        self.due += other.due;
+        self.due_twice += other.due_twice;
+        self.renewed += other.renewed;
+        self.more += other.more;
+        self.days += other.days;
+    }
+
+    fn cells(&self) -> Vec<Option<f64>> {
+        vec![
+            Some(num(self.bought)),
+            Some(num(self.early)),
+            Some(num(self.renewed)),
+            share(num(self.due_twice), num(self.due)),
+            Some(num(self.three + self.more)),
+            (self.renewed > 0).then(|| (self.days / num(self.renewed)).round()),
+        ]
+    }
+}
+
+async fn repeats(c: &Ctx<'_>) -> StoreResult<Vec<(Option<i64>, Repeat)>> {
+    let mut sql = Sql::default();
+    let base = repeat_base(&mut sql, &c.filters, c.range.start(), c.range.end());
+    let over = sql.time(c.range.now - Duration::days(GRACE_DAYS));
+    let text = format!(
+        "SELECT b.tariff_id, count(*), \
+           count(*) FILTER (WHERE b.ends_at >= {over} AND b.again_at IS NULL), \
+           count(*) FILTER (WHERE b.last = 2), count(*) FILTER (WHERE b.last = 3), count(*) FILTER (WHERE b.last >= 4), \
+           count(*) FILTER (WHERE b.ends_at < {over}), \
+           count(*) FILTER (WHERE b.ends_at < {over} AND b.again_at IS NOT NULL), \
+           sum(extract(epoch FROM b.again_at - b.paid_at) / 86400)::float8 \
+         FROM ({base}) b GROUP BY 1"
+    );
+    let mut conn = c.store.conn().await?;
+    let found: Vec<RepeatRow> = rows(&mut conn, &sql, &text).await?;
+    Ok(found
+        .into_iter()
+        .map(
+            |(tariff, bought, early, twice, three, more, due, due_twice, days)| {
+                (
+                    tariff,
+                    Repeat {
+                        bought,
+                        early,
+                        twice,
+                        three,
+                        due,
+                        due_twice,
+                        renewed: twice + three + more,
+                        more,
+                        days: days.unwrap_or(0.0),
+                    },
+                )
+            },
+        )
+        .collect())
+}
+
+fn repeat_group(c: &Ctx<'_>, mut found: Vec<(Option<i64>, Repeat)>, note: Option<String>) -> Group {
+    let (from, to) = (c.range.dates.from, c.range.dates.to);
+    let mut all = Repeat::ZERO;
+    for (_, r) in &found {
+        all.add(r);
+    }
+    let early = (all.early > 0).then(|| format!("у {} срок ещё идёт", all.early));
+    let part = share(num(all.due_twice), num(all.due));
+    let hint = "Клиенты, которые впервые купили подписку в эти дни. Доля — только от тех, у кого первый срок закончился больше трёх дней назад. Не считаются: докупка устройств и трафика, пополнение баланса, смена тарифа и вторая подписка посреди оплаченного срока.";
+    let bar = |label: &str, value: i64, number: &str| Bar {
+        label: label.into(),
+        value: num(value),
+        list: Some(
+            ListRef::clients(REPEAT_SET)
+                .slice(format!("number:{number}"))
+                .dates(from, to)
+                .title(label),
+        ),
+    };
+    let bars = Detail::Bars {
+        bars: vec![
+            bar("Заплатили два раза", all.twice, "2"),
+            bar("Заплатили три раза", all.three, "3"),
+            bar("Четыре раза и больше", all.more, "4"),
+        ],
+        note: Some(format!("Впервые купили подписку: {}", all.bought)),
+        list: None,
+    };
+    found.sort_by(|a, b| b.1.bought.cmp(&a.1.bought).then(a.0.cmp(&b.0)));
+    let table = Detail::table(
+        vec![
+            Column::new("Купили", Unit::Count),
+            Column::new("Рано судить", Unit::Count),
+            Column::new("Продлили", Unit::Count),
+            Column::new("Доля", Unit::Percent),
+            Column::new("Третий раз", Unit::Count),
+            Column::new("Через сколько дней", Unit::Days),
+        ],
+        found
+            .iter()
+            .map(|(tariff, r)| Row {
+                label: c.names.tariff(*tariff),
+                sub: None,
+                cells: r.cells(),
+                list: Some(
+                    ListRef::clients(REPEAT_SET)
+                        .slice(format!(
+                            "tariff:{}",
+                            tariff.map_or_else(|| TARIFF_NONE.to_string(), |id| id.to_string())
+                        ))
+                        .dates(from, to)
+                        .title(c.names.tariff(*tariff)),
+                ),
+                children: Vec::new(),
+            })
+            .collect(),
+    )
+    .total(Row::total(all.cells()))
+    .footnote(Some(
+        "Тариф первой покупки. «Доля» — сколько продлили из тех, чей первый срок закончился; «Рано судить» — срок ещё идёт. «Через сколько дней» — от первой оплаты до второй, в среднем."
+            .into(),
+    ));
+    Group::new(
+        Some("Повторные оплаты"),
+        vec![
+            Metric::new("repeat", "Заплатили снова", Unit::Percent, part)
+                .note_opt(if all.due == 0 {
+                    Some(
+                        if all.bought == 0 {
+                            "покупок не было"
+                        } else {
+                            "рано судить"
+                        }
+                        .into(),
+                    )
+                } else {
+                    early
+                })
+                .note_opt(note.clone())
+                .hint(hint)
+                .detail(bars),
+            Metric::new(
+                "repeat_tariffs",
+                "Какие тарифы продлевают чаще",
+                Unit::Percent,
+                part,
+            )
+            .sub()
+            .note_opt(note)
+            .hint(hint)
+            .detail(table),
+        ],
+    )
+}
+
 fn autorenew_label(code: &str) -> &'static str {
     match code {
         "charged" => "Прошли",
@@ -341,6 +546,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
         ),
         paying_at(c, c.range.start()),
     )?;
+    let again = repeats(c).await?;
     let note = c.filters.ignored(&SUBSCRIPTION_DIMS);
     let (from, to) = (c.range.dates.from, c.range.dates.to);
     let cohorts_metric = Metric::new("cohorts", "Когорты по месяцу первой оплаты", Unit::Percent, kept_share(&coh.rows, 1, from, to))
@@ -565,6 +771,7 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
                 kept("kept12", "через 12 месяцев", 12, true),
             ],
         ),
+        repeat_group(c, again, note),
         Group::new(Some("Продления"), vec![on_time, late, after]),
         Group::new(Some("Автопродление"), vec![auto_on, auto_ok, auto_fail]),
         Group::new(

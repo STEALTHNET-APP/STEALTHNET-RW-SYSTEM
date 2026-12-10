@@ -8,6 +8,7 @@ use crate::telegram::{Button, Keyboard};
 use crate::text;
 use crate::ui::{self, Html, Lines, Text};
 use chrono::{DateTime, Utc};
+use sn_domain::access::ClientChannel;
 use sn_domain::bot_content::{Section, sanitize_markup};
 use sn_domain::client::Client;
 use sn_domain::client::mask_email;
@@ -29,12 +30,18 @@ use sn_services::checkout::{
     TariffOffer,
 };
 use sn_services::clients::RECEIPT_EMAIL_INVALID;
+use sn_services::purchase_steps::PurchaseStep;
 use sn_services::{Actor, ServiceError, Services};
 use sn_store::{Db, StoreError};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
 const ALL_TARIFFS: &str = "all:";
+
+fn mark(turn: &Turn<'_>, client: &Client, step: PurchaseStep, tariff: Option<TariffId>) {
+    turn.services()
+        .mark_purchase(client.id, ClientChannel::Bot, step, tariff);
+}
 
 fn back_target(cart: &Cart) -> String {
     match cart.subscription_id {
@@ -304,6 +311,7 @@ pub async fn start(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result<S
         from_list,
         ..Cart::default()
     });
+    mark(turn, client, PurchaseStep::Opened, None);
     open(turn, client).await
 }
 
@@ -612,6 +620,7 @@ pub async fn tariff(
             });
         }
     }
+    mark(turn, client, PurchaseStep::Opened, Some(tariff_id));
     tariff_screen(turn, client, offer, &offers).await
 }
 
@@ -1091,6 +1100,7 @@ pub async fn period(
         cart.period_id = Some(PeriodId(period_id));
         cart.extra_devices = 0;
     }
+    mark(turn, client, PurchaseStep::Picked, Some(tariff_id));
     let target = turn.session.cart.as_ref().and_then(|c| c.subscription_id);
     match next_step(&services, client, target, &tariff).await? {
         Next::Summary(suggested) => devices(turn, client, suggested).await,
@@ -1192,6 +1202,7 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
         }
         Err(err) => return refused(turn, client, &cart, &err).await,
     };
+    mark(turn, client, PurchaseStep::Checkout, cart.tariff_id);
     let offset = services.settings().remna_offset();
     let quote = &view.quote;
     let until = text::date(view.expire_preview, offset);

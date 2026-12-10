@@ -11,6 +11,8 @@ import {
   isSet,
   kindDef,
   label,
+  PATH_STOPS,
+  pathDetails,
   type Conditions,
   type Connected,
   type Flag,
@@ -370,6 +372,13 @@ export function ConditionFields({ kind, value, onChange, options, currency, mode
           <span className="cap">Любая метка ссылки (источник, кампания…) или старт-параметр целиком</span>
         </div>
       );
+    case 'path':
+      return value.path ? (
+        <div className="flt-rows">
+          <span>Клиенты, которые {PATH_STOPS[value.path.stop]}.</span>
+          <span className="cap">{pathDetails(value.path)} Поменять отбор можно в «Аналитике», на вкладке «Путь клиента».</span>
+        </div>
+      ) : null;
   }
 }
 
@@ -453,7 +462,7 @@ export function FilterBar({ value, onChange, options, currency, money, mode, pho
   if (editing && !shown.includes(editing)) {
     shown.push(editing);
   }
-  const free = kinds.filter((def) => !isSet(value, def.kind) && def.kind !== editing);
+  const free = kinds.filter((def) => !def.linked && !isSet(value, def.kind) && def.kind !== editing);
   const groups = [...new Set(free.map((def) => def.group))];
   const pick = (kind: Kind) => {
     setMenu(false);

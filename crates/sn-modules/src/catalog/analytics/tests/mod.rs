@@ -8,6 +8,7 @@ mod infra;
 mod lists;
 mod marks;
 mod money;
+mod path;
 mod payments;
 mod profit;
 mod referrals;
@@ -316,7 +317,12 @@ async fn ctx_report_full(
         titles: titles(),
         names,
     };
+    let found = match tab {
+        "path" => Some(super::path::build(&c).await.unwrap()),
+        _ => None,
+    };
     let groups = match tab {
+        "path" => Vec::new(),
         "money" => super::money::build(&c).await.unwrap(),
         "days" => super::days::build(&c).await.unwrap(),
         "clients" => super::clients::build(&c).await.unwrap(),
@@ -334,6 +340,7 @@ async fn ctx_report_full(
         range: super::metric::RangeInfo::of(&c.range),
         groups,
         notes: Vec::new(),
+        path: found,
         preparing: false,
     }
 }

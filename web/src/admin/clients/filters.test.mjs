@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { EMPTY, activeKinds, apiPairs, clearKind, conditionsJson, fromAudience, label, readParams, toAudience, writeParams } from './filters.ts';
+import { EMPTY, activeKinds, apiPairs, clearKind, conditionsJson, fromAudience, label, pathDetails, readParams, toAudience, writeParams } from './filters.ts';
 
 const options = {
   tariffs: [
@@ -99,4 +99,25 @@ test('подключения: из адреса берётся одно знач
   assert.equal(days.connected_days, 7);
   assert.equal(days.idle_days, null);
   assert.deepEqual(readParams(new URLSearchParams('connected=maybe&connected_days=0&idle_days=400')), EMPTY);
+});
+
+test('отбор по пути клиента приходит из ссылки и доходит до рассылки без потерь', () => {
+  const path = { stop: 'connected', from: '2026-09-01', to: '2026-11-30', offset: 180, source: 'utm:vk/games', tariff: 3, again: true };
+  const cond = readParams(new URLSearchParams({ path: JSON.stringify(path) }));
+  assert.deepEqual(cond.path, path);
+  assert.deepEqual(toAudience(cond), { kind: 'filter', path });
+  assert.deepEqual(fromAudience(toAudience(cond)), cond);
+  assert.deepEqual(readParams(writeParams(cond, new URLSearchParams('q=иван'))), cond);
+  assert.deepEqual(JSON.parse(apiPairs(cond).find(([key]) => key === 'path')[1]), path);
+  assert.deepEqual(activeKinds(cond, true), ['path']);
+  assert.equal(label('path', cond, options, 'RUB'), 'Путь клиента: подключались, но не оплатили');
+  assert.equal(pathDetails(cond.path), 'Пришли 01.09.2026 — 30.11.2026. С фильтрами, которые были выбраны в аналитике.');
+  assert.equal(pathDetails({ stop: 'invoice', from: '2026-11-01', to: '2026-11-01', offset: 0 }), 'Первая покупка, 01.11.2026.');
+  assert.deepEqual(clearKind(cond, 'path'), EMPTY);
+});
+
+test('битый путь клиента в ссылке отбрасывается', () => {
+  for (const text of ['', 'null', '[]', '{', '{"stop":"came"}', '{"stop":"toString","from":"2026-09-01","to":"2026-09-02"}', '{"stop":"came","from":"вчера","to":"2026-09-02"}']) {
+    assert.equal(readParams(new URLSearchParams({ path: text })).path, null, text);
+  }
 });

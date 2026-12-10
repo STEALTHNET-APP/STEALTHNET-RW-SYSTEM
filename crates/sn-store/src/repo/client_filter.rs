@@ -1,3 +1,4 @@
+use super::client_path::ClientPath;
 use super::client_search::segment_condition;
 use super::clients::ClientSegment;
 use super::subscriptions::{PAID_LIKE, effective_status};
@@ -235,6 +236,8 @@ pub struct ClientConditions {
     pub invites: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub utm: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<Box<ClientPath>>,
 }
 
 fn flag(key: &str, value: &str) -> Result<bool, String> {
@@ -351,6 +354,12 @@ impl ClientConditions {
                 "invited" => out.invited = Some(flag(key, value)?),
                 "invites" => out.invites = Some(flag(key, value)?),
                 "utm" => out.utm = Some(value.to_string()),
+                "path" => {
+                    out.path = Some(
+                        serde_json::from_str(value)
+                            .map_err(|_| "Путь клиента указан неверно".to_string())?,
+                    );
+                }
                 _ => {}
             }
         }
@@ -398,6 +407,9 @@ impl ClientConditions {
         {
             return Err("Сумма оплат: «от» больше, чем «до»".into());
         }
+        if let Some(path) = &self.path {
+            path.scope.check()?;
+        }
         if let Some(utm) = &self.utm
             && (utm.is_empty() || utm.len() > FILTER_UTM_MAX || !utm_ok(utm))
         {
@@ -417,6 +429,7 @@ impl ClientConditions {
             || self.paid_from.is_some()
             || self.paid_to.is_some()
             || self.balance.is_some()
+            || self.path.is_some()
     }
 
     pub fn query_pairs(&self) -> Vec<(&'static str, String)> {
@@ -492,6 +505,11 @@ impl ClientConditions {
         }
         if let Some(utm) = &self.utm {
             out.push(("utm", utm.clone()));
+        }
+        if let Some(path) = &self.path
+            && let Ok(text) = serde_json::to_string(path)
+        {
+            out.push(("path", text));
         }
         out
     }
@@ -702,6 +720,9 @@ impl ClientConditions {
                 "c.id IN (SELECT fu.client_id FROM client_utm fu WHERE {value} IN (lower(fu.source), \
                  lower(fu.medium), lower(fu.campaign), lower(fu.content), lower(fu.term), lower(fu.start_param)))"
             ));
+        }
+        if let Some(path) = &self.path {
+            out.push(path.condition(args, now)?);
         }
         Ok(out)
     }
@@ -921,6 +942,9 @@ impl ClientConditions {
         }
         if let Some(utm) = &self.utm {
             out.push(format!("метка {utm}"));
+        }
+        if let Some(path) = &self.path {
+            out.push(path.describe());
         }
         out
     }

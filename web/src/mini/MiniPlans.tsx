@@ -88,9 +88,10 @@ export function MiniPlans() {
   const armed = useRef(0);
   const reopened = useRef(paying);
   const scrolled = useRef(false);
+  const touched = useRef(false);
 
   useEffect(() => {
-    api<Catalog>('/api/client/catalog')
+    api<Catalog>('/api/client/catalog?step=opened')
       .then(setCatalog)
       .catch((err) => setError(failText(err, t('Тарифы не загрузились'))));
   }, []);
@@ -169,6 +170,21 @@ export function MiniPlans() {
     setDevices(next.devices);
   };
 
+  const pickOffer = (next: OfferPick | null) => {
+    touched.current = true;
+    apply(next);
+  };
+
+  const takePeriod = (next: number) => {
+    touched.current = true;
+    setPeriod(next);
+  };
+
+  const takeDevices = (next: number) => {
+    touched.current = true;
+    setDevices(next);
+  };
+
   const forced = full && typeof target === 'number' && target !== wanted ? target : null;
   useEffect(() => {
     if (forced === null || !chosenOffer) {
@@ -199,7 +215,7 @@ export function MiniPlans() {
     const mine = ++seq.current;
     const timer = window.setTimeout(async () => {
       try {
-        const q = await api<Quote>('/api/client/quote', {
+        const q = await api<Quote>(`/api/client/quote${paying ? '?step=checkout' : touched.current ? '?step=picked' : ''}`, {
           method: 'POST',
           body: { tariff_id: offer.tariff.id, period_id: periodOffer.period_id, extra_devices: Math.max(0, devices - free), subscription_id: subscriptionId, promo_code: promo },
         });
@@ -220,7 +236,7 @@ export function MiniPlans() {
       }
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [offer, periodOffer, devices, free, subscriptionId, promo]);
+  }, [offer, periodOffer, devices, free, subscriptionId, promo, paying]);
 
   const methods = quote?.methods ?? [];
   const chosen = methods.find((m) => methodKey(m) === method && !m.unavailable) ?? methods.find((m) => !m.unavailable) ?? null;
@@ -499,7 +515,7 @@ export function MiniPlans() {
       {!flat && categories.length > 1 ? (
         <div role="group" aria-label={t('Тип тарифа')} className={categories.length > 3 ? 'mn-seg flow many' : 'mn-seg flow'}>
           {categories.map((c) => (
-            <button key={c.id} type="button" aria-pressed={offer?.category.id === c.id} onClick={() => apply(categoryPick(offers, c.id, own, choice, featured))}>
+            <button key={c.id} type="button" aria-pressed={offer?.category.id === c.id} onClick={() => pickOffer(categoryPick(offers, c.id, own, choice, featured))}>
               {c.name}
             </button>
           ))}
@@ -508,7 +524,7 @@ export function MiniPlans() {
       {!flat && siblings.length > 1 ? (
         <div role="group" aria-label={t('Тариф')} className={siblings.length > 3 ? 'mn-seg flow many' : 'mn-seg flow'}>
           {siblings.map((o) => (
-            <button key={o.tariff.id} type="button" aria-pressed={offer?.tariff.id === o.tariff.id} onClick={() => apply(tariffPick(offers, o.tariff.id, own, choice, featured))}>
+            <button key={o.tariff.id} type="button" aria-pressed={offer?.tariff.id === o.tariff.id} onClick={() => pickOffer(tariffPick(offers, o.tariff.id, own, choice, featured))}>
               {o.tariff.name}
             </button>
           ))}
@@ -547,7 +563,7 @@ export function MiniPlans() {
                 role="radio"
                 aria-checked={offer?.tariff.id === o.tariff.id && period === p.period_id}
                 className="mn-term press"
-                onClick={() => (flat ? apply(flatTerm(flat, o.tariff.id, choice, own)) : setPeriod(p.period_id))}
+                onClick={() => (flat ? pickOffer(flatTerm(flat, o.tariff.id, choice, own)) : takePeriod(p.period_id))}
               >
                 <span className="mn-dot" aria-hidden="true" />
                 <span className="mn-term-text">
@@ -602,11 +618,11 @@ export function MiniPlans() {
             ) : null}
           </span>
           <span className="mn-stepper">
-            <button type="button" className="mn-circ press" aria-label={t('Меньше устройств')} aria-disabled={devices <= free} onClick={() => devices > free && setDevices(devices - 1)}>
+            <button type="button" className="mn-circ press" aria-label={t('Меньше устройств')} aria-disabled={devices <= free} onClick={() => devices > free && takeDevices(devices - 1)}>
               {MINUS}
             </button>
             <span aria-live="polite">{devices}</span>
-            <button type="button" className="mn-circ press" aria-label={t('Больше устройств')} aria-disabled={devices >= maxDevices} onClick={() => devices < maxDevices && setDevices(devices + 1)}>
+            <button type="button" className="mn-circ press" aria-label={t('Больше устройств')} aria-disabled={devices >= maxDevices} onClick={() => devices < maxDevices && takeDevices(devices + 1)}>
               +
             </button>
           </span>

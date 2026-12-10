@@ -69,6 +69,7 @@ pub mod own_site;
 pub mod pause;
 pub mod private_files;
 pub mod promotions;
+pub mod purchase_steps;
 pub mod referral_links;
 pub mod remna_contacts;
 pub mod remna_journal;

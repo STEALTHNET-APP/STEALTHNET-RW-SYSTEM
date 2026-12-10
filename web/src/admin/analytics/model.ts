@@ -3,11 +3,12 @@ import { api, ApiError } from '../../lib/api';
 import { count, groupDigits, money, NBSP, traffic } from '../../lib/format';
 import type { Currency } from '../../lib/types';
 import { useSession } from '../session';
+import type { PathReport } from './path';
 import { localToday, periodText, presetDates, rollingPreset, type Preset } from './period';
 import { tabNeed, usesFilters } from './tabs';
 
 export { axisLabel, dayText, localToday, monthTitle, periodText, PRESETS, presetDates, presetFromParam, type Preset } from './period';
-export { DAYS_TAB, INFRA_TAB, openTabs, startTab, TABS, tabNeed, usesFilters } from './tabs';
+export { DAYS_TAB, INFRA_TAB, PATH_TAB, openTabs, startTab, TABS, tabNeed, usesFilters } from './tabs';
 
 export type Unit = 'money' | 'stars' | 'count' | 'percent' | 'seconds' | 'bytes' | 'days';
 export type Step = 'day' | 'week' | 'month';
@@ -55,6 +56,7 @@ export type TabReport = {
   range: { from: string; to: string; step: Step; prev?: { from: string; to: string }; today: string };
   groups: Group[];
   notes?: string[];
+  path?: PathReport;
   preparing: boolean;
 };
 

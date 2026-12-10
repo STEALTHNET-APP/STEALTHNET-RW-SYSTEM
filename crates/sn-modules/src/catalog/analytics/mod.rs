@@ -12,6 +12,7 @@ pub mod marks;
 pub mod metric;
 pub mod money;
 pub mod nodes;
+pub mod path;
 pub mod payments;
 pub mod profit;
 pub mod query;
@@ -20,6 +21,7 @@ pub mod retention;
 pub mod snapshots;
 pub mod sources;
 pub mod spans;
+pub mod steps;
 pub mod support;
 pub mod tab;
 pub mod tariffs;
@@ -61,10 +63,11 @@ const PREPARING: &str = "Аналитика ещё считается в пер�
 
 static BUILDING: AtomicBool = AtomicBool::new(false);
 
-pub const TABS: [&str; 10] = [
+pub const TABS: [&str; 11] = [
     "money",
     "days",
     "clients",
+    "path",
     "retention",
     "payments",
     "sources",
@@ -75,6 +78,7 @@ pub const TABS: [&str; 10] = [
 ];
 
 pub const DAYS_TAB: &str = "days";
+pub const PATH_TAB: &str = "path";
 pub const INFRA_TAB: &str = "infra";
 
 pub fn tab_permission(tab: &str) -> Permission {
@@ -235,6 +239,7 @@ pub async fn report(
             range: RangeInfo::of(&range),
             groups: Vec::new(),
             notes: Vec::new(),
+            path: None,
             preparing: true,
         });
     }
@@ -253,7 +258,13 @@ pub async fn report(
         titles: ctx.core.payment_titles(),
         names,
     };
+    let found = if tab == PATH_TAB {
+        Some(path::build(&c).await?)
+    } else {
+        None
+    };
     let groups = match tab {
+        PATH_TAB => Vec::new(),
         "money" => money::build(&c).await?,
         DAYS_TAB => days::build(&c).await?,
         "clients" => clients::build(&c).await?,
@@ -281,6 +292,7 @@ pub async fn report(
         range: RangeInfo::of(&c.range),
         groups,
         notes,
+        path: found,
         preparing: false,
     })
 }
@@ -314,6 +326,14 @@ async fn tab_route(
     if !admin.0.can(Permission::ClientsRead) {
         found.hide_people();
         found.hide_lists(|list| lists::needs_clients(&list.set));
+        if let Some(path) = &mut found.path {
+            path.hide_lists();
+        }
+    }
+    if let Some(path) = &mut found.path
+        && !admin.0.can(Permission::Broadcast)
+    {
+        path.hide_write();
     }
     Ok(Json(found))
 }
@@ -463,6 +483,7 @@ impl Module for AnalyticsModule {
                 let offset = offset(&mut conn).await?;
                 let now = crate::catalog::db_now(&mut conn).await?;
                 snapshots::daily(&mut conn, local_day(now, offset), currency).await?;
+                steps::sweep(&mut conn).await?;
                 Ok(())
             }
             NODES_TASK => {

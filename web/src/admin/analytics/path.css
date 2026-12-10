@@ -1,0 +1,296 @@
+.pt {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.pt-body.busy {
+  opacity: 0.6;
+}
+
+.pt-card {
+  padding: 22px 26px 12px;
+}
+
+.pt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+.pt-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.pt-cap {
+  margin: 6px 0 0;
+  color: var(--ink-2);
+  font-size: 13.5px;
+}
+
+.pt-empty {
+  margin: 0;
+  padding: 18px 0 12px;
+  color: var(--ink-2);
+}
+
+.pt-segs button {
+  white-space: nowrap;
+}
+
+.pt-table {
+  width: 100%;
+  margin-top: 6px;
+  border-collapse: collapse;
+}
+
+.pt-table thead th {
+  height: 38px;
+  padding: 0 12px 0 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.pt-table tbody th,
+.pt-table td {
+  height: 58px;
+  padding: 8px 12px 8px 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+
+.pt-table tbody th {
+  font-size: 15px;
+  font-weight: 700;
+  text-align: left;
+}
+
+.pt-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.pt-table .r {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.pt-table .pt-c-step {
+  width: 200px;
+}
+
+.pt-table .pt-c-share {
+  width: 160px;
+}
+
+.pt-table .pt-c-stop {
+  width: 44%;
+  padding-right: 0;
+  padding-left: 34px;
+}
+
+.pt-table.buy .r {
+  width: 112px;
+}
+
+.pt-table.buy .pt-c-stop {
+  width: auto;
+}
+
+.pt-sub {
+  display: block;
+  margin-top: 1px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.pt-sub.low {
+  color: var(--bad);
+  font-weight: 700;
+}
+
+.pt-bar {
+  position: relative;
+  height: 30px;
+  border-radius: 7px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.pt-bar i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--accent) 55%, var(--surface));
+}
+
+.pt-bar b {
+  position: absolute;
+  top: 0;
+  left: 12px;
+  line-height: 30px;
+  font-size: 14px;
+}
+
+.pt-stops {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pt-stop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.pt-stop.wait {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.pt-why {
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.pt .pt-count {
+  font-weight: 700;
+}
+
+.pt .pt-stop.most .pt-count {
+  color: var(--bad);
+}
+
+.pt-most {
+  display: block;
+  color: var(--bad);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.pt-write {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 7px;
+  height: 34px;
+  padding: 0 13px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.pt.phone {
+  gap: 14px;
+}
+
+.pt.phone .pt-card {
+  padding: 16px 16px 4px;
+}
+
+.pt.phone .pt-segs {
+  display: flex;
+  flex-wrap: nowrap;
+  margin-top: 10px;
+}
+
+.pt.phone .pt-segs button {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 4px;
+  font-size: 14px;
+}
+
+.pt-step {
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.pt-step:last-child {
+  border-bottom: 0;
+}
+
+.pt-step-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pt-step .pt-cap {
+  margin: 0;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.pt-step .pt-bar {
+  margin-top: 7px;
+}
+
+.pt-step .pt-stops {
+  margin-top: 9px;
+  font-size: 14px;
+}
+
+.pt-buy {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.pt.phone .pt-write {
+  min-height: 44px;
+}
+
+.pt.phone .pt-count.ax-num {
+  position: relative;
+}
+
+.pt.phone .pt-count.ax-num::after {
+  content: '';
+  position: absolute;
+  inset: -13px -10px;
+}
+
+@media (max-width: 1250px) {
+  .pt:not(.phone) .pt-card {
+    padding: 20px 18px 10px;
+  }
+
+  .pt-table .pt-c-step {
+    width: 150px;
+  }
+
+  .pt-table .pt-c-stop {
+    padding-left: 20px;
+  }
+
+  .pt-table.buy .r {
+    width: 84px;
+  }
+
+  .pt-table.buy thead .r {
+    white-space: normal;
+  }
+
+  .pt:not(.phone) .pt-stop {
+    flex-wrap: wrap;
+    gap: 6px 12px;
+  }
+}

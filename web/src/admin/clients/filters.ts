@@ -24,6 +24,40 @@ export type Flag = boolean | null;
 
 export type Connected = 'never' | 'online';
 
+export const PATH_STOPS = {
+  came: 'пришли и ничего не сделали',
+  tried: 'взяли пробный период, но не подключились',
+  connected: 'подключались, но не оплатили',
+  free: 'пока пользуются бесплатно',
+  nosub: 'заплатили, но подписку не купили',
+  early: 'оплатили, срок ещё идёт',
+  lapsed: 'оплатили один раз и не продлили',
+  early_twice: 'продлили, срок ещё идёт',
+  lapsed_twice: 'продлили один раз и ушли',
+  loyal: 'заплатили три раза и больше',
+  opened: 'открыли тарифы, но не выбрали',
+  picked: 'выбрали тариф, но не дошли до оплаты',
+  checkout: 'дошли до оплаты, но не создали счёт',
+  invoice: 'создали счёт, но не оплатили',
+} as const;
+
+export type PathStop = keyof typeof PATH_STOPS;
+
+const PURCHASE_STOPS: PathStop[] = ['opened', 'picked', 'checkout', 'invoice'];
+
+export type ClientPath = {
+  stop: PathStop;
+  from: string;
+  to: string;
+  offset: number;
+  since?: string;
+  source?: string;
+  channel?: string;
+  tariff?: number;
+  category?: number;
+  again?: boolean;
+};
+
 export type Conditions = {
   tariff: number[];
   category: number[];
@@ -48,6 +82,7 @@ export type Conditions = {
   invited: Flag;
   invites: Flag;
   utm: string | null;
+  path: ClientPath | null;
 };
 
 export type FilterTariff = { id: number; name: string; category_id: number; deleted: boolean };
@@ -78,6 +113,7 @@ export const EMPTY: Conditions = {
   invited: null,
   invites: null,
   utm: null,
+  path: null,
 };
 
 export const DAYS_MAX = 365;
@@ -117,9 +153,10 @@ export type Kind =
   | 'contact'
   | 'bot'
   | 'referral'
-  | 'utm';
+  | 'utm'
+  | 'path';
 
-export type KindDef = { kind: Kind; title: string; group: string; money?: boolean; keys: Array<keyof Conditions> };
+export type KindDef = { kind: Kind; title: string; group: string; money?: boolean; linked?: boolean; keys: Array<keyof Conditions> };
 
 export const KINDS: KindDef[] = [
   { kind: 'status', title: 'Состояние подписки', group: 'Подписка', keys: ['status'] },
@@ -137,6 +174,7 @@ export const KINDS: KindDef[] = [
   { kind: 'balance', title: 'Баланс', group: 'Деньги', money: true, keys: ['balance'] },
   { kind: 'referral', title: 'Приглашения', group: 'Привлечение', keys: ['invited', 'invites'] },
   { kind: 'utm', title: 'UTM-метка или старт-параметр', group: 'Привлечение', keys: ['utm'] },
+  { kind: 'path', title: 'Путь клиента', group: 'Аналитика', money: true, linked: true, keys: ['path'] },
 ];
 
 export function kindDef(kind: Kind): KindDef {
@@ -186,6 +224,42 @@ function connectedOf(value: string | null): Connected | null {
   return value === 'never' || value === 'online' ? value : null;
 }
 
+function pathOf(value: string | null): ClientPath | null {
+  if (!value) {
+    return null;
+  }
+  let raw: Record<string, unknown>;
+  try {
+    raw = JSON.parse(value) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  const { stop, offset } = raw ?? {};
+  const day = (v: unknown) => dateOf(typeof v === 'string' ? v : null);
+  const from = day(raw?.from);
+  const to = day(raw?.to);
+  if (typeof stop !== 'string' || !Object.hasOwn(PATH_STOPS, stop) || !from || !to) {
+    return null;
+  }
+  const out: ClientPath = { stop: stop as PathStop, from, to, offset: typeof offset === 'number' && Number.isInteger(offset) ? offset : 0 };
+  for (const key of ['since', 'source', 'channel'] as const) {
+    const text = raw[key];
+    if (typeof text === 'string' && text) {
+      out[key] = text;
+    }
+  }
+  for (const key of ['tariff', 'category'] as const) {
+    const id = raw[key];
+    if (typeof id === 'number' && Number.isSafeInteger(id)) {
+      out[key] = id;
+    }
+  }
+  if (raw.again === true) {
+    out.again = true;
+  }
+  return out;
+}
+
 export function readParams(params: URLSearchParams): Conditions {
   const status = params.get('status') ?? params.get('segment');
   const utm = params.get('utm')?.trim() ?? '';
@@ -219,6 +293,7 @@ export function readParams(params: URLSearchParams): Conditions {
     invited: flagOf(params.get('invited')),
     invites: flagOf(params.get('invites')),
     utm: utm ? utm.slice(0, 256) : null,
+    path: pathOf(params.get('path')),
   };
 }
 
@@ -247,6 +322,7 @@ const PARAM_KEYS = [
   'invited',
   'invites',
   'utm',
+  'path',
 ];
 
 function yes(value: boolean): string {
@@ -312,6 +388,9 @@ function pairs(c: Conditions, dates: (key: 'from' | 'to', value: string) => stri
   if (c.utm) {
     out.push(['utm', c.utm]);
   }
+  if (c.path) {
+    out.push(['path', JSON.stringify(c.path)]);
+  }
   return out;
 }
 
@@ -374,6 +453,7 @@ export type FilterAudience = { kind: 'filter' } & Partial<{
   invited: boolean;
   invites: boolean;
   utm: string;
+  path: ClientPath;
 }>;
 
 export function conditionsJson(c: Conditions): Omit<FilterAudience, 'kind'> | null {
@@ -437,6 +517,9 @@ export function toAudience(c: Conditions): FilterAudience {
   if (c.utm) {
     out.utm = c.utm;
   }
+  if (c.path) {
+    out.path = c.path;
+  }
   return out;
 }
 
@@ -465,6 +548,7 @@ export function fromAudience(a: FilterAudience): Conditions {
     invited: a.invited ?? null,
     invites: a.invites ?? null,
     utm: a.utm ?? null,
+    path: a.path ?? null,
   };
 }
 
@@ -591,7 +675,18 @@ export function label(kind: Kind, c: Conditions, options: FilterOptions | null, 
     }
     case 'utm':
       return `Метка: ${c.utm ?? ''}`;
+    case 'path':
+      return c.path ? `Путь клиента: ${PATH_STOPS[c.path.stop]}` : '';
   }
+}
+
+export function pathDetails(path: ClientPath): string {
+  const days = path.from === path.to ? dayText(path.from) : `${dayText(path.from)} — ${dayText(path.to)}`;
+  const parts = [PURCHASE_STOPS.includes(path.stop) ? `${path.again ? 'Продление' : 'Первая покупка'}, ${days}` : `Пришли ${days}`];
+  if (path.source || path.channel || path.tariff !== undefined || path.category !== undefined) {
+    parts.push('С фильтрами, которые были выбраны в аналитике');
+  }
+  return `${parts.join('. ')}.`;
 }
 
 export function found(n: number): string {

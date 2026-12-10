@@ -7,7 +7,8 @@ import { Chips, CompareSelect, CustomDates, FilterFields, NO_ACCESS, Off, PREPAR
 import { downloadRows, metricRows } from './csv';
 import { MetricDetail } from './detail';
 import { ListDrawer } from './ListDrawer';
-import { DAYS_TAB, daysOf, format, metricList, periodText, TABS, usesFilters } from './model';
+import { PathView } from './PathView';
+import { DAYS_TAB, daysOf, format, metricList, PATH_TAB, periodText, TABS, usesFilters } from './model';
 import { DaysTable } from './DaysTable';
 import '../home/phone.css';
 import './analytics.css';
@@ -90,7 +91,7 @@ export function AnalyticsPhone({ page }: { page: Page }) {
         <>
           <div className="axp-tools">
             <PeriodSelect page={page} phone />
-            {tab === DAYS_TAB ? null : <CompareSelect page={page} phone />}
+            {tab === DAYS_TAB || tab === PATH_TAB ? null : <CompareSelect page={page} phone />}
             {usesFilters(tab) ? (
               <button type="button" className="axp-filter" aria-label="Фильтры" aria-expanded={filters} onClick={() => setFilters(true)}>
                 <Icon name="sliders" size={18} stroke={2} />
@@ -132,6 +133,10 @@ export function AnalyticsPhone({ page }: { page: Page }) {
               {excel ? <ExcelButton excel={excel} /> : null}
               <ListDrawer opened={page.opened} q={page.q} currency={report.currency} onClose={() => page.open(null)} phone />
             </>
+          ) : report?.path ? (
+            <div className={data.loading ? 'anp-body busy' : 'anp-body'}>
+              <PathView path={report.path} onList={page.open} phone />
+            </div>
           ) : report ? (
             <div className={data.loading ? 'anp-body busy' : 'anp-body'}>
               {report.groups.map((g, gi) => (
@@ -169,6 +174,7 @@ export function AnalyticsPhone({ page }: { page: Page }) {
           ) : null}
         </>
       )}
+      {report?.path ? <ListDrawer opened={page.opened} q={page.q} currency={report.currency} onClose={() => page.open(null)} phone /> : null}
       {filters ? (
         <>
           <div className="sheet-back" onClick={() => setFilters(false)} />

@@ -77,14 +77,16 @@ const PAYMENT_INSERT: &str = "INSERT INTO analytics_payments (payment_id, client
        AND (p.currency = 'XTR' OR p.currency = $CUR)";
 
 const ATTEMPT_INSERT: &str = "INSERT INTO analytics_attempts (payment_id, client_id, created_at, provider, method, \
-       channel, status, expires_at, wait_seconds, amount_minor, refunded_minor, reason) \
+       channel, status, expires_at, wait_seconds, amount_minor, refunded_minor, reason, kind, tariff_id) \
      SELECT p.id, p.client_id, p.created_at, p.provider, COALESCE(p.pay_method, ''), COALESCE(o.channel, ''), \
        p.status, p.expires_at, \
        CASE WHEN p.status IN ('paid', 'partially_refunded', 'refunded') AND p.paid_at IS NOT NULL \
          THEN greatest(0, floor(extract(epoch FROM p.paid_at - p.created_at)))::bigint END, \
        CASE WHEN p.currency = $CUR THEN p.amount_minor ELSE 0 END, \
        CASE WHEN p.currency = $CUR THEN p.refunded_minor ELSE 0 END, \
-       CASE WHEN p.status = 'failed' THEN left(NULLIF(btrim(p.failure_reason), ''), 120) END \
+       CASE WHEN p.status = 'failed' THEN left(NULLIF(btrim(p.failure_reason), ''), 120) END, \
+       COALESCE(o.kind, ''), CASE WHEN o.kind IN ('new', 'renewal', 'change') \
+         AND jsonb_typeof(o.snapshot -> 'tariff_id') = 'number' THEN (o.snapshot ->> 'tariff_id')::bigint END \
      FROM payments p \
      LEFT JOIN orders o ON o.id = p.order_id \
      WHERE p.provider NOT IN ('balance', 'manual') AND NOT COALESCE(p.provider_payload ? 'imported', false)";

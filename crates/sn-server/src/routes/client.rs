@@ -10,7 +10,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use sn_domain::access::ClientChannel;
 use sn_domain::connect::LinkSpot;
-use sn_domain::ids::{ClientId, PeriodId, SubscriptionId, TicketFileId, TicketId};
+use sn_domain::ids::{ClientId, PeriodId, SubscriptionId, TariffId, TicketFileId, TicketId};
 use sn_domain::money::{Money, parse_units};
 use sn_domain::support::TicketChannel;
 use sn_modules::catalog::antibot;
@@ -20,6 +20,7 @@ use sn_services::checkout::{
     ItemRequest,
 };
 use sn_services::login::TelegramLoginStatus;
+use sn_services::purchase_steps::PurchaseStep;
 use sn_services::signup::{Arrival, Registration, SignupStart};
 use sn_services::support::{ClientThread, OpenTicket, ReplyRequest};
 use sn_services::two_factor::{CabinetLogin, TwoFactor};
@@ -652,10 +653,43 @@ async fn set_locale(
     Ok(Json(serde_json::json!({ "locale": locale })))
 }
 
+#[derive(Deserialize)]
+struct StepQuery {
+    #[serde(default)]
+    step: Option<String>,
+}
+
+impl StepQuery {
+    fn mark(&self, state: &AppState, client: &CurrentClient, tariff: Option<TariffId>) {
+        let step = match self.step.as_deref() {
+            Some("opened") => PurchaseStep::Opened,
+            Some("picked") => PurchaseStep::Picked,
+            Some("checkout") => PurchaseStep::Checkout,
+            _ => return,
+        };
+        mark_purchase(state, client, step, tariff);
+    }
+}
+
+fn mark_purchase(
+    state: &AppState,
+    client: &CurrentClient,
+    step: PurchaseStep,
+    tariff: Option<TariffId>,
+) {
+    if client.0.full_access {
+        state
+            .services
+            .mark_purchase(client.0.client_id, client.channel(), step, tariff);
+    }
+}
+
 async fn catalog(
     client: CurrentClient,
+    ApiQuery(step): ApiQuery<StepQuery>,
     State(state): State<AppState>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    step.mark(&state, &client, None);
     let offers = state
         .services
         .checkout()
@@ -672,6 +706,7 @@ async fn catalog(
 async fn quote(
     client: CurrentClient,
     Meta(meta): Meta,
+    ApiQuery(step): ApiQuery<StepQuery>,
     State(state): State<AppState>,
     ApiJson(cart): ApiJson<CartRequest>,
 ) -> ApiResult<Json<sn_services::checkout::QuoteView>> {
@@ -681,6 +716,7 @@ async fn quote(
         .checkout()
         .quote_for(client.0.client_id, &cart, address, Some(client.channel()))
         .await?;
+    step.mark(&state, &client, Some(cart.tariff_id));
     view.quote = view.quote.shown();
     Ok(Json(view))
 }
@@ -729,6 +765,12 @@ async fn checkout(
     ApiJson(body): ApiJson<CheckoutBody>,
 ) -> ApiResult<Json<CheckoutResult>> {
     client.require_full()?;
+    mark_purchase(
+        &state,
+        &client,
+        PurchaseStep::Checkout,
+        Some(body.cart.tariff_id),
+    );
     keep_receipt_email(&state, &client, body.email.as_deref()).await?;
     let request = CheckoutRequest {
         cart: body.cart,
