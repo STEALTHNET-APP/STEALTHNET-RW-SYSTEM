@@ -372,7 +372,7 @@ pub struct PeriodRow {
 }
 
 type OnceRow = (i64, String, DateTime<Utc>, i64, i64, i64);
-type RuleName = (i64, String, i32, String, Option<i32>);
+type RuleName = (i64, String, i32, String, Option<i16>);
 
 pub async fn any(db: &mut impl Db) -> StoreResult<bool> {
     Ok(

@@ -327,7 +327,10 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
         }
         case 'subscription.add_days': {
           const n = num(details.days);
-          return { ...base, what: n ? `Добавлено ${days(n)}` : 'Добавлены дни', note: actor, sum: '' };
+          const reason = str(details.reason);
+          const source = reason ? `${reason.charAt(0).toUpperCase()}${reason.slice(1)}` : null;
+          const note = source ? (item.actor_kind === 'system' ? source : `${source} · ${actor}`) : actor;
+          return { ...base, what: n ? `Добавлено ${days(n)}` : 'Добавлены дни', note, sum: '' };
         }
         case 'subscription.renewal_started':
         case 'subscription.renewal_adopted':

@@ -179,8 +179,9 @@ impl CoreApi for Services {
         days: u32,
         reason: &str,
     ) -> Result<(), ModuleError> {
+        let note = serde_json::json!({ "reason": reason });
         self.subscriptions()
-            .add_days(subscription_id, days, crate::Actor::System)
+            .add_days_noted(subscription_id, days, crate::Actor::System, Some(&note))
             .await
             .map(|_| ())
             .map_err(|e| ModuleError::Core(format!("{reason}: {e}")))

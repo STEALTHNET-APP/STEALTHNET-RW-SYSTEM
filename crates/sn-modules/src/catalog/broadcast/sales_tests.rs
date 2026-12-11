@@ -335,6 +335,72 @@ async fn правило_складывает_свои_дни_и_отдельно
 }
 
 #[tokio::test]
+async fn отчёт_за_период_называет_правило_про_трафик_по_его_порогу() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let store = &db.store;
+    let client = tg_client(store, 7350).await;
+    let mut conn = store.conn().await.unwrap();
+    let traffic: i64 = sqlx::query_scalar(
+        "INSERT INTO auto_broadcasts (trigger, amount, unit, percent, text) \
+         VALUES ('traffic_low', 0, 'days', 85, 'Трафик заканчивается') RETURNING id",
+    )
+    .fetch_one(conn.conn())
+    .await
+    .unwrap();
+    drop(conn);
+    let expired = rule(store).await;
+    for (id, days_ago) in [(traffic, 20.0), (expired, 10.0)] {
+        let sent = broadcast(store, days_ago, "done", Some(id)).await;
+        got(store, sent, client, "bot", days_ago, "sent").await;
+        pay(store, client, days_ago - 1.0, CARD).await;
+    }
+    sales::refresh(store).await.unwrap();
+    let mut conn = store.conn().await.unwrap();
+    let now = chrono::Utc::now();
+    let span = sales::Span {
+        from: now - chrono::Duration::days(30),
+        to: now,
+    };
+    let rows = sales::period(&mut conn, span, Currency::Usd, |_| String::new())
+        .await
+        .unwrap();
+    let seen: Vec<(Source, &str, Option<&str>, i64, i64)> = rows
+        .iter()
+        .map(|r| {
+            (
+                r.source,
+                r.label.as_str(),
+                r.sub.as_deref(),
+                r.buyers,
+                r.revenue,
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        vec![
+            (
+                Source::Rule(traffic),
+                "Заканчивается трафик",
+                Some("Авторассылка, когда израсходовано 85% трафика"),
+                1,
+                500
+            ),
+            (
+                Source::Rule(expired),
+                "Подписка закончилась и не продлена",
+                Some("Авторассылка, через 1 день после окончания"),
+                1,
+                500
+            ),
+        ]
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn выручка_видна_с_правом_деньги_а_список_с_правом_на_клиентов() {
     let Some(db) = test_store().await else {
         return;

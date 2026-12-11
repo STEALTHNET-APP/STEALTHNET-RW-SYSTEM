@@ -2442,6 +2442,20 @@ pub(crate) mod tests {
         let audit = env.audit("subscription", subscription.id.0).await;
         assert_eq!(audit[0].actor_kind, "system");
         assert_eq!(audit[0].details["previous_status"], "expired");
+        assert!(audit[0].details.get("reason").is_none());
+        sn_modules::CoreApi::add_days(&env.services, subscription.id, 1, "рулетка")
+            .await
+            .unwrap();
+        let audit = env.audit("subscription", subscription.id.0).await;
+        let latest = audit
+            .iter()
+            .filter(|r| r.action == actions::ADD_DAYS)
+            .max_by_key(|r| r.id)
+            .unwrap();
+        assert_eq!(
+            (&latest.details["days"], &latest.details["reason"]),
+            (&serde_json::json!(1), &serde_json::json!("рулетка"))
+        );
         env.finish().await;
     }
 
