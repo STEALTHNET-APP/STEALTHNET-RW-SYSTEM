@@ -195,7 +195,7 @@ export function InfraBilling() {
                 <span className="sr-only">Действия</span>
               </span>
             </div>
-            {view && view.rows.length === 0 ? <div className="inf-empty">Оплат пока нет: укажите провайдера и дату оплаты при добавлении ноды</div> : null}
+            {view && view.rows.length === 0 ? <div className="inf-empty">Оплат пока нет: откройте ноду в «Нодах», нажмите «Изменить» и укажите провайдера и дату оплаты</div> : null}
             {visible.map((row) => {
               const left = daysUntil(row.next_billing_at);
               const soon = left <= 7;

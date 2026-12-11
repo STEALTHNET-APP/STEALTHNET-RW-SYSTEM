@@ -182,6 +182,53 @@ async fn alert_kinds(h: &Http, owner: &str) -> Vec<(String, bool, String)> {
 }
 
 #[tokio::test]
+async fn оплату_задают_у_ноды_которую_добавили_без_неё() {
+    let Some(h) = finance_http().await else {
+        return;
+    };
+    let owner = h.owner().await;
+    let provider_uuid = provider(&h, &owner, "Hetzner").await;
+    let node = Uuid::from_u128(77);
+    h.remna
+        .set_node_details(vec![sn_remnawave::NodeDetails::from(
+            sn_remnawave::fake::sample_node(node, "NL-1", "NL"),
+        )]);
+    let (status, view) = h.get("/api/admin/infra/billing/view", &owner).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert!(view["rows"].as_array().unwrap().is_empty());
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            &format!("/api/admin/infra/nodes/{node}"),
+            &owner,
+            json!({ "name": "NL-1", "address": "198.51.100.7", "country_code": "NL", "city": null,
+                    "billing": { "uuid": null, "provider_uuid": provider_uuid, "next_billing_at": utc(2027, 2, 3).to_rfc3339() } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["provider"]["name"], "Hetzner");
+    assert_eq!(next_billing(&h, &owner).await, utc(2027, 2, 3));
+    let (status, nodes) = h.get("/api/admin/infra/nodes", &owner).await;
+    assert_eq!(status, StatusCode::OK, "{nodes}");
+    assert_eq!(
+        nodes["nodes"][0]["billing"]["provider_uuid"],
+        provider_uuid.as_str()
+    );
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            &format!("/api/admin/infra/nodes/{node}"),
+            &owner,
+            json!({ "name": "NL-1", "address": "198.51.100.7", "country_code": "NL", "city": null }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["provider"]["name"], "Hetzner");
+    assert_eq!(next_billing(&h, &owner).await, utc(2027, 2, 3));
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn без_модуля_оплата_серверов_уведомления_и_экономика_как_раньше() {
     let Some(h) = finance_http().await else {
         return;

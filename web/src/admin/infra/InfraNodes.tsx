@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router';
 import { api, ApiError } from '../../lib/api';
 import { count, dateLong, groupDigits, money, NBSP, plural, timeHM, type Money } from '../../lib/format';
 import { Icon } from '../../lib/icons';
@@ -7,6 +8,7 @@ import { Flag } from '../../lib/Flag';
 import { usePhone } from '../../lib/media';
 import { InfraHead } from './InfraHead';
 import { NodesPhone } from './NodesPhone';
+import { billingBad, billingDate, billingEdit, billingStart } from './nodeBilling';
 import '../form.css';
 import './infra.css';
 
@@ -31,7 +33,7 @@ export type NodeRow = {
     notifyPercent: number | null;
     consumptionMultiplier: number;
     versions: { xray: string | null; node: string | null } | null;
-    provider: { name: string; loginUrl?: string | null } | null;
+    provider: { uuid?: string; name: string; loginUrl?: string | null } | null;
   };
   state: 'online' | 'connecting' | 'down' | 'disabled';
   traffic_alert: boolean;
@@ -44,7 +46,7 @@ export type NodeRow = {
   inbounds: Inbound[];
   profile_uuid: string | null;
   squads: string[];
-  billing: { uuid: string; provider: string; login_url: string | null; next_billing_at: string; price: Money | null } | null;
+  billing: { uuid: string; provider_uuid: string; provider: string; login_url: string | null; next_billing_at: string; price: Money | null } | null;
 };
 
 export type NodesData = { summary: { total: number; online: number; online_users: number; attention: number }; nodes: NodeRow[] };
@@ -600,29 +602,103 @@ function NodeDetails({ row, restarting, busy, ask, setAsk, act, onEdited }: Deta
   );
 }
 
+function BillingFields({
+  providers,
+  provider,
+  setProvider,
+  date,
+  setDate,
+  bad,
+  busy,
+  had,
+}: {
+  providers: Provider[] | null;
+  provider: string;
+  setProvider: (value: string) => void;
+  date: string;
+  setDate: (value: string) => void;
+  bad: boolean;
+  busy: boolean;
+  had: boolean;
+}) {
+  const known = providers ?? [];
+  return (
+    <>
+      <label className="tf-field">
+        <span>Провайдер</span>
+        <select className="field" value={provider} onChange={(e) => setProvider(e.target.value)} disabled={busy || providers === null}>
+          <option value="">Не указан</option>
+          {known.map((p) => (
+            <option key={p.uuid} value={p.uuid}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+        {providers !== null && known.length === 0 ? (
+          <span className="cap">
+            Провайдеров пока нет: добавьте их в <Link to="/admin/infra/billing">«Оплате серверов»</Link>
+          </span>
+        ) : had && !provider ? (
+          <span className="cap">Дата оплаты удалится, напоминаний не будет</span>
+        ) : null}
+      </label>
+      {provider ? (
+        <label className="tf-field">
+          <span>Дата оплаты</span>
+          <input className={bad ? 'field bad' : 'field'} value={date} maxLength={10} onChange={(e) => setDate(e.target.value)} placeholder="ДД.ММ.ГГГГ" disabled={busy} />
+          <span className={bad ? 'err' : 'cap'}>{bad ? 'Дата в виде ДД.ММ.ГГГГ' : date.trim() ? 'Напомним за 7 дней до оплаты' : 'Без даты напоминать не будем'}</span>
+        </label>
+      ) : null}
+    </>
+  );
+}
+
 function EditNode({ row, onClose, onSaved }: { row: NodeRow; onClose: () => void; onSaved: (name: string) => void }) {
+  const start = billingStart(row.billing, row.node.provider?.uuid ?? null);
   const [name, setName] = useState(row.node.name);
   const [address, setAddress] = useState(row.node.address);
   const [country, setCountry] = useState(row.node.countryCode && row.node.countryCode !== 'XX' ? row.node.countryCode : '');
   const [city, setCity] = useState(row.city ?? '');
+  const [providers, setProviders] = useState<Provider[] | null>(null);
+  const [provider, setProvider] = useState(start.provider);
+  const [billing, setBilling] = useState(start.date);
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const nameBad = tried && (name.trim().length < 3 || name.trim().length > 30);
   const addressBad = tried && (address.trim().length < 2 || /\s/.test(address.trim()));
+  const dateBad = tried && Boolean(provider) && billingBad(billing, start.date);
   const countries = country && !COUNTRIES.includes(country) ? [country, ...COUNTRIES] : COUNTRIES;
+
+  const [current] = useState<Provider | null>(() =>
+    row.billing
+      ? { uuid: row.billing.provider_uuid, name: row.billing.provider, login_url: row.billing.login_url }
+      : row.node.provider?.uuid
+        ? { uuid: row.node.provider.uuid, name: row.node.provider.name, login_url: row.node.provider.loginUrl ?? null }
+        : null,
+  );
+
+  useEffect(() => {
+    api<Provider[]>('/api/admin/infra/providers')
+      .then((list) => setProviders(current && !list.some((p) => p.uuid === current.uuid) ? [current, ...list] : list))
+      .catch(() => setProviders(current ? [current] : []));
+  }, [current]);
 
   const save = async () => {
     setTried(true);
     const n = name.trim();
     const a = address.trim();
-    if (n.length < 3 || n.length > 30 || a.length < 2 || /\s/.test(a)) {
+    if (n.length < 3 || n.length > 30 || a.length < 2 || /\s/.test(a) || (provider && billingBad(billing, start.date))) {
       return;
     }
+    const changed = billingEdit(row.billing, row.node.provider?.uuid ?? null, provider, billing);
     setBusy(true);
     setError(null);
     try {
-      await api(`/api/admin/infra/nodes/${row.node.uuid}`, { method: 'PUT', body: { name: n, address: a, country_code: country || null, city: city.trim() || null } });
+      await api(`/api/admin/infra/nodes/${row.node.uuid}`, {
+        method: 'PUT',
+        body: { name: n, address: a, country_code: country || null, city: city.trim() || null, ...(changed ? { billing: changed } : {}) },
+      });
       onSaved(n);
     } catch (err) {
       setError(failText(err, 'Нода не сохранилась'));
@@ -658,6 +734,7 @@ function EditNode({ row, onClose, onSaved }: { row: NodeRow; onClose: () => void
           <span>Город</span>
           <input className="field" value={city} maxLength={60} onChange={(e) => setCity(e.target.value)} placeholder="Например, Амстердам" disabled={busy} />
         </label>
+        <BillingFields providers={providers} provider={provider} setProvider={setProvider} date={billing} setDate={setBilling} bad={dateBad} busy={busy} had={Boolean(row.billing)} />
       </div>
       {error ? (
         <p className="err" role="alert">
@@ -678,7 +755,7 @@ function EditNode({ row, onClose, onSaved }: { row: NodeRow; onClose: () => void
 
 function AddNode({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
   const [profiles, setProfiles] = useState<Profile[] | null>(null);
-  const [providers, setProviders] = useState<Provider[]>([]);
+  const [providers, setProviders] = useState<Provider[] | null>(null);
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
   const [country, setCountry] = useState('NL');
@@ -690,7 +767,7 @@ function AddNode({ onClose, onCreated }: { onClose: () => void; onCreated: () =>
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<{ name: string; address: string; command: string } | null>(null);
+  const [done, setDone] = useState<{ name: string; address: string; command: string; billingFailed: boolean } | null>(null);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -717,17 +794,10 @@ function AddNode({ onClose, onCreated }: { onClose: () => void; onCreated: () =>
     setProfile(uuid);
     setInbounds(profiles?.find((p) => p.uuid === uuid)?.inbounds.map((i) => i.uuid) ?? []);
   };
-  const parsedBilling = (() => {
-    const m = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(billing.trim());
-    if (!m) {
-      return null;
-    }
-    const date = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), 12);
-    return Number.isNaN(date.getTime()) ? null : date.toISOString();
-  })();
+  const parsedBilling = billingDate(billing);
   const nameBad = tried && (name.trim().length < 3 || name.trim().length > 30);
   const addressBad = tried && (address.trim().length < 2 || /\s/.test(address.trim()));
-  const billingBad = tried && billing.trim() !== '' && parsedBilling === null;
+  const dateWrong = tried && billing.trim() !== '' && parsedBilling === null;
 
   const create = async () => {
     setTried(true);
@@ -737,7 +807,7 @@ function AddNode({ onClose, onCreated }: { onClose: () => void; onCreated: () =>
     setBusy(true);
     setError(null);
     try {
-      const created = await api<{ node: { name: string; address: string }; port: number; secret_key: string }>('/api/admin/infra/nodes', {
+      const created = await api<{ node: { name: string; address: string }; port: number; secret_key: string; billing_failed?: boolean }>('/api/admin/infra/nodes', {
         method: 'POST',
         body: {
           name: name.trim(),
@@ -750,7 +820,7 @@ function AddNode({ onClose, onCreated }: { onClose: () => void; onCreated: () =>
           next_billing_at: provider && parsedBilling ? parsedBilling : null,
         },
       });
-      setDone({ name: created.node.name, address: created.node.address, command: installCommand(created.port, created.secret_key) });
+      setDone({ name: created.node.name, address: created.node.address, command: installCommand(created.port, created.secret_key), billingFailed: Boolean(created.billing_failed) });
       onCreated();
     } catch (err) {
       setError(failText(err, 'Нода не создалась'));
@@ -780,6 +850,11 @@ function AddNode({ onClose, onCreated }: { onClose: () => void; onCreated: () =>
           {done.name} создана в Remnawave. Выполните команду на сервере <span className="mono">{done.address}</span>:
         </p>
         <pre className="inf-cmd mono">{done.command}</pre>
+        {done.billingFailed ? (
+          <p role="status" className="err">
+            Дата оплаты не записалась. Укажите её позже: «Изменить» в карточке ноды.
+          </p>
+        ) : null}
         <div className="cc-btns" style={{ gap: 10, alignItems: 'center' }}>
           <button type="button" className="btn-main btn" onClick={() => void copy()}>
             {copied ? 'Скопировано' : 'Скопировать'}
@@ -836,24 +911,7 @@ function AddNode({ onClose, onCreated }: { onClose: () => void; onCreated: () =>
             ))}
           </select>
         </label>
-        <label className="tf-field">
-          <span>Провайдер</span>
-          <select className="field" value={provider} onChange={(e) => setProvider(e.target.value)} disabled={busy}>
-            <option value="">Не указан</option>
-            {providers.map((p) => (
-              <option key={p.uuid} value={p.uuid}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {provider ? (
-          <label className="tf-field">
-            <span>Дата оплаты</span>
-            <input className={billingBad ? 'field bad' : 'field'} value={billing} maxLength={10} onChange={(e) => setBilling(e.target.value)} placeholder="ДД.ММ.ГГГГ" disabled={busy} />
-            <span className={billingBad ? 'err' : 'cap'}>{billingBad ? 'Дата в виде ДД.ММ.ГГГГ' : 'Напомним за 7 дней до оплаты'}</span>
-          </label>
-        ) : null}
+        <BillingFields providers={providers} provider={provider} setProvider={setProvider} date={billing} setDate={setBilling} bad={dateWrong} busy={busy} had={false} />
       </div>
       <fieldset className="tf-fieldset">
         <legend style={{ fontWeight: 600 }}>Входы</legend>

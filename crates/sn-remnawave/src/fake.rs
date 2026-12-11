@@ -1319,6 +1319,17 @@ impl RemnawaveApi for FakeRemnawave {
                 .config_profile
                 .as_ref()
                 .map(|p| state.inbounds(&p.active_inbounds));
+            let provider = request.provider_uuid.flatten().and_then(|uuid| {
+                state
+                    .providers
+                    .iter()
+                    .find(|p| p.uuid == uuid)
+                    .map(|p| NodeProvider {
+                        uuid: p.uuid,
+                        name: p.name.clone(),
+                        login_url: p.login_url.clone(),
+                    })
+            });
             let details = state.node_mut(request.uuid)?;
             let node = &mut details.node;
             if let Some(v) = &request.name {
@@ -1356,6 +1367,7 @@ impl RemnawaveApi for FakeRemnawave {
             }
             if let Some(v) = request.provider_uuid {
                 details.provider_uuid = v;
+                details.node.provider = provider;
             }
             if let (Some(profile), Some(inbounds)) = (&request.config_profile, inbounds) {
                 details.config_profile = Some(NodeConfigProfile {
@@ -1859,6 +1871,21 @@ impl RemnawaveApi for FakeRemnawave {
             });
             Ok(state.billing())
         })
+    }
+
+    async fn delete_infra_billing_node(&self, uuid: Uuid) -> RemnaResult<()> {
+        self.run(
+            "delete_infra_billing_node",
+            json!({ "uuid": uuid }),
+            |state| {
+                let before = state.billing_nodes.len();
+                state.billing_nodes.retain(|n| n.uuid != uuid);
+                if state.billing_nodes.len() == before {
+                    return Err(not_found("Billing node"));
+                }
+                Ok(())
+            },
+        )
     }
 
     async fn update_infra_billing_nodes(

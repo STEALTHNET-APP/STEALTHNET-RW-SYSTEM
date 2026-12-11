@@ -76,6 +76,7 @@ pub struct InboundBrief {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct NodeBilling {
     pub uuid: Uuid,
+    pub provider_uuid: Uuid,
     pub provider: String,
     pub login_url: Option<String>,
     pub next_billing_at: chrono::DateTime<chrono::Utc>,
@@ -147,6 +148,7 @@ pub struct CreatedNode {
     pub node: Node,
     pub port: i64,
     pub secret_key: String,
+    pub billing_failed: bool,
 }
 
 pub const NODE_PORT: i64 = 2222;
@@ -283,7 +285,21 @@ pub struct NodeEditInput {
     pub country_code: Option<String>,
     #[serde(default)]
     pub city: Option<String>,
+    #[serde(default)]
+    pub billing: Option<NodeBillingEdit>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct NodeBillingEdit {
+    #[serde(default)]
+    pub uuid: Option<Uuid>,
+    #[serde(default)]
+    pub provider_uuid: Option<Uuid>,
+    #[serde(default)]
+    pub next_billing_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+pub const NODE_BILLING_ACTION: &str = "node.billing";
 
 fn squad_name(raw: &str) -> ServiceResult<&str> {
     let name = raw.trim();
@@ -698,6 +714,7 @@ impl<'a> InfraOps<'a> {
                         node,
                         NodeBilling {
                             uuid: b.uuid,
+                            provider_uuid: b.provider.uuid,
                             provider: b.provider.name,
                             login_url: b.provider.login_url,
                             next_billing_at: b.next_billing_at,
@@ -847,6 +864,7 @@ impl<'a> InfraOps<'a> {
                 tracing::warn!(node = %uuid, error = %err, "город ноды не записан");
             }
         }
+        let mut billing_failed = false;
         if let (Some(provider), Some(next)) = (input.provider_uuid, input.next_billing_at) {
             let billing = CreateBillingNodeRequest {
                 provider_uuid: provider,
@@ -856,6 +874,7 @@ impl<'a> InfraOps<'a> {
             };
             if let Err(err) = remna.create_infra_billing_node(&billing).await {
                 tracing::warn!(node = %uuid, error = %err, "дата оплаты ноды не записана");
+                billing_failed = true;
             }
         }
         let secret_key = remna.keygen().await?.secret_key;
@@ -872,6 +891,7 @@ impl<'a> InfraOps<'a> {
             node: created.node,
             port,
             secret_key,
+            billing_failed,
         })
     }
 
@@ -1234,6 +1254,9 @@ impl<'a> InfraOps<'a> {
         request.name = Some(name.to_string());
         request.address = Some(address.to_string());
         request.country_code = country_code(input.country_code.as_deref());
+        if let Some(billing) = &input.billing {
+            request.provider_uuid = Some(billing.provider_uuid);
+        }
         let updated = remna.update_node(&request).await?;
         self.services.forget_squad_countries();
         if meta.city() != city {
@@ -1249,7 +1272,109 @@ impl<'a> InfraOps<'a> {
                 serde_json::json!({ "node": uuid, "name": name, "address": address, "city": city }),
             ))
             .await?;
+        drop(conn);
+        if let Some(billing) = &input.billing {
+            self.edit_billing(remna.as_ref(), &updated.node, billing, admin)
+                .await?;
+        }
         Ok(updated.node)
+    }
+
+    async fn edit_billing(
+        &self,
+        remna: &dyn sn_remnawave::RemnawaveApi,
+        node: &Node,
+        edit: &NodeBillingEdit,
+        admin: AdminId,
+    ) -> ServiceResult<()> {
+        let list = remna.infra_billing_nodes().await?;
+        let own = |b: &&sn_remnawave::BillingNode| {
+            b.node_uuid.or(b.node.as_ref().map(|n| n.uuid)) == Some(node.uuid)
+        };
+        let edited = match edit.uuid {
+            Some(id) => Some(
+                list.billing_nodes
+                    .iter()
+                    .filter(own)
+                    .find(|b| b.uuid == id)
+                    .ok_or(ServiceError::NotFound("оплата ноды"))?,
+            ),
+            None => None,
+        };
+        let mut changed = false;
+        let mut kept: Option<Uuid> = None;
+        if let (Some(provider), Some(next)) = (edit.provider_uuid, edit.next_billing_at) {
+            let same = list
+                .billing_nodes
+                .iter()
+                .filter(own)
+                .find(|b| b.provider.uuid == provider);
+            if let Some(row) = same {
+                kept = Some(row.uuid);
+                if row.next_billing_at != next {
+                    remna
+                        .update_infra_billing_nodes(&UpdateBillingNodesRequest {
+                            uuids: vec![row.uuid],
+                            next_billing_at: next,
+                        })
+                        .await?;
+                    changed = true;
+                }
+            } else {
+                let created = remna
+                    .create_infra_billing_node(&CreateBillingNodeRequest {
+                        provider_uuid: provider,
+                        node_uuid: Some(node.uuid),
+                        name: None,
+                        next_billing_at: next,
+                    })
+                    .await?;
+                kept = created
+                    .billing_nodes
+                    .iter()
+                    .filter(own)
+                    .find(|b| b.provider.uuid == provider)
+                    .map(|b| b.uuid);
+                changed = true;
+            }
+        }
+        if let Some(old) = edited
+            && Some(old.uuid) != kept
+        {
+            remna.delete_infra_billing_node(old.uuid).await?;
+            changed = true;
+            if let Some(new) = kept {
+                let mut conn = self.services.store().conn().await?;
+                sqlx::query(
+                    "UPDATE server_finance_terms SET billing_uuid = $2, updated_at = now() \
+                     WHERE billing_uuid = $1 \
+                       AND NOT EXISTS (SELECT 1 FROM server_finance_terms WHERE billing_uuid = $2)",
+                )
+                .bind(old.uuid)
+                .bind(new)
+                .execute(conn.conn())
+                .await?;
+            }
+        }
+        if !changed {
+            return Ok(());
+        }
+        let provider = kept.and(node.provider.as_ref().map(|p| p.name.clone()));
+        let mut conn = self.services.store().conn().await?;
+        conn.audit()
+            .record(&Actor::Admin(admin).audit(
+                NODE_BILLING_ACTION,
+                "node",
+                None,
+                serde_json::json!({
+                    "node": node.uuid,
+                    "name": node.name,
+                    "provider": provider,
+                    "next_billing_at": kept.and(edit.next_billing_at),
+                }),
+            ))
+            .await?;
+        Ok(())
     }
 
     pub async fn save_squad(
@@ -1781,7 +1906,10 @@ mod tests {
     use sn_modules::ModuleRegistry;
     use sn_payments::ProviderRegistry;
     use sn_remnawave::fake::{FakeRemnawave, sample_node};
-    use sn_remnawave::{ConfigProfile, HostInbound, Inbound, NodeConfigProfile, SquadInfo};
+    use sn_remnawave::{
+        ConfigProfile, CreateInfraProviderRequest, HostInbound, Inbound, NodeConfigProfile,
+        RemnawaveApi, SquadInfo,
+    };
     use sn_store::testing::test_store;
     use std::sync::Arc;
 
@@ -2195,6 +2323,175 @@ mod tests {
             ["DE"]
         );
         assert_eq!(asked(), before + 2);
+        db.cleanup().await;
+    }
+
+    #[tokio::test]
+    async fn оплату_задают_и_меняют_у_готовой_ноды() {
+        let Some(db) = test_store().await else { return };
+        let services = Services::new(ServiceDeps {
+            store: db.store.clone(),
+            payments: Arc::new(ProviderRegistry::builtin()),
+            modules: Arc::new(ModuleRegistry::catalog_only()),
+            secrets: None,
+            clock: Arc::new(FixedClock::new(
+                chrono::Utc
+                    .with_ymd_and_hms(2026, 12, 11, 12, 0, 0)
+                    .unwrap(),
+            )),
+            env: EnvFallbacks::default(),
+        });
+        services.reload().await.unwrap();
+        let remna = Arc::new(FakeRemnawave::new());
+        services.set_remna(Some(remna.clone()));
+        remna.set_node_details(vec![NodeDetails::from(sample_node(DE, "DE-1", "DE"))]);
+        let provider = |name: &str| {
+            let remna = remna.clone();
+            let name = name.to_string();
+            async move {
+                remna
+                    .create_infra_provider(&CreateInfraProviderRequest {
+                        name,
+                        favicon_link: None,
+                        login_url: None,
+                    })
+                    .await
+                    .unwrap()
+                    .uuid
+            }
+        };
+        let first = provider("Первый хостинг").await;
+        let second = provider("Второй хостинг").await;
+        let day = |d: u32| chrono::Utc.with_ymd_and_hms(2027, 1, d, 10, 0, 0).unwrap();
+        let infra = services.infra();
+        let edit = |billing: Option<NodeBillingEdit>| NodeEditInput {
+            name: "DE-1".into(),
+            address: "203.0.113.41".into(),
+            country_code: Some("DE".into()),
+            city: None,
+            billing,
+        };
+        let set = |uuid: Option<Uuid>, provider: Option<Uuid>, next: Option<u32>| {
+            Some(NodeBillingEdit {
+                uuid,
+                provider_uuid: provider,
+                next_billing_at: next.map(day),
+            })
+        };
+        let rows = || {
+            let remna = remna.clone();
+            async move {
+                remna
+                    .infra_billing_nodes()
+                    .await
+                    .unwrap()
+                    .billing_nodes
+                    .into_iter()
+                    .map(|b| (b.uuid, b.provider.uuid, b.next_billing_at))
+                    .collect::<Vec<_>>()
+            }
+        };
+
+        infra.update_node(DE, &edit(None), ADMIN).await.unwrap();
+        assert!(remna.calls_of("infra_billing_nodes").is_empty());
+        assert!(
+            remna.calls_of("update_node")[0]
+                .get("providerUuid")
+                .is_none()
+        );
+
+        let node = infra
+            .update_node(DE, &edit(set(None, Some(first), Some(5))), ADMIN)
+            .await
+            .unwrap();
+        assert_eq!(
+            node.provider.map(|p| p.name).as_deref(),
+            Some("Первый хостинг")
+        );
+        let made = rows().await;
+        assert_eq!(made.len(), 1);
+        assert_eq!((made[0].1, made[0].2), (first, day(5)));
+        let record = made[0].0;
+        let (_, nodes) = infra.nodes().await.unwrap();
+        let billing = nodes[0].billing.as_ref().unwrap();
+        assert_eq!((billing.uuid, billing.provider_uuid), (record, first));
+
+        infra
+            .update_node(DE, &edit(set(Some(record), Some(first), Some(5))), ADMIN)
+            .await
+            .unwrap();
+        assert!(remna.calls_of("update_infra_billing_nodes").is_empty());
+        infra
+            .update_node(DE, &edit(set(Some(record), Some(first), Some(20))), ADMIN)
+            .await
+            .unwrap();
+        assert_eq!(rows().await, vec![(record, first, day(20))]);
+
+        let mut conn = db.store.conn().await.unwrap();
+        sqlx::query(
+            "INSERT INTO server_finance_terms (billing_uuid, node_uuid, months, amount_minor) VALUES ($1, $2, 3, 4500)",
+        )
+        .bind(record)
+        .bind(DE)
+        .execute(conn.conn())
+        .await
+        .unwrap();
+        drop(conn);
+        infra
+            .update_node(DE, &edit(set(Some(record), Some(second), Some(20))), ADMIN)
+            .await
+            .unwrap();
+        let moved = rows().await;
+        assert_eq!(moved.len(), 1);
+        assert_eq!((moved[0].1, moved[0].2), (second, day(20)));
+        assert_ne!(moved[0].0, record);
+        let mut conn = db.store.conn().await.unwrap();
+        let terms: Vec<(Uuid, i16)> =
+            sqlx::query_as("SELECT billing_uuid, months FROM server_finance_terms")
+                .fetch_all(conn.conn())
+                .await
+                .unwrap();
+        assert_eq!(terms, vec![(moved[0].0, 3)]);
+        drop(conn);
+
+        let err = infra
+            .update_node(
+                DE,
+                &edit(set(Some(Uuid::from_u128(77)), Some(second), Some(20))),
+                ADMIN,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ServiceError::NotFound(_)), "{err:?}");
+
+        let node = infra
+            .update_node(DE, &edit(set(Some(moved[0].0), None, None)), ADMIN)
+            .await
+            .unwrap();
+        assert!(node.provider.is_none());
+        assert!(rows().await.is_empty());
+
+        let mut conn = db.store.conn().await.unwrap();
+        let logged: Vec<serde_json::Value> = sqlx::query_scalar(
+            "SELECT details FROM audit_log WHERE action = 'node.billing' ORDER BY id",
+        )
+        .fetch_all(conn.conn())
+        .await
+        .unwrap();
+        let seen: Vec<(serde_json::Value, serde_json::Value)> = logged
+            .iter()
+            .map(|d| (d["provider"].clone(), d["next_billing_at"].clone()))
+            .collect();
+        let at = |d: u32| serde_json::json!(day(d));
+        assert_eq!(
+            seen,
+            vec![
+                (serde_json::json!("Первый хостинг"), at(5)),
+                (serde_json::json!("Первый хостинг"), at(20)),
+                (serde_json::json!("Второй хостинг"), at(20)),
+                (serde_json::Value::Null, serde_json::Value::Null),
+            ]
+        );
         db.cleanup().await;
     }
 }

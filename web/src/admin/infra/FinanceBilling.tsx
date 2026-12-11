@@ -486,7 +486,7 @@ export function FinanceBilling() {
                 <span className="sr-only">Действия</span>
               </span>
             </div>
-            {core && fin && rows.length === 0 ? <div className="inf-empty">Оплат пока нет: укажите провайдера и дату оплаты при добавлении ноды или добавьте прочий расход</div> : null}
+            {core && fin && rows.length === 0 ? <div className="inf-empty">Оплат пока нет: откройте ноду в «Нодах», нажмите «Изменить» и укажите провайдера и дату оплаты. Или добавьте прочий расход</div> : null}
             {visible.map((row) => {
               const due = dueNote(row.daysLeft);
               const isOpen = (kind: Open['kind']) => open?.kind === kind && open.key === row.key;

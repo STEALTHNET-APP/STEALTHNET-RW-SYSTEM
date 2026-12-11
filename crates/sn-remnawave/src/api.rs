@@ -226,6 +226,10 @@ pub trait RemnawaveApi: Send + Sync {
         Err(RemnaError::Unsupported("infra_billing.update_nodes"))
     }
 
+    async fn delete_infra_billing_node(&self, _uuid: Uuid) -> RemnaResult<()> {
+        Err(RemnaError::Unsupported("infra_billing.delete_node"))
+    }
+
     async fn node_metadata(&self, _uuid: Uuid) -> RemnaResult<NodeMetadata> {
         Err(RemnaError::Unsupported("metadata.node"))
     }

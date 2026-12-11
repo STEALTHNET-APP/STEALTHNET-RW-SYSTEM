@@ -542,6 +542,11 @@ impl<T: RemnawaveApi> RemnawaveApi for GuardedRemnawave<T> {
             .await
     }
 
+    async fn delete_infra_billing_node(&self, uuid: Uuid) -> RemnaResult<()> {
+        self.write(|| self.inner.delete_infra_billing_node(uuid))
+            .await
+    }
+
     async fn node_metadata(&self, uuid: Uuid) -> RemnaResult<NodeMetadata> {
         self.read(|| self.inner.node_metadata(uuid)).await
     }
@@ -1125,6 +1130,10 @@ mod tests {
                     .await,
                 ),
             ),
+            (
+                "delete_billing_node",
+                unsupported(g.delete_infra_billing_node(node).await),
+            ),
             ("metadata_node", unsupported(g.node_metadata(node).await)),
             (
                 "set_metadata",
@@ -1198,7 +1207,7 @@ mod tests {
             .map(|(name, _)| *name)
             .collect();
         assert!(missing.is_empty(), "не проброшены: {missing:?}");
-        assert_eq!(checks.len(), 91);
+        assert_eq!(checks.len(), 92);
         let created = g
             .create_user(&CreateUserRequest {
                 username: "sn_new".into(),

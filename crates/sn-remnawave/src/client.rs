@@ -895,6 +895,11 @@ impl RemnawaveApi for RemnawaveClient {
         self.patch("/api/infra-billing/nodes", request).await
     }
 
+    async fn delete_infra_billing_node(&self, uuid: Uuid) -> RemnaResult<()> {
+        self.delete(&format!("/api/infra-billing/nodes/{uuid}"))
+            .await
+    }
+
     async fn node_metadata(&self, uuid: Uuid) -> RemnaResult<NodeMetadata> {
         self.get(&format!("/api/metadata/node/{uuid}")).await
     }
@@ -2252,6 +2257,12 @@ mod tests {
             .expect(1)
             .mount(&server)
             .await;
+        Mock::given(method("DELETE"))
+            .and(path(format!("/api/infra-billing/nodes/{BILLING}")))
+            .respond_with(wrapped(billing_nodes_json()))
+            .expect(1)
+            .mount(&server)
+            .await;
         let api = client(&server);
         let providers = api.infra_providers().await.unwrap();
         assert_eq!(providers.providers[0].name, "Aeza");
@@ -2334,6 +2345,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(moved.total_billing_nodes, 1);
+        api.delete_infra_billing_node(uuid(BILLING)).await.unwrap();
     }
 
     #[tokio::test]
