@@ -8,6 +8,7 @@ use crate::catalog::leaving::{self, Form, Report, Said, Then};
 use crate::catalog::testing::{self, TestCore};
 use crate::context::ModuleContext;
 use crate::registry::ModuleRegistry;
+use crate::sender::Delivery;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -175,7 +176,7 @@ async fn вопрос_получают_только_недавно_ушедши�
         leaving::run(&ctx).await.unwrap(),
         Report {
             asked: 2,
-            earlier: 0
+            ..Report::default()
         }
     );
     assert_eq!(asked(store).await, [people[0].0, people[9].0]);
@@ -613,12 +614,267 @@ async fn ответы_видны_с_правом_на_клиентов_и_не_�
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(view["earlier"]["state"], "running");
-    assert_eq!(leaving::run(&ctx).await.unwrap().earlier, 1);
-    let (_, view) = call(&router, &who, "GET", "/state", None).await;
     assert_eq!(
         (&view["earlier"]["state"], &view["earlier"]["queued"]),
         (&"done".into(), &1.into())
     );
+    assert_eq!(leaving::run(&ctx).await.unwrap(), Report::default());
+    db.cleanup().await;
+}
+
+fn leaving_router(ctx: &ModuleContext) -> Router {
+    ModuleRegistry::new(crate::catalog::all())
+        .unwrap()
+        .get(ModuleId::Leaving)
+        .admin_routes(ctx.clone())
+        .unwrap()
+}
+
+async fn earlier(router: &Router, who: &AdminPrincipal) -> serde_json::Value {
+    call(router, who, "GET", "/state", None).await.1["earlier"].clone()
+}
+
+async fn ask_earlier(
+    router: &Router,
+    who: &AdminPrincipal,
+    expected: usize,
+) -> (String, i64, i64, i64) {
+    let (status, view) = call(
+        router,
+        who,
+        "POST",
+        "/earlier",
+        Some(serde_json::json!({ "days": 30, "expected": expected })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    progress(&view["earlier"])
+}
+
+fn progress(view: &serde_json::Value) -> (String, i64, i64, i64) {
+    let n = |key: &str| view[key].as_i64().unwrap();
+    (
+        view["state"].as_str().unwrap().to_string(),
+        n("sent"),
+        n("blocked") + n("failed"),
+        n("waiting"),
+    )
+}
+
+async fn until_sent(sender: &FakeSender, count: usize) {
+    for _ in 0..200 {
+        if sender.sent().len() >= count {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("отправлено {} из {count}", sender.sent().len());
+}
+
+async fn gone(store: &Store, chats: std::ops::Range<i64>, hours: f64) {
+    for chat in chats {
+        let client = tg_client(store, chat).await;
+        ended(store, client, "paid", hours).await;
+    }
+}
+
+const NEXT_PORTIONS: &str = "SELECT count(*) FROM jobs WHERE kind = 'module_task' AND status = 'queued' \
+     AND payload ->> 'module' = 'leaving' AND payload ->> 'task' = 'earlier' \
+     AND run_at BETWEEN now() + interval '5 seconds' AND now() + interval '1 minute'";
+
+#[tokio::test]
+async fn вопрос_ушедшим_раньше_уходит_сразу_и_считаются_дошедшие() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let store = &db.store;
+    owner(&db).await;
+    let who = admin(AdminRole::Owner);
+    gone(store, 9700..9704, 50.0).await;
+    switch(store, true, 48).await;
+    let sender = FakeSender::new();
+    sender.answer(9701, vec![Delivery::Blocked("бот заблокирован".into())]);
+    sender.answer(
+        9702,
+        vec![Delivery::Failed {
+            error: "Telegram не принял".into(),
+            retry: false,
+        }],
+    );
+    let ctx = context_with(store, Some(sender.clone()), None);
+    let router = leaving_router(&ctx);
+
+    assert_eq!(
+        ask_earlier(&router, &who, 4).await,
+        ("done".to_string(), 0, 0, 4)
+    );
+    assert_eq!(number(store, NEXT_PORTIONS).await, 0);
+    let engine = spawn_engine(&ctx, &sender, fast());
+    until_sent(&sender, 4).await;
+    engine.stop().await;
+    let view = earlier(&router, &who).await;
+    assert_eq!(progress(&view), ("done".to_string(), 2, 2, 0));
+    assert_eq!(
+        (&view["blocked"], &view["error"]),
+        (&1.into(), &"Telegram не принял".into())
+    );
+    assert!(view["last_at"].is_string());
+
+    gone(store, 9704..9705, 25.0).await;
+    assert_eq!(leaving::run(&ctx).await.unwrap().asked, 1);
+    assert_eq!(
+        progress(&earlier(&router, &who).await),
+        ("done".to_string(), 2, 2, 0)
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn остановка_отменяет_ещё_не_отправленные_вопросы() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let store = &db.store;
+    owner(&db).await;
+    let who = admin(AdminRole::Owner);
+    gone(store, 9710..9712, 50.0).await;
+    switch(store, true, 1).await;
+    let sender = FakeSender::new();
+    let ctx = context_with(store, Some(sender.clone()), None);
+    let router = leaving_router(&ctx);
+
+    ask_earlier(&router, &who, 2).await;
+    assert_eq!(asked(store).await.len(), 2);
+    let (status, view) = call(&router, &who, "POST", "/earlier/stop", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(progress(&view["earlier"]), ("stopped".to_string(), 0, 0, 0));
+    assert_eq!(view["earlier"]["queued"], 0);
+    assert!(asked(store).await.is_empty());
+
+    let (_, view) = call(&router, &who, "GET", "/earlier?days=30", None).await;
+    assert_eq!(view["total"], 2);
+    ask_earlier(&router, &who, 2).await;
+    let engine = spawn_engine(&ctx, &sender, fast());
+    until_sent(&sender, 2).await;
+    engine.stop().await;
+    assert_eq!(sender.chats(), [9710, 9711]);
+    let (_, view) = call(&router, &who, "POST", "/earlier/stop", None).await;
+    assert_eq!(progress(&view["earlier"]), ("done".to_string(), 2, 0, 0));
+    assert_eq!(
+        number(
+            store,
+            "SELECT count(*) FROM audit_log WHERE action = 'leaving.earlier_stopped'"
+        )
+        .await,
+        1
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn пока_вопросы_не_уходят_видна_причина() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let store = &db.store;
+    owner(&db).await;
+    let who = admin(AdminRole::Owner);
+    gone(store, 9720..9721, 50.0).await;
+    switch(store, true, 1).await;
+    let held = Arc::new(AtomicBool::new(false));
+    let ctx = held_context(store, None, None, held.clone());
+    let router = leaving_router(&ctx);
+    let wait = async || earlier(&router, &who).await["wait"].clone();
+    ask_earlier(&router, &who, 1).await;
+    assert!(wait().await.is_null());
+
+    held.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        wait().await,
+        "Идут технические работы: вопрос уйдёт, когда они закончатся"
+    );
+    held.store(false, std::sync::atomic::Ordering::SeqCst);
+
+    let batch = number(store, "SELECT max(broadcast_id) FROM leaving_batches").await;
+    exec(
+        store,
+        "WITH other AS (INSERT INTO broadcasts (text, audience, channel, status, started_at) \
+             VALUES ('Новости', '{\"kind\": \"all\"}', 'bot', 'sending', now() + interval '1 hour') RETURNING id) \
+         INSERT INTO broadcast_recipients (broadcast_id, channel, client_id, chat_id) \
+         SELECT other.id, 'bot', c.id, 9720 FROM other, clients c",
+    )
+    .await;
+    assert_eq!(
+        wait().await,
+        "Сначала уйдёт рассылка, которая отправляется сейчас"
+    );
+    exec(
+        store,
+        &format!(
+            "UPDATE broadcast_recipients SET state = 'sending', claimed_at = now() WHERE broadcast_id = {batch}"
+        ),
+    )
+    .await;
+    assert!(wait().await.is_null());
+    exec(
+        store,
+        &format!(
+            "UPDATE broadcast_recipients SET state = 'pending', error = 'Нет связи с Telegram' WHERE broadcast_id = {batch}"
+        ),
+    )
+    .await;
+    assert_eq!(wait().await, "Нет связи с Telegram, пробуем ещё раз");
+    exec(
+        store,
+        &format!("UPDATE broadcasts SET notice = 'Бот не подключён' WHERE id = {batch}"),
+    )
+    .await;
+    assert_eq!(wait().await, "Бот не подключён");
+
+    switch(store, false, 0).await;
+    switch(store, true, 0).await;
+    let view = earlier(&router, &who).await;
+    assert_eq!(progress(&view), ("done".to_string(), 0, 0, 0));
+    assert!(view["wait"].is_null());
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn большая_отправка_продолжается_сама() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let store = &db.store;
+    owner(&db).await;
+    let who = admin(AdminRole::Owner);
+    exec(
+        store,
+        "WITH made AS (INSERT INTO clients (status, registration_source) \
+             SELECT 'active', 'bot' FROM generate_series(1, 501) RETURNING id), \
+         named AS (INSERT INTO client_identities (client_id, kind, value, verified) \
+             SELECT id, 'telegram', (9800000 + id)::text, true FROM made RETURNING client_id) \
+         INSERT INTO subscriptions (client_id, kind, expire_at) \
+             SELECT client_id, 'paid', now() - interval '50 hours' FROM named",
+    )
+    .await;
+    switch(store, true, 1).await;
+    let ctx = quiet(store);
+    let router = leaving_router(&ctx);
+    assert_eq!(
+        ask_earlier(&router, &who, 501).await,
+        ("running".to_string(), 0, 0, 500)
+    );
+    assert_eq!(number(store, NEXT_PORTIONS).await, 1);
+    let module = crate::catalog::all()
+        .into_iter()
+        .find(|module| module.id() == ModuleId::Leaving)
+        .unwrap();
+    module.run_task(&ctx, leaving::EARLIER_TASK).await.unwrap();
+    assert_eq!(
+        progress(&earlier(&router, &who).await),
+        ("done".to_string(), 0, 0, 501)
+    );
+    assert_eq!(number(store, NEXT_PORTIONS).await, 1);
+    assert!(module.run_task(&ctx, "другая").await.is_err());
     db.cleanup().await;
 }

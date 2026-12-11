@@ -1,5 +1,5 @@
 use super::form::{self, DAYS_MAX, FORM_KEY, Form, OPTIONS_MAX, OPTIONS_MIN, REPLY_MAX};
-use super::store::{self, CatchUp, CountRow, PeopleFilter, Person, Span, Window};
+use super::store::{self, CatchUp, CountRow, PeopleFilter, Person, Sending, Span, Window};
 use super::{AGAIN_DAYS, english_on};
 use crate::catalog::broadcast::BUTTON_TEXT_MAX;
 use crate::catalog::db_now;
@@ -77,12 +77,58 @@ struct Limits {
 }
 
 #[derive(Serialize)]
+struct EarlierRun {
+    #[serde(flatten)]
+    run: CatchUp,
+    #[serde(flatten)]
+    sending: Sending,
+    wait: Option<String>,
+}
+
+#[derive(Serialize)]
 struct StateView {
     form: Form,
     english: bool,
     broadcasts: bool,
-    earlier: Option<CatchUp>,
+    earlier: Option<EarlierRun>,
     limits: Limits,
+}
+
+async fn wait_reason(
+    ctx: &ModuleContext,
+    db: &mut impl Db,
+    sending: &Sending,
+) -> Result<Option<String>, WebError> {
+    if sending.waiting == 0 {
+        return Ok(None);
+    }
+    if ctx.core.core_settings().maintenance.enabled {
+        return Ok(Some(
+            "Идут технические работы: вопрос уйдёт, когда они закончатся".into(),
+        ));
+    }
+    let obstacle = store::obstacle(db).await?.unwrap_or_default();
+    let retry = sending
+        .error
+        .as_ref()
+        .map(|error| format!("{error}, пробуем ещё раз"));
+    Ok(obstacle.notice.or(retry).or_else(|| {
+        obstacle
+            .behind
+            .then(|| "Сначала уйдёт рассылка, которая отправляется сейчас".into())
+    }))
+}
+
+async fn earlier_run(
+    ctx: &ModuleContext,
+    db: &mut impl Db,
+) -> Result<Option<EarlierRun>, WebError> {
+    let Some(run) = store::catch_up(db).await? else {
+        return Ok(None);
+    };
+    let sending = store::sending(db).await?;
+    let wait = wait_reason(ctx, db, &sending).await?;
+    Ok(Some(EarlierRun { run, sending, wait }))
 }
 
 async fn view(ctx: &ModuleContext) -> Result<StateView, WebError> {
@@ -91,7 +137,7 @@ async fn view(ctx: &ModuleContext) -> Result<StateView, WebError> {
         form: form::load(&mut conn).await?,
         english: english_on(&mut conn).await?,
         broadcasts: ctx.core.module_enabled(ModuleId::Broadcast),
-        earlier: store::catch_up(&mut conn).await?,
+        earlier: earlier_run(ctx, &mut conn).await?,
         limits: Limits {
             days: DAYS_MAX,
             options_min: OPTIONS_MIN,
@@ -417,18 +463,23 @@ async fn start(
         ))
         .await?;
     tx.commit().await?;
+    if let Err(err) = super::earlier(&ctx).await {
+        tracing::warn!(error = %err, "почему уходят: вопросы ушедшим раньше поставит фоновая задача");
+    }
     Ok(Json(view(&ctx).await?))
 }
 
 async fn stop(State(ctx): State<ModuleContext>, admin: Admin) -> Result<Json<StateView>, WebError> {
     writes(&admin)?;
     let mut tx = ctx.store.begin().await?;
-    if store::stop_catch_up(&mut tx).await? {
+    let stopped = store::stop_catch_up(&mut tx).await?;
+    let canceled = store::cancel_waiting(&mut tx).await?;
+    if stopped || canceled > 0 {
         tx.audit()
             .record(&audit(
                 &admin,
                 "leaving.earlier_stopped",
-                serde_json::json!({}),
+                serde_json::json!({ "canceled": canceled }),
             ))
             .await?;
     }

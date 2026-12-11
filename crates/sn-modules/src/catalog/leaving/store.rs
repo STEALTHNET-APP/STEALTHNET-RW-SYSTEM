@@ -427,12 +427,19 @@ pub struct CatchUp {
     pub finished_at: Option<DateTime<Utc>>,
 }
 
+const CATCH_UP: &str = "SELECT state, after, last_client_id, total, queued, started_at, finished_at \
+     FROM leaving_catch_up";
+
 pub async fn catch_up(db: &mut impl Db) -> StoreResult<Option<CatchUp>> {
-    Ok(sqlx::query_as(
-        "SELECT state, after, last_client_id, total, queued, started_at, finished_at FROM leaving_catch_up",
+    Ok(sqlx::query_as(CATCH_UP).fetch_optional(db.conn()).await?)
+}
+
+pub async fn running(db: &mut impl Db) -> StoreResult<Option<CatchUp>> {
+    Ok(
+        sqlx::query_as(&format!("{CATCH_UP} WHERE state = 'running' FOR UPDATE"))
+            .fetch_optional(db.conn())
+            .await?,
     )
-    .fetch_optional(db.conn())
-    .await?)
 }
 
 pub async fn start_catch_up(
@@ -481,4 +488,79 @@ pub async fn stop_catch_up(db: &mut impl Db) -> StoreResult<bool> {
     .await?
     .rows_affected()
         > 0)
+}
+
+const EARLIER: &str = "leaving_catch_up c JOIN leaving_asks a ON a.queued_at >= c.started_at \
+     JOIN leaving_batches l ON l.broadcast_id = a.broadcast_id AND a.ended_at <= l.since \
+     JOIN broadcast_recipients r ON r.broadcast_id = a.broadcast_id AND r.channel = 'bot' \
+         AND r.client_id = a.client_id";
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, sqlx::FromRow, serde::Serialize)]
+pub struct Sending {
+    pub sent: i64,
+    pub blocked: i64,
+    pub failed: i64,
+    pub waiting: i64,
+    pub error: Option<String>,
+    pub last_at: Option<DateTime<Utc>>,
+}
+
+pub async fn sending(db: &mut impl Db) -> StoreResult<Sending> {
+    Ok(sqlx::query_as(&format!(
+        "SELECT count(*) FILTER (WHERE r.state = 'sent') AS sent, \
+             count(*) FILTER (WHERE r.state = 'blocked') AS blocked, \
+             count(*) FILTER (WHERE r.state IN ('failed', 'skipped')) AS failed, \
+             count(*) FILTER (WHERE r.state IN ('pending', 'sending') AND {OPEN}) AS waiting, \
+             (array_agg(r.error ORDER BY r.claimed_at DESC) FILTER (WHERE r.error IS NOT NULL \
+                 AND r.state NOT IN ('sent', 'blocked')))[1] AS error, \
+             max(r.done_at) AS last_at \
+         FROM {EARLIER}"
+    ))
+    .fetch_one(db.conn())
+    .await?)
+}
+
+pub async fn cancel_waiting(db: &mut impl Db) -> StoreResult<u64> {
+    let canceled = sqlx::query(&format!(
+        "WITH gone AS (DELETE FROM broadcast_recipients q USING ( \
+                 SELECT r.broadcast_id, r.client_id FROM {EARLIER} WHERE r.state = 'pending') w \
+             WHERE q.broadcast_id = w.broadcast_id AND q.client_id = w.client_id AND q.channel = 'bot' \
+               AND q.state = 'pending' RETURNING q.broadcast_id, q.client_id) \
+         DELETE FROM leaving_asks a USING gone g \
+         WHERE a.broadcast_id = g.broadcast_id AND a.client_id = g.client_id"
+    ))
+    .execute(db.conn())
+    .await?
+    .rows_affected();
+    if canceled > 0 {
+        sqlx::query(
+            "UPDATE leaving_catch_up SET state = 'stopped', finished_at = now(), \
+             queued = GREATEST(queued - $1, 0)",
+        )
+        .bind(i64::try_from(canceled).unwrap_or(i64::MAX))
+        .execute(db.conn())
+        .await?;
+    }
+    Ok(canceled)
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, sqlx::FromRow)]
+pub struct Obstacle {
+    pub notice: Option<String>,
+    pub behind: bool,
+}
+
+pub async fn obstacle(db: &mut impl Db) -> StoreResult<Option<Obstacle>> {
+    Ok(sqlx::query_as(&format!(
+        "SELECT b.notice, EXISTS (SELECT 1 FROM broadcasts e WHERE e.status = 'sending' \
+             AND NOT EXISTS (SELECT 1 FROM leaving_batches x WHERE x.broadcast_id = e.id) \
+             AND EXISTS (SELECT 1 FROM broadcast_recipients r WHERE r.broadcast_id = e.id \
+                 AND r.channel = 'bot' AND r.state IN ('pending', 'sending'))) \
+             AND NOT EXISTS (SELECT 1 FROM broadcast_recipients o WHERE o.broadcast_id = b.id \
+                 AND o.channel = 'bot' AND o.claimed_at > now() - interval '10 seconds') AS behind \
+         FROM broadcasts b JOIN leaving_batches l ON l.broadcast_id = b.id \
+         WHERE b.status = 'sending' AND {OPEN} ORDER BY b.started_at, b.id LIMIT 1"
+    ))
+    .fetch_optional(db.conn())
+    .await?)
 }

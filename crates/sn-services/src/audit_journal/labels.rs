@@ -2408,6 +2408,7 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
         "Закончилась за последние, дней",
     ),
     ("leaving.earlier_started", "total", "Клиентов"),
+    ("leaving.earlier_stopped", "canceled", "Отменено вопросов"),
     ("blocks.address_added", "block", "Номер блокировки"),
     ("blocks.address_added", "hours", "На сколько часов"),
     ("blocks.address_added", "nodes", "Выбрано нод"),

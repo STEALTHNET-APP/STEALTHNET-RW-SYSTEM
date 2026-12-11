@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { formProblem, monthText, moved, newKey, percent, sliceRows, totalOf, writeLink } from './model.ts';
+import { formProblem, monthText, moved, newKey, percent, progress, sliceRows, totalOf, writeLink } from './model.ts';
 
 const limits = { days: 30, options_min: 2, options_max: 6, title: 64, reply: 1000, again_days: 60, earlier_days: [30] };
 const text = (ru) => ({ ru, en: '' });
@@ -55,4 +55,14 @@ test('разбивка причины по тарифам и месяцам', ()
 
 test('ссылка на рассылку по ответу', () => {
   assert.equal(writeLink('price', 'Дорого & долго'), `/admin/m/broadcast/new?leaving=price&reason=${new URLSearchParams({ x: 'Дорого & долго' }).toString().slice(2)}`);
+});
+
+test('счётчик отправки показывает дошедшие вопросы, пока не уйдут все', () => {
+  const run = { state: 'running', total: 6, queued: 0, sent: 0, blocked: 0, failed: 0, waiting: 0 };
+  assert.equal(progress(null), null);
+  assert.deepEqual(progress(run), { passed: 0, total: 6 });
+  assert.deepEqual(progress({ ...run, state: 'done', queued: 6, sent: 2, blocked: 1, failed: 1, waiting: 2 }), { passed: 4, total: 6 });
+  assert.deepEqual(progress({ ...run, total: 600, queued: 500, sent: 120, waiting: 380 }), { passed: 120, total: 600 });
+  assert.equal(progress({ ...run, state: 'done', queued: 5, sent: 4, failed: 1 }), null);
+  assert.equal(progress({ ...run, state: 'stopped', sent: 1 }), null);
 });

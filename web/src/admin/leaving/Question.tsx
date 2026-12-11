@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../../lib/api';
-import { count, dateTime, groupDigits, plural } from '../../lib/format';
+import { count, groupDigits, plural } from '../../lib/format';
 import { Icon } from '../../lib/icons';
+import { at, clients } from '../broadcast/model';
 import { Preview } from '../broadcast/Preview';
 import { visibleLength } from '../pages/telegram';
 import { useSession } from '../session';
-import { BASE, THEN, formProblem, moved, newKey, type AnswerOption, type Form, type Lang, type State, type Texts, type Then } from './model';
+import { BASE, THEN, formProblem, moved, newKey, progress, type AnswerOption, type EarlierRun, type Form, type Lang, type State, type Texts, type Then } from './model';
 import '../broadcast/broadcast.css';
 
 type Props = { state: State; onState: (state: State) => void };
@@ -223,6 +224,18 @@ export function Question({ state, onState }: Props) {
   );
 }
 
+function sentText(run: EarlierRun): string {
+  const people = (n: number) => count(n, 'клиента', 'клиентов', 'клиентов');
+  const sent = run.sent > 0 ? `Вопрос отправлен ${clients(run.sent)}` : 'Вопрос никому не отправлен';
+  return [
+    run.state === 'stopped' ? `Отправка остановлена ${at(run.finished_at)}. ${sent}.` : `${sent}, ${at(run.last_at ?? run.finished_at)}.`,
+    run.blocked > 0 ? `У ${people(run.blocked)} бот остановлен.` : '',
+    run.failed > 0 ? `Не дошёл до ${people(run.failed)}${run.error ? `: ${run.error.replace(/^[А-ЯЁ](?=[а-яё])/, (c) => c.toLowerCase())}` : ''}.` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
 function Before({ state, onState }: Props) {
   const { limits, earlier } = state;
   const [days, setDays] = useState(limits.earlier_days[0] ?? 30);
@@ -231,7 +244,8 @@ function Before({ state, onState }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [again, setAgain] = useState(0);
-  const running = earlier?.state === 'running';
+  const going = progress(earlier);
+  const running = going !== null;
 
   useEffect(() => {
     if (running) {
@@ -256,7 +270,7 @@ function Before({ state, onState }: Props) {
       api<State>(`${BASE}/state`)
         .then(onState)
         .catch(() => undefined);
-    }, 30_000);
+    }, 3_000);
     return () => window.clearInterval(timer);
   }, [running, onState]);
 
@@ -285,12 +299,12 @@ function Before({ state, onState }: Props) {
         </span>
       </div>
       <div className="row lv-before-row">
-        {running && earlier ? (
+        {going ? (
           <>
             <p>
               Отправляем вопрос:{' '}
               <b className="num">
-                {groupDigits(Math.min(earlier.queued, earlier.total))} из {groupDigits(earlier.total)}
+                {groupDigits(going.passed)} из {groupDigits(going.total)}
               </b>
             </p>
             <button type="button" className="b40" onClick={() => void act(() => api<State>(`${BASE}/earlier/stop`, { method: 'POST' }))} disabled={busy}>
@@ -332,12 +346,12 @@ function Before({ state, onState }: Props) {
           {error}
         </p>
       ) : null}
-      {earlier && !running ? (
-        <p className="cap lv-before-msg">
-          {earlier.state === 'done' ? 'В прошлый раз спросили' : 'В прошлый раз остановили, успели спросить'} {count(earlier.queued, 'клиента', 'клиентов', 'клиентов')}
-          {earlier.finished_at ? `, ${dateTime(earlier.finished_at).toLowerCase()}` : ''}.
+      {earlier?.wait ? (
+        <p className="cap lv-before-msg" role="status">
+          {earlier.wait}
         </p>
       ) : null}
+      {earlier && !going ? <p className="cap lv-before-msg">{sentText(earlier)}</p> : null}
     </section>
   );
 }

@@ -15,6 +15,7 @@ use axum::Router;
 use chrono::{DateTime, Utc};
 use sn_domain::client::{Languages, Locale};
 use sn_domain::ids::{ClientId, SubscriptionId};
+use sn_domain::jobs::JobPayload;
 use sn_domain::module::ModuleId;
 use sn_domain::settings::keys;
 use sn_store::{Db, StoreResult};
@@ -25,11 +26,13 @@ use store::{BatchKey, Left, Window};
 pub const PRESS: &str = "lv";
 pub const SKIP: &str = "lvs";
 pub const TASK: &str = "ask";
+pub const EARLIER_TASK: &str = "earlier";
 pub const AGAIN_DAYS: i64 = 60;
 pub const WORDS_MAX: usize = 1000;
 const LATE_HOURS: i64 = 72;
 const EVERY_SECS: u64 = 300;
 const PORTION: i64 = 500;
+const PORTION_PAUSE_SECS: i64 = 20;
 
 pub async fn english_on(db: &mut impl Db) -> StoreResult<bool> {
     Ok(db
@@ -44,6 +47,15 @@ pub async fn english_on(db: &mut impl Db) -> StoreResult<bool> {
 pub struct Report {
     pub asked: usize,
     pub earlier: usize,
+    pub more: bool,
+}
+
+fn earlier_job() -> JobPayload {
+    JobPayload::ModuleTask {
+        module: ModuleId::Leaving,
+        task: EARLIER_TASK.to_string(),
+        payload: serde_json::Value::Null,
+    }
 }
 
 struct Round<'a> {
@@ -96,9 +108,7 @@ pub async fn run(ctx: &ModuleContext) -> Result<Report, ModuleError> {
         return Ok(report);
     };
     store::drop_stale(&mut tx, since).await?;
-    let catch_up = store::catch_up(&mut tx)
-        .await?
-        .filter(|run| run.state == "running");
+    let catch_up = store::running(&mut tx).await?;
     if catch_up.as_ref().is_some_and(|run| run.started_at < since) {
         store::stop_catch_up(&mut tx).await?;
     }
@@ -126,8 +136,19 @@ pub async fn run(ctx: &ModuleContext) -> Result<Report, ModuleError> {
             .then(|| people.last().map(|p| p.client_id))
             .flatten();
         store::advance_catch_up(&mut tx, last, report.earlier as i64).await?;
+        report.more = last.is_some();
     }
     tx.commit().await?;
+    Ok(report)
+}
+
+pub async fn earlier(ctx: &ModuleContext) -> Result<Report, ModuleError> {
+    let report = run(ctx).await?;
+    if report.more {
+        let mut conn = ctx.store.conn().await?;
+        let at = db_now(&mut conn).await? + chrono::Duration::seconds(PORTION_PAUSE_SECS);
+        conn.jobs().enqueue(&earlier_job(), Some(at)).await?;
+    }
     Ok(report)
 }
 
@@ -229,10 +250,13 @@ impl Module for LeavingModule {
     }
 
     async fn run_task(&self, ctx: &ModuleContext, task: &str) -> Result<(), ModuleError> {
-        if task != TASK {
-            return Err(ModuleError::Invalid(format!("у модуля нет задачи {task}")));
-        }
-        let report = run(ctx).await?;
+        let report = match task {
+            TASK => run(ctx).await?,
+            EARLIER_TASK => earlier(ctx).await?,
+            _ => {
+                return Err(ModuleError::Invalid(format!("у модуля нет задачи {task}")));
+            }
+        };
         if report.asked + report.earlier > 0 {
             tracing::info!(
                 asked = report.asked,

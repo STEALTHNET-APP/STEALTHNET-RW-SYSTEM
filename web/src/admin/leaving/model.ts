@@ -13,6 +13,13 @@ export type EarlierRun = {
   state: 'running' | 'done' | 'stopped';
   total: number;
   queued: number;
+  sent: number;
+  blocked: number;
+  failed: number;
+  waiting: number;
+  error: string | null;
+  wait: string | null;
+  last_at: string | null;
   started_at: string;
   finished_at: string | null;
 };
@@ -123,6 +130,15 @@ export function formProblem(form: Form, limits: Limits): string | null {
     return 'Напишите слова благодарности';
   }
   return null;
+}
+
+export function progress(run: EarlierRun | null): { passed: number; total: number } | null {
+  if (!run || (run.state !== 'running' && run.waiting === 0)) {
+    return null;
+  }
+  const passed = run.sent + run.blocked + run.failed;
+  const known = passed + run.waiting;
+  return { passed, total: run.state === 'running' ? Math.max(run.total, known) : known };
 }
 
 export function writeLink(answer: string, title: string): string {
