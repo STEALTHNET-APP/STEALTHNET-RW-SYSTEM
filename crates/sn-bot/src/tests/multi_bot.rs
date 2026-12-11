@@ -521,6 +521,70 @@ async fn рассылка_уходит_во_все_боты_клиента_и_у
 }
 
 #[tokio::test]
+async fn обрыв_связи_не_теряет_клиентов_с_двумя_ботами_и_не_шлёт_дважды() {
+    let Some((db, services, server, _admin)) = multi_setup().await else {
+        return;
+    };
+    let extra = extra_of(&services);
+    for id in [951, 952] {
+        enter(&services, id).await;
+        enter(&extra, id).await;
+    }
+    let down = || ResponseTemplate::new(502).set_body_string("Bad Gateway");
+    Mock::given(method("POST"))
+        .and(path_regex(r"/sendMessage$"))
+        .and(body_partial_json(serde_json::json!({ "chat_id": 951 })))
+        .respond_with(down())
+        .up_to_n_times(2)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/bot{EXTRA}/sendMessage")))
+        .and(body_partial_json(serde_json::json!({ "chat_id": 952 })))
+        .respond_with(down())
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let done = send_all(&services, &server, &draft("Новые серверы уже работают")).await;
+    assert_eq!(
+        (
+            done.progress.sent,
+            done.progress.blocked,
+            done.progress.failed
+        ),
+        (2, 0, 0)
+    );
+    assert_eq!(
+        ledger_of(&db, done.id, 951).await,
+        vec![(PRIMARY_ID, "sent".into()), (EXTRA_ID, "sent".into())]
+    );
+    assert_eq!(
+        ledger_of(&db, done.id, 952).await,
+        vec![(PRIMARY_ID, "sent".into()), (EXTRA_ID, "unknown".into())]
+    );
+    let mut sent: Vec<(i64, bool)> = calls(&server, "sendMessage")
+        .await
+        .iter()
+        .map(|r| (chat_of(r), through_extra(r)))
+        .collect();
+    sent.sort_unstable();
+    assert_eq!(
+        sent,
+        [
+            (951, false),
+            (951, false),
+            (951, true),
+            (951, true),
+            (952, false),
+            (952, true),
+        ]
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn остановка_и_перезапуск_рассылки_закрывают_учёт_по_ботам() {
     let Some((db, services, _server, _admin)) = multi_setup().await else {
         return;

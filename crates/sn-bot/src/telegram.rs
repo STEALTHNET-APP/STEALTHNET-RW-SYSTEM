@@ -17,7 +17,7 @@ pub const MESSAGE_MAX: usize = 4_096;
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TelegramError {
     #[error("Telegram недоступен: {0}")]
-    Transport(String),
+    Transport(LostLink),
     #[error("Telegram отказал ({code}): {description}")]
     Api {
         code: i64,
@@ -34,7 +34,41 @@ pub enum TelegramError {
 #[error("группа стала супергруппой {0}")]
 pub struct Migrated(pub i64);
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LostLink {
+    reason: String,
+    unsent: bool,
+}
+
+impl std::fmt::Display for LostLink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.reason)
+    }
+}
+
+impl From<String> for LostLink {
+    fn from(reason: String) -> Self {
+        LostLink {
+            reason,
+            unsent: false,
+        }
+    }
+}
+
+impl From<reqwest::Error> for TelegramError {
+    fn from(err: reqwest::Error) -> Self {
+        TelegramError::Transport(LostLink {
+            unsent: err.is_connect(),
+            reason: err.without_url().to_string(),
+        })
+    }
+}
+
 impl TelegramError {
+    pub fn is_unsent(&self) -> bool {
+        matches!(self, TelegramError::Transport(link) if link.unsent)
+    }
+
     pub fn migrated_to(&self) -> Option<i64> {
         match self {
             TelegramError::Api {
@@ -762,8 +796,7 @@ impl TelegramApi {
             .http
             .get(format!("{}/{path}", self.files))
             .send()
-            .await
-            .map_err(|e| TelegramError::Transport(e.without_url().to_string()))?;
+            .await?;
         let status = response.status();
         if !status.is_success() {
             return Err(TelegramError::Api {
@@ -780,11 +813,7 @@ impl TelegramApi {
             return Ok(Fetched::TooBig);
         }
         let mut body = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|e| TelegramError::Transport(e.without_url().to_string()))?
-        {
+        while let Some(chunk) = response.chunk().await? {
             if body.len() + chunk.len() > max_bytes {
                 return Ok(Fetched::TooBig);
             }
@@ -802,8 +831,7 @@ impl TelegramApi {
     ) -> Result<Message, TelegramError> {
         let part = reqwest::multipart::Part::bytes(upload.bytes.to_vec())
             .file_name(upload.name.to_string())
-            .mime_str(upload.mime)
-            .map_err(|e| TelegramError::Transport(e.without_url().to_string()))?;
+            .mime_str(upload.mime)?;
         let field = if upload.photo { "photo" } else { "document" };
         let mut form = reqwest::multipart::Form::new()
             .text("chat_id", chat_id.to_string())
@@ -874,8 +902,7 @@ impl TelegramApi {
             .timeout(timeout)
             .json(body)
             .send()
-            .await
-            .map_err(|e| TelegramError::Transport(e.without_url().to_string()))?;
+            .await?;
         self.compare_clock(&response);
         Self::parse(response).await
     }
@@ -907,8 +934,7 @@ impl TelegramApi {
             .timeout(timeout)
             .multipart(form)
             .send()
-            .await
-            .map_err(|e| TelegramError::Transport(e.without_url().to_string()))?;
+            .await?;
         self.compare_clock(&response);
         let result = Self::parse(response).await;
         if let (Some(pacer), Err(err)) = (pacer, &result)
@@ -936,7 +962,7 @@ impl TelegramApi {
         reqwest::multipart::Part::bytes(bytes.to_vec())
             .file_name(name)
             .mime_str(content_type)
-            .map_err(|e| TelegramError::Transport(e.without_url().to_string()))
+            .map_err(TelegramError::from)
     }
 
     pub async fn send_photo(
@@ -1009,8 +1035,7 @@ impl TelegramApi {
             } => {
                 let part = reqwest::multipart::Part::bytes(bytes.to_vec())
                     .file_name("video.mp4")
-                    .mime_str(content_type)
-                    .map_err(|e| TelegramError::Transport(e.without_url().to_string()))?;
+                    .mime_str(content_type)?;
                 let mut form = reqwest::multipart::Form::new()
                     .text("chat_id", chat_id.to_string())
                     .text("caption", caption.to_string())

@@ -686,9 +686,9 @@ async fn устаревший_код_картинки_и_ошибки_разби
     );
     assert_eq!(
         text(7).await,
-        Delivery::Failed {
+        Delivery::Offline {
             error: "Telegram не ответил: ошибка 502".into(),
-            retry: true,
+            unsent: false,
         }
     );
     db.cleanup().await;
@@ -716,5 +716,119 @@ async fn кнопка_раздела_из_рассылки_открывает_э
         requests(&server, "editMessageText").await.len(),
         before_edits + 1
     );
+    db.cleanup().await;
+}
+
+fn news() -> Outgoing<'static> {
+    Outgoing {
+        html: "Новости",
+        media: None,
+        media_id: None,
+        buttons: &[],
+    }
+}
+
+async fn replies(server: &MockServer, name: &str, answer: ResponseTemplate, times: u64) {
+    Mock::given(method("POST"))
+        .and(path_regex(format!("/{name}$")))
+        .respond_with(answer)
+        .up_to_n_times(times)
+        .with_priority(1)
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn обрыв_связи_отличается_от_отказа_телеграма() {
+    let Some((db, services, server, _ctx)) = setup().await else {
+        return;
+    };
+    let cut = TelegramSender::new(services.clone(), "http://127.0.0.1:9");
+    assert_eq!(
+        cut.send(801, &news()).await,
+        Delivery::Offline {
+            error: "Нет связи с Telegram".into(),
+            unsent: true,
+        }
+    );
+    assert!(!cut.online().await);
+
+    let sender = TelegramSender::new(services.clone(), &server.uri());
+    assert!(sender.online().await);
+    assert!(sender.send(801, &news()).await.is_sent());
+    replies(
+        &server,
+        "sendMessage",
+        ResponseTemplate::new(502).set_body_string("Bad Gateway"),
+        1,
+    )
+    .await;
+    assert_eq!(
+        sender.send(801, &news()).await,
+        Delivery::Offline {
+            error: "Telegram не ответил: ошибка 502".into(),
+            unsent: false,
+        }
+    );
+    replies(
+        &server,
+        "getMe",
+        ResponseTemplate::new(502).set_body_string("Bad Gateway"),
+        1,
+    )
+    .await;
+    assert!(!sender.online().await, "Telegram лежит");
+    replies(&server, "getMe", fail(401, "Unauthorized", None), 1).await;
+    assert!(sender.online().await, "отказ — тоже ответ");
+    replies(
+        &server,
+        "getMe",
+        fail(429, "Too Many Requests: retry after 3", Some(3)),
+        1,
+    )
+    .await;
+    assert!(sender.online().await, "просьба подождать — тоже ответ");
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn рассылка_переживает_сбой_телеграма() {
+    let Some((db, services, server, _ctx)) = setup().await else {
+        return;
+    };
+    for id in [841, 842, 843] {
+        person(&services, id).await;
+    }
+    replies(
+        &server,
+        "sendMessage",
+        ResponseTemplate::new(502).set_body_string("Bad Gateway"),
+        2,
+    )
+    .await;
+    replies(
+        &server,
+        "getMe",
+        ResponseTemplate::new(502).set_body_string("Bad Gateway"),
+        2,
+    )
+    .await;
+    let done = send_all(
+        &services,
+        &server,
+        &Draft {
+            channel: Channel::Bot,
+            subject: None,
+            text: "Новые серверы".into(),
+            image_id: None,
+            buttons: Vec::new(),
+            audience: Audience::All,
+        },
+    )
+    .await;
+    assert_eq!((done.progress.sent, done.progress.failed), (3, 0));
+    assert_eq!(done.notice, None);
+    assert_eq!(requests(&server, "sendMessage").await.len(), 5);
+    assert!(requests(&server, "getMe").await.len() >= 3);
     db.cleanup().await;
 }

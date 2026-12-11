@@ -252,19 +252,19 @@ pub async fn send_reply(
             .store()
             .conn()
             .await
-            .map_err(|e| TelegramError::Transport(e.to_string()))?;
+            .map_err(|e| TelegramError::Transport(e.to_string().into()))?;
         for id in files {
             let stored = conn
                 .ticket_files()
                 .content(*id)
                 .await
-                .map_err(|e| TelegramError::Transport(e.to_string()))?;
+                .map_err(|e| TelegramError::Transport(e.to_string().into()))?;
             let Some(stored) = stored else { continue };
             let sent = conn
                 .ticket_files()
                 .sent_to_telegram(*id)
                 .await
-                .map_err(|e| TelegramError::Transport(e.to_string()))?;
+                .map_err(|e| TelegramError::Transport(e.to_string().into()))?;
             if let (Some(bytes), false) = (stored.bytes, sent) {
                 outgoing.push(Outgoing {
                     id: *id,

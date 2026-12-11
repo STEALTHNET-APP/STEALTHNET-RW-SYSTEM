@@ -1272,6 +1272,10 @@ async fn test_bot(
             "broadcast.telegram",
             "Telegram не принял сообщение: файл вложения не принят",
         )),
+        Delivery::Offline { error, .. } => Err(rejected(
+            "broadcast.telegram",
+            format!("Сообщение не отправлено. {error}"),
+        )),
         Delivery::Failed { error, .. } => Err(rejected(
             "broadcast.telegram",
             format!("Telegram не принял сообщение: {error}"),

@@ -172,6 +172,46 @@ impl TelegramSender {
         }
     }
 
+    async fn settle_unsure(
+        &self,
+        to: Recipient,
+        unsure: Vec<(i64, String)>,
+    ) -> Result<Option<String>, sn_services::ServiceError> {
+        if unsure.is_empty() {
+            return Ok(None);
+        }
+        let client = ClientId(to.client_id);
+        let mut conn = self.services.store().conn().await?;
+        let reached = conn
+            .multi_bots()
+            .delivery(to.broadcast_id, client)
+            .await?
+            .iter()
+            .any(|(_, state)| *state == DeliveryState::Sent);
+        for (bot, error) in &unsure {
+            if reached {
+                conn.multi_bots()
+                    .finish_delivery(
+                        to.broadcast_id,
+                        client,
+                        *bot,
+                        DeliveryState::Unknown,
+                        Some(error),
+                    )
+                    .await?;
+            } else {
+                conn.multi_bots()
+                    .release_delivery(to.broadcast_id, client, *bot)
+                    .await?;
+            }
+        }
+        Ok(unsure
+            .into_iter()
+            .next()
+            .map(|(_, error)| error)
+            .filter(|_| !reached))
+    }
+
     async fn fan_out(
         &self,
         to: Recipient,
@@ -201,6 +241,8 @@ impl TelegramSender {
         };
         let mut wait: Option<Duration> = None;
         let mut stale = false;
+        let mut lost: Option<String> = None;
+        let mut unsure: Vec<(i64, String)> = Vec::new();
         let mut first_file: Option<String> = None;
         let mut errors: Vec<String> = Vec::new();
         for (bot, _) in planned
@@ -245,6 +287,20 @@ impl TelegramSender {
                     stale = true;
                     (DeliveryState::Pending, None)
                 }
+                Delivery::Offline {
+                    error,
+                    unsent: true,
+                } => {
+                    lost = Some(error);
+                    (DeliveryState::Pending, None)
+                }
+                Delivery::Offline {
+                    error,
+                    unsent: false,
+                } => {
+                    unsure.push((*bot, error));
+                    continue;
+                }
                 Delivery::Failed { error, retry: true } => (DeliveryState::Unknown, Some(error)),
                 Delivery::Failed {
                     error,
@@ -267,6 +323,19 @@ impl TelegramSender {
                     .finish_delivery(to.broadcast_id, client, *bot, state, error.as_deref())
                     .await?;
             }
+        }
+        let unsure = self.settle_unsure(to, unsure).await?;
+        if let Some(error) = unsure {
+            return Ok(Delivery::Offline {
+                error,
+                unsent: false,
+            });
+        }
+        if let Some(error) = lost {
+            return Ok(Delivery::Offline {
+                error,
+                unsent: true,
+            });
         }
         if let Some(pause) = wait {
             return Ok(Delivery::Wait(pause));
@@ -494,9 +563,9 @@ fn classify(err: &TelegramError, cached: bool) -> Delivery {
         TelegramError::Api {
             code: 401 | 404, ..
         } => Delivery::NoBot("Telegram не принял токен бота".into()),
-        _ if err.is_retryable() => Delivery::Failed {
+        _ if err.is_retryable() => Delivery::Offline {
             error: readable(err),
-            retry: true,
+            unsent: err.is_unsent(),
         },
         _ => Delivery::Failed {
             error: readable(err),
@@ -516,6 +585,23 @@ impl BotSender for TelegramSender {
 
     fn available(&self) -> bool {
         self.bot_id().is_some() || self.services.multi_bot_active()
+    }
+
+    async fn online(&self) -> bool {
+        let token = self.services.primary_bot_token().or_else(|| {
+            self.services
+                .extra_bots()
+                .first()
+                .map(|bot| bot.token.clone())
+        });
+        let Some(token) = token else {
+            return true;
+        };
+        locked(&self.cache).clear();
+        match self.api(&token).get_me().await {
+            Ok(_) => true,
+            Err(err) => err.retry_after().is_some() || !err.is_retryable(),
+        }
     }
 
     async fn send(&self, chat_id: i64, message: &Outgoing<'_>) -> Delivery {

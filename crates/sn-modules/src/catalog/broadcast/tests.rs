@@ -14,7 +14,7 @@ use sn_domain::video::sample;
 use sn_store::Store;
 use sn_store::testing::{TestDb, test_store};
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -36,6 +36,8 @@ pub(super) struct FakeSender {
     delay: Duration,
     log: Mutex<Vec<Sent>>,
     script: Mutex<HashMap<i64, VecDeque<Delivery>>>,
+    cut: AtomicBool,
+    refused: AtomicUsize,
 }
 
 impl FakeSender {
@@ -50,7 +52,13 @@ impl FakeSender {
             delay,
             log: Mutex::new(Vec::new()),
             script: Mutex::new(HashMap::new()),
+            cut: AtomicBool::new(false),
+            refused: AtomicUsize::new(0),
         })
+    }
+
+    pub(super) fn cut(&self, cut: bool) {
+        self.cut.store(cut, Ordering::SeqCst);
     }
 
     pub(super) fn answer(&self, chat: i64, deliveries: Vec<Delivery>) {
@@ -83,6 +91,10 @@ impl BotSender for FakeSender {
         *self.bot.lock().unwrap()
     }
 
+    async fn online(&self) -> bool {
+        !self.cut.load(Ordering::SeqCst)
+    }
+
     async fn send(&self, chat_id: i64, message: &Outgoing<'_>) -> Delivery {
         let at = Instant::now();
         if let Some(next) = self.next_bot.lock().unwrap().take() {
@@ -90,6 +102,13 @@ impl BotSender for FakeSender {
         }
         if !self.delay.is_zero() {
             tokio::time::sleep(self.delay).await;
+        }
+        if self.cut.load(Ordering::SeqCst) {
+            self.refused.fetch_add(1, Ordering::SeqCst);
+            return Delivery::Offline {
+                error: "Нет связи с Telegram".into(),
+                unsent: true,
+            };
         }
         self.log.lock().unwrap().push(Sent {
             chat: chat_id,
@@ -1174,6 +1193,149 @@ async fn сбой_сети_повторяется_а_потом_считаетс
     assert_eq!((done.progress.sent, done.progress.failed), (1, 1));
     assert_eq!(done.problems[0].error, "Telegram недоступен: timeout");
     assert_eq!(sender.sent().len(), 5);
+    db.cleanup().await;
+}
+
+async fn wait_for(store: &Store, id: i64, ready: impl Fn(&Broadcast) -> bool) -> Broadcast {
+    let started = Instant::now();
+    loop {
+        let mut conn = store.conn().await.unwrap();
+        let view = store::view(&mut conn, id).await.unwrap();
+        drop(conn);
+        if ready(&view) {
+            return view;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "рассылка {id} не дошла до нужного состояния: {view:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+async fn tries(store: &Store, id: i64) -> Vec<i32> {
+    let mut conn = store.conn().await.unwrap();
+    sqlx::query_scalar(
+        "SELECT attempts FROM broadcast_recipients WHERE broadcast_id = $1 ORDER BY client_id",
+    )
+    .bind(id)
+    .fetch_all(conn.conn())
+    .await
+    .unwrap()
+}
+
+const CUT_NOTICE: &str = "Нет связи с Telegram. Отправка продолжится сама, когда связь вернётся";
+
+#[tokio::test]
+async fn без_связи_рассылка_ждёт_и_потом_доходит_до_всех() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let store = &db.store;
+    let sender = FakeSender::slow(Duration::from_millis(100));
+    let ctx = context(store, Some(sender.clone()));
+    clients(store, 3601, 40).await;
+    sender.cut(true);
+    let created = create(&ctx, &draft("Новости", Audience::All), None)
+        .await
+        .unwrap();
+    start(&ctx, created.id, None, None).await.unwrap();
+    let engine = spawn_engine(&ctx, &sender, fast());
+    let waiting = wait_for(store, created.id, |b| b.notice.is_some()).await;
+    assert_eq!(waiting.notice.as_deref(), Some(CUT_NOTICE));
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let waiting = wait_for(store, created.id, |_| true).await;
+    assert_eq!(waiting.status, Status::Sending);
+    assert_eq!(
+        (
+            waiting.progress.pending,
+            waiting.progress.sent,
+            waiting.progress.failed
+        ),
+        (40, 0, 0)
+    );
+    let refused = sender.refused.load(Ordering::SeqCst);
+    assert!(
+        (1..=fast().in_flight).contains(&refused),
+        "пока связи нет, ушло попыток: {refused}"
+    );
+
+    sender.cut(false);
+    wait_for(store, created.id, |b| {
+        b.progress.sent >= 8 && b.notice.is_none()
+    })
+    .await;
+    sender.cut(true);
+    let again = wait_for(store, created.id, |b| b.notice.is_some()).await;
+    assert_eq!(again.notice.as_deref(), Some(CUT_NOTICE));
+    assert!(again.progress.pending > 0 && again.progress.failed == 0);
+    sender.cut(false);
+    let done = wait_status(store, created.id, Status::Done).await;
+    engine.stop().await;
+    assert_eq!((done.progress.sent, done.progress.failed), (40, 0));
+    assert_eq!(done.notice, None);
+    assert_eq!(sender.chats(), (3601..=3640).collect::<Vec<_>>());
+    assert!(tries(store, created.id).await.iter().all(|n| *n == 1));
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn сообщение_с_неясной_судьбой_повторяется_не_больше_трёх_раз() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let store = &db.store;
+    let sender = FakeSender::new();
+    let ctx = context(store, Some(sender.clone()));
+    clients(store, 3701, 4).await;
+    let unclear = || Delivery::Offline {
+        error: "Telegram не ответил: ошибка 502".into(),
+        unsent: false,
+    };
+    sender.answer(3701, vec![unclear(), unclear()]);
+    sender.answer(3702, vec![unclear(), unclear(), unclear()]);
+    let created = create(&ctx, &draft("Проверка", Audience::All), None)
+        .await
+        .unwrap();
+    start(&ctx, created.id, None, None).await.unwrap();
+    let engine = spawn_engine(&ctx, &sender, fast());
+    let done = wait_status(store, created.id, Status::Done).await;
+    engine.stop().await;
+    assert_eq!((done.progress.sent, done.progress.failed), (3, 1));
+    assert_eq!(done.problems[0].error, "Telegram не ответил: ошибка 502");
+    assert_eq!(tries(store, created.id).await, vec![3, 3, 1, 1]);
+    assert_eq!(sender.sent().len(), 8);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn рассылку_без_связи_можно_остановить_а_следующая_уйдёт() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let store = &db.store;
+    let sender = FakeSender::new();
+    let ctx = context(store, Some(sender.clone()));
+    clients(store, 3801, 6).await;
+    sender.cut(true);
+    let first = create(&ctx, &draft("Первая", Audience::All), None)
+        .await
+        .unwrap();
+    start(&ctx, first.id, None, None).await.unwrap();
+    let engine = spawn_engine(&ctx, &sender, fast());
+    wait_for(store, first.id, |b| b.notice.is_some()).await;
+    cancel(&ctx, first.id, None).await.unwrap();
+    let stopped = wait_status(store, first.id, Status::Canceled).await;
+    assert_eq!((stopped.progress.skipped, stopped.progress.failed), (6, 0));
+    let second = create(&ctx, &draft("Вторая", Audience::All), None)
+        .await
+        .unwrap();
+    start(&ctx, second.id, None, None).await.unwrap();
+    sender.cut(false);
+    let done = wait_status(store, second.id, Status::Done).await;
+    engine.stop().await;
+    assert_eq!(done.progress.sent, 6);
+    assert!(sender.sent().iter().all(|s| s.html == "Вторая"));
     db.cleanup().await;
 }
 

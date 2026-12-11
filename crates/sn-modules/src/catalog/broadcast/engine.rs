@@ -25,6 +25,7 @@ pub const MAIL_LEASE_KEY: &str = "broadcast.mail";
 const DUE_BATCH: i64 = 5;
 const STALE_FLIGHT_SECS: i64 = 300;
 const CHAT_MEMORY: usize = 4096;
+const ONLINE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
@@ -101,6 +102,15 @@ impl Sender {
             Sender::Mail(_) => None,
         }
     }
+
+    async fn online(&self) -> bool {
+        match self {
+            Sender::Bot(sender) => tokio::time::timeout(ONLINE_TIMEOUT, sender.online())
+                .await
+                .unwrap_or(false),
+            Sender::Mail(_) => true,
+        }
+    }
 }
 
 struct Pace {
@@ -109,6 +119,8 @@ struct Pace {
     next: Instant,
     paused_until: Instant,
     chats: HashMap<i64, Instant>,
+    check_at: Option<Instant>,
+    misses: u32,
 }
 
 impl Pace {
@@ -120,7 +132,21 @@ impl Pace {
             next: now,
             paused_until: now,
             chats: HashMap::new(),
+            check_at: None,
+            misses: 0,
         }
+    }
+
+    fn lose(&mut self, config: &EngineConfig) {
+        if self.check_at.is_some() {
+            return;
+        }
+        let pause = config
+            .retry_pause
+            .saturating_mul(self.misses)
+            .min(config.bot_pause);
+        self.misses = self.misses.saturating_add(1);
+        self.check_at = Some(Instant::now() + pause);
     }
 
     fn wait(&self) -> Duration {
@@ -435,6 +461,13 @@ impl Engine {
             state.prepared = None;
             return Ok(self.config.idle);
         };
+        if let Some(check_at) = state.pace.check_at {
+            drop(conn);
+            if let Some(pause) = self.offline(check_at, &mut state.pace, stop).await {
+                return Ok(pause);
+            }
+            conn = self.ctx.store.conn().await?;
+        }
         let prepared = match state.prepared.take() {
             Some(prepared) if prepared.id == id => prepared,
             _ => match self.prepare(&mut conn, id).await? {
@@ -449,6 +482,28 @@ impl Engine {
             .await;
         state.prepared = Some(prepared);
         pumped
+    }
+
+    async fn offline(
+        &self,
+        check_at: Instant,
+        pace: &mut Pace,
+        stop: &mut watch::Receiver<bool>,
+    ) -> Option<Duration> {
+        let left = check_at.saturating_duration_since(Instant::now());
+        if !left.is_zero() {
+            return Some(left.min(self.config.idle));
+        }
+        let online = tokio::select! {
+            _ = stop.changed() => return Some(self.config.idle),
+            online = self.sender.online() => online,
+        };
+        pace.check_at = None;
+        if online {
+            return None;
+        }
+        pace.lose(&self.config);
+        Some(self.config.idle)
     }
 
     async fn prepare(
@@ -583,12 +638,16 @@ impl Engine {
                 }
                 return Ok(true);
             }
-            let limit = if prepared.uploading(self.sender.bot_id()) {
+            let limit = if pace.misses > 0 || prepared.uploading(self.sender.bot_id()) {
                 1
             } else {
                 self.config.in_flight.max(1)
             };
-            if stopping_since.is_some() || exhausted || flights.len() >= limit {
+            if stopping_since.is_some()
+                || exhausted
+                || pace.check_at.is_some()
+                || flights.len() >= limit
+            {
                 if flights.is_empty() {
                     return Ok(stopping_since.is_some());
                 }
@@ -868,6 +927,12 @@ impl Engine {
             bot,
             cached,
         } = reply;
+        if !matches!(
+            delivery,
+            Delivery::Offline { .. } | Delivery::Failed { retry: true, .. }
+        ) {
+            pace.misses = 0;
+        }
         let mut conn = self.ctx.store.conn().await?;
         match delivery {
             Delivery::Sent { file_id } => {
@@ -913,6 +978,32 @@ impl Engine {
                 drop(conn);
                 self.retry(id, lane, &recipient, Duration::ZERO, None, false)
                     .await?;
+            }
+            Delivery::Offline { error, unsent } => {
+                pace.lose(&self.config);
+                drop(conn);
+                if unsent {
+                    self.retry(id, lane, &recipient, Duration::ZERO, Some(&error), false)
+                        .await?;
+                } else if recipient.attempts < self.config.retries {
+                    let factor = u32::try_from(recipient.attempts.max(1)).unwrap_or(1);
+                    self.retry(
+                        id,
+                        lane,
+                        &recipient,
+                        self.config.retry_pause * factor,
+                        Some(&error),
+                        true,
+                    )
+                    .await?;
+                } else {
+                    let mut conn = self.ctx.store.conn().await?;
+                    store::record(&mut conn, id, lane, client, &Outcome::Failed(&error)).await?;
+                }
+                let notice = format!("{error}. Отправка продолжится сама, когда связь вернётся");
+                let mut conn = self.ctx.store.conn().await?;
+                store::set_notice(&mut conn, id, lane, Some(&notice)).await?;
+                prepared.notice = true;
             }
             Delivery::Failed { error, retry: true } if recipient.attempts < self.config.retries => {
                 let factor = u32::try_from(recipient.attempts.max(1)).unwrap_or(1);
@@ -1176,6 +1267,27 @@ mod pace_tests {
         assert_eq!(pace.wait(), Duration::from_secs(7));
         tokio::time::advance(Duration::from_secs(7)).await;
         assert_eq!(pace.wait(), Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn связь_проверяется_сразу_а_потом_всё_реже() {
+        let config = config(25, 1000);
+        let mut pace = Pace::new(&config);
+        for wanted in [0, 5, 10, 15, 20, 25, 30, 30, 30] {
+            pace.lose(&config);
+            let check_at = pace.check_at.unwrap();
+            assert_eq!(
+                check_at.saturating_duration_since(Instant::now()),
+                Duration::from_secs(wanted)
+            );
+            pace.lose(&config);
+            assert_eq!(
+                pace.check_at,
+                Some(check_at),
+                "обрывы подряд не складываются"
+            );
+            pace.check_at = None;
+        }
     }
 
     #[test]

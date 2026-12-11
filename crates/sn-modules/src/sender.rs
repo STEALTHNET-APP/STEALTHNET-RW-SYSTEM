@@ -66,6 +66,7 @@ pub enum Delivery {
     Wait(Duration),
     StaleFile,
     Failed { error: String, retry: bool },
+    Offline { error: String, unsent: bool },
     NoBot(String),
 }
 
@@ -88,6 +89,10 @@ pub trait BotSender: Send + Sync {
 
     fn available(&self) -> bool {
         self.bot_id().is_some()
+    }
+
+    async fn online(&self) -> bool {
+        true
     }
 
     async fn send(&self, chat_id: i64, message: &Outgoing<'_>) -> Delivery;
