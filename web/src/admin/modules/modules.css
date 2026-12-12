@@ -229,6 +229,15 @@
   text-wrap: pretty;
 }
 
+.md-oauth .link {
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+
+.md-oauth .link:hover {
+  text-decoration: underline;
+}
+
 .md-oauth-warn {
   margin: 0;
   font-weight: 600;

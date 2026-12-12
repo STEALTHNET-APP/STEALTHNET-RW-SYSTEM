@@ -1,3 +1,5 @@
+import { Link } from 'react-router';
+
 export function ClerkSetup() {
   return (
     <section className="card md-form md-oauth" aria-labelledby="clerk-h">
@@ -27,7 +29,13 @@ export function ClerkSetup() {
           <li>Скопируйте ключи pk_live_ и sk_live_ в поля ниже.</li>
         </ol>
       </div>
-      <p className="muted">Форма появляется, когда в «Настройки → Общие» задан «Адрес панели для браузера» с https, и вход принимается только с этого адреса. На бесплатном тарифе Clerk под формой есть строка «Secured by Clerk».</p>
+      <p className="muted">
+        Форма появляется, когда в{' '}
+        <Link className="link" to="/admin/settings/general">
+          «Настройки → Общие»
+        </Link>{' '}
+        задан «Адрес сервиса» с https, и вход принимается только с этого адреса. Адрес задаётся при установке вместе с сертификатом, сменить его можно командой stealthnet domain на сервере. На бесплатном тарифе Clerk под формой есть строка «Secured by Clerk».
+      </p>
     </section>
   );
 }
