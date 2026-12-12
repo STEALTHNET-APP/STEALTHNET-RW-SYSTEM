@@ -363,6 +363,14 @@
   flex-direction: column;
 }
 
+.cc-rf-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
 .cc-rf-lead {
   margin: 8px 0 0;
   color: var(--ink-2);

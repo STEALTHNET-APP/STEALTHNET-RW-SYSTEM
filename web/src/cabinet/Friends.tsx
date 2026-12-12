@@ -2,8 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError } from '../lib/api';
 import { dateLong, money, type Money } from '../lib/format';
 import { t } from '../lib/i18n';
+import type { Sheet } from '../lib/qrFiles';
 import { giftTerms, inviteShareUrl, levelRows, siteInviteLink } from '../lib/referral';
 import { Card, useCabinet } from './CabinetApp';
+import { ReferralQr } from './ReferralQr';
 import type { PayoutOption, Referral, TransferDone, Withdrawal } from './model';
 import { amountBody, refHistory, requestId, TRANSFER_NOTE, wholeAmount } from './transfers';
 import { firstPayout, payoutDetails, payoutLabel as methodLabel, WITHDRAWAL_STATUS as STATUS } from './withdrawals';
@@ -178,6 +180,7 @@ export function FriendsPage() {
   const [data, setData] = useState<Referral | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  const [qr, setQr] = useState<'site' | 'bot' | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -248,6 +251,11 @@ export function FriendsPage() {
   const history = refHistory(data);
   const transferred = data.transferred && data.transferred.minor > 0 ? data.transferred : null;
   const gift = data.gift ?? null;
+  const sheet: Sheet = {
+    brand: site.brand_name,
+    footer: t('Код приглашения: {code}', { code: data.code }),
+    items: [{ label: t('Сайт'), url: siteLink }, ...(data.bot_link ? [{ label: t('Telegram-бот'), url: data.bot_link }] : [])],
+  };
 
   const cancel = async (item: Withdrawal) => {
     setBusy(true);
@@ -300,7 +308,11 @@ export function FriendsPage() {
           <button type="button" className="cb-second" onClick={() => void copy(siteLink, 'site')}>
             {copied === 'site' ? t('Скопировано') : t('Скопировать')}
           </button>
+          <button type="button" className="cb-second" aria-expanded={qr === 'site'} onClick={() => setQr(qr === 'site' ? null : 'site')}>
+            {t('QR-код')}
+          </button>
         </div>
+        {qr === 'site' ? <ReferralQr link={siteLink} kind="site" code={data.code} sheet={sheet} /> : null}
         {data.bot_link ? (
           <>
             <span className="cb-small cb-muted">{t('В Telegram-бота')}</span>
@@ -309,7 +321,11 @@ export function FriendsPage() {
               <button type="button" className="cb-second" onClick={() => void copy(data.bot_link ?? '', 'bot')}>
                 {copied === 'bot' ? t('Скопировано') : t('Скопировать')}
               </button>
+              <button type="button" className="cb-second" aria-expanded={qr === 'bot'} onClick={() => setQr(qr === 'bot' ? null : 'bot')}>
+                {t('QR-код')}
+              </button>
             </div>
+            {qr === 'bot' ? <ReferralQr link={data.bot_link} kind="bot" code={data.code} sheet={sheet} /> : null}
           </>
         ) : null}
         <div className="cb-btns">

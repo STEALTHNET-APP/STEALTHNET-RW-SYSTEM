@@ -677,6 +677,12 @@
   padding: 0 8px 6px 52px;
 }
 
+.pc-rf-qr {
+  display: flex;
+  padding: 4px 4px 0;
+  border-top: 1px solid var(--line);
+}
+
 .pc-rf-none {
   display: flex;
   flex-wrap: wrap;

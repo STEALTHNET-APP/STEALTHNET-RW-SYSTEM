@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { api, ApiError } from '../../lib/api';
 import { dateLong, money } from '../../lib/format';
 import { Avatar } from '../Avatar';
+import { ReferralQrDialog } from './ReferralQr';
 import { friendGift } from '../referral/giftModel';
 import { useSession } from '../session';
 import {
@@ -57,6 +58,7 @@ export function ClientReferrals({ clientId, phone = false, onChanged }: Props) {
   const [found, setFound] = useState<Candidate[] | null>(null);
   const [chosen, setChosen] = useState<Candidate | null>(null);
   const [asking, setAsking] = useState<'remove' | number | null>(null);
+  const [qrOpen, setQrOpen] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -76,6 +78,7 @@ export function ClientReferrals({ clientId, phone = false, onChanged }: Props) {
     setChosen(null);
     setAsking(null);
     setError(null);
+    setQrOpen(false);
     void load();
   }, [load]);
 
@@ -406,22 +409,42 @@ export function ClientReferrals({ clientId, phone = false, onChanged }: Props) {
     </>
   );
 
+  const qrDialog = qrOpen ? <ReferralQrDialog clientId={clientId} onClose={() => setQrOpen(false)} /> : null;
+
   if (phone) {
     return (
       <section className="pc-group" aria-labelledby="pc-rf-h">
         <h2 id="pc-rf-h" className="hp-h2">
           Рефералы
         </h2>
-        <div className="pc-card pc-list pc-rf">{body}</div>
+        <div className="pc-card pc-list pc-rf">
+          {body}
+          {section.module_enabled ? (
+            <span className="pc-rf-qr">
+              <button type="button" className="pc-text press" aria-haspopup="dialog" onClick={() => setQrOpen(true)}>
+                QR-коды приглашения
+              </button>
+            </span>
+          ) : null}
+        </div>
+        {qrDialog}
       </section>
     );
   }
   return (
     <section className="cc-sec cc-list cc-rf" aria-labelledby="cc-rf-h">
-      <h2 id="cc-rf-h" className="cc-h2">
-        Рефералы
-      </h2>
+      <div className="cc-rf-head">
+        <h2 id="cc-rf-h" className="cc-h2">
+          Рефералы
+        </h2>
+        {section.module_enabled ? (
+          <button type="button" className="b34 hov" aria-haspopup="dialog" onClick={() => setQrOpen(true)}>
+            QR-коды приглашения
+          </button>
+        ) : null}
+      </div>
       {body}
+      {qrDialog}
     </section>
   );
 }

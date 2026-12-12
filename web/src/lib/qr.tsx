@@ -1,19 +1,10 @@
 import { useMemo } from 'react';
 import { encode } from 'uqr';
+import { qrPath, type QrEcc } from './qrFiles';
 
-export function QrCode({ text, size, label }: { text: string; size: number; label: string }) {
-  const code = useMemo(() => encode(text, { border: 2 }), [text]);
-  const path = useMemo(() => {
-    const parts: string[] = [];
-    code.data.forEach((row, y) => {
-      row.forEach((dark, x) => {
-        if (dark) {
-          parts.push(`M${x} ${y}h1v1h-1z`);
-        }
-      });
-    });
-    return parts.join('');
-  }, [code]);
+export function QrCode({ text, size, label, ecc }: { text: string; size: number; label: string; ecc?: QrEcc }) {
+  const code = useMemo(() => encode(text, ecc ? { border: 2, ecc } : { border: 2 }), [text, ecc]);
+  const path = useMemo(() => qrPath(code), [code]);
   return (
     <svg viewBox={`0 0 ${code.size} ${code.size}`} width={size} height={size} role="img" aria-label={label} className="qr">
       <rect width={code.size} height={code.size} fill="#ffffff" />

@@ -9,7 +9,7 @@ use sn_domain::module::ModuleId;
 use sn_domain::money::Money;
 use sn_domain::paging::{Page, PageRequest};
 use sn_modules::catalog::referral::rewards::{self, Reward, RewardCounts};
-use sn_modules::catalog::referral::{Model, terms};
+use sn_modules::catalog::referral::{self, Model, terms};
 use sn_modules::catalog::start_param;
 use sn_store::{
     ClientFilter, ClientPerson, Db, InvitedClient, LockSpace, ReferralLink, StoreError,
@@ -108,6 +108,22 @@ pub struct Candidate {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ReferrerChange {
     pub changed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReferralLinks {
+    pub code: String,
+    pub bot_link: Option<String>,
+    pub site_url: Option<String>,
+    pub brand: String,
+}
+
+pub fn site_url(public_url: Option<&str>) -> Option<String> {
+    let base = public_url?.trim().trim_end_matches('/');
+    let host = base
+        .strip_prefix("https://")
+        .or_else(|| base.strip_prefix("http://"))?;
+    (!host.is_empty() && !host.contains(['/', '?', '#', ' '])).then(|| base.to_string())
 }
 
 pub fn person_label(person: Option<&ClientPerson>, id: ClientId) -> String {
@@ -221,6 +237,20 @@ impl<'a> ReferralLinkOps<'a> {
             money,
             gifts,
             invited,
+        })
+    }
+
+    pub async fn links(&self, client: ClientId) -> ServiceResult<ReferralLinks> {
+        let settings = self.services.settings();
+        let mut conn = self.services.store().conn().await?;
+        conn.clients().get(client).await?;
+        let code = referral::ensure_code(&mut conn, client).await?;
+        let bot_link = referral::bot_invite(&mut conn, &code).await?;
+        Ok(ReferralLinks {
+            code,
+            bot_link,
+            site_url: site_url(settings.public_url.as_deref()),
+            brand: settings.brand_name.clone(),
         })
     }
 

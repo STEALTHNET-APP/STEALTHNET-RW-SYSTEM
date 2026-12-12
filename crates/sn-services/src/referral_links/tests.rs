@@ -6,6 +6,7 @@ use sn_domain::money::{Amount, PayCurrency};
 use sn_domain::order::{NewOrder, OrderKind, PurchaseIntent};
 use sn_domain::payment::{NewPayment, PaymentStatus, ProviderId};
 use sn_domain::pricing::{Quote, QuoteLine, QuoteLineKind};
+use sn_domain::settings::keys;
 use sn_modules::catalog::referral::{self, ReferralModule};
 use sn_store::AuditRecord;
 use std::sync::Arc;
@@ -649,4 +650,62 @@ fn подпись_клиента_для_журнала() {
         person_label(Some(&telegram_only), ClientId(12)),
         "id 5093 · №12"
     );
+}
+
+#[test]
+fn адрес_сайта_для_qr_берётся_без_пути_и_косой_черты() {
+    assert_eq!(
+        site_url(Some(" https://vpn.example.com/ ")),
+        Some("https://vpn.example.com".into())
+    );
+    assert_eq!(
+        site_url(Some("http://localhost:8080")),
+        Some("http://localhost:8080".into())
+    );
+    for bad in [
+        None,
+        Some(""),
+        Some("vpn.example.com"),
+        Some("https://"),
+        Some("https://vpn.example.com/cabinet"),
+        Some("https://vpn.example.com?x=1"),
+        Some("ftp://vpn.example.com"),
+    ] {
+        assert_eq!(site_url(bad), None, "{bad:?}");
+    }
+}
+
+#[tokio::test]
+async fn ссылки_для_qr_совпадают_с_тем_что_видит_клиент() {
+    let Some(kit) = kit().await else { return };
+    let ops = kit.services.referral_links();
+    let alice = person(&kit, 7_300_001, "Алиса", None).await;
+
+    let first = ops.links(alice).await.unwrap();
+    assert!(first.code.len() >= 4, "{first:?}");
+    assert_eq!(first.bot_link, None);
+    assert_eq!(first.brand, kit.services.settings().brand_name);
+
+    {
+        let mut conn = kit.services.store().conn().await.unwrap();
+        conn.settings()
+            .set_as(keys::BOT_USERNAME, &"@vpn_test_bot", None)
+            .await
+            .unwrap();
+    }
+    let again = ops.links(alice).await.unwrap();
+    assert_eq!(again.code, first.code);
+    assert_eq!(
+        again.bot_link.as_deref(),
+        Some(format!("https://t.me/vpn_test_bot?start=ref_{}", first.code).as_str())
+    );
+
+    let seen = referral::overview(&kit.services.module_context(), alice)
+        .await
+        .unwrap();
+    assert_eq!(seen.code, again.code);
+    assert_eq!(seen.bot_link, again.bot_link);
+
+    let missing = ops.links(ClientId(987_654_321)).await.unwrap_err();
+    assert_eq!(missing.code(), "not_found", "{missing:?}");
 }

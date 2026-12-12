@@ -635,6 +635,16 @@ pub async fn ensure_code(db: &mut impl Db, client_id: ClientId) -> Result<String
     })
 }
 
+pub async fn bot_invite(db: &mut impl Db, code: &str) -> Result<Option<String>, StoreError> {
+    Ok(db
+        .settings()
+        .get(keys::BOT_USERNAME)
+        .await?
+        .and_then(|v| v.as_str().map(str::to_string))
+        .filter(|u| !u.trim().is_empty())
+        .map(|username| invite_link(&username, code)))
+}
+
 pub async fn overview(
     ctx: &ModuleContext,
     client_id: ClientId,
@@ -644,13 +654,7 @@ pub async fn overview(
     let settings = settings(&mut conn, currency).await?;
     let code = ensure_code(&mut conn, client_id).await?;
     let personal = store::personal_percent(&mut conn, client_id).await?;
-    let bot_link = conn
-        .settings()
-        .get(keys::BOT_USERNAME)
-        .await?
-        .and_then(|v| v.as_str().map(str::to_string))
-        .filter(|u| !u.trim().is_empty())
-        .map(|username| invite_link(&username, &code));
+    let bot_link = bot_invite(&mut conn, &code).await?;
     let invited = store::invited_count(&mut conn, client_id).await?;
     let earned = store::earned(&mut conn, client_id, currency).await?;
     let balance = conn

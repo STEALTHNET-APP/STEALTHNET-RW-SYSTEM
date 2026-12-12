@@ -802,6 +802,32 @@
   margin: 0;
 }
 
+.cb-refqr {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 16px 20px;
+}
+
+.cb-refqr .qr {
+  flex: 0 0 auto;
+  border-radius: 12px;
+}
+
+.cb-refqr-side {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.cb-refqr-side > .cb-btns {
+  align-self: stretch;
+}
+
 .cb-help {
   flex-direction: row;
   align-items: center;

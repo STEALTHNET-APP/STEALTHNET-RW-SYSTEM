@@ -9,12 +9,15 @@ use serde::Deserialize;
 use sn_domain::access::Permission;
 use sn_domain::ids::ClientId;
 use sn_domain::paging::Page;
-use sn_services::referral_links::{Candidate, Invited, ReferralSection, ReferrerChange};
+use sn_services::referral_links::{
+    Candidate, Invited, ReferralLinks, ReferralSection, ReferrerChange,
+};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/clients/{id}/referrals", get(section))
         .route("/clients/{id}/referrals/invited", get(invited))
+        .route("/clients/{id}/referrals/links", get(links))
         .route("/clients/{id}/referrals/invited/{invitee}", delete(unlink))
         .route(
             "/clients/{id}/referrer",
@@ -42,6 +45,17 @@ async fn section(
             .referral_links()
             .section(ClientId(id), admin.can(Permission::Money), query.limit)
             .await?,
+    ))
+}
+
+async fn links(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<ReferralLinks>> {
+    admin.require(Permission::ClientsRead)?;
+    Ok(Json(
+        state.services.referral_links().links(ClientId(id)).await?,
     ))
 }
 

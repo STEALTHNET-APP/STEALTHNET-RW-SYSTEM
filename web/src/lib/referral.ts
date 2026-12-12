@@ -41,8 +41,8 @@ export function storedReferral(): string | null {
   return read()?.code ?? null;
 }
 
-export function siteInviteLink(code: string): string {
-  return `${window.location.origin}/?ref=${encodeURIComponent(code)}`;
+export function siteInviteLink(code: string, origin = window.location.origin): string {
+  return `${origin.replace(/\/+$/, '')}/?ref=${encodeURIComponent(code)}`;
 }
 
 export function inviteShareUrl(link: string, brand: string): string {

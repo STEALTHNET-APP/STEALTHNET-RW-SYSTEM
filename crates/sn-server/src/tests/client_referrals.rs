@@ -245,3 +245,35 @@ async fn защиты_рефералов_и_запись_в_журнал_дей�
         "{history}"
     );
 }
+
+#[tokio::test]
+async fn ссылки_для_qr_в_карточке_по_праву_просмотра_клиентов() {
+    let Some(h) = http().await else { return };
+    let viewer = h.admin("viewer@example.com", AdminRole::ReadOnly).await;
+    let alice = named(&h, 8_100_201, "Алиса").await;
+    let path = format!("/api/admin/clients/{}/referrals/links", alice.0);
+
+    let (status, _, _) = h.send(Method::GET, &path, None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let (status, body) = h.get(&path, &viewer).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let code = body["code"].as_str().unwrap().to_string();
+    assert!(code.len() >= 4, "{body}");
+    assert!(body["bot_link"].is_null(), "{body}");
+    assert_eq!(body["brand"], "STEALTHNET");
+
+    h.set_bot().await;
+    let (status, body) = h.get(&path, &viewer).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["code"], code.as_str());
+    assert_eq!(
+        body["bot_link"],
+        format!("https://t.me/stealth_vpn_bot?start=ref_{code}")
+    );
+
+    let (status, _) = h
+        .get("/api/admin/clients/987654321/referrals/links", &viewer)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
