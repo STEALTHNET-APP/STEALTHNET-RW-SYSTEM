@@ -254,6 +254,71 @@ async fn уборка_не_ждёт_соединение_которое_тест
 }
 
 #[tokio::test]
+async fn уборка_доводит_удаление_если_её_соединение_оборвали() {
+    let Some(url) = test_database_url() else {
+        return;
+    };
+    let db = empty_test_store().await.unwrap();
+    let schema = db.schema().to_owned();
+    let mut blocker = admin(&url, "10s").await.unwrap();
+    let blocker_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut blocker)
+        .await
+        .unwrap();
+    run(
+        &mut blocker,
+        &format!("CREATE TABLE {}.probe (id int)", quoted(&schema)),
+    )
+    .await;
+    run(&mut blocker, "BEGIN").await;
+    run(
+        &mut blocker,
+        &format!("LOCK TABLE {}.probe", quoted(&schema)),
+    )
+    .await;
+    let removing = tokio::spawn({
+        let (url, schema) = (url.clone(), schema.clone());
+        async move { remove(&url, &schema).await }
+    });
+    let mut watcher = admin(&url, "10s").await.unwrap();
+    let waiting = async {
+        loop {
+            let pid: Option<i32> = sqlx::query_scalar(
+                "SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) LIMIT 1",
+            )
+            .bind(blocker_pid)
+            .fetch_optional(&mut watcher)
+            .await
+            .unwrap();
+            if let Some(pid) = pid {
+                break pid;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let cleaner = tokio::time::timeout(Duration::from_secs(30), waiting)
+        .await
+        .expect("уборка не дошла до удаления таблиц");
+    let killed: bool = sqlx::query_scalar("SELECT pg_terminate_backend($1)")
+        .bind(cleaner)
+        .fetch_one(&mut watcher)
+        .await
+        .unwrap();
+    assert!(killed);
+    run(&mut blocker, "ROLLBACK").await;
+    blocker.close().await.unwrap();
+    let removed = tokio::time::timeout(Duration::from_secs(60), removing)
+        .await
+        .expect("уборка не закончилась за 60 с")
+        .unwrap();
+    let left = exists(&mut watcher, &schema).await;
+    watcher.close().await.unwrap();
+    drop(db);
+    assert!(removed, "уборка сдалась после обрыва своего соединения");
+    assert!(!left);
+}
+
+#[tokio::test]
 async fn тест_который_зависает_по_просьбе() {
     if std::env::var_os(HANG_PROBE_ENV).is_none() {
         return;

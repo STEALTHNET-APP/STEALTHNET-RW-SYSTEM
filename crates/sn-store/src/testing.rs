@@ -24,15 +24,23 @@ pub const HANG_AFTER: Duration = Duration::from_secs(5 * 60);
 const SEEN_NOTE: &str = "sn-test seen ";
 const SWEEP_LOCK: i64 = 0x736e_7465_7374;
 const CLEANUP_WAIT: Duration = Duration::from_secs(90);
+const REMOVE_WAIT: Duration = Duration::from_secs(60);
+const GONE_WAIT: Duration = Duration::from_secs(10);
+const GONE_EVERY: Duration = Duration::from_millis(50);
+const RETRY_FIRST: Duration = Duration::from_millis(100);
+const RETRY_MAX: Duration = Duration::from_secs(2);
 const CLOSE_WAIT: Duration = Duration::from_secs(5);
 const WATCH_EVERY: Duration = Duration::from_secs(1);
 const REPORT_WAIT: Duration = Duration::from_secs(15);
 const HUNG_EXIT_CODE: i32 = 101;
+const STOP_WAIT: Duration = REPORT_WAIT.saturating_add(CLEANUP_WAIT);
 const DROP_TABLES_AT_ONCE: u32 = 50;
+const ADMIN_APP: &str = "sn-test-admin";
 
-const TERMINATE: &str = "SELECT pg_terminate_backend(a.pid) FROM pg_stat_activity a \
+const SCHEMA_BACKENDS: &str = "FROM pg_stat_activity a \
      WHERE a.pid <> pg_backend_pid() AND a.datname = current_database() \
        AND a.usename = current_user AND a.backend_type = 'client backend' \
+       AND a.application_name <> $2 \
        AND (a.application_name = $1 OR a.pid IN ( \
            SELECT l.pid FROM pg_locks l JOIN pg_class c ON c.oid = l.relation \
            WHERE l.database = (SELECT oid FROM pg_database WHERE datname = current_database()) \
@@ -55,11 +63,13 @@ pub struct TestDb {
     removed: bool,
 }
 
+#[derive(Clone)]
 struct Watched {
     test: String,
     url: String,
     store: Store,
     since: Instant,
+    stopping: bool,
 }
 
 pub fn test_database_url() -> Option<String> {
@@ -141,6 +151,9 @@ impl TestDb {
     }
 
     pub async fn cleanup(mut self) {
+        if stopping(&self.schema) {
+            tokio::time::sleep(STOP_WAIT).await;
+        }
         let _ = tokio::time::timeout(CLOSE_WAIT, self.store.close()).await;
         self.removed = remove(&self.url, &self.schema).await;
     }
@@ -148,7 +161,9 @@ impl TestDb {
 
 impl Drop for TestDb {
     fn drop(&mut self) {
-        watched().remove(&self.schema);
+        if watched().remove(&self.schema).is_some_and(|w| w.stopping) {
+            std::thread::sleep(STOP_WAIT);
+        }
         if self.removed {
             return;
         }
@@ -179,6 +194,10 @@ fn watched() -> MutexGuard<'static, BTreeMap<String, Watched>> {
     WATCHED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+fn stopping(schema: &str) -> bool {
+    watched().get(schema).is_some_and(|w| w.stopping)
+}
+
 fn watch(db: &TestDb) {
     let Some(limit) = hang_limit() else {
         return;
@@ -194,6 +213,7 @@ fn watch(db: &TestDb) {
             url: db.url.clone(),
             store: db.store.clone(),
             since: Instant::now(),
+            stopping: false,
         },
     );
     WATCHDOG.call_once(|| {
@@ -206,17 +226,14 @@ fn watch(db: &TestDb) {
 fn watchdog(limit: Duration) {
     loop {
         std::thread::sleep(WATCH_EVERY);
-        let hung: Vec<(String, Watched)> = {
-            let mut watched = watched();
-            let late: Vec<String> = watched
-                .iter()
-                .filter(|(_, w)| w.since.elapsed() >= limit)
-                .map(|(schema, _)| schema.clone())
-                .collect();
-            late.iter()
-                .filter_map(|schema| watched.remove_entry(schema))
-                .collect()
-        };
+        let hung: Vec<(String, Watched)> = watched()
+            .iter_mut()
+            .filter(|(_, w)| !w.stopping && w.since.elapsed() >= limit)
+            .map(|(schema, w)| {
+                w.stopping = true;
+                (schema.clone(), w.clone())
+            })
+            .collect();
         if !hung.is_empty() {
             stop(&hung, limit);
         }
@@ -339,7 +356,7 @@ fn on_own_runtime<F: Future>(wait: Duration, work: F) -> Option<F::Output> {
 
 async fn admin(url: &str, lock_timeout: &str) -> Result<PgConnection, sqlx::Error> {
     let options = PgConnectOptions::from_str(url)?
-        .application_name("sn-test-admin")
+        .application_name(ADMIN_APP)
         .options([
             ("lock_timeout", lock_timeout),
             ("statement_timeout", "120s"),
@@ -349,22 +366,50 @@ async fn admin(url: &str, lock_timeout: &str) -> Result<PgConnection, sqlx::Erro
 
 async fn remove(url: &str, schema: &str) -> bool {
     let _turn = SCHEMA_WORK.acquire().await;
-    let Ok(mut admin) = admin(url, "10s").await else {
-        return false;
-    };
-    let mut removed = false;
-    for _ in 0..3 {
-        let _ = sqlx::query(TERMINATE)
-            .bind(schema)
-            .execute(&mut admin)
-            .await;
-        if drop_schema(&mut admin, schema).await.is_ok() {
-            removed = true;
-            break;
+    let deadline = Instant::now() + REMOVE_WAIT;
+    let mut pause = RETRY_FIRST;
+    loop {
+        if let Ok(mut admin) = admin(url, "10s").await {
+            let removed = terminate_and_drop(&mut admin, schema).await;
+            let _ = admin.close().await;
+            if removed {
+                return true;
+            }
         }
+        if Instant::now() + pause >= deadline {
+            return false;
+        }
+        tokio::time::sleep(pause).await;
+        pause = (pause * 2).min(RETRY_MAX);
     }
-    let _ = admin.close().await;
-    removed
+}
+
+async fn terminate_and_drop(admin: &mut PgConnection, schema: &str) -> bool {
+    let _ = sqlx::query(&format!(
+        "SELECT pg_terminate_backend(a.pid) {SCHEMA_BACKENDS}"
+    ))
+    .bind(schema)
+    .bind(ADMIN_APP)
+    .execute(&mut *admin)
+    .await;
+    wait_gone(admin, schema).await;
+    drop_schema(admin, schema).await.is_ok()
+}
+
+async fn wait_gone(admin: &mut PgConnection, schema: &str) {
+    let count = format!("SELECT count(*) {SCHEMA_BACKENDS}");
+    let until = Instant::now() + GONE_WAIT;
+    while Instant::now() < until {
+        let left: Result<i64, _> = sqlx::query_scalar(&count)
+            .bind(schema)
+            .bind(ADMIN_APP)
+            .fetch_one(&mut *admin)
+            .await;
+        if !matches!(left, Ok(n) if n > 0) {
+            return;
+        }
+        tokio::time::sleep(GONE_EVERY).await;
+    }
 }
 
 async fn drop_schema(admin: &mut PgConnection, schema: &str) -> Result<(), sqlx::Error> {
