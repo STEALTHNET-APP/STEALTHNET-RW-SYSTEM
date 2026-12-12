@@ -857,6 +857,7 @@ async fn вход_через_яндекс_держит_блокировки_и_i
         first_name: None,
         last_name: None,
         login: None,
+        proven: false,
     };
     let taken = |subject: String| {
         let store = h.services.store().clone();

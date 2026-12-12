@@ -206,15 +206,17 @@ pub enum IdentityKind {
     Google,
     Apple,
     Yandex,
+    Clerk,
 }
 
 impl IdentityKind {
-    pub const ALL: [IdentityKind; 5] = [
+    pub const ALL: [IdentityKind; 6] = [
         IdentityKind::Telegram,
         IdentityKind::Email,
         IdentityKind::Google,
         IdentityKind::Apple,
         IdentityKind::Yandex,
+        IdentityKind::Clerk,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -224,6 +226,7 @@ impl IdentityKind {
             IdentityKind::Google => "google",
             IdentityKind::Apple => "apple",
             IdentityKind::Yandex => "yandex",
+            IdentityKind::Clerk => "clerk",
         }
     }
 
@@ -246,7 +249,10 @@ pub fn shown_email(identities: &[Identity]) -> Option<&str> {
                 .filter(|i| {
                     matches!(
                         i.kind,
-                        IdentityKind::Google | IdentityKind::Apple | IdentityKind::Yandex
+                        IdentityKind::Google
+                            | IdentityKind::Apple
+                            | IdentityKind::Yandex
+                            | IdentityKind::Clerk
                     ) && i
                         .meta
                         .get("private_email")
@@ -419,6 +425,18 @@ pub fn normalize_identity(kind: IdentityKind, raw: &str) -> Result<String, Domai
                 ))
             }
         }
+        IdentityKind::Clerk => {
+            let id = value.strip_prefix("user_").unwrap_or_default();
+            if !id.is_empty() && value.len() <= 255 && id.bytes().all(|b| b.is_ascii_alphanumeric())
+            {
+                Ok(value.to_string())
+            } else {
+                Err(DomainError::invalid(
+                    "clerk_user",
+                    "нужен идентификатор пользователя Clerk вида user_…",
+                ))
+            }
+        }
         IdentityKind::Google | IdentityKind::Apple => {
             if value.is_empty() || value.len() > 255 {
                 Err(DomainError::invalid(
@@ -575,6 +593,33 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn пользователь_clerk_только_вида_user() {
+        assert_eq!(
+            normalize_identity(IdentityKind::Clerk, " user_2NNEqL2nrIRdJ194ndJqAHwEfxC ").unwrap(),
+            "user_2NNEqL2nrIRdJ194ndJqAHwEfxC"
+        );
+        for bad in [
+            "",
+            "user_",
+            "sess_abc",
+            "user_abc-def",
+            "user_абв",
+            "2NNEqL2nrIRd",
+        ] {
+            assert!(
+                normalize_identity(IdentityKind::Clerk, bad).is_err(),
+                "{bad}"
+            );
+        }
+        let clerk = identity(
+            IdentityKind::Clerk,
+            "user_1",
+            serde_json::json!({"email": "anna@example.com"}),
+        );
+        assert_eq!(shown_email(&[clerk]), Some("anna@example.com"));
     }
 
     #[test]

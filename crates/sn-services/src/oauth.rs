@@ -1,10 +1,13 @@
+pub mod clerk;
 mod import;
 pub mod protocol;
 pub use import::{YandexIdentityImport, YandexIdentityImported, YandexNamespace};
 #[cfg(test)]
 mod tests;
 
-pub use protocol::{Endpoints, IdClaims, OauthEndpoints, ProtocolError, YandexEndpoints};
+pub use protocol::{
+    ClerkEndpoints, Endpoints, IdClaims, OauthEndpoints, ProtocolError, YandexEndpoints,
+};
 
 use crate::Actor;
 use crate::auth::{ClientLogin, RequestMeta, token_hash};
@@ -31,6 +34,7 @@ use sn_domain::module::ModuleId;
 use sn_domain::money::Money;
 use sn_modules::catalog::antibot;
 use sn_modules::catalog::antibot::signups::{self, Via};
+use sn_modules::catalog::clerk::ClerkSettings;
 use sn_modules::catalog::oauth::{OauthSettings, Provider, TEMPLATE_LINKED, TEMPLATE_UNLINKED};
 use sn_modules::catalog::start_param::{Utm, with_referral};
 use sn_store::{Db, NewClient, Tx};
@@ -85,6 +89,7 @@ fn unconfirmed_only(identities: &[Identity]) -> bool {
                 | IdentityKind::Google
                 | IdentityKind::Apple
                 | IdentityKind::Yandex
+                | IdentityKind::Clerk
         )
     });
     !other
@@ -102,7 +107,7 @@ fn unconfirmed_text(provider: Provider) -> String {
 
 pub(crate) async fn unlink_unconfirmed(tx: &mut Tx, client_id: ClientId) -> ServiceResult<usize> {
     let removed: Vec<String> = sqlx::query_scalar(
-        "DELETE FROM client_identities WHERE client_id = $1 AND kind IN ('google', 'apple', 'yandex') RETURNING kind",
+        "DELETE FROM client_identities WHERE client_id = $1 AND kind IN ('google', 'apple', 'yandex', 'clerk') RETURNING kind",
     )
     .bind(client_id.0)
     .fetch_all(tx.conn())
@@ -129,7 +134,7 @@ pub(crate) async fn unlink_unconfirmed(tx: &mut Tx, client_id: ClientId) -> Serv
             serde_json::json!({ "providers": removed, "revoked_sessions": revoked }),
         ))
         .await?;
-    tracing::warn!(client = %client_id, providers = ?removed, "почту подтвердили кодом: вход через Google, Apple или Яндекс, привязанный до этого, отвязан");
+    tracing::warn!(client = %client_id, providers = ?removed, "почту подтвердили кодом: вход через Google, Apple, Яндекс или Clerk, привязанный до этого, отвязан");
     Ok(removed.len())
 }
 
@@ -211,6 +216,8 @@ pub struct Availability {
     pub google: bool,
     pub apple: bool,
     pub yandex: bool,
+    #[serde(skip)]
+    pub clerk: bool,
 }
 
 impl Availability {
@@ -219,8 +226,15 @@ impl Availability {
             Provider::Google => self.google,
             Provider::Apple => self.apple,
             Provider::Yandex => self.yandex,
+            Provider::Clerk => self.clerk,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ClerkPublic {
+    pub publishable_key: String,
+    pub frontend_api: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -447,14 +461,21 @@ fn identity_meta(
             .join(" ");
         (!joined.is_empty()).then_some(joined)
     });
-    serde_json::json!({
+    let mut meta = serde_json::json!({
         "email": claims.email.clone().or_else(|| keep("email")),
         "email_verified": claims.email_verified,
         "private_email": claims.relay(),
         "name": full.or_else(|| keep("name")),
         "first_name": first,
         "last_name": last,
-    })
+    });
+    if claims.provider == Provider::Clerk
+        && let Some(login) = claims.login.clone().or_else(|| keep("login"))
+        && let Some(object) = meta.as_object_mut()
+    {
+        object.insert("login".into(), serde_json::json!(login));
+    }
+    meta
 }
 
 async fn notify_linked(tx: &mut Tx, client_id: ClientId, claims: &IdClaims) -> ServiceResult<()> {
@@ -504,6 +525,9 @@ pub(crate) fn account_title(identity: &Identity) -> String {
             .unwrap_or_else(|| format!("Telegram {}", identity.value)),
         IdentityKind::Email => identity.value.clone(),
         IdentityKind::Yandex => "аккаунт Яндекс".into(),
+        IdentityKind::Clerk => meta("email")
+            .or_else(|| meta("login"))
+            .map_or_else(|| "аккаунт Clerk".into(), str::to_string),
         IdentityKind::Google => {
             meta("email").map_or_else(|| "аккаунт Google".into(), str::to_string)
         }
@@ -704,14 +728,41 @@ impl<'a> OauthOps<'a> {
         if !self.services.settings().client_access.site_login {
             return Availability::default();
         }
+        let clerk = self.clerk().is_some();
         match self.configured() {
             Some((settings, _, https)) => Availability {
                 google: settings.google.is_some(),
                 apple: settings.apple.is_some() && https,
                 yandex: settings.yandex.is_some(),
+                clerk,
             },
-            None => Availability::default(),
+            None => Availability {
+                clerk,
+                ..Availability::default()
+            },
         }
+    }
+
+    fn clerk(&self) -> Option<ClerkSettings> {
+        let modules = self.services.modules();
+        if !modules.is_enabled(ModuleId::Clerk)
+            || public_base(self.services.settings().public_url.as_deref()).is_none()
+        {
+            return None;
+        }
+        ClerkSettings::parse(&modules.config(ModuleId::Clerk))
+            .ok()
+            .flatten()
+    }
+
+    pub fn clerk_public(&self) -> Option<ClerkPublic> {
+        if !self.services.settings().client_access.site_login {
+            return None;
+        }
+        self.clerk().map(|settings| ClerkPublic {
+            publishable_key: settings.publishable_key,
+            frontend_api: settings.frontend_api,
+        })
     }
 
     fn redirect_uri(base: &str, provider: Provider) -> String {
@@ -727,7 +778,7 @@ impl<'a> OauthOps<'a> {
         utm: Option<String>,
         meta: &RequestMeta,
     ) -> ServiceResult<OauthStart> {
-        if !self.availability().has(provider) {
+        if !provider.redirects() || !self.availability().has(provider) {
             return Err(not_configured(provider));
         }
         let (settings, base, _) = self.configured().ok_or_else(|| not_configured(provider))?;
@@ -739,15 +790,19 @@ impl<'a> OauthOps<'a> {
             Provider::Google => settings.google.as_ref().map(|g| g.client_id.clone()),
             Provider::Apple => settings.apple.as_ref().map(|a| a.services_id.clone()),
             Provider::Yandex => settings.yandex.as_ref().map(|y| y.client_id.clone()),
+            Provider::Clerk => None,
         }
         .ok_or_else(|| not_configured(provider))?;
         let state = random_hex();
         let browser = random_hex();
         let endpoints = self.services.oauth_endpoints();
+        let authorize = endpoints
+            .authorize(provider)
+            .ok_or_else(|| not_configured(provider))?;
         let redirect_uri = Self::redirect_uri(&base, provider);
         let url = protocol::authorize_url(&AuthorizeRequest {
             provider,
-            authorize: endpoints.authorize(provider),
+            authorize,
             client_id: &client_id,
             redirect_uri: &redirect_uri,
             state: &state,
@@ -1016,7 +1071,7 @@ impl<'a> OauthOps<'a> {
                     &endpoints.apple,
                 )
             }),
-            Provider::Yandex => None,
+            Provider::Yandex | Provider::Clerk => None,
         }
         .ok_or_else(not_configured)?;
         let claims =
@@ -1060,7 +1115,7 @@ impl<'a> OauthOps<'a> {
             Ok(claims) => {
                 let name = match provider {
                     Provider::Apple => protocol::apple_name(user),
-                    Provider::Google | Provider::Yandex => AppleName {
+                    Provider::Google | Provider::Yandex | Provider::Clerk => AppleName {
                         first_name: claims.first_name.clone(),
                         last_name: claims.last_name.clone(),
                     },
@@ -1091,7 +1146,10 @@ impl<'a> OauthOps<'a> {
                         }
                         result
                     }
-                    Purpose::Link => self.link_with(&mut tx, &row, claims, &name, now).await?,
+                    Purpose::Link => {
+                        let owner = row.client_id.map(ClientId).zip(row.session_id);
+                        self.link_with(&mut tx, owner, claims, &name, now).await?
+                    }
                 }
             }
             Err(refusal) => Err(refusal.clone()),
@@ -1261,6 +1319,7 @@ impl<'a> OauthOps<'a> {
             Provider::Google => Via::Google,
             Provider::Apple => Via::Apple,
             Provider::Yandex => Via::Yandex,
+            Provider::Clerk => Via::Clerk,
         };
         signups::record(tx, admission, client.id, via).await?;
         if let Some(email) = &email {
@@ -1295,7 +1354,7 @@ impl<'a> OauthOps<'a> {
     async fn link_with(
         &self,
         tx: &mut Tx,
-        row: &RequestRow,
+        owner: Option<(ClientId, i64)>,
         claims: &IdClaims,
         name: &AppleName,
         now: DateTime<Utc>,
@@ -1307,8 +1366,7 @@ impl<'a> OauthOps<'a> {
         let claims = &resolved;
         let provider = claims.provider;
         let kind = provider.identity();
-        let (Some(client_id), Some(session_id)) = (row.client_id.map(ClientId), row.session_id)
-        else {
+        let Some((client_id, session_id)) = owner else {
             return Ok(Err(Refusal::new(
                 "oauth.session_gone",
                 "Сессия кабинета закончилась. Войдите заново и повторите привязку.",
@@ -1583,6 +1641,151 @@ impl<'a> OauthOps<'a> {
         .await
     }
 
+    async fn clerk_claims(
+        &self,
+        settings: &ClerkSettings,
+        token: &str,
+        origins: &[String],
+    ) -> Result<(IdClaims, AppleName), Refusal> {
+        let endpoints = self.services.oauth_endpoints();
+        let frontend = endpoints
+            .clerk
+            .frontend
+            .clone()
+            .unwrap_or_else(|| settings.origin());
+        let refused = |err: ProtocolError| {
+            tracing::warn!(provider = "clerk", error = %err, "вход через Clerk не прошёл");
+            protocol_refusal(Provider::Clerk, &err)
+        };
+        let user = clerk::verify_session(&frontend, token, origins)
+            .await
+            .map_err(refused)?;
+        let claims = clerk::fetch_user(&endpoints.clerk.api, &settings.secret_key, &user)
+            .await
+            .map_err(refused)?;
+        let name = AppleName {
+            first_name: claims.first_name.clone(),
+            last_name: claims.last_name.clone(),
+        };
+        Ok((claims, name))
+    }
+
+    pub async fn clerk_login(
+        &self,
+        token: &str,
+        origins: &[String],
+        referral: Option<&str>,
+        utm: Option<&Utm>,
+        meta: &RequestMeta,
+        captcha: Option<&str>,
+    ) -> ServiceResult<OauthFinish> {
+        if !self.services.settings().client_access.site_login {
+            return Err(ServiceError::rejected(
+                "auth.site_off",
+                "Вход на сайт выключен: пользуйтесь ботом",
+            ));
+        }
+        let settings = self
+            .clerk()
+            .ok_or_else(|| not_configured(Provider::Clerk))?;
+        self.services
+            .limits()
+            .hit_ip(rules::OAUTH_FINISH_IP, meta.ip.as_deref())
+            .await?;
+        let (claims, name) = self
+            .clerk_claims(&settings, token, origins)
+            .await
+            .map_err(|refusal| ServiceError::rejected(refusal.code, refusal.message))?;
+        let referral = referral.and_then(referral_code);
+        let utm = site_param(utm);
+        let mut human = false;
+        loop {
+            let now = self.services.now();
+            let mut tx = self.services.store().begin().await?;
+            let arrived = Arrived {
+                ip: meta.ip.as_deref(),
+                human,
+            };
+            let done = match self
+                .login_with(
+                    &mut tx,
+                    &claims,
+                    &name,
+                    referral.as_deref(),
+                    utm.as_deref(),
+                    arrived,
+                )
+                .await?
+            {
+                Ok(done) => done,
+                Err(refusal) => {
+                    tx.rollback().await?;
+                    let Some(kind) = refusal.signup else {
+                        return Err(ServiceError::rejected(refusal.code, refusal.message));
+                    };
+                    site_signup::over_limit(self.services, kind, captcha, meta).await?;
+                    human = true;
+                    continue;
+                }
+            };
+            let finish =
+                match cabinet_session(&mut tx, done.client_id, now, meta, done.created).await? {
+                    CabinetLogin::Session(login) => OauthFinish::Confirmed { login },
+                    CabinetLogin::TotpRequired(totp) => OauthFinish::TotpRequired {
+                        challenge: totp.challenge,
+                        expires_at: totp.expires_at,
+                    },
+                };
+            tx.commit().await?;
+            return Ok(finish);
+        }
+    }
+
+    pub async fn clerk_link(
+        &self,
+        principal: &ClientPrincipal,
+        token: &str,
+        origins: &[String],
+        meta: &RequestMeta,
+    ) -> ServiceResult<OauthFinish> {
+        let session = principal.session_id.ok_or(ServiceError::Forbidden)?;
+        let settings = self
+            .clerk()
+            .filter(|_| self.availability().clerk)
+            .ok_or_else(|| not_configured(Provider::Clerk))?;
+        self.services
+            .limits()
+            .hit_ip(rules::OAUTH_START_IP, meta.ip.as_deref())
+            .await?;
+        let (claims, name) = self
+            .clerk_claims(&settings, token, origins)
+            .await
+            .map_err(|refusal| ServiceError::rejected(refusal.code, refusal.message))?;
+        let now = self.services.now();
+        let mut tx = self.services.store().begin().await?;
+        match self
+            .link_with(
+                &mut tx,
+                Some((principal.client_id, session)),
+                &claims,
+                &name,
+                now,
+            )
+            .await?
+        {
+            Ok(_) => {
+                tx.commit().await?;
+                Ok(OauthFinish::Linked {
+                    provider: Provider::Clerk,
+                })
+            }
+            Err(refusal) => {
+                tx.rollback().await?;
+                Err(ServiceError::rejected(refusal.code, refusal.message))
+            }
+        }
+    }
+
     fn describe(
         &self,
         identities: &[Identity],
@@ -1598,6 +1801,7 @@ impl<'a> OauthOps<'a> {
             IdentityKind::Google => available.google,
             IdentityKind::Apple => available.apple,
             IdentityKind::Yandex => available.yandex,
+            IdentityKind::Clerk => available.clerk,
         };
         let methods = identities
             .iter()

@@ -385,4 +385,9 @@ export const CABINET2: Record<string, string> = {
   'Загружаем рулетку…': 'Loading the lucky spin…',
   'Как получить вращения': 'How to get spins',
   'Проверка перед вращением': 'Check before spinning',
+  'Почта и соцсети': 'Email and social',
+  'Войти по почте и паролю': 'Sign in with email and password',
+  'Войти по коду из письма': 'Sign in with an email code',
+  'Форма входа не загрузилась': 'The sign-in form didn\'t load',
+  'Войдите в форме ниже в тот аккаунт, который нужно привязать.': 'Sign in below to the account you want to link.',
 };

@@ -27,16 +27,23 @@ pub enum Provider {
     Google,
     Apple,
     Yandex,
+    Clerk,
 }
 
 impl Provider {
-    pub const ALL: [Provider; 3] = [Provider::Google, Provider::Apple, Provider::Yandex];
+    pub const ALL: [Provider; 4] = [
+        Provider::Google,
+        Provider::Apple,
+        Provider::Yandex,
+        Provider::Clerk,
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Provider::Google => "google",
             Provider::Apple => "apple",
             Provider::Yandex => "yandex",
+            Provider::Clerk => "clerk",
         }
     }
 
@@ -45,6 +52,7 @@ impl Provider {
             Provider::Google => "Google",
             Provider::Apple => "Apple",
             Provider::Yandex => "Яндекс",
+            Provider::Clerk => "Clerk",
         }
     }
 
@@ -59,6 +67,7 @@ impl Provider {
             Provider::Google => IdentityKind::Google,
             Provider::Apple => IdentityKind::Apple,
             Provider::Yandex => IdentityKind::Yandex,
+            Provider::Clerk => IdentityKind::Clerk,
         }
     }
 
@@ -67,8 +76,13 @@ impl Provider {
             IdentityKind::Google => Some(Provider::Google),
             IdentityKind::Apple => Some(Provider::Apple),
             IdentityKind::Yandex => Some(Provider::Yandex),
+            IdentityKind::Clerk => Some(Provider::Clerk),
             IdentityKind::Telegram | IdentityKind::Email => None,
         }
+    }
+
+    pub const fn redirects(self) -> bool {
+        !matches!(self, Provider::Clerk)
     }
 
     pub fn callback_path(self) -> String {
@@ -244,6 +258,7 @@ impl OauthSettings {
             Provider::Google => self.google.is_some(),
             Provider::Apple => self.apple.is_some(),
             Provider::Yandex => self.yandex.is_some(),
+            Provider::Clerk => false,
         }
     }
 

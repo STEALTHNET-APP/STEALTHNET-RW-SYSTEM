@@ -10,6 +10,7 @@ import { Switch } from '../ui';
 import { AiModelField } from './AiModelField';
 import { AiUsage } from './AiUsage';
 import type { ModuleConfig, ModulesData, ModuleView } from './model';
+import { ClerkSetup } from './ClerkSetup';
 import { OauthSetup } from './OauthSetup';
 import { ReachStatus } from './ReachStatus';
 import { Webhooks } from '../webhooks/Webhooks';
@@ -225,6 +226,7 @@ export function ModulePage() {
         </Link>
       ) : null}
       {view.info.id === 'oauth' ? <OauthSetup /> : null}
+      {view.info.id === 'clerk' ? <ClerkSetup /> : null}
       {cfg.schema.length === 0 && INLINE_SCREENS[view.info.id] ? (
         view.active ? null : (
           <section className="card card-pad">

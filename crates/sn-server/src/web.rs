@@ -635,12 +635,14 @@ fn protect(response: &mut Response, state: &AppState, path: &str, cache: &'stati
     if let Some(option) = frame_option(path) {
         headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static(option));
     }
+    let clerk = state.services.oauth().clerk_public();
     crate::security::apply_with(
         headers,
         section(path),
         state.config.csp,
         state.services.env().ext_modules_loopback,
         captcha_origin(state),
+        clerk.as_ref().map(|clerk| clerk.frontend_api.as_str()),
     );
 }
 

@@ -93,7 +93,12 @@ fn account_label(identities: &[Identity], id: ClientId) -> String {
     }
     let provider_email = identities
         .iter()
-        .filter(|i| matches!(i.kind, IdentityKind::Google | IdentityKind::Apple))
+        .filter(|i| {
+            matches!(
+                i.kind,
+                IdentityKind::Google | IdentityKind::Apple | IdentityKind::Clerk
+            )
+        })
         .find_map(|i| i.meta.get("email").and_then(serde_json::Value::as_str))
         .map(str::trim)
         .filter(|e| !e.is_empty());

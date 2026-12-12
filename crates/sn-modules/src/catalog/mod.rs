@@ -7,6 +7,7 @@ pub mod app_api;
 pub mod automations;
 pub mod blocks;
 pub mod broadcast;
+pub mod clerk;
 pub mod contests;
 pub mod domains;
 pub mod gifts;
@@ -75,6 +76,7 @@ pub fn all() -> Vec<Arc<dyn Module>> {
         Arc::new(blocks::BlocksModule),
         Arc::new(leaving::LeavingModule),
         Arc::new(stats_bot::StatsBotModule),
+        Arc::new(clerk::ClerkModule),
     ]
 }
 
@@ -174,7 +176,8 @@ mod tests {
                 ModuleId::Antishare,
                 ModuleId::Blocks,
                 ModuleId::Leaving,
-                ModuleId::StatsBot
+                ModuleId::StatsBot,
+                ModuleId::Clerk
             ]
         );
         let registry = ModuleRegistry::new(modules).unwrap();

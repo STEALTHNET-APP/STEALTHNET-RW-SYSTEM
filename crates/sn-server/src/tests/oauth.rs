@@ -2,7 +2,7 @@ use super::*;
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use sn_domain::client::{IdentityKind, NewIdentity};
 use sn_modules::catalog::oauth::OauthModule;
-use sn_services::oauth::{Endpoints, OauthEndpoints, YandexEndpoints, protocol};
+use sn_services::oauth::{ClerkEndpoints, Endpoints, OauthEndpoints, YandexEndpoints, protocol};
 use std::sync::atomic::{AtomicU32, Ordering};
 use wiremock::matchers::{body_string_contains, method, path, path_regex};
 use wiremock::{Mock, MockServer};
@@ -355,6 +355,7 @@ struct OauthHttp {
     google: MockServer,
     apple: MockServer,
     yandex: MockServer,
+    clerk: MockServer,
 }
 
 async fn jwks(server: &MockServer) -> Endpoints {
@@ -381,6 +382,7 @@ async fn oauth_http() -> Option<OauthHttp> {
             ModuleRegistry::new(vec![
                 Arc::new(OauthModule),
                 Arc::new(sn_modules::catalog::antibot::AntibotModule),
+                Arc::new(sn_modules::catalog::clerk::ClerkModule),
             ])
             .unwrap(),
         ),
@@ -395,10 +397,15 @@ async fn oauth_http() -> Option<OauthHttp> {
     let google = MockServer::start().await;
     let apple = MockServer::start().await;
     let yandex = MockServer::start().await;
+    let clerk = MockServer::start().await;
     services.set_oauth_endpoints(OauthEndpoints {
         google: jwks(&google).await,
         apple: jwks(&apple).await,
         yandex: YandexEndpoints::at(&yandex.uri()),
+        clerk: ClerkEndpoints {
+            api: format!("{}/v1", clerk.uri()),
+            frontend: Some(format!("{}/fapi/{}", clerk.uri(), Uuid::new_v4().simple())),
+        },
     });
     let remna = Arc::new(FakeRemnawave::new());
     services.set_remna(Some(remna.clone()));
@@ -453,6 +460,7 @@ async fn oauth_http() -> Option<OauthHttp> {
         google,
         apple,
         yandex,
+        clerk,
     })
 }
 
@@ -985,4 +993,268 @@ async fn отказ_с_капчей_не_снимает_куку_входа_а_�
     assert_eq!(done.body["login"]["created"], true);
     assert!(done.cookie("sn_client").is_some());
     assert!(done.cookie("sn_oauth").unwrap().contains("Max-Age=0"));
+}
+
+const CLERK_PUBLISHABLE: &str = "pk_test_ZmFrZS5leGFtcGxlLnRlc3Qk";
+const CLERK_SECRET: &str = "sk_test_fakeSecret123";
+
+impl OauthHttp {
+    fn clerk_session(&self, user: &str) -> String {
+        let now = Utc::now().timestamp();
+        let frontend = self
+            .http
+            .services()
+            .oauth_endpoints()
+            .clerk
+            .frontend
+            .clone()
+            .unwrap();
+        let mut header = Header::new(Algorithm::RS256);
+        header.kid = Some(KID.into());
+        jsonwebtoken::encode(
+            &header,
+            &json!({ "iss": frontend, "sub": user, "azp": PANEL, "iat": now, "nbf": now, "exp": now + 60 }),
+            &EncodingKey::from_rsa_pem(IDP_KEY.as_bytes()).unwrap(),
+        )
+        .unwrap()
+    }
+
+    async fn clerk_user(&self, id: &str, email: &str) {
+        Mock::given(method("GET"))
+            .and(path(format!("/v1/users/{id}")))
+            .and(wiremock::matchers::header(
+                "Authorization",
+                format!("Bearer {CLERK_SECRET}").as_str(),
+            ))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
+                "id": id,
+                "primary_email_address_id": "idn_main",
+                "email_addresses": [{
+                    "id": "idn_main",
+                    "email_address": email,
+                    "verification": { "status": "verified", "strategy": "email_code" }
+                }],
+            })))
+            .mount(&self.clerk)
+            .await;
+    }
+
+    async fn clerk_post(&self, path: &str, headers: &[(&str, String)], body: Value) -> Raw {
+        self.raw(
+            Method::POST,
+            path,
+            headers,
+            Some(("application/json", body.to_string())),
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn вход_и_привязка_через_clerk_по_http() {
+    let Some(h) = oauth_http().await else { return };
+    let (_, _, site) = h
+        .http
+        .send(Method::GET, "/api/public/site", None, None)
+        .await;
+    assert_eq!(site["clerk"], Value::Null);
+    let owner = h.http.owner().await;
+    let (status, body) = h
+        .http
+        .write(
+            Method::PUT,
+            "/api/admin/modules/clerk/config",
+            &owner,
+            json!({ "config": { "publishable_key": CLERK_PUBLISHABLE, "secret_key": CLERK_SECRET } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.to_string().contains(CLERK_SECRET));
+    let (status, body) = h
+        .http
+        .write(
+            Method::PATCH,
+            "/api/admin/modules/clerk",
+            &owner,
+            json!({ "enabled": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["active"], true);
+    assert_eq!(body["warning"], sn_modules::catalog::clerk::TEST_KEYS);
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/fapi/[0-9a-f]+/\.well-known/jwks\.json$"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
+            "keys": [{ "kty": "RSA", "kid": KID, "use": "sig", "alg": "RS256", "n": IDP_N.trim(), "e": "AQAB" }]
+        })))
+        .mount(&h.clerk)
+        .await;
+    let (_, _, site) = h
+        .http
+        .send(Method::GET, "/api/public/site", None, None)
+        .await;
+    assert_eq!(
+        site["clerk"],
+        json!({ "publishable_key": CLERK_PUBLISHABLE, "frontend_api": "fake.example.test" })
+    );
+    assert_eq!(
+        site["oauth"],
+        json!({ "google": true, "apple": true, "yandex": false })
+    );
+
+    let dir = std::env::temp_dir().join(format!("sn-web-{}", Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("index.html"),
+        "<!doctype html><title>STEALTHNET</title>",
+    )
+    .unwrap();
+    let mut state = h.http.state.clone();
+    state.config = Arc::new(ServerConfig {
+        web_dir: Some(dir.clone()),
+        public_url: Some(PANEL.into()),
+        ..ServerConfig::default()
+    });
+    let (status, page, _) = fetch(&state, Method::GET, "/cabinet/login").await;
+    assert_eq!(status, StatusCode::OK);
+    let report = page[header::CONTENT_SECURITY_POLICY_REPORT_ONLY]
+        .to_str()
+        .unwrap();
+    assert!(
+        report.contains("script-src 'self' https://fake.example.test https://challenges.cloudflare.com https://*.protect.clerk.com;"),
+        "{report}"
+    );
+    assert!(
+        report.contains(
+            "connect-src 'self' https://fake.example.test https://*.protect.clerk.com:*;"
+        ),
+        "{report}"
+    );
+    let (_, admin, _) = fetch(&state, Method::GET, "/admin/clients").await;
+    assert!(
+        !admin[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .contains("clerk")
+    );
+    std::fs::remove_dir_all(&dir).ok();
+
+    h.clerk_user("user_2neo", "Neo@Example.com").await;
+    let token = h.clerk_session("user_2neo");
+    let evil = h
+        .clerk_post(
+            "/api/client/auth/clerk",
+            &[
+                ("origin", "https://evil.example".into()),
+                ("sec-fetch-site", "cross-site".into()),
+            ],
+            json!({ "token": token }),
+        )
+        .await;
+    assert_eq!(evil.status, StatusCode::FORBIDDEN);
+    assert!(evil.cookie("sn_client").is_none());
+    let bad = h
+        .clerk_post(
+            "/api/client/auth/clerk",
+            &[("origin", PANEL.into())],
+            json!({ "token": "not.a.token" }),
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad.body["error"]["code"], "oauth.bad_token");
+    assert!(bad.cookie("sn_client").is_none());
+    let done = h
+        .clerk_post(
+            "/api/client/auth/clerk",
+            &[("origin", PANEL.into())],
+            json!({ "token": token, "ref": "FRIEND42" }),
+        )
+        .await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    assert_eq!(done.body["status"], "confirmed");
+    assert_eq!(done.body["login"]["created"], true);
+    let session = done.cookie("sn_client").unwrap();
+    assert!(
+        session.contains("SameSite=Lax") && session.contains("HttpOnly"),
+        "{session}"
+    );
+    let (status, me) = h.http.get("/api/client/me", &value_of(&session)).await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    assert_eq!(me["email"], "neo@example.com");
+    let redirect = h
+        .clerk_post(
+            "/api/client/auth/oauth/clerk",
+            &[("origin", PANEL.into())],
+            json!({}),
+        )
+        .await;
+    assert_eq!(redirect.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(redirect.body["error"]["code"], "oauth.not_configured");
+
+    let client = h.http.client(790300).await;
+    let bearer = h.http.client_token(client).await;
+    let (status, logins) = h.http.get("/api/client/security/logins", &bearer).await;
+    assert_eq!(status, StatusCode::OK, "{logins}");
+    assert_eq!(logins["can_link"], json!(["google", "apple", "clerk"]));
+    let auth = [("authorization", format!("Bearer {bearer}"))];
+    let empty = h
+        .raw(
+            Method::POST,
+            "/api/client/security/logins/clerk",
+            &auth,
+            None,
+        )
+        .await;
+    assert_eq!(empty.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(empty.body["error"]["code"], "oauth.bad_token");
+    h.clerk_user("user_2trinity", "trinity@example.com").await;
+    let linked = h
+        .clerk_post(
+            "/api/client/security/logins/clerk",
+            &auth,
+            json!({ "token": h.clerk_session("user_2trinity") }),
+        )
+        .await;
+    assert_eq!(linked.status, StatusCode::OK, "{}", linked.body);
+    assert_eq!(
+        linked.body,
+        json!({ "status": "linked", "provider": "clerk" })
+    );
+    let taken = h
+        .clerk_post(
+            "/api/client/security/logins/clerk",
+            &auth,
+            json!({ "token": h.clerk_session("user_2neo") }),
+        )
+        .await;
+    assert_eq!(taken.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(taken.body["error"]["code"], "oauth.taken");
+    let (status, logins) = h.http.get("/api/client/security/logins", &bearer).await;
+    assert_eq!(status, StatusCode::OK, "{logins}");
+    assert!(
+        logins["methods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["kind"] == "clerk"
+                && m["account"] == "trinity@example.com"
+                && m["removable"] == true)
+    );
+    let (status, _, view) = h
+        .http
+        .send(
+            Method::DELETE,
+            "/api/client/security/logins/clerk",
+            Some(&bearer),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert!(
+        view["methods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["kind"] != "clerk")
+    );
 }

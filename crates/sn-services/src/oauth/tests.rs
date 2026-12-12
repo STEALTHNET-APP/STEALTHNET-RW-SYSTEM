@@ -1,3 +1,4 @@
+mod clerk;
 mod exchange;
 mod yandex;
 
@@ -48,6 +49,7 @@ struct Harness {
     google: MockServer,
     apple: MockServer,
     yandex: MockServer,
+    clerk: MockServer,
     admin: AdminId,
 }
 
@@ -107,6 +109,7 @@ async fn harness_with(extra: Vec<Arc<dyn sn_modules::Module>>) -> Option<Harness
     let google = MockServer::start().await;
     let apple = MockServer::start().await;
     let yandex = MockServer::start().await;
+    let clerk = MockServer::start().await;
     jwks(&google).await;
     jwks(&apple).await;
     let unique = |server: &MockServer| Endpoints {
@@ -117,6 +120,14 @@ async fn harness_with(extra: Vec<Arc<dyn sn_modules::Module>>) -> Option<Harness
         google: unique(&google),
         apple: unique(&apple),
         yandex: YandexEndpoints::at(&yandex.uri()),
+        clerk: ClerkEndpoints {
+            api: format!("{}/v1", clerk.uri()),
+            frontend: Some(format!(
+                "{}/fapi/{}",
+                clerk.uri(),
+                uuid::Uuid::new_v4().simple()
+            )),
+        },
     });
     let admin = services
         .auth()
@@ -145,6 +156,7 @@ async fn harness_with(extra: Vec<Arc<dyn sn_modules::Module>>) -> Option<Harness
         google,
         apple,
         yandex,
+        clerk,
         admin,
     })
 }
@@ -213,6 +225,7 @@ impl Harness {
             Provider::Google => &self.google,
             Provider::Apple => &self.apple,
             Provider::Yandex => &self.yandex,
+            Provider::Clerk => &self.clerk,
         }
     }
 
@@ -276,6 +289,7 @@ impl Harness {
             Provider::Google => GOOGLE_ID,
             Provider::Apple => SERVICES_ID,
             Provider::Yandex => YANDEX_ID,
+            Provider::Clerk => unreachable!("у Clerk нет кода для обмена"),
         };
         sign(
             IDP_KEY,
@@ -1296,6 +1310,7 @@ async fn кнопки_есть_только_у_включённого_и_нас�
             google: true,
             apple: true,
             yandex: false,
+            clerk: false,
         }
     );
     let ops = h.services.settings_ops();
@@ -1319,6 +1334,7 @@ async fn кнопки_есть_только_у_включённого_и_нас�
             google: true,
             apple: false,
             yandex: false,
+            clerk: false,
         }
     );
     assert_eq!(
@@ -1360,6 +1376,7 @@ async fn кнопки_есть_только_у_включённого_и_нас�
             google: true,
             apple: false,
             yandex: false,
+            clerk: false,
         }
     );
     let start = h
@@ -1480,7 +1497,17 @@ async fn вход_через_google_сохраняет_метку_сайта_в�
 }
 
 async fn limited(config: serde_json::Value) -> Option<Harness> {
-    let h = harness_with(vec![Arc::new(sn_modules::catalog::antibot::AntibotModule)]).await?;
+    limited_with(Vec::new(), config).await
+}
+
+async fn limited_with(
+    extra: Vec<Arc<dyn sn_modules::Module>>,
+    config: serde_json::Value,
+) -> Option<Harness> {
+    let mut modules: Vec<Arc<dyn sn_modules::Module>> =
+        vec![Arc::new(sn_modules::catalog::antibot::AntibotModule)];
+    modules.extend(extra);
+    let h = harness_with(modules).await?;
     let ops = h.services.settings_ops();
     ops.update_module_config(
         ModuleId::Antibot,

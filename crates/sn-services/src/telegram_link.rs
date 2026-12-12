@@ -169,7 +169,10 @@ fn masked_account(identities: &[Identity]) -> String {
             .find(|i| {
                 matches!(
                     i.kind,
-                    IdentityKind::Google | IdentityKind::Apple | IdentityKind::Yandex
+                    IdentityKind::Google
+                        | IdentityKind::Apple
+                        | IdentityKind::Yandex
+                        | IdentityKind::Clerk
                 )
             })
             .map(|i| {

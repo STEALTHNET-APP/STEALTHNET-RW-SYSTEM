@@ -34,12 +34,12 @@ export function emailOf(card: ClientCard): Identity | undefined {
   return card.identities.find((i) => i.kind === 'email');
 }
 
-const OAUTH_TITLES: Partial<Record<Identity['kind'], string>> = { google: 'Google', apple: 'Apple', yandex: 'Яндекс' };
+const OAUTH_TITLES: Partial<Record<Identity['kind'], string>> = { google: 'Google', apple: 'Apple', yandex: 'Яндекс', clerk: 'Clerk' };
 
 export function oauthLogins(card: ClientCard): Array<{ title: string; account: string }> {
   return card.identities.flatMap((i) => {
     const title = OAUTH_TITLES[i.kind];
-    return title ? [{ title, account: i.meta?.private_email ? 'почта скрыта' : (i.meta?.email ?? 'привязан') }] : [];
+    return title ? [{ title, account: i.meta?.private_email ? 'почта скрыта' : (i.meta?.email ?? i.meta?.login ?? 'привязан') }] : [];
   });
 }
 
@@ -55,7 +55,7 @@ export function personName(card: ClientCard): string {
   if (tg) {
     return `id ${tg.value}`;
   }
-  const oauthName = card.identities.find((i) => (i.kind === 'google' || i.kind === 'apple') && i.meta?.name?.trim())?.meta?.name?.trim();
+  const oauthName = card.identities.find((i) => (i.kind === 'google' || i.kind === 'apple' || i.kind === 'clerk') && i.meta?.name?.trim())?.meta?.name?.trim();
   if (oauthName) {
     return oauthName;
   }

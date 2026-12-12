@@ -28,6 +28,7 @@ const FIELD_MAX: usize = 4096;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/auth/clerk", post(clerk))
         .route("/auth/oauth/finish", post(finish))
         .route("/auth/oauth/{provider}", post(start))
         .route(
@@ -54,7 +55,7 @@ fn provider(raw: &str) -> ApiResult<Provider> {
 
 fn same_site(provider: Provider) -> SameSite {
     match provider {
-        Provider::Google | Provider::Yandex => SameSite::Lax,
+        Provider::Google | Provider::Yandex | Provider::Clerk => SameSite::Lax,
         Provider::Apple => SameSite::None,
     }
 }
@@ -81,6 +82,52 @@ fn same_origin(state: &AppState, method: &Method, headers: &HeaderMap) -> ApiRes
     } else {
         Ok(())
     }
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ClerkBody {
+    #[serde(default)]
+    token: String,
+    #[serde(default)]
+    captcha: Option<String>,
+    #[serde(default, rename = "ref")]
+    referral: Option<String>,
+    #[serde(default)]
+    utm: Option<serde_json::Value>,
+}
+
+async fn clerk(
+    State(state): State<AppState>,
+    Meta(meta): Meta,
+    method: Method,
+    headers: HeaderMap,
+    ApiJson(body): ApiJson<ClerkBody>,
+) -> ApiResult<Response> {
+    same_origin(&state, &method, &headers)?;
+    let utm = body.utm.as_ref().and_then(site_utm);
+    let finished = state
+        .services
+        .oauth()
+        .clerk_login(
+            &body.token,
+            &allowed_origins(&state),
+            body.referral.as_deref(),
+            utm.as_ref(),
+            &meta,
+            body.captcha.as_deref(),
+        )
+        .await?;
+    let session = match &finished {
+        OauthFinish::Confirmed { login } => cookies::session(
+            &state,
+            CLIENT_COOKIE,
+            &login.token,
+            Some(login.expires_at),
+            SameSite::Lax,
+        ),
+        _ => None,
+    };
+    Ok(cookies::with_cookie(session, Json(&finished)))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -258,14 +305,33 @@ async fn logins(
     ))
 }
 
+#[derive(Debug, Default, Deserialize)]
+struct LinkBody {
+    #[serde(default)]
+    token: String,
+}
+
 async fn link(
     client: CurrentClient,
     State(state): State<AppState>,
     Meta(meta): Meta,
+    method: Method,
+    headers: HeaderMap,
     Path(raw): Path<String>,
+    body: Option<ApiJson<LinkBody>>,
 ) -> ApiResult<Response> {
     cabinet(&client)?;
     let provider = provider(&raw)?;
+    if !provider.redirects() {
+        same_origin(&state, &method, &headers)?;
+        let token = body.map(|b| b.0.token).unwrap_or_default();
+        let linked = state
+            .services
+            .oauth()
+            .clerk_link(&client.0, &token, &allowed_origins(&state), &meta)
+            .await?;
+        return Ok(Json(linked).into_response());
+    }
     let start = state
         .services
         .oauth()

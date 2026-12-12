@@ -424,7 +424,10 @@ impl Renewals<'_> {
                     "tg_{}@telegram.local",
                     identity.value.trim()
                 ))),
-                IdentityKind::Google | IdentityKind::Apple | IdentityKind::Yandex => {}
+                IdentityKind::Google
+                | IdentityKind::Apple
+                | IdentityKind::Yandex
+                | IdentityKind::Clerk => {}
             }
         }
         if let Some(receipt) = receipt {

@@ -34,6 +34,7 @@ fn site_client(identities: &[Identity]) -> bool {
                     | IdentityKind::Google
                     | IdentityKind::Apple
                     | IdentityKind::Yandex
+                    | IdentityKind::Clerk
             )
         })
 }

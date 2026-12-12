@@ -38,6 +38,7 @@ pub enum ModuleId {
     Blocks,
     Leaving,
     StatsBot,
+    Clerk,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -145,7 +146,7 @@ const fn or_with(mut module: ModuleInfo, also: Permission) -> ModuleInfo {
     module
 }
 
-pub static CATALOG: [ModuleInfo; 31] = [
+pub static CATALOG: [ModuleInfo; 32] = [
     with_menu(
         info(
             ModuleId::Promo,
@@ -460,10 +461,18 @@ pub static CATALOG: [ModuleInfo; 31] = [
         10,
         Permission::Utm,
     ),
+    info(
+        ModuleId::Clerk,
+        ModuleGroup::Site,
+        "Вход через Clerk",
+        "Форма Clerk на странице входа в кабинет: почта с кодом, Google, Apple и другие способы, которые включены в Clerk",
+        "Кабинет",
+        false,
+    ),
 ];
 
 impl ModuleId {
-    pub const ALL: [ModuleId; 31] = [
+    pub const ALL: [ModuleId; 32] = [
         ModuleId::Promo,
         ModuleId::Gifts,
         ModuleId::Options,
@@ -495,6 +504,7 @@ impl ModuleId {
         ModuleId::Blocks,
         ModuleId::Leaving,
         ModuleId::StatsBot,
+        ModuleId::Clerk,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -530,6 +540,7 @@ impl ModuleId {
             ModuleId::Blocks => "blocks",
             ModuleId::Leaving => "leaving",
             ModuleId::StatsBot => "stats_bot",
+            ModuleId::Clerk => "clerk",
         }
     }
 

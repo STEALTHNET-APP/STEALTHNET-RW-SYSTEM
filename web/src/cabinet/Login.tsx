@@ -12,7 +12,8 @@ import { botLink, storedReferral } from '../lib/referral';
 import { reportVisit, storedUtm } from '../lib/utm';
 import { startParam } from '../lib/utmTags';
 import { accessCode } from './accessCode';
-import { finishOauth, leaveFor, providerTitle, ProviderMark, returnedProvider, type OauthProvider } from './oauth';
+import { ClerkForm, clerkReturn, signOutClerk, type ClerkSession } from './clerk';
+import { finishOauth, leaveFor, providerTitle, ProviderMark, returnedProvider, type OauthDone, type OauthProvider } from './oauth';
 import { shownProviders } from './oauthProviders';
 import { PasswordRule } from './PasswordRule';
 
@@ -36,7 +37,12 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
   useSurface('cabinet', theme, site.appearance.client === 'mono' ? 'b' : 'a');
   const [tg, setTg] = useState<Tg | null>(null);
   const [tgState, setTgState] = useState<'idle' | 'waiting' | 'rejected' | 'expired'>('idle');
-  const [mode, setMode] = useState<'telegram' | 'email'>('telegram');
+  const clerk = site.clerk ?? null;
+  const [clerkBack] = useState(() => clerk !== null && clerkReturn(window.location.hash));
+  const [mode, setMode] = useState<'telegram' | 'email' | 'clerk'>(clerkBack ? 'clerk' : 'telegram');
+  const [clerkRound, setClerkRound] = useState(0);
+  const [clerkWait, setClerkWait] = useState(false);
+  const [clerkHeld, setClerkHeld] = useState<ClerkSession | null>(null);
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [sent, setSent] = useState<{ email: string; again: boolean } | null>(null);
@@ -133,6 +139,53 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
     } catch (err) {
       setError(failText(err, t('Вход не начался')));
       setLeaving(null);
+    }
+  };
+
+  const clerkAgain = () => {
+    setClerkHeld(null);
+    navigate(window.location.pathname, { replace: true });
+    setClerkRound((n) => n + 1);
+  };
+
+  const clerkLogin = async (session: ClerkSession, captcha?: string) => {
+    setClerkWait(true);
+    setError(null);
+    try {
+      const token = await session.getToken({ skipCache: true });
+      if (!token) {
+        throw new Error('clerk');
+      }
+      const referral = storedReferral();
+      const utm = storedUtm();
+      const res = await api<OauthDone>('/api/client/auth/clerk', {
+        method: 'POST',
+        body: { token, ...(captcha ? { captcha } : {}), ...(referral ? { ref: referral } : {}), ...(utm ? { utm } : {}) },
+      });
+      setClerkHeld(null);
+      setAsked(false);
+      void signOutClerk();
+      navigate(window.location.pathname, { replace: true });
+      if (res.status === 'totp_required') {
+        setChallenge(res.challenge);
+        setTotp('');
+        return;
+      }
+      onDone();
+    } catch (err) {
+      if (askHuman(err)) {
+        setClerkHeld(session);
+        return;
+      }
+      setError(failText(err, t('Вход не завершён. Нажмите кнопку входа ещё раз.')));
+      if (captcha && err instanceof ApiError && HUMAN_CODES.includes(err.code)) {
+        return;
+      }
+      setAsked(false);
+      void signOutClerk();
+      clerkAgain();
+    } finally {
+      setClerkWait(false);
     }
   };
 
@@ -532,13 +585,20 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
             {help}
           </form>
         ) : null}
-        {!siteOpen || challenge || finishing || byCode || emailAuth === null ? null : (
+        {!siteOpen || challenge || finishing || byCode || (emailAuth === null && !clerk) ? null : (
         <div role="group" aria-label={t('Способ входа')} className="cb-seg">
           <button type="button" aria-pressed={mode === 'telegram'} onClick={() => setMode('telegram')}>
             Telegram
           </button>
-          <button type="button" aria-pressed={mode === 'email'} onClick={() => setMode('email')}>
-            {t('Почта')}
+          <button
+            type="button"
+            aria-pressed={mode !== 'telegram'}
+            onClick={() => {
+              setError(null);
+              setMode(clerk ? 'clerk' : 'email');
+            }}
+          >
+            {clerk ? t('Почта и соцсети') : t('Почта')}
           </button>
         </div>
         )}
@@ -595,6 +655,35 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
               </button>
             </div>
           )
+        ) : mode === 'clerk' && clerk ? (
+          <div className="cb-login-wait">
+            {clerkWait ? (
+              <p className="cb-login-note" role="status">
+                {t('Входим…')}
+              </p>
+            ) : null}
+            {clerkHeld && !clerkWait ? humanAsk((token) => void clerkLogin(clerkHeld, token)) : null}
+            <ClerkForm
+              key={clerkRound}
+              site={clerk}
+              theme={theme}
+              keep={clerkBack && clerkRound === 0}
+              hidden={clerkWait || clerkHeld !== null}
+              onSession={(session) => void clerkLogin(session)}
+            />
+            {emailAuth === null || clerkWait || clerkHeld ? null : (
+              <button
+                type="button"
+                className="cb-text"
+                onClick={() => {
+                  setError(null);
+                  setMode('email');
+                }}
+              >
+                {emailAuth === 'password' ? t('Войти по почте и паролю') : t('Войти по коду из письма')}
+              </button>
+            )}
+          </div>
         ) : emailAuth === 'password' && reset === 'email' ? (
           <form className="cb-login-form" onSubmit={resetStart}>
             <p className="cb-login-note">{t('Пришлём на почту код — с ним зададите новый пароль.')}</p>
@@ -763,7 +852,20 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
             </button>
           </form>
         )}
-        {!siteOpen || challenge || finishing || byCode || providers.length === 0 ? null : (
+        {!siteOpen || challenge || finishing || byCode || mode !== 'email' || !clerk ? null : (
+          <button
+            type="button"
+            className="cb-text"
+            onClick={() => {
+              setError(null);
+              setMode('clerk');
+            }}
+            disabled={busy}
+          >
+            {t('Другие способы входа')}
+          </button>
+        )}
+        {!siteOpen || challenge || finishing || byCode || mode === 'clerk' || providers.length === 0 ? null : (
           <div className="cb-oauth" role="group" aria-label={t('Другие способы входа')}>
             <span className="cb-oauth-or">{t('или')}</span>
             {providers.map((p) => (

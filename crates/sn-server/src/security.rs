@@ -18,6 +18,10 @@ const WINDOW: Duration = Duration::from_secs(60);
 const FIELD_MAX: usize = 200;
 const SAMPLE_MAX: usize = 40;
 const LOOPBACK_FRAMES: &str = "http://localhost:* http://127.0.0.1:* http://*.localhost:*";
+const CLERK_CHALLENGES: &str = "https://challenges.cloudflare.com";
+const CLERK_PROTECT: &str = "https://*.protect.clerk.com";
+const CLERK_PROTECT_PORTS: &str = "https://*.protect.clerk.com:*";
+const CLERK_IMAGES: &str = "https://img.clerk.com";
 const EXTENSION_SCHEMES: [&str; 5] = [
     "chrome-extension:",
     "moz-extension:",
@@ -90,22 +94,50 @@ pub fn policy_with(
     loopback_frames: bool,
     captcha: Option<CaptchaSource>,
 ) -> String {
+    policy_for(section, loopback_frames, captcha, None)
+}
+
+fn add(list: &mut String, source: &str) {
+    if !list.split(' ').any(|present| present == source) {
+        list.push(' ');
+        list.push_str(source);
+    }
+}
+
+pub fn policy_for(
+    section: Section,
+    loopback_frames: bool,
+    captcha: Option<CaptchaSource>,
+    clerk: Option<&str>,
+) -> String {
     let captcha = captcha.filter(|_| !section.is_admin());
+    let clerk = clerk
+        .filter(|_| section == Section::Site)
+        .map(|host| format!("https://{host}"));
     let mut script = match section {
         Section::MiniApp => "'self' https://telegram.org".to_string(),
         _ => "'self'".to_string(),
     };
     let mut connect = "'self'".to_string();
+    let mut frames = String::new();
     if let Some(source) = captcha {
-        script.push(' ');
-        script.push_str(source.origin);
-        connect.push(' ');
-        connect.push_str(source.origin);
+        add(&mut script, source.origin);
+        add(&mut connect, source.origin);
+        add(&mut frames, source.origin);
+    }
+    if let Some(frontend) = &clerk {
+        for source in [frontend.as_str(), CLERK_CHALLENGES, CLERK_PROTECT] {
+            add(&mut script, source);
+        }
+        add(&mut connect, frontend);
+        add(&mut connect, CLERK_PROTECT_PORTS);
+        add(&mut frames, CLERK_CHALLENGES);
+        add(&mut frames, CLERK_PROTECT);
     }
     let (style, img, frame) = if section.is_admin() {
         (
             "'self' 'unsafe-inline'",
-            "'self' data: blob: https:",
+            "'self' data: blob: https:".to_string(),
             if loopback_frames {
                 format!("'self' https: {LOOPBACK_FRAMES}")
             } else {
@@ -114,13 +146,20 @@ pub fn policy_with(
         )
     } else {
         (
-            if captcha.is_some_and(|source| source.inline_styles) {
+            if clerk.is_some() || captcha.is_some_and(|source| source.inline_styles) {
                 "'self' 'unsafe-inline'"
             } else {
                 "'self'"
             },
-            "'self' data: blob:",
-            captcha.map_or_else(|| "'none'".to_string(), |source| source.origin.to_string()),
+            if clerk.is_some() {
+                format!("'self' data: blob: {CLERK_IMAGES}")
+            } else {
+                "'self' data: blob:".to_string()
+            },
+            match frames.trim() {
+                "" => "'none'".to_string(),
+                listed => listed.to_string(),
+            },
         )
     };
     let mut out = format!(
@@ -128,6 +167,9 @@ pub fn policy_with(
          font-src 'self' data:; connect-src {connect}; frame-src {frame}; object-src 'none'; \
          base-uri 'none'; form-action 'self'"
     );
+    if clerk.is_some() {
+        out.push_str("; worker-src 'self' blob:");
+    }
     if let Some(ancestors) = section.ancestors() {
         out.push_str("; frame-ancestors ");
         out.push_str(ancestors);
@@ -145,7 +187,7 @@ fn baseline(section: Section) -> String {
 }
 
 pub fn apply(headers: &mut HeaderMap, section: Section, mode: CspMode, loopback_frames: bool) {
-    apply_with(headers, section, mode, loopback_frames, None);
+    apply_with(headers, section, mode, loopback_frames, None, None);
 }
 
 pub fn apply_with(
@@ -154,10 +196,11 @@ pub fn apply_with(
     mode: CspMode,
     loopback_frames: bool,
     captcha: Option<CaptchaSource>,
+    clerk: Option<&str>,
 ) {
     let full = format!(
         "{}; report-uri {REPORT_PATH}",
-        policy_with(section, loopback_frames, captcha)
+        policy_for(section, loopback_frames, captcha, clerk)
     );
     let (enforced, report_only) = if mode.enforces(section) {
         (full, None)
@@ -469,6 +512,61 @@ mod tests {
             "frame-src 'self' https: http://localhost:* http://127.0.0.1:* http://*.localhost:*;"
         ));
         assert!(!policy(Section::Site, true).contains("localhost"));
+    }
+
+    #[test]
+    fn форма_clerk_получает_свои_адреса_только_на_сайте() {
+        let turnstile = CaptchaSource {
+            origin: "https://challenges.cloudflare.com",
+            inline_styles: false,
+        };
+        let site = policy_for(
+            Section::Site,
+            false,
+            Some(turnstile),
+            Some("clerk.example.com"),
+        );
+        assert!(site.contains(
+            "script-src 'self' https://challenges.cloudflare.com https://clerk.example.com https://*.protect.clerk.com;"
+        ), "{site}");
+        assert!(site.contains(
+            "connect-src 'self' https://challenges.cloudflare.com https://clerk.example.com https://*.protect.clerk.com:*;"
+        ), "{site}");
+        assert!(
+            site.contains(
+                "frame-src https://challenges.cloudflare.com https://*.protect.clerk.com;"
+            ),
+            "{site}"
+        );
+        assert!(site.contains("style-src 'self' 'unsafe-inline';"), "{site}");
+        assert!(
+            site.contains("img-src 'self' data: blob: https://img.clerk.com;"),
+            "{site}"
+        );
+        assert!(site.contains("; worker-src 'self' blob:"), "{site}");
+        assert!(site.ends_with("frame-ancestors 'none'"), "{site}");
+        let alone = policy_for(Section::Site, false, None, Some("clerk.example.com"));
+        assert!(
+            alone.contains(
+                "frame-src https://challenges.cloudflare.com https://*.protect.clerk.com;"
+            ),
+            "{alone}"
+        );
+        for section in [Section::Admin, Section::AdminFrame, Section::MiniApp] {
+            assert_eq!(
+                policy_for(section, false, None, Some("clerk.example.com")),
+                policy(section, false),
+                "{section:?}"
+            );
+        }
+        assert_eq!(
+            policy_for(Section::Site, false, None, None),
+            policy(Section::Site, false)
+        );
+        assert_eq!(
+            policy_for(Section::Site, false, Some(turnstile), None),
+            policy_with(Section::Site, false, Some(turnstile))
+        );
     }
 
     #[test]

@@ -44,6 +44,7 @@ pub fn login(code: &str) -> &'static str {
         "google" => "Google",
         "apple" => "Apple",
         "yandex" => "Яндекс",
+        "clerk" => "Clerk",
         _ => "Без входа",
     }
 }

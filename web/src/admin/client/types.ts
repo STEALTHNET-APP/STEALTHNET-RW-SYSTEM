@@ -5,7 +5,7 @@ import type { Usage } from './usage';
 export type Identity = {
   id: number;
   client_id: number;
-  kind: 'telegram' | 'email' | 'google' | 'apple' | 'yandex';
+  kind: 'telegram' | 'email' | 'google' | 'apple' | 'yandex' | 'clerk';
   value: string;
   verified: boolean;
   meta: {
@@ -14,6 +14,7 @@ export type Identity = {
     last_name?: string | null;
     name?: string | null;
     email?: string | null;
+    login?: string | null;
     private_email?: boolean;
   } | null;
 };

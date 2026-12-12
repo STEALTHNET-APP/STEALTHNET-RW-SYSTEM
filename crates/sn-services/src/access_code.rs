@@ -163,7 +163,11 @@ impl<'a> Auth<'a> {
                 IdentityKind::Google if oauth.google => return Ok(true),
                 IdentityKind::Apple if oauth.apple => return Ok(true),
                 IdentityKind::Yandex if oauth.yandex => return Ok(true),
-                IdentityKind::Google | IdentityKind::Apple | IdentityKind::Yandex => {}
+                IdentityKind::Clerk if oauth.clerk => return Ok(true),
+                IdentityKind::Google
+                | IdentityKind::Apple
+                | IdentityKind::Yandex
+                | IdentityKind::Clerk => {}
             }
         }
         if !email {

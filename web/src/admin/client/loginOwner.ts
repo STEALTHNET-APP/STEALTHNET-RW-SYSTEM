@@ -1,4 +1,4 @@
-export type LoginKind = 'telegram' | 'email' | 'google' | 'apple' | 'yandex';
+export type LoginKind = 'telegram' | 'email' | 'google' | 'apple' | 'yandex' | 'clerk';
 
 type Money = { minor: number; currency: string };
 
@@ -29,8 +29,8 @@ export type LoginOwner = {
 const NBSP = ' ';
 const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
 
-const NAMES: Record<LoginKind, string> = { telegram: 'Telegram', email: 'почта', google: 'Google', apple: 'Apple', yandex: 'Яндекс' };
-const VIA: Record<LoginKind, string> = { telegram: 'через Telegram', email: 'по почте', google: 'через Google', apple: 'через Apple', yandex: 'через Яндекс' };
+const NAMES: Record<LoginKind, string> = { telegram: 'Telegram', email: 'почта', google: 'Google', apple: 'Apple', yandex: 'Яндекс', clerk: 'Clerk' };
+const VIA: Record<LoginKind, string> = { telegram: 'через Telegram', email: 'по почте', google: 'через Google', apple: 'через Apple', yandex: 'через Яндекс', clerk: 'через Clerk' };
 
 export const TELEGRAM_ID = /^\d{1,16}$/;
 

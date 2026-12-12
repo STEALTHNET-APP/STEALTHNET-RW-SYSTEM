@@ -875,13 +875,13 @@
   box-sizing: border-box;
 }
 
-.cb-solo-box h1 {
+.cb-solo-box h1:not(:where(.cb-clerk *)) {
   margin: 0;
   font-size: 24px;
   font-weight: 800;
 }
 
-.cb-solo-box p {
+.cb-solo-box p:not(:where(.cb-clerk *)) {
   margin: 0;
   color: var(--ink-2);
 }
@@ -2525,6 +2525,35 @@ a.cb-card[id] {
 
 .cb-oauth-mark {
   flex: 0 0 auto;
+}
+
+.cb-clerk {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.cb-clerk[hidden],
+.cb-clerk-box:empty {
+  display: none;
+}
+
+.cb-clerk-wait {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+
+.cb-clerk .cl-signIn-start .cl-header {
+  display: none;
+}
+
+.cb-clerk-link {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .cb-oauth-yandex {

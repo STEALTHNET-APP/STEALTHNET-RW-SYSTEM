@@ -141,6 +141,7 @@ pub enum Via {
     Apple,
     Telegram,
     Yandex,
+    Clerk,
 }
 
 impl Via {
@@ -152,6 +153,7 @@ impl Via {
             Via::Apple => "apple",
             Via::Telegram => "telegram",
             Via::Yandex => "yandex",
+            Via::Clerk => "clerk",
         }
     }
 }

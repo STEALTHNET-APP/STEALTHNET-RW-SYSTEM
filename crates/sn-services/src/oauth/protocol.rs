@@ -15,9 +15,10 @@ pub(super) const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 const KEYS_TTL: Duration = Duration::from_secs(3600);
 const CLOCK_LEEWAY_SECONDS: u64 = 120;
 const APPLE_SECRET_SECONDS: i64 = 300;
-const GOOGLE_HOSTED: [&str; 2] = ["gmail.com", "googlemail.com"];
-const APPLE_HOSTED: [&str; 3] = ["icloud.com", "me.com", "mac.com"];
-const APPLE_RELAY: &str = "privaterelay.appleid.com";
+pub(super) const GOOGLE_HOSTED: [&str; 2] = ["gmail.com", "googlemail.com"];
+pub(super) const APPLE_HOSTED: [&str; 3] = ["icloud.com", "me.com", "mac.com"];
+pub(super) const APPLE_RELAY: &str = "privaterelay.appleid.com";
+pub const CLERK_API: &str = "https://api.clerk.com/v1";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Endpoints {
@@ -89,10 +90,36 @@ impl YandexEndpoints {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClerkEndpoints {
+    pub api: String,
+    pub frontend: Option<String>,
+}
+
+impl Default for ClerkEndpoints {
+    fn default() -> Self {
+        ClerkEndpoints {
+            api: CLERK_API.into(),
+            frontend: None,
+        }
+    }
+}
+
+impl ClerkEndpoints {
+    pub fn at(base: &str) -> Self {
+        let base = base.trim_end_matches('/');
+        ClerkEndpoints {
+            api: format!("{base}/v1"),
+            frontend: Some(base.to_string()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OauthEndpoints {
     pub google: Endpoints,
     pub apple: Endpoints,
     pub yandex: YandexEndpoints,
+    pub clerk: ClerkEndpoints,
 }
 
 impl Default for OauthEndpoints {
@@ -101,16 +128,18 @@ impl Default for OauthEndpoints {
             google: Endpoints::google(),
             apple: Endpoints::apple(),
             yandex: YandexEndpoints::default(),
+            clerk: ClerkEndpoints::default(),
         }
     }
 }
 
 impl OauthEndpoints {
-    pub fn authorize(&self, provider: Provider) -> &str {
+    pub fn authorize(&self, provider: Provider) -> Option<&str> {
         match provider {
-            Provider::Google => &self.google.authorize,
-            Provider::Apple => &self.apple.authorize,
-            Provider::Yandex => &self.yandex.authorize,
+            Provider::Google => Some(&self.google.authorize),
+            Provider::Apple => Some(&self.apple.authorize),
+            Provider::Yandex => Some(&self.yandex.authorize),
+            Provider::Clerk => None,
         }
     }
 }
@@ -179,6 +208,11 @@ pub fn authorize_url(request: &AuthorizeRequest<'_>) -> Result<String, ProtocolE
             ("code_challenge", challenge.as_str()),
             ("code_challenge_method", "S256"),
         ]),
+        Provider::Clerk => {
+            return Err(ProtocolError::Refused(
+                "вход через Clerk идёт формой на странице".into(),
+            ));
+        }
     }
     reqwest::Url::parse_with_params(request.authorize, &params)
         .map(String::from)
@@ -213,7 +247,7 @@ pub fn apple_client_secret(
         .map_err(|err| ProtocolError::Refused(format!("ключ .p8: {err}")))
 }
 
-static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
+pub(super) static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .no_proxy()
         .timeout(HTTP_TIMEOUT)
@@ -407,6 +441,7 @@ pub async fn exchange_yandex(
                 && l.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
         }),
+        proven: false,
     })
 }
 
@@ -463,7 +498,7 @@ async fn fetch_keys(url: &str) -> Result<(), ProtocolError> {
     Ok(())
 }
 
-async fn decoding_key(url: &str, kid: &str) -> Result<DecodingKey, ProtocolError> {
+pub(super) async fn decoding_key(url: &str, kid: &str) -> Result<DecodingKey, ProtocolError> {
     match cached(url, kid) {
         (Some(key), true) => return Ok(key),
         (stale, _) => {
@@ -529,6 +564,8 @@ pub struct IdClaims {
     pub last_name: Option<String>,
     #[serde(default)]
     pub login: Option<String>,
+    #[serde(default)]
+    pub proven: bool,
 }
 
 fn same(a: &str, b: &str) -> bool {
@@ -539,7 +576,7 @@ fn same(a: &str, b: &str) -> bool {
             == 0
 }
 
-fn clean(value: Option<String>, max: usize) -> Option<String> {
+pub(super) fn clean(value: Option<String>, max: usize) -> Option<String> {
     value
         .map(|v| {
             v.chars()
@@ -601,6 +638,7 @@ pub async fn verify_id_token(
         first_name: clean(claims.given_name, 80),
         last_name: clean(claims.family_name, 80),
         login: None,
+        proven: false,
     })
 }
 
@@ -631,6 +669,7 @@ impl IdClaims {
             }
             Provider::Apple => self.relay() || APPLE_HOSTED.contains(&domain),
             Provider::Yandex => false,
+            Provider::Clerk => self.proven,
         }
     }
 }

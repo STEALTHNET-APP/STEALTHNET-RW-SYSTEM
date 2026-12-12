@@ -116,7 +116,12 @@ fn person_name(identities: &[Identity]) -> Option<String> {
     telegram.or_else(|| {
         identities
             .iter()
-            .filter(|i| matches!(i.kind, IdentityKind::Google | IdentityKind::Apple))
+            .filter(|i| {
+                matches!(
+                    i.kind,
+                    IdentityKind::Google | IdentityKind::Apple | IdentityKind::Clerk
+                )
+            })
             .find_map(|i| meta_text(i, "name"))
     })
 }

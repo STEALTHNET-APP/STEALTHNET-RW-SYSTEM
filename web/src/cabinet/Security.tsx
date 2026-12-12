@@ -9,6 +9,7 @@ import { QrCode } from '../lib/qr';
 import { supportTickets } from '../lib/support';
 import { Card, useCabinet } from './CabinetApp';
 import { PasswordRule } from './PasswordRule';
+import { ClerkForm, clerkReturn, signOutClerk, type ClerkSession } from './clerk';
 import { aboutEmail, closedText, doneText, sixDigits, unconfirmedText, useEmailChange, withoutCodeText } from './email';
 import { bonusText } from './emailBonus';
 import type { TwoFactor } from './model';
@@ -516,28 +517,41 @@ function PasswordCard() {
   );
 }
 
-type LoginKind = 'telegram' | 'email' | OauthProvider;
+type LinkKind = OauthProvider | 'clerk';
+type LoginKind = 'telegram' | 'email' | LinkKind;
 type LoginMethod = { kind: LoginKind; account: string; linked_at: string; removable: boolean };
-type Logins = { methods: LoginMethod[]; can_link: OauthProvider[]; can_link_telegram?: boolean; telegram_bonus?: Money | null };
+type Logins = { methods: LoginMethod[]; can_link: LinkKind[]; can_link_telegram?: boolean; telegram_bonus?: Money | null };
 
-const KIND_TITLE: Record<LoginKind, string> = { telegram: 'Telegram', email: msg('Почта'), ...PROVIDER_TITLE };
+const KIND_TITLE: Record<LoginKind, string> = { telegram: 'Telegram', email: msg('Почта'), clerk: 'Clerk', ...PROVIDER_TITLE };
 
 function isProvider(kind: LoginKind): kind is OauthProvider {
   return providerOf(kind) !== null;
+}
+
+function isLinked(kind: LoginKind): kind is LinkKind {
+  return kind === 'clerk' || isProvider(kind);
+}
+
+function linkTitle(kind: LinkKind): string {
+  return kind === 'clerk' ? 'Clerk' : providerTitle(kind);
 }
 
 function KindMark({ kind }: { kind: LoginKind }) {
   if (isProvider(kind)) {
     return <ProviderMark provider={kind} />;
   }
-  return <Icon name={kind === 'telegram' ? 'send' : 'mail'} size={20} />;
+  return <Icon name={kind === 'telegram' ? 'send' : kind === 'clerk' ? 'user' : 'mail'} size={20} />;
 }
 
 function LoginsCard() {
-  const { phone, reload } = useCabinet();
+  const { phone, reload, site, theme } = useCabinet();
   const navigate = useNavigate();
   const [data, setData] = useState<Logins | null>(null);
-  const [ask, setAsk] = useState<OauthProvider | null>(null);
+  const [ask, setAsk] = useState<LinkKind | null>(null);
+  const clerk = site.clerk ?? null;
+  const [clerkBack] = useState(() => clerk !== null && clerkReturn(window.location.hash));
+  const [clerkOpen, setClerkOpen] = useState(clerkBack);
+  const [clerkRound, setClerkRound] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -581,10 +595,14 @@ function LoginsCard() {
       });
   }, [load, navigate]);
 
-  const link = async (provider: OauthProvider) => {
-    setBusy(true);
+  const link = async (provider: LinkKind) => {
     setError(null);
     setNotice(null);
+    if (provider === 'clerk') {
+      setClerkOpen(true);
+      return;
+    }
+    setBusy(true);
     try {
       await leaveFor(`/api/client/security/logins/${provider}`);
     } catch (err) {
@@ -593,14 +611,41 @@ function LoginsCard() {
     }
   };
 
-  const unlink = async (provider: OauthProvider) => {
+  const closeClerk = () => {
+    void signOutClerk();
+    navigate('/cabinet/security', { replace: true });
+    setClerkOpen(false);
+    setClerkRound((n) => n + 1);
+  };
+
+  const linkClerk = async (session: ClerkSession) => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const token = await session.getToken({ skipCache: true });
+      if (!token) {
+        throw new Error('clerk');
+      }
+      await api('/api/client/security/logins/clerk', { method: 'POST', body: { token } });
+      setNotice(t('Вход через {provider} привязан. Теперь им можно входить в кабинет.', { provider: 'Clerk' }));
+    } catch (err) {
+      setError(failText(err, t('Привязка не завершилась, попробуйте ещё раз')));
+    } finally {
+      closeClerk();
+      setBusy(false);
+      void load();
+    }
+  };
+
+  const unlink = async (provider: LinkKind) => {
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
       setData(await api<Logins>(`/api/client/security/logins/${provider}`, { method: 'DELETE' }));
       setAsk(null);
-      setNotice(t('Вход через {provider} отвязан.', { provider: providerTitle(provider) }));
+      setNotice(t('Вход через {provider} отвязан.', { provider: linkTitle(provider) }));
     } catch (err) {
       setError(failText(err, t('Не получилось отвязать')));
     } finally {
@@ -614,8 +659,9 @@ function LoginsCard() {
     void reload();
   };
 
-  const removable = data !== null && data.methods.some((m) => isProvider(m.kind));
-  const shown = data !== null && (data.can_link.length > 0 || data.can_link_telegram === true || removable || data.methods.length > 1);
+  const removable = data !== null && data.methods.some((m) => isLinked(m.kind));
+  const linkable = (data?.can_link ?? []).filter((p) => p !== 'clerk' || (clerk !== null && !clerkOpen));
+  const shown = data !== null && (linkable.length > 0 || clerkOpen || data.can_link_telegram === true || removable || data.methods.length > 1);
   if (!shown && !error) {
     return null;
   }
@@ -636,13 +682,13 @@ function LoginsCard() {
               <strong>{t(KIND_TITLE[m.kind])}</strong>
               <span className="cb-small cb-muted">{m.account}</span>
             </span>
-            {isProvider(m.kind) && m.removable ? (
+            {isLinked(m.kind) && m.removable ? (
               <button
                 type="button"
                 className={phone ? 'cb-text' : 'cb-second sm'}
                 aria-label={t('Отвязать {kind}', { kind: t(KIND_TITLE[m.kind]) })}
                 aria-expanded={ask === m.kind}
-                onClick={() => setAsk(ask === m.kind ? null : (m.kind as OauthProvider))}
+                onClick={() => setAsk(ask === m.kind ? null : (m.kind as LinkKind))}
                 disabled={busy}
               >
                 {t('Отвязать')}
@@ -652,8 +698,8 @@ function LoginsCard() {
           {ask === m.kind ? (
             <div className="cb-ask">
               <p>
-                <strong>{t('Отвязать вход через {provider}?', { provider: providerTitle(ask) })}</strong>{' '}
-                {t('Входить через этот аккаунт {provider} больше не получится. Привязать его можно снова.', { provider: providerTitle(ask) })}
+                <strong>{t('Отвязать вход через {provider}?', { provider: linkTitle(ask) })}</strong>{' '}
+                {t('Входить через этот аккаунт {provider} больше не получится. Привязать его можно снова.', { provider: linkTitle(ask) })}
               </p>
               <span className="cb-ask-btns">
                 <button type="button" className="cb-main sm" onClick={() => void unlink(ask)} disabled={busy}>
@@ -667,15 +713,26 @@ function LoginsCard() {
           ) : null}
         </Fragment>
       ))}
-      {data && data.can_link.length > 0 ? (
+      {linkable.length > 0 ? (
         <span className="cb-btns">
-          {data.can_link.map((p) => (
+          {linkable.map((p) => (
             <button key={p} type="button" className="cb-second cb-oauth-btn" onClick={() => void link(p)} disabled={busy}>
-              <ProviderMark provider={p} />
-              {t('Привязать {provider}', { provider: providerTitle(p) })}
+              {p === 'clerk' ? <Icon name="user" size={20} /> : <ProviderMark provider={p} />}
+              {t('Привязать {provider}', { provider: linkTitle(p) })}
             </button>
           ))}
         </span>
+      ) : null}
+      {clerkOpen && clerk ? (
+        <div className="cb-clerk-link">
+          <p className="cb-note">{t('Войдите в форме ниже в тот аккаунт, который нужно привязать.')}</p>
+          <ClerkForm key={clerkRound} site={clerk} theme={theme} keep={clerkBack && clerkRound === 0} hidden={busy} onSession={(session) => void linkClerk(session)} />
+          <span className="cb-btns">
+            <button type="button" className="cb-cancel" onClick={closeClerk} disabled={busy}>
+              {t('Отменить')}
+            </button>
+          </span>
+        </div>
       ) : null}
       {data?.can_link_telegram ? (
         <TelegramLink
