@@ -2313,7 +2313,7 @@ async fn тариф_из_админки_проверяет_сквады_в_remna
         .create_category(
             &crate::tariffs::CategoryInput {
                 name: "Основные".into(),
-                sort: 0,
+                sort: None,
                 visible: true,
                 subscription_limit: None,
             },
@@ -2395,7 +2395,7 @@ async fn описание_тарифа_с_оформлением_сохраня�
         .create_category(
             &crate::tariffs::CategoryInput {
                 name: "Unblock".into(),
-                sort: 0,
+                sort: None,
                 visible: true,
                 subscription_limit: None,
             },

@@ -1,7 +1,7 @@
 use super::fixtures::*;
 use crate::testing::test_store;
 use crate::*;
-use sn_domain::ids::{SquadId, TariffId};
+use sn_domain::ids::{CategoryId, SquadId, TariffId};
 use sn_domain::money::{Currency, Stars};
 use sn_domain::order::{NewOrder, OrderKind, PurchaseIntent};
 use sn_domain::pricing::{QuoteRequest, quote};
@@ -223,14 +223,7 @@ async fn лимит_подписок_категории_и_лесенка_ски
     assert_eq!(limited.subscription_limit, Some(1));
     let renamed = conn
         .tariffs()
-        .update_category(
-            first,
-            &NewCategory {
-                name: "Обход".into(),
-                sort: 2,
-                visible: true,
-            },
-        )
+        .update_category(first, "Обход", Some(2), true)
         .await
         .unwrap();
     assert_eq!(renamed.subscription_limit, Some(1));
@@ -409,6 +402,92 @@ async fn смена_порядка_тарифов_и_сроков_сохраня
         p7_before
     );
 
+    drop(conn);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn порядок_категорий_меняется_целиком_и_дописывает_пропущенные() {
+    let Some(db) = test_store().await else { return };
+    let mut conn = db.store.conn().await.unwrap();
+    let first = category(&mut conn, "Первая").await;
+    let second = category(&mut conn, "Вторая").await;
+    let third = category(&mut conn, "Третья").await;
+    let gone = category(&mut conn, "Удалённая").await;
+    conn.tariffs().delete_category(gone).await.unwrap();
+    let order = |list: Vec<sn_domain::tariff::Category>| {
+        list.into_iter().map(|c| (c.id, c.sort)).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        order(conn.tariffs().categories(true).await.unwrap()),
+        vec![(first, 0), (second, 0), (third, 0)]
+    );
+
+    let ordered = conn
+        .tariffs()
+        .reorder_categories(&[third, first])
+        .await
+        .unwrap();
+    assert_eq!(ordered, vec![third, first, second]);
+    assert_eq!(
+        order(conn.tariffs().categories(true).await.unwrap()),
+        vec![(third, 0), (first, 1), (second, 2)]
+    );
+    assert_eq!(conn.tariffs().next_category_sort().await.unwrap(), 3);
+
+    let hidden = conn
+        .tariffs()
+        .update_category(second, "Вторая", None, false)
+        .await
+        .unwrap();
+    assert_eq!(hidden.sort, 2);
+    conn.tariffs()
+        .reorder_categories(&[second, third, first])
+        .await
+        .unwrap();
+    assert_eq!(
+        order(conn.tariffs().categories(true).await.unwrap()),
+        vec![(second, 0), (third, 1), (first, 2)]
+    );
+    assert_eq!(
+        order(conn.tariffs().categories(false).await.unwrap()),
+        vec![(third, 1), (first, 2)]
+    );
+
+    for wrong in [
+        vec![first, first],
+        vec![first, gone],
+        vec![first, CategoryId(i64::MAX)],
+    ] {
+        assert!(matches!(
+            conn.tariffs().reorder_categories(&wrong).await,
+            Err(StoreError::Invalid(_))
+        ));
+    }
+    assert_eq!(
+        order(conn.tariffs().categories(true).await.unwrap()),
+        vec![(second, 0), (third, 1), (first, 2)]
+    );
+    drop(conn);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn номер_новой_категории_после_последней() {
+    let Some(db) = test_store().await else { return };
+    let mut conn = db.store.conn().await.unwrap();
+    assert_eq!(conn.tariffs().next_category_sort().await.unwrap(), 0);
+    let first = category(&mut conn, "Первая").await;
+    conn.tariffs()
+        .update_category(first, "Первая", Some(i32::MAX), true)
+        .await
+        .unwrap();
+    assert_eq!(conn.tariffs().next_category_sort().await.unwrap(), i32::MAX);
+    conn.tariffs()
+        .update_category(first, "Первая", Some(-5), true)
+        .await
+        .unwrap();
+    assert_eq!(conn.tariffs().next_category_sort().await.unwrap(), -4);
     drop(conn);
     db.cleanup().await;
 }

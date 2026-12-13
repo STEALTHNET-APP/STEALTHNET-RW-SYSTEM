@@ -14,6 +14,7 @@ import {
   blankDraft,
   devicesText,
   draftOf,
+  dropPlace,
   fromRaw,
   GIB,
   inputOf,
@@ -36,6 +37,7 @@ import {
   type Draft,
   type DraftDiscount,
   type DraftPack,
+  type DropAt,
   type Leftover,
   type Squad,
   type Tariff,
@@ -89,7 +91,10 @@ export function Tariffs() {
   const [busy, setBusy] = useState(false);
   const [reordering, setReordering] = useState(false);
   const [dragged, setDragged] = useState<number | null>(null);
-  const [dropAt, setDropAt] = useState<{ id: number; after: boolean } | null>(null);
+  const [dropAt, setDropAt] = useState<DropAt | null>(null);
+  const [movingCategories, setMovingCategories] = useState(false);
+  const [draggedCategory, setDraggedCategory] = useState<number | null>(null);
+  const [categoryDrop, setCategoryDrop] = useState<DropAt | null>(null);
   const phone = usePhone();
   const [formError, setFormError] = useState<string | null>(null);
   const [hwidOff, setHwidOff] = useState(false);
@@ -164,6 +169,67 @@ export function Tariffs() {
   }, [view]);
   const shown = (view?.tariffs ?? []).filter((t) => t.category_id === category);
   const picked = view?.categories.find((c) => c.id === category) ?? null;
+  const categories = view?.categories ?? [];
+  const pickedIndex = picked ? categories.findIndex((c) => c.id === picked.id) : -1;
+  const categoriesMovable = categories.length > 1;
+  const chipsDraggable = categoriesMovable && !phone;
+
+  const placeCategory = async (from: number, to: number) => {
+    if (!view || movingCategories || from === to || to < 0 || to >= view.categories.length) {
+      return;
+    }
+    const prevView = view;
+    const next = moveItem(view.categories, from, to).map((c, i) => ({ ...c, sort: i }));
+    setView({ ...view, categories: next });
+    setMovingCategories(true);
+    setError(null);
+    try {
+      await api('/api/admin/categories/order', { method: 'PUT', body: { ids: next.map((c) => c.id) } });
+      await load();
+    } catch (err) {
+      setView(prevView);
+      setError(failText(err, 'Не получилось изменить порядок категорий'));
+    } finally {
+      setMovingCategories(false);
+    }
+  };
+
+  const categoryDragStart = (id: number) => (event: DragEvent<HTMLButtonElement>) => {
+    setDraggedCategory(id);
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', String(id));
+  };
+
+  const categoryDragOver = (id: number) => (event: DragEvent<HTMLButtonElement>) => {
+    if (draggedCategory === null) {
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    if (draggedCategory === id) {
+      setCategoryDrop(null);
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const after = event.clientX > rect.left + rect.width / 2;
+    setCategoryDrop((current) => (current && current.id === id && current.after === after ? current : { id, after }));
+  };
+
+  const categoryDragEnd = () => {
+    setDraggedCategory(null);
+    setCategoryDrop(null);
+  };
+
+  const categoryDropOn = (event: DragEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    const moving = draggedCategory;
+    const target = categoryDrop;
+    categoryDragEnd();
+    const place = moving === null || !target ? null : dropPlace(categories.map((c) => c.id), moving, target);
+    if (place) {
+      void placeCategory(...place);
+    }
+  };
 
   const pickCategory = (id: number) => {
     setCategory(id);
@@ -269,16 +335,10 @@ export function Tariffs() {
     const moving = dragged;
     const target = dropAt;
     dragEnd();
-    if (moving === null || !target || moving === target.id) {
-      return;
+    const place = moving === null || !target ? null : dropPlace(shown.map((t) => t.id), moving, target);
+    if (place) {
+      void placeTariff(...place);
     }
-    const from = shown.findIndex((t) => t.id === moving);
-    const at = shown.findIndex((t) => t.id === target.id);
-    if (from < 0 || at < 0) {
-      return;
-    }
-    const place = target.after ? at + 1 : at;
-    void placeTariff(from, from < place ? place - 1 : place);
   };
 
   const save = async () => {
@@ -374,12 +434,29 @@ export function Tariffs() {
       </header>
 
       <div role="group" aria-label="Категория" className="chips">
-        {(view?.categories ?? []).map((c) => (
-          <button key={c.id} type="button" className="chip" aria-pressed={c.id === category} onClick={() => pickCategory(c.id)}>
-            <span>{c.name}</span>
-            <span className="chip-n">{counts.get(c.id) ?? 0}</span>
-          </button>
-        ))}
+        {categories.map((c) => {
+          const chipClass = ['chip', 'tf-chip', draggedCategory === c.id ? 'dragging' : '', categoryDrop?.id === c.id ? (categoryDrop.after ? 'drop-after' : 'drop-before') : ''].filter(Boolean).join(' ');
+          return (
+            <button
+              key={c.id}
+              type="button"
+              className={chipClass}
+              aria-pressed={c.id === category}
+              onClick={() => pickCategory(c.id)}
+              draggable={chipsDraggable && !movingCategories}
+              onDragStart={chipsDraggable ? categoryDragStart(c.id) : undefined}
+              onDragOver={chipsDraggable ? categoryDragOver(c.id) : undefined}
+              onDrop={chipsDraggable ? categoryDropOn : undefined}
+              onDragEnd={chipsDraggable ? categoryDragEnd : undefined}
+              title={chipsDraggable ? 'Перетащите, чтобы поменять порядок' : undefined}
+            >
+              <span className="tf-chip-in">
+                <span>{c.name}</span>
+                <span className="chip-n">{counts.get(c.id) ?? 0}</span>
+              </span>
+            </button>
+          );
+        })}
         <button type="button" className="chip dashed hov" onClick={() => setDialog('category')}>
           Новая категория
         </button>
@@ -391,9 +468,35 @@ export function Tariffs() {
             <span className="muted">Подписок этой категории у клиента:</span> <strong>{limitText(picked.subscription_limit)}</strong>
             {picked.subscription_limit && multi && !multi.enabled ? <span className="muted"> · не действует, пока у клиента одна подписка</span> : null}
           </span>
-          <button type="button" className="b38 hov" onClick={() => setDialog('category-edit')}>
-            Изменить категорию
-          </button>
+          <span className="tf-cat-acts">
+            {phone && categoriesMovable ? (
+              <span className="tf-order">
+                <button
+                  type="button"
+                  className="tf-move hov"
+                  aria-label={`Сдвинуть категорию «${picked.name}» левее`}
+                  title="Левее"
+                  disabled={movingCategories || pickedIndex <= 0}
+                  onClick={() => void placeCategory(pickedIndex, pickedIndex - 1)}
+                >
+                  <Icon name="arrow-left" size={16} stroke={2} />
+                </button>
+                <button
+                  type="button"
+                  className="tf-move hov"
+                  aria-label={`Сдвинуть категорию «${picked.name}» правее`}
+                  title="Правее"
+                  disabled={movingCategories || pickedIndex < 0 || pickedIndex === categories.length - 1}
+                  onClick={() => void placeCategory(pickedIndex, pickedIndex + 1)}
+                >
+                  <Icon name="arrow-right" size={16} stroke={2} />
+                </button>
+              </span>
+            ) : null}
+            <button type="button" className="b38 hov" onClick={() => setDialog('category-edit')}>
+              Изменить категорию
+            </button>
+          </span>
         </div>
       ) : null}
 
@@ -1164,7 +1267,7 @@ function CategoryDialog({ category, multi, onMulti, onClose, onDone }: CategoryP
     setBusy(true);
     setError(null);
     try {
-      const body = { name: name.trim(), sort: category?.sort ?? 0, visible: category?.visible ?? true, subscription_limit: value };
+      const body = { name: name.trim(), visible: category?.visible ?? true, subscription_limit: value };
       const saved = category
         ? await api<{ id: number }>(`/api/admin/categories/${category.id}`, { method: 'PUT', body })
         : await api<{ id: number }>('/api/admin/categories', { method: 'POST', body });

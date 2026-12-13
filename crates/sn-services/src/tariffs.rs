@@ -59,7 +59,7 @@ pub struct TariffInput {
 pub struct CategoryInput {
     pub name: String,
     #[serde(default)]
-    pub sort: i32,
+    pub sort: Option<i32>,
     #[serde(default = "enabled")]
     pub visible: bool,
     #[serde(default)]
@@ -372,7 +372,7 @@ impl CategoryInput {
             .map_err(|err| invalid_from("Подписок этой категории у клиента", err))?;
         Ok(NewCategory {
             name: name.to_string(),
-            sort: self.sort,
+            sort: self.sort.unwrap_or(0),
             visible: self.visible,
         })
     }
@@ -821,13 +821,41 @@ impl<'a> TariffAdmin<'a> {
         Ok(())
     }
 
+    pub async fn reorder_categories(
+        &self,
+        ids: &[CategoryId],
+        admin: AdminId,
+    ) -> ServiceResult<()> {
+        if ids.is_empty() {
+            return Err(invalid(
+                "Порядок категорий",
+                "список категорий не может быть пустым",
+            ));
+        }
+        let mut tx = self.services.store().begin().await?;
+        let ordered = tx.tariffs().reorder_categories(ids).await?;
+        tx.audit()
+            .record(&Actor::Admin(admin).audit(
+                "category.reorder",
+                "category",
+                None,
+                serde_json::json!({ "ids": ordered }),
+            ))
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub async fn create_category(
         &self,
         input: &CategoryInput,
         admin: AdminId,
     ) -> ServiceResult<Category> {
-        let category = input.to_new()?;
+        let mut category = input.to_new()?;
         let mut tx = self.services.store().begin().await?;
+        if input.sort.is_none() {
+            category.sort = tx.tariffs().next_category_sort().await?;
+        }
         let created = tx.tariffs().create_category(&category).await?;
         let created = tx
             .tariffs()
@@ -856,7 +884,9 @@ impl<'a> TariffAdmin<'a> {
     ) -> ServiceResult<Category> {
         let category = input.to_new()?;
         let mut tx = self.services.store().begin().await?;
-        tx.tariffs().update_category(id, &category).await?;
+        tx.tariffs()
+            .update_category(id, &category.name, input.sort, category.visible)
+            .await?;
         let updated = tx
             .tariffs()
             .set_subscription_limit(id, input.subscription_limit)
@@ -1065,7 +1095,7 @@ mod tests {
     fn лимит_подписок_категории_из_формы() {
         let category = |limit| CategoryInput {
             name: "С обходом".into(),
-            sort: 0,
+            sort: None,
             visible: true,
             subscription_limit: limit,
         };

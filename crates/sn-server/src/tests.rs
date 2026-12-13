@@ -3299,6 +3299,154 @@ async fn порядок_тарифов_в_категории_меняется_и
 }
 
 #[tokio::test]
+async fn порядок_категорий_меняется_и_виден_клиентам() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let support = h
+        .admin("support-category-order@example.com", AdminRole::Support)
+        .await;
+    h.remna.set_squads(vec![InternalSquad {
+        uuid: Uuid::from_u128(1),
+        name: "Основной".into(),
+        view_position: 0,
+        info: SquadInfo::default(),
+        inbounds: Vec::new(),
+    }]);
+    let mut ids = Vec::new();
+    for name in ["Первая", "Вторая", "Третья"] {
+        let (status, cat) = h
+            .write(
+                Method::POST,
+                "/api/admin/categories",
+                &owner,
+                json!({ "name": name }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{cat}");
+        let cat_id = cat["id"].as_i64().unwrap();
+        let (status, tariff) = h
+            .write(
+                Method::POST,
+                "/api/admin/tariffs",
+                &owner,
+                json!({
+                    "category_id": cat_id,
+                    "name": format!("Тариф {name}"),
+                    "devices": { "included": 1, "extra": null },
+                    "traffic": { "limit_bytes": null, "reset": "no_reset" },
+                    "squads": [Uuid::from_u128(1)],
+                    "periods": [{ "days": 30, "prices": { "usd": 299, "rub": 19900 }, "stars": 150 }]
+                }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{tariff}");
+        ids.push(cat_id);
+    }
+    let [first, second, third] = ids[..] else {
+        unreachable!()
+    };
+    let admin_order = |list: &Value| -> Vec<String> {
+        list["categories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let offer_order = |catalog: &Value| -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for offer in catalog["tariffs"].as_array().unwrap() {
+            let name = offer["category"]["name"].as_str().unwrap().to_string();
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    };
+    let (_, list) = h.get("/api/admin/tariffs", &owner).await;
+    assert_eq!(admin_order(&list), vec!["Первая", "Вторая", "Третья"]);
+
+    let (status, _) = h
+        .write(
+            Method::PUT,
+            "/api/admin/categories/order",
+            &support,
+            json!({ "ids": [third, first, second] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    for wrong in [json!([]), json!([first, first]), json!([first, 9_999_999])] {
+        let (status, body) = h
+            .write(
+                Method::PUT,
+                "/api/admin/categories/order",
+                &owner,
+                json!({ "ids": wrong }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+    let (_, list) = h.get("/api/admin/tariffs", &owner).await;
+    assert_eq!(admin_order(&list), vec!["Первая", "Вторая", "Третья"]);
+
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            "/api/admin/categories/order",
+            &owner,
+            json!({ "ids": [third, first] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, list) = h.get("/api/admin/tariffs", &owner).await;
+    assert_eq!(admin_order(&list), vec!["Третья", "Первая", "Вторая"]);
+
+    let client = h.client(5_093_118_511).await;
+    let token = h.client_token(client).await;
+    let (status, catalog) = h.get("/api/client/catalog", &token).await;
+    assert_eq!(status, StatusCode::OK, "{catalog}");
+    assert_eq!(offer_order(&catalog), vec!["Третья", "Первая", "Вторая"]);
+    let (status, _, public) = h.send(Method::GET, "/api/public/catalog", None, None).await;
+    assert_eq!(status, StatusCode::OK, "{public}");
+    assert_eq!(offer_order(&public), vec!["Третья", "Первая", "Вторая"]);
+
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            &format!("/api/admin/categories/{first}"),
+            &owner,
+            json!({ "name": "Первая новая", "visible": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, fourth) = h
+        .write(
+            Method::POST,
+            "/api/admin/categories",
+            &owner,
+            json!({ "name": "Четвёртая" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{fourth}");
+    let (_, list) = h.get("/api/admin/tariffs", &owner).await;
+    assert_eq!(
+        admin_order(&list),
+        vec!["Третья", "Первая новая", "Вторая", "Четвёртая"]
+    );
+
+    let marks = {
+        let mut conn = h.db.store.conn().await.unwrap();
+        conn.audit()
+            .recent_by_action("category.reorder", 5)
+            .await
+            .unwrap()
+    };
+    assert_eq!(marks.len(), 1);
+    assert_eq!(marks[0].details["ids"], json!([third, first, second]));
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn главная_сводка_лента_оплаты_и_обращения_с_именами() {
     let Some(h) = http().await else { return };
     let owner = h.owner().await;

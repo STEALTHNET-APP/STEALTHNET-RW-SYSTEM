@@ -695,3 +695,49 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+
+.chip.tf-chip {
+  padding: 0;
+}
+
+.tf-chip-in {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 100%;
+  padding: 0 14px;
+}
+
+.chip.dragging {
+  opacity: 0.5;
+}
+
+.chip.drop-before,
+.chip.drop-after {
+  position: relative;
+}
+
+.chip.drop-before::before,
+.chip.drop-after::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+
+.chip.drop-before::before {
+  left: -6px;
+}
+
+.chip.drop-after::after {
+  right: -6px;
+}
+
+.tf-cat-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}

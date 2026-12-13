@@ -222,6 +222,18 @@ export function draftOf(tariff: Tariff, channels: Channels, currency: Currency):
   };
 }
 
+export type DropAt = { id: number; after: boolean };
+
+export function dropPlace(ids: readonly number[], moving: number, target: DropAt): [number, number] | null {
+  const from = ids.indexOf(moving);
+  const at = ids.indexOf(target.id);
+  if (from < 0 || at < 0 || moving === target.id) {
+    return null;
+  }
+  const place = target.after ? at + 1 : at;
+  return [from, from < place ? place - 1 : place];
+}
+
 export function moveItem<T>(list: readonly T[], from: number, to: number): T[] {
   if (from === to || from < 0 || to < 0 || from >= list.length || to >= list.length) {
     return [...list];

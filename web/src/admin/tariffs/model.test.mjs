@@ -11,7 +11,7 @@ registerHooks({
   },
 });
 
-const { blankDraft, inputOf, moveItem, sortPeriodsByDays } = await import('./model.ts');
+const { blankDraft, dropPlace, inputOf, moveItem, sortPeriodsByDays } = await import('./model.ts');
 
 test('moveItem переставляет элементы и не меняет исходный список', () => {
   const source = ['a', 'b', 'c', 'd'];
@@ -20,6 +20,19 @@ test('moveItem переставляет элементы и не меняет и
   assert.deepEqual(moveItem(source, 0, -1), source);
   assert.deepEqual(moveItem(source, 3, 4), source);
   assert.deepEqual(source, ['a', 'b', 'c', 'd']);
+});
+
+test('dropPlace ставит перетащенное до или после соседа', () => {
+  const ids = [11, 22, 33, 44];
+  assert.deepEqual(dropPlace(ids, 33, { id: 11, after: false }), [2, 0]);
+  assert.deepEqual(dropPlace(ids, 33, { id: 11, after: true }), [2, 1]);
+  assert.deepEqual(dropPlace(ids, 11, { id: 33, after: true }), [0, 2]);
+  assert.deepEqual(dropPlace(ids, 11, { id: 33, after: false }), [0, 1]);
+  assert.deepEqual(dropPlace(ids, 11, { id: 44, after: true }), [0, 3]);
+  assert.deepEqual(dropPlace(ids, 44, { id: 33, after: true }), [3, 3]);
+  assert.equal(dropPlace(ids, 22, { id: 22, after: true }), null);
+  assert.equal(dropPlace(ids, 99, { id: 22, after: false }), null);
+  assert.equal(dropPlace(ids, 22, { id: 99, after: false }), null);
 });
 
 test('sortPeriodsByDays сортирует сроки по возрастанию, оставляя пустые в конце', () => {

@@ -37,6 +37,7 @@ pub fn routes() -> Router<AppState> {
         .route("/tariffs/{id}/channels", put(channels))
         .route("/tariffs/{id}/usage", get(usage))
         .route("/categories", get(categories).post(create_category))
+        .route("/categories/order", put(reorder_categories))
         .route(
             "/categories/{id}",
             put(update_category).delete(remove_category),
@@ -307,6 +308,25 @@ async fn reorder(
         .services
         .tariffs()
         .reorder(body.category_id, &body.ids, admin.0.admin_id)
+        .await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct CategoryOrderRequest {
+    ids: Vec<CategoryId>,
+}
+
+async fn reorder_categories(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<CategoryOrderRequest>,
+) -> ApiResult<Json<serde_json::Value>> {
+    admin.require(Permission::Tariffs)?;
+    state
+        .services
+        .tariffs()
+        .reorder_categories(&body.ids, admin.0.admin_id)
         .await?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }

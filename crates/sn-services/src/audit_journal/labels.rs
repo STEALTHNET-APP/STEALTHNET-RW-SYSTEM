@@ -688,6 +688,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         "Категория тарифов удалена",
         Area::Tariffs,
     ),
+    a(
+        "category.reorder",
+        "Изменён порядок категорий тарифов",
+        Area::Tariffs,
+    ),
     a("settings.core", "Изменены общие настройки", Area::Settings),
     a("settings.appearance", "Изменено оформление", Area::Settings),
     a(

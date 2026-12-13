@@ -351,19 +351,70 @@ impl<'c> TariffsRepo<'c> {
     pub async fn update_category(
         &mut self,
         id: CategoryId,
-        category: &NewCategory,
+        name: &str,
+        sort: Option<i32>,
+        visible: bool,
     ) -> StoreResult<Category> {
         let row: Option<CategoryRow> = sqlx::query_as(&format!(
-            "UPDATE tariff_categories SET name = $2, sort = $3, visible = $4 \
+            "UPDATE tariff_categories SET name = $2, sort = COALESCE($3, sort), visible = $4 \
              WHERE id = $1 AND deleted_at IS NULL RETURNING {CATEGORY_COLUMNS}"
         ))
         .bind(id.0)
-        .bind(category.name.trim())
-        .bind(category.sort)
-        .bind(category.visible)
+        .bind(name.trim())
+        .bind(sort)
+        .bind(visible)
         .fetch_optional(&mut *self.conn)
         .await?;
         category_from(row.ok_or(StoreError::NotFound("категория"))?)
+    }
+
+    pub async fn next_category_sort(&mut self) -> StoreResult<i32> {
+        Ok(sqlx::query_scalar(
+            "SELECT LEAST(COALESCE(MAX(sort), -1), 2147483646) + 1 FROM tariff_categories \
+             WHERE deleted_at IS NULL",
+        )
+        .fetch_one(&mut *self.conn)
+        .await?)
+    }
+
+    pub async fn reorder_categories(&mut self, ids: &[CategoryId]) -> StoreResult<Vec<CategoryId>> {
+        let current: Vec<i64> = sqlx::query_scalar(
+            "SELECT id FROM tariff_categories WHERE deleted_at IS NULL ORDER BY sort, id",
+        )
+        .fetch_all(&mut *self.conn)
+        .await?;
+        let present: HashSet<i64> = current.iter().copied().collect();
+        let mut seen = HashSet::with_capacity(ids.len());
+        let mut ordered = Vec::with_capacity(current.len());
+        for id in ids {
+            if !seen.insert(id.0) {
+                return Err(StoreError::Invalid("категория указана дважды".into()));
+            }
+            if !present.contains(&id.0) {
+                return Err(StoreError::Invalid(
+                    "в списке есть категория, которой уже нет".into(),
+                ));
+            }
+            ordered.push(id.0);
+        }
+        for id in current {
+            if seen.insert(id) {
+                ordered.push(id);
+            }
+        }
+        let sorts: Vec<i32> = (0..ordered.len())
+            .map(|i| to_i32(i as u32, "sort"))
+            .collect::<StoreResult<Vec<_>>>()?;
+        sqlx::query(
+            "UPDATE tariff_categories AS c SET sort = v.sort \
+             FROM (SELECT * FROM unnest($1::bigint[], $2::int[])) AS v(id, sort) \
+             WHERE c.id = v.id AND c.deleted_at IS NULL",
+        )
+        .bind(&ordered)
+        .bind(&sorts)
+        .execute(&mut *self.conn)
+        .await?;
+        Ok(ordered.into_iter().map(CategoryId).collect())
     }
 
     pub async fn set_subscription_limit(

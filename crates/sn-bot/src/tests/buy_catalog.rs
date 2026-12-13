@@ -218,3 +218,50 @@ async fn заголовок_категории_скрыт_при_одной_ка
 
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn категории_в_боте_идут_в_порядке_из_админки() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    let usual = make_category(&db, "Обычная", 0).await;
+    let usual_tariff = make_tariff(&db, usual, "Стандарт", 0).await;
+    let fast = make_category(&db, "Скоростная", 0).await;
+    let fast_tariff = make_tariff(&db, fast, "Турбо", 0).await;
+
+    handle_update(&ctx, text_update(1, 813, "/start")).await;
+    handle_update(&ctx, callback_update(2, 813, "buy")).await;
+    let before = last_text(&server).await;
+    assert!(
+        before.starts_with("<b>Выберите тариф</b>\n\n<b>Обычная</b>\nСтандарт — от "),
+        "{before}"
+    );
+
+    let mut conn = services.store().conn().await.unwrap();
+    conn.tariffs()
+        .reorder_categories(&[fast, usual])
+        .await
+        .unwrap();
+    drop(conn);
+
+    handle_update(&ctx, callback_update(3, 813, "buy")).await;
+    let after = last_text(&server).await;
+    assert!(
+        after.starts_with("<b>Выберите тариф</b>\n\n<b>Скоростная</b>\nТурбо — от "),
+        "{after}"
+    );
+    assert!(
+        after.contains("\n\n<b>Обычная</b>\nСтандарт — от "),
+        "{after}"
+    );
+    let buttons = last_buttons(&server).await;
+    let at = |id| {
+        buttons
+            .iter()
+            .position(|b| *b == format!("t:{id}"))
+            .unwrap()
+    };
+    assert!(at(fast_tariff.id) < at(usual_tariff.id), "{buttons:?}");
+
+    db.cleanup().await;
+}

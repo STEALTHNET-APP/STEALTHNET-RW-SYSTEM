@@ -33,6 +33,8 @@ const PATHS = {
   'chevron-right': 'M9 18l6-6-6-6',
   'arrow-up': 'M12 19V5 M5 12l7-7 7 7',
   'arrow-down': 'M12 5v14 M19 12l-7 7-7-7',
+  'arrow-left': 'M19 12H5 M12 19l-7-7 7-7',
+  'arrow-right': 'M5 12h14 M12 5l7 7-7 7',
   external: 'M7 17 17 7 M8 7h9v9',
   refresh: 'M21 12a9 9 0 1 1-3-6.7L21 8 M21 3v5h-5',
   zap: 'M13 2 3 14h9l-1 8 10-12h-9l1-8z',
