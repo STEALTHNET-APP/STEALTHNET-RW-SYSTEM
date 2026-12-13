@@ -9,6 +9,8 @@ use sqlx::PgConnection;
 pub mod referral_audit {
     pub const REFERRER_SET: &str = "client.referrer_set";
     pub const REFERRER_REMOVED: &str = "client.referrer_removed";
+    pub const BALANCE_CREDITED: &str = "client.referral_credited";
+    pub const BALANCE_DEBITED: &str = "client.referral_debited";
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +74,7 @@ pub struct ReferralTotals {
     pub withdrawn: Money,
     pub transferred: Money,
     pub pending: Money,
+    pub manual: Money,
 }
 
 #[derive(sqlx::FromRow)]
@@ -83,6 +86,7 @@ struct TotalsRow {
     withdrawn: i64,
     transferred: i64,
     pending: i64,
+    manual: i64,
 }
 
 pub struct ReferralsRepo<'c> {
@@ -213,7 +217,10 @@ impl<'c> ReferralsRepo<'c> {
              COALESCE((SELECT sum(t.amount_minor) FROM referral_transfers t \
                  WHERE t.client_id = $1 AND t.currency = $2), 0)::bigint AS transferred, \
              COALESCE((SELECT sum(w.amount_minor) FROM referral_withdrawals w \
-                 WHERE w.client_id = $1 AND w.currency = $2 AND w.status IN ('holding', 'pending')), 0)::bigint AS pending"
+                 WHERE w.client_id = $1 AND w.currency = $2 AND w.status IN ('holding', 'pending')), 0)::bigint AS pending, \
+             COALESCE((SELECT sum(b.delta_minor) FROM balance_entries b \
+                 WHERE b.client_id = $1 AND b.wallet = 'referral' AND b.kind = 'admin_adjust' \
+                 AND b.currency = $2), 0)::bigint AS manual"
         ))
         .bind(referrer.0)
         .bind(currency.code())
@@ -227,6 +234,7 @@ impl<'c> ReferralsRepo<'c> {
             withdrawn: Money::new(row.withdrawn, currency),
             transferred: Money::new(row.transferred, currency),
             pending: Money::new(row.pending, currency),
+            manual: Money::new(row.manual, currency),
         })
     }
 

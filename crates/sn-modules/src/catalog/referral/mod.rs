@@ -36,6 +36,7 @@ pub const BOT_ENTRY: &str = "referral";
 pub const LEVELS: usize = 3;
 pub const SETTLE_TASK: &str = "settle";
 pub const TEMPLATE_CREDIT: &str = "referral_credit";
+pub const TEMPLATE_ADMIN_CREDIT: &str = "referral_admin_credit";
 pub const TEMPLATE_WITHDRAWAL_PAID: &str = "referral_withdrawal_paid";
 pub const TEMPLATE_WITHDRAWAL_REJECTED: &str = "referral_withdrawal_rejected";
 const DEFAULT_LEVELS: [u8; LEVELS] = [30, 10, 10];
@@ -1161,6 +1162,27 @@ fn ledger_error(err: StoreError, free: i64, currency: Currency) -> ReferralError
         }),
         other => other.into(),
     }
+}
+
+pub async fn lock_free(
+    db: &mut impl Db,
+    client_id: ClientId,
+    currency: Currency,
+) -> Result<Money, StoreError> {
+    let wallet = store::lock_referral_balance(db, client_id, currency).await?;
+    let unheld = store::unheld_minor(db, client_id, currency).await?;
+    Ok(Money::new(wallet - unheld, currency))
+}
+
+pub async fn unheld(
+    db: &mut impl Db,
+    client_id: ClientId,
+    currency: Currency,
+) -> Result<Money, StoreError> {
+    Ok(Money::new(
+        store::unheld_minor(db, client_id, currency).await?,
+        currency,
+    ))
 }
 
 pub async fn transfer_to_balance(

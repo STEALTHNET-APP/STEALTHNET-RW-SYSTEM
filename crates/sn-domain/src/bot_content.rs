@@ -4001,6 +4001,13 @@ pub static CATALOG: &[Entry] = &[
         &[AMOUNT],
     ),
     text(
+        "notify.referral_admin_credit",
+        Notify,
+        "Начисление на реферальный баланс",
+        "Начислено {amount} на реферальный баланс.",
+        &[AMOUNT],
+    ),
+    text(
         "notify.referral_reward",
         Notify,
         "Подарок за друга",

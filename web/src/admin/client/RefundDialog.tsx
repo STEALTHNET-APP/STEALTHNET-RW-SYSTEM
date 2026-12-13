@@ -54,7 +54,7 @@ function takenBonus(options: Options, minor: number): Money | null {
   return taken > 0 ? { minor: taken, currency: bonus.left.currency } : null;
 }
 
-function newKey(): string {
+export function newKey(): string {
   if (typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
   }

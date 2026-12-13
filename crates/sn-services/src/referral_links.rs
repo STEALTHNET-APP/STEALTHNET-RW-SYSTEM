@@ -2,9 +2,12 @@ use crate::Actor;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::Services;
 use chrono::{DateTime, Utc};
-use serde::Serialize;
-use sn_domain::ids::ClientId;
-use sn_domain::ledger::Wallet;
+use serde::{Deserialize, Serialize};
+use sn_domain::events::DomainEvent;
+use sn_domain::format;
+use sn_domain::ids::{AdminId, ClientId};
+use sn_domain::jobs::JobPayload;
+use sn_domain::ledger::{LedgerKind, NewLedgerEntry, Wallet};
 use sn_domain::module::ModuleId;
 use sn_domain::money::Money;
 use sn_domain::paging::{Page, PageRequest};
@@ -16,6 +19,7 @@ use sn_store::{
     audit_entity, referral_audit,
 };
 use std::collections::HashMap;
+use uuid::Uuid;
 
 #[cfg(test)]
 mod tests;
@@ -24,8 +28,15 @@ pub const SELF: &str = "referral.self";
 pub const CYCLE: &str = "referral.cycle";
 pub const UNKNOWN: &str = "referral.unknown";
 pub const NOT_INVITED: &str = "referral.not_invited";
+pub const DISABLED: &str = "referral.disabled";
+pub const CURRENCY: &str = "balance.currency";
+pub const AMOUNT: &str = "referral.balance_amount";
+pub const REASON: &str = "referral.balance_reason";
+pub const NOT_ENOUGH: &str = "referral.balance_not_enough";
 pub const FIRST_PAGE: u32 = 5;
 pub const CANDIDATES: u32 = 8;
+pub const ADJUST_MAX_MINOR: i64 = 100_000_000;
+pub const REASON_MAX: usize = 300;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ManualLink {
@@ -67,7 +78,9 @@ pub struct ReferralMoney {
     pub withdrawn: Money,
     pub transferred: Money,
     pub pending: Money,
+    pub manual: Money,
     pub balance: Money,
+    pub free: Money,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -108,6 +121,21 @@ pub struct Candidate {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ReferrerChange {
     pub changed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct BalanceAdjust {
+    pub delta: Money,
+    pub reason: String,
+    pub request_id: Uuid,
+    #[serde(default)]
+    pub notify: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct BalanceAdjusted {
+    pub balance: Money,
+    pub repeated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -215,6 +243,11 @@ impl<'a> ReferralLinkOps<'a> {
             None
         };
         let money = if money {
+            let balance = conn
+                .ledger()
+                .balance(client, Wallet::Referral, currency)
+                .await?;
+            let unheld = referral::unheld(&mut conn, client, currency).await?;
             Some(ReferralMoney {
                 invited_paid: totals.invited_paid,
                 earned: totals.earned,
@@ -222,10 +255,9 @@ impl<'a> ReferralLinkOps<'a> {
                 withdrawn: totals.withdrawn,
                 transferred: totals.transferred,
                 pending: totals.pending,
-                balance: conn
-                    .ledger()
-                    .balance(client, Wallet::Referral, currency)
-                    .await?,
+                manual: totals.manual,
+                balance,
+                free: Money::new((balance.minor - unheld.minor).max(0), currency),
             })
         } else {
             None
@@ -422,6 +454,139 @@ impl<'a> ReferralLinkOps<'a> {
             .await?;
         tx.commit().await?;
         Ok(ReferrerChange { changed: true })
+    }
+
+    pub async fn adjust_balance(
+        &self,
+        client: ClientId,
+        change: &BalanceAdjust,
+        admin: AdminId,
+    ) -> ServiceResult<BalanceAdjusted> {
+        if !self.services.modules().is_enabled(ModuleId::Referral) {
+            return Err(ServiceError::rejected(
+                DISABLED,
+                "Модуль «Рефералы» выключен: реферальный баланс сейчас не меняется",
+            ));
+        }
+        let currency = self.services.settings().currency;
+        let delta = change.delta;
+        if delta.currency != currency {
+            return Err(ServiceError::rejected(
+                CURRENCY,
+                format!("баланс ведётся в {currency}"),
+            ));
+        }
+        if delta.minor == 0 || delta.minor.abs() > ADJUST_MAX_MINOR {
+            return Err(ServiceError::rejected(
+                AMOUNT,
+                format!(
+                    "Сумма должна быть больше нуля и не больше {}",
+                    format::money(Money::new(ADJUST_MAX_MINOR, currency))
+                ),
+            ));
+        }
+        let reason = change.reason.trim();
+        if reason.is_empty() || reason.chars().count() > REASON_MAX {
+            return Err(ServiceError::rejected(
+                REASON,
+                format!("Укажите причину, до {REASON_MAX} символов"),
+            ));
+        }
+        let mut tx = self.services.store().begin().await?;
+        tx.clients().get(client).await?;
+        let free = referral::lock_free(&mut tx, client, currency).await?;
+        let key = format!("referral_adjust:{}:{}", client.0, change.request_id);
+        if tx.ledger().credited_by_key(&key).await?.is_some() {
+            let balance = tx
+                .ledger()
+                .balance(client, Wallet::Referral, currency)
+                .await?;
+            tx.commit().await?;
+            return Ok(BalanceAdjusted {
+                balance,
+                repeated: true,
+            });
+        }
+        let not_enough = || {
+            ServiceError::rejected(
+                NOT_ENOUGH,
+                format!(
+                    "Списать можно не больше {}",
+                    format::money(Money::new(free.minor.max(0), currency))
+                ),
+            )
+        };
+        if delta.minor < 0 && -delta.minor > free.minor {
+            return Err(not_enough());
+        }
+        let appended = match tx
+            .ledger()
+            .append(&NewLedgerEntry {
+                client_id: client,
+                wallet: Wallet::Referral,
+                amount: delta,
+                kind: LedgerKind::AdminAdjust,
+                order_id: None,
+                payment_id: None,
+                admin_id: Some(admin),
+                comment: Some(reason.to_string()),
+                idempotency_key: Some(key),
+            })
+            .await
+        {
+            Ok(appended) => appended,
+            Err(StoreError::InsufficientFunds) => return Err(not_enough()),
+            Err(err) => return Err(err.into()),
+        };
+        if !appended.duplicate {
+            let credit = delta.minor > 0;
+            let notify = credit && change.notify;
+            tx.events()
+                .push(&DomainEvent::BalanceChanged {
+                    client_id: client,
+                    wallet: Wallet::Referral,
+                    kind: LedgerKind::AdminAdjust,
+                    delta,
+                })
+                .await?;
+            let mut details = serde_json::json!({
+                "amount": Money::new(delta.minor.abs(), currency),
+                "reason": reason,
+                "balance": appended.balance_after,
+            });
+            if credit {
+                details["notified"] = serde_json::Value::Bool(notify);
+            }
+            tx.audit()
+                .record(&Actor::Admin(admin).audit(
+                    if credit {
+                        referral_audit::BALANCE_CREDITED
+                    } else {
+                        referral_audit::BALANCE_DEBITED
+                    },
+                    audit_entity::CLIENT,
+                    Some(client.0),
+                    details,
+                ))
+                .await?;
+            if notify {
+                tx.jobs()
+                    .enqueue(
+                        &JobPayload::Notify {
+                            client_id: client,
+                            template: referral::TEMPLATE_ADMIN_CREDIT.into(),
+                            params: serde_json::json!({ "amount": delta }),
+                        },
+                        None,
+                    )
+                    .await?;
+            }
+        }
+        tx.commit().await?;
+        Ok(BalanceAdjusted {
+            balance: appended.balance_after,
+            repeated: appended.duplicate,
+        })
     }
 }
 

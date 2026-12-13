@@ -120,6 +120,16 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Clients,
     ),
     a(
+        "client.referral_credited",
+        "Начислено на реферальный баланс",
+        Area::Clients,
+    ),
+    a(
+        "client.referral_debited",
+        "Списано с реферального баланса",
+        Area::Clients,
+    ),
+    a(
         "client.receipt_email",
         "Указана почта для чеков",
         Area::Clients,
@@ -2228,6 +2238,18 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
         "settings.email_reminder",
         "bonus",
         "Бонус за привязку почты",
+    ),
+    ("client.referral_credited", "amount", "Начислено"),
+    (
+        "client.referral_credited",
+        "balance",
+        "Стало на реферальном балансе",
+    ),
+    ("client.referral_debited", "amount", "Списано"),
+    (
+        "client.referral_debited",
+        "balance",
+        "Стало на реферальном балансе",
     ),
     ("client.email_bonus", "amount", "Начислено"),
     ("client.channel_bonus", "amount", "Начислено"),

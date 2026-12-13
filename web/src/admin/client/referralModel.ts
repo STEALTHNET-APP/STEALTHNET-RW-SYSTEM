@@ -31,7 +31,17 @@ export type InvitedRow = {
   gift?: Reward;
 };
 
-export type ReferralMoney = { invited_paid: number; earned: Money; imported?: Money; withdrawn: Money; transferred?: Money; pending: Money; balance: Money };
+export type ReferralMoney = {
+  invited_paid: number;
+  earned: Money;
+  imported?: Money;
+  withdrawn: Money;
+  transferred?: Money;
+  pending: Money;
+  manual?: Money;
+  balance: Money;
+  free?: Money;
+};
 
 export type InvitedPage = { items: InvitedRow[]; next: number | null };
 
@@ -159,7 +169,15 @@ export function invitedLine(row: InvitedRow, fmt: Fmt): string {
   return parts.join(' · ');
 }
 
-export function leadText(section: ReferralSection, fmt: Fmt): string {
+function manualText(manual: Money, fmt: Fmt, start: boolean): string {
+  const abs = fmt.money({ ...manual, minor: Math.abs(manual.minor) });
+  if (manual.minor > 0) {
+    return start ? `Вручную начислено ${abs}` : `вручную ещё ${abs}`;
+  }
+  return start ? `Вручную списано ${abs}` : `вручную списано ${abs}`;
+}
+
+export function leadText(section: ReferralSection, fmt: Fmt, withBalance = true): string {
   const invited = section.invited_count;
   const head = invited > 0 ? `${digits(invited)} ${plural(invited, 'приглашённый', 'приглашённых', 'приглашённых')}` : 'Приглашённых пока нет';
   const money = section.money;
@@ -182,15 +200,20 @@ export function leadText(section: ReferralSection, fmt: Fmt): string {
   if (money.pending.minor > 0) {
     tail.push(`ждёт выплаты ${fmt.money(money.pending)}`);
   }
-  if (money.balance.minor !== 0) {
+  if (withBalance && money.balance.minor !== 0) {
     tail.push(`на реферальном балансе ${fmt.money(money.balance)}`);
   }
   const moved = money.imported && money.imported.minor > 0 ? money.imported : null;
-  if (money.earned.minor > 0 && moved && !tail.length && moved.minor === money.earned.minor) {
+  const manual = money.manual && money.manual.minor !== 0 ? money.manual : null;
+  if (money.earned.minor > 0 && moved && !tail.length && !manual && moved.minor === money.earned.minor) {
     sentences.push(`Бонусов начислено ${fmt.money(money.earned)} до переноса.`);
   } else if (money.earned.minor > 0) {
+    const head = manual ? `Бонусов начислено ${fmt.money(money.earned)}, ${manualText(manual, fmt, false)}` : `Бонусов начислено ${fmt.money(money.earned)}`;
     const parts = moved ? [`до переноса ${fmt.money(moved)}`, ...tail] : tail;
-    sentences.push(parts.length ? `Бонусов начислено ${fmt.money(money.earned)}: ${parts.join(', ')}.` : `Бонусов начислено ${fmt.money(money.earned)}.`);
+    sentences.push(parts.length ? `${head}: ${parts.join(', ')}.` : `${head}.`);
+  } else if (manual) {
+    const head = manualText(manual, fmt, true);
+    sentences.push(tail.length ? `${head}: ${tail.join(', ')}.` : `${head}.`);
   } else if (tail.length) {
     const text = tail.join(', ');
     sentences.push(`${text.charAt(0).toUpperCase()}${text.slice(1)}.`);

@@ -41,6 +41,7 @@ pub mod templates {
     pub const AUTORENEW_CHARGE_FAILED: &str = "autorenew.failed";
     pub const AUTORENEW_TURNED_OFF: &str = "autorenew.disabled";
     pub const REFERRAL_CREDIT: &str = sn_modules::catalog::referral::TEMPLATE_CREDIT;
+    pub const REFERRAL_ADMIN_CREDIT: &str = sn_modules::catalog::referral::TEMPLATE_ADMIN_CREDIT;
     pub const REFERRAL_REWARD: &str = sn_modules::catalog::referral::TEMPLATE_REWARD;
     pub const REFERRAL_REWARD_WAITING: &str =
         sn_modules::catalog::referral::TEMPLATE_REWARD_WAITING;
@@ -533,6 +534,13 @@ pub fn render(
             t(
                 "notify.referral_credit",
                 &[("amount", Html(&amount.clone()?))],
+            ),
+            Some(("notify.btn.referral", "x:referral")),
+        ),
+        referral::TEMPLATE_ADMIN_CREDIT => (
+            t(
+                "notify.referral_admin_credit",
+                &[("amount", Text(&exact(params, "amount")?))],
             ),
             Some(("notify.btn.referral", "x:referral")),
         ),

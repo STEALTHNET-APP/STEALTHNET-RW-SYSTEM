@@ -36,6 +36,7 @@ export type Summary = {
   imported?: Money;
   paid_out: Money;
   transferred?: Money;
+  manual?: Money;
   pending_count: number;
   pending: Money;
   holders: number;
@@ -133,14 +134,27 @@ function withdrawText(s: Summary): string {
   return min ? `Вывод от ${money(min)}.` : 'Вывод без минимальной суммы.';
 }
 
+function manualText(manual: Money | undefined, start: boolean): string | null {
+  if (!manual || manual.minor === 0) {
+    return null;
+  }
+  const abs = money({ ...manual, minor: Math.abs(manual.minor) });
+  if (manual.minor > 0) {
+    return start ? `Вручную начислено ${abs}` : `вручную ещё ${abs}`;
+  }
+  return start ? `Вручную списано ${abs}` : `вручную списано ${abs}`;
+}
+
 export function totalsText(s: Summary): string {
   if (!s.invited) {
-    return 'По приглашениям пока никто не пришёл.';
+    const alone = manualText(s.manual, true);
+    return alone ? `По приглашениям пока никто не пришёл. ${alone}, на реферальных балансах ${money(s.balance)}.` : 'По приглашениям пока никто не пришёл.';
   }
+  const manual = manualText(s.manual, false);
   const who = `${count(s.referrers, 'участник', 'участника', 'участников')} ${plural(s.referrers, 'пригласил', 'пригласили', 'пригласили')} ${count(s.invited, 'клиента', 'клиентов', 'клиентов')}.`;
   const moved = s.imported && s.imported.minor > 0 ? ` (до переноса ${money(s.imported)})` : '';
   const transferred = s.transferred && s.transferred.minor > 0 ? `, переведено на основной баланс ${money(s.transferred)}` : '';
-  return `${who} Начислено ${money(s.earned)}${moved}, выплачено ${money(s.paid_out)}${transferred}, на реферальных балансах ${money(s.balance)}.`;
+  return `${who} Начислено ${money(s.earned)}${moved}${manual ? `, ${manual}` : ''}, выплачено ${money(s.paid_out)}${transferred}, на реферальных балансах ${money(s.balance)}.`;
 }
 
 export function queueText(s: Summary | null, queue: Withdrawal[] | null): string {

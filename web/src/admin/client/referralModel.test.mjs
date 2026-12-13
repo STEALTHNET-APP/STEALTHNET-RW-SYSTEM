@@ -111,6 +111,25 @@ test('перевод на основной баланс виден в итога
   assert.equal(leadText(all, fmt), '1 приглашённый, у 1 есть оплаты. Бонусов начислено 90 ₽: переведено на основной баланс 90 ₽.');
 });
 
+test('ручные начисления видны в итогах отдельно от бонусов за друзей', () => {
+  const flat = (text) => text.replaceAll('\u00a0', ' ');
+  const extra = section({ invited_count: 6, money: { invited_paid: 5, earned: rub(325000), withdrawn: rub(200000), transferred: rub(50000), pending: rub(0), manual: rub(30000), balance: rub(105000) } });
+  assert.equal(
+    flat(leadText(extra, fmt)),
+    '6 приглашённых, у 5 есть оплаты. Бонусов начислено 3250 ₽, вручную ещё 300 ₽: выведено 2000 ₽, переведено на основной баланс 500 ₽, на реферальном балансе 1050 ₽.',
+  );
+  assert.equal(flat(leadText(extra, fmt, false)), '6 приглашённых, у 5 есть оплаты. Бонусов начислено 3250 ₽, вручную ещё 300 ₽: выведено 2000 ₽, переведено на основной баланс 500 ₽.');
+  const taken = section({ invited_count: 2, money: { invited_paid: 1, earned: rub(50000), withdrawn: rub(0), pending: rub(0), manual: rub(-20000), balance: rub(30000) } });
+  assert.equal(flat(leadText(taken, fmt)), '2 приглашённых, у 1 есть оплаты. Бонусов начислено 500 ₽, вручную списано 200 ₽: на реферальном балансе 300 ₽.');
+  const only = section({ invited_count: 0, money: { invited_paid: 0, earned: rub(0), withdrawn: rub(0), pending: rub(0), manual: rub(70000), balance: rub(70000) } });
+  assert.equal(flat(leadText(only, fmt)), 'Приглашённых пока нет. Вручную начислено 700 ₽: на реферальном балансе 700 ₽.');
+  assert.equal(flat(leadText(only, fmt, false)), 'Приглашённых пока нет. Вручную начислено 700 ₽.');
+  const back = section({ invited_count: 0, money: { invited_paid: 0, earned: rub(0), withdrawn: rub(0), pending: rub(0), manual: rub(-5000), balance: rub(0) } });
+  assert.equal(flat(leadText(back, fmt)), 'Приглашённых пока нет. Вручную списано 50 ₽.');
+  const zero = section({ invited_count: 1, money: { invited_paid: 1, earned: rub(119000), imported: rub(119000), withdrawn: rub(0), pending: rub(0), manual: rub(0), balance: rub(0) } });
+  assert.equal(flat(leadText(zero, fmt)), '1 приглашённый, у 1 есть оплаты. Бонусов начислено 1190 ₽ до переноса.');
+});
+
 test('пустой раздел сжимается, а выключенный модуль без данных прячет раздел', () => {
   assert.equal(emptyText(section({ invited_count: 0 })), 'Пригласившего нет, приглашённых нет.');
   assert.equal(emptyText(section()), null);

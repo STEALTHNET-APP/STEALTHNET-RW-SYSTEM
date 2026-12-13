@@ -253,3 +253,39 @@ async fn за_подарки_вместо_начислений_показаны_
     );
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn ручное_начисление_на_реферальный_баланс_не_входит_в_вознаграждение_и_выплаты() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let s = scene(db.store.clone()).await;
+    let f = friends(&s).await;
+    let sources = sources_report(&db.store, month(3, Compare::Prev), ON).await;
+    let money = ctx_report(&db.store, "money", month(3, Compare::Prev)).await;
+    s.seed
+        .exec(&format!(
+            "INSERT INTO balance_entries (client_id, wallet, currency, delta_minor, balance_after_minor, kind, comment, created_at) VALUES \
+               ({inviter}, 'referral', 'RUB', 70000, 70000, 'admin_adjust', 'Бонус за обзор на канале', '2026-03-21 10:00+00'), \
+               ({other}, 'referral', 'RUB', 30000, 30000, 'admin_adjust', 'Розыгрыш в канале', '2026-03-22 10:00+00'), \
+               ({other}, 'referral', 'RUB', -10000, 20000, 'admin_adjust', 'Ошибочное начисление', '2026-03-23 10:00+00')",
+            inviter = f.inviter,
+            other = f.other,
+        ))
+        .await;
+    let sources_after = sources_report(&db.store, month(3, Compare::Prev), ON).await;
+    let money_after = ctx_report(&db.store, "money", month(3, Compare::Prev)).await;
+    assert_eq!(
+        table(&sources_after, "ref_people"),
+        table(&sources, "ref_people")
+    );
+    assert_eq!(
+        value(&sources_after, "ref_cost"),
+        value(&sources, "ref_cost")
+    );
+    assert_eq!(value(&money_after, "referral"), value(&money, "referral"));
+    assert!(value(&money, "referral") > 0.0);
+    assert_eq!(value(&money_after, "net"), value(&money, "net"));
+    assert_eq!(value(&money_after, "balance"), value(&money, "balance"));
+    db.cleanup().await;
+}

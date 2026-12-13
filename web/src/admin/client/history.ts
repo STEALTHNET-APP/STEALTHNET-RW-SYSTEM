@@ -479,6 +479,15 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
           const chat = str(details.chat);
           return { ...base, what: chat ? `Подтверждена подписка на канал ${chat}` : 'Подтверждена подписка на канал', note: actor, sum: '' };
         }
+        case 'client.referral_credited':
+        case 'client.referral_debited': {
+          const amount = details.amount as Money | undefined;
+          const reason = str(details.reason);
+          const plus = item.action === 'client.referral_credited';
+          const minor = amount && typeof amount.minor === 'number' ? Math.abs(amount.minor) : null;
+          const sum = amount && minor !== null ? `${plus ? '+' : ''}${moneyExact({ ...amount, minor: plus ? minor : -minor })}` : '';
+          return { ...base, what: plus ? 'Начислено на реферальный баланс' : 'Списано с реферального баланса', note: reason ? `${actor}: «${cut(reason, 70)}»` : actor, sum };
+        }
         case 'client.email_bonus': {
           const email = str(details.email);
           return { ...base, what: email ? `Начислен бонус за привязку почты ${email}` : 'Начислен бонус за привязку почты', note: actor, sum: '' };

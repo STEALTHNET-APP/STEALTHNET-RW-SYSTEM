@@ -884,7 +884,7 @@ export function ClientPhone() {
         </section>
       ) : null}
 
-      <ClientReferrals phone clientId={clientId} onChanged={() => void loadHistory()} />
+      <ClientReferrals phone clientId={clientId} botNote={blockedReason} onChanged={() => void loadHistory()} onBalance={() => void loadCard()} />
       <ModuleCards phone clientId={clientId} onChanged={() => void loadHistory()} />
 
       {lines.length ? (

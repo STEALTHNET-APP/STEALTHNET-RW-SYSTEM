@@ -50,9 +50,19 @@ fn feed_sql(money: bool) -> String {
     };
     let balance_events = if money {
         "AND NOT (e.kind = 'balance_changed' \
-         AND COALESCE(e.payload ->> 'kind', '') IN ('top_up', 'purchase', 'auto_renew', 'referral_transfer_in'))"
+         AND (COALESCE(e.payload ->> 'kind', '') IN ('top_up', 'purchase', 'auto_renew', 'referral_transfer_in') \
+         OR (e.payload ->> 'kind' = 'admin_adjust' AND e.payload ->> 'wallet' = 'referral')))"
     } else {
         "AND e.kind <> 'balance_changed'"
+    };
+    let money_audit = if money {
+        String::new()
+    } else {
+        format!(
+            "AND a.action NOT IN ('{}', '{}') ",
+            referral_audit::BALANCE_CREDITED,
+            referral_audit::BALANCE_DEBITED
+        )
     };
     let payments = if money {
         format!(
@@ -65,7 +75,7 @@ fn feed_sql(money: bool) -> String {
     };
     format!(
         "SELECT {SOURCE_AUDIT} AS src, a.id, a.created_at AS at FROM audit_log a \
-         WHERE a.action NOT LIKE '{HIDDEN_AUDIT}' AND a.id IN ( \
+         WHERE a.action NOT LIKE '{HIDDEN_AUDIT}' {money_audit}AND a.id IN ( \
              SELECT x.id FROM audit_log x WHERE (x.entity_kind, x.entity_id) IN ( \
                  SELECT '{client}', $1::bigint \
                  UNION ALL SELECT '{subscription}', id FROM subscriptions WHERE client_id = $1 \

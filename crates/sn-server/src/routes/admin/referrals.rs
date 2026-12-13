@@ -3,14 +3,15 @@ use crate::error::ApiResult;
 use crate::extract::{ApiJson, ApiQuery, CurrentAdmin};
 use crate::state::AppState;
 use axum::extract::{Path, State};
-use axum::routing::{delete, get, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use sn_domain::access::Permission;
 use sn_domain::ids::ClientId;
 use sn_domain::paging::Page;
 use sn_services::referral_links::{
-    Candidate, Invited, ReferralLinks, ReferralSection, ReferrerChange,
+    BalanceAdjust, BalanceAdjusted, Candidate, Invited, ReferralLinks, ReferralSection,
+    ReferrerChange,
 };
 
 pub fn routes() -> Router<AppState> {
@@ -18,6 +19,7 @@ pub fn routes() -> Router<AppState> {
         .route("/clients/{id}/referrals", get(section))
         .route("/clients/{id}/referrals/invited", get(invited))
         .route("/clients/{id}/referrals/links", get(links))
+        .route("/clients/{id}/referrals/balance", post(adjust_balance))
         .route("/clients/{id}/referrals/invited/{invitee}", delete(unlink))
         .route(
             "/clients/{id}/referrer",
@@ -44,6 +46,22 @@ async fn section(
             .services
             .referral_links()
             .section(ClientId(id), admin.can(Permission::Money), query.limit)
+            .await?,
+    ))
+}
+
+async fn adjust_balance(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    ApiJson(body): ApiJson<BalanceAdjust>,
+) -> ApiResult<Json<BalanceAdjusted>> {
+    admin.require(Permission::Money)?;
+    Ok(Json(
+        state
+            .services
+            .referral_links()
+            .adjust_balance(ClientId(id), &body, admin.0.admin_id)
             .await?,
     ))
 }

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError } from '../../lib/api';
-import { dateLong, money } from '../../lib/format';
+import { dateLong, money, type Money } from '../../lib/format';
 import { Avatar } from '../Avatar';
+import { ReferralBalanceDialog } from './ReferralBalance';
 import { ReferralQrDialog } from './ReferralQr';
 import { friendGift } from '../referral/giftModel';
 import { useSession } from '../session';
@@ -31,7 +32,7 @@ import {
   type ReferralSection,
 } from './referralModel';
 
-type Props = { clientId: number; phone?: boolean; onChanged?: () => void };
+type Props = { clientId: number; phone?: boolean; botNote?: string | null; onChanged?: () => void; onBalance?: () => void };
 
 const FMT: Fmt = { money: (value) => money(value as Parameters<typeof money>[0]), date: (iso) => dateLong(iso), gift: friendGift };
 
@@ -44,7 +45,7 @@ function searchable(query: string): boolean {
   return /^\d+$/.test(q) ? q.length > 0 : q.length >= SEARCH_MIN;
 }
 
-export function ClientReferrals({ clientId, phone = false, onChanged }: Props) {
+export function ClientReferrals({ clientId, phone = false, botNote = null, onChanged, onBalance }: Props) {
   const { can } = useSession();
   const writable = can('clients_write');
   const base = `/api/admin/clients/${clientId}`;
@@ -59,6 +60,7 @@ export function ClientReferrals({ clientId, phone = false, onChanged }: Props) {
   const [chosen, setChosen] = useState<Candidate | null>(null);
   const [asking, setAsking] = useState<'remove' | number | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
+  const [adjusting, setAdjusting] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -79,6 +81,7 @@ export function ClientReferrals({ clientId, phone = false, onChanged }: Props) {
     setAsking(null);
     setError(null);
     setQrOpen(false);
+    setAdjusting(false);
     void load();
   }, [load]);
 
@@ -132,6 +135,13 @@ export function ClientReferrals({ clientId, phone = false, onChanged }: Props) {
     }
   };
 
+  const adjusted = async () => {
+    setAdjusting(false);
+    await load();
+    onChanged?.();
+    onBalance?.();
+  };
+
   const more = async () => {
     if (!section?.invited.next) {
       return;
@@ -182,6 +192,7 @@ export function ClientReferrals({ clientId, phone = false, onChanged }: Props) {
   const moreLabel = moreText(section, shown);
   const bonuses = showBonuses(section);
   const ask = chosen ? askSetText(chosen, !!inviter) : null;
+  const purse = section.module_enabled && can('money') ? (section.money ?? null) : null;
 
   const who = (person: ReferralPerson, line: string, small: string) => {
     const contact = personContact(person);
@@ -367,6 +378,34 @@ export function ClientReferrals({ clientId, phone = false, onChanged }: Props) {
   };
 
   const capClass = phone ? 'pc-rf-cap' : 'cc-rf-cap';
+  const purseBalance = purse ? (purse.balance as Money) : null;
+  const purseFree = purse ? ((purse.free ?? purse.balance) as Money) : null;
+  const held = purseBalance && purseFree && purseFree.minor < purseBalance.minor ? `свободно ${money(purseFree)}, остальное ждёт вывода` : null;
+  const purseRow = purseBalance ? (
+    <>
+      <h3 className={capClass}>Реферальный баланс</h3>
+      <div className={phone ? 'pc-rf-row' : 'cc-rf-row'}>
+        <span className={phone ? 'pc-rf-who' : 'cc-rf-who'}>
+          <span className="cc-rfb-sum num">{money(purseBalance)}</span>
+          {held ? <span className={small}>{held}</span> : null}
+        </span>
+        <button type="button" className={phone ? 'pc-text press' : 'b34 hov'} aria-haspopup="dialog" onClick={() => setAdjusting(true)}>
+          Изменить
+        </button>
+      </div>
+    </>
+  ) : null;
+  const purseDialog =
+    purseBalance && purseFree && adjusting ? (
+      <ReferralBalanceDialog
+        clientId={clientId}
+        balance={purseBalance}
+        free={purseFree}
+        botNote={botNote}
+        onClose={() => setAdjusting(false)}
+        onDone={() => void adjusted()}
+      />
+    ) : null;
   const body = (
     <>
       {!section.module_enabled ? <p className={`${small} cc-rf-warn`}>Модуль «Рефералы» выключен: бонусы сейчас не начисляются.</p> : null}
@@ -381,11 +420,13 @@ export function ClientReferrals({ clientId, phone = false, onChanged }: Props) {
         </div>
       ) : (
         <>
-          <p className={phone ? 'pc-rf-lead' : 'cc-rf-lead'}>{leadText(section, FMT)}</p>
+          <p className={phone ? 'pc-rf-lead' : 'cc-rf-lead'}>{leadText(section, FMT, !purse)}</p>
+          {purseRow}
           <h3 className={capClass}>Пригласивший</h3>
           {inviterBlock}
         </>
       )}
+      {empty && !picking ? purseRow : null}
       {pick}
       {error ? (
         <p className="err cc-rf-err" role="alert">
@@ -419,6 +460,7 @@ export function ClientReferrals({ clientId, phone = false, onChanged }: Props) {
         </h2>
         <div className="pc-card pc-list pc-rf">
           {body}
+          {purseDialog}
           {section.module_enabled ? (
             <span className="pc-rf-qr">
               <button type="button" className="pc-text press" aria-haspopup="dialog" onClick={() => setQrOpen(true)}>
@@ -444,6 +486,7 @@ export function ClientReferrals({ clientId, phone = false, onChanged }: Props) {
         ) : null}
       </div>
       {body}
+      {purseDialog}
       {qrDialog}
     </section>
   );

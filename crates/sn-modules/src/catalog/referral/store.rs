@@ -183,6 +183,7 @@ pub struct Totals {
     pub imported: Money,
     pub paid_out: Money,
     pub transferred: Money,
+    pub manual: Money,
     pub pending_count: u32,
     pub pending: Money,
     pub holders: u32,
@@ -864,16 +865,17 @@ pub async fn list_withdrawals(
 }
 
 pub async fn totals(db: &mut impl Db, currency: Currency) -> StoreResult<Totals> {
-    let (invited, referrers, earned, imported, paid_out, transferred, pending_count, pending): (
-        i64,
-        i64,
-        i64,
-        i64,
-        i64,
-        i64,
-        i64,
-        i64,
-    ) = sqlx::query_as(
+    let (
+        invited,
+        referrers,
+        earned,
+        imported,
+        paid_out,
+        transferred,
+        manual,
+        pending_count,
+        pending,
+    ): (i64, i64, i64, i64, i64, i64, i64, i64, i64) = sqlx::query_as(
             "SELECT (SELECT count(*) FROM referral_links), \
                (SELECT count(DISTINCT referrer_id) FROM referral_links), \
                (SELECT COALESCE(sum(amount_minor - reversed_minor), 0)::bigint FROM referral_credits \
@@ -883,6 +885,8 @@ pub async fn totals(db: &mut impl Db, currency: Currency) -> StoreResult<Totals>
                (SELECT COALESCE(sum(amount_minor), 0)::bigint FROM referral_withdrawals \
                 WHERE currency = $1 AND status = 'paid'), \
                (SELECT COALESCE(sum(amount_minor), 0)::bigint FROM referral_transfers WHERE currency = $1), \
+               (SELECT COALESCE(sum(delta_minor), 0)::bigint FROM balance_entries \
+                WHERE wallet = 'referral' AND kind = 'admin_adjust' AND currency = $1), \
                (SELECT count(*) FROM referral_withdrawals WHERE currency = $1 AND status = 'pending'), \
                (SELECT COALESCE(sum(amount_minor), 0)::bigint FROM referral_withdrawals \
                 WHERE currency = $1 AND status = 'pending')",
@@ -898,6 +902,7 @@ pub async fn totals(db: &mut impl Db, currency: Currency) -> StoreResult<Totals>
         imported: Money::new(imported, currency),
         paid_out: Money::new(paid_out, currency),
         transferred: Money::new(transferred, currency),
+        manual: Money::new(manual, currency),
         pending_count: count(pending_count),
         pending: Money::new(pending, currency),
         holders: count(holders),

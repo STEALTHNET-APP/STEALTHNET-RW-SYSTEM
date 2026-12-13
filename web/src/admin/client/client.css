@@ -509,6 +509,38 @@
   align-self: flex-start;
 }
 
+.cc-rfb-sum {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.rfb-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.rfb-check input {
+  flex: 0 0 auto;
+  width: 17px;
+  height: 17px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+.rfb-check > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-weight: 600;
+}
+
+.rfb-check .cap {
+  font-weight: 400;
+}
+
 .cc-modsec {
   display: flex;
   flex-direction: column;

@@ -823,6 +823,32 @@ fn шаблоны_уведомлений_с_параметрами() {
     )
     .unwrap();
     assert!(credit.text.contains("$1.50"));
+    let manual = notify::render(
+        &sn_domain::bot_content::Content::default(),
+        notify::templates::REFERRAL_ADMIN_CREDIT,
+        &serde_json::json!({"amount": {"minor": 30050, "currency": "RUB"}}),
+        utc,
+    )
+    .unwrap();
+    assert_eq!(
+        manual.text,
+        format!(
+            "Начислено {} на реферальный баланс.",
+            sn_domain::format::money_exact(sn_domain::money::Money::new(
+                30050,
+                sn_domain::money::Currency::Rub
+            ))
+        )
+    );
+    assert!(
+        notify::render(
+            &sn_domain::bot_content::Content::default(),
+            notify::templates::REFERRAL_ADMIN_CREDIT,
+            &serde_json::json!({}),
+            utc,
+        )
+        .is_none()
+    );
     let fulfilled = notify::render(
         &sn_domain::bot_content::Content::default(),
         notify::templates::ORDER_FULFILLED,

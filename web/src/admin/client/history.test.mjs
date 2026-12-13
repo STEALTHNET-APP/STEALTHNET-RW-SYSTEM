@@ -33,3 +33,22 @@ test('без причины остаётся прежняя подпись', () 
   assert.equal(added('admin', { days: 7 }, 'admin@example.com').note, 'admin@example.com');
   assert.equal(added('admin', { days: 7, reason: 'компенсация' }, 'admin@example.com').note, 'Компенсация · admin@example.com');
 });
+
+const purse = (action, details) =>
+  historyLine(
+    { type: 'audit', at: '2026-12-13T15:53:00Z', action, actor_kind: 'admin', actor_id: 1, actor_email: 'owner@example.com', module: null, entity_kind: 'client', entity_id: 7, details },
+    0,
+    who,
+  );
+
+test('ручное начисление и списание реферального баланса видны с суммой и причиной', () => {
+  const flat = (text) => text.replaceAll(' ', ' ').replaceAll('−', '-');
+  const credit = purse('client.referral_credited', { amount: { minor: 30000, currency: 'RUB' }, reason: 'Бонус за обзор на канале', balance: { minor: 105000, currency: 'RUB' }, notified: true });
+  assert.equal(credit.what, 'Начислено на реферальный баланс');
+  assert.equal(credit.note, 'owner@example.com: «Бонус за обзор на канале»');
+  assert.equal(flat(credit.sum), '+300 ₽');
+  const debit = purse('client.referral_debited', { amount: { minor: 15050, currency: 'RUB' }, reason: 'Ошибочное начисление', balance: { minor: 89950, currency: 'RUB' } });
+  assert.equal(debit.what, 'Списано с реферального баланса');
+  assert.equal(flat(debit.sum), '-150,50 ₽');
+  assert.equal(purse('client.referral_credited', { amount: { minor: 500, currency: 'USD' } }).note, 'owner@example.com');
+});

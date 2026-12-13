@@ -433,7 +433,7 @@ function ClientDesktop() {
           ) : null}
           {writable && !blocked && sub && card.multi_subscriptions ? <RemnaAddButton more clientId={clientId} onAdded={onRemnaAdded} /> : null}
 
-          <ClientReferrals clientId={clientId} onChanged={refreshHistory} />
+          <ClientReferrals clientId={clientId} botNote={messageBlock} onChanged={refreshHistory} onBalance={() => void loadCard()} />
 
           <ModuleCards clientId={clientId} onChanged={refreshHistory} />
 
