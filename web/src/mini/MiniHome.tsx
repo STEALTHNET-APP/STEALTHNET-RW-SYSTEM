@@ -30,6 +30,7 @@ import {
 } from './config';
 import { EMPTY_TEXTS } from './labels';
 import { MiniSubSwitch, ThemeCirc, useMini } from './MiniApp';
+import { payAccepted } from './payWatch';
 import { actionLabel, Row, rowLabel, supportTarget, useExtras, useLinkTarget, useRows, useTargets, type Extras, type Target } from './sections';
 import { openExternal } from './telegram';
 import { MiniChannelBonus } from './MiniChannelBonus';
@@ -224,16 +225,18 @@ function Ring({ left, share, size }: { left: number; share: number; size: 'big' 
 }
 
 function Subscription({ block, extras }: { block: SubscriptionBlock; extras: Extras }) {
-  const { me, site, view, lang } = useMini();
+  const { me, site, view, lang, payments } = useMini();
   const { blocked, expired } = useStatus();
   const connect = useConnect();
   const limited = view?.status === 'limited';
+  const paid = !blocked && payments.some(payAccepted);
   const left = view?.progress?.days_left ?? 0;
   const total = view?.progress?.days_total ?? 0;
   const share = !view || expired || !total ? 0 : Math.min(1, left / total);
   const expire = view?.subscription.mirror.expire_at ?? null;
   const name = view?.tariff?.name ?? (view?.subscription.kind === 'trial' ? t('Пробный период') : t('Подписка'));
-  const preparing = !blocked && (pendingTrial(view) || (!view && extras.preparing));
+  const unissued = !view || view.status === 'no_subscription';
+  const preparing = !blocked && (pendingTrial(view) || (unissued && paid) || (!view && extras.preparing));
   const meter = view && !expired && !blocked && !preparing ? trafficMeter(view) : null;
   const tight = !!meter && (meter.exhausted || meter.share >= 0.9);
   const reset = view?.tariff?.traffic.reset ?? 'no_reset';
@@ -251,7 +254,9 @@ function Subscription({ block, extras }: { block: SubscriptionBlock; extras: Ext
     }
   };
 
-  const line2 = preparing
+  const line2 = paid
+    ? { text: t('Оплата принята. Подписка обновится в ближайшее время, второй раз платить не нужно.'), tone: 'ink2' }
+    : preparing
     ? { text: t('Пробный период оформляется, обычно это занимает меньше минуты.'), tone: 'muted' }
     : !view
       ? { text: pick(block.empty?.line, lang, t(EMPTY_TEXTS.line)), tone: 'muted' }
@@ -344,7 +349,7 @@ function Subscription({ block, extras }: { block: SubscriptionBlock; extras: Ext
 
       {view && !blocked ? <RenewalRow /> : null}
 
-      {preparing ? (
+      {preparing || (paid && expired) ? (
         <button type="button" className="mn-main press" data-part="subscription" onClick={() => void refresh()} disabled={refreshing}>
           <Icon name="refresh" size={20} />
           {refreshing ? t('Обновляем…') : t('Обновить')}
@@ -352,7 +357,7 @@ function Subscription({ block, extras }: { block: SubscriptionBlock; extras: Ext
       ) : (
         <Act button={main} className="mn-main press" size={20} part="subscription" />
       )}
-      {!view && extras.trial ? (
+      {!view && !preparing && extras.trial ? (
         <Link to="/app/trial" className="mn-pairbtn mn-trialbtn press" data-part="subscription">
           <Icon name="gift" size={18} />
           {t('Попробовать бесплатно')}

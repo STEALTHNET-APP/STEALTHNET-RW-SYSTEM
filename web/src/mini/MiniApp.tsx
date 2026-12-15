@@ -37,6 +37,8 @@ import { MiniRoulette } from './MiniRoulette';
 import { MiniWithdraw } from './MiniWithdraw';
 import { MiniNewTicket, MiniSupport, MiniTicket } from './MiniSupport';
 import { supportTarget, tabLabel, unreadText, type Extras } from './sections';
+import type { PayWatch } from './payWatch';
+import { usePayWatch } from './usePayWatch';
 import './mini.css';
 import './support.css';
 
@@ -59,6 +61,8 @@ export type MiniCtx = {
   setView: (view: SubscriptionView) => void;
   setDevices: (devices: Device[]) => void;
   reload: () => Promise<void>;
+  payments: PayWatch[];
+  followPayment: (id: string, paid: boolean) => void;
   theme: Theme;
   flipTheme: (() => void) | null;
   lang: Lang;
@@ -161,15 +165,18 @@ export function MiniApp() {
     setTick((n) => n + 1);
   }, []);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (whole = false) => {
     const me = await api<ClientMe>('/api/client/me');
     const list = liveSubs(await api<SubscriptionView[]>('/api/client/subscriptions'));
     const chosen = pickSub(list, takeBetterStart(MINI_SUB_KEY, list) ?? readRemembered(MINI_SUB_KEY));
+    if (whole && chosen) {
+      await fetchDetail(chosen);
+    }
     setState({ kind: 'in', me });
     setUnread(me.support_unread ?? 0);
     setSubs(list);
     setChosenId(chosen?.subscription.id ?? null);
-    if (chosen) {
+    if (!whole && chosen) {
       await fetchDetail(chosen);
     }
   }, [fetchDetail, setUnread]);
@@ -291,6 +298,23 @@ export function MiniApp() {
     }
   }, [loadData]);
 
+  const settle = useCallback(
+    async (subscriptionId: number | null) => {
+      if (subscriptionId !== null) {
+        rememberSub(MINI_SUB_KEY, subscriptionId);
+      }
+      await loadData(true);
+    },
+    [loadData],
+  );
+  const [payments, followPayment] = usePayWatch(settle);
+  const late = payments.filter((watch) => watch.stage === 'late').length;
+  useEffect(() => {
+    if (late) {
+      void reload();
+    }
+  }, [late, reload]);
+
   useEffect(() => {
     if (!passed) {
       return;
@@ -322,9 +346,9 @@ export function MiniApp() {
   const ctx = useMemo<MiniCtx | null>(
     () =>
       state.kind === 'in'
-        ? { me: state.me, site, subs, view, devices, ready, choose, setView, setDevices, reload, theme, flipTheme: fixed ? null : flipTheme, lang, nextLang, switchLang, config, name, username, unread, setUnread, demo: null }
+        ? { me: state.me, site, subs, view, devices, ready, choose, setView, setDevices, reload, payments, followPayment, theme, flipTheme: fixed ? null : flipTheme, lang, nextLang, switchLang, config, name, username, unread, setUnread, demo: null }
         : null,
-    [state, site, subs, view, devices, ready, choose, setView, setDevices, reload, theme, flipTheme, fixed, lang, nextLang, switchLang, config, name, username, unread, setUnread],
+    [state, site, subs, view, devices, ready, choose, setView, setDevices, reload, payments, followPayment, theme, flipTheme, fixed, lang, nextLang, switchLang, config, name, username, unread, setUnread],
   );
 
   if (!shown) {

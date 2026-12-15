@@ -290,7 +290,7 @@ async fn две_одновременные_покупки_не_дают_втор
     );
     let mut orders = Vec::new();
     for result in [first.unwrap(), second.unwrap()] {
-        let super::CheckoutResult::Completed { order_id } = result else {
+        let super::CheckoutResult::Completed { order_id, .. } = result else {
             panic!("оплата с баланса проходит сразу");
         };
         orders.push(order_by_public_id(&kit.services, order_id).await);

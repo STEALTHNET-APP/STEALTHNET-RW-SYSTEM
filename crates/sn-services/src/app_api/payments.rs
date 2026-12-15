@@ -449,7 +449,7 @@ impl AppApi<'_> {
                 payment_id,
                 pay_url,
             } => (order_id, Some(payment_id), Some(pay_url)),
-            CheckoutResult::Completed { order_id } => (order_id, None, None),
+            CheckoutResult::Completed { order_id, .. } => (order_id, None, None),
         };
         let mut conn = self.services.store().conn().await?;
         let (order, payment) = find(&mut conn, payment_id.unwrap_or(order_id))

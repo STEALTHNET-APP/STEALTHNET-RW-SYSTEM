@@ -16,6 +16,7 @@ export const MINI: Record<string, string> = {
   'Счёт в чат не отправился, открываем другой кошелёк': 'Couldn\'t send the invoice to the chat, opening another wallet',
   'Оплата открылась в новом окне. Когда она пройдёт, подписка обновится сама.': 'Payment opened in a new window. Once it goes through, your subscription will update on its own.',
   'Оплачено. Обновляем подписку…': 'Paid. Updating your subscription…',
+  'Оплата принята. Подписка обновится в ближайшее время, второй раз платить не нужно.': 'Payment accepted. Your subscription will update soon, and you don\'t need to pay again.',
   'Тарифов пока нет.': 'No plans yet.',
   'Будет переход на тариф «{name}»': 'You\'ll switch to the “{name}” plan',
   'Тариф сменится на «{name}»': 'The plan will change to “{name}”',

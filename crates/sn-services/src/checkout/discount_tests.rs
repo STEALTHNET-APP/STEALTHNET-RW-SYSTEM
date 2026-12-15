@@ -293,7 +293,7 @@ async fn докупка_устройств_без_продления_со_ски
         )
         .await
         .unwrap();
-    let CheckoutResult::Completed { order_id } = result else {
+    let CheckoutResult::Completed { order_id, .. } = result else {
         panic!("оплата с баланса проходит сразу: {result:?}");
     };
     let order = order_by_public_id(&kit.services, order_id).await;

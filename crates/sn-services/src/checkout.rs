@@ -153,6 +153,7 @@ pub enum CheckoutResult {
     },
     Completed {
         order_id: Uuid,
+        payment_id: Uuid,
     },
 }
 
@@ -2041,6 +2042,7 @@ impl<'a> Checkout<'a> {
             cancel_at_providers(self.services, &paid.replaced).await;
             return Ok(CheckoutResult::Completed {
                 order_id: paid.order.public_id,
+                payment_id: paid.payment.public_id,
             });
         }
         match sale.kind {
@@ -2061,6 +2063,7 @@ impl<'a> Checkout<'a> {
                 cancel_at_providers(self.services, &paid.replaced).await;
                 Ok(CheckoutResult::Completed {
                     order_id: paid.order.public_id,
+                    payment_id: paid.payment.public_id,
                 })
             }
             ProviderKind::External | ProviderKind::Stars => {

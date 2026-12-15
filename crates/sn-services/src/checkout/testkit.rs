@@ -461,7 +461,7 @@ pub(crate) async fn buy_with_balance(
         )
         .await
         .unwrap();
-    let CheckoutResult::Completed { order_id } = result else {
+    let CheckoutResult::Completed { order_id, .. } = result else {
         panic!("оплата с баланса должна проходить сразу: {result:?}");
     };
     order_by_public_id(services, order_id).await

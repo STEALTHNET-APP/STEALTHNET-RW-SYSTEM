@@ -7,6 +7,7 @@ import { gbText, ladderText, linesOf, resetPlan, stars, transitionText, type Cat
 import { checkPromo, handedCode, mineTitle, promoFailText, useMinePromo } from '../cabinet/promo';
 import { fullCategory, fullNote, NEWEST, newTargetNote, payTargets, remember, resolveTarget, subName, subState, targetView, type PayTarget } from '../cabinet/subs';
 import { BackHead, MINI_SUB_KEY, useMini } from './MiniApp';
+import { stageOf } from './payWatch';
 import { openExternal, webApp } from './telegram';
 import { methodKey } from '../lib/methods';
 import { promoCut, promoOf, promoQuoteNote, promoTitle } from '../lib/promo';
@@ -50,7 +51,7 @@ function methodNote(m: CheckoutMethod, balance: Money, starsTotal: number | null
 }
 
 export function MiniPlans() {
-  const { me, subs, view: shown, choose, reload } = useMini();
+  const { me, subs, view: shown, choose, payments, followPayment } = useMini();
   const receipt = useReceiptEmail(me);
   const location = useLocation();
   const navigate = useNavigate();
@@ -84,6 +85,9 @@ export function MiniPlans() {
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [otherWallet, setOtherWallet] = useState<string | null>(null);
+  const [bills, setBills] = useState<string[]>([]);
+  const stage = stageOf(payments, bills);
+  const paid = stage === 'paid' || stage === 'late' || stage === 'ready';
   const seq = useRef(0);
   const armed = useRef(0);
   const reopened = useRef(paying);
@@ -147,6 +151,17 @@ export function MiniPlans() {
     }
     window.scrollTo(0, 0);
   }, [paying]);
+
+  const toHome = () => {
+    window.scrollTo(0, 0);
+    navigate('/app', { replace: true });
+  };
+
+  useEffect(() => {
+    if (stage === 'ready') {
+      toHome();
+    }
+  }, [stage]);
 
   const offer: TariffOffer | null = chosenOffer;
   const included = offer?.tariff.devices.included ?? 0;
@@ -271,6 +286,8 @@ export function MiniPlans() {
   const summary = [named && offer ? offer.tariff.name : null, periodOffer ? termName(periodOffer.months, periodOffer.days) : null, count(devices, 'устройство', 'устройства', 'устройств'), totalText || null]
     .filter((part): part is string => !!part)
     .join(' · ');
+  const problem = paid ? null : stage === 'failed' ? t('Оплата не прошла. Попробуйте ещё раз или выберите другой способ.') : error;
+  const status = stage === 'late' ? t('Оплата принята. Подписка обновится в ближайшее время, второй раз платить не нужно.') : paid ? t('Оплачено. Обновляем подписку…') : stage === 'failed' ? null : note;
   const title = paying ? t('Оплата') : empty ? t('Тарифы') : !catalog || anyDevices ? t('Срок и устройства') : t('Срок подписки');
 
   const applyPromo = async () => {
@@ -297,7 +314,7 @@ export function MiniPlans() {
   };
 
   const pay = async () => {
-    if (!offer || !periodOffer || !chosen || performance.now() < armed.current) {
+    if (!offer || !periodOffer || !chosen || paid || performance.now() < armed.current) {
       return;
     }
     const email = receipt.take(chosen);
@@ -306,12 +323,13 @@ export function MiniPlans() {
     }
     setBusy(true);
     setError(null);
+    setNote(null);
     setOtherWallet(null);
     if (another) {
       remember(MINI_SUB_KEY, NEWEST);
     }
     try {
-      const res = await api<{ type: 'redirect'; payment_id: string; pay_url: string } | { type: 'completed'; order_id: string }>('/api/client/checkout', {
+      const res = await api<{ type: 'redirect'; payment_id: string; pay_url: string } | { type: 'completed'; payment_id: string }>('/api/client/checkout', {
         method: 'POST',
         body: {
           email: email ?? undefined,
@@ -320,6 +338,8 @@ export function MiniPlans() {
           method: chosen.method ?? undefined,
         },
       });
+      setBills((ids) => [...ids, res.payment_id]);
+      followPayment(res.payment_id, res.type === 'completed');
       if (res.type === 'redirect') {
         if (inTelegramWallet) {
           try {
@@ -334,10 +354,7 @@ export function MiniPlans() {
         }
         openExternal(res.pay_url);
         setNote(t('Оплата открылась в новом окне. Когда она пройдёт, подписка обновится сама.'));
-        return;
       }
-      setNote(t('Оплачено. Обновляем подписку…'));
-      window.setTimeout(() => void reload(), 2000);
     } catch (err) {
       if (!receipt.refused(err)) {
         setError(failText(err, t('Оплата не началась')));
@@ -464,11 +481,11 @@ export function MiniPlans() {
           </div>
         ) : null}
         {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} mini /> : null}
-        {error && catalog ? <p className="mn-error">{error}</p> : null}
-        {note ? (
+        {problem && catalog ? <p className="mn-error">{problem}</p> : null}
+        {status ? (
           <p role="status" className="mn-note">
-            {note}
-            {otherWallet ? (
+            {status}
+            {otherWallet && !paid ? (
               <>
                 {' '}
                 <button type="button" className="mn-link press" onClick={() => openExternal(otherWallet)}>
@@ -478,9 +495,15 @@ export function MiniPlans() {
             ) : null}
           </p>
         ) : null}
-        <button type="button" className="mn-main mn-paybtn press" onClick={() => void pay()} disabled={busy || !chosen || !q}>
-          {busy ? t('Открываем оплату…') : payLabel(transition, totalText, inTelegramWallet)}
-        </button>
+        {stage === 'late' ? (
+          <button type="button" className="mn-main mn-paybtn press" onClick={toHome}>
+            {t('На главную')}
+          </button>
+        ) : (
+          <button type="button" className="mn-main mn-paybtn press" onClick={() => void pay()} disabled={busy || paid || !chosen || !q}>
+            {paid ? t('Оплачено') : busy ? t('Открываем оплату…') : payLabel(transition, totalText, inTelegramWallet)}
+          </button>
+        )}
       </main>
     );
   }

@@ -376,7 +376,17 @@ async fn покупка_с_баланса_выдаётся_воркером() {
         )
         .await
         .unwrap();
-    assert!(matches!(result, CheckoutResult::Completed { .. }));
+    let CheckoutResult::Completed { payment_id, .. } = result else {
+        panic!("оплата с баланса должна проходить сразу: {result:?}");
+    };
+    let paid = services
+        .clients()
+        .payment_status(client_id, payment_id)
+        .await
+        .unwrap();
+    assert_eq!(paid.status, PaymentStatus::Paid);
+    assert_eq!(paid.order_status, OrderStatus::Paid);
+    assert_eq!(paid.subscription_id, None);
     let worker = Worker::new(services.clone(), WorkerConfig::default());
     worker.tick().await.unwrap();
     assert_eq!(setup.remna.users().len(), 1);
@@ -385,6 +395,13 @@ async fn покупка_с_баланса_выдаётся_воркером() {
     assert_eq!(subscriptions.len(), 1);
     assert!(subscriptions[0].remna.is_some());
     drop(conn);
+    let ready = services
+        .clients()
+        .payment_status(client_id, payment_id)
+        .await
+        .unwrap();
+    assert_eq!(ready.order_status, OrderStatus::Fulfilled);
+    assert_eq!(ready.subscription_id, Some(subscriptions[0].id));
     let counts = job_counts(services).await;
     assert!(counts.contains(&("done".to_string(), 1)), "{counts:?}");
     setup.db.cleanup().await;
@@ -764,7 +781,7 @@ async fn оплаченный_заказ_после_исчерпания_поп�
         )
         .await
         .unwrap();
-    let CheckoutResult::Completed { order_id } = result else {
+    let CheckoutResult::Completed { order_id, .. } = result else {
         panic!("оплата с баланса должна проходить сразу: {result:?}");
     };
     {
@@ -1333,7 +1350,7 @@ async fn buy(services: &Services, client_id: ClientId, tariff: &Tariff) -> Order
         )
         .await
         .unwrap();
-    let CheckoutResult::Completed { order_id } = result else {
+    let CheckoutResult::Completed { order_id, .. } = result else {
         panic!("оплата с баланса должна проходить сразу: {result:?}");
     };
     let mut conn = services.store().conn().await.unwrap();

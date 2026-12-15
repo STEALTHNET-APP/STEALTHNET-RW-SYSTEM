@@ -262,7 +262,7 @@ async fn бесплатный_заказ_сразу_оплачен() {
         )
         .await
         .unwrap();
-    let CheckoutResult::Completed { order_id } = result else {
+    let CheckoutResult::Completed { order_id, .. } = result else {
         panic!("бесплатный заказ не должен вести на оплату");
     };
     let order = order_by_public_id(&kit.services, order_id).await;
@@ -722,7 +722,7 @@ async fn товар_модуля_продаётся_и_выдаётся_моду
         )
         .await
         .unwrap();
-    let CheckoutResult::Completed { order_id } = result else {
+    let CheckoutResult::Completed { order_id, .. } = result else {
         panic!("оплата с баланса проходит сразу");
     };
     let order = order_by_public_id(&kit.services, order_id).await;

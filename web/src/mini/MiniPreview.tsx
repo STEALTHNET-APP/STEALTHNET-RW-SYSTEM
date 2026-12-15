@@ -219,6 +219,8 @@ export function MiniPreview() {
       setView: nothing,
       setDevices: nothing,
       reload: async () => undefined,
+      payments: [],
+      followPayment: nothing,
       theme: draft.theme,
       flipTheme: site.appearance.client_theme === 'client' ? nothing : null,
       lang: draft.lang,

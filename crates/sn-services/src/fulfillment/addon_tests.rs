@@ -118,7 +118,7 @@ async fn buy_item(kit: &Kit, client_id: ClientId, item: ItemRequest) -> Order {
         )
         .await
         .unwrap();
-    let CheckoutResult::Completed { order_id } = result else {
+    let CheckoutResult::Completed { order_id, .. } = result else {
         panic!("оплата с баланса должна проходить сразу: {result:?}");
     };
     let order = order_by_public_id(&kit.services, order_id).await;

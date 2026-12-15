@@ -23,7 +23,7 @@ fn sale(provider: &str, cart: CartRequest, channel: Channel) -> CheckoutRequest 
 }
 
 async fn placed(services: &Services, result: CheckoutResult) -> Order {
-    let (CheckoutResult::Redirect { order_id, .. } | CheckoutResult::Completed { order_id }) =
+    let (CheckoutResult::Redirect { order_id, .. } | CheckoutResult::Completed { order_id, .. }) =
         result;
     order_by_public_id(services, order_id).await
 }
