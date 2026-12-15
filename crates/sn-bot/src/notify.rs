@@ -4,8 +4,8 @@ use crate::telegram::{Button, Keyboard, TelegramApi, TelegramError};
 use crate::text::{self, escape};
 use async_trait::async_trait;
 use chrono::{DateTime, FixedOffset, Utc};
-use sn_domain::bot_content::Content;
 use sn_domain::bot_content::Value::{self, Html, Text};
+use sn_domain::bot_content::{Content, fill_html};
 use sn_domain::client::{IdentityKind, Locale};
 use sn_domain::ids::ClientId;
 use sn_domain::jobs::{JobPayload, retry_delay};
@@ -159,6 +159,18 @@ fn raw_bytes(params: &serde_json::Value, bytes: &str, shown: &str) -> Option<Str
 
 fn bytes_param(params: &serde_json::Value, bytes: &str, shown: &str) -> Option<String> {
     raw_bytes(params, bytes, shown).map(|v| escape(&v))
+}
+
+fn own_or_common(
+    content: &Content,
+    params: &serde_json::Value,
+    key: &str,
+    vars: &[(&str, Value<'_>)],
+) -> String {
+    match raw_text(params) {
+        Some(own) => fill_html(&own, vars),
+        None => content.text(key, vars),
+    }
 }
 
 fn limits_period(params: &serde_json::Value) -> Option<(String, String)> {
@@ -561,7 +573,9 @@ pub fn render(
         limits::TEMPLATE_WARNING => {
             let (when, per) = limits_period(params)?;
             (
-                t(
+                own_or_common(
+                    content,
+                    params,
                     "notify.traffic_warning",
                     &[
                         ("when", Text(&when)),
@@ -576,7 +590,9 @@ pub fn render(
         limits::TEMPLATE_RESTRICTED => {
             let (when, per) = limits_period(params)?;
             (
-                t(
+                own_or_common(
+                    content,
+                    params,
                     "notify.traffic_restricted",
                     &[
                         ("when", Text(&when)),
@@ -1195,6 +1211,15 @@ pub fn letter_of(
     })
 }
 
+fn addressed(values: Values, email: &str) -> Values {
+    [recipient::ID, recipient::USER]
+        .into_iter()
+        .fold(values, |values, name| {
+            let known = recipient::value(name).filter(|value| !value.trim().is_empty());
+            values.with(name, known.unwrap_or_else(|| email.to_string()))
+        })
+}
+
 async fn mail_notice(
     services: &Services,
     email: &str,
@@ -1212,7 +1237,15 @@ async fn mail_notice(
     if !letters.allows(id.spec().group) {
         return JobResult::Done;
     }
-    let letter = match services.letters().letter(id, email, values).await {
+    let own = match template {
+        limits::TEMPLATE_WARNING | limits::TEMPLATE_RESTRICTED => raw_text(params),
+        _ => None,
+    };
+    let values = match own {
+        Some(_) => addressed(values, email),
+        None => values,
+    };
+    let letter = match services.letters().letter_with(id, email, values, own).await {
         Ok(Some(letter)) => letter,
         Ok(None) => {
             return JobResult::Fail(format!(

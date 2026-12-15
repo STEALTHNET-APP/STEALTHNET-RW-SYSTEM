@@ -408,11 +408,15 @@ impl<'a> LettersOps<'a> {
         id: LetterId,
         locale: Locale,
         values: &Values,
+        text: Option<String>,
     ) -> ServiceResult<Option<Composed>> {
-        let saved = {
+        let mut saved = {
             let mut conn = self.services.store().conn().await?;
             read_saved(&mut conn, id, locale).await?
         };
+        if text.is_some() {
+            saved.text = text;
+        }
         let look = Look::of(&self.services.settings());
         Ok(compose(id.spec(), locale, &saved, values, &look))
     }
@@ -421,12 +425,22 @@ impl<'a> LettersOps<'a> {
         &self,
         id: LetterId,
         to: &str,
+        values: Values,
+    ) -> ServiceResult<Option<RichLetter>> {
+        self.letter_with(id, to, values, None).await
+    }
+
+    pub async fn letter_with(
+        &self,
+        id: LetterId,
+        to: &str,
         mut values: Values,
+        text: Option<String>,
     ) -> ServiceResult<Option<RichLetter>> {
         values.set("brand", self.services.settings().brand_name.clone());
         values.set("email", to);
         Ok(self
-            .render(id, lang::current(), &values)
+            .render(id, lang::current(), &values, text)
             .await?
             .map(|composed| RichLetter {
                 to: to.to_string(),

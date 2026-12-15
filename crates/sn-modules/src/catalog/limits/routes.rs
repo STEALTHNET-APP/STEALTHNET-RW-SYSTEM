@@ -1,5 +1,6 @@
-use super::store::{self, Counts, Exceed, ExceedFilter, ExceedItem};
-use super::{Rule, RuleInput, lift_by_admin, validate};
+use super::store::{self, Counts, Exceed, ExceedFilter, ExceedItem, TariffChoice, TariffName};
+use super::{MESSAGE_MAX, Restriction, Rule, RuleInput, TariffNames, lift_by_admin, save};
+use crate::catalog::broadcast::english_on;
 use crate::catalog::web::{Admin, WebError};
 use crate::context::ModuleContext;
 use crate::error::ModuleError;
@@ -8,12 +9,17 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use sn_domain::access::Permission;
+use sn_domain::bot_content::{Content, ContentConfig, Var, entry};
+use sn_domain::client::Locale;
 use sn_domain::ids::ClientId;
 use sn_domain::paging::{Page, PageRequest};
+use sn_domain::settings::keys;
+use sn_store::Db;
 
 pub fn admin(ctx: ModuleContext) -> Router {
     Router::new()
         .route("/summary", get(summary))
+        .route("/options", get(options))
         .route("/rules", get(rules).post(create))
         .route("/rules/{id}", put(update).delete(remove))
         .route("/exceeds", get(exceeds))
@@ -44,19 +50,89 @@ async fn summary(
 }
 
 #[derive(Serialize)]
+struct CommonText {
+    title: &'static str,
+    ru: String,
+    en: String,
+    vars: Vec<&'static Var>,
+}
+
+fn common(russian: &Content, english: &Content, restriction: Restriction) -> CommonText {
+    let key = restriction.text_key();
+    let found = entry(key);
+    CommonText {
+        title: found.map(|e| e.label).unwrap_or_default(),
+        ru: russian.template(key).to_string(),
+        en: english.template(key).to_string(),
+        vars: found.into_iter().flat_map(|e| e.all_vars()).collect(),
+    }
+}
+
+#[derive(Serialize)]
+struct CommonTexts {
+    warning: CommonText,
+    restricted: CommonText,
+}
+
+#[derive(Serialize)]
+struct Options {
+    tariffs: Vec<TariffChoice>,
+    texts: CommonTexts,
+    english: bool,
+    message_max: usize,
+}
+
+async fn options(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+) -> Result<Json<Options>, WebError> {
+    admin.require_client_module()?;
+    let mut conn = ctx.store.conn().await?;
+    let config: ContentConfig = conn
+        .settings()
+        .get(keys::BOT_CONTENT)
+        .await?
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default();
+    let russian = Content::new(config);
+    let english = russian.clone().in_locale(Locale::En);
+    Ok(Json(Options {
+        tariffs: store::tariff_choices(&mut conn).await?,
+        texts: CommonTexts {
+            warning: common(&russian, &english, Restriction::None),
+            restricted: common(&russian, &english, Restriction::Disable),
+        },
+        english: english_on(&mut conn).await?,
+        message_max: MESSAGE_MAX,
+    }))
+}
+
+#[derive(Serialize)]
 struct RuleView {
     #[serde(flatten)]
     rule: Rule,
+    tariffs: Vec<TariffName>,
     group: String,
     description: String,
 }
 
-fn view(rule: Rule) -> RuleView {
+fn view(rule: Rule, names: &TariffNames) -> RuleView {
     RuleView {
-        group: rule.group(),
-        description: rule.describe(),
+        tariffs: rule
+            .tariff_ids
+            .iter()
+            .filter_map(|id| names.get(id).cloned())
+            .collect(),
+        group: rule.group(names),
+        description: rule.describe(names),
         rule,
     }
+}
+
+async fn view_one(ctx: &ModuleContext, rule: Rule) -> Result<RuleView, WebError> {
+    let mut conn = ctx.store.conn().await?;
+    let names = store::tariff_names(&mut conn, &rule.tariff_ids).await?;
+    Ok(view(rule, &names))
 }
 
 async fn rules(
@@ -65,13 +141,9 @@ async fn rules(
 ) -> Result<Json<Vec<RuleView>>, WebError> {
     admin.require_client_module()?;
     let mut conn = ctx.store.conn().await?;
-    Ok(Json(
-        store::rules(&mut conn, false)
-            .await?
-            .into_iter()
-            .map(view)
-            .collect(),
-    ))
+    let rules = store::rules(&mut conn, false).await?;
+    let names = store::rule_names(&mut conn, &rules).await?;
+    Ok(Json(rules.into_iter().map(|r| view(r, &names)).collect()))
 }
 
 async fn create(
@@ -80,12 +152,8 @@ async fn create(
     Json(body): Json<RuleInput>,
 ) -> Result<Json<RuleView>, WebError> {
     admin.require_client_module()?;
-    let rule = validate(&body, ctx.core.now())?;
-    let mut conn = ctx.store.conn().await?;
-    let saved = store::save_rule(&mut conn, None, &rule, Some(admin.0.admin_id))
-        .await?
-        .ok_or(ModuleError::NotFound("правило"))?;
-    Ok(Json(view(saved)))
+    let saved = save(&ctx, None, &body, Some(admin.0.admin_id)).await?;
+    Ok(Json(view_one(&ctx, saved).await?))
 }
 
 async fn update(
@@ -95,12 +163,8 @@ async fn update(
     Json(body): Json<RuleInput>,
 ) -> Result<Json<RuleView>, WebError> {
     admin.require_client_module()?;
-    let rule = validate(&body, ctx.core.now())?;
-    let mut conn = ctx.store.conn().await?;
-    let saved = store::save_rule(&mut conn, Some(id), &rule, Some(admin.0.admin_id))
-        .await?
-        .ok_or(ModuleError::NotFound("правило"))?;
-    Ok(Json(view(saved)))
+    let saved = save(&ctx, Some(id), &body, Some(admin.0.admin_id)).await?;
+    Ok(Json(view_one(&ctx, saved).await?))
 }
 
 async fn remove(

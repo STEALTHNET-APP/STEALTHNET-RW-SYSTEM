@@ -14,6 +14,7 @@ fn sub(trial: bool, unlimited: bool, devices: Option<u32>) -> SubFacts {
     SubFacts {
         subscription_id: SubscriptionId(1),
         client_id: ClientId(2),
+        tariff_id: None,
         trial,
         unlimited,
         devices,
@@ -25,6 +26,7 @@ fn input() -> RuleInput {
         enabled: true,
         audience: Audience::All,
         traffic: TrafficScope::Any,
+        tariff_ids: Vec::new(),
         devices_min: None,
         period: Period::Day,
         limit_gb: 50.0,
@@ -33,7 +35,19 @@ fn input() -> RuleInput {
         alert: false,
         restriction: Restriction::None,
         squad: None,
+        message: None,
+        message_en: None,
         note: None,
+    }
+}
+
+fn name(id: i64, name: &str, category: &str, deleted: bool, twin: bool) -> store::TariffName {
+    store::TariffName {
+        id: TariffId(id),
+        name: name.into(),
+        category: category.into(),
+        deleted,
+        twin,
     }
 }
 
@@ -96,11 +110,139 @@ fn правило_выбирает_подписки_по_свойствам_та
     assert_eq!(rule.threshold(&sub(false, true, Some(5))), 250 * GIB);
     assert_eq!(rule.threshold(&sub(false, true, None)), 50 * GIB);
     assert_eq!(
-        rule.describe(),
+        rule.describe(&TariffNames::new()),
         "Платные без лимита трафика, от 3 устройств · 50\u{a0}ГБ на устройство в сутки"
     );
     rule.enabled = false;
     assert!(!rule.matches(&sub(false, true, Some(5))));
+}
+
+#[test]
+fn правило_для_выбранных_тарифов_берёт_только_их_подписки() {
+    let mut rule = validate(
+        &RuleInput {
+            audience: Audience::Trial,
+            traffic: TrafficScope::Unlimited,
+            tariff_ids: vec![TariffId(7), TariffId(9), TariffId(7)],
+            ..input()
+        },
+        utc(18, 0, 0),
+    )
+    .unwrap();
+    assert_eq!(rule.tariff_ids, [TariffId(7), TariffId(9)]);
+    assert_eq!(
+        (rule.audience, rule.traffic),
+        (Audience::All, TrafficScope::Any)
+    );
+    let on = |tariff: Option<i64>, devices: Option<u32>| SubFacts {
+        tariff_id: tariff.map(TariffId),
+        ..sub(false, false, devices)
+    };
+    assert!(rule.matches(&on(Some(7), None)));
+    assert!(rule.matches(&on(Some(9), None)));
+    assert!(!rule.matches(&on(Some(8), None)));
+    assert!(!rule.matches(&on(None, None)));
+    assert!(!rule.matches(&sub(true, true, None)));
+    rule.devices_min = Some(3);
+    assert!(!rule.matches(&on(Some(7), Some(2))));
+    assert!(rule.matches(&on(Some(7), Some(3))));
+}
+
+#[test]
+fn правило_называет_выбранные_тарифы() {
+    let names: TariffNames = [
+        name(1, "Стандарт", "Обычные", false, true),
+        name(2, "Семейный", "Обычные", false, false),
+        name(3, "Старый", "Архив", true, false),
+        name(4, "Стандарт", "Архив", true, true),
+        name(5, "Пятый", "Обычные", false, false),
+    ]
+    .into_iter()
+    .map(|name| (name.id, name))
+    .collect();
+    let group = |ids: &[i64], devices_min: Option<u32>| {
+        validate(
+            &RuleInput {
+                tariff_ids: ids.iter().copied().map(TariffId).collect(),
+                devices_min,
+                ..input()
+            },
+            utc(18, 0, 0),
+        )
+        .unwrap()
+        .group(&names)
+    };
+    assert_eq!(group(&[2], None), "Тариф «Семейный»");
+    assert_eq!(
+        group(&[2, 1], Some(5)),
+        "Тарифы «Семейный», «Стандарт» (Обычные), от 5 устройств"
+    );
+    assert_eq!(
+        group(&[3, 4], None),
+        "Тарифы «Старый» (удалён), «Стандарт» (Архив, удалён)"
+    );
+    assert_eq!(
+        group(&[2, 3, 5, 1, 4], None),
+        "Тарифы «Семейный», «Старый» (удалён), «Пятый» и ещё 2"
+    );
+    assert_eq!(group(&[77], None), "Тариф №77");
+}
+
+#[test]
+fn свой_текст_правила_проверяется_как_тексты_бота() {
+    let now = utc(18, 0, 0);
+    let with = |restriction, ru: Option<&str>, en: Option<&str>| {
+        validate(
+            &RuleInput {
+                restriction,
+                message: ru.map(str::to_string),
+                message_en: en.map(str::to_string),
+                ..input()
+            },
+            now,
+        )
+    };
+    let saved = with(
+        Restriction::None,
+        Some("  На вашем тарифе <b>{limit}</b> {per}, а прошло {used} & больше  "),
+        Some("{used} of {limit} {per}"),
+    )
+    .unwrap();
+    assert_eq!(
+        saved.message.as_deref(),
+        Some("На вашем тарифе <b>{limit}</b> {per}, а прошло {used} &amp; больше")
+    );
+    assert_eq!(saved.message_en.as_deref(), Some("{used} of {limit} {per}"));
+    let empty = with(Restriction::None, Some("  \n "), Some("")).unwrap();
+    assert_eq!((empty.message, empty.message_en), (None, None));
+    let reason = |restriction, ru: Option<&str>, en: Option<&str>| match with(restriction, ru, en) {
+        Err(ModuleError::Invalid(text)) => text,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        reason(Restriction::None, Some("Ограничили до {until}"), None),
+        "Сообщение клиенту: подстановки {until} здесь нет, можно: {when}, {used}, {limit}, {per}, {id}, {user}"
+    );
+    assert!(with(Restriction::Disable, Some("Ограничили до {until}"), None).is_ok());
+    assert!(with(Restriction::None, Some("Здравствуйте, {user}"), None).is_ok());
+    assert_eq!(
+        reason(Restriction::None, Some("<b>жирный"), None),
+        "Сообщение клиенту: тег <b> не закрыт"
+    );
+    assert_eq!(
+        reason(Restriction::None, Some("Текст"), Some("<i>text")),
+        "Сообщение клиенту на английском: тег <i> не закрыт"
+    );
+    assert_eq!(
+        reason(Restriction::None, None, Some("Only English")),
+        "Напишите сообщение клиенту на русском"
+    );
+    let long = "я".repeat(MESSAGE_MAX);
+    assert!(with(Restriction::None, Some(&long), None).is_ok());
+    assert_eq!(
+        reason(Restriction::None, Some(&format!("{long}я")), None),
+        "Сообщение клиенту: длиннее 3500 знаков"
+    );
 }
 
 #[test]
@@ -190,7 +332,7 @@ fn уведомление_клиенту_несёт_готовые_значен�
         lift_reason: None,
         lift_due_at: None,
     };
-    let warning = notice(&exceed, TEMPLATE_RESTRICTED, moscow());
+    let warning = notice(&exceed, TEMPLATE_RESTRICTED, None, moscow());
     assert_eq!(warning.template, TEMPLATE_RESTRICTED);
     assert_eq!(warning.params["used"], "63,2\u{a0}ГБ");
     assert_eq!(warning.params["limit"], "50\u{a0}ГБ");
@@ -198,6 +340,25 @@ fn уведомление_клиенту_несёт_готовые_значен�
     assert_eq!(warning.params["per"], "в сутки");
     assert_eq!(warning.params["until"], "19.11 в 00:00");
     assert_eq!(warning.params["also_mail"], true);
-    let lifted = notice(&exceed, TEMPLATE_LIFTED, moscow());
+    assert!(warning.params.get("text").is_none());
+    let lifted = notice(&exceed, TEMPLATE_LIFTED, None, moscow());
     assert_eq!(lifted.params["also_mail"], false);
+    let own = |restriction, text_en: Option<&str>| RuleMessage {
+        restriction,
+        text: "Свой текст".into(),
+        text_en: text_en.map(str::to_string),
+    };
+    let restricted = own(Restriction::Disable, Some("Own text"));
+    let told = |template, own: &RuleMessage| notice(&exceed, template, Some(own), moscow()).params;
+    let params = told(TEMPLATE_RESTRICTED, &restricted);
+    assert_eq!(params["text"], "Свой текст");
+    assert_eq!(params["text_en"], "Own text");
+    assert_eq!(params["until"], "19.11 в 00:00");
+    assert!(told(TEMPLATE_WARNING, &restricted).get("text").is_none());
+    assert!(told(TEMPLATE_LIFTED, &restricted).get("text").is_none());
+    let warn = own(Restriction::None, None);
+    let params = told(TEMPLATE_WARNING, &warn);
+    assert_eq!(params["text"], "Свой текст");
+    assert!(params.get("text_en").is_none());
+    assert!(told(TEMPLATE_RESTRICTED, &warn).get("text").is_none());
 }

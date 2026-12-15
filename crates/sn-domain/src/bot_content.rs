@@ -4559,6 +4559,10 @@ fn fill(template: &str, vars: &[(&str, Value<'_>)], html: bool) -> String {
     out
 }
 
+pub fn fill_html(template: &str, vars: &[(&str, Value<'_>)]) -> String {
+    fill(template, vars, true)
+}
+
 fn is_var_name(raw: &str) -> bool {
     !raw.is_empty()
         && raw.len() <= 32
@@ -5194,6 +5198,24 @@ fn check_vars(entry: &Entry, template: &str) -> Result<(), EntryProblem> {
     Ok(())
 }
 
+pub fn clean_own(key: &str, raw: &str, max: usize) -> Result<Option<String>, EntryProblem> {
+    let entry = entry(key)
+        .filter(|e| e.kind == EntryKind::Text)
+        .ok_or_else(|| problem(key, "такого текста нет"))?;
+    let raw = raw.replace("\r\n", "\n");
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    if raw.chars().count() > max {
+        return Err(problem(key, format!("длиннее {max} знаков")));
+    }
+    check_vars(entry, raw)?;
+    normalize_markup(raw)
+        .map(Some)
+        .map_err(|p| problem(key, p.message()))
+}
+
 pub fn clean_text(key: &str, raw: &str) -> Result<String, EntryProblem> {
     let entry = entry(key)
         .filter(|e| e.kind == EntryKind::Text)
@@ -5509,6 +5531,40 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn свой_текст_вместо_общего_проверяется_как_общий() {
+        let key = "notify.traffic_warning";
+        assert_eq!(clean_own(key, " \r\n ", 50).unwrap(), None);
+        assert_eq!(
+            clean_own(key, " Прошло {used}\r\n<b>из {limit}</b> & всё ", 50).unwrap(),
+            Some("Прошло {used}\n<b>из {limit}</b> &amp; всё".into())
+        );
+        assert!(clean_own(key, "Привет, {user}", 50).is_ok());
+        assert_eq!(
+            clean_own(key, "Пауза до {until}", 50).unwrap_err().message,
+            "подстановки {until} здесь нет, можно: {when}, {used}, {limit}, {per}, {id}, {user}"
+        );
+        assert_eq!(
+            clean_own(key, &"я".repeat(51), 50).unwrap_err().message,
+            "длиннее 50 знаков"
+        );
+        assert_eq!(
+            clean_own(key, "<b>жирный", 50).unwrap_err().message,
+            "тег <b> не закрыт"
+        );
+        assert!(clean_own("notify.btn.subscription", "Кнопка", 50).is_err());
+        assert_eq!(
+            fill_html(
+                "<b>{used}</b> из {limit}",
+                &[
+                    ("used", Value::Text("<3 ГБ")),
+                    ("limit", Value::Html("<i>2 ГБ</i>"))
+                ]
+            ),
+            "<b>&lt;3 ГБ</b> из <i>2 ГБ</i>"
+        );
     }
 
     #[test]

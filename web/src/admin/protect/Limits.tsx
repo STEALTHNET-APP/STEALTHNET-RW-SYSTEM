@@ -10,22 +10,19 @@ import { NoAccess } from '../promo/Promo';
 import { contactLine } from '../referral/model';
 import { useSession } from '../session';
 import { ClientsTabs } from './ClientsTabs';
+import { RuleForm } from './LimitRule';
 import {
   actionsText,
-  AUDIENCES,
-  emptyRule,
   exceedState,
   failText,
   isOff,
   LIMITS,
   limitsLead,
-  PERIODS,
-  RESTRICTIONS,
   ruleInput,
-  SCOPES,
   usageText,
   windowNote,
   type Exceed,
+  type LimitsOptions,
   type LimitsSummary,
   type Page,
   type Rule,
@@ -53,6 +50,8 @@ function useLimits() {
   const [historyNext, setHistoryNext] = useState<number | null>(null);
   const [more, setMore] = useState(false);
   const [squads, setSquads] = useState<Squad[] | null>(null);
+  const [options, setOptions] = useState<LimitsOptions | null>(null);
+  const [optionsError, setOptionsError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -93,6 +92,15 @@ function useLimits() {
     }
   }, [squads]);
 
+  const loadOptions = useCallback(async () => {
+    try {
+      setOptions(await api<LimitsOptions>(`${LIMITS}/options`));
+      setOptionsError(null);
+    } catch (err) {
+      setOptionsError(failText(err, 'Список тарифов и общий текст не загрузились'));
+    }
+  }, []);
+
   const moreHistory = async () => {
     if (historyNext === null) {
       return;
@@ -124,10 +132,10 @@ function useLimits() {
     await load();
   };
 
-  return { summary, off, error, rules, current, history, historyNext, more, moreHistory, save, remove, lift, squads, loadSquads };
+  return { summary, off, error, rules, current, history, historyNext, more, moreHistory, save, remove, lift, squads, loadSquads, options, optionsError, loadOptions };
 }
 
-type Data = ReturnType<typeof useLimits>;
+export type LimitsData = ReturnType<typeof useLimits>;
 
 export function Limits() {
   const { can } = useSession();
@@ -155,167 +163,6 @@ function Who({ id, person }: { id: number; person: Exceed['client'] }) {
   );
 }
 
-function Segs<T extends string>({ label, options, value, onChange, disabled }: { label: string; options: Array<[T, string]>; value: T; onChange: (v: T) => void; disabled: boolean }) {
-  return (
-    <div role="group" aria-label={label} className="segs pt-segs">
-      {options.map(([key, text]) => (
-        <button key={key} type="button" aria-pressed={value === key} onClick={() => onChange(key)} disabled={disabled}>
-          {text}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function RuleForm({ rule, data, onDone, phone }: { rule: Rule | null; data: Data; onDone: (text: string | null) => void; phone?: boolean }) {
-  const [form, setForm] = useState<RuleInput>(() => (rule ? ruleInput(rule) : emptyRule()));
-  const [gb, setGb] = useState(() => String(rule ? ruleInput(rule).limit_gb : emptyRule().limit_gb).replace('.', ','));
-  const [devices, setDevices] = useState(() => (rule?.devices_min ? String(rule.devices_min) : ''));
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const set = <K extends keyof RuleInput>(key: K, value: RuleInput[K]) => setForm((f) => ({ ...f, [key]: value }));
-  const { loadSquads } = data;
-
-  useEffect(() => {
-    if (form.restriction === 'squad') {
-      void loadSquads();
-    }
-  }, [form.restriction, loadSquads]);
-
-  const save = async () => {
-    const limit = Number(gb.trim().replace(',', '.'));
-    if (!Number.isFinite(limit) || limit <= 0) {
-      setError('Порог — число гигабайт больше нуля');
-      return;
-    }
-    const min = devices.trim() ? Number(devices.trim()) : null;
-    if (min !== null && (!Number.isInteger(min) || min < 1)) {
-      setError('Устройств — целое число от 1 или пусто');
-      return;
-    }
-    if (form.restriction === 'squad' && !form.squad) {
-      setError('Выберите сквад, куда переводить');
-      return;
-    }
-    if (!form.warn && !form.alert && form.restriction === 'none') {
-      setError('Выберите хотя бы одно действие');
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      await data.save(rule?.id ?? null, { ...form, limit_gb: limit, devices_min: min, note: form.note?.trim() || null });
-      onDone(rule ? 'Правило сохранено' : 'Правило добавлено, проверка начнётся в течение 10 минут');
-    } catch (err) {
-      setError(failText(err, 'Правило не сохранилось'));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <form
-      className={phone ? 'hp-card pt-form' : 'card pt-form'}
-      aria-labelledby="lm-form-h"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save();
-      }}
-    >
-      <h2 id="lm-form-h" className="section-title">
-        {rule ? 'Правило' : 'Новое правило'}
-      </h2>
-      <div className="pt-grid">
-        <div className="pf-field">
-          <span className="pf-label">Каким подпискам</span>
-          <Segs label="Каким подпискам" options={AUDIENCES} value={form.audience} onChange={(v) => set('audience', v)} disabled={busy} />
-        </div>
-        <div className="pf-field">
-          <span className="pf-label">Трафик по тарифу</span>
-          <Segs label="Трафик по тарифу" options={SCOPES} value={form.traffic} onChange={(v) => set('traffic', v)} disabled={busy} />
-        </div>
-        <label className="pf-field">
-          <span className="pf-label">Устройств в подписке, не меньше</span>
-          <input className="field num" inputMode="numeric" value={devices} onChange={(e) => setDevices(e.target.value)} placeholder="Любое число" maxLength={4} disabled={busy} />
-          <span className="cap">Например, отдельный порог для семейных тарифов</span>
-        </label>
-        <div className="pf-field">
-          <span className="pf-label">Окно</span>
-          <Segs label="Окно" options={PERIODS} value={form.period} onChange={(v) => set('period', v)} disabled={busy} />
-        </div>
-        <label className="pf-field">
-          <span className="pf-label">Порог, ГБ</span>
-          <input className="field num" inputMode="decimal" value={gb} onChange={(e) => setGb(e.target.value)} maxLength={9} disabled={busy} />
-        </label>
-        <label className="pf-check pt-check">
-          <input type="checkbox" checked={form.per_device} onChange={(e) => set('per_device', e.target.checked)} disabled={busy} />
-          <span>
-            На каждое устройство
-            <span className="cap">Порог умножается на число устройств в подписке</span>
-          </span>
-        </label>
-      </div>
-      <fieldset className="pt-modes">
-        <legend className="pf-label">Что сделать при превышении</legend>
-        <label className="pf-check">
-          <input type="checkbox" checked={form.warn} onChange={(e) => set('warn', e.target.checked)} disabled={busy} />
-          <span>
-            Предупредить клиента
-            <span className="cap">Сообщение в боте и письмо на почту, если она есть</span>
-          </span>
-        </label>
-        <label className="pf-check">
-          <input type="checkbox" checked={form.alert} onChange={(e) => set('alert', e.target.checked)} disabled={busy} />
-          <span>
-            Сообщить админам
-            <span className="cap">В группу уведомлений Telegram, тема «Трафик»</span>
-          </span>
-        </label>
-        {RESTRICTIONS.map(([key, title, hint]) => (
-          <label key={key} className="pt-mode">
-            <input type="radio" name="lm-restriction" checked={form.restriction === key} onChange={() => set('restriction', key)} disabled={busy} />
-            <span>
-              <span className="pt-mode-title">{title}</span>
-              <span className="cap">{hint}</span>
-            </span>
-          </label>
-        ))}
-        {form.restriction === 'squad' ? (
-          <label className="pf-field pt-squad">
-            <span className="pf-label">Сквад на время ограничения</span>
-            <select className="field" value={form.squad ?? ''} onChange={(e) => set('squad', e.target.value || null)} disabled={busy || data.squads === null}>
-              <option value="">{data.squads === null ? 'Загружаем сквады…' : 'Выберите сквад'}</option>
-              {(data.squads ?? []).map((s) => (
-                <option key={s.uuid} value={s.uuid}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-            {data.squads !== null && data.squads.length === 0 ? <span className="cap">Сквады не загрузились: нужно право «Тарифы» и подключённый Remnawave</span> : null}
-          </label>
-        ) : null}
-      </fieldset>
-      <label className="pf-field">
-        <span className="pf-label">Заметка</span>
-        <input className="field" value={form.note ?? ''} onChange={(e) => set('note', e.target.value)} maxLength={200} placeholder="Видят только администраторы" disabled={busy} />
-      </label>
-      {error ? (
-        <p className="err" role="alert">
-          {error}
-        </p>
-      ) : null}
-      <div className="pf-actions">
-        <button type="submit" className="btn-main btn" disabled={busy}>
-          {busy ? 'Сохраняем…' : 'Сохранить'}
-        </button>
-        <button type="button" className="btn-line hov" onClick={() => onDone(null)} disabled={busy}>
-          Отменить
-        </button>
-      </div>
-    </form>
-  );
-}
-
 function Off({ phone }: { phone?: boolean }) {
   const text = (
     <>
@@ -336,7 +183,7 @@ function Off({ phone }: { phone?: boolean }) {
 
 type Editing = { rule: Rule | null } | null;
 
-function LimitsDesk({ data }: { data: Data }) {
+function LimitsDesk({ data }: { data: LimitsData }) {
   const { can } = useSession();
   const [editing, setEditing] = useState<Editing>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -464,7 +311,6 @@ function LimitsDesk({ data }: { data: Data }) {
             <h2 id="lm-r-h" className="section-title">
               Правила
             </h2>
-            <span className="muted">Группы тарифов задаются свойствами подписки, а не названиями</span>
           </div>
           {note ? (
             <p className="pr-note" role="status">
@@ -616,7 +462,7 @@ function LimitsDesk({ data }: { data: Data }) {
   );
 }
 
-function LimitsPhone({ data }: { data: Data }) {
+function LimitsPhone({ data }: { data: LimitsData }) {
   const { can } = useSession();
   const [editing, setEditing] = useState<Editing>(null);
   const [asking, setAsking] = useState<string | null>(null);

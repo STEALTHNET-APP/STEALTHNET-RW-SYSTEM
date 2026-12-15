@@ -1237,6 +1237,7 @@ pub mod keys {
     pub const MINIAPP: &str = "core.miniapp";
     pub const CABINET_CSS: &str = "core.cabinet_css";
     pub const LANGUAGES: &str = "core.languages";
+    pub const BOT_CONTENT: &str = "bot.content";
     pub const BOT_UPDATES: &str = "bot.updates";
     pub const BOT_FLOOD: &str = "bot.flood";
     pub const BOT_CHANNEL: &str = "bot.channel";

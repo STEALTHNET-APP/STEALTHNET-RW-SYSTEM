@@ -305,6 +305,7 @@ async fn антибот_лимиты_и_автоматизации_открыт�
         "antibot/journal",
         "antibot/marks",
         "limits/summary",
+        "limits/options",
         "limits/rules",
         "limits/exceeds",
         "limits/exceeds?state=history",

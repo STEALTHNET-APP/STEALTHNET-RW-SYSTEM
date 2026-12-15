@@ -15,7 +15,7 @@ use sn_domain::image::{self, ImageKind};
 use sn_store::{BOT_IMAGE_MAX_BYTES, BotImage, Db};
 use std::collections::BTreeMap;
 
-pub const CONTENT_KEY: &str = "bot.content";
+pub const CONTENT_KEY: &str = sn_domain::settings::keys::BOT_CONTENT;
 pub const IMAGES_KEY: &str = "bot.images";
 pub const DOCUMENTS_KEY: &str = "bot.documents";
 pub const CONSENT_KEY: &str = "bot.documents_consent";

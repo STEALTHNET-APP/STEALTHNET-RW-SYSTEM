@@ -356,6 +356,39 @@
   padding-left: 27px;
 }
 
+.lm-wide {
+  grid-column: 1 / -1;
+}
+
+.lm-tariffs,
+.lm-msg-edit,
+.lm-msg-show {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lm-tariffs {
+  padding-top: 4px;
+}
+
+.lm-tgroup {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lm-msg {
+  display: grid;
+  align-items: start;
+  gap: 14px 20px;
+}
+
+.lm-msg-own {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .pt-pitem {
   display: flex;
   flex-direction: column;
@@ -404,8 +437,14 @@
   padding: 16px;
 }
 
-.pt-phone .pt-grid {
+.pt-phone .pt-grid,
+.pt-phone .lm-msg-own {
   grid-template-columns: minmax(0, 1fr);
+}
+
+.pt-phone .pf-chips {
+  flex-direction: column;
+  gap: 12px;
 }
 
 .pt-card {
@@ -639,7 +678,8 @@
 }
 
 @media (max-width: 760px) {
-  .pt-grid {
+  .pt-grid,
+  .lm-msg-own {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -725,6 +765,12 @@
   .pt-phone .segs button {
     height: 40px;
     padding: 0 8px;
+  }
+
+  .pt-phone .lm-wide > .segs {
+    align-self: stretch;
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .pt-phone .pt-segs-wrap {

@@ -629,6 +629,119 @@ async fn письмо_уходит_по_шаблону_оператора_на_�
 }
 
 #[tokio::test]
+async fn письмо_о_трафике_приходит_с_текстом_из_правила() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    site_on(&services).await;
+    let owner = owner(&services).await;
+    services
+        .settings_ops()
+        .update_languages(
+            &sn_domain::client::Languages {
+                english: true,
+                default: Locale::Ru,
+            },
+            owner,
+        )
+        .await
+        .unwrap();
+    let russian = email_client(&services, "olga@example.com").await;
+    let english = email_client(&services, "john@example.com").await;
+    {
+        let mut conn = services.store().conn().await.unwrap();
+        conn.clients()
+            .set_locale(english, Locale::En)
+            .await
+            .unwrap();
+    }
+    let (port, letters) = fake_smtp().await;
+    mail_on(&services, port, serde_json::json!({})).await;
+    let handler = handler_for(&server);
+    let common = serde_json::json!({
+        "used_bytes": 56u64 << 30, "limit_bytes": 50u64 << 30, "used": "56 ГБ", "limit": "50 ГБ",
+        "period": "day", "when": "Сегодня", "per": "в сутки",
+        "until": "16.12 в 00:00", "until_at": "2026-12-16T00:00:00Z", "also_mail": true
+    });
+    let mut own = common.clone();
+    own["text"] = serde_json::json!(
+        "{user}, тариф рассчитан на <b>{limit}</b> {per}, а прошло {used}. Ваш номер: {id}"
+    );
+    own["text_en"] = serde_json::json!("Your plan covers {limit} {per}, you used {used}.");
+    for (client, params) in [(russian, &own), (english, &own), (russian, &common)] {
+        assert_eq!(
+            notify(
+                &services,
+                &handler,
+                client,
+                sn_modules::catalog::limits::TEMPLATE_WARNING,
+                params.clone()
+            )
+            .await,
+            JobResult::Done
+        );
+    }
+    let sent_mail = letters.lock().unwrap().clone();
+    assert_eq!(sent_mail.len(), 3);
+    assert_eq!(subject_of(&sent_mail[0]), "Превышен лимит трафика");
+    let ru = decoded(&sent_mail[0]);
+    assert!(
+        ru.contains(
+            "olga@example.com, тариф рассчитан на <b>50\u{a0}ГБ</b> в сутки, а прошло 56\u{a0}ГБ. Ваш номер: olga@example.com"
+        ),
+        "{ru}"
+    );
+    assert!(
+        ru.contains("тариф рассчитан на 50\u{a0}ГБ в сутки, а прошло 56\u{a0}ГБ."),
+        "{ru}"
+    );
+    assert!(!ru.contains("снизьте нагрузку"), "{ru}");
+    assert!(ru.contains("Открыть кабинет"), "{ru}");
+    let en = decoded(&sent_mail[1]);
+    assert!(
+        en.contains("Your plan covers 50\u{a0}GB per day, you used 56\u{a0}GB."),
+        "{en}"
+    );
+    let standard = decoded(&sent_mail[2]);
+    assert!(standard.contains("снизьте нагрузку"), "{standard}");
+
+    handle_update(&ctx, text_update(1, 640, "/start")).await;
+    let linked = client_of(&services, 640).await.unwrap().id;
+    {
+        let mut conn = services.store().conn().await.unwrap();
+        conn.clients()
+            .add_identity(
+                linked,
+                &sn_domain::client::NewIdentity::email_without_code("both@example.com").unwrap(),
+            )
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE client_identities SET verified = true WHERE value = 'both@example.com'",
+        )
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    }
+    assert_eq!(
+        notify(
+            &services,
+            &handler,
+            linked,
+            sn_modules::catalog::limits::TEMPLATE_WARNING,
+            own
+        )
+        .await,
+        JobResult::Done
+    );
+    let sent_mail = letters.lock().unwrap().clone();
+    let copy = decoded(sent_mail.last().unwrap());
+    assert!(copy.contains("Ваш номер: 640"), "{copy}");
+    assert!(!copy.contains("both@example.com, тариф"), "{copy}");
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn новая_ссылка_после_переноса_приходит_письмом_клиенту_без_телеграма() {
     let Some((db, services, server, _ctx)) = setup().await else {
         return;

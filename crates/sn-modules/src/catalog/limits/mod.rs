@@ -10,8 +10,9 @@ use async_trait::async_trait;
 use axum::Router;
 use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate, Offset, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
+use sn_domain::bot_content::clean_own;
 use sn_domain::format;
-use sn_domain::ids::{AdminId, ClientId, SubscriptionId};
+use sn_domain::ids::{AdminId, ClientId, SubscriptionId, TariffId};
 use sn_domain::module::ModuleId;
 use sn_domain::subscription::SubscriptionStatus;
 use sn_domain::traffic::GIB;
@@ -19,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 use store::{Exceed, NewExceed};
 use uuid::Uuid;
 
-pub use store::{Counts, ExceedFilter, ExceedItem};
+pub use store::{Counts, ExceedFilter, ExceedItem, RuleMessage, TariffNames};
 
 pub const SCAN_TASK: &str = "scan";
 pub const LIFT_TASK: &str = "lift";
@@ -30,7 +31,9 @@ pub const BOUNDARY_GRACE_MINUTES: i64 = 20;
 pub const RESTRICT_TRIES: i32 = 5;
 pub const MAX_LIMIT_GB: f64 = 1_000_000.0;
 pub const LAST_SCAN_KEY: &str = "limits.last_scan";
+pub const MESSAGE_MAX: usize = 3500;
 const NOTE_MAX: usize = 200;
+const NAMES_SHOWN: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -149,6 +152,20 @@ impl Restriction {
             _ => None,
         }
     }
+
+    pub const fn template(self) -> &'static str {
+        match self {
+            Restriction::None => TEMPLATE_WARNING,
+            Restriction::Disable | Restriction::Squad => TEMPLATE_RESTRICTED,
+        }
+    }
+
+    pub const fn text_key(self) -> &'static str {
+        match self {
+            Restriction::None => "notify.traffic_warning",
+            Restriction::Disable | Restriction::Squad => "notify.traffic_restricted",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -157,6 +174,7 @@ pub struct Rule {
     pub enabled: bool,
     pub audience: Audience,
     pub traffic: TrafficScope,
+    pub tariff_ids: Vec<TariffId>,
     pub devices_min: Option<u32>,
     pub period: Period,
     pub limit_bytes: u64,
@@ -165,6 +183,8 @@ pub struct Rule {
     pub alert: bool,
     pub restriction: Restriction,
     pub squad: Option<Uuid>,
+    pub message: Option<String>,
+    pub message_en: Option<String>,
     pub note: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -174,6 +194,7 @@ pub struct Rule {
 pub struct SubFacts {
     pub subscription_id: SubscriptionId,
     pub client_id: ClientId,
+    pub tariff_id: Option<TariffId>,
     pub trial: bool,
     pub unlimited: bool,
     pub devices: Option<u32>,
@@ -194,7 +215,11 @@ impl Rule {
         let devices = self
             .devices_min
             .is_none_or(|min| sub.devices.is_some_and(|d| d >= min));
-        self.enabled && audience && traffic && devices
+        let tariff = self.tariff_ids.is_empty()
+            || sub
+                .tariff_id
+                .is_some_and(|id| self.tariff_ids.contains(&id));
+        self.enabled && audience && traffic && devices && tariff
     }
 
     pub fn threshold(&self, sub: &SubFacts) -> u64 {
@@ -206,9 +231,33 @@ impl Rule {
         }
     }
 
-    pub fn group(&self) -> String {
+    fn tariffs_text(&self, names: &TariffNames) -> String {
+        let shown: Vec<String> = self
+            .tariff_ids
+            .iter()
+            .take(NAMES_SHOWN)
+            .map(|id| match names.get(id) {
+                Some(name) => name.label(),
+                None => format!("№{id}"),
+            })
+            .collect();
+        let word = if self.tariff_ids.len() == 1 {
+            "Тариф"
+        } else {
+            "Тарифы"
+        };
+        let rest = self.tariff_ids.len() - shown.len();
+        let more = if rest > 0 {
+            format!(" и ещё {rest}")
+        } else {
+            String::new()
+        };
+        format!("{word} {}{more}", shown.join(", "))
+    }
+
+    pub fn group(&self, names: &TariffNames) -> String {
         let mut parts: Vec<String> = Vec::new();
-        parts.push(
+        parts.push(if self.tariff_ids.is_empty() {
             match (self.audience, self.traffic) {
                 (Audience::All, TrafficScope::Any) => "Все подписки",
                 (Audience::All, TrafficScope::Unlimited) => "Подписки без лимита трафика",
@@ -220,8 +269,10 @@ impl Rule {
                 (Audience::Paid, TrafficScope::Unlimited) => "Платные без лимита трафика",
                 (Audience::Paid, TrafficScope::Limited) => "Платные с лимитом трафика",
             }
-            .to_string(),
-        );
+            .to_string()
+        } else {
+            self.tariffs_text(names)
+        });
         if let Some(min) = self.devices_min {
             parts.push(format!(
                 "от {min} {}",
@@ -231,7 +282,7 @@ impl Rule {
         parts.join(", ")
     }
 
-    pub fn describe(&self) -> String {
+    pub fn describe(&self, names: &TariffNames) -> String {
         let per_device = if self.per_device {
             " на устройство"
         } else {
@@ -239,7 +290,7 @@ impl Rule {
         };
         format!(
             "{} · {}{per_device} {}",
-            self.group(),
+            self.group(names),
             format::traffic(self.limit_bytes),
             self.period.per_ru()
         )
@@ -252,6 +303,8 @@ pub struct RuleInput {
     pub enabled: bool,
     pub audience: Audience,
     pub traffic: TrafficScope,
+    #[serde(default)]
+    pub tariff_ids: Vec<TariffId>,
     #[serde(default)]
     pub devices_min: Option<u32>,
     pub period: Period,
@@ -266,6 +319,10 @@ pub struct RuleInput {
     #[serde(default)]
     pub squad: Option<Uuid>,
     #[serde(default)]
+    pub message: Option<String>,
+    #[serde(default)]
+    pub message_en: Option<String>,
+    #[serde(default)]
     pub note: Option<String>,
 }
 
@@ -275,6 +332,15 @@ const fn yes() -> bool {
 
 fn invalid(message: &str) -> ModuleError {
     ModuleError::Invalid(message.to_string())
+}
+
+fn own_text(
+    restriction: Restriction,
+    raw: Option<&str>,
+    whose: &str,
+) -> Result<Option<String>, ModuleError> {
+    clean_own(restriction.text_key(), raw.unwrap_or_default(), MESSAGE_MAX)
+        .map_err(|err| ModuleError::Invalid(format!("{whose}: {}", err.message)))
 }
 
 pub fn validate(input: &RuleInput, now: DateTime<Utc>) -> Result<Rule, ModuleError> {
@@ -310,11 +376,36 @@ pub fn validate(input: &RuleInput, now: DateTime<Utc>) -> Result<Rule, ModuleErr
     if note.as_ref().is_some_and(|n| n.chars().count() > NOTE_MAX) {
         return Err(invalid("Заметка — не длиннее 200 символов"));
     }
+    let message = own_text(
+        input.restriction,
+        input.message.as_deref(),
+        "Сообщение клиенту",
+    )?;
+    let message_en = own_text(
+        input.restriction,
+        input.message_en.as_deref(),
+        "Сообщение клиенту на английском",
+    )?;
+    if message.is_none() && message_en.is_some() {
+        return Err(invalid("Напишите сообщение клиенту на русском"));
+    }
+    let mut tariff_ids: Vec<TariffId> = Vec::with_capacity(input.tariff_ids.len());
+    for id in &input.tariff_ids {
+        if !tariff_ids.contains(id) {
+            tariff_ids.push(*id);
+        }
+    }
+    let (audience, traffic) = if tariff_ids.is_empty() {
+        (input.audience, input.traffic)
+    } else {
+        (Audience::All, TrafficScope::Any)
+    };
     Ok(Rule {
         id: 0,
         enabled: input.enabled,
-        audience: input.audience,
-        traffic: input.traffic,
+        audience,
+        traffic,
+        tariff_ids,
         devices_min: input.devices_min,
         period: input.period,
         limit_bytes,
@@ -323,10 +414,49 @@ pub fn validate(input: &RuleInput, now: DateTime<Utc>) -> Result<Rule, ModuleErr
         alert: input.alert,
         restriction: input.restriction,
         squad,
+        message,
+        message_en,
         note,
         created_at: now,
         updated_at: now,
     })
+}
+
+pub async fn save(
+    ctx: &ModuleContext,
+    id: Option<i64>,
+    input: &RuleInput,
+    admin: Option<AdminId>,
+) -> Result<Rule, ModuleError> {
+    let rule = validate(input, ctx.core.now())?;
+    let mut conn = ctx.store.conn().await?;
+    let kept = match id {
+        Some(id) => {
+            store::rule(&mut conn, id)
+                .await?
+                .ok_or(ModuleError::NotFound("правило"))?
+                .tariff_ids
+        }
+        None => Vec::new(),
+    };
+    let added: Vec<TariffId> = rule
+        .tariff_ids
+        .iter()
+        .filter(|id| !kept.contains(id))
+        .copied()
+        .collect();
+    let names = store::tariff_names(&mut conn, &added).await?;
+    if !added
+        .iter()
+        .all(|id| names.get(id).is_some_and(|name| !name.deleted))
+    {
+        return Err(invalid(
+            "Отмеченного тарифа больше нет. Обновите страницу и отметьте тарифы заново",
+        ));
+    }
+    store::save_rule(&mut conn, id, &rule, admin)
+        .await?
+        .ok_or(ModuleError::NotFound("правило"))
 }
 
 pub fn offset_of(minutes: i32) -> FixedOffset {
@@ -655,7 +785,12 @@ async fn act(
     Ok(restricted)
 }
 
-pub fn notice(exceed: &Exceed, template: &str, offset: FixedOffset) -> Notification {
+pub fn notice(
+    exceed: &Exceed,
+    template: &str,
+    own: Option<&RuleMessage>,
+    offset: FixedOffset,
+) -> Notification {
     let mut params = serde_json::json!({
         "used": format::traffic(exceed.used_bytes),
         "limit": format::traffic(exceed.limit_bytes),
@@ -671,16 +806,41 @@ pub fn notice(exceed: &Exceed, template: &str, offset: FixedOffset) -> Notificat
     if template == TEMPLATE_LIFTED {
         params["also_mail"] = serde_json::json!(false);
     }
+    if let Some(own) = own.filter(|own| own.restriction.template() == template) {
+        params["text"] = serde_json::json!(own.text);
+        if let Some(text) = &own.text_en {
+            params["text_en"] = serde_json::json!(text);
+        }
+    }
     Notification {
         template: template.to_string(),
         params,
     }
 }
 
+async fn own_message(ctx: &ModuleContext, rule_id: i64) -> Option<RuleMessage> {
+    let found = match ctx.store.conn().await {
+        Ok(mut conn) => store::rule_message(&mut conn, rule_id).await,
+        Err(err) => Err(err),
+    };
+    found.unwrap_or_else(|err| {
+        tracing::warn!(rule = rule_id, error = %err, "лимиты трафика: свой текст правила не прочитан, уйдёт общий");
+        None
+    })
+}
+
 async fn notify(ctx: &ModuleContext, exceed: &Exceed, template: &str, offset: FixedOffset) -> bool {
+    let own = if template == TEMPLATE_LIFTED {
+        None
+    } else {
+        own_message(ctx, exceed.rule_id).await
+    };
     match ctx
         .core
-        .notify(exceed.client_id, notice(exceed, template, offset))
+        .notify(
+            exceed.client_id,
+            notice(exceed, template, own.as_ref(), offset),
+        )
         .await
     {
         Ok(()) => true,

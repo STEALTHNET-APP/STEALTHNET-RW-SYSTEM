@@ -236,6 +236,56 @@ async fn после_выключения_английского_клиент_с�
 }
 
 #[test]
+fn свой_текст_правила_трафика_заменяет_общий_на_языке_клиента() {
+    use sn_domain::traffic::GIB;
+    let offset = chrono::FixedOffset::east_opt(3 * 3600).unwrap();
+    let render = |locale: Locale, template: &str, own: serde_json::Value| {
+        let content = sn_services::bot_content::BotContent::default().in_locale(locale);
+        let mut params = serde_json::json!({
+            "used": "52 ГБ", "limit": "50 ГБ", "used_bytes": 52 * GIB, "limit_bytes": 50 * GIB,
+            "period": "week", "when": "На этой неделе", "per": "в неделю",
+            "until": "21.12 в 00:00", "until_at": "2026-12-20T21:00:00Z"
+        });
+        for (key, value) in own.as_object().unwrap() {
+            params[key] = value.clone();
+        }
+        let shown = sn_domain::lang::sync_scope(locale, || {
+            crate::notify::render(&content.content, template, &params, offset)
+        })
+        .unwrap();
+        assert!(!shown.keyboard.inline_keyboard.is_empty());
+        shown.text
+    };
+    let own = serde_json::json!({
+        "text": "{when} <b>{used}</b> из {limit} {per}. Нужно больше? Возьмите «Семейный» &amp; не думайте о лимите.",
+        "text_en": "{when} <b>{used}</b> of {limit} {per}."
+    });
+    assert_eq!(
+        render(Locale::Ru, "traffic_warning", own.clone()),
+        "На этой неделе <b>52\u{a0}ГБ</b> из 50\u{a0}ГБ в неделю. Нужно больше? Возьмите «Семейный» &amp; не думайте о лимите."
+    );
+    assert_eq!(
+        render(Locale::En, "traffic_warning", own),
+        "This week <b>52\u{a0}GB</b> of 50\u{a0}GB per week."
+    );
+    let russian_only = serde_json::json!({ "text": "Пауза до {until}" });
+    assert_eq!(
+        render(Locale::Ru, "traffic_restricted", russian_only.clone()),
+        "Пауза до 21.12 в 00:00"
+    );
+    assert_eq!(
+        render(Locale::En, "traffic_restricted", russian_only),
+        "Пауза до 21\u{a0}December, 00:00"
+    );
+    for empty in [serde_json::json!({}), serde_json::json!({ "text": " " })] {
+        assert!(
+            render(Locale::Ru, "traffic_warning", empty)
+                .starts_with("На этой неделе через VPN прошло 52\u{a0}ГБ")
+        );
+    }
+}
+
+#[test]
 fn уведомления_и_их_параметры_по_английски() {
     use sn_domain::money::{Currency, Money};
     use sn_domain::traffic::GIB;

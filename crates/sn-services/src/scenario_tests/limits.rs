@@ -1,11 +1,13 @@
 use crate::Services;
-use crate::checkout::testkit::{Kit, client, kit_with, squad};
+use crate::checkout::testkit::{
+    Kit, category, client, kit_with, provision, squad, standard, tariff,
+};
 use chrono::{DateTime, TimeZone, Utc};
 use sn_domain::alerts::AlertKind;
-use sn_domain::ids::{ClientId, RemnaUserId, SubscriptionId};
+use sn_domain::ids::{ClientId, RemnaUserId, SubscriptionId, TariffId};
 use sn_domain::module::ModuleId;
 use sn_domain::subscription::Subscription;
-use sn_domain::traffic::GIB;
+use sn_domain::traffic::{GIB, TrafficPolicy};
 use sn_modules::Module;
 use sn_modules::catalog::limits::{
     self, Audience, LIFT_TASK, LimitsModule, Period, Restriction, RuleInput, TrafficScope,
@@ -60,6 +62,7 @@ fn rule(period: Period, gb: f64, restriction: Restriction) -> RuleInput {
         enabled: true,
         audience: Audience::All,
         traffic: TrafficScope::Any,
+        tariff_ids: Vec::new(),
         devices_min: None,
         period,
         limit_gb: gb,
@@ -71,6 +74,8 @@ fn rule(period: Period, gb: f64, restriction: Restriction) -> RuleInput {
             Restriction::Squad => Some(squad(3).0),
             _ => None,
         },
+        message: None,
+        message_en: None,
         note: None,
     }
 }
@@ -244,6 +249,166 @@ async fn недельный_порог_только_предупреждает_�
     assert!(traffic[0].html.contains("Клиент предупреждён"));
     assert_eq!(traffic[0].path, "/admin/clients/limits");
     assert!(services.alerts().collect().await.unwrap().is_empty());
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn правило_по_тарифу_трогает_только_его_подписки_и_пишет_своим_текстом() {
+    let Some(kit) = limits_kit().await else {
+        return;
+    };
+    let services = &kit.services;
+    let first = standard(services).await;
+    let second = tariff(
+        services,
+        category(services, "Семейные").await,
+        "Семейный",
+        TrafficPolicy::UNLIMITED,
+        vec![squad(1)],
+    )
+    .await;
+    let chosen = client(services, 7_030).await;
+    let other = client(services, 7_031).await;
+    let chosen_sub = provision(&kit, chosen, &first, 30).await;
+    let other_sub = provision(&kit, other, &second, 30).await;
+    let (trial, trial_sub) = trial_subscription(&kit, 7_032).await;
+    let ctx = services.module_context();
+    let admin = crate::scenario_tests::owner(services).await;
+    let input = RuleInput {
+        tariff_ids: vec![first.id],
+        message: Some("Прошло {used}, на тарифе можно {limit} {per}".into()),
+        message_en: Some("{used} of {limit}".into()),
+        ..rule(Period::Day, 10.0, Restriction::None)
+    };
+    let saved = limits::save(&ctx, None, &input, Some(admin)).await.unwrap();
+    let subs = [&chosen_sub, &other_sub, &trial_sub];
+    for sub in subs {
+        set_lifetime(&kit, user_of(sub), 0);
+    }
+    limits::scan_at(&ctx, at(10, 9, 0)).await.unwrap();
+    for sub in subs {
+        set_lifetime(&kit, user_of(sub), 12 * GIB);
+    }
+    let report = limits::scan_at(&ctx, at(10, 9, 10)).await.unwrap();
+    assert_eq!((report.subscriptions, report.exceeded), (3, 1));
+    let told = async |client_id| -> Vec<(String, serde_json::Value)> {
+        notices(services, client_id)
+            .await
+            .into_iter()
+            .filter(|(template, _)| template.starts_with("traffic_"))
+            .collect()
+    };
+    let sent = told(chosen).await;
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, limits::TEMPLATE_WARNING);
+    assert_eq!(
+        sent[0].1["text"],
+        "Прошло {used}, на тарифе можно {limit} {per}"
+    );
+    assert_eq!(sent[0].1["text_en"], "{used} of {limit}");
+    assert!(told(other).await.is_empty());
+    assert!(told(trial).await.is_empty());
+
+    let strict = RuleInput {
+        tariff_ids: vec![first.id, second.id],
+        limit_gb: 20.0,
+        message: Some("Ограничили до {until}".into()),
+        message_en: None,
+        ..rule(Period::Day, 20.0, Restriction::Disable)
+    };
+    limits::save(&ctx, Some(saved.id), &strict, Some(admin))
+        .await
+        .unwrap();
+    set_lifetime(&kit, user_of(&other_sub), 25 * GIB);
+    let report = limits::scan_at(&ctx, at(10, 9, 20)).await.unwrap();
+    assert_eq!((report.exceeded, report.restricted), (1, 1));
+    let sent = told(other).await;
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, limits::TEMPLATE_RESTRICTED);
+    assert_eq!(sent[0].1["text"], "Ограничили до {until}");
+    assert!(sent[0].1.get("text_en").is_none());
+    assert_eq!(told(chosen).await.len(), 1);
+
+    limits::scan_at(&ctx, at(11, 9, 0)).await.unwrap();
+    let mut idle = kit.remna.user(user_of(&chosen_sub)).unwrap();
+    idle.status = UserStatus::Limited;
+    kit.remna.insert_user(idle);
+    set_lifetime(&kit, user_of(&chosen_sub), 60 * GIB);
+    let next_day = limits::scan_at(&ctx, at(11, 9, 10)).await.unwrap();
+    assert_eq!((next_day.exceeded, next_day.restricted), (1, 0));
+    let sent = told(chosen).await;
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1].0, limits::TEMPLATE_WARNING);
+    assert!(
+        sent[1].1.get("text").is_none(),
+        "без ограничения текст про ограничение не уходит"
+    );
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn удалённый_тариф_остаётся_в_правиле_а_новым_его_не_отметить() {
+    let Some(kit) = limits_kit().await else {
+        return;
+    };
+    let services = &kit.services;
+    let kept = standard(services).await;
+    let gone = standard(services).await;
+    let ctx = services.module_context();
+    let admin = crate::scenario_tests::owner(services).await;
+    let with = |tariff_ids: &[TariffId]| RuleInput {
+        tariff_ids: tariff_ids.to_vec(),
+        ..rule(Period::Day, 10.0, Restriction::None)
+    };
+    let saved = limits::save(&ctx, None, &with(&[kept.id, gone.id]), Some(admin))
+        .await
+        .unwrap();
+    let described = async || {
+        let mut conn = services.store().conn().await.unwrap();
+        let rules = limits::store::rules(&mut conn, false).await.unwrap();
+        let names = limits::store::rule_names(&mut conn, &rules).await.unwrap();
+        rules[0].group(&names)
+    };
+    assert_eq!(
+        described().await,
+        "Тарифы «Стандарт» (Стандарт), «Стандарт» (Стандарт)"
+    );
+    {
+        let mut conn = services.store().conn().await.unwrap();
+        sqlx::query("UPDATE tariffs SET deleted_at = now() WHERE id = $1")
+            .bind(gone.id.0)
+            .execute(conn.conn())
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        described().await,
+        "Тарифы «Стандарт», «Стандарт» (Стандарт, удалён)"
+    );
+    let again = limits::save(
+        &ctx,
+        Some(saved.id),
+        &with(&[gone.id, kept.id]),
+        Some(admin),
+    )
+    .await
+    .unwrap();
+    assert_eq!(again.tariff_ids, [gone.id, kept.id]);
+    for (id, tariffs) in [
+        (None, vec![gone.id]),
+        (None, vec![TariffId(i64::MAX)]),
+        (Some(saved.id), vec![kept.id, TariffId(i64::MAX)]),
+    ] {
+        let err = limits::save(&ctx, id, &with(&tariffs), Some(admin))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("тарифа больше нет"), "{err}");
+    }
+    assert!(
+        limits::save(&ctx, Some(i64::MAX), &with(&[]), Some(admin))
+            .await
+            .is_err()
+    );
     kit.db.cleanup().await;
 }
 

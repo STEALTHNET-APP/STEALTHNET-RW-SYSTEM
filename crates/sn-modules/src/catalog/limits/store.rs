@@ -1,7 +1,7 @@
 use super::{Audience, Counter, Period, Restriction, Rule, SubFacts, TrafficScope};
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
-use sn_domain::ids::{AdminId, ClientId, SubscriptionId};
+use sn_domain::ids::{AdminId, ClientId, SubscriptionId, TariffId};
 use sn_domain::paging::{Page, PageRequest};
 use sn_store::{ClientPerson, Db, StoreError, StoreResult};
 use std::collections::HashMap;
@@ -22,6 +22,9 @@ struct RuleRow {
     restriction: String,
     squad_uuid: Option<Uuid>,
     note: Option<String>,
+    tariff_ids: Vec<i64>,
+    message: Option<String>,
+    message_en: Option<String>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
 }
@@ -41,6 +44,7 @@ impl TryFrom<RuleRow> for Rule {
                 .ok_or_else(|| invalid("audience", &row.audience))?,
             traffic: TrafficScope::parse(&row.traffic)
                 .ok_or_else(|| invalid("traffic", &row.traffic))?,
+            tariff_ids: row.tariff_ids.into_iter().map(TariffId).collect(),
             devices_min: row.devices_min.and_then(|d| u32::try_from(d).ok()),
             period: Period::parse(&row.period).ok_or_else(|| invalid("period", &row.period))?,
             limit_bytes: u64::try_from(row.limit_bytes).unwrap_or(0),
@@ -50,6 +54,8 @@ impl TryFrom<RuleRow> for Rule {
             restriction: Restriction::parse(&row.restriction)
                 .ok_or_else(|| invalid("restriction", &row.restriction))?,
             squad: row.squad_uuid,
+            message: row.message,
+            message_en: row.message_en,
             note: row.note,
             created_at: row.created_at,
             updated_at: row.updated_at,
@@ -58,7 +64,7 @@ impl TryFrom<RuleRow> for Rule {
 }
 
 const RULE_COLUMNS: &str = "id, enabled, audience, traffic, devices_min, period, limit_bytes, per_device, \
-     warn, alert, restriction, squad_uuid, note, created_at, updated_at";
+     warn, alert, restriction, squad_uuid, note, tariff_ids, message, message_en, created_at, updated_at";
 
 pub async fn rules(db: &mut impl Db, only_enabled: bool) -> StoreResult<Vec<Rule>> {
     let rows: Vec<RuleRow> = sqlx::query_as(&format!(
@@ -91,11 +97,13 @@ pub async fn save_rule(
         .devices_min
         .map(|d| i32::try_from(d).unwrap_or(i32::MAX));
     let limit = i64::try_from(rule.limit_bytes).unwrap_or(i64::MAX);
+    let tariffs: Vec<i64> = rule.tariff_ids.iter().map(|id| id.0).collect();
     let row: Option<RuleRow> = match id {
         None => sqlx::query_as(&format!(
             "INSERT INTO traffic_limit_rules (enabled, audience, traffic, devices_min, period, limit_bytes, \
-                 per_device, warn, alert, restriction, squad_uuid, note, created_by) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING {RULE_COLUMNS}"
+                 per_device, warn, alert, restriction, squad_uuid, note, tariff_ids, message, message_en, created_by) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) \
+             RETURNING {RULE_COLUMNS}"
         ))
         .bind(rule.enabled)
         .bind(rule.audience.as_str())
@@ -109,13 +117,16 @@ pub async fn save_rule(
         .bind(rule.restriction.as_str())
         .bind(rule.squad)
         .bind(rule.note.as_deref())
+        .bind(&tariffs)
+        .bind(rule.message.as_deref())
+        .bind(rule.message_en.as_deref())
         .bind(admin.map(|a| a.0))
         .fetch_optional(db.conn())
         .await?,
         Some(id) => sqlx::query_as(&format!(
             "UPDATE traffic_limit_rules SET enabled = $2, audience = $3, traffic = $4, devices_min = $5, \
                  period = $6, limit_bytes = $7, per_device = $8, warn = $9, alert = $10, restriction = $11, \
-                 squad_uuid = $12, note = $13 \
+                 squad_uuid = $12, note = $13, tariff_ids = $14, message = $15, message_en = $16 \
              WHERE id = $1 AND deleted_at IS NULL RETURNING {RULE_COLUMNS}"
         ))
         .bind(id)
@@ -131,6 +142,9 @@ pub async fn save_rule(
         .bind(rule.restriction.as_str())
         .bind(rule.squad)
         .bind(rule.note.as_deref())
+        .bind(&tariffs)
+        .bind(rule.message.as_deref())
+        .bind(rule.message_en.as_deref())
         .fetch_optional(db.conn())
         .await?,
     };
@@ -148,10 +162,120 @@ pub async fn delete_rule(db: &mut impl Db, id: i64) -> StoreResult<bool> {
         > 0)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleMessage {
+    pub restriction: Restriction,
+    pub text: String,
+    pub text_en: Option<String>,
+}
+
+pub async fn rule_message(db: &mut impl Db, id: i64) -> StoreResult<Option<RuleMessage>> {
+    let row: Option<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT restriction, message, message_en FROM traffic_limit_rules \
+         WHERE id = $1 AND message IS NOT NULL",
+    )
+    .bind(id)
+    .fetch_optional(db.conn())
+    .await?;
+    row.map(|(restriction, text, text_en)| {
+        Ok(RuleMessage {
+            restriction: Restriction::parse(&restriction)
+                .ok_or_else(|| invalid("restriction", &restriction))?,
+            text,
+            text_en,
+        })
+    })
+    .transpose()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TariffName {
+    pub id: TariffId,
+    pub name: String,
+    pub category: String,
+    pub deleted: bool,
+    #[serde(skip)]
+    pub twin: bool,
+}
+
+impl TariffName {
+    pub fn label(&self) -> String {
+        let mut notes: Vec<&str> = Vec::new();
+        if self.twin {
+            notes.push(&self.category);
+        }
+        if self.deleted {
+            notes.push("удалён");
+        }
+        if notes.is_empty() {
+            format!("«{}»", self.name)
+        } else {
+            format!("«{}» ({})", self.name, notes.join(", "))
+        }
+    }
+}
+
+pub type TariffNames = HashMap<TariffId, TariffName>;
+
+pub async fn tariff_names(db: &mut impl Db, ids: &[TariffId]) -> StoreResult<TariffNames> {
+    if ids.is_empty() {
+        return Ok(TariffNames::new());
+    }
+    let ids: Vec<i64> = ids.iter().map(|id| id.0).collect();
+    let rows: Vec<(i64, String, String, bool, bool)> = sqlx::query_as(
+        "SELECT t.id, t.name, c.name, t.deleted_at IS NOT NULL, \
+                EXISTS (SELECT 1 FROM tariffs o WHERE o.id <> t.id AND o.name = t.name AND o.deleted_at IS NULL) \
+         FROM tariffs t JOIN tariff_categories c ON c.id = t.category_id WHERE t.id = ANY($1)",
+    )
+    .bind(&ids)
+    .fetch_all(db.conn())
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name, category, deleted, twin)| {
+            let id = TariffId(id);
+            (
+                id,
+                TariffName {
+                    id,
+                    name,
+                    category,
+                    deleted,
+                    twin,
+                },
+            )
+        })
+        .collect())
+}
+
+pub async fn rule_names(db: &mut impl Db, rules: &[Rule]) -> StoreResult<TariffNames> {
+    let ids: Vec<TariffId> = rules.iter().flat_map(|r| r.tariff_ids.clone()).collect();
+    tariff_names(db, &ids).await
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+pub struct TariffChoice {
+    pub id: i64,
+    pub name: String,
+    pub category: String,
+    pub on_sale: bool,
+}
+
+pub async fn tariff_choices(db: &mut impl Db) -> StoreResult<Vec<TariffChoice>> {
+    Ok(sqlx::query_as(
+        "SELECT t.id, t.name, c.name AS category, t.on_sale FROM tariffs t \
+         JOIN tariff_categories c ON c.id = t.category_id \
+         WHERE t.deleted_at IS NULL ORDER BY c.sort, c.id, t.sort, t.id",
+    )
+    .fetch_all(db.conn())
+    .await?)
+}
+
 #[derive(sqlx::FromRow)]
 struct FactsRow {
     id: i64,
     client_id: i64,
+    tariff_id: Option<i64>,
     kind: String,
     traffic_limit_bytes: Option<i64>,
     hwid_limit: Option<i32>,
@@ -174,7 +298,7 @@ pub async fn facts(
 ) -> StoreResult<HashMap<SubscriptionId, SubFacts>> {
     let ids: Vec<i64> = ids.iter().map(|id| id.0).collect();
     let rows: Vec<FactsRow> = sqlx::query_as(
-        "SELECT s.id, s.client_id, s.kind, s.traffic_limit_bytes, s.hwid_limit FROM subscriptions s \
+        "SELECT s.id, s.client_id, s.tariff_id, s.kind, s.traffic_limit_bytes, s.hwid_limit FROM subscriptions s \
          WHERE s.id = ANY($1) AND s.ended_at IS NULL",
     )
     .bind(&ids)
@@ -188,6 +312,7 @@ pub async fn facts(
                 SubFacts {
                     subscription_id: SubscriptionId(row.id),
                     client_id: ClientId(row.client_id),
+                    tariff_id: row.tariff_id.map(TariffId),
                     trial: row.kind == "trial",
                     unlimited: row.traffic_limit_bytes.is_none_or(|l| l <= 0),
                     devices: row
@@ -609,15 +734,13 @@ pub async fn list(
         .await?;
         found.into_iter().map(|r| (r.row, r.tariff)).collect()
     };
-    let rules: HashMap<i64, Rule> = rules(db, false)
-        .await?
-        .into_iter()
-        .map(|r| (r.id, r))
-        .collect();
+    let rules = rules(db, false).await?;
+    let names = rule_names(db, &rules).await?;
+    let rules: HashMap<i64, Rule> = rules.into_iter().map(|r| (r.id, r)).collect();
     let mut items = Vec::with_capacity(rows.len());
     for (row, tariff) in rows {
         let exceed = Exceed::try_from(row)?;
-        let rule = rules.get(&exceed.rule_id).map(Rule::describe);
+        let rule = rules.get(&exceed.rule_id).map(|r| r.describe(&names));
         items.push(ExceedItem {
             exceed,
             client: None,

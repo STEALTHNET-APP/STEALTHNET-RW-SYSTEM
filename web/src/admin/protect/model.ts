@@ -2,6 +2,8 @@ import { ApiError } from '../../lib/api';
 import { ago, count, dateTime, plural, traffic } from '../../lib/format';
 import type { Person } from '../home/model';
 import { captchaTrouble, type CaptchaTrouble } from './captchaText';
+import type { CommonTexts } from './limitMessage';
+import type { RuleTariff, TariffOption } from './limitTariffs';
 import type { Paces, SiteLimits, SiteState } from './siteLimits';
 
 export const ANTIBOT = '/api/admin/m/antibot';
@@ -280,6 +282,8 @@ export type Rule = {
   enabled: boolean;
   audience: Audience;
   traffic: TrafficScope;
+  tariff_ids: number[];
+  tariffs: RuleTariff[];
   devices_min: number | null;
   period: Period;
   limit_bytes: number;
@@ -288,6 +292,8 @@ export type Rule = {
   alert: boolean;
   restriction: Restriction;
   squad: string | null;
+  message: string | null;
+  message_en: string | null;
   note: string | null;
   group: string;
   description: string;
@@ -297,6 +303,7 @@ export type RuleInput = {
   enabled: boolean;
   audience: Audience;
   traffic: TrafficScope;
+  tariff_ids: number[];
   devices_min: number | null;
   period: Period;
   limit_gb: number;
@@ -305,7 +312,16 @@ export type RuleInput = {
   alert: boolean;
   restriction: Restriction;
   squad: string | null;
+  message: string | null;
+  message_en: string | null;
   note: string | null;
+};
+
+export type LimitsOptions = {
+  tariffs: TariffOption[];
+  texts: CommonTexts;
+  english: boolean;
+  message_max: number;
 };
 
 export type Exceed = {
@@ -376,6 +392,7 @@ export function emptyRule(): RuleInput {
     enabled: true,
     audience: 'all',
     traffic: 'unlimited',
+    tariff_ids: [],
     devices_min: null,
     period: 'day',
     limit_gb: 100,
@@ -384,6 +401,8 @@ export function emptyRule(): RuleInput {
     alert: true,
     restriction: 'none',
     squad: null,
+    message: null,
+    message_en: null,
     note: null,
   };
 }
@@ -393,6 +412,7 @@ export function ruleInput(rule: Rule): RuleInput {
     enabled: rule.enabled,
     audience: rule.audience,
     traffic: rule.traffic,
+    tariff_ids: rule.tariff_ids,
     devices_min: rule.devices_min,
     period: rule.period,
     limit_gb: Math.round((rule.limit_bytes / GB) * 100) / 100,
@@ -401,6 +421,8 @@ export function ruleInput(rule: Rule): RuleInput {
     alert: rule.alert,
     restriction: rule.restriction,
     squad: rule.squad,
+    message: rule.message,
+    message_en: rule.message_en,
     note: rule.note,
   };
 }
@@ -408,7 +430,7 @@ export function ruleInput(rule: Rule): RuleInput {
 export function actionsText(rule: Rule, squads: Squad[]): string {
   const parts: string[] = [];
   if (rule.warn) {
-    parts.push('предупредить клиента');
+    parts.push(rule.message ? 'предупредить клиента своим текстом' : 'предупредить клиента');
   }
   if (rule.alert) {
     parts.push('сообщить админам');
