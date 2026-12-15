@@ -541,3 +541,228 @@ async fn тариф_с_несколькими_сроками_покупаетс�
     );
     db.cleanup().await;
 }
+
+async fn menu(db: &TestDb, id: CategoryId, prices: bool) {
+    let mut conn = db.store.conn().await.unwrap();
+    conn.settings()
+        .set(
+            &format!("bot.category_menu.{id}"),
+            &serde_json::json!({"enabled": true, "show_price": prices, "text": "Объём < 100 & срок"}),
+            None,
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn вложенная_категория_показывает_только_тарифы_бота_и_возвращает_к_выбору() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    options(&services, true).await;
+    let plain = category(&db, "Обычные").await;
+    let direct = tariff(&db, plain, "Базовый", &[(30, 199)], None).await;
+    let cat = category(&db, "Пакеты").await;
+    let small = tariff(&db, cat, "Малый", &[(30, 540)], None).await;
+    let large = tariff(&db, cat, "Большой", &[(90, 1440), (30, 790)], None).await;
+    let group = format!("bc:{cat}");
+    let pick = format!("t:{}", small.id);
+    let other = format!("t:{}", large.id);
+    handle_update(&ctx, text_update(1, 910, "/start")).await;
+    handle_update(&ctx, callback_update(2, 910, "buy")).await;
+    let flat = last_buttons(&server).await;
+    assert!(flat.contains(&pick) && flat.contains(&other) && !flat.contains(&group));
+
+    menu(&db, cat, true).await;
+    handle_update(&ctx, callback_update(3, 910, "buy")).await;
+    let root = last_buttons(&server).await;
+    assert_eq!(
+        root,
+        [format!("t:{}", direct.id), group.clone(), "m".into()]
+    );
+    assert!(!last_text(&server).await.contains("Малый"));
+    handle_update(&ctx, callback_update(4, 910, &group)).await;
+    assert!(
+        last_text(&server)
+            .await
+            .contains("Объём &lt; 100 &amp; срок")
+    );
+    let labels = last_labels(&server).await;
+    assert_eq!(labels[0], "Малый · $5.40");
+    assert_eq!(labels[1], "Большой · от $7.90");
+    handle_update(&ctx, callback_update(5, 910, &pick)).await;
+    let buttons = last_buttons(&server).await;
+    assert!(buttons.contains(&group) && buttons.contains(&"d:0".into()));
+    handle_update(&ctx, callback_update(6, 910, &group)).await;
+    assert_eq!(last_labels(&server).await, labels);
+    assert!(last_buttons(&server).await.contains(&"buy:new".into()));
+    handle_update(&ctx, callback_update(7, 910, "buy:new")).await;
+    assert_eq!(last_buttons(&server).await, root);
+
+    menu(&db, cat, false).await;
+    handle_update(&ctx, callback_update(8, 910, &group)).await;
+    assert_eq!(last_labels(&server).await[0], "Малый");
+    db.store
+        .conn()
+        .await
+        .unwrap()
+        .tariffs()
+        .set_channels(
+            large.id,
+            sn_domain::tariff::TariffChannels {
+                bot: false,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    handle_update(&ctx, callback_update(9, 910, "buy")).await;
+    let one = last_buttons(&server).await;
+    assert!(one.contains(&pick) && !one.contains(&group) && !one.contains(&other));
+    handle_update(&ctx, callback_update(10, 910, &pick)).await;
+    assert!(last_buttons(&server).await.contains(&"buy:new".into()));
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn пояснения_в_категории_отделены_от_описания_тарифа_и_сохраняют_оформление() {
+    use sn_services::bot_content::ContentUpdate;
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    let cat = category(&db, "Группа").await;
+    let small = tariff(&db, cat, "A & B", &[(30, 100)], Some("Общее")).await;
+    tariff(&db, cat, "C", &[(30, 200)], Some("<b>Из тарифа</b>")).await;
+    let (admin, _) = services
+        .auth()
+        .upsert_owner("owner@example.com", "тестовый-пароль-123")
+        .await
+        .unwrap();
+    let template = "{description}\n\n<b>{category}</b>\n\n{options}";
+    services
+        .bot_content_ops()
+        .update_content(
+            &ContentUpdate {
+                texts: [("buy.menu_title".to_owned(), Some(template.to_owned()))].into(),
+                ..ContentUpdate::default()
+            },
+            admin,
+        )
+        .await
+        .unwrap();
+
+    handle_update(&ctx, text_update(1, 912, "/start")).await;
+    let group = format!("bc:{cat}");
+    for (update, use_descriptions) in [(2, false), (4, true)] {
+        db.store
+            .conn()
+            .await
+            .unwrap()
+            .settings()
+            .set(
+                &format!("bot.category_menu.{cat}"),
+                &serde_json::json!({
+                    "enabled":true, "text":"<i>Выберите</i>",
+                    "use_tariff_descriptions":use_descriptions,
+                    "notes":{(small.id.to_string()):{"text":"<b>Отдельно</b>"}}
+                }),
+                None,
+            )
+            .await
+            .unwrap();
+        handle_update(&ctx, callback_update(update, 912, "buy")).await;
+        handle_update(&ctx, callback_update(update + 1, 912, &group)).await;
+        let expected = "<i>Выберите</i>\n\n<b>Группа</b>\n\nA &amp; B — <b>Отдельно</b>";
+        let fallback = if use_descriptions {
+            "\nC — <b>Из тарифа</b>"
+        } else {
+            ""
+        };
+        assert_eq!(last_text(&server).await, format!("{expected}{fallback}"));
+    }
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn продление_открывает_свой_тариф_а_при_смене_вложенное_меню_помнит_подписку() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    multi_on(&services).await;
+    let cat = category(&db, "Пакеты").await;
+    let own = tariff(&db, cat, "Своя", &[(30, 990), (90, 1990)], None).await;
+    let other = tariff(&db, cat, "Другая", &[(30, 790)], None).await;
+    menu(&db, cat, true).await;
+    handle_update(&ctx, text_update(1, 911, "/start")).await;
+    let client = client_of(&services, 911).await.unwrap();
+    let sub = subscribed(&db, client.id, &own, 0).await;
+    let group = format!("bc:{cat}");
+    let change = format!("buy:all:{sub}");
+    handle_update(&ctx, callback_update(2, 911, &format!("buy:{sub}"))).await;
+    assert_eq!(cart(&services, 911).await.tariff_id, Some(own.id));
+    assert!(last_buttons(&server).await.contains(&change));
+    handle_update(&ctx, callback_update(3, 911, &change)).await;
+    assert!(last_buttons(&server).await.contains(&group));
+    handle_update(&ctx, callback_update(4, 911, &group)).await;
+    assert!(last_buttons(&server).await.contains(&change));
+    handle_update(&ctx, callback_update(5, 911, &format!("t:{}", other.id))).await;
+    let selected = cart(&services, 911).await;
+    assert_eq!(selected.subscription_id, Some(sub));
+    assert_eq!(selected.tariff_id, Some(other.id));
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn вложенная_категория_по_английски_без_английского_текста_показывает_русский() {
+    use super::languages::{english_callback, english_text};
+    use sn_domain::client::{Languages, Locale};
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    let (admin, _) = services
+        .auth()
+        .upsert_owner("owner@example.com", "тестовый-пароль-123")
+        .await
+        .unwrap();
+    services
+        .settings_ops()
+        .update_languages(
+            &Languages {
+                english: true,
+                default: Locale::Ru,
+            },
+            admin,
+        )
+        .await
+        .unwrap();
+    let cat = category(&db, "Packs").await;
+    let small = tariff(&db, cat, "Small", &[(30, 100)], None).await;
+    let large = tariff(&db, cat, "Large", &[(30, 200)], None).await;
+    db.store
+        .conn()
+        .await
+        .unwrap()
+        .settings()
+        .set(
+            &format!("bot.category_menu.{cat}"),
+            &serde_json::json!({
+                "enabled": true,
+                "text": "Общий трафик",
+                "notes": {
+                    (small.id.to_string()): {"text": "для переписки", "text_en": "for chats"},
+                    (large.id.to_string()): {"text": "для видео"}
+                }
+            }),
+            None,
+        )
+        .await
+        .unwrap();
+    handle_update(&ctx, english_text(1, 913, "/start")).await;
+    handle_update(&ctx, english_callback(2, 913, "buy")).await;
+    handle_update(&ctx, english_callback(3, 913, &format!("bc:{cat}"))).await;
+    assert_eq!(
+        last_text(&server).await,
+        "<b>Packs</b>\n\nОбщий трафик\n\nSmall — for chats\nLarge — для видео"
+    );
+    db.cleanup().await;
+}

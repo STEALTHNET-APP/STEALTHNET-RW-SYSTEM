@@ -60,9 +60,17 @@ function escapeAttr(value: string): string {
 
 type LinkDraft = { href: string; editing: boolean; error: string | null };
 
-type Props = { value: string; name: string; onChange: (value: string) => void; disabled: boolean };
+type Props = {
+  value: string;
+  name: string;
+  onChange: (value: string) => void;
+  disabled: boolean;
+  botLabel?: string;
+  placeholder?: string;
+  lang?: 'ru' | 'en';
+};
 
-export function DescriptionField({ value, name, onChange, disabled }: Props) {
+export function DescriptionField({ value, name, onChange, disabled, botLabel, placeholder = PLACEHOLDER, lang }: Props) {
   const id = useId();
   const box = useRef<HTMLDivElement | null>(null);
   const emitted = useRef<string | null>(null);
@@ -73,7 +81,7 @@ export function DescriptionField({ value, name, onChange, disabled }: Props) {
   const [empty, setEmpty] = useState(!value.trim());
   const [working, setWorking] = useState(false);
   const problem = descriptionProblem(value);
-  const note = problem ? null : captionNote(value, name);
+  const note = problem || botLabel ? null : captionNote(value, name);
   const length = tgLength(value);
 
   useLayoutEffect(() => {
@@ -260,7 +268,7 @@ export function DescriptionField({ value, name, onChange, disabled }: Props) {
     <div className="tf-desc">
       <div className="tf-desc-top">
         <span id={`${id}-label`} className="tf-desc-label">
-          Описание для клиента
+          {botLabel ?? 'Описание для клиента'}
         </span>
         <div role="toolbar" aria-label="Оформление описания" className="tf-desc-tools">
           {mode === 'visual'
@@ -340,7 +348,8 @@ export function DescriptionField({ value, name, onChange, disabled }: Props) {
           aria-labelledby={`${id}-label`}
           aria-describedby={`${id}-meta`}
           aria-invalid={problem !== null}
-          data-placeholder={PLACEHOLDER}
+          lang={lang}
+          data-placeholder={placeholder}
           spellCheck
           onInput={() => {
             emit();
@@ -357,6 +366,7 @@ export function DescriptionField({ value, name, onChange, disabled }: Props) {
         />
       ) : (
         <textarea
+          lang={lang}
           className="field tf-desc-text"
           rows={Math.min(16, Math.max(5, value.split('\n').length + 1))}
           value={value}
@@ -370,7 +380,9 @@ export function DescriptionField({ value, name, onChange, disabled }: Props) {
       )}
       <span className="tf-desc-meta">
         <span id={`${id}-meta`} className={problem ? 'err' : 'cap'}>
-          {problem ?? note ?? (mode === 'visual' ? 'Переносы строк и пустые строки сохраняются в боте и на сайте' : 'Разметка Telegram: <b>, <i>, <u>, <s>, <a href="https://…">')}
+          {problem ?? note ?? (botLabel
+            ? mode === 'visual' ? 'Видно только в боте. Для премиум-эмодзи откройте «Разметка».' : 'Пример премиум-эмодзи <tg-emoji emoji-id="5368324170671202286">🔥</tg-emoji>'
+            : mode === 'visual' ? 'Переносы строк и пустые строки сохраняются в боте и на сайте' : 'Разметка Telegram: <b>, <i>, <u>, <s>, <a href="https://…">')}
         </span>
         <span className={length > DESCRIPTION_MAX ? 'err num' : 'cap num'}>
           {length} / {DESCRIPTION_MAX}

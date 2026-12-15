@@ -5,8 +5,8 @@ import { Icon } from '../../lib/icons';
 import { usePhone } from '../../lib/media';
 import { ConfirmDialog, Dialog } from '../client/dialogs';
 import { DeleteTariff } from './DeleteTariff';
-import { DescriptionField } from './Description';
-import { tgLine } from '../../lib/tgMarkup';
+import { DescriptionField, descriptionProblem } from './Description';
+import { tgLength, tgLine } from '../../lib/tgMarkup';
 import { PromotionsDialog, promotionsSummary, type PromotionsView } from './Promotions';
 import { useSession } from '../session';
 import { Switch } from '../ui';
@@ -32,6 +32,8 @@ import {
   type Applied,
   type ExternalSquads,
   type Category,
+  type CategoryMenu,
+  type MenuText,
   type Channels,
   type BoundTerm,
   type Draft,
@@ -466,6 +468,7 @@ export function Tariffs() {
         <div className="tf-cat">
           <span>
             <span className="muted">Подписок этой категории у клиента:</span> <strong>{limitText(picked.subscription_limit)}</strong>
+            {view?.bot_menus?.[picked.id]?.enabled ? <span className="muted"> · Вложенный выбор в боте</span> : null}
             {picked.subscription_limit && multi && !multi.enabled ? <span className="muted"> · не действует, пока у клиента одна подписка</span> : null}
           </span>
           <span className="tf-cat-acts">
@@ -668,6 +671,10 @@ export function Tariffs() {
       {dialog === 'category' || (dialog === 'category-edit' && picked) ? (
         <CategoryDialog
           category={dialog === 'category-edit' ? picked : null}
+          tariffs={dialog === 'category-edit' ? shown : []}
+          availableInBot={(t) => t.on_sale && (stats.get(t.id)?.channels.bot ?? true)}
+          canEditTemplate={settingsOk}
+          menu={dialog === 'category-edit' && picked ? view?.bot_menus?.[picked.id] : undefined}
           multi={multi}
           onMulti={settingsOk && multi ? () => setDialog('multi') : null}
           onClose={() => setDialog('')}
@@ -1244,6 +1251,10 @@ function TariffForm({ draft, currency, squads, external, hwidOff, busy, error, r
 }
 
 type CategoryProps = {
+  menu?: CategoryMenu;
+  tariffs: Tariff[];
+  availableInBot: (tariff: Tariff) => boolean;
+  canEditTemplate: boolean;
   category: Category | null;
   multi: Multi | null;
   onMulti: (() => void) | null;
@@ -1251,8 +1262,29 @@ type CategoryProps = {
   onDone: (id: number) => Promise<void>;
 };
 
-function CategoryDialog({ category, multi, onMulti, onClose, onDone }: CategoryProps) {
+const TEMPLATE_LINK = `/admin/settings/bot/texts?section=buy&q=${encodeURIComponent('Вложенный выбор')}`;
+
+function CategoryDialog({ category, menu, tariffs, availableInBot, canEditTemplate, multi, onMulti, onClose, onDone }: CategoryProps) {
   const [name, setName] = useState(category?.name ?? '');
+  const [nested, setNested] = useState(menu?.enabled ?? false);
+  const [prices, setPrices] = useState(menu?.show_price ?? false);
+  const [description, setDescription] = useState({ text: menu?.text ?? '', text_en: menu?.text_en ?? '' });
+  const [notes, setNotes] = useState<Record<number, MenuText>>(menu?.notes ?? {});
+  const [useDescriptions, setUseDescriptions] = useState(menu?.use_tariff_descriptions ?? false);
+  const [option, setOption] = useState<number | null>(null);
+  const [lang, setLang] = useState<'ru' | 'en'>('ru');
+  const part = lang === 'ru' ? 'text' : 'text_en';
+  const textOf = (value: MenuText | undefined) => (lang === 'en' && value?.text_en.trim()) || value?.text.trim() || '';
+  const menuLength = nested ? tariffs.filter(availableInBot).reduce((length, tariff) => {
+    const note = textOf(notes[tariff.id]) || (useDescriptions && tariff.description?.trim());
+    return note ? length + tariff.name.length + 4 + tgLength(note) : length;
+  }, name.length + 4 + tgLength(textOf(description))) : 0;
+  const current = option === null ? description : notes[option] ?? { text: '', text_en: '' };
+  const changeText = (value: string) => {
+    const edited = { ...current, [part]: value };
+    if (option === null) setDescription(edited);
+    else setNotes({ ...notes, [option]: edited });
+  };
   const [limit, setLimit] = useState(category?.subscription_limit ? String(category.subscription_limit) : '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1264,10 +1296,39 @@ function CategoryDialog({ category, multi, onMulti, onClose, onDone }: CategoryP
       setError('Подписок этой категории у клиента: от 1 до 100 или пусто');
       return;
     }
+    const selectedNotes: Record<number, MenuText> = {};
+    const check = (text: MenuText, id: number | null) => {
+      const language = descriptionProblem(text.text) ? 'ru' : descriptionProblem(text.text_en) ? 'en' : null;
+      if (!language) return true;
+      setNested(true);
+      setOption(id);
+      setLang(language);
+      setError('Исправьте оформление текста в редакторе.');
+      return false;
+    };
+    if (!check(description, null)) return;
+    for (const tariff of tariffs) {
+      const note = notes[tariff.id];
+      if (!note || (!note.text.trim() && !note.text_en.trim())) continue;
+      if (!check(note, tariff.id)) return;
+      selectedNotes[tariff.id] = { text: note.text.trim(), text_en: note.text_en.trim() };
+    }
     setBusy(true);
     setError(null);
     try {
-      const body = { name: name.trim(), visible: category?.visible ?? true, subscription_limit: value };
+      const body = {
+        name: name.trim(),
+        visible: category?.visible ?? true,
+        subscription_limit: value,
+        bot_menu: nested || menu ? {
+          enabled: nested,
+          show_price: prices,
+          text: description.text.trim(),
+          text_en: description.text_en.trim(),
+          notes: selectedNotes,
+          use_tariff_descriptions: useDescriptions,
+        } : undefined,
+      };
       const saved = category
         ? await api<{ id: number }>(`/api/admin/categories/${category.id}`, { method: 'PUT', body })
         : await api<{ id: number }>('/api/admin/categories', { method: 'POST', body });
@@ -1278,7 +1339,7 @@ function CategoryDialog({ category, multi, onMulti, onClose, onDone }: CategoryP
     }
   };
   return (
-    <Dialog title={category ? 'Категория' : 'Новая категория'} busy={busy} onClose={onClose}>
+    <Dialog title={category ? 'Категория' : 'Новая категория'} wide={nested} busy={busy} onClose={onClose}>
       <div className="field-row">
         <label htmlFor={field}>Название</label>
         <input id={field} className="field" maxLength={60} value={name} onChange={(e) => setName(e.target.value)} placeholder="Например: Белые списки" disabled={busy} autoFocus />
@@ -1310,6 +1371,63 @@ function CategoryDialog({ category, multi, onMulti, onClose, onDone }: CategoryP
               </button>
             ) : null}
           </p>
+        ) : null}
+      </div>
+      <div className="tf-bot-menu">
+        <div className="field-row">
+          <span className="tf-switchrow">
+            <Switch on={nested} onToggle={() => setNested(!nested)} label="Вложенный выбор в боте" disabled={busy} />
+            <strong aria-hidden="true">Вложенный выбор в боте</strong>
+          </span>
+          <span className="cap">Клиент сначала выберет категорию, затем тариф. Если доступен один тариф, бот покажет его сразу.</span>
+        </div>
+        {nested ? (
+          <>
+            <div className="tf-menu-picker">
+              <select className="field" aria-label="Что редактировать" value={option ?? ''} disabled={busy} onChange={(e) => setOption(e.target.value ? Number(e.target.value) : null)}>
+                <option value="">Описание категории</option>
+                {tariffs.map((t) => <option key={t.id} value={t.id}>Пояснение к тарифу · {t.name}</option>)}
+              </select>
+              <div className="segs" role="group" aria-label="Язык описания">
+                <button type="button" aria-pressed={lang === 'ru'} onClick={() => setLang('ru')} disabled={busy}>Русский</button>
+                <button type="button" aria-pressed={lang === 'en'} onClick={() => setLang('en')} disabled={busy}>English</button>
+              </div>
+            </div>
+            <DescriptionField
+              key={String(option) + lang}
+              value={current[part]}
+              name={name}
+              botLabel={option === null ? 'Текст над тарифами' : 'Пояснение к тарифу'}
+              placeholder={option === null ? 'Что общего у тарифов этой категории?' : 'Чем отличается этот тариф?'}
+              lang={lang}
+              onChange={changeText}
+              disabled={busy}
+            />
+            {menuLength > 1024 ? (
+              <span className="cap" role="status">
+                С описанием и пояснениями в стандартном шаблоне около {menuLength} знаков. Сообщения длиннее 1024 знаков бот отправляет без картинки. После 4096 знаков текст обрезается.
+              </span>
+            ) : null}
+            <span className="cap">
+              {lang === 'en' ? 'Если английского текста нет, бот покажет русский. ' : null}
+              {tariffs.length ? 'Выберите тариф в списке над редактором, чтобы добавить пояснение.' : 'После добавления тарифов здесь можно будет задать пояснения к ним.'}
+              {canEditTemplate ? <> <a className="tf-menu-link" target="_blank" rel="noopener" href={TEMPLATE_LINK}>Общий шаблон сообщения</a></> : null}
+            </span>
+            <div className="field-row">
+              <span className="tf-switchrow">
+                <Switch on={useDescriptions} onToggle={() => setUseDescriptions(!useDescriptions)} label="Использовать описания тарифов" disabled={busy} />
+                <strong aria-hidden="true">Использовать описания тарифов</strong>
+              </span>
+              <span className="cap">Если у тарифа нет своего пояснения, бот подставит его «Описание для клиента». Тарифы без текста останутся только кнопками.</span>
+            </div>
+            <div className="field-row">
+              <span className="tf-switchrow">
+                <Switch on={prices} onToggle={() => setPrices(!prices)} label="Показывать цены на кнопках" disabled={busy} />
+                <strong aria-hidden="true">Показывать цены на кнопках</strong>
+              </span>
+              <span className="cap">В каталоге будет указана минимальная цена категории. Если у тарифа несколько сроков, на кнопке появится цена «от».</span>
+            </div>
+          </>
         ) : null}
       </div>
       {error ? (

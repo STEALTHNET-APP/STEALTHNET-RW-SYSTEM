@@ -1548,6 +1548,75 @@ pub static CATALOG: &[Entry] = &[
         &[],
     ),
     line(
+        "buy.menu_line",
+        Buy,
+        "Вложенный выбор: категория в списке тарифов",
+        "{category}",
+        &[CATEGORY],
+    ),
+    line(
+        "buy.menu_line_from",
+        Buy,
+        "Вложенный выбор: категория в списке с ценой",
+        "{category} · от <b>{price}</b>",
+        &[CATEGORY, PRICE],
+    ),
+    text(
+        "buy.menu_title",
+        Buy,
+        "Вложенный выбор: текст над тарифами",
+        "<b>{category}</b>\n\n{description}\n\n{options}",
+        &[
+            CATEGORY,
+            Var {
+                name: "description",
+                hint: "описание категории для бота",
+            },
+            Var {
+                name: "options",
+                hint: "тарифы с пояснениями, по одному в строке",
+            },
+            Var {
+                name: "days",
+                hint: "срок, если у всех тарифов он один",
+            },
+        ],
+    ),
+    line(
+        "buy.menu_option",
+        Buy,
+        "Вложенный выбор: строка с пояснением",
+        "{tariff} — {option}",
+        &[
+            TARIFF,
+            Var {
+                name: "option",
+                hint: "пояснение к тарифу",
+            },
+        ],
+    ),
+    button(
+        "buy.btn.category",
+        Buy,
+        "Вложенный выбор: кнопка категории",
+        "{category}",
+        &[CATEGORY],
+    ),
+    button(
+        "buy.btn.option",
+        Buy,
+        "Вложенный выбор: тариф с ценой",
+        "{tariff} · {price}",
+        &[TARIFF, PRICE],
+    ),
+    button(
+        "buy.btn.option_from",
+        Buy,
+        "Вложенный выбор: тариф с ценой «от»",
+        "{tariff} · от {price}",
+        &[TARIFF, PRICE],
+    ),
+    line(
         "buy.category",
         Buy,
         "Категория тарифов",

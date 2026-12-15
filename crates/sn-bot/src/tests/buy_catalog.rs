@@ -265,3 +265,70 @@ async fn категории_в_боте_идут_в_порядке_из_адми
 
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn вложенный_выбор_требует_явного_включения_в_каждой_категории() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    let first = make_category(&db, "Первая", 0).await;
+    let second = make_category(&db, "Вторая", 1).await;
+    for (cat, a, b) in [(first, "А", "Б"), (second, "В", "Г")] {
+        make_tariff(&db, cat, a, 0).await;
+        make_tariff(&db, cat, b, 1).await;
+    }
+    let custom = serde_json::json!({
+        "texts": {"buy.title": "<b>Наши планы</b>", "buy.category": ""},
+        "buttons": {"buy.btn.tariff": {"text": "Выбрать {tariff}"}}
+    });
+    let mut conn = db.store.conn().await.unwrap();
+    conn.settings()
+        .set(CONTENT_KEY, &custom, None)
+        .await
+        .unwrap();
+    drop(conn);
+    services.reload().await.unwrap();
+    handle_update(&ctx, text_update(1, 814, "/start")).await;
+    handle_update(&ctx, callback_update(2, 814, "buy")).await;
+    let original = sent(&server).await.pop().unwrap();
+    assert!(
+        last_text(&server)
+            .await
+            .starts_with("<b>Наши планы</b>\n\n")
+    );
+    assert_eq!(
+        last_labels(&server).await,
+        ["Выбрать А", "Выбрать Б", "Выбрать В", "Выбрать Г", "В меню"]
+    );
+
+    let key = format!("bot.category_menu.{first}");
+    for (update, value) in [
+        (3, serde_json::json!({"text":"Подсказка","show_price":true})),
+        (4, serde_json::json!({"enabled":true})),
+        (
+            5,
+            serde_json::json!({"enabled":false,"text":"Подсказка","show_price":true}),
+        ),
+    ] {
+        db.store
+            .conn()
+            .await
+            .unwrap()
+            .settings()
+            .set(&key, &value, None)
+            .await
+            .unwrap();
+        handle_update(&ctx, callback_update(update, 814, "buy")).await;
+        if value["enabled"] == true {
+            assert_eq!(
+                last_labels(&server).await,
+                ["Первая", "Выбрать В", "Выбрать Г", "В меню"]
+            );
+        } else {
+            let now = sent(&server).await.pop().unwrap();
+            assert_eq!(now["text"], original["text"]);
+            assert_eq!(now["reply_markup"], original["reply_markup"]);
+        }
+    }
+    db.cleanup().await;
+}

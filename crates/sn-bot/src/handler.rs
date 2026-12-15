@@ -15,7 +15,7 @@ use sn_domain::bot_layout::{Screen as LayoutScreen, arrange, pack};
 use sn_domain::client::{
     Client, IdentityKind, Locale, RegistrationSource, TelegramProfile, proven_identities,
 };
-use sn_domain::ids::{SubscriptionId, TariffId};
+use sn_domain::ids::{CategoryId, SubscriptionId, TariffId};
 use sn_domain::lang;
 use sn_domain::ledger::Wallet;
 use sn_domain::money::Money;
@@ -873,6 +873,10 @@ pub(crate) async fn callback(
         PRESS => leaving::pressed(turn, client, rest).await?,
         SKIP => leaving::skipped(turn, client, rest).await?,
         "buy" => buy::start(turn, client, rest).await?,
+        "bc" => match id_arg(rest) {
+            Some(id) => buy::category(turn, client, CategoryId(id)).await?,
+            None => buy::start(turn, client, "").await?,
+        },
         "t" => match id_arg(rest) {
             Some(id) => buy::tariff(turn, client, TariffId(id)).await?,
             None => buy::start(turn, client, "").await?,

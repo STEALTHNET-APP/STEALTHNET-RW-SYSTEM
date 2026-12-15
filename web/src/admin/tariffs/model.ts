@@ -25,11 +25,18 @@ export type Tariff = {
   external_squad: string | null;
   device_discounts?: Discount[];
 };
+export type MenuText = { text: string; text_en: string };
+export type CategoryMenu = MenuText & {
+  enabled: boolean;
+  show_price: boolean;
+  notes?: Record<number, MenuText>;
+  use_tariff_descriptions?: boolean;
+};
 export type Category = { id: number; name: string; sort: number; visible: boolean; subscription_limit?: number | null };
 export type Channels = { bot: boolean; cabinet: boolean; miniapp: boolean };
 export type Stats = { tariff_id: number; sales_30d: number; channels: Channels };
 export type BoundTerm = { provider: string; title: string; tariff_id: number; period_id: number; amount: { minor: number; currency: Currency }; every: string };
-export type View = { currency: Currency; categories: Category[]; tariffs: Tariff[]; stats: Stats[]; renewals?: BoundTerm[] };
+export type View = { currency: Currency; categories: Category[]; bot_menus?: Record<number, CategoryMenu>; tariffs: Tariff[]; stats: Stats[]; renewals?: BoundTerm[] };
 export type Squad = { uuid: string; name: string; nodes: number | null };
 export type Applied = { users: number; failed: number; squads: boolean; traffic: boolean; devices: boolean; external?: boolean } | null;
 export type ExternalSquads = { squads: Array<{ uuid: string; name: string; members: number }>; panel: string | null };

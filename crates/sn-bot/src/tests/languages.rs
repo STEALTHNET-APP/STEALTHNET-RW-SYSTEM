@@ -10,7 +10,7 @@ fn english_user(id: i64) -> serde_json::Value {
     })
 }
 
-fn english_text(update_id: i64, from: i64, text: &str) -> Update {
+pub(super) fn english_text(update_id: i64, from: i64, text: &str) -> Update {
     serde_json::from_value(serde_json::json!({
         "update_id": update_id,
         "message": {
@@ -21,7 +21,7 @@ fn english_text(update_id: i64, from: i64, text: &str) -> Update {
     .unwrap()
 }
 
-fn english_callback(update_id: i64, from: i64, data: &str) -> Update {
+pub(super) fn english_callback(update_id: i64, from: i64, data: &str) -> Update {
     serde_json::from_value(serde_json::json!({
         "update_id": update_id,
         "callback_query": {

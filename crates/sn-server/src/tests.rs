@@ -1062,6 +1062,61 @@ async fn настройки_ядра_оплаты_и_remnawave_через_http()
 }
 
 #[tokio::test]
+async fn настройки_меню_категории_не_теряются_при_правке_старым_клиентом() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let menu = json!({"enabled": true, "show_price": true, "text": "Объём", "text_en": "Data"});
+    let (status, category) = h
+        .write(
+            Method::POST,
+            "/api/admin/categories",
+            &owner,
+            json!({"name": "Пакеты", "bot_menu": menu}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{category}");
+    let id = category["id"].to_string();
+    let path = format!("/api/admin/categories/{id}");
+    let (status, _) = h
+        .write(Method::PUT, &path, &owner, json!({"name": "Новые"}))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = h
+        .write(
+            Method::PUT,
+            &path,
+            &owner,
+            json!({"name": "Ошибка", "bot_menu": {"text": "я".repeat(2001)}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = h
+        .write(
+            Method::PUT,
+            &path,
+            &owner,
+            json!({"name":"Ошибка","bot_menu":{"enabled":true,"notes":{"15":{"text":"<b>Текст"}}}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (_, list) = h.get("/api/admin/tariffs", &owner).await;
+    assert_eq!(list["categories"][0]["name"], "Новые");
+    assert_eq!(list["bot_menus"][&id], menu);
+    let (status, _) = h
+        .write(
+            Method::PUT,
+            &path,
+            &owner,
+            json!({"name":"Новые","bot_menu":{"enabled":false}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, list) = h.get("/api/admin/tariffs", &owner).await;
+    assert!(list.get("bot_menus").is_none());
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn тарифы_и_категории_через_http() {
     let Some(h) = http().await else { return };
     let owner = h.owner().await;
@@ -1112,6 +1167,7 @@ async fn тарифы_и_категории_через_http() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(list["tariffs"].as_array().unwrap().len(), 1);
     assert_eq!(list["categories"][0]["name"], "Основные");
+    assert!(list.get("bot_menus").is_none());
     let mut broken = tariff.clone();
     broken["periods"][0]["prices"]["rub"] = json!(19950);
     let (status, body) = h

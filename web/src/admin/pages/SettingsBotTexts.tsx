@@ -72,6 +72,9 @@ const SAMPLES: Record<string, string> = {
   per_month: '249 ₽',
   savings: '17',
   category: 'Обычные тарифы',
+  description: 'Трафик общий для всех устройств подписки.',
+  options: '30 ГБ — для переписки\n60 ГБ — для музыки и видео',
+  option: 'для переписки',
   included: '3 устройства',
   label: 'Стандарт · 3 месяца',
   total: '747 ₽',
@@ -120,6 +123,9 @@ const SAMPLES_EN: Record<string, string> = {
   price: '$2.99',
   per_month: '$2.49',
   category: 'Regular plans',
+  description: 'The data allowance is shared across all devices.',
+  options: '30 GB — for messaging\n60 GB — for music and video',
+  option: 'for messaging',
   included: '3 devices',
   label: 'Standard · 90 days',
   total: '$7.47',
@@ -259,7 +265,7 @@ export function SettingsBotTexts() {
   const [lang, setLang] = useState<Lang>('ru');
   const [params] = useSearchParams();
   const [section, setSection] = useState(() => params.get('section') || 'menu');
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(() => params.get('q') ?? '');
   const [active, setActive] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ text: string; bad: boolean } | null>(null);
@@ -720,6 +726,9 @@ function TextRow({ entry, value, max, hardMax, image, brand, lang, untranslated,
           spellCheck
           lang={lang}
         />
+        {entry.key === 'buy.menu_title' ? (
+          <span className="cap">Общий шаблон для всех категорий с вложенным выбором. Описание категории и пояснения к тарифам задаются в «Тарифы» → «Изменить категорию», в предпросмотре — пример.</span>
+        ) : null}
         {entry.vars.length ? (
           <span className="bt-vars" aria-label="Подстановки">
             {entry.vars.map((v) => (

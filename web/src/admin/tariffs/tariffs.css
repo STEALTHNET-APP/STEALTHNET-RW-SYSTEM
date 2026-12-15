@@ -295,6 +295,47 @@
   height: 42px;
 }
 
+.tf-bot-menu {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.tf-bot-menu .tf-switchrow {
+  height: auto;
+  min-height: 32px;
+}
+
+.tf-bot-menu .tf-desc-visual,
+.tf-bot-menu .tf-desc-text {
+  min-height: 112px;
+  max-height: 210px;
+  height: auto;
+}
+
+.tf-bot-menu .tf-desc-tools {
+  min-width: 0;
+}
+
+.tf-menu-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tf-menu-picker select {
+  flex: 1 1 220px;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.tf-menu-link {
+  color: var(--accent);
+}
+
 .tf-variant {
   display: flex;
   flex-direction: column;
