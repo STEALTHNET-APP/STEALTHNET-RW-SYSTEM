@@ -2316,6 +2316,7 @@ async fn тариф_из_админки_проверяет_сквады_в_remna
                 sort: None,
                 visible: true,
                 subscription_limit: None,
+                bot_menu: None,
             },
             admin,
         )
@@ -2398,6 +2399,7 @@ async fn описание_тарифа_с_оформлением_сохраня�
                 sort: None,
                 visible: true,
                 subscription_limit: None,
+                bot_menu: None,
             },
             admin,
         )

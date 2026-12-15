@@ -72,6 +72,10 @@ const SAMPLES: Record<string, string> = {
   per_month: '249 ₽',
   savings: '17',
   category: 'Обычные тарифы',
+  description: 'Трафик общий для всех устройств подписки.',
+  options: '30 ГБ — для переписки\n60 ГБ — для музыки и видео',
+  option: 'для переписки',
+  devices: ' · +1 устр.',
   included: '3 устройства',
   label: 'Стандарт · 3 месяца',
   total: '747 ₽',
@@ -120,6 +124,10 @@ const SAMPLES_EN: Record<string, string> = {
   price: '$2.99',
   per_month: '$2.49',
   category: 'Regular plans',
+  description: 'The data allowance is shared across all devices.',
+  options: '30 GB — for messaging\n60 GB — for music and video',
+  option: 'for messaging',
+  devices: ' · +1 extra',
   included: '3 devices',
   label: 'Standard · 90 days',
   total: '$7.47',
@@ -212,7 +220,19 @@ function draftIsPlain(entry: Entry, draft: ButtonDraft): boolean {
   return (text === '' || text === entry.default) && draft.emoji_id.trim() === '' && draft.style === '' && !draft.hidden;
 }
 
+function menuTemplate(value: string): string {
+  return value
+    .replaceAll('{{TARIFF}}', '{category}')
+    .replaceAll('{{DESCRIPTION}}', '{description}')
+    .replaceAll('{{OPTIONS}}', '{options}')
+    .replaceAll('{{DAYS}}', '{days}')
+    .replaceAll('{{DEVICES}}', '{devices}');
+}
+
 function textProblem(entry: Entry, value: string, max: number): string | null {
+  if (entry.key === 'buy.menu_title' && (value.includes('{{') || value.includes('}}'))) {
+    return 'Неизвестная подстановка. Выберите её из списка под текстом.';
+  }
   if (!value.trim()) {
     return entry.optional ? null : 'текст не может быть пустым';
   }
@@ -259,7 +279,7 @@ export function SettingsBotTexts() {
   const [lang, setLang] = useState<Lang>('ru');
   const [params] = useSearchParams();
   const [section, setSection] = useState(() => params.get('section') || 'menu');
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(() => params.get('q') ?? '');
   const [active, setActive] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ text: string; bad: boolean } | null>(null);
@@ -715,11 +735,14 @@ function TextRow({ entry, value, max, hardMax, image, brand, lang, untranslated,
           aria-invalid={problem !== null}
           aria-describedby={`${id}-cap`}
           onFocus={onFocus}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(e) => onChange(entry.key === 'buy.menu_title' ? menuTemplate(e.target.value) : e.target.value)}
           disabled={disabled}
           spellCheck
           lang={lang}
         />
+        {entry.key === 'buy.menu_title' ? (
+          <span className="cap">Общий шаблон для всех вложенных категорий. Описание и пояснения задаются в «Тарифы → Изменить категорию». Можно вставить старый шаблон с двойными скобками. В предпросмотре приведён пример.</span>
+        ) : null}
         {entry.vars.length ? (
           <span className="bt-vars" aria-label="Подстановки">
             {entry.vars.map((v) => (

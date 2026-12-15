@@ -15,6 +15,77 @@ use sn_remnawave::{BulkSquadsRequest, BulkUpdateRequest, BulkUserFields};
 use sn_store::{Db, NewCategory, NewPeriod, NewTariff, TariffUsage};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+const MENU_PREFIX: &str = "bot.category_menu.";
+// Keep the notes with their category. Editing them has no effect on other sales channels.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OptionNote {
+    pub text: String,
+    pub text_en: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CategoryMenu {
+    pub enabled: bool,
+    pub show_price: bool,
+    pub text: String,
+    pub text_en: String,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub notes: BTreeMap<TariffId, OptionNote>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub use_tariff_descriptions: bool,
+}
+
+impl CategoryMenu {
+    fn validate(&self) -> ServiceResult<()> {
+        let check = |label, value: &str| {
+            if value.contains('\0') {
+                return Err(invalid(label, "недопустимый символ"));
+            }
+            clean_description(value).map_err(|err| invalid_from(label, err))?;
+            Ok(())
+        };
+        check("Описание категории", &self.text)?;
+        check("Описание категории на английском", &self.text_en)?;
+        for note in self.notes.values() {
+            check("Пояснение к тарифу", &note.text)?;
+            check("Пояснение к тарифу на английском", &note.text_en)?;
+        }
+        Ok(())
+    }
+}
+
+async fn read_menus(db: &mut impl Db) -> ServiceResult<BTreeMap<CategoryId, CategoryMenu>> {
+    let mut menus = BTreeMap::new();
+    for (key, value) in db.settings().with_prefix(MENU_PREFIX).await? {
+        if let Some(id) = key.strip_prefix(MENU_PREFIX).and_then(|s| s.parse().ok())
+            && let Ok(menu) = serde_json::from_value::<CategoryMenu>(value)
+            && menu.validate().is_ok()
+        {
+            menus.insert(CategoryId(id), menu);
+        }
+    }
+    Ok(menus)
+}
+
+// Older admin clients omit bot_menu when renaming or hiding a category.
+async fn save_menu(
+    db: &mut impl Db,
+    id: CategoryId,
+    menu: Option<&CategoryMenu>,
+    admin: AdminId,
+) -> ServiceResult<()> {
+    let Some(menu) = menu else { return Ok(()) };
+    let key = format!("{MENU_PREFIX}{id}");
+    if menu == &CategoryMenu::default() {
+        db.settings().delete(&key).await?;
+    } else {
+        db.settings().set_as(&key, menu, Some(admin)).await?;
+    }
+    Ok(())
+}
+
 pub const MAX_NAME_CHARS: usize = 100;
 pub const MAX_PERIOD_DAYS: u32 = 3_650;
 pub const MAX_DEVICES: u32 = 100;
@@ -64,6 +135,8 @@ pub struct CategoryInput {
     pub visible: bool,
     #[serde(default)]
     pub subscription_limit: Option<u32>,
+    #[serde(default)]
+    pub bot_menu: Option<CategoryMenu>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -165,6 +238,8 @@ pub fn held(usage: &TariffUsage) -> String {
 pub struct TariffsView {
     pub currency: Currency,
     pub categories: Vec<Category>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub bot_menus: BTreeMap<CategoryId, CategoryMenu>,
     pub tariffs: Vec<Tariff>,
     pub stats: Vec<TariffStats>,
     pub renewals: Vec<crate::renewals::BoundTerm>,
@@ -368,6 +443,9 @@ impl CategoryInput {
         if name.is_empty() || name.chars().count() > 60 {
             return Err(invalid("Категория", "название от 1 до 60 символов"));
         }
+        if let Some(menu) = &self.bot_menu {
+            menu.validate()?;
+        }
         check_subscription_limit(self.subscription_limit)
             .map_err(|err| invalid_from("Подписок этой категории у клиента", err))?;
         Ok(NewCategory {
@@ -385,6 +463,11 @@ pub struct TariffAdmin<'a> {
 impl<'a> TariffAdmin<'a> {
     pub fn new(services: &'a Services) -> Self {
         TariffAdmin { services }
+    }
+
+    pub async fn bot_menus(&self) -> ServiceResult<BTreeMap<CategoryId, CategoryMenu>> {
+        let mut conn = self.services.store().conn().await?;
+        read_menus(&mut conn).await
     }
 
     pub async fn list(&self) -> ServiceResult<TariffsView> {
@@ -410,6 +493,7 @@ impl<'a> TariffAdmin<'a> {
         Ok(TariffsView {
             currency: self.services.settings().currency,
             categories: conn.tariffs().categories(true).await?,
+            bot_menus: read_menus(&mut conn).await?,
             tariffs,
             stats,
             renewals: crate::renewals::bound_terms(self.services),
@@ -486,6 +570,7 @@ impl<'a> TariffAdmin<'a> {
             ));
         }
         tx.tariffs().delete_category(id).await?;
+        tx.settings().delete(&format!("{MENU_PREFIX}{id}")).await?;
         tx.audit()
             .record(&Actor::Admin(admin).audit(
                 "category.delete",
@@ -861,6 +946,7 @@ impl<'a> TariffAdmin<'a> {
             .tariffs()
             .set_subscription_limit(created.id, input.subscription_limit)
             .await?;
+        save_menu(&mut tx, created.id, input.bot_menu.as_ref(), admin).await?;
         tx.audit()
             .record(&Actor::Admin(admin).audit(
                 "category.create",
@@ -869,6 +955,7 @@ impl<'a> TariffAdmin<'a> {
                 serde_json::json!({
                     "name": created.name,
                     "subscription_limit": created.subscription_limit,
+                    "bot_menu": input.bot_menu.as_ref().map(|m| m.enabled),
                 }),
             ))
             .await?;
@@ -891,6 +978,7 @@ impl<'a> TariffAdmin<'a> {
             .tariffs()
             .set_subscription_limit(id, input.subscription_limit)
             .await?;
+        save_menu(&mut tx, updated.id, input.bot_menu.as_ref(), admin).await?;
         tx.audit()
             .record(&Actor::Admin(admin).audit(
                 "category.update",
@@ -900,6 +988,7 @@ impl<'a> TariffAdmin<'a> {
                     "name": updated.name,
                     "visible": updated.visible,
                     "subscription_limit": updated.subscription_limit,
+                    "bot_menu": input.bot_menu.as_ref().map(|m| m.enabled),
                 }),
             ))
             .await?;
@@ -1098,6 +1187,7 @@ mod tests {
             sort: None,
             visible: true,
             subscription_limit: limit,
+            bot_menu: None,
         };
         assert!(category(None).to_new().is_ok());
         assert!(category(Some(1)).to_new().is_ok());

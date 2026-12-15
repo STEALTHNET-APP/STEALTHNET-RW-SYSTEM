@@ -1548,6 +1548,86 @@ pub static CATALOG: &[Entry] = &[
         &[],
     ),
     line(
+        "buy.menu_line",
+        Buy,
+        "Вложенная категория в списке тарифов",
+        "{category}",
+        &[CATEGORY],
+    ),
+    line(
+        "buy.menu_line_from",
+        Buy,
+        "Вложенная категория в списке тарифов с ценой",
+        "{category} · от <b>{price}</b>",
+        &[CATEGORY, PRICE],
+    ),
+    text(
+        "buy.menu_title",
+        Buy,
+        "Вложенный выбор тарифа: текст над вариантами",
+        "<b>{category}</b>\n\n{description}\n\n{options}",
+        &[
+            CATEGORY,
+            Var {
+                name: "description",
+                hint: "описание категории для бота",
+            },
+            Var {
+                name: "options",
+                hint: "тарифы с пояснениями, по одному в строке",
+            },
+            Var {
+                name: "days",
+                hint: "общий срок, если он один для всех вариантов",
+            },
+            Var {
+                name: "devices",
+                hint: "дополнительные устройства, если уже выбраны",
+            },
+        ],
+    ),
+    line(
+        "buy.menu_option",
+        Buy,
+        "Вложенный выбор тарифа: строка с пояснением",
+        "{tariff} — {option}",
+        &[
+            TARIFF,
+            Var {
+                name: "option",
+                hint: "пояснение к варианту",
+            },
+        ],
+    ),
+    line(
+        "buy.menu_devices",
+        Buy,
+        "Вложенный выбор тарифа: выбранные доп. устройства",
+        " · +{count} устр.",
+        &[COUNT],
+    ),
+    button(
+        "buy.btn.category",
+        Buy,
+        "Открыть категорию",
+        "{category}",
+        &[CATEGORY],
+    ),
+    button(
+        "buy.btn.option",
+        Buy,
+        "Тариф в категории с ценой",
+        "{tariff} · {price}",
+        &[TARIFF, PRICE],
+    ),
+    button(
+        "buy.btn.option_from",
+        Buy,
+        "Тариф в категории с несколькими сроками",
+        "{tariff} · от {price}",
+        &[TARIFF, PRICE],
+    ),
+    line(
         "buy.category",
         Buy,
         "Категория тарифов",
@@ -5143,6 +5223,24 @@ pub fn clean_text(key: &str, raw: &str) -> Result<String, EntryProblem> {
             format!("слишком длинно: больше {TEXT_MAX} символов"),
         ));
     }
+    // Import the previous traffic picker format only on this screen.
+    let raw = if key == "buy.menu_title" {
+        let raw = raw
+            .replace("{{TARIFF}}", "{category}")
+            .replace("{{DESCRIPTION}}", "{description}")
+            .replace("{{OPTIONS}}", "{options}")
+            .replace("{{DAYS}}", "{days}")
+            .replace("{{DEVICES}}", "{devices}");
+        if raw.contains("{{") || raw.contains("}}") {
+            return Err(problem(
+                key,
+                "неизвестная подстановка, выберите её из списка под текстом",
+            ));
+        }
+        raw
+    } else {
+        raw
+    };
     check_vars(entry, &raw)?;
     normalize_markup(&raw).map_err(|p| problem(key, p.message()))
 }
@@ -5409,6 +5507,27 @@ mod tests {
                 "A&lt;b&gt; · <code>42</code>".to_string(),
                 "№7, A&lt;b&gt;".to_string()
             )
+        );
+    }
+
+    #[test]
+    fn шаблон_вложенного_выбора_принимает_старые_подстановки() {
+        let key = "buy.menu_title";
+        let raw = "{{DESCRIPTION}}\n\n📊 <b>Выберите объём трафика:</b>\n\n{{OPTIONS}}";
+        assert_eq!(
+            clean_text(key, raw).unwrap(),
+            "{description}\n\n📊 <b>Выберите объём трафика:</b>\n\n{options}"
+        );
+        assert_eq!(
+            clean_text(key, "{{TARIFF}} · {{DAYS}}{{DEVICES}}").unwrap(),
+            "{category} · {days}{devices}"
+        );
+        assert!(clean_text(key, "{{UNKNOWN}}").is_err());
+        assert!(clean_text(key, "<b>{{TARIFF}}").is_err());
+        // Existing templates keep their original treatment of double braces.
+        assert_eq!(
+            clean_text("buy.tariff_line_plain", "{{OPTIONS}}").unwrap(),
+            "{{OPTIONS}}"
         );
     }
 

@@ -1,6 +1,6 @@
 use chrono::Duration;
 use serde::{Deserialize, Serialize};
-use sn_domain::ids::{PeriodId, SubscriptionId, TariffId};
+use sn_domain::ids::{CategoryId, PeriodId, SubscriptionId, TariffId};
 use sn_services::Services;
 use sn_store::{Db, StoreResult};
 
@@ -41,6 +41,8 @@ pub struct Cart {
     pub category_renew: bool,
     #[serde(default)]
     pub from_list: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub menu_category: Option<CategoryId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
