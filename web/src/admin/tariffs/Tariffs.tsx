@@ -3,7 +3,8 @@ import { api, ApiError } from '../../lib/api';
 import { count, groupDigits, money, NBSP, plural } from '../../lib/format';
 import { Icon } from '../../lib/icons';
 import { usePhone } from '../../lib/media';
-import { ConfirmDialog, Dialog } from '../client/dialogs';
+import { Dialog } from '../client/dialogs';
+import { DeleteCategory } from './DeleteCategory';
 import { DeleteTariff } from './DeleteTariff';
 import { DescriptionField, descriptionProblem } from './Description';
 import { tgLength, tgLine } from '../../lib/tgMarkup';
@@ -17,6 +18,7 @@ import {
   dropPlace,
   fromRaw,
   GIB,
+  hasBotTexts,
   inputOf,
   limitText,
   moveItem,
@@ -102,7 +104,7 @@ export function Tariffs() {
   const [hwidOff, setHwidOff] = useState(false);
   const [trial, setTrial] = useState<Trial | null>(null);
   const [multi, setMulti] = useState<Multi | null>(null);
-  const [dialog, setDialog] = useState<'' | 'category' | 'category-edit' | 'trial' | 'multi' | 'delete' | 'promotions'>(() =>
+  const [dialog, setDialog] = useState<'' | 'category' | 'category-edit' | 'category-delete' | 'trial' | 'multi' | 'delete' | 'promotions'>(() =>
     new URLSearchParams(window.location.search).has('promotions') ? 'promotions' : '',
   );
   const [promotions, setPromotions] = useState<PromotionsView | null>(null);
@@ -544,7 +546,7 @@ export function Tariffs() {
             <button type="button" className="b38 hov" onClick={startNew}>
               Создать тариф
             </button>
-            <button type="button" className="b38 hov" style={{ color: 'var(--bad)' }} onClick={() => setDialog('delete')}>
+            <button type="button" className="b38 hov" style={{ color: 'var(--bad)' }} onClick={() => setDialog('category-delete')}>
               Удалить категорию
             </button>
           </div>
@@ -678,6 +680,7 @@ export function Tariffs() {
           multi={multi}
           onMulti={settingsOk && multi ? () => setDialog('multi') : null}
           onClose={() => setDialog('')}
+          onDelete={dialog === 'category-edit' ? () => setDialog('category-delete') : null}
           onDone={async (id) => {
             setDialog('');
             await load();
@@ -736,16 +739,20 @@ export function Tariffs() {
           }}
         />
       ) : null}
-      {dialog === 'delete' && !draft && category !== null ? (
-        <ConfirmDialog
-          title="Удалить категорию"
-          text="Пустая категория исчезнет из списка и из каталога для клиентов."
-          confirm="Удалить категорию"
+      {dialog === 'category-delete' && picked ? (
+        <DeleteCategory
+          category={picked}
+          others={categories.filter((c) => c.id !== picked.id)}
+          tariffs={shown.length}
+          botTexts={hasBotTexts(view?.bot_menus?.[picked.id])}
+          onCreate={() => setDialog('category')}
           onClose={() => setDialog('')}
-          run={async () => {
-            await api(`/api/admin/categories/${category}`, { method: 'DELETE' });
+          onDeleted={async (movedTo) => {
             setDialog('');
-            setCategory(null);
+            setDraft(null);
+            setSaved(null);
+            setFormError(null);
+            setCategory(movedTo);
             await load();
           }}
         />
@@ -1259,12 +1266,13 @@ type CategoryProps = {
   multi: Multi | null;
   onMulti: (() => void) | null;
   onClose: () => void;
+  onDelete: (() => void) | null;
   onDone: (id: number) => Promise<void>;
 };
 
 const TEMPLATE_LINK = `/admin/settings/bot/texts?section=buy&q=${encodeURIComponent('Вложенный выбор')}`;
 
-function CategoryDialog({ category, menu, tariffs, availableInBot, canEditTemplate, multi, onMulti, onClose, onDone }: CategoryProps) {
+function CategoryDialog({ category, menu, tariffs, availableInBot, canEditTemplate, multi, onMulti, onClose, onDelete, onDone }: CategoryProps) {
   const [name, setName] = useState(category?.name ?? '');
   const [nested, setNested] = useState(menu?.enabled ?? false);
   const [prices, setPrices] = useState(menu?.show_price ?? false);
@@ -1442,6 +1450,11 @@ function CategoryDialog({ category, menu, tariffs, availableInBot, canEditTempla
         <button type="button" className="btn-line hov" onClick={onClose} disabled={busy}>
           Отменить
         </button>
+        {onDelete ? (
+          <button type="button" className="tf-del end" onClick={onDelete} disabled={busy}>
+            Удалить категорию
+          </button>
+        ) : null}
       </div>
     </Dialog>
   );

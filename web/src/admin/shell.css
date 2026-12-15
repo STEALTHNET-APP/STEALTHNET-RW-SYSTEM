@@ -601,6 +601,7 @@ a.btn-line {
 }
 
 .btn-main:disabled,
+.btn-bad:disabled,
 .btn-line:disabled {
   opacity: 0.5;
   cursor: default;

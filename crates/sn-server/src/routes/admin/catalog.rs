@@ -257,16 +257,22 @@ async fn external_squads(
     ))
 }
 
+#[derive(Deserialize)]
+struct RemoveCategoryQuery {
+    move_to: Option<CategoryId>,
+}
+
 async fn remove_category(
     admin: CurrentAdmin,
     State(state): State<AppState>,
     Path(id): Path<i64>,
+    ApiQuery(query): ApiQuery<RemoveCategoryQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
     admin.require(Permission::Tariffs)?;
     state
         .services
         .tariffs()
-        .delete_category(CategoryId(id), admin.0.admin_id)
+        .delete_category(CategoryId(id), query.move_to, admin.0.admin_id)
         .await?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }

@@ -2098,6 +2098,8 @@ const FIELDS: &[(&str, &str)] = &[
     ("released", "Освобождено"),
     ("missing", "Не найдено"),
     ("subscription_limit", "Лимит подписок"),
+    ("moved_tariffs", "Перенесены тарифы"),
+    ("moved_to", "В категорию"),
     ("standard", "Стандартный набор"),
     ("tag", "Метка"),
     ("page_config", "Настройки страницы"),

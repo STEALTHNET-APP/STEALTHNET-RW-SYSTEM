@@ -43,6 +43,14 @@ export type ExternalSquads = { squads: Array<{ uuid: string; name: string; membe
 
 export const GIB = 1024 ** 3;
 
+export function hasBotTexts(menu: CategoryMenu | undefined): boolean {
+  return menu ? [menu, ...Object.values(menu.notes ?? {})].some((t) => Boolean(t.text.trim() || t.text_en.trim())) : false;
+}
+
+export function removalPath(id: number, moveTo: number | null): string {
+  return `/api/admin/categories/${id}${moveTo === null ? '' : `?move_to=${moveTo}`}`;
+}
+
 export const RESETS: Array<{ value: TrafficReset; label: string; short: string; hint: string }> = [
   { value: 'month', label: 'Каждый месяц, 1-го числа', short: 'сброс 1-го числа', hint: '' },
   { value: 'month_rolling', label: 'Каждый месяц, в день оформления', short: 'сброс в день оформления', hint: 'В то же число, когда клиент впервые получил подписку' },

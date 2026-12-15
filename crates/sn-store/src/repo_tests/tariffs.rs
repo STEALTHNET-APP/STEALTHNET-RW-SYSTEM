@@ -407,6 +407,67 @@ async fn смена_порядка_тарифов_и_сроков_сохраня
 }
 
 #[tokio::test]
+async fn тарифы_категории_переносятся_в_конец_другой() {
+    let Some(db) = test_store().await else { return };
+    let mut conn = db.store.conn().await.unwrap();
+    let from = category(&mut conn, "Старая").await;
+    let to = category(&mut conn, "Новая").await;
+    let gone = category(&mut conn, "Удалённая").await;
+    conn.tariffs().delete_category(gone).await.unwrap();
+    let mut made = Vec::new();
+    for (place, name, sort) in [
+        (from, "Второй", 7),
+        (from, "Первый", 3),
+        (to, "Свой", 40),
+        (from, "Без продаж", 9),
+        (from, "Удалённый", 1),
+    ] {
+        let mut new = tariff(place, vec![period(30, 349, 24_900, 175)], &[1]);
+        new.name = name.into();
+        new.sort = sort;
+        new.on_sale = name != "Без продаж";
+        made.push(conn.tariffs().create(&new).await.unwrap());
+    }
+    conn.tariffs().soft_delete(made[4].id).await.unwrap();
+
+    let locked = conn
+        .tariffs()
+        .lock_categories(&[to, gone, from])
+        .await
+        .unwrap();
+    assert_eq!(
+        locked.iter().map(|c| c.id).collect::<Vec<_>>(),
+        vec![from, to]
+    );
+    assert_eq!(
+        conn.tariffs().move_tariffs(from, to).await.unwrap(),
+        vec!["Первый", "Второй", "Без продаж"]
+    );
+    assert_eq!(conn.tariffs().category_tariffs(from).await.unwrap(), 0);
+    let list = conn.tariffs().list(true).await.unwrap();
+    assert_eq!(
+        list.iter()
+            .map(|t| (t.name.as_str(), t.category_id, t.sort, t.on_sale))
+            .collect::<Vec<_>>(),
+        vec![
+            ("Свой", to, 0, true),
+            ("Первый", to, 1, true),
+            ("Второй", to, 2, true),
+            ("Без продаж", to, 3, false),
+        ]
+    );
+    assert!(
+        conn.tariffs()
+            .move_tariffs(from, to)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    drop(conn);
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn порядок_категорий_меняется_целиком_и_дописывает_пропущенные() {
     let Some(db) = test_store().await else { return };
     let mut conn = db.store.conn().await.unwrap();

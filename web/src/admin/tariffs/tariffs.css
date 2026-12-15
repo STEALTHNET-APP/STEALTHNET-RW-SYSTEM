@@ -421,6 +421,10 @@
   cursor: pointer;
 }
 
+.tf-del.end {
+  margin-left: auto;
+}
+
 .tf-note:empty {
   display: none;
 }

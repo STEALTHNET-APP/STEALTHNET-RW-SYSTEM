@@ -12,7 +12,7 @@ use sn_domain::tariff::{
 };
 use sn_domain::traffic::TrafficPolicy;
 use sn_remnawave::{BulkSquadsRequest, BulkUpdateRequest, BulkUserFields};
-use sn_store::{Db, NewCategory, NewPeriod, NewTariff, TariffUsage};
+use sn_store::{Db, NewCategory, NewPeriod, NewTariff, StoreError, TariffUsage};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 const MENU_PREFIX: &str = "bot.category_menu.";
@@ -559,23 +559,53 @@ impl<'a> TariffAdmin<'a> {
         Ok(())
     }
 
-    pub async fn delete_category(&self, id: CategoryId, admin: AdminId) -> ServiceResult<()> {
+    pub async fn delete_category(
+        &self,
+        id: CategoryId,
+        move_to: Option<CategoryId>,
+        admin: AdminId,
+    ) -> ServiceResult<()> {
+        const TARGET: &str = "Куда перенести тарифы";
+        if move_to == Some(id) {
+            return Err(invalid(TARGET, "выберите другую категорию"));
+        }
+        let ids: Vec<CategoryId> = std::iter::once(id).chain(move_to).collect();
         let mut tx = self.services.store().begin().await?;
-        let used = tx.tariffs().category_tariffs(id).await?;
-        if used > 0 {
+        let found = tx.tariffs().lock_categories(&ids).await?;
+        let live = |id: CategoryId| found.iter().find(|c| c.id == id);
+        let category = live(id).ok_or(StoreError::NotFound("категория"))?;
+        let target = match move_to {
+            Some(to) => Some(
+                live(to)
+                    .ok_or_else(|| invalid(TARGET, "этой категории уже нет, обновите страницу"))?,
+            ),
+            None => None,
+        };
+        let moved = match target {
+            Some(to) => tx.tariffs().move_tariffs(id, to.id).await?,
+            None => Vec::new(),
+        };
+        if tx.tariffs().category_tariffs(id).await? > 0 {
             return Err(ServiceError::rejected(
                 "category.in_use",
-                "в категории есть тарифы: перенесите или удалите их",
+                "В категории есть тарифы. Выберите, в какую категорию их перенести, или удалите их",
             ));
         }
         tx.tariffs().delete_category(id).await?;
         tx.settings().delete(&format!("{MENU_PREFIX}{id}")).await?;
+        let moved_to = target
+            .filter(|_| !moved.is_empty())
+            .map(|to| to.name.as_str());
         tx.audit()
             .record(&Actor::Admin(admin).audit(
                 "category.delete",
                 "category",
                 Some(id.0),
-                serde_json::json!({}),
+                serde_json::json!({
+                    "name": category.name,
+                    "moved_tariffs": moved,
+                    "moved_to": moved_to,
+                }),
             ))
             .await?;
         tx.commit().await?;

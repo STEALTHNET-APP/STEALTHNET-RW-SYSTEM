@@ -176,6 +176,50 @@ async fn вторая_оплата_до_выдачи_первой_не_созд�
 }
 
 #[tokio::test]
+async fn счёт_до_удаления_категории_продлевает_а_не_заменяет_подписку() {
+    let Some(kit) = kit().await else { return };
+    let (admin, _) = kit
+        .services
+        .auth()
+        .upsert_owner("category@example.com", "длинный пароль владельца")
+        .await
+        .unwrap();
+    let client_id = client(&kit.services, 315).await;
+    let standard = standard(&kit.services).await;
+    let other = category(&kit.services, "Общая").await;
+    credit(&kit.services, client_id, 10_000).await;
+    let first = buy_with_balance(&kit.services, client_id, cart(&standard, 30, None)).await;
+    let second = buy_with_balance(&kit.services, client_id, cart(&standard, 90, None)).await;
+    let created = deliver(&kit, first.id).await;
+    kit.services
+        .tariffs()
+        .delete_category(standard.category_id, Some(other), admin)
+        .await
+        .unwrap();
+    let renewed = deliver(&kit, second.id).await;
+    assert_eq!(renewed.id, created.id);
+    assert_eq!(
+        renewed.mirror.expire_at,
+        created.mirror.expire_at.map(|at| at + Duration::days(90))
+    );
+    let second = order(&kit.services, second.id).await;
+    assert_eq!(second.kind, OrderKind::Renewal);
+    assert_eq!(
+        second.snapshot.unwrap().category_id,
+        standard.category_id,
+        "в заказе остаётся категория на момент покупки"
+    );
+    let view = kit
+        .services
+        .checkout()
+        .quote(client_id, &cart(&standard, 30, None))
+        .await
+        .unwrap();
+    assert_eq!(view.kind, PlanKind::Renewal);
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn с_мультиподписками_новая_покупка_даёт_новую_подписку() {
     let Some(kit) = kit().await else { return };
     set_multi(&kit, true).await;

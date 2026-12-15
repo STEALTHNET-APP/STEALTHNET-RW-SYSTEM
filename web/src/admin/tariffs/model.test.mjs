@@ -11,7 +11,7 @@ registerHooks({
   },
 });
 
-const { blankDraft, dropPlace, inputOf, moveItem, sortPeriodsByDays } = await import('./model.ts');
+const { blankDraft, dropPlace, hasBotTexts, inputOf, moveItem, removalPath, sortPeriodsByDays } = await import('./model.ts');
 
 test('moveItem переставляет элементы и не меняет исходный список', () => {
   const source = ['a', 'b', 'c', 'd'];
@@ -65,4 +65,19 @@ test('inputOf проставляет sort по текущему порядку �
       { days: 30, sort: 2 },
     ],
   );
+});
+
+test('removalPath называет категорию для тарифов, только когда её выбрали', () => {
+  assert.equal(removalPath(7, null), '/api/admin/categories/7');
+  assert.equal(removalPath(7, 12), '/api/admin/categories/7?move_to=12');
+});
+
+test('hasBotTexts видит описание категории и пояснения на любом языке', () => {
+  const menu = (patch) => ({ enabled: true, show_price: false, text: '', text_en: '', ...patch });
+  assert.equal(hasBotTexts(undefined), false);
+  assert.equal(hasBotTexts(menu({ text: '  ' })), false);
+  assert.equal(hasBotTexts(menu({ text: 'Для дома' })), true);
+  assert.equal(hasBotTexts(menu({ text_en: 'For home' })), true);
+  assert.equal(hasBotTexts(menu({ notes: { 4: { text: '', text_en: ' ' } } })), false);
+  assert.equal(hasBotTexts(menu({ notes: { 4: { text: 'Три устройства', text_en: '' } } })), true);
 });

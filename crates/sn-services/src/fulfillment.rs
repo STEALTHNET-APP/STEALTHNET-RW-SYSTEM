@@ -1322,10 +1322,7 @@ impl<'a> Fulfillment<'a> {
         if order.subscription_id.is_none() {
             self.ensure_not_blocked(&order).await?;
         }
-        let snapshot = order
-            .snapshot
-            .clone()
-            .ok_or_else(|| Halt::Review("в заказе нет снимка тарифа".into()))?;
+        let snapshot = self.snapshot_of(&order).await?;
         match self.category_guard(&order, &snapshot).await? {
             Some(CategoryGuard::Change) => {
                 with_category_lock(
@@ -1577,11 +1574,28 @@ impl<'a> Fulfillment<'a> {
         )))
     }
 
-    async fn context(&self, order: Order) -> Result<Context, Halt> {
-        let snapshot = order
+    async fn snapshot_of(&self, order: &Order) -> Result<TariffSnapshot, Halt> {
+        let mut snapshot = order
             .snapshot
             .clone()
             .ok_or_else(|| Halt::Review("в заказе нет снимка тарифа".into()))?;
+        if let Some(category) = self.tariff_category(snapshot.tariff_id).await? {
+            snapshot.category_id = category;
+        }
+        Ok(snapshot)
+    }
+
+    async fn tariff_category(&self, id: TariffId) -> Result<Option<CategoryId>, Halt> {
+        let mut conn = self.services.store().conn().await?;
+        match conn.tariffs().get(id).await {
+            Ok(tariff) => Ok(Some(tariff.category_id)),
+            Err(StoreError::NotFound(_)) => Ok(None),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    async fn context(&self, order: Order) -> Result<Context, Halt> {
+        let snapshot = self.snapshot_of(&order).await?;
         let subscription = self.ensure_subscription(&order, &snapshot).await?;
         let mut conn = self.services.store().conn().await?;
         let client = conn.clients().get(order.client_id).await?;
@@ -2028,14 +2042,9 @@ impl<'a> Fulfillment<'a> {
     }
 
     async fn subscription_category(&self, context: &Context) -> Result<Option<CategoryId>, Halt> {
-        let Some(tariff_id) = context.subscription.tariff_id else {
-            return Ok(None);
-        };
-        let mut conn = self.services.store().conn().await?;
-        match conn.tariffs().get(tariff_id).await {
-            Ok(tariff) => Ok(Some(tariff.category_id)),
-            Err(StoreError::NotFound(_)) => Ok(None),
-            Err(err) => Err(err.into()),
+        match context.subscription.tariff_id {
+            Some(id) => self.tariff_category(id).await,
+            None => Ok(None),
         }
     }
 

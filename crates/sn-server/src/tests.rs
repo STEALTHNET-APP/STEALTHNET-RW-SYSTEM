@@ -3146,6 +3146,162 @@ async fn тарифы_каналы_применение_и_удаление_че
 }
 
 #[tokio::test]
+async fn категория_с_тарифами_удаляется_с_переносом_в_другую() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let support = h
+        .admin("support-category-delete@example.com", AdminRole::Support)
+        .await;
+    h.remna.set_squads(vec![InternalSquad {
+        uuid: Uuid::from_u128(1),
+        name: "Основной".into(),
+        view_position: 0,
+        info: SquadInfo::default(),
+        inbounds: Vec::new(),
+    }]);
+    let mut categories = Vec::new();
+    for name in ["Старая", "Новая", "Запасная"] {
+        let (status, made) = h
+            .write(
+                Method::POST,
+                "/api/admin/categories",
+                &owner,
+                json!({
+                    "name": name,
+                    "bot_menu": { "enabled": true, "text": format!("Описание {name}") }
+                }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{made}");
+        categories.push(made["id"].as_i64().unwrap());
+    }
+    let [old, new, spare] = categories[..] else {
+        unreachable!()
+    };
+    let mut tariffs = Vec::new();
+    for (category, name) in [(new, "Свой"), (old, "Первый"), (old, "Второй")] {
+        let (status, made) = h
+            .write(
+                Method::POST,
+                "/api/admin/tariffs",
+                &owner,
+                json!({
+                    "category_id": category,
+                    "name": name,
+                    "sort": tariffs.len(),
+                    "devices": { "included": 1, "extra": null },
+                    "traffic": { "limit_bytes": null, "reset": "no_reset" },
+                    "squads": [Uuid::from_u128(1)],
+                    "periods": [{ "days": 30, "prices": { "usd": 299, "rub": 19900 }, "stars": 150 }]
+                }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{made}");
+        tariffs.push(made["id"].as_i64().unwrap());
+    }
+    let client = h.client(5_093_118_512).await;
+    let subscription = {
+        let mut conn = h.services().store().conn().await.unwrap();
+        conn.subscriptions()
+            .create(&sn_store::NewSubscription {
+                client_id: client,
+                tariff_id: Some(sn_domain::ids::TariffId(tariffs[1])),
+                kind: sn_domain::subscription::SubscriptionKind::Paid,
+                extra_devices: 0,
+                autorenew: sn_domain::subscription::AutoRenewState::default(),
+            })
+            .await
+            .unwrap()
+            .id
+    };
+    let path = |query: &str| format!("/api/admin/categories/{old}{query}");
+    let places = |list: &Value| -> Vec<(String, i64)> {
+        list["tariffs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                (
+                    t["name"].as_str().unwrap().to_string(),
+                    t["category_id"].as_i64().unwrap(),
+                )
+            })
+            .collect()
+    };
+    let before = h.get("/api/admin/tariffs", &owner).await.1;
+
+    let remove = |path: String, token: &str| {
+        let token = token.to_string();
+        let h = &h;
+        async move { h.write(Method::DELETE, &path, &token, json!({})).await }
+    };
+    let (status, _) = remove(path(&format!("?move_to={new}")), &support).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = remove(path(""), &owner).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"]["code"], "category.in_use");
+    for wrong in [old, 9_999_999] {
+        let (status, body) = remove(path(&format!("?move_to={wrong}")), &owner).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(body["error"]["code"], "tariff.invalid");
+    }
+    let (status, body) = remove(path("?move_to=abc"), &owner).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(h.get("/api/admin/tariffs", &owner).await.1, before);
+
+    let (status, body) = remove(path(&format!("?move_to={new}")), &owner).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, list) = h.get("/api/admin/tariffs", &owner).await;
+    assert_eq!(
+        places(&list),
+        vec![
+            ("Свой".to_string(), new),
+            ("Первый".to_string(), new),
+            ("Второй".to_string(), new)
+        ]
+    );
+    let left: Vec<i64> = list["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(left, vec![new, spare]);
+    let menus = list["bot_menus"].as_object().unwrap();
+    assert!(!menus.contains_key(&old.to_string()), "{menus:?}");
+    assert!(menus.contains_key(&new.to_string()), "{menus:?}");
+    {
+        let mut conn = h.services().store().conn().await.unwrap();
+        let kept = conn.subscriptions().get(subscription).await.unwrap();
+        assert_eq!(kept.tariff_id.map(|id| id.0), Some(tariffs[1]));
+        assert!(kept.ended_at.is_none());
+        let marks = conn
+            .audit()
+            .recent_by_action("category.delete", 5)
+            .await
+            .unwrap();
+        assert_eq!(marks.len(), 1);
+        assert_eq!(
+            marks[0].details,
+            json!({
+                "name": "Старая",
+                "moved_tariffs": ["Первый", "Второй"],
+                "moved_to": "Новая"
+            })
+        );
+    }
+    let (status, _) = remove(path(&format!("?move_to={new}")), &owner).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body) = remove(
+        format!("/api/admin/categories/{spare}?move_to={new}"),
+        &owner,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn лимит_подписок_категории_и_скидка_за_устройства_через_http() {
     let Some(h) = http().await else { return };
     let owner = h.owner().await;

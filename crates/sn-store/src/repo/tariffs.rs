@@ -765,6 +765,51 @@ impl<'c> TariffsRepo<'c> {
         .await?)
     }
 
+    pub async fn lock_categories(&mut self, ids: &[CategoryId]) -> StoreResult<Vec<Category>> {
+        let ids: Vec<i64> = ids.iter().map(|id| id.0).collect();
+        let rows: Vec<CategoryRow> = sqlx::query_as(&format!(
+            "SELECT {CATEGORY_COLUMNS} FROM tariff_categories \
+             WHERE id = ANY($1) AND deleted_at IS NULL ORDER BY id FOR UPDATE"
+        ))
+        .bind(&ids)
+        .fetch_all(&mut *self.conn)
+        .await?;
+        rows.into_iter().map(category_from).collect()
+    }
+
+    pub async fn move_tariffs(
+        &mut self,
+        from: CategoryId,
+        to: CategoryId,
+    ) -> StoreResult<Vec<String>> {
+        let rows: Vec<(i64, i64, String)> = sqlx::query_as(
+            "SELECT id, category_id, name FROM tariffs \
+             WHERE category_id IN ($1, $2) AND deleted_at IS NULL ORDER BY category_id = $1, sort, id",
+        )
+        .bind(from.0)
+        .bind(to.0)
+        .fetch_all(&mut *self.conn)
+        .await?;
+        let order: Vec<TariffId> = rows.iter().map(|(id, ..)| TariffId(*id)).collect();
+        let moved: Vec<String> = rows
+            .into_iter()
+            .filter(|(_, category, _)| *category == from.0)
+            .map(|(.., name)| name)
+            .collect();
+        if moved.is_empty() {
+            return Ok(moved);
+        }
+        sqlx::query(
+            "UPDATE tariffs SET category_id = $2 WHERE category_id = $1 AND deleted_at IS NULL",
+        )
+        .bind(from.0)
+        .bind(to.0)
+        .execute(&mut *self.conn)
+        .await?;
+        self.reorder(to, &order).await?;
+        Ok(moved)
+    }
+
     pub async fn delete_category(&mut self, id: CategoryId) -> StoreResult<()> {
         let done = sqlx::query(
             "UPDATE tariff_categories SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL",
