@@ -327,13 +327,15 @@ impl<'c> MultiBotsRepo<'c> {
         &mut self,
         session_id: i64,
         client: ClientId,
+        now: DateTime<Utc>,
     ) -> StoreResult<Option<Option<i64>>> {
         Ok(sqlx::query_scalar(
             "SELECT bot_id FROM client_sessions WHERE id = $1 AND client_id = $2 \
-             AND revoked_at IS NULL AND expires_at > now()",
+             AND revoked_at IS NULL AND expires_at > $3",
         )
         .bind(session_id)
         .bind(client.0)
+        .bind(now)
         .fetch_optional(&mut *self.conn)
         .await?)
     }

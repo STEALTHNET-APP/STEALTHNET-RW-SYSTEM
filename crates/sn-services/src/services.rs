@@ -455,7 +455,7 @@ impl Services {
         let bot_id = {
             let mut conn = self.store().conn().await?;
             conn.multi_bots()
-                .session_bot(session_id, client.client_id)
+                .session_bot(session_id, client.client_id, self.now())
                 .await?
                 .flatten()
         };
