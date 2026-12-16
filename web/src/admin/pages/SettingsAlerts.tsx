@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router';
 import { api, ApiError } from '../../lib/api';
 import { NBSP } from '../../lib/format';
 import { Switch } from '../ui';
@@ -6,7 +7,7 @@ import '../form.css';
 import './admins.css';
 import { SettingsLayout } from './SettingsLayout';
 
-type Kind = 'support' | 'orders' | 'stars' | 'refunds' | 'withdrawals' | 'payments' | 'traffic' | 'nodes' | 'clients' | 'sales' | 'trials' | 'security' | 'sync' | 'backups' | 'bot' | 'proxy' | 'captcha' | 'domains' | 'support_late' | 'automations' | 'reports' | 'servers' | 'torrents' | 'antishare' | 'blocks' | 'payments_down' | 'revenue_low';
+type Kind = 'support' | 'support_replies' | 'prizes' | 'orders' | 'stars' | 'refunds' | 'withdrawals' | 'payments' | 'traffic' | 'nodes' | 'clients' | 'sales' | 'trials' | 'security' | 'sync' | 'backups' | 'bot' | 'proxy' | 'captcha' | 'domains' | 'support_late' | 'automations' | 'reports' | 'servers' | 'torrents' | 'antishare' | 'blocks' | 'payments_down' | 'revenue_low';
 
 type Below = 'third' | 'half' | 'two_thirds';
 
@@ -32,6 +33,8 @@ type Route = { on: boolean; topic: string };
 
 const ABOUT: Record<Kind, string> = {
   support: 'Новое обращение или новое сообщение клиента в старом',
+  support_replies: 'Администратор ответил клиенту: кто, в каком обращении и что написал. Ответы ИИ-чата сюда не входят. Несколько ответов в одном обращении приходят одним сообщением',
+  prizes: 'Клиенту выпал приз, который выдаёт администратор: в игре из внешнего модуля или в конкурсе. Когда модуль передаст контакты для вручения, придёт ещё одно сообщение',
   orders: 'Подписку не удалось выдать автоматически, платёжная система задержала оплату для проверки или не удалось выяснить, прошло ли списание с карты за автопродление',
   stars: 'Оплата звёздами, которую не получилось сопоставить со счётом',
   refunds: 'Оплату заблокированного клиента вернули автоматически, или подписку после возврата нужно поменять вручную',
@@ -306,7 +309,12 @@ export function SettingsAlerts() {
             <h2 id="alerts-h" className="section-title">
               Группа для уведомлений
             </h2>
-            <span className="muted">Бот пишет администраторам в одну группу Telegram о том, что требует внимания</span>
+            <span className="muted">
+              Бот пишет администраторам в одну группу Telegram о том, что требует внимания. Ещё одну группу, например для менеджеров, можно подключить в модуле{' '}
+              <Link className="link" to="/admin/modules/alert_channels">
+                «Каналы уведомлений»
+              </Link>
+            </span>
           </div>
           {linked ? (
             <div className="row adm-row">

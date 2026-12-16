@@ -38,10 +38,12 @@ pub enum AlertKind {
     Blocks,
     PaymentsDown,
     RevenueLow,
+    SupportReplies,
+    Prizes,
 }
 
 impl AlertKind {
-    pub const ALL: [AlertKind; 28] = [
+    pub const ALL: [AlertKind; 30] = [
         AlertKind::Support,
         AlertKind::Orders,
         AlertKind::Stars,
@@ -70,6 +72,8 @@ impl AlertKind {
         AlertKind::Blocks,
         AlertKind::PaymentsDown,
         AlertKind::RevenueLow,
+        AlertKind::SupportReplies,
+        AlertKind::Prizes,
     ];
 
     pub const fn stored_apart(self) -> bool {
@@ -87,6 +91,8 @@ impl AlertKind {
                 | AlertKind::Blocks
                 | AlertKind::PaymentsDown
                 | AlertKind::RevenueLow
+                | AlertKind::SupportReplies
+                | AlertKind::Prizes
         )
     }
 
@@ -104,6 +110,8 @@ impl AlertKind {
                 | AlertKind::Blocks
                 | AlertKind::PaymentsDown
                 | AlertKind::RevenueLow
+                | AlertKind::SupportReplies
+                | AlertKind::Prizes
         )
     }
 
@@ -141,6 +149,8 @@ impl AlertKind {
             AlertKind::Blocks => "blocks",
             AlertKind::PaymentsDown => "payments_down",
             AlertKind::RevenueLow => "revenue_low",
+            AlertKind::SupportReplies => "support_replies",
+            AlertKind::Prizes => "prizes",
         }
     }
 
@@ -174,6 +184,8 @@ impl AlertKind {
             AlertKind::Blocks => "Устройства из списка блокировок",
             AlertKind::PaymentsDown => "Платёжка не принимает оплаты",
             AlertKind::RevenueLow => "Выручка ниже обычной",
+            AlertKind::SupportReplies => "Ответы поддержки",
+            AlertKind::Prizes => "Призы, которые выдаёт администратор",
         }
     }
 
@@ -207,6 +219,8 @@ impl AlertKind {
             AlertKind::Blocks => "Блокировки",
             AlertKind::PaymentsDown => "Сбои платёжек",
             AlertKind::RevenueLow => "Выручка",
+            AlertKind::SupportReplies => "Ответы поддержки",
+            AlertKind::Prizes => "Призы",
         }
     }
 
@@ -240,6 +254,8 @@ impl AlertKind {
             AlertKind::Blocks => &["📱", "🪖"],
             AlertKind::PaymentsDown => &["❗", "⁉"],
             AlertKind::RevenueLow => &["📉", "💸"],
+            AlertKind::SupportReplies => &["🗣", "💬"],
+            AlertKind::Prizes => &["🏆", "🎁"],
         }
     }
 }
@@ -646,7 +662,7 @@ mod tests {
             .filter(|kind| !kind.stored_apart())
             .count();
         assert_eq!(before.routes.len(), shared);
-        assert_eq!(shared, AlertKind::ALL.len() - 12);
+        assert_eq!(shared, AlertKind::ALL.len() - 14);
         assert_eq!(
             before.routes[&KindBefore::Sales].topic.as_deref(),
             Some("Тема sales")
@@ -659,6 +675,8 @@ mod tests {
         assert!(apart.get("antishare").is_some());
         assert!(apart.get("payments_down").is_some());
         assert!(apart.get("revenue_low").is_some());
+        assert!(apart.get("support_replies").is_some());
+        assert!(apart.get("prizes").is_some());
     }
 
     #[test]
@@ -799,6 +817,36 @@ mod tests {
             config.topic_kind("Безопасность", &AlertKind::ALL),
             Some(AlertKind::Security)
         );
+    }
+
+    #[test]
+    fn ответы_поддержки_и_призы_выключены_по_умолчанию_и_хранятся_отдельно() {
+        let mut config = AlertsConfig {
+            forum: true,
+            ..AlertsConfig::default()
+        };
+        for (kind, name, topic) in [
+            (
+                AlertKind::SupportReplies,
+                "support_replies",
+                "Ответы поддержки",
+            ),
+            (AlertKind::Prizes, "prizes", "Призы"),
+        ] {
+            assert!(!config.route(kind).on);
+            assert_eq!(config.topic_for(kind).as_deref(), Some(topic));
+            assert_eq!(AlertKind::parse(name), Some(kind));
+            config.set_route(
+                kind,
+                AlertRoute {
+                    on: true,
+                    topic: Some("Менеджерам".into()),
+                },
+            );
+            let saved = serde_json::to_value(&config).unwrap();
+            assert!(saved["routes"].get(name).is_none(), "{saved}");
+            assert_eq!(config.apart_value().unwrap()[name]["on"], true);
+        }
     }
 
     #[test]

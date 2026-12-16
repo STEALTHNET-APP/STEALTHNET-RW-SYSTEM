@@ -158,7 +158,7 @@ impl RewardRow {
 const ROW_COLUMNS: &str =
     "reference, client_id, request, status, result, error, created_at, updated_at";
 
-fn reference_of(raw: &str) -> ServiceResult<String> {
+pub(super) fn reference_of(raw: &str) -> ServiceResult<String> {
     let reference = raw.trim();
     let ok = !reference.is_empty()
         && reference.len() <= REFERENCE_MAX
@@ -207,7 +207,10 @@ enum Claim {
 }
 
 impl ExtModulesOps<'_> {
-    async fn reward_module(&self, principal: &AdminPrincipal) -> ServiceResult<ModuleRow> {
+    pub(super) async fn reward_module(
+        &self,
+        principal: &AdminPrincipal,
+    ) -> ServiceResult<ModuleRow> {
         let key_id = principal.api_key.ok_or_else(|| {
             rejected(
                 "ext_modules.not_module",

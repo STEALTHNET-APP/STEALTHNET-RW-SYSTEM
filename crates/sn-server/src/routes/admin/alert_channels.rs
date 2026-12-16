@@ -6,7 +6,8 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use sn_domain::access::Permission;
 use sn_services::alert_channels::{
-    AlertChannels, ChannelInput, ChannelView, Checked, Overview, Preview, ReportsView, Schedule,
+    AlertChannels, ChannelInput, ChannelView, Checked, GroupLink, GroupSearch, Overview, Preview,
+    ReportsView, Schedule,
 };
 
 pub fn routes() -> Router<AppState> {
@@ -16,6 +17,8 @@ pub fn routes() -> Router<AppState> {
         .route("/alert-channels/{id}/enable", post(enable))
         .route("/alert-channels/{id}/disable", post(disable))
         .route("/alert-channels/{id}/test", post(test))
+        .route("/alert-channels/{id}/group-link", post(group_link))
+        .route("/alert-channels/{id}/find-group", post(find_group))
         .route("/alert-channels/reports", put(save_reports))
         .route("/alert-channels/reports/send", post(send_report))
         .route("/alert-channels/reports/preview", get(preview_report))
@@ -98,6 +101,30 @@ async fn test(
 ) -> ApiResult<Json<Checked>> {
     admin.require(Permission::Settings)?;
     Ok(Json(AlertChannels::new(&state.services).test(id).await?))
+}
+
+async fn group_link(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<GroupLink>> {
+    admin.require(Permission::Settings)?;
+    Ok(Json(
+        AlertChannels::new(&state.services).group_link(id).await?,
+    ))
+}
+
+async fn find_group(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<GroupSearch>> {
+    admin.require(Permission::Settings)?;
+    Ok(Json(
+        AlertChannels::new(&state.services)
+            .find_group(&admin.0, id)
+            .await?,
+    ))
 }
 
 async fn save_reports(

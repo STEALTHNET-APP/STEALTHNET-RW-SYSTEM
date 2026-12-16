@@ -1,4 +1,5 @@
 pub mod address;
+pub mod alerts;
 pub mod bot;
 pub mod cards;
 pub mod delivery;

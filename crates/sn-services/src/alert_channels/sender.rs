@@ -1,6 +1,6 @@
 use super::format::{clip, escape_html, first_line};
 use super::store::{self, ChannelRow, Queued};
-use super::{ChannelType, KEEP_DAYS, STALE_HOURS, critical, kind_title, url_key};
+use super::{ChannelType, KEEP_DAYS, STALE_HOURS, critical, kind_title, telegram, url_key};
 use crate::error::ServiceResult;
 use crate::ext_modules::delivery::{MAX_ATTEMPTS, retry_delay};
 use crate::mail::{RichLetter, Undelivered};
@@ -22,6 +22,7 @@ const NODES_TICKS: u32 = 8;
 const CLEANUP_TICKS: u32 = 300;
 const LEASE_SECONDS: i64 = 120;
 const ERROR_MAX: usize = 300;
+const WAIT_MAX_SECONDS: u64 = 86_400;
 const SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const DISCORD_EMBEDS: usize = 10;
@@ -85,7 +86,7 @@ pub struct Failure {
 }
 
 impl Failure {
-    fn retry(text: impl Into<String>) -> Self {
+    pub(super) fn retry(text: impl Into<String>) -> Self {
         Failure {
             text: text.into(),
             retry: true,
@@ -93,11 +94,20 @@ impl Failure {
         }
     }
 
-    fn stop(text: impl Into<String>) -> Self {
+    pub(super) fn stop(text: impl Into<String>) -> Self {
         Failure {
             text: text.into(),
             retry: false,
             after: None,
+        }
+    }
+
+    pub(super) fn wait(text: impl Into<String>, seconds: u64) -> Self {
+        let seconds = i64::try_from(seconds.min(WAIT_MAX_SECONDS)).unwrap_or_default();
+        Failure {
+            text: text.into(),
+            retry: true,
+            after: Some(Duration::seconds(seconds + 1)),
         }
     }
 }
@@ -106,6 +116,7 @@ enum Target {
     Hook(ChannelType, Url),
     Email(String),
     Webhook(i64),
+    Telegram(String),
 }
 
 fn public_base(services: &Services) -> Option<String> {
@@ -254,7 +265,7 @@ pub fn chunks(kind: ChannelType, items: &[Item]) -> Vec<Range<usize>> {
             }
             ChannelType::Slack => n - start >= SLACK_ITEMS,
             ChannelType::Email => n > start && (item.report() || items[start].report()),
-            ChannelType::Webhook => n > start,
+            ChannelType::Webhook | ChannelType::Telegram => n > start,
         };
         if full {
             out.push(start..n);
@@ -466,6 +477,24 @@ impl Sender {
                 .endpoint_id
                 .map(Target::Webhook)
                 .ok_or_else(|| Failure::stop("адрес вебхука удалён в модуле «Вебхуки»")),
+            ChannelType::Telegram => {
+                let mut conn = self
+                    .services
+                    .store()
+                    .conn()
+                    .await
+                    .map_err(|err| Failure::retry(err.to_string()))?;
+                read_secret(
+                    &mut conn,
+                    self.services.secrets(),
+                    &telegram::token_key(row.id),
+                )
+                .await
+                .ok()
+                .flatten()
+                .map(Target::Telegram)
+                .ok_or_else(|| Failure::stop(telegram::NO_TOKEN))
+            }
         }
     }
 
@@ -483,6 +512,12 @@ impl Sender {
             Target::Webhook(endpoint) => {
                 for item in items {
                     self.post_webhook(*endpoint, item).await?;
+                }
+                Ok(())
+            }
+            Target::Telegram(token) => {
+                for item in items {
+                    telegram::post(&self.services, row.id, token, item).await?;
                 }
                 Ok(())
             }
@@ -533,13 +568,23 @@ impl Sender {
         now: DateTime<Utc>,
     ) -> ServiceResult<usize> {
         let kind = ChannelType::parse(&channel.kind).unwrap_or(ChannelType::Webhook);
+        let telegram = kind == ChannelType::Telegram;
         let mut conn = self.services.store().conn().await?;
+        let mut limit = kind.batch();
+        if telegram {
+            let spent =
+                store::sent_since(&mut conn, channel.id, now - Duration::seconds(60)).await?;
+            limit = limit.min(telegram::PER_MINUTE - spent);
+            if limit <= 0 {
+                return Ok(0);
+            }
+        }
         let claimed = store::claim(
             &mut conn,
             channel.id,
             now,
             now + Duration::seconds(LEASE_SECONDS),
-            kind.batch(),
+            limit,
         )
         .await?;
         drop(conn);
@@ -552,6 +597,7 @@ impl Sender {
             .map(|queued| Item::of(queued, base.as_deref()))
             .collect();
         let mut sent = 0;
+        let mut stopped = false;
         for range in chunks(kind, &items) {
             let result = self.deliver_to(channel, &items[range.clone()]).await;
             let at = self.services.now();
@@ -563,8 +609,22 @@ impl Sender {
                     store::note_ok(&mut tx, channel.id, at).await?;
                     sent += ids.len();
                 }
+                Err(failure) if telegram && failure.after.is_some() => {
+                    let until = at + failure.after.unwrap_or_default();
+                    let rest: Vec<i64> = claimed[range.start..].iter().map(|q| q.id).collect();
+                    store::postpone(&mut tx, &rest, until).await?;
+                    store::hold(&mut tx, channel.id, until).await?;
+                    store::note_failure(&mut tx, channel.id, at, &failure.text).await?;
+                    stopped = true;
+                }
                 Err(failure) => {
-                    for queued in &claimed[range.clone()] {
+                    let shared = telegram && failure.retry;
+                    let hit = if shared {
+                        range.start..claimed.len()
+                    } else {
+                        range.clone()
+                    };
+                    for queued in &claimed[hit] {
                         let attempts = queued.attempts.saturating_add(1);
                         let done = u32::try_from(attempts).unwrap_or(u32::MAX);
                         let delay = retry_delay(done)
@@ -587,9 +647,13 @@ impl Sender {
                         }
                     }
                     store::note_failure(&mut tx, channel.id, at, &failure.text).await?;
+                    stopped = shared;
                 }
             }
             tx.commit().await?;
+            if stopped {
+                break;
+            }
         }
         Ok(sent)
     }

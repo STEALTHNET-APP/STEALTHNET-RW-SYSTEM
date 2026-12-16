@@ -29,7 +29,7 @@ const OWN_SCREENS: Record<string, string> = { promolinks: 'Промо-ссылк
 
 const INLINE_SCREENS: Record<string, string> = {
   webhooks: 'Включите модуль — здесь появятся адреса, на которые панель отправляет события.',
-  alert_channels: 'Включите модуль — здесь появятся каналы: Discord, Slack, почта и вебхук.',
+  alert_channels: 'Включите модуль — здесь появятся каналы: группа Telegram, Discord, Slack, почта и вебхук.',
 };
 
 export function ModulePage() {

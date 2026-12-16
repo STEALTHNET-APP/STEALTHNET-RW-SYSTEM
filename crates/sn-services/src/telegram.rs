@@ -7,6 +7,7 @@ const FILE_TIMEOUT: Duration = Duration::from_secs(600);
 const FILE_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const QUICK_TIMEOUT: Duration = Duration::from_secs(12);
 const QUICK_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+pub const UPDATES_LIMIT: usize = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TgError {
@@ -47,6 +48,49 @@ impl TgError {
     pub fn topic_not_modified(&self) -> bool {
         matches!(self, TgError::Api { code: 400, description, .. }
             if description.to_ascii_lowercase().contains("topic_not_modified"))
+    }
+
+    pub fn bad_markup(&self) -> bool {
+        self.refusal("parse entities")
+    }
+
+    pub fn not_forum(&self) -> bool {
+        self.refusal("not a forum")
+    }
+
+    pub fn no_rights(&self) -> bool {
+        [
+            "not enough rights",
+            "need administrator rights",
+            "have no rights",
+            "chat_write_forbidden",
+        ]
+        .iter()
+        .any(|part| self.refusal(part))
+    }
+
+    pub fn bad_button(&self) -> bool {
+        self.refusal("button")
+    }
+
+    pub fn chat_missing(&self) -> bool {
+        self.refusal("chat not found")
+    }
+
+    pub fn busy_elsewhere(&self) -> bool {
+        matches!(self, TgError::Api { code: 409, .. })
+    }
+
+    pub fn migrate_to(&self) -> Option<i64> {
+        match self {
+            TgError::Api { migrate_to, .. } => *migrate_to,
+            TgError::Transport(_) => None,
+        }
+    }
+
+    fn refusal(&self, part: &str) -> bool {
+        matches!(self, TgError::Api { code: 400, description, .. }
+            if description.to_ascii_lowercase().contains(part))
     }
 
     pub fn readable(&self) -> String {
@@ -191,11 +235,32 @@ impl Bot {
         .map(|_| ())
     }
 
+    pub async fn updates(&self, offset: Option<i64>) -> Result<Vec<Value>, TgError> {
+        let mut body = serde_json::json!({ "timeout": 0, "limit": UPDATES_LIMIT });
+        if let Some(offset) = offset {
+            body["offset"] = offset.into();
+        }
+        match self.call("getUpdates", &body).await? {
+            Value::Array(list) => Ok(list),
+            _ => Ok(Vec::new()),
+        }
+    }
+
     pub async fn send_message(
         &self,
         chat_id: i64,
         thread: Option<i64>,
         html: &str,
+    ) -> Result<(), TgError> {
+        self.send_with_button(chat_id, thread, html, None).await
+    }
+
+    pub async fn send_with_button(
+        &self,
+        chat_id: i64,
+        thread: Option<i64>,
+        html: &str,
+        button: Option<(&str, &str)>,
     ) -> Result<(), TgError> {
         let mut body = serde_json::json!({
             "chat_id": chat_id,
@@ -205,6 +270,10 @@ impl Bot {
         });
         if let Some(thread) = thread {
             body["message_thread_id"] = thread.into();
+        }
+        if let Some((text, url)) = button {
+            body["reply_markup"] =
+                serde_json::json!({ "inline_keyboard": [[{ "text": text, "url": url }]] });
         }
         self.call("sendMessage", &body).await.map(|_| ())
     }
@@ -218,13 +287,34 @@ impl Bot {
         .map(|_| ())
     }
 
-    pub async fn create_topic(&self, chat_id: i64, name: &str) -> Result<i64, TgError> {
-        let result = self
-            .call(
-                "createForumTopic",
-                &serde_json::json!({ "chat_id": chat_id, "name": name }),
-            )
+    pub async fn topic_icons(&self) -> Result<Vec<(String, String)>, TgError> {
+        let list = self
+            .call("getForumTopicIconStickers", &serde_json::json!({}))
             .await?;
+        let field = |icon: &Value, key: &str| icon.get(key)?.as_str().map(str::to_string);
+        Ok(list
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|icon| Some((field(icon, "emoji")?, field(icon, "custom_emoji_id")?)))
+            .collect())
+    }
+
+    pub async fn create_topic(&self, chat_id: i64, name: &str) -> Result<i64, TgError> {
+        self.create_topic_with_icon(chat_id, name, None).await
+    }
+
+    pub async fn create_topic_with_icon(
+        &self,
+        chat_id: i64,
+        name: &str,
+        icon: Option<&str>,
+    ) -> Result<i64, TgError> {
+        let mut body = serde_json::json!({ "chat_id": chat_id, "name": name });
+        if let Some(icon) = icon {
+            body["icon_custom_emoji_id"] = icon.into();
+        }
+        let result = self.call("createForumTopic", &body).await?;
         result
             .get("message_thread_id")
             .and_then(Value::as_i64)

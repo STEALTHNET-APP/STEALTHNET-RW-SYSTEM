@@ -28,6 +28,7 @@ use sn_store::Db;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod digest;
+mod managers;
 mod pay_watch;
 mod revenue_watch;
 #[cfg(test)]
@@ -708,6 +709,20 @@ fn summary(kind: AlertKind, rest: usize) -> Alert {
                 format::plural_ru(n, "уведомление", "уведомления", "уведомлений")
             ),
             revenue_watch::MONEY_PATH,
+        ),
+        AlertKind::SupportReplies => (
+            format!(
+                "Поддержка ответила ещё в {rest} {}",
+                format::plural_ru(n, "обращении", "обращениях", "обращениях")
+            ),
+            "/admin/support",
+        ),
+        AlertKind::Prizes => (
+            format!(
+                "Ещё {rest} {}",
+                format::plural_ru(n, "приз", "приза", "призов")
+            ),
+            "/admin/clients",
         ),
     };
     Alert {
@@ -1977,6 +1992,12 @@ impl<'a> AlertsOps<'a> {
         out.extend(self.blocked_devices(&config).await?);
         out.extend(self.payments_down(&config).await?);
         out.extend(self.revenue_low(&config).await?);
+        match self.managers(&config).await {
+            Ok(alerts) => out.extend(alerts),
+            Err(err) => {
+                tracing::warn!(error = %err, "ответы поддержки и призы не собраны");
+            }
+        }
         Ok(out)
     }
 
@@ -3304,7 +3325,9 @@ impl<'a> AlertsOps<'a> {
             | AlertKind::Antishare
             | AlertKind::Blocks
             | AlertKind::PaymentsDown
-            | AlertKind::RevenueLow => {}
+            | AlertKind::RevenueLow
+            | AlertKind::SupportReplies
+            | AlertKind::Prizes => {}
         }
         Ok(items)
     }

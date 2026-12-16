@@ -3,10 +3,14 @@ import assert from 'node:assert/strict';
 import {
   blank,
   checkedText,
+  draftProblem,
+  foundText,
   fromChannel,
+  groupId,
   groups,
   hour,
   kindsLine,
+  needsGroup,
   PERIODS,
   periodDates,
   periodName,
@@ -18,6 +22,10 @@ import {
   sameSchedule,
   scheduleOf,
   stateLine,
+  switchType,
+  targetLine,
+  topicsLine,
+  TYPES,
 } from './model.ts';
 
 const when = (iso) => iso.slice(11, 16);
@@ -36,6 +44,7 @@ const base = {
   target: 'discord.com/api/webhooks/…9f3k',
   email: null,
   endpoint_id: null,
+  telegram: null,
   kinds: ['nodes', 'security'],
   quiet: { from: 23, to: 8 },
   active: true,
@@ -58,7 +67,7 @@ test('виды группируются в порядке прихода, кри
       ['Безопасность', 1],
     ],
   );
-  const draft = blank(kinds);
+  const draft = blank(kinds, 'discord');
   assert.equal(draft.type, 'discord');
   assert.deepEqual(draft.kinds, ['nodes', 'security']);
   assert.equal(draft.quiet, null);
@@ -149,5 +158,95 @@ test('расписание отчётов: сравнение и подписи 
   assert.deepEqual(
     PERIODS.map(([period]) => period),
     ['day', 'week', 'month'],
+  );
+});
+
+const managerKinds = [
+  ...kinds,
+  { kind: 'support_replies', title: 'Ответы поддержки', topic: 'Ответы поддержки', group: 'Клиенты', critical: false },
+  { kind: 'prizes', title: 'Призы, которые выдаёт администратор', topic: 'Призы', group: 'Клиенты', critical: false },
+  { kind: 'withdrawals', title: 'Заявки на вывод', topic: 'Выводы', group: 'Деньги', critical: false },
+];
+
+const managers = {
+  ...base,
+  id: 7,
+  type: 'telegram',
+  name: 'Менеджеры',
+  target: 'Менеджеры VPN',
+  telegram: { bot: 'managers_bot', chat_id: -1001234567890, title: 'Менеджеры VPN', forum: true, by_topic: true, topics_problem: null },
+};
+
+const unlinked = { ...managers, telegram: { ...managers.telegram, chat_id: null, title: null, forum: false }, problem: 'осталось подключить группу' };
+
+test('новый канал начинается с группы менеджеров и её видов', () => {
+  assert.equal(TYPES[0], 'telegram');
+  const draft = blank(managerKinds);
+  assert.equal(draft.type, 'telegram');
+  assert.equal(draft.byTopic, true);
+  assert.deepEqual([...draft.kinds].sort(), ['prizes', 'support', 'support_replies', 'withdrawals']);
+  const discord = switchType(draft, 'discord', managerKinds);
+  assert.equal(discord.type, 'discord');
+  assert.deepEqual(discord.kinds, ['nodes', 'security']);
+  assert.deepEqual([...switchType(discord, 'telegram', managerKinds).kinds].sort(), ['prizes', 'support', 'support_replies', 'withdrawals']);
+  assert.deepEqual(switchType({ ...draft, kinds: ['sales'] }, 'slack', managerKinds).kinds, ['sales']);
+});
+
+test('ID группы принимается с пробелами и длинным минусом, остальное отклоняется', () => {
+  assert.equal(groupId(' -100 1234567890 '), -1001234567890);
+  assert.equal(groupId('\u22121001234567890'), -1001234567890);
+  assert.equal(groupId('\u20135'), -5);
+  for (const bad of ['', '100', '@managers', '-12a', '--5', '-1234567890123456', 'https://t.me/c/1']) {
+    assert.equal(groupId(bad), null, bad);
+  }
+  const draft = blank(managerKinds);
+  assert.equal(draftProblem(draft), null);
+  assert.equal(draftProblem({ ...draft, chat: '-1001' }), null);
+  assert.match(draftProblem({ ...draft, chat: '1001' }), /число с минусом/);
+  assert.equal(draftProblem({ ...draft, type: 'email', chat: '1001' }), null);
+});
+
+test('тело запроса группы: токен и ID только если вписаны', () => {
+  assert.deepEqual(requestBody({ ...blank(managerKinds), name: ' Менеджеры ', token: ' 700:abc ', kinds: ['prizes'] }), {
+    type: 'telegram',
+    name: 'Менеджеры',
+    kinds: ['prizes'],
+    quiet: null,
+    token: '700:abc',
+    by_topic: true,
+  });
+  const draft = fromChannel(managers);
+  assert.equal(draft.token, '');
+  assert.equal(draft.chat, '-1001234567890');
+  assert.deepEqual(requestBody({ ...draft, byTopic: false }), {
+    type: 'telegram',
+    name: 'Менеджеры',
+    kinds: ['nodes', 'security'],
+    quiet: { from: 23, to: 8 },
+    chat_id: -1001234567890,
+    by_topic: false,
+  });
+  assert.equal(fromChannel(unlinked).chat, '');
+  assert.equal(fromChannel(base).byTopic, true);
+});
+
+test('строки канала группы', () => {
+  assert.equal(needsGroup(base), false);
+  assert.equal(needsGroup(managers), false);
+  assert.equal(needsGroup(unlinked), true);
+  assert.equal(targetLine(base), 'discord.com/api/webhooks/…9f3k');
+  assert.equal(targetLine(managers), '«Менеджеры VPN» · бот @managers_bot');
+  assert.equal(targetLine(unlinked), 'бот @managers_bot');
+  assert.equal(targetLine({ ...managers, telegram: { ...managers.telegram, title: null } }), 'группа -1001234567890 · бот @managers_bot');
+  assert.match(topicsLine(managers.telegram), /раскладываются по темам/);
+  assert.match(topicsLine({ ...managers.telegram, by_topic: false }), /без раскладки/);
+  assert.match(topicsLine({ ...managers.telegram, forum: false }), /^Темы выключены/);
+  assert.equal(topicsLine({ ...managers.telegram, topics_problem: 'темы не создаются' }), 'Темы не создаются');
+  assert.deepEqual(stateLine(unlinked, when), { text: 'Осталось подключить группу', tone: 'warn' });
+  assert.equal(stateLine({ ...unlinked, active: false }, when).tone, 'muted');
+  assert.equal(foundText({ found: true, problem: null, channel: managers }), 'Группа «Менеджеры VPN» подключена, пробное сообщение отправлено');
+  assert.equal(
+    foundText({ found: true, problem: 'боту запрещено писать в этой группе', channel: unlinked }),
+    'Группа подключена, но пробное сообщение не дошло: боту запрещено писать в этой группе',
   );
 });

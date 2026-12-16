@@ -10,6 +10,7 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use sn_domain::access::Permission;
 use sn_services::ServiceError;
+use sn_services::ext_modules::alerts::{AlertRequest, AlertResult};
 use sn_services::ext_modules::package::PACKAGE_MAX_BYTES;
 use sn_services::ext_modules::packages::{
     InstallInfo, LogsView, PackageInstall, PackageInstalled, PackagePreviewResult, Reissued,
@@ -28,6 +29,7 @@ pub fn routes() -> Router<AppState> {
         .route("/ext-modules", get(list).post(install))
         .route("/ext-modules/preview", post(preview))
         .route("/ext-modules/me", get(me))
+        .route("/ext-modules/me/alerts", post(alert))
         .route("/ext-modules/me/rewards", post(reward))
         .route("/ext-modules/me/rewards/{reference}", get(reward_state))
         .route("/ext-modules/install-info", get(install_info))
@@ -326,6 +328,16 @@ async fn install_package(
 
 async fn me(admin: CurrentAdmin, State(state): State<AppState>) -> ApiResult<Json<SelfView>> {
     Ok(Json(state.services.ext_modules().me(&admin.0).await?))
+}
+
+async fn alert(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<AlertRequest>,
+) -> ApiResult<Json<AlertResult>> {
+    Ok(Json(
+        state.services.ext_modules().alert(&admin.0, &body).await?,
+    ))
 }
 
 async fn reward(

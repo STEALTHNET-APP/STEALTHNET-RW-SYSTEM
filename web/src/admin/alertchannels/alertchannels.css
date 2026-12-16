@@ -26,6 +26,28 @@
   width: 96px;
 }
 
+.ac-topics {
+  margin: 4px 0 8px;
+}
+
+.ac-byid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.ac-chat {
+  width: 210px;
+  max-width: 100%;
+}
+
+@media (min-width: 761px) {
+  .ac-fields {
+    grid-template-columns: minmax(180px, 2fr) minmax(260px, 3fr);
+  }
+}
+
 .ac-rep {
   gap: 12px;
 }

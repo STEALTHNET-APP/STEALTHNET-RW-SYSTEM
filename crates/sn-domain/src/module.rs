@@ -381,8 +381,8 @@ pub static CATALOG: [ModuleInfo; 32] = [
         ModuleId::AlertChannels,
         ModuleGroup::Support,
         "Каналы уведомлений",
-        "Присылает уведомления панели в Discord, Slack, на почту и на ваш вебхук, у каждого канала свой набор и тихие часы",
-        "Уведомления · Discord, Slack, почта, вебхук",
+        "Присылает уведомления панели в группу менеджеров в Telegram, в Discord, Slack, на почту и на ваш вебхук, у каждого канала свой набор и тихие часы",
+        "Уведомления · группа Telegram, Discord, Slack, почта, вебхук",
         false,
     ),
     info(

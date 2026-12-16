@@ -1,3 +1,4 @@
+use super::alerts::NOTE_KEEP_DAYS;
 use super::manifest::{event_info, permission_title};
 use super::store::{self, Access, Claimed, KeyState, Outcome};
 use super::{address, secret_key, signing};
@@ -431,7 +432,13 @@ impl Deliverer {
 
     pub async fn cleanup(&self) -> ServiceResult<u64> {
         let mut conn = self.services.store().conn().await?;
-        store::cleanup(&mut conn, self.services.now() - Duration::days(KEEP_DAYS)).await
+        let now = self.services.now();
+        store::cleanup(
+            &mut conn,
+            now - Duration::days(KEEP_DAYS),
+            now - Duration::days(NOTE_KEEP_DAYS),
+        )
+        .await
     }
 
     async fn due(&self) -> ServiceResult<Vec<String>> {

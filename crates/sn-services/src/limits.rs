@@ -54,6 +54,11 @@ pub mod rules {
         limit: 10,
         window_seconds: 900,
     };
+    pub const MODULE_ALERTS: RateRule = RateRule {
+        scope: "module_alerts",
+        limit: 120,
+        window_seconds: 60,
+    };
     pub const MINIAPP_IP: RateRule = RateRule {
         scope: "miniapp_login_ip",
         limit: 120,

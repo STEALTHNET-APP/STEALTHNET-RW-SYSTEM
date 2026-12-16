@@ -39,6 +39,7 @@ pub const UNIQUE_FIELDS: &[(&str, Option<&str>)] = &[
     ("broadcast_recipients_chat_key", None),
     ("broadcast_images_public_key", None),
     ("broadcast_video_requests_code_key", None),
+    ("ext_module_alerts_reference_key", None),
     ("broadcast_recipients_email_key", None),
     ("broadcast_recipients_unsubscribe_key", None),
     ("broadcasts_rule_day_key", None),

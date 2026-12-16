@@ -55,6 +55,7 @@ mod ext_modules;
 mod limits;
 pub(crate) mod mail;
 mod maintenance;
+mod managers;
 mod multi_bots;
 mod nodes;
 mod one_connection;

@@ -684,7 +684,11 @@ pub async fn retry_failed(db: &mut impl Db, module: &str) -> ServiceResult<u64> 
     Ok(done.rows_affected())
 }
 
-pub async fn cleanup(db: &mut impl Db, before: DateTime<Utc>) -> ServiceResult<u64> {
+pub async fn cleanup(
+    db: &mut impl Db,
+    before: DateTime<Utc>,
+    notes_before: DateTime<Utc>,
+) -> ServiceResult<u64> {
     let attempts = sqlx::query("DELETE FROM ext_module_attempts WHERE at < $1")
         .bind(before)
         .execute(db.conn())
@@ -695,5 +699,11 @@ pub async fn cleanup(db: &mut impl Db, before: DateTime<Utc>) -> ServiceResult<u
     .bind(before)
     .execute(db.conn())
     .await?;
-    Ok(attempts.rows_affected() + deliveries.rows_affected())
+    let notes = sqlx::query(
+        "UPDATE ext_module_alerts SET note = NULL WHERE note IS NOT NULL AND created_at < $1",
+    )
+    .bind(notes_before)
+    .execute(db.conn())
+    .await?;
+    Ok(attempts.rows_affected() + deliveries.rows_affected() + notes.rows_affected())
 }

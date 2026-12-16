@@ -2,6 +2,7 @@ mod format;
 pub mod reports;
 mod sender;
 pub mod store;
+mod telegram;
 #[cfg(test)]
 mod tests;
 
@@ -9,6 +10,7 @@ pub use format::{discord, email, first_line, plain, slack};
 pub use reports::{Period, Preview, Report, ReportsView, Schedule};
 pub use sender::{Item, Sender};
 pub use store::ChannelRow;
+pub use telegram::{GroupLink, GroupSearch, TelegramView};
 
 use crate::Actor;
 use crate::alerts::Alert;
@@ -59,11 +61,13 @@ const GROUPS: [(&str, &[AlertKind]); 5] = [
         "Клиенты",
         &[
             AlertKind::Support,
+            AlertKind::SupportReplies,
             AlertKind::SupportLate,
             AlertKind::Clients,
             AlertKind::Trials,
             AlertKind::Traffic,
             AlertKind::Automations,
+            AlertKind::Prizes,
             AlertKind::Torrents,
             AlertKind::Antishare,
             AlertKind::Blocks,
@@ -133,6 +137,7 @@ pub fn url_key(id: i64) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChannelType {
+    Telegram,
     Discord,
     Slack,
     Email,
@@ -140,7 +145,8 @@ pub enum ChannelType {
 }
 
 impl ChannelType {
-    pub const ALL: [ChannelType; 4] = [
+    pub const ALL: [ChannelType; 5] = [
+        ChannelType::Telegram,
         ChannelType::Discord,
         ChannelType::Slack,
         ChannelType::Email,
@@ -149,6 +155,7 @@ impl ChannelType {
 
     pub const fn as_str(self) -> &'static str {
         match self {
+            ChannelType::Telegram => "telegram",
             ChannelType::Discord => "discord",
             ChannelType::Slack => "slack",
             ChannelType::Email => "email",
@@ -158,6 +165,7 @@ impl ChannelType {
 
     pub const fn title(self) -> &'static str {
         match self {
+            ChannelType::Telegram => "Telegram",
             ChannelType::Discord => "Discord",
             ChannelType::Slack => "Slack",
             ChannelType::Email => "Почта",
@@ -175,6 +183,7 @@ impl ChannelType {
 
     pub const fn batch(self) -> i64 {
         match self {
+            ChannelType::Telegram => telegram::BATCH,
             ChannelType::Discord | ChannelType::Slack => 20,
             ChannelType::Email => 30,
             ChannelType::Webhook => 10,
@@ -291,6 +300,7 @@ pub struct ChannelView {
     pub target: Option<String>,
     pub email: Option<String>,
     pub endpoint_id: Option<i64>,
+    pub telegram: Option<TelegramView>,
     pub kinds: Vec<String>,
     pub quiet: Option<Quiet>,
     pub active: bool,
@@ -327,6 +337,12 @@ pub struct ChannelInput {
     pub email: Option<String>,
     #[serde(default)]
     pub endpoint_id: Option<i64>,
+    #[serde(default)]
+    pub token: Option<String>,
+    #[serde(default)]
+    pub chat_id: Option<i64>,
+    #[serde(default)]
+    pub by_topic: Option<bool>,
     #[serde(default)]
     pub kinds: Vec<String>,
     #[serde(default)]
@@ -529,7 +545,15 @@ impl AlertChannels {
     async fn view(&self, db: &mut impl Db, row: ChannelRow) -> ServiceResult<ChannelView> {
         let kind = ChannelType::parse(&row.kind).unwrap_or(ChannelType::Webhook);
         let mut problem = None;
+        let mut telegram = None;
         let target = match kind {
+            ChannelType::Telegram => {
+                problem = self.telegram_problem(db, &row).await;
+                telegram = Some(TelegramView::of(&row));
+                row.chat_title
+                    .clone()
+                    .or_else(|| row.chat_id.map(|id| id.to_string()))
+            }
             ChannelType::Discord | ChannelType::Slack => {
                 match read_secret(db, self.services.secrets(), &url_key(row.id)).await {
                     Ok(Some(url)) => Some(url_hint(&url)),
@@ -576,6 +600,7 @@ impl AlertChannels {
             target,
             email: row.email,
             endpoint_id: row.endpoint_id,
+            telegram,
             kinds: row.kinds,
             quiet: Quiet::of(row.quiet_from, row.quiet_to),
             active: row.active,
@@ -672,6 +697,7 @@ impl AlertChannels {
             quiet,
         };
         match kind {
+            ChannelType::Telegram => {}
             ChannelType::Discord | ChannelType::Slack => {
                 let raw = input.url.as_deref().map(str::trim).unwrap_or_default();
                 if raw.is_empty() {
@@ -710,7 +736,11 @@ impl AlertChannels {
         Ok(settled)
     }
 
-    fn audit_details(kind: ChannelType, settled: &Settled) -> serde_json::Value {
+    fn audit_details(
+        kind: ChannelType,
+        settled: &Settled,
+        view: &ChannelView,
+    ) -> serde_json::Value {
         let mut details = serde_json::json!({
             "name": settled.name,
             "channel": kind.title(),
@@ -725,6 +755,13 @@ impl AlertChannels {
             }
             ChannelType::Email => details["email"] = serde_json::json!(settled.email),
             ChannelType::Webhook => details["webhook"] = serde_json::json!(settled.webhook_name),
+            ChannelType::Telegram => {
+                if let Some(telegram) = &view.telegram {
+                    details["bot"] = serde_json::json!(format!("@{}", telegram.bot));
+                    details["group"] = serde_json::json!(telegram.title);
+                    details["by_topic"] = serde_json::json!(telegram.by_topic);
+                }
+            }
         }
         details
     }
@@ -742,9 +779,10 @@ impl AlertChannels {
         input: &ChannelInput,
     ) -> ServiceResult<ChannelView> {
         self.ensure_enabled()?;
-        let kind = input
-            .kind
-            .ok_or_else(|| invalid("выберите, куда присылать: Discord, Slack, почта или вебхук"))?;
+        let kind = input.kind.ok_or_else(|| {
+            invalid("выберите, куда присылать: Telegram, Discord, Slack, почта или вебхук")
+        })?;
+        let ready = self.prepare(kind, input, None).await?;
         let mut tx = self.services.store().begin().await?;
         if store::count(&mut tx).await? >= CHANNELS_MAX {
             return Err(invalid(format!("каналов не больше {CHANNELS_MAX}")));
@@ -757,6 +795,8 @@ impl AlertChannels {
                 name: &settled.name,
                 email: settled.email.as_deref(),
                 endpoint_id: settled.endpoint_id,
+                bot_username: ready.bot.as_ref().map(|bot| bot.username.as_str()),
+                by_topic: input.by_topic.unwrap_or(true),
                 kinds: &settled.kinds,
                 quiet_from: settled.quiet.map(|q| i16::from(q.from)),
                 quiet_to: settled.quiet.map(|q| i16::from(q.to)),
@@ -774,16 +814,17 @@ impl AlertChannels {
             )
             .await?;
         }
+        self.settle_telegram(&mut tx, actor, id, &ready).await?;
+        let row = self.row(&mut tx, id).await?;
+        let view = self.view(&mut tx, row).await?;
         tx.audit()
             .record(&Actor::Admin(actor.admin_id).audit(
                 "alert_channels.created",
                 "alert_channel",
                 Some(id),
-                Self::audit_details(kind, &settled),
+                Self::audit_details(kind, &settled, &view),
             ))
             .await?;
-        let row = self.row(&mut tx, id).await?;
-        let view = self.view(&mut tx, row).await?;
         tx.commit().await?;
         Ok(view)
     }
@@ -795,14 +836,19 @@ impl AlertChannels {
         input: &ChannelInput,
     ) -> ServiceResult<ChannelView> {
         self.ensure_enabled()?;
-        let mut tx = self.services.store().begin().await?;
-        let before = self.row(&mut tx, id).await?;
-        let kind = ChannelType::parse(&before.kind).unwrap_or(ChannelType::Webhook);
+        let mut conn = self.services.store().conn().await?;
+        let row = self.row(&mut conn, id).await?;
+        drop(conn);
+        let kind = ChannelType::parse(&row.kind).unwrap_or(ChannelType::Webhook);
         if input.kind.is_some_and(|k| k != kind) {
             return Err(invalid(
                 "тип канала не меняется: удалите канал и добавьте новый",
             ));
         }
+        let ready = self.prepare(kind, input, Some(&row)).await?;
+        let mut tx = self.services.store().begin().await?;
+        let before = self.row(&mut tx, id).await?;
+        let by_topic = input.by_topic.unwrap_or(before.by_topic);
         let settled = self.settle(&mut tx, kind, input, false).await?;
         let mut changed = Vec::new();
         if settled.name != before.name {
@@ -816,6 +862,20 @@ impl AlertChannels {
         }
         if kind == ChannelType::Webhook && settled.endpoint_id != before.endpoint_id {
             changed.push("endpoint");
+        }
+        if ready.bot.is_some() {
+            changed.push("token");
+        }
+        if ready.lost_group
+            || ready
+                .group
+                .as_ref()
+                .is_some_and(|g| before.chat_id != Some(g.id))
+        {
+            changed.push("group");
+        }
+        if kind == ChannelType::Telegram && by_topic != before.by_topic {
+            changed.push("by_topic");
         }
         if settled.kinds != before.kinds {
             changed.push("kinds");
@@ -836,6 +896,8 @@ impl AlertChannels {
                 name: &settled.name,
                 email: settled.email.as_deref().or(before.email.as_deref()),
                 endpoint_id: settled.endpoint_id.or(before.endpoint_id),
+                bot_username: ready.bot.as_ref().map(|bot| bot.username.as_str()),
+                by_topic,
                 kinds: &settled.kinds,
                 quiet_from: settled.quiet.map(|q| i16::from(q.from)),
                 quiet_to: settled.quiet.map(|q| i16::from(q.to)),
@@ -853,7 +915,10 @@ impl AlertChannels {
             )
             .await?;
         }
-        let mut details = Self::audit_details(kind, &settled);
+        self.settle_telegram(&mut tx, actor, id, &ready).await?;
+        let row = self.row(&mut tx, id).await?;
+        let view = self.view(&mut tx, row).await?;
+        let mut details = Self::audit_details(kind, &settled, &view);
         details["changed"] = serde_json::json!(changed);
         tx.audit()
             .record(&Actor::Admin(actor.admin_id).audit(
@@ -863,8 +928,6 @@ impl AlertChannels {
                 details,
             ))
             .await?;
-        let row = self.row(&mut tx, id).await?;
-        let view = self.view(&mut tx, row).await?;
         tx.commit().await?;
         Ok(view)
     }
@@ -908,14 +971,16 @@ impl AlertChannels {
         if !store::delete(&mut tx, id).await? {
             return Err(ServiceError::NotFound("канал уведомлений"));
         }
-        write_secret(
-            &mut tx,
-            self.services.secrets(),
-            &url_key(id),
-            None,
-            Some(actor.admin_id),
-        )
-        .await?;
+        for key in [url_key(id), telegram::token_key(id)] {
+            write_secret(
+                &mut tx,
+                self.services.secrets(),
+                &key,
+                None,
+                Some(actor.admin_id),
+            )
+            .await?;
+        }
         tx.audit()
             .record(&Actor::Admin(actor.admin_id).audit(
                 "alert_channels.deleted",
@@ -933,6 +998,14 @@ impl AlertChannels {
         let mut conn = self.services.store().conn().await?;
         let row = self.row(&mut conn, id).await?;
         drop(conn);
+        if ChannelType::parse(&row.kind) == Some(ChannelType::Telegram)
+            && let Some(problem) = self.refresh_group(&row).await?
+        {
+            return Ok(Checked {
+                ok: false,
+                error: Some(problem),
+            });
+        }
         let sender = Sender::new(self.services.clone());
         let item = Item::test(&row.name, self.services.now());
         match sender.deliver_to(&row, std::slice::from_ref(&item)).await {
@@ -1008,6 +1081,10 @@ impl Tap {
             }
         }
         config
+    }
+
+    pub fn hears(&self, group: &AlertsConfig, kind: AlertKind) -> bool {
+        self.wants.contains_key(&kind) || (group.chat_id.is_some() && group.route(kind).on)
     }
 
     pub async fn reports(&self, services: &Services, group: &AlertsConfig) -> Vec<Alert> {

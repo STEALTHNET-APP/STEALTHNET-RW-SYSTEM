@@ -1,6 +1,15 @@
-export type ChannelType = 'discord' | 'slack' | 'email' | 'webhook';
+export type ChannelType = 'telegram' | 'discord' | 'slack' | 'email' | 'webhook';
 
 export type Quiet = { from: number; to: number };
+
+export type TelegramGroup = {
+  bot: string;
+  chat_id: number | null;
+  title: string | null;
+  forum: boolean;
+  by_topic: boolean;
+  topics_problem: string | null;
+};
 
 export type Channel = {
   id: number;
@@ -9,6 +18,7 @@ export type Channel = {
   target: string | null;
   email: string | null;
   endpoint_id: number | null;
+  telegram: TelegramGroup | null;
   kinds: string[];
   quiet: Quiet | null;
   active: boolean;
@@ -40,23 +50,31 @@ export type Overview = {
 
 export type Checked = { ok: boolean; error: string | null };
 
+export type GroupLink = { link: string; expires_at: string };
+
+export type GroupSearch = { found: boolean; problem: string | null; channel: Channel };
+
 export type Draft = {
   type: ChannelType;
   name: string;
   url: string;
   email: string;
   endpoint: number | null;
+  token: string;
+  chat: string;
+  byTopic: boolean;
   kinds: string[];
   quiet: Quiet | null;
 };
 
-export type Tone = 'ok' | 'bad' | 'muted';
+export type Tone = 'ok' | 'bad' | 'warn' | 'muted';
 
 type When = (iso: string) => string;
 
-export const TYPES: ChannelType[] = ['discord', 'slack', 'email', 'webhook'];
+export const TYPES: ChannelType[] = ['telegram', 'discord', 'slack', 'email', 'webhook'];
 
 export const TYPE_TITLES: Record<ChannelType, string> = {
+  telegram: 'Telegram',
   discord: 'Discord',
   slack: 'Slack',
   email: 'Почта',
@@ -86,6 +104,17 @@ export function groups(kinds: KindChoice[]): Array<{ title: string; items: KindC
 
 export function criticalKinds(kinds: KindChoice[]): string[] {
   return kinds.filter((k) => k.critical).map((k) => k.kind);
+}
+
+export const MANAGER_KINDS: string[] = ['support', 'support_replies', 'withdrawals', 'prizes'];
+
+export function defaultKinds(kinds: KindChoice[], type: ChannelType): string[] {
+  return type === 'telegram' ? kinds.filter((k) => MANAGER_KINDS.includes(k.kind)).map((k) => k.kind) : criticalKinds(kinds);
+}
+
+export function switchType(draft: Draft, type: ChannelType, kinds: KindChoice[]): Draft {
+  const untouched = [...draft.kinds].sort().join() === defaultKinds(kinds, draft.type).sort().join();
+  return { ...draft, type, kinds: untouched ? defaultKinds(kinds, type) : draft.kinds };
 }
 
 export function kindsLine(chosen: string[], kinds: KindChoice[]): string {
@@ -123,8 +152,11 @@ export function stateLine(channel: Channel, when: When): { text: string; tone: T
     return { text: 'Выключен: уведомления сюда не отправляются', tone: 'muted' };
   }
   const held = channel.held > 0 ? ` · до конца тихих часов ${plural(channel.held, 'ждёт', 'ждут', 'ждут')} ${channel.held}` : '';
+  if (needsGroup(channel)) {
+    return { text: 'Осталось подключить группу', tone: 'warn' };
+  }
   if (channel.problem) {
-    return { text: `${channel.problem.charAt(0).toUpperCase()}${channel.problem.slice(1)}${held}`, tone: 'bad' };
+    return { text: `${sentence(channel.problem)}${held}`, tone: 'bad' };
   }
   if (channel.failures > 0 && channel.last_error) {
     const waiting = channel.pending - channel.held;
@@ -138,12 +170,16 @@ export function stateLine(channel: Channel, when: When): { text: string; tone: T
   return { text: `Включён · сообщений ещё не было${held}`, tone: 'muted' };
 }
 
+function sentence(text: string): string {
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+}
+
 export function checkedText(checked: Checked): string {
   return checked.ok ? 'Пробное сообщение отправлено — проверьте канал' : `Проверка не прошла: ${checked.error ?? 'ошибка'}`;
 }
 
-export function blank(kinds: KindChoice[], type: ChannelType = 'discord'): Draft {
-  return { type, name: '', url: '', email: '', endpoint: null, kinds: criticalKinds(kinds), quiet: null };
+export function blank(kinds: KindChoice[], type: ChannelType = 'telegram'): Draft {
+  return { type, name: '', url: '', email: '', endpoint: null, token: '', chat: '', byTopic: true, kinds: defaultKinds(kinds, type), quiet: null };
 }
 
 export function fromChannel(channel: Channel): Draft {
@@ -153,6 +189,9 @@ export function fromChannel(channel: Channel): Draft {
     url: '',
     email: channel.email ?? '',
     endpoint: channel.endpoint_id,
+    token: '',
+    chat: channel.telegram?.chat_id ? String(channel.telegram.chat_id) : '',
+    byTopic: channel.telegram?.by_topic ?? true,
     kinds: channel.kinds,
     quiet: channel.quiet,
   };
@@ -160,17 +199,79 @@ export function fromChannel(channel: Channel): Draft {
 
 export function requestBody(draft: Draft): Record<string, unknown> {
   const body: Record<string, unknown> = { type: draft.type, name: draft.name.trim(), kinds: draft.kinds, quiet: draft.quiet };
-  if (draft.type === 'discord' || draft.type === 'slack') {
-    const url = draft.url.trim();
-    if (url) {
-      body.url = url;
+  switch (draft.type) {
+    case 'telegram': {
+      const token = draft.token.trim();
+      const chat = groupId(draft.chat);
+      if (token) {
+        body.token = token;
+      }
+      if (chat !== null) {
+        body.chat_id = chat;
+      }
+      body.by_topic = draft.byTopic;
+      break;
     }
-  } else if (draft.type === 'email') {
-    body.email = draft.email.trim();
-  } else {
-    body.endpoint_id = draft.endpoint;
+    case 'discord':
+    case 'slack': {
+      const url = draft.url.trim();
+      if (url) {
+        body.url = url;
+      }
+      break;
+    }
+    case 'email':
+      body.email = draft.email.trim();
+      break;
+    case 'webhook':
+      body.endpoint_id = draft.endpoint;
+      break;
   }
   return body;
+}
+
+export function groupId(raw: string): number | null {
+  const clean = raw.replace(/\s+/g, '').replace(/^[\u2212\u2013\u2014]/, '-');
+  return /^-\d{1,15}$/.test(clean) ? Number(clean) : null;
+}
+
+export function draftProblem(draft: Draft): string | null {
+  if (draft.type === 'telegram' && draft.chat.trim() && groupId(draft.chat) === null) {
+    return 'ID группы — число с минусом, например -1001234567890';
+  }
+  return null;
+}
+
+export function needsGroup(channel: Channel): boolean {
+  return channel.telegram !== null && channel.telegram.chat_id === null;
+}
+
+export function targetLine(channel: Channel): string | null {
+  const group = channel.telegram;
+  if (!group) {
+    return channel.target;
+  }
+  const bot = group.bot ? `бот @${group.bot}` : null;
+  if (group.chat_id === null) {
+    return bot;
+  }
+  return [group.title ? `«${group.title}»` : `группа ${group.chat_id}`, bot].filter(Boolean).join(' · ');
+}
+
+export function topicsLine(group: TelegramGroup): string {
+  if (group.topics_problem) {
+    return sentence(group.topics_problem);
+  }
+  if (!group.forum) {
+    return 'Темы выключены: все уведомления приходят в общий чат';
+  }
+  return group.by_topic ? 'Темы включены: уведомления раскладываются по темам' : 'Все уведомления приходят в общий чат, без раскладки по темам';
+}
+
+export function foundText(search: GroupSearch): string {
+  const title = search.channel.telegram?.title;
+  const group = `Группа${title ? ` «${title}»` : ''} подключена`;
+  return search.problem ? `${group}, но пробное сообщение не дошло: ${search.problem}` : `${group}, пробное сообщение отправлено`;
 }
 
 export function urlPlaceholder(type: ChannelType): string {

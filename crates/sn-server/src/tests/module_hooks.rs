@@ -503,6 +503,64 @@ async fn модуль_выдаёт_дни_устройства_и_личный_�
 }
 
 #[tokio::test]
+async fn модуль_сообщает_о_физическом_призе_один_раз_и_только_своим_ключом() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let (port, _) = spawn_game().await;
+    let installed = install_game(&h, &owner, port).await;
+    let key = installed.key.clone();
+    let client = h.client(5_093_118_424).await;
+    let path = "/api/admin/ext-modules/me/alerts";
+    let won = json!({
+        "kind": "prize",
+        "event": "won",
+        "reference": "win:a1",
+        "client_id": client.0,
+        "title": "Наушники",
+        "at": "2026-11-20T10:00:00Z"
+    });
+    let (status, body) = h.write(Method::POST, path, &key, won.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({ "reference": "win:a1", "event": "won", "status": "accepted", "listening": false })
+    );
+    let (status, body) = h.write(Method::POST, path, &key, won.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "duplicate");
+    for (field, value, code) in [
+        ("event", json!("lost"), "alert.invalid"),
+        ("title", json!("  "), "alert.invalid"),
+        ("client_id", json!(999_999), "alert.client"),
+        ("reference", json!("плохая"), "reward.reference"),
+    ] {
+        let mut bad = won.clone();
+        bad[field] = value;
+        let (status, body) = h.write(Method::POST, path, &key, bad).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{field}: {body}");
+        assert_eq!(body["error"]["code"], code, "{field}");
+    }
+    let (status, body) = h.write(Method::POST, path, &owner, won.clone()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"]["code"], "ext_modules.not_module");
+    let (status, body) = h
+        .write(
+            Method::PATCH,
+            "/api/admin/ext-modules/game",
+            &owner,
+            json!({ "enabled": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = h.write(Method::POST, path, &key, won).await;
+    assert!(
+        matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN),
+        "{status}: {body}"
+    );
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn экран_бота_от_модуля_подписан_и_проверен() {
     let Some(h) = http().await else { return };
     let owner = h.owner().await;

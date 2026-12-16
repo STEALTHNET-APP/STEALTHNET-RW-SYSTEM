@@ -6,8 +6,8 @@ async fn настройка_уведомлений_в_группу_через_ht
     let owner = h.owner().await;
     let (status, view) = h.get("/api/admin/alerts", &owner).await;
     assert_eq!(status, StatusCode::OK, "{view}");
-    assert_eq!(view["kinds"].as_array().map(Vec::len), Some(15));
-    for kind in ["payments_down", "revenue_low"] {
+    assert_eq!(view["kinds"].as_array().map(Vec::len), Some(17));
+    for kind in ["payments_down", "revenue_low", "support_replies", "prizes"] {
         let found = view["kinds"]
             .as_array()
             .and_then(|kinds| kinds.iter().find(|k| k["kind"] == kind))

@@ -1667,6 +1667,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Settings,
     ),
     a(
+        "alert_channels.group_linked",
+        "Подключена группа канала уведомлений",
+        Area::Settings,
+    ),
+    a(
         "alert_channels.enabled",
         "Канал уведомлений включён",
         Area::Settings,
@@ -2161,6 +2166,9 @@ const FIELDS: &[(&str, &str)] = &[
     ("to", "Стало"),
     ("alerts", "Уведомления"),
     ("quiet_hours", "Тихие часы"),
+    ("bot", "Бот"),
+    ("group", "Группа"),
+    ("by_topic", "Раскладывать по темам"),
     ("reports", "Отчёты"),
     ("send_at", "Время отправки"),
     ("server", "Сервер"),
