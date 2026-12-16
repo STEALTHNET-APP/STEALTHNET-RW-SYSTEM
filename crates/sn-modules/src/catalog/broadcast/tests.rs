@@ -25,7 +25,8 @@ use tower::ServiceExt;
 pub(super) struct Sent {
     pub(super) chat: i64,
     pub(super) html: String,
-    media: Option<String>,
+    pub(super) media: Option<String>,
+    pub(super) optional: bool,
     pub(super) buttons: Vec<OutButton>,
     at: Instant,
 }
@@ -117,6 +118,7 @@ impl BotSender for FakeSender {
                 let file = match media.file() {
                     MediaFile::Cached(file) => format!("cached:{file}"),
                     MediaFile::Upload { content_type, .. } => format!("upload:{content_type}"),
+                    MediaFile::Absent => "absent".into(),
                 };
                 match media {
                     Media::Photo(_) => file,
@@ -128,6 +130,7 @@ impl BotSender for FakeSender {
                     }
                 }
             }),
+            optional: message.media_optional,
             buttons: message.buttons.to_vec(),
             at,
         });

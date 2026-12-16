@@ -234,6 +234,8 @@ pub struct Message {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video: Option<Video>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation: Option<Video>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_group_id: Option<String>,
 }
 
@@ -293,6 +295,10 @@ pub struct Video {
     pub height: i64,
     #[serde(default)]
     pub duration: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_size: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail: Option<PhotoSize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

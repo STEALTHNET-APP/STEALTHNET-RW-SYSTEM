@@ -191,14 +191,32 @@ type FieldsProps = {
   busy: string | null;
   setBusy: (busy: string | null) => void;
   onNote: (note: Note | null) => void;
+  onAwait: (awaiting: boolean) => void;
   preview: ReactNode;
   placeholder: string;
   subjectPlaceholder: string;
   extra?: ReactNode;
   promo?: boolean;
+  automatic?: boolean;
 };
 
-export function MessageFields({ options, value, onChange, check, tried, busy, setBusy, onNote, preview, placeholder, subjectPlaceholder, extra, promo }: FieldsProps) {
+export function MessageFields({
+  options,
+  value,
+  onChange,
+  check,
+  tried,
+  busy,
+  setBusy,
+  onNote,
+  onAwait,
+  preview,
+  placeholder,
+  subjectPlaceholder,
+  extra,
+  promo,
+  automatic,
+}: FieldsProps) {
   const limits = options.limits;
   const { channel, subject, text, image, buttons } = value;
   const { limit, length, textProblem, buttonProblems, subjectLength, subjectProblem, mailOff } = check;
@@ -475,7 +493,19 @@ export function MessageFields({ options, value, onChange, check, tried, busy, se
         </div>
       </section>
 
-      <MediaBlock options={options} channel={channel} image={image} busy={busy} setBusy={setBusy} onChange={(next) => onChange({ image: next })} onNote={onNote} />
+      <MediaBlock
+        options={options}
+        channel={channel}
+        image={image}
+        busy={busy}
+        setBusy={setBusy}
+        onChange={(next) => {
+          onChange({ image: next });
+          onNote(null);
+        }}
+        onAwait={onAwait}
+        automatic={automatic}
+      />
 
       <section className="sec" aria-labelledby="bc-buttons-h">
         <div className="sec-head">

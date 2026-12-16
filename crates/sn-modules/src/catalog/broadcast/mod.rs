@@ -22,6 +22,9 @@ pub mod sales;
 #[cfg(test)]
 mod sales_tests;
 mod store;
+pub mod telegram_video;
+#[cfg(test)]
+mod telegram_video_tests;
 #[cfg(test)]
 mod template_tests;
 #[cfg(test)]
@@ -1063,6 +1066,13 @@ pub async fn start(
             return Err(invalid("Тема письма: напишите тему"));
         }
     }
+    if let Some(image) = current
+        .image
+        .as_ref()
+        .filter(|_| current.channel.has(Lane::Bot))
+    {
+        telegram_video::everywhere(ctx, &mut tx, image).await?;
+    }
     match at {
         Some(at) if at > now + Span::seconds(30) => {
             if at > now + Span::days(SCHEDULE_DAYS_MAX) {
@@ -1230,6 +1240,15 @@ async fn test_bot(
     };
     let buttons: Vec<OutButton> = content.buttons.iter().map(ButtonSpec::out).collect();
     let bot = sender.bot_id();
+    if image
+        .as_ref()
+        .is_some_and(|image| image.in_telegram && image.file_for(bot).is_none())
+    {
+        return Err(rejected(
+            "broadcast.video_bots",
+            "У основного бота ещё нет этого видео: отправьте ролик и ему",
+        ));
+    }
     let (delivery, image) =
         deliver_once(ctx, &*sender, bot, chat, &content.text, image, &buttons).await?;
     let mut conn = ctx.store.conn().await?;
@@ -1422,12 +1441,17 @@ async fn deliver_once(
                     html: text,
                     media: Some(image.media(MediaFile::Cached(file_id))),
                     media_id: Some(image.id),
+                    media_optional: false,
                     buttons,
                 },
             )
             .await;
         if delivery != Delivery::StaleFile {
             return Ok((delivery, None));
+        }
+        if let Some(bot) = bot.filter(|_| image.in_telegram) {
+            let mut conn = ctx.store.conn().await?;
+            telegram_video::forget(&mut conn, image.id, bot).await?;
         }
     }
     let mut image = image;
@@ -1444,6 +1468,7 @@ async fn deliver_once(
                 html: text,
                 media: image.as_ref().map(store::ImageData::upload),
                 media_id: image.as_ref().map(|image| image.id),
+                media_optional: false,
                 buttons,
             },
         )
@@ -1556,6 +1581,9 @@ pub async fn media_part(
     let mut conn = ctx.store.conn().await?;
     let Some(wanted) = wanted else {
         let image = store::image(&mut conn, id, true).await?;
+        if image.in_telegram {
+            return Err(StoreError::NotFound("файл видео: он хранится в Telegram").into());
+        }
         return Ok(MediaPart::Whole {
             kind: image.kind(),
             content_type: image.content_type,
@@ -1640,6 +1668,7 @@ pub struct MailState {
 pub struct Options {
     pub bot: bool,
     pub bot_username: Option<String>,
+    pub bots: Vec<telegram_video::BotRef>,
     pub mail: MailState,
     pub sections: Vec<SectionOption>,
     pub tariffs: Vec<TariffOption>,
@@ -1682,6 +1711,7 @@ pub async fn options(ctx: &ModuleContext) -> Result<Options, BroadcastError> {
     Ok(Options {
         bot,
         bot_username,
+        bots: telegram_video::bots(ctx, &mut conn).await?,
         mail,
         sections: BotSection::ALL
             .into_iter()
@@ -1827,6 +1857,7 @@ pub async fn public_image(
 
 pub async fn cleanup(ctx: &ModuleContext) -> Result<u64, ModuleError> {
     let mut conn = ctx.store.conn().await?;
+    telegram_video::prune(&mut conn).await?;
     Ok(store::prune_images(&mut conn, ORPHAN_AFTER_HOURS).await?)
 }
 

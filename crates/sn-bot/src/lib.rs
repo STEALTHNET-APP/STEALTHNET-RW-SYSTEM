@@ -1,6 +1,7 @@
 mod account;
 pub mod alerts;
 pub mod broadcast;
+mod broadcast_video;
 mod buy;
 pub mod channel;
 mod connect;

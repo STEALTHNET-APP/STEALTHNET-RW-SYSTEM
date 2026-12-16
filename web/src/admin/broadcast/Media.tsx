@@ -1,9 +1,10 @@
 import { useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { uploadWithProgress } from '../../lib/api';
 import { Icon } from '../../lib/icons';
-import { ACCEPT_ANY, ACCEPT_PHOTO, clock, fileProblem, kindOf, megabytes, wholeMb, type MediaKind } from './files';
-import { BASE, count, failText, hasBot, hasEmail, imageUrl, isVideo, type Channel, type Image, type Options } from './model';
-import type { Note } from './Message';
+import { ACCEPT_ANY, ACCEPT_PHOTO, clock, fileProblem, fileSize, kindOf, wholeMb, type MediaKind } from './files';
+import { BASE, count, failText, hasBot, hasEmail, imageUrl, isVideo, posterUrl, type Channel, type Image, type Options } from './model';
+import { RemotePanel, useRemoteVideo, type RemoteVideo } from './TelegramVideo';
+import { botName, holder, lacking, lackingLine, reachable, type BotRef } from './remote';
 
 type Props = {
   options: Options;
@@ -12,7 +13,8 @@ type Props = {
   busy: string | null;
   setBusy: (busy: string | null) => void;
   onChange: (image: Image | null) => void;
-  onNote: (note: Note | null) => void;
+  onAwait: (awaiting: boolean) => void;
+  automatic?: boolean;
 };
 
 type Sending = { kind: MediaKind; loaded: number; total: number };
@@ -23,7 +25,7 @@ function Uploading({ sending, onCancel }: { sending: Sending; onCancel: () => vo
     <div className="bc-sending" role="status">
       <span className="bc-sending-line">
         <span>
-          {sending.kind === 'video' ? 'Загружаем видео' : 'Загружаем картинку'}: {megabytes(sending.loaded)} из {megabytes(sending.total)}
+          {sending.kind === 'video' ? 'Загружаем видео' : 'Загружаем картинку'}: {fileSize(sending.loaded)} из {fileSize(sending.total)}
         </span>
         <button type="button" className="bc-link" onClick={onCancel}>
           Отменить
@@ -36,6 +38,14 @@ function Uploading({ sending, onCancel }: { sending: Sending; onCancel: () => vo
   );
 }
 
+function describe(image: Image): string {
+  const size = image.size > 0 ? fileSize(image.size) : null;
+  const parts = isVideo(image)
+    ? [`${image.width} × ${image.height}`, image.telegram ? null : 'MP4', size, image.telegram ? 'хранится в Telegram' : null]
+    : [image.content_type === 'image/png' ? 'PNG' : 'JPEG', size];
+  return parts.filter((part) => part !== null).join(', ');
+}
+
 function Attached({ image, busy, onReplace, onRemove }: { image: Image; busy: string | null; onReplace: () => void; onRemove: () => void }) {
   const src = imageUrl(image.id);
   const video = isVideo(image);
@@ -43,7 +53,11 @@ function Attached({ image, busy, onReplace, onRemove }: { image: Image; busy: st
     <div className="bc-image">
       {video ? (
         <span className="bc-thumb bc-frame">
-          <video src={`${src}#t=0.1`} preload="metadata" muted playsInline aria-label="Видео сообщения" />
+          {image.poster ? (
+            <img src={posterUrl(image.id)} alt="Обложка видео" />
+          ) : image.telegram ? null : (
+            <video src={`${src}#t=0.1`} preload="metadata" muted playsInline aria-label="Видео сообщения" />
+          )}
           <span className="bc-time">{clock(image.duration)}</span>
         </span>
       ) : (
@@ -51,9 +65,7 @@ function Attached({ image, busy, onReplace, onRemove }: { image: Image; busy: st
       )}
       <span className="bc-image-info">
         <span>{video ? `Видео ${clock(image.duration)}` : `${image.width} × ${image.height}`}</span>
-        <span className="cap">
-          {video ? `${image.width} × ${image.height}, MP4` : image.content_type === 'image/png' ? 'PNG' : 'JPEG'}, {megabytes(image.size)}
-        </span>
+        <span className="cap">{describe(image)}</span>
       </span>
       <button type="button" className="btn-line hov" onClick={onReplace} disabled={busy !== null}>
         Заменить
@@ -78,28 +90,77 @@ function ChannelNote({ channel, video }: { channel: Channel; video: boolean }) {
   return null;
 }
 
-export function MediaBlock({ options, channel, image, busy, setBusy, onChange, onNote }: Props) {
+type MissingProps = { image: Image; bots: BotRef[]; remote: RemoteVideo; busy: string | null; automatic: boolean };
+
+function Missing({ image, bots, remote, busy, automatic }: MissingProps) {
+  const without = lacking(image, bots);
+  if (without.length === 0) {
+    return null;
+  }
+  return (
+    <div className="bc-missing">
+      <span className="warn-line">{lackingLine(without, automatic)}</span>
+      {without.map((bot) =>
+        remote.open?.image === image.id && remote.open.asked.bot.id === bot.id ? (
+          <RemotePanel key={bot.id} remote={remote} source={holder(image, bots)} />
+        ) : bot.username ? (
+          <span key={bot.id} className="bc-remote-btns">
+            <button type="button" className="btn-line hov" onClick={() => void remote.ask(bot, image.id)} disabled={busy !== null || remote.asking}>
+              Отправить видео в {botName(bot)}
+            </button>
+          </span>
+        ) : (
+          <span key={bot.id} className="cap">
+            {bot.name ? `Бот «${bot.name}»` : 'Основной бот'} ещё не подключился к Telegram: ссылка на него появится, когда он заработает.
+          </span>
+        ),
+      )}
+    </div>
+  );
+}
+
+export function MediaBlock({ options, channel, image, busy, setBusy, onChange, onAwait, automatic = false }: Props) {
   const file = useRef<HTMLInputElement>(null);
   const control = useRef<AbortController | null>(null);
   const [sending, setSending] = useState<Sending | null>(null);
   const [over, setOver] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
   const bot = hasBot(channel);
   const limits = options.limits;
+  const viaBot = reachable(options.bots)[0] ?? null;
+  const change = (next: Image | null) => {
+    setProblem(null);
+    onChange(next);
+  };
+  const remote = useRemoteVideo(change, onAwait);
+  const replacing = remote.open !== null && remote.open.image === null;
+
+  const askRemote = () => {
+    setProblem(null);
+    void remote.ask(viaBot, null);
+  };
+
+  const remove = () => {
+    if (remote.open) {
+      remote.cancel();
+    }
+    change(null);
+  };
 
   const start = async (picked: File | undefined) => {
     if (!picked || busy !== null) {
       return;
     }
-    const problem = fileProblem(picked, limits, bot);
+    const refusal = fileProblem(picked, limits, bot);
     const kind = kindOf(picked);
-    if (problem !== null || (kind !== 'photo' && kind !== 'video')) {
-      onNote({ text: problem ?? 'Нужна картинка JPEG или PNG или видео MP4', tone: 'bad' });
+    if (refusal !== null || (kind !== 'photo' && kind !== 'video')) {
+      setProblem(refusal ?? 'Нужна картинка JPEG или PNG или видео MP4');
       return;
     }
     const abort = new AbortController();
     control.current = abort;
     setBusy('upload');
-    onNote(null);
+    setProblem(null);
     setSending({ kind, loaded: 0, total: picked.size });
     try {
       const uploaded = await uploadWithProgress<Image>(
@@ -108,10 +169,13 @@ export function MediaBlock({ options, channel, image, busy, setBusy, onChange, o
         (progress) => setSending({ kind, loaded: progress.loaded, total: progress.total || picked.size }),
         abort.signal,
       );
-      onChange(uploaded);
+      if (remote.open) {
+        remote.cancel();
+      }
+      change(uploaded);
     } catch (err) {
       if (!(err instanceof DOMException && err.name === 'AbortError')) {
-        onNote({ text: failText(err, kind === 'video' ? 'Видео не загрузилось' : 'Картинка не загрузилась'), tone: 'bad' });
+        setProblem(failText(err, kind === 'video' ? 'Видео не загрузилось' : 'Картинка не загрузилась'));
       }
     } finally {
       control.current = null;
@@ -130,7 +194,14 @@ export function MediaBlock({ options, channel, image, busy, setBusy, onChange, o
   if (sending) {
     body = <Uploading sending={sending} onCancel={() => control.current?.abort()} />;
   } else if (image) {
-    body = <Attached image={image} busy={busy} onReplace={() => file.current?.click()} onRemove={() => onChange(null)} />;
+    body = (
+      <>
+        <Attached image={image} busy={busy} onReplace={image.telegram && viaBot ? askRemote : () => file.current?.click()} onRemove={remove} />
+        {replacing ? <RemotePanel remote={remote} source={null} /> : <Missing image={image} bots={options.bots} remote={remote} busy={busy} automatic={automatic} />}
+      </>
+    );
+  } else if (replacing) {
+    body = <RemotePanel remote={remote} source={null} />;
   } else {
     body = (
       <span className="bc-drop-line">
@@ -138,7 +209,12 @@ export function MediaBlock({ options, channel, image, busy, setBusy, onChange, o
           <Icon name="paperclip" size={18} />
           &nbsp;{bot ? 'Загрузить файл' : 'Загрузить картинку'}
         </button>
-        <span className="cap">или перетащите его сюда</span>
+        {bot && viaBot ? (
+          <button type="button" className="btn-line hov" onClick={askRemote} disabled={busy !== null || remote.asking}>
+            Видео через Telegram
+          </button>
+        ) : null}
+        <span className="cap">или перетащите файл сюда</span>
       </span>
     );
   }
@@ -159,8 +235,8 @@ export function MediaBlock({ options, channel, image, busy, setBusy, onChange, o
           Картинка или видео
         </h2>
         <span className="muted">
-          Необязательно. Картинка JPEG или PNG до {wholeMb(limits.image_bytes)}, видео MP4 до {wholeMb(limits.video_bytes)}. Текст к ним — подпись, до {count(limits.caption)}{' '}
-          знаков.
+          Необязательно. Картинка JPEG или PNG до {wholeMb(limits.image_bytes)}, видео MP4 до {wholeMb(limits.video_bytes)}
+          {viaBot ? ', через Telegram — до 2\u00a0ГБ' : ''}. Текст к ним — подпись, до {count(limits.caption)} знаков.
         </span>
       </div>
       <div className="row">
@@ -178,6 +254,11 @@ export function MediaBlock({ options, channel, image, busy, setBusy, onChange, o
             }}
           />
           {body}
+          {problem || (remote.problem && !remote.open) ? (
+            <span className="err" role="alert">
+              {problem ?? remote.problem}
+            </span>
+          ) : null}
           <ChannelNote channel={channel} video={isVideo(image) || sending?.kind === 'video'} />
         </div>
       </div>

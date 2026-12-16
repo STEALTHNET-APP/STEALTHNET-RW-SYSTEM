@@ -1,7 +1,9 @@
 use super::auto_promo::{self, Offer, Words};
 use super::letter::{self, Letter};
 use super::store::{self, Claimed, ImageData, Lease, Message, Outcome};
-use super::{ButtonSpec, Lane, MediaKind, PREVIEW_TOKEN, Status, audit, letter_for};
+use super::{
+    ButtonSpec, Lane, MediaKind, PREVIEW_TOKEN, Status, audit, letter_for, telegram_video,
+};
 use crate::context::ModuleContext;
 use crate::error::ModuleError;
 use crate::sender::{
@@ -185,6 +187,7 @@ enum Source {
     Text,
     Cached(Arc<ImageData>, Arc<str>),
     Upload(Arc<ImageData>),
+    Absent(Arc<ImageData>),
 }
 
 impl Source {
@@ -193,13 +196,16 @@ impl Source {
             Source::Text => None,
             Source::Cached(image, file_id) => Some(image.media(MediaFile::Cached(file_id))),
             Source::Upload(image) => Some(image.upload()),
+            Source::Absent(image) => Some(image.media(MediaFile::Absent)),
         }
     }
 
     fn media_id(&self) -> Option<i64> {
         match self {
             Source::Text => None,
-            Source::Cached(image, _) | Source::Upload(image) => Some(image.id),
+            Source::Cached(image, _) | Source::Upload(image) | Source::Absent(image) => {
+                Some(image.id)
+            }
         }
     }
 }
@@ -236,6 +242,12 @@ impl BotMessage {
         let Some(image) = &self.image else {
             return Source::Text;
         };
+        if image.in_telegram {
+            return match image.file_for(bot) {
+                Some(file) => Source::Cached(image.clone(), Arc::from(file)),
+                None => Source::Absent(image.clone()),
+            };
+        }
         match (&self.file, bot) {
             (Some((file_bot, file)), Some(bot)) if *file_bot == bot => {
                 Source::Cached(image.clone(), file.clone())
@@ -256,6 +268,14 @@ impl BotMessage {
             let mut full = ImageData::clone(image);
             full.bytes = bytes;
             self.image = Some(Arc::new(full));
+        }
+    }
+
+    fn lose(&mut self, bot: i64) {
+        if let Some(image) = &self.image {
+            let mut left = ImageData::clone(image);
+            left.forget(bot);
+            self.image = Some(Arc::new(left));
         }
     }
 
@@ -723,6 +743,7 @@ impl Engine {
         let broadcast_id = prepared.id;
         let lane = self.lane();
         let promo = prepared.promo.map(|locale| (self.ctx.clone(), locale));
+        let automatic = prepared.automatic;
         let job = match (&self.sender, &prepared.body) {
             (Sender::Bot(sender), Body::Bot(message)) => Some(Job::Bot {
                 sender: sender.clone(),
@@ -778,6 +799,7 @@ impl Engine {
                                         html: &text,
                                         media: source.media(),
                                         media_id: source.media_id(),
+                                        media_optional: automatic,
                                         buttons: &buttons,
                                     },
                                 )
@@ -970,8 +992,17 @@ impl Engine {
             }
             Delivery::StaleFile => {
                 if let Body::Bot(message) = &mut prepared.body {
-                    if let Some(image) = &message.image {
-                        store::forget_file(&mut conn, image.id).await?;
+                    let kept = message
+                        .image
+                        .as_ref()
+                        .map(|image| (image.id, image.in_telegram));
+                    match (kept, bot) {
+                        (Some((image, true)), Some(bot)) => {
+                            telegram_video::forget(&mut conn, image, bot).await?;
+                            message.lose(bot);
+                        }
+                        (Some((image, _)), _) => store::forget_file(&mut conn, image).await?,
+                        (None, _) => {}
                     }
                     message.file = None;
                 }

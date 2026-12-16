@@ -36,7 +36,7 @@ export function fileProblem(file: Picked, limits: MediaLimits, bot: boolean): st
     return `Картинка больше ${wholeMb(limits.image_bytes)}: Telegram не примет её как фото`;
   }
   if (kind === 'video' && file.size > limits.video_bytes) {
-    return `Видео больше ${wholeMb(limits.video_bytes)}: Telegram не даёт ботам отправлять файлы больше`;
+    return `Видео больше ${wholeMb(limits.video_bytes)}: файлом бот столько не отправит. Нажмите «Видео через Telegram» и пришлите ролик боту, так можно до 2 ГБ`;
   }
   return null;
 }
@@ -49,10 +49,14 @@ export function clock(seconds: number | null): string {
   return hours > 0 ? `${hours}:${minutes.toString().padStart(2, '0')}:${rest}` : `${minutes}:${rest}`;
 }
 
-export function megabytes(bytes: number): string {
+function tenths(value: number): string {
+  const fixed = value.toFixed(1);
+  return (fixed.endsWith('.0') ? fixed.slice(0, -2) : fixed).replace('.', ',');
+}
+
+export function fileSize(bytes: number): string {
   if (bytes < 1_000_000) {
     return `${Math.max(1, Math.round(bytes / 1000))} КБ`;
   }
-  const fixed = (bytes / 1_000_000).toFixed(1);
-  return `${(fixed.endsWith('.0') ? fixed.slice(0, -2) : fixed).replace('.', ',')} МБ`;
+  return bytes < 1_000_000_000 ? `${tenths(bytes / 1_000_000)} МБ` : `${tenths(bytes / 1_000_000_000)} ГБ`;
 }

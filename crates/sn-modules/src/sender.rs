@@ -27,6 +27,7 @@ pub enum MediaFile<'a> {
         bytes: &'a [u8],
         content_type: &'a str,
     },
+    Absent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +50,10 @@ impl<'a> Media<'a> {
     pub const fn cached(&self) -> bool {
         matches!(self.file(), MediaFile::Cached(_))
     }
+
+    pub const fn absent(&self) -> bool {
+        matches!(self.file(), MediaFile::Absent)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +61,7 @@ pub struct Outgoing<'a> {
     pub html: &'a str,
     pub media: Option<Media<'a>>,
     pub media_id: Option<i64>,
+    pub media_optional: bool,
     pub buttons: &'a [OutButton],
 }
 

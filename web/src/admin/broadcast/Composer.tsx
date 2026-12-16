@@ -27,6 +27,7 @@ import { usePhone } from '../../lib/media';
 import { useSearchParams } from 'react-router';
 import { FilterBar, filterCount } from '../clients/Conditions';
 import { readParams, toAudience, type Conditions } from '../clients/filters';
+import { AWAITING } from './remote';
 import { SavedTemplate, TemplateAsk } from './Template';
 import { cleanName, suggestName } from './templateName';
 import '../form.css';
@@ -74,6 +75,7 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<Note | null>(null);
   const [tried, setTried] = useState(false);
+  const [awaiting, setAwaiting] = useState(false);
   const [name, setName] = useState(initial?.template ?? '');
   const [naming, setNaming] = useState(false);
   const [kept, setKept] = useState<{ template: Broadcast; key: string } | null>(null);
@@ -263,7 +265,18 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
     </div>
   ) : undefined;
 
+  const heldByVideo = (): boolean => {
+    if (awaiting) {
+      setConfirm(null);
+      setNote({ text: AWAITING, tone: 'bad' });
+    }
+    return awaiting;
+  };
+
   const send = async () => {
+    if (heldByVideo()) {
+      return;
+    }
     setBusy('send');
     setNote(null);
     try {
@@ -327,6 +340,7 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
           busy={busy}
           setBusy={setBusy}
           onNote={setNote}
+          onAwait={setAwaiting}
           preview={preview}
           placeholder="Например: Подключили новые серверы в Нидерландах — скорость выше, пинг ниже. Обновите подписку в приложении."
           subjectPlaceholder="Например: Новые серверы в Нидерландах"
@@ -548,7 +562,7 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
                 className="btn-main btn"
                 onClick={() => {
                   setTried(true);
-                  if (canSend) {
+                  if (!heldByVideo() && canSend) {
                     setConfirm('send');
                   }
                 }}

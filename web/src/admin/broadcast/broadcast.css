@@ -1049,6 +1049,7 @@
   overflow: hidden;
 }
 
+.bc-frame img,
 .bc-frame video {
   display: block;
   width: 100%;
@@ -1068,6 +1069,32 @@
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.bc-remote,
+.bc-missing {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.bc-remote-btns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.bc-remote .field {
+  max-width: 440px;
+}
+
+.bc-remote-btns .btn-line {
+  height: auto;
+  min-height: 44px;
+  padding-block: 9px;
+  overflow-wrap: anywhere;
 }
 
 .bc-sending {
@@ -1095,6 +1122,14 @@
   border: 0;
   background: #000;
   cursor: pointer;
+}
+
+.bt-clip.still {
+  cursor: default;
+}
+
+.bt-clip-blank {
+  min-height: 120px;
 }
 
 video.bt-clip {

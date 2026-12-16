@@ -5,6 +5,7 @@ use super::store::{self, ImageMeta, Problem, Progress};
 use super::{
     BroadcastError, ButtonSpec, Channel, DAYS_MAX, Lane, MediaKind, check_media_channel,
     clean_buttons, clean_caption, clean_subject, invalid, mail_site, media_of, rejected,
+    telegram_video,
 };
 use crate::context::ModuleContext;
 use crate::error::ModuleError;
@@ -810,6 +811,7 @@ fn item(
     promo_count: PromoCount,
     catch_up: Option<CatchUp>,
     names: Option<&super::AudienceNames>,
+    video_notice: Option<String>,
 ) -> RuleItem {
     RuleItem {
         id: row.id,
@@ -834,7 +836,7 @@ fn item(
         promo: parsed.promo,
         preset: row.preset.clone(),
         enabled: row.enabled,
-        notice: row.notice.clone(),
+        notice: row.notice.clone().or(video_notice),
         stats: tally.into(),
         promo_count,
         catch_up,
@@ -857,6 +859,12 @@ pub async fn rules(ctx: &ModuleContext) -> Result<Vec<RuleItem>, BroadcastError>
         .map(|(row, parsed)| (row.id, parsed.channel))
         .collect();
     let mut catch_ups = auto_catch_up::views(&mut conn, &channels).await?;
+    let images: Vec<i64> = rows.iter().filter_map(|row| row.image_id).collect();
+    let images = store::images_meta(&mut conn, &images).await?;
+    let bots = match images.values().any(|image| image.telegram) {
+        true => telegram_video::bots(ctx, &mut conn).await?,
+        false => Vec::new(),
+    };
     Ok(parsed
         .into_iter()
         .map(|(row, parsed)| {
@@ -867,6 +875,10 @@ pub async fn rules(ctx: &ModuleContext) -> Result<Vec<RuleItem>, BroadcastError>
                 counts.remove(&row.id).unwrap_or_default(),
                 catch_ups.remove(&row.id),
                 names.as_ref(),
+                row.image_id
+                    .and_then(|image| images.get(&image))
+                    .filter(|_| row.enabled)
+                    .and_then(|image| telegram_video::text_only_notice(&bots, image)),
             )
         })
         .collect())

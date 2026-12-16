@@ -4,6 +4,7 @@ import { EMPTY, fromAudience, type Conditions, type FilterAudience, type FilterO
 import type { Currency } from '../../lib/types';
 import type { MediaKind } from './files';
 import type { RulePromo } from './promo';
+import type { BotRef } from './remote';
 
 export const BASE = '/api/admin/m/broadcast';
 export const ROOT = '/admin/m/broadcast';
@@ -62,7 +63,18 @@ export type ButtonSpec = { text: string; url?: string; section?: Section; style?
 
 export type { MediaKind } from './files';
 
-export type Image = { id: number; kind: MediaKind; content_type: string; width: number; height: number; size: number; duration: number | null };
+export type Image = {
+  id: number;
+  kind: MediaKind;
+  content_type: string;
+  width: number;
+  height: number;
+  size: number;
+  duration: number | null;
+  telegram: boolean;
+  poster: boolean;
+  bots: number[];
+};
 
 export type Progress = { total: number; sent: number; failed: number; blocked: number; skipped: number; pending: number };
 
@@ -204,6 +216,7 @@ export type AutoOptions = {
 export type Options = {
   bot: boolean;
   bot_username: string | null;
+  bots: BotRef[];
   mail: { ready: boolean; reason: string | null; site?: boolean };
   sections: Array<{ key: Section; title: string; available: boolean }>;
   tariffs: Array<{ id: number; name: string }>;
@@ -493,6 +506,10 @@ export function outcome(p: Progress, kind: Channel | Lane = 'bot'): string {
 
 export function imageUrl(id: number): string {
   return `${BASE}/images/${id}`;
+}
+
+export function posterUrl(id: number): string {
+  return `${BASE}/images/${id}/poster`;
 }
 
 export function isVideo(image: Image | null | undefined): boolean {

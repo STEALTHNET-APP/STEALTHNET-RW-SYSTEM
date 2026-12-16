@@ -1,6 +1,7 @@
 use super::auto_promo::Words;
 use super::page::{Form, page};
 use super::sales::{self, Buyers, OnceSales, RuleSales, Source};
+use super::telegram_video::{self, Asked, RequestView};
 use super::{
     Audience, AutoReach, Broadcast, BroadcastError, ButtonSpec, Channel, Draft, EarlierQuery,
     EarlierReach, IMAGE_MAX_BYTES, ImageMeta, ListItem, MailView, MediaKind, MediaPart, Options,
@@ -67,6 +68,9 @@ pub fn admin(ctx: ModuleContext) -> Router {
             post(upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
         )
         .route("/images/{id}", get(image))
+        .route("/images/{id}/poster", get(poster))
+        .route("/video", post(video_ask))
+        .route("/video/{id}", get(video_status).delete(video_withdraw))
         .route("/auto", get(auto_list).post(auto_create))
         .route("/auto/reach", post(auto_reach))
         .route("/auto/presets/enable", post(auto_presets))
@@ -688,6 +692,67 @@ async fn image(
         HeaderValue::from_static("default-src 'none'; sandbox"),
     );
     Ok(response)
+}
+
+async fn poster(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Path(id): Path<i64>,
+) -> Result<Response, WebError> {
+    admin.require(Permission::Broadcast)?;
+    let (content_type, bytes) = telegram_video::poster(&ctx, id).await?;
+    let mut response = bytes.into_response();
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=86400, immutable"),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; sandbox"),
+    );
+    Ok(response)
+}
+
+#[derive(Debug, Deserialize)]
+struct VideoAsk {
+    #[serde(default)]
+    bot_id: Option<i64>,
+    #[serde(default)]
+    image_id: Option<i64>,
+}
+
+async fn video_ask(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Json(body): Json<VideoAsk>,
+) -> Result<Json<Asked>, WebError> {
+    admin.require(Permission::Broadcast)?;
+    Ok(Json(
+        telegram_video::ask(&ctx, body.bot_id, body.image_id, admin.0.admin_id).await?,
+    ))
+}
+
+async fn video_status(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Path(id): Path<Uuid>,
+) -> Result<Json<RequestView>, WebError> {
+    admin.require(Permission::Broadcast)?;
+    Ok(Json(
+        telegram_video::status(&ctx, id, admin.0.admin_id).await?,
+    ))
+}
+
+async fn video_withdraw(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Path(id): Path<Uuid>,
+) -> Result<Json<serde_json::Value>, WebError> {
+    admin.require(Permission::Broadcast)?;
+    telegram_video::withdraw(&ctx, id, admin.0.admin_id).await?;
+    Ok(Json(serde_json::json!({ "withdrawn": id })))
 }
 
 const SALES_IDS_MAX: usize = 200;

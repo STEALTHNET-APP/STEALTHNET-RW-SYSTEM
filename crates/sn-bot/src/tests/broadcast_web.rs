@@ -242,6 +242,7 @@ async fn shown(sender: &TelegramSender, server: &MockServer, buttons: &[OutButto
                 html: "Разделы",
                 media: None,
                 media_id: None,
+                media_optional: false,
                 buttons,
             },
         )

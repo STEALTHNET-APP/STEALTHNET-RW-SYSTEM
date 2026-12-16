@@ -474,6 +474,7 @@ async fn устаревший_код_видео_отправляется_фай�
                 html: "Ролик",
                 media: Some(Media::Video(MediaFile::Cached("old-video"), info)),
                 media_id: None,
+                media_optional: false,
                 buttons: &[],
             },
         )
@@ -493,6 +494,7 @@ async fn устаревший_код_видео_отправляется_фай�
                     info,
                 )),
                 media_id: None,
+                media_optional: false,
                 buttons: &[],
             },
         )
@@ -537,6 +539,7 @@ async fn премиум_эмодзи_снимаются_если_telegram_их_�
                 html: "Огонь <tg-emoji emoji-id=\"5368324170671202286\">🔥</tg-emoji>",
                 media: None,
                 media_id: None,
+                media_optional: false,
                 buttons: &buttons,
             },
         )
@@ -588,6 +591,7 @@ async fn цвет_и_значок_кнопки_уходят_в_telegram_а_пр�
                     html: "Скидка",
                     media: None,
                     media_id: None,
+                    media_optional: false,
                     buttons: &buttons,
                 },
             )
@@ -655,6 +659,7 @@ async fn устаревший_код_картинки_и_ошибки_разби
                         html: "Текст",
                         media: None,
                         media_id: None,
+                        media_optional: false,
                         buttons: &[],
                     },
                 )
@@ -668,6 +673,7 @@ async fn устаревший_код_картинки_и_ошибки_разби
                 html: "x",
                 media: Some(Media::Photo(MediaFile::Cached("old-id"))),
                 media_id: None,
+                media_optional: false,
                 buttons: &[],
             },
         )
@@ -724,6 +730,7 @@ fn news() -> Outgoing<'static> {
         html: "Новости",
         media: None,
         media_id: None,
+        media_optional: false,
         buttons: &[],
     }
 }

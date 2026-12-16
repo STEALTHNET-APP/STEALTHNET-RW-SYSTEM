@@ -8,10 +8,10 @@ use sn_domain::ids::{AdminId, PaymentId};
 use sn_domain::payment::{
     Payment, PaymentStatus, RefundMethod, RefundSubscriptionAction, providers,
 };
-use sn_modules::BotSender;
 use sn_modules::catalog::broadcast::{
-    self, Audience, Channel as Lane, Draft, Engine, EngineConfig, Sender, Status,
+    self, Audience, Channel as Lane, Draft, Engine, EngineConfig, Sender, Status, telegram_video,
 };
+use sn_modules::{BotSender, Media, MediaFile, Outgoing, Recipient};
 use sn_payments::providers::{StarsPreCheckout, TelegramStars};
 use sn_services::admin::RefundRequest;
 use sn_services::checkout::{CartRequest, Channel, CheckoutRequest, CheckoutResult};
@@ -881,6 +881,216 @@ async fn картинка_уходит_в_каждый_бот_файлом_од�
             .map(|t| t.bot_id)
             .collect::<Vec<_>>(),
         vec![Some(EXTRA_ID)]
+    );
+    db.cleanup().await;
+}
+
+fn video_sent(file_id: &str) -> ResponseTemplate {
+    ok(serde_json::json!({
+        "message_id": 310, "chat": {"id": 1, "type": "private"}, "date": 0,
+        "video": {"file_id": file_id, "file_unique_id": "v", "width": 1920, "height": 1080, "duration": 84}
+    }))
+}
+
+async fn telegram_clip(services: &Services, admin: AdminId, files: &[(i64, &str)]) -> i64 {
+    let ctx = services.module_context();
+    let mut image = None;
+    for (bot, file_id) in files {
+        let asked = telegram_video::ask(&ctx, Some(*bot), image, admin)
+            .await
+            .unwrap();
+        let start = asked.link.split_once("?start=").unwrap().1;
+        let opened = telegram_video::open(&ctx, *bot, 1, start)
+            .await
+            .unwrap()
+            .unwrap();
+        let clip = telegram_video::TelegramVideo {
+            file_id: (*file_id).into(),
+            width: 1920,
+            height: 1080,
+            duration: 84,
+            size: None,
+        };
+        telegram_video::accept(&ctx, opened.id, &clip, None)
+            .await
+            .unwrap();
+        let done = telegram_video::status(&ctx, asked.id, admin).await.unwrap();
+        image = done.image.map(|image| image.id);
+    }
+    image.unwrap()
+}
+
+async fn name_bots(db: &TestDb, services: &Services, server: &MockServer) {
+    let mut conn = db.store.conn().await.unwrap();
+    conn.settings()
+        .set(
+            sn_domain::settings::keys::BOT_USERNAME,
+            &serde_json::json!("stealth_test_bot"),
+            None,
+        )
+        .await
+        .unwrap();
+    sqlx::query("UPDATE multi_bots SET username = 'stealth_extra_bot'")
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    drop(conn);
+    services.reload().await.unwrap();
+    services.set_bot_sender(Some(Arc::new(TelegramSender::new(
+        services.clone(),
+        &server.uri(),
+    ))));
+}
+
+async fn under_way(services: &Services, draft: &Draft) -> i64 {
+    let ctx = services.module_context();
+    let id = broadcast::create(&ctx, draft, None).await.unwrap().id;
+    broadcast::start(&ctx, id, None, None).await.unwrap();
+    sqlx::query("UPDATE broadcast_recipients SET state = 'sending' WHERE broadcast_id = $1")
+        .bind(id)
+        .execute(services.store().pool())
+        .await
+        .unwrap();
+    id
+}
+
+fn video_of(request: &wiremock::Request) -> String {
+    let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+    body["video"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn видео_из_телеграма_каждый_бот_шлёт_своим_кодом() {
+    let Some((db, services, server, admin)) = multi_setup().await else {
+        return;
+    };
+    name_bots(&db, &services, &server).await;
+    Mock::given(method("POST"))
+        .and(path_regex(r"/sendVideo$"))
+        .respond_with(video_sent("whatever"))
+        .mount(&server)
+        .await;
+    let extra = extra_of(&services);
+    for id in [961, 962] {
+        enter(&services, id).await;
+        enter(&extra, id).await;
+    }
+    let image = telegram_clip(
+        &services,
+        admin,
+        &[(PRIMARY_ID, "main-clip"), (EXTRA_ID, "extra-clip")],
+    )
+    .await;
+    let done = send_all(
+        &services,
+        &server,
+        &Draft {
+            image_id: Some(image),
+            ..draft("Большое видео")
+        },
+    )
+    .await;
+    assert_eq!(done.progress.sent, 2);
+    let videos = calls(&server, "sendVideo").await;
+    assert_eq!(videos.len(), 4);
+    assert!(videos.iter().all(|request| !uploaded(request)));
+    for request in &videos {
+        let expected = if through_extra(request) {
+            "extra-clip"
+        } else {
+            "main-clip"
+        };
+        assert_eq!(video_of(request), expected);
+    }
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn дополнительный_бот_без_видео_шлёт_в_авторассылке_только_текст() {
+    let Some((db, services, server, admin)) = multi_setup().await else {
+        return;
+    };
+    name_bots(&db, &services, &server).await;
+    Mock::given(method("POST"))
+        .and(path(format!("/bot{TOKEN}/sendVideo")))
+        .respond_with(video_sent("main-clip"))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/bot{EXTRA}/sendVideo")))
+        .respond_with(fail(
+            400,
+            "Bad Request: wrong file identifier/HTTP URL specified",
+            None,
+        ))
+        .mount(&server)
+        .await;
+    let extra = extra_of(&services);
+    let client = enter(&services, 971).await;
+    enter(&extra, 971).await;
+    let image = telegram_clip(
+        &services,
+        admin,
+        &[(PRIMARY_ID, "main-clip"), (EXTRA_ID, "lost-clip")],
+    )
+    .await;
+    let first = under_way(
+        &services,
+        &Draft {
+            image_id: Some(image),
+            ..draft("Большое видео")
+        },
+    )
+    .await;
+    let second = under_way(&services, &draft("Ещё раз")).await;
+    let info = sn_domain::video::VideoInfo {
+        width: 1920,
+        height: 1080,
+        duration: 84,
+        streaming: true,
+    };
+    let sender = TelegramSender::new(services.clone(), &server.uri());
+    let send = async |broadcast: i64, optional: bool| {
+        sender
+            .send_to(
+                Recipient {
+                    broadcast_id: broadcast,
+                    client_id: client.0,
+                    chat_id: 971,
+                },
+                &Outgoing {
+                    html: "Большое видео",
+                    media: Some(Media::Video(MediaFile::Cached("main-clip"), info)),
+                    media_id: Some(image),
+                    media_optional: optional,
+                    buttons: &[],
+                },
+            )
+            .await
+    };
+    assert!(send(first, true).await.is_sent());
+    let through = async |method: &str| {
+        let requests = calls(&server, method).await;
+        let extra = requests.iter().filter(|r| through_extra(r)).count();
+        (requests.len() - extra, extra)
+    };
+    assert_eq!(through("sendVideo").await, (1, 1));
+    assert_eq!(through("sendMessage").await, (0, 1));
+    assert_eq!(
+        ledger_of(&db, first, 971).await,
+        vec![(PRIMARY_ID, "sent".into()), (EXTRA_ID, "sent".into())]
+    );
+    let view = broadcast::view(&services.module_context(), first)
+        .await
+        .unwrap();
+    assert_eq!(view.image.map(|image| image.bots), Some(vec![PRIMARY_ID]));
+
+    assert!(send(second, false).await.is_sent());
+    assert_eq!(through("sendVideo").await, (2, 1));
+    assert_eq!(through("sendMessage").await, (0, 1));
+    assert_eq!(
+        ledger_of(&db, second, 971).await,
+        vec![(PRIMARY_ID, "sent".into()), (EXTRA_ID, "failed".into())]
     );
     db.cleanup().await;
 }

@@ -252,6 +252,9 @@ async fn dispatch(ctx: &BotCtx, update: Update) -> Result<(), BotError> {
             }
         };
     }
+    if crate::broadcast_video::intercept(ctx, &user, &message).await? {
+        return Ok(());
+    }
     if crate::maintenance::closed_for(ctx, &user).await? {
         return crate::maintenance::notify(ctx, &user, target.chat_id).await;
     }

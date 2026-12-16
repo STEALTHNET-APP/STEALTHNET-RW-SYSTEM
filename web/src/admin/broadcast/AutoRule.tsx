@@ -37,6 +37,7 @@ import {
   withoutLine,
   type RulePromo,
 } from './promo';
+import { AWAITING } from './remote';
 import { FilterBar } from '../clients/Conditions';
 import { EMPTY, conditionsJson, fromAudience, type Conditions, type Kind } from '../clients/filters';
 import {
@@ -367,6 +368,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<Note | null>(null);
   const [tried, setTried] = useState(false);
+  const [awaiting, setAwaiting] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
   const [choosing, setChoosing] = useState(id === null);
   const [past, setPast] = useState<Earlier | null>(null);
@@ -637,8 +639,19 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
     onSaved(saved);
   };
 
+  const heldByVideo = (): boolean => {
+    if (awaiting) {
+      setConfirm(null);
+      setNote({ text: AWAITING, tone: 'bad' });
+    }
+    return awaiting;
+  };
+
   const save = async (on: boolean): Promise<Rule | null> => {
     setTried(true);
+    if (on && heldByVideo()) {
+      return null;
+    }
     if (!canSave) {
       setNote({ text: problemText, tone: 'bad' });
       return null;
@@ -666,6 +679,9 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
   const flip = async (on: boolean): Promise<Rule | null> => {
     if (dirty || id === null) {
       return save(on);
+    }
+    if (on && heldByVideo()) {
+      return null;
     }
     setBusy('switch');
     setNote(null);
@@ -744,6 +760,9 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
 
   const askEnable = () => {
     setTried(true);
+    if (heldByVideo()) {
+      return;
+    }
     if (!canEnable) {
       setNote({ text: stopText, tone: 'bad' });
       return;
@@ -757,6 +776,9 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
 
   const askEarlier = () => {
     setTried(true);
+    if (heldByVideo()) {
+      return;
+    }
     if (!canEnable) {
       setNote({ text: stopText, tone: 'bad' });
       return;
@@ -1219,6 +1241,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
             busy={busy}
             setBusy={setBusy}
             onNote={setNote}
+            onAwait={setAwaiting}
             preview={preview}
             placeholder={
               lang === 'en'
@@ -1228,6 +1251,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
             subjectPlaceholder={lang === 'en' ? 'Пусто — тема как у русского письма' : 'Например: Подписка скоро закончится'}
             extra={languages}
             promo={withPromo}
+            automatic
           />
         )}
 

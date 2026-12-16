@@ -32,6 +32,9 @@ pub struct ImageMeta {
     pub height: i32,
     pub size: i64,
     pub duration: Option<i32>,
+    pub telegram: bool,
+    pub poster: bool,
+    pub bots: Vec<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
@@ -47,13 +50,27 @@ pub struct ImageData {
     pub file_bot: Option<i64>,
     pub file_id: Option<String>,
     pub public_key: Uuid,
+    pub in_telegram: bool,
+    pub bots: Vec<i64>,
+    pub files: Vec<String>,
 }
 
 impl ImageData {
     pub fn file_for(&self, bot: Option<i64>) -> Option<&str> {
-        match (bot, self.file_bot) {
-            (Some(bot), Some(file_bot)) if bot == file_bot => self.file_id.as_deref(),
-            _ => None,
+        let bot = bot?;
+        if self.in_telegram {
+            let at = self.bots.iter().position(|known| *known == bot)?;
+            return self.files.get(at).map(String::as_str);
+        }
+        self.file_id
+            .as_deref()
+            .filter(|_| self.file_bot == Some(bot))
+    }
+
+    pub fn forget(&mut self, bot: i64) {
+        if let Some(at) = self.bots.iter().position(|known| *known == bot) {
+            self.bots.remove(at);
+            self.files.remove(at);
         }
     }
 
@@ -62,7 +79,7 @@ impl ImageData {
     }
 
     pub fn loaded(&self) -> bool {
-        !self.bytes.is_empty()
+        self.in_telegram || !self.bytes.is_empty()
     }
 
     pub fn video(&self) -> VideoInfo {
@@ -85,6 +102,9 @@ impl ImageData {
     }
 
     pub fn upload(&self) -> Media<'_> {
+        if self.in_telegram {
+            return self.media(MediaFile::Absent);
+        }
         self.media(MediaFile::Upload {
             bytes: &self.bytes,
             content_type: &self.content_type,
@@ -408,6 +428,9 @@ struct MetaRow {
     height: i32,
     size: i64,
     duration: Option<i32>,
+    telegram: bool,
+    poster: bool,
+    bots: Vec<i64>,
 }
 
 fn meta_of(row: MetaRow) -> ImageMeta {
@@ -419,28 +442,34 @@ fn meta_of(row: MetaRow) -> ImageMeta {
         height: row.height,
         size: row.size,
         duration: row.duration,
+        telegram: row.telegram,
+        poster: row.poster,
+        bots: row.bots,
     }
 }
 
+const META_COLUMNS: &str = "i.id, i.kind, i.content_type, i.width, i.height, \
+                            COALESCE(i.telegram_size, octet_length(i.bytes))::bigint AS size, i.duration, \
+                            i.in_telegram AS telegram, i.poster IS NOT NULL AS poster, \
+                            ARRAY(SELECT f.bot_id FROM broadcast_video_files f WHERE f.image_id = i.id ORDER BY f.bot_id) AS bots";
+
 pub async fn image_meta(db: &mut impl Db, id: i64) -> StoreResult<Option<ImageMeta>> {
-    let row: Option<MetaRow> = sqlx::query_as(
-        "SELECT id, kind, content_type, width, height, octet_length(bytes)::bigint AS size, duration \
-         FROM broadcast_images WHERE id = $1",
-    )
+    let row: Option<MetaRow> = sqlx::query_as(&format!(
+        "SELECT {META_COLUMNS} FROM broadcast_images i WHERE i.id = $1"
+    ))
     .bind(id)
     .fetch_optional(db.conn())
     .await?;
     Ok(row.map(meta_of))
 }
 
-async fn images_meta(db: &mut impl Db, ids: &[i64]) -> StoreResult<HashMap<i64, ImageMeta>> {
+pub async fn images_meta(db: &mut impl Db, ids: &[i64]) -> StoreResult<HashMap<i64, ImageMeta>> {
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let rows: Vec<MetaRow> = sqlx::query_as(
-        "SELECT id, kind, content_type, width, height, octet_length(bytes)::bigint AS size, duration \
-         FROM broadcast_images WHERE id = ANY($1)",
-    )
+    let rows: Vec<MetaRow> = sqlx::query_as(&format!(
+        "SELECT {META_COLUMNS} FROM broadcast_images i WHERE i.id = ANY($1)"
+    ))
     .bind(ids)
     .fetch_all(db.conn())
     .await?;
@@ -1030,8 +1059,12 @@ pub async fn insert_video(
         .ok_or(StoreError::NotFound("видео рассылки"))
 }
 
-const IMAGE_COLUMNS: &str =
-    "id, kind, content_type, width, height, duration, streaming, file_bot, file_id, public_key";
+const IMAGE_COLUMNS: &str = "id, kind, content_type, width, height, duration, streaming, file_bot, file_id, \
+                             public_key, in_telegram, \
+                             ARRAY(SELECT f.bot_id FROM broadcast_video_files f \
+                                   WHERE f.image_id = broadcast_images.id ORDER BY f.bot_id) AS bots, \
+                             ARRAY(SELECT f.file_id FROM broadcast_video_files f \
+                                   WHERE f.image_id = broadcast_images.id ORDER BY f.bot_id) AS files";
 
 pub async fn image(db: &mut impl Db, id: i64, bytes: bool) -> StoreResult<ImageData> {
     sqlx::query_as::<_, ImageData>(&format!(

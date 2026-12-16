@@ -5,7 +5,7 @@ use crate::text::escape;
 use async_trait::async_trait;
 use sn_domain::bot_content::strip_custom_emoji;
 use sn_domain::ids::ClientId;
-use sn_modules::catalog::broadcast::{BotSection, media_data};
+use sn_modules::catalog::broadcast::{BotSection, media_data, telegram_video};
 use sn_modules::{BotSender, Delivery, Media, MediaFile, OutButton, Outgoing, Recipient};
 use sn_services::Services;
 use sn_services::bot_layout::Install;
@@ -17,6 +17,7 @@ use std::time::Duration;
 
 type Cached = (crate::telegram::Proxy, Arc<TelegramApi>);
 
+const NO_VIDEO: &str = "У этого бота нет видео рассылки: отправьте ему ролик из редактора рассылки";
 const CACHED_BOTS: usize = 64;
 const CACHED_FILES: usize = 1024;
 
@@ -121,7 +122,7 @@ impl TelegramSender {
         let loaded;
         let upload = match media.file() {
             MediaFile::Upload { .. } => media,
-            MediaFile::Cached(_) => {
+            MediaFile::Cached(_) | MediaFile::Absent => {
                 let Some(key) = message.media_id else {
                     return Delivery::Failed {
                         error: "Картинка рассылки недоступна для этого бота".into(),
@@ -135,7 +136,10 @@ impl TelegramSender {
                 match data {
                     Ok(data) => {
                         loaded = data;
-                        loaded.upload()
+                        match loaded.file_for(Some(bot)).filter(|_| loaded.in_telegram) {
+                            Some(file_id) => loaded.media(MediaFile::Cached(file_id)),
+                            None => loaded.upload(),
+                        }
                     }
                     Err(err) => {
                         tracing::warn!(error = %err, "рассылка: картинка для дополнительного бота не прочитана");
@@ -152,6 +156,11 @@ impl TelegramSender {
             ..*message
         };
         let delivery = self.transmit_with(&target.token, chat_id, &fresh).await;
+        if let (Some(key), MediaFile::Cached(file_id)) = (message.media_id, upload.file()) {
+            return self
+                .send_remote(target, chat_id, message, (bot, key, file_id), delivery)
+                .await;
+        }
         if let (
             Delivery::Sent {
                 file_id: Some(file_id),
@@ -162,6 +171,36 @@ impl TelegramSender {
             self.keep_file(bot, key, file_id);
         }
         without_file(delivery)
+    }
+
+    async fn send_remote(
+        &self,
+        target: &BotChoice,
+        chat_id: i64,
+        message: &Outgoing<'_>,
+        (bot, key, file_id): (i64, i64, &str),
+        delivery: Delivery,
+    ) -> Delivery {
+        if delivery != Delivery::StaleFile {
+            if delivery.is_sent() {
+                self.keep_file(bot, key, file_id);
+            }
+            return delivery;
+        }
+        let forgotten = match self.services.store().conn().await {
+            Ok(mut conn) => telegram_video::forget(&mut conn, key, bot).await,
+            Err(err) => Err(err),
+        };
+        if let Err(err) = forgotten {
+            tracing::warn!(error = %err, bot, "рассылка: недоступное видео не отмечено");
+        }
+        let without = Outgoing {
+            media: message
+                .media
+                .map(|media| with_file(media, MediaFile::Absent)),
+            ..*message
+        };
+        self.transmit_with(&target.token, chat_id, &without).await
     }
 
     async fn note_blocked(&self, client: ClientId, target: &BotChoice) {
@@ -443,6 +482,7 @@ async fn transmit(
         }
         Some(Media::Photo(file)) => {
             let input = match file {
+                MediaFile::Absent => return Err(TelegramError::Decode(NO_VIDEO.into())),
                 MediaFile::Cached(file_id) => PhotoInput::FileId(file_id),
                 MediaFile::Upload {
                     bytes,
@@ -457,6 +497,7 @@ async fn transmit(
         }
         Some(Media::Video(file, info)) => {
             let input = match file {
+                MediaFile::Absent => return Err(TelegramError::Decode(NO_VIDEO.into())),
                 MediaFile::Cached(file_id) => VideoInput::FileId(file_id),
                 MediaFile::Upload {
                     bytes,
@@ -635,6 +676,17 @@ impl BotSender for TelegramSender {
 
 impl TelegramSender {
     async fn transmit_with(&self, token: &str, chat_id: i64, message: &Outgoing<'_>) -> Delivery {
+        let absent = message.media.is_some_and(|media| media.absent());
+        if absent && !message.media_optional {
+            return Delivery::Failed {
+                error: NO_VIDEO.into(),
+                retry: false,
+            };
+        }
+        let message = &Outgoing {
+            media: message.media.filter(|_| !absent),
+            ..*message
+        };
         let api = self.api(token);
         let links = Install::app_links(&self.services);
         let keyboard = keyboard(message.buttons, |section| {

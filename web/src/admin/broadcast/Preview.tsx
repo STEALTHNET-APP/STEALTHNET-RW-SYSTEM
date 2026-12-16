@@ -4,7 +4,7 @@ import { Icon } from '../../lib/icons';
 import { TelegramText } from '../pages/telegram';
 import { clock } from './files';
 import { themed } from '../pages/mailLayout';
-import { BASE, imageUrl, isVideo, type ButtonSpec, type Channel, type Image } from './model';
+import { BASE, imageUrl, isVideo, posterUrl, type ButtonSpec, type Channel, type Image } from './model';
 import { premiumCount } from './emoji';
 import { subjectSample, textSample, type Lang, type RulePromo } from './promo';
 import '../pages/bot.css';
@@ -19,6 +19,19 @@ type Props = {
 function Clip({ image }: { image: Image }) {
   const [playing, setPlaying] = useState(false);
   const src = imageUrl(image.id);
+  if (image.telegram) {
+    return (
+      <span className="bt-clip still" title="Ролик хранится в Telegram: посмотреть его можно в чате с ботом">
+        {image.poster ? (
+          <img src={posterUrl(image.id)} alt="Обложка видео" className="bt-preview-img" />
+        ) : (
+          <span className="bt-preview-img bt-clip-blank" style={{ aspectRatio: `${image.width} / ${image.height}` }} />
+        )}
+        <span className="bt-clip-time">{clock(image.duration)}</span>
+        <span className="bt-clip-play" aria-hidden="true" />
+      </span>
+    );
+  }
   if (playing) {
     return <video src={src} className="bt-preview-img bt-clip" controls autoPlay playsInline aria-label="Видео сообщения" />;
   }
