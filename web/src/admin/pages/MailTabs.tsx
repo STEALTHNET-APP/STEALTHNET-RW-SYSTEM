@@ -1,4 +1,5 @@
 import { Link, useLocation } from 'react-router';
+import { usePhoneTabs } from '../phoneTabs';
 import './bot.css';
 
 const TABS = [
@@ -9,10 +10,11 @@ const TABS = [
 
 export function MailTabs() {
   const { pathname } = useLocation();
+  const { phone, row } = usePhoneTabs(pathname);
   return (
-    <nav aria-label="Почта" className="bt-tabs">
+    <nav ref={row} aria-label="Почта" className={phone ? 'chips flt-scroll ph-tabs' : 'bt-tabs'}>
       {TABS.map((tab) => (
-        <Link key={tab.to} to={tab.to} className="hov" aria-current={pathname === tab.to ? 'page' : undefined}>
+        <Link key={tab.to} to={tab.to} className={phone ? 'chip' : 'hov'} aria-current={pathname === tab.to ? 'page' : undefined}>
           {tab.label}
         </Link>
       ))}
