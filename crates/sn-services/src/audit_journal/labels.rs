@@ -342,6 +342,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Subscriptions,
     ),
     a(
+        "subscription.grace_exhausted",
+        "Отсрочка закончилась раньше: израсходован лимит трафика",
+        Area::Subscriptions,
+    ),
+    a(
         "subscription.change_limits",
         "Изменены лимиты подписки",
         Area::Subscriptions,

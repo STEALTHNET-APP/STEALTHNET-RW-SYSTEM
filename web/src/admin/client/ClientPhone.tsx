@@ -20,7 +20,7 @@ import { AppLinkSheet } from './AppLinks';
 import { KeysDrawer } from './KeysDrawer';
 import { RemnaAddDialog, RemnaLinkNote } from './RemnaLink';
 import { RemovedPhone } from './RemovedDevices';
-import { planTitle, renewalLine, renewalNote } from './SubscriptionBlock';
+import { graceLine, graceTrafficLine, planTitle, renewalLine, renewalNote } from './SubscriptionBlock';
 import { keepPicked, newSubscriptionId, shownSubscription, subscriptionTabs } from './subscriptionPick';
 import { SubscriptionTabs } from './SubscriptionTabs';
 import { PASSWORDS_HEAD, PASSWORDS_NOTE, passwordsDone } from './subscriptionText';
@@ -751,6 +751,17 @@ export function ClientPhone() {
         {sub && usageOpen && hasUsage(usage) ? (
           <div className="pc-usage">
             <UsageBlock usage={usage} />
+          </div>
+        ) : null}
+        {details?.grace?.traffic ? (
+          <div className="pc-fact">
+            <dt>Отсрочка</dt>
+            <dd>
+              {graceLine(details.grace, Date.now())}
+              <span className="pc-small pc-muted" style={{ display: 'block' }}>
+                {graceTrafficLine(details.grace.traffic)}
+              </span>
+            </dd>
           </div>
         ) : null}
         {details?.squads.length ? (

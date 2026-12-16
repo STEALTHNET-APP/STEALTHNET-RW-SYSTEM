@@ -3,7 +3,7 @@ import { api, ApiError } from '../../lib/api';
 import { dateLong, days, daysLeft, money, NBSP, periodLabel, timeHM, traffic, trafficPair } from '../../lib/format';
 import { Icon } from '../../lib/icons';
 import { planWithTerm } from '../../lib/planTerm';
-import type { Grace, Renewal, Subscription } from '../clients/types';
+import type { Grace, GraceTraffic, Renewal, Subscription } from '../clients/types';
 import { LimitsDialog, QrDialog } from './dialogs';
 import { historyWhen } from './history';
 import { devicesWord, nextReset, platformName, responseText } from './model';
@@ -85,6 +85,11 @@ export function renewalNote(renewal: Renewal): string {
       return [renewal.ended_at ? `отменено ${dateLong(renewal.ended_at)}${who ? ` ${who}` : ''}` : null, since].filter(Boolean).join(' · ');
     }
   }
+}
+
+export function graceTrafficLine(traffic: GraceTraffic): string {
+  const spent = trafficPair(traffic.used_bytes, traffic.limit_bytes);
+  return traffic.exhausted_at ? `трафик отсрочки закончился: ${spent}` : `трафик отсрочки: ${spent}`;
 }
 
 export function graceLine(grace: Grace, now: number): string {
@@ -400,6 +405,7 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
                   срок закончился {dateLong(details.grace.ended_at)}
                   {details.grace.limited ? ', пока работают только Telegram и оплата' : ''}, дни отсрочки войдут в следующее продление
                 </span>
+                {details.grace.traffic ? <span className="muted cc-renewal-note">{graceTrafficLine(details.grace.traffic)}</span> : null}
               </span>
             </div>
           ) : null}

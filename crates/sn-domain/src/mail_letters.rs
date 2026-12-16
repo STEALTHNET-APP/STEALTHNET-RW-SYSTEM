@@ -73,6 +73,7 @@ pub enum LetterId {
     SubscriptionGrace,
     SubscriptionGraceLimited,
     SubscriptionGraceEnding,
+    SubscriptionGraceExhausted,
     RenewalOff,
     RenewalCancelled,
     RenewalPastDue,
@@ -326,7 +327,7 @@ const NEW_EMAIL: Var = var(
     Sample::Text("n***@example.com", "n***@example.com"),
 );
 
-pub const CATALOG: [Spec; 40] = [
+pub const CATALOG: [Spec; 41] = [
     Spec {
         id: LetterId::LoginCode,
         group: Group::Login,
@@ -801,6 +802,29 @@ pub const CATALOG: [Spec; 40] = [
         },
     },
     Spec {
+        id: LetterId::SubscriptionGraceExhausted,
+        group: Group::Renewal,
+        title: "Трафик отсрочки закончился",
+        when: "Клиент израсходовал лимит трафика на время отсрочки. Уходит, если сообщение включено в «Настройки → Оплата»",
+        vars: &[],
+        required: &[],
+        path: &["/cabinet/pay"],
+        ru: Texts {
+            subject: &["Трафик на время отсрочки закончился"],
+            text: &[
+                "Трафик на время отсрочки закончился, VPN отключён. Продлите подписку, чтобы вернуть полный доступ. Прошедшие дни отсрочки войдут в новый срок.",
+            ],
+            button: "Продлить",
+        },
+        en: Texts {
+            subject: &["You've used all the grace period traffic"],
+            text: &[
+                "You've used all the traffic for the grace period, so the VPN is off. Renew the subscription to get full access back. The grace days you used count toward the new term.",
+            ],
+            button: "Renew",
+        },
+    },
+    Spec {
         id: LetterId::RenewalOff,
         group: Group::Renewal,
         title: "Автопродление выключено",
@@ -1249,6 +1273,7 @@ impl LetterId {
             LetterId::SubscriptionGrace => "subscription_grace",
             LetterId::SubscriptionGraceLimited => "subscription_grace_limited",
             LetterId::SubscriptionGraceEnding => "subscription_grace_ending",
+            LetterId::SubscriptionGraceExhausted => "subscription_grace_exhausted",
             LetterId::RenewalOff => "renewal_off",
             LetterId::RenewalCancelled => "renewal_cancelled",
             LetterId::RenewalPastDue => "renewal_past_due",

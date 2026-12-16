@@ -505,7 +505,7 @@ export function SettingsRemna() {
     value === true ? { text: on, color: 'var(--ink-2)' } : value === false ? { text: off, color: 'var(--warn)' } : { text: 'неизвестно', color: 'var(--muted)' };
   const flags = [
     { name: 'Вебхуки', ...flagState(hooksOn, 'включены', 'выключены'), use: 'События для ленты на главной, «Не подключились», уведомления о нодах и оплате серверов' },
-    { name: 'Учёт трафика по дням', ...flagState(data.check?.usage_records, 'включён', 'выключен'), use: 'Трафик за 30 дней в карточке клиента' },
+    { name: 'Учёт трафика по дням', ...flagState(data.check?.usage_records, 'включён', 'выключен'), use: 'Трафик за 30 дней в карточке клиента и лимит трафика на отсрочку' },
     { name: 'История запросов подписки', ...flagState(data.check?.request_history, 'включена', 'выключена'), use: 'Запросы подписки в карточке клиента' },
   ];
   const envBlock = (

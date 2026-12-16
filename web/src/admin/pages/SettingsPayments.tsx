@@ -5,6 +5,7 @@ import { ago, money, moneyExact, plural, type Money } from '../../lib/format';
 import { Icon } from '../../lib/icons';
 import type { Currency } from '../../lib/types';
 import { ConfirmDialog, parseMinor } from '../client/dialogs';
+import { GIB } from '../tariffs/model';
 import { changedConfig, initialValues, missingRequired, SchemaFields, type FieldValues, type SecretState, type SettingField } from '../SchemaFields';
 import { useSession } from '../session';
 import { Switch } from '../ui';
@@ -238,7 +239,7 @@ const CHANNELS: Array<[keyof Channels, string]> = [
 
 type Holders = { clients: number; total: Money };
 
-type Renew = { charge_days_before: number; retry_days: number; enable_for_new: boolean; use_saved_card: boolean; grace_days?: number; grace_squad?: string | null };
+type Renew = { charge_days_before: number; retry_days: number; enable_for_new: boolean; use_saved_card: boolean; grace_days?: number; grace_squad?: string | null; grace_traffic_bytes?: number | null; grace_traffic_notify?: boolean };
 
 type GraceSquad = { uuid: string; name: string };
 
@@ -253,6 +254,8 @@ type Work = {
   retry: string;
   grace: string;
   graceSquad: string;
+  graceTraffic: string;
+  graceTrafficNotify: boolean;
   forNew: boolean;
   savedCard: boolean;
 };
@@ -380,6 +383,56 @@ function same(a: Work, b: Work): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+const GRACE_TRAFFIC_HINT = 'Лимит трафика на отсрочку: от 0,01 до 10 000 ГБ, пусто — без лимита';
+
+function gbInput(bytes: number | null | undefined): string {
+  return bytes ? String(Math.round((bytes / GIB) * 100) / 100).replace('.', ',') : '';
+}
+
+function gbBytes(raw: string): number | null {
+  const value = Number(raw.trim().replace(',', '.'));
+  return raw.trim() !== '' && Number.isFinite(value) && value >= 0.01 && value <= 10_000 ? Math.round(value * GIB) : null;
+}
+
+function GraceTrafficField({ value, saved, notify, busy, onChange, onNotify }: { value: string; saved: string; notify: boolean; busy: boolean; onChange: (value: string) => void; onNotify: () => void }) {
+  const filled = value.trim() !== '';
+  const bad = filled && gbBytes(value) === null;
+  return (
+    <>
+      <div className="pay-renew">
+        <label className="pay-line">
+          <span className="pay-lbl">Лимит трафика на отсрочку, ГБ</span>
+          <input
+            className="fld num"
+            inputMode="decimal"
+            value={value}
+            placeholder="нет"
+            maxLength={8}
+            aria-invalid={bad}
+            disabled={busy}
+            onChange={(e) => onChange(e.target.value.replace(/[^\d.,]/g, ''))}
+          />
+        </label>
+        <span className="cap">
+          Считается только трафик за дни отсрочки, лимит тарифа не меняется. Когда клиент израсходует эти гигабайты, отсрочка закончится раньше: VPN выключится до оплаты. Расход проверяется раз в 5 минут. Пусто — без лимита
+        </span>
+        {bad ? <span className="err">{GRACE_TRAFFIC_HINT}</span> : null}
+        {filled && !bad && value !== saved ? <span className="cap">Отсрочки, которые уже идут, останутся с прежними условиями</span> : null}
+        {!filled && saved !== '' ? <span className="cap">Отсрочки, которые уже идут, тоже перестанут заканчиваться из-за трафика</span> : null}
+      </div>
+      {filled ? (
+        <div className="pay-renew pay-toggle">
+          <span className="sf-text">
+            <span className="pay-lbl">Сообщать клиенту, что трафик отсрочки закончился</span>
+            <span className="cap">В бот или на почту. Текст «Трафик отсрочки закончился» можно изменить в «Текстах бота» и «Письмах»</span>
+          </span>
+          <Switch on={notify} onToggle={onNotify} label="Сообщать клиенту, что трафик отсрочки закончился" disabled={busy} />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 function GraceSquadPick({ value, saved, squads, busy, onChange }: { value: string; saved: string; squads: GraceSquad[] | null; busy: boolean; onChange: (value: string) => void }) {
   const list = squads ?? [];
   const missing = value !== '' && squads !== null && list.length > 0 && !list.some((s) => s.uuid === value);
@@ -439,6 +492,8 @@ export function SettingsPayments() {
         retry: String(renew.retry_days),
         grace: String(renew.grace_days ?? 0),
         graceSquad: renew.grace_squad ?? '',
+        graceTraffic: gbInput(renew.grace_traffic_bytes),
+        graceTrafficNotify: renew.grace_traffic_notify ?? false,
         forNew: renew.enable_for_new,
         savedCard: renew.use_saved_card,
       };
@@ -541,6 +596,10 @@ export function SettingsPayments() {
       setStatus({ text: 'Отсрочка после окончания: от 0 до 7 дней', bad: true });
       return;
     }
+    if (work.graceTraffic.trim() !== '' && gbBytes(work.graceTraffic) === null) {
+      setStatus({ text: GRACE_TRAFFIC_HINT, bad: true });
+      return;
+    }
     setBusy(true);
     setStatus(null);
     try {
@@ -580,6 +639,8 @@ export function SettingsPayments() {
         work.retry !== base.retry ||
         work.grace !== base.grace ||
         work.graceSquad !== base.graceSquad ||
+        work.graceTraffic !== base.graceTraffic ||
+        work.graceTrafficNotify !== base.graceTrafficNotify ||
         work.forNew !== base.forNew ||
         work.savedCard !== base.savedCard
       ) {
@@ -590,6 +651,8 @@ export function SettingsPayments() {
             retry_days: Number(work.retry),
             grace_days: Number(work.grace),
             grace_squad: work.graceSquad || null,
+            grace_traffic_bytes: gbBytes(work.graceTraffic),
+            grace_traffic_notify: work.graceTrafficNotify,
             enable_for_new: work.forNew,
             use_saved_card: work.savedCard,
           },
@@ -837,6 +900,16 @@ export function SettingsPayments() {
             <span className="cap">Столько дней VPN работает после окончания платной подписки, если она не продлилась. Эти дни входят в следующее продление. При 0 отсрочки нет</span>
           </div>
           {wantSquads ? <GraceSquadPick value={work.graceSquad} saved={base.graceSquad} squads={squads} busy={busy} onChange={(graceSquad) => edit({ graceSquad })} /> : null}
+          {wantSquads ? (
+            <GraceTrafficField
+              value={work.graceTraffic}
+              saved={base.graceTraffic}
+              notify={work.graceTrafficNotify}
+              busy={busy}
+              onChange={(graceTraffic) => edit({ graceTraffic })}
+              onNotify={() => edit({ graceTrafficNotify: !work.graceTrafficNotify })}
+            />
+          ) : null}
           <div className="pay-renew pay-toggle">
             <span className="sf-text">
               <span className="pay-lbl">Включать новым клиентам</span>

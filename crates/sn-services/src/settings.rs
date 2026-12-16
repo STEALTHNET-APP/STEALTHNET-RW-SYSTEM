@@ -2633,6 +2633,15 @@ impl<'a> SettingsOps<'a> {
         if settings.grace_days > crate::grace::MAX_DAYS {
             return Err(field_error("grace_days", "отсрочка не дольше 7 дней"));
         }
+        if settings
+            .grace_traffic_bytes
+            .is_some_and(|bytes| !crate::grace::TRAFFIC_LIMITS.contains(&bytes))
+        {
+            return Err(field_error(
+                "grace_traffic_bytes",
+                "лимит трафика на отсрочку: от 0,01 до 10 000 ГБ, пусто — без лимита",
+            ));
+        }
         if let Some(squad) = settings.grace_squad
             && Some(squad) != self.services.settings().autorenew.grace_squad
         {

@@ -15,7 +15,9 @@ export type Mirror = {
   last_node: string | null;
 };
 
-export type Grace = { ended_at: string; until: string; days: number; limited?: boolean };
+export type Grace = { ended_at: string; until: string; days: number; limited?: boolean; traffic?: GraceTraffic };
+
+export type GraceTraffic = { limit_bytes: number; used_bytes: number; exhausted_at: string | null };
 
 export type Renewal = {
   provider: string;

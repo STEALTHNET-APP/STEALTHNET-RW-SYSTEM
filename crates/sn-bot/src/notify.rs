@@ -57,6 +57,7 @@ pub mod templates {
     pub const SUBSCRIPTION_GRACE: &str = sn_services::grace::TEMPLATE;
     pub const SUBSCRIPTION_GRACE_LIMITED: &str = sn_services::grace::TEMPLATE_LIMITED;
     pub const SUBSCRIPTION_GRACE_ENDING: &str = sn_services::grace::TEMPLATE_ENDING;
+    pub const SUBSCRIPTION_GRACE_EXHAUSTED: &str = sn_services::grace::TEMPLATE_EXHAUSTED;
     pub const RENEWAL_CANCELLED: &str = sn_services::renewals::CANCELLED_TEMPLATE;
     pub const RENEWAL_PAST_DUE: &str = sn_services::renewals::PAST_DUE_TEMPLATE;
     pub const PAYMENT_CREDITED: &str = sn_services::inbox::PAYMENT_CREDITED_TEMPLATE;
@@ -392,6 +393,10 @@ pub fn render(
                 Some(date) => t("notify.subscription_grace_ending", &[("date", Text(date))]),
                 None => t("notify.subscription_grace_ending_plain", &[]),
             },
+            Some(("notify.btn.extend", extend)),
+        ),
+        templates::SUBSCRIPTION_GRACE_EXHAUSTED => (
+            t("notify.subscription_grace_exhausted", &[]),
             Some(("notify.btn.extend", extend)),
         ),
         templates::AUTORENEW_UPCOMING => (
@@ -1178,6 +1183,9 @@ pub fn letter_of(
             LetterId::SubscriptionGraceEnding,
             Values::new().maybe("date", date),
         ),
+        templates::SUBSCRIPTION_GRACE_EXHAUSTED => {
+            (LetterId::SubscriptionGraceExhausted, Values::new())
+        }
         templates::RENEWAL_PAST_DUE => (
             LetterId::RenewalPastDue,
             Values::new()

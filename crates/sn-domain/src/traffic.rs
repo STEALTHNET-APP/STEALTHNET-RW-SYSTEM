@@ -268,6 +268,33 @@ pub fn next_reset(
     found.map_or(NextReset::Never, NextReset::At)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DayMeter {
+    pub day: NaiveDate,
+    pub day_bytes: u64,
+    pub total: u64,
+}
+
+impl DayMeter {
+    pub const fn start(day: NaiveDate, seen: u64) -> Self {
+        DayMeter {
+            day,
+            day_bytes: seen,
+            total: 0,
+        }
+    }
+
+    pub fn step(&mut self, day: NaiveDate, bytes: u64) {
+        if day < self.day {
+            return;
+        }
+        let seen = if day == self.day { self.day_bytes } else { 0 };
+        self.total = self.total.saturating_add(bytes.saturating_sub(seen));
+        self.day = day;
+        self.day_bytes = bytes;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -369,5 +396,24 @@ mod tests {
             TrafficReset::parse("month_rolling").unwrap(),
             TrafficReset::MonthRolling
         );
+    }
+
+    #[test]
+    fn дневной_расход_складывается_и_не_уменьшается() {
+        let day = |d| NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
+        let mut meter = DayMeter::start(day(1), 500);
+        meter.step(day(1), 700);
+        assert_eq!(meter.total, 200);
+        meter.step(day(1), 700);
+        assert_eq!(meter.total, 200);
+        meter.step(day(1), 100);
+        assert_eq!(meter.total, 200, "сброс статистики не возвращает трафик");
+        meter.step(day(1), 150);
+        meter.step(day(2), 300);
+        assert_eq!(meter.total, 550);
+        meter.step(day(1), 9_000);
+        assert_eq!(meter.total, 550, "вчерашний день второй раз не считается");
+        meter.step(day(4), 50);
+        assert_eq!((meter.total, meter.day), (600, day(4)));
     }
 }

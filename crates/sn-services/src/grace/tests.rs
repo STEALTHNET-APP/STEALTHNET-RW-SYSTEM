@@ -194,6 +194,7 @@ async fn отсрочка_выдаётся_один_раз_за_окончани
             until,
             days: 2,
             limited: false,
+            traffic: None,
         })
     );
     let listed = kit
@@ -891,6 +892,7 @@ async fn на_время_отсрочки_остаются_telegram_и_опла�
             until,
             days: 2,
             limited: true,
+            traffic: None,
         })
     );
 
@@ -1283,5 +1285,409 @@ async fn за_сутки_до_конца_ограниченной_отсрочк
         notices_of(&kit, TEMPLATE_ENDING).await.is_empty(),
         "одно напоминание"
     );
+    kit.db.cleanup().await;
+}
+
+const NODE_A: u128 = 0xA1;
+const NODE_B: u128 = 0xB1;
+const GB: i64 = 1 << 30;
+
+async fn set_grace_traffic(kit: &Kit, bytes: Option<u64>, notify: bool) {
+    let mut settings = kit.services.settings().autorenew;
+    settings.grace_traffic_bytes = bytes;
+    settings.grace_traffic_notify = notify;
+    save_autorenew(kit, settings).await;
+}
+
+async fn metered_setup(kit: &Kit, days: u32, notify: bool) {
+    limited_setup(kit, days).await;
+    set_grace_traffic(kit, Some(GB as u64), notify).await;
+    kit.remna.refuse_past_expiry();
+    kit.remna.set_nodes(vec![
+        sn_remnawave::fake::sample_node(Uuid::from_u128(NODE_A), "NL-1", "NL"),
+        sn_remnawave::fake::sample_node(Uuid::from_u128(NODE_B), "DE-1", "DE"),
+    ]);
+}
+
+fn spend(kit: &Kit, subscription: &Subscription, node: u128, at: DateTime<Utc>, bytes: i64) {
+    kit.remna.add_node_traffic(
+        Uuid::from_u128(node),
+        subscription.remna.as_ref().unwrap().user_id,
+        at.date_naive(),
+        bytes,
+    );
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct Spent {
+    traffic_limit_bytes: Option<i64>,
+    traffic_used_bytes: i64,
+    cut_at: Option<DateTime<Utc>>,
+    exhausted_at: Option<DateTime<Utc>>,
+    dropped_at: Option<DateTime<Utc>>,
+}
+
+async fn spent(kit: &Kit, id: SubscriptionId) -> Spent {
+    sqlx::query_as(
+        "SELECT traffic_limit_bytes, traffic_used_bytes, cut_at, exhausted_at, dropped_at \
+         FROM subscription_grace WHERE subscription_id = $1 ORDER BY id DESC LIMIT 1",
+    )
+    .bind(id.0)
+    .fetch_one(kit.services.store().pool())
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn израсходованный_лимит_заканчивает_отсрочку_раньше_и_возвращает_сквады() {
+    let Some(kit) = kit().await else { return };
+    metered_setup(&kit, 3, true).await;
+    let tariff = standard(&kit.services).await;
+    let (client_id, subscription) = lapsed(&kit, &tariff, 9_601).await;
+    set_user_squads(&kit, &subscription, &[1, 2, EXTRA]).await;
+    set_user(&kit, &subscription, |user| {
+        user.traffic_limit_bytes = 300 * GB
+    })
+    .await;
+    let ended = subscription.mirror.expire_at.unwrap();
+    let now = kit.services.now();
+    spend(&kit, &subscription, NODE_A, now, 40 * GB);
+    let autorenew = kit.services.autorenew();
+    assert_eq!(autorenew.grant_grace(now).await.unwrap(), 1);
+    let first = spent(&kit, subscription.id).await;
+    assert_eq!(first.traffic_limit_bytes, Some(GB));
+    assert_eq!(first.traffic_used_bytes, 0, "до отсрочки не считается");
+
+    spend(&kit, &subscription, NODE_A, now, GB / 4);
+    let calls = kit.remna.calls_of("node_users_usage").len();
+    autorenew.grant_grace(now + Days::minutes(1)).await.unwrap();
+    assert_eq!(
+        kit.remna.calls_of("node_users_usage").len(),
+        calls,
+        "чаще раза в пять минут расход не спрашиваем"
+    );
+    autorenew.grant_grace(now + Days::minutes(5)).await.unwrap();
+    assert_eq!(kit.remna.calls_of("node_users_usage").len(), calls + 1);
+    assert_eq!(
+        spent(&kit, subscription.id).await.traffic_used_bytes,
+        GB / 4
+    );
+    let until = remna_user(&kit, &subscription).await.expire_at;
+    assert_eq!(until, ended + Days::days(3));
+
+    spend(&kit, &subscription, NODE_B, now, GB);
+    jobs(&kit.services).await;
+    let at = now + Days::minutes(10);
+    autorenew.grant_grace(at).await.unwrap();
+    let user = remna_user(&kit, &subscription).await;
+    assert_eq!(user.expire_at, whole_seconds(at + Days::seconds(60)));
+    assert_eq!(
+        user.traffic_limit_bytes,
+        300 * GB,
+        "лимит тарифа не меняется"
+    );
+    assert_eq!(
+        user_squads(&kit, &subscription).await,
+        set_of(&[GRACE_SQUAD]),
+        "полный доступ не открывается, пока срок не вышел"
+    );
+    assert_eq!(
+        notices_of(&kit, TEMPLATE_EXHAUSTED).await.len(),
+        1,
+        "клиент узнаёт, что трафик отсрочки закончился"
+    );
+    assert!(notices_of(&kit, TEMPLATE_ENDING).await.is_empty());
+    let view = kit
+        .services
+        .subscriptions()
+        .view(subscription.id, crate::Actor::Client(client_id), false)
+        .await
+        .unwrap()
+        .grace
+        .unwrap();
+    assert_eq!(view.until, user.expire_at);
+    let traffic = view.traffic.unwrap();
+    assert_eq!(traffic.limit_bytes, GB);
+    assert_eq!(traffic.used_bytes, GB + GB / 4);
+    assert!(traffic.exhausted_at.is_some());
+
+    let drops = kit.remna.calls_of("drop_connections").len();
+    autorenew.grant_grace(at + Days::minutes(2)).await.unwrap();
+    assert_eq!(
+        user_squads(&kit, &subscription).await,
+        set_of(&[1, 2, EXTRA])
+    );
+    assert_eq!(kit.remna.calls_of("drop_connections").len(), drops + 1);
+    assert!(spent(&kit, subscription.id).await.dropped_at.is_some());
+
+    let updates = kit.remna.calls_of("update_user").len();
+    let usage = kit.remna.calls_of("node_users_usage").len();
+    for minutes in [3, 20, 600] {
+        assert_eq!(
+            autorenew
+                .grant_grace(at + Days::minutes(minutes))
+                .await
+                .unwrap(),
+            0,
+            "второй отсрочки за то же окончание нет"
+        );
+    }
+    assert_eq!(kit.remna.calls_of("update_user").len(), updates);
+    assert_eq!(kit.remna.calls_of("drop_connections").len(), drops + 1);
+    assert_eq!(kit.remna.calls_of("node_users_usage").len(), usage);
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn оплата_после_израсходованной_отсрочки_учитывает_только_прошедшие_дни() {
+    let Some(kit) = kit().await else { return };
+    metered_setup(&kit, 3, false).await;
+    let tariff = standard(&kit.services).await;
+    let (client_id, subscription) = lapsed(&kit, &tariff, 9_602).await;
+    set_user_squads(&kit, &subscription, &[1, 2, EXTRA]).await;
+    let autorenew = kit.services.autorenew();
+    let now = kit.services.now();
+    autorenew.grant_grace(now).await.unwrap();
+    spend(&kit, &subscription, NODE_A, now, 2 * GB);
+    jobs(&kit.services).await;
+    let at = now + Days::minutes(6);
+    autorenew.grant_grace(at).await.unwrap();
+    assert!(
+        notices_of(&kit, TEMPLATE_EXHAUSTED).await.is_empty(),
+        "без переключателя клиенту не пишем"
+    );
+    let ended = subscription.mirror.expire_at.unwrap();
+    let cut = remna_user(&kit, &subscription).await.expire_at;
+    let lapse = {
+        let mut conn = kit.services.store().conn().await.unwrap();
+        open(&mut conn, subscription.id).await.unwrap().unwrap()
+    };
+    assert_eq!((lapse.ended_at, lapse.until), (ended, cut));
+    assert_eq!(
+        lapse.paid_until(cut),
+        ended,
+        "автопродление идёт по исходной дате"
+    );
+    autorenew.grant_grace(at + Days::minutes(2)).await.unwrap();
+    expire_in(
+        &kit,
+        &stored(&kit, subscription.id).await,
+        cut,
+        SubscriptionStatus::Expired,
+    )
+    .await;
+    credit(&kit.services, client_id, 100_000).await;
+    let order = buy_with_balance(
+        &kit.services,
+        client_id,
+        cart(&tariff, 30, Some(&subscription)),
+    )
+    .await;
+    fulfil(&kit, &order).await;
+    let user = remna_user(&kit, &subscription).await;
+    assert_eq!(
+        user.expire_at,
+        ended + Days::days(30),
+        "вычитаются только прошедшие минуты отсрочки"
+    );
+    assert_eq!(
+        user_squads(&kit, &subscription).await,
+        set_of(&[1, 2, EXTRA])
+    );
+    assert_eq!(rows(&kit, subscription.id).await[0].0, "settled");
+    let updates = kit.remna.calls_of("update_user").len();
+    autorenew.grant_grace(at + Days::minutes(5)).await.unwrap();
+    assert_eq!(kit.remna.calls_of("update_user").len(), updates);
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn сбой_посреди_досрочного_окончания_доводится_следующим_проходом() {
+    let Some(kit) = kit().await else { return };
+    metered_setup(&kit, 3, true).await;
+    let tariff = standard(&kit.services).await;
+    let (_, lost) = lapsed(&kit, &tariff, 9_603).await;
+    let (_, refused) = lapsed(&kit, &tariff, 9_604).await;
+    for subscription in [&lost, &refused] {
+        set_user_squads(&kit, subscription, &[1, 2, EXTRA]).await;
+    }
+    let autorenew = kit.services.autorenew();
+    let now = kit.services.now();
+    assert_eq!(autorenew.grant_grace(now).await.unwrap(), 2);
+    spend(&kit, &lost, NODE_A, now, 2 * GB);
+    spend(&kit, &refused, NODE_A, now, 2 * GB);
+    jobs(&kit.services).await;
+
+    kit.remna.fail_on("node_users_usage", Fault::ServerError);
+    autorenew.grant_grace(now + Days::minutes(5)).await.unwrap();
+    assert_eq!(spent(&kit, lost.id).await.traffic_used_bytes, 0);
+
+    kit.remna.fail_on("update_user", Fault::TimeoutAfterApply);
+    kit.remna.fail_on("update_user", Fault::ServerError);
+    let at = now + Days::minutes(6);
+    autorenew.grant_grace(at).await.unwrap();
+    assert!(spent(&kit, lost.id).await.exhausted_at.is_some());
+    let half = spent(&kit, refused.id).await;
+    assert!(half.cut_at.is_some() && half.exhausted_at.is_none());
+    assert_eq!(
+        user_squads(&kit, &refused).await,
+        set_of(&[GRACE_SQUAD]),
+        "сквады не потеряны"
+    );
+    assert_eq!(swap(&kit, refused.id).await.held, set_of(&[1, 2, EXTRA]));
+
+    autorenew.grant_grace(at + Days::minutes(1)).await.unwrap();
+    assert!(spent(&kit, refused.id).await.exhausted_at.is_some());
+    assert_eq!(notices_of(&kit, TEMPLATE_EXHAUSTED).await.len(), 2);
+
+    sqlx::query(
+        "UPDATE subscription_grace SET exhausted_at = NULL, grace_until = expired_at + interval '3 days' \
+         WHERE subscription_id = $1",
+    )
+    .bind(refused.id.0)
+    .execute(kit.services.store().pool())
+    .await
+    .unwrap();
+    let updates = kit.remna.calls_of("update_user").len();
+    autorenew.grant_grace(at + Days::seconds(90)).await.unwrap();
+    assert!(
+        spent(&kit, refused.id).await.exhausted_at.is_some(),
+        "панель остановилась после ответа Remnawave: запись доведена без второй правки"
+    );
+    assert_eq!(kit.remna.calls_of("update_user").len(), updates);
+
+    autorenew.grant_grace(at + Days::minutes(5)).await.unwrap();
+    for subscription in [&lost, &refused] {
+        assert_eq!(
+            user_squads(&kit, subscription).await,
+            set_of(&[1, 2, EXTRA])
+        );
+    }
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn лимит_отсрочки_считает_через_полночь_и_не_трогает_чужие_сроки() {
+    let Some(kit) = kit().await else { return };
+    metered_setup(&kit, 5, false).await;
+    set_grace_squad(&kit, None).await;
+    let tariff = standard(&kit.services).await;
+    let (_, steady) = lapsed(&kit, &tariff, 9_605).await;
+    let (_, moved) = lapsed(&kit, &tariff, 9_606).await;
+    let autorenew = kit.services.autorenew();
+    let now = kit.services.now();
+    assert_eq!(autorenew.grant_grace(now).await.unwrap(), 2);
+    let tomorrow = now + Days::days(1);
+    let later = now + Days::days(2);
+    for subscription in [&steady, &moved] {
+        spend(&kit, subscription, NODE_A, now, GB / 4);
+        spend(&kit, subscription, NODE_B, tomorrow, GB / 4);
+        spend(&kit, subscription, NODE_A, later, GB / 4);
+    }
+    autorenew.grant_grace(later).await.unwrap();
+    assert_eq!(
+        spent(&kit, steady.id).await.traffic_used_bytes,
+        GB / 4 * 3,
+        "пропущенные дни досчитываются"
+    );
+    for subscription in [&steady, &moved] {
+        spend(&kit, subscription, NODE_A, later, GB);
+    }
+    let extended = whole_seconds(later + Days::days(10));
+    set_user(&kit, &moved, |user| user.expire_at = extended).await;
+    autorenew
+        .grant_grace(later + Days::minutes(6))
+        .await
+        .unwrap();
+    assert!(
+        spent(&kit, steady.id).await.exhausted_at.is_some(),
+        "лимит работает и без сквада отсрочки"
+    );
+    let row = spent(&kit, moved.id).await;
+    assert!(row.exhausted_at.is_none() && row.cut_at.is_none());
+    assert_eq!(
+        remna_user(&kit, &moved).await.expire_at,
+        extended,
+        "срок, который поменял оператор, не трогаем"
+    );
+    let drops = kit.remna.calls_of("drop_connections").len();
+    autorenew
+        .grant_grace(later + Days::minutes(8))
+        .await
+        .unwrap();
+    assert_eq!(kit.remna.calls_of("drop_connections").len(), drops + 1);
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn без_лимита_отсрочка_не_спрашивает_расход_а_выключение_останавливает_учёт() {
+    let Some(kit) = kit().await else { return };
+    metered_setup(&kit, 3, false).await;
+    set_grace_traffic(&kit, None, false).await;
+    let tariff = standard(&kit.services).await;
+    let (client_id, subscription) = lapsed(&kit, &tariff, 9_607).await;
+    let autorenew = kit.services.autorenew();
+    let now = kit.services.now();
+    assert_eq!(autorenew.grant_grace(now).await.unwrap(), 1);
+    spend(&kit, &subscription, NODE_A, now, 50 * GB);
+    set_grace_traffic(&kit, Some(GB as u64), false).await;
+    let nodes = kit.remna.calls_of("nodes").len();
+    autorenew
+        .grant_grace(now + Days::minutes(10))
+        .await
+        .unwrap();
+    assert_eq!(kit.remna.calls_of("nodes").len(), nodes);
+    assert!(kit.remna.calls_of("node_users_usage").is_empty());
+    let view = kit
+        .services
+        .subscriptions()
+        .view(subscription.id, crate::Actor::Client(client_id), false)
+        .await
+        .unwrap()
+        .grace
+        .unwrap();
+    assert_eq!(view.traffic, None, "начатые отсрочки остаются без лимита");
+    assert!(
+        serde_json::to_value(view).unwrap().get("traffic").is_none(),
+        "ответ API без лимита прежний"
+    );
+
+    let (_, metered) = lapsed(&kit, &tariff, 9_608).await;
+    autorenew
+        .grant_grace(now + Days::minutes(11))
+        .await
+        .unwrap();
+    assert_eq!(kit.remna.calls_of("node_users_usage").len(), 1);
+    set_grace_traffic(&kit, None, false).await;
+    spend(&kit, &metered, NODE_A, now, 50 * GB);
+    autorenew
+        .grant_grace(now + Days::minutes(30))
+        .await
+        .unwrap();
+    assert_eq!(kit.remna.calls_of("node_users_usage").len(), 1);
+    assert!(spent(&kit, metered.id).await.cut_at.is_none());
+
+    let admin = kit
+        .services
+        .auth()
+        .upsert_owner("owner@example.com", "очень-надёжный-пароль")
+        .await
+        .unwrap()
+        .0;
+    let mut settings = kit.services.settings().autorenew;
+    for bad in [0, 1_000, 20_000 * GB as u64] {
+        settings.grace_traffic_bytes = Some(bad);
+        assert!(
+            kit.services
+                .settings_ops()
+                .update_autorenew(&settings, admin)
+                .await
+                .is_err()
+        );
+    }
+    let old: AutoRenewSettings =
+        serde_json::from_value(json!({ "grace_days": 3, "grace_squad": null })).unwrap();
+    assert_eq!(old.grace_traffic_bytes, None);
+    assert!(!old.grace_traffic_notify);
     kit.db.cleanup().await;
 }

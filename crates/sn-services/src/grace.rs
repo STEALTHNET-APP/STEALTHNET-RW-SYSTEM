@@ -9,6 +9,7 @@ use sn_domain::ids::{ClientId, OrderId, RemnaUserId, SubscriptionId, TariffId};
 use sn_domain::jobs::JobPayload;
 use sn_domain::plan::Lapse;
 use sn_domain::subscription::{Subscription, SubscriptionKind, SubscriptionStatus};
+use sn_domain::traffic::GIB;
 use sn_remnawave::{RemnaUser, RemnawaveApi, UpdateUserRequest, UserStatus};
 use sn_store::{Db, audit_entity};
 use std::collections::{HashMap, HashSet};
@@ -16,10 +17,16 @@ use uuid::Uuid;
 
 #[cfg(test)]
 pub(crate) mod tests;
+mod traffic;
+
+pub use traffic::GraceTraffic;
 
 pub const TEMPLATE: &str = "subscription.grace";
 pub const TEMPLATE_LIMITED: &str = "subscription.grace_limited";
 pub const TEMPLATE_ENDING: &str = "subscription.grace_ending";
+pub const TEMPLATE_EXHAUSTED: &str = "subscription.grace_exhausted";
+pub const AUDIT_EXHAUSTED: &str = "subscription.grace_exhausted";
+pub const TRAFFIC_LIMITS: std::ops::RangeInclusive<u64> = (GIB / 100)..=(10_000 * GIB);
 pub const AUDIT: &str = "subscription.grace";
 pub const AUDIT_RESTORED: &str = "subscription.grace_squads_restored";
 pub const MAX_DAYS: u32 = 7;
@@ -35,6 +42,8 @@ pub struct GraceView {
     pub until: DateTime<Utc>,
     pub days: i32,
     pub limited: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub traffic: Option<GraceTraffic>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +61,23 @@ struct Row {
     days: i32,
     squad: Option<Uuid>,
     held_squads: Option<Vec<Uuid>>,
+}
+
+#[derive(sqlx::FromRow)]
+struct ViewRow {
+    expired_at: DateTime<Utc>,
+    grace_until: DateTime<Utc>,
+    days: i32,
+    limited: bool,
+    traffic_limit_bytes: Option<i64>,
+    traffic_used_bytes: i64,
+    exhausted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Terms {
+    days: u32,
+    traffic: Option<i64>,
 }
 
 struct Squads<'a> {
@@ -130,22 +156,27 @@ pub(crate) async fn view_at(
     let Some(expire_at) = expire_at else {
         return Ok(None);
     };
-    let row: Option<(DateTime<Utc>, DateTime<Utc>, i32, bool)> = sqlx::query_as(
-        "SELECT expired_at, grace_until, days, (squad IS NOT NULL AND restored_at IS NULL) \
-         FROM subscription_grace \
+    let row: Option<ViewRow> = sqlx::query_as(
+        "SELECT expired_at, grace_until, days, (squad IS NOT NULL AND restored_at IS NULL) AS limited, \
+                traffic_limit_bytes, traffic_used_bytes, exhausted_at FROM subscription_grace \
          WHERE subscription_id = $1 AND status = 'granted' ORDER BY expired_at DESC LIMIT 1",
     )
     .bind(subscription.0)
     .fetch_optional(db.conn())
     .await?;
-    Ok(row.filter(|(_, until, _, _)| same(*until, expire_at)).map(
-        |(ended_at, until, days, limited)| GraceView {
-            ended_at,
-            until,
-            days,
-            limited,
-        },
-    ))
+    Ok(row
+        .filter(|row| same(row.grace_until, expire_at))
+        .map(|row| GraceView {
+            ended_at: row.expired_at,
+            until: row.grace_until,
+            days: row.days,
+            limited: row.limited,
+            traffic: row.traffic_limit_bytes.map(|limit_bytes| GraceTraffic {
+                limit_bytes,
+                used_bytes: row.traffic_used_bytes,
+                exhausted_at: row.exhausted_at,
+            }),
+        }))
 }
 
 pub(crate) async fn held(
@@ -316,14 +347,25 @@ pub(crate) async fn close(db: &mut impl Db, subscriptions: &[SubscriptionId]) ->
 }
 
 pub(crate) async fn grant_due(services: &Services, now: DateTime<Utc>) -> ServiceResult<usize> {
-    let (days, configured) = {
+    let (terms, configured) = {
         let settings = services.settings();
         (
-            settings.autorenew.grace_days.min(MAX_DAYS),
+            Terms {
+                days: settings.autorenew.grace_days.min(MAX_DAYS),
+                traffic: settings
+                    .autorenew
+                    .grace_traffic_bytes
+                    .and_then(|bytes| i64::try_from(bytes).ok())
+                    .filter(|bytes| *bytes > 0),
+            },
             settings.autorenew.grace_squad.map(|squad| squad.0),
         )
     };
+    let days = terms.days;
     let remna = services.remna()?;
+    if let Err(err) = traffic::finish_cuts(services, &*remna, now).await {
+        tracing::warn!(error = %err, "начатые досрочные окончания отсрочки не доведены");
+    }
     let mut squads = Squads::new(&*remna, configured);
     match restore_due(services, &mut squads, now).await {
         Ok(0) => {}
@@ -351,7 +393,15 @@ pub(crate) async fn grant_due(services: &Services, now: DateTime<Utc>) -> Servic
         }
     }
     if days > 0 {
-        granted += grant_new(services, &mut squads, days, now).await?;
+        granted += grant_new(services, &mut squads, terms, now).await?;
+    }
+    if terms.traffic.is_some()
+        && let Err(err) = traffic::watch(services, &*remna, now).await
+    {
+        tracing::warn!(error = %err, "расход трафика в отсрочке не проверен");
+    }
+    if let Err(err) = traffic::drop_finished(services, &*remna, now).await {
+        tracing::warn!(error = %err, "подключения после отсрочки не сброшены");
     }
     if let Err(err) = remind_due(services, now).await {
         tracing::warn!(error = %err, "напоминания о конце отсрочки не поставлены");
@@ -365,7 +415,7 @@ pub(crate) async fn grant_due(services: &Services, now: DateTime<Utc>) -> Servic
 async fn grant_new(
     services: &Services,
     squads: &mut Squads<'_>,
-    days: u32,
+    terms: Terms,
     now: DateTime<Utc>,
 ) -> ServiceResult<usize> {
     let mut granted = 0;
@@ -379,7 +429,16 @@ async fn grant_new(
             squads.for_grace().await
         };
         for &(id, _) in &batch {
-            match grant(services, squads.remna, SubscriptionId(id), days, squad, now).await {
+            match grant(
+                services,
+                squads.remna,
+                SubscriptionId(id),
+                terms,
+                squad,
+                now,
+            )
+            .await
+            {
                 Ok(true) => granted += 1,
                 Ok(false) => {}
                 Err(err) => {
@@ -474,7 +533,7 @@ async fn grant(
     services: &Services,
     remna: &dyn RemnawaveApi,
     id: SubscriptionId,
-    days: u32,
+    terms: Terms,
     squad: Option<Uuid>,
     now: DateTime<Utc>,
 ) -> ServiceResult<bool> {
@@ -500,8 +559,8 @@ async fn grant(
             let mut conn = services.store().conn().await?;
             sqlx::query_as(&format!(
                 "INSERT INTO subscription_grace \
-                     (subscription_id, expired_at, grace_until, days, squad, held_squads) \
-                 SELECT $1, $2, $3, $4, $5, $6 WHERE NOT EXISTS (SELECT 1 FROM subscription_grace g \
+                     (subscription_id, expired_at, grace_until, days, squad, held_squads, traffic_limit_bytes) \
+                 SELECT $1, $2, $3, $4, $5, $6, $7 WHERE NOT EXISTS (SELECT 1 FROM subscription_grace g \
                      WHERE g.subscription_id = $1 AND (g.status IN ('pending', 'granted') \
                      OR abs(extract(epoch FROM g.grace_until - $2)) < 1 \
                      OR (g.squad IS NOT NULL AND g.restored_at IS NULL))) \
@@ -509,10 +568,11 @@ async fn grant(
             ))
             .bind(id.0)
             .bind(ended)
-            .bind(ended + Duration::days(i64::from(days)))
-            .bind(i32::try_from(days).unwrap_or(1))
+            .bind(ended + Duration::days(i64::from(terms.days)))
+            .bind(i32::try_from(terms.days).unwrap_or(1))
             .bind(squad)
             .bind(held)
+            .bind(terms.traffic)
             .fetch_optional(conn.conn())
             .await?
         };
@@ -690,7 +750,8 @@ async fn restore_due(
             "SELECT g.id, g.subscription_id FROM subscription_grace g \
              JOIN subscriptions s ON s.id = g.subscription_id \
              WHERE g.squad IS NOT NULL AND g.restored_at IS NULL AND g.status <> 'pending' \
-               AND (g.status <> 'granted' OR g.squad IS DISTINCT FROM $1 OR g.grace_until <= $2 \
+               AND (g.status <> 'granted' OR g.squad IS DISTINCT FROM $1 \
+                    OR g.grace_until <= CASE WHEN g.exhausted_at IS NULL THEN $2 ELSE $4 END \
                     OR s.ended_at IS NOT NULL OR s.expire_at IS NULL \
                     OR abs(extract(epoch FROM s.expire_at - g.grace_until)) >= 1) \
              ORDER BY g.id LIMIT $3",
@@ -698,6 +759,7 @@ async fn restore_due(
         .bind(wanted)
         .bind(now)
         .bind(BATCH)
+        .bind(now - Duration::seconds(traffic::SETTLE_SECONDS))
         .fetch_all(conn.conn())
         .await?
     };
@@ -828,7 +890,7 @@ async fn remind_due(services: &Services, now: DateTime<Utc>) -> ServiceResult<us
             "SELECT g.id, s.id, s.client_id, g.grace_until FROM subscription_grace g \
              JOIN subscriptions s ON s.id = g.subscription_id JOIN clients c ON c.id = s.client_id \
              WHERE g.status = 'granted' AND g.squad IS NOT NULL AND g.restored_at IS NULL \
-               AND g.reminded_at IS NULL AND g.days >= 2 \
+               AND g.reminded_at IS NULL AND g.cut_at IS NULL AND g.days >= 2 \
                AND g.grace_until > $1 AND g.grace_until <= $2 \
                AND s.ended_at IS NULL AND s.expire_at IS NOT NULL \
                AND abs(extract(epoch FROM s.expire_at - g.grace_until)) < 1 \

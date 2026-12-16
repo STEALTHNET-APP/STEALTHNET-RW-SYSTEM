@@ -1,4 +1,4 @@
-import { count, dateLong, days, money, moneyExact, periodLabel, timeHM, type Money } from '../../lib/format';
+import { count, dateLong, days, money, moneyExact, periodLabel, timeHM, traffic, type Money } from '../../lib/format';
 import { START_VIA_TEXT, startMark, startVia } from '../../lib/utmTags';
 import { referralCode, referralHistory } from './referralModel';
 import type { Amount, HistoryItem, OrderBrief, Person } from './types';
@@ -176,6 +176,7 @@ const AUDIT_TEXT: Record<string, string> = {
   'subscription.sharing_off': 'Подписка выключена за шаринг',
   'subscription.sharing_on': 'Подписка снова включена после шаринга',
   'subscription.grace_squads_restored': 'Возвращены сквады, которые были до отсрочки',
+  'subscription.grace_exhausted': 'Отсрочка закончилась раньше: израсходован лимит трафика',
   'payment.mark_paid': 'Платёж отмечен оплаченным вручную',
   'payment.cancel': 'Неоплаченный счёт отменён вручную',
   'payment.client_cancel': 'Клиент отменил неоплаченный счёт',
@@ -388,6 +389,10 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
             ? 'на время отсрочки только Telegram и оплата, дни войдут в следующее продление'
             : 'дни войдут в следующее продление';
           return { ...base, what: n ? `Отсрочка после окончания: ${days(n)}` : 'Отсрочка после окончания', note, sum: '' };
+        }
+        case 'subscription.grace_exhausted': {
+          const limit = num(details.limit_bytes);
+          return { ...base, what: AUDIT_TEXT[item.action] ?? '', note: limit ? `лимит на отсрочку ${traffic(limit)}` : '', sum: '' };
         }
         case 'client.block': {
           const reason = str(details.reason);

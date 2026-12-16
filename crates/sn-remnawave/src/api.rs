@@ -270,6 +270,14 @@ pub trait RemnawaveApi: Send + Sync {
         Err(RemnaError::Unsupported("bandwidth_stats.nodes"))
     }
 
+    async fn node_users_usage(
+        &self,
+        _nodes: &[Uuid],
+        _range: DateRange,
+    ) -> RemnaResult<NodeUsersUsage> {
+        Err(RemnaError::Unsupported("bandwidth_stats.nodes_users"))
+    }
+
     async fn bandwidth_stats(&self, _tz: Option<&str>) -> RemnaResult<BandwidthStats> {
         Err(RemnaError::Unsupported("system.stats_bandwidth"))
     }

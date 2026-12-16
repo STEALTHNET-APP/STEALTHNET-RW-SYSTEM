@@ -590,6 +590,15 @@ impl<T: RemnawaveApi> RemnawaveApi for GuardedRemnawave<T> {
         self.read(|| self.inner.nodes_usage(query)).await
     }
 
+    async fn node_users_usage(
+        &self,
+        nodes: &[Uuid],
+        range: DateRange,
+    ) -> RemnaResult<NodeUsersUsage> {
+        self.read(|| self.inner.node_users_usage(nodes, range))
+            .await
+    }
+
     async fn bandwidth_stats(&self, tz: Option<&str>) -> RemnaResult<BandwidthStats> {
         self.read(|| self.inner.bandwidth_stats(tz)).await
     }
@@ -1168,6 +1177,19 @@ mod tests {
                     .await,
                 ),
             ),
+            (
+                "node_users_usage",
+                unsupported(
+                    g.node_users_usage(
+                        &[],
+                        DateRange {
+                            start: day,
+                            end: day,
+                        },
+                    )
+                    .await,
+                ),
+            ),
             ("bandwidth", unsupported(g.bandwidth_stats(None).await)),
             ("metrics", unsupported(g.nodes_metrics().await)),
             (
@@ -1207,7 +1229,7 @@ mod tests {
             .map(|(name, _)| *name)
             .collect();
         assert!(missing.is_empty(), "не проброшены: {missing:?}");
-        assert_eq!(checks.len(), 92);
+        assert_eq!(checks.len(), 93);
         let created = g
             .create_user(&CreateUserRequest {
                 username: "sn_new".into(),

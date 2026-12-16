@@ -948,6 +948,19 @@ impl RemnawaveApi for RemnawaveClient {
         self.get_query("/api/bandwidth-stats/nodes", query).await
     }
 
+    async fn node_users_usage(
+        &self,
+        nodes: &[Uuid],
+        range: DateRange,
+    ) -> RemnaResult<NodeUsersUsage> {
+        self.call(
+            self.request(Method::POST, "/api/bandwidth-stats/nodes/usage")
+                .query(&range)
+                .json(&NodeUsersUsageBody { nodes_uuids: nodes }),
+        )
+        .await
+    }
+
     async fn bandwidth_stats(&self, tz: Option<&str>) -> RemnaResult<BandwidthStats> {
         self.get_query("/api/system/stats/bandwidth", &TimezoneQuery { tz })
             .await
@@ -2460,6 +2473,17 @@ mod tests {
             .expect(1)
             .mount(&server)
             .await;
+        Mock::given(method("POST"))
+            .and(path("/api/bandwidth-stats/nodes/usage"))
+            .and(query_param("start", "2026-11-16"))
+            .and(query_param("end", "2026-11-16"))
+            .and(body_json(serde_json::json!({"nodesUuids": [NODE]})))
+            .respond_with(wrapped(serde_json::json!({"nodes": [
+                {"uuid": NODE, "users": [{"id": 42, "totalBytes": 5368709120_i64}]}
+            ]})))
+            .expect(1)
+            .mount(&server)
+            .await;
         Mock::given(method("GET"))
             .and(path("/api/system/stats/bandwidth"))
             .and(query_param("tz", "Europe/Moscow"))
@@ -2500,6 +2524,19 @@ mod tests {
             .unwrap();
         assert_eq!(usage.top_nodes[0].name, "NL-2");
         assert_eq!(usage.series[0].data, vec![1.0]);
+        let users = api
+            .node_users_usage(
+                &[uuid(NODE)],
+                DateRange {
+                    start: day("2026-11-16"),
+                    end: day("2026-11-16"),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(users.nodes[0].uuid, uuid(NODE));
+        assert_eq!(users.nodes[0].users[0].id, RemnaUserId(42));
+        assert_eq!(users.nodes[0].users[0].total_bytes, 5_368_709_120);
         let bandwidth = api.bandwidth_stats(Some("Europe/Moscow")).await.unwrap();
         assert_eq!(bandwidth.last_30_days.current, "34.0 TB");
         let metrics = api.nodes_metrics().await.unwrap();

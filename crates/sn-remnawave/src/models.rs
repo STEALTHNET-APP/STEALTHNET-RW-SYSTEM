@@ -1926,6 +1926,27 @@ pub struct NodesUsageQuery {
     pub top_nodes_limit: Option<u32>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeUsersUsageBody<'a> {
+    pub nodes_uuids: &'a [Uuid],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeUsers {
+    pub uuid: Uuid,
+    #[serde(default, deserialize_with = "nullable")]
+    pub users: Vec<SquadUserUsage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeUsersUsage {
+    #[serde(default, deserialize_with = "nullable")]
+    pub nodes: Vec<NodeUsers>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeUsageSeries {

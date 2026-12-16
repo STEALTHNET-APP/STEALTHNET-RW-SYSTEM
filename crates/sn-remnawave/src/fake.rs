@@ -2,7 +2,7 @@ use crate::api::RemnawaveApi;
 use crate::error::{DEVICE_EXISTS, DEVICE_LIMIT_REACHED, RemnaError, RemnaResult};
 use crate::models::*;
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, SecondsFormat, Utc};
+use chrono::{DateTime, Duration, NaiveDate, SecondsFormat, Utc};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sn_domain::ids::RemnaUserId;
@@ -66,6 +66,8 @@ struct State {
     users: BTreeMap<i64, RemnaUser>,
     devices: BTreeMap<i64, Vec<HwidDevice>>,
     usage: BTreeMap<i64, UserUsage>,
+    node_traffic: BTreeMap<(Uuid, i64, NaiveDate), i64>,
+    past_expiry_refused: bool,
     requests: BTreeMap<i64, SubscriptionRequests>,
     keys: BTreeMap<i64, ConnectionKeys>,
     nodes: Vec<NodeDetails>,
@@ -373,6 +375,18 @@ impl FakeRemnawave {
 
     pub fn set_usage(&self, id: RemnaUserId, usage: UserUsage) {
         self.lock().usage.insert(id.0, usage);
+    }
+
+    pub fn refuse_past_expiry(&self) {
+        self.lock().past_expiry_refused = true;
+    }
+
+    pub fn add_node_traffic(&self, node: Uuid, id: RemnaUserId, day: NaiveDate, bytes: i64) {
+        *self
+            .lock()
+            .node_traffic
+            .entry((node, id.0, day))
+            .or_default() += bytes;
     }
 
     pub fn set_connection_keys(&self, id: RemnaUserId, keys: ConnectionKeys) {
@@ -776,7 +790,11 @@ impl RemnawaveApi for FakeRemnawave {
     }
 
     async fn update_user(&self, request: &UpdateUserRequest) -> RemnaResult<RemnaUser> {
+        let strict = self.lock().past_expiry_refused;
         self.with_user("update_user", args(request), request.id, |user| {
+            if strict && request.expire_at.is_some_and(|at| at <= Utc::now()) {
+                return Err(validation("expireAt"));
+            }
             if let Some(status) = request.status {
                 if matches!(status, UserStatus::Limited | UserStatus::Expired) {
                     return Err(RemnaError::BadRequest {
@@ -2033,6 +2051,43 @@ impl RemnawaveApi for FakeRemnawave {
 
     async fn nodes_usage(&self, query: &NodesUsageQuery) -> RemnaResult<NodesUsage> {
         self.run("nodes_usage", args(query), |_| Ok(NodesUsage::default()))
+    }
+
+    async fn node_users_usage(
+        &self,
+        nodes: &[Uuid],
+        range: DateRange,
+    ) -> RemnaResult<NodeUsersUsage> {
+        self.run(
+            "node_users_usage",
+            json!({ "nodes": nodes, "range": args(&range) }),
+            |state| {
+                if nodes.is_empty() {
+                    return Err(validation("nodesUuids"));
+                }
+                let mut totals: BTreeMap<Uuid, BTreeMap<i64, i64>> = BTreeMap::new();
+                for ((node, user, day), bytes) in &state.node_traffic {
+                    if nodes.contains(node) && (range.start..=range.end).contains(day) {
+                        *totals.entry(*node).or_default().entry(*user).or_default() += bytes;
+                    }
+                }
+                Ok(NodeUsersUsage {
+                    nodes: totals
+                        .into_iter()
+                        .map(|(uuid, users)| NodeUsers {
+                            uuid,
+                            users: users
+                                .into_iter()
+                                .map(|(id, total_bytes)| SquadUserUsage {
+                                    id: RemnaUserId(id),
+                                    total_bytes,
+                                })
+                                .collect(),
+                        })
+                        .collect(),
+                })
+            },
+        )
     }
 
     async fn bandwidth_stats(&self, tz: Option<&str>) -> RemnaResult<BandwidthStats> {
