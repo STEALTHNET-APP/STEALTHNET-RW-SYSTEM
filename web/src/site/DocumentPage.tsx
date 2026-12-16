@@ -8,7 +8,7 @@ import { dateLong } from '../lib/format';
 import { applyLang, guessLang, otherLang, rememberLang, siteLangs, t, useApplied, useLang, type Lang } from '../lib/i18n';
 import { usePhone } from '../lib/media';
 import { botLink, storedReferral } from '../lib/referral';
-import { readStored, useSurface, useSystemTheme, writeStored, type Theme } from '../lib/theme';
+import { designOf, readStored, useSurface, useSystemTheme, writeStored, type Theme } from '../lib/theme';
 import { DEFAULT_SITE, showTitle, useSite } from '../lib/site';
 import type { Site, SiteDocument } from '../lib/types';
 import { storedUtm } from '../lib/utm';
@@ -21,6 +21,7 @@ import { SiteHeader } from './SiteHeader';
 import { PageFailed, PageMissing } from './Soon';
 import './landing.css';
 import './document.css';
+import './amber.css';
 
 const THEME_KEY = 'sn.site.theme';
 
@@ -140,7 +141,7 @@ export function DocumentPreview() {
   const blocks = useBlocks();
   const [draft, setDraft] = useState<DocDraft | null>(null);
   const ready = useApplied(draft ? draft.lang : null);
-  useSurface('landing', draft?.theme ?? 'light', site.appearance.client === 'mono' ? 'b' : 'a');
+  useSurface('landing', draft?.theme ?? 'light', designOf(site.appearance.client));
 
   useEffect(() => {
     const origin = window.location.origin;
@@ -215,7 +216,7 @@ export function DocumentPage({ site, path }: Props) {
   const choice = site.appearance.client_theme;
   const fixed = choice === 'dark' || choice === 'light' ? choice : null;
   const theme: Theme = fixed ?? personal ?? system;
-  useSurface('landing', theme, site.appearance.client === 'mono' ? 'b' : 'a');
+  useSurface('landing', theme, designOf(site.appearance.client));
   const [page, setPage] = useState<PublicPage | null>(null);
   const [missing, setMissing] = useState(false);
   const [failed, setFailed] = useState(false);

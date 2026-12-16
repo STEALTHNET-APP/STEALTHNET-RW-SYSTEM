@@ -1,7 +1,15 @@
 import { useEffect, useState } from 'react';
+import type { ClientDesign } from './types';
 
 export type Theme = 'dark' | 'light';
 export type Surface = 'admin' | 'admin-phone' | 'cabinet' | 'cabinet-phone' | 'mini' | 'landing';
+export type Design = 'a' | 'b' | 'c';
+
+const CLIENT_DESIGNS: Record<ClientDesign, Design> = { accent: 'a', mono: 'b', amber: 'c' };
+
+export function designOf(client: ClientDesign | undefined): Design {
+  return (client && CLIENT_DESIGNS[client]) || 'a';
+}
 
 function systemTheme(): Theme {
   if (typeof window === 'undefined' || !window.matchMedia) {
@@ -24,7 +32,7 @@ export function useSystemTheme(): Theme {
   return theme;
 }
 
-export function useSurface(surface: Surface, theme: Theme, design: 'a' | 'b'): void {
+export function useSurface(surface: Surface, theme: Theme, design: Design): void {
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.surface = surface;

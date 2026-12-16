@@ -134,3 +134,13 @@
     padding: 16px 14px;
   }
 }
+
+:where([data-design='c']) .oa {
+  background: var(--page);
+}
+
+:where([data-design='c']) .oa-card {
+  border-radius: 22px;
+  background: var(--face);
+  box-shadow: inset 0 0 0 1px var(--card-line), var(--lift);
+}

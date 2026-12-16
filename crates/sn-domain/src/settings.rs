@@ -490,6 +490,7 @@ pub enum ClientDesign {
     #[default]
     Accent,
     Mono,
+    Amber,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

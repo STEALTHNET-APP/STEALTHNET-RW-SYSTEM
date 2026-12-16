@@ -70,3 +70,11 @@
   opacity: 0.5;
   cursor: default;
 }
+
+:where([data-design='c']) .soon {
+  background: var(--page);
+}
+
+:where([data-design='c']) .soon-btn {
+  border-radius: 14px;
+}

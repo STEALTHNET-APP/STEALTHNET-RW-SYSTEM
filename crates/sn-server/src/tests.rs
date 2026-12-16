@@ -2306,15 +2306,26 @@ async fn оформление_сохраняется_и_видно_без_вхо
     assert_eq!(status, StatusCode::OK, "{body}");
     let (_, _, site) = h.send(Method::GET, "/api/public/site", None, None).await;
     assert_eq!(site["appearance"]["subscription_names"], "bot");
-    let (status, _) = h
+    let (status, body) = h
         .write(
             Method::PUT,
             "/api/admin/settings/appearance",
             &owner,
-            json!({ "admin": "middle" }),
+            json!({ "client": "amber", "client_theme": "client", "subscription_names": "bot" }),
         )
         .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["client"], "amber");
+    let (_, _, site) = h.send(Method::GET, "/api/public/site", None, None).await;
+    assert_eq!(site["appearance"]["client"], "amber");
+    for wrong in [json!({ "admin": "middle" }), json!({ "client": "ruby" })] {
+        let (status, _) = h
+            .write(Method::PUT, "/api/admin/settings/appearance", &owner, wrong)
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (_, _, site) = h.send(Method::GET, "/api/public/site", None, None).await;
+    assert_eq!(site["appearance"]["client"], "amber");
     h.db.cleanup().await;
 }
 

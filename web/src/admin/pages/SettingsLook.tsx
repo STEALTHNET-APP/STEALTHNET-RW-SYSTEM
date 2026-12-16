@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router';
 import { api, ApiError, upload } from '../../lib/api';
 import { BrandMark } from '../../lib/brand';
-import type { AdminDesign, AdminTheme, Appearance, ClientDesign, ClientTheme, SubscriptionNames } from '../../lib/types';
+import { styleFile } from '../../lib/ownStyles';
+import { useSite } from '../../lib/site';
+import type { AdminDesign, AdminTheme, Appearance, ClientDesign, ClientTheme, Site, SubscriptionNames } from '../../lib/types';
 import { useSession } from '../session';
 import { SettingsLayout } from './SettingsLayout';
 
@@ -9,7 +12,7 @@ type PreviewTheme = 'dark' | 'light';
 
 const NAME_SAMPLES: Record<SubscriptionNames, string> = {
   tariff: '«Стандарт · 2», «Активна до 20\u00a0августа»',
-  bot: '«2. Стандарт», «Активна до 20\u00a0августа 2027»',
+  bot: '«2.\u00a0Стандарт», «Активна до 20\u00a0августа 2027»',
   number: '«Подписка №2», «Активна до 20\u00a0августа»',
 };
 
@@ -55,10 +58,11 @@ function AdminPreview({ layout, theme }: { layout: AdminDesign; theme: PreviewTh
   );
 }
 
+const CLIENT_TONES: Record<ClientDesign, string> = { accent: 'pa', mono: 'pb', amber: 'pc' };
+
 function ClientPreview({ design, theme }: { design: ClientDesign; theme: PreviewTheme }) {
-  const tone = design === 'accent' ? 'pa' : 'pb';
-  return (
-    <span className={`pv pv-client ${theme} ${tone}`} aria-hidden="true">
+  const page = (
+    <>
       <span className="pv-line" />
       <span className="pv-chips">
         <i />
@@ -66,7 +70,72 @@ function ClientPreview({ design, theme }: { design: ClientDesign; theme: Preview
         <i />
       </span>
       <span className="pv-pay">Оплатить</span>
+    </>
+  );
+  if (design !== 'amber') {
+    return (
+      <span className={`pv pv-client ${theme} ${CLIENT_TONES[design]}`} aria-hidden="true">
+        {page}
+      </span>
+    );
+  }
+  return (
+    <span className={`pv ${theme} ${CLIENT_TONES[design]}`} aria-hidden="true">
+      <span className="pv-rail">
+        <i />
+        <i />
+        <i />
+        <i />
+      </span>
+      <span className="pv-client">{page}</span>
     </span>
+  );
+}
+
+function ownCss(site: Site | null, landing: unknown): Array<[string, string]> {
+  const mini = (site?.miniapp as { css?: unknown } | null | undefined)?.css;
+  const found: Array<[string, string]> = [];
+  if (styleFile(landing, 'landing')) {
+    found.push(['«Лендинг»', '/admin/settings/landing']);
+  }
+  if (styleFile(site?.cabinet?.css, 'cabinet')) {
+    found.push(['«Кабинет на сайте»', '/admin/settings/cabinet']);
+  }
+  if (styleFile(mini, 'miniapp')) {
+    found.push(['«Мини-приложение»', '/admin/settings/miniapp']);
+  }
+  return found;
+}
+
+function OwnCssNote() {
+  const [landing, setLanding] = useState<unknown>(null);
+  useEffect(() => {
+    let alive = true;
+    api<{ css?: unknown }>('/api/public/landing').then(
+      (page) => (alive ? setLanding(page.css) : undefined),
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const places = ownCss(useSite(), landing);
+  if (!places.length) {
+    return null;
+  }
+  return (
+    <p className="pick-note">
+      Ваш CSS останется и ляжет поверх нового дизайна. Если что-то выглядит не так, поправьте или уберите его:{' '}
+      {places.map(([name, to], index) => (
+        <span key={to}>
+          {index ? ', ' : null}
+          <Link className="link" to={to}>
+            {name}
+          </Link>
+        </span>
+      ))}
+      .
+    </p>
   );
 }
 
@@ -474,7 +543,7 @@ export function SettingsLook() {
         <div className="card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div className="head-stack">
             <h2 className="section-title">Дизайн кабинета и мини-приложения</h2>
-            <span className="muted">Для лендинга, кабинета и мини-приложения. Раскладка одна, отличаются кнопки</span>
+            <span className="muted">Для лендинга, кабинета, мини-приложения и кнопок в письмах</span>
           </div>
           <div role="group" aria-label="Дизайн кабинета и мини-приложения" className="picks">
             <Pick name="Акцент" desc="Главные кнопки цвета акцента" on={current.client === 'accent'} onPick={() => edit({ client: 'accent' })}>
@@ -487,7 +556,13 @@ export function SettingsLook() {
                 <ClientPreview key={theme} design="mono" theme={theme} />
               ))}
             </Pick>
+            <Pick name="Янтарь" desc="Синий фон и янтарные кнопки, в кабинете меню полоской слева" on={current.client === 'amber'} onPick={() => edit({ client: 'amber' })}>
+              {clientThemes.map((theme) => (
+                <ClientPreview key={theme} design="amber" theme={theme} />
+              ))}
+            </Pick>
           </div>
+          {current.client !== saved.client ? <OwnCssNote /> : null}
         </div>
         <div className="split">
           <div className="head-stack">

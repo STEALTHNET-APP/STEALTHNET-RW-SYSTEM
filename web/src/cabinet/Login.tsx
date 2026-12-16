@@ -6,7 +6,7 @@ import { Captcha, type CaptchaWidget } from '../lib/captcha';
 import { NATIVE, t, type Lang } from '../lib/i18n';
 import { passwordFits, passwordHint } from '../lib/password';
 import { QrCode } from '../lib/qr';
-import { useSurface, useSystemTheme } from '../lib/theme';
+import { designOf, useSurface, useSystemTheme } from '../lib/theme';
 import type { Site } from '../lib/types';
 import { botLink, storedReferral } from '../lib/referral';
 import { reportVisit, storedUtm } from '../lib/utm';
@@ -34,7 +34,7 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
   const system = useSystemTheme();
   const choice = site.appearance.client_theme;
   const theme = choice === 'dark' || choice === 'light' ? choice : system;
-  useSurface('cabinet', theme, site.appearance.client === 'mono' ? 'b' : 'a');
+  useSurface('cabinet', theme, designOf(site.appearance.client));
   const [tg, setTg] = useState<Tg | null>(null);
   const [tgState, setTgState] = useState<'idle' | 'waiting' | 'rejected' | 'expired'>('idle');
   const clerk = site.clerk ?? null;

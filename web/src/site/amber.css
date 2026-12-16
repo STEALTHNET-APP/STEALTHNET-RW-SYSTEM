@@ -1,0 +1,61 @@
+:where([data-design='c']) .ld {
+  background: var(--page);
+}
+
+:where([data-design='c']) .ld-btn,
+:where([data-design='c']) .ld-btn2 {
+  border-radius: 14px;
+}
+
+:where([data-design='c']) .ld-card,
+:where([data-design='c']) .ld-win {
+  background: var(--face);
+  box-shadow: var(--lift);
+}
+
+:where([data-design='c']) .ld-card {
+  border-radius: 22px;
+}
+
+:where([data-design='c']) .ld-win {
+  border-radius: 20px;
+}
+
+:where([data-design='c']) .ld-win-bar2 span {
+  background: linear-gradient(90deg, var(--cool), var(--btn));
+}
+
+:where([data-design='c']) .ld-screen {
+  --accent: var(--btn-dark);
+  background: #0c1526;
+}
+
+:where([data-design='c']) .ld-screen-list {
+  background: #17243f;
+}
+
+:where([data-design='c']) .ld-screen-list span + span {
+  border-top-color: #2a3c5e;
+}
+
+:where([data-design='c']) .ld-term {
+  border-color: var(--card-line);
+  border-radius: 18px;
+  background: var(--face);
+  background-origin: border-box;
+}
+
+:where([data-design='c']) .ld-term[aria-checked='true'] {
+  background: linear-gradient(120deg, var(--accent-soft), transparent 82%), var(--face);
+  background-origin: border-box;
+}
+
+:where([data-design='c']) .ld-step,
+:where([data-design='c']) .ld-num {
+  color: var(--accent-ink);
+}
+
+:where([data-design='c']) .ld-band {
+  border-radius: 26px;
+  background: radial-gradient(ellipse at 88% 0%, color-mix(in srgb, var(--cool) 24%, transparent), transparent 62%), var(--band);
+}

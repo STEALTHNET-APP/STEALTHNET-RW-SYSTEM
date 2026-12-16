@@ -1,0 +1,94 @@
+:where([data-design='c']) .mn {
+  background: radial-gradient(420px 420px at 92% 300px, var(--glow), transparent 72%) no-repeat, var(--bg);
+}
+
+:where([data-design='c']) .mn-list,
+:where([data-design='c']) .mn-card,
+:where([data-design='c']) .mn-traffic,
+:where([data-design='c']) .mn-sub,
+:where([data-design='c']) .mn-pairbtn,
+:where([data-design='c']) .mn-quick-btn,
+:where([data-design='c']) .mn-banner,
+:where([data-design='c']) .mn-chip,
+:where([data-design='c']) .mn-promo input,
+:where([data-design='c']) .mr-spins,
+:where([data-design='c']) .mr-reel,
+:where([data-design='c']) .mr-human {
+  background: var(--face);
+  box-shadow: inset 0 0 0 1px var(--card-line);
+}
+
+:where([data-design='c']) .mn-list,
+:where([data-design='c']) .mn-card,
+:where([data-design='c']) .mn-traffic,
+:where([data-design='c']) .mn-sub.compact,
+:where([data-design='c']) .mn-banner,
+:where([data-design='c']) .mr-spins,
+:where([data-design='c']) .mr-reel,
+:where([data-design='c']) .mr-won,
+:where([data-design='c']) .mr-human {
+  border-radius: 20px;
+}
+
+:where([data-design='c']) .mn-sub {
+  padding: 26px 16px 24px;
+  border-radius: 26px;
+}
+
+:where([data-design='c']) .mn-sub .mn-tone.ink2,
+:where([data-design='c']) .mn-subs-item .mn-tone.ink2,
+:where([data-design='c']) .mn-term-sub.ink2 {
+  color: var(--ok);
+}
+
+:where([data-design='c']) .mn-traffic-bar span {
+  background: linear-gradient(90deg, var(--cool), var(--btn));
+}
+
+:where([data-design='c']) .mn-main {
+  border-radius: 16px;
+}
+
+:where([data-design='c']) .mn-pairbtn,
+:where([data-design='c']) .mn-quick-btn {
+  border-radius: 18px;
+}
+
+:where([data-design='c']) .mn-term,
+:where([data-design='c']) .mn-subs-item,
+:where([data-design='c']) .mn-amount,
+:where([data-design='c']) .mn-field input {
+  border-color: var(--card-line);
+  border-radius: 18px;
+  background: var(--face);
+  background-origin: border-box;
+}
+
+:where([data-design='c']) .mn-field input {
+  border-radius: 14px;
+}
+
+:where([data-design='c']) .mn-term[aria-checked='true'],
+:where([data-design='c']) .mn-subs-item[aria-pressed='true'],
+:where([data-design='c']) .mn-amount[aria-checked='true'] {
+  background: linear-gradient(120deg, var(--accent-soft), transparent 82%), var(--face);
+  background-origin: border-box;
+}
+
+:where([data-design='c']) .mn-chip[aria-checked='true'] {
+  background: var(--btn);
+  color: var(--btn-ink);
+}
+
+:where([data-design='c']) .mn-num {
+  border-radius: 11px;
+  color: var(--accent-ink);
+}
+
+:where([data-design='c']) .mn-invite-icon {
+  color: var(--accent-ink);
+}
+
+:where([data-design='c']) .mn-banner.plain {
+  background: linear-gradient(120deg, var(--accent-soft), transparent 88%), var(--face);
+}

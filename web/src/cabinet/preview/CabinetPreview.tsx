@@ -4,7 +4,7 @@ import { setAnswer } from '../../lib/api';
 import { applyLang, type Lang } from '../../lib/i18n';
 import { usePhone } from '../../lib/media';
 import { usePreviewStyles } from '../../lib/ownStyles';
-import { useSurface } from '../../lib/theme';
+import { designOf, useSurface } from '../../lib/theme';
 import { CabinetShell, type CabinetCtx } from '../CabinetApp';
 import { Login } from '../Login';
 import { isPart, type Part } from '../parts';
@@ -24,7 +24,7 @@ export function CabinetPreview() {
   const wanted = draft?.lang ?? null;
   const screen = draft?.screen ?? 'subscription';
   usePreviewStyles(typeof draft?.css === 'string' ? draft.css : '');
-  useSurface(screen === 'login' || !phone ? 'cabinet' : 'cabinet-phone', draft?.theme ?? 'light', draft?.site.appearance.client === 'mono' ? 'b' : 'a');
+  useSurface(screen === 'login' || !phone ? 'cabinet' : 'cabinet-phone', draft?.theme ?? 'light', designOf(draft?.site.appearance.client));
 
   useEffect(() => {
     const origin = window.location.origin;

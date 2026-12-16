@@ -4,15 +4,15 @@ import { api, ApiError } from '../lib/api';
 import { BrandMark } from '../lib/brand';
 import { documentTitle } from '../lib/documents';
 import { avatarColor, money } from '../lib/format';
-import { Icon } from '../lib/icons';
+import { Icon, type IconName } from '../lib/icons';
 import { applyLang, guessLang, msg, NATIVE, otherLang, rememberLang, siteLangs, t, useApplied, useLang, type Lang } from '../lib/i18n';
-import { usePhone } from '../lib/media';
+import { useMedia, usePhone } from '../lib/media';
 import { styleFile, useOwnStyles } from '../lib/ownStyles';
 import { maintenanceOf, useMaintenanceWatch } from '../lib/maintenance';
 import { DEFAULT_SITE, showTitle, useSite } from '../lib/site';
 import { supportLink, supportTickets } from '../lib/support';
 import { useSupportUnread } from '../lib/supportUnread';
-import { readStored, useSurface, useSystemTheme, writeStored, type Theme } from '../lib/theme';
+import { designOf, readStored, useSurface, useSystemTheme, writeStored, type Theme } from '../lib/theme';
 import type { Site } from '../lib/types';
 import { AddonsPage } from './Addons';
 import { DevicesPage } from './Devices';
@@ -32,6 +32,7 @@ import { SecurityPage } from './Security';
 import { SubscriptionPage } from './Subscription';
 import { TopUpPage } from './TopUp';
 import './cabinet.css';
+import './amber.css';
 
 const THEME_KEY = 'sn.client.theme';
 
@@ -115,7 +116,7 @@ export function CabinetApp() {
   const choice = site.appearance.client_theme;
   const fixed = choice === 'dark' || choice === 'light' ? choice : null;
   const theme: Theme = fixed ?? personal ?? system;
-  useSurface(phone ? 'cabinet-phone' : 'cabinet', theme, site.appearance.client === 'mono' ? 'b' : 'a');
+  useSurface(phone ? 'cabinet-phone' : 'cabinet', theme, designOf(site.appearance.client));
 
   const flipTheme = useCallback(() => {
     const next: Theme = theme === 'dark' ? 'light' : 'dark';
@@ -204,12 +205,16 @@ export function CabinetApp() {
   return <CabinetShell ctx={ctx} />;
 }
 
+const SIDE_QUERY = '(min-height: 521px)';
+
 export function CabinetShell({ ctx }: { ctx: CabinetCtx }) {
   const { pathname } = useLocation();
+  const amber = designOf(ctx.site.appearance.client) === 'c';
+  const side = useMedia(SIDE_QUERY) && amber;
   return (
     <Ctx.Provider value={ctx}>
-      <div key={ctx.lang} className={ctx.phone ? 'cb cb-phone' : 'cb'}>
-        {ctx.phone ? <PhoneHeader /> : <Header />}
+      <div key={ctx.lang} className={ctx.phone ? 'cb cb-phone' : side ? 'cb cb-side' : 'cb'}>
+        {ctx.phone ? <PhoneHeader icons={amber} /> : side ? <SideHeader /> : <Header />}
         <main className="cb-main-area" data-part={partOf(pathname)}>
           <Routes>
             <Route index element={<SubscriptionPage />} />
@@ -233,14 +238,16 @@ export function CabinetShell({ ctx }: { ctx: CabinetCtx }) {
   );
 }
 
-const TABS: Array<{ key: string; label: string; to: string }> = [
-  { key: 'sub', label: msg('Подписка'), to: '/cabinet' },
-  { key: 'pay', label: msg('Тарифы'), to: '/cabinet/pay' },
-  { key: 'devices', label: msg('Устройства'), to: '/cabinet/devices' },
-  { key: 'friends', label: msg('Друзья'), to: '/cabinet/friends' },
-  { key: 'roulette', label: msg('Рулетка'), to: '/cabinet/roulette' },
-  { key: 'gifts', label: msg('Подарки'), to: '/cabinet/gifts' },
-  { key: 'help', label: msg('Помощь'), to: '/cabinet/help' },
+type Tab = { key: string; label: string; to: string; icon: IconName };
+
+const TABS: Tab[] = [
+  { key: 'sub', label: msg('Подписка'), to: '/cabinet', icon: 'zap' },
+  { key: 'pay', label: msg('Тарифы'), to: '/cabinet/pay', icon: 'tag' },
+  { key: 'devices', label: msg('Устройства'), to: '/cabinet/devices', icon: 'laptop' },
+  { key: 'friends', label: msg('Друзья'), to: '/cabinet/friends', icon: 'users' },
+  { key: 'roulette', label: msg('Рулетка'), to: '/cabinet/roulette', icon: 'wheel' },
+  { key: 'gifts', label: msg('Подарки'), to: '/cabinet/gifts', icon: 'gift' },
+  { key: 'help', label: msg('Помощь'), to: '/cabinet/help', icon: 'chat' },
 ];
 
 let referralKnown: boolean | null = null;
@@ -306,14 +313,18 @@ function useAnswered(): number {
   return supportTickets(site) ? unread : 0;
 }
 
-function TabLabel({ tab, answered }: { tab: { key: string; label: string }; answered: number }) {
+function AnswerDot({ tab, answered }: { tab: Tab; answered: number }) {
   if (tab.key !== 'help' || answered === 0) {
-    return <>{t(tab.label)}</>;
+    return null;
   }
+  return <span className="cb-tabdot" aria-label={answered === 1 ? t(', есть ответ поддержки') : t(', ответов поддержки: {n}', { n: answered })} />;
+}
+
+function TabLabel({ tab, answered }: { tab: Tab; answered: number }) {
   return (
     <>
       {t(tab.label)}
-      <span className="cb-tabdot" aria-label={answered === 1 ? t(', есть ответ поддержки') : t(', ответов поддержки: {n}', { n: answered })} />
+      <AnswerDot tab={tab} answered={answered} />
     </>
   );
 }
@@ -346,7 +357,7 @@ function currentTab(path: string): string {
   return 'sub';
 }
 
-function ThemeButton({ className }: { className: string }) {
+function ThemeButton({ className, named }: { className: string; named?: boolean }) {
   const { theme, flipTheme, site } = useCabinet();
   const choice = site.appearance.client_theme;
   if (choice === 'dark' || choice === 'light') {
@@ -355,7 +366,8 @@ function ThemeButton({ className }: { className: string }) {
   const label = theme === 'dark' ? t('Светлая тема') : t('Тёмная тема');
   return (
     <button type="button" className={className} aria-label={label} title={label} onClick={flipTheme}>
-      <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={20} />
+      <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={named ? 22 : 20} />
+      {named ? <span className="cb-side-name">{label}</span> : null}
     </button>
   );
 }
@@ -370,12 +382,8 @@ function Brand({ small }: { small?: boolean }) {
   );
 }
 
-function Header() {
-  const { me, logout, nextLang, switchLang } = useCabinet();
-  const location = useLocation();
+function useProfile() {
   const [open, setOpen] = useState(false);
-  const photo = photoUrl(me);
-  const [failed, setFailed] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) {
@@ -389,6 +397,51 @@ function Header() {
     document.addEventListener('mousedown', onDown);
     return () => document.removeEventListener('mousedown', onDown);
   }, [open]);
+  return { open, setOpen, ref };
+}
+
+function AvatarFace() {
+  const { me } = useCabinet();
+  const photo = photoUrl(me);
+  const [failed, setFailed] = useState<string | null>(null);
+  return (
+    <>
+      <Icon name="user" size={20} />
+      {photo && failed !== photo ? <img className="cb-ava-img" src={photo} alt="" decoding="async" onError={() => setFailed(photo)} /> : null}
+    </>
+  );
+}
+
+function ProfileMenu({ onClose }: { onClose: () => void }) {
+  const { logout, nextLang, switchLang } = useCabinet();
+  return (
+    <div className="cb-pop" role="menu">
+      <Link to="/cabinet/payments" role="menuitem" className="cb-pop-item plain hov" onClick={onClose}>
+        <Icon name="receipt" size={18} />
+        {t('История оплат')}
+      </Link>
+      <Link to="/cabinet/security" role="menuitem" className="cb-pop-item plain hov" onClick={onClose}>
+        <Icon name="sliders" size={18} />
+        {t('Безопасность')}
+      </Link>
+      {nextLang ? (
+        <button type="button" role="menuitem" className="cb-pop-item plain hov" lang={nextLang} onClick={() => switchLang(nextLang)}>
+          <Icon name="globe" size={18} />
+          {NATIVE[nextLang]}
+        </button>
+      ) : null}
+      <button type="button" role="menuitem" className="cb-pop-item hov" onClick={() => void logout()}>
+        <Icon name="logout" size={18} />
+        {t('Выйти')}
+      </button>
+    </div>
+  );
+}
+
+function Header() {
+  const { me } = useCabinet();
+  const location = useLocation();
+  const { open, setOpen, ref } = useProfile();
   const tab = currentTab(location.pathname);
   const tabs = useTabs();
   const answered = useAnswered();
@@ -417,31 +470,9 @@ function Header() {
           <ThemeButton className="cb-icon hov" />
           <div className="cb-prof" ref={ref}>
             <button type="button" className="cb-ava" aria-label={t('Профиль')} aria-expanded={open} onClick={() => setOpen((v) => !v)} style={{ background: avatarColor(me.client.id) }}>
-              <Icon name="user" size={20} />
-              {photo && failed !== photo ? <img className="cb-ava-img" src={photo} alt="" decoding="async" onError={() => setFailed(photo)} /> : null}
+              <AvatarFace />
             </button>
-            {open ? (
-              <div className="cb-pop" role="menu">
-                <Link to="/cabinet/payments" role="menuitem" className="cb-pop-item plain hov" onClick={() => setOpen(false)}>
-                  <Icon name="receipt" size={18} />
-                  {t('История оплат')}
-                </Link>
-                <Link to="/cabinet/security" role="menuitem" className="cb-pop-item plain hov" onClick={() => setOpen(false)}>
-                  <Icon name="sliders" size={18} />
-                  {t('Безопасность')}
-                </Link>
-                {nextLang ? (
-                  <button type="button" role="menuitem" className="cb-pop-item plain hov" lang={nextLang} onClick={() => switchLang(nextLang)}>
-                    <Icon name="globe" size={18} />
-                    {NATIVE[nextLang]}
-                  </button>
-                ) : null}
-                <button type="button" role="menuitem" className="cb-pop-item hov" onClick={() => void logout()}>
-                  <Icon name="logout" size={18} />
-                  {t('Выйти')}
-                </button>
-              </div>
-            ) : null}
+            {open ? <ProfileMenu onClose={() => setOpen(false)} /> : null}
           </div>
         </div>
       </div>
@@ -449,7 +480,65 @@ function Header() {
   );
 }
 
-function PhoneHeader() {
+function SideHeader() {
+  const { me } = useCabinet();
+  const { pathname } = useLocation();
+  const { open, setOpen, ref } = useProfile();
+  const tab = currentTab(pathname);
+  const tabs = useTabs();
+  const list = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const box = list.current;
+    const current = box?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (box && current) {
+      box.scrollTop = current.offsetTop - box.offsetTop - (box.clientHeight - current.offsetHeight) / 2;
+    }
+  }, [tab, tabs.length]);
+  const answered = useAnswered();
+  const topUp = me.balance_enabled !== false;
+  return (
+    <header className="cb-head" data-part="header">
+      <Brand />
+      <nav ref={list} aria-label={t('Кабинет')} className="cb-tabs">
+        {tabs.map((item) => (
+          <Link key={item.key} to={item.to} className="cb-tab hov" aria-current={tab === item.key ? 'page' : undefined}>
+            <Icon name={item.icon} size={22} />
+            <span className="cb-side-name">{t(item.label)}</span>
+            <AnswerDot tab={item} answered={answered} />
+          </Link>
+        ))}
+      </nav>
+      <div className="cb-head-end">
+        {topUp || me.balance.minor > 0 ? (
+          <Link
+            to={topUp ? '/cabinet/topup' : '/cabinet/pay'}
+            className="cb-balance hov"
+            aria-label={topUp ? t('Баланс {amount}, пополнить', { amount: money(me.balance) }) : t('Остаток на балансе {amount}', { amount: money(me.balance) })}
+            aria-current={pathname.startsWith('/cabinet/topup') ? 'page' : undefined}
+          >
+            <Icon name="wallet" size={22} />
+            <span className="cb-side-name">
+              <span>{money(me.balance)}</span>
+              {topUp ? <span className="cb-accent">{t('Пополнить')}</span> : null}
+            </span>
+          </Link>
+        ) : null}
+        <ThemeButton className="cb-icon hov" named />
+        <div className="cb-prof" ref={ref}>
+          <button type="button" className="cb-prof-btn hov" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+            <span className="cb-ava" style={{ background: avatarColor(me.client.id) }}>
+              <AvatarFace />
+            </span>
+            <span className="cb-side-name">{t('Профиль')}</span>
+          </button>
+          {open ? <ProfileMenu onClose={() => setOpen(false)} /> : null}
+        </div>
+      </div>
+    </header>
+  );
+}
+
+function PhoneHeader({ icons }: { icons: boolean }) {
   const { me, logout, nextLang, switchLang } = useCabinet();
   const location = useLocation();
   const [open, setOpen] = useState(false);
@@ -487,21 +576,26 @@ function PhoneHeader() {
               aria-current={tab === t.key ? 'page' : undefined}
               onClick={() => setOpen(false)}
             >
+              {icons ? <Icon name={t.icon} size={20} /> : null}
               <TabLabel tab={t} answered={answered} />
             </Link>
           ))}
           <Link to="/cabinet/payments" className="cb-menu-item" aria-current={location.pathname.startsWith('/cabinet/payments') ? 'page' : undefined}>
+            {icons ? <Icon name="receipt" size={20} /> : null}
             {t('История оплат')}
           </Link>
           <Link to="/cabinet/security" className="cb-menu-item" aria-current={location.pathname.startsWith('/cabinet/security') ? 'page' : undefined}>
+            {icons ? <Icon name="sliders" size={20} /> : null}
             {t('Безопасность')}
           </Link>
           {nextLang ? (
             <button type="button" className="cb-menu-item" lang={nextLang} onClick={() => switchLang(nextLang)}>
+              {icons ? <Icon name="globe" size={20} /> : null}
               {NATIVE[nextLang]}
             </button>
           ) : null}
           <button type="button" className="cb-menu-item" onClick={() => void logout()}>
+            {icons ? <Icon name="logout" size={20} /> : null}
             {t('Выйти')}
           </button>
         </nav>

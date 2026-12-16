@@ -13,7 +13,7 @@ import { useSupportUnread } from '../lib/supportUnread';
 import type { PayWatch } from '../lib/payWatch';
 import { usePayWatch } from '../lib/usePayWatch';
 import { useScrollRow } from '../lib/scrollRow';
-import { readStored, useSurface, useSystemTheme, writeStored, type Theme } from '../lib/theme';
+import { designOf, readStored, useSurface, useSystemTheme, writeStored, type Theme } from '../lib/theme';
 import type { Site } from '../lib/types';
 import type { ClientMe, Device, SubscriptionView } from '../cabinet/model';
 import { liveSubs, pickSub, readRemembered, remember as rememberSub, subLabel, subState, takeBetterStart, useShowPressed } from '../cabinet/subs';
@@ -41,6 +41,7 @@ import { MiniNewTicket, MiniSupport, MiniTicket } from './MiniSupport';
 import { supportTarget, tabLabel, unreadText, type Extras } from './sections';
 import './mini.css';
 import './support.css';
+import './amber.css';
 
 const TOKEN_KEY = 'sn.mini.token';
 const THEME_KEY = 'sn.mini.theme';
@@ -269,7 +270,7 @@ export function MiniApp() {
   const choice = site.appearance.client_theme;
   const fixed = choice === 'dark' || choice === 'light' ? choice : null;
   const theme: Theme = fixed ?? personal ?? tgScheme ?? system;
-  useSurface('mini', theme, site.appearance.client === 'mono' ? 'b' : 'a');
+  useSurface('mini', theme, designOf(site.appearance.client));
 
   useEffect(() => (tg ? watchInsets(tg, document.documentElement) : undefined), [tg]);
   useEffect(() => (tg ? holdScreen(tg, document.documentElement) : undefined), [tg]);

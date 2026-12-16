@@ -549,7 +549,7 @@ impl<'a> LettersOps<'a> {
                 .map(|m| m.from_email.clone())
                 .filter(|e| !e.is_empty()),
             logo_url: settings.logo_url(),
-            accent: settings.appearance.client == ClientDesign::Accent,
+            accent: settings.appearance.client != ClientDesign::Mono,
             sends: enabled && mail.as_ref().is_some_and(MailSettings::sends),
             site: Look::of(&settings).site.is_some(),
             english: settings.languages.english,

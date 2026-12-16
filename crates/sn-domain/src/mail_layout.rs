@@ -26,6 +26,7 @@ const GRAY: Rgb = Rgb(0xf2, 0xf4, 0xf7);
 const WHITE: Rgb = Rgb(0xff, 0xff, 0xff);
 const BLACK: Rgb = Rgb(0x00, 0x00, 0x00);
 const ACCENT: Rgb = Rgb(0xff, 0x4d, 0x79);
+const AMBER: Rgb = Rgb(0xff, 0xb5, 0x47);
 const MONO_LINK: Rgb = Rgb(0x2b, 0x5b, 0xf0);
 const DARK_INK: Rgb = Rgb(0x10, 0x11, 0x14);
 const MARK: Rgb = Rgb(0x0b, 0x0b, 0x0c);
@@ -365,6 +366,7 @@ impl Look {
             None => match self.design {
                 ClientDesign::Accent => (ACCENT, false),
                 ClientDesign::Mono => (INK, true),
+                ClientDesign::Amber => (AMBER, false),
             },
         };
         let tone = if mono { MONO_LINK } else { fill };

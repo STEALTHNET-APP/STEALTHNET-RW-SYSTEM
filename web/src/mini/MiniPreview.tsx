@@ -4,7 +4,7 @@ import { applyLang, type Lang } from '../lib/i18n';
 import type { Money } from '../lib/format';
 import { DEFAULT_SITE, useSite } from '../lib/site';
 import { usePreviewStyles } from '../lib/ownStyles';
-import { useSurface } from '../lib/theme';
+import { designOf, useSurface } from '../lib/theme';
 import type { Currency, Site } from '../lib/types';
 import type { ClientMe, SubscriptionView, TrafficReset } from '../cabinet/model';
 import { isPart, MINI_PREVIEW, normalizeConfig, type Audience, type MiniDraft } from './config';
@@ -117,7 +117,7 @@ export function MiniPreview() {
   const [applied, setApplied] = useState<Lang | null>(null);
   const wanted = draft?.lang ?? null;
   usePreviewStyles(typeof draft?.css === 'string' ? draft.css : '');
-  useSurface('mini', draft?.theme ?? 'light', site.appearance.client === 'mono' ? 'b' : 'a');
+  useSurface('mini', draft?.theme ?? 'light', designOf(site.appearance.client));
 
   useEffect(() => {
     api<DemoCatalog>('/api/public/catalog')

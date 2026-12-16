@@ -6,7 +6,7 @@ import { BrandMark } from '../lib/brand';
 import { guessLang, locale, msg, siteLangs, t, useApplied, type Lang } from '../lib/i18n';
 import { usePhone } from '../lib/media';
 import { DEFAULT_SITE, useSite } from '../lib/site';
-import { readStored, useSurface, useSystemTheme, type Theme } from '../lib/theme';
+import { designOf, readStored, useSurface, useSystemTheme, type Theme } from '../lib/theme';
 import { pickApp, type PageApp, type PageApps, type Picked } from './pick';
 import { sameVisit, takeVisit, watchStay, type KeyVisit, type Visit } from './visit';
 import './open.css';
@@ -295,7 +295,7 @@ export function OpenPage() {
   const stored = readStored('sn.client.theme');
   const personal: Theme | null = stored === 'dark' || stored === 'light' ? stored : null;
   const theme: Theme = choice === 'dark' || choice === 'light' ? choice : (personal ?? system);
-  useSurface(phone ? 'cabinet-phone' : 'cabinet', theme, site.appearance.client === 'mono' ? 'b' : 'a');
+  useSurface(phone ? 'cabinet-phone' : 'cabinet', theme, designOf(site.appearance.client));
   const { view, failed, account, again } = useOpened();
   const wanted = account && siteLangs(loadedSite).includes(account) ? account : loadedSite ? guessLang(loadedSite) : null;
   const ready = useApplied(loadedSite && (view || failed) ? wanted : null);

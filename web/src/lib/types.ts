@@ -1,6 +1,6 @@
 export type AdminDesign = 'side' | 'top';
 export type AdminTheme = 'dark' | 'light' | 'system';
-export type ClientDesign = 'accent' | 'mono';
+export type ClientDesign = 'accent' | 'mono' | 'amber';
 export type ClientTheme = 'dark' | 'light' | 'client';
 
 export type SubscriptionNames = 'tariff' | 'bot' | 'number';

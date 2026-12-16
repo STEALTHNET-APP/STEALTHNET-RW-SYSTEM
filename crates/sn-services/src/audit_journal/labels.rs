@@ -2606,6 +2606,7 @@ const VALUES: &[(&str, &str, &str)] = &[
     ("admin_theme", "system", "Как в системе"),
     ("client", "accent", "Акцент"),
     ("client", "mono", "Монохром"),
+    ("client", "amber", "Янтарь"),
     ("client_theme", "dark", "Тёмная"),
     ("client_theme", "light", "Светлая"),
     ("client_theme", "client", "Клиент выбирает сам"),

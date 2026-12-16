@@ -7,7 +7,7 @@ import { guessLang, lang, msg, siteLangs, t, useApplied } from '../lib/i18n';
 import { usePhone } from '../lib/media';
 import { QrCode } from '../lib/qr';
 import { DEFAULT_SITE, useSite } from '../lib/site';
-import { readStored, useSurface, useSystemTheme, type Theme } from '../lib/theme';
+import { designOf, readStored, useSurface, useSystemTheme, type Theme } from '../lib/theme';
 import './pay.css';
 
 type PayState = 'pending' | 'paid' | 'expired' | 'closed';
@@ -157,7 +157,7 @@ export function PayPage() {
   const stored = readStored('sn.client.theme');
   const personal: Theme | null = stored === 'dark' || stored === 'light' ? stored : null;
   const theme: Theme = choice === 'dark' || choice === 'light' ? choice : (personal ?? system);
-  useSurface(phone ? 'cabinet-phone' : 'cabinet', theme, site.appearance.client === 'mono' ? 'b' : 'a');
+  useSurface(phone ? 'cabinet-phone' : 'cabinet', theme, designOf(site.appearance.client));
 
   const [view, setView] = useState<PayView | null>(null);
   const [error, setError] = useState<string | null>(null);

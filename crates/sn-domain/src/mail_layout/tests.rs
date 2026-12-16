@@ -207,6 +207,23 @@ fn монохромные_кнопки_светлеют_в_тёмной_теме
 }
 
 #[test]
+fn янтарные_кнопки_с_тёмной_надписью_и_читаемые_ссылки() {
+    let mut look = look();
+    look.design = ClientDesign::Amber;
+    let buttons = vec![("Открыть".to_string(), "https://vpn.example.com".to_string())];
+    let html = look.html(Locale::Ru, &page(&buttons, None));
+    assert!(html.contains("bgcolor=\"#ffb547\""));
+    assert!(!html.contains("class=\"sn-mono\""));
+    assert_eq!(
+        look.button_fill(),
+        ("#ffb547".to_string(), "#101114".to_string())
+    );
+    let link = readable_on(AMBER, CARD);
+    assert!(contrast(link, CARD) >= 4.5);
+    assert!(html.contains(&format!("class=\"sn-link\" style=\"color:{};", link.hex())));
+}
+
+#[test]
 fn картинка_с_подписью_темы_и_отступом_от_края() {
     let mut look = look();
     look.layout.header = Header::None;

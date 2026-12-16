@@ -212,3 +212,13 @@ button.gp-btn:disabled {
   font-size: 14px;
   line-height: 1.45;
 }
+
+:where([data-design='c']) .gp {
+  background: var(--page);
+}
+
+:where([data-design='c']) .gp-card {
+  border-radius: 22px;
+  background: var(--face);
+  box-shadow: inset 0 0 0 1px var(--card-line), var(--lift);
+}

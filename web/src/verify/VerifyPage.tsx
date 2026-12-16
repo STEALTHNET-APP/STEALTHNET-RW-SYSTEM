@@ -6,7 +6,7 @@ import { Captcha, type CaptchaWidget } from '../lib/captcha';
 import { guessLang, msg, siteLangs, t, useApplied } from '../lib/i18n';
 import { usePhone } from '../lib/media';
 import { DEFAULT_SITE, useSite } from '../lib/site';
-import { readStored, useSurface, useSystemTheme, type Theme } from '../lib/theme';
+import { designOf, readStored, useSurface, useSystemTheme, type Theme } from '../lib/theme';
 import { loadTelegram, webApp } from '../mini/telegram';
 import './verify.css';
 
@@ -207,7 +207,7 @@ export function VerifyPage() {
   const stored = readStored('sn.client.theme');
   const personal: Theme | null = stored === 'dark' || stored === 'light' ? stored : null;
   const theme: Theme = choice === 'dark' || choice === 'light' ? choice : (personal ?? system);
-  useSurface(phone ? 'cabinet-phone' : 'cabinet', theme, site.appearance.client === 'mono' ? 'b' : 'a');
+  useSurface(phone ? 'cabinet-phone' : 'cabinet', theme, designOf(site.appearance.client));
   const flow = useVerify(token);
   const inside = useInTelegram();
   const langs = siteLangs(loadedSite);
