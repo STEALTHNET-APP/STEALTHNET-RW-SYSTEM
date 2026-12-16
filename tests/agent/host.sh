@@ -48,7 +48,7 @@ system() {
     echo '== accounts'
     cut -d: -f1 /etc/passwd /etc/group /etc/shadow | sort
     echo '== units'
-    systemctl list-unit-files --no-legend --no-pager | awk '{ print $1, $2 }' | grep -Ev '\.(scope|mount)|^(run|snap|docker)-' | sort
+    systemctl list-unit-files --no-legend --no-pager | awk '{ print $1, $2 }' | grep -Ev '\.(scope|mount|swap)|^(run|snap|docker)-' | sort
     echo '== listening'
     ss -Hltn | awk '{ print $1, $4 }' | sort
     ss -Hlun | awk '{ split($4, part, ":"); port = part[length(part)]; if (port < 32768) print $1, $4 }' | sort
