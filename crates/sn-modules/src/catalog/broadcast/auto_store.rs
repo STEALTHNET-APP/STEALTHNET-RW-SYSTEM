@@ -1,6 +1,7 @@
 use super::auto::{Delay, Localized, RuleContent, Trigger, Unit};
 use super::auto_catch_up::Earlier;
 use super::auto_promo::{self, RulePromo};
+use super::site::RuleShow;
 use super::store::{Problem, Progress};
 use super::{ButtonSpec, Channel, Lane};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
@@ -29,6 +30,9 @@ pub struct RuleRow {
     pub audience: Option<serde_json::Value>,
     pub promo: Option<serde_json::Value>,
     pub preset: Option<String>,
+    pub on_site: bool,
+    pub site_card: bool,
+    pub site_card_days: i16,
     pub enabled: bool,
     pub version: i32,
     pub notice: Option<String>,
@@ -38,7 +42,8 @@ pub struct RuleRow {
 }
 
 const COLUMNS: &str = "id, trigger, amount, unit, percent, with_autorenew, channel, subject, text, image_id, buttons, \
-                       en, audience, preset, enabled, version, notice, checked_at, created_at, updated_at, \
+                       en, audience, preset, on_site, site_card, site_card_days, enabled, version, notice, checked_at, \
+                       created_at, updated_at, \
                        (SELECT to_jsonb(p) || jsonb_build_object('amount', CASE WHEN p.amount_minor IS NOT NULL \
                             THEN jsonb_build_object('minor', p.amount_minor, 'currency', p.currency) END, \
                             'personal', CASE WHEN p.personal THEN jsonb_build_object('once', p.once) END) \
@@ -53,6 +58,7 @@ pub struct Parsed {
     pub en: Option<Localized>,
     pub audience: Option<ClientConditions>,
     pub promo: Option<RulePromo>,
+    pub site: RuleShow,
 }
 
 pub fn parse(row: &RuleRow) -> StoreResult<Parsed> {
@@ -97,6 +103,11 @@ pub fn parse(row: &RuleRow) -> StoreResult<Parsed> {
         en,
         audience,
         promo,
+        site: RuleShow {
+            shown: row.on_site,
+            card: row.site_card,
+            days: u16::try_from(row.site_card_days).unwrap_or_default(),
+        },
     })
 }
 
@@ -119,10 +130,11 @@ pub async fn insert(
     preset: Option<&str>,
     admin: Option<AdminId>,
 ) -> StoreResult<i64> {
+    let site = content.site.unwrap_or_default();
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO auto_broadcasts (trigger, amount, unit, percent, with_autorenew, channel, subject, text, \
-         image_id, buttons, en, enabled, preset, created_by, audience) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id",
+         image_id, buttons, en, enabled, preset, created_by, audience, on_site, site_card, site_card_days) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING id",
     )
     .bind(content.trigger.as_str())
     .bind(i32::from(content.delay.amount))
@@ -139,6 +151,9 @@ pub async fn insert(
     .bind(preset)
     .bind(admin.map(|a| a.0))
     .bind(audience_json(content)?)
+    .bind(site.shown)
+    .bind(site.card)
+    .bind(i32::from(site.days))
     .fetch_one(db.conn())
     .await?;
     auto_promo::set(db, id, content.promo.as_ref()).await?;
@@ -159,7 +174,8 @@ pub async fn update(
                  IS DISTINCT FROM $15::boolean THEN 1 ELSE 0 END, \
          trigger = $2, amount = $3, unit = $4, percent = $5, with_autorenew = $6, channel = $7, subject = $8, \
          text = $9, image_id = $10, buttons = $11, en = $12, enabled = $13, audience = $14, \
-         notice = CASE WHEN $13 THEN notice END \
+         notice = CASE WHEN $13 THEN notice END, on_site = COALESCE($16, on_site), \
+         site_card = COALESCE($17, site_card), site_card_days = COALESCE($18, site_card_days) \
          WHERE id = $1",
     )
     .bind(id)
@@ -177,6 +193,9 @@ pub async fn update(
     .bind(enabled)
     .bind(audience_json(content)?)
     .bind(content.promo.map(|promo| promo.personal.is_some()))
+    .bind(content.site.map(|site| site.shown))
+    .bind(content.site.map(|site| site.card))
+    .bind(content.site.map(|site| i32::from(site.days)))
     .execute(db.conn())
     .await?;
     auto_promo::set(db, id, content.promo.as_ref()).await

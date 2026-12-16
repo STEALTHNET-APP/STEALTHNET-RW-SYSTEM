@@ -414,6 +414,7 @@ fn draft(text: &str) -> Draft {
         image_id: None,
         buttons: Vec::new(),
         audience: Audience::All,
+        site: None,
     }
 }
 

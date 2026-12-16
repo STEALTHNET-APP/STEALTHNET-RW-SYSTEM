@@ -172,6 +172,8 @@ async fn отметки_собираются_по_правам() {
         "INSERT INTO broadcasts (text, audience, status, started_at, total) VALUES \
            ('a', '{\"kind\": \"active\"}', 'done', '2026-04-06 09:00Z', 1200), \
            ('b', '{\"kind\": \"all\"}', 'draft', NULL, 0)",
+        "INSERT INTO broadcasts (text, audience, channel, status, started_at, on_site, site_total) VALUES \
+           ('c', '{\"kind\": \"all\"}', 'site', 'done', '2026-04-02 09:00Z', true, 2)",
         "INSERT INTO audit_log (actor_kind, action, entity_kind, entity_id, details, created_at) VALUES \
            ('admin', 'tariff.update', 'tariff', 1, '{\"name\": \"Плюс\"}', '2026-04-07 09:00Z'), \
            ('admin', 'tariff.update', 'tariff', 1, \
@@ -193,6 +195,7 @@ async fn отметки_собираются_по_правам() {
             MarkKind::Broadcast,
             MarkKind::Payments,
             MarkKind::Own,
+            MarkKind::Broadcast,
         ]
     );
     assert_eq!(
@@ -206,6 +209,7 @@ async fn отметки_собираются_по_правам() {
             ),
             format!("05.04 Сбой оплат через ЮKassa: 1{NB}ч"),
             "03.04 Реклама у блогера".to_string(),
+            format!("02.04 Рассылка на сайте, 2{NB}клиента: все клиенты"),
         ]
     );
     let money = principal(AdminRole::Custom, None, &[Permission::Money]);

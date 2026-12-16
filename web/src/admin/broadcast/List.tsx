@@ -8,6 +8,7 @@ import { PhoneHeader } from '../phone';
 import { BASE, channelLabel, failText, outcome, percent, ROOT, statusLine, type ListItem, type Options } from './model';
 import { Buyers, RowSales, useOnceSales, type BuyersOf } from './SalesView';
 import { onceLine } from './sales';
+import { siteCount } from './siteShow';
 import { BroadcastTabs } from './Tabs';
 import '../home/phone.css';
 
@@ -15,6 +16,9 @@ type PageData = { items: ListItem[]; next: number | null };
 
 function meta(item: ListItem): string {
   const parts = [item.audience_label, channelLabel(item.channel)];
+  if (item.site !== null && item.channel !== 'site') {
+    parts.push('и на сайте');
+  }
   if (item.media === 'video') {
     parts.push('с видео');
   } else if (item.has_image) {
@@ -24,6 +28,14 @@ function meta(item: ListItem): string {
     parts.push(`${item.buttons} ${plural(item.buttons, 'кнопка', 'кнопки', 'кнопок')}`);
   }
   return parts.join(' · ');
+}
+
+function result(item: ListItem): string | null {
+  if (item.status !== 'done' && item.status !== 'canceled') {
+    return null;
+  }
+  const parts = [item.progress.total > 0 ? outcome(item.progress, item.channel) : null, item.status === 'done' ? siteCount(item.site) : null];
+  return parts.filter((part) => part !== null).join(' · ') || null;
 }
 
 function busy(items: ListItem[] | null): boolean {
@@ -156,9 +168,7 @@ function ListDesktop({ items, next, options, error, more, loadMore, sales }: Dat
                     <span style={{ width: `${percent(item.progress)}%` }} />
                   </span>
                 ) : null}
-                {(item.status === 'done' || item.status === 'canceled') && item.progress.total > 0 ? (
-                  <span className="bc-meta">{outcome(item.progress, item.channel)}</span>
-                ) : null}
+                {result(item) ? <span className="bc-meta">{result(item)}</span> : null}
                 {item.notice && item.status === 'sending' ? <span className="bc-meta">{item.notice}</span> : null}
                 {item.mail_notice && item.status === 'sending' ? <span className="bc-meta">{item.mail_notice}</span> : null}
               </span>
@@ -223,13 +233,7 @@ function ListPhone({ items, next, options, error, more, loadMore, sales }: Data)
                   <span className="hp-text">
                     <span className="hp-title">{item.preview || `Рассылка №${item.id}`}</span>
                     <span className={`hp-note ${status.tone === 'warn' ? 'warn' : status.tone === 'muted' ? 'muted' : ''}`}>{status.text}</span>
-                    {(item.status === 'done' || item.status === 'canceled') && item.progress.total > 0 ? (
-                      <span className="hp-note muted">{outcome(item.progress, item.channel)}</span>
-                    ) : (
-                      <span className="hp-note muted">
-                        {item.audience_label} · {channelLabel(item.channel)}
-                      </span>
-                    )}
+                    <span className="hp-note muted">{result(item) ?? `${item.audience_label} · ${channelLabel(item.channel)}`}</span>
                     {sold && sold.reached > 0 ? <span className="hp-note">{onceLine(sold, sales.currency)}</span> : null}
                   </span>
                   <Icon name="chevron-right" size={18} />

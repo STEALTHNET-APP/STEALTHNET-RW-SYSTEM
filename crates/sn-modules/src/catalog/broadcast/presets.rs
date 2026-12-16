@@ -240,6 +240,7 @@ pub fn content(preset: &Preset, shop: Shop) -> RuleContent {
         en: Some(en),
         audience: None,
         promo: preset.by_hand.then(RulePromo::default),
+        site: None,
     }
 }
 

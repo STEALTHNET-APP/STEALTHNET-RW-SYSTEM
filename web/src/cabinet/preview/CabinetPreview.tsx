@@ -7,6 +7,7 @@ import { usePreviewStyles } from '../../lib/ownStyles';
 import { designOf, useSurface } from '../../lib/theme';
 import { CabinetShell, type CabinetCtx } from '../CabinetApp';
 import { Login } from '../Login';
+import type { News } from '../newsDesk';
 import { isPart, type Part } from '../parts';
 import { demoOf } from './demo';
 import { CABINET_PREVIEW, SCREEN_PATHS, type CabinetDraft } from './model';
@@ -112,12 +113,16 @@ export function CabinetPreview() {
   }, [focus]);
 
   const theme = draft?.theme ?? 'light';
+  const news = useMemo<News | null>(
+    () => (screen === 'news' || screen === 'newscard' ? { unread: 1, card: (screen === 'newscard' && demo?.news[0]) || null } : null),
+    [demo, screen],
+  );
   const ctx = useMemo<CabinetCtx | null>(
     () =>
       demo && site
-        ? { me: demo.me, site, reload: later, logout: later, theme, flipTheme: nothing, phone, lang: shownLang, nextLang: null, switchLang: nothing, unread: 1, setUnread: nothing }
+        ? { me: demo.me, site, reload: later, logout: later, theme, flipTheme: nothing, phone, lang: shownLang, nextLang: null, switchLang: nothing, unread: 1, setUnread: nothing, news, setNews: nothing, dropNews: nothing }
         : null,
-    [demo, site, theme, phone, shownLang],
+    [demo, site, theme, phone, shownLang, news],
   );
 
   if (!site || !ctx || !draft || applied === null || !ready) {

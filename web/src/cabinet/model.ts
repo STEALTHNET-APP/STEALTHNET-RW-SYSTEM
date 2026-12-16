@@ -3,6 +3,7 @@ import { count, dateLong, days, NBSP, type Money } from '../lib/format';
 import { lang, t } from '../lib/i18n';
 import type { ChannelBonusOffer } from './channelOffer';
 import { graceOf } from './grace';
+import type { News } from './newsDesk';
 import type { Term } from '../lib/offers';
 import { subscriptionTitle } from '../lib/planTerm';
 import type { OfferPromotion, QuotePromotion } from '../lib/promo';
@@ -62,6 +63,7 @@ export type ClientMe = {
   must_link_login?: boolean;
   photo?: string | null;
   support_unread?: number;
+  news?: News | null;
   email_reminder?: { bonus: Money | null } | null;
   telegram_reminder?: { bonus: Money } | null;
   channel_bonus?: ChannelBonusOffer | null;

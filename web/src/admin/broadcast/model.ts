@@ -11,7 +11,7 @@ export const ROOT = '/admin/m/broadcast';
 
 export type Status = 'draft' | 'scheduled' | 'sending' | 'done' | 'canceled';
 
-export type Channel = 'bot' | 'email' | 'both';
+export type Channel = 'bot' | 'email' | 'both' | 'site';
 
 export type Lane = 'bot' | 'email';
 
@@ -19,19 +19,26 @@ export const CHANNELS: Array<{ key: Channel; title: string }> = [
   { key: 'bot', title: 'В бот' },
   { key: 'email', title: 'На почту' },
   { key: 'both', title: 'В бот и на почту' },
+  { key: 'site', title: 'Только на сайте' },
 ];
 
 export function hasBot(channel: Channel): boolean {
-  return channel !== 'email';
+  return channel === 'bot' || channel === 'both';
 }
 
 export function hasEmail(channel: Channel): boolean {
-  return channel !== 'bot';
+  return channel === 'email' || channel === 'both';
 }
 
 export function channelLabel(channel: Channel): string {
-  return channel === 'bot' ? 'в бот' : channel === 'email' ? 'на почту' : 'в бот и на почту';
+  return { bot: 'в бот', email: 'на почту', both: 'в бот и на почту', site: 'только на сайте' }[channel];
 }
+
+export type SiteShow = { shown: boolean; card: boolean; until: string | null };
+
+export type SiteView = SiteShow & { total: number; seen: number; closed: number; clicked: number };
+
+export type SiteSetting = { enabled: boolean; since: string | null };
 
 export type Section =
   | 'menu'
@@ -107,6 +114,7 @@ export type Broadcast = {
   failed_emails: FailedEmail[];
   queued_behind: number | null;
   template: string | null;
+  site: SiteView | null;
 };
 
 export type TemplateItem = {
@@ -141,6 +149,7 @@ export type ListItem = {
   notice: string | null;
   mail_notice: string | null;
   progress: Progress;
+  site: number | null;
 };
 
 export type Limits = {
@@ -152,6 +161,9 @@ export type Limits = {
   url: number;
   days: number;
   schedule_days: number;
+  site_days: number;
+  feed_days: number;
+  card_days: number;
   image_bytes: number;
   video_bytes: number;
   subject: number;
@@ -223,11 +235,14 @@ export type Options = {
   filter: FilterOptions;
   limits: Limits;
   auto: AutoOptions;
+  site: SiteSetting;
 };
 
 export const AUTO_ROOT = `${ROOT}/auto`;
 
 export const TEMPLATES_ROOT = `${ROOT}/templates`;
+
+export const SITE_ROOT = `${ROOT}/site`;
 
 export type RuleStats = { cases: number; unreachable: number; progress: Progress; last_sent_at: string | null };
 
@@ -245,6 +260,10 @@ export type CatchUp = {
 export type Earlier = { clients: number; minutes: number };
 
 export type Localized = { subject: string | null; text: string; buttons: ButtonSpec[] };
+
+export type RuleSite = { shown: boolean; card: boolean; days: number };
+
+export type RuleMarks = { seen: number; closed: number; clicked: number };
 
 export type Rule = {
   id: number;
@@ -271,6 +290,8 @@ export type Rule = {
   checked_at: string | null;
   created_at: string;
   updated_at: string;
+  site: RuleSite;
+  site_marks: RuleMarks;
   stats: RuleStats;
   promo_count: PromoCount;
   catch_up: CatchUp | null;
@@ -293,6 +314,7 @@ export type RuleItem = {
   english: boolean;
   audience_label: string | null;
   promo: RulePromo | null;
+  site: RuleSite;
   preset: string | null;
   bulk: boolean;
   enabled: boolean;
@@ -375,10 +397,10 @@ export function timing(trigger: Trigger, amount: number, unit: Unit, percent: nu
   }
 }
 
-export type Reach = { recipients: number; stopped: number; emails: number; unsubscribed: number };
+export type Reach = { recipients: number; stopped: number; emails: number; unsubscribed: number; site: number | null };
 
 export function reachTotal(reach: Reach, channel: Channel): number {
-  return (hasBot(channel) ? reach.recipients : 0) + (hasEmail(channel) ? reach.emails : 0);
+  return channel === 'site' ? (reach.site ?? 0) : (hasBot(channel) ? reach.recipients : 0) + (hasEmail(channel) ? reach.emails : 0);
 }
 
 export function conditionsOf(audience: Audience): Conditions {
@@ -472,6 +494,7 @@ export function statusLine(b: {
   progress: Progress;
   notice: string | null;
   mail_notice: string | null;
+  site: SiteView | number | null;
 }): StatusLine {
   switch (b.status) {
     case 'draft':
@@ -484,7 +507,12 @@ export function statusLine(b: {
         tone: b.notice || b.mail_notice ? 'warn' : 'ink',
       };
     case 'done':
-      return { text: b.progress.total > 0 ? `Отправлена ${at(b.finished_at)}` : 'Получателей не нашлось', tone: b.progress.total > 0 ? 'ok' : 'muted' };
+      if (b.progress.total > 0) {
+        return { text: `Отправлена ${at(b.finished_at)}`, tone: 'ok' };
+      }
+      return (typeof b.site === 'number' ? b.site : (b.site?.total ?? 0)) > 0
+        ? { text: `Опубликована ${at(b.finished_at)}`, tone: 'ok' }
+        : { text: 'Получателей не нашлось', tone: 'muted' };
     case 'canceled':
       return { text: `Остановлена ${at(b.finished_at)}`, tone: 'warn' };
   }

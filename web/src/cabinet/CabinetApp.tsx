@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link, Route, Routes, useLocation } from 'react-router';
+import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { BrandMark } from '../lib/brand';
 import { documentTitle } from '../lib/documents';
@@ -23,6 +23,8 @@ import { Login } from './Login';
 import { CabinetMaintenance } from './Maintenance';
 import { partOf, type Part } from './parts';
 import { photoUrl, type ClientMe } from './model';
+import { NewsBell, NewsCard, NewsPage } from './News';
+import type { News } from './newsDesk';
 import { Pay } from './Pay';
 import { ForcedPassword } from './ForcedPassword';
 import { LinkLogin } from './LinkLogin';
@@ -31,6 +33,7 @@ import { RoulettePage } from './Roulette';
 import { SecurityPage } from './Security';
 import { SubscriptionPage } from './Subscription';
 import { TopUpPage } from './TopUp';
+import { useNews, type DropNews } from './useNews';
 import './cabinet.css';
 import './amber.css';
 
@@ -51,6 +54,9 @@ export type CabinetCtx = {
   switchLang: (next: Lang) => void;
   unread: number;
   setUnread: (tickets: number) => void;
+  news: News | null;
+  setNews: (news: News | null) => void;
+  dropNews: DropNews;
 };
 
 const Ctx = createContext<CabinetCtx | null>(null);
@@ -76,7 +82,9 @@ export function CabinetApp() {
   const { pathname } = useLocation();
   const [state, setState] = useState<State>({ kind: 'loading' });
   const maintenance = maintenanceOf(loadedSite);
-  const [unread, setUnread] = useSupportUnread(state.kind === 'in' && !state.me.must_link_login && !maintenance && supportTickets(site), pathname);
+  const inside = state.kind === 'in' && !state.me.must_link_login && !maintenance;
+  const [unread, setUnread] = useSupportUnread(inside && supportTickets(site), pathname);
+  const [news, setNews, dropNews] = useNews(inside);
   const [personal, setPersonal] = useState<Theme | null>(storedTheme);
   const [picked, setPicked] = useState<Lang | null>(null);
   const langs = siteLangs(loadedSite);
@@ -97,6 +105,7 @@ export function CabinetApp() {
     try {
       const me = await api<ClientMe>('/api/client/me');
       setUnread(me.support_unread ?? 0);
+      setNews(me.news ?? null);
       setState(me.client.status === 'blocked' ? { kind: 'blocked' } : { kind: 'in', me });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -107,7 +116,7 @@ export function CabinetApp() {
         setState({ kind: 'error', message: err instanceof ApiError ? err.message : t('Сервер не ответил') });
       }
     }
-  }, [setUnread]);
+  }, [setUnread, setNews]);
 
   useEffect(() => {
     void load();
@@ -153,9 +162,9 @@ export function CabinetApp() {
   const ctx = useMemo<CabinetCtx | null>(
     () =>
       state.kind === 'in'
-        ? { me: state.me, site, reload: load, logout, theme, flipTheme: fixed ? () => undefined : flipTheme, phone, lang, nextLang, switchLang, unread, setUnread }
+        ? { me: state.me, site, reload: load, logout, theme, flipTheme: fixed ? () => undefined : flipTheme, phone, lang, nextLang, switchLang, unread, setUnread, news, setNews, dropNews }
         : null,
-    [state, site, load, logout, theme, flipTheme, fixed, phone, lang, nextLang, switchLang, unread, setUnread],
+    [state, site, load, logout, theme, flipTheme, fixed, phone, lang, nextLang, switchLang, unread, setUnread, news, setNews, dropNews],
   );
 
   if (state.kind === 'loading' || !ready || !styled) {
@@ -229,10 +238,12 @@ export function CabinetShell({ ctx }: { ctx: CabinetCtx }) {
             <Route path="roulette" element={<RoulettePage />} />
             <Route path="help" element={<HelpPage />} />
             <Route path="help/:id" element={<HelpPage />} />
+            <Route path="news" element={ctx.news ? <NewsPage /> : <Navigate to="/cabinet" replace />} />
             <Route path="*" element={<SubscriptionPage />} />
           </Routes>
         </main>
         <Footer />
+        <NewsCard />
       </div>
     </Ctx.Provider>
   );
@@ -354,16 +365,27 @@ function currentTab(path: string): string {
   if (path.startsWith('/cabinet/help')) {
     return 'help';
   }
+  if (path.startsWith('/cabinet/news')) {
+    return 'news';
+  }
   return 'sub';
 }
 
-function ThemeButton({ className, named }: { className: string; named?: boolean }) {
+function ThemeButton({ className, named, item }: { className: string; named?: boolean; item?: 'icon' | 'text' }) {
   const { theme, flipTheme, site } = useCabinet();
   const choice = site.appearance.client_theme;
   if (choice === 'dark' || choice === 'light') {
     return null;
   }
   const label = theme === 'dark' ? t('Светлая тема') : t('Тёмная тема');
+  if (item) {
+    return (
+      <button type="button" className={className} onClick={flipTheme}>
+        {item === 'icon' ? <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={20} /> : null}
+        {label}
+      </button>
+    );
+  }
   return (
     <button type="button" className={className} aria-label={label} title={label} onClick={flipTheme}>
       <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={named ? 22 : 20} />
@@ -475,6 +497,7 @@ function Header() {
               <span>{money(me.balance)}</span>
             </Link>
           ) : null}
+          <NewsBell className="cb-icon hov" size={20} />
           <ThemeButton className="cb-icon hov" />
           <div className="cb-prof" ref={ref}>
             <button type="button" className="cb-ava" aria-label={t('Профиль')} aria-expanded={open} onClick={() => setOpen((v) => !v)} style={{ background: avatarColor(me.client.id) }}>
@@ -537,6 +560,7 @@ function SideHeader() {
             </span>
           </Link>
         ) : null}
+        <NewsBell className="cb-icon hov" size={22} named />
         <ThemeButton className="cb-icon hov" named />
         <div className="cb-prof" ref={ref}>
           <button type="button" className="cb-prof-btn hov" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
@@ -553,7 +577,7 @@ function SideHeader() {
 }
 
 function PhoneHeader({ icons }: { icons: boolean }) {
-  const { me, site, logout, nextLang, switchLang } = useCabinet();
+  const { me, site, news, logout, nextLang, switchLang } = useCabinet();
   const location = useLocation();
   const [open, setOpen] = useState(false);
   useEffect(() => {
@@ -575,7 +599,7 @@ function PhoneHeader({ icons }: { icons: boolean }) {
           <span>{money(me.balance)}</span>
         </Link>
       ) : null}
-      <ThemeButton className="cb-circ" />
+      {news ? <NewsBell className="cb-circ" size={20} /> : <ThemeButton className="cb-circ" />}
       <button type="button" className="cb-circ cb-menu-btn" aria-label={answered > 0 ? t('Меню, есть ответ поддержки') : t('Меню')} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <Icon name={open ? 'close' : 'menu'} size={20} />
         {answered > 0 && !open ? <span className="cb-tabdot on-btn" aria-hidden="true" /> : null}
@@ -608,6 +632,7 @@ function PhoneHeader({ icons }: { icons: boolean }) {
               {t('На сайт')}
             </a>
           ) : null}
+          {news ? <ThemeButton className="cb-menu-item" item={icons ? 'icon' : 'text'} /> : null}
           {nextLang ? (
             <button type="button" className="cb-menu-item" lang={nextLang} onClick={() => switchLang(nextLang)}>
               {icons ? <Icon name="globe" size={20} /> : null}

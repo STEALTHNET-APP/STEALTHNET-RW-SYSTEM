@@ -87,7 +87,8 @@ pub fn admin(ctx: ModuleContext) -> Router {
         .route("/sales", get(sales_once))
         .route("/sales/auto", get(sales_auto))
         .route("/sales/buyers", get(sales_buyers))
-        .with_state(ctx)
+        .with_state(ctx.clone())
+        .merge(super::site::admin(ctx))
 }
 
 fn money_conditions(admin: &Admin, audience: Option<&ClientConditions>) -> Result<(), WebError> {
@@ -546,6 +547,7 @@ async fn test(
         image_id: body.image_id,
         buttons: body.buttons,
         audience: Audience::All,
+        site: None,
     };
     Ok(Json(
         super::send_test(&ctx, &draft, target, Some(admin.0.admin_id)).await?,

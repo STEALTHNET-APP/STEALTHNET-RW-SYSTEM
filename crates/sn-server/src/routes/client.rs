@@ -559,6 +559,22 @@ async fn me(
         }
         _ => (false, false),
     };
+    let news = if client.0.full_access
+        && client.0.channel == sn_domain::access::ClientChannel::Cabinet
+        && state
+            .services
+            .modules()
+            .is_enabled(sn_domain::module::ModuleId::Broadcast)
+    {
+        sn_modules::catalog::broadcast::site::news(
+            &state.services.module_context(),
+            client.0.client_id,
+        )
+        .await
+        .map_err(ServiceError::from)?
+    } else {
+        None
+    };
     let maintenance = state.services.maintenance();
     let maintenance_pass = match client.0.session_id {
         Some(session)
@@ -609,6 +625,7 @@ async fn me(
         "must_link_login": must_link_login,
         "photo": photo,
         "support_unread": support_unread,
+        "news": news,
         "maintenance_pass": maintenance_pass,
     })))
 }

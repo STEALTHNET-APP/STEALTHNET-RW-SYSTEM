@@ -78,6 +78,9 @@ function Attached({ image, busy, onReplace, onRemove }: { image: Image; busy: st
 }
 
 function ChannelNote({ channel, video }: { channel: Channel; video: boolean }) {
+  if (channel === 'site') {
+    return video ? <span className="err">Видео на сайте не показывается: уберите его или загрузите картинку.</span> : null;
+  }
   if (video && !hasBot(channel)) {
     return <span className="err">Видео уходит только в Telegram: для письма уберите видео или загрузите картинку.</span>;
   }
@@ -126,6 +129,7 @@ export function MediaBlock({ options, channel, image, busy, setBusy, onChange, o
   const [over, setOver] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const bot = hasBot(channel);
+  const site = channel === 'site';
   const limits = options.limits;
   const viaBot = reachable(options.bots)[0] ?? null;
   const change = (next: Image | null) => {
@@ -232,12 +236,16 @@ export function MediaBlock({ options, channel, image, busy, setBusy, onChange, o
     >
       <div className="sec-head">
         <h2 id="bc-image-h" className="section-title">
-          Картинка или видео
+          {site ? 'Картинка' : 'Картинка или видео'}
         </h2>
-        <span className="muted">
-          Необязательно. Картинка JPEG или PNG до {wholeMb(limits.image_bytes)}, видео MP4 до {wholeMb(limits.video_bytes)}
-          {viaBot ? ', через Telegram — до 2\u00a0ГБ' : ''}. Текст к ним — подпись, до {count(limits.caption)} знаков.
-        </span>
+        {site ? (
+          <span className="muted">Необязательно. JPEG или PNG до {wholeMb(limits.image_bytes)}. Высокую картинку карточка в углу обрезает сверху и снизу, лучше всего подходит 1280 × 640.</span>
+        ) : (
+          <span className="muted">
+            Необязательно. Картинка JPEG или PNG до {wholeMb(limits.image_bytes)}, видео MP4 до {wholeMb(limits.video_bytes)}
+            {viaBot ? ', через Telegram — до 2\u00a0ГБ' : ''}. Текст к ним — подпись, до {count(limits.caption)} знаков.
+          </span>
+        )}
       </div>
       <div className="row">
         <div className="rc">

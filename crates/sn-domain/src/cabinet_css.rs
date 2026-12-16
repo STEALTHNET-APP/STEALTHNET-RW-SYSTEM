@@ -21,6 +21,7 @@ pub enum CssPlace {
     Gifts,
     Roulette,
     Help,
+    News,
     Security,
     Footer,
 }
@@ -44,6 +45,7 @@ impl Place for CssPlace {
         CssPlace::Gifts,
         CssPlace::Roulette,
         CssPlace::Help,
+        CssPlace::News,
         CssPlace::Security,
         CssPlace::Footer,
     ];
@@ -62,6 +64,7 @@ impl Place for CssPlace {
             CssPlace::Gifts => "gifts",
             CssPlace::Roulette => "roulette",
             CssPlace::Help => "help",
+            CssPlace::News => "news",
             CssPlace::Security => "security",
             CssPlace::Footer => "footer",
         }
@@ -85,6 +88,7 @@ impl Place for CssPlace {
             CssPlace::Gifts => "Подарки",
             CssPlace::Roulette => "Рулетка",
             CssPlace::Help => "Помощь",
+            CssPlace::News => "Уведомления",
             CssPlace::Security => "Безопасность",
             CssPlace::Footer => "Ссылки внизу",
         };

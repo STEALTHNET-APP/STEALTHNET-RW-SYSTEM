@@ -767,7 +767,7 @@
     align-self: stretch;
   }
 
-  .bc-channel button:last-child {
+  .bc-channel button:nth-child(n + 3) {
     grid-column: 1 / -1;
   }
 }
@@ -970,12 +970,13 @@
 }
 
 .bc-phone .bc-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   margin-top: -8px;
   align-self: stretch;
 }
 
 .bc-phone .bc-tabs a {
-  flex: 1 1 0;
   justify-content: center;
 }
 

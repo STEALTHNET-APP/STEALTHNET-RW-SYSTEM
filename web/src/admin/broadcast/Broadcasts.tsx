@@ -10,6 +10,7 @@ import { Composer } from './Composer';
 import { BotWarning, List } from './List';
 import { BASE, ROOT, TEMPLATES_ROOT, failText, type Broadcast, type Options } from './model';
 import { Report } from './Report';
+import { SiteSettings } from './Site';
 import { Templates } from './Templates';
 import '../form.css';
 import './broadcast.css';
@@ -22,6 +23,7 @@ export function Broadcasts() {
       <Route path="templates/:id" element={<Detail key="template" template />} />
       <Route path="auto" element={<AutoList />} />
       <Route path="auto/:id" element={<RuleDetail />} />
+      <Route path="site" element={<SiteSettings />} />
       <Route path=":id" element={<Detail key="broadcast" />} />
     </Routes>
   );

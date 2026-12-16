@@ -4,6 +4,8 @@ import { api } from '../../lib/api';
 import { useSession } from '../session';
 import { ChannelPreview } from './Preview';
 import { OnceSalesSection } from './SalesView';
+import { SiteReport } from './Site';
+import { siteFact } from './siteShow';
 import { SavedTemplate, TemplateAsk } from './Template';
 import { suggestName } from './templateName';
 import {
@@ -11,6 +13,7 @@ import {
   CHANNELS,
   ROOT,
   at,
+  clients,
   count,
   done,
   eta,
@@ -107,6 +110,7 @@ export function Report({ broadcast, options, onChange, onCopy }: Props) {
   const p = b.progress;
   const mailFailed = b.channels.find((lane) => lane.channel === 'email')?.progress.failed ?? 0;
   const showProgress = p.total > 0 && b.status !== 'scheduled';
+  const site = b.site?.shown ? { card: b.site.card } : null;
 
   return (
     <div className="bc-grid">
@@ -184,7 +188,16 @@ export function Report({ broadcast, options, onChange, onCopy }: Props) {
           {b.status === 'scheduled' ? (
             <p className="bc-note">
               Получатели соберутся в момент отправки
-              {reach ? (reachText(reach, b.channel) ? `, сейчас она ушла бы ${reachText(reach, b.channel)}` : ', сейчас отправлять некому') : ''}.
+              {b.channel === 'site'
+                ? reach?.site
+                  ? `, сейчас её показали бы ${clients(reach.site)}`
+                  : ''
+                : reach
+                  ? reachText(reach, b.channel)
+                    ? `, сейчас она ушла бы ${reachText(reach, b.channel)}`
+                    : ', сейчас отправлять некому'
+                  : ''}
+              .
             </p>
           ) : null}
           {error ? (
@@ -196,7 +209,8 @@ export function Report({ broadcast, options, onChange, onCopy }: Props) {
             <div className="bc-ask" role="group" aria-label="Подтверждение">
               {b.status === 'sending' ? (
                 <p>
-                  Остановить рассылку? <span className="muted">Тем, кому сообщение ещё не ушло, оно не придёт. У остальных останется.</span>
+                  Остановить рассылку?{' '}
+                  <span className="muted">Тем, кому сообщение ещё не ушло, оно не придёт. У остальных останется.{site ? ' С сайта оно пропадёт.' : ''}</span>
                 </p>
               ) : (
                 <p>
@@ -242,6 +256,8 @@ export function Report({ broadcast, options, onChange, onCopy }: Props) {
             </div>
           )}
         </section>
+
+        {b.status === 'sending' || b.status === 'done' ? <SiteReport broadcast={b} options={options} onChange={onChange} /> : null}
 
         {b.status !== 'scheduled' && p.sent > 0 ? <OnceSalesSection id={b.id} refreshKey={b.status} /> : null}
 
@@ -310,6 +326,12 @@ export function Report({ broadcast, options, onChange, onCopy }: Props) {
               <dt>Кому</dt>
               <dd>{b.audience_label}</dd>
             </div>
+            {b.site && b.status === 'scheduled' ? (
+              <div>
+                <dt>На сайте</dt>
+                <dd>{siteFact(b.site)}</dd>
+              </div>
+            ) : null}
             <div>
               <dt>Создана</dt>
               <dd>{at(b.created_at)}</dd>
@@ -336,6 +358,7 @@ export function Report({ broadcast, options, onChange, onCopy }: Props) {
             image={b.image}
             buttons={b.buttons}
             brand={me.brand_name}
+            site={site}
           />
         </div>
       </div>
@@ -347,6 +370,7 @@ export function Report({ broadcast, options, onChange, onCopy }: Props) {
           image={b.image}
           buttons={b.buttons}
           brand={me.brand_name}
+          site={site}
         />
       </aside>
     </div>

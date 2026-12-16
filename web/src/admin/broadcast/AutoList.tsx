@@ -19,8 +19,11 @@ function snippet(item: RuleItem): string {
   return item.promo ? subjectSample(item.preview, item.promo, 'ru') : item.preview;
 }
 
-function meta(item: RuleItem): string {
+function meta(item: RuleItem, options: Options | null): string {
   const parts = [item.timing, channelLabel(item.channel)];
+  if (options?.site.enabled && item.site.card) {
+    parts.push('карточка на сайте');
+  }
   if (item.with_autorenew) {
     parts.push('и с автопродлением');
   }
@@ -278,7 +281,7 @@ function AutoDesktop(data: Data) {
               <Link to={`${AUTO_ROOT}/${item.id}`} className="bc-row hov">
                 <span className="bc-main">
                   <span className="bc-line">{item.title}</span>
-                  <span className="bc-meta">{meta(item)}</span>
+                  <span className="bc-meta">{meta(item, options)}</span>
                   {item.preview ? <span className="bc-meta bc-snippet">{snippet(item)}</span> : null}
                 </span>
                 <span className="bc-state">
@@ -343,7 +346,7 @@ function AutoPhone(data: Data) {
                 <div key={item.id} className="hp-todo bc-prule">
                   <Link to={`${AUTO_ROOT}/${item.id}`} className="hp-text bc-prow">
                     <span className="hp-title">{item.title}</span>
-                    <span className="hp-note muted">{meta(item)}</span>
+                    <span className="hp-note muted">{meta(item, options)}</span>
                     <span className={`hp-note ${line.tone === 'muted' ? 'muted' : ''}`}>{line.text}</span>
                     {sold ? <span className="hp-note bc-full">{sold}</span> : null}
                     {item.notice ? <span className="hp-note warn">{item.notice}</span> : null}

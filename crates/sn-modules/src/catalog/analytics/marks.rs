@@ -291,10 +291,11 @@ impl Frame {
 }
 
 async fn broadcasts(db: &mut impl Db, f: &Frame) -> StoreResult<Vec<Mark>> {
-    type Row = (DateTime<Utc>, Value, i32);
+    type Row = (DateTime<Utc>, Value, i32, i32);
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT started_at, audience, total FROM broadcasts \
-         WHERE rule_id IS NULL AND started_at >= $1 AND started_at < $2 AND total > 0 ORDER BY started_at",
+        "SELECT started_at, audience, total, site_total FROM broadcasts \
+         WHERE rule_id IS NULL AND started_at >= $1 AND started_at < $2 AND (total > 0 OR site_total > 0) \
+         ORDER BY started_at",
     )
     .bind(f.start)
     .bind(f.end)
@@ -317,24 +318,30 @@ async fn broadcasts(db: &mut impl Db, f: &Frame) -> StoreResult<Vec<Mark>> {
                 .collect(),
             currency,
         };
-        for (at, audience, total) in rows {
+        for (at, audience, total, site) in rows {
             let who = serde_json::from_value::<Audience>(audience)
                 .map(|a| {
                     let tariff = a.tariff().and_then(|id| names.tariffs.get(&id.0));
                     a.describe(tariff.map(String::as_str), Some(&full))
                 })
                 .unwrap_or_else(|_| "Клиенты".into());
-            let n = u64::try_from(total).unwrap_or(0);
-            out.push(mark(
-                local_day(at, f.offset),
-                MarkKind::Broadcast,
+            let who = lower_first(&cut(&who, AUDIENCE_MAX));
+            let text = if total > 0 {
+                let n = u64::try_from(total).unwrap_or(0);
                 format!(
-                    "Рассылка на {}\u{a0}{}: {}",
+                    "Рассылка на {}\u{a0}{}: {who}",
                     group_digits(n),
                     plural_ru(n, "получателя", "получателей", "получателей"),
-                    lower_first(&cut(&who, AUDIENCE_MAX)),
-                ),
-            ));
+                )
+            } else {
+                let n = u64::try_from(site).unwrap_or(0);
+                format!(
+                    "Рассылка на сайте, {}\u{a0}{}: {who}",
+                    group_digits(n),
+                    plural_ru(n, "клиент", "клиента", "клиентов"),
+                )
+            };
+            out.push(mark(local_day(at, f.offset), MarkKind::Broadcast, text));
         }
     }
     let events: Vec<RuleEvent> = sqlx::query_as(

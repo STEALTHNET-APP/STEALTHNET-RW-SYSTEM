@@ -586,6 +586,17 @@ fn covered(client: &str, percent: &str, days: &str, once: &str, now: &str) -> St
     )
 }
 
+pub fn spent(broadcast: &str, client: &str, now: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM auto_broadcast_codes sk WHERE sk.broadcast_id = {broadcast} \
+         AND sk.client_id = {client} AND NOT CASE WHEN sk.personal \
+             THEN EXISTS (SELECT 1 FROM client_discounts sd WHERE sd.id = sk.discount_id AND {live}) \
+             ELSE {unspent} END)",
+        live = discount_live("sd", now),
+        unspent = unspent("sk.promo_id", now)
+    )
+}
+
 pub fn vacant(client: &str, promo: &RulePromo) -> String {
     let mut sql = format!(
         " AND NOT EXISTS (SELECT 1 FROM auto_broadcast_codes w WHERE w.client_id = {client} \

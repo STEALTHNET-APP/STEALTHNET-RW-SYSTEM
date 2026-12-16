@@ -13,7 +13,7 @@ const EVERY_MINUTES: i64 = (AUTO_EVERY_SECS / 60) as i64;
 
 pub const fn portion(channel: Channel) -> i64 {
     match channel {
-        Channel::Bot => BOT_PORTION,
+        Channel::Bot | Channel::Site => BOT_PORTION,
         Channel::Email | Channel::Both => MAIL_PORTION,
     }
 }

@@ -274,6 +274,7 @@ async fn рассылка_с_таким_роликом_уходит_по_код�
         image_id: Some(image.id),
         buttons: Vec::new(),
         audience: Audience::All,
+        site: None,
     };
     broadcast::send_test(
         &module,

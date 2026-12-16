@@ -22,6 +22,8 @@ import {
 } from './Message';
 import { ChannelPreview } from './Preview';
 import { RuleSalesSection } from './SalesView';
+import { RuleSiteFields } from './Site';
+import { ruleSiteBody, ruleSiteFrom, ruleSiteOk, type RuleSiteDraft } from './siteShow';
 import { CatchUpChoice, CatchUpState } from './CatchUp';
 import { pace } from './pace';
 import {
@@ -207,12 +209,13 @@ function reachLine(reach: AutoReach, channel: Channel): string | null {
   return parts.length ? parts.join(' и ') : null;
 }
 
-type WorkProps = { rule: Rule; stopping: boolean; onStop: () => void };
+type WorkProps = { rule: Rule; siteOn: boolean; stopping: boolean; onStop: () => void };
 
-function Work({ rule, stopping, onStop }: WorkProps) {
+function Work({ rule, siteOn, stopping, onStop }: WorkProps) {
   const stats = rule.stats;
   const p = stats.progress;
   const codes = rule.promo_count;
+  const marks = rule.site_marks;
   return (
     <section className="sec" aria-labelledby="ar-work-h">
       <div className="sec-head bc-head">
@@ -271,11 +274,30 @@ function Work({ rule, stopping, onStop }: WorkProps) {
                   </dd>
                 </div>
               ) : null}
+              {siteOn && (rule.site.shown || marks.seen > 0) ? (
+                <div>
+                  <dt>Увидели на сайте</dt>
+                  <dd className="num">{count(marks.seen)}</dd>
+                </div>
+              ) : null}
+              {siteOn && (rule.site.card || marks.closed > 0) ? (
+                <div>
+                  <dt>Закрыли карточку</dt>
+                  <dd className="num">{count(marks.closed)}</dd>
+                </div>
+              ) : null}
+              {siteOn && marks.clicked > 0 ? (
+                <div>
+                  <dt>Нажали на сайте</dt>
+                  <dd className="num">{count(marks.clicked)}</dd>
+                </div>
+              ) : null}
             </dl>
           </div>
           <p className="cap bc-note">
             {stats.last_sent_at ? `Последнее сообщение — ${at(stats.last_sent_at)}. ` : ''}
-            Без связи — нет Telegram или бот остановлен, нет почты или адрес отписался. Такой случай засчитывается и позже не повторяется.
+            Без связи — нет Telegram или бот остановлен, нет почты или адрес отписался. Такой случай засчитывается и позже не повторяется
+            {siteOn && rule.site.shown && !rule.promo ? ', сообщение клиент видит только на сайте' : ''}.
           </p>
         </>
       )}
@@ -387,7 +409,10 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
   const [promoSum, setPromoSum] = useState(() => firstSum(rule?.promo?.amount, auto.promo.currency));
   const [promoDays, setPromoDays] = useState(String(rule?.promo?.days || auto.promo.start.days));
   const [promoRepeat, setPromoRepeat] = useState(String(rule?.promo?.repeat_days ?? auto.promo.start.repeat_days));
+  const [site, setSite] = useState<RuleSiteDraft>(() => ruleSiteFrom(rule?.site));
   const [who, setWho] = useState<Conditions>(() => (rule?.audience ? fromAudience({ kind: 'filter', ...rule.audience }) : { ...EMPTY }));
+  const siteOn = options.site.enabled;
+  const cardMax = options.limits.card_days;
   const exclude = ruleExclude(auto.triggers.find((t) => t.key === trigger));
 
   const { channel, text, image, buttons } = message;
@@ -498,6 +523,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
       en: englishBody(english),
       audience: conditionsJson(who),
       promo: JSON.parse(promoKey) as RulePromo | null,
+      site: siteOn ? ruleSiteBody(site, cardMax) : undefined,
     }),
     [
       trigger,
@@ -517,6 +543,9 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
       english,
       who,
       promoKey,
+      siteOn,
+      site,
+      cardMax,
     ],
   );
   const bodyKey = JSON.stringify(body);
@@ -623,7 +652,8 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
   };
 
   const contentOk = checkRu.contentOk && (checkEn?.messageOk ?? true);
-  const canSave = contentOk && whenOk && promoOk && busy === null;
+  const siteOk = !siteOn || ruleSiteOk(site, cardMax);
+  const canSave = contentOk && whenOk && promoOk && siteOk && busy === null;
   const promoOff = offer === 'promo' && !auto.promo.enabled;
   const canEnable = canSave && !checkRu.mailOff && !promoOff;
   const waiting = reach ? (hasBot(channel) ? reach.recipients : 0) + (hasEmail(channel) ? reach.emails : 0) : 0;
@@ -631,9 +661,11 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
     ? (whenProblem ?? 'Проверьте, когда отправить')
     : !promoOk
       ? 'Проверьте скидку: в ней есть ошибки'
-      : !checkRu.contentOk
-        ? 'Проверьте сообщение: в нём есть ошибки'
-        : 'Проверьте текст на английском: в нём есть ошибки';
+      : !siteOk
+        ? 'Проверьте, сколько дней всплывает карточка на сайте'
+        : !checkRu.contentOk
+          ? 'Проверьте сообщение: в нём есть ошибки'
+          : 'Проверьте текст на английском: в нём есть ошибки';
 
   const apply = (saved: Rule) => {
     setId(saved.id);
@@ -641,6 +673,8 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
     setMessage((current) => ({ ...current, subject: saved.subject ?? '', text: saved.text, buttons: saved.buttons.map(toDraft) }));
     const savedEnglish = englishOf(saved.en);
     setEnglish(savedEnglish);
+    const savedSite = ruleSiteFrom(saved.site);
+    setSite(savedSite);
     setSavedKey(
       JSON.stringify({
         trigger: saved.trigger,
@@ -656,6 +690,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
         en: englishBody(savedEnglish),
         audience: saved.audience && Object.keys(saved.audience).length ? saved.audience : null,
         promo: promoBody(saved.promo),
+        site: siteOn ? ruleSiteBody(savedSite, cardMax) : undefined,
       }),
     );
     onSaved(saved);
@@ -836,6 +871,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
       buttons={shown.buttons.map(toSpec)}
       brand={me.brand_name}
       sample={sample}
+      site={siteOn && site.shown ? { card: site.card } : null}
     />
   );
   const spec = TRIGGER_WHEN[trigger];
@@ -882,7 +918,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
   return (
     <div className="bc-grid">
       <div className="bc-col">
-        {rule ? <Work rule={rule} stopping={busy === 'stop'} onStop={() => void stopPast()} /> : null}
+        {rule ? <Work rule={rule} siteOn={siteOn} stopping={busy === 'stop'} onStop={() => void stopPast()} /> : null}
         {rule && rule.stats.progress.sent > 0 ? <RuleSalesSection id={rule.id} /> : null}
         <section className="sec" aria-labelledby="ar-when-h">
           <div className="sec-head">
@@ -1042,7 +1078,11 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
                     Под условие сейчас попадают: <strong className="num">{count(reach.cases)}</strong>
                   </span>
                   <span className="muted">
-                    {enabled ? `им уйдёт при ближайшей проверке` : `после включения им уйдёт ${recipients ?? 'никому: с ними нет связи'}`}
+                    {!recipients && siteOn && site.shown && !withPromo
+                      ? 'связи с ними нет, сообщение появится только на сайте'
+                      : enabled
+                        ? 'им уйдёт при ближайшей проверке'
+                        : `после включения им уйдёт ${recipients ?? 'никому: с ними нет связи'}`}
                   </span>
                 </span>
                 {hasBot(channel) && reach.stopped > 0 ? <span className="muted">У {count(reach.stopped)} бот остановлен — в бот им не отправим</span> : null}
@@ -1312,6 +1352,18 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
             automatic
           />
         )}
+
+        {siteOn ? (
+          <RuleSiteFields
+            options={options}
+            value={site}
+            discount={withPromo}
+            onChange={(patch) => {
+              setSite((current) => ({ ...current, ...patch }));
+              setNote(null);
+            }}
+          />
+        ) : null}
 
         <TestFields
           options={options}

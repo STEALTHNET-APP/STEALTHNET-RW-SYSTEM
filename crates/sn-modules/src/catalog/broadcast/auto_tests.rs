@@ -88,6 +88,7 @@ fn rule_draft(trigger: Trigger, days: u16, channel: Channel) -> RuleDraft {
         enabled: true,
         audience: None,
         promo: None,
+        site: None,
     }
 }
 

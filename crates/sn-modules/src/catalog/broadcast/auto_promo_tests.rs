@@ -226,6 +226,7 @@ pub(super) fn rule_draft(trigger: Trigger, days: u16, channel: Channel) -> RuleD
         enabled: true,
         audience: None,
         promo: Some(RulePromo::default()),
+        site: None,
     }
 }
 

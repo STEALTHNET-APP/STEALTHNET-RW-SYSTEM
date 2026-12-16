@@ -444,6 +444,7 @@ pub(super) fn draft(text: &str, audience: Audience) -> Draft {
         image_id: None,
         buttons: Vec::new(),
         audience,
+        site: None,
     }
 }
 

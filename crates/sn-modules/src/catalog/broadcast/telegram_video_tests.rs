@@ -423,6 +423,7 @@ async fn авторассылка_без_ролика_у_бота_предупр
         enabled: true,
         audience: None,
         promo: None,
+        site: None,
     };
     let saved = create_rule(&ctx, &rule, None).await.unwrap();
     let listed = async || {

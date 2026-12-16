@@ -1,6 +1,7 @@
 use super::auto_catch_up::{self, CatchUp, Earlier};
 use super::auto_promo::{self, PromoCount, PromoOptions, RulePromo, Words};
 use super::auto_store::{self, Bounds, NewCase, Parsed, Probe, RuleRow, Tally};
+use super::site::{self, RuleMarks, RuleShow};
 use super::store::{self, ImageMeta, Problem, Progress};
 use super::{
     BroadcastError, ButtonSpec, Channel, DAYS_MAX, Lane, MediaKind, check_media_channel,
@@ -371,6 +372,8 @@ pub struct RuleDraft {
     pub audience: Option<ClientConditions>,
     #[serde(default)]
     pub promo: Option<RulePromo>,
+    #[serde(default)]
+    pub site: Option<RuleShow>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -387,6 +390,7 @@ pub struct RuleContent {
     pub en: Option<Localized>,
     pub audience: Option<ClientConditions>,
     pub promo: Option<RulePromo>,
+    pub site: Option<RuleShow>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -434,6 +438,8 @@ pub struct Rule {
     pub checked_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    pub site: RuleShow,
+    pub site_marks: RuleMarks,
     pub stats: RuleStats,
     pub promo_count: PromoCount,
     pub catch_up: Option<CatchUp>,
@@ -457,6 +463,7 @@ pub struct RuleItem {
     pub english: bool,
     pub audience_label: Option<String>,
     pub promo: Option<RulePromo>,
+    pub site: RuleShow,
     pub preset: Option<String>,
     pub bulk: bool,
     pub enabled: bool,
@@ -627,6 +634,11 @@ pub fn check_audience(
 }
 
 async fn cleaned(db: &mut impl Db, draft: &RuleDraft) -> Result<RuleContent, BroadcastError> {
+    if draft.channel == Channel::Site {
+        return Err(invalid(
+            "Правило пишет в бот или на почту, показ на сайте включается отдельно",
+        ));
+    }
     let (delay, percent) = check_when(draft.trigger, draft.amount, draft.unit, draft.percent)?;
     let media = media_of(db, draft.image_id).await?;
     check_media_channel(media, draft.channel)?;
@@ -643,6 +655,7 @@ async fn cleaned(db: &mut impl Db, draft: &RuleDraft) -> Result<RuleContent, Bro
         en: clean_en(draft.en.as_ref(), draft.channel, media)?,
         audience: check_audience(draft.trigger, draft.audience.as_ref())?,
         promo: draft.promo.map(RulePromo::checked).transpose()?,
+        site: draft.site.map(RuleShow::checked).transpose()?,
     };
     check_promo(&content, media)?;
     if let Some(promo) = &content.promo {
@@ -773,6 +786,7 @@ async fn view(db: &mut impl Db, id: i64) -> Result<Rule, BroadcastError> {
         .await?
         .remove(&id)
         .unwrap_or_default();
+    let site_marks = site::rule_marks(db, id).await?;
     let catch_up = auto_catch_up::views(db, &HashMap::from([(id, parsed.channel)]))
         .await?
         .remove(&id);
@@ -801,6 +815,8 @@ async fn view(db: &mut impl Db, id: i64) -> Result<Rule, BroadcastError> {
         checked_at: row.checked_at,
         created_at: row.created_at,
         updated_at: row.updated_at,
+        site: parsed.site,
+        site_marks,
         stats,
         promo_count,
         catch_up,
@@ -838,6 +854,7 @@ fn item(
                 .as_deref()
                 .is_some_and(|key| !super::presets::by_hand(key)),
         promo: parsed.promo,
+        site: parsed.site,
         preset: row.preset.clone(),
         enabled: row.enabled,
         notice: row.notice.clone().or(video_notice),
@@ -912,6 +929,8 @@ fn details(content: &RuleContent, enabled: bool) -> serde_json::Value {
         "personal_once": own.and_then(|promo| promo.personal).map(|personal| personal.once),
         "personal_days": own.map(|promo| promo.days).filter(|days| *days > 0),
         "personal_repeat_days": own.map(|promo| promo.repeat_days),
+        "on_site": content.site.map(|site| site.shown),
+        "site_card": content.site.map(|site| site.card),
         "enabled": enabled,
     })
 }
@@ -1343,6 +1362,7 @@ async fn check_rule(
         parsed.channel,
         parsed.promo,
     );
+    let on_site = parsed.site.shown && promo.is_none() && site::on(&mut tx).await?;
     let mut probe = rule_probe(&mut tx, &row, parsed, english).await?;
     let (bounds, limit) = match pass {
         Pass::Fresh => (
@@ -1383,7 +1403,7 @@ async fn check_rule(
         .collect();
     let mut batches: HashMap<Locale, i64> = HashMap::new();
     for (chat, email, locale) in &targets {
-        if (chat.is_some() || email.is_some()) && !batches.contains_key(locale) {
+        if (on_site || chat.is_some() || email.is_some()) && !batches.contains_key(locale) {
             let batch =
                 auto_store::batch(&mut tx, id, now.date_naive(), row.version, *locale).await?;
             batches.insert(*locale, batch);
@@ -1423,6 +1443,7 @@ async fn check_rule(
     };
     let mut chats: HashMap<i64, Vec<(ClientId, i64)>> = HashMap::new();
     let mut mails: HashMap<i64, Vec<(ClientId, String)>> = HashMap::new();
+    let mut site_only: HashMap<i64, Vec<i64>> = HashMap::new();
     let mut seen_chat: HashSet<i64> = HashSet::new();
     let mut seen_mail: HashSet<i64> = HashSet::new();
     let mut fired: Vec<(i64, i32)> = Vec::new();
@@ -1445,6 +1466,8 @@ async fn check_rule(
         };
         if chat.is_some() || email.is_some() {
             queued += 1;
+        } else if on_site {
+            site_only.entry(batch).or_default().push(f.client_id);
         }
         if let Some(chat) = chat
             && seen_chat.insert(f.client_id)
@@ -1478,6 +1501,9 @@ async fn check_rule(
                 .await?;
         if added > 0 {
             auto_store::open_batch(&mut tx, batch, now).await?;
+        }
+        if let Some(clients) = site_only.get(&batch) {
+            site::place(&mut tx, batch, clients, now).await?;
         }
     }
     if pass == Pass::Earlier {

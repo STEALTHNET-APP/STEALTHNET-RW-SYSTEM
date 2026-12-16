@@ -313,6 +313,29 @@ export function cutTg(nodes: TgNode[], at: number): TgNode[] {
   return walk(nodes);
 }
 
+export function dropTg(nodes: TgNode[], count: number): TgNode[] {
+  let left = count;
+  const walk = (list: TgNode[]): TgNode[] => {
+    const out: TgNode[] = [];
+    for (const node of list) {
+      if (typeof node === 'string') {
+        const rest = node.slice(left);
+        left -= Math.min(left, node.length);
+        if (rest) {
+          out.push(rest);
+        }
+      } else {
+        const children = walk(node.children);
+        if (children.length) {
+          out.push({ ...node, children });
+        }
+      }
+    }
+    return out;
+  };
+  return walk(nodes);
+}
+
 export function firstParagraph(nodes: TgNode[]): { nodes: TgNode[]; more: boolean } {
   const plain = plainOf(nodes);
   const lead = plain.length - plain.trimStart().length;

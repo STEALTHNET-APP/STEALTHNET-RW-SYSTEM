@@ -4,7 +4,7 @@ import { api } from '../../lib/api';
 import { Icon } from '../../lib/icons';
 import { displayName, type ClientRow } from '../clients/types';
 import { unclosedTag, visibleLength } from '../pages/telegram';
-import { BASE, CHANNELS, count, failText, hasBot, hasEmail, isVideo, type ButtonSpec, type Channel, type Image, type Options, type Section } from './model';
+import { BASE, CHANNELS, SITE_ROOT, count, failText, hasBot, hasEmail, isVideo, type ButtonSpec, type Channel, type Image, type Options, type Section } from './model';
 import { MediaBlock } from './Media';
 import { BUTTON_STYLES, emojiIdProblem, insertAt, readPasted, type ButtonStyle } from './emoji';
 import { codeFor, hasPlace, type Lang, type Offer, type RulePromo } from './promo';
@@ -134,12 +134,14 @@ export type MessageCheck = {
   messageOk: boolean;
   contentOk: boolean;
   mailOff: boolean;
+  siteOff: boolean;
 };
 
 export function checkMessage(value: MessageValue, options: Options, tried: boolean): MessageCheck {
   const limits = options.limits;
   const { channel, subject, text, image, buttons } = value;
-  const limit = image ? limits.caption : limits.text;
+  const site = channel === 'site';
+  const limit = image && !site ? limits.caption : limits.text;
   const length = visibleLength(text);
   const markup = text.trim() ? unclosedTag(text) : null;
   const textProblem = !text.trim()
@@ -149,11 +151,13 @@ export function checkMessage(value: MessageValue, options: Options, tried: boole
     : markup
       ? `Разметка: ${markup}`
       : length > limit
-        ? image
-          ? isVideo(image)
-            ? `С видео Telegram показывает до ${limit} знаков. Сократите текст или уберите видео`
-            : `С картинкой Telegram показывает до ${limit} знаков. Сократите текст или уберите картинку`
-          : `Telegram показывает до ${limit} знаков`
+        ? site
+          ? `Не больше ${limit} знаков`
+          : image
+            ? isVideo(image)
+              ? `С видео Telegram показывает до ${limit} знаков. Сократите текст или уберите видео`
+              : `С картинкой Telegram показывает до ${limit} знаков. Сократите текст или уберите картинку`
+            : `Telegram показывает до ${limit} знаков`
         : null;
   const buttonProblems = buttons.map((b) => buttonProblem(b, limits.button_text));
   const subjectLength = [...subject.trim()].length;
@@ -179,6 +183,7 @@ export function checkMessage(value: MessageValue, options: Options, tried: boole
     messageOk,
     contentOk: messageOk && subjectOk && !(isVideo(image) && !hasBot(channel)),
     mailOff: hasEmail(channel) && !options.mail.ready,
+    siteOff: site && !options.site.enabled,
   };
 }
 
@@ -219,7 +224,8 @@ export function MessageFields({
 }: FieldsProps) {
   const limits = options.limits;
   const { channel, subject, text, image, buttons } = value;
-  const { limit, length, textProblem, buttonProblems, subjectLength, subjectProblem, mailOff } = check;
+  const { limit, length, textProblem, buttonProblems, subjectLength, subjectProblem, mailOff, siteOff } = check;
+  const site = channel === 'site';
   const area = useRef<HTMLTextAreaElement>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [pasted, setPasted] = useState('');
@@ -306,12 +312,12 @@ export function MessageFields({
           <span className="rl">Куда</span>
           <div className="rc">
             <span className="segs bc-channel" role="group" aria-label="Куда отправить">
-              {CHANNELS.map((option) => (
+              {CHANNELS.filter((option) => option.key !== 'site' || site || (options.site.enabled && !automatic)).map((option) => (
                 <button
                   key={option.key}
                   type="button"
                   aria-pressed={channel === option.key}
-                  disabled={option.key !== 'bot' && !options.mail.ready && channel !== option.key}
+                  disabled={hasEmail(option.key) && !options.mail.ready && channel !== option.key}
                   onClick={() => {
                     onChange({ channel: option.key });
                     onNote(null);
@@ -321,7 +327,13 @@ export function MessageFields({
                 </button>
               ))}
             </span>
-            {!options.mail.ready ? (
+            {siteOff ? (
+              <span className="bc-channel-note warn-line">
+                Показ рассылок на сайте выключен. <Link to={SITE_ROOT}>Включить на вкладке «На сайте»</Link>
+              </span>
+            ) : site ? (
+              <span className="cap">Сообщение увидят только в личном кабинете: в бот и на почту оно не уйдёт.</span>
+            ) : !options.mail.ready ? (
               <span className={`bc-channel-note ${mailOff ? 'warn-line' : 'cap'}`}>
                 {options.mail.reason ?? 'Почта не отправляет'}.{' '}
                 {options.mail.site ? <Link to="/admin/settings/general">Адрес сервиса</Link> : <Link to="/admin/settings/mail">Настройки почты</Link>}
@@ -452,7 +464,7 @@ export function MessageFields({
             />
             <span className="bc-count">
               <span id="bc-text-cap" className={textProblem ? 'err' : 'cap'}>
-                {textProblem ?? (image ? (isVideo(image) ? 'С видео текст становится подписью к нему' : 'С картинкой текст становится подписью к ней') : '')}
+                {textProblem ?? (image && !site ? (isVideo(image) ? 'С видео текст становится подписью к нему' : 'С картинкой текст становится подписью к ней') : '')}
               </span>
               <span className={`cap num ${length > limit ? 'err' : ''}`}>
                 {count(length)} / {count(limit)}
@@ -514,9 +526,9 @@ export function MessageFields({
             Кнопки
           </h2>
           <span className="muted">
-            Встают под сообщением, каждая в своей строке. Раздел бота открывается отдельным сообщением, само сообщение остаётся в чате. В веб-режиме меню раздел, который есть
-            в мини-приложении, открывается там, как из главного меню. Цвет и значок из премиум-эмодзи
-            необязательны{hasEmail(channel) ? '; в письме кнопка будет без них' : ''}.
+            {site
+              ? 'Встают под сообщением. Раздел бота открывает такую же страницу личного кабинета, ссылка — новую вкладку.'
+              : `Встают под сообщением, каждая в своей строке. Раздел бота открывается отдельным сообщением, само сообщение остаётся в чате. В веб-режиме меню раздел, который есть в мини-приложении, открывается там, как из главного меню. Цвет и значок из премиум-эмодзи необязательны${hasEmail(channel) ? '; в письме кнопка будет без них' : ''}.`}
           </span>
         </div>
         <div className="row">
@@ -576,32 +588,34 @@ export function MessageFields({
                       <Icon name="close" size={18} />
                     </button>
                   </div>
-                  <div className="bc-blook">
-                    <span className="segs" role="group" aria-label={`Цвет кнопки ${index + 1}`}>
-                      {BUTTON_STYLES.map((style) => (
-                        <button
-                          key={style.value || 'plain'}
-                          type="button"
-                          aria-pressed={button.style === style.value}
-                          onClick={() => changeButton(index, { style: style.value })}
-                        >
-                          {style.label}
-                        </button>
-                      ))}
-                    </span>
-                    <input
-                      className="field mono bc-emoji-id"
-                      value={button.emoji_id}
-                      inputMode="numeric"
-                      placeholder="Премиум-эмодзи: код"
-                      aria-label={`Код премиум-эмодзи для значка кнопки ${index + 1}`}
-                      aria-invalid={emojiIdProblem(button.emoji_id) !== null}
-                      onChange={(e) => changeButton(index, { emoji_id: e.target.value })}
-                    />
-                  </div>
+                  {site && emojiIdProblem(button.emoji_id) === null ? null : (
+                    <div className="bc-blook">
+                      <span className="segs" role="group" aria-label={`Цвет кнопки ${index + 1}`}>
+                        {BUTTON_STYLES.map((style) => (
+                          <button
+                            key={style.value || 'plain'}
+                            type="button"
+                            aria-pressed={button.style === style.value}
+                            onClick={() => changeButton(index, { style: style.value })}
+                          >
+                            {style.label}
+                          </button>
+                        ))}
+                      </span>
+                      <input
+                        className="field mono bc-emoji-id"
+                        value={button.emoji_id}
+                        inputMode="numeric"
+                        placeholder="Премиум-эмодзи: код"
+                        aria-label={`Код премиум-эмодзи для значка кнопки ${index + 1}`}
+                        aria-invalid={emojiIdProblem(button.emoji_id) !== null}
+                        onChange={(e) => changeButton(index, { emoji_id: e.target.value })}
+                      />
+                    </div>
+                  )}
                   {problem && (tried || button.text.trim() || button.url.trim() || button.emoji_id.trim()) ? <span className="err">{problem}</span> : null}
                   {button.kind === 'section' && sectionTitle && !sectionTitle.available ? (
-                    <span className="warn-line">Модуль раздела выключен: кнопка откроет главное меню</span>
+                    <span className="warn-line">Модуль раздела выключен: кнопка откроет {site ? 'главную страницу кабинета' : 'главное меню'}</span>
                   ) : null}
                 </div>
               );
@@ -615,7 +629,7 @@ export function MessageFields({
                 Добавить кнопку
               </button>
             ) : (
-              <span className="cap">Больше {limits.buttons} кнопок Telegram покажет неудобно</span>
+              <span className="cap">{site ? `Больше ${limits.buttons} кнопок добавить нельзя` : `Больше ${limits.buttons} кнопок Telegram покажет неудобно`}</span>
             )}
           </div>
         </div>

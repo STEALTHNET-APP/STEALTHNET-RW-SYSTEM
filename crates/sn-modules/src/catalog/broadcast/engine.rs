@@ -2,7 +2,7 @@ use super::auto_promo::{self, Offer, Words};
 use super::letter::{self, Letter};
 use super::store::{self, Claimed, ImageData, Lease, Message, Outcome};
 use super::{
-    ButtonSpec, Lane, MediaKind, PREVIEW_TOKEN, Status, audit, letter_for, telegram_video,
+    ButtonSpec, Lane, MediaKind, PREVIEW_TOKEN, Status, audit, letter_for, site, telegram_video,
 };
 use crate::context::ModuleContext;
 use crate::error::ModuleError;
@@ -582,8 +582,9 @@ impl Engine {
         let now = crate::catalog::db_now(&mut tx).await?;
         for (id, audience, channel) in due {
             let total = store::launch(&mut tx, id, &audience, channel, now, None).await?;
+            let shown = site::publish(&mut tx, id, &audience, channel, now).await?;
             if total == 0 {
-                store::finish_empty(&mut tx, id).await?;
+                site::settle(&mut tx, id, channel, shown).await?;
             }
             tx.audit()
                 .record(&audit(
@@ -592,6 +593,7 @@ impl Engine {
                     Some(id),
                     serde_json::json!({
                         "total": total,
+                        "site_clients": (shown > 0).then_some(shown),
                         "scheduled": true,
                         "audience": audience,
                         "channel": channel,

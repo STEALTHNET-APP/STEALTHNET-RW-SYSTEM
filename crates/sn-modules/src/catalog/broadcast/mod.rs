@@ -23,6 +23,11 @@ mod routes;
 pub mod sales;
 #[cfg(test)]
 mod sales_tests;
+pub mod site;
+#[cfg(test)]
+mod site_rule_tests;
+#[cfg(test)]
+mod site_tests;
 mod store;
 pub mod telegram_video;
 #[cfg(test)]
@@ -146,6 +151,7 @@ pub enum Channel {
     Bot,
     Email,
     Both,
+    Site,
 }
 
 impl Channel {
@@ -154,11 +160,12 @@ impl Channel {
             Channel::Bot => "bot",
             Channel::Email => "email",
             Channel::Both => "both",
+            Channel::Site => "site",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        [Channel::Bot, Channel::Email, Channel::Both]
+        [Channel::Bot, Channel::Email, Channel::Both, Channel::Site]
             .into_iter()
             .find(|c| c.as_str() == value)
     }
@@ -168,6 +175,7 @@ impl Channel {
             Channel::Bot => "В бот",
             Channel::Email => "На почту",
             Channel::Both => "В бот и на почту",
+            Channel::Site => "Только на сайте",
         }
     }
 
@@ -176,6 +184,7 @@ impl Channel {
             Channel::Bot => vec![Lane::Bot],
             Channel::Email => vec![Lane::Email],
             Channel::Both => vec![Lane::Bot, Lane::Email],
+            Channel::Site => Vec::new(),
         }
     }
 
@@ -507,6 +516,8 @@ pub struct Draft {
     #[serde(default)]
     pub buttons: Vec<ButtonSpec>,
     pub audience: Audience,
+    #[serde(default)]
+    pub site: Option<site::Show>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -525,6 +536,7 @@ pub struct Cleaned {
     pub image_id: Option<i64>,
     pub buttons: Vec<ButtonSpec>,
     pub audience: Audience,
+    pub site: Option<site::Show>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -821,9 +833,11 @@ pub fn check_media_channel(
     channel: Channel,
 ) -> Result<(), BroadcastError> {
     if media == Some(MediaKind::Video) && !channel.has(Lane::Bot) {
-        return Err(invalid(
-            "Видео уходит только в Telegram: для письма загрузите картинку или уберите видео",
-        ));
+        return Err(invalid(if channel == Channel::Site {
+            "Видео на сайте не показывается: загрузите картинку или уберите видео"
+        } else {
+            "Видео уходит только в Telegram: для письма загрузите картинку или уберите видео"
+        }));
     }
     Ok(())
 }
@@ -840,10 +854,14 @@ async fn cleaned(db: &mut impl Db, draft: &Draft) -> Result<Cleaned, BroadcastEr
     Ok(Cleaned {
         channel: draft.channel,
         subject: clean_subject(draft.subject.as_deref(), draft.channel)?,
-        text: clean_caption(&draft.text, media)?,
+        text: clean_caption(
+            &draft.text,
+            media.filter(|_| draft.channel != Channel::Site),
+        )?,
         image_id: draft.image_id,
         buttons: clean_buttons(&draft.buttons)?,
         audience,
+        site: site::Show::clean(draft.site, draft.channel),
     })
 }
 
@@ -942,6 +960,7 @@ async fn duplicate(
     admin: Option<AdminId>,
 ) -> Result<i64, BroadcastError> {
     let source = store::view(tx, id).await?;
+    let now = crate::catalog::db_now(tx).await?;
     let content = Cleaned {
         channel: source.channel,
         subject: source.subject,
@@ -949,6 +968,7 @@ async fn duplicate(
         image_id: source.image.map(|i| i.id),
         buttons: source.buttons,
         audience: source.audience,
+        site: source.site.map(|view| site::Show::again(&view, now)),
     };
     Ok(store::insert(tx, &content, admin).await?)
 }
@@ -1075,6 +1095,7 @@ pub async fn start(
     {
         telegram_video::everywhere(ctx, &mut tx, image).await?;
     }
+    site::check(&mut tx, &current, at.map_or(now, |at| at.max(now))).await?;
     match at {
         Some(at) if at > now + Span::seconds(30) => {
             if at > now + Span::days(SCHEDULE_DAYS_MAX) {
@@ -1100,7 +1121,8 @@ pub async fn start(
         None => {
             let total =
                 store::launch(&mut tx, id, &current.audience, current.channel, now, admin).await?;
-            if total == 0 {
+            let shown = site::publish(&mut tx, id, &current.audience, current.channel, now).await?;
+            if total == 0 && shown == 0 {
                 return Err(rejected(
                     "broadcast.empty",
                     match current.channel {
@@ -1111,6 +1133,7 @@ pub async fn start(
                             "Получателей нет: в этой аудитории ни у кого нет почты или все отписались"
                         }
                         Channel::Both => "Получателей нет: в этой аудитории некому отправить",
+                        Channel::Site => "Показывать некому: в этой аудитории нет клиентов",
                     },
                 ));
             }
@@ -1119,9 +1142,16 @@ pub async fn start(
                     "broadcast.started",
                     admin,
                     Some(id),
-                    serde_json::json!({ "total": total, "audience": current.audience }),
+                    serde_json::json!({
+                        "total": total,
+                        "site_clients": (shown > 0).then_some(shown),
+                        "audience": current.audience,
+                    }),
                 ))
                 .await?;
+            if total == 0 {
+                site::settle(&mut tx, id, current.channel, shown).await?;
+            }
         }
     }
     let view = store::view(&mut tx, id).await?;
@@ -1636,6 +1666,9 @@ pub struct Limits {
     pub url: usize,
     pub days: u16,
     pub schedule_days: i64,
+    pub site_days: i64,
+    pub feed_days: i64,
+    pub card_days: u16,
     pub image_bytes: usize,
     pub video_bytes: usize,
     pub subject: usize,
@@ -1652,6 +1685,9 @@ pub const LIMITS: Limits = Limits {
     url: URL_MAX,
     days: DAYS_MAX,
     schedule_days: SCHEDULE_DAYS_MAX,
+    site_days: site::UNTIL_DAYS_MAX,
+    feed_days: site::FEED_DAYS,
+    card_days: site::CARD_DAYS_MAX,
     image_bytes: IMAGE_MAX_BYTES,
     video_bytes: VIDEO_MAX_BYTES,
     subject: SUBJECT_MAX,
@@ -1677,6 +1713,7 @@ pub struct Options {
     pub filter: sn_store::FilterOptions,
     pub limits: Limits,
     pub auto: auto::AutoOptions,
+    pub site: site::Setting,
 }
 
 pub async fn options(ctx: &ModuleContext) -> Result<Options, BroadcastError> {
@@ -1729,6 +1766,7 @@ pub async fn options(ctx: &ModuleContext) -> Result<Options, BroadcastError> {
         filter: sn_store::filter_options(conn.conn()).await?,
         limits: LIMITS,
         auto: auto::options(&mut conn).await?,
+        site: site::setting(&mut conn).await?,
     })
 }
 
@@ -1860,6 +1898,7 @@ pub async fn public_image(
 pub async fn cleanup(ctx: &ModuleContext) -> Result<u64, ModuleError> {
     let mut conn = ctx.store.conn().await?;
     telegram_video::prune(&mut conn).await?;
+    site::prune(&mut conn).await?;
     Ok(store::prune_images(&mut conn, ORPHAN_AFTER_HOURS).await?)
 }
 
@@ -1878,6 +1917,10 @@ impl Module for BroadcastModule {
 
     fn admin_routes(&self, ctx: ModuleContext) -> Option<Router> {
         Some(routes::admin(ctx))
+    }
+
+    fn client_routes(&self, ctx: ModuleContext) -> Option<Router> {
+        Some(site::client(ctx))
     }
 
     fn public_routes(&self, ctx: ModuleContext) -> Option<Router> {

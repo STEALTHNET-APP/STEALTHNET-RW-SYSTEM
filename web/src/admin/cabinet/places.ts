@@ -4,7 +4,7 @@ import { snippet, type Snippet } from '../css/cssText';
 
 export type CabinetPlace = 'page' | Part;
 
-export const CABINET_PLACES: CabinetPlace[] = ['page', 'header', 'login', 'subscription', 'connect', 'pay', 'devices', 'money', 'friends', 'gifts', 'roulette', 'help', 'security', 'footer'];
+export const CABINET_PLACES: CabinetPlace[] = ['page', 'header', 'login', 'subscription', 'connect', 'pay', 'devices', 'money', 'friends', 'gifts', 'roulette', 'help', 'news', 'security', 'footer'];
 
 export const CSS_PATH = '/api/admin/settings/cabinet/css';
 
@@ -21,6 +21,7 @@ export const PLACE_NAMES: Record<CabinetPlace, string> = {
   gifts: 'Подарки',
   roulette: 'Рулетка',
   help: 'Помощь',
+  news: 'Уведомления',
   security: 'Безопасность',
   footer: 'Ссылки внизу',
 };
@@ -38,6 +39,7 @@ export const PLACE_ABOUT: Record<CabinetPlace, string> = {
   gifts: 'Покупка, коды, активация',
   roulette: 'Лента призов, вращения, история',
   help: 'Новое обращение и переписка',
+  news: 'Лента и карточка новости в углу',
   security: 'Способы входа, почта, пароль, код',
   footer: 'Помощь и документы под страницей',
 };
@@ -67,6 +69,8 @@ export const SCREEN_NAMES: Array<{ key: PreviewScreen; name: string }> = [
   { key: 'roulette', name: 'Рулетка' },
   { key: 'help', name: 'Помощь' },
   { key: 'ticket', name: 'Обращение' },
+  { key: 'news', name: 'Уведомления' },
+  { key: 'newscard', name: 'Новость в углу' },
   { key: 'security', name: 'Безопасность' },
 ];
 
@@ -91,6 +95,8 @@ export function screenOf(place: CabinetPlace, current: PreviewScreen): PreviewSc
       return current === 'payments' ? current : 'topup';
     case 'help':
       return current === 'ticket' ? current : 'help';
+    case 'news':
+      return current === 'newscard' ? current : 'news';
     default:
       return place;
   }
@@ -105,6 +111,8 @@ export function placeOf(screen: PreviewScreen): CabinetPlace {
       return 'money';
     case 'ticket':
       return 'help';
+    case 'newscard':
+      return 'news';
     default:
       return screen;
   }
@@ -123,6 +131,7 @@ const SAMPLES: Record<CabinetPlace, string> = {
   gifts: '.cb-gift-code {\n  color: #0f766e;\n}',
   roulette: '.cb-rl-tile {\n  border-radius: 20px;\n}',
   help: '.cb-msg {\n  background: #e6f4f1;\n}',
+  news: '.cb-newscard {\n  border-radius: 24px;\n}',
   security: '.cb-card {\n  border-radius: 22px;\n}',
   footer: 'a {\n  color: #0f766e;\n}',
 };
@@ -158,6 +167,8 @@ export const SNIPPETS: Record<CabinetPlace, Snippet[]> = {
     snippet('Вкладка', '.cb-tab'),
     snippet('Открытая вкладка', ".cb-tab[aria-current='page']"),
     snippet('Баланс', '.cb-balance'),
+    snippet('Колокольчик', '.cb-bell'),
+    snippet('Число на колокольчике', '.cb-bell-n'),
     snippet('Кнопка профиля', '.cb-ava'),
     snippet('Меню профиля', '.cb-pop'),
     snippet('Меню на телефоне', '.cb-menu'),
@@ -236,6 +247,17 @@ export const SNIPPETS: Record<CabinetPlace, Snippet[]> = {
     snippet('Строка истории', '.cb-payrow'),
   ],
   help: [...COMMON, snippet('Обращение в списке', '.cb-payrow'), snippet('Сообщение', '.cb-msg'), snippet('Своё сообщение', '.cb-msg.mine'), snippet('Поле ответа', '.cb-field textarea')],
+  news: [
+    ...COMMON,
+    snippet('Новость в ленте', '.cb-news'),
+    snippet('Картинка в ленте', '.cb-news-pic'),
+    snippet('Дата', '.cb-news-when'),
+    snippet('Отметка «Новое»', '.cb-news-new'),
+    snippet('Карточка в углу', '.cb-newscard'),
+    snippet('Картинка карточки', '.cb-newscard-pic img'),
+    snippet('Заголовок карточки', '.cb-newscard-title'),
+    snippet('Крестик карточки', '.cb-newscard-x'),
+  ],
   security: [...COMMON, snippet('Способ входа', '.cb-device'), snippet('Поля ввода', '.cb-field input'), snippet('Состояние', '.cb-status')],
   footer: [snippet('Вся полоса', '&'), snippet('Ссылки', 'a')],
 };

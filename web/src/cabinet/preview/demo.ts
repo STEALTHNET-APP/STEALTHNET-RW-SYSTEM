@@ -8,6 +8,7 @@ import { ALL_PLATFORMS, type ClientApp, type ClientApps } from '../connect';
 import type { AddonsOffer, ItemQuote } from '../extras';
 import type { GiftOffers, MyGift } from '../gifting';
 import type { Catalog, CheckoutMethod, ClientMe, Device, PeriodOffer, Quote, QuoteLineView, Referral, SubscriptionView, TariffOffer } from '../model';
+import type { NewsItem } from '../newsDesk';
 import type { ClientPayment, TopUpOptions } from '../payments';
 import type { TrialOffer } from '../trial';
 import type { PreviewState } from './model';
@@ -15,7 +16,7 @@ import type { PreviewState } from './model';
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
 
-type Names = { standard: string; standardText: string; max: string; maxText: string; card: string; cardHint: string; crypto: string; cryptoHint: string; balance: string; balanceHint: string; subject: string; question: string; reply: string; tariffs: string };
+type Names = { standard: string; standardText: string; max: string; maxText: string; card: string; cardHint: string; crypto: string; cryptoHint: string; balance: string; balanceHint: string; subject: string; question: string; reply: string; tariffs: string; news: string; newsButton: string; offer: string; offerButton: string };
 
 const NAMES: Record<Lang, Names> = {
   ru: {
@@ -33,6 +34,10 @@ const NAMES: Record<Lang, Names> = {
     question: 'Как подключить телевизор?',
     reply: 'Установите приложение на телевизор и отсканируйте QR-код из кабинета.',
     tariffs: 'Тарифы',
+    news: '<b>Новые серверы в Финляндии</b>\nПодключили два сервера: сайты открываются быстрее, звонки не прерываются. Обновите подписку в приложении.',
+    newsButton: 'Открыть подписку',
+    offer: '<b>Скидка 20% на год</b>\nДействует до воскресенья, скидка уже в ценах.',
+    offerButton: 'Выбрать тариф',
   },
   en: {
     standard: 'Standard',
@@ -49,6 +54,10 @@ const NAMES: Record<Lang, Names> = {
     question: 'How do I connect a TV?',
     reply: 'Install the app on the TV and scan the QR code from your account.',
     tariffs: 'Plans',
+    news: '<b>New servers in Finland</b>\nWe added two servers: websites open faster and calls don\'t drop. Refresh your subscription in the app.',
+    newsButton: 'Open subscription',
+    offer: '<b>20% off a year</b>\nUntil Sunday, the discount is already in the prices.',
+    offerButton: 'Choose a plan',
   },
 };
 
@@ -79,7 +88,9 @@ const APP: ClientApp = {
   ],
 };
 
-export type Demo = { me: ClientMe; answer: Answer };
+const PICTURE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 340"><path fill="#1d4e5f" d="M0 0h680v340H0z"/><path fill="#2f7f79" d="M0 210c120-70 210-40 330-80s210-100 350-70v280H0z"/><path fill="#f2b35e" d="M0 280c150-50 260 0 400-50s190-70 280-60v170H0z"/><circle cx="540" cy="80" r="34" fill="#f7e3b5"/></svg>')}`;
+
+export type Demo = { me: ClientMe; news: NewsItem[]; answer: Answer };
 
 export function demoOf(site: Site, lang: Lang, state: PreviewState): Demo {
   const names = NAMES[lang];
@@ -379,6 +390,11 @@ export function demoOf(site: Site, lang: Lang, state: PreviewState): Demo {
   };
   const apps = Object.fromEntries(ALL_PLATFORMS.map((platform) => [platform, [APP]])) as ClientApps;
 
+  const news: NewsItem[] = [
+    { id: 2, at: ago(2 * HOUR), text: names.news, image: { url: PICTURE, width: 680, height: 340 }, buttons: [{ text: names.newsButton, path: '/cabinet' }], unread: true },
+    { id: 1, at: ago(6 * DAY), text: names.offer, image: null, buttons: [{ text: names.offerButton, path: '/cabinet/pay' }], unread: false },
+  ];
+
   const answers: Array<[RegExp, (body: unknown, path: string) => unknown]> = [
     [/^\/api\/client\/me$/, () => me],
     [/^\/api\/client\/subscriptions$/, () => subs],
@@ -401,6 +417,8 @@ export function demoOf(site: Site, lang: Lang, state: PreviewState): Demo {
     [/^\/api\/client\/support\/unread$/, () => ({ tickets: 1 })],
     [/^\/api\/client\/support\/tickets$/, () => (state === 'new' ? [] : [ticket])],
     [/^\/api\/client\/support\/tickets\/\d+$/, () => thread],
+    [/^\/api\/client\/m\/broadcast\/news$/, () => ({ items: news, next: null, now: ago(0) })],
+    [/^\/api\/client\/m\/broadcast\/news\/(read|\d+\/\w+)$/, () => ({ unread: 1 })],
     [/^\/api\/client\/trial$/, () => trial],
     [/^\/api\/client\/security$/, () => ({ enabled: false, enabled_at: null })],
     [
@@ -424,6 +442,7 @@ export function demoOf(site: Site, lang: Lang, state: PreviewState): Demo {
 
   return {
     me,
+    news,
     answer: (path, options) => {
       const found = answers.find(([pattern]) => pattern.test(path));
       return found ? Promise.resolve(found[1](options.body, path)) : Promise.reject(new ApiError(404, 'preview', ''));

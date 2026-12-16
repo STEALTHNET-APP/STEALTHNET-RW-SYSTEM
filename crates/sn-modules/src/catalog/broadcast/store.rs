@@ -1,4 +1,4 @@
-use super::{Audience, AudienceNames, ButtonSpec, Channel, Cleaned, Lane, MediaKind, Status};
+use super::{Audience, AudienceNames, ButtonSpec, Channel, Cleaned, Lane, MediaKind, Status, site};
 use crate::sender::{Media, MediaFile, OutButton};
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
@@ -158,6 +158,7 @@ pub struct Reach {
     pub stopped: i64,
     pub emails: i64,
     pub unsubscribed: i64,
+    pub site: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -184,6 +185,7 @@ pub struct Broadcast {
     pub failed_emails: Vec<FailedEmail>,
     pub queued_behind: Option<i64>,
     pub template: Option<String>,
+    pub site: Option<site::View>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -220,6 +222,7 @@ pub struct ListItem {
     pub notice: Option<String>,
     pub mail_notice: Option<String>,
     pub progress: Progress,
+    pub site: Option<i32>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -242,10 +245,12 @@ struct Row {
     tariff_name: Option<String>,
     media_kind: Option<String>,
     template_name: Option<String>,
+    site: Option<i32>,
 }
 
 const COLUMNS: &str = "b.id, b.channel, b.subject, b.text, b.image_id, b.buttons, b.audience, b.status, \
                        b.send_at, b.started_at, b.finished_at, b.created_at, b.updated_at, b.notice, b.mail_notice, \
+                       CASE WHEN b.on_site THEN b.site_total END AS site, \
                        (SELECT t.name FROM tariffs t WHERE t.id = (b.audience ->> 'tariff_id')::bigint) AS tariff_name, \
                        (SELECT i.kind FROM broadcast_images i WHERE i.id = b.image_id) AS media_kind, \
                        (SELECT t.value ->> 'name' FROM settings t \
@@ -332,8 +337,9 @@ pub async fn insert(
     admin: Option<AdminId>,
 ) -> StoreResult<i64> {
     Ok(sqlx::query_scalar(
-        "INSERT INTO broadcasts (text, image_id, buttons, audience, channel, subject, created_by) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+        "INSERT INTO broadcasts (text, image_id, buttons, audience, channel, subject, created_by, \
+             on_site, site_card, site_until) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
     )
     .bind(&content.text)
     .bind(content.image_id)
@@ -342,6 +348,9 @@ pub async fn insert(
     .bind(content.channel.as_str())
     .bind(content.subject.as_deref())
     .bind(admin.map(|a| a.0))
+    .bind(content.site.map(|site| site.shown))
+    .bind(content.site.is_some_and(|site| site.card))
+    .bind(content.site.and_then(|site| site.until))
     .fetch_one(db.conn())
     .await?)
 }
@@ -349,7 +358,7 @@ pub async fn insert(
 pub async fn update(db: &mut impl Db, id: i64, content: &Cleaned) -> StoreResult<()> {
     sqlx::query(
         "UPDATE broadcasts SET text = $2, image_id = $3, buttons = $4, audience = $5, channel = $6, \
-         subject = $7 WHERE id = $1",
+         subject = $7, on_site = $8, site_card = $9, site_until = $10 WHERE id = $1",
     )
     .bind(id)
     .bind(&content.text)
@@ -358,6 +367,9 @@ pub async fn update(db: &mut impl Db, id: i64, content: &Cleaned) -> StoreResult
     .bind(json(&content.audience)?)
     .bind(content.channel.as_str())
     .bind(content.subject.as_deref())
+    .bind(content.site.map(|site| site.shown))
+    .bind(content.site.is_some_and(|site| site.card))
+    .bind(content.site.and_then(|site| site.until))
     .execute(db.conn())
     .await?;
     Ok(())
@@ -569,6 +581,7 @@ pub async fn view(db: &mut impl Db, id: i64) -> StoreResult<Broadcast> {
             .collect(),
         queued_behind,
         template,
+        site: site::view(db, id).await?,
     })
 }
 
@@ -607,6 +620,7 @@ pub async fn list(db: &mut impl Db, page: PageRequest) -> StoreResult<Page<ListI
                 notice: row.notice,
                 mail_notice: row.mail_notice,
                 progress: progress.remove(&row.id).map(|p| p.0).unwrap_or_default(),
+                site: row.site,
             })
         })
         .collect::<StoreResult<Vec<ListItem>>>()?;
@@ -710,7 +724,12 @@ fn excluded(lane: Lane) -> &'static str {
     }
 }
 
-fn audience_from(audience: &Audience, lane: Lane, value: bool) -> String {
+pub(super) fn audience_from(
+    audience: &Audience,
+    lane: impl Into<Option<Lane>>,
+    value: bool,
+) -> String {
+    let lane = lane.into();
     let subscription = if active_only(audience) {
         format!(
             "LEFT JOIN LATERAL (SELECT x.* FROM subscriptions x WHERE x.client_id = c.id AND x.ended_at IS NULL \
@@ -720,13 +739,12 @@ fn audience_from(audience: &Audience, lane: Lane, value: bool) -> String {
     } else {
         String::new()
     };
-    let reachable = if checks_identity(lane, value) {
-        format!(
+    let reachable = match lane {
+        Some(lane) if checks_identity(lane, value) => format!(
             "AND EXISTS (SELECT 1 FROM client_identities i WHERE i.client_id = c.id AND {}) ",
             identity_match(lane)
-        )
-    } else {
-        String::new()
+        ),
+        _ => String::new(),
     };
     let active = if active_only(audience) {
         format!(
@@ -741,12 +759,12 @@ fn audience_from(audience: &Audience, lane: Lane, value: bool) -> String {
         "FROM clients c {} {subscription} \
          WHERE c.deleted_at IS NULL AND c.status = 'active' \
          {reachable}{active}AND {}",
-        identity(lane, value),
+        lane.map(|lane| identity(lane, value)).unwrap_or_default(),
         condition(audience)
     )
 }
 
-fn bound(audience: &Audience, now: DateTime<Utc>) -> DateTime<Utc> {
+pub(super) fn bound(audience: &Audience, now: DateTime<Utc>) -> DateTime<Utc> {
     match audience {
         Audience::Expiring { days } => now + Duration::days(i64::from(*days)),
         _ => now,
@@ -771,14 +789,15 @@ async fn count_lane(
     .await?)
 }
 
-fn filter_from(
+pub(super) fn filter_from(
     conditions: &ClientConditions,
-    lane: Lane,
+    lane: impl Into<Option<Lane>>,
     value: bool,
     args: &mut SqlArgs,
     now: DateTime<Utc>,
     currency: Currency,
 ) -> StoreResult<String> {
+    let lane = lane.into();
     let order = format!("{}, x.expire_at DESC NULLS LAST, x.id DESC", rank_of("x"));
     let narrowed = !conditions.tariff.is_empty()
         || !conditions.category.is_empty()
@@ -802,13 +821,12 @@ fn filter_from(
     } else {
         String::new()
     };
-    let reachable = if checks_identity(lane, value) {
-        format!(
+    let reachable = match lane {
+        Some(lane) if checks_identity(lane, value) => format!(
             "AND EXISTS (SELECT 1 FROM client_identities i WHERE i.client_id = c.id AND {}) ",
             identity_match(lane)
-        )
-    } else {
-        String::new()
+        ),
+        _ => String::new(),
     };
     let conditions = conditions.conditions(args, now, currency)?;
     let tail = if conditions.is_empty() {
@@ -819,7 +837,7 @@ fn filter_from(
     Ok(format!(
         "FROM clients c {} {subscription} \
          WHERE c.deleted_at IS NULL AND c.status = 'active' {reachable}{tail}",
-        identity(lane, value),
+        lane.map(|lane| identity(lane, value)).unwrap_or_default(),
     ))
 }
 
@@ -869,6 +887,7 @@ pub async fn reach(
         stopped,
         emails,
         unsubscribed,
+        site: site::reach(db, audience, now).await?,
     })
 }
 

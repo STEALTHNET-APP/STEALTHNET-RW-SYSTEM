@@ -157,6 +157,7 @@ pub fn by_code(code: &str) -> Option<&'static str> {
         "gram.closed" => "This invoice is already closed. Please start the payment again.",
         "module.disabled" => "This feature is turned off right now.",
         "module.unavailable" => "This feature is unavailable right now.",
+        "news.off" => "Notifications are turned off on the site.",
         "not_implemented" => "This feature isn't available yet. Try later or contact support.",
         "order.awaiting_payment" => "The payment hasn't arrived yet. Please wait a little.",
         "order.delivery_running" => "This order is already being delivered. Please wait.",

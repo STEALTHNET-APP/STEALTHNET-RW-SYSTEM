@@ -1635,6 +1635,7 @@ impl<'a> Extras<'a> {
                 enabled: false,
                 audience: None,
                 promo: None,
+                site: None,
             };
             match create_rule(&ctx, &draft, self.admin).await {
                 Ok(created) => {

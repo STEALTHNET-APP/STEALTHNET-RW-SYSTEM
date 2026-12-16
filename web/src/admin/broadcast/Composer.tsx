@@ -3,6 +3,8 @@ import { api } from '../../lib/api';
 import { useSession } from '../session';
 import { MessageFields, TestFields, checkMessage, messageFrom, subjectOf, toDraft, toSpec, type MessageValue, type Note } from './Message';
 import { ChannelPreview } from './Preview';
+import { SiteFields } from './Site';
+import { siteBody, siteFrom, siteReach, siteShown, siteTail, untilProblem, type SiteDraft } from './siteShow';
 import {
   BASE,
   addresses,
@@ -65,6 +67,7 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
   const start: Audience = initial?.audience ?? fromAnswer(params) ?? toAudience(fromLink(readParams(params)));
   const [id, setId] = useState<number | null>(initial?.id ?? null);
   const [message, setMessage] = useState<MessageValue>(() => messageFrom(initial));
+  const [site, setSite] = useState<SiteDraft>(() => siteFrom(initial?.site));
   const [cond, setCond] = useState<Conditions>(() => conditionsOf(start));
   const [legacy, setLegacy] = useState<Audience | null>(isLegacy(start) ? start : null);
   const [reach, setReach] = useState<Reach | null>(null);
@@ -88,9 +91,20 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
   const { channel, subject, text, image, buttons } = message;
   const change = (patch: Partial<MessageValue>) => setMessage((current) => ({ ...current, ...patch }));
   const subjectValue = subjectOf(message);
+  const siteOn = options.site.enabled;
+  const onSite = siteOn && siteShown(site, channel);
+  const keepsSite = siteOn || Boolean(initial?.site);
   const body = useMemo(
-    () => ({ channel, subject: subjectValue, text, image_id: image?.id ?? null, buttons: buttons.map(toSpec), audience }),
-    [channel, subjectValue, text, image, buttons, audience],
+    () => ({
+      channel,
+      subject: subjectValue,
+      text,
+      image_id: image?.id ?? null,
+      buttons: buttons.map(toSpec),
+      audience,
+      site: keepsSite ? siteBody(site, channel) : undefined,
+    }),
+    [channel, subjectValue, text, image, buttons, audience, site, keepsSite],
   );
   const bodyKey = JSON.stringify(template ? { ...body, name: title } : body);
   const [savedKey, setSavedKey] = useState(() => (initial ? bodyKey : ''));
@@ -125,16 +139,19 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
   }, [audienceKey]);
 
   const check = checkMessage(message, options, tried);
-  const { contentOk, mailOff } = check;
+  const { contentOk, mailOff, siteOff } = check;
   const laterDate = new Date(later);
   const laterOk =
     when === 'now' ||
     (!Number.isNaN(laterDate.getTime()) &&
       laterDate.getTime() > Date.now() + 60_000 &&
       laterDate.getTime() < Date.now() + limits.schedule_days * 86_400_000);
+  const siteFromTime = when === 'later' && !Number.isNaN(laterDate.getTime()) ? laterDate : new Date();
+  const siteOk = !onSite || untilProblem(site, siteFromTime, limits.site_days) === null;
+  const siteTotal = siteReach(reach, onSite);
   const total = reach ? reachTotal(reach, channel) : null;
-  const nobody = total !== null && total === 0;
-  const canSend = contentOk && audience !== null && laterOk && !mailOff && !(when === 'now' && nobody) && busy === null;
+  const nobody = total !== null && total === 0 && siteTotal === 0;
+  const canSend = contentOk && audience !== null && laterOk && siteOk && !mailOff && !siteOff && !(when === 'now' && nobody) && busy === null;
 
   const persist = async (): Promise<Broadcast> => {
     const path = template ? 'templates' : 'broadcasts';
@@ -150,8 +167,10 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
       image_id: saved.image?.id ?? null,
       buttons: saved.buttons.map((b) => toSpec(toDraft(b))),
       audience: saved.audience,
+      site: keepsSite ? siteBody(siteFrom(saved.site), saved.channel) : undefined,
     };
     setId(saved.id);
+    setSite(siteFrom(saved.site));
     setMessage((current) => ({ ...current, subject: saved.subject ?? '', text: saved.text, buttons: saved.buttons.map(toDraft) }));
     if (template) {
       setName(saved.template ?? title);
@@ -310,7 +329,15 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
   };
 
   const preview = (
-    <ChannelPreview channel={channel} subject={subject} text={text} image={image} buttons={buttons.map(toSpec)} brand={me.brand_name} />
+    <ChannelPreview
+      channel={channel}
+      subject={subject}
+      text={text}
+      image={image}
+      buttons={buttons.map(toSpec)}
+      brand={me.brand_name}
+      site={onSite ? { card: site.card } : null}
+    />
   );
   const recipients = reach === null ? null : reachText(reach, channel);
   const sendLabel =
@@ -318,15 +345,19 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
       ? laterOk
         ? `Запланировать на ${at(laterDate.toISOString())}`
         : 'Запланировать'
-      : total && total > 0
-        ? channel === 'bot' && reach
-          ? `Отправить ${clients(reach.recipients)}`
-          : channel === 'email' && reach
-            ? `Отправить на${'\u00a0'}${addresses(reach.emails)}`
-            : reach
-              ? `Отправить: ${count(reach.recipients)} в${'\u00a0'}бот, ${count(reach.emails)} на${'\u00a0'}почту`
-              : `Отправить: ${count(total)}`
-        : 'Отправить';
+      : channel === 'site'
+        ? siteTotal > 0
+          ? `Показать ${clients(siteTotal)}`
+          : 'Показать на сайте'
+        : total && total > 0
+          ? channel === 'bot' && reach
+            ? `Отправить ${clients(reach.recipients)}`
+            : channel === 'email' && reach
+              ? `Отправить на${'\u00a0'}${addresses(reach.emails)}`
+              : reach
+                ? `Отправить: ${count(reach.recipients)} в${'\u00a0'}бот, ${count(reach.emails)} на${'\u00a0'}почту`
+                : `Отправить: ${count(total)}`
+          : 'Отправить';
 
   return (
     <div className="bc-grid">
@@ -347,6 +378,19 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
           extra={nameRow}
         />
 
+        {siteOn ? (
+          <SiteFields
+            options={options}
+            channel={channel}
+            value={site}
+            from={siteFromTime}
+            onChange={(patch) => {
+              setSite((current) => ({ ...current, ...patch }));
+              setNote(null);
+            }}
+          />
+        ) : null}
+
         <section className="sec" aria-labelledby="bc-who-h">
           <div className="sec-head">
             <h2 id="bc-who-h" className="section-title">
@@ -354,11 +398,13 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
             </h2>
             <span className="muted">
               {template ? 'Условия перейдут в рассылку из шаблона, получатели соберутся в момент её отправки.' : 'Список получателей соберётся в момент отправки.'}
-              {channel === 'bot'
-                ? ' Тем, кто остановил бота, сообщение не уходит.'
-                : channel === 'email'
-                  ? ' Тем, кто отписался от рассылок, письмо не уходит.'
-                  : ' Кто остановил бота, не получит сообщение в бот, кто отписался от рассылок — письмо.'}
+              {channel === 'site'
+                ? ' Бот и почта клиентам для этого не нужны.'
+                : channel === 'bot'
+                  ? ' Тем, кто остановил бота, сообщение не уходит.'
+                  : channel === 'email'
+                    ? ' Тем, кто отписался от рассылок, письмо не уходит.'
+                    : ' Кто остановил бота, не получит сообщение в бот, кто отписался от рассылок — письмо.'}
             </span>
           </div>
           {legacy ? (
@@ -412,20 +458,29 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
                     {reach.unsubscribed > 0 ? <span className="muted">ещё {addresses(reach.unsubscribed)} отписались — им не отправим</span> : null}
                   </span>
                 ) : null}
+                {onSite ? (
+                  <span className="bc-reach-line">
+                    <span>
+                      На сайте: <strong className="num">{count(siteTotal)}</strong>
+                    </span>
+                  </span>
+                ) : null}
               </>
             )}
           </div>
         </section>
 
-        <TestFields
-          options={options}
-          value={message}
-          check={check}
-          busy={busy}
-          setBusy={setBusy}
-          onTried={() => setTried(true)}
-          lead={template ? 'Отправьте шаблон себе и посмотрите, как сообщение выглядит у клиента.' : 'Отправьте рассылку себе и посмотрите, как она выглядит у клиента.'}
-        />
+        {channel === 'site' ? null : (
+          <TestFields
+            options={options}
+            value={message}
+            check={check}
+            busy={busy}
+            setBusy={setBusy}
+            onTried={() => setTried(true)}
+            lead={template ? 'Отправьте шаблон себе и посмотрите, как сообщение выглядит у клиента.' : 'Отправьте рассылку себе и посмотрите, как она выглядит у клиента.'}
+          />
+        )}
 
         {template ? (
           <section className="sec" aria-labelledby="bc-tpl-h">
@@ -487,6 +542,7 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
             <span className="muted">
               {hasBot(channel) ? 'Telegram принимает около 25 сообщений в секунду: тысяча получателей — примерно минута. ' : ''}
               {hasEmail(channel) ? 'Письма уходят по два в секунду, чтобы почтовый сервис не начал отказывать: тысяча писем — около восьми минут.' : ''}
+              {channel === 'site' ? 'На сайте сообщение появляется сразу у всех.' : ''}
             </span>
           </div>
           <div className="row">
@@ -521,9 +577,23 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
           </div>
           {confirm === 'send' ? (
             <div className="bc-ask" role="group" aria-label="Подтверждение отправки">
-              {when === 'now' ? (
+              {channel === 'site' ? (
                 <p>
-                  Сообщение уйдёт <strong>{recipients ?? 'получателям'}</strong> сразу после подтверждения.{' '}
+                  {when === 'now' ? (
+                    <>
+                      Покажем <strong>{clients(siteTotal)}</strong> в личном кабинете сразу после подтверждения.{' '}
+                    </>
+                  ) : (
+                    <>
+                      Сообщение появится в личном кабинете <strong>{at(laterDate.toISOString())}</strong>. Получатели соберутся в этот момент
+                      {siteTotal > 0 ? `, сейчас его показали бы ${clients(siteTotal)}` : ''}.{' '}
+                    </>
+                  )}
+                  <span className="muted">Убрать с сайта можно в любой момент.</span>
+                </p>
+              ) : when === 'now' ? (
+                <p>
+                  Сообщение уйдёт <strong>{recipients ?? 'получателям'}</strong> сразу после подтверждения.{siteTail(siteTotal)}{' '}
                   <span className="muted">Отправку можно остановить, пока она идёт: у тех, кому уже ушло, сообщение останется.</span>
                 </p>
               ) : (

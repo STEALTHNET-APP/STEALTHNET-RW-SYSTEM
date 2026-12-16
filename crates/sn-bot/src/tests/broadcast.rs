@@ -137,6 +137,7 @@ async fn рассылка_уходит_через_bot_api_и_отмечает_з
                 },
             ],
             audience: Audience::All,
+            site: None,
         },
     )
     .await;
@@ -203,6 +204,7 @@ async fn после_смены_бота_рассылка_доходит_до_т�
         image_id: None,
         buttons: Vec::new(),
         audience: Audience::All,
+        site: None,
     };
     let trial = send_all(&services, &server, &draft).await;
     assert_eq!((trial.progress.sent, trial.progress.blocked), (0, 2));
@@ -270,6 +272,7 @@ async fn ответ_429_выдерживает_паузу_и_не_дублиру
             image_id: None,
             buttons: Vec::new(),
             audience: Audience::All,
+            site: None,
         },
     )
     .await;
@@ -323,6 +326,7 @@ async fn картинка_уходит_файлом_один_раз_а_даль�
             image_id: Some(image.id),
             buttons: Vec::new(),
             audience: Audience::All,
+            site: None,
         },
     )
     .await;
@@ -384,6 +388,7 @@ async fn видео_уходит_через_send_video_файлом_один_р�
                 emoji_id: None,
             }],
             audience: Audience::All,
+            site: None,
         },
     )
     .await;
@@ -830,6 +835,7 @@ async fn рассылка_переживает_сбой_телеграма() {
             image_id: None,
             buttons: Vec::new(),
             audience: Audience::All,
+            site: None,
         },
     )
     .await;

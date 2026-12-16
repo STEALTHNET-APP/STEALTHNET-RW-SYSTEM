@@ -108,6 +108,7 @@ fn draft(text: &str, buttons: Vec<ButtonSpec>) -> Draft {
         image_id: None,
         buttons,
         audience: Audience::All,
+        site: None,
     }
 }
 
@@ -515,6 +516,7 @@ async fn проверочная_отправка_и_авторассылка_в_
             enabled: true,
             audience: None,
             promo: None,
+            site: None,
         },
         Some(admin),
     )

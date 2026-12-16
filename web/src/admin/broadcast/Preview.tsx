@@ -4,8 +4,9 @@ import { Icon } from '../../lib/icons';
 import { TelegramText } from '../pages/telegram';
 import { clock } from './files';
 import { themed } from '../pages/mailLayout';
-import { BASE, imageUrl, isVideo, posterUrl, type ButtonSpec, type Channel, type Image } from './model';
+import { BASE, hasBot, hasEmail, imageUrl, isVideo, posterUrl, type ButtonSpec, type Channel, type Image } from './model';
 import { premiumCount } from './emoji';
+import { SitePreview } from './Site';
 import { subjectSample, textSample, type Lang, type RulePromo } from './promo';
 import '../pages/bot.css';
 
@@ -167,27 +168,35 @@ type ChannelProps = {
   buttons: ButtonSpec[];
   brand: string;
   sample?: Sample | null;
+  site?: { card: boolean } | null;
 };
 
-export function ChannelPreview({ channel, subject, text, image, buttons, brand, sample }: ChannelProps) {
-  const [picked, setPicked] = useState<'bot' | 'email'>(channel === 'email' ? 'email' : 'bot');
-  const shown = channel === 'both' ? picked : channel === 'email' ? 'email' : 'bot';
+const VIEWS = { bot: 'Telegram', email: 'Письмо', site: 'Сайт' };
+
+export function ChannelPreview({ channel, subject, text, image, buttons, brand, sample, site }: ChannelProps) {
+  const views = [hasBot(channel) ? 'bot' : null, hasEmail(channel) ? 'email' : null, site || channel === 'site' ? 'site' : null].filter(
+    (view): view is keyof typeof VIEWS => view !== null,
+  );
+  const [picked, setPicked] = useState<keyof typeof VIEWS>(channel === 'email' ? 'email' : 'bot');
+  const shown = views.includes(picked) ? picked : views[0];
+  const filled = sample ? textSample(text, sample.promo, sample.locale) : text;
   return (
     <div className="bc-preview-wrap">
-      {channel === 'both' ? (
+      {views.length > 1 ? (
         <span className="segs bc-preview-tabs" role="group" aria-label="Что показать">
-          <button type="button" aria-pressed={shown === 'bot'} onClick={() => setPicked('bot')}>
-            Telegram
-          </button>
-          <button type="button" aria-pressed={shown === 'email'} onClick={() => setPicked('email')}>
-            Письмо
-          </button>
+          {views.map((view) => (
+            <button key={view} type="button" aria-pressed={shown === view} onClick={() => setPicked(view)}>
+              {VIEWS[view]}
+            </button>
+          ))}
         </span>
       ) : null}
-      {shown === 'email' ? (
+      {shown === 'site' ? (
+        <SitePreview text={filled} image={image} buttons={buttons} card={site?.card ?? false} />
+      ) : shown === 'email' ? (
         <MailPreview subject={subject} text={text} image={image} buttons={buttons} brand={brand} sample={sample} />
       ) : (
-        <Preview text={sample ? textSample(text, sample.promo, sample.locale) : text} image={image} buttons={buttons} />
+        <Preview text={filled} image={image} buttons={buttons} />
       )}
     </div>
   );
