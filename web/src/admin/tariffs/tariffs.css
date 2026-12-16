@@ -180,6 +180,10 @@
   gap: 14px;
 }
 
+.tf-moving {
+  margin: -12px 0 0;
+}
+
 .tf-block {
   display: flex;
   flex-direction: column;

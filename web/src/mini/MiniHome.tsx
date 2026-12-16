@@ -1,10 +1,11 @@
-import { Fragment, useState, type ReactNode } from 'react';
-import { Link } from 'react-router';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { BrandMark } from '../lib/brand';
 import { dateLong, money, plural } from '../lib/format';
 import { t } from '../lib/i18n';
 import { Icon, type IconName } from '../lib/icons';
+import { payAccepted } from '../lib/payWatch';
 import { pendingTrial, subUntil } from '../cabinet/subs';
 import { graceOf } from '../cabinet/grace';
 import { photoUrl, resetWhen, trafficMeter } from '../cabinet/model';
@@ -28,9 +29,9 @@ import {
   type SectionsBlock,
   type SubscriptionBlock,
 } from './config';
+import { homeNoteOf } from './homeNote';
 import { EMPTY_TEXTS } from './labels';
 import { MiniSubSwitch, ThemeCirc, useMini } from './MiniApp';
-import { payAccepted } from './payWatch';
 import { actionLabel, Row, rowLabel, supportTarget, useExtras, useLinkTarget, useRows, useTargets, type Extras, type Target } from './sections';
 import { openExternal } from './telegram';
 import { MiniChannelBonus } from './MiniChannelBonus';
@@ -224,7 +225,7 @@ function Ring({ left, share, size }: { left: number; share: number; size: 'big' 
   );
 }
 
-function Subscription({ block, extras }: { block: SubscriptionBlock; extras: Extras }) {
+function Subscription({ block, extras, note }: { block: SubscriptionBlock; extras: Extras; note: string | null }) {
   const { me, site, view, lang, payments } = useMini();
   const { blocked, expired } = useStatus();
   const connect = useConnect();
@@ -256,6 +257,8 @@ function Subscription({ block, extras }: { block: SubscriptionBlock; extras: Ext
 
   const line2 = paid
     ? { text: t('Оплата принята. Подписка обновится в ближайшее время, второй раз платить не нужно.'), tone: 'ink2' }
+    : note
+    ? { text: note, tone: 'ink2' }
     : preparing
     ? { text: t('Пробный период оформляется, обычно это занимает меньше минуты.'), tone: 'muted' }
     : !view
@@ -500,9 +503,25 @@ function Sections({ block, extras }: { block: SectionsBlock; extras: Extras }) {
   );
 }
 
+function useNoteOnce(): string | null {
+  const { view } = useMini();
+  const { pathname, search, state } = useLocation();
+  const navigate = useNavigate();
+  const shown = view?.subscription.id ?? null;
+  const [note] = useState(() => homeNoteOf(state));
+  const [about] = useState(shown);
+  useEffect(() => {
+    if (note) {
+      navigate({ pathname, search }, { replace: true, state: null });
+    }
+  }, []);
+  return shown === about ? note : null;
+}
+
 export function MiniHome() {
   const { config } = useMini();
   const extras = useExtras();
+  const note = useNoteOnce();
   const blocks = (block: HomeBlock): ReactNode => {
     switch (block.kind) {
       case 'banners':
@@ -512,7 +531,7 @@ export function MiniHome() {
       case 'subscription':
         return (
           <>
-            <Subscription block={block} extras={extras} />
+            <Subscription block={block} extras={extras} note={note} />
             <MiniEmailReminder />
             <MiniChannelBonus />
           </>

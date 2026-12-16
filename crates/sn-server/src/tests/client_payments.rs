@@ -6,7 +6,21 @@ use sn_domain::pricing::{TopUpLimits, topup_quote};
 use sn_store::{InvoiceUpdate, NewRefund, SessionChannel};
 
 async fn topup_payment(h: &Http, client_id: ClientId, minor: i64, method: Option<&str>) -> Payment {
-    let amount = Money::new(minor, Currency::Usd);
+    let amount = Amount::new(minor, PayCurrency::Usd);
+    topup_by(h, client_id, providers::CRYPTOPAY, method, amount).await
+}
+
+async fn topup_by(
+    h: &Http,
+    client_id: ClientId,
+    provider: &str,
+    method: Option<&str>,
+    paying: Amount,
+) -> Payment {
+    let amount = paying
+        .as_money()
+        .filter(|money| money.currency == Currency::Usd)
+        .unwrap_or(Money::new(1_000, Currency::Usd));
     let quote = topup_quote(
         amount,
         TopUpLimits {
@@ -33,9 +47,9 @@ async fn topup_payment(h: &Http, client_id: ClientId, minor: i64, method: Option
         .create(&NewPayment {
             order_id: order.id,
             client_id,
-            provider: ProviderId::from(providers::CRYPTOPAY),
+            provider: ProviderId::from(provider),
             method: method.map(str::to_string),
-            amount: amount.into(),
+            amount: paying,
             expires_at: None,
         })
         .await
@@ -216,6 +230,59 @@ async fn история_оплат_только_свои_постранично_
     let (status, me) = h.get("/api/client/me", &token).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(me["payments_count"], 2);
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn число_у_истории_оплат_считает_баланс_и_звёзды_а_карточка_в_панели_прежняя() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let support = h.admin("support@example.com", AdminRole::Support).await;
+    let tariff = h.tariff().await;
+    let alice = h.client(5_093_118_521).await;
+    let bob = h.client(5_093_118_522).await;
+    let token = h.client_token(alice).await;
+
+    let (status, me) = h.get("/api/client/me", &token).await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    assert_eq!(me["payments_count"], 0, "{me}");
+
+    let card = h.pending_payment(alice, &tariff).await;
+    let mut done = vec![card];
+    for (provider, amount) in [
+        (providers::BALANCE, Amount::new(299, PayCurrency::Usd)),
+        (providers::STARS, Amount::new(150, PayCurrency::Xtr)),
+        (providers::YOOKASSA, Amount::new(49_900, PayCurrency::Rub)),
+    ] {
+        done.push(topup_by(&h, alice, provider, None, amount).await);
+    }
+    for payment in &done {
+        move_to(&h, payment, PaymentStatus::Paid).await;
+    }
+    move_to(&h, &done[0], PaymentStatus::PartiallyRefunded).await;
+    let dropped = h.pending_payment(alice, &tariff).await;
+    move_to(&h, &dropped, PaymentStatus::Canceled).await;
+    topup_payment(&h, alice, 500, None).await;
+    let foreign = h.pending_payment(bob, &tariff).await;
+    move_to(&h, &foreign, PaymentStatus::Paid).await;
+
+    let (status, me) = h.get("/api/client/me", &token).await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    assert_eq!(me["payments_count"], 4, "{me}");
+    let mini = miniapp_token(&h, alice).await;
+    let (status, me) = h.get("/api/client/me", &mini).await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    assert_eq!(me["payments_count"], 4, "{me}");
+
+    let path = format!("/api/admin/clients/{}", alice.0);
+    let (status, full) = h.get(&path, &owner).await;
+    assert_eq!(status, StatusCode::OK, "{full}");
+    assert_eq!(full["stats"]["payments_count"], 1, "{full}");
+    assert!(full["stats"].get("all_payments_count").is_none(), "{full}");
+    let (status, seen) = h.get(&path, &support).await;
+    assert_eq!(status, StatusCode::OK, "{seen}");
+    assert!(seen["stats"].get("payments_count").is_none(), "{seen}");
+    assert!(seen["stats"].get("all_payments_count").is_none(), "{seen}");
     h.db.cleanup().await;
 }
 

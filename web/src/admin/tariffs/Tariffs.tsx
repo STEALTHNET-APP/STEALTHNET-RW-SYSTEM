@@ -13,6 +13,7 @@ import { useSession } from '../session';
 import { Switch } from '../ui';
 import {
   blankDraft,
+  categoryTitle,
   devicesText,
   draftOf,
   dropPlace,
@@ -23,6 +24,7 @@ import {
   limitText,
   moveItem,
   nextKey,
+  nextSort,
   perMonthNote,
   priceOf,
   priceText,
@@ -91,7 +93,7 @@ export function Tariffs() {
   const [external, setExternal] = useState<ExternalSquads | null>(null);
   const [category, setCategory] = useState<number | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [saved, setSaved] = useState<{ id: number; text: string } | null>(null);
+  const [saved, setSaved] = useState<{ id: number; text: string; moved: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [reordering, setReordering] = useState(false);
   const [dragged, setDragged] = useState<number | null>(null);
@@ -260,8 +262,7 @@ export function Tariffs() {
     }
     setSaved(null);
     setFormError(null);
-    const nextSort = shown.reduce((max, t) => Math.max(max, t.sort), -1) + 1;
-    setDraft(blankDraft(category, squads ?? [], currency, nextSort));
+    setDraft(blankDraft(category, squads ?? [], currency, nextSort(view.tariffs, category)));
   };
 
   const toggleSale = async (tariff: Tariff) => {
@@ -384,8 +385,14 @@ export function Tariffs() {
           text = `Сохранено. Изменения для текущих подписчиков отправлены в Remnawave: ${count(applied.users, 'подписка', 'подписки', 'подписок')}`;
         }
       }
+      const moved = draft.id !== null && draft.category_id !== category;
+      if (moved) {
+        const home = categories.find((c) => c.id === draft.category_id);
+        text = `${text.replace(/\.$/, '')}. Тариф теперь в категории «${home?.name ?? ''}»`;
+      }
       setDraft(null);
-      setSaved({ id, text });
+      setSaved({ id, text, moved });
+      setCategory(draft.category_id);
       await load();
     } catch (err) {
       setFormError(failText(err, 'Тариф не сохранился'));
@@ -395,6 +402,7 @@ export function Tariffs() {
   };
 
   const edit = (patch: Partial<Draft>) => setDraft((d) => (d ? { ...d, ...patch } : d));
+  const changeCategory = (id: number) => edit(draft?.id === null ? { category_id: id, sort: nextSort(view?.tariffs ?? [], id) } : { category_id: id });
 
   if (error && !view) {
     return (
@@ -521,6 +529,8 @@ export function Tariffs() {
           </div>
           <TariffForm
             draft={draft}
+            categories={categories}
+            home={null}
             currency={currency}
             squads={squads}
             external={external}
@@ -529,6 +539,7 @@ export function Tariffs() {
             error={formError}
             renewals={[]}
             onEdit={edit}
+            onCategory={changeCategory}
             onSave={() => void save()}
             onCancel={() => {
               setDraft(null);
@@ -642,7 +653,7 @@ export function Tariffs() {
             </div>
             {saved?.id === tariff.id && !opened ? (
               <div style={{ padding: '0 20px 18px' }}>
-                <p role="status" className="tf-saved">
+                <p role="status" className="tf-saved" ref={saved.moved ? reveal : undefined}>
                   <strong>{saved.text.split(' ')[0]}</strong> {saved.text.split(' ').slice(1).join(' ')}
                 </p>
               </div>
@@ -650,6 +661,8 @@ export function Tariffs() {
             {opened && draft ? (
               <TariffForm
                 draft={draft}
+                categories={categories}
+                home={tariff.category_id}
                 currency={currency}
                 squads={squads}
                 external={external}
@@ -658,6 +671,7 @@ export function Tariffs() {
                 error={formError}
                 renewals={(view?.renewals ?? []).filter((r) => r.tariff_id === draft.id && r.amount.currency === currency)}
                 onEdit={edit}
+                onCategory={changeCategory}
                 onSave={() => void save()}
                 onCancel={() => {
                   setDraft(null);
@@ -761,8 +775,14 @@ export function Tariffs() {
   );
 }
 
+function reveal(node: HTMLElement | null) {
+  node?.scrollIntoView({ block: 'nearest' });
+}
+
 type FormProps = {
   draft: Draft;
+  categories: Category[];
+  home: number | null;
   currency: 'USD' | 'RUB';
   squads: Squad[] | null;
   external: ExternalSquads | null;
@@ -771,13 +791,15 @@ type FormProps = {
   error: string | null;
   renewals: BoundTerm[];
   onEdit: (patch: Partial<Draft>) => void;
+  onCategory: (id: number) => void;
   onSave: () => void;
   onCancel: () => void;
   onDelete: (() => void) | null;
 };
 
-function TariffForm({ draft, currency, squads, external, hwidOff, busy, error, renewals, onEdit, onSave, onCancel, onDelete }: FormProps) {
+function TariffForm({ draft, categories, home, currency, squads, external, hwidOff, busy, error, renewals, onEdit, onCategory, onSave, onCancel, onDelete }: FormProps) {
   const ids = useId();
+  const target = home === null || home === draft.category_id ? null : categories.find((c) => c.id === draft.category_id);
   const sym = currency === 'RUB' ? '₽' : '$';
   const base = draft.periods.find((p) => Number(p.days) === 30);
   const baseMinor = base ? fromRaw(base.price, currency) : null;
@@ -826,7 +848,24 @@ function TariffForm({ draft, currency, squads, external, hwidOff, busy, error, r
           <span>Название</span>
           <input className="field" type="text" value={draft.name} maxLength={100} onChange={(e) => onEdit({ name: e.target.value })} disabled={busy} />
         </label>
+        {categories.length > 1 ? (
+          <label className="tf-field">
+            <span>Категория</span>
+            <select className="field" value={draft.category_id} onChange={(e) => onCategory(Number(e.target.value))} disabled={busy}>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {categoryTitle(c)}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
       </div>
+      {target ? (
+        <p className="muted tf-moving" role="status">
+          Тариф встанет последним в «{target.name}», цены, сроки и подписки клиентов останутся как есть. Внутри одной категории клиент меняет тариф с сохранением оставшихся дней, при переходе в другую они не переносятся.
+        </p>
+      ) : null}
       <DescriptionField value={draft.description} name={draft.name} onChange={(description) => onEdit({ description })} disabled={busy} />
 
       <div className="tf-block" style={{ gap: 8 }}>

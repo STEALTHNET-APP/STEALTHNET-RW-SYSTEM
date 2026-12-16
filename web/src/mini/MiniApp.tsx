@@ -10,6 +10,8 @@ import { moneyExact } from '../lib/format';
 import { DEFAULT_SITE, useSite } from '../lib/site';
 import { supportTickets } from '../lib/support';
 import { useSupportUnread } from '../lib/supportUnread';
+import type { PayWatch } from '../lib/payWatch';
+import { usePayWatch } from '../lib/usePayWatch';
 import { useScrollRow } from '../lib/scrollRow';
 import { readStored, useSurface, useSystemTheme, writeStored, type Theme } from '../lib/theme';
 import type { Site } from '../lib/types';
@@ -37,8 +39,6 @@ import { MiniRoulette } from './MiniRoulette';
 import { MiniWithdraw } from './MiniWithdraw';
 import { MiniNewTicket, MiniSupport, MiniTicket } from './MiniSupport';
 import { supportTarget, tabLabel, unreadText, type Extras } from './sections';
-import type { PayWatch } from './payWatch';
-import { usePayWatch } from './usePayWatch';
 import './mini.css';
 import './support.css';
 

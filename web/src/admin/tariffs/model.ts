@@ -237,6 +237,14 @@ export function draftOf(tariff: Tariff, channels: Channels, currency: Currency):
   };
 }
 
+export function categoryTitle(category: Category): string {
+  return category.visible ? category.name : `${category.name} · скрыта от клиентов`;
+}
+
+export function nextSort(tariffs: readonly Pick<Tariff, 'category_id' | 'sort'>[], categoryId: number): number {
+  return tariffs.reduce((max, t) => (t.category_id === categoryId ? Math.max(max, t.sort) : max), -1) + 1;
+}
+
 export type DropAt = { id: number; after: boolean };
 
 export function dropPlace(ids: readonly number[], moving: number, target: DropAt): [number, number] | null {

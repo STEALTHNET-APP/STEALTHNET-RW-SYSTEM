@@ -11,7 +11,7 @@ registerHooks({
   },
 });
 
-const { blankDraft, dropPlace, hasBotTexts, inputOf, moveItem, removalPath, sortPeriodsByDays } = await import('./model.ts');
+const { blankDraft, categoryTitle, dropPlace, hasBotTexts, inputOf, moveItem, nextSort, removalPath, sortPeriodsByDays } = await import('./model.ts');
 
 test('moveItem переставляет элементы и не меняет исходный список', () => {
   const source = ['a', 'b', 'c', 'd'];
@@ -80,4 +80,21 @@ test('hasBotTexts видит описание категории и поясне
   assert.equal(hasBotTexts(menu({ text_en: 'For home' })), true);
   assert.equal(hasBotTexts(menu({ notes: { 4: { text: '', text_en: ' ' } } })), false);
   assert.equal(hasBotTexts(menu({ notes: { 4: { text: 'Три устройства', text_en: '' } } })), true);
+});
+
+test('nextSort ставит тариф в конец своей категории', () => {
+  const tariffs = [
+    { category_id: 1, sort: 0 },
+    { category_id: 2, sort: 9 },
+    { category_id: 1, sort: 3 },
+  ];
+  assert.equal(nextSort(tariffs, 1), 4);
+  assert.equal(nextSort(tariffs, 2), 10);
+  assert.equal(nextSort(tariffs, 3), 0);
+});
+
+test('categoryTitle предупреждает о скрытой категории', () => {
+  const category = { id: 1, name: 'Старая', sort: 0, subscription_limit: null };
+  assert.equal(categoryTitle({ ...category, visible: true }), 'Старая');
+  assert.equal(categoryTitle({ ...category, visible: false }), 'Старая · скрыта от клиентов');
 });

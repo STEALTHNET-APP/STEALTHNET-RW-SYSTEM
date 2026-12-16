@@ -192,6 +192,7 @@ fn assert_no_balances(body: &Value) {
 fn assert_no_payments(body: &Value) {
     assert!(body["stats"].get("paid_total").is_none(), "{body}");
     assert!(body["stats"].get("payments_count").is_none(), "{body}");
+    assert!(body["stats"].get("all_payments_count").is_none(), "{body}");
 }
 
 async fn row(h: &Http, token: &str, client: ClientId) -> Value {

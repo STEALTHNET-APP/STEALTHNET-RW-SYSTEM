@@ -377,6 +377,16 @@ impl<'c> TariffsRepo<'c> {
         .await?)
     }
 
+    pub async fn next_tariff_sort(&mut self, category: CategoryId) -> StoreResult<i32> {
+        Ok(sqlx::query_scalar(
+            "SELECT LEAST(COALESCE(MAX(sort), -1), 2147483646) + 1 FROM tariffs \
+             WHERE category_id = $1 AND deleted_at IS NULL",
+        )
+        .bind(category.0)
+        .fetch_one(&mut *self.conn)
+        .await?)
+    }
+
     pub async fn reorder_categories(&mut self, ids: &[CategoryId]) -> StoreResult<Vec<CategoryId>> {
         let current: Vec<i64> = sqlx::query_scalar(
             "SELECT id FROM tariff_categories WHERE deleted_at IS NULL ORDER BY sort, id",

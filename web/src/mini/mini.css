@@ -1975,6 +1975,12 @@ button.mn-tab {
   color: var(--ink);
 }
 
+.mn-gift-big {
+  font-size: 22px;
+  letter-spacing: 0.06em;
+  overflow-wrap: anywhere;
+}
+
 .mn-gift .mn-tone {
   padding-bottom: 8px;
 }

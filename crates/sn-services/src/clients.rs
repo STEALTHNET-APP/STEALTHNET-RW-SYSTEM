@@ -180,6 +180,8 @@ impl TariffBrief {
 pub struct CardStats {
     pub paid_total: Money,
     pub payments_count: i64,
+    #[serde(skip)]
+    pub all_payments_count: i64,
     pub referrals_count: i64,
     pub referrer: Option<ClientPerson>,
     pub referrer_manual: bool,
@@ -544,6 +546,7 @@ impl<'a> ClientOps<'a> {
             stats: CardStats {
                 paid_total: Money::new(stats.paid_total_minor, currency),
                 payments_count: stats.payments_count,
+                all_payments_count: stats.all_payments_count,
                 referrals_count: stats.referrals_count,
                 referrer: stats.referrer,
                 referrer_manual: stats.referrer_manual,

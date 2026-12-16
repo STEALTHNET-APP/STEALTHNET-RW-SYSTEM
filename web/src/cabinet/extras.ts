@@ -50,7 +50,7 @@ export type AddonChoice = { kind: 'devices'; count: number } | { kind: 'traffic'
 
 export type ItemQuote = { quote: Quote['quote']; methods: CheckoutMethod[] };
 
-export type PayResult = { type: 'redirect'; payment_id: string; pay_url: string } | { type: 'completed'; order_id: string };
+export type PayResult = { type: 'redirect'; payment_id: string; pay_url: string } | { type: 'completed'; payment_id: string };
 
 export function addonItem(subscriptionId: number, choice: AddonChoice) {
   return {

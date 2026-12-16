@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { count, dateLong, days as dayCount, money, MINUS, type Money } from '../lib/format';
@@ -6,17 +6,19 @@ import { t } from '../lib/i18n';
 import { promoCut, promoOf, promoQuoteNote, promoTitle } from '../lib/promo';
 import { supportTickets } from '../lib/support';
 import { Card, useCabinet } from './CabinetApp';
-import { CancelPaymentButton, CancelPaymentError, useCancelPayment } from './CancelPayment';
+import { CancelPaymentButton, CancelPaymentError } from './CancelPayment';
+import type { PayResult } from './extras';
 import { gbText, ladderText, linesOf, resetPlan, stars, transitionText, type Catalog, type CheckoutMethod, type Quote, type QuoteLineView, type TariffOffer } from './model';
+import { waitTitle } from './payments';
 import { checkPromo, handedCode, mineTitle, promoFailText, useMinePromo } from './promo';
 import { CABINET_SUB_KEY, useSubs } from './SubSwitch';
 import { fullCategory, fullNote, NEWEST, newTargetNote, payTargets, remember, resolveTarget, subName, subState, targetView, type PayTarget } from './subs';
+import { usePayWait } from './usePayWait';
 import { methodKey } from '../lib/methods';
+import type { PayState } from '../lib/payWatch';
 import { categoryOffers, categoryPick, deviceChoice, devicesNow, firstPick, flatFirst, flatPlans, flatTerm, forSale, offerById, offerCategories, ownOf, plansNote, renewsCurrent, SHORT_PERIOD_DAYS, tariffPick, targetPick, termNote, type OfferPick } from '../lib/offers';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 import { TariffNote, TgSpan } from '../lib/TgText';
-
-type Payment = { payment_id: string; status: string; order_status: string; pay_url: string | null };
 
 const PAYMENT_KEY = 'sn.cabinet.payment';
 
@@ -24,11 +26,20 @@ function failText(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
 }
 
-function forgetPayment(): void {
-  try {
-    window.sessionStorage.removeItem(PAYMENT_KEY);
-  } catch {
-    return;
+function waitText(state: PayState): string {
+  switch (state) {
+    case 'paid':
+      return t('Обновляем подписку…');
+    case 'late':
+      return t('Подписка обновится в ближайшее время, второй раз платить не нужно.');
+    case 'review':
+      return t('Проверяем платёж, подписка обновится в ближайшее время.');
+    case 'failed':
+      return t('Деньги не списаны или возвращены. Попробуйте ещё раз или выберите другой способ.');
+    case 'ready':
+      return t('Подписка обновлена.');
+    case 'waiting':
+      return t('Как только платёжная система подтвердит оплату, подписка обновится сама.');
   }
 }
 
@@ -48,11 +59,11 @@ function methodAmount(method: CheckoutMethod): number | null {
 }
 
 export function Pay() {
-  const { me, site, reload } = useCabinet();
+  const { me, site } = useCabinet();
   const receipt = useReceiptEmail(me);
   const navigate = useNavigate();
   const location = useLocation();
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const subs = useSubs();
   const multi = me.multi_subscriptions === true;
@@ -73,14 +84,13 @@ export function Pay() {
   const [method, setMethod] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [waiting, setWaiting] = useState<Payment | null>(null);
-  const closed = useRef<string | null>(null);
-  const cancelWait = useCancelPayment((id) => {
-    closed.current = id;
-    forgetPayment();
-    setWaiting(null);
-    setParams({});
-  });
+  const issued = useCallback(async (id: number | null) => {
+    if (id !== null) {
+      remember(CABINET_SUB_KEY, id);
+    }
+  }, []);
+  const wait = usePayWait(PAYMENT_KEY, issued);
+  const leaving = useRef(false);
   const seq = useRef(0);
   const touched = useRef(params.has('tariff'));
 
@@ -237,47 +247,10 @@ export function Pay() {
   const starsMode = chosen?.kind === 'stars';
 
   useEffect(() => {
-    const id = params.get('payment') ?? (() => {
-      try {
-        return window.sessionStorage.getItem(PAYMENT_KEY);
-      } catch {
-        return null;
-      }
-    })();
-    if (!id) {
-      return;
+    if (leaving.current && wait.state === 'ready') {
+      navigate('/cabinet');
     }
-    let alive = true;
-    const tick = async (attempt: number) => {
-      try {
-        const p = await api<Payment>(`/api/client/payments/${id}`);
-        if (!alive || closed.current === id) {
-          return;
-        }
-        setWaiting(p);
-        if (p.order_status === 'fulfilled' || p.order_status === 'review' || p.order_status === 'canceled' || p.order_status === 'refunded') {
-          try {
-            window.sessionStorage.removeItem(PAYMENT_KEY);
-          } catch {
-            return;
-          }
-          if (p.order_status === 'fulfilled') {
-            await reload();
-          }
-          return;
-        }
-        if (attempt < 60) {
-          window.setTimeout(() => void tick(attempt + 1), 3000);
-        }
-      } catch {
-        setWaiting(null);
-      }
-    };
-    void tick(0);
-    return () => {
-      alive = false;
-    };
-  }, [params, reload]);
+  }, [wait.state, navigate]);
 
   if (error && !catalog) {
     return (
@@ -394,7 +367,7 @@ export function Pay() {
     setBusy(true);
     setError(null);
     try {
-      const res = await api<{ type: 'redirect'; payment_id: string; pay_url: string } | { type: 'completed'; order_id: string }>('/api/client/checkout', {
+      const res = await api<PayResult>('/api/client/checkout', {
         method: 'POST',
         body: {
           email: email ?? undefined,
@@ -408,16 +381,12 @@ export function Pay() {
         remember(CABINET_SUB_KEY, NEWEST);
       }
       if (res.type === 'redirect') {
-        try {
-          window.sessionStorage.setItem(PAYMENT_KEY, res.payment_id);
-        } catch {
-          setParams({ payment: res.payment_id });
-        }
+        wait.leave(res.payment_id);
         window.location.href = res.pay_url;
         return;
       }
-      await reload();
-      navigate('/cabinet');
+      leaving.current = true;
+      wait.paid(res.payment_id);
     } catch (err) {
       if (!receipt.refused(err)) {
         setError(failText(err, t('Оплата не началась')));
@@ -427,48 +396,34 @@ export function Pay() {
     }
   };
 
-  if (waiting) {
-    const done = waiting.order_status === 'fulfilled';
-    const review = waiting.order_status === 'review';
-    const failed = waiting.order_status === 'canceled' || waiting.order_status === 'refunded';
-    const pending = waiting.status === 'pending' && !done && !review && !failed;
+  if (wait.bill && wait.state) {
+    const { bill, state } = wait;
     return (
       <div className="cb-stack">
         <Card className="cb-wait" label={t('Оплата')}>
-          <h1 className="cb-h1">{done ? t('Оплата прошла') : review ? t('Оплата принята') : failed ? t('Оплата не прошла') : t('Ждём оплату')}</h1>
-          <p className="cb-ink2">
-            {done
-              ? t('Подписка обновлена.')
-              : review
-                ? t('Проверяем платёж, подписка обновится в ближайшее время.')
-                : failed
-                  ? t('Деньги не списаны или возвращены. Попробуйте ещё раз или выберите другой способ.')
-                  : t('Как только платёжная система подтвердит оплату, подписка обновится сама.')}
+          <h1 className="cb-h1">{waitTitle(state)}</h1>
+          <p className="cb-ink2" role="status">
+            {waitText(state)}
           </p>
-          <div className="cb-btns">
-            <Link to="/cabinet" className="cb-main">
-              {t('В кабинет')}
-            </Link>
-            {!done && !review && waiting.pay_url && !failed ? (
-              <a className="cb-second" href={waiting.pay_url}>
-                {t('Вернуться к оплате')}
-              </a>
-            ) : null}
-            {pending ? <CancelPaymentButton id={waiting.payment_id} state={cancelWait} /> : null}
-            {failed ? (
-              <button
-                type="button"
-                className="cb-second"
-                onClick={() => {
-                  setWaiting(null);
-                  setParams({});
-                }}
-              >
-                {t('Выбрать заново')}
-              </button>
-            ) : null}
-          </div>
-          <CancelPaymentError state={cancelWait} />
+          {state === 'paid' ? null : (
+            <div className="cb-btns">
+              <Link to="/cabinet" className="cb-main">
+                {t('В кабинет')}
+              </Link>
+              {state === 'waiting' && bill.pay_url ? (
+                <a className="cb-second" href={bill.pay_url}>
+                  {t('Вернуться к оплате')}
+                </a>
+              ) : null}
+              {state === 'waiting' && bill.status === 'pending' ? <CancelPaymentButton id={bill.payment_id} state={wait.cancel} /> : null}
+              {state === 'failed' ? (
+                <button type="button" className="cb-second" onClick={wait.drop}>
+                  {t('Выбрать заново')}
+                </button>
+              ) : null}
+            </div>
+          )}
+          <CancelPaymentError state={wait.cancel} />
         </Card>
       </div>
     );

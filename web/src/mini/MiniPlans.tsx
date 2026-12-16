@@ -7,9 +7,9 @@ import { gbText, ladderText, linesOf, resetPlan, stars, transitionText, type Cat
 import { checkPromo, handedCode, mineTitle, promoFailText, useMinePromo } from '../cabinet/promo';
 import { fullCategory, fullNote, NEWEST, newTargetNote, payTargets, remember, resolveTarget, subName, subState, targetView, type PayTarget } from '../cabinet/subs';
 import { BackHead, MINI_SUB_KEY, useMini } from './MiniApp';
-import { stageOf } from './payWatch';
 import { openExternal, webApp } from './telegram';
 import { methodKey } from '../lib/methods';
+import { payTaken, stageOf } from '../lib/payWatch';
 import { promoCut, promoOf, promoQuoteNote, promoTitle } from '../lib/promo';
 import { categoryOffers, categoryPick, deviceChoice, devicesNow, firstPick, flatFirst, flatPlans, flatTerm, forSale, offerById, offerCategories, ownOf, plansNote, renewsCurrent, SHORT_PERIOD_DAYS, tariffPick, targetPick, termNote, type OfferPick } from '../lib/offers';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
@@ -87,7 +87,7 @@ export function MiniPlans() {
   const [otherWallet, setOtherWallet] = useState<string | null>(null);
   const [bills, setBills] = useState<string[]>([]);
   const stage = stageOf(payments, bills);
-  const paid = stage === 'paid' || stage === 'late' || stage === 'ready';
+  const paid = payTaken(stage);
   const seq = useRef(0);
   const armed = useRef(0);
   const reopened = useRef(paying);

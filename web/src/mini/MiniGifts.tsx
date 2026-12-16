@@ -5,6 +5,7 @@ import { money } from '../lib/format';
 import { t } from '../lib/i18n';
 import { methodKey } from '../lib/methods';
 import { defaultPeriod } from '../lib/offers';
+import { payTaken, stageOf } from '../lib/payWatch';
 import { promoCut, promoOf, promoTitle } from '../lib/promo';
 import type { ItemQuote, PayResult } from '../cabinet/extras';
 import { codeDaysText, failText, firstTarget, giftItem, giftState, GIFTS, limitNote, planText, targetBody, term, type GiftOffers, type GiftTarget, type MyGift, type RedeemPreview, type Redeemed } from '../cabinet/gifting';
@@ -12,6 +13,7 @@ import { stars } from '../cabinet/model';
 import { BackHead, useMini } from './MiniApp';
 import { openExternal, webApp } from './telegram';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
+import { usePayWatch } from '../lib/usePayWatch';
 
 function Redeem({ code, onClose }: { code: string; onClose: () => void }) {
   const { reload } = useMini();
@@ -108,19 +110,49 @@ function Redeem({ code, onClose }: { code: string; onClose: () => void }) {
   );
 }
 
+function CopyGift({ gift, className }: { gift: MyGift; className: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(gift.links.bot ?? gift.code);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
+  return (
+    <button type="button" className={`${className} press`} onClick={() => void copy()}>
+      {copied ? t('Скопировано') : gift.links.bot ? t('Скопировать ссылку для друга') : t('Скопировать код')}
+    </button>
+  );
+}
+
+function Bought({ gift, onAgain }: { gift: MyGift | null; onAgain: () => void }) {
+  return (
+    <section className="mn-card mn-pad" aria-label={t('Подарок оплачен')}>
+      <strong>{t('Подарок оплачен')}</strong>
+      <span className="mn-ink2" role="status">
+        {gift
+          ? t('«{name}» на {term}. Отправьте другу код или ссылку, он активирует подарок в боте или в кабинете.', { name: gift.tariff_name, term: gift.term })
+          : t('Код подарка придёт в чат с ботом и появится в «Моих подарках».')}
+      </span>
+      {gift ? (
+        <>
+          <strong className="mn-gift-big mono">{gift.code}</strong>
+          <CopyGift key={gift.id} gift={gift} className="mn-main sm" />
+        </>
+      ) : null}
+      <button type="button" className="mn-btn2 press" onClick={onAgain}>
+        {t('Подарить ещё')}
+      </button>
+    </section>
+  );
+}
+
 function Mine({ mine }: { mine: MyGift[] }) {
-  const [copied, setCopied] = useState<number | null>(null);
   if (mine.length === 0) {
     return null;
   }
-  const copy = async (g: MyGift) => {
-    try {
-      await navigator.clipboard.writeText(g.links.bot ?? g.code);
-      setCopied(g.id);
-    } catch {
-      setCopied(null);
-    }
-  };
   return (
     <section aria-label={t('Мои подарки')} className="mn-gifts">
       <div className="mn-pay-head">
@@ -138,11 +170,7 @@ function Mine({ mine }: { mine: MyGift[] }) {
                 <span className="mono mn-gift-code">{g.code}</span>
               </span>
               <span className={`mn-tone ${state.tone}`}>{state.text}</span>
-              {g.status === 'active' ? (
-                <button type="button" className="mn-link press" onClick={() => void copy(g)}>
-                  {copied === g.id ? t('Скопировано') : g.links.bot ? t('Скопировать ссылку для друга') : t('Скопировать код')}
-                </button>
-              ) : null}
+              {g.status === 'active' ? <CopyGift gift={g} className="mn-link" /> : null}
             </div>
           );
         })}
@@ -152,7 +180,7 @@ function Mine({ mine }: { mine: MyGift[] }) {
 }
 
 export function MiniGifts() {
-  const { me } = useMini();
+  const { me, reload } = useMini();
   const receipt = useReceiptEmail(me);
   const [params, setParams] = useSearchParams();
   const code = params.get('code');
@@ -170,13 +198,16 @@ export function MiniGifts() {
   const [codeOpen, setCodeOpen] = useState(false);
   const seq = useRef(0);
 
-  const loadMine = useCallback(async () => {
-    try {
-      setMine(await api<MyGift[]>(`${GIFTS}/mine`));
-    } catch {
-      setMine([]);
-    }
-  }, []);
+  const loadMine = useCallback(async () => setMine(await api<MyGift[]>(`${GIFTS}/mine`)), []);
+  const settle = useCallback(async () => {
+    await loadMine();
+    await reload();
+  }, [loadMine, reload]);
+  const [payments, followPayment] = usePayWatch(settle);
+  const [bills, setBills] = useState<string[]>([]);
+  const stage = stageOf(payments, bills);
+  const paid = payTaken(stage);
+  const issued = stage === 'ready';
 
   useEffect(() => {
     api<GiftOffers>(`${GIFTS}/offers`)
@@ -189,8 +220,14 @@ export function MiniGifts() {
         }
       })
       .catch((err) => setLoadError(failText(err, t('Подарки сейчас недоступны'))));
-    void loadMine();
+    loadMine().catch(() => undefined);
   }, [loadMine]);
+
+  useEffect(() => {
+    if (issued) {
+      window.scrollTo(0, 0);
+    }
+  }, [issued]);
 
   const list = offers?.offers ?? [];
   const offer = list.find((o) => o.tariff.id === tariff) ?? null;
@@ -227,9 +264,16 @@ export function MiniGifts() {
   const q = quote?.quote ?? null;
   const totalText = starsMode && q?.stars ? stars(q.stars.total) : q ? money(q.total) : '';
   const balanceShort = methods.find((m) => m.kind === 'balance' && m.unavailable?.type === 'insufficient_balance');
+  const problem = paid ? null : stage === 'failed' ? t('Оплата не прошла. Попробуйте ещё раз или выберите другой способ.') : error;
+  const status = stage === 'late' ? t('Оплата принята. Код подарка появится здесь и придёт в чат с ботом, второй раз платить не нужно.') : paid ? t('Оплачено. Готовим код подарка…') : stage === 'failed' ? null : note;
+
+  const again = () => {
+    setBills([]);
+    setNote(null);
+  };
 
   const pay = async () => {
-    if (!offer || !periodOffer || !chosen) {
+    if (!offer || !periodOffer || !chosen || paid) {
       return;
     }
     const email = receipt.take(chosen);
@@ -244,6 +288,8 @@ export function MiniGifts() {
         method: 'POST',
         body: { email: email ?? undefined, item: giftItem(offer.tariff.id, periodOffer.period_id), provider: chosen.provider, method: chosen.method ?? undefined },
       });
+      setBills((ids) => [...ids, res.payment_id]);
+      followPayment(res.payment_id, res.type === 'completed');
       if (res.type === 'redirect') {
         if (inTelegramWallet) {
           try {
@@ -256,11 +302,10 @@ export function MiniGifts() {
           }
         }
         openExternal(res.pay_url);
-        setNote(t('Оплата открылась в новом окне. Когда она пройдёт, код подарка придёт в чат с ботом и появится ниже.'));
+        setNote(t('Оплата открылась в новом окне. Когда она пройдёт, код подарка появится здесь и придёт в чат с ботом.'));
         return;
       }
-      setNote(t('Оплачено с баланса. Код подарка появится ниже через несколько секунд и придёт в чат с ботом.'));
-      window.setTimeout(() => void loadMine(), 2500);
+      void reload();
     } catch (err) {
       if (!receipt.refused(err)) {
         setError(failText(err, t('Оплата не началась')));
@@ -279,11 +324,24 @@ export function MiniGifts() {
     );
   }
 
+  const redeem = code ? <Redeem key={code} code={code} onClose={() => setParams({})} /> : null;
+
+  if (issued) {
+    return (
+      <main className="mn-page">
+        <BackHead title={t('Подарки')} />
+        <Bought gift={mine[0] ?? null} onAgain={again} />
+        {redeem}
+        <Mine mine={mine} />
+      </main>
+    );
+  }
+
   return (
     <main className="mn-page plans">
       <BackHead title={t('Подарки')} />
-      {code ? (
-        <Redeem code={code} onClose={() => setParams({})} />
+      {redeem ? (
+        redeem
       ) : codeOpen ? (
         <form
           className="mn-promo"
@@ -372,16 +430,16 @@ export function MiniGifts() {
               ))}
             </div>
             {balanceShort?.unavailable?.type === 'insufficient_balance' ? <p className="mn-muted small">{t('Не хватает: на балансе {amount}', { amount: money(me.balance) })}</p> : null}
-            {error ? <p className="mn-error">{error}</p> : null}
-            {note ? (
+            {problem ? <p className="mn-error">{problem}</p> : null}
+            {status ? (
               <p role="status" className="mn-note">
-                {note}
+                {status}
               </p>
             ) : null}
           </div>
           {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} mini /> : null}
-          <button type="button" className="mn-main mn-paybtn press" onClick={() => void pay()} disabled={busy || !chosen || !q}>
-            {busy ? t('Открываем оплату…') : inTelegramWallet ? t('Подарить за {amount} в Telegram', { amount: totalText }) : t('Подарить за {amount}', { amount: totalText })}
+          <button type="button" className="mn-main mn-paybtn press" onClick={() => void pay()} disabled={busy || paid || !chosen || !q}>
+            {paid ? t('Оплачено') : busy ? t('Открываем оплату…') : inTelegramWallet ? t('Подарить за {amount} в Telegram', { amount: totalText }) : t('Подарить за {amount}', { amount: totalText })}
           </button>
         </>
       ) : null}

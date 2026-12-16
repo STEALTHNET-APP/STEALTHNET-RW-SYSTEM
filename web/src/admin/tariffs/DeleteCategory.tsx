@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import { api, ApiError } from '../../lib/api';
 import { plural } from '../../lib/format';
 import { Dialog } from '../client/dialogs';
-import { removalPath, type Category } from './model';
+import { categoryTitle, removalPath, type Category } from './model';
 
 type Props = {
   category: Category;
@@ -55,7 +55,7 @@ export function DeleteCategory({ category, others, tariffs, botTexts, onCreate, 
             {others.length > 1 ? <option value="">Выберите категорию</option> : null}
             {others.map((c) => (
               <option key={c.id} value={c.id}>
-                {c.visible ? c.name : `${c.name} · скрыта от клиентов`}
+                {categoryTitle(c)}
               </option>
             ))}
           </select>

@@ -485,6 +485,12 @@ function LimitsPhone({ data }: { data: LimitsData }) {
     }
   };
 
+  const remove = (rule: Rule) =>
+    run(async () => {
+      await data.remove(rule.id);
+      setEditing((open) => (open?.rule?.id === rule.id ? null : open));
+    }, 'Правило удалено');
+
   const exceedItem = (e: Exceed, actions: boolean) => {
     const state = exceedState(e);
     const key = `lift${e.id}`;
@@ -569,7 +575,21 @@ function LimitsPhone({ data }: { data: LimitsData }) {
                     <span className="hp-note muted">{actionsText(r, squads)}</span>
                     {!r.enabled ? <span className="hp-note muted">Выключено</span> : null}
                   </span>
-                  {editable ? (
+                  {!editable ? null : asking === `del${r.id}` ? (
+                    <div className="np-ask">
+                      <p>
+                        <strong>Удалить правило?</strong> Новые превышения по нему не появятся. Уже наложенные ограничения снимутся в свой срок, история сохранится.
+                      </p>
+                      <div className="np-ask-btns">
+                        <button type="button" className="np-ok press" disabled={busy} onClick={() => void remove(r)}>
+                          {busy ? 'Удаляем…' : 'Удалить'}
+                        </button>
+                        <button type="button" className="np-cancel press" disabled={busy} onClick={() => setAsking(null)}>
+                          Отменить
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
                     <span className="pt-pbtns">
                       <button type="button" className="hp-pill" onClick={() => setEditing({ rule: r })}>
                         <span>Изменить</span>
@@ -577,8 +597,11 @@ function LimitsPhone({ data }: { data: LimitsData }) {
                       <button type="button" className="hp-pill" disabled={busy} onClick={() => void run(() => data.save(r.id, { ...ruleInput(r), enabled: !r.enabled }), r.enabled ? 'Правило выключено' : 'Правило включено')}>
                         <span>{r.enabled ? 'Выключить' : 'Включить'}</span>
                       </button>
+                      <button type="button" className="hp-pill" disabled={busy} onClick={() => setAsking(`del${r.id}`)}>
+                        <span>Удалить</span>
+                      </button>
                     </span>
-                  ) : null}
+                  )}
                 </li>
               ))}
             </ul>

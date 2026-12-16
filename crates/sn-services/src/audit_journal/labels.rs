@@ -2169,6 +2169,7 @@ const FIELDS: &[(&str, &str)] = &[
 
 const ACTION_FIELDS: &[(&str, &str, &str)] = &[
     ("tariff.update", "prices", "Цены"),
+    ("tariff.update", "category", "Категория"),
     ("analytics.mark_added", "day", "День"),
     ("analytics.mark_added", "text", "Отметка"),
     ("analytics.mark_changed", "day", "День"),

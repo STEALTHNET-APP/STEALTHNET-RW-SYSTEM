@@ -1,16 +1,18 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { dateLong, money, MINUS, traffic } from '../lib/format';
 import { t } from '../lib/i18n';
 import { addonItem, addonLadder, daysText, doneText, firstKind, leftoverText, offerUrl, type AddonChoice, type AddonKind, type AddonsOffer, type ItemQuote, type PayResult } from './extras';
 import { Card, useCabinet } from './CabinetApp';
-import { CancelPaymentButton, CancelPaymentError, useCancelPayment } from './CancelPayment';
+import { CancelPaymentButton, CancelPaymentError } from './CancelPayment';
 import { linesOf, stars } from './model';
-import { finished, type PaymentProgress } from './payments';
+import { waitTitle } from './payments';
 import { SubSwitch, useSubs } from './SubSwitch';
 import { subName } from './subs';
+import { usePayWait } from './usePayWait';
 import { methodKey } from '../lib/methods';
+import type { PayState } from '../lib/payWatch';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 
 const ADDON_KEY = 'sn.cabinet.addon';
@@ -19,26 +21,27 @@ function failText(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
 }
 
-function readKey(): string | null {
-  try {
-    return window.sessionStorage.getItem(ADDON_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function forgetKey(): void {
-  try {
-    window.sessionStorage.removeItem(ADDON_KEY);
-  } catch {
-    return;
+function waitText(state: PayState, done: string | null): string {
+  switch (state) {
+    case 'paid':
+      return t('Обновляем лимит…');
+    case 'late':
+      return t('Лимит обновится в ближайшее время, второй раз платить не нужно.');
+    case 'review':
+      return t('Проверяем платёж, лимит обновится в ближайшее время.');
+    case 'failed':
+      return t('Деньги не списаны или возвращены. Попробуйте ещё раз или выберите другой способ.');
+    case 'ready':
+      return done ?? t('Лимит подписки обновлён.');
+    case 'waiting':
+      return t('Как только платёжная система подтвердит оплату, лимит обновится сам.');
   }
 }
 
 export function AddonsPage() {
-  const { me, site, reload } = useCabinet();
+  const { me, site } = useCabinet();
   const receipt = useReceiptEmail(me);
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
   const [asked] = useState(() => params.get('kind'));
   const subs = useSubs();
   const live = subs.list === undefined ? undefined : subs.chosen;
@@ -52,17 +55,19 @@ export function AddonsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
-  const [waiting, setWaiting] = useState<PaymentProgress | null>(null);
-  const closed = useRef<string | null>(null);
-  const cancelWait = useCancelPayment((id) => {
-    closed.current = id;
-    forgetKey();
-    setWaiting(null);
-    setParams({});
-  });
   const seq = useRef(0);
 
   const subscriptionId = live && live.status !== 'expired' ? live.subscription.id : null;
+  const reloadSubs = subs.reload;
+  const issued = useCallback(async () => {
+    await reloadSubs();
+    const next = subscriptionId === null ? null : await api<AddonsOffer>(offerUrl(subscriptionId)).catch(() => null);
+    if (next) {
+      setOffer(next);
+      setCount(1);
+    }
+  }, [reloadSubs, subscriptionId]);
+  const wait = usePayWait(ADDON_KEY, issued);
 
   useEffect(() => {
     if (subscriptionId === null) {
@@ -93,40 +98,6 @@ export function AddonsPage() {
       alive = false;
     };
   }, [subscriptionId, asked]);
-
-  useEffect(() => {
-    const id = params.get('payment') ?? readKey();
-    if (!id) {
-      return;
-    }
-    let alive = true;
-    const tick = async (attempt: number) => {
-      try {
-        const progress = await api<PaymentProgress>(`/api/client/payments/${id}`);
-        if (!alive || closed.current === id) {
-          return;
-        }
-        setWaiting(progress);
-        if (finished(progress)) {
-          forgetKey();
-          if (progress.order_status === 'fulfilled') {
-            await reload();
-          }
-          return;
-        }
-        if (attempt < 60) {
-          window.setTimeout(() => void tick(attempt + 1), 3000);
-        }
-      } catch {
-        forgetKey();
-        setWaiting(null);
-      }
-    };
-    void tick(0);
-    return () => {
-      alive = false;
-    };
-  }, [params, reload]);
 
   const devices = offer?.devices.offer ?? null;
   const trafficOffer = offer?.traffic.offer ?? null;
@@ -181,19 +152,12 @@ export function AddonsPage() {
         body: { email: email ?? undefined, item: addonItem(subscriptionId, choice), provider: chosen.provider, method: chosen.method ?? undefined, return_url: `${window.location.origin}/cabinet/addons` },
       });
       if (res.type === 'redirect') {
-        try {
-          window.sessionStorage.setItem(ADDON_KEY, res.payment_id);
-        } catch {
-          setParams({ payment: res.payment_id });
-        }
+        wait.leave(res.payment_id);
         window.location.href = res.pay_url;
         return;
       }
       setDone(doneText(choice));
-      await reload();
-      const next = await api<AddonsOffer>(offerUrl(subscriptionId));
-      setOffer(next);
-      setCount(1);
+      wait.paid(res.payment_id);
     } catch (err) {
       if (!receipt.refused(err)) {
         setError(failText(err, t('Оплата не началась')));
@@ -203,50 +167,41 @@ export function AddonsPage() {
     }
   };
 
-  if (waiting) {
-    const ok = waiting.order_status === 'fulfilled';
-    const review = waiting.order_status === 'review';
-    const failed = waiting.order_status === 'canceled' || waiting.order_status === 'refunded';
-    const pending = waiting.status === 'pending' && !ok && !review && !failed;
+  if (wait.bill && wait.state) {
+    const { bill, state } = wait;
     return (
       <div className="cb-stack cb-narrow">
         <Card className="cb-wait" label={t('Докупка')}>
-          <h1 className="cb-h1">{ok ? t('Оплата прошла') : review ? t('Оплата принята') : failed ? t('Оплата не прошла') : t('Ждём оплату')}</h1>
-          <p className="cb-ink2">
-            {ok
-              ? t('Лимит подписки обновлён.')
-              : review
-                ? t('Проверяем платёж, лимит обновится в ближайшее время.')
-                : failed
-                  ? t('Деньги не списаны или возвращены. Попробуйте ещё раз или выберите другой способ.')
-                  : t('Как только платёжная система подтвердит оплату, лимит обновится сам.')}
+          <h1 className="cb-h1">{waitTitle(state)}</h1>
+          <p className="cb-ink2" role="status">
+            {waitText(state, done)}
           </p>
-          <div className="cb-btns">
-            <Link to="/cabinet" className="cb-main">
-              {t('В кабинет')}
-            </Link>
-            {pending && waiting.pay_url ? (
-              <a className="cb-second" href={waiting.pay_url}>
-                {t('Вернуться к оплате')}
-              </a>
-            ) : null}
-            {pending ? (
-              <CancelPaymentButton id={waiting.payment_id} state={cancelWait} />
-            ) : (
-              <button
-                type="button"
-                className="cb-second"
-                onClick={() => {
-                  forgetKey();
-                  setWaiting(null);
-                  setParams({});
-                }}
-              >
-                {t('Докупить ещё')}
-              </button>
-            )}
-          </div>
-          <CancelPaymentError state={cancelWait} />
+          {state === 'paid' ? null : (
+            <div className="cb-btns">
+              <Link to="/cabinet" className="cb-main">
+                {t('В кабинет')}
+              </Link>
+              {state === 'waiting' && bill.pay_url ? (
+                <a className="cb-second" href={bill.pay_url}>
+                  {t('Вернуться к оплате')}
+                </a>
+              ) : null}
+              {state === 'waiting' && bill.status === 'pending' ? <CancelPaymentButton id={bill.payment_id} state={wait.cancel} /> : null}
+              {state === 'ready' || state === 'review' || state === 'failed' ? (
+                <button
+                  type="button"
+                  className="cb-second"
+                  onClick={() => {
+                    setDone(null);
+                    wait.drop();
+                  }}
+                >
+                  {state === 'failed' ? t('Выбрать заново') : t('Докупить ещё')}
+                </button>
+              ) : null}
+            </div>
+          )}
+          <CancelPaymentError state={wait.cancel} />
         </Card>
       </div>
     );
@@ -452,11 +407,6 @@ export function AddonsPage() {
             {error ? (
               <p className="cb-error" role="alert">
                 {error}
-              </p>
-            ) : null}
-            {done ? (
-              <p className="cb-note" role="status">
-                {done}
               </p>
             ) : null}
             {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} /> : null}

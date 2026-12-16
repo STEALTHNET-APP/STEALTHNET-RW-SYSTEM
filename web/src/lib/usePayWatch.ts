@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { api } from '../lib/api';
-import { followPays, type PayAnswer, type PayWatch } from './payWatch';
+import { api } from './api';
+import { followPays, type PayAnswer, type PayFollow, type PayWatch } from './payWatch';
 
-export function usePayWatch(settle: (subscriptionId: number | null) => Promise<void>): [PayWatch[], (id: string, paid: boolean) => void] {
+export function usePayWatch(settle: (subscriptionId: number | null) => Promise<void>): [PayWatch[], PayFollow['follow'], PayFollow['drop']] {
   const [watches, setWatches] = useState<PayWatch[]>([]);
   const latest = useRef(settle);
   const [pays] = useState(() =>
@@ -22,5 +22,5 @@ export function usePayWatch(settle: (subscriptionId: number | null) => Promise<v
 
   useEffect(() => pays.close, [pays]);
 
-  return [watches, pays.follow];
+  return [watches, pays.follow, pays.drop];
 }

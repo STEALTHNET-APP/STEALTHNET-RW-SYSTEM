@@ -1,6 +1,7 @@
 import { bonusOf, bonusReached } from '../lib/bonus';
 import { count, dateTime, money, moneyExact, periodLabel, timeHM, type Money } from '../lib/format';
 import { t } from '../lib/i18n';
+import type { PayState } from '../lib/payWatch';
 import type { Currency } from '../lib/types';
 import { stars } from './model';
 
@@ -50,7 +51,7 @@ export type TopUpOptions = {
   methods: TopUpMethod[];
 };
 
-export type PaymentProgress = { payment_id: string; status: PaymentStatus; order_status: string; pay_url: string | null };
+export type PaymentProgress = { payment_id: string; status: PaymentStatus; order_status: string; subscription_id: number | null; pay_url: string | null };
 
 export type Tone = 'ink2' | 'warn' | 'muted' | 'bad';
 
@@ -219,6 +220,21 @@ export function bonusText(minor: number, currency: Currency, method: TopUpMethod
     amount: money({ minor, currency }),
     bonus: moneyExact({ minor: bonus, currency }),
   });
+}
+
+export function waitTitle(state: PayState): string {
+  switch (state) {
+    case 'paid':
+    case 'ready':
+      return t('Оплата прошла');
+    case 'late':
+    case 'review':
+      return t('Оплата принята');
+    case 'failed':
+      return t('Оплата не прошла');
+    case 'waiting':
+      return t('Ждём оплату');
+  }
 }
 
 export function finished(progress: PaymentProgress): boolean {

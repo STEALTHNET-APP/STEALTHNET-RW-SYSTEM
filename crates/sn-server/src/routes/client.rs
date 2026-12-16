@@ -595,7 +595,7 @@ async fn me(
         "channel": client.0.channel,
         "full_access": client.0.full_access,
         "two_factor": card.two_factor,
-        "payments_count": card.stats.payments_count,
+        "payments_count": card.stats.all_payments_count,
         "email": email,
         "receipt_email": card.receipt_email,
         "email_change": email_change,

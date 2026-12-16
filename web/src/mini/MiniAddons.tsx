@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { dateLong, money, MINUS, traffic } from '../lib/format';
 import { t } from '../lib/i18n';
 import { linesOf, stars } from '../cabinet/model';
 import { addonItem, addonLadder, daysText, doneText, firstKind, leftoverText, offerUrl, type AddonChoice, type AddonKind, type AddonsOffer, type ItemQuote, type PayResult } from '../cabinet/extras';
+import type { HomeNote } from './homeNote';
 import { BackHead, MiniSubSwitch, useMini } from './MiniApp';
 import { openExternal, webApp } from './telegram';
 import { methodKey } from '../lib/methods';
+import { payTaken, stageOf } from '../lib/payWatch';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 
 function failText(err: unknown, fallback: string): string {
@@ -15,7 +17,8 @@ function failText(err: unknown, fallback: string): string {
 }
 
 export function MiniAddons() {
-  const { me, view, reload } = useMini();
+  const { me, view, payments, followPayment } = useMini();
+  const navigate = useNavigate();
   const receipt = useReceiptEmail(me);
   const [params] = useSearchParams();
   const [offer, setOffer] = useState<AddonsOffer | null>(null);
@@ -29,20 +32,21 @@ export function MiniAddons() {
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [otherWallet, setOtherWallet] = useState<string | null>(null);
+  const [bills, setBills] = useState<Array<{ id: string; done: string }>>([]);
+  const stage = stageOf(payments, bills.map((bill) => bill.id));
+  const paid = payTaken(stage);
   const seq = useRef(0);
   const subscriptionId = view && !view.subscription.ended_at ? view.subscription.id : null;
   const asked = params.get('kind');
 
-  const load = async (id: number, keep: boolean) => {
+  const load = async (id: number) => {
     try {
       const next = await api<AddonsOffer>(offerUrl(id));
       setOffer(next);
       setLoadError(null);
-      if (!keep) {
-        setKind(firstKind(next, asked));
-        setCount(1);
-        setPack(next.traffic.offer?.packs[0]?.gb ?? null);
-      }
+      setKind(firstKind(next, asked));
+      setCount(1);
+      setPack(next.traffic.offer?.packs[0]?.gb ?? null);
     } catch (err) {
       setLoadError(failText(err, t('Не удалось загрузить предложения')));
     }
@@ -55,9 +59,21 @@ export function MiniAddons() {
     setNote(null);
     setOtherWallet(null);
     if (subscriptionId !== null) {
-      void load(subscriptionId, false);
+      void load(subscriptionId);
     }
   }, [subscriptionId]);
+
+  const toHome = (state: HomeNote | null) => {
+    window.scrollTo(0, 0);
+    navigate('/app', { replace: true, state });
+  };
+
+  useEffect(() => {
+    if (stage === 'ready') {
+      const issued = bills.find((bill) => stageOf(payments, [bill.id]) === 'ready');
+      toHome(issued ? { note: issued.done } : null);
+    }
+  }, [stage]);
 
   const devices = offer?.devices.offer ?? null;
   const trafficOffer = offer?.traffic.offer ?? null;
@@ -96,9 +112,11 @@ export function MiniAddons() {
   const q = quote?.quote ?? null;
   const addonCut = q ? (linesOf(q.lines, 'device_discount')[0] ?? null) : null;
   const totalText = starsMode && q?.stars ? stars(q.stars.total) : q ? money(q.total) : '';
+  const problem = paid ? null : stage === 'failed' ? t('Оплата не прошла. Попробуйте ещё раз или выберите другой способ.') : error;
+  const status = stage === 'late' ? t('Оплата принята. Лимит обновится в ближайшее время, второй раз платить не нужно.') : paid ? t('Оплачено. Обновляем лимит…') : stage === 'failed' ? null : note;
 
   const pay = async () => {
-    if (subscriptionId === null || !choice || !chosen) {
+    if (subscriptionId === null || !choice || !chosen || paid) {
       return;
     }
     const email = receipt.take(chosen);
@@ -114,6 +132,8 @@ export function MiniAddons() {
         method: 'POST',
         body: { email: email ?? undefined, item: addonItem(subscriptionId, choice), provider: chosen.provider, method: chosen.method ?? undefined },
       });
+      setBills((list) => [...list, { id: res.payment_id, done: doneText(choice) }]);
+      followPayment(res.payment_id, res.type === 'completed');
       if (res.type === 'redirect') {
         if (inTelegramWallet) {
           try {
@@ -128,13 +148,7 @@ export function MiniAddons() {
         }
         openExternal(res.pay_url);
         setNote(t('Оплата открылась в новом окне. Когда она пройдёт, лимит обновится сам.'));
-        return;
       }
-      setNote(doneText(choice));
-      window.setTimeout(() => {
-        void reload();
-        void load(subscriptionId, true);
-      }, 1500);
     } catch (err) {
       if (!receipt.refused(err)) {
         setError(failText(err, t('Оплата не началась')));
@@ -276,11 +290,11 @@ export function MiniAddons() {
           ))}
         </div>
         {balanceShort?.unavailable?.type === 'insufficient_balance' ? <p className="mn-muted small">{t('Не хватает: на балансе {amount}', { amount: money(me.balance) })}</p> : null}
-        {error ? <p className="mn-error">{error}</p> : null}
-        {note ? (
+        {problem ? <p className="mn-error">{problem}</p> : null}
+        {status ? (
           <p role="status" className="mn-note">
-            {note}
-            {otherWallet ? (
+            {status}
+            {otherWallet && !paid ? (
               <>
                 {' '}
                 <button type="button" className="mn-link press" onClick={() => openExternal(otherWallet)}>
@@ -292,9 +306,15 @@ export function MiniAddons() {
         ) : null}
       </div>
       {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} mini /> : null}
-      <button type="button" className="mn-main mn-paybtn press" onClick={() => void pay()} disabled={busy || !chosen || !q || !choice}>
-        {busy ? t('Открываем оплату…') : inTelegramWallet ? t('Оплатить {amount} в Telegram', { amount: totalText }) : t('Оплатить {amount}', { amount: totalText })}
-      </button>
+      {stage === 'late' ? (
+        <button type="button" className="mn-main mn-paybtn press" onClick={() => toHome(null)}>
+          {t('На главную')}
+        </button>
+      ) : (
+        <button type="button" className="mn-main mn-paybtn press" onClick={() => void pay()} disabled={busy || paid || !chosen || !q || !choice}>
+          {paid ? t('Оплачено') : busy ? t('Открываем оплату…') : inTelegramWallet ? t('Оплатить {amount} в Telegram', { amount: totalText }) : t('Оплатить {amount}', { amount: totalText })}
+        </button>
+      )}
     </main>
   );
 }

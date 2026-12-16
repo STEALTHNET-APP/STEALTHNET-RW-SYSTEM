@@ -85,6 +85,39 @@ async fn save_menu(
     Ok(())
 }
 
+struct CategoryMove {
+    from: String,
+    to: String,
+    sort: i32,
+}
+
+async fn move_category(
+    db: &mut impl Db,
+    tariff: TariffId,
+    from: CategoryId,
+    to: CategoryId,
+    admin: AdminId,
+) -> ServiceResult<CategoryMove> {
+    let found = db.tariffs().lock_categories(&[from, to]).await?;
+    let name = |id| found.iter().find(|c| c.id == id).map(|c| c.name.clone());
+    let target =
+        name(to).ok_or_else(|| invalid("Категория", "такой уже нет, обновите страницу"))?;
+    let mut menus = read_menus(db).await?;
+    if let Some(mut source) = menus.remove(&from)
+        && let Some(note) = source.notes.remove(&tariff)
+    {
+        save_menu(db, from, Some(&source), admin).await?;
+        let mut menu = menus.remove(&to).unwrap_or_default();
+        menu.notes.insert(tariff, note);
+        save_menu(db, to, Some(&menu), admin).await?;
+    }
+    Ok(CategoryMove {
+        from: name(from).unwrap_or_default(),
+        to: target,
+        sort: db.tariffs().next_tariff_sort(to).await?,
+    })
+}
+
 pub const MAX_NAME_CHARS: usize = 100;
 pub const MAX_PERIOD_DAYS: u32 = 3_650;
 pub const MAX_DEVICES: u32 = 100;
@@ -173,6 +206,7 @@ pub(crate) fn update_details(
     before: &[TariffPeriod],
     after: &[TariffPeriod],
     currency: Currency,
+    moved: Option<(&str, &str)>,
 ) -> serde_json::Value {
     let mut pairs: Vec<(&TariffPeriod, &TariffPeriod)> = after
         .iter()
@@ -187,15 +221,21 @@ pub(crate) fn update_details(
         })
         .collect();
     pairs.sort_by_key(|(old, _)| old.days);
-    if pairs.is_empty() {
+    let mut from = serde_json::Map::new();
+    let mut to = serde_json::Map::new();
+    if let Some((old, new)) = moved {
+        from.insert("category".into(), old.into());
+        to.insert("category".into(), new.into());
+    }
+    if !pairs.is_empty() {
+        let (old, new): (Vec<_>, Vec<_>) = pairs.into_iter().unzip();
+        from.insert("prices".into(), prices_text(&old, currency).into());
+        to.insert("prices".into(), prices_text(&new, currency).into());
+    }
+    if from.is_empty() {
         return serde_json::json!({ "name": name });
     }
-    let (old, new): (Vec<_>, Vec<_>) = pairs.into_iter().unzip();
-    serde_json::json!({
-        "name": name,
-        "from": { "prices": prices_text(&old, currency) },
-        "to": { "prices": prices_text(&new, currency) },
-    })
+    serde_json::json!({ "name": name, "from": from, "to": to })
 }
 
 pub const IN_USE: &str = "tariff.in_use";
@@ -838,9 +878,18 @@ impl<'a> TariffAdmin<'a> {
         input.validate()?;
         let mut tx = self.services.store().begin().await?;
         let current = tx.tariffs().get(id).await?;
+        let mut next = input.to_new();
+        let moved = if input.category_id == current.category_id {
+            None
+        } else {
+            let moved =
+                move_category(&mut tx, id, current.category_id, input.category_id, admin).await?;
+            next.sort = moved.sort;
+            Some(moved)
+        };
         self.check_references(&mut tx, input, current.external_squad)
             .await?;
-        tx.tariffs().update(id, &input.to_new()).await?;
+        tx.tariffs().update(id, &next).await?;
         tx.tariffs()
             .set_device_discounts(id, &input.discounts())
             .await?;
@@ -855,6 +904,7 @@ impl<'a> TariffAdmin<'a> {
                     &current.periods,
                     &tariff.periods,
                     self.services.settings().currency,
+                    moved.as_ref().map(|m| (m.from.as_str(), m.to.as_str())),
                 ),
             ))
             .await?;
@@ -1101,7 +1151,7 @@ mod tests {
             active,
         };
         let details = |before: &[TariffPeriod], after: &[TariffPeriod]| {
-            update_details("Плюс", before, after, Currency::Rub)
+            update_details("Плюс", before, after, Currency::Rub, None)
         };
         let before = [
             period(90, Some(79_900), None, true),
@@ -1132,6 +1182,35 @@ mod tests {
         let side = |key: &str| got[key]["prices"].as_str().unwrap().replace('\u{a0}', " ");
         assert_eq!(side("from"), "100 звёзд за 30 дней");
         assert_eq!(side("to"), "121 звезда за 30 дней");
+    }
+
+    #[test]
+    fn перенос_в_другую_категорию_виден_в_журнале_рядом_с_ценой() {
+        let period = |rub| TariffPeriod {
+            id: PeriodId(1),
+            days: 30,
+            prices: CurrencyPrices {
+                usd: None,
+                rub: Some(rub),
+            },
+            stars: None,
+            sort: 0,
+            active: true,
+        };
+        let moved = Some(("Старая", "Новая"));
+        let same = update_details("Плюс", &[period(100)], &[period(100)], Currency::Rub, moved);
+        assert_eq!(
+            same,
+            serde_json::json!({
+                "name": "Плюс",
+                "from": { "category": "Старая" },
+                "to": { "category": "Новая" },
+            })
+        );
+        let both = update_details("Плюс", &[period(100)], &[period(200)], Currency::Rub, moved);
+        assert_eq!(both["from"]["category"], "Старая");
+        assert_eq!(both["to"]["category"], "Новая");
+        assert!(both["from"]["prices"].is_string() && both["to"]["prices"].is_string());
     }
 
     #[test]

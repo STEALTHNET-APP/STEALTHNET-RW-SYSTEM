@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { firstStage, followPay, followPays, nextStage, payAccepted, PAY_PACE, PAY_PATIENCE, PAY_WATCH_LIFE, PAY_WATCHES, stageOf } from './payWatch.ts';
+import { firstStage, followPay, followPays, nextStage, payAccepted, payState, payTaken, PAY_PACE, PAY_PATIENCE, PAY_WATCH_LIFE, PAY_WATCHES, stageOf } from './payWatch.ts';
 
 const pending = { status: 'pending', order_status: 'pending', subscription_id: null };
 const paid = { status: 'paid', order_status: 'paid', subscription_id: null };
@@ -277,4 +277,33 @@ test('опрашиваются только последние счета, а п
   await pass(10 * PAY_PACE.waiting);
   assert.equal(asked.length, PAY_WATCHES);
   assert.equal(page.listeners.size, 0);
+});
+
+test('отменённый счёт больше не опрашивается, остальные продолжают', async () => {
+  const { pays, asked, shown } = several({});
+  pays.follow('p1', false);
+  pays.follow('p2', false);
+  await pass(PAY_PACE.waiting);
+  assert.deepEqual(asked, ['p1', 'p2']);
+  pays.drop('p1');
+  assert.deepEqual(shown(), [{ id: 'p2', stage: 'waiting' }]);
+  await pass(PAY_PACE.waiting);
+  assert.deepEqual(asked, ['p1', 'p2', 'p2']);
+});
+
+test('второй раз платить нельзя, пока оплаченный заказ не выдан', () => {
+  assert.deepEqual(['waiting', 'paid', 'late', 'failed', 'ready', null].filter(payTaken), ['paid', 'late', 'ready']);
+});
+
+test('кабинет не пишет «Ждём оплату», когда деньги уже пришли', () => {
+  assert.equal(payState(pending, null), 'waiting');
+  assert.equal(payState(pending, 'waiting'), 'waiting');
+  assert.equal(payState(paid, null), 'paid');
+  assert.equal(payState({ status: 'paid', order_status: 'pending' }, null), 'paid');
+  assert.equal(payState(paid, 'late'), 'late');
+  assert.equal(payState(paid, 'ready'), 'ready');
+  assert.equal(payState(review, null), 'review');
+  assert.equal(payState(canceled, null), 'failed');
+  assert.equal(payState(ready, null), 'ready');
+  assert.equal(payState(pending, 'failed'), 'failed');
 });

@@ -8,6 +8,7 @@ use sn_domain::ids::{ClientId, RemnaUserId};
 use sn_domain::ledger::{LedgerKind, NewLedgerEntry, Wallet};
 use sn_domain::money::{Amount, Currency, Money, PayCurrency};
 use sn_domain::paging::PageRequest;
+use sn_domain::payment::PaymentStatus;
 use sn_domain::subscription::{RemnaLink, SubscriptionKind, SubscriptionStatus};
 use std::collections::HashSet;
 
@@ -740,6 +741,7 @@ async fn история_без_повторов_и_сводка_для_карт�
         .await
         .unwrap();
     assert_eq!((stats.paid_total_minor, stats.payments_count), (699, 1));
+    assert_eq!(stats.all_payments_count, 2);
     assert_eq!(stats.referrals_count, 0);
     let referrer = stats.referrer.expect("пригласивший");
     assert_eq!(referrer.client_id, inviter);
@@ -760,6 +762,35 @@ async fn история_без_повторов_и_сводка_для_карт�
         (inviter_stats.paid_total_minor, inviter_stats.payments_count),
         (0, 0)
     );
+    assert_eq!(inviter_stats.all_payments_count, 0);
+
+    let stars = |count| Amount::new(count, PayCurrency::Xtr);
+    paid(&mut conn, inviter, "stars", stars(150)).await;
+    let refunded = paid(&mut conn, inviter, "cryptopay", usd(500)).await;
+    for to in [PaymentStatus::PartiallyRefunded, PaymentStatus::Refunded] {
+        assert!(
+            conn.payments()
+                .transition(refunded, to, None, None)
+                .await
+                .unwrap()
+                .applied()
+        );
+    }
+    let dropped = payment(&mut conn, inviter, "cryptopay", usd(100)).await;
+    assert!(
+        conn.payments()
+            .transition(dropped, PaymentStatus::Canceled, None, None)
+            .await
+            .unwrap()
+            .applied()
+    );
+    payment(&mut conn, inviter, "stars", stars(200)).await;
+    let stats = conn
+        .clients()
+        .card_stats(inviter, Currency::Usd)
+        .await
+        .unwrap();
+    assert_eq!((stats.payments_count, stats.all_payments_count), (1, 2));
     drop(conn);
     db.cleanup().await;
 }

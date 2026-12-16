@@ -96,6 +96,8 @@ export const CABINET: Record<string, string> = {
   'Оплата': 'Payment',
   'Подписка обновлена.': 'Your subscription has been updated.',
   'Проверяем платёж, подписка обновится в ближайшее время.': 'We\'re checking the payment. Your subscription will update shortly.',
+  'Обновляем подписку…': 'Updating your subscription…',
+  'Подписка обновится в ближайшее время, второй раз платить не нужно.': 'Your subscription will update soon, and you don\'t need to pay again.',
   'Как только платёжная система подтвердит оплату, подписка обновится сама.': 'Your subscription will update on its own as soon as the payment system confirms the payment.',
   'Что оплачиваем': 'What to pay for',
   'Выгоднее на {percent}%': 'Save {percent}%',

@@ -126,6 +126,7 @@ struct PersonRow {
 pub struct ClientCardStats {
     pub paid_total_minor: i64,
     pub payments_count: i64,
+    pub all_payments_count: i64,
     pub referrals_count: i64,
     pub referrer: Option<ClientPerson>,
     pub referrer_manual: bool,
@@ -137,6 +138,7 @@ pub struct ClientCardStats {
 struct StatsRow {
     paid_total_minor: i64,
     payments_count: i64,
+    all_payments_count: i64,
     referrals_count: i64,
     referrer_id: Option<i64>,
     referrer_manual: Option<bool>,
@@ -251,6 +253,7 @@ impl<'c> ClientsRepo<'c> {
                  AND p.currency = $2 AND p.status IN {PAID_LIKE} AND p.provider <> 'balance'), 0)::bigint AS paid_total_minor, \
              (SELECT count(*) FROM payments p WHERE p.client_id = $1 \
                  AND p.currency = $2 AND p.status IN {PAID_LIKE} AND p.provider <> 'balance') AS payments_count, \
+             (SELECT count(*) FROM payments p WHERE p.client_id = $1 AND p.status IN {PAID_LIKE}) AS all_payments_count, \
              (SELECT count(*) FROM referral_links r WHERE r.referrer_id = $1) AS referrals_count, \
              ref.referrer_id, ref.manual AS referrer_manual, ref.meta ->> 'username' AS referrer_username, \
              ref.meta ->> 'first_name' AS referrer_first_name, ref.meta ->> 'last_name' AS referrer_last_name, \
@@ -269,6 +272,7 @@ impl<'c> ClientsRepo<'c> {
         Ok(ClientCardStats {
             paid_total_minor: row.paid_total_minor,
             payments_count: row.payments_count,
+            all_payments_count: row.all_payments_count,
             referrals_count: row.referrals_count,
             referrer: row.referrer_id.map(|referrer| ClientPerson {
                 client_id: ClientId(referrer),

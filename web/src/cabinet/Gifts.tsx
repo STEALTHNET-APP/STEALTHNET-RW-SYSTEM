@@ -7,21 +7,17 @@ import { methodKey } from '../lib/methods';
 import { defaultPeriod } from '../lib/offers';
 import { promoCut, promoOf, promoTitle } from '../lib/promo';
 import { Card, useCabinet } from './CabinetApp';
-import { CancelPaymentButton, CancelPaymentError, useCancelPayment, type CancelPayment } from './CancelPayment';
+import { CancelPaymentButton, CancelPaymentError } from './CancelPayment';
 import type { ItemQuote, PayResult } from './extras';
 import { codeDaysText, failText, firstTarget, giftItem, giftState, GIFTS, limitNote, planText, shareLink, targetBody, term, type GiftOffers, type GiftTarget, type MyGift, type RedeemPreview, type Redeemed } from './gifting';
 import { stars, type CheckoutMethod, type QuoteLineView } from './model';
+import { waitTitle } from './payments';
+import { usePayWait, type PayWait } from './usePayWait';
+import { payTaken, type PayState } from '../lib/payWatch';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 import { TariffNote } from '../lib/TgText';
 
 const PAYMENT_KEY = 'sn.cabinet.gift';
-
-type Payment = {
-  payment_id: string;
-  status: string;
-  order_status: string;
-  pay_url: string | null;
-};
 
 function methodAmount(method: CheckoutMethod): number | null {
   const a = method.amount;
@@ -34,37 +30,41 @@ function methodAmount(method: CheckoutMethod): number | null {
   return null;
 }
 
-function readKey(): string | null {
-  try {
-    return window.sessionStorage.getItem(PAYMENT_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function dropKey() {
-  try {
-    window.sessionStorage.removeItem(PAYMENT_KEY);
-  } catch {
-    return;
+function waitText(state: PayState): string {
+  switch (state) {
+    case 'paid':
+      return t('Готовим код подарка…');
+    case 'late':
+      return t('Код подарка появится здесь в ближайшее время, второй раз платить не нужно.');
+    case 'review':
+      return t('Проверяем платёж. Код подарка появится в списке ниже, как только проверка закончится.');
+    case 'failed':
+      return t('Деньги не списаны или возвращены. Попробуйте ещё раз или выберите другой способ.');
+    case 'ready':
+      return t('Код подарка появится в списке ниже через несколько секунд.');
+    case 'waiting':
+      return t('Как только платёжная система подтвердит оплату, код появится здесь.');
   }
 }
 
 function useMine() {
   const [mine, setMine] = useState<MyGift[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const refresh = useCallback(async () => {
+    setMine(await api<MyGift[]>(`${GIFTS}/mine`));
+    setError(null);
+  }, []);
   const load = useCallback(async () => {
     try {
-      setMine(await api<MyGift[]>(`${GIFTS}/mine`));
-      setError(null);
+      await refresh();
     } catch (err) {
       setError(failText(err, t('Подарки не загрузились')));
     }
-  }, []);
+  }, [refresh]);
   useEffect(() => {
     void load();
   }, [load]);
-  return { mine, error, load };
+  return { mine, error, load, refresh };
 }
 
 function ShareButtons({ gift }: { gift: MyGift }) {
@@ -294,15 +294,15 @@ function CodeForm({ onCode }: { onCode: (code: string) => void }) {
   );
 }
 
-function PaidCard({ payment, newest, onAgain, cancel }: { payment: Payment; newest: MyGift | null; onAgain: () => void; cancel: CancelPayment }) {
-  const done = payment.order_status === 'fulfilled';
-  const review = payment.order_status === 'review';
-  const failed = payment.order_status === 'canceled' || payment.order_status === 'refunded';
-  const pending = payment.status === 'pending' && !done && !review && !failed;
+function PaidCard({ wait, newest }: { wait: PayWait; newest: MyGift | null }) {
+  const { bill, state } = wait;
+  if (!bill || !state) {
+    return null;
+  }
   return (
     <Card className="cb-wait cb-gift-card" label={t('Оплата подарка')}>
-      <h1 className="cb-h1">{done ? t('Подарок оплачен') : review ? t('Оплата принята') : failed ? t('Оплата не прошла') : t('Ждём оплату')}</h1>
-      {done && newest ? (
+      <h1 className="cb-h1">{state === 'ready' ? t('Подарок оплачен') : waitTitle(state)}</h1>
+      {state === 'ready' && newest ? (
         <>
           <p className="cb-ink2">
             {t('«{name}» на {term}. Отправьте другу код или ссылку — он активирует подарок в боте или здесь, в кабинете.', { name: newest.tariff_name, term: newest.term })}
@@ -311,41 +311,37 @@ function PaidCard({ payment, newest, onAgain, cancel }: { payment: Payment; newe
           <ShareButtons gift={newest} />
         </>
       ) : (
-        <p className="cb-ink2">
-          {done
-            ? t('Код подарка появится в списке ниже через несколько секунд.')
-            : review
-              ? t('Проверяем платёж. Код подарка появится в списке ниже, как только проверка закончится.')
-              : failed
-                ? t('Деньги не списаны или возвращены. Попробуйте ещё раз или выберите другой способ.')
-                : t('Как только платёжная система подтвердит оплату, код появится здесь.')}
+        <p className="cb-ink2" role="status">
+          {waitText(state)}
         </p>
       )}
-      <div className="cb-btns">
-        {!done && !review && !failed && payment.pay_url ? (
-          <a className="cb-second" href={payment.pay_url}>
-            {t('Вернуться к оплате')}
-          </a>
-        ) : null}
-        {pending ? (
-          <CancelPaymentButton id={payment.payment_id} state={cancel} />
-        ) : (
-          <button type="button" className="cb-second" onClick={onAgain}>
-            {done ? t('Подарить ещё') : t('Выбрать заново')}
-          </button>
-        )}
-      </div>
-      <CancelPaymentError state={cancel} />
+      {state === 'paid' || state === 'late' ? null : (
+        <div className="cb-btns">
+          {state === 'waiting' && bill.pay_url ? (
+            <a className="cb-second" href={bill.pay_url}>
+              {t('Вернуться к оплате')}
+            </a>
+          ) : null}
+          {state === 'waiting' && bill.status === 'pending' ? (
+            <CancelPaymentButton id={bill.payment_id} state={wait.cancel} />
+          ) : (
+            <button type="button" className="cb-second" onClick={wait.drop}>
+              {state === 'ready' ? t('Подарить ещё') : t('Выбрать заново')}
+            </button>
+          )}
+        </div>
+      )}
+      <CancelPaymentError state={wait.cancel} />
     </Card>
   );
 }
 
 export function GiftsPage() {
-  const { me, reload } = useCabinet();
+  const { me } = useCabinet();
   const receipt = useReceiptEmail(me);
   const [params, setParams] = useSearchParams();
   const code = params.get('code');
-  const { mine, error: mineError, load: loadMine } = useMine();
+  const { mine, error: mineError, load: loadMine, refresh } = useMine();
   const [offers, setOffers] = useState<GiftOffers | null>(null);
   const [offersError, setOffersError] = useState<string | null>(null);
   const [tariff, setTariff] = useState<number | null>(null);
@@ -355,14 +351,8 @@ export function GiftsPage() {
   const [method, setMethod] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [waiting, setWaiting] = useState<Payment | null>(null);
-  const closed = useRef<string | null>(null);
-  const cancelWait = useCancelPayment((id) => {
-    closed.current = id;
-    dropKey();
-    setWaiting(null);
-    setParams({});
-  });
+  const wait = usePayWait(PAYMENT_KEY, refresh);
+  const taken = wait.state !== null && wait.state !== 'review' && payTaken(wait.state);
   const seq = useRef(0);
 
   useEffect(() => {
@@ -410,37 +400,10 @@ export function GiftsPage() {
   }, [offer, periodOffer]);
 
   useEffect(() => {
-    const id = params.get('payment') ?? readKey();
-    if (!id) {
-      return;
+    if (taken) {
+      window.scrollTo(0, 0);
     }
-    let alive = true;
-    const tick = async (attempt: number) => {
-      try {
-        const p = await api<Payment>(`/api/client/payments/${id}`);
-        if (!alive || closed.current === id) {
-          return;
-        }
-        setWaiting(p);
-        if (['fulfilled', 'review', 'canceled', 'refunded'].includes(p.order_status)) {
-          dropKey();
-          if (p.order_status === 'fulfilled') {
-            await Promise.all([loadMine(), reload()]);
-          }
-          return;
-        }
-        if (attempt < 60) {
-          window.setTimeout(() => void tick(attempt + 1), 3000);
-        }
-      } catch {
-        setWaiting(null);
-      }
-    };
-    void tick(0);
-    return () => {
-      alive = false;
-    };
-  }, [params, loadMine, reload]);
+  }, [taken]);
 
   const methods = quote?.methods ?? [];
   const chosen = methods.find((m) => methodKey(m) === method && !m.unavailable) ?? methods.find((m) => !m.unavailable) ?? null;
@@ -473,31 +436,11 @@ export function GiftsPage() {
         },
       });
       if (res.type === 'redirect') {
-        try {
-          window.sessionStorage.setItem(PAYMENT_KEY, res.payment_id);
-        } catch {
-          setParams({ payment: res.payment_id });
-        }
+        wait.leave(res.payment_id);
         window.location.href = res.pay_url;
         return;
       }
-      setWaiting({
-        payment_id: '',
-        status: 'paid',
-        order_status: 'paid',
-        pay_url: null,
-      });
-      void reload();
-      window.setTimeout(() => {
-        void loadMine().then(() =>
-          setWaiting({
-            payment_id: '',
-            status: 'paid',
-            order_status: 'fulfilled',
-            pay_url: null,
-          }),
-        );
-      }, 2500);
+      wait.paid(res.payment_id);
     } catch (err) {
       if (!receipt.refused(err)) {
         setError(failText(err, t('Оплата не началась')));
@@ -514,19 +457,9 @@ export function GiftsPage() {
   return (
     <div className="cb-pay cb-gifts">
       {code ? <RedeemCard code={code} onClose={closeCode} onDone={() => void loadMine()} /> : null}
-      {waiting && !code ? (
-        <PaidCard
-          payment={waiting}
-          newest={waiting.order_status === 'fulfilled' ? newest : null}
-          onAgain={() => {
-            setWaiting(null);
-            setParams({});
-          }}
-          cancel={cancelWait}
-        />
-      ) : null}
+      {code ? null : <PaidCard wait={wait} newest={newest} />}
 
-      {code ? null : (
+      {code || taken ? null : (
         <>
           <header className="cb-pay-head">
             <h1 className="cb-title">{t('Подписка в подарок')}</h1>

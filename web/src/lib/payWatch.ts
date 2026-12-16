@@ -4,7 +4,9 @@ export type PayStage = 'waiting' | 'paid' | 'late' | 'failed' | 'ready';
 
 export type PayWatch = { id: string; stage: PayStage };
 
-export type PayAnswer = Pick<PaymentProgress, 'status' | 'order_status'> & { subscription_id: number | null };
+export type PayState = PayStage | 'review';
+
+export type PayAnswer = Pick<PaymentProgress, 'status' | 'order_status' | 'subscription_id'>;
 
 export type PaySource = {
   ask: (id: string) => Promise<PayAnswer>;
@@ -31,6 +33,10 @@ export function payAccepted(watch: PayWatch): boolean {
   return watch.stage === 'paid' || watch.stage === 'late';
 }
 
+export function payTaken(stage: PayStage | null): boolean {
+  return stage === 'paid' || stage === 'late' || stage === 'ready';
+}
+
 export function stageOf(watches: PayWatch[], ids: string[]): PayStage | null {
   const stages = ids.flatMap((id) => watches.filter((watch) => watch.id === id).map((watch) => watch.stage));
   return (['ready', 'paid', 'late'] as const).find((stage) => stages.includes(stage)) ?? stages.at(-1) ?? null;
@@ -48,6 +54,13 @@ export function nextStage(stage: PayStage, answer: Pick<PayAnswer, 'status' | 'o
     default:
       return answer.status === 'paid' && stage !== 'late' ? 'paid' : stage;
   }
+}
+
+export function payState(answer: Pick<PayAnswer, 'status' | 'order_status'>, stage: PayStage | null): PayState {
+  if (stage !== null && stage !== 'waiting') {
+    return stage;
+  }
+  return answer.order_status === 'review' ? 'review' : nextStage('waiting', answer);
 }
 
 export function followPay(id: string, paid: boolean, source: PaySource): () => void {
@@ -119,7 +132,9 @@ export function followPay(id: string, paid: boolean, source: PaySource): () => v
   };
 }
 
-export function followPays(source: Omit<PaySource, 'tell'>, show: (watches: PayWatch[]) => void): { follow: (id: string, paid: boolean) => void; close: () => void } {
+export type PayFollow = { follow: (id: string, paid: boolean) => void; drop: (id: string) => void; close: () => void };
+
+export function followPays(source: Omit<PaySource, 'tell'>, show: (watches: PayWatch[]) => void): PayFollow {
   const stops = new Map<string, () => void>();
   let watches: PayWatch[] = [];
 
@@ -143,6 +158,7 @@ export function followPays(source: Omit<PaySource, 'tell'>, show: (watches: PayW
         followPay(id, paid, { ...source, tell: (stage) => put(watches.map((watch) => (watch.id === id ? { id, stage } : watch))) }),
       );
     },
+    drop: (id) => put(watches.filter((watch) => watch.id !== id)),
     close: () => put([]),
   };
 }
