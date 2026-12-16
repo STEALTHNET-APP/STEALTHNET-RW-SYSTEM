@@ -78,6 +78,16 @@
   object-fit: contain;
 }
 
+.mn-app-star {
+  flex: none;
+  display: inline-flex;
+  color: var(--accent-ink);
+}
+
+.mn-app-star svg {
+  fill: currentColor;
+}
+
 .mn-step-btns {
   display: flex;
   flex-wrap: wrap;
@@ -114,5 +124,9 @@
 }
 
 .mn-steps .mn-step:not(.col) {
+  align-items: flex-start;
+}
+
+.mn-steps .mn-step-row.top {
   align-items: flex-start;
 }

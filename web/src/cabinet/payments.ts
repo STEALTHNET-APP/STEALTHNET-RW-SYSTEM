@@ -1,6 +1,7 @@
 import { bonusOf, bonusReached } from '../lib/bonus';
 import { count, dateTime, money, moneyExact, periodLabel, timeHM, type Money } from '../lib/format';
 import { t } from '../lib/i18n';
+import { planWithTerm } from '../lib/planTerm';
 import type { PayState } from '../lib/payWatch';
 import type { Currency } from '../lib/types';
 import { stars } from './model';
@@ -81,7 +82,7 @@ export function purchaseText(payment: ClientPayment): string {
     case 'module':
       return p.label ?? t('Дополнительная услуга');
     default:
-      return span ? `${tariff} · ${span}` : tariff;
+      return planWithTerm(tariff, span || null, p.days);
   }
 }
 

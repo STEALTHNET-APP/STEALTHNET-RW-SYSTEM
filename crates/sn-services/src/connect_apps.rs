@@ -103,6 +103,8 @@ pub struct PublicApp {
     pub id: String,
     pub name: String,
     pub icon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub featured: Option<bool>,
     pub steps: Vec<Step>,
 }
 
@@ -461,6 +463,7 @@ impl<'a> ConnectAppsOps<'a> {
                         icon: app.icon.as_ref().map(AppIcon::path),
                         id: app.id,
                         name: app.name,
+                        featured: app.featured.then_some(true),
                         steps: app.steps,
                     })
                     .collect();

@@ -528,6 +528,17 @@ export function SubscriptionPage() {
     </Card>
   );
 
+  const linkButtons = (
+    <>
+      <button type="button" className="cb-second" onClick={() => url && void copy(url, 'url')} disabled={!url}>
+        {copied === 'url' ? t('Скопировано') : t('Скопировать')}
+      </button>
+      <button type="button" className="cb-second" aria-expanded={qr} onClick={() => setQr(!qr)} disabled={!url}>
+        {t('QR-код')}
+      </button>
+    </>
+  );
+
   const connectCard = view ? (
     <Card id="connect" part="connect" className="cb-connect" label={t('Подключение')}>
       <h2 className="cb-h2">{t('Подключение')}</h2>
@@ -545,14 +556,7 @@ export function SubscriptionPage() {
                 <Icon name="external" size={18} />
               </a>
             ) : null}
-            <button type="button" className="cb-second" onClick={() => url && void copy(url, 'url')} disabled={!url}>
-              {copied === 'url' ? t('Скопировано') : t('Скопировать')}
-            </button>
-            {!phone ? (
-              <button type="button" className="cb-second" aria-expanded={qr} onClick={() => setQr(!qr)} disabled={!url}>
-                {t('QR-код')}
-              </button>
-            ) : null}
+            {phone ? <span className="cb-pair">{linkButtons}</span> : linkButtons}
           </div>
           {qr && url ? <QrCode text={url} size={200} label={t('QR-код ссылки подписки')} /> : null}
           {reissueBlock}

@@ -1197,13 +1197,13 @@ export function SettingsRemna() {
       </section>
 
       <div className="save-row">
-        <button type="button" className="btn-main btn" onClick={() => void save()} disabled={busy}>
+        <button type="button" className="btn-main btn" onClick={() => void save()} disabled={busy || !dirty}>
           Сохранить
         </button>
         <button
           type="button"
           className="btn-line hov"
-          disabled={busy}
+          disabled={busy || !(dirty || tokenEdit || guardEdit)}
           onClick={() => {
             setWork(base);
             setTokenEdit(false);

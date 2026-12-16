@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
-import { lang } from '../lib/i18n';
+import { lang, t } from '../lib/i18n';
 
 export { HAPP_ADD, fillLink, isWebLink } from './appLink';
 
@@ -10,9 +10,9 @@ export type LinkButton = { label: Words; url: string };
 export type Step =
   | { kind: 'install'; text: Words; buttons: LinkButton[] }
   | { kind: 'add'; text: Words; link: string | null }
-  | { kind: 'connect'; text: Words }
+  | { kind: 'connect'; text: Words; buttons?: LinkButton[] }
   | { kind: 'note'; title: Words; text: Words; buttons: LinkButton[] };
-export type ClientApp = { id: string; name: string; icon: string | null; steps: Step[] };
+export type ClientApp = { id: string; name: string; icon: string | null; featured?: boolean; steps: Step[] };
 export type ClientApps = Partial<Record<ConnectPlatform, ClientApp[]>>;
 export type Group = 'ios' | 'android' | 'pc' | 'tv';
 
@@ -43,6 +43,14 @@ export function local(words: Words | undefined): string {
     return '';
   }
   return lang() === 'en' ? words.en || words.ru : words.ru || words.en;
+}
+
+export function adviceLine(apps: ClientApp[]): string {
+  const marked = apps.filter((app) => app.featured);
+  if (marked.length > 1) {
+    return marked.length === apps.length ? t('Подойдёт любое из них') : t('Рекомендуемые отмечены звёздочкой, подойдут и другие');
+  }
+  return t('Советуем {app}, подойдут и другие', { app: (marked[0] ?? apps[0])?.name ?? '' });
 }
 
 export function guessConnectPlatform(): ConnectPlatform {

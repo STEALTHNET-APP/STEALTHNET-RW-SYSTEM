@@ -1,8 +1,9 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { t } from '../lib/i18n';
+import { Icon } from '../lib/icons';
 import { QrCode } from '../lib/qr';
 import { mouseScroll } from '../lib/scrollRow';
-import { GROUP_OF, PLATFORM_NAME, fillLink, isWebLink, local, useConnectApps, usePicked, type ClientApp, type ConnectPlatform, type Group, type LinkButton, type Step } from './connect';
+import { GROUP_OF, PLATFORM_NAME, adviceLine, fillLink, isWebLink, local, useConnectApps, usePicked, type ClientApp, type ConnectPlatform, type Group, type LinkButton, type Step } from './connect';
 import './connect.css';
 
 type Props = {
@@ -24,6 +25,14 @@ export function AppMark({ app, className }: { app: ClientApp; className: string 
       {app.icon ? <img src={app.icon} alt="" decoding="async" /> : app.name.slice(0, 1).toUpperCase()}
     </span>
   );
+}
+
+export function AppStar({ app, className }: { app: ClientApp; className: string }) {
+  return app.featured ? (
+    <span className={className} role="img" aria-label={t('Рекомендуем')} title={t('Рекомендуем')}>
+      <Icon name="star" size={14} />
+    </span>
+  ) : null;
 }
 
 function linkProps(href: string) {
@@ -63,11 +72,17 @@ export function ConnectSteps({ url, happ, phone, brand, copied, onCopy, qr, onQr
       {copied ? t('Скопировано') : t('Скопировать')}
     </button>
   );
-  const qrButton = phone ? null : (
-    <button type="button" className="cb-second sm" aria-expanded={qr} onClick={onQr} disabled={!url}>
-      {t('QR-код')}
-    </button>
-  );
+  const linkButtons = (main: boolean) => {
+    const pair = (
+      <>
+        {copyButton(main)}
+        <button type="button" className="cb-second sm" aria-expanded={qr} onClick={onQr} disabled={!url}>
+          {t('QR-код')}
+        </button>
+      </>
+    );
+    return phone ? <span className="cb-pair">{pair}</span> : pair;
+  };
   const qrCode = qr && url ? <QrCode text={url} size={200} label={t('QR-код ссылки подписки')} /> : null;
 
   if (apps === undefined) {
@@ -80,8 +95,7 @@ export function ConnectSteps({ url, happ, phone, brand, copied, onCopy, qr, onQr
         <p className="cb-ink2">{apps === null ? t('Список приложений не загрузился. Скопируйте ссылку и добавьте её в приложение для VPN.') : t('Скопируйте ссылку и добавьте её в приложение для VPN.')}</p>
         <div className={phone ? 'cb-linkrow col' : 'cb-linkrow'}>
           <span className="cb-link mono">{url ?? waiting}</span>
-          {copyButton(false)}
-          {qrButton}
+          {linkButtons(false)}
         </div>
         {qrCode}
         {reissue}
@@ -116,7 +130,6 @@ export function ConnectSteps({ url, happ, phone, brand, copied, onCopy, qr, onQr
   const segStyle: CSSProperties | undefined = phone && groups.length !== 3 ? { gridTemplateColumns: groups.length === 4 ? 'repeat(4, auto)' : `repeat(${groups.length}, minmax(0, 1fr))` } : undefined;
 
   const many = picked.apps.length > 1;
-  const main = picked.apps[0] ?? app;
   const stepBody = (step: Step) => {
     switch (step.kind) {
       case 'install': {
@@ -142,7 +155,7 @@ export function ConnectSteps({ url, happ, phone, brand, copied, onCopy, qr, onQr
           <span className="cb-step">
             <span className="cb-step-text">
               <strong>{many ? t('Установите приложение') : t('Установите {app}', { app: app.name })}</strong>
-              <span className="cb-muted cb-pre">{many ? t('Советуем {app}, подойдут и другие', { app: main.name }) : text}</span>
+              <span className="cb-muted cb-pre">{many ? adviceLine(picked.apps) : text}</span>
             </span>
             {many ? (
               <span ref={mouseScroll} role="group" aria-label={t('Приложение')} className="cb-apps">
@@ -150,6 +163,7 @@ export function ConnectSteps({ url, happ, phone, brand, copied, onCopy, qr, onQr
                   <button key={item.id} type="button" aria-pressed={item.id === app.id} onClick={() => picked.setApp(item.id)}>
                     <AppMark app={item} className="cb-app-ico" />
                     {item.name}
+                    <AppStar app={item} className="cb-app-star" />
                   </button>
                 ))}
               </span>
@@ -174,8 +188,7 @@ export function ConnectSteps({ url, happ, phone, brand, copied, onCopy, qr, onQr
                   {t('Добавить в {app}', { app: app.name })}
                 </a>
               ) : null}
-              {copyButton(!step.link)}
-              {qrButton}
+              {linkButtons(!step.link)}
             </span>
             {qrCode}
             {phone ? reissue : null}
@@ -184,11 +197,19 @@ export function ConnectSteps({ url, happ, phone, brand, copied, onCopy, qr, onQr
       }
       case 'connect': {
         const text = local(step.text);
-        return (
+        const body = (
           <span className="cb-step-text">
             <strong>{t('Включите VPN')}</strong>
             {text ? <span className="cb-muted cb-pre">{text}</span> : null}
           </span>
+        );
+        return step.buttons?.length ? (
+          <span className="cb-step">
+            {body}
+            <Buttons buttons={step.buttons} phone={phone} />
+          </span>
+        ) : (
+          body
         );
       }
       default: {

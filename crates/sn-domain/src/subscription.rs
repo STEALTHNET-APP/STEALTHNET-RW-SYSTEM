@@ -232,10 +232,12 @@ fn ceil_days(duration: Duration) -> i64 {
 pub fn period_progress(subscription: &Subscription, now: DateTime<Utc>) -> Option<PeriodProgress> {
     let expire_at = subscription.mirror.expire_at?;
     let left = ceil_days(expire_at - now);
+    let paid = i64::from(subscription.period_days.unwrap_or_default());
     let total = match subscription.period_started_at {
         Some(started) => ceil_days(expire_at - started),
-        None => left.max(i64::from(subscription.period_days.unwrap_or_default())),
+        None => left,
     }
+    .max(paid)
     .max(1);
     Some(PeriodProgress {
         days_left: left.min(total) as u32,
@@ -421,6 +423,46 @@ mod tests {
                 days_left: 90,
                 days_total: 90
             })
+        );
+    }
+
+    #[test]
+    fn полоса_считается_от_всего_срока_даже_если_срок_сократили_вручную() {
+        let paid = Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).unwrap();
+        let mut s = sub(Some(SubscriptionStatus::Active), 5, SubscriptionKind::Paid);
+        s.period_started_at = Some(paid);
+        s.period_days = Some(30);
+        s.mirror.expire_at = Some(paid + Duration::days(5));
+        let progress = |left, total| {
+            Some(PeriodProgress {
+                days_left: left,
+                days_total: total,
+            })
+        };
+        assert_eq!(period_progress(&s, paid), progress(5, 30));
+        s.mirror.expire_at = Some(paid + Duration::days(30));
+        assert_eq!(
+            period_progress(&s, paid + Duration::days(25)),
+            progress(5, 30)
+        );
+        s.period_days = Some(40);
+        s.mirror.expire_at = Some(paid + Duration::days(40));
+        assert_eq!(period_progress(&s, paid), progress(40, 40));
+        s.mirror.expire_at = Some(paid + Duration::days(47));
+        assert_eq!(period_progress(&s, paid), progress(47, 47));
+        s.kind = SubscriptionKind::Trial;
+        s.period_days = Some(3);
+        s.mirror.expire_at = Some(paid + Duration::days(3));
+        assert_eq!(
+            period_progress(&s, paid + Duration::days(1)),
+            progress(2, 3)
+        );
+        s.kind = SubscriptionKind::Paid;
+        s.period_days = Some(30);
+        s.mirror.expire_at = Some(paid + Duration::days(26_000));
+        assert_eq!(
+            period_progress(&s, paid + Duration::days(1_000)),
+            progress(25_000, 26_000)
         );
     }
 

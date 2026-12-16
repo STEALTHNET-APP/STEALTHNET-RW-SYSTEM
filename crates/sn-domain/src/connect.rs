@@ -56,6 +56,10 @@ fn yes() -> bool {
     true
 }
 
+fn no(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Platform {
@@ -167,6 +171,8 @@ pub enum Step {
     Connect {
         #[serde(default)]
         text: Text,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        buttons: Vec<LinkButton>,
     },
     Note {
         #[serde(default)]
@@ -257,6 +263,8 @@ pub struct ConnectApp {
     pub icon: Option<AppIcon>,
     #[serde(default = "yes")]
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "no")]
+    pub featured: bool,
     #[serde(default)]
     pub steps: Vec<Step>,
 }
@@ -304,6 +312,7 @@ impl ConnectApps {
             name: name.to_string(),
             icon: None,
             enabled: true,
+            featured: false,
             steps: vec![
                 Step::Install {
                     text: store,
@@ -321,6 +330,7 @@ impl ConnectApps {
                         &format!("Нажмите кнопку подключения в {name}, сервер выберется сам"),
                         &format!("Click connect in {name}, and the server is picked automatically"),
                     ),
+                    buttons: Vec::new(),
                 },
             ],
         };
@@ -412,7 +422,9 @@ impl ConnectApps {
             .find(|app| app.enabled && app.id == spot.app)?;
         let link = match (app.steps.get(spot.step)?, spot.button) {
             (Step::Add { link, .. }, None) => link.as_deref()?,
-            (Step::Note { buttons, .. }, Some(button)) => buttons.get(button)?.url.as_str(),
+            (Step::Note { buttons, .. } | Step::Connect { buttons, .. }, Some(button)) => {
+                buttons.get(button)?.url.as_str()
+            }
             _ => return None,
         };
         app_scheme(link)?;
@@ -517,6 +529,7 @@ fn check_app(app: ConnectApp) -> Result<ConnectApp, String> {
         name,
         icon: app.icon,
         enabled: app.enabled,
+        featured: app.featured,
         steps: check_steps(app.steps)?,
     })
 }
@@ -553,12 +566,13 @@ fn check_steps(steps: Vec<Step>) -> Result<Vec<Step>, String> {
                     link,
                 }
             }
-            Step::Connect { text } => {
+            Step::Connect { text, buttons } => {
                 if places[2].replace(at).is_some() {
                     return Err("шаг включения повторяется".to_string());
                 }
                 Step::Connect {
                     text: paragraph(text, TEXT_MAX, "текст шага включения")?,
+                    buttons: check_buttons(buttons, false)?,
                 }
             }
             Step::Note {
@@ -1100,7 +1114,10 @@ fn remna_steps(app: &str, blocks: &[&Value], log: &mut ImportLog) -> Vec<Step> {
             }
             steps.push(Step::Add { text, link });
         } else if Some(i) == connect_at {
-            steps.push(Step::Connect { text });
+            steps.push(Step::Connect {
+                text,
+                buttons: remna_buttons(block, false, app, log),
+            });
         } else {
             if notes == NOTES_MAX {
                 remember(&mut log.many_notes, app);
@@ -1148,6 +1165,7 @@ fn remna_steps(app: &str, blocks: &[&Value], log: &mut ImportLog) -> Vec<Step> {
     if connect_at.is_none() {
         steps.push(Step::Connect {
             text: Text::default(),
+            buttons: Vec::new(),
         });
     }
     steps
@@ -1309,6 +1327,7 @@ pub fn from_remnawave(config: &Value) -> Result<RemnaImport, String> {
                         name,
                         icon: None,
                         enabled: true,
+                        featured,
                         steps,
                     },
                     svg,
@@ -1324,7 +1343,7 @@ pub fn from_remnawave(config: &Value) -> Result<RemnaImport, String> {
         if let Some(&main) = featured.first() {
             if featured.len() > 1 {
                 log.featured.push(format!(
-                    "{}: в Remnawave главными отмечено несколько приложений ({}), главным станет первое — {}",
+                    "{}: в Remnawave главными отмечено несколько приложений ({}), все получат отметку «Рекомендуем», главным станет первое — {}",
                     platform.title(),
                     featured.len(),
                     converted[main].1.app.name
@@ -1368,6 +1387,7 @@ mod tests {
             name: name.to_string(),
             icon: None,
             enabled: true,
+            featured: false,
             steps: vec![
                 Step::Install {
                     text: Text::new("Установите", "Install"),
@@ -1379,6 +1399,7 @@ mod tests {
                 },
                 Step::Connect {
                     text: Text::default(),
+                    buttons: Vec::new(),
                 },
             ],
         }
@@ -1624,7 +1645,7 @@ mod tests {
         let english = Text::new("", "Download");
         assert_eq!(english.get(Locale::Ru), "Download");
         let standard = ConnectApps::standard();
-        let Step::Connect { text } = &standard.on(Platform::Windows)[0].steps[2] else {
+        let Step::Connect { text, .. } = &standard.on(Platform::Windows)[0].steps[2] else {
             panic!("нет шага включения");
         };
         assert_eq!(
@@ -1962,7 +1983,7 @@ mod tests {
         for part in [
             "Тексты переносятся на русском и английском",
             "Дополнительных шагов: 2, например «Предупреждение»",
-            "Windows: в Remnawave главными отмечено несколько приложений (2), главным станет первое — FlClashX",
+            "Windows: в Remnawave главными отмечено несколько приложений (2), все получат отметку «Рекомендуем», главным станет первое — FlClashX",
             "вместо имени пользователя Remnawave будет название сервиса",
             "Happ: зашифрованная ссылка заменена обычной ссылкой подписки",
             "vpn4tv: нет кнопки добавления подписки",
@@ -1972,6 +1993,97 @@ mod tests {
         ] {
             assert!(notes.contains(part), "нет «{part}» в\n{notes}");
         }
+    }
+
+    #[test]
+    fn рекомендуемые_приложения_remnawave_сохраняют_отметку() {
+        let imported = from_remnawave(&remna_sample()).unwrap();
+        let marks: Vec<(&str, bool)> = imported
+            .apps
+            .iter()
+            .map(|a| (a.app.name.as_str(), a.app.featured))
+            .collect();
+        assert_eq!(
+            marks,
+            [
+                ("Happ", true),
+                ("Stash", false),
+                ("FlClashX", true),
+                ("Koala Clash", true),
+                ("vpn4tv", false),
+            ]
+        );
+        let checked = one(Platform::Ios, vec![imported.apps[0].app.clone()])
+            .checked()
+            .unwrap();
+        assert!(checked.on(Platform::Ios)[0].featured);
+        let plain = serde_json::to_value(&imported.apps[1].app).unwrap();
+        assert!(plain.get("featured").is_none(), "{plain}");
+        let marked = serde_json::to_value(&imported.apps[0].app).unwrap();
+        assert_eq!(marked["featured"], true);
+        let old: ConnectApp = serde_json::from_value(json!({ "name": "Happ" })).unwrap();
+        assert!(!old.featured);
+    }
+
+    #[test]
+    fn кнопки_последнего_шага_переносятся_из_remnawave() {
+        let mut config = remna_sample();
+        config["platforms"]["ios"]["apps"][1]["blocks"][2]["buttons"] = json!([
+            { "type": "external", "link": "https://ru.example/ip", "text": localized("Российский IP", "Russian IP") },
+            { "type": "external", "link": "happ://routing/onadd/x", "text": localized("Правила", "Rules") },
+            { "type": "external", "link": "javascript:alert(1)", "text": localized("Плохая", "Bad") },
+        ]);
+        let imported = from_remnawave(&config).unwrap();
+        let apps = one(Platform::Ios, vec![imported.apps[0].app.clone()])
+            .checked()
+            .unwrap();
+        let happ = &apps.on(Platform::Ios)[0];
+        let Some(Step::Connect { text, buttons }) = happ.steps.last() else {
+            panic!("последний шаг не включение");
+        };
+        assert_eq!(text.ru, "Подключение: подробности");
+        assert_eq!(
+            buttons,
+            &[
+                LinkButton {
+                    label: Text::new("Российский IP", "Russian IP"),
+                    url: "https://ru.example/ip".into(),
+                },
+                LinkButton {
+                    label: Text::new("Правила", "Rules"),
+                    url: "happ://routing/onadd/x".into(),
+                },
+            ]
+        );
+        let open = |button| {
+            apps.launch_link(&LinkSpot {
+                platform: Platform::Ios,
+                app: "happ".into(),
+                step: happ.steps.len() - 1,
+                button,
+            })
+            .map(|(_, link)| link)
+        };
+        assert_eq!(open(Some(1)), Some("happ://routing/onadd/x"));
+        assert_eq!(open(Some(0)), None);
+        assert_eq!(open(None), None);
+    }
+
+    #[test]
+    fn шаг_включения_без_кнопок_сохраняется_как_раньше() {
+        let raw = json!({ "kind": "connect", "text": { "ru": "Включите", "en": "" } });
+        let step: Step = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&step).unwrap(), raw);
+        let mut bad = app("Happ", Some("happ://add/{url}"), vec![]);
+        bad.steps[2] = Step::Connect {
+            text: Text::default(),
+            buttons: vec![button("http://example.com")],
+        };
+        let error = one(Platform::Ios, vec![bad]).checked().unwrap_err();
+        assert!(
+            error.starts_with("iPhone и iPad · Happ: кнопка «Скачать»"),
+            "{error}"
+        );
     }
 
     #[test]

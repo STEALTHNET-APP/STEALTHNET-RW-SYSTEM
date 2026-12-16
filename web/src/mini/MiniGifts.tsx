@@ -6,6 +6,7 @@ import { t } from '../lib/i18n';
 import { methodKey } from '../lib/methods';
 import { defaultPeriod } from '../lib/offers';
 import { payTaken, stageOf } from '../lib/payWatch';
+import { planWithTerm } from '../lib/planTerm';
 import { promoCut, promoOf, promoTitle } from '../lib/promo';
 import type { ItemQuote, PayResult } from '../cabinet/extras';
 import { codeDaysText, failText, firstTarget, giftItem, giftState, GIFTS, limitNote, planText, targetBody, term, type GiftOffers, type GiftTarget, type MyGift, type RedeemPreview, type Redeemed } from '../cabinet/gifting';
@@ -400,8 +401,7 @@ export function MiniGifts() {
               <span className="mn-term-text">
                 <span className="mn-term-top">
                   <strong>
-                    {list.length === 1 ? `${offer.tariff.name} · ` : ''}
-                    {term(p.days)}
+                    {list.length === 1 ? planWithTerm(offer.tariff.name, term(p.days), p.days) : term(p.days)}
                   </strong>
                   <span className="mn-term-price">
                     {p.promotion ? <s className="mn-old num">{starsMode && p.promotion.full_stars ? stars(p.promotion.full_stars) : money(p.promotion.full_price)}</s> : null}

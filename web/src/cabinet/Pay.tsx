@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { count, dateLong, days as dayCount, money, MINUS, type Money } from '../lib/format';
 import { t } from '../lib/i18n';
+import { planWithTerm } from '../lib/planTerm';
 import { promoCut, promoOf, promoQuoteNote, promoTitle } from '../lib/promo';
 import { supportTickets } from '../lib/support';
 import { Card, useCabinet } from './CabinetApp';
@@ -624,7 +625,7 @@ export function Pay() {
                   return (
                     <>
                       <div className="cb-line">
-                        <span>{flat ? monthsLabel(periodOffer.months, periodOffer.days) : `${offer.tariff.name} · ${monthsLabel(periodOffer.months, periodOffer.days)}`}</span>
+                        <span>{flat ? monthsLabel(periodOffer.months, periodOffer.days) : planWithTerm(offer.tariff.name, monthsLabel(periodOffer.months, periodOffer.days), periodOffer.days)}</span>
                         <span className="num">{periodLine ? (starsMode && periodLine.stars !== null ? stars(periodLine.stars) : priceOf(periodLine.amount)) : ''}</span>
                       </div>
                       {extra && extra.max > 0 ? (

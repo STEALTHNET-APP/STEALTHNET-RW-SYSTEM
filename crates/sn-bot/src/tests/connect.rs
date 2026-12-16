@@ -22,6 +22,7 @@ fn app(id: &str, name: &str, link: Option<&str>, stores: &[&str]) -> ConnectApp 
         name: name.into(),
         icon: None,
         enabled: true,
+        featured: false,
         steps: vec![
             Step::Install {
                 text: Text::default(),
@@ -40,6 +41,7 @@ fn app(id: &str, name: &str, link: Option<&str>, stores: &[&str]) -> ConnectApp 
             },
             Step::Connect {
                 text: Text::default(),
+                buttons: Vec::new(),
             },
         ],
     }

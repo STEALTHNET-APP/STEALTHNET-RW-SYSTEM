@@ -4,6 +4,7 @@ import { lang, t } from '../lib/i18n';
 import type { ChannelBonusOffer } from './channelOffer';
 import { graceOf } from './grace';
 import type { Term } from '../lib/offers';
+import { subscriptionTitle } from '../lib/planTerm';
 import type { OfferPromotion, QuotePromotion } from '../lib/promo';
 import type { FriendGift } from '../lib/referral';
 import type { Currency } from '../lib/types';
@@ -306,7 +307,7 @@ export function periodTitle(view: SubscriptionView): string {
   }
   const months = Math.max(1, Math.round((d * 12) / 365));
   const label = d >= 28 ? count(months, 'месяц', 'месяца', 'месяцев') : days(d);
-  return `${name} · ${label}`;
+  return subscriptionTitle(name, label);
 }
 
 export function trafficLine(view: SubscriptionView): { used: string; tail: string; exhausted: boolean } | null {

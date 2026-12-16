@@ -213,6 +213,7 @@ mod tests {
             name: name.into(),
             icon: None,
             enabled: true,
+            featured: false,
             steps: vec![
                 Step::Install {
                     text: Text::default(),
@@ -230,6 +231,7 @@ mod tests {
                 },
                 Step::Connect {
                     text: Text::default(),
+                    buttons: Vec::new(),
                 },
             ],
         }

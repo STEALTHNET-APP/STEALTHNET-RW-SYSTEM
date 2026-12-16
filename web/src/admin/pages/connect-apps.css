@@ -102,6 +102,17 @@
   overflow-wrap: anywhere;
 }
 
+.ca-star {
+  display: inline-flex;
+  margin-left: 6px;
+  vertical-align: -1px;
+  color: var(--accent-ink);
+}
+
+.ca-star svg {
+  fill: currentColor;
+}
+
 .ca-sub {
   font-size: 13px;
   color: var(--muted);
@@ -527,7 +538,8 @@
   }
 
   .ca-step > .field,
-  .ca-step > textarea {
+  .ca-step > textarea,
+  .ca-step:not(.extra) > .ca-col {
     grid-column: 1 / -1;
   }
 

@@ -273,7 +273,10 @@ fn remna_config() -> Value {
                     block("Установка", json!([external("App Store", "https://apps.apple.com/app/happ")])),
                     block("Добавление", json!([add("happ://add/{{SUBSCRIPTION_LINK}}")])),
                     block("Если подписка не добавилась", json!([])),
-                    block("Подключение", json!([])),
+                    block("Подключение", json!([
+                        external("Российский IP", "https://ru.example.com/ip"),
+                        external("Зарубежный IP", "https://world.example.com/ip"),
+                    ])),
                 ]},
             ]},
             "appleTV": { "displayName": localized("Apple TV", "Apple TV"), "svgIconKey": "Gear", "apps": [
@@ -376,6 +379,20 @@ async fn приложения_переносятся_из_оформления_r
     assert_eq!(names(&public["apps"]["ios"]), ["Happ", "Streisand"]);
     assert_eq!(names(&public["apps"]["apple_tv"]), ["Happ"]);
     assert!(public["apps"].get("android").is_none());
+    let last = &public["apps"]["ios"][0]["steps"][3];
+    assert_eq!(last["kind"], "connect");
+    let labels: Vec<&str> = last["buttons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|button| button["label"]["ru"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["Российский IP", "Зарубежный IP"]);
+    assert_eq!(last["buttons"][0]["url"], "https://ru.example.com/ip");
+    assert_eq!(public["apps"]["ios"][0]["featured"], true);
+    let plain = &public["apps"]["ios"][1];
+    assert!(plain.get("featured").is_none(), "{plain}");
+    assert!(plain["steps"][2].get("buttons").is_none(), "{plain}");
     let icon_url = public["apps"]["ios"][0]["icon"]
         .as_str()
         .unwrap()

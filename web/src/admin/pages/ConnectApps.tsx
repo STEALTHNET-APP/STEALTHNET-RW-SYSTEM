@@ -12,10 +12,10 @@ export type LinkButton = { label: Words; url: string };
 export type Step =
   | { kind: 'install'; text: Words; buttons: LinkButton[] }
   | { kind: 'add'; text: Words; link: string | null }
-  | { kind: 'connect'; text: Words }
+  | { kind: 'connect'; text: Words; buttons?: LinkButton[] }
   | { kind: 'note'; title: Words; text: Words; buttons: LinkButton[] };
 export type IconRef = { tag: string; kind: 'png' | 'jpeg' | 'webp' | 'svg' };
-export type ConnectApp = { id: string; name: string; icon: IconRef | null; enabled: boolean; steps: Step[] };
+export type ConnectApp = { id: string; name: string; icon: IconRef | null; enabled: boolean; featured?: boolean; steps: Step[] };
 export type Apps = Record<Platform, ConnectApp[]>;
 export type Limits = {
   apps: number;
@@ -129,11 +129,11 @@ export function appProblem(app: ConnectApp): string | null {
     return 'Напишите название';
   }
   for (const step of app.steps) {
-    if (step.kind === 'install' || step.kind === 'note') {
+    if (step.kind !== 'add') {
       if (step.kind === 'note' && !step.title.ru.trim() && !step.title.en.trim()) {
         return 'У дополнительного шага нет заголовка';
       }
-      for (const button of step.buttons) {
+      for (const button of step.buttons ?? []) {
         const problem = buttonProblem(button, step.kind === 'install');
         if (problem) {
           return `Кнопка «${button.label.ru || button.label.en || 'без надписи'}»: ${problem.toLowerCase()}`;
@@ -347,6 +347,10 @@ function AppPanel({ app, platform, main, lang, limits, onLang, onChange, onMain,
             <Switch on={app.enabled} label="Показывать клиенту" onToggle={() => onChange({ ...app, enabled: !app.enabled })} />
             Показывать
           </span>
+          <span className="ca-flag">
+            <Switch on={!!app.featured} label="Отметить как рекомендуемое" onToggle={() => onChange({ ...app, featured: app.featured ? undefined : true })} />
+            Рекомендуем
+          </span>
           {main ? (
             <span className="cap">Главное на {TITLE[platform]}: клиент увидит его первым</span>
           ) : (
@@ -408,7 +412,12 @@ function AppPanel({ app, platform, main, lang, limits, onLang, onChange, onMain,
                   <div key={index} className="ca-step">
                     <span className="ca-num">{shown}</span>
                     <span className="ca-step-name">{BASE_NAME[step.kind]}</span>
-                    <WordsInput value={step.text} lang={lang} max={limits.text} label={`Текст шага «${BASE_NAME[step.kind]}»`} multiline placeholder="Подсказка под шагом, можно оставить пустой" onChange={(text) => setStep(index, { ...step, text })} />
+                    <div className="ca-col">
+                      <WordsInput value={step.text} lang={lang} max={limits.text} label={`Текст шага «${BASE_NAME[step.kind]}»`} multiline placeholder="Подсказка под шагом, можно оставить пустой" onChange={(text) => setStep(index, { ...step, text })} />
+                      {step.kind === 'connect' ? (
+                        <ButtonsEditor buttons={step.buttons ?? []} lang={lang} limits={limits} install={false} onChange={(buttons) => setStep(index, { ...step, buttons: buttons.length ? buttons : undefined })} />
+                      ) : null}
+                    </div>
                   </div>
                 );
               }
@@ -729,7 +738,14 @@ export function ConnectAppsEditor({ apps, defaults, limits, configs, canImport, 
               <li className={app.enabled ? 'ca-row' : 'ca-row off'}>
                 <AppTile app={app} />
                 <span className="ca-name">
-                  <strong>{app.name.trim() || 'Без названия'}</strong>
+                  <strong>
+                    {app.name.trim() || 'Без названия'}
+                    {app.featured ? (
+                      <span className="ca-star" role="img" aria-label="Рекомендуем" title="Рекомендуем">
+                        <Icon name="star" size={14} />
+                      </span>
+                    ) : null}
+                  </strong>
                   <span className="ca-sub">{summary(app)}</span>
                   {tag ? <span className="ca-narrow">{tag}</span> : null}
                 </span>

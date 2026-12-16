@@ -163,6 +163,7 @@ async fn показываются_только_включённые_прилож
         name: name.into(),
         icon: None,
         enabled,
+        featured: false,
         steps: vec![
             Step::Install {
                 text: Text::default(),
@@ -177,6 +178,7 @@ async fn показываются_только_включённые_прилож
             },
             Step::Connect {
                 text: Text::default(),
+                buttons: Vec::new(),
             },
         ],
     };

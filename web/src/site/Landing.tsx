@@ -11,6 +11,7 @@ import { TariffNote, TgSpan, TgText } from '../lib/TgText';
 import { usePhone } from '../lib/media';
 import { styleFile, useOwnStyles, usePreviewStyles } from '../lib/ownStyles';
 import { maintenanceOf, maintenanceText, untilText } from '../lib/maintenance';
+import { sampleTitle } from '../lib/planTerm';
 import { promoCut, promoOf, promoTitle } from '../lib/promo';
 import { DEFAULT_SITE, showTitle, useSite } from '../lib/site';
 import { designOf, readStored, useSurface, useSystemTheme, writeStored, type Theme } from '../lib/theme';
@@ -103,7 +104,7 @@ function Illustration({ offer }: { offer: Offer | null }) {
         </div>
         <div className="ld-win-body">
           <span className="ld-muted small">{t('Личный кабинет')}</span>
-          <strong>{offer ? `${offer.tariff.name} · ${t('3 месяца')}` : t('3 месяца')}</strong>
+          <strong>{sampleTitle(offer?.tariff.name ?? null, t('3 месяца'))}</strong>
           <span className="ld-win-days">{t('90 дней')}</span>
           <span className="ld-win-bar2">
             <span />

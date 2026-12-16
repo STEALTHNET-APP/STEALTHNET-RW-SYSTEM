@@ -36,6 +36,7 @@ fn app(name: &str, link: &str, notes: &[&str]) -> ConnectApp {
         },
         Step::Connect {
             text: Text::default(),
+            buttons: Vec::new(),
         },
     ];
     if !notes.is_empty() {
@@ -50,6 +51,7 @@ fn app(name: &str, link: &str, notes: &[&str]) -> ConnectApp {
         name: name.to_string(),
         icon: None,
         enabled: true,
+        featured: false,
         steps,
     }
 }

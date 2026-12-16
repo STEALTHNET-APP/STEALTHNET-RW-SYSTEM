@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../../lib/api';
 import { dateLong, days, daysLeft, money, NBSP, periodLabel, timeHM, traffic, trafficPair } from '../../lib/format';
 import { Icon } from '../../lib/icons';
+import { planWithTerm } from '../../lib/planTerm';
 import type { Grace, Renewal, Subscription } from '../clients/types';
 import { LimitsDialog, QrDialog } from './dialogs';
 import { historyWhen } from './history';
@@ -100,7 +101,7 @@ export function planTitle(sub: Subscription, tariff: TariffBrief | null): string
     return span ? `Пробный период${NBSP}· ${span}` : 'Пробный период';
   }
   const name = tariff?.name ?? 'Подписка';
-  return span ? `${name}${NBSP}· ${span}` : name;
+  return planWithTerm(name, span, sub.period_days).replace(' · ', `${NBSP}· `);
 }
 
 export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writable, notifies, onView, onHistory, onExtendHeader, onChangeTariff, onLinked }: Props) {

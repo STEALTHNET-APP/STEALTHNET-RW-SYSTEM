@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
-import { AppMark } from '../cabinet/ConnectSteps';
-import { GROUP_OF, PLATFORM_NAME, fillLink, local, useConnectApps, usePicked, type ClientApp, type Group, type LinkButton, type Step } from '../cabinet/connect';
+import { AppMark, AppStar } from '../cabinet/ConnectSteps';
+import { GROUP_OF, PLATFORM_NAME, adviceLine, fillLink, local, useConnectApps, usePicked, type ClientApp, type Group, type LinkButton, type Step } from '../cabinet/connect';
 import { ApiError } from '../lib/api';
 import { t } from '../lib/i18n';
 import { QrCode } from '../lib/qr';
@@ -116,7 +116,6 @@ export function MiniSteps({ subscription, url, happ, brand, copied, onCopy, qr, 
   const siblings = picked.group === 'pc' || picked.group === 'tv' ? inGroup(picked.group) : [];
   const segStyle: CSSProperties | undefined = groups.length === 3 ? undefined : { gridTemplateColumns: groups.length === 4 ? 'repeat(4, auto)' : `repeat(${groups.length}, minmax(0, 1fr))` };
   const many = picked.apps.length > 1;
-  const main = picked.apps[0] ?? app;
 
   const platform = picked.platform;
   const jumped = (index: number, text: string, hint: string | null) => {
@@ -147,6 +146,18 @@ export function MiniSteps({ subscription, url, happ, brand, copied, onCopy, qr, 
         </span>
       </>
     );
+    const extra = (title: string, buttons: LinkButton[]) =>
+      buttons.length ? (
+        <div key={key} className="mn-card mn-step col">
+          <span className={step.kind === 'connect' ? 'mn-step-row top' : 'mn-step-row'}>{head(title, local(step.text))}</span>
+          <Buttons buttons={buttons} busy={busy} onOpen={(link, button) => void openApp(link, { ...spot, button })} />
+          {jumped(number - 1, t('Открываем {app} через браузер. Если не получилось, нажмите ещё раз.', { app: app.name }), null)}
+        </div>
+      ) : (
+        <div key={key} className="mn-card mn-step">
+          {head(title, local(step.text))}
+        </div>
+      );
     switch (step.kind) {
       case 'install': {
         const text = local(step.text);
@@ -164,13 +175,14 @@ export function MiniSteps({ subscription, url, happ, brand, copied, onCopy, qr, 
         }
         return (
           <div key={key} className="mn-card mn-step col">
-            <span className="mn-step-row">{head(many ? t('Установите приложение') : t('Установите {app}', { app: app.name }), many ? t('Советуем {app}, подойдут и другие', { app: main.name }) : text)}</span>
+            <span className="mn-step-row">{head(many ? t('Установите приложение') : t('Установите {app}', { app: app.name }), many ? adviceLine(picked.apps) : text)}</span>
             {many ? (
               <span ref={mouseScroll} role="group" aria-label={t('Приложение')} className="mn-apps">
                 {picked.apps.map((item) => (
                   <button key={item.id} type="button" aria-pressed={item.id === app.id} onClick={() => picked.setApp(item.id)}>
                     <AppMark app={item} className="mn-app-ico" />
                     {item.name}
+                    <AppStar app={item} className="mn-app-star" />
                   </button>
                 ))}
               </span>
@@ -202,23 +214,9 @@ export function MiniSteps({ subscription, url, happ, brand, copied, onCopy, qr, 
         );
       }
       case 'connect':
-        return (
-          <div key={key} className="mn-card mn-step">
-            {head(t('Включите VPN'), local(step.text))}
-          </div>
-        );
+        return extra(t('Включите VPN'), step.buttons ?? []);
       default:
-        return step.buttons.length ? (
-          <div key={key} className="mn-card mn-step col">
-            <span className="mn-step-row">{head(local(step.title), local(step.text))}</span>
-            <Buttons buttons={step.buttons} busy={busy} onOpen={(link, button) => void openApp(link, { ...spot, button })} />
-            {jumped(number - 1, t('Открываем {app} через браузер. Если не получилось, нажмите ещё раз.', { app: app.name }), null)}
-          </div>
-        ) : (
-          <div key={key} className="mn-card mn-step">
-            {head(local(step.title), local(step.text))}
-          </div>
-        );
+        return extra(local(step.title), step.buttons);
     }
   };
 
