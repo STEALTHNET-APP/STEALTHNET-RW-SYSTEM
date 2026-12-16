@@ -10,7 +10,7 @@ use crate::ui::{self, Html, Lines, Text};
 use chrono::{DateTime, Utc};
 use sn_domain::access::ClientChannel;
 use sn_domain::bot_content::{
-    Section, TEXT_MAX, clip_markup, escape, sanitize_markup, visible_len,
+    Section, TEXT_MAX, Value, clip_markup, escape, fill_html, sanitize_markup, visible_len,
 };
 use sn_domain::client::mask_email;
 use sn_domain::client::{Client, Locale};
@@ -22,7 +22,7 @@ use sn_domain::money::{Money, Stars};
 use sn_domain::payment::providers;
 use sn_domain::plan::PlanKind;
 use sn_domain::subscription::{Subscription, SubscriptionKind};
-use sn_domain::tariff::{DeviceDiscount, ExtraDevices, PeriodOffer, Tariff};
+use sn_domain::tariff::{DeviceDiscount, ExtraDevices, OfferPromotion, PeriodOffer, Tariff};
 use sn_domain::traffic::TrafficPolicy;
 use sn_modules::catalog::promo::{self, PromoError, PromoKind, Purpose};
 use sn_payments::Unavailable;
@@ -361,7 +361,7 @@ pub async fn start(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result<S
 
 async fn open(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> {
     let services = turn.services().clone();
-    let offers = offers(turn).await?;
+    let offers = offers(turn, client).await?;
     let cart = turn.session.cart.get_or_insert_with(Cart::default);
     let Some(renewal) = renewing(&services, client, cart, &offers).await? else {
         return catalog(turn, client, &offers).await;
@@ -429,11 +429,11 @@ async fn terms_screen(
         .section(Section::Buy))
 }
 
-async fn offers(turn: &Turn<'_>) -> Result<Vec<TariffOffer>, BotError> {
+async fn offers(turn: &Turn<'_>, client: &Client) -> Result<Vec<TariffOffer>, BotError> {
     Ok(turn
         .services()
         .checkout()
-        .catalog_in(Some(sn_domain::access::ClientChannel::Bot))
+        .catalog_in(Some(ClientChannel::Bot), Some(client.id))
         .await?)
 }
 
@@ -658,7 +658,7 @@ pub async fn category(
     {
         return start(turn, client, "").await;
     }
-    let offers = offers(turn).await?;
+    let offers = offers(turn, client).await?;
     let menus = turn.services().tariffs().bot_menus().await?;
     let Some(menu) = menus.get(&id).filter(|m| m.enabled) else {
         return catalog(turn, client, &offers).await;
@@ -687,9 +687,10 @@ fn range_line(c: &BotContent, tariff: &str, periods: &[PeriodOffer]) -> String {
     };
     let per_month = text::money(period.per_month);
     match &period.promotion {
-        Some(promotion) => ui::text(
+        Some(promotion) => promotion_text(
             c,
             "buy.tariff_line_promo",
+            promotion,
             &[
                 ("tariff", Text(tariff)),
                 ("per_month", Text(&per_month)),
@@ -704,9 +705,6 @@ fn range_line(c: &BotContent, tariff: &str, periods: &[PeriodOffer]) -> String {
                         .unwrap_or(promotion.full_price),
                     )),
                 ),
-                ("percent", Text(&promotion.percent.to_string())),
-                ("promotion", Text(&promotion.name)),
-                ("ends", Text(&promotion.until)),
             ],
         ),
         None => ui::text(
@@ -720,16 +718,14 @@ fn range_line(c: &BotContent, tariff: &str, periods: &[PeriodOffer]) -> String {
 fn single_line(c: &BotContent, tariff: &str, period: &PeriodOffer) -> String {
     let price = text::money(period.price);
     match &period.promotion {
-        Some(promotion) => ui::text(
+        Some(promotion) => promotion_text(
             c,
             "buy.tariff_line_price_promo",
+            promotion,
             &[
                 ("tariff", Text(tariff)),
                 ("price", Text(&price)),
                 ("full_price", Text(&text::money(promotion.full_price))),
-                ("percent", Text(&promotion.percent.to_string())),
-                ("promotion", Text(&promotion.name)),
-                ("ends", Text(&promotion.until)),
             ],
         ),
         None if period.months > 1 => ui::text(
@@ -830,7 +826,7 @@ pub async fn tariff(
     client: &Client,
     tariff_id: TariffId,
 ) -> Result<Screen, BotError> {
-    let offers = offers(turn).await?;
+    let offers = offers(turn, client).await?;
     let Some(offer) = offers.iter().find(|o| o.tariff.id == tariff_id) else {
         return start(turn, client, "").await;
     };
@@ -1061,12 +1057,44 @@ fn description_of(tariff: &Tariff) -> Option<&str> {
         .filter(|d| !d.is_empty())
 }
 
-fn promotion_of(offer: &TariffOffer) -> Option<(&str, &str)> {
+fn promotion_of(offer: &TariffOffer) -> Option<(&str, &str, u8)> {
     offer
         .periods
         .iter()
         .find_map(|p| p.promotion.as_ref())
-        .map(|p| (p.name.as_str(), p.until.as_str()))
+        .map(|p| (p.name.as_str(), p.until.as_str(), p.percent))
+}
+
+fn promotion_text(
+    c: &BotContent,
+    key: &str,
+    promotion: &OfferPromotion,
+    vars: &[(&str, Value<'_>)],
+) -> String {
+    let percent = promotion.percent.to_string();
+    let mut all = vars.to_vec();
+    all.extend([
+        ("percent", Text(&percent)),
+        ("promotion", Text(&promotion.name)),
+        ("ends", Text(&promotion.until)),
+    ]);
+    if promotion.until.is_empty() {
+        return fill_html(&endless(c.content.template(key)), &all);
+    }
+    ui::text(c, key, &all)
+}
+
+fn endless(template: &str) -> String {
+    [
+        " ({ends})",
+        ", {ends}",
+        " · {ends}",
+        " — {ends}",
+        " {ends}",
+        "{ends}",
+    ]
+    .into_iter()
+    .fold(template.to_string(), |text, part| text.replace(part, ""))
 }
 
 fn tariff_heading(
@@ -1148,15 +1176,7 @@ pub(crate) fn promotion_lines(c: &BotContent, lines: &mut Lines, periods: &[Peri
     let Some(promotion) = periods.iter().find_map(|p| p.promotion.as_ref()) else {
         return;
     };
-    lines.add(ui::text(
-        c,
-        "buy.promotion",
-        &[
-            ("promotion", Text(&promotion.name)),
-            ("ends", Text(&promotion.until)),
-            ("percent", Text(&promotion.percent.to_string())),
-        ],
-    ));
+    lines.add(promotion_text(c, "buy.promotion", promotion, &[]));
     for period in periods {
         let Some(promotion) = &period.promotion else {
             continue;
@@ -1556,18 +1576,19 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
         }
     }
     if let Some(promotion) = &view.promotion {
-        if promotion.code_skipped {
-            notes.push(ui::text(
-                c,
-                "buy.promo_beaten",
-                &[("promotion", Text(&promotion.name))],
-            ));
-        } else if !promotion.applied {
-            notes.push(ui::text(
-                c,
-                "buy.promotion_beaten",
-                &[("promotion", Text(&promotion.name))],
-            ));
+        let key = match (
+            promotion.code_skipped,
+            promotion.applied,
+            promotion.personal,
+        ) {
+            (true, _, false) => Some("buy.promo_beaten"),
+            (true, _, true) => Some("buy.promo_beaten_personal"),
+            (false, false, false) => Some("buy.promotion_beaten"),
+            (false, false, true) => Some("buy.personal_beaten"),
+            (false, true, _) => None,
+        };
+        if let Some(key) = key {
+            notes.push(ui::text(c, key, &[("promotion", Text(&promotion.name))]));
         }
     }
     for note in notes {
@@ -1650,7 +1671,7 @@ async fn skipped(
         return Ok(None);
     };
     let services = turn.services();
-    let offers = offers(turn).await?;
+    let offers = offers(turn, client).await?;
     let Some(offer) = offers.iter().find(|o| {
         o.tariff.id == tariff_id
             && matches!(o.periods.as_slice(), [only] if only.period_id == period_id)

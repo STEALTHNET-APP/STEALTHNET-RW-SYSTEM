@@ -831,6 +831,10 @@ impl Services {
         crate::promotions::Promotions::new(self)
     }
 
+    pub fn client_discounts(&self) -> crate::client_discounts::ClientDiscounts<'_> {
+        crate::client_discounts::ClientDiscounts::new(self)
+    }
+
     pub fn update_config(&self) -> Option<Arc<crate::updates::UpdateConfig>> {
         self.read(|r| r.updates.clone())
     }

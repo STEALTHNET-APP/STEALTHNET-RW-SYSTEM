@@ -693,7 +693,7 @@ async fn catalog(
     let offers = state
         .services
         .checkout()
-        .client_catalog(client.0.channel)
+        .client_catalog(client.0.client_id, client.0.channel)
         .await?;
     let settings = state.services.settings();
     Ok(Json(serde_json::json!({

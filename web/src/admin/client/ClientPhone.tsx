@@ -7,6 +7,7 @@ import type { Renewal, Subscription } from '../clients/types';
 import { PhoneHeader } from '../phone';
 import { useSession } from '../session';
 import { BalanceDialog, BlockDialog, ConfirmDialog, GrantDialog, LimitsDialog, MessageDialog } from './dialogs';
+import { ClientDiscounts, DiscountDialog, useDiscounts } from './Discounts';
 import { historyLine } from './history';
 import { ClientReferrals } from './Referrals';
 import { ModuleCards } from './ModuleCards';
@@ -57,7 +58,8 @@ type Dialogs =
   | 'remna-add'
   | 'remove-days'
   | 'email'
-  | 'telegram';
+  | 'telegram'
+  | 'discount';
 type Drop = { device: Device; index: number; subId: number; timer: number };
 type Tone = 'ink2' | 'warn' | 'muted' | 'bad';
 type SheetItem = { key: Dialogs; icon: IconName; label: string; href?: string };
@@ -145,6 +147,7 @@ export function ClientPhone() {
   const steps = useRef(0);
   const drop = useRef<Drop | null>(null);
   const shown = useRef<number | null>(null);
+  const discounts = useDiscounts(clientId);
 
   const loadCard = useCallback(async () => {
     try {
@@ -402,6 +405,9 @@ export function ClientPhone() {
   const sheetItems: SheetItem[] = [];
   if (can('money') && card.balance) {
     sheetItems.push({ key: 'balance', icon: 'wallet', label: 'Пополнить или списать баланс' });
+  }
+  if (can('discounts') && discounts.view) {
+    sheetItems.push({ key: 'discount', icon: 'percent', label: 'Выдать личную скидку' });
   }
   if (writable && sub) {
     sheetItems.push({ key: 'remove-days', icon: 'minus', label: 'Убрать дни' });
@@ -884,6 +890,17 @@ export function ClientPhone() {
         </section>
       ) : null}
 
+      <ClientDiscounts
+        phone
+        clientId={clientId}
+        view={discounts.view}
+        onGrant={() => setDialog('discount')}
+        onView={discounts.setView}
+        onChanged={(text) => {
+          show({ kind: 'info', head: text });
+          void loadHistory();
+        }}
+      />
       <ClientReferrals phone clientId={clientId} botNote={blockedReason} onChanged={() => void loadHistory()} onBalance={() => void loadCard()} />
       <ModuleCards phone clientId={clientId} onChanged={() => void loadHistory()} />
 
@@ -1044,6 +1061,20 @@ export function ClientPhone() {
           onSent={() => {
             setDialog('');
             show({ kind: 'info', head: 'Сообщение отправлено,', tail: ' бот доставит его в течение минуты' });
+            void loadHistory();
+          }}
+        />
+      ) : null}
+      {dialog === 'discount' && discounts.view ? (
+        <DiscountDialog
+          clientId={clientId}
+          view={discounts.view}
+          botNote={blockedReason}
+          onClose={() => setDialog('')}
+          onDone={(next, percent) => {
+            discounts.setView(next);
+            setDialog('');
+            show({ kind: 'info', head: `Выдана личная скидка ${percent}${NBSP}%` });
             void loadHistory();
           }}
         />

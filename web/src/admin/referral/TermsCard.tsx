@@ -274,7 +274,7 @@ function TermsForm({ phone, terms, model, data, onCancel, onSaved }: FormProps) 
           <label className="pf-check">
             <input type="checkbox" checked={draft.skipPromo} onChange={(e) => set('skipPromo', e.target.checked)} disabled={busy} />
             <span>
-              Не давать, если друг купил с промокодом
+              Не давать, если друг купил с промокодом или личной скидкой
               <span className="cap">За такого друга подарка не будет и потом</span>
             </span>
           </label>

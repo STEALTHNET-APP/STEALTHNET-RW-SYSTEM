@@ -460,9 +460,7 @@ fn clients(dump: &Dump, legacy: &mut Legacy, users: &Users) -> HashSet<String> {
                 "client",
                 Some(old_id.clone()),
                 Some(who),
-                format!(
-                    "Личная скидка {discount}% — в новой системе личных скидок нет, не перенесена"
-                ),
+                format!("Личная скидка {discount}% — не перенесена, выдайте её в карточке клиента"),
             );
         }
         kept.insert(old_id);
@@ -484,7 +482,7 @@ fn clients(dump: &Dump, legacy: &mut Legacy, users: &Users) -> HashSet<String> {
     legacy.skip(
         "personal_discount",
         discounts,
-        "клиентов с личной скидкой: в новой системе личных скидок нет. Если скидку обещали, выдайте промокод — список в отчёте.",
+        "клиентов с личной скидкой: она не переносится. Выдайте скидку заново в карточке клиента — список в отчёте.",
     );
     legacy.skip(
         "passwords",

@@ -1396,7 +1396,7 @@ pub async fn next_sending(
          WHERE b.status = 'sending' AND (l.broadcast_id IS NULL OR {open}) \
          AND (NOT $2 OR (b.rule_id IS NULL AND b.contest_message_id IS NULL AND l.broadcast_id IS NULL)) \
          AND ($3 OR b.rule_id IS NULL \
-             OR NOT EXISTS (SELECT 1 FROM auto_broadcast_codes k WHERE k.broadcast_id = b.id)) \
+             OR NOT EXISTS (SELECT 1 FROM auto_broadcast_codes k WHERE k.broadcast_id = b.id AND NOT k.personal)) \
          AND NOT EXISTS (SELECT 1 FROM auto_broadcast_promos p WHERE p.rule_id = b.rule_id AND p.currency <> $4) \
          AND EXISTS ( \
              SELECT 1 FROM broadcast_recipients r WHERE r.broadcast_id = b.id AND r.channel = $1 \

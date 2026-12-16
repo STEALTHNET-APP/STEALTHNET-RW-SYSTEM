@@ -1,5 +1,6 @@
 use crate::DomainError;
 use crate::client::Locale;
+use crate::client_discount;
 use crate::format;
 use crate::ids::{PeriodId, TariffId};
 use crate::module::ModuleId;
@@ -20,9 +21,19 @@ pub enum AdjustmentKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AdjustmentSource {
-    PersonalDiscount,
-    Promo { code: String, promo_id: Option<i64> },
-    Module { module: ModuleId },
+    PersonalDiscount {
+        #[serde(default)]
+        discount_id: i64,
+        #[serde(default)]
+        percent: u8,
+    },
+    Promo {
+        code: String,
+        promo_id: Option<i64>,
+    },
+    Module {
+        module: ModuleId,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,7 +138,9 @@ impl QuoteLine {
                         format!("Promo code {code}")
                     }
                     AdjustmentSource::Promo { code, .. } => format!("Promo code {code}, {cut}"),
-                    AdjustmentSource::PersonalDiscount => format!("Personal discount, {cut}"),
+                    AdjustmentSource::PersonalDiscount { .. } => {
+                        format!("{}, {cut}", client_discount::title(en))
+                    }
                     AdjustmentSource::Module { .. } => format!("Discount, {cut}"),
                 }
             }
@@ -257,6 +270,7 @@ pub struct QuoteRequest<'a> {
     pub sell_extra_devices: bool,
     pub adjustments: &'a [PriceAdjustment],
     pub promotion: Option<&'a PromotionTerms>,
+    pub personal: Option<&'a PromotionTerms>,
 }
 
 fn add_stars(left: Option<Stars>, right: Option<Stars>) -> Result<Option<Stars>, DomainError> {
@@ -267,19 +281,25 @@ fn add_stars(left: Option<Stars>, right: Option<Stars>) -> Result<Option<Stars>,
 }
 
 pub fn quote(req: &QuoteRequest<'_>) -> Result<Quote, DomainError> {
-    let Some(promotion) = req.promotion else {
-        return priced(req, None, req.adjustments);
-    };
-    if req.adjustments.is_empty() {
-        return priced(req, Some(promotion), &[]);
+    let mut offers = Vec::with_capacity(3);
+    if req.promotion.is_some() {
+        offers.push(priced(req, req.promotion, None, &[])?);
     }
-    let promoted = priced(req, Some(promotion), &[])?;
-    let adjusted = priced(req, None, req.adjustments)?;
-    Ok(if adjusted.total.minor < promoted.total.minor {
-        adjusted
-    } else {
-        promoted
-    })
+    if req.personal.is_some() {
+        offers.push(priced(req, None, req.personal, &[])?);
+    }
+    if offers.is_empty() || !req.adjustments.is_empty() {
+        offers.push(priced(req, None, None, req.adjustments)?);
+    }
+    let mut offers = offers.into_iter();
+    let first = offers.next().ok_or(DomainError::AmountOverflow)?;
+    Ok(offers.fold(first, |best, offer| {
+        if offer.total.minor < best.total.minor {
+            offer
+        } else {
+            best
+        }
+    }))
 }
 
 fn capped(amount: Money, total: Money, percent: u8) -> Result<Money, DomainError> {
@@ -315,9 +335,23 @@ pub fn promotion_line(quote: &Quote) -> Option<(i64, u8)> {
     })
 }
 
+pub fn personal_line(quote: &Quote) -> Option<(i64, u8)> {
+    quote.lines.iter().find_map(|line| match line.kind {
+        QuoteLineKind::Adjustment {
+            source:
+                AdjustmentSource::PersonalDiscount {
+                    discount_id,
+                    percent,
+                },
+        } => Some((discount_id, percent)),
+        _ => None,
+    })
+}
+
 fn priced(
     req: &QuoteRequest<'_>,
     promotion: Option<&PromotionTerms>,
+    personal: Option<&PromotionTerms>,
     adjustments: &[PriceAdjustment],
 ) -> Result<Quote, DomainError> {
     let tariff = req.tariff;
@@ -419,6 +453,30 @@ fn priced(
     {
         if let Some(stars) = stars_total {
             stars_total = Some(stars.checked_sub(cut)?);
+        }
+    }
+    if let Some(personal) = personal {
+        let cut = total.checked_sub(discounted(total, personal.percent))?;
+        let stars_cut = match stars_total {
+            Some(full) => Some(full.checked_sub(discounted_stars(full, personal.percent))?),
+            None => None,
+        };
+        if !cut.is_zero() || stars_cut.is_some_and(|s| s.0 > 0) {
+            total = total.checked_sub(cut)?;
+            if let (Some(current), Some(cut)) = (stars_total, stars_cut) {
+                stars_total = Some(current.checked_sub(cut)?);
+            }
+            lines.push(QuoteLine {
+                kind: QuoteLineKind::Adjustment {
+                    source: AdjustmentSource::PersonalDiscount {
+                        discount_id: personal.id,
+                        percent: personal.percent,
+                    },
+                },
+                label: line_label(&personal.name, personal.percent),
+                amount: cut.checked_neg()?,
+                stars: stars_cut.map(|s| Stars(-s.0)),
+            });
         }
     }
     for adjustment in adjustments {
@@ -695,6 +753,7 @@ mod tests {
             sell_extra_devices: true,
             adjustments: &[promo(10)],
             promotion: None,
+            personal: None,
         })
         .unwrap();
         let russian: Vec<String> = q.lines.iter().map(|l| l.label.clone()).collect();
@@ -724,6 +783,7 @@ mod tests {
             sell_extra_devices: true,
             adjustments: &[],
             promotion: None,
+            personal: None,
         })
         .unwrap();
         assert_eq!(q.subtotal, Money::new(699 + 2 * 99 * 3, Currency::Usd));
@@ -744,6 +804,7 @@ mod tests {
             sell_extra_devices: true,
             adjustments: &adjustments,
             promotion: None,
+            personal: None,
         })
         .unwrap();
         assert_eq!(q.total, Money::new(629, Currency::Usd));
@@ -764,6 +825,7 @@ mod tests {
             sell_extra_devices: true,
             adjustments: &adjustments,
             promotion: None,
+            personal: None,
         })
         .unwrap();
         assert_eq!(q.total, Money::new(58_400, Currency::Rub));
@@ -774,7 +836,9 @@ mod tests {
     fn фиксированная_скидка_не_уводит_в_минус_и_не_трогает_звёзды() {
         let tariff = standard();
         let adjustments = [PriceAdjustment {
-            source: AdjustmentSource::PersonalDiscount,
+            source: AdjustmentSource::Module {
+                module: ModuleId::Promo,
+            },
             kind: AdjustmentKind::Fixed {
                 amount: Money::new(10_000, Currency::Usd),
             },
@@ -788,6 +852,7 @@ mod tests {
             sell_extra_devices: true,
             adjustments: &adjustments,
             promotion: None,
+            personal: None,
         })
         .unwrap();
         assert!(q.is_free());
@@ -821,6 +886,7 @@ mod tests {
             sell_extra_devices: true,
             adjustments: &[sale(Money::new(amount, currency))],
             promotion: None,
+            personal: None,
         })
         .unwrap();
         assert_eq!(lines_sum(&q), q.total.minor);
@@ -925,6 +991,7 @@ mod tests {
             sell_extra_devices: true,
             adjustments: &[sale(Money::new(10_000, Currency::Rub))],
             promotion: None,
+            personal: None,
         });
         assert!(err.is_err());
     }
@@ -940,6 +1007,7 @@ mod tests {
             sell_extra_devices: false,
             adjustments: &[],
             promotion: None,
+            personal: None,
         })
         .unwrap_err();
         assert_eq!(err, DomainError::ExtraDevicesNotSold);
@@ -975,6 +1043,7 @@ mod tests {
             sell_extra_devices: true,
             adjustments,
             promotion: None,
+            personal: None,
         })
         .unwrap()
     }
@@ -1066,7 +1135,10 @@ mod tests {
             id: 7,
             name: "Чёрная пятница".into(),
             percent,
-            ends_at: chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 11, 30, 21, 0, 0).unwrap(),
+            ends_at: Some(
+                chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 11, 30, 21, 0, 0).unwrap(),
+            ),
+            personal: false,
         }
     }
 
@@ -1086,6 +1158,7 @@ mod tests {
             sell_extra_devices: true,
             adjustments,
             promotion: Some(promotion),
+            personal: None,
         })
         .unwrap()
     }
@@ -1147,6 +1220,144 @@ mod tests {
         assert_eq!(q.total, Money::new(524 + 891 - 89, Currency::Usd));
         assert_eq!(lines_sum(&q), q.total.minor);
         assert_eq!(q.stars.unwrap().total, Stars(263 + 450 - 45));
+    }
+
+    fn own(percent: u8) -> PromotionTerms {
+        crate::client_discount::ClientDiscount {
+            id: 41,
+            percent,
+            once: true,
+            tariff_ids: Vec::new(),
+            ends_at: None,
+        }
+        .terms()
+    }
+
+    fn personal(
+        tariff: &Tariff,
+        currency: Currency,
+        extra_devices: u32,
+        adjustments: &[PriceAdjustment],
+        promotion: Option<&PromotionTerms>,
+        percent: u8,
+    ) -> Quote {
+        quote(&QuoteRequest {
+            currency,
+            tariff,
+            period_id: PeriodId(12),
+            extra_devices,
+            sell_extra_devices: true,
+            adjustments,
+            promotion,
+            personal: Some(&own(percent)),
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn личная_скидка_в_счёте_равна_цене_на_витрине() {
+        let tariff = standard();
+        for currency in [Currency::Usd, Currency::Rub] {
+            for percent in [1, 7, 20, 33, 50, 90] {
+                let shown = crate::tariff::period_offers(&tariff, currency, Some(&own(percent)))
+                    .into_iter()
+                    .find(|offer| offer.period_id == PeriodId(12))
+                    .unwrap();
+                let q = personal(&tariff, currency, 0, &[], None, percent);
+                assert_eq!(q.total, shown.price, "{currency} {percent}");
+                assert_eq!(q.stars.unwrap().total, shown.stars.unwrap());
+                assert_eq!(personal_line(&q), Some((41, percent)));
+                assert_eq!(lines_sum(&q), q.total.minor);
+                let mark = shown.promotion.unwrap();
+                assert!(mark.personal && mark.ends_at.is_none());
+            }
+        }
+        let q = personal(&tariff, Currency::Rub, 0, &[], None, 20);
+        assert_eq!(q.lines[1].label, "Личная скидка, −20%");
+        assert_eq!(q.lines[1].amount, Money::new(-10_000, Currency::Rub));
+        let english = crate::lang::sync_scope(Locale::En, || q.clone().shown());
+        assert_eq!(english.lines[1].label, "Personal discount, −20%");
+    }
+
+    #[test]
+    fn личная_скидка_действует_и_на_доп_устройства() {
+        let tariff = with_discounts(standard());
+        let q = personal(&tariff, Currency::Usd, 3, &[], None, 20);
+        let before = 699 + 891 - 89;
+        assert_eq!(q.total, Money::new(before - 301, Currency::Usd));
+        assert_eq!(q.lines[3].amount, Money::new(-301, Currency::Usd));
+        assert_eq!(q.lines[3].stars, Some(Stars(-151)));
+        assert_eq!(q.stars.unwrap().total, Stars(755 - 151));
+        assert_eq!(q.discount, Money::new(89 + 301, Currency::Usd));
+        assert_eq!(lines_sum(&q), q.total.minor);
+    }
+
+    #[test]
+    fn из_акции_личной_скидки_и_промокода_действует_самая_выгодная() {
+        let tariff = standard();
+        let sale = black_friday(25);
+        let plain = personal(&tariff, Currency::Usd, 0, &[], Some(&sale), 20);
+        assert_eq!(promotion_line(&plain), Some((7, 25)));
+        assert_eq!(personal_line(&plain), None);
+        let devices = personal(&tariff, Currency::Usd, 2, &[], Some(&sale), 20);
+        assert_eq!(personal_line(&devices), Some((41, 20)));
+        assert_eq!(promotion_line(&devices), None);
+        let tie = personal(&tariff, Currency::Usd, 0, &[], Some(&sale), 25);
+        assert_eq!(promotion_line(&tie), Some((7, 25)));
+        let code = personal(&tariff, Currency::Usd, 0, &[promo(30)], Some(&sale), 20);
+        assert_eq!((promotion_line(&code), personal_line(&code)), (None, None));
+        assert_eq!(code.total, Money::new(699 - 210, Currency::Usd));
+        let small = personal(&tariff, Currency::Usd, 0, &[promo(10)], None, 20);
+        assert_eq!(personal_line(&small), Some((41, 20)));
+        assert_eq!(small.lines.len(), 2);
+        for q in [plain, devices, tie, code, small] {
+            assert_eq!(lines_sum(&q), q.total.minor);
+        }
+    }
+
+    #[test]
+    fn личная_скидка_не_делает_счёт_бесплатным() {
+        for price in [100, 200, 900, 1_000, 1_100, 49_900] {
+            let mut tariff = standard();
+            tariff.periods[1].prices.rub = Some(price);
+            tariff.periods[1].stars = Some(Stars(1));
+            let q = personal(&tariff, Currency::Rub, 0, &[], None, 90);
+            assert!(q.total.minor >= 100, "{price}");
+            assert!(!q.is_free());
+            assert_eq!(q.stars.unwrap().total, Stars(1));
+            assert_eq!(personal_line(&q).is_some(), price >= 1_000, "{price}");
+        }
+    }
+
+    #[test]
+    fn счёт_с_личной_скидкой_читает_и_прошлая_версия_панели() {
+        #[derive(Debug, PartialEq, Deserialize)]
+        #[serde(tag = "type", rename_all = "snake_case")]
+        enum Before {
+            PersonalDiscount,
+        }
+        let line = serde_json::to_value(AdjustmentSource::PersonalDiscount {
+            discount_id: 41,
+            percent: 20,
+        })
+        .unwrap();
+        assert_eq!(
+            line,
+            serde_json::json!({ "type": "personal_discount", "discount_id": 41, "percent": 20 })
+        );
+        assert_eq!(
+            serde_json::from_value::<Before>(line).unwrap(),
+            Before::PersonalDiscount
+        );
+        let old: AdjustmentSource =
+            serde_json::from_value(serde_json::json!({ "type": "personal_discount" })).unwrap();
+        assert_eq!(
+            old,
+            AdjustmentSource::PersonalDiscount {
+                discount_id: 0,
+                percent: 0
+            }
+        );
     }
 
     #[test]

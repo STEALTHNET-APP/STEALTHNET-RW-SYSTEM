@@ -1,3 +1,4 @@
+use crate::client_discount;
 use crate::context::ModuleContext;
 use crate::error::ModuleError;
 use crate::gate::{GateState, gate};
@@ -295,6 +296,7 @@ impl ModuleRegistry {
         order: &Order,
         payment: &Payment,
     ) -> Result<(), ModuleError> {
+        client_discount::held(tx, order, payment.expires_at).await?;
         for module in self.enabled() {
             module.on_order_created(ctx, tx, order, payment).await?;
         }
@@ -308,6 +310,7 @@ impl ModuleRegistry {
         order: &Order,
         payment: &Payment,
     ) -> Result<(), ModuleError> {
+        client_discount::spent(tx, order, payment).await?;
         for module in self.enabled() {
             module.on_order_paid(ctx, tx, order, payment).await?;
         }
@@ -320,6 +323,7 @@ impl ModuleRegistry {
         tx: &mut Tx,
         order: &Order,
     ) -> Result<(), ModuleError> {
+        client_discount::released(tx, order).await?;
         for module in self.enabled() {
             module.on_order_canceled(ctx, tx, order).await?;
         }

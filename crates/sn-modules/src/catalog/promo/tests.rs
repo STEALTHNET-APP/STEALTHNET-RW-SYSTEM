@@ -92,6 +92,7 @@ fn priced(adjustments: &[PriceAdjustment]) -> Quote {
         sell_extra_devices: false,
         adjustments,
         promotion: None,
+        personal: None,
     })
     .unwrap()
 }
@@ -483,6 +484,7 @@ fn rub_priced(adjustments: &[PriceAdjustment]) -> Quote {
         sell_extra_devices: false,
         adjustments,
         promotion: None,
+        personal: None,
     })
     .unwrap()
 }
@@ -1065,7 +1067,10 @@ async fn потерянное_событие_оплаты_досводится_�
     assert_eq!(settle(&ctx, 10).await.unwrap(), 1);
     assert_eq!(settle(&ctx, 10).await.unwrap(), 0);
     let personal = priced(&[sn_domain::pricing::PriceAdjustment {
-        source: sn_domain::pricing::AdjustmentSource::PersonalDiscount,
+        source: sn_domain::pricing::AdjustmentSource::PersonalDiscount {
+            discount_id: 1,
+            percent: 10,
+        },
         kind: sn_domain::pricing::AdjustmentKind::Percent { percent: 10 },
         label: "Личная скидка".into(),
     }]);

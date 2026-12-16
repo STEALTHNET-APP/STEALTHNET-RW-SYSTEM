@@ -26,6 +26,7 @@ type AdminItem = {
   audit_log: boolean;
   bot_management: boolean;
   clients_export: boolean;
+  discounts: boolean;
   permissions?: Permission[];
   utm_links?: number[] | null;
   utm_sources?: string[] | null;
@@ -347,6 +348,17 @@ export function SettingsAdmins() {
                       </button>
                     </span>
                   </span>
+                </div>
+              ) : null}
+              {item.role === 'support' && !self && !item.disabled ? (
+                <div className="row adm-grant">
+                  <span className="cap">Личные скидки: выдавать и отзывать их в карточке клиента. Платежи и суммы при этом не открываются</span>
+                  <Switch
+                    on={item.discounts}
+                    onToggle={() => void act(item.id, 'discounts', { on: !item.discounts })}
+                    label={`Личные скидки для ${item.email}`}
+                    disabled={busy !== null}
+                  />
                 </div>
               ) : null}
               {item.role === 'admin' && !self && !item.disabled ? (

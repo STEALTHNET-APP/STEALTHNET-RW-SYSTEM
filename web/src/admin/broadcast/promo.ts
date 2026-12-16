@@ -1,7 +1,11 @@
 import type { Money } from '../../lib/format';
 import type { Currency } from '../../lib/types';
 
-export type RulePromo = { percent: number; days: number; repeat_days: number; amount?: Money | null };
+export type RulePromo = { percent: number; days: number; repeat_days: number; amount?: Money | null; personal?: { once: boolean } | null };
+
+export type Offer = 'promo' | 'personal';
+
+export type Shape = Pick<RulePromo, 'days' | 'personal'>;
 
 export type Lang = 'ru' | 'en';
 
@@ -13,10 +17,47 @@ export const PLACES = ['{promo}', '{discount}', '{until}'];
 
 const NBSP = ' ';
 
-const LINES: Record<Lang, string> = {
-  ru: 'Ваш промокод: {promo} — скидка {discount}, действует {until}.',
-  en: 'Your promo code: {promo} — {discount} off, valid {until}.',
+const CODE: Shape = { days: 7 };
+
+const CODE_BLOCKS: Record<Lang, [string, string, string]> = {
+  ru: [
+    'Ваш промокод: {promo} — скидка {discount}, действует {until}.',
+    'Ваш промокод: {promo}\nВведите его при оплате, он действует {until}.',
+    'Промокод {promo} действует {until}.',
+  ],
+  en: [
+    'Your promo code: {promo} — {discount} off, valid {until}.',
+    "Your promo code: {promo}\nEnter it at checkout, it's valid {until}.",
+    'Promo code {promo} is valid {until}.',
+  ],
 };
+
+function ownLine({ personal, days }: Shape, lang: Lang): string {
+  if (lang === 'en') {
+    const uses = personal?.once ? 'on one subscription payment' : 'on every subscription payment';
+    return `You have a personal discount of {discount} ${uses}${days ? ', valid {until}' : ''}. It applies automatically.`;
+  }
+  const uses = personal?.once ? 'на одну оплату подписки' : 'на все оплаты подписки';
+  return `У вас личная скидка {discount} ${uses}${days ? ', действует {until}' : ''}. Она применится сама.`;
+}
+
+function ownShort({ personal, days }: Shape, lang: Lang): string {
+  if (lang === 'en') {
+    const uses = personal?.once ? 'The discount applies automatically at checkout, one time.' : 'The discount applies automatically to every payment.';
+    return days ? `${uses} It's valid {until}.` : uses;
+  }
+  const uses = personal?.once ? 'Скидка применится сама при оплате, один раз.' : 'Скидка применяется сама при каждой оплате.';
+  return days ? `${uses} Действует {until}.` : uses;
+}
+
+function blocksOf(shape: Shape, lang: Lang): [string, string, string] {
+  const short = ownShort(shape, lang);
+  return shape.personal ? [ownLine(shape, lang), short, short] : CODE_BLOCKS[lang];
+}
+
+export function placeOf(shape: Shape): string {
+  return shape.personal ? '{discount}' : '{promo}';
+}
 
 export function lastDay(days: number, lang: Lang = 'ru', now = new Date()): string {
   const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + days);
@@ -61,34 +102,40 @@ export function promoBody(promo: RulePromo | null): RulePromo | null {
   if (!promo) {
     return null;
   }
-  const { percent, days, repeat_days, amount } = promo;
+  const { percent, days, repeat_days, amount, personal } = promo;
   const base: RulePromo = { percent, days, repeat_days };
-  if (amount) {
+  if (personal) {
+    base.personal = { once: personal.once };
+  } else if (amount) {
     base.amount = { minor: amount.minor, currency: amount.currency };
   }
   return base;
 }
 
-export function hasCode(text: string): boolean {
-  return text.replace(/<[^<>]*>/g, '').includes('{promo}');
+export function hasPlace(text: string, place: string): boolean {
+  return text.replace(/<[^<>]*>/g, '').includes(place);
 }
 
-export function codeFor(text: string, start: number, end: number): string {
+export function hasCode(text: string): boolean {
+  return hasPlace(text, '{promo}');
+}
+
+export function codeFor(text: string, start: number, end: number, place = '{promo}'): string {
   const head = /(?:^|\s|[«„“"'([]|<[a-z][^<>]*>)$/i.test(text.slice(0, start)) ? '' : ' ';
   const tail = /^(?:$|\s|[.,:;!?»”"')\]]|<\/)/.test(text.slice(end)) ? '' : ' ';
-  return `${head}{promo}${tail}`;
+  return `${head}${place}${tail}`;
 }
 
-export function withLine(text: string, lang: Lang): string {
-  if (hasCode(text)) {
+export function withLine(text: string, lang: Lang, shape: Shape = CODE): string {
+  if (hasPlace(text, placeOf(shape))) {
     return text;
   }
   const body = text.trimEnd();
-  return body ? `${body}\n\n${LINES[lang]}` : LINES[lang];
+  const [own] = blocksOf(shape, lang);
+  return body ? `${body}\n\n${own}` : own;
 }
 
-export function withoutLine(text: string, lang: Lang): string {
-  const own = LINES[lang];
+function without(text: string, own: string): string {
   let out = text;
   let from = out.indexOf(own);
   while (from >= 0) {
@@ -106,12 +153,29 @@ export function withoutLine(text: string, lang: Lang): string {
   return out;
 }
 
+export function withoutLine(text: string, lang: Lang, shape: Shape = CODE): string {
+  const blocks = blocksOf(shape, lang);
+  return (shape.personal ? blocks : blocks.slice(0, 1)).reduce(without, text);
+}
+
+export function swapLine(text: string, lang: Lang, from: Shape | null, to: Shape | null): string {
+  if (!to) {
+    return from ? withoutLine(text, lang, from) : text;
+  }
+  if (!from) {
+    return withLine(text, lang, to);
+  }
+  const next = blocksOf(to, lang);
+  const swapped = blocksOf(from, lang).reduce((out, block, i) => out.replaceAll(block, () => next[i] ?? next[0]), text);
+  return Boolean(from.personal) === Boolean(to.personal) ? swapped : withLine(swapped, lang, to);
+}
+
 function example(promo: RulePromo, lang: Lang, now: Date): Words {
   const day = lastDay(promo.days, lang, now);
   return {
-    promo: lang === 'en' ? 'SALE-EXAMPLE' : 'SALE-ПРИМЕР',
+    promo: promo.personal ? '' : lang === 'en' ? 'SALE-EXAMPLE' : 'SALE-ПРИМЕР',
     discount: discountText(promo, lang),
-    until: lang === 'en' ? `until ${day}` : `до ${day}`,
+    until: promo.days === 0 ? '' : lang === 'en' ? `until ${day}` : `до ${day}`,
   };
 }
 
@@ -119,8 +183,8 @@ function plain(text: string, words: Words): string {
   return text.replace(PLACE, (_, name: string) => words[name as keyof Words]);
 }
 
-function line(words: Words, lang: Lang): string {
-  return plain(LINES[lang], { ...words, promo: `<code>${words.promo}</code>` });
+function line(words: Words, promo: RulePromo, lang: Lang): string {
+  return plain(blocksOf(promo, lang)[0], { ...words, promo: `<code>${words.promo}</code>` });
 }
 
 export function subjectSample(subject: string, promo: RulePromo, lang: Lang, now = new Date()): string {
@@ -132,6 +196,7 @@ export function textSample(text: string, promo: RulePromo, lang: Lang, now = new
     return text;
   }
   const words = example(promo, lang, now);
+  const main = promo.personal ? 'discount' : 'promo';
   let depth = 0;
   let placed = false;
   const filled = text.trim().replace(/<[^<>]*>|\{(promo|discount|until)\}/g, (found, name: string | undefined) => {
@@ -142,15 +207,30 @@ export function textSample(text: string, promo: RulePromo, lang: Lang, now = new
       }
       return plain(found, words);
     }
-    if (name !== 'promo') {
+    placed ||= name === main;
+    if (name !== 'promo' || promo.personal) {
       return words[name as keyof Words];
     }
-    placed = true;
     return depth > 0 ? words.promo : `<code>${words.promo}</code>`;
   });
-  return placed ? filled : `${filled}\n\n${line(words, lang)}`;
+  return placed ? filled : `${filled}\n\n${line(words, promo, lang)}`;
 }
 
 export function strayPlace(...texts: string[]): string | null {
   return PLACES.find((place) => texts.some((text) => text.includes(place))) ?? null;
+}
+
+export function placeProblem(shape: Shape | null, ...texts: string[]): string | null {
+  const has = (place: string) => texts.some((text) => text.includes(place));
+  if (!shape) {
+    const place = strayPlace(...texts);
+    return place ? `На место ${place} встают данные скидки: выберите промокод или личную скидку либо уберите ${place}` : null;
+  }
+  if (!shape.personal) {
+    return null;
+  }
+  if (has('{promo}')) {
+    return 'У личной скидки нет промокода, она применяется сама: уберите {promo}';
+  }
+  return shape.days === 0 && has('{until}') ? 'Скидка без срока: уберите {until} или укажите срок' : null;
 }

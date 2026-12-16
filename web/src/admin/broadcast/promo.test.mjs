@@ -1,6 +1,23 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { codeFor, discountText, firstSum, hasCode, lastDay, promoBody, readSum, strayPlace, subjectSample, sumInput, sumText, textSample, withLine, withoutLine } from './promo.ts';
+import {
+  codeFor,
+  discountText,
+  firstSum,
+  hasCode,
+  lastDay,
+  placeProblem,
+  promoBody,
+  readSum,
+  strayPlace,
+  subjectSample,
+  sumInput,
+  sumText,
+  swapLine,
+  textSample,
+  withLine,
+  withoutLine,
+} from './promo.ts';
 
 const promo = { percent: 20, days: 7, repeat_days: 90 };
 const rub = (units) => ({ minor: units * 100, currency: 'RUB' });
@@ -167,4 +184,87 @@ test('подстановка без промокода находится в л�
 test('последний день считается через конец месяца', () => {
   assert.equal(lastDay(30, 'ru', now), '9 января');
   assert.equal(lastDay(1, 'en', now), 'December 11');
+});
+
+const own = (once, days) => ({ percent: 15, days, repeat_days: 90, personal: { once } });
+
+test('личная скидка показана в просмотре без кода, строкой в конце или на своём месте', () => {
+  assert.equal(
+    textSample('Возвращайтесь', own(true, 7), 'ru', now),
+    'Возвращайтесь\n\nУ вас личная скидка 15% на одну оплату подписки, действует до 17 декабря. Она применится сама.',
+  );
+  assert.equal(textSample('Возвращайтесь', own(false, 0), 'ru', now), 'Возвращайтесь\n\nУ вас личная скидка 15% на все оплаты подписки. Она применится сама.');
+  assert.equal(
+    textSample('Come back', own(false, 7), 'en', now),
+    'Come back\n\nYou have a personal discount of 15% on every subscription payment, valid until December 17. It applies automatically.',
+  );
+  assert.equal(
+    textSample('Come back', own(true, 0), 'en', now),
+    'Come back\n\nYou have a personal discount of 15% on one subscription payment. It applies automatically.',
+  );
+  assert.equal(textSample('Скидка <b>{discount}</b> {until}', own(true, 7), 'ru', now), 'Скидка <b>15%</b> до 17 декабря');
+  assert.equal(subjectSample('Скидка {discount}', own(true, 0), 'ru', now), 'Скидка 15%');
+});
+
+test('вставленная строка о личной скидке совпадает с той, что допишет сервер', () => {
+  for (const lang of ['ru', 'en']) {
+    for (const shape of [own(true, 7), own(true, 0), own(false, 7), own(false, 0)]) {
+      const text = withLine('Текст', lang, shape);
+      assert.equal(textSample(text, shape, lang, now), textSample('Текст', shape, lang, now));
+      assert.equal(withoutLine(text, lang, shape), 'Текст');
+    }
+  }
+});
+
+test('смена вида скидки переписывает строку на том же месте', () => {
+  const code = `Первый\n\n${RU}\n\nВторой`;
+  const personal = swapLine(code, 'ru', promo, own(true, 7));
+  assert.equal(personal, 'Первый\n\nУ вас личная скидка {discount} на одну оплату подписки, действует {until}. Она применится сама.\n\nВторой');
+  assert.equal(swapLine(personal, 'ru', own(true, 7), promo), code);
+  const endless = swapLine(personal, 'ru', own(true, 7), own(false, 0));
+  assert.equal(endless, 'Первый\n\nУ вас личная скидка {discount} на все оплаты подписки. Она применится сама.\n\nВторой');
+  assert.equal(swapLine(endless, 'ru', own(false, 0), null), 'Первый\n\nВторой');
+  assert.equal(swapLine('Текст', 'ru', null, null), 'Текст');
+  assert.equal(swapLine('Текст', 'ru', null, promo), `Текст\n\n${RU}`);
+});
+
+test('готовые правила с промокодом переходят на личную скидку без правки текста', () => {
+  const lapsed = 'Давно не виделись! Дарим скидку {discount} на подписку.\n\nВаш промокод: {promo}\nВведите его при оплате, он действует {until}.';
+  const idle = 'Напишите в поддержку.\n\nА на следующую оплату дарим скидку {discount}. Промокод {promo} действует {until}.';
+  assert.equal(
+    swapLine(lapsed, 'ru', promo, own(true, 7)),
+    'Давно не виделись! Дарим скидку {discount} на подписку.\n\nСкидка применится сама при оплате, один раз. Действует {until}.',
+  );
+  assert.equal(swapLine(idle, 'ru', promo, own(false, 0)), 'Напишите в поддержку.\n\nА на следующую оплату дарим скидку {discount}. Скидка применяется сама при каждой оплате.');
+  const en = "It's been a while! Here's {discount} off your subscription.\n\nYour promo code: {promo}\nEnter it at checkout, it's valid {until}.";
+  const moved = swapLine(en, 'en', promo, own(true, 7));
+  assert.equal(moved, "It's been a while! Here's {discount} off your subscription.\n\nThe discount applies automatically at checkout, one time. It's valid {until}.");
+  for (const text of [swapLine(lapsed, 'ru', promo, own(true, 0)), swapLine(idle, 'ru', promo, own(true, 0))]) {
+    assert.equal(placeProblem(own(true, 0), text), null);
+  }
+});
+
+test('убранное из текста место не возвращается при смене условий скидки', () => {
+  assert.equal(swapLine('Свой текст', 'ru', own(true, 7), own(false, 7)), 'Свой текст');
+  assert.equal(swapLine('Свой {discount}', 'ru', promo, own(true, 7)), 'Свой {discount}');
+});
+
+test('лишняя подстановка объясняет, что исправить', () => {
+  assert.match(placeProblem(null, 'Код {promo}'), /выберите промокод или личную скидку либо уберите \{promo\}/);
+  assert.equal(placeProblem(promo, 'Код {promo} {until}'), null);
+  assert.match(placeProblem(own(true, 7), 'Код {promo}'), /уберите \{promo\}/);
+  assert.equal(placeProblem(own(true, 7), 'Скидка {discount} {until}'), null);
+  assert.match(placeProblem(own(true, 0), 'Тема {until}', 'Текст'), /уберите \{until\}/);
+});
+
+test('личная скидка уходит на сервер без суммы', () => {
+  assert.equal(
+    JSON.stringify(promoBody({ ...own(false, 0), amount: rub(100) })),
+    '{"percent":15,"days":0,"repeat_days":90,"personal":{"once":false}}',
+  );
+  assert.equal(JSON.stringify(promoBody({ ...promo, personal: null })), '{"percent":20,"days":7,"repeat_days":90}');
+});
+
+test('размер скидки по кнопке встаёт туда, где курсор', () => {
+  assert.equal(codeFor('Ждём вас', 4, 4, '{discount}'), ' {discount}');
 });

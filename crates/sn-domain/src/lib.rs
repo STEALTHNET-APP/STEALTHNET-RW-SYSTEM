@@ -8,6 +8,7 @@ pub mod bot_screens;
 pub mod cabinet_css;
 pub mod channel;
 pub mod client;
+pub mod client_discount;
 pub mod connect;
 pub mod css;
 pub mod devices;

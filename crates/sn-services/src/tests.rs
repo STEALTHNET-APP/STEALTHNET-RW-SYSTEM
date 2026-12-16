@@ -213,6 +213,7 @@ async fn pending_payment(
         sell_extra_devices: true,
         adjustments: &[],
         promotion: None,
+        personal: None,
     })
     .unwrap();
     let mut tx = services.store().begin().await.unwrap();

@@ -196,7 +196,8 @@ const AUDIT_TEXT: Record<string, string> = {
   'order.mark_fulfilled': 'Заказ отмечен выданным',
   'order.recalculate': 'Заказ пересчитан',
   'order.review': 'Заказ отправлен на проверку',
-  'order.replaced': 'Счёт отменён: промокод перешёл в новый счёт',
+  'order.replaced': 'Счёт отменён: скидка перешла в новый счёт',
+  'client.discount_again': 'Разовая личная скидка использована ещё раз',
   'order.attached': 'Оплата зачтена в текущую подписку: у клиента может быть только одна',
 };
 
@@ -487,6 +488,21 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
           const minor = amount && typeof amount.minor === 'number' ? Math.abs(amount.minor) : null;
           const sum = amount && minor !== null ? `${plus ? '+' : ''}${moneyExact({ ...amount, minor: plus ? minor : -minor })}` : '';
           return { ...base, what: plus ? 'Начислено на реферальный баланс' : 'Списано с реферального баланса', note: reason ? `${actor}: «${cut(reason, 70)}»` : actor, sum };
+        }
+        case 'client.discount_granted':
+        case 'client.discount_revoked': {
+          const percent = num(details.percent);
+          const size = percent === null ? '' : ` ${percent}\u00a0%`;
+          const reason = str(details.reason);
+          const until = /^\d{2}\.\d{2}\.\d{4}/.exec(str(details.ends_at) ?? '')?.[0];
+          const names = Array.isArray(details.tariffs) ? details.tariffs.filter((name): name is string => typeof name === 'string') : [];
+          const terms = [
+            details.once === true ? 'на одну оплату' : 'на все оплаты',
+            until ? `до ${until}` : null,
+            names.length ? `${names.length === 1 ? 'тариф' : 'тарифы'} ${names.join(', ')}` : null,
+          ].filter(Boolean);
+          const what = item.action === 'client.discount_granted' ? `Выдана личная скидка${size}` : `Отозвана личная скидка${size}`;
+          return { ...base, what: `${what}, ${terms.join(', ')}`, note: reason ? `${actor}: «${cut(reason, 70)}»` : actor, sum: '' };
         }
         case 'client.email_bonus': {
           const email = str(details.email);

@@ -59,6 +59,7 @@ async fn правка_тарифа_выключает_исчезнувший_с�
         sell_extra_devices: true,
         adjustments: &[],
         promotion: None,
+        personal: None,
     })
     .unwrap();
     let order = conn

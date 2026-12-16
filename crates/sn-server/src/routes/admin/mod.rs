@@ -10,6 +10,7 @@ mod bot_content;
 mod bot_screens;
 mod cabinet;
 mod catalog;
+mod client_discounts;
 mod client_views;
 mod clients;
 mod connect_apps;
@@ -60,6 +61,7 @@ pub fn routes() -> Router<AppState> {
         .merge(overview::routes())
         .merge(clients::routes())
         .merge(referrals::routes())
+        .merge(client_discounts::routes())
         .merge(photos::routes())
         .merge(money::routes())
         .merge(stars::routes())

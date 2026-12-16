@@ -4,12 +4,13 @@ use crate::services::Services;
 use chrono::{DateTime, Datelike, FixedOffset, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use sn_domain::DomainError;
+use sn_domain::client_discount;
 use sn_domain::format::utc_label;
 use sn_domain::ids::{AdminId, TariffId};
 use sn_domain::lang;
-use sn_domain::pricing::{Quote, promotion_line};
+use sn_domain::pricing::{Quote, personal_line, promotion_line};
 use sn_domain::promotion::{
-    Promotion, PromotionDraft, PromotionState, PromotionTerms, running_for, until_text,
+    Promotion, PromotionDraft, PromotionState, PromotionTerms, greater, running_for, until_text,
 };
 use sn_domain::tariff::{PeriodOffer, Tariff};
 use sn_store::Db;
@@ -19,10 +20,12 @@ pub struct PromotionNote {
     pub id: i64,
     pub name: String,
     pub percent: u8,
-    pub ends_at: DateTime<Utc>,
+    pub ends_at: Option<DateTime<Utc>>,
     pub until: String,
     pub applied: bool,
     pub code_skipped: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub personal: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -63,7 +66,7 @@ fn rejected(err: DomainError) -> ServiceError {
     }
 }
 
-fn stamp(at: DateTime<Utc>, offset: FixedOffset) -> String {
+pub(crate) fn stamp(at: DateTime<Utc>, offset: FixedOffset) -> String {
     let local = at.with_timezone(&offset);
     format!(
         "{:02}.{:02}.{} {:02}:{:02} ({})",
@@ -112,38 +115,59 @@ pub async fn running_terms(
 
 pub fn note(
     services: &Services,
-    terms: Option<&PromotionTerms>,
+    sale: Option<PromotionTerms>,
+    personal: Option<PromotionTerms>,
     quote: &Quote,
     code_competed: bool,
 ) -> Option<PromotionNote> {
-    let terms = terms?;
-    let applied = promotion_line(quote).is_some();
-    if !applied && !code_competed {
-        return None;
-    }
+    let applied = if promotion_line(quote).is_some() {
+        sale.clone()
+    } else if personal_line(quote).is_some() {
+        personal.clone()
+    } else {
+        None
+    };
+    let (terms, applied) = match applied {
+        Some(terms) => (terms, true),
+        None if code_competed => (greater(sale, personal)?, false),
+        None => return None,
+    };
     Some(PromotionNote {
         id: terms.id,
-        name: terms.name.clone(),
+        name: shown_name(&terms.name, terms.personal),
         percent: terms.percent,
         ends_at: terms.ends_at,
-        until: until_text(
-            terms.ends_at,
+        until: shown_until(services, terms.ends_at),
+        applied,
+        code_skipped: applied && code_competed,
+        personal: terms.personal,
+    })
+}
+
+fn shown_name(name: &str, personal: bool) -> String {
+    if personal {
+        client_discount::title(lang::current()).into()
+    } else {
+        name.into()
+    }
+}
+
+fn shown_until(services: &Services, ends_at: Option<DateTime<Utc>>) -> String {
+    ends_at.map_or_else(String::new, |end| {
+        until_text(
+            end,
             services.settings().remna_offset(),
             lang::current(),
             services.now(),
-        ),
-        applied,
-        code_skipped: applied && code_competed,
+        )
     })
 }
 
 pub fn label_offers(services: &Services, offers: &mut [PeriodOffer]) {
-    let offset = services.settings().remna_offset();
-    let locale = lang::current();
-    let now = services.now();
     for offer in offers {
         if let Some(promotion) = offer.promotion.as_mut() {
-            promotion.until = until_text(promotion.ends_at, offset, locale, now);
+            promotion.name = shown_name(&promotion.name, promotion.personal);
+            promotion.until = shown_until(services, promotion.ends_at);
         }
     }
 }

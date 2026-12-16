@@ -733,9 +733,25 @@ const MINE_PERCENT: Var = Var {
     name: "percent",
     hint: "скидка по промокоду в процентах",
 };
-const PROMO_UNTIL: Var = Var {
+const DISCOUNT_PERCENT: Var = Var {
+    name: "percent",
+    hint: "личная скидка в процентах",
+};
+const DISCOUNT_TARIFFS: Var = Var {
+    name: "tariffs",
+    hint: "тарифы, на которые действует скидка",
+};
+const SALE_NAME: Var = Var {
+    name: "promotion",
+    hint: "название акции или «Личная скидка»",
+};
+const SALE_PERCENT: Var = Var {
+    name: "percent",
+    hint: "скидка по акции или личная скидка в процентах",
+};
+const SALE_UNTIL: Var = Var {
     name: "ends",
-    hint: "до какого числа идёт акция, например «до 30 ноября»",
+    hint: "до какого числа действует скидка, например «до 30 ноября»; пусто, если срока нет",
 };
 const FULL_PRICE: Var = Var {
     name: "full_price",
@@ -1759,9 +1775,9 @@ pub static CATALOG: &[Entry] = &[
             TARIFF,
             PER_MONTH,
             FULL_PER_MONTH,
-            PROMO_PERCENT,
-            PROMOTION,
-            PROMO_UNTIL,
+            SALE_PERCENT,
+            SALE_NAME,
+            SALE_UNTIL,
         ],
     ),
     text(
@@ -1787,9 +1803,9 @@ pub static CATALOG: &[Entry] = &[
             TARIFF,
             PRICE,
             FULL_PRICE,
-            PROMO_PERCENT,
-            PROMOTION,
-            PROMO_UNTIL,
+            SALE_PERCENT,
+            SALE_NAME,
+            SALE_UNTIL,
         ],
     ),
     button(
@@ -1874,7 +1890,7 @@ pub static CATALOG: &[Entry] = &[
         Buy,
         "Акция на тарифе",
         "\n<b>{promotion}</b> {ends}: −{percent}%",
-        &[PROMOTION, PROMO_UNTIL, PROMO_PERCENT],
+        &[SALE_NAME, SALE_UNTIL, SALE_PERCENT],
     ),
     line(
         "buy.promotion_period",
@@ -1888,7 +1904,7 @@ pub static CATALOG: &[Entry] = &[
         Buy,
         "Кнопка срока по акции",
         "{days} — {price}, −{percent}%",
-        &[DAYS, PRICE, PROMO_PERCENT],
+        &[DAYS, PRICE, SALE_PERCENT],
     ),
     text(
         "buy.extra_devices",
@@ -2036,6 +2052,20 @@ pub static CATALOG: &[Entry] = &[
         "Промокод больше скидки по акции",
         "Применён промокод: он выгоднее акции «{promotion}».",
         &[PROMOTION],
+    ),
+    text(
+        "buy.promo_beaten_personal",
+        Buy,
+        "Промокод меньше личной скидки",
+        "Промокод не применён: ваша личная скидка больше.",
+        &[],
+    ),
+    text(
+        "buy.personal_beaten",
+        Buy,
+        "Промокод больше личной скидки",
+        "Применён промокод: он выгоднее личной скидки.",
+        &[],
     ),
     hideable(
         "buy.btn.change_devices",
@@ -4215,6 +4245,40 @@ pub static CATALOG: &[Entry] = &[
         "Начисление на реферальный баланс",
         "Начислено {amount} на реферальный баланс.",
         &[AMOUNT],
+    ),
+    text(
+        "notify.personal_discount",
+        Notify,
+        "Личная скидка: выдана",
+        "У вас личная скидка {percent}%. Она применится сама при оплате подписки.",
+        &[DISCOUNT_PERCENT],
+    ),
+    line(
+        "notify.personal_discount_once",
+        Notify,
+        "Личная скидка: на одну оплату",
+        "Её можно использовать один раз.",
+        &[],
+    ),
+    line(
+        "notify.personal_discount_tariffs",
+        Notify,
+        "Личная скидка: на какие тарифы",
+        "Тарифы со скидкой: {tariffs}.",
+        &[DISCOUNT_TARIFFS],
+    ),
+    line(
+        "notify.personal_discount_until",
+        Notify,
+        "Личная скидка: до какого числа",
+        "Действует до {date}.",
+        &[DATE],
+    ),
+    hideable(
+        "notify.btn.plans",
+        Notify,
+        "Кнопка «Выбрать тариф»",
+        "Выбрать тариф",
     ),
     text(
         "notify.referral_reward",

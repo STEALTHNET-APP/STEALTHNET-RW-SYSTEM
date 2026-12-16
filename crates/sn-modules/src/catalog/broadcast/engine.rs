@@ -1201,9 +1201,9 @@ async fn personal(
                 broadcast,
                 client = recipient.client_id.0,
                 error = %err,
-                "рассылки: промокод для клиента не выдан"
+                "рассылки: скидка для клиента не выдана"
             );
-            let error = "Не удалось выдать промокод".to_string();
+            let error = "Не удалось выдать скидку клиенту".to_string();
             Err(match lane {
                 Lane::Bot => Answer::Bot(Reply {
                     delivery: Delivery::Failed { error, retry: true },

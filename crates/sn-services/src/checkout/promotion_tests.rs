@@ -133,7 +133,7 @@ async fn акция_действует_с_начала_и_до_конца_в_к�
     assert_eq!(mark.percent, 25);
     assert_eq!(mark.full_price, Money::new(299, Currency::Usd));
     assert_eq!(mark.full_stars, Some(Stars(150)));
-    assert_eq!(mark.ends_at, ends);
+    assert_eq!(mark.ends_at, Some(ends));
     assert!(mark.until.starts_with("до "), "{}", mark.until);
     let quarter = offer(&kit, &tariff, 90).await;
     assert_eq!(quarter.price, Money::new(524, Currency::Usd));

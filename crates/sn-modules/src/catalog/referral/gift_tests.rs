@@ -120,6 +120,7 @@ struct Buy {
     provider: &'static str,
     amount: Amount,
     promo: bool,
+    personal: bool,
 }
 
 impl Default for Buy {
@@ -129,11 +130,12 @@ impl Default for Buy {
             provider: "cryptopay",
             amount: Amount::new(1000, PayCurrency::Usd),
             promo: false,
+            personal: false,
         }
     }
 }
 
-fn quote(total: Money, promo: bool) -> Quote {
+fn quote(total: Money, promo: bool, personal: bool) -> Quote {
     let mut lines = vec![QuoteLine {
         kind: QuoteLineKind::Period {
             tariff_id: TariffId(1),
@@ -154,6 +156,19 @@ fn quote(total: Money, promo: bool) -> Quote {
                 },
             },
             label: "Промокод ЛЕТО".into(),
+            amount: Money::new(-100, total.currency),
+            stars: None,
+        });
+    }
+    if personal {
+        lines.push(QuoteLine {
+            kind: QuoteLineKind::Adjustment {
+                source: AdjustmentSource::PersonalDiscount {
+                    discount_id: 3,
+                    percent: 10,
+                },
+            },
+            label: "Личная скидка 10 %".into(),
             amount: Money::new(-100, total.currency),
             stars: None,
         });
@@ -192,7 +207,11 @@ async fn buy(store: &Store, payer: ClientId, buy: &Buy) -> (PaymentId, DomainEve
         payer,
         buy.kind,
         intent,
-        quote(buy.amount.as_money().unwrap_or(usd(0)), buy.promo),
+        quote(
+            buy.amount.as_money().unwrap_or(usd(0)),
+            buy.promo,
+            buy.personal,
+        ),
     )
     .await;
     let payment = paid_payment(store, created.id, payer, buy.provider, buy.amount).await;
@@ -480,6 +499,41 @@ async fn промокод_в_первой_оплате_лишает_подарк
 }
 
 #[tokio::test]
+async fn личная_скидка_в_первой_оплате_считается_как_промокод() {
+    let Some(bench) = Bench::new().await else {
+        return;
+    };
+    let (referrer, friend) = bench.pair().await;
+    subscription(bench.store(), referrer, "paid", None, 10).await;
+    days(bench.store()).await;
+    let personal = Buy {
+        personal: true,
+        ..Buy::default()
+    };
+    let (_, event) = buy(bench.store(), friend, &personal).await;
+    bench.event(&event).await;
+    bench.run().await;
+    assert_eq!(
+        bench.rewards().await,
+        [(friend, "canceled".to_string(), Some("promo".to_string()))]
+    );
+    assert!(bench.core.days().is_empty());
+
+    switch(
+        bench.store(),
+        serde_json::json!({ "model": "gift", "skip_promo": false }),
+    )
+    .await;
+    let other = bench.friend_of(referrer).await;
+    let (_, event) = buy(bench.store(), other, &personal).await;
+    bench.event(&event).await;
+    bench.run().await;
+    assert_eq!(bench.core.days().len(), 1);
+    assert_eq!(bench.state(other).await.unwrap().0, "issued");
+    bench.close().await;
+}
+
+#[tokio::test]
 async fn пополнения_и_докупки_не_считаются_покупкой() {
     let Some(bench) = Bench::new().await else {
         return;
@@ -650,7 +704,7 @@ async fn продление_перенесённой_подписки_не_пе�
                 friend,
                 OrderKind::Trial,
                 PurchaseIntent::Trial,
-                quote(usd(0), false),
+                quote(usd(0), false, false),
             )
             .await;
             let mut conn = bench.store().conn().await.unwrap();

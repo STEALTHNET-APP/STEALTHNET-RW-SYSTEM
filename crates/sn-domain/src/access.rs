@@ -41,10 +41,11 @@ pub enum Permission {
     Utm,
     ClientsExport,
     ClientsDelete,
+    Discounts,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 25] = [
+    pub const ALL: [Permission; 26] = [
         Permission::ClientsRead,
         Permission::ClientsWrite,
         Permission::Money,
@@ -70,6 +71,7 @@ impl Permission {
         Permission::Utm,
         Permission::ClientsExport,
         Permission::ClientsDelete,
+        Permission::Discounts,
     ];
 
     pub const MARKETING_PARTS: [Permission; 7] = [
@@ -109,6 +111,7 @@ impl Permission {
             Permission::Utm => "utm",
             Permission::ClientsExport => "clients_export",
             Permission::ClientsDelete => "clients_delete",
+            Permission::Discounts => "discounts",
         }
     }
 
@@ -121,6 +124,7 @@ impl Permission {
             | Permission::Contests
             | Permission::Roulette
             | Permission::Utm => Some(Permission::Marketing),
+            Permission::Discounts => Some(Permission::Money),
             _ => None,
         }
     }
@@ -382,6 +386,39 @@ mod tests {
         );
         let key = principal(AdminRole::Owner, &[Permission::ClientsRead], Some(4));
         assert!(!key.can(Permission::ClientsExport));
+    }
+
+    #[test]
+    fn личные_скидки_входят_в_деньги_а_поддержке_включаются_отдельно() {
+        assert_eq!(
+            Permission::parse("discounts").unwrap(),
+            Permission::Discounts
+        );
+        for role in [AdminRole::Owner, AdminRole::Admin] {
+            assert!(is_allowed(role, &[], Permission::Discounts), "{role:?}");
+        }
+        for role in [AdminRole::Support, AdminRole::ReadOnly, AdminRole::Custom] {
+            assert!(!is_allowed(role, &[], Permission::Discounts), "{role:?}");
+            assert!(
+                is_allowed(role, &[Permission::Discounts], Permission::Discounts),
+                "{role:?}"
+            );
+            assert!(
+                is_allowed(role, &[Permission::Money], Permission::Discounts),
+                "{role:?}"
+            );
+            assert!(
+                !is_allowed(role, &[Permission::Discounts], Permission::Money),
+                "{role:?}"
+            );
+        }
+        assert!(
+            principal(AdminRole::Owner, &[Permission::Money], Some(4)).can(Permission::Discounts)
+        );
+        assert!(
+            !principal(AdminRole::Owner, &[Permission::ClientsWrite], Some(4))
+                .can(Permission::Discounts)
+        );
     }
 
     #[test]

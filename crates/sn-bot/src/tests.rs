@@ -851,6 +851,37 @@ fn шаблоны_уведомлений_с_параметрами() {
         )
         .is_none()
     );
+    let personal = |params: serde_json::Value| {
+        notify::render(
+            &sn_domain::bot_content::Content::default(),
+            notify::templates::PERSONAL_DISCOUNT,
+            &params,
+            utc,
+        )
+    };
+    assert_eq!(
+        personal(serde_json::json!({
+            "percent": 20,
+            "once": true,
+            "tariffs": ["Стандарт", "Безлимит"],
+            "ends_at": "2027-02-14T10:00:00Z"
+        }))
+        .unwrap()
+        .text,
+        "У вас личная скидка 20%. Она применится сама при оплате подписки.\n\
+         Её можно использовать один раз.\n\
+         Тарифы со скидкой: Стандарт, Безлимит.\n\
+         Действует до 14\u{a0}февраля\u{a0}2027."
+    );
+    assert_eq!(
+        personal(
+            serde_json::json!({ "percent": 10, "once": false, "tariffs": [], "ends_at": null })
+        )
+        .unwrap()
+        .text,
+        "У вас личная скидка 10%. Она применится сама при оплате подписки."
+    );
+    assert!(personal(serde_json::json!({})).is_none());
     let fulfilled = notify::render(
         &sn_domain::bot_content::Content::default(),
         notify::templates::ORDER_FULFILLED,

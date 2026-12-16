@@ -20,7 +20,7 @@ use sn_domain::plan::{CurrentTariff, Lapse, classify};
 use sn_domain::pricing::{QuoteRequest, quote};
 use sn_domain::subscription::{AutoRenewState, Subscription, SubscriptionStatus};
 use sn_domain::tariff::{Tariff, TariffPeriod, TariffSnapshot};
-use sn_modules::QuoteHook;
+use sn_modules::{QuoteHook, client_discount};
 use sn_payments::{
     ClientRef, InvoiceRequest, PaymentError, PaymentProvider, PaymentRef, ProviderConfig,
     ProviderKind, ProviderStatus, WebhookOutcome, WebhookReply,
@@ -708,8 +708,10 @@ impl<'a> AutoRenew<'a> {
         let adjustments = modules
             .quote_adjustments(&self.services.module_context(), &hook)
             .await?;
-        let promotion =
-            crate::promotions::running_terms(tx, tariff_id, self.services.now()).await?;
+        let now = self.services.now();
+        let promotion = crate::promotions::running_terms(tx, tariff_id, now).await?;
+        let personal =
+            client_discount::locked_terms(tx, subscription.client_id, tariff_id, now).await?;
         let quote = quote(&QuoteRequest {
             currency,
             tariff: &tariff,
@@ -718,6 +720,7 @@ impl<'a> AutoRenew<'a> {
             sell_extra_devices: selling,
             adjustments: &adjustments,
             promotion: promotion.as_ref(),
+            personal: personal.as_ref(),
         })?;
         let total = quote.total;
         Ok((
@@ -891,6 +894,7 @@ impl<'a> AutoRenew<'a> {
                 expires_at: Some(self.hold_until(slot.paid_until, now)),
             })
             .await?;
+        client_discount::taken(&mut tx, &created, payment.expires_at).await?;
         if !tx
             .autorenew()
             .record_attempt(

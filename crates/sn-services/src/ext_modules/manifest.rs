@@ -221,6 +221,7 @@ pub const fn permission_title(permission: Permission) -> &'static str {
         Permission::Utm => "UTM-метки",
         Permission::ClientsExport => "Клиенты: выгрузка",
         Permission::ClientsDelete => "Клиенты: удаление",
+        Permission::Discounts => "Личные скидки",
     }
 }
 
@@ -257,6 +258,7 @@ pub const fn permission_about(permission: Permission) -> &'static str {
         Permission::Utm => "ссылки с UTM-метками и цифры по ним",
         Permission::ClientsExport => "выгружать список клиентов в CSV и JSON",
         Permission::ClientsDelete => "удалять клиентов и их подписки",
+        Permission::Discounts => "выдавать клиентам личные скидки и отзывать их",
     }
 }
 

@@ -368,7 +368,8 @@
   align-self: flex-start;
 }
 
-.bc-channel button:disabled {
+.bc-channel button:disabled,
+.ar-offer button:disabled {
   opacity: 0.4;
   cursor: default;
 }

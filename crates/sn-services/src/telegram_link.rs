@@ -25,7 +25,7 @@ pub const TEMPLATE_LINKED: &str = "telegram_linked";
 pub const LINKED_AUDIT: &str = "client.telegram_linked";
 pub const MERGED_AUDIT: &str = "client.merged_into";
 
-const LEFT_BEHIND: [&str; 20] = [
+const LEFT_BEHIND: [&str; 21] = [
     "client_identities",
     "client_sessions",
     "client_login_requests",
@@ -45,6 +45,7 @@ const LEFT_BEHIND: [&str; 20] = [
     "automation_fires",
     "automation_notices",
     "auto_broadcast_codes",
+    "client_discounts",
     "antishare_skips",
 ];
 pub const EXPIRED: &str = "telegram_link.expired";
@@ -312,6 +313,27 @@ async fn carry_codes(tx: &mut Tx, empty: ClientId, into: ClientId) -> ServiceRes
     Ok(())
 }
 
+async fn carry_discounts(tx: &mut Tx, empty: ClientId, into: ClientId) -> ServiceResult<()> {
+    sqlx::query(
+        "UPDATE client_discounts d SET revoked_at = now() \
+         WHERE d.client_id = $1 AND d.source = 'auto' AND d.revoked_at IS NULL AND EXISTS ( \
+             SELECT 1 FROM client_discounts m WHERE m.client_id = $2 AND m.source = 'auto' \
+             AND m.revoked_at IS NULL AND (m.ends_at IS NULL OR m.ends_at > now()) \
+             AND (NOT m.once OR NOT EXISTS (SELECT 1 FROM client_discount_uses u \
+                 WHERE u.discount_id = m.id AND u.status = 'used')))",
+    )
+    .bind(empty.0)
+    .bind(into.0)
+    .execute(tx.conn())
+    .await?;
+    sqlx::query("UPDATE client_discounts SET client_id = $2 WHERE client_id = $1")
+        .bind(empty.0)
+        .bind(into.0)
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
 pub(crate) async fn close_empty(
     tx: &mut Tx,
     empty: ClientId,
@@ -320,6 +342,7 @@ pub(crate) async fn close_empty(
 ) -> ServiceResult<()> {
     let identities = tx.clients().delete_identities(empty).await?;
     carry_codes(tx, empty, into).await?;
+    carry_discounts(tx, empty, into).await?;
     sqlx::query("DELETE FROM client_balances WHERE client_id = $1 AND amount_minor = 0")
         .bind(empty.0)
         .execute(tx.conn())

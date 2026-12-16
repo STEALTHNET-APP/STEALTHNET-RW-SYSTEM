@@ -369,6 +369,12 @@ fn cases() -> Vec<Case> {
             Some("/friends"),
         ),
         case(
+            templates::PERSONAL_DISCOUNT,
+            json!({"percent": 20, "once": true, "tariffs": [], "ends_at": null}),
+            "buy",
+            Some("/plans"),
+        ),
+        case(
             templates::REFERRAL_REWARD,
             json!({"days": 30, "plan": null}),
             "x:referral",

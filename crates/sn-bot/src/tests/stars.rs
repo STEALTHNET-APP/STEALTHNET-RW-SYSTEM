@@ -194,6 +194,7 @@ pub(super) async fn stars_invoice(db: &TestDb, services: &Services, telegram_id:
         sell_extra_devices: false,
         adjustments: &[],
         promotion: None,
+        personal: None,
     })
     .unwrap();
     let order = tx

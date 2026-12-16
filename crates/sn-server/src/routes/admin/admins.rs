@@ -28,6 +28,7 @@ pub fn routes() -> Router<AppState> {
         .route("/admins/{id}/password", post(reset_password))
         .route("/admins/{id}/2fa/reset", post(reset_two_factor))
         .route("/admins/{id}/clients-export", post(set_clients_export))
+        .route("/admins/{id}/discounts", post(set_discounts))
 }
 
 #[derive(Debug, Deserialize)]
@@ -193,6 +194,23 @@ async fn set_clients_export(
             .services
             .admins()
             .set_clients_export(admin.0.admin_id, AdminId(id), body.on)
+            .await?,
+    ))
+}
+
+async fn set_discounts(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    ApiJson(body): ApiJson<GrantBody>,
+) -> ApiResult<Json<AdminView>> {
+    admin.require(Permission::Admins)?;
+    admin.require_session()?;
+    Ok(Json(
+        state
+            .services
+            .admins()
+            .set_discounts(admin.0.admin_id, AdminId(id), body.on)
             .await?,
     ))
 }

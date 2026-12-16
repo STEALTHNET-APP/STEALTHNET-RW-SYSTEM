@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use sn_domain::DomainError;
 use sn_domain::access::ClientChannel;
 use sn_domain::client::{Client, IdentityKind, deliverable_email, proven_identities};
+use sn_domain::client_discount::best_for;
 use sn_domain::events::DomainEvent;
 use sn_domain::format;
 use sn_domain::ids::{
@@ -20,15 +21,17 @@ use sn_domain::payment::{NewPayment, Payment, PaymentStatus, ProviderId, provide
 use sn_domain::plan::{
     CurrentTariff, HeldSubscription, PlanKind, classify, lapsed_expire_at, single_target,
 };
-use sn_domain::pricing::{Quote, QuoteRequest, quote, topup_quote};
-use sn_domain::promotion::running_for;
+use sn_domain::pricing::{Quote, QuoteRequest, personal_line, quote, topup_quote};
+use sn_domain::promotion::{greater, running_for};
 use sn_domain::settings::{TrialVariant, keys};
 use sn_domain::subscription::{Subscription, SubscriptionKind, SubscriptionStatus};
 use sn_domain::tariff::{
     Category, PeriodOffer, Tariff, TariffPeriod, TariffSnapshot, period_offers,
 };
 use sn_modules::catalog::{antibot, promo};
-use sn_modules::{ItemHook, ModuleContext, ModuleRegistry, QuoteHook, QuoteOrigin};
+use sn_modules::{
+    ItemHook, ModuleContext, ModuleRegistry, QuoteHook, QuoteOrigin, client_discount,
+};
 use sn_payments::{
     CheckoutMethod, ClientRef, InvoiceRequest, IssuedInvoice, MethodsContext, PaymentError,
     PaymentProvider, ProviderKind, ProviderRegistry, Unavailable,
@@ -52,6 +55,8 @@ mod limit_tests;
 mod method_tests;
 #[cfg(test)]
 mod order_channel_tests;
+#[cfg(test)]
+mod personal_tests;
 #[cfg(test)]
 mod pool_tests;
 #[cfg(test)]
@@ -558,7 +563,7 @@ fn describe_for(brand: &str, quote: &Quote, provider: &str) -> String {
     }
 }
 
-pub use sn_domain::payment::REPLACED_REASON;
+pub use sn_domain::payment::{REPLACED_DISCOUNT_REASON, REPLACED_REASON};
 pub const ORDER_REPLACED: &str = "order.replaced";
 
 async fn detach_unpaid(
@@ -566,10 +571,12 @@ async fn detach_unpaid(
     tx: &mut Tx,
     created: &Order,
 ) -> ServiceResult<Vec<OrderId>> {
-    if !modules.is_enabled(ModuleId::Promo) {
-        return Ok(Vec::new());
+    let promo = modules.is_enabled(ModuleId::Promo);
+    let mut candidates = client_discount::replacement_candidates(tx, created).await?;
+    if promo {
+        candidates.extend(promo::replacement_candidates(tx, created).await?);
     }
-    for order_id in promo::replacement_candidates(tx, created).await? {
+    for order_id in candidates {
         for payment in tx.payments().for_order(order_id).await? {
             if payment.status == PaymentStatus::Pending {
                 tx.payments().lock(payment.id).await?;
@@ -577,8 +584,13 @@ async fn detach_unpaid(
         }
         tx.orders().lock(order_id).await?;
     }
-    let replaced = promo::superseded(tx, created).await?;
-    promo::release_held(tx, &replaced).await?;
+    let mut replaced = client_discount::superseded(tx, created).await?;
+    client_discount::release_held(tx, &replaced).await?;
+    if promo {
+        let by_code = promo::superseded(tx, created).await?;
+        promo::release_held(tx, &by_code).await?;
+        replaced.extend(by_code);
+    }
     Ok(replaced)
 }
 
@@ -600,6 +612,12 @@ async fn cancel_replaced(
     replaced: &[OrderId],
 ) -> ServiceResult<Vec<PaymentId>> {
     let code = promo::promo_in_quote(&created.quote).map(|(_, code)| code);
+    let personal = personal_line(&created.quote).map(|(_, percent)| percent);
+    let reason = if personal.is_some() {
+        REPLACED_DISCOUNT_REASON
+    } else {
+        REPLACED_REASON
+    };
     let mut dropped = Vec::new();
     for &order_id in replaced {
         let mut payments = Vec::new();
@@ -609,12 +627,7 @@ async fn cancel_replaced(
             }
             match tx
                 .payments()
-                .transition(
-                    payment.id,
-                    PaymentStatus::Canceled,
-                    None,
-                    Some(REPLACED_REASON),
-                )
+                .transition(payment.id, PaymentStatus::Canceled, None, Some(reason))
                 .await
             {
                 Ok(change) if change.applied() => payments.push(payment.id),
@@ -633,19 +646,23 @@ async fn cancel_replaced(
             Err(err) => return Err(err.into()),
         };
         modules.order_canceled(ctx, tx, &canceled).await?;
+        let mut details = serde_json::json!({
+            "replaced_by": created.id,
+            "promo": code,
+            "canceled_payments": payments,
+        });
+        if let Some(percent) = personal {
+            details["personal_percent"] = serde_json::json!(percent);
+        }
         tx.audit()
             .record(&Actor::Client(created.client_id).audit(
                 ORDER_REPLACED,
                 audit_entity::ORDER,
                 Some(order_id.0),
-                serde_json::json!({
-                    "replaced_by": created.id,
-                    "promo": code,
-                    "canceled_payments": payments,
-                }),
+                details,
             ))
             .await?;
-        tracing::info!(order = %order_id, by = %created.id, "неоплаченный счёт отменён, промокод перенесён в новый счёт");
+        tracing::info!(order = %order_id, by = %created.id, "неоплаченный счёт отменён, скидка перенесена в новый счёт");
     }
     Ok(dropped)
 }
@@ -779,12 +796,15 @@ async fn record_paid(
         })
         .await?;
     let mut replaced = Vec::new();
-    if let Some(hooks) = hooks {
-        replaced = replace_unpaid(hooks.modules, hooks.ctx, tx, &created).await?;
-        hooks
-            .modules
-            .order_created(hooks.ctx, tx, &created, &payment)
-            .await?;
+    match hooks {
+        Some(hooks) => {
+            replaced = replace_unpaid(hooks.modules, hooks.ctx, tx, &created).await?;
+            hooks
+                .modules
+                .order_created(hooks.ctx, tx, &created, &payment)
+                .await?;
+        }
+        None => client_discount::taken(tx, &created, None).await?,
     }
     if let Some(kind) = debit {
         let money = amount.as_money().ok_or_else(|| {
@@ -838,11 +858,14 @@ async fn record_paid(
         .orders()
         .transition(created.id, OrderStatus::Paid)
         .await?;
-    if let Some(hooks) = hooks {
-        hooks
-            .modules
-            .order_paid(hooks.ctx, tx, &order, &paid)
-            .await?;
+    match hooks {
+        Some(hooks) => {
+            hooks
+                .modules
+                .order_paid(hooks.ctx, tx, &order, &paid)
+                .await?;
+        }
+        None => client_discount::spent(tx, &order, &paid).await?,
     }
     tx.jobs()
         .enqueue(&JobPayload::FulfillOrder { order_id: order.id }, None)
@@ -994,18 +1017,20 @@ impl<'a> Checkout<'a> {
     }
 
     pub async fn catalog(&self) -> ServiceResult<Vec<TariffOffer>> {
-        self.catalog_in(None).await
+        self.catalog_in(None, None).await
     }
 
-    pub async fn client_catalog(&self, channel: ClientChannel) -> ServiceResult<Vec<ClientOffer>> {
-        let offers = self.catalog_in(Some(channel)).await?;
+    pub async fn client_catalog(
+        &self,
+        client_id: ClientId,
+        channel: ClientChannel,
+    ) -> ServiceResult<Vec<ClientOffer>> {
+        let offers = self.catalog_in(Some(channel), Some(client_id)).await?;
         Ok(offers.into_iter().map(ClientOffer::from).collect())
     }
 
     pub async fn public_catalog(&self) -> ServiceResult<Vec<PublicOffer>> {
-        let offers = self
-            .catalog_in(Some(sn_domain::access::ClientChannel::Cabinet))
-            .await?;
+        let offers = self.catalog_in(Some(ClientChannel::Cabinet), None).await?;
         let mut squads: Vec<Uuid> = Vec::new();
         for offer in &offers {
             for squad in &offer.tariff.squads {
@@ -1039,7 +1064,8 @@ impl<'a> Checkout<'a> {
 
     pub async fn catalog_in(
         &self,
-        channel: Option<sn_domain::access::ClientChannel>,
+        channel: Option<ClientChannel>,
+        client_id: Option<ClientId>,
     ) -> ServiceResult<Vec<TariffOffer>> {
         let currency = self.services.settings().currency;
         let mut conn = self.services.store().conn().await?;
@@ -1049,6 +1075,10 @@ impl<'a> Checkout<'a> {
         let channels = conn.tariffs().channels(&ids).await?;
         let now = self.services.now();
         let running = crate::promotions::running(&mut conn, now).await?;
+        let personal = match client_id {
+            Some(client_id) => conn.client_discounts().usable(client_id, now).await?,
+            None => Vec::new(),
+        };
         let mut offers = Vec::new();
         for category in categories {
             for tariff in tariffs.iter().filter(|t| t.category_id == category.id) {
@@ -1064,7 +1094,10 @@ impl<'a> Checkout<'a> {
                 {
                     continue;
                 }
-                let promotion = running_for(&running, tariff.id, now);
+                let promotion = greater(
+                    running_for(&running, tariff.id, now),
+                    best_for(&personal, tariff.id, now),
+                );
                 let mut periods = period_offers(tariff, currency, promotion.as_ref());
                 crate::promotions::label_offers(self.services, &mut periods);
                 offers.push(TariffOffer {
@@ -1205,11 +1238,15 @@ impl<'a> Checkout<'a> {
         let adjustments = modules
             .quote_adjustments_from(&self.services.module_context(), &hook, origin)
             .await?;
-        let promotion = if promoted {
+        let (promotion, personal) = if promoted {
             let mut conn = self.services.store().conn().await?;
-            crate::promotions::running_terms(&mut conn, tariff.id, self.services.now()).await?
+            let now = self.services.now();
+            (
+                crate::promotions::running_terms(&mut conn, tariff.id, now).await?,
+                client_discount::terms_for(&mut conn, client_id, tariff.id, now).await?,
+            )
         } else {
-            None
+            (None, None)
         };
         let quote = quote(&QuoteRequest {
             currency,
@@ -1219,10 +1256,12 @@ impl<'a> Checkout<'a> {
             sell_extra_devices: modules.is_enabled(ModuleId::Options),
             adjustments: &adjustments,
             promotion: promotion.as_ref(),
+            personal: personal.as_ref(),
         })?;
         let promotion = crate::promotions::note(
             self.services,
-            promotion.as_ref(),
+            promotion,
+            personal,
             &quote,
             !adjustments.is_empty(),
         );
@@ -2297,6 +2336,7 @@ impl<'a> Checkout<'a> {
                     Ok(_) | Err(StoreError::Invalid(_)) => {}
                     Err(other) => return Err(other.into()),
                 }
+                client_discount::restore_held(&mut tx, &replaced).await?;
                 promo::restore_held(&mut tx, &replaced).await?;
                 tx.commit().await?;
                 Err(err.into())

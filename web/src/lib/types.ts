@@ -75,7 +75,8 @@ export type Permission =
   | 'roulette'
   | 'utm'
   | 'clients_export'
-  | 'clients_delete';
+  | 'clients_delete'
+  | 'discounts';
 
 export type AdminRole = 'owner' | 'admin' | 'support' | 'read_only' | 'custom';
 

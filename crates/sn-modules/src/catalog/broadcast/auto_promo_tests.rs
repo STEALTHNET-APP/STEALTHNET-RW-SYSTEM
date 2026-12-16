@@ -118,6 +118,12 @@ pub(super) async fn paid_order(store: &Store, client: ClientId, at: DateTime<Utc
     .unwrap();
 }
 
+impl Issued {
+    pub(super) const fn percent(&self) -> i32 {
+        self.percent
+    }
+}
+
 async fn issued(store: &Store) -> Vec<Issued> {
     let mut conn = store.conn().await.unwrap();
     sqlx::query_as(

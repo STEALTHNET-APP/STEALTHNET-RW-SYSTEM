@@ -45,6 +45,7 @@ fn renewal_order(
         sell_extra_devices: false,
         adjustments: &[],
         promotion: None,
+        personal: None,
     })?;
     Ok(NewOrder {
         client_id: subscription.client_id,

@@ -46,7 +46,9 @@ pub struct PromotionTerms {
     pub id: i64,
     pub name: String,
     pub percent: u8,
-    pub ends_at: DateTime<Utc>,
+    pub ends_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub personal: bool,
 }
 
 impl PromotionDraft {
@@ -125,8 +127,23 @@ impl Promotion {
             id: self.id,
             name: self.name.clone(),
             percent: self.percent,
-            ends_at: self.ends_at,
+            ends_at: Some(self.ends_at),
+            personal: false,
         }
+    }
+}
+
+pub fn greater(
+    sale: Option<PromotionTerms>,
+    personal: Option<PromotionTerms>,
+) -> Option<PromotionTerms> {
+    match (sale, personal) {
+        (Some(sale), Some(personal)) => Some(if personal.percent > sale.percent {
+            personal
+        } else {
+            sale
+        }),
+        (sale, personal) => sale.or(personal),
     }
 }
 

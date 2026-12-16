@@ -83,7 +83,7 @@ test('свой тариф: название, сквады, трафик и ус�
 test('условия подарка словами', () => {
   assert.equal(plain(giftText(DAYS)), '30 дней к подписке');
   assert.equal(plain(giftText(TARIFF)), '«Премиум» на 14 дней');
-  assert.equal(plain(giftTerms(terms({ model: 'gift' }))), 'Пригласившему 30 дней к подписке за первую оплату друга. Если друг купил с промокодом, подарка нет.');
+  assert.equal(plain(giftTerms(terms({ model: 'gift' }))), 'Пригласившему 30 дней к подписке за первую оплату друга. Если друг купил с промокодом или личной скидкой, подарка нет.');
   assert.equal(plain(giftTerms(terms({ model: 'gift', skip_promo: false }))), 'Пригласившему 30 дней к подписке за первую оплату друга.');
   assert.equal(giftDetails(DAYS), null);
   assert.match(plain(giftDetails(CUSTOM)), /^2 устройства, 100 ГБ трафика/);
@@ -101,7 +101,7 @@ test('состояние подарка и причина', () => {
   assert.equal(rewardState(reward({ status: 'issued' })).text, 'Выдан');
   assert.equal(rewardState(reward({ status: 'failed' })).tone, 'bad');
   assert.equal(reasonText(reward()), null);
-  assert.equal(reasonText(reward({ status: 'canceled', reason: 'promo' })), 'Друг купил с промокодом');
+  assert.equal(reasonText(reward({ status: 'canceled', reason: 'promo' })), 'Друг купил с промокодом или личной скидкой');
   assert.equal(reasonText(reward({ status: 'failed', reason: 'days_failed', error: 'нет связи' })), 'Дни не добавились: нет связи');
   assert.equal(reasonText(reward({ status: 'waiting', reason: 'незнакомая' })), null);
 });
@@ -109,7 +109,7 @@ test('состояние подарка и причина', () => {
 test('подарок в карточке клиента: выданный, ждущий и отказ', () => {
   assert.equal(plain(friendGift(reward({ status: 'issued' }))), 'подарок выдан: 30 дней к подписке');
   assert.equal(plain(friendGift(reward())), 'подарок ждёт выдачи: 30 дней к подписке');
-  assert.equal(friendGift(reward({ status: 'canceled', reason: 'promo' })), 'без подарка: друг купил с промокодом');
+  assert.equal(friendGift(reward({ status: 'canceled', reason: 'promo' })), 'без подарка: друг купил с промокодом или личной скидкой');
   assert.equal(plain(friendGift(reward({ status: 'issued', gift: TARIFF }))), 'подарок выдан: 14 дней к подписке');
   assert.equal(plain(friendGift(reward({ status: 'issued', gift: TARIFF, order_id: 3 }))), 'подарок выдан: «Премиум» на 14 дней');
 });

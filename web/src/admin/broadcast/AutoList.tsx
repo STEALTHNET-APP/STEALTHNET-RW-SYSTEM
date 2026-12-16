@@ -26,7 +26,8 @@ function meta(item: RuleItem): string {
   }
   if (item.promo) {
     const codes = item.promo_count;
-    parts.push(`промокод ${MINUS}${discountText(item.promo)}${codes.issued > 0 ? `: выдано ${count(codes.issued)}, использовано ${count(codes.used)}` : ''}`);
+    const name = item.promo.personal ? 'личная скидка' : 'промокод';
+    parts.push(`${name} ${MINUS}${discountText(item.promo)}${codes.issued > 0 ? `: выдано ${count(codes.issued)}, использовано ${count(codes.used)}` : ''}`);
   }
   if (item.audience_label) {
     parts.push(`кому: ${item.audience_label.charAt(0).toLowerCase()}${item.audience_label.slice(1)}`);

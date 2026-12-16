@@ -35,6 +35,7 @@ const NEED_TITLE: Record<Permission, string> = {
   utm: 'UTM-метки',
   clients_export: 'Клиенты: выгрузка',
   clients_delete: 'Клиенты: удаление',
+  discounts: 'Личные скидки',
 };
 
 export function needText(need: Permission[]): string {

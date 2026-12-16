@@ -40,7 +40,8 @@ pub struct RuleRow {
 const COLUMNS: &str = "id, trigger, amount, unit, percent, with_autorenew, channel, subject, text, image_id, buttons, \
                        en, audience, preset, enabled, version, notice, checked_at, created_at, updated_at, \
                        (SELECT to_jsonb(p) || jsonb_build_object('amount', CASE WHEN p.amount_minor IS NOT NULL \
-                            THEN jsonb_build_object('minor', p.amount_minor, 'currency', p.currency) END) \
+                            THEN jsonb_build_object('minor', p.amount_minor, 'currency', p.currency) END, \
+                            'personal', CASE WHEN p.personal THEN jsonb_build_object('once', p.once) END) \
                         FROM auto_broadcast_promos p WHERE p.rule_id = auto_broadcasts.id) AS promo";
 
 pub struct Parsed {
@@ -154,7 +155,8 @@ pub async fn update(
         "UPDATE auto_broadcasts SET \
          version = version + CASE WHEN (channel, subject, text, image_id, buttons, en) \
              IS DISTINCT FROM ($7, $8, $9, $10, $11, $12) \
-             OR $15 <> EXISTS (SELECT 1 FROM auto_broadcast_promos p WHERE p.rule_id = $1) THEN 1 ELSE 0 END, \
+             OR (SELECT p.personal FROM auto_broadcast_promos p WHERE p.rule_id = $1) \
+                 IS DISTINCT FROM $15::boolean THEN 1 ELSE 0 END, \
          trigger = $2, amount = $3, unit = $4, percent = $5, with_autorenew = $6, channel = $7, subject = $8, \
          text = $9, image_id = $10, buttons = $11, en = $12, enabled = $13, audience = $14, \
          notice = CASE WHEN $13 THEN notice END \
@@ -174,7 +176,7 @@ pub async fn update(
     .bind(en_json(content)?)
     .bind(enabled)
     .bind(audience_json(content)?)
-    .bind(content.promo.is_some())
+    .bind(content.promo.map(|promo| promo.personal.is_some()))
     .execute(db.conn())
     .await?;
     auto_promo::set(db, id, content.promo.as_ref()).await
@@ -689,14 +691,14 @@ pub struct Probe {
     pub english: bool,
     pub audience: Option<ClientConditions>,
     pub currency: Currency,
-    pub promo: Option<u16>,
+    pub promo: Option<RulePromo>,
     pub earlier: Option<Earlier>,
 }
 
 impl Probe {
     fn tail(&self) -> String {
         self.promo
-            .map(|days| auto_promo::vacant("f.client_id", days))
+            .map(|promo| auto_promo::vacant("f.client_id", &promo))
             .into_iter()
             .chain(self.earlier.map(Earlier::tail))
             .collect()

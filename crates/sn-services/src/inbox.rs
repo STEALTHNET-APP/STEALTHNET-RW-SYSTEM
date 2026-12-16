@@ -15,7 +15,7 @@ use sn_domain::payment::{
     AUTORENEW_METHOD, AmountCheck, NewPayment, NoticeKind, Payment, PaymentStatus, RefundMethod,
     RefundSubscriptionAction, check_paid_amount, providers,
 };
-use sn_modules::ModuleError;
+use sn_modules::{ModuleError, client_discount};
 use sn_payments::providers::{StarsPayment, StarsPreCheckout};
 use sn_payments::{
     Buyer, OutcomeSignal, PaymentError, PaymentProvider, PaymentRef, PrecheckVerdict, ProviderKind,
@@ -2687,10 +2687,12 @@ impl<'a> PaymentInbox<'a> {
                 order.status,
                 OrderStatus::Paid | OrderStatus::Review | OrderStatus::Fulfilled
             ) {
-            tx.orders()
+            let (refunded, _) = tx
+                .orders()
                 .transition(order.id, OrderStatus::Refunded)
-                .await?
-                .0
+                .await?;
+            client_discount::returned(tx, &refunded).await?;
+            refunded
         } else {
             order
         };

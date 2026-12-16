@@ -437,6 +437,7 @@ async fn pending(
         sell_extra_devices: true,
         adjustments: &[],
         promotion: None,
+        personal: None,
     })
     .unwrap();
     let mut tx = kit.services.store().begin().await.unwrap();

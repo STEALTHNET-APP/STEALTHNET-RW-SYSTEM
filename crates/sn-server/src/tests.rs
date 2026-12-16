@@ -54,6 +54,7 @@ mod client_access;
 mod client_app;
 mod client_bulk_delete;
 mod client_card;
+mod client_discounts;
 mod client_email;
 mod client_errors;
 mod client_export;
@@ -402,6 +403,7 @@ impl Http {
             sell_extra_devices: true,
             adjustments: &[],
             promotion: None,
+            personal: None,
         })
         .unwrap();
         let mut tx = self.services().store().begin().await.unwrap();
@@ -3023,7 +3025,7 @@ async fn тарифы_каналы_применение_и_удаление_че
     let bot_catalog = h
         .services()
         .checkout()
-        .catalog_in(Some(sn_domain::access::ClientChannel::Bot))
+        .catalog_in(Some(sn_domain::access::ClientChannel::Bot), None)
         .await
         .unwrap();
     assert_eq!(bot_catalog.len(), 1);

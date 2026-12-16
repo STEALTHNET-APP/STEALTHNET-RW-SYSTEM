@@ -248,6 +248,7 @@ async fn заказ_и_платёж_проходят_статусы_идемпо
         sell_extra_devices: true,
         adjustments: &[],
         promotion: None,
+        personal: None,
     })
     .unwrap();
     let order = tx

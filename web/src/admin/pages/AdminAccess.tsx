@@ -15,6 +15,7 @@ export const ACCESS_GROUPS: Array<{ title: string; items: Array<[Permission, str
       ['clients_delete', 'Удаление клиентов и подписок'],
       ['clients_login', 'Вход за клиента'],
       ['clients_export', 'Выгрузка в CSV и JSON'],
+      ['discounts', 'Личные скидки'],
     ],
   },
   { title: 'Поддержка', items: [['support', 'Обращения клиентов']] },
@@ -62,6 +63,11 @@ const NEEDS: Partial<Record<Permission, Permission[]>> = {
   clients_login: ['clients_read'],
   clients_export: ['clients_read'],
   clients_delete: ['clients_read', 'clients_write'],
+  discounts: ['clients_read'],
+};
+
+const PART_OF: Partial<Record<Permission, [Permission, string]>> = {
+  discounts: ['money', 'входят в «Деньги»'],
 };
 
 export function toggled(access: Access, permission: Permission): Access {
@@ -145,17 +151,24 @@ export function AccessEditor({ value, onChange, links, sources, disabled, idPref
         <div key={group.title} className="acc-group">
           <span className="acc-title">{group.title}</span>
           <span className="acc-items">
-            {group.items.map(([permission, label]) => (
-              <label key={permission} className="key-grant">
-                <input
-                  type="checkbox"
-                  checked={value.permissions.includes(permission)}
-                  onChange={() => onChange(toggled(value, permission))}
-                  disabled={disabled}
-                />
-                <span>{label}</span>
-              </label>
-            ))}
+            {group.items.map(([permission, label]) => {
+              const [whole, why] = PART_OF[permission] ?? [];
+              const included = whole !== undefined && value.permissions.includes(whole);
+              return (
+                <label key={permission} className="key-grant">
+                  <input
+                    type="checkbox"
+                    checked={included || value.permissions.includes(permission)}
+                    onChange={() => onChange(toggled(value, permission))}
+                    disabled={disabled || included}
+                  />
+                  <span>
+                    {label}
+                    {included ? <span className="muted"> {why}</span> : null}
+                  </span>
+                </label>
+              );
+            })}
             {group.title === 'Маркетинг' && utm ? (
               <span className="acc-sub">
                 <span className="acc-sub-head">UTM-метки</span>

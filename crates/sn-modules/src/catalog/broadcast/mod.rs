@@ -2,6 +2,8 @@ pub(crate) mod auto;
 mod auto_catch_up;
 #[cfg(test)]
 mod auto_catch_up_tests;
+#[cfg(test)]
+mod auto_personal_tests;
 mod auto_promo;
 #[cfg(test)]
 mod auto_promo_sum_tests;
@@ -68,7 +70,7 @@ pub use auto::{
     rules, start_catch_up, stop_catch_up, switch_rule, update_rule,
 };
 pub use auto_catch_up::{CatchUp, CatchUpState};
-pub use auto_promo::{PromoCount, PromoOptions, RulePromo};
+pub use auto_promo::{Personal, PromoCount, PromoOptions, RulePromo};
 pub use auto_store::{contest_batch, contest_progress, open_batch, queue_bot, stop_contest};
 pub use engine::{Engine, EngineConfig, Sender};
 pub use letter::{Letter, unsubscribe_url};

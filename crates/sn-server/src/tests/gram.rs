@@ -59,6 +59,7 @@ async fn gram_payment(
         sell_extra_devices: true,
         adjustments: &[],
         promotion: None,
+        personal: None,
     })
     .unwrap();
     let payment = {

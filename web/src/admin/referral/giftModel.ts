@@ -186,7 +186,7 @@ export function giftText(gift: Gift): string {
 }
 
 export function giftTerms(terms: Terms): string {
-  const promo = terms.skip_promo ? ' Если друг купил с промокодом, подарка нет.' : '';
+  const promo = terms.skip_promo ? ' Если друг купил с промокодом или личной скидкой, подарка нет.' : '';
   return `Пригласившему ${giftText(terms.gift)} за первую оплату друга.${promo}`;
 }
 
@@ -264,7 +264,7 @@ export function rewardState(r: Reward): { text: string; tone: 'ink' | 'warn' | '
 }
 
 const REASONS: Record<string, string> = {
-  promo: 'Друг купил с промокодом',
+  promo: 'Друг купил с промокодом или личной скидкой',
   antibot: 'Антибот не засчитал друга',
   referrer_blocked: 'Пригласивший заблокирован или удалён',
   refund: 'Оплату друга вернули',

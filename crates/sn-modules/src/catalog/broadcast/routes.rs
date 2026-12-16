@@ -1,4 +1,4 @@
-use super::auto_promo::Words;
+use super::auto_promo::{self, Words};
 use super::page::{Form, page};
 use super::sales::{self, Buyers, OnceSales, RuleSales, Source};
 use super::telegram_video::{self, Asked, RequestView};
@@ -480,8 +480,15 @@ fn sample(
     let Some(promo) = promo else {
         return Ok(());
     };
+    let promo = promo.checked()?;
+    auto_promo::misplaced(
+        &promo,
+        [subject.as_deref(), Some(text.as_str())]
+            .into_iter()
+            .flatten(),
+    )?;
     let words = Words::example(
-        &promo.checked()?,
+        &promo,
         locale,
         ctx.core.core_settings().remna_offset(),
         Utc::now(),

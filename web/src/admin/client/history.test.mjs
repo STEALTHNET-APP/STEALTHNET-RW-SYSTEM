@@ -52,3 +52,13 @@ test('ручное начисление и списание реферально
   assert.equal(flat(debit.sum), '-150,50 ₽');
   assert.equal(purse('client.referral_credited', { amount: { minor: 500, currency: 'USD' } }).note, 'owner@example.com');
 });
+
+test('личная скидка в истории говорит об условиях и причине', () => {
+  const flat = (text) => text.replaceAll(' ', ' ');
+  const granted = purse('client.discount_granted', { discount_id: 3, percent: 20, once: true, tariffs: ['Стандарт', 'Безлимит'], ends_at: '24.12.2026 23:59 (UTC+3)', reason: 'Сбой 12 ноября', notified: true });
+  assert.equal(flat(granted.what), 'Выдана личная скидка 20 %, на одну оплату, до 24.12.2026, тарифы Стандарт, Безлимит');
+  assert.equal(granted.note, 'owner@example.com: «Сбой 12 ноября»');
+  const revoked = purse('client.discount_revoked', { discount_id: 3, percent: 15, once: false });
+  assert.equal(flat(revoked.what), 'Отозвана личная скидка 15 %, на все оплаты');
+  assert.equal(revoked.note, 'owner@example.com');
+});

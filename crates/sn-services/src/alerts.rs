@@ -2758,30 +2758,45 @@ impl<'a> AlertsOps<'a> {
         if newest <= cursor {
             return Ok(Vec::new());
         }
-        let rows: Vec<(Option<i64>, serde_json::Value)> = sqlx::query_as(
-            "SELECT entity_id, details FROM audit_log \
-             WHERE id > $1 AND id <= $2 AND action = $3 ORDER BY id",
+        let again = sn_modules::client_discount::AGAIN_AUDIT;
+        let rows: Vec<(String, Option<i64>, serde_json::Value)> = sqlx::query_as(
+            "SELECT action, entity_id, details FROM audit_log \
+             WHERE id > $1 AND id <= $2 AND action IN ($3, $4) ORDER BY id",
         )
         .bind(cursor)
         .bind(newest)
         .bind(sn_modules::catalog::promo::OVER_LIMIT_AUDIT)
+        .bind(again)
         .fetch_all(conn.conn())
         .await?;
         let mut out = Vec::new();
         if config.route(AlertKind::Orders).on {
-            for (order, details) in rows.iter().take(PER_KIND) {
-                let code = details
-                    .get("code")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("?");
-                let mut lines = vec![
-                    "<b>Промокод использован сверх лимита</b>".to_string(),
-                    format!(
-                        "Код {}: оплатили старый счёт, заказ{} выдан по цене счёта",
-                        escape(code),
-                        order.map(|id| format!(" №{id}")).unwrap_or_default()
-                    ),
-                ];
+            for (action, order, details) in rows.iter().take(PER_KIND) {
+                let order = order.map(|id| format!(" №{id}")).unwrap_or_default();
+                let mut lines = if action == again {
+                    let percent = details
+                        .get("percent")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or_default();
+                    vec![
+                        "<b>Разовая личная скидка использована ещё раз</b>".to_string(),
+                        format!(
+                            "Скидка {percent}%: оплатили старый счёт, заказ{order} выдан по цене счёта"
+                        ),
+                    ]
+                } else {
+                    let code = details
+                        .get("code")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("?");
+                    vec![
+                        "<b>Промокод использован сверх лимита</b>".to_string(),
+                        format!(
+                            "Код {}: оплатили старый счёт, заказ{order} выдан по цене счёта",
+                            escape(code)
+                        ),
+                    ]
+                };
                 if let Some(client) = details.get("client_id").and_then(serde_json::Value::as_i64) {
                     lines.push(format!(
                         "Клиент: {}",
@@ -2796,10 +2811,15 @@ impl<'a> AlertsOps<'a> {
             }
             if rows.len() > PER_KIND {
                 let rest = rows.len() - PER_KIND;
+                let limit = if rows.iter().skip(PER_KIND).any(|row| row.0 == again) {
+                    "промокода или личной скидки"
+                } else {
+                    "промокода"
+                };
                 out.push(Alert {
                     kind: AlertKind::Orders,
                     html: format!(
-                        "Ещё {rest} {} сверх лимита промокода",
+                        "Ещё {rest} {} сверх лимита {limit}",
                         format::plural_ru(rest as u64, "оплата", "оплаты", "оплат")
                     ),
                     path: "/admin/money".to_string(),

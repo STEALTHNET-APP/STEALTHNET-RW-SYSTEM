@@ -98,7 +98,7 @@ export type TariffOffer = {
   periods: PeriodOffer[];
 };
 
-export type QuoteLineView = { kind: { type: string }; label: string; amount: Money; stars: number | null };
+export type QuoteLineView = { kind: { type: string; source?: { type: string } }; label: string; amount: Money; stars: number | null };
 
 export function ladderText(discounts: DeviceDiscount[] | undefined): string | null {
   if (!discounts || discounts.length === 0) {
@@ -110,6 +110,10 @@ export function ladderText(discounts: DeviceDiscount[] | undefined): string | nu
 
 export function linesOf(lines: QuoteLineView[], type: string): QuoteLineView[] {
   return lines.filter((line) => line.kind.type === type);
+}
+
+export function isPersonal(line: QuoteLineView): boolean {
+  return line.kind.source?.type === 'personal_discount';
 }
 
 export type Catalog = { currency: Currency; tariffs: TariffOffer[]; featured?: Term | null };

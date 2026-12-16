@@ -384,8 +384,10 @@ pub async fn offers(
             let promotion = running_for(&running, tariff.id, now);
             let mut periods = period_offers(&tariff, currency, promotion.as_ref());
             for period in &mut periods {
-                if let Some(promotion) = period.promotion.as_mut() {
-                    promotion.until = until_text(promotion.ends_at, offset, locale, now);
+                if let Some(promotion) = period.promotion.as_mut()
+                    && let Some(end) = promotion.ends_at
+                {
+                    promotion.until = until_text(end, offset, locale, now);
                 }
             }
             (!periods.is_empty()).then_some(GiftOffer {

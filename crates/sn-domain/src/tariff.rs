@@ -540,11 +540,13 @@ pub struct OfferPromotion {
     pub id: i64,
     pub name: String,
     pub percent: u8,
-    pub ends_at: DateTime<Utc>,
+    pub ends_at: Option<DateTime<Utc>>,
     pub full_price: Money,
     pub full_stars: Option<Stars>,
     #[serde(default)]
     pub until: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub personal: bool,
 }
 
 fn savings(price: i64, monthly_base: i64, months: u32) -> Option<u8> {
@@ -593,6 +595,7 @@ pub fn period_offers(
                         full_price: full,
                         full_stars: p.stars,
                         until: String::new(),
+                        personal: promotion.personal,
                     });
             let per_month = month_price(price, p.days, months)?;
             let stars_per_month = stars.and_then(|s| month_stars(s, p.days, months));

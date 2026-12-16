@@ -2,6 +2,7 @@ mod antishare;
 mod app_devices;
 mod bot_marks;
 mod channel;
+mod client_discounts;
 mod client_filters;
 mod client_ips;
 mod client_purge;

@@ -1,4 +1,5 @@
 pub mod catalog;
+pub mod client_discount;
 pub mod context;
 pub mod error;
 pub mod gate;

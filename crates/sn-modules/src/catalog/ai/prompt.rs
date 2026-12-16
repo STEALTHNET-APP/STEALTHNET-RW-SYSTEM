@@ -171,10 +171,15 @@ pub async fn facts(
                         ))
                     })
                     .collect();
+                let until = promotion.ends_at.map_or_else(String::new, |end| {
+                    format!(
+                        " {}",
+                        until_text(end, settings.remna_offset(), Locale::Ru, now)
+                    )
+                });
                 line.push_str(&format!(
-                    " Сейчас идёт акция «{}» {}: скидка {}%, цены по акции: {}.",
+                    " Сейчас идёт акция «{}»{until}: скидка {}%, цены по акции: {}.",
                     promotion.name,
-                    until_text(promotion.ends_at, settings.remna_offset(), Locale::Ru, now),
                     promotion.percent,
                     promoted.join("; ")
                 ));

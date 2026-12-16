@@ -7,7 +7,7 @@ import { unclosedTag, visibleLength } from '../pages/telegram';
 import { BASE, CHANNELS, count, failText, hasBot, hasEmail, isVideo, type ButtonSpec, type Channel, type Image, type Options, type Section } from './model';
 import { MediaBlock } from './Media';
 import { BUTTON_STYLES, emojiIdProblem, insertAt, readPasted, type ButtonStyle } from './emoji';
-import { codeFor, hasCode, type Lang, type RulePromo } from './promo';
+import { codeFor, hasPlace, type Lang, type Offer, type RulePromo } from './promo';
 import '../form.css';
 
 type Kind = 'url' | 'section';
@@ -196,7 +196,7 @@ type FieldsProps = {
   placeholder: string;
   subjectPlaceholder: string;
   extra?: ReactNode;
-  promo?: boolean;
+  offer?: Offer | null;
   automatic?: boolean;
 };
 
@@ -214,7 +214,7 @@ export function MessageFields({
   placeholder,
   subjectPlaceholder,
   extra,
-  promo,
+  offer = null,
   automatic,
 }: FieldsProps) {
   const limits = options.limits;
@@ -226,7 +226,8 @@ export function MessageFields({
   const [pasteNote, setPasteNote] = useState<Note | null>(null);
   const caret = useRef<{ text: string; start: number; end: number } | null>(null);
   const bot = options.bot_username ? options.bot_username.replace(/^@/, '') : null;
-  const codeLast = promo === true && text.trim() !== '' && !hasCode(text);
+  const place = offer === 'personal' ? '{discount}' : '{promo}';
+  const codeLast = offer !== null && text.trim() !== '' && !hasPlace(text, place);
 
   const remember = () => {
     const el = area.current;
@@ -253,7 +254,7 @@ export function MessageFields({
 
   const putCode = () => {
     const { start, end } = spot();
-    put(codeFor(text, start, end));
+    put(codeFor(text, start, end, place));
     onNote(null);
   };
 
@@ -384,9 +385,9 @@ export function MessageFields({
               >
                 Премиум-эмодзи
               </button>
-              {promo ? (
+              {offer ? (
                 <button type="button" className="bc-tool hov" onClick={putCode}>
-                  Вставить промокод
+                  {offer === 'promo' ? 'Вставить промокод' : 'Вставить размер скидки'}
                 </button>
               ) : null}
             </div>
@@ -459,9 +460,9 @@ export function MessageFields({
             </span>
             {codeLast ? (
               <span className="bc-place">
-                <span className="cap">Промокод встанет в конец сообщения</span>
+                <span className="cap">{offer === 'promo' ? 'Промокод встанет в конец сообщения' : 'Строка о скидке встанет в конец сообщения'}</span>
                 <button type="button" className="bc-tool hov" onClick={putCode}>
-                  Вставить {'{promo}'} туда, где курсор
+                  Вставить {place} туда, где курсор
                 </button>
               </span>
             ) : null}

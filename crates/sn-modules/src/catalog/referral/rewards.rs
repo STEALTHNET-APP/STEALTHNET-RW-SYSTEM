@@ -228,6 +228,8 @@ impl RewardFilter {
 }
 
 const PROMO_LINE: &str = r#"[{"kind": {"type": "adjustment", "source": {"type": "promo"}}}]"#;
+const PERSONAL_LINE: &str =
+    r#"[{"kind": {"type": "adjustment", "source": {"type": "personal_discount"}}}]"#;
 
 fn own_money(payment: &str) -> String {
     format!(
@@ -241,7 +243,8 @@ fn own_money(payment: &str) -> String {
 fn purchase_sql() -> String {
     format!(
         "SELECT (p.status = 'refunded' OR o.status = 'refunded') AS refunded, \
-           (COALESCE(o.quote -> 'lines' @> $2::jsonb, false) OR EXISTS (SELECT 1 FROM promo_redemptions r \
+           (COALESCE(o.quote -> 'lines' @> $2::jsonb OR o.quote -> 'lines' @> $3::jsonb, false) \
+             OR EXISTS (SELECT 1 FROM promo_redemptions r \
              WHERE r.order_id = o.id AND r.status <> 'released')) AS promo \
          FROM payments p JOIN orders o ON o.id = p.order_id \
          WHERE p.id = $1 AND p.status IN ('paid', 'partially_refunded', 'refunded') \
@@ -272,6 +275,7 @@ async fn first_purchase(db: &mut impl Db, payment_id: PaymentId) -> StoreResult<
     Ok(sqlx::query_as(&purchase_sql())
         .bind(payment_id.0)
         .bind(PROMO_LINE)
+        .bind(PERSONAL_LINE)
         .fetch_optional(db.conn())
         .await?)
 }

@@ -210,7 +210,7 @@ async fn private_audit(kit: &Kit, id: ClientId) -> i64 {
 }
 
 async fn leftovers(kit: &Kit, id: ClientId) -> Vec<(String, i64)> {
-    let checks: [(&str, &str); 24] = [
+    let checks: [(&str, &str); 25] = [
         (
             "audit_log.disconnected",
             "SELECT count(*) FROM audit_log WHERE actor_kind = 'client' AND actor_id = $1 \
@@ -310,6 +310,10 @@ async fn leftovers(kit: &Kit, id: ClientId) -> Vec<(String, i64)> {
         (
             "auto_broadcast_codes",
             "SELECT count(*) FROM auto_broadcast_codes WHERE client_id = $1",
+        ),
+        (
+            "client_discounts",
+            "SELECT count(*) FROM client_discounts WHERE client_id = $1",
         ),
     ];
     let mut found = Vec::new();
@@ -442,6 +446,14 @@ async fn personal_data(kit: &Kit, gone: ClientId, trial_sub: &Subscription) {
              VALUES ('SALE-GONE', 'percent', 20, $1) RETURNING id) \
          INSERT INTO auto_broadcast_codes (broadcast_id, client_id, rule_id, percent, days, state, promo_id, issued_at) \
          SELECT batch.id, $1, rule.id, 20, 7, 'sent', code.id, now() FROM rule, batch, code",
+    )
+    .bind(gone.0)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO client_discounts (client_id, percent, once, source, reason) \
+         VALUES ($1, 15, true, 'admin', 'Перешёл от друга')",
     )
     .bind(gone.0)
     .execute(pool)

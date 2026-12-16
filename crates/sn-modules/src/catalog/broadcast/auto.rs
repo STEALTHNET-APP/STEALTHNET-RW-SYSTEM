@@ -652,22 +652,26 @@ async fn cleaned(db: &mut impl Db, draft: &RuleDraft) -> Result<RuleContent, Bro
 }
 
 fn check_promo(content: &RuleContent, media: Option<MediaKind>) -> Result<(), BroadcastError> {
+    let en = content.en.as_ref();
+    let texts = [content.subject.as_deref(), Some(content.text.as_str())]
+        .into_iter()
+        .chain([
+            en.and_then(|en| en.subject.as_deref()),
+            en.map(|en| en.text.as_str()),
+        ])
+        .flatten();
     let Some(promo) = &content.promo else {
-        let en = content.en.as_ref();
-        return auto_promo::stray(
-            [content.subject.as_deref(), Some(&content.text)]
-                .into_iter()
-                .chain([
-                    en.and_then(|en| en.subject.as_deref()),
-                    en.map(|en| en.text.as_str()),
-                ])
-                .flatten(),
-        );
+        return auto_promo::stray(texts);
+    };
+    auto_promo::misplaced(promo, texts)?;
+    let with = match promo.personal {
+        Some(_) => "Вместе со скидкой",
+        None => "Вместе с промокодом",
     };
     let with_code = |err: BroadcastError| match err {
         BroadcastError::Rejected { code, message } => BroadcastError::Rejected {
             code,
-            message: format!("Вместе с промокодом. {message}"),
+            message: format!("{with}. {message}"),
         },
         other => other,
     };
@@ -890,6 +894,8 @@ pub async fn rule(ctx: &ModuleContext, id: i64) -> Result<Rule, BroadcastError> 
 }
 
 fn details(content: &RuleContent, enabled: bool) -> serde_json::Value {
+    let code = content.promo.filter(|promo| promo.personal.is_none());
+    let own = content.promo.filter(|promo| promo.personal.is_some());
     serde_json::json!({
         "trigger": content.trigger,
         "amount": content.delay.amount,
@@ -898,10 +904,14 @@ fn details(content: &RuleContent, enabled: bool) -> serde_json::Value {
         "channel": content.channel,
         "english": content.en.is_some(),
         "audience": content.audience,
-        "promo_percent": content.promo.filter(|promo| promo.amount.is_none()).map(|promo| promo.percent),
-        "promo_amount": content.promo.and_then(|promo| promo.amount).map(money_compact),
-        "promo_days": content.promo.map(|promo| promo.days),
-        "promo_repeat_days": content.promo.map(|promo| promo.repeat_days),
+        "promo_percent": code.filter(|promo| promo.amount.is_none()).map(|promo| promo.percent),
+        "promo_amount": code.and_then(|promo| promo.amount).map(money_compact),
+        "promo_days": code.map(|promo| promo.days),
+        "promo_repeat_days": code.map(|promo| promo.repeat_days),
+        "personal_percent": own.map(|promo| promo.percent),
+        "personal_once": own.and_then(|promo| promo.personal).map(|personal| personal.once),
+        "personal_days": own.map(|promo| promo.days).filter(|days| *days > 0),
+        "personal_repeat_days": own.map(|promo| promo.repeat_days),
         "enabled": enabled,
     })
 }
@@ -1035,7 +1045,7 @@ async fn probe_of(db: &mut impl Db, query: &ReachQuery) -> Result<Probe, Broadca
         english: false,
         audience,
         currency: crate::catalog::installation_currency(db).await?,
-        promo: promo.map(|promo| promo.repeat_days),
+        promo,
         earlier: None,
     })
 }
@@ -1092,7 +1102,9 @@ pub async fn rule_earlier(
 }
 
 fn same_people(before: &RuleRow, content: &RuleContent) -> bool {
-    let repeat = |promo: &Option<RulePromo>| promo.map(|promo| promo.repeat_days);
+    let repeat = |promo: &Option<RulePromo>| {
+        promo.map(|promo| (promo.repeat_days, promo.personal.is_some()))
+    };
     auto_store::parse(before).is_ok_and(|was| {
         was.trigger == content.trigger
             && was.delay.span() == content.delay.span()
@@ -1284,7 +1296,7 @@ async fn rule_probe(
         english: english && parsed.en.is_some(),
         audience: parsed.audience,
         currency,
-        promo: parsed.promo.map(|promo| promo.repeat_days),
+        promo: parsed.promo,
         earlier: None,
     })
 }

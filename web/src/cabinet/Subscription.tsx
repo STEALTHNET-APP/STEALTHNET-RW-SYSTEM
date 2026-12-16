@@ -260,7 +260,7 @@ export function SubscriptionPage() {
   const chargeDate = chargeBase ? new Date(Date.parse(chargeBase) - (site.autorenew_days_before ?? 1) * 86_400_000).toISOString() : null;
   const lapsed = expired || graceOf(view) !== null;
   const renewPromo = renewPeriod?.promotion ?? null;
-  const promoOver = renewPromo !== null && Math.max(Date.now(), chargeDate ? Date.parse(chargeDate) : 0) >= Date.parse(renewPromo.ends_at);
+  const promoOver = renewPromo !== null && renewPromo.ends_at !== null && Math.max(Date.now(), chargeDate ? Date.parse(chargeDate) : 0) >= Date.parse(renewPromo.ends_at);
   const renewPrice: Money | null = renewPeriod ? (renewPromo && promoOver ? renewPromo.full_price : renewPeriod.price) : null;
   const renewal = view?.renewal && (view.renewal.status === 'active' || view.renewal.status === 'cancelling') ? view.renewal : null;
   const autoOn = renewal ? renewal.status === 'active' : (view?.subscription.autorenew.enabled ?? false);

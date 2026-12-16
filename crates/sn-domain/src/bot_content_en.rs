@@ -237,6 +237,12 @@ pub fn default(key: &str) -> Option<&'static str> {
         "buy.promotion_beaten" => {
             "The promo code is applied: it gives more than the “{promotion}” sale."
         }
+        "buy.promo_beaten_personal" => {
+            "The promo code is not applied: your personal discount gives more."
+        }
+        "buy.personal_beaten" => {
+            "The promo code is applied: it gives more than your personal discount."
+        }
         "buy.btn.change_devices" => "Change extra devices",
         "buy.btn.promo" => "Enter a promo code",
         "buy.btn.promo_mine" => "Apply your promo code −{percent}%",
@@ -787,6 +793,13 @@ pub fn default(key: &str) -> Option<&'static str> {
         }
         "notify.referral_credit" => "You earned {amount} from a friend's payment.",
         "notify.referral_admin_credit" => "{amount} has been added to your referral balance.",
+        "notify.personal_discount" => {
+            "You have a personal discount of {percent}%. It applies automatically when you pay for a subscription."
+        }
+        "notify.personal_discount_once" => "You can use it once.",
+        "notify.personal_discount_tariffs" => "Plans with the discount: {tariffs}.",
+        "notify.personal_discount_until" => "Valid until {date}.",
+        "notify.btn.plans" => "Choose a plan",
         "notify.referral_reward" => {
             "A friend you invited has paid for a subscription. Your gift: {gift}."
         }

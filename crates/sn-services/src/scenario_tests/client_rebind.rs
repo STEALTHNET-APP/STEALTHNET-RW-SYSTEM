@@ -521,6 +521,78 @@ async fn промокод_из_рассылки_переходит_на_осно
     env.db.cleanup().await;
 }
 
+async fn discounts(services: &Services, client: ClientId) -> Vec<(i16, String, bool)> {
+    let mut conn = services.store().conn().await.unwrap();
+    sqlx::query_as(
+        "SELECT percent, source, revoked_at IS NULL FROM client_discounts WHERE client_id = $1 ORDER BY percent",
+    )
+    .bind(client.0)
+    .fetch_all(conn.conn())
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn личные_скидки_переходят_на_основной_аккаунт() {
+    let Some(env) = env().await else { return };
+    let services = &env.services;
+    let admin = Actor::Admin(owner(services).await);
+    let ops = services.clients();
+    let empty = bot_client(services, TG).await;
+    used(
+        services,
+        "INSERT INTO client_discounts (client_id, percent, once, source) \
+         VALUES ($1, 10, false, 'admin'), ($1, 20, true, 'auto')",
+        empty,
+    )
+    .await;
+    let client = site_client(services, &[email("alexey@mail.example")]).await;
+    saved(
+        ops.set_telegram(client, &TG.to_string(), Some(empty), admin)
+            .await
+            .unwrap(),
+    );
+    assert!(!exists(services, empty).await);
+    assert_eq!(
+        discounts(services, client).await,
+        [
+            (10, "admin".to_string(), true),
+            (20, "auto".to_string(), true)
+        ]
+    );
+
+    let second = bot_client(services, TG + 1).await;
+    used(
+        services,
+        "INSERT INTO client_discounts (client_id, percent, once, source) \
+         VALUES ($1, 15, true, 'admin'), ($1, 30, true, 'auto')",
+        second,
+    )
+    .await;
+    let shopper = site_client(services, &[email("olga@mail.example")]).await;
+    used(
+        services,
+        "INSERT INTO client_discounts (client_id, percent, once, source) VALUES ($1, 25, true, 'auto')",
+        shopper,
+    )
+    .await;
+    saved(
+        ops.set_telegram(shopper, &(TG + 1).to_string(), Some(second), admin)
+            .await
+            .unwrap(),
+    );
+    assert!(!exists(services, second).await);
+    assert_eq!(
+        discounts(services, shopper).await,
+        [
+            (15, "admin".to_string(), true),
+            (25, "auto".to_string(), true),
+            (30, "auto".to_string(), false)
+        ]
+    );
+    env.db.cleanup().await;
+}
+
 #[tokio::test]
 async fn почта_переносится_с_другого_аккаунта_вместе_с_паролем() {
     let Some(env) = env().await else { return };

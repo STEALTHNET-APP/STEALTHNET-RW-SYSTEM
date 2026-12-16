@@ -42,6 +42,7 @@ pub mod templates {
     pub const AUTORENEW_TURNED_OFF: &str = "autorenew.disabled";
     pub const REFERRAL_CREDIT: &str = sn_modules::catalog::referral::TEMPLATE_CREDIT;
     pub const REFERRAL_ADMIN_CREDIT: &str = sn_modules::catalog::referral::TEMPLATE_ADMIN_CREDIT;
+    pub const PERSONAL_DISCOUNT: &str = sn_modules::client_discount::TEMPLATE;
     pub const REFERRAL_REWARD: &str = sn_modules::catalog::referral::TEMPLATE_REWARD;
     pub const REFERRAL_REWARD_WAITING: &str =
         sn_modules::catalog::referral::TEMPLATE_REWARD_WAITING;
@@ -257,6 +258,18 @@ fn canonical<'a>(template: &'a str, params: &serde_json::Value) -> &'a str {
         templates::AUTORENEW_TURNED_OFF => templates::AUTORENEW_DISABLED,
         other => other,
     }
+}
+
+fn list_param(params: &serde_json::Value, key: &str) -> Option<String> {
+    let names: Vec<&str> = params
+        .get(key)?
+        .as_array()?
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect();
+    (!names.is_empty()).then(|| names.join(", "))
 }
 
 fn date_param(params: &serde_json::Value, key: &str, offset: FixedOffset) -> Option<String> {
@@ -561,6 +574,36 @@ pub fn render(
             ),
             Some(("notify.btn.referral", "x:referral")),
         ),
+        templates::PERSONAL_DISCOUNT => {
+            let percent = params.get("percent").and_then(serde_json::Value::as_u64)?;
+            let mut lines = vec![t(
+                "notify.personal_discount",
+                &[("percent", Text(&percent.to_string()))],
+            )];
+            if params["once"].as_bool() == Some(true) {
+                lines.push(t("notify.personal_discount_once", &[]));
+            }
+            if let Some(tariffs) = list_param(params, "tariffs") {
+                lines.push(t(
+                    "notify.personal_discount_tariffs",
+                    &[("tariffs", Text(&tariffs))],
+                ));
+            }
+            if let Some(until) = date_param(params, "ends_at", offset) {
+                lines.push(t(
+                    "notify.personal_discount_until",
+                    &[("date", Text(&until))],
+                ));
+            }
+            (
+                lines
+                    .into_iter()
+                    .filter(|line| !line.trim().is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                Some(("notify.btn.plans", "buy")),
+            )
+        }
         referral::TEMPLATE_REWARD => (
             t(
                 "notify.referral_reward",

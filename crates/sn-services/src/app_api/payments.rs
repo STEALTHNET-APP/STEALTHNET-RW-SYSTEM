@@ -281,7 +281,7 @@ impl AppApi<'_> {
         let offers = self
             .services
             .checkout()
-            .client_catalog(ClientChannel::Cabinet)
+            .client_catalog(client_id, ClientChannel::Cabinet)
             .await?;
         let mut totals: Vec<Money> = offers
             .iter()
@@ -394,7 +394,7 @@ impl AppApi<'_> {
         let offers = self
             .services
             .checkout()
-            .client_catalog(ClientChannel::Cabinet)
+            .client_catalog(client_id, ClientChannel::Cabinet)
             .await?;
         let offer = offers
             .iter()

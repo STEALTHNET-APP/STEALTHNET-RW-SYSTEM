@@ -302,6 +302,10 @@ pub trait Db: Send {
         PromotionsRepo::new(self.conn())
     }
 
+    fn client_discounts(&mut self) -> ClientDiscountsRepo<'_> {
+        ClientDiscountsRepo::new(self.conn())
+    }
+
     fn referrals(&mut self) -> ReferralsRepo<'_> {
         ReferralsRepo::new(self.conn())
     }

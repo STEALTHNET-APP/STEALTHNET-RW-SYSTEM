@@ -9,6 +9,7 @@ import { ClientProtect } from '../protect/ClientProtect';
 import type { Subscription } from '../clients/types';
 import { ClientPhone } from './ClientPhone';
 import { BalanceDialog, BlockDialog, ConfirmDialog, GrantDialog, MessageDialog } from './dialogs';
+import { ClientDiscounts, DiscountDialog, useDiscounts } from './Discounts';
 import { EmailDialog, EmailRow } from './EmailDialog';
 import { TelegramDialog, TelegramRow } from './TelegramDialog';
 import { eventsCount, historyLine } from './history';
@@ -30,7 +31,7 @@ import { ExtendDialog } from './ExtendDialog';
 const FIRST_PAGE = 5;
 const MORE_PAGE = 20;
 
-type Dialogs = '' | 'message' | 'balance-add' | 'balance-edit' | 'block' | 'grant' | 'change' | 'extend' | 'delete-sub' | 'delete-client' | 'reset-2fa' | 'password' | 'email' | 'telegram';
+type Dialogs = '' | 'message' | 'balance-add' | 'balance-edit' | 'block' | 'grant' | 'change' | 'extend' | 'delete-sub' | 'delete-client' | 'reset-2fa' | 'password' | 'email' | 'telegram' | 'discount';
 
 function fingerprint(card: ClientCard): string {
   return JSON.stringify(card.subscriptions.map((s) => [s.id, s.tariff_id, s.mirror.expire_at, s.ended_at, s.period_days]));
@@ -72,6 +73,7 @@ function ClientDesktop() {
   const [dangerBusy, setDangerBusy] = useState(false);
   const [detailsKey, setDetailsKey] = useState(0);
   const extendRef = useRef<((days: number) => Promise<void>) | null>(null);
+  const discounts = useDiscounts(clientId);
 
   const loadCard = useCallback(async () => {
     try {
@@ -513,6 +515,17 @@ function ClientDesktop() {
             </section>
           ) : null}
 
+          <ClientDiscounts
+            clientId={clientId}
+            view={discounts.view}
+            onGrant={() => setDialog('discount')}
+            onView={discounts.setView}
+            onChanged={(text) => {
+              setNotice(text);
+              refreshHistory();
+            }}
+          />
+
           <section aria-labelledby="prof-h" className="cc-sec cc-box">
             <h2 id="prof-h" className="cc-h2" style={{ marginBottom: 6 }}>
               Профиль
@@ -669,6 +682,20 @@ function ClientDesktop() {
             setDialog('');
             setCard((prev) => (prev ? { ...prev, balance: next } : prev));
             setNotice(`Баланс изменён, теперь ${money(next)}`);
+            refreshHistory();
+          }}
+        />
+      ) : null}
+      {dialog === 'discount' && discounts.view ? (
+        <DiscountDialog
+          clientId={clientId}
+          view={discounts.view}
+          botNote={messageBlock}
+          onClose={() => setDialog('')}
+          onDone={(next, percent) => {
+            discounts.setView(next);
+            setDialog('');
+            setNotice(`Клиенту выдана личная скидка ${percent}\u00a0%`);
             refreshHistory();
           }}
         />

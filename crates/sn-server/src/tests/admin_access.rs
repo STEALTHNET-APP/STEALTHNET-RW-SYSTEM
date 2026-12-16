@@ -803,6 +803,7 @@ async fn старые_администраторы_после_обновлени
                 "bot_management",
                 "clients_export",
                 "clients_delete",
+                "discounts",
             ]),
         ),
         (
@@ -822,6 +823,7 @@ async fn старые_администраторы_после_обновлени
                 "clients_login",
                 "remna_sync",
                 "audit_log",
+                "discounts",
             ]),
         ),
         (

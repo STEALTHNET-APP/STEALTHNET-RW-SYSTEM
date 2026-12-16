@@ -6,7 +6,7 @@ use sn_domain::format;
 use sn_domain::money::Currency;
 use sn_domain::payment::{
     ADMIN_CANCELED_REASON, AUTORENEW_METHOD, CLIENT_CANCELED_REASON, RENEWAL_METHOD,
-    REPLACED_REASON,
+    REPLACED_DISCOUNT_REASON, REPLACED_REASON,
 };
 use sn_modules::context::CoreApi;
 use sn_payments::INVOICE_FAILED;
@@ -473,15 +473,15 @@ struct OpenRow {
     alerted_at: DateTime<Utc>,
 }
 
+const DROPPED: [&str; 4] = [
+    REPLACED_REASON,
+    REPLACED_DISCOUNT_REASON,
+    ADMIN_CANCELED_REASON,
+    CLIENT_CANCELED_REASON,
+];
+
 fn dropped(reason: Option<&str>) -> bool {
-    reason.is_some_and(|r| {
-        [
-            REPLACED_REASON,
-            ADMIN_CANCELED_REASON,
-            CLIENT_CANCELED_REASON,
-        ]
-        .contains(&r)
-    })
+    reason.is_some_and(|r| DROPPED.contains(&r))
 }
 
 const NATIVE: &str = "provider NOT IN ('balance', 'manual') \
@@ -544,11 +544,7 @@ async fn usual(
     .bind(provider)
     .bind(now - Duration::days(USUAL_DAYS))
     .bind(now - Duration::hours(LOOK_HOURS))
-    .bind([
-        REPLACED_REASON,
-        ADMIN_CANCELED_REASON,
-        CLIENT_CANCELED_REASON,
-    ].map(str::to_string).to_vec())
+    .bind(DROPPED.map(str::to_string).to_vec())
     .fetch_one(db.conn())
     .await?;
     Ok(since.map(|since| Usual {

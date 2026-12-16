@@ -2154,6 +2154,7 @@ async fn pending_payment(
         sell_extra_devices: true,
         adjustments: &[],
         promotion: None,
+        personal: None,
     })
     .unwrap();
     let amount: sn_domain::money::Amount = if stars {
