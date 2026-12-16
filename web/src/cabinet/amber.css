@@ -88,6 +88,7 @@
 
 :where(.cb-side) .cb-tab,
 :where(.cb-side) .cb-balance,
+:where(.cb-side) .cb-tosite,
 :where(.cb-side) .cb-icon,
 :where(.cb-side) .cb-prof-btn {
   position: relative;
@@ -209,6 +210,7 @@
 
   :where(.cb-side) .cb-tab,
   :where(.cb-side) .cb-balance,
+  :where(.cb-side) .cb-tosite,
   :where(.cb-side) .cb-prof-btn {
     flex-basis: 56px;
     height: 56px;
@@ -244,6 +246,7 @@
 
   :where(.cb-side) .cb-tab,
   :where(.cb-side) .cb-balance,
+  :where(.cb-side) .cb-tosite,
   :where(.cb-side) .cb-icon,
   :where(.cb-side) .cb-prof-btn {
     flex-basis: 38px;

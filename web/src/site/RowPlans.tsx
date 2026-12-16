@@ -4,6 +4,7 @@ import { t } from '../lib/i18n';
 import { SHORT_PERIOD_DAYS, type OfferPick } from '../lib/offers';
 import { promoCut, promoOf, promoTitle } from '../lib/promo';
 import { TariffNote, TgSpan, TgText } from '../lib/TgText';
+import { Places } from './Places';
 import { afterNote, everywhereOf, plansNote, rowCards, rowSpec, termName, termNote, text, type Offer, type ShownBlock } from './landingModel';
 
 type Plans = Extract<ShownBlock, { kind: 'plans' }>;
@@ -55,7 +56,7 @@ export function RowPlans({ block, row, phone, title, chosen, onPick }: Props) {
               {common ? afterNote(description) : null}
             </>
           ) : null}
-          {common}
+          <Places text={common} countries={head?.countries ?? []} flags={block.flags} />
         </p>
       ) : null}
       {salePromo ? <p className="ld-sale">{promoTitle(salePromo)}</p> : null}
@@ -98,7 +99,11 @@ export function RowPlans({ block, row, phone, title, chosen, onPick }: Props) {
                     {p.promotion ? <span className="ld-save"> · {promoCut(p.promotion.percent)}</span> : null}
                     {p.savings_percent && !p.promotion ? <span className="ld-save"> · {t('выгоднее на {n}%', { n: p.savings_percent })}</span> : null}
                   </span>
-                  {own ? <span className="ld-term-spec">{own}</span> : null}
+                  {own ? (
+                    <span className="ld-term-spec">
+                      <Places text={own} countries={o.countries} flags={block.flags} />
+                    </span>
+                  ) : null}
                   {note ? <TgSpan html={note} className="ld-term-note" /> : null}
                 </button>
               );
@@ -135,7 +140,11 @@ export function RowPlans({ block, row, phone, title, chosen, onPick }: Props) {
                     {p.savings_percent && !p.promotion ? <span className="ld-save"> · {t('выгоднее на {n}%', { n: p.savings_percent })}</span> : null}
                   </span>
                 ) : null}
-                {own ? <span className="ld-card-spec">{own}</span> : null}
+                {own ? (
+                  <span className="ld-card-spec">
+                    <Places text={own} countries={o.countries} flags={block.flags} />
+                  </span>
+                ) : null}
                 {note ? <TariffNote html={note} className="ld-card-note" toggleClass="ld-more" /> : null}
                 <Link
                   to={payLink(o, p)}

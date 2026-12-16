@@ -439,7 +439,7 @@ function ProfileMenu({ onClose }: { onClose: () => void }) {
 }
 
 function Header() {
-  const { me } = useCabinet();
+  const { me, site } = useCabinet();
   const location = useLocation();
   const { open, setOpen, ref } = useProfile();
   const tab = currentTab(location.pathname);
@@ -457,6 +457,14 @@ function Header() {
           ))}
         </nav>
         <div className="cb-head-end">
+          {site.client_access?.site_link ? (
+            <a href="/" className="cb-tosite hov" aria-label={t('На сайт')} title={t('На сайт')}>
+              <span className="cb-tosite-name">{t('На сайт')}</span>
+              <span className="cb-tosite-icon">
+                <Icon name="external" size={18} />
+              </span>
+            </a>
+          ) : null}
           {me.balance_enabled !== false ? (
             <Link to="/cabinet/topup" className="cb-balance hov" aria-label={t('Баланс {amount}, пополнить', { amount: money(me.balance) })}>
               <span>{money(me.balance)}</span>
@@ -481,7 +489,7 @@ function Header() {
 }
 
 function SideHeader() {
-  const { me } = useCabinet();
+  const { me, site } = useCabinet();
   const { pathname } = useLocation();
   const { open, setOpen, ref } = useProfile();
   const tab = currentTab(pathname);
@@ -509,6 +517,12 @@ function SideHeader() {
         ))}
       </nav>
       <div className="cb-head-end">
+        {site.client_access?.site_link ? (
+          <a href="/" className="cb-tosite hov">
+            <Icon name="external" size={22} />
+            <span className="cb-side-name">{t('На сайт')}</span>
+          </a>
+        ) : null}
         {topUp || me.balance.minor > 0 ? (
           <Link
             to={topUp ? '/cabinet/topup' : '/cabinet/pay'}
@@ -539,7 +553,7 @@ function SideHeader() {
 }
 
 function PhoneHeader({ icons }: { icons: boolean }) {
-  const { me, logout, nextLang, switchLang } = useCabinet();
+  const { me, site, logout, nextLang, switchLang } = useCabinet();
   const location = useLocation();
   const [open, setOpen] = useState(false);
   useEffect(() => {
@@ -588,6 +602,12 @@ function PhoneHeader({ icons }: { icons: boolean }) {
             {icons ? <Icon name="sliders" size={20} /> : null}
             {t('Безопасность')}
           </Link>
+          {site.client_access?.site_link ? (
+            <a href="/" className="cb-menu-item">
+              {icons ? <Icon name="external" size={20} /> : null}
+              {t('На сайт')}
+            </a>
+          ) : null}
           {nextLang ? (
             <button type="button" className="cb-menu-item" lang={nextLang} onClick={() => switchLang(nextLang)}>
               {icons ? <Icon name="globe" size={20} /> : null}

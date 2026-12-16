@@ -466,6 +466,8 @@ impl Empty {
 pub struct Subscription {
     #[serde(default, skip_serializing_if = "Look::is_standard")]
     pub look: Look,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub autorenew: bool,
     #[serde(default, skip_serializing_if = "Empty::is_unset")]
     pub empty: Empty,
 }
@@ -1630,6 +1632,7 @@ impl Subscription {
         let at = at.then("без подписки");
         Ok(Subscription {
             look: self.look,
+            autorenew: self.autorenew,
             empty: Empty {
                 title: self
                     .empty
@@ -2508,6 +2511,33 @@ mod tests {
 
     fn banners(config: &MiniAppConfig) -> Vec<Banner> {
         config.banners().to_vec()
+    }
+
+    #[test]
+    fn автопродление_на_главной_выключено_пока_его_не_включили() {
+        let sub = |config: &MiniAppConfig| {
+            config
+                .home
+                .iter()
+                .find_map(|block| match block {
+                    HomeBlock::Subscription(sub) => Some(sub.clone()),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let standard = MiniAppConfig::standard();
+        assert!(!sub(&standard).autorenew);
+        let old = stored(json!({ "home": [{ "kind": "subscription", "look": "compact" }] }));
+        assert!(!sub(&old).autorenew);
+        assert_eq!(
+            serde_json::to_value(sub(&old)).unwrap(),
+            json!({ "look": "compact" })
+        );
+        let on = parse(json!({ "home": [{ "kind": "subscription", "autorenew": true }] })).unwrap();
+        assert!(sub(&on).autorenew);
+        assert_eq!(standard.difference(&on).blocks, ["subscription"]);
+        assert!(sub(&stored(serde_json::to_value(&on).unwrap())).autorenew);
+        assert!(sub(&on.published()).autorenew);
     }
 
     #[test]

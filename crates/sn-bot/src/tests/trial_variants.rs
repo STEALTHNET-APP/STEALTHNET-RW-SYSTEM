@@ -44,6 +44,7 @@ async fn set_trial(services: &Services, variants: Vec<TrialVariant>) {
                 &TrialSettings {
                     enabled: true,
                     variants,
+                    ..TrialSettings::default()
                 },
                 None,
             )

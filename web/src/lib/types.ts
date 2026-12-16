@@ -30,7 +30,7 @@ export type Site = {
   appearance: Appearance;
   connect?: { mode: 'ours' | 'remnawave'; page_config: string | null };
   autorenew_days_before?: number;
-  trial?: { enabled: boolean; days: number };
+  trial?: { enabled: boolean; days: number; after?: 'connect' };
   documents?: SiteDocument[];
   email_auth?: 'password' | 'code' | null;
   email_reset?: boolean;
@@ -40,7 +40,7 @@ export type Site = {
   oauth?: { google: boolean; apple: boolean; yandex: boolean };
   clerk?: { publishable_key: string; frontend_api: string } | null;
   access_codes?: boolean;
-  client_access?: { miniapp: boolean; miniapp_fullscreen?: boolean; site_login: boolean; devices: boolean; reissue: boolean; locations?: boolean };
+  client_access?: { miniapp: boolean; miniapp_fullscreen?: boolean; site_login: boolean; devices: boolean; reissue: boolean; locations?: boolean; site_link?: boolean };
   languages?: { list: Array<'ru' | 'en'>; default: 'ru' | 'en' };
   miniapp?: unknown;
   cabinet?: { css?: string | null } | null;
@@ -107,4 +107,5 @@ export type Me = {
   appearance: Appearance;
   remnawave?: boolean;
   maintenance?: boolean;
+  site_open?: boolean;
 };

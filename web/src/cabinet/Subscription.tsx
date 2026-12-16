@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { Captcha } from '../lib/captcha';
 import { Countries } from '../lib/Countries';
-import { dateLong, days, money, type Money } from '../lib/format';
+import { dateLong, days, money } from '../lib/format';
 import { namedCountries } from '../lib/geo';
 import { answerOf, captchaOf, startWork, type CheckAnswer } from '../lib/humanCheck';
 import { t } from '../lib/i18n';
@@ -11,6 +11,7 @@ import { Icon } from '../lib/icons';
 import { QrCode } from '../lib/qr';
 import { giftLabel, siteInviteLink } from '../lib/referral';
 import { supportLink, supportTickets } from '../lib/support';
+import { autoRenewOf } from './autorenew';
 import { Card, useCabinet } from './CabinetApp';
 import { ConnectSteps } from './ConnectSteps';
 import { DevicesCard } from './DevicesCard';
@@ -20,7 +21,6 @@ import { TelegramReminderBlock } from './TelegramReminder';
 import { PromoBox } from './PromoBox';
 import { SubSwitch, useSubDetail, useSubs } from './SubSwitch';
 import { pendingTrial } from './subs';
-import { graceOf, paidUntil } from './grace';
 import { explanation, heldBalance, periodTitle, statusWord, trafficLine, type Catalog, type Referral } from './model';
 import { loadTrial, NO_TRIAL, requestTrial, trialFacts, trialPlaces, trialTitle, TRIAL_PREPARING, type TrialCheck, type TrialOffer } from './trial';
 
@@ -254,66 +254,10 @@ export function SubscriptionPage() {
   const share = expired || !total ? 0 : Math.min(1, left / total);
   const mode = site.connect?.mode ?? 'ours';
   const url = view?.subscription_url ?? null;
-  const offer = view && catalog ? catalog.tariffs.find((t) => t.tariff.id === view.subscription.tariff_id) : null;
-  const renewPeriod = offer?.periods.find((p) => p.period_id === view?.subscription.autorenew.period_id) ?? offer?.periods.find((p) => p.days === view?.subscription.period_days) ?? null;
-  const chargeBase = paidUntil(view, expire);
-  const chargeDate = chargeBase ? new Date(Date.parse(chargeBase) - (site.autorenew_days_before ?? 1) * 86_400_000).toISOString() : null;
-  const lapsed = expired || graceOf(view) !== null;
-  const renewPromo = renewPeriod?.promotion ?? null;
-  const promoOver = renewPromo !== null && renewPromo.ends_at !== null && Math.max(Date.now(), chargeDate ? Date.parse(chargeDate) : 0) >= Date.parse(renewPromo.ends_at);
-  const renewPrice: Money | null = renewPeriod ? (renewPromo && promoOver ? renewPromo.full_price : renewPeriod.price) : null;
-  const renewal = view?.renewal && (view.renewal.status === 'active' || view.renewal.status === 'cancelling') ? view.renewal : null;
-  const autoOn = renewal ? renewal.status === 'active' : (view?.subscription.autorenew.enabled ?? false);
+  const { on: autoOn, locked: autoLocked, text: autoText, renewal } = autoRenewOf({ view, me, catalog, daysBefore: site.autorenew_days_before, short: phone });
   const balanceOff = me.balance_enabled === false;
   const held = heldBalance(me);
   const showBalance = !balanceOff || me.balance.minor > 0 || held !== null;
-  const canCharge = !balanceOff || me.autorenew_card === true || (renewPrice !== null && me.balance.minor >= renewPrice.minor);
-  const autoText = !view
-    ? ''
-    : renewal
-      ? renewal.status === 'cancelling'
-        ? t('Отключаем автопродление в {provider}', { provider: renewal.title })
-        : renewal.past_due_at && renewal.amount
-          ? t('{provider} не смогла списать {amount}. Если не спишет до конца срока, автопродление отключится', {
-              provider: renewal.title,
-              amount: money(renewal.amount),
-            })
-        : renewal.amount && renewal.next_charge_at
-          ? t('{provider} спишет {amount} около {date}', {
-              provider: renewal.title,
-              amount: money(renewal.amount),
-              date: dateLong(renewal.next_charge_at, false),
-            })
-          : t('Продлевает {provider}', { provider: renewal.title })
-    : blocked
-      ? autoOn
-        ? t('На время блокировки не списываем')
-        : t('Выключено')
-      : !autoOn
-        ? lapsed
-          ? t('Выключено')
-          : t('Выключено, напомним за 3 дня')
-        : !canCharge
-          ? lapsed
-            ? t('Продлите подписку вручную')
-            : chargeDate
-              ? t('Напомним продлить {date}', { date: dateLong(chargeDate, false) })
-              : t('Напомним продлить перед окончанием')
-          : lapsed
-            ? balanceOff
-              ? renewPrice
-                ? t('Спишем {amount} при следующей попытке', { amount: money(renewPrice) })
-                : t('Спишем при следующей попытке')
-              : renewPrice
-                ? t('Спишем {amount}, когда хватит баланса', { amount: money(renewPrice) })
-                : t('Спишем, когда хватит баланса')
-            : renewPrice && chargeDate
-              ? phone
-                ? t('Спишем {amount} {date}', { amount: money(renewPrice), date: dateLong(chargeDate, false) })
-                : t('{date} спишем {amount}', { date: dateLong(chargeDate, false), amount: money(renewPrice) })
-              : balanceOff
-                ? t('Спишем перед окончанием')
-                : t('Спишем с баланса перед окончанием');
 
   const mayReissue = site.client_access?.reissue !== false;
   const reissueBlock = !mayReissue ? null : reissued ? (
@@ -588,7 +532,7 @@ export function SubscriptionPage() {
       aria-checked={autoOn}
       aria-label={t('Автопродление')}
       onClick={() => void toggleAuto()}
-      disabled={blocked || busy || renewal?.status === 'cancelling'}
+      disabled={autoLocked || busy}
     >
       <span />
     </button>

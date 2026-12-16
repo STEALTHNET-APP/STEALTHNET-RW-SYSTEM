@@ -13,6 +13,7 @@ export type NavItem = {
   badge?: number;
   badgeLabel?: string;
   dot?: boolean;
+  blank?: boolean;
   exclude?: string[];
 };
 
@@ -80,10 +81,16 @@ export function navItems(me: Me, can: (p: Permission) => boolean, supportBadge?:
   if (can('settings')) {
     items.push({ key: 'settings', label: 'Настройки', icon: 'sliders', to: '/admin/settings', group: 'system', dot: updateDot || undefined });
   }
+  if (me.site_open) {
+    items.push({ key: 'site', label: 'На сайт', icon: 'external', to: '/', group: 'system', blank: true });
+  }
   return items;
 }
 
 export function isCurrent(item: NavItem, path: string): boolean {
+  if (item.blank) {
+    return false;
+  }
   if (item.exclude?.some((p) => path === p || path.startsWith(`${p}/`))) {
     return false;
   }

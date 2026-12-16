@@ -269,7 +269,7 @@ function homeOut(block: HomeBlock): HomeBlock {
       return compact({ kind: block.kind, on: block.on === true, title: phraseOut(block.title), text: phraseOut(block.text), for: audienceOut(block.for) });
     case 'subscription': {
       const empty = compact({ title: phraseOut(block.empty?.title), line: phraseOut(block.empty?.line, true), button: phraseOut(block.empty?.button) });
-      return compact({ kind: block.kind, look: block.look === 'compact' ? block.look : undefined, empty: Object.keys(empty).length ? empty : undefined });
+      return compact({ kind: block.kind, look: block.look === 'compact' ? block.look : undefined, autorenew: block.autorenew === true ? block.autorenew : undefined, empty: Object.keys(empty).length ? empty : undefined });
     }
     case 'actions':
       return compact({ kind: block.kind, on: shown(block.on), items: (block.items ?? []).map((item) => itemOut(item, false)) });
@@ -537,7 +537,7 @@ export function homeSummary(block: HomeBlock, standard: (key: SectionKey) => str
     case 'greeting':
       return block.on === true ? (block.title?.ru ?? '').trim() || (block.text?.ru ?? '').trim() || 'Нет текста' : 'Скрыто';
     case 'subscription':
-      return block.look === 'compact' ? 'Компактно, трафик и главная кнопка' : 'Круг с днями, трафик и главная кнопка';
+      return `${block.look === 'compact' ? 'Компактно' : 'Круг с днями'}, трафик${block.autorenew === true ? ', автопродление' : ''} и главная кнопка`;
     case 'actions': {
       const names = (block.items ?? []).map((item) => itemName(item, standard));
       return names.length ? names.join(', ') : 'Без кнопок';

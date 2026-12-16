@@ -1369,6 +1369,30 @@ mod tests {
     }
 
     #[test]
+    fn флаги_стран_не_меняют_текст_для_поисковиков() {
+        let offers = vec![offer(
+            1,
+            "Стандарт",
+            &["NL", "FI"],
+            vec![period(1, 30, 1, 19_900, 19_900)],
+        )];
+        let standard = LandingConfig::standard().blocks;
+        let flags = LandingConfig::parse(&[
+            serde_json::json!({ "kind": "plans", "flags": true }),
+            serde_json::json!({ "kind": "servers", "flags": true }),
+        ])
+        .unwrap()
+        .blocks;
+        assert_ne!(standard, flags);
+        let html = render(&view(Locale::Ru, &flags, &offers, &[]));
+        assert_eq!(html, render(&view(Locale::Ru, &standard, &offers, &[])));
+        assert!(
+            readable(html).contains("серверы в Нидерландах и Финляндии"),
+            "флаги не убирают названия стран"
+        );
+    }
+
+    #[test]
     fn стандартный_лендинг_по_английски_в_долларах() {
         let blocks = LandingConfig::standard().blocks;
         let offers = vec![offer(

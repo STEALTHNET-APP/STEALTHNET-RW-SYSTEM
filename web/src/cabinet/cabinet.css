@@ -116,6 +116,35 @@
   margin-left: auto;
 }
 
+.cb-tosite {
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 14px;
+  border-radius: 10px;
+  color: var(--ink-2);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.cb-tosite-icon {
+  display: none;
+}
+
+@media (max-width: 1120px) {
+  .cb-tosite-name {
+    display: none;
+  }
+
+  .cb-tosite-icon {
+    display: grid;
+  }
+
+  .cb-tosite:has(.cb-tosite-icon) {
+    padding: 0 11px;
+  }
+}
+
 .cb-balance {
   height: 40px;
   display: inline-flex;

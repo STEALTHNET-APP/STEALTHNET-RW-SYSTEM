@@ -46,7 +46,7 @@ export type Empty = { title?: Phrase; line?: Phrase; button?: Phrase };
 
 export type BannersBlock = { kind: 'banners'; on?: boolean; items?: Banner[] };
 export type GreetingBlock = { kind: 'greeting'; on?: boolean; title?: Phrase; text?: Phrase; for?: Audience[] };
-export type SubscriptionBlock = { kind: 'subscription'; look?: 'ring' | 'compact'; empty?: Empty };
+export type SubscriptionBlock = { kind: 'subscription'; look?: 'ring' | 'compact'; autorenew?: boolean; empty?: Empty };
 export type ActionsBlock = { kind: 'actions'; on?: boolean; items?: Item[] };
 export type SectionsBlock = { kind: 'sections'; on?: boolean; items?: Item[] };
 export type HomeBlock = BannersBlock | GreetingBlock | SubscriptionBlock | ActionsBlock | SectionsBlock;

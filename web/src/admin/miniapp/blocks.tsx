@@ -322,6 +322,11 @@ function SubscriptionBody({ block, change, kit }: BodyProps<Extract<HomeBlock, {
         </div>
         <span className="cap">Дни, трафик и кнопка «Подключить» или «Продлить» есть в обоих видах</span>
       </div>
+      <label className="mce-toggle">
+        <Switch on={block.autorenew === true} onToggle={() => change({ ...block, autorenew: block.autorenew ? undefined : true })} label="Переключатель автопродления" />
+        <span>Переключатель автопродления</span>
+      </label>
+      <span className="cap">Клиент включает и выключает автопродление сам и видит, что и когда спишется, как в кабинете. Пока переключателя нет, клиент включает автопродление в кабинете на сайте</span>
       <span className="mce-group">Когда подписки нет</span>
       <PhraseField label="Заголовок" value={empty.title} lang={kit.lang} max={kit.limits.empty_title} standard={kit.text(EMPTY_TEXTS.title)} onChange={(title) => set({ title })} />
       <PhraseField label="Строка под ним" value={empty.line} lang={kit.lang} max={kit.limits.empty_line} standard={kit.text(EMPTY_TEXTS.line)} hint="Пустое поле — строки не будет" onChange={(line) => set({ line })} />

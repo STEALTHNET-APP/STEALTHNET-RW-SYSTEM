@@ -7,6 +7,7 @@ import { gbText, isPersonal, ladderText, linesOf, resetPlan, stars, transitionTe
 import { checkPromo, handedCode, mineTitle, promoFailText, useMinePromo } from '../cabinet/promo';
 import { fullCategory, fullNote, NEWEST, newTargetNote, payTargets, remember, resolveTarget, subName, subState, targetView, type PayTarget } from '../cabinet/subs';
 import { BackHead, MINI_SUB_KEY, useMini } from './MiniApp';
+import { inStars, planTotal } from './planPrices';
 import { openExternal, webApp } from './telegram';
 import { methodKey } from '../lib/methods';
 import { payTaken, stageOf } from '../lib/payWatch';
@@ -255,10 +256,10 @@ export function MiniPlans() {
 
   const methods = quote?.methods ?? [];
   const chosen = methods.find((m) => methodKey(m) === method && !m.unavailable) ?? methods.find((m) => !m.unavailable) ?? null;
-  const starsMode = chosen?.kind === 'stars';
+  const starsMode = inStars(paying, chosen?.kind);
   const inTelegramWallet = chosen?.provider === 'gram' && webApp() !== null;
   const q = quote?.quote ?? null;
-  const totalText = starsMode && q?.stars ? stars(q.stars.total) : q ? money(q.total) : '';
+  const totalText = planTotal(paying, chosen?.kind, q);
   const fromTrial = !!view && view.subscription.kind === 'trial';
   const sameCategory = renewsCurrent(current, offer);
   const switching = sameCategory === true && !fromTrial && !!current && !!offer && current.tariff.id !== offer.tariff.id;
@@ -578,7 +579,7 @@ export function MiniPlans() {
       {rows.length > 0 ? (
         <div role="radiogroup" aria-label={t('Срок')} className="mn-terms">
           {rows.map(({ offer: o, period: p }) => {
-            const save = starsMode ? p.stars_savings_percent : p.savings_percent;
+            const save = p.savings_percent;
             const note = termNote(flat, o);
             return (
               <button
@@ -594,16 +595,12 @@ export function MiniPlans() {
                   <span className="mn-term-top">
                     <strong>{termName(p.months, p.days)}</strong>
                     <span className="mn-term-price">
-                      {p.promotion ? <s className="mn-old num">{starsMode && p.promotion.full_stars ? stars(p.promotion.full_stars) : money(p.promotion.full_price)}</s> : null}
-                      <strong className="num">{starsMode && p.stars ? stars(p.stars) : money(p.price)}</strong>
+                      {p.promotion ? <s className="mn-old num">{money(p.promotion.full_price)}</s> : null}
+                      <strong className="num">{money(p.price)}</strong>
                     </span>
                   </span>
                   <span className="mn-term-sub">
-                    {p.days < SHORT_PERIOD_DAYS
-                      ? null
-                      : starsMode && p.stars_per_month
-                        ? t('{price} в месяц', { price: stars(p.stars_per_month) })
-                        : t('{price} в месяц', { price: money(p.per_month) })}
+                    {p.days < SHORT_PERIOD_DAYS ? null : t('{price} в месяц', { price: money(p.per_month) })}
                     {p.promotion ? (
                       <span className="mn-save">
                         {p.days < SHORT_PERIOD_DAYS ? '' : ' · '}
@@ -626,7 +623,7 @@ export function MiniPlans() {
             <span>
               {free === included ? t('{included} в тарифе, ещё до {max}', { included, max: extra.max }) : t('{free} без доплаты, ещё до {max}', { free, max: extra.max })}{' '}
               <span style={{ whiteSpace: 'nowrap' }}>
-                {t('по {price} в месяц', { price: starsMode && extra.monthly_stars ? stars(extra.monthly_stars) : extraMonthly ? money(extraMonthly) : '' })}
+                {t('по {price} в месяц', { price: extraMonthly ? money(extraMonthly) : '' })}
               </span>
             </span>
             {ladder && !deviceCut ? <span>{ladder}</span> : null}

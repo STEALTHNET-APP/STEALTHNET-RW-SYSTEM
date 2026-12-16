@@ -264,10 +264,25 @@ impl TrialVariant {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrialAfter {
+    #[default]
+    Home,
+    Connect,
+}
+
+impl TrialAfter {
+    pub fn is_home(&self) -> bool {
+        *self == TrialAfter::Home
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "StoredTrial", into = "StoredTrial")]
 pub struct TrialSettings {
     pub enabled: bool,
+    pub after: TrialAfter,
     pub variants: Vec<TrialVariant>,
 }
 
@@ -275,6 +290,7 @@ impl Default for TrialSettings {
     fn default() -> Self {
         TrialSettings {
             enabled: false,
+            after: TrialAfter::default(),
             variants: vec![TrialVariant::default()],
         }
     }
@@ -290,6 +306,7 @@ impl TrialSettings {
     ) -> Self {
         TrialSettings {
             enabled,
+            after: TrialAfter::default(),
             variants: vec![TrialVariant {
                 days,
                 squads,
@@ -328,6 +345,8 @@ impl TrialSettings {
 #[serde(default)]
 struct StoredTrial {
     enabled: bool,
+    #[serde(skip_serializing_if = "TrialAfter::is_home")]
+    after: TrialAfter,
     variants: Vec<TrialVariant>,
     days: u32,
     squads: Vec<SquadId>,
@@ -340,6 +359,7 @@ impl Default for StoredTrial {
         let first = TrialVariant::default();
         StoredTrial {
             enabled: false,
+            after: TrialAfter::default(),
             variants: Vec::new(),
             days: first.days,
             squads: first.squads,
@@ -354,16 +374,20 @@ impl From<StoredTrial> for TrialSettings {
         if !stored.variants.is_empty() {
             return TrialSettings {
                 enabled: stored.enabled,
+                after: stored.after,
                 variants: stored.variants,
             };
         }
-        TrialSettings::single(
-            stored.enabled,
-            stored.days,
-            stored.squads,
-            stored.traffic,
-            stored.devices,
-        )
+        TrialSettings {
+            after: stored.after,
+            ..TrialSettings::single(
+                stored.enabled,
+                stored.days,
+                stored.squads,
+                stored.traffic,
+                stored.devices,
+            )
+        }
     }
 }
 
@@ -378,6 +402,7 @@ impl From<TrialSettings> for StoredTrial {
             .unwrap_or_default();
         StoredTrial {
             enabled: trial.enabled,
+            after: trial.after,
             days: first.days,
             squads: first.squads,
             traffic: first.traffic,
@@ -1091,6 +1116,8 @@ pub struct ClientAccess {
     pub locations: bool,
     #[serde(default)]
     pub access_codes: bool,
+    #[serde(default)]
+    pub site_link: bool,
 }
 
 const fn enabled() -> bool {
@@ -1108,6 +1135,7 @@ impl Default for ClientAccess {
             self_reissue: true,
             locations: true,
             access_codes: false,
+            site_link: false,
         }
     }
 }
@@ -1472,8 +1500,10 @@ mod tests {
                 variant(2, "Европа", true, 1, &[2]),
                 variant(7, "Россия", true, 3, &[1, 5]),
             ],
+            ..TrialSettings::default()
         };
         let stored = serde_json::to_value(&trial).unwrap();
+        assert!(stored.get("after").is_none());
         assert_eq!(stored["enabled"], true);
         assert_eq!(stored["variants"].as_array().unwrap().len(), 3);
         assert_eq!(stored["days"], 1);
@@ -1499,6 +1529,34 @@ mod tests {
     }
 
     #[test]
+    fn после_пробного_периода_открывается_главная_пока_не_выбрали_подключение() {
+        for old in [
+            serde_json::json!({}),
+            serde_json::json!({ "enabled": true, "days": 3, "devices": 1 }),
+            serde_json::json!({ "enabled": true, "variants": [{ "id": 1, "name": "" }] }),
+        ] {
+            let trial: TrialSettings = serde_json::from_value(old).unwrap();
+            assert_eq!(trial.after, TrialAfter::Home);
+        }
+        let connect: TrialSettings =
+            serde_json::from_value(serde_json::json!({ "after": "connect", "days": 5 })).unwrap();
+        assert_eq!(connect.after, TrialAfter::Connect);
+        assert_eq!(connect.shortest_days(), None);
+        let stored = serde_json::to_value(&connect).unwrap();
+        assert_eq!(stored["after"], "connect");
+        let back: TrialSettings = serde_json::from_value(stored).unwrap();
+        assert_eq!(back, connect);
+    }
+
+    #[test]
+    fn ссылка_на_сайт_в_кабинете_выключена_пока_её_не_включили() {
+        assert!(!ClientAccess::default().site_link);
+        let old: ClientAccess =
+            serde_json::from_value(serde_json::json!({ "locations": false })).unwrap();
+        assert!(!old.site_link);
+    }
+
+    #[test]
     fn полный_экран_мини_приложения_выключен_пока_его_не_включили() {
         let fresh = ClientAccess::default();
         assert!(fresh.miniapp);
@@ -1521,6 +1579,7 @@ mod tests {
                 self_reissue: false,
                 locations: true,
                 access_codes: false,
+                site_link: false,
             }
         );
         let empty: ClientAccess = serde_json::from_value(serde_json::json!({})).unwrap();

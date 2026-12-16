@@ -717,6 +717,52 @@ html:has(.mn-preview) {
   color: var(--muted);
 }
 
+.mn-auto {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.mn-auto-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.mn-switch {
+  flex: 0 0 50px;
+  width: 50px;
+  height: 30px;
+  margin: 7px 0;
+  padding: 2px;
+  border: 0;
+  border-radius: 15px;
+  display: flex;
+  justify-content: flex-start;
+  background: var(--switch-off);
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.mn-switch[aria-checked='true'] {
+  background: var(--accent);
+  justify-content: flex-end;
+}
+
+.mn-switch span {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #ffffff;
+}
+
+.mn-switch:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .mn-tone {
   font-weight: 600;
 }

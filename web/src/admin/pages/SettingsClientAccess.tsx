@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError } from '../../lib/api';
 import type { ModuleConfig, ModulesData } from '../modules/model';
+import { useSession } from '../session';
 import { Switch } from '../ui';
 import '../form.css';
 import './admins.css';
@@ -10,7 +11,7 @@ import { SettingsLayout } from './SettingsLayout';
 import { TelegramButtons } from './TelegramButtons';
 import { loadTelegramBonus, saveTelegramBonus, telegramBonusChanged, telegramBonusMinor, telegramBonusRaw, type TelegramBonusView } from './telegramBonus';
 
-type Access = { miniapp: boolean; miniapp_fullscreen: boolean; menu_button: boolean; site_login: boolean; self_devices: boolean; self_reissue: boolean; locations: boolean; access_codes?: boolean };
+type Access = { miniapp: boolean; miniapp_fullscreen: boolean; menu_button: boolean; site_login: boolean; self_devices: boolean; self_reissue: boolean; locations: boolean; access_codes?: boolean; site_link?: boolean };
 type Core = { settings?: { public_url?: string | null } };
 
 const LOGIN_TEXT: Record<string, string> = {
@@ -109,6 +110,7 @@ function TelegramBonusRow({ view, onSaved }: { view: TelegramBonusView; onSaved:
 }
 
 export function SettingsClientAccess() {
+  const siteOpen = useSession().me.site_open === true;
   const [access, setAccess] = useState<Access | null>(null);
   const [telegramBonus, setTelegramBonus] = useState<TelegramBonusView | null>(null);
   const [publicUrl, setPublicUrl] = useState<string | null>(null);
@@ -297,6 +299,21 @@ export function SettingsClientAccess() {
                 </span>
               </span>
             </div>
+          ) : null}
+          {access.site_login ? (
+            <Toggle
+              title="Ссылка «На сайт» в кабинете"
+              text={
+                !access.site_link
+                  ? 'Выключена. Если включить, в шапке кабинета появится ссылка на главную страницу сайта.'
+                  : siteOpen
+                    ? 'В шапке кабинета есть ссылка на главную страницу сайта.'
+                    : 'Клиенты ссылку пока не видят: на главной открывается кабинет. Что открывать, выбирают в «Настройки → Лендинг».'
+              }
+              on={access.site_link === true}
+              busy={busy}
+              onToggle={() => void flip('site_link')}
+            />
           ) : null}
           {access.site_login && telegramBonus ? <TelegramBonusRow view={telegramBonus} onSaved={setTelegramBonus} /> : null}
           <div className="row">

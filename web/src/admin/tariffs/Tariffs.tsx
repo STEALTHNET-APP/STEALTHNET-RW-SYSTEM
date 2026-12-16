@@ -54,9 +54,14 @@ import '../form.css';
 import './tariffs.css';
 
 type TrialVariant = { id: number; name: string; enabled: boolean; days: number; devices: number; squads: string[]; traffic: { limit_bytes: number | null; reset: TrafficReset } };
-type Trial = { enabled: boolean; variants: TrialVariant[] };
+type TrialAfter = 'home' | 'connect';
+type Trial = { enabled: boolean; variants: TrialVariant[]; after?: TrialAfter };
 type VariantDraft = { key: string; id: number; name: string; enabled: boolean; days: string; devices: string; gb: string; squads: string[] };
 
+const TRIAL_AFTER: Array<[TrialAfter, string]> = [
+  ['home', 'Главная'],
+  ['connect', 'Подключение'],
+];
 const TRIAL_VARIANTS_MAX = 10;
 const TRIAL_NAME_MAX = 40;
 
@@ -1567,6 +1572,7 @@ function variantLabel(draft: VariantDraft, index: number): string {
 
 function TrialDialog({ trial, squads, onClose, onDone }: { trial: Trial; squads: Squad[]; onClose: () => void; onDone: (trial: Trial) => void }) {
   const [enabled, setEnabled] = useState(trial.enabled);
+  const [after, setAfter] = useState<TrialAfter>(trial.after ?? 'home');
   const [drafts, setDrafts] = useState<VariantDraft[]>(() => trial.variants.map(variantDraft));
   const [added, setAdded] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -1626,7 +1632,7 @@ function TrialDialog({ trial, squads, onClose, onDone }: { trial: Trial; squads:
     setBusy(true);
     setError(null);
     try {
-      const next = await api<Trial>('/api/admin/settings/trial', { method: 'PUT', body: { enabled, variants } });
+      const next = await api<Trial>('/api/admin/settings/trial', { method: 'PUT', body: { enabled, variants, after } });
       onDone(next);
     } catch (err) {
       setError(failText(err, 'Настройки не сохранились'));
@@ -1710,6 +1716,17 @@ function TrialDialog({ trial, squads, onClose, onDone }: { trial: Trial; squads:
             ? 'Клиент выбирает вариант в боте, кабинете или мини-приложении. Пробный период даётся один раз, какой бы вариант клиент ни выбрал.'
             : 'Несколько вариантов нужны, если пробный период разный, например по локациям: свои сквады, срок, устройства и трафик.'}
         </span>
+      </div>
+      <div className="field-row">
+        <span style={{ fontWeight: 600 }}>Что открыть в мини-приложении после включения</span>
+        <div role="group" aria-label="Что открыть в мини-приложении после включения" className="chips">
+          {TRIAL_AFTER.map(([key, name]) => (
+            <button key={key} type="button" className="chip" aria-pressed={after === key} onClick={() => setAfter(key)} disabled={busy}>
+              <span>{name}</span>
+            </button>
+          ))}
+        </div>
+        <span className="muted">{after === 'connect' ? 'Клиент сразу видит ссылку и шаги настройки. После оплаты открывается «Главная».' : 'Клиент видит подписку и кнопку «Подключить».'}</span>
       </div>
       {error ? (
         <p className="err" role="alert">

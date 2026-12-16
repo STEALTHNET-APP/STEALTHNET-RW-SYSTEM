@@ -182,6 +182,10 @@ fn or_empty<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Err
     Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
 }
 
+const fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 fn or_default<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(
     deserializer: D,
 ) -> Result<T, D::Error> {
@@ -414,6 +418,12 @@ pub struct Plans {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub hidden: Vec<i64>,
+    #[serde(
+        default,
+        deserialize_with = "or_default",
+        skip_serializing_if = "is_false"
+    )]
+    pub flags: bool,
 }
 
 impl Default for Plans {
@@ -428,6 +438,7 @@ impl Default for Plans {
             layout: PlansLayout::Tabs,
             order: Vec::new(),
             hidden: Vec::new(),
+            flags: false,
         }
     }
 }
@@ -491,6 +502,12 @@ pub struct Servers {
     pub apps: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Text::is_unset")]
     pub apps_note: Text,
+    #[serde(
+        default,
+        deserialize_with = "or_default",
+        skip_serializing_if = "is_false"
+    )]
+    pub flags: bool,
 }
 
 impl Default for Servers {
@@ -503,6 +520,7 @@ impl Default for Servers {
             apps_title: Text::default(),
             apps: None,
             apps_note: Text::default(),
+            flags: false,
         }
     }
 }
@@ -1201,6 +1219,7 @@ impl Plans {
             } else {
                 tariff_ids(self.hidden, &at.then("скрытые тарифы"))?
             },
+            flags: self.flags,
         })
     }
 }
@@ -1259,6 +1278,7 @@ impl Servers {
             apps_note: self
                 .apps_note
                 .optional_paragraph(&at.then("текст про приложения"), TEXT_MAX)?,
+            flags: self.flags,
         })
     }
 }
@@ -2209,6 +2229,32 @@ mod tests {
                 "text": { "ru": "Тихий", "en": "<a href=\"javascript:alert(1)\">Quiet</a>" }
             }]))),
             "Подвал, текст на английском: у ссылки должен быть адрес вида <a href=\"https://…\">текст</a>"
+        );
+    }
+
+    #[test]
+    fn флаги_стран_выключены_пока_их_не_включили() {
+        let flags = |config: &LandingConfig| {
+            let Block::Plans(plans) = block(config, BlockKind::Plans) else {
+                panic!("нет блока тарифов");
+            };
+            let Block::Servers(servers) = block(config, BlockKind::Servers) else {
+                panic!("нет блока серверов");
+            };
+            (plans.flags, servers.flags)
+        };
+        assert_eq!(flags(&LandingConfig::standard()), (false, false));
+        let standard = serde_json::to_string(&LandingConfig::standard()).unwrap();
+        assert!(!standard.contains("flags"), "{standard}");
+        let on = parse(json!([
+            { "kind": "plans", "flags": true },
+            { "kind": "servers", "flags": null }
+        ]))
+        .unwrap();
+        assert_eq!(flags(&on), (true, false));
+        assert_eq!(
+            serde_json::to_value(block(&on, BlockKind::Plans)).unwrap(),
+            json!({ "kind": "plans", "on": true, "flags": true })
         );
     }
 }

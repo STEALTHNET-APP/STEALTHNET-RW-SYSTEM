@@ -199,6 +199,14 @@
   min-width: 0;
 }
 
+.lde-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 .lde-label {
   font-weight: 600;
 }

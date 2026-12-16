@@ -232,5 +232,6 @@ async fn me(
         "appearance": settings.appearance,
         "remnawave": state.services.remna().is_ok(),
         "maintenance": settings.maintenance.enabled,
+        "site_open": state.services.site_open(),
     })))
 }

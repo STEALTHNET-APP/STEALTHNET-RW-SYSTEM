@@ -111,6 +111,7 @@ function Rail({ items, path, theme, onFlipTheme, build, finder }: MenuProps) {
               {sep ? <span className="rail-sep" aria-hidden="true" /> : null}
               <Link
                 to={item.to}
+                target={item.blank ? '_blank' : undefined}
                 className="rail-item hov"
                 title={item.label.length > LONG_NAME ? item.label : undefined}
                 aria-current={current ? 'page' : undefined}
@@ -233,7 +234,7 @@ function TopBar({ items, path, theme, onFlipTheme, build, finder }: MenuProps) {
                     return (
                       <span key={item.key} style={{ display: 'contents' }}>
                         {sep ? <span className="more-sep" aria-hidden="true" /> : null}
-                        <Link to={item.to} className="hov" aria-current={isCurrent(item, path) ? 'page' : undefined} aria-label={item.dot ? `${item.label}, ${UPDATE_LABEL}` : undefined}>
+                        <Link to={item.to} target={item.blank ? '_blank' : undefined} className="hov" aria-current={isCurrent(item, path) ? 'page' : undefined} aria-label={item.dot ? `${item.label}, ${UPDATE_LABEL}` : undefined}>
                           {item.label}
                           {item.dot ? <span className="nav-dot" aria-hidden="true" /> : null}
                         </Link>
@@ -336,13 +337,13 @@ function PhoneNav({ items, path, theme, onFlipTheme, build, finder }: MenuProps)
                 <Icon name="chevron-right" size={16} />
               </button>
               {more.map((item) => (
-                <Link key={item.key} to={item.to} className="psheet-row press" aria-current={isCurrent(item, path) ? 'page' : undefined} onClick={() => setOpen(false)}>
+                <Link key={item.key} to={item.to} target={item.blank ? '_blank' : undefined} className="psheet-row press" aria-current={isCurrent(item, path) ? 'page' : undefined} onClick={() => setOpen(false)}>
                   <Icon name={item.icon} size={21} />
                   <span className="psheet-name">
                     {item.label}
                     {item.dot ? <span className="nav-dot" aria-hidden="true" /> : null}
                   </span>
-                  <Icon name="chevron-right" size={16} />
+                  {item.blank ? null : <Icon name="chevron-right" size={16} />}
                 </Link>
               ))}
               <Link to="/admin/security" className="psheet-row press" aria-current={path === '/admin/security' ? 'page' : undefined} onClick={() => setOpen(false)}>
@@ -465,7 +466,7 @@ export function Shell({ theme, onFlipTheme, supportBadge, moneyBadge, build = nu
 
   const finder: Finder = { hint: shortcutLabel(mac), keys: mac ? 'Meta+K' : 'Control+K', open: () => setSearching(true) };
   const palette = searching ? (
-    <Palette targets={paletteTargets(items, SECTIONS, me.modules ?? [], can)} canClients={can('clients_read')} onClose={() => setSearching(false)} />
+    <Palette targets={paletteTargets(items.filter((item) => !item.blank), SECTIONS, me.modules ?? [], can)} canClients={can('clients_read')} onClose={() => setSearching(false)} />
   ) : null;
   if (phone) {
     return (

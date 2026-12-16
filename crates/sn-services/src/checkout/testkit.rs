@@ -297,6 +297,7 @@ pub(crate) async fn set_trial_variants(kit: &Kit, variants: Vec<TrialVariant>) {
                 &TrialSettings {
                     enabled: true,
                     variants,
+                    ..TrialSettings::default()
                 },
                 None,
             )

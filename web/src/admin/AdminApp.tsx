@@ -90,7 +90,7 @@ function Start() {
   if (can('clients_read')) {
     return <Home />;
   }
-  const first = navItems(me, can).find((item) => item.key !== 'home');
+  const first = navItems(me, can).find((item) => item.key !== 'home' && !item.blank);
   if (first) {
     return <Navigate to={first.to} replace />;
   }

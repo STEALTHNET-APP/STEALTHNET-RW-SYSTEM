@@ -186,6 +186,7 @@ function canonical(blocks: Block[]): Block[] {
           layout: isRow(block.layout) ? block.layout : undefined,
           order: isRow(block.layout) && block.order?.length ? block.order : undefined,
           hidden: isRow(block.layout) && block.hidden?.length ? block.hidden : undefined,
+          flags: block.flags || undefined,
         });
       case 'servers':
         return compact({
@@ -197,6 +198,7 @@ function canonical(blocks: Block[]): Block[] {
           apps_title: block.apps_title,
           apps: appsOut(block.apps),
           apps_note: block.apps_note,
+          flags: block.flags || undefined,
         });
       case 'cta':
         return compact({ kind: 'cta' as const, on: isOn(block), title: block.title, text: block.text, buttons: linksOut(block.buttons, CTA_BUTTONS) });
@@ -693,7 +695,19 @@ function TariffsOrder({ block, change, offers }: { block: BlockOf<'plans'>; chan
   );
 }
 
-function PlansFields({ block, change, limits, kit, terms, offers }: BodyProps<'plans'>) {
+function FlagsField({ on, places, text, onChange }: { on: boolean; places: boolean; text: string; onChange: (flags: boolean | undefined) => void }) {
+  return (
+    <div className="lde-field">
+      <label className="lde-toggle">
+        <Switch on={on} onToggle={() => onChange(on ? undefined : true)} label="Флаги стран" />
+        <span>Флаги стран</span>
+      </label>
+      <span className="cap">{on && !places ? 'Локации скрыты в настройках «Кабинет и мини-приложение», поэтому флагов на сайте нет' : text}</span>
+    </div>
+  );
+}
+
+function PlansFields({ block, change, limits, kit, terms, offers, places }: BodyProps<'plans'>) {
   const id = useId();
   const layout: PlansLayout = isRow(block.layout) ? 'row' : 'tabs';
   const layouts: Array<[PlansLayout, string]> = [
@@ -743,6 +757,7 @@ function PlansFields({ block, change, limits, kit, terms, offers }: BodyProps<'p
           <span className="cap">Новый тариф из каталога встаёт в конец списка и сразу виден на сайте</span>
         </div>
       ) : null}
+      <FlagsField on={block.flags === true} places={places} text="Перед странами в строке про устройства, трафик и серверы" onChange={(flags) => change({ ...block, flags })} />
       <div className="lde-field">
         <label htmlFor={id} className="lde-label">
           Выделенный срок
@@ -807,6 +822,7 @@ function ServersFields({ block, change, limits, kit, places }: BodyProps<'server
         hint="Страны берутся из сквадов тарифов. Пустое поле — без этой строки"
         onChange={(servers_note) => change({ ...block, servers_note })}
       />
+      <FlagsField on={block.flags === true} places={places} text="Перед названиями стран в списке серверов" onChange={(flags) => change({ ...block, flags })} />
       <WordsField
         label="Заголовок про приложения"
         value={block.apps_title}

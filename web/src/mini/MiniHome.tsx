@@ -1,6 +1,5 @@
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
-import { api, ApiError } from '../lib/api';
 import { BrandMark } from '../lib/brand';
 import { dateLong, money, plural } from '../lib/format';
 import { t } from '../lib/i18n';
@@ -34,6 +33,7 @@ import { EMPTY_TEXTS } from './labels';
 import { MiniSubSwitch, ThemeCirc, useMini } from './MiniApp';
 import { actionLabel, Row, rowLabel, supportTarget, useExtras, useLinkTarget, useRows, useTargets, type Extras, type Target } from './sections';
 import { openExternal } from './telegram';
+import { MiniAutorenew } from './MiniAutorenew';
 import { MiniChannelBonus } from './MiniChannelBonus';
 import { MiniEmailReminder } from './MiniEmailReminder';
 import { useClientPhoto } from './useClientPhoto';
@@ -350,7 +350,7 @@ function Subscription({ block, extras, note }: { block: SubscriptionBlock; extra
         </section>
       ) : null}
 
-      {view && !blocked ? <RenewalRow /> : null}
+      {view && (!blocked || block.autorenew) ? <MiniAutorenew key={view.subscription.id} view={view} full={block.autorenew === true} /> : null}
 
       {preparing || (paid && expired) ? (
         <button type="button" className="mn-main press" data-part="subscription" onClick={() => void refresh()} disabled={refreshing}>
@@ -367,82 +367,6 @@ function Subscription({ block, extras, note }: { block: SubscriptionBlock; extra
         </Link>
       ) : null}
     </>
-  );
-}
-
-function RenewalRow() {
-  const { view, setView } = useMini();
-  const [ask, setAsk] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const renewal = view?.renewal && (view.renewal.status === 'active' || view.renewal.status === 'cancelling') ? view.renewal : null;
-  if (!view || !renewal) {
-    return null;
-  }
-  const expire = view.subscription.mirror.expire_at;
-  const text =
-    renewal.status === 'cancelling'
-      ? t('Отключаем автопродление в {provider}', { provider: renewal.title })
-      : renewal.past_due_at && renewal.amount
-        ? t('{provider} не смогла списать {amount}. Если не спишет до конца срока, автопродление отключится', { provider: renewal.title, amount: money(renewal.amount) })
-      : renewal.amount && renewal.next_charge_at
-        ? t('{provider} спишет {amount} около {date}', { provider: renewal.title, amount: money(renewal.amount), date: dateLong(renewal.next_charge_at, false) })
-        : t('Продлевает {provider}', { provider: renewal.title });
-  const turnOff = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await api(`/api/client/subscriptions/${view.subscription.id}/autorenew`, {
-        method: 'PUT',
-        body: { enabled: false, period_id: view.subscription.autorenew.period_id },
-      });
-      const fresh = await api<typeof view>(`/api/client/subscriptions/${view.subscription.id}`).catch(() => null);
-      if (fresh) {
-        setView(fresh);
-      }
-      setAsk(false);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : t('Автопродление не отключилось'));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <section aria-label={t('Автопродление')} className="mn-traffic" data-part="subscription">
-      <span className="mn-traffic-top">
-        <span className="mn-traffic-name">{t('Автопродление')}</span>
-      </span>
-      <span className="mn-traffic-sub">{text}</span>
-      {ask ? (
-        <>
-          <span className="mn-traffic-sub">
-            {expire
-              ? t('{provider} больше не будет списывать деньги. Подписка доработает до {date}, продлить её можно будет вручную.', {
-                  provider: renewal.title,
-                  date: dateLong(expire, false),
-                })
-              : t('{provider} больше не будет списывать деньги. Продлить подписку можно будет вручную.', { provider: renewal.title })}
-          </span>
-          <div className="mn-pair">
-            <button type="button" className="mn-pairbtn press" onClick={() => void turnOff()} disabled={busy}>
-              {busy ? t('Отключаем…') : t('Отключить автопродление')}
-            </button>
-            <button type="button" className="mn-pairbtn press" onClick={() => setAsk(false)} disabled={busy}>
-              {t('Оставить')}
-            </button>
-          </div>
-        </>
-      ) : renewal.status === 'active' ? (
-        <button type="button" className="mn-link press" onClick={() => setAsk(true)}>
-          {t('Отключить автопродление')}
-        </button>
-      ) : null}
-      {error ? (
-        <span className="mn-tone bad" role="alert">
-          {error}
-        </span>
-      ) : null}
-    </section>
   );
 }
 

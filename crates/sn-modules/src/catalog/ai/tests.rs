@@ -1302,6 +1302,7 @@ async fn в_подсказке_перечислены_включённые_ва�
             variant(2, "Европа", true, 1, 2),
             variant(3, "Черновик", false, 9, 1),
         ],
+        ..TrialSettings::default()
     };
     let mut conn = db.store.conn().await.unwrap();
     let several = prompt::facts(

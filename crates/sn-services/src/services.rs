@@ -558,6 +558,12 @@ impl Services {
         self.write(|r| r.ip_book_source = Arc::new(source));
     }
 
+    pub fn site_open(&self) -> bool {
+        self.modules()
+            .is_enabled(sn_domain::module::ModuleId::Landing)
+            || self.own_site().showing()
+    }
+
     pub async fn client_countries(
         &self,
         squads: &[Uuid],

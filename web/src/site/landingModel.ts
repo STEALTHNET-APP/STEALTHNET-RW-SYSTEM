@@ -56,6 +56,7 @@ export type PlansBlock<T = Words> = {
   layout?: PlansLayout | null;
   order?: number[] | null;
   hidden?: number[] | null;
+  flags?: boolean;
 };
 export type ServersBlock<T = Words> = {
   kind: 'servers';
@@ -66,6 +67,7 @@ export type ServersBlock<T = Words> = {
   apps_title?: T;
   apps?: string[] | null;
   apps_note?: T;
+  flags?: boolean;
 };
 export type FaqBlock<T = Words> = { kind: 'faq'; on?: boolean; title?: T; menu?: T; items?: LandingItem<T>[] | null };
 export type CtaBlock<T = Words> = { kind: 'cta'; on?: boolean; title?: T; text?: T; buttons?: LandingLink<T>[] | null };
@@ -611,12 +613,12 @@ export function shownItems(kind: ItemKind, items: LandingItem<Text>[] | null | u
   return out;
 }
 
-export type ServerLine = { name: string; text: string };
+export type ServerLine = { name: string; text: string; countries: string[] };
 
 export function serverLines(offers: Offer[]): ServerLine[] {
   return offers
     .filter((o, i, all) => all.findIndex((x) => x.tariff.id === o.tariff.id) === i)
-    .map((o) => ({ name: o.tariff.name, text: o.countries.length ? joinAnd(o.countries.map(countryName)) : '' }))
+    .map((o) => ({ name: o.tariff.name, text: o.countries.length ? joinAnd(o.countries.map(countryName)) : '', countries: o.countries }))
     .filter((l) => l.text);
 }
 

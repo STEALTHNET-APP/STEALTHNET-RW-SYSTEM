@@ -7,6 +7,7 @@ import { days } from '../lib/format';
 import { answerOf, captchaOf, startWork, type CheckAnswer } from '../lib/humanCheck';
 import { t } from '../lib/i18n';
 import { loadTrial, NO_TRIAL, requestTrial, trialFacts, trialPlaces, trialTitle, type TrialCheck, type TrialOffer } from '../cabinet/trial';
+import { afterTrial } from './afterTrial';
 import { BackHead, useMini } from './MiniApp';
 
 function failText(err: unknown, fallback: string): string {
@@ -14,7 +15,7 @@ function failText(err: unknown, fallback: string): string {
 }
 
 export function MiniTrial() {
-  const { subs, reload, theme } = useMini();
+  const { site, subs, reload, theme } = useMini();
   const navigate = useNavigate();
   const [offer, setOffer] = useState<TrialOffer | null>(null);
   const [pick, setPick] = useState<number | null>(null);
@@ -26,6 +27,7 @@ export function MiniTrial() {
   const captcha = captchaOf(check);
   const [busy, setBusy] = useState(false);
   const [started, setStarted] = useState(false);
+  const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const alive = useRef(true);
 
@@ -55,11 +57,13 @@ export function MiniTrial() {
 
   const preparing = started || offer?.preparing === true;
 
+  const next = afterTrial(site.trial?.after, subs, waiting);
+
   useEffect(() => {
-    if (preparing && subs.length > 0) {
-      navigate('/app', { replace: true });
+    if (preparing && next) {
+      navigate(next, { replace: true });
     }
-  }, [preparing, subs.length, navigate]);
+  }, [preparing, next, navigate]);
 
   const start = async (variant: number, answer?: CheckAnswer) => {
     setBusy(true);
@@ -76,9 +80,13 @@ export function MiniTrial() {
       }
       setCheck(null);
       setStarted(true);
+      setWaiting(true);
       for (let i = 0; i < 10 && alive.current; i += 1) {
         await new Promise((r) => window.setTimeout(r, 1500));
         await reload();
+      }
+      if (alive.current) {
+        setWaiting(false);
       }
     } catch (err) {
       setError(failText(err, t('Пробный период не включился')));

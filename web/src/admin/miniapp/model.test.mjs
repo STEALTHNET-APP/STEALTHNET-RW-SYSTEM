@@ -134,6 +134,21 @@ test('правка текста и возврат к стандартному', 
   assert.deepEqual(model.resetProfile({ kind: 'help', gifts: true }), { kind: 'help' });
 });
 
+test('переключатель автопродления сохраняется только включённым', () => {
+  const standard = standardConfig();
+  const block = (autorenew) => ({ ...standard, home: standard.home.map((item) => (item.kind === 'subscription' ? { ...item, autorenew } : item)) });
+  const saved = (config) => model.canonical(config).home.find((item) => item.kind === 'subscription');
+  assert.ok(model.sameConfig(standard, block(false)));
+  assert.ok(model.sameConfig(standard, block(undefined)));
+  assert.ok(!('autorenew' in saved(block(false))));
+  assert.equal(saved(block(true)).autorenew, true);
+  assert.ok(model.homeChanged({ kind: 'subscription', autorenew: true }));
+  assert.deepEqual(model.resetHome({ kind: 'subscription', autorenew: true }), { kind: 'subscription' });
+  const said = (item) => model.homeSummary(item, (key) => key);
+  assert.equal(said({ kind: 'subscription' }), 'Круг с днями, трафик и главная кнопка');
+  assert.equal(said({ kind: 'subscription', look: 'compact', autorenew: true }), 'Компактно, трафик, автопродление и главная кнопка');
+});
+
 test('скрытие блока само по себе не «свой вид блока»', () => {
   assert.ok(!model.homeChanged({ ...standardHome('sections'), on: false }));
   assert.ok(!model.profileChanged({ kind: 'balance', on: false }));

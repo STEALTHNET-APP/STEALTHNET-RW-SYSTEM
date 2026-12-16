@@ -161,6 +161,17 @@ async fn site(State(state): State<AppState>, headers: HeaderMap) -> Response {
         .then(|| sn_modules::catalog::antibot::spare_captcha(&ctx))
         .flatten()
         .map(widget);
+    let mut trial = serde_json::json!({
+        "enabled": settings.trial.is_offered(),
+        "days": settings
+            .trial
+            .shortest_days()
+            .or(settings.trial.first().map(|v| v.days))
+            .unwrap_or(0),
+    });
+    if !settings.trial.after.is_home() {
+        trial["after"] = serde_json::json!(settings.trial.after);
+    }
     tagged(
         &headers,
         &serde_json::json!({
@@ -184,14 +195,7 @@ async fn site(State(state): State<AppState>, headers: HeaderMap) -> Response {
             "appearance": settings.appearance,
             "connect": settings.connect,
             "autorenew_days_before": settings.autorenew.charge_days_before,
-            "trial": {
-                "enabled": settings.trial.is_offered(),
-                "days": settings
-                    .trial
-                    .shortest_days()
-                    .or(settings.trial.first().map(|v| v.days))
-                    .unwrap_or(0),
-            },
+            "trial": trial,
             "documents": sn_services::documents::public_list(&state.services.bot_content().documents),
             "email_auth": email_auth,
             "email_reset": email_reset,
@@ -208,6 +212,7 @@ async fn site(State(state): State<AppState>, headers: HeaderMap) -> Response {
                 "devices": access.self_devices,
                 "reissue": access.self_reissue,
                 "locations": access.locations,
+                "site_link": access.site_link && state.services.site_open(),
             },
             "languages": {
                 "list": settings.languages.enabled(),

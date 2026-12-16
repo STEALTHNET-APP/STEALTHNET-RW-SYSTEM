@@ -587,3 +587,61 @@ async fn выключенные_ноды_и_хосты_не_показывают
     std::fs::remove_dir_all(dir).unwrap();
     h.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn ссылка_на_сайт_видна_только_когда_включена_и_есть_куда_вести() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let path = "/api/admin/settings/client_access";
+    let landing = |enabled: bool| sn_store::ModuleStateRow {
+        module: "landing".into(),
+        enabled,
+        config: json!({}),
+        updated_at: chrono::Utc::now(),
+    };
+    let shown = async |h: &Http| {
+        let (_, _, site) = h.send(Method::GET, "/api/public/site", None, None).await;
+        site["client_access"]["site_link"].clone()
+    };
+    h.services().modules().apply_rows(&[landing(true)]);
+    assert_eq!(shown(&h).await, false);
+    let (_, me) = h.get("/api/admin/me", &owner).await;
+    assert_eq!(me["site_open"], true, "{me}");
+    let (_, mut access) = h.get(path, &owner).await;
+    assert_eq!(access["site_link"], false);
+    access["site_link"] = json!(true);
+    let (status, saved) = h.write(Method::PUT, path, &owner, access).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["site_link"], true);
+    h.services().modules().apply_rows(&[landing(true)]);
+    assert_eq!(shown(&h).await, true);
+    h.services().modules().apply_rows(&[landing(false)]);
+    assert_eq!(shown(&h).await, false);
+    let (_, me) = h.get("/api/admin/me", &owner).await;
+    assert_eq!(me["site_open"], false, "{me}");
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn экран_после_пробного_периода_меняется_только_по_выбору() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let path = "/api/admin/settings/trial";
+    let (_, trial) = h.get(path, &owner).await;
+    assert!(trial.get("after").is_none(), "{trial}");
+    let (_, _, site) = h.send(Method::GET, "/api/public/site", None, None).await;
+    assert!(site["trial"].get("after").is_none(), "{site}");
+    let mut next = trial.clone();
+    next["after"] = json!("connect");
+    let (status, saved) = h.write(Method::PUT, path, &owner, next).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["after"], "connect");
+    let (_, _, site) = h.send(Method::GET, "/api/public/site", None, None).await;
+    assert_eq!(site["trial"]["after"], "connect");
+    let mut back = saved.clone();
+    back["after"] = json!("home");
+    let (status, saved) = h.write(Method::PUT, path, &owner, back).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved, trial);
+    h.db.cleanup().await;
+}

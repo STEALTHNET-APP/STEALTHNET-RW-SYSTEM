@@ -1282,6 +1282,7 @@ pub(crate) fn checked_trial(
     }
     Ok(TrialSettings {
         enabled: trial.enabled,
+        after: trial.after,
         variants,
     })
 }
@@ -4175,7 +4176,11 @@ mod tests {
     }
 
     fn trial(enabled: bool, variants: Vec<TrialVariant>) -> TrialSettings {
-        TrialSettings { enabled, variants }
+        TrialSettings {
+            enabled,
+            variants,
+            ..TrialSettings::default()
+        }
     }
 
     fn reason(result: ServiceResult<TrialSettings>) -> String {

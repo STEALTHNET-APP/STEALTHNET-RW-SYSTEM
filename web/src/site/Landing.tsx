@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { BrandMark } from '../lib/brand';
@@ -19,6 +19,7 @@ import './landing.css';
 import './amber.css';
 import { FooterLine } from './FooterLine';
 import { SiteHeader } from './SiteHeader';
+import { Places } from './Places';
 import { RowPlans } from './RowPlans';
 import { botLink, storedReferral } from '../lib/referral';
 import { reportVisit, storedUtm } from '../lib/utm';
@@ -523,7 +524,7 @@ function LandingPage({ mode }: { mode: Mode }) {
                   {afterNote(description)}
                 </>
               ) : null}
-              {!flat && offers.length > 1 ? inTariff(head) : everywhere(head)}
+              <Places text={!flat && offers.length > 1 ? inTariff(head) : everywhere(head)} countries={head.countries} flags={block.flags} />
             </p>
             {salePromo ? <p className="ld-sale">{promoTitle(salePromo)}</p> : null}
             {phone ? (
@@ -620,14 +621,21 @@ function LandingPage({ mode }: { mode: Mode }) {
                       {serversLines.map((l) => (
                         <span key={l.name}>
                           <strong>{l.name}</strong>
-                          <span className="ld-ink2">{l.text}</span>
+                          <span className="ld-ink2">
+                            <Places text={l.text} countries={l.countries} flags={block.flags} />
+                          </span>
                         </span>
                       ))}
                       {sNote ? <span className="ld-muted small">{sNote}</span> : null}
                     </div>
                   ) : (
                     <p>
-                      {serversLines.map((l) => `${l.name}: ${l.text}.`).join(' ')}
+                      {serversLines.map((l, i) => (
+                        <Fragment key={l.name}>
+                          {`${i ? ' ' : ''}${l.name}: `}
+                          <Places text={`${l.text}.`} countries={l.countries} flags={block.flags} />
+                        </Fragment>
+                      ))}
                       {sNote ? ` ${sNote}` : ''}
                     </p>
                   )}

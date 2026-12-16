@@ -2394,6 +2394,11 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
         "access_codes",
         "Вход по коду доступа",
     ),
+    (
+        "settings.client_access",
+        "site_link",
+        "Ссылка «На сайт» в кабинете",
+    ),
     ("settings.miniapp", "screens", "Экраны"),
     ("settings.miniapp", "blocks", "Изменены блоки"),
     ("settings.miniapp", "order", "Изменён порядок блоков"),
