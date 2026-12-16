@@ -200,6 +200,12 @@ pub struct EntryView {
     pub default: &'static str,
     pub vars: Vec<Var>,
     pub optional: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub extra: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sample: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sample_en: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub twin: Option<&'static str>,
     pub text: Option<String>,
@@ -419,13 +425,22 @@ impl<'a> BotContentOps<'a> {
                     label: entry.label,
                     default: entry.default,
                     vars: entry.all_vars().copied().collect(),
-                    optional: entry.optional,
+                    optional: entry.can_hide(),
+                    extra: entry.extra,
+                    sample: catalog::sample(entry.key, Locale::Ru),
+                    sample_en: catalog::sample(entry.key, Locale::En),
                     twin: catalog::twin(entry.key),
                     text: match entry.kind {
                         EntryKind::Text => config.texts.get(entry.key).cloned(),
                         EntryKind::Button => None,
                     },
                     button: match entry.kind {
+                        EntryKind::Button if entry.extra && config.hides(entry.key) => {
+                            Some(ButtonOverride {
+                                hidden: true,
+                                ..config.buttons.get(entry.key).cloned().unwrap_or_default()
+                            })
+                        }
                         EntryKind::Button => config.buttons.get(entry.key).cloned(),
                         EntryKind::Text => None,
                     },
@@ -481,7 +496,7 @@ impl<'a> BotContentOps<'a> {
                     if catalog::entry(key).is_none_or(|e| e.kind != EntryKind::Button) {
                         return Err(invalid("bot_content.invalid", format!("Кнопки {key} нет")));
                     }
-                    next.buttons.remove(key);
+                    next.reset_button(key);
                 }
                 Some(raw) => {
                     let clean = catalog::clean_button(key, raw).map_err(|p| {
@@ -490,11 +505,7 @@ impl<'a> BotContentOps<'a> {
                             format!("{}: {}", label_of(key), p.message),
                         )
                     })?;
-                    if clean.is_empty() {
-                        next.buttons.remove(key);
-                    } else {
-                        next.buttons.insert(key.clone(), clean);
-                    }
+                    next.set_button(key, clean);
                 }
             }
         }
@@ -523,7 +534,9 @@ impl<'a> BotContentOps<'a> {
         let changed_buttons: Vec<&String> = update
             .buttons
             .keys()
-            .filter(|k| next.buttons.get(*k) != current.buttons.get(*k))
+            .filter(|k| {
+                next.buttons.get(*k) != current.buttons.get(*k) || next.hides(k) != current.hides(k)
+            })
             .collect();
         let (en_texts, en_buttons): (Vec<&String>, Vec<&String>) = match &update.en {
             Some(en) => (

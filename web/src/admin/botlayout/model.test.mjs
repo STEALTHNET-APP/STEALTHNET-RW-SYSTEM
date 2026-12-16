@@ -35,6 +35,11 @@ import {
   splitParts,
   togglePick,
   withConnect,
+  fillLines,
+  ownReferral,
+  REFERRAL_SAMPLES,
+  SCREEN_KEYS,
+  withReferral,
 } from './model.ts';
 
 const slot = (key, shown, extra = {}) => ({
@@ -456,4 +461,99 @@ test('номер и ник клиента видны в просмотре ме�
   assert.equal(messageFor(view, 'menu', 'active', 'en'), '@ann_w');
   assert.equal(messageFor(view, 'subscription', 'active', 'ru'), '@morozov_a · 14 февраля 2027');
   assert.equal(messageFor(view, 'connect', 'active', 'ru'), '5093118422 · @morozov_a');
+});
+
+test('строка без данных пропадает вместе с лишним промежутком, как в боте', () => {
+  const template = '<b>Первый: {one}</b>\nДоход: {one_sum}\n\n<b>Второй: {two}</b>\nЕщё {two}\nДоход: {two_sum}\n\nИтого: {total}';
+  const shown = (two, total) => fillLines(template, { one: '20', one_sum: '5 <₽>', two, two_sum: two, total });
+  assert.equal(shown('10', '7'), '<b>Первый: 20</b>\nДоход: 5 &lt;₽&gt;\n\n<b>Второй: 10</b>\nЕщё 10\nДоход: 10\n\nИтого: 7');
+  assert.equal(shown(null, '7'), '<b>Первый: 20</b>\nДоход: 5 &lt;₽&gt;\n\nИтого: 7');
+  assert.equal(shown(null, null), '<b>Первый: 20</b>\nДоход: 5 &lt;₽&gt;');
+  assert.equal(fillLines('{two}\n\nКонец', { two: null }), 'Конец');
+  assert.equal(fillLines('{two}\n{two}', { two: null }), '');
+  assert.equal(fillLines('а\n\n\nб {one}', { one: '1' }), 'а\n\n\nб 1');
+  assert.equal(fillLines('а {чужое} {', {}), 'а {чужое} {');
+});
+
+test('тег на несколько строк остаётся закрытым, когда строка пропадает', () => {
+  const none = { x: null };
+  assert.equal(fillLines('<blockquote>Всего 5\nВторой {x}</blockquote>\nКонец', none), '<blockquote>Всего 5</blockquote>\nКонец');
+  assert.equal(fillLines('Начало\n<b>Второй {x}\nТретий</b>', none), 'Начало\n<b>Третий</b>');
+  assert.equal(fillLines('<b>Заголовок\n\n{x}</b>\n\nКонец', none), '<b>Заголовок</b>\n\nКонец');
+  assert.equal(fillLines('Начало\n<i>{x}\n{x}</i>\nКонец', none), 'Начало\nКонец');
+  assert.equal(fillLines('<a href="https://example.com">Сайт {x}\nдальше</a> <u>{x}</u>\nтут', none), 'тут');
+  assert.equal(fillLines('<b><i>{x}\nтекст</i> и ещё\n{x}</b>', none), '<b><i>текст</i> и ещё</b>');
+});
+
+const referralView = (extra = {}, texts = {}, withdrawOff = null) => ({
+  brand: 'VPN',
+  texts: {
+    'ref.screen': '',
+    'ref.title': '<b>Пригласить друга</b>',
+    'ref.percent': '{percent}% — друзья',
+    'ref.level2': '{percent}% — их друзья',
+    'ref.level3': '{percent}% — друзья их друзей',
+    'ref.link': '<code>{link}</code>',
+    'ref.invited': '\nПриглашено: {count}',
+    'ref.earned': 'Заработано: {amount}',
+    'ref.balance': 'На балансе: {amount}',
+    'ref.gift': 'Подарок: {gift}',
+    'ref.gift_promo': 'Без промокодов',
+    'ref.gifts': 'Подарков: {count}',
+    ...texts,
+  },
+  texts_en: { 'ref.screen': '', 'ref.title': 'Invite', 'ref.percent': '{percent}%' },
+  screens: [{ key: 'referral', slots: [slot('ref.btn.withdraw', withdrawOff ? [] : ['active'], { off: withdrawOff })] }],
+  referral: { withdraw_always: false, off: null, gift: null, skip_promo: false, levels: [20, 10, 0], minimum: '500 ₽', minimum_en: '₽500', site: true, ...extra },
+});
+
+test('реферальный экран без своего текста собирается из стандартных строк', () => {
+  const standard = messageFor(referralView(), 'referral', 'active', 'ru');
+  assert.equal(
+    standard,
+    '<b>Пригласить друга</b>\n20% — друзья\n10% — их друзья\n<code>https://t.me/your_bot?start=ref_ABC</code>\n\nПриглашено: 12\nЗаработано: 1\u00a0600\u00a0₽\nНа балансе: 100\u00a0₽',
+  );
+  const gift = referralView({ gift: '14 дней', skip_promo: true }, { 'ref.screen': 'Свой {percent1}' });
+  assert.equal(ownReferral(gift, 'ru'), false);
+  assert.equal(
+    messageFor(gift, 'referral', 'active', 'ru'),
+    '<b>Пригласить друга</b>\nПодарок: 14 дней\nБез промокодов\n<code>https://t.me/your_bot?start=ref_ABC</code>\n\nПриглашено: 12\nПодарков: 5',
+  );
+});
+
+test('свой реферальный экран показывает настоящие проценты и пропускает строки без данных', () => {
+  const own = 'Вы: {percent1}%, {income1}\nВторой: {percent2}%, {invited2}\nТретий: {percent3}%\nВыведено: {withdrawn}\n\n{site_link}\nОт {min_withdrawal}\n{user}';
+  const view = referralView({}, { 'ref.screen': own });
+  assert.equal(ownReferral(view, 'ru'), true);
+  assert.equal(ownReferral(view, 'en'), false);
+  assert.equal(
+    messageFor(view, 'referral', 'active', 'ru'),
+    'Вы: 20%, 1\u00a0200\u00a0₽\nВторой: 10%, 7\nВыведено: 1\u00a0000\u00a0₽\n\nhttps://example.com/?ref=ABC\nОт 500 ₽\n@morozov_a',
+  );
+  assert.ok(messageFor(view, 'referral', 'active', 'en').startsWith('Invite\n20%'));
+  const bare = referralView({ site: false, minimum: null }, { 'ref.screen': own });
+  assert.equal(messageFor(bare, 'referral', 'active', 'ru'), 'Вы: 20%, 1\u00a0200\u00a0₽\nВторой: 10%, 7\nВыведено: 1\u00a0000\u00a0₽\n\n@morozov_a');
+  const closed = referralView({}, { 'ref.screen': own }, 'Вывод выключен');
+  assert.equal(messageFor(closed, 'referral', 'active', 'ru'), 'Вы: 20%, 1\u00a0200\u00a0₽\nВторой: 10%, 7\n\nhttps://example.com/?ref=ABC\n@morozov_a');
+});
+
+test('суммы в примере сходятся между собой', () => {
+  for (const lang of ['ru', 'en']) {
+    const money = (name) => Number(REFERRAL_SAMPLES[lang][name].replace(/[^0-9.]/g, ''));
+    assert.equal(money('income1') + money('income2') + money('income3'), money('earned'));
+    assert.equal(money('earned') - money('withdrawn') - money('transferred'), money('balance'));
+  }
+});
+
+test('включённый вывод при пустом балансе меняет подсказку только у кнопки вывода', () => {
+  const screen = { key: 'referral', slots: [slot('ref.btn.withdraw', ['active'], { when: 'Если есть деньги' }), slot('ref.btn.share', ['active'], { when: 'Всегда' })] };
+  assert.equal(withReferral(screen, false), screen);
+  assert.deepEqual(
+    withReferral(screen, true).slots.map((item) => item.when),
+    ['Если вывод включён, и при пустом балансе тоже', 'Всегда'],
+  );
+  const menu = { key: 'menu', slots: [slot('menu.btn.buy', ['new'])] };
+  assert.equal(withReferral(menu, true), menu);
+  assert.deepEqual(SCREEN_KEYS, ['menu', 'subscription', 'connect', 'referral']);
+  assert.equal(opensText(slot('ref.btn.buy', ['active']), false), 'Покупку или продление подписки');
 });

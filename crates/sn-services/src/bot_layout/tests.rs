@@ -45,6 +45,7 @@ fn update(screen: &str, layout: Option<Rows>) -> LayoutUpdate {
         show: BTreeMap::new(),
         connect: None,
         buy_ask: None,
+        withdraw_always: None,
     }
 }
 
@@ -269,6 +270,7 @@ async fn кнопку_можно_скрыть_и_вернуть_из_раскл�
         show: BTreeMap::new(),
         connect: None,
         buy_ask: None,
+        withdraw_always: None,
     };
     let view = ops.update(&hide, admin).await.unwrap();
     let support = screen(&view, Screen::Menu)
@@ -293,6 +295,7 @@ async fn кнопку_можно_скрыть_и_вернуть_из_раскл�
         show: BTreeMap::new(),
         connect: None,
         buy_ask: None,
+        withdraw_always: None,
     };
     ops.update(&show, admin).await.unwrap();
     assert!(
@@ -311,6 +314,7 @@ async fn кнопку_можно_скрыть_и_вернуть_из_раскл�
         show: BTreeMap::new(),
         connect: None,
         buy_ask: None,
+        withdraw_always: None,
     };
     assert_eq!(
         ops.update(&fixed, admin).await.unwrap_err().code(),
@@ -1258,5 +1262,269 @@ async fn вопрос_продлить_или_новая_включается_о
     assert!(!view.buy.ask);
     let after = serde_json::to_value(services.bot_content().content.config()).unwrap();
     assert!(after.get("buy_ask").is_none());
+    db.cleanup().await;
+}
+
+async fn referral_terms(services: &Services, draft: serde_json::Value) {
+    use sn_modules::catalog::referral::terms;
+    let draft: terms::TermsDraft = serde_json::from_value(draft).unwrap();
+    let mut tx = services.store().begin().await.unwrap();
+    terms::save(&mut tx, &draft, None).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn referral_config(services: &Services, config: serde_json::Value) {
+    let mut conn = services.store().conn().await.unwrap();
+    conn.modules()
+        .set_config(ModuleId::Referral.as_str(), &config, None)
+        .await
+        .unwrap();
+    drop(conn);
+    services.reload().await.unwrap();
+}
+
+#[tokio::test]
+async fn реферальный_экран_в_раскладке_и_кнопка_которую_включают_отдельно() {
+    let Some((db, services, admin)) = setup().await else {
+        return;
+    };
+    let ops = services.bot_layout();
+    let view = ops.view().await.unwrap();
+    let standard = screen(&view, Screen::Referral);
+    assert_eq!(standard.rows, Screen::Referral.standard(1));
+    assert!(!standard.custom);
+    let buy = slot(&view, Screen::Referral, "ref.btn.buy");
+    assert!(buy.hidden && buy.hideable);
+    assert_eq!(buy.text, "Купить или продлить");
+    assert!(!buy.visible(ClientState::Active));
+    let share = slot(&view, Screen::Referral, "ref.btn.share");
+    assert!(share.hideable && !share.hidden);
+    assert_eq!(share.kind, Kind::Link);
+    let cancel = slot(&view, Screen::Referral, "ref.btn.cancel_withdrawal");
+    assert_eq!(cancel.text, "Отменить заявку №12");
+    assert!(!cancel.hideable);
+    assert_eq!(view.referral.levels, [30, 10, 10]);
+    assert_eq!(view.referral.off, None);
+    assert!(!view.referral.withdraw_always);
+
+    let help = own(
+        "link.help",
+        Screen::Referral,
+        "Инструкции",
+        "https://example.com/help",
+    );
+    let change = LayoutUpdate {
+        layouts: BTreeMap::from([(
+            "referral".to_string(),
+            Some(rows(&[
+                &["ref.btn.share", "link.help"],
+                &["ref.btn.buy"],
+                &["ref.btn.withdraw"],
+            ])),
+        )]),
+        hidden: BTreeMap::from([("ref.btn.buy".to_string(), false)]),
+        links: Some(vec![help.clone()]),
+        withdraw_always: Some(true),
+        ..LayoutUpdate::default()
+    };
+    let view = ops.update(&change, admin).await.unwrap();
+    let saved = screen(&view, Screen::Referral);
+    assert_eq!(
+        saved.rows,
+        rows(&[
+            &["ref.btn.share", "link.help"],
+            &["ref.btn.buy"],
+            &["ref.btn.withdraw"],
+            &["ref.btn.cancel_withdrawal"],
+            &["ref.btn.transfer"],
+            &["common.btn.menu"],
+        ])
+    );
+    assert_eq!(saved.links, vec![help]);
+    assert!(slot(&view, Screen::Referral, "ref.btn.buy").visible(ClientState::Active));
+    assert!(view.referral.withdraw_always);
+    let (_, details) = last_audit(&services).await;
+    assert_eq!(details["shown"], json!(["ref.btn.buy"]));
+    assert_eq!(details["screens"], json!(["referral"]));
+    assert_eq!(details["links_added"], json!(["Инструкции"]));
+    assert_eq!(details["bot_withdraw_always"], json!(true));
+    let stored = serde_json::to_value(services.bot_content().content.config()).unwrap();
+    assert!(stored.get("links").is_none_or(|l| l == &json!([])));
+    assert_eq!(stored["screen_links"][0]["key"], "link.help");
+
+    let texts = crate::bot_content::ContentUpdate {
+        texts: BTreeMap::from([(
+            "ref.screen".to_string(),
+            Some("Доход: {income1}".to_string()),
+        )]),
+        ..Default::default()
+    };
+    services
+        .bot_content_ops()
+        .update_content(&texts, admin)
+        .await
+        .unwrap();
+    let view = ops.view().await.unwrap();
+    assert_eq!(view.texts["ref.screen"], "Доход: {income1}");
+    assert_eq!(screen(&view, Screen::Referral).links.len(), 1);
+    assert!(!slot(&view, Screen::Referral, "ref.btn.buy").hidden);
+
+    let back = LayoutUpdate {
+        layouts: BTreeMap::from([("referral".to_string(), None)]),
+        hidden: BTreeMap::from([("ref.btn.buy".to_string(), true)]),
+        links: Some(Vec::new()),
+        withdraw_always: Some(false),
+        ..LayoutUpdate::default()
+    };
+    let view = ops.update(&back, admin).await.unwrap();
+    assert_eq!(
+        screen(&view, Screen::Referral).rows,
+        Screen::Referral.standard(1)
+    );
+    let (_, details) = last_audit(&services).await;
+    assert_eq!(details["hidden"], json!(["ref.btn.buy"]));
+    assert_eq!(details["links_removed"], json!(["Инструкции"]));
+    let stored = serde_json::to_value(services.bot_content().content.config()).unwrap();
+    for field in ["added", "screen_links", "withdraw_always", "layouts"] {
+        assert!(stored.get(field).is_none(), "{field}: {stored}");
+    }
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn реферальный_экран_объясняет_почему_кнопок_не_видно() {
+    let Some((db, services, admin)) = setup().await else {
+        return;
+    };
+    let ops = services.bot_layout();
+    referral_terms(
+        &services,
+        json!({ "model": "gift", "gift": { "kind": "days", "days": 14 } }),
+    )
+    .await;
+    let view = ops.view().await.unwrap();
+    assert_eq!(
+        view.referral.gift.as_deref(),
+        Some("14\u{a0}дней к подписке")
+    );
+    assert!(view.referral.skip_promo);
+    assert!(view.referral.off.unwrap().contains("даётся подарок"));
+    referral_terms(&services, json!({ "model": "percent" })).await;
+
+    referral_config(&services, json!({ "withdraw_min": "3" })).await;
+    let label = crate::bot_content::ContentUpdate {
+        buttons: BTreeMap::from([(
+            "ref.btn.withdraw".to_string(),
+            Some(catalog::ButtonOverride {
+                text: Some("Заявка на вывод (от {min_withdrawal})".into()),
+                ..Default::default()
+            }),
+        )]),
+        ..Default::default()
+    };
+    services
+        .bot_content_ops()
+        .update_content(&label, admin)
+        .await
+        .unwrap();
+    let view = ops.view().await.unwrap();
+    assert_eq!(view.referral.minimum.as_deref(), Some("$3.00"));
+    assert_eq!(
+        slot(&view, Screen::Referral, "ref.btn.withdraw").text,
+        "Заявка на вывод (от $3.00)"
+    );
+
+    referral_config(&services, json!({ "withdrawals": "false" })).await;
+    let view = ops.view().await.unwrap();
+    let withdraw = slot(&view, Screen::Referral, "ref.btn.withdraw");
+    assert!(withdraw.shown.is_empty());
+    assert!(withdraw.off.as_deref().unwrap().contains("Вывод выключен"));
+    assert_eq!(
+        slot(&view, Screen::Referral, "ref.btn.share").shown,
+        vec![ClientState::Active]
+    );
+
+    services
+        .settings_ops()
+        .toggle_module(ModuleId::Referral, false, admin)
+        .await
+        .unwrap();
+    let view = ops.view().await.unwrap();
+    assert!(
+        view.referral
+            .off
+            .unwrap()
+            .contains("Модуль «Рефералы» выключен")
+    );
+    assert!(
+        slot(&view, Screen::Referral, "ref.btn.share")
+            .shown
+            .is_empty()
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn тексты_и_кнопки_показывают_образец_и_включают_дополнительную_кнопку() {
+    let Some((db, services, admin)) = setup().await else {
+        return;
+    };
+    let ops = services.bot_content_ops();
+    let button = |view: &crate::bot_content::ContentView| {
+        view.entries
+            .iter()
+            .find(|e| e.key == "ref.btn.buy")
+            .cloned()
+            .unwrap()
+    };
+    let view = ops.content().await.unwrap();
+    let own = view.entries.iter().find(|e| e.key == "ref.screen").unwrap();
+    assert!(own.sample.unwrap().contains("{income2}"));
+    assert!(own.sample_en.unwrap().contains("{income2}"));
+    assert!(
+        view.entries
+            .iter()
+            .all(|e| e.key == own.key || e.sample.is_none())
+    );
+    let buy = button(&view);
+    assert!(buy.extra && buy.optional);
+    assert!(buy.button.unwrap().hidden);
+
+    let change = |value: Option<serde_json::Value>| crate::bot_content::ContentUpdate {
+        buttons: BTreeMap::from([(
+            "ref.btn.buy".to_string(),
+            value.map(|v| serde_json::from_value(v).unwrap()),
+        )]),
+        ..Default::default()
+    };
+    let view = ops
+        .update_content(
+            &change(Some(json!({ "text": "Продлить доступ", "hidden": true }))),
+            admin,
+        )
+        .await
+        .unwrap();
+    let buy = button(&view).button.unwrap();
+    assert_eq!(
+        (buy.text.as_deref(), buy.hidden),
+        (Some("Продлить доступ"), true)
+    );
+    let view = ops
+        .update_content(&change(Some(json!({ "text": "Продлить доступ" }))), admin)
+        .await
+        .unwrap();
+    assert!(!button(&view).button.unwrap().hidden);
+    assert_eq!(
+        services.bot_content().content.label("ref.btn.buy", &[]),
+        "Продлить доступ"
+    );
+    let (_, details) = last_audit(&services).await;
+    assert_eq!(details["buttons"], json!(["ref.btn.buy"]));
+    let view = ops.update_content(&change(None), admin).await.unwrap();
+    assert!(button(&view).button.unwrap().hidden);
+    assert_eq!(
+        services.bot_content().content.config(),
+        &catalog::ContentConfig::default()
+    );
     db.cleanup().await;
 }

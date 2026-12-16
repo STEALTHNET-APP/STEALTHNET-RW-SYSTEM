@@ -23,7 +23,7 @@ use sn_domain::money::{Amount, Currency, Money, PayCurrency, parse_units};
 use sn_domain::payment::{PaymentStatus, ProviderId, providers};
 use sn_domain::settings::{SettingField, keys};
 use sn_domain::{format, lang};
-use sn_store::{Db, StoreError};
+use sn_store::{Db, ReferralLevel, StoreError};
 use std::sync::LazyLock;
 use std::time::Duration;
 use uuid::Uuid;
@@ -697,6 +697,72 @@ pub async fn overview(
         transfers,
         model: terms.model,
         gift,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReferralDetails {
+    pub buyers: i64,
+    pub withdrawn: Money,
+    pub levels: [ReferralLevel; LEVELS],
+}
+
+impl ReferralOverview {
+    pub fn smallest_withdrawal(&self) -> Option<Money> {
+        smallest(&self.payout_methods)
+    }
+}
+
+pub fn smallest(methods: &[PayoutOption]) -> Option<Money> {
+    let mut least: Option<Money> = None;
+    for method in methods {
+        let min = method.min.filter(|min| min.minor > 0)?;
+        if least.is_none_or(|known| min.minor < known.minor) {
+            least = Some(min);
+        }
+    }
+    least
+}
+
+pub async fn details(
+    ctx: &ModuleContext,
+    client_id: ClientId,
+) -> Result<ReferralDetails, ModuleError> {
+    let mut conn = ctx.store.conn().await?;
+    let currency = installation_currency(&mut conn).await?;
+    let totals = conn.referrals().totals(client_id, currency).await?;
+    let levels = conn.referrals().levels(client_id, currency).await?;
+    Ok(ReferralDetails {
+        buyers: totals.invited_paid,
+        withdrawn: totals.withdrawn,
+        levels,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReferralConditions {
+    pub currency: Currency,
+    pub levels: [u8; LEVELS],
+    pub withdrawals: bool,
+    pub minimum: Option<Money>,
+    pub gift: Option<GiftOverview>,
+}
+
+pub async fn conditions(ctx: &ModuleContext) -> Result<ReferralConditions, ModuleError> {
+    let mut conn = ctx.store.conn().await?;
+    let currency = installation_currency(&mut conn).await?;
+    let settings = settings(&mut conn, currency).await?;
+    let terms = terms::current(&mut conn).await?;
+    let methods = settings.payout_options();
+    Ok(ReferralConditions {
+        currency,
+        levels: settings.levels,
+        withdrawals: settings.withdrawals && !methods.is_empty(),
+        minimum: smallest(&methods),
+        gift: match terms.model {
+            Model::Percent => None,
+            Model::Gift => Some(gift_overview(&mut conn, &terms).await?),
+        },
     })
 }
 

@@ -3,7 +3,7 @@ export type Kind = 'callback' | 'link' | 'web_app' | 'copy';
 export type Style = 'primary' | 'success' | 'danger';
 export type Audience = 'all' | 'subscribed' | 'unsubscribed';
 export type Rows = string[][];
-export type ScreenKey = 'menu' | 'subscription' | 'connect';
+export type ScreenKey = 'menu' | 'subscription' | 'connect' | 'referral';
 export type Lang = 'ru' | 'en';
 export type MenuMode = 'classic' | 'web';
 
@@ -71,9 +71,21 @@ export type LayoutView = {
   texts_en: Record<string, string>;
   connect: ConnectView;
   buy: BuyView;
+  referral: ReferralView;
 };
 
 export type BuyView = { ask: boolean; off: string | null };
+
+export type ReferralView = {
+  withdraw_always: boolean;
+  off: string | null;
+  gift: string | null;
+  skip_promo: boolean;
+  levels: number[];
+  minimum: string | null;
+  minimum_en: string | null;
+  site: boolean;
+};
 
 export type ConnectApp = { id: string; name: string; auto: boolean; stores: Array<{ ru: string; en: string }> };
 export type ConnectPlatform = { platform: string; title: string; phone: boolean; apps: ConnectApp[] };
@@ -84,6 +96,8 @@ export type ConnectView = ConnectState & { off: string | null; platforms: Connec
 export type Draft = { rows: Rows; custom: boolean };
 
 export const ROW_MAX = 3;
+
+export const SCREEN_KEYS: ScreenKey[] = ['menu', 'subscription', 'connect', 'referral'];
 
 export const STATE_LABEL: Record<ClientState, string> = {
   new: 'Новый клиент',
@@ -383,6 +397,15 @@ export function withConnect(screen: ScreenView, view: ConnectView, state: Connec
   };
 }
 
+export const WITHDRAW = 'ref.btn.withdraw';
+
+export function withReferral(screen: ScreenView, always: boolean): ScreenView {
+  if (screen.key !== 'referral' || !always) {
+    return screen;
+  }
+  return { ...screen, slots: screen.slots.map((slot) => (slot.key === WITHDRAW ? { ...slot, when: 'Если вывод включён, и при пустом балансе тоже' } : slot)) };
+}
+
 export function splitParts(rows: Slot[][]): Slot[][] {
   return rows.flatMap((row) => {
     const line = row.flatMap((slot) => (slot.parts ?? []).length > 1 ? (slot.parts ?? []).map((part, index) => ({ ...slot, ...part, part: index })) : [slot]);
@@ -409,16 +432,18 @@ export function kindIn(slot: Slot, web: boolean): Kind {
   return web && slot.web !== null ? 'web_app' : slot.kind;
 }
 
-const CONNECT_OPENS: Record<string, string> = {
+const SPECIAL_OPENS: Record<string, string> = {
   'connect.btn.auto': 'Страницу, которая сразу запускает приложение и добавляет в него подписку',
   'connect.btn.ios': 'Магазин приложений',
   'connect.btn.android': 'Магазин приложений',
   'connect.btn.other': 'Второй экран: приложения для компьютеров и телевизоров',
   'connect.btn.page': 'Страницу подписки в браузере',
+  'ref.btn.share': 'Список чатов в Telegram: клиент выбирает, кому отправить ссылку',
+  'ref.btn.buy': 'Покупку или продление подписки',
 };
 
 export function opensText(slot: Slot, web: boolean): string {
-  const special = CONNECT_OPENS[slot.key];
+  const special = SPECIAL_OPENS[slot.key];
   if (special) {
     return special;
   }
@@ -656,6 +681,132 @@ export function fillTemplate(template: string, text: Record<string, string>, htm
   });
 }
 
+function looseTags(line: string): { closing: string; opening: string } {
+  let closing = '';
+  const open: Array<{ name: string; raw: string }> = [];
+  for (const [raw] of line.matchAll(/<[^>]*>/g)) {
+    const name = raw.replace(/^[</]+/, '').split(/[ >]/)[0] ?? '';
+    if (!raw.startsWith('</')) {
+      open.push({ name, raw });
+    } else if (open.at(-1)?.name === name) {
+      open.pop();
+    } else {
+      closing += raw;
+    }
+  }
+  return { closing, opening: open.map((tag) => tag.raw).join('') };
+}
+
+export function fillLines(template: string, values: Record<string, string | null>): string {
+  const known = Object.fromEntries(Object.entries(values).filter((item): item is [string, string] => item[1] !== null));
+  const out: string[] = [];
+  let opening = '';
+  let gap = false;
+  for (const line of template.split('\n')) {
+    if ([...line.matchAll(/\{([a-z0-9_]{1,32})\}/g)].some((found) => values[found[1] ?? ''] === null)) {
+      const loose = looseTags(opening + line);
+      opening = loose.opening;
+      const last = out.map((item) => item.trim() !== '').lastIndexOf(true);
+      if (last >= 0) {
+        out[last] = `${out[last]}${loose.closing}`;
+      }
+      gap = true;
+      continue;
+    }
+    const blank = line.trim() === '';
+    if (gap && blank && !out.at(-1)?.trim()) {
+      continue;
+    }
+    gap = gap && blank;
+    out.push((blank ? '' : opening) + fillTemplate(line, known));
+    opening = blank ? opening : '';
+  }
+  while (out.length > 0 && !out.at(-1)?.trim()) {
+    out.pop();
+  }
+  return out.join('\n');
+}
+
+export const REFERRAL_SAMPLES: Record<Lang, Samples> = {
+  ru: {
+    percent1: '30',
+    invited1: '12',
+    buyers: '5',
+    income1: '1\u00a0200\u00a0₽',
+    percent2: '10',
+    invited2: '7',
+    income2: '300\u00a0₽',
+    percent3: '10',
+    invited3: '3',
+    income3: '100\u00a0₽',
+    earned: '1\u00a0600\u00a0₽',
+    withdrawn: '1\u00a0000\u00a0₽',
+    transferred: '500\u00a0₽',
+    balance: '100\u00a0₽',
+    min_withdrawal: '500\u00a0₽',
+    bot_link: 'https://t.me/your_bot?start=ref_ABC',
+    site_link: 'https://example.com/?ref=ABC',
+  },
+  en: {
+    percent1: '30',
+    invited1: '12',
+    buyers: '5',
+    income1: '$12.00',
+    percent2: '10',
+    invited2: '7',
+    income2: '$3.00',
+    percent3: '10',
+    invited3: '3',
+    income3: '$1.00',
+    earned: '$16.00',
+    withdrawn: '$10.00',
+    transferred: '$5.00',
+    balance: '$1.00',
+    min_withdrawal: '$5.00',
+    bot_link: 'https://t.me/your_bot?start=ref_ABC',
+    site_link: 'https://example.com/?ref=ABC',
+  },
+};
+
+export function savedReferral(view: LayoutView, lang: Lang): boolean {
+  return Boolean((lang === 'en' ? view.texts_en : view.texts)['ref.screen']?.trim());
+}
+
+export function ownReferral(view: LayoutView, lang: Lang): boolean {
+  return view.referral.gift === null && savedReferral(view, lang);
+}
+
+function referralMessage(view: LayoutView, lang: Lang): string {
+  const texts = lang === 'en' ? view.texts_en : view.texts;
+  const { gift, skip_promo, levels, minimum, minimum_en, site } = view.referral;
+  const who = { id: SAMPLES[lang].id ?? '', user: SAMPLES[lang].user ?? '' };
+  const s = REFERRAL_SAMPLES[lang];
+  const sample = (name: string) => s[name] ?? '';
+  if (ownReferral(view, lang)) {
+    const payouts = view.screens.find((item) => item.key === 'referral')?.slots.find((slot) => slot.key === WITHDRAW)?.off === null;
+    const values: Record<string, string | null> = { ...s, ...who };
+    levels.forEach((percent, index) => {
+      const on = index === 0 || percent > 0;
+      values[`percent${index + 1}`] = on ? String(percent) : null;
+      for (const name of [`invited${index + 1}`, `income${index + 1}`]) {
+        values[name] = on ? sample(name) : null;
+      }
+    });
+    return fillLines(texts['ref.screen'] ?? '', {
+      ...values,
+      withdrawn: payouts ? sample('withdrawn') : null,
+      min_withdrawal: payouts ? (lang === 'en' ? minimum_en : minimum) : null,
+      site_link: site ? sample('site_link') : null,
+    });
+  }
+  const t = (key: string, vars: Record<string, string> = {}) => fillTemplate(texts[key] ?? '', { ...who, ...vars });
+  const terms = gift
+    ? [t('ref.gift', { gift }), skip_promo ? t('ref.gift_promo') : '']
+    : ['ref.percent', 'ref.level2', 'ref.level3'].map((key, index) => (index === 0 || (levels[index] ?? 0) > 0 ? t(key, { percent: String(levels[index] ?? 0) }) : ''));
+  const money = gift ? [t('ref.gifts', { count: sample('buyers') })] : [t('ref.earned', { amount: sample('earned') }), t('ref.balance', { amount: sample('balance') })];
+  return [t('ref.title'), ...terms, t('ref.link', { link: sample('bot_link') }), t('ref.invited', { count: sample('invited1') }), ...money].filter((line) => line !== '').join('\n');
+}
+
 export type HiddenTwin = { slot: Slot; screen: string };
 
 export function hiddenTwin(view: LayoutView, slot: Slot, isHidden: (slot: Slot) => boolean): HiddenTwin | null {
@@ -672,6 +823,9 @@ export function hiddenTwin(view: LayoutView, slot: Slot, isHidden: (slot: Slot) 
 }
 
 export function messageFor(view: LayoutView, screen: ScreenKey, state: ClientState, lang: Lang): string {
+  if (screen === 'referral') {
+    return referralMessage(view, lang);
+  }
   const texts = lang === 'en' ? view.texts_en : view.texts;
   const s = SAMPLES[lang];
   const who = { id: s.id ?? '', user: s.user ?? '' };

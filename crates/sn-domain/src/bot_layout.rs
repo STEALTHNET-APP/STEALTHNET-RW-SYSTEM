@@ -17,6 +17,7 @@ pub enum Screen {
     Menu,
     Subscription,
     Connect,
+    Referral,
 }
 
 #[derive(
@@ -209,14 +210,49 @@ pub static CONNECT: [Slot; 7] = [
     slot("common.btn.menu", Audience::All, "Всегда"),
 ];
 
+pub static REFERRAL: [Slot; 6] = [
+    slot(
+        "ref.btn.cancel_withdrawal",
+        Audience::All,
+        "Если у клиента есть заявка на вывод, которую ещё не начали выплачивать",
+    ),
+    slot(
+        "ref.btn.transfer",
+        Audience::All,
+        "Если на реферальном балансе есть деньги",
+    ),
+    slot(
+        "ref.btn.withdraw",
+        Audience::All,
+        "Если вывод включён и на реферальном балансе есть деньги",
+    ),
+    slot(
+        "ref.btn.share",
+        Audience::All,
+        "Если у бота есть ссылка-приглашение",
+    ),
+    slot("ref.btn.buy", Audience::All, "Всегда, когда включена"),
+    slot("common.btn.menu", Audience::All, "Всегда"),
+];
+
 impl Screen {
-    pub const ALL: [Screen; 3] = [Screen::Menu, Screen::Subscription, Screen::Connect];
+    pub const ALL: [Screen; 4] = [
+        Screen::Menu,
+        Screen::Subscription,
+        Screen::Connect,
+        Screen::Referral,
+    ];
+
+    pub fn stored_apart(self) -> bool {
+        self == Screen::Referral
+    }
 
     pub fn as_str(self) -> &'static str {
         match self {
             Screen::Menu => "menu",
             Screen::Subscription => "subscription",
             Screen::Connect => "connect",
+            Screen::Referral => "referral",
         }
     }
 
@@ -229,6 +265,7 @@ impl Screen {
             Screen::Menu => "Главное меню",
             Screen::Subscription => "Подписка",
             Screen::Connect => "Подключение",
+            Screen::Referral => "Пригласить друга",
         }
     }
 
@@ -237,6 +274,7 @@ impl Screen {
             Screen::Menu => &MENU,
             Screen::Subscription => &SUBSCRIPTION,
             Screen::Connect => &CONNECT,
+            Screen::Referral => &REFERRAL,
         }
     }
 
@@ -264,7 +302,11 @@ impl Screen {
                 vec!["sub.btn.renewal_off".into()],
                 vec!["sub.btn.all".into(), "common.btn.menu".into()],
             ],
-            Screen::Connect => CONNECT.iter().map(|s| vec![s.key.to_string()]).collect(),
+            Screen::Connect | Screen::Referral => self
+                .slots()
+                .iter()
+                .map(|s| vec![s.key.to_string()])
+                .collect(),
         }
     }
 }
@@ -555,9 +597,12 @@ pub fn clean_links(raw: &[LinkButton]) -> Result<Vec<LinkButton>, String> {
     Ok(out)
 }
 
-pub fn link_keys(links: &[LinkButton], screen: Screen) -> Vec<&str> {
+pub fn link_keys<'a>(
+    links: impl IntoIterator<Item = &'a LinkButton>,
+    screen: Screen,
+) -> Vec<&'a str> {
     links
-        .iter()
+        .into_iter()
         .filter(|link| link.screen == screen)
         .map(|link| link.key.as_str())
         .collect()
@@ -660,7 +705,7 @@ pub fn standard_with(screen: Screen, columns: usize, own: &[&str]) -> Rows {
             .chunks(columns.clamp(1, ROW_MAX))
             .map(|chunk| chunk.iter().map(|key| key.to_string()).collect())
             .collect(),
-        Screen::Subscription | Screen::Connect => {
+        Screen::Subscription | Screen::Connect | Screen::Referral => {
             let mut rows = screen.standard(columns);
             rows.extend(own.iter().map(|key| vec![key.to_string()]));
             rows
@@ -1326,6 +1371,48 @@ mod tests {
         ];
         assert_eq!(link_keys(&links, Screen::Menu), vec!["link.site"]);
         assert_eq!(link_keys(&links, Screen::Subscription), vec!["link.help"]);
+    }
+
+    #[test]
+    fn кнопки_реферального_экрана_идут_по_порядку_и_по_одной_в_ряду() {
+        assert_eq!(
+            Screen::Referral.standard(2),
+            rows(&[
+                &["ref.btn.cancel_withdrawal"],
+                &["ref.btn.transfer"],
+                &["ref.btn.withdraw"],
+                &["ref.btn.share"],
+                &["ref.btn.buy"],
+                &["common.btn.menu"],
+            ])
+        );
+        assert!(!Screen::Referral.audience_choice("ref.btn.share"));
+    }
+
+    #[test]
+    fn ссылки_реферального_экрана_лежат_отдельно_чтобы_прошлая_версия_прочла_настройку() {
+        use crate::bot_content::{Content, ContentConfig};
+        let mut config = ContentConfig::default();
+        config.set_links(vec![
+            link(
+                "link.help",
+                Screen::Referral,
+                "Инструкции",
+                "https://example.com",
+            ),
+            link("link.site", Screen::Menu, "Сайт", "https://example.com"),
+        ]);
+        let stored = serde_json::to_value(&config).unwrap();
+        assert_eq!(stored["links"].as_array().unwrap().len(), 1);
+        assert_eq!(stored["links"][0]["screen"], "menu");
+        assert_eq!(stored["screen_links"][0]["screen"], "referral");
+        assert_eq!(
+            link_keys(config.all_links(), Screen::Referral),
+            vec!["link.help"]
+        );
+        let content = Content::new(config);
+        assert_eq!(content.links(Screen::Referral).count(), 1);
+        assert_eq!(content.links(Screen::Menu).count(), 1);
     }
 
     #[test]

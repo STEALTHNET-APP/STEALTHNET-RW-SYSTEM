@@ -77,6 +77,12 @@ pub struct ReferralTotals {
     pub manual: Money,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReferralLevel {
+    pub invited: i64,
+    pub earned: Money,
+}
+
 #[derive(sqlx::FromRow)]
 struct TotalsRow {
     invited: i64,
@@ -236,6 +242,53 @@ impl<'c> ReferralsRepo<'c> {
             pending: Money::new(row.pending, currency),
             manual: Money::new(row.manual, currency),
         })
+    }
+
+    pub async fn levels(
+        &mut self,
+        referrer: ClientId,
+        currency: Currency,
+    ) -> StoreResult<[ReferralLevel; 3]> {
+        let rows: Vec<(i64, i64)> = sqlx::query_as(
+            "WITH l1 AS ( \
+                 SELECT client_id FROM referral_links WHERE referrer_id = $1 \
+             ), l2 AS ( \
+                 SELECT l.client_id FROM referral_links l JOIN l1 ON l.referrer_id = l1.client_id \
+                 WHERE l.client_id <> $1 \
+             ), l3 AS ( \
+                 SELECT l.client_id FROM referral_links l JOIN l2 ON l.referrer_id = l2.client_id \
+                 WHERE l.client_id <> $1 \
+             ), income AS ( \
+                 SELECT LEAST(r.level, 3) AS level, r.amount_minor - r.reversed_minor AS minor \
+                 FROM referral_credits r \
+                 WHERE r.referrer_id = $1 AND r.currency = $2 AND r.credited_at IS NOT NULL \
+                 UNION ALL \
+                 SELECT LEAST(g.level, 3), g.amount_minor FROM legacy_referral_credits g \
+                 WHERE g.referrer_id = $1 AND g.currency = $2 \
+             ), people (level, invited) AS ( \
+                 SELECT 1, count(*) FROM l1 \
+                 UNION ALL SELECT 2, count(*) FROM l2 \
+                 UNION ALL SELECT 3, count(*) FROM l3 \
+             ) \
+             SELECT p.invited, \
+                 COALESCE((SELECT sum(i.minor) FROM income i WHERE i.level = p.level), 0)::bigint \
+             FROM people p ORDER BY p.level",
+        )
+        .bind(referrer.0)
+        .bind(currency.code())
+        .fetch_all(&mut *self.conn)
+        .await?;
+        let mut levels = [ReferralLevel {
+            invited: 0,
+            earned: Money::new(0, currency),
+        }; 3];
+        for (level, (invited, minor)) in levels.iter_mut().zip(rows) {
+            *level = ReferralLevel {
+                invited,
+                earned: Money::new(minor, currency),
+            };
+        }
+        Ok(levels)
     }
 
     pub async fn reaching(

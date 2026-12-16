@@ -1,7 +1,7 @@
 use crate::client::Locale;
 use crate::recipient;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const TEXT_MAX: usize = 4096;
 pub const CAPTION_MAX: usize = 1024;
@@ -245,6 +245,7 @@ pub struct Entry {
     pub default: &'static str,
     pub vars: &'static [Var],
     pub optional: bool,
+    pub extra: bool,
 }
 
 pub static COMMON: [Var; 2] = [
@@ -259,6 +260,10 @@ pub static COMMON: [Var; 2] = [
 ];
 
 impl Entry {
+    pub fn can_hide(&self) -> bool {
+        self.optional || self.extra
+    }
+
     pub fn all_vars(&self) -> impl Iterator<Item = &'static Var> + Clone + use<> {
         let own = self.vars;
         let common: &'static [Var] = match self.kind {
@@ -288,6 +293,7 @@ const fn text(
         default,
         vars,
         optional: false,
+        extra: false,
     }
 }
 
@@ -306,6 +312,7 @@ const fn line(
         default,
         vars,
         optional: true,
+        extra: false,
     }
 }
 
@@ -324,6 +331,7 @@ const fn button(
         default,
         vars,
         optional: false,
+        extra: false,
     }
 }
 
@@ -342,6 +350,7 @@ const fn hideable_with(
         default,
         vars,
         optional: true,
+        extra: false,
     }
 }
 
@@ -359,6 +368,25 @@ const fn hideable(
         default,
         vars: &[],
         optional: true,
+        extra: false,
+    }
+}
+
+const fn extra(
+    key: &'static str,
+    section: Section,
+    label: &'static str,
+    default: &'static str,
+) -> Entry {
+    Entry {
+        key,
+        section,
+        kind: EntryKind::Button,
+        label,
+        default,
+        vars: &[],
+        optional: false,
+        extra: true,
     }
 }
 
@@ -546,6 +574,77 @@ const LEVEL3_PERCENT: Var = Var {
     name: "percent",
     hint: "процент с оплат тех, кого пригласят друзья друзей",
 };
+const WITHDRAW_MIN: Var = Var {
+    name: "min_withdrawal",
+    hint: "наименьшая сумма вывода",
+};
+static REFERRAL_SCREEN: [Var; 17] = [
+    Var {
+        name: "percent1",
+        hint: "процент с оплат тех, кто пришёл по ссылке",
+    },
+    Var {
+        name: "invited1",
+        hint: "сколько человек пришло по ссылке",
+    },
+    Var {
+        name: "buyers",
+        hint: "сколько из них купили подписку",
+    },
+    Var {
+        name: "income1",
+        hint: "доход с их оплат",
+    },
+    Var {
+        name: "percent2",
+        hint: "процент второго уровня",
+    },
+    Var {
+        name: "invited2",
+        hint: "сколько человек на втором уровне",
+    },
+    Var {
+        name: "income2",
+        hint: "доход со второго уровня",
+    },
+    Var {
+        name: "percent3",
+        hint: "процент третьего уровня",
+    },
+    Var {
+        name: "invited3",
+        hint: "сколько человек на третьем уровне",
+    },
+    Var {
+        name: "income3",
+        hint: "доход с третьего уровня",
+    },
+    Var {
+        name: "earned",
+        hint: "заработано за всё время",
+    },
+    Var {
+        name: "withdrawn",
+        hint: "выведено",
+    },
+    Var {
+        name: "transferred",
+        hint: "переведено на основной баланс",
+    },
+    Var {
+        name: "balance",
+        hint: "сейчас на реферальном балансе",
+    },
+    WITHDRAW_MIN,
+    Var {
+        name: "bot_link",
+        hint: "ссылка-приглашение в бота",
+    },
+    Var {
+        name: "site_link",
+        hint: "ссылка-приглашение на сайт",
+    },
+];
 const FRIEND_GIFT: Var = Var {
     name: "gift",
     hint: "подарок из настроек рефералов, например «30 дней к подписке» или «„Премиум“ на 30 дней»",
@@ -2363,6 +2462,13 @@ pub static CATALOG: &[Entry] = &[
         "Добавили {days} к подписке.",
         &[DAYS],
     ),
+    line(
+        "ref.screen",
+        Referral,
+        "Весь экран своим текстом, если за друзей начисляют проценты",
+        "",
+        &REFERRAL_SCREEN,
+    ),
     text(
         "ref.title",
         Referral,
@@ -2452,13 +2558,33 @@ pub static CATALOG: &[Entry] = &[
         Referral,
         "Кнопка «Вывести деньги»",
         "Вывести деньги",
-        &[],
+        &[WITHDRAW_MIN],
     ),
     hideable(
         "ref.btn.share",
         Referral,
         "Кнопка «Поделиться ссылкой»",
         "Поделиться ссылкой",
+    ),
+    line(
+        "ref.share_text",
+        Referral,
+        "Текст рядом со ссылкой, когда клиент ей делится",
+        "",
+        &[BRAND],
+    ),
+    extra(
+        "ref.btn.buy",
+        Referral,
+        "Кнопка «Купить или продлить»",
+        "Купить или продлить",
+    ),
+    text(
+        "ref.low",
+        Referral,
+        "Вывод, когда денег ещё не хватает",
+        "На вывод пока не хватает: на реферальном балансе {balance}.\nЗаявку можно оставить от {min_withdrawal}.",
+        &[BALANCE, WITHDRAW_MIN],
     ),
     text(
         "ref.how",
@@ -4371,6 +4497,17 @@ pub static CATALOG: &[Entry] = &[
     ),
 ];
 
+const REFERRAL_SAMPLE: &str = "<b>Рефералы 1 уровня: {percent1}%</b>\nВы получаете {percent1}% с каждой оплаты тех, кто пришёл по вашей ссылке.\n• Пришли по ссылке: {invited1}\n• Купили подписку: {buyers}\n• Доход с 1 уровня: {income1}\n\n<b>Рефералы 2 уровня: {percent2}%</b>\nИ ещё {percent2}% с оплат тех, кого пригласили ваши рефералы.\n• Пришли от рефералов: {invited2}\n• Доход со 2 уровня: {income2}\n\n<b>Рефералы 3 уровня: {percent3}%</b>\nИ {percent3}% с оплат тех, кого пригласили они.\n• Пришли на 3 уровне: {invited3}\n• Доход с 3 уровня: {income3}\n\n<b>Заработано за всё время: {earned}</b>\n• Выведено: {withdrawn}\n• Переведено на основной баланс: {transferred}\n• Доступно сейчас: {balance}\n\nСсылка на бота: <code>{bot_link}</code>\nСсылка на сайт: <code>{site_link}</code>\n\nЭтими деньгами можно оплатить подписку: переведите их на основной баланс.\nВывести можно от {min_withdrawal}.";
+const REFERRAL_SAMPLE_EN: &str = "<b>Level 1 referrals: {percent1}%</b>\nYou get {percent1}% of every payment made by people who joined with your link.\n• Joined with your link: {invited1}\n• Bought a subscription: {buyers}\n• Level 1 income: {income1}\n\n<b>Level 2 referrals: {percent2}%</b>\nPlus {percent2}% of payments made by people your referrals invited.\n• Joined through your referrals: {invited2}\n• Level 2 income: {income2}\n\n<b>Level 3 referrals: {percent3}%</b>\nAnd {percent3}% of payments made by people they invited.\n• Joined at level 3: {invited3}\n• Level 3 income: {income3}\n\n<b>Earned so far: {earned}</b>\n• Withdrawn: {withdrawn}\n• Moved to main balance: {transferred}\n• Available now: {balance}\n\nBot link: <code>{bot_link}</code>\nWebsite link: <code>{site_link}</code>\n\nYou can pay for a subscription with this money: move it to your main balance.\nWithdrawals start from {min_withdrawal}.";
+
+pub fn sample(key: &str, locale: Locale) -> Option<&'static str> {
+    match (key, locale) {
+        ("ref.screen", Locale::Ru) => Some(REFERRAL_SAMPLE),
+        ("ref.screen", Locale::En) => Some(REFERRAL_SAMPLE_EN),
+        _ => None,
+    }
+}
+
 pub fn entry(key: &str) -> Option<&'static Entry> {
     CATALOG.iter().find(|e| e.key == key)
 }
@@ -4468,6 +4605,12 @@ pub struct ContentConfig {
     pub connect: crate::bot_connect::BotConnect,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub buy_ask: bool,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub added: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub screen_links: Vec<crate::bot_layout::LinkButton>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub withdraw_always: bool,
     #[serde(default, skip_serializing_if = "Translation::is_empty")]
     pub en: Translation,
 }
@@ -4488,7 +4631,73 @@ impl ContentConfig {
     }
 
     pub fn hides(&self, key: &str) -> bool {
-        self.buttons.get(key).is_some_and(|b| b.hidden) && entry(key).is_some_and(|e| e.optional)
+        match entry(key) {
+            Some(entry) if entry.extra => !self.added.contains(key),
+            Some(entry) if entry.optional => self.buttons.get(key).is_some_and(|b| b.hidden),
+            _ => false,
+        }
+    }
+
+    pub fn set_button(&mut self, key: &str, button: ButtonOverride) {
+        let hidden = button.hidden;
+        let button = if entry(key).is_some_and(|e| e.extra) {
+            ButtonOverride {
+                hidden: false,
+                ..button
+            }
+        } else {
+            button
+        };
+        if button.is_empty() {
+            self.buttons.remove(key);
+        } else {
+            self.buttons.insert(key.to_string(), button);
+        }
+        self.set_hidden(key, hidden);
+    }
+
+    pub fn reset_button(&mut self, key: &str) {
+        self.buttons.remove(key);
+        self.added.remove(key);
+    }
+
+    pub fn set_hidden(&mut self, key: &str, hidden: bool) {
+        if entry(key).is_some_and(|e| e.extra) {
+            if hidden {
+                self.added.remove(key);
+            } else {
+                self.added.insert(key.to_string());
+            }
+            return;
+        }
+        let own = self.buttons.entry(key.to_string()).or_default();
+        own.hidden = hidden;
+        if own.is_empty() {
+            self.buttons.remove(key);
+        }
+    }
+
+    pub fn unhidden(&self) -> ContentConfig {
+        let mut next = self.clone();
+        for own in next.buttons.values_mut() {
+            own.hidden = false;
+        }
+        next.added = CATALOG
+            .iter()
+            .filter(|e| e.extra)
+            .map(|e| e.key.to_string())
+            .collect();
+        next
+    }
+
+    pub fn all_links(&self) -> impl Iterator<Item = &crate::bot_layout::LinkButton> {
+        self.links.iter().chain(&self.screen_links)
+    }
+
+    pub fn set_links(&mut self, links: Vec<crate::bot_layout::LinkButton>) {
+        (self.screen_links, self.links) = links
+            .into_iter()
+            .partition(|link| link.screen.stored_apart());
     }
 
     fn hidden_twins(&self) -> Option<&str> {
@@ -4579,6 +4788,73 @@ pub fn fill_html(template: &str, vars: &[(&str, Value<'_>)]) -> String {
     fill(template, vars, true)
 }
 
+fn loose_tags(line: &str) -> (String, String) {
+    let mut closing = String::new();
+    let mut open: Vec<(&str, &str)> = Vec::new();
+    let mut rest = line;
+    while let Some(start) = rest.find('<') {
+        let Some(end) = rest[start..].find('>').map(|len| start + len + 1) else {
+            break;
+        };
+        let raw = &rest[start..end];
+        let name = raw
+            .trim_start_matches(['<', '/'])
+            .split([' ', '>'])
+            .next()
+            .unwrap_or_default();
+        if !raw.starts_with("</") {
+            open.push((name, raw));
+        } else if open.last().is_some_and(|(last, _)| *last == name) {
+            open.pop();
+        } else {
+            closing.push_str(raw);
+        }
+        rest = &rest[end..];
+    }
+    (closing, open.into_iter().map(|(_, raw)| raw).collect())
+}
+
+pub fn fill_lines(template: &str, vars: &[(&str, Option<Value<'_>>)]) -> String {
+    let known: Vec<(&str, Value<'_>)> = vars
+        .iter()
+        .filter_map(|(name, value)| Some((*name, value.clone()?)))
+        .collect();
+    let incomplete = |line: &str| {
+        placeholders(line)
+            .iter()
+            .any(|name| vars.iter().any(|(n, value)| n == name && value.is_none()))
+    };
+    let mut out: Vec<String> = Vec::new();
+    let mut opening = String::new();
+    let mut gap = false;
+    for line in template.split('\n') {
+        if incomplete(line) {
+            let (closing, left) = loose_tags(&(opening + line));
+            opening = left;
+            if let Some(last) = out.iter_mut().rev().find(|l| !l.trim().is_empty()) {
+                last.push_str(&closing);
+            }
+            gap = true;
+            continue;
+        }
+        let blank = line.trim().is_empty();
+        if gap && blank && out.last().is_none_or(|l| l.trim().is_empty()) {
+            continue;
+        }
+        gap &= blank;
+        let start = if blank {
+            String::new()
+        } else {
+            std::mem::take(&mut opening)
+        };
+        out.push(start + &fill(line, &known, true));
+    }
+    while out.last().is_some_and(|line| line.trim().is_empty()) {
+        out.pop();
+    }
+    out.join("\n")
+}
+
 fn is_var_name(raw: &str) -> bool {
     !raw.is_empty()
         && raw.len() <= 32
@@ -4665,8 +4941,7 @@ impl Content {
         screen: crate::bot_layout::Screen,
     ) -> impl Iterator<Item = &crate::bot_layout::LinkButton> {
         self.config
-            .links
-            .iter()
+            .all_links()
             .filter(move |link| link.screen == screen)
     }
 
@@ -4676,6 +4951,10 @@ impl Content {
 
     pub fn buy_ask(&self) -> bool {
         self.config.buy_ask
+    }
+
+    pub fn withdraw_always(&self) -> bool {
+        self.config.withdraw_always
     }
 
     pub fn audience(
@@ -4707,6 +4986,10 @@ impl Content {
 
     pub fn text(&self, key: &str, vars: &[(&str, Value<'_>)]) -> String {
         fill(self.template(key), vars, true)
+    }
+
+    pub fn lines(&self, key: &str, vars: &[(&str, Option<Value<'_>>)]) -> String {
+        fill_lines(self.template(key), vars)
     }
 
     pub fn button(&self, key: &str, vars: &[(&str, Value<'_>)]) -> Option<ButtonText> {
@@ -5290,7 +5573,7 @@ pub fn clean_button(key: &str, raw: &ButtonOverride) -> Result<ButtonOverride, E
             ));
         }
     };
-    if raw.hidden && !entry.optional {
+    if raw.hidden && !entry.can_hide() {
         return Err(problem(key, "эту кнопку нельзя скрыть"));
     }
     Ok(ButtonOverride {
@@ -5377,6 +5660,148 @@ mod tests {
                 entry.key
             );
         }
+    }
+
+    fn lines(template: &str, vars: &[(&str, Option<&str>)]) -> String {
+        let vars: Vec<(&str, Option<Value<'_>>)> = vars
+            .iter()
+            .map(|(name, value)| (*name, value.map(Value::Text)))
+            .collect();
+        fill_lines(template, &vars)
+    }
+
+    #[test]
+    fn строка_без_значения_пропадает_вместе_с_лишним_промежутком() {
+        let template = "<b>Первый: {one}</b>\nДоход: {one_sum}\n\n<b>Второй: {two}</b>\nЕщё {two}\nДоход: {two_sum}\n\nИтого: {total}";
+        let shown = |two: Option<&str>, total: Option<&str>| {
+            lines(
+                template,
+                &[
+                    ("one", Some("20")),
+                    ("one_sum", Some("5 <₽>")),
+                    ("two", two),
+                    ("two_sum", two),
+                    ("total", total),
+                ],
+            )
+        };
+        assert_eq!(
+            shown(Some("10"), Some("7")),
+            "<b>Первый: 20</b>\nДоход: 5 &lt;₽&gt;\n\n<b>Второй: 10</b>\nЕщё 10\nДоход: 10\n\nИтого: 7"
+        );
+        assert_eq!(
+            shown(None, Some("7")),
+            "<b>Первый: 20</b>\nДоход: 5 &lt;₽&gt;\n\nИтого: 7"
+        );
+        assert_eq!(shown(None, None), "<b>Первый: 20</b>\nДоход: 5 &lt;₽&gt;");
+        assert_eq!(lines("{two}\n\nКонец", &[("two", None)]), "Конец");
+        assert_eq!(lines("{two}\n{two}", &[("two", None)]), "");
+        assert_eq!(lines("а\n\n\nб {one}", &[("one", Some("1"))]), "а\n\n\nб 1");
+        assert_eq!(lines("а {чужое} {", &[]), "а {чужое} {");
+    }
+
+    #[test]
+    fn тег_на_несколько_строк_остаётся_закрытым_когда_строка_пропадает() {
+        let none: &[(&str, Option<&str>)] = &[("x", None)];
+        assert_eq!(
+            lines("<blockquote>Всего 5\nВторой {x}</blockquote>\nКонец", none),
+            "<blockquote>Всего 5</blockquote>\nКонец"
+        );
+        assert_eq!(
+            lines("Начало\n<b>Второй {x}\nТретий</b>", none),
+            "Начало\n<b>Третий</b>"
+        );
+        assert_eq!(
+            lines("<b>Заголовок\n\n{x}</b>\n\nКонец", none),
+            "<b>Заголовок</b>\n\nКонец"
+        );
+        assert_eq!(
+            lines("Начало\n<i>{x}\n{x}</i>\nКонец", none),
+            "Начало\nКонец"
+        );
+        assert_eq!(
+            lines(
+                "<a href=\"https://example.com\">Сайт {x}\nдальше</a> <u>{x}</u>\nтут",
+                none
+            ),
+            "тут"
+        );
+        assert_eq!(
+            lines("<b><i>{x}\nтекст</i> и ещё\n{x}</b>", none),
+            "<b><i>текст</i> и ещё</b>"
+        );
+    }
+
+    #[test]
+    fn образец_реферального_экрана_проходит_проверку_и_показывает_всё() {
+        for locale in [Locale::Ru, Locale::En] {
+            let sample = sample("ref.screen", locale).unwrap();
+            assert_eq!(clean_text("ref.screen", sample).unwrap(), sample);
+            let mut used = placeholders(sample);
+            used.sort();
+            used.dedup();
+            let mut all: Vec<String> = entry("ref.screen")
+                .unwrap()
+                .vars
+                .iter()
+                .map(|v| v.name.to_string())
+                .collect();
+            all.sort();
+            assert_eq!(used, all, "{locale:?}");
+            assert_eq!(super::sample("ref.title", locale), None);
+        }
+        assert!(
+            !sample("ref.screen", Locale::En)
+                .unwrap()
+                .chars()
+                .any(|c| matches!(c, 'а'..='я' | 'А'..='Я'))
+        );
+    }
+
+    #[test]
+    fn дополнительная_кнопка_выключена_пока_её_не_включат() {
+        let key = "ref.btn.buy";
+        let mut config = ContentConfig::default();
+        assert!(config.hides(key));
+        assert!(Content::new(config.clone()).button(key, &[]).is_none());
+        assert!(
+            clean_button(
+                key,
+                &ButtonOverride {
+                    hidden: true,
+                    ..ButtonOverride::default()
+                }
+            )
+            .is_ok()
+        );
+        config.set_button(
+            key,
+            ButtonOverride {
+                text: Some("Продлить доступ".into()),
+                hidden: true,
+                ..ButtonOverride::default()
+            },
+        );
+        assert!(config.hides(key));
+        assert!(!config.buttons[key].hidden);
+        config.set_hidden(key, false);
+        assert_eq!(
+            Content::new(config.clone()).label(key, &[]),
+            "Продлить доступ"
+        );
+        let stored = serde_json::to_value(&config).unwrap();
+        assert_eq!(stored["added"], serde_json::json!([key]));
+        assert_eq!(
+            serde_json::from_value::<ContentConfig>(stored).unwrap(),
+            config
+        );
+        config.reset_button(key);
+        assert_eq!(config, ContentConfig::default());
+        let empty = serde_json::to_value(ContentConfig::default()).unwrap();
+        for field in ["added", "screen_links", "withdraw_always"] {
+            assert!(empty.get(field).is_none(), "{field}");
+        }
+        assert!(!ContentConfig::default().unhidden().hides(key));
     }
 
     #[test]

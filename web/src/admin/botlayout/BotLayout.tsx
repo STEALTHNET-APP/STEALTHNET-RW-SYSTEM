@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { Icon } from '../../lib/icons';
 import { usePhone } from '../../lib/media';
 import { Switch } from '../ui';
@@ -27,6 +27,8 @@ import {
   placeText,
   project,
   sameRows,
+  savedReferral,
+  SCREEN_KEYS,
   SHOW_OPTIONS,
   splitParts,
   spread,
@@ -46,9 +48,11 @@ import {
   webOn,
   withConnect,
   withLinks,
+  withReferral,
 } from './model';
 import { BuySection } from './BuySection';
 import { ConnectSection } from './ConnectSection';
+import { ReferralSection } from './ReferralSection';
 import { SCREENS_MAX, screenName, supportScreenName } from './screens';
 import { ScreenEditor, ScreensSection } from './ScreensEditor';
 import { labelOf, TgPreview } from './TgPreview';
@@ -80,6 +84,14 @@ const SPREAD = [
   { n: 2, label: 'по две' },
   { n: 3, label: 'по три' },
 ];
+
+function showTab(button: HTMLButtonElement | null) {
+  const strip = button?.parentElement;
+  if (!button || !strip || strip.scrollWidth <= strip.clientWidth) return;
+  const tab = button.getBoundingClientRect();
+  const view = strip.getBoundingClientRect();
+  strip.scrollLeft += tab.left - view.left - (view.width - tab.width) / 2;
+}
 
 function allKeys(screen: ScreenView, draft: Draft): Slot[][] {
   const present: Array<[string, Slot]> = screen.slots.map((slot) => [slot.key, slot]);
@@ -181,7 +193,8 @@ export function SettingsBotLayout() {
   const screens = useScreensEditor();
   const [custom, setCustom] = useState<string | null>(null);
   const phone = usePhone();
-  const [screenKey, setScreenKey] = useState<ScreenKey>('menu');
+  const [params] = useSearchParams();
+  const [screenKey, setScreenKey] = useState<ScreenKey>(() => SCREEN_KEYS.find((key) => key === params.get('screen')) ?? 'menu');
   const [mode, setMode] = useState<Mode>('all');
   const [lang, setLang] = useState<Lang>('ru');
   const [selected, setSelected] = useState<string | null>(null);
@@ -194,7 +207,7 @@ export function SettingsBotLayout() {
 
   const { view, drafts } = editor;
   const saved = view?.screens.find((s) => s.key === screenKey) ?? null;
-  const screen = saved && view ? withConnect(withLinks(saved, editor.links), view.connect, editor.connect) : null;
+  const screen = saved && view ? withReferral(withConnect(withLinks(saved, editor.links), view.connect, editor.connect), editor.withdrawAlways) : null;
   const draft = drafts?.[screenKey] ?? null;
 
   useEffect(() => {
@@ -261,6 +274,7 @@ export function SettingsBotLayout() {
     !sameRows(draft.rows, screen.rows) ||
     editor.modeChanged ||
     (screenKey === 'connect' && editor.connectChanged) ||
+    (screenKey === 'referral' && editor.alwaysChanged) ||
     JSON.stringify(screen.links) !== JSON.stringify(saved?.links ?? []) ||
     screen.slots.some((slot) => editor.hidden[slot.key] !== undefined && editor.hidden[slot.key] !== slot.hidden) ||
     screen.slots.some((slot) => !slot.own && editor.shows[slot.key] !== undefined && editor.shows[slot.key] !== slot.show);
@@ -512,7 +526,7 @@ export function SettingsBotLayout() {
         {screenKey === 'menu' && web && pick.web === null && pick.web_note ? <span className="kb-off">{pick.web_note}</span> : null}
       </div>
       {phone ? null : (
-        <Link to="/admin/settings/bot/texts" className="kb-link">
+        <Link to={`/admin/settings/bot/texts?section=${screenKey}`} className="kb-link">
           Надпись, цвет и премиум-эмодзи — в «Тексты и кнопки»
         </Link>
       )}
@@ -597,6 +611,7 @@ export function SettingsBotLayout() {
               key={s.key}
               type="button"
               aria-pressed={!customScreen && s.key === screenKey}
+              ref={!customScreen && s.key === screenKey ? showTab : undefined}
               onClick={() => {
                 setCustom(null);
                 switchScreen(s.key);
@@ -609,7 +624,13 @@ export function SettingsBotLayout() {
         {screens.schema && screens.schema.screens.length ? (
           <span className="segs" role="group" aria-label="Свои экраны">
             {screens.schema.screens.map((s) => (
-              <button key={s.id} type="button" aria-pressed={customScreen === s.id} onClick={() => setCustom(s.id)}>
+              <button
+                key={s.id}
+                type="button"
+                aria-pressed={customScreen === s.id}
+                ref={customScreen === s.id ? showTab : undefined}
+                onClick={() => setCustom(s.id)}
+              >
                 {screenName(s)}
               </button>
             ))}
@@ -643,6 +664,9 @@ export function SettingsBotLayout() {
       ) : (
         <>
           {screenKey === 'connect' ? <ConnectSection view={view.connect} state={editor.connect} busy={editor.busy} onChange={editor.setConnect} /> : null}
+          {screenKey === 'referral' ? (
+            <ReferralSection view={view.referral} saved={savedReferral(view, shownLang)} on={editor.withdrawAlways} busy={editor.busy} onChange={editor.setWithdrawAlways} />
+          ) : null}
           {screen.states.length > 1 ? (
             <div className="kb-states">
               <span className="segs" role="group" aria-label="Кого показать">
@@ -695,7 +719,9 @@ export function SettingsBotLayout() {
                   <p className="cap">
                     {screenKey === 'connect'
                       ? 'Бледные кнопки клиент не видит: кнопка скрыта или в списке приложений для неё ничего нет.'
-                      : 'Пунктиром обведены кнопки, которые видны не всем клиентам. Бледные сейчас не видит никто: модуль выключен или кнопка скрыта.'}
+                      : screenKey === 'referral'
+                        ? 'Бледные кнопки клиент не видит: кнопка скрыта или выключена в модуле «Рефералы». Суммы и ссылки в сообщении — пример.'
+                        : 'Пунктиром обведены кнопки, которые видны не всем клиентам. Бледные сейчас не видит никто: модуль выключен или кнопка скрыта.'}
                   </p>
                   <span className="kb-spread">
                     <span className="cap">Разложить:</span>

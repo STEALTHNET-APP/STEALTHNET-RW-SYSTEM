@@ -2281,6 +2281,109 @@ async fn переводы_видны_в_итогах_и_не_уменьшают_
 }
 
 #[tokio::test]
+async fn подробности_для_экрана_считают_людей_и_доход_по_уровням() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    let top = client(&db.store).await;
+    let empty = details(&ctx, top).await.unwrap();
+    assert_eq!((empty.buyers, empty.withdrawn), (0, usd(0)));
+    assert!(
+        empty
+            .levels
+            .iter()
+            .all(|l| l.invited == 0 && l.earned == usd(0))
+    );
+
+    let friend = client(&db.store).await;
+    let idle = client(&db.store).await;
+    let second = client(&db.store).await;
+    let third = client(&db.store).await;
+    for (referrer, invited) in [
+        (top, friend),
+        (top, idle),
+        (friend, second),
+        (second, third),
+    ] {
+        invite(&ctx, referrer, invited).await;
+    }
+    for payer in [friend, second, third] {
+        let (_, event) = pay(
+            &db.store,
+            payer,
+            "heleket",
+            Amount::new(5000, PayCurrency::Usd),
+        )
+        .await;
+        ReferralModule.on_event(&ctx, &event).await.unwrap();
+    }
+    {
+        let mut conn = db.store.conn().await.unwrap();
+        conn.referrals().set(top, friend, None).await.unwrap();
+        for (old, level, minor) in [("1", 1, 100_i64), ("2", 2, 20), ("5", 5, 3)] {
+            sqlx::query(
+                "INSERT INTO legacy_referral_credits \
+                 (source, old_id, referrer_id, referral_id, level, amount_minor, currency, earned_at) \
+                 VALUES ('bedolaga', $1, $2, $3, $4, $5, 'USD', now())",
+            )
+            .bind(old)
+            .bind(top.0)
+            .bind(friend.0)
+            .bind(level)
+            .bind(minor)
+            .execute(conn.conn())
+            .await
+            .unwrap();
+        }
+    }
+    let shown = details(&ctx, top).await.unwrap();
+    assert_eq!(shown.buyers, 1);
+    let levels: Vec<(i64, i64)> = shown
+        .levels
+        .iter()
+        .map(|l| (l.invited, l.earned.minor))
+        .collect();
+    assert_eq!(levels, [(2, 1600), (1, 520), (1, 503)]);
+    let overview = overview(&ctx, top).await.unwrap();
+    assert_eq!(
+        overview.earned.minor,
+        levels.iter().map(|(_, minor)| minor).sum::<i64>()
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn наименьшая_сумма_вывода_берётся_по_всем_способам() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    let conditions = conditions(&ctx).await.unwrap();
+    assert_eq!(conditions.levels, DEFAULT_LEVELS);
+    assert!(conditions.withdrawals && conditions.gift.is_none());
+    assert_eq!(conditions.minimum, None);
+    let method = |min: Option<i64>| PayoutOption {
+        id: "card".into(),
+        title: "Карта".into(),
+        hint: String::new(),
+        min: min.map(usd),
+    };
+    for (mins, least) in [
+        (vec![], None),
+        (vec![Some(500), Some(200)], Some(usd(200))),
+        (vec![Some(500), None], None),
+        (vec![Some(500), Some(0)], None),
+    ] {
+        let methods: Vec<PayoutOption> = mins.into_iter().map(method).collect();
+        assert_eq!(smallest(&methods), least);
+    }
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn клиентский_api_переводит_на_основной_баланс() {
     use axum::http::{Request, StatusCode};
     let Some(db) = test_store().await else {

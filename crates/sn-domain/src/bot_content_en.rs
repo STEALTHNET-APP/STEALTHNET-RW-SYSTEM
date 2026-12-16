@@ -335,6 +335,7 @@ pub fn default(key: &str) -> Option<&'static str> {
         "promo.btn.choose_tariff" => "Choose a plan",
         "promo.which_sub" => "Which subscription should get the days?",
         "promo.days_added" => "Added {days} to your subscription.",
+        "ref.screen" => "",
         "ref.title" => "<b>Invite a friend</b>",
         "ref.percent" => "Your share of every payment:\n{percent}% — friends",
         "ref.level2" => "{percent}% — their friends",
@@ -349,6 +350,11 @@ pub fn default(key: &str) -> Option<&'static str> {
         "ref.btn.transfer" => "Move to main balance",
         "ref.btn.withdraw" => "Withdraw money",
         "ref.btn.share" => "Share the link",
+        "ref.btn.buy" => "Buy or renew",
+        "ref.share_text" => "",
+        "ref.low" => {
+            "Not enough to withdraw yet: your referral balance is {balance}.\nRequests start from {min_withdrawal}."
+        }
         "ref.how" => "How would you like to get the money?",
         "ref.amount" => "How much to withdraw? Your referral balance is {amount}.{minimum}",
         "ref.minimum" => " Minimum: {amount}.",

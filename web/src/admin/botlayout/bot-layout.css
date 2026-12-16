@@ -631,6 +631,7 @@
 }
 
 .kb-connect > .toggle-row,
+.kb-referral > .toggle-row,
 .kb-buy > .toggle-row {
   border-top: 0;
 }

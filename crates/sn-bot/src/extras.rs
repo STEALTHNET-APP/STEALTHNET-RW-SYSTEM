@@ -1,15 +1,17 @@
 use crate::BotError;
 use crate::handler::{Screen, Turn, id_arg, live, main_menu, subscription_names};
 use crate::session::{Awaiting, WithdrawalDraft};
-use crate::telegram::{Button, Keyboard};
+use crate::telegram::{Button, Keyboard, strip_tags};
 use crate::text;
 use crate::ui::{self, Html, Lines, Text};
 use sn_domain::access::ClientChannel;
 use sn_domain::bot_content::Section;
+use sn_domain::bot_layout::{Screen as LayoutScreen, stack};
 use sn_domain::client::Client;
 use sn_domain::ids::SubscriptionId;
 use sn_domain::lang;
 use sn_domain::module::ModuleId;
+use sn_domain::money::Money;
 use sn_domain::payment::providers;
 use sn_domain::pricing::QuoteLineKind;
 use sn_domain::tariff::TrafficLeftover;
@@ -22,13 +24,15 @@ use sn_modules::catalog::options::{
 };
 use sn_modules::catalog::promo::{self, PromoError, PromoRejection, Purpose};
 use sn_modules::catalog::referral::{
-    self, PayoutOption, ReferralError, ReferralRejection, TransferRequest, WithdrawalRequest,
-    WithdrawalStatus,
+    self, PayoutOption, ReferralDetails, ReferralError, ReferralOverview, ReferralRejection,
+    TransferRequest, Withdrawal, WithdrawalRequest, WithdrawalStatus,
 };
 use sn_payments::Unavailable;
 use sn_services::ServiceError;
 use sn_services::bot_content::BotContent;
 use sn_services::checkout::{Channel, CheckoutResult, ItemCheckoutRequest, ItemRequest};
+use sn_services::referral_links;
+use sn_store::ReferralLevel;
 use uuid::Uuid;
 
 fn module_error(err: ModuleError) -> String {
@@ -252,17 +256,24 @@ fn back_to_referral(turn: &Turn<'_>, key: &str) -> Keyboard {
     ))
 }
 
-async fn referral_screen(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> {
-    let content = turn.content();
-    let c = &*content;
-    let ctx = turn.services().module_context();
-    let overview = referral::overview(&ctx, client.id).await?;
-    let link = overview.bot_link.clone().or_else(|| {
+struct Invite {
+    bot: Option<String>,
+    site: Option<String>,
+}
+
+fn invite(turn: &Turn<'_>, overview: &ReferralOverview) -> Invite {
+    let bot = overview.bot_link.clone().or_else(|| {
         turn.ctx
             .username
             .as_deref()
             .map(|username| referral::invite_link(username, &overview.code))
     });
+    let site = referral_links::site_url(turn.services().settings().public_url.as_deref())
+        .map(|base| format!("{base}/?ref={}", text::url_encode(&overview.code)));
+    Invite { bot, site }
+}
+
+fn standard_referral(c: &BotContent, overview: &ReferralOverview, link: Option<&str>) -> Lines {
     let mut lines = Lines::new();
     lines.add(ui::text(c, "ref.title", &[]));
     match &overview.gift {
@@ -288,7 +299,7 @@ async fn referral_screen(turn: &mut Turn<'_>, client: &Client) -> Result<Screen,
             }
         }
     }
-    if let Some(link) = &link {
+    if let Some(link) = link {
         lines.add(ui::text(c, "ref.link", &[("link", Text(link))]));
     }
     lines.add(ui::text(
@@ -296,16 +307,6 @@ async fn referral_screen(turn: &mut Turn<'_>, client: &Client) -> Result<Screen,
         "ref.invited",
         &[("count", Text(&overview.invited.to_string()))],
     ));
-    let pending: Vec<_> = overview
-        .withdrawals
-        .iter()
-        .filter(|w| {
-            matches!(
-                w.status,
-                WithdrawalStatus::Pending | WithdrawalStatus::Holding
-            )
-        })
-        .collect();
     let money = match &overview.gift {
         Some(gift) => {
             lines.add(ui::text(
@@ -320,7 +321,7 @@ async fn referral_screen(turn: &mut Turn<'_>, client: &Client) -> Result<Screen,
                     &[("count", Text(&gift.waiting.to_string()))],
                 ));
             }
-            overview.balance.minor > 0 || !pending.is_empty()
+            overview.balance.minor > 0 || overview.withdrawals.iter().any(unpaid)
         }
         None => {
             lines.add(ui::text(
@@ -345,7 +346,102 @@ async fn referral_screen(turn: &mut Turn<'_>, client: &Client) -> Result<Screen,
             ));
         }
     }
-    let mut keyboard = Keyboard::new();
+    lines
+}
+
+fn own_referral(
+    c: &BotContent,
+    overview: &ReferralOverview,
+    details: &ReferralDetails,
+    invite: &Invite,
+) -> String {
+    let [first, second, third] = &details.levels;
+    let used = |n: usize, level: &ReferralLevel| overview.levels[n] > 0 || level.earned.minor > 0;
+    let percent = |n: usize| overview.levels[n].to_string();
+    let (second_on, third_on) = (used(1, second), used(2, third));
+    let payouts = overview.withdrawals_enabled;
+    let values: [(&str, Option<String>); 17] = [
+        ("percent1", Some(percent(0))),
+        ("invited1", Some(first.invited.to_string())),
+        ("buyers", Some(details.buyers.to_string())),
+        ("income1", Some(text::money(first.earned))),
+        ("percent2", second_on.then(|| percent(1))),
+        ("invited2", second_on.then(|| second.invited.to_string())),
+        ("income2", second_on.then(|| text::money(second.earned))),
+        ("percent3", third_on.then(|| percent(2))),
+        ("invited3", third_on.then(|| third.invited.to_string())),
+        ("income3", third_on.then(|| text::money(third.earned))),
+        ("earned", Some(text::money(overview.earned))),
+        (
+            "withdrawn",
+            (payouts || details.withdrawn.minor > 0).then(|| text::money(details.withdrawn)),
+        ),
+        ("transferred", Some(text::money(overview.transferred))),
+        ("balance", Some(text::money(overview.balance))),
+        (
+            "min_withdrawal",
+            overview
+                .smallest_withdrawal()
+                .filter(|_| payouts)
+                .map(text::money),
+        ),
+        ("bot_link", invite.bot.clone()),
+        ("site_link", invite.site.clone()),
+    ];
+    let vars: Vec<(&str, Option<ui::Value<'_>>)> = values
+        .iter()
+        .map(|(name, value)| (*name, value.as_deref().map(Text)))
+        .collect();
+    c.content.lines("ref.screen", &vars)
+}
+
+fn unpaid(withdrawal: &Withdrawal) -> bool {
+    matches!(
+        withdrawal.status,
+        WithdrawalStatus::Pending | WithdrawalStatus::Holding
+    )
+}
+
+fn share_url(c: &BotContent, link: &str, brand: &str) -> String {
+    let url = format!("https://t.me/share/url?url={}", text::url_encode(link));
+    let note = strip_tags(&ui::text(c, "ref.share_text", &[("brand", Text(brand))]));
+    match note.trim() {
+        "" => url,
+        note => format!("{url}&text={}", text::url_encode(note)),
+    }
+}
+
+fn withdrawal_label(c: &BotContent, overview: &ReferralOverview) -> Option<Button> {
+    let least = overview
+        .smallest_withdrawal()
+        .unwrap_or_else(|| Money::new(0, overview.balance.currency));
+    ui::button(
+        c,
+        "ref.btn.withdraw",
+        &[("min_withdrawal", Text(&text::money(least)))],
+        "ref:w",
+    )
+}
+
+async fn referral_screen(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> {
+    let content = turn.content();
+    let c = &*content;
+    let ctx = turn.services().module_context();
+    let overview = referral::overview(&ctx, client.id).await?;
+    let invite = invite(turn, &overview);
+    let percents = overview.gift.is_none();
+    let own = percents && !c.content.template("ref.screen").trim().is_empty();
+    let mut lines = if own {
+        let details = referral::details(&ctx, client.id).await?;
+        let mut lines = Lines::new();
+        lines.add(own_referral(c, &overview, &details, &invite));
+        lines
+    } else {
+        standard_referral(c, &overview, invite.bot.as_deref())
+    };
+    let pending: Vec<_> = overview.withdrawals.iter().filter(|w| unpaid(w)).collect();
+    let mut present: Vec<(&str, Button)> = Vec::new();
+    let mut add = |key, button: Option<Button>| present.extend(button.map(|button| (key, button)));
     if !pending.is_empty() {
         lines.blank();
         for withdrawal in &pending {
@@ -361,32 +457,42 @@ async fn referral_screen(turn: &mut Turn<'_>, client: &Client) -> Result<Screen,
                 ],
             ));
             if withdrawal.status == WithdrawalStatus::Pending {
-                keyboard = keyboard.push(ui::button(
-                    c,
+                add(
                     "ref.btn.cancel_withdrawal",
-                    &[("id", Text(&id))],
-                    format!("ref:c:{}", withdrawal.id),
-                ));
+                    ui::button(
+                        c,
+                        "ref.btn.cancel_withdrawal",
+                        &[("id", Text(&id))],
+                        format!("ref:c:{}", withdrawal.id),
+                    ),
+                );
             }
         }
     }
-    if overview.balance.minor > 0 {
-        keyboard = keyboard.push(ui::button(c, "ref.btn.transfer", &[], "ref:t"));
+    let money = overview.balance.minor > 0;
+    if money {
+        add(
+            "ref.btn.transfer",
+            ui::button(c, "ref.btn.transfer", &[], "ref:t"),
+        );
     }
-    if overview.withdrawals_enabled && overview.balance.minor > 0 {
-        keyboard = keyboard.push(ui::button(c, "ref.btn.withdraw", &[], "ref:w"));
+    if overview.withdrawals_enabled && (money || (percents && c.content.withdraw_always())) {
+        add("ref.btn.withdraw", withdrawal_label(c, &overview));
     }
-    if let Some(link) = link {
-        keyboard = keyboard.push(ui::link(
-            c,
+    if let Some(link) = &invite.bot {
+        let brand = turn.services().settings().brand_name.clone();
+        add(
             "ref.btn.share",
-            &[],
-            format!("https://t.me/share/url?url={}", text::url_encode(&link)),
-        ));
+            ui::link(c, "ref.btn.share", &[], share_url(c, link, &brand)),
+        );
     }
+    add("ref.btn.buy", ui::button(c, "ref.btn.buy", &[], "buy"));
+    add("common.btn.menu", ui::menu(c));
+    present.extend(ui::links(c, LayoutScreen::Referral));
     Ok(Screen::new(lines.text())
-        .keyboard(keyboard.push(ui::menu(c)))
-        .section(Section::Referral))
+        .keyboard(Keyboard::new().rows(stack(&c.content.layout(LayoutScreen::Referral), present)))
+        .section(Section::Referral)
+        .in_app())
 }
 
 pub async fn referral_action(
@@ -406,6 +512,13 @@ pub async fn referral_action(
             let methods = referral::payout_options(&ctx).await?;
             if methods.is_empty() {
                 return referral_screen(turn, client).await;
+            }
+            if c.content.withdraw_always() {
+                let balance = referral::overview(&ctx, client.id).await?.balance;
+                let least = referral::smallest(&methods);
+                if balance.minor <= 0 || least.is_some_and(|min| balance.minor < min.minor) {
+                    return Ok(not_enough(turn, balance, least));
+                }
             }
             let mut keyboard = Keyboard::new();
             for method in &methods {
@@ -470,6 +583,21 @@ pub async fn referral_action(
         },
         _ => referral_screen(turn, client).await,
     }
+}
+
+fn not_enough(turn: &Turn<'_>, balance: Money, least: Option<Money>) -> Screen {
+    let content = turn.content();
+    let least = least.map(text::money);
+    let shown = content.content.lines(
+        "ref.low",
+        &[
+            ("balance", Some(Text(&text::money(balance)))),
+            ("min_withdrawal", least.as_deref().map(Text)),
+        ],
+    );
+    Screen::new(shown)
+        .keyboard(back_to_referral(turn, "common.btn.back"))
+        .section(Section::Referral)
 }
 
 async fn transfer_prompt(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> {

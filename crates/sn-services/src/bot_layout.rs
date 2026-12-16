@@ -6,15 +6,17 @@ use crate::services::Services;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sn_domain::bot_connect::BotConnect;
-use sn_domain::bot_content::{self as catalog, ButtonStyle, Content, ContentConfig, Value};
+use sn_domain::bot_content::{self as catalog, ButtonStyle, Content, Value};
 use sn_domain::bot_layout::{
     self as layout, AppSection, Audience, LINK_URL_MAX, LINKS_MAX, LinkButton, MenuFacts, MenuMode,
     ROW_MAX, Rows, Screen, SubscriptionFacts,
 };
 use sn_domain::client::Locale;
+use sn_domain::format;
 use sn_domain::ids::AdminId;
 use sn_domain::module::ModuleId;
-use sn_modules::catalog::{contests, roulette};
+use sn_domain::money::Money;
+use sn_modules::catalog::{contests, referral, roulette};
 use sn_store::Db;
 use std::collections::BTreeMap;
 
@@ -47,6 +49,8 @@ pub struct Install {
     pub module_buttons: Vec<crate::ext_modules::bot::ModuleButton>,
     pub connect: bool,
     pub connect_menu: bool,
+    pub payouts: bool,
+    pub payout_min: Option<Money>,
 }
 
 pub fn site_url(services: &Services) -> Option<String> {
@@ -269,6 +273,12 @@ impl Install {
                 "Видна, только когда подписку продлевает платёжная система, например Lava.top"
                     .to_string(),
             ),
+            "ref.btn.withdraw" => module(self.referral, ModuleId::Referral).or_else(|| {
+                (!self.payouts).then(|| "Вывод выключен в настройках модуля «Рефералы»".to_string())
+            }),
+            "ref.btn.cancel_withdrawal" | "ref.btn.transfer" | "ref.btn.share" | "ref.btn.buy" => {
+                module(self.referral, ModuleId::Referral)
+            }
             "sub.btn.all" => (!self.multi).then(|| {
                 "Выключено «Несколько подписок у клиента» в «Тарифы». Кнопку увидят только клиенты, у которых две подписки уже есть".to_string()
             }),
@@ -285,7 +295,8 @@ impl Install {
             | "connect.btn.auto"
             | "connect.btn.ios"
             | "connect.btn.android"
-            | "connect.btn.page" => Kind::Link,
+            | "connect.btn.page"
+            | "ref.btn.share" => Kind::Link,
             "sub.btn.copy_link" | "connect.btn.copy" => Kind::Copy,
             _ => Kind::Callback,
         }
@@ -366,12 +377,25 @@ pub struct LayoutView {
     pub texts_en: BTreeMap<&'static str, String>,
     pub connect: ConnectView,
     pub buy: BuyView,
+    pub referral: ReferralView,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BuyView {
     pub ask: bool,
     pub off: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ReferralView {
+    pub withdraw_always: bool,
+    pub off: Option<&'static str>,
+    pub gift: Option<String>,
+    pub skip_promo: bool,
+    pub levels: [u8; referral::LEVELS],
+    pub minimum: Option<String>,
+    pub minimum_en: Option<String>,
+    pub site: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -390,9 +414,11 @@ pub struct LayoutUpdate {
     pub connect: Option<BotConnect>,
     #[serde(default)]
     pub buy_ask: Option<bool>,
+    #[serde(default)]
+    pub withdraw_always: Option<bool>,
 }
 
-const PREVIEW_TEXTS: [&str; 22] = [
+const PREVIEW_TEXTS: [&str; 34] = [
     "menu.title",
     "menu.greeting",
     "menu.no_subscription",
@@ -415,7 +441,21 @@ const PREVIEW_TEXTS: [&str; 22] = [
     "sub.link",
     "connect.title",
     "connect.manual",
+    "ref.screen",
+    "ref.title",
+    "ref.percent",
+    "ref.level2",
+    "ref.level3",
+    "ref.link",
+    "ref.invited",
+    "ref.earned",
+    "ref.balance",
+    "ref.gift",
+    "ref.gift_promo",
+    "ref.gifts",
 ];
+
+const SAMPLE_REQUEST: &str = "12";
 
 fn invalid(message: impl Into<String>) -> ServiceError {
     ServiceError::rejected("bot_layout.invalid", message)
@@ -435,7 +475,8 @@ fn shown_in(screen: Screen, install: &Install, key: &str) -> Vec<ClientState> {
             .into_iter()
             .filter(|_| install.subscription(true, true).shows(key))
             .collect(),
-        Screen::Connect => vec![ClientState::Active],
+        Screen::Referral if install.off(key).is_some() => Vec::new(),
+        Screen::Connect | Screen::Referral => vec![ClientState::Active],
     }
 }
 
@@ -443,7 +484,7 @@ fn states_of(screen: Screen) -> Vec<ClientState> {
     match screen {
         Screen::Menu => vec![ClientState::New, ClientState::Active, ClientState::Ended],
         Screen::Subscription => vec![ClientState::Active, ClientState::Ended],
-        Screen::Connect => vec![ClientState::Active],
+        Screen::Connect | Screen::Referral => vec![ClientState::Active],
     }
 }
 
@@ -451,9 +492,20 @@ fn slot_label(content: &Content, install: &Install, key: &str) -> String {
     let entry = (install.connect && key == "sub.btn.connect")
         .then(|| content.connect_entry())
         .flatten();
+    let least = install
+        .payout_min
+        .map(|min| format::money_in(min, content.locale()))
+        .unwrap_or_default();
     match entry {
         Some(entry) => entry.text,
-        None => content.label(key, &[("app", Value::Text("{app}"))]),
+        None => content.label(
+            key,
+            &[
+                ("app", Value::Text("{app}")),
+                ("id", Value::Text(SAMPLE_REQUEST)),
+                ("min_withdrawal", Value::Text(&least)),
+            ],
+        ),
     }
 }
 
@@ -466,7 +518,7 @@ fn screen_view(
 ) -> ScreenView {
     let config = content.config();
     let custom = config.layouts.get(screen.as_str());
-    let own = layout::link_keys(&config.links, screen);
+    let own = layout::link_keys(config.all_links(), screen);
     let standard = layout::standard_with(screen, content.menu_columns(), &own);
     ScreenView {
         key: screen,
@@ -509,7 +561,7 @@ fn screen_view(
                     when: slot.when,
                     off: install.off(slot.key),
                     hidden: config.hides(slot.key),
-                    hideable: entry.is_some_and(|e| e.optional),
+                    hideable: entry.is_some_and(|e| e.can_hide()),
                     twin: catalog::twin(slot.key),
                     style: own.and_then(|o| o.style),
                     emoji: own.is_some_and(|o| o.emoji_id.is_some()),
@@ -533,14 +585,15 @@ impl<'a> BotLayoutOps<'a> {
     }
 
     pub async fn view(&self) -> ServiceResult<LayoutView> {
-        let install = Install::load(self.services).await;
+        let terms = referral::conditions(&self.services.module_context()).await?;
+        let install = Install {
+            payouts: terms.withdrawals,
+            payout_min: Some(terms.minimum.unwrap_or(Money::new(0, terms.currency))),
+            ..Install::load(self.services).await
+        };
         let runtime = self.services.bot_content();
         let content = &runtime.content;
-        let mut unhidden: ContentConfig = content.config().clone();
-        for own in unhidden.buttons.values_mut() {
-            own.hidden = false;
-        }
-        let plain = Content::new(unhidden);
+        let plain = Content::new(content.config().unhidden());
         let plain_en = plain.clone().in_locale(Locale::En);
         let english = content.clone().in_locale(Locale::En);
         Ok(LayoutView {
@@ -572,6 +625,26 @@ impl<'a> BotLayoutOps<'a> {
                     "Сейчас у клиента может быть только одна подписка, поэтому бот не спрашивает",
                 ),
             },
+            referral: ReferralView {
+                withdraw_always: content.withdraw_always(),
+                off: if !install.referral {
+                    Some("Модуль «Рефералы» выключен, клиенты этот экран не видят")
+                } else if terms.gift.is_some() {
+                    Some(
+                        "Сейчас за друга даётся подарок, поэтому вывод виден, только когда на балансе есть деньги",
+                    )
+                } else if !install.payouts {
+                    Some("Вывод выключен в настройках модуля «Рефералы»")
+                } else {
+                    None
+                },
+                skip_promo: terms.gift.as_ref().is_some_and(|gift| gift.skip_promo),
+                gift: terms.gift.map(|gift| gift.label()),
+                levels: terms.levels,
+                minimum: terms.minimum.map(|min| format::money_in(min, Locale::Ru)),
+                minimum_en: terms.minimum.map(|min| format::money_in(min, Locale::En)),
+                site: install.site,
+            },
         })
     }
 
@@ -584,18 +657,18 @@ impl<'a> BotLayoutOps<'a> {
         if let Some(links) = &update.links {
             let links = layout::clean_links(links).map_err(invalid)?;
             for link in &links {
-                match current.links.iter().find(|old| old.key == link.key) {
+                match current.all_links().find(|old| old.key == link.key) {
                     None => added.push(link.text.clone()),
                     Some(old) if old != link => changed.push(link.text.clone()),
                     Some(_) => {}
                 }
             }
-            for old in &current.links {
+            for old in current.all_links() {
                 if !links.iter().any(|link| link.key == old.key) {
                     removed.push(old.text.clone());
                 }
             }
-            next.links = links;
+            next.set_links(links);
         }
         let mut screens = Vec::new();
         let mut reset = Vec::new();
@@ -611,7 +684,7 @@ impl<'a> BotLayoutOps<'a> {
                     }
                 }
                 Some(rows) => {
-                    let own = layout::link_keys(&next.links, screen);
+                    let own = layout::link_keys(next.all_links(), screen);
                     let clean = layout::clean(screen, rows, &own)
                         .map_err(|p| invalid(p.message(screen)))?;
                     if next.layouts.get(screen.as_str()) != Some(&clean) {
@@ -621,14 +694,17 @@ impl<'a> BotLayoutOps<'a> {
                 }
             }
         }
-        if next.links != current.links {
+        if !next.all_links().eq(current.all_links()) {
             for screen in Screen::ALL {
                 if touched.contains(&screen) {
                     continue;
                 }
-                let own = layout::link_keys(&next.links, screen);
-                if let Some(saved) = next.layouts.get(screen.as_str()) {
-                    let fresh = layout::normalize(screen, saved, &own);
+                let own = layout::link_keys(next.all_links(), screen);
+                let fresh = next
+                    .layouts
+                    .get(screen.as_str())
+                    .map(|saved| layout::normalize(screen, saved, &own));
+                if let Some(fresh) = fresh {
                     next.layouts.insert(screen.as_str().to_string(), fresh);
                 }
             }
@@ -637,22 +713,18 @@ impl<'a> BotLayoutOps<'a> {
         let mut shown = Vec::new();
         for (key, hide) in &update.hidden {
             let hideable = Screen::ALL.iter().any(|s| s.slot(key).is_some())
-                && catalog::entry(key).is_some_and(|e| e.optional);
+                && catalog::entry(key).is_some_and(|e| e.can_hide());
             if !hideable {
                 return Err(invalid(format!("Кнопку {key} нельзя скрыть")));
             }
-            let own = next.buttons.entry(key.clone()).or_default();
-            if own.hidden != *hide {
-                own.hidden = *hide;
+            if next.hides(key) != *hide {
                 if *hide {
                     hidden.push(key.as_str());
                 } else {
                     shown.push(key.as_str());
                 }
             }
-            if own.is_empty() {
-                next.buttons.remove(key);
-            }
+            next.set_hidden(key, *hide);
         }
         let mut show: BTreeMap<Audience, Vec<&str>> = BTreeMap::new();
         for (key, audience) in &update.show {
@@ -703,6 +775,9 @@ impl<'a> BotLayoutOps<'a> {
         if let Some(ask) = update.buy_ask {
             next.buy_ask = ask;
         }
+        if let Some(always) = update.withdraw_always {
+            next.withdraw_always = always;
+        }
         if next == current {
             return self.view().await;
         }
@@ -726,6 +801,9 @@ impl<'a> BotLayoutOps<'a> {
         }
         if next.buy_ask != current.buy_ask {
             details["bot_buy_ask"] = json!(next.buy_ask);
+        }
+        if next.withdraw_always != current.withdraw_always {
+            details["bot_withdraw_always"] = json!(next.withdraw_always);
         }
         for (audience, keys) in &show {
             let field = match audience {

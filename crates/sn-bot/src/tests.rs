@@ -56,6 +56,7 @@ mod reference;
 mod referral_gift;
 mod referral_login;
 mod referral_payouts;
+mod referral_screen;
 mod renewal_devices;
 mod renewal_start;
 mod runtime;

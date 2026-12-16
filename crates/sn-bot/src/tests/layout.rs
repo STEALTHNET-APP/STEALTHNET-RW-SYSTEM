@@ -38,6 +38,7 @@ async fn save(services: &Services, admin: AdminId, screen: &str, layout: Option<
                 show: BTreeMap::new(),
                 connect: None,
                 buy_ask: None,
+                withdraw_always: None,
             },
             admin,
         )
@@ -296,6 +297,7 @@ async fn в_ряду_бота_не_больше_трёх_кнопок() {
                 show: BTreeMap::new(),
                 connect: None,
                 buy_ask: None,
+                withdraw_always: None,
             },
             admin,
         )

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, ApiError } from '../../lib/api';
 import { dateLong } from '../../lib/format';
+import { REFERRAL_SAMPLES } from '../botlayout/model';
 import { useSession } from '../session';
 import { Switch } from '../ui';
 import '../form.css';
@@ -21,11 +22,14 @@ type Entry = {
   default: string;
   vars: Var[];
   optional: boolean;
+  extra?: boolean;
   twin?: string;
   text: string | null;
   button: ButtonOverride | null;
   default_en: string;
   text_en: string | null;
+  sample?: string | null;
+  sample_en?: string | null;
 };
 type Lang = 'ru' | 'en';
 type SectionInfo = { key: string; title: string; image: string | null };
@@ -51,6 +55,7 @@ const STYLES: Array<{ value: Style | ''; label: string }> = [
 ];
 
 const SAMPLES: Record<string, string> = {
+  ...REFERRAL_SAMPLES.ru,
   name: 'Алексей',
   tariff: 'Стандарт',
   current: 'Базовый',
@@ -108,6 +113,7 @@ const SAMPLES: Record<string, string> = {
 
 const SAMPLES_EN: Record<string, string> = {
   ...SAMPLES,
+  ...REFERRAL_SAMPLES.en,
   name: 'Ann',
   tariff: 'Standard',
   current: 'Basic',
@@ -152,8 +158,17 @@ const SAMPLES_EN: Record<string, string> = {
 
 const TELEGRAM_ID = '5093118422';
 
+const ORDERED = ['menu', 'subscription', 'connect', 'referral'];
+
+const NOTES: Record<string, string> = {
+  'buy.menu_title':
+    'Общий шаблон для всех категорий с вложенным выбором. Описание категории и пояснения к тарифам задаются в «Тарифы» → «Изменить категорию», в предпросмотре — пример.',
+  'ref.screen':
+    'Пусто — бот собирает экран из строк ниже. Строку, для которой нет данных, бот пропускает: например, про третий уровень, если процента за него нет. Заявки на вывод добавит сам. Если вместо процентов за друга даётся подарок, экран остаётся стандартным.',
+};
+
 function englishEntry(entry: Entry): Entry {
-  return { ...entry, default: entry.default_en, text: entry.text_en };
+  return { ...entry, default: entry.default_en, text: entry.text_en, sample: entry.sample_en };
 }
 
 function failText(err: unknown, fallback: string): string {
@@ -215,7 +230,7 @@ function sameButton(a: ButtonDraft, b: ButtonDraft): boolean {
 
 function draftIsPlain(entry: Entry, draft: ButtonDraft): boolean {
   const text = draft.text.trim();
-  return (text === '' || text === entry.default) && draft.emoji_id.trim() === '' && draft.style === '' && !draft.hidden;
+  return (text === '' || text === entry.default) && draft.emoji_id.trim() === '' && draft.style === '' && draft.hidden === Boolean(entry.extra);
 }
 
 function textProblem(entry: Entry, value: string, max: number): string | null {
@@ -598,8 +613,8 @@ export function SettingsBotTexts() {
               <h3 id={`bt-s-${info.key}`} className="section-title">
                 {info.title}
               </h3>
-              {info.key === 'menu' || info.key === 'subscription' || info.key === 'connect' ? (
-                <Link to="/admin/settings/bot/layout" className="bt-reset hov bt-order">
+              {ORDERED.includes(info.key) ? (
+                <Link to={`/admin/settings/bot/layout?screen=${info.key}`} className="bt-reset hov bt-order">
                   Порядок кнопок
                 </Link>
               ) : null}
@@ -702,7 +717,8 @@ function TextRow({ entry, value, max, hardMax, image, brand, lang, untranslated,
   const length = visibleLength(filled);
   const over = image !== null && length > max;
   const custom = entry.text !== null || value !== entry.default;
-  const rows = Math.min(8, Math.max(2, value.split('\n').length + (value.length > 90 ? 1 : 0)));
+  const rows = Math.min(entry.sample ? 30 : 8, Math.max(2, value.split('\n').length + (value.length <= 90 ? 0 : entry.sample ? 3 : 1)));
+  const note = NOTES[entry.key];
   return (
     <div className="row bt-entry">
       <label htmlFor={id} className="rl">
@@ -717,7 +733,7 @@ function TextRow({ entry, value, max, hardMax, image, brand, lang, untranslated,
           className="field bt-text"
           rows={rows}
           value={value}
-          placeholder={entry.optional ? 'Пусто — строка не показывается' : entry.default}
+          placeholder={entry.sample ? 'Пусто — стандартный экран' : entry.optional ? 'Пусто — строка не показывается' : entry.default}
           aria-invalid={problem !== null}
           aria-describedby={`${id}-cap`}
           onFocus={onFocus}
@@ -726,9 +742,7 @@ function TextRow({ entry, value, max, hardMax, image, brand, lang, untranslated,
           spellCheck
           lang={lang}
         />
-        {entry.key === 'buy.menu_title' ? (
-          <span className="cap">Общий шаблон для всех категорий с вложенным выбором. Описание категории и пояснения к тарифам задаются в «Тарифы» → «Изменить категорию», в предпросмотре — пример.</span>
-        ) : null}
+        {note ? <span className="cap">{note}</span> : null}
         {entry.vars.length ? (
           <span className="bt-vars" aria-label="Подстановки">
             {entry.vars.map((v) => (
@@ -744,13 +758,18 @@ function TextRow({ entry, value, max, hardMax, image, brand, lang, untranslated,
             {problem ??
               (over
                 ? `С картинкой Telegram показывает до ${max} знаков, это сообщение уйдёт без картинки`
-                : entry.optional
+                : entry.optional && !entry.sample
                   ? 'Необязательная строка'
                   : '')}
           </span>
           <span className="cap num">
             {length} / {image ? max : hardMax}
           </span>
+          {entry.sample && !value.trim() ? (
+            <button type="button" className="bt-reset hov" onClick={() => onChange(entry.sample ?? '')} disabled={disabled}>
+              Вставить образец
+            </button>
+          ) : null}
           {value !== entry.default ? (
             <button type="button" className="bt-reset hov" onClick={() => onChange(entry.default)} disabled={disabled}>
               Как было
@@ -765,7 +784,7 @@ function TextRow({ entry, value, max, hardMax, image, brand, lang, untranslated,
                 <TelegramText html={filled} />
               </div>
             ) : (
-              <span className="cap">Строка не будет показана</span>
+              <span className="cap">{entry.sample ? 'Бот покажет стандартный экран' : 'Строка не будет показана'}</span>
             )}
           </div>
         ) : null}
