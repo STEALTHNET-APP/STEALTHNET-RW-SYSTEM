@@ -705,6 +705,7 @@ impl<'a> Auth<'a> {
                 utm_links: admin.utm_links,
                 utm_sums: admin.utm_sums,
                 utm_sources: admin.utm_sources,
+                module_pages: admin.module_pages,
             },
             must_change_password: admin.must_change_password,
         })
@@ -917,6 +918,7 @@ impl<'a> Auth<'a> {
                 utm_links: admin.utm_links,
                 utm_sums: admin.utm_sums,
                 utm_sources: admin.utm_sources,
+                module_pages: admin.module_pages,
             },
             must_change_password: false,
         })
@@ -1002,6 +1004,7 @@ impl<'a> Auth<'a> {
             utm_links: admin.utm_links,
             utm_sums: admin.utm_sums,
             utm_sources: admin.utm_sources,
+            module_pages: admin.module_pages,
         })
     }
 

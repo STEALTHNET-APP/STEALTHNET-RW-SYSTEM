@@ -743,6 +743,7 @@ fn admin_as(admin_id: sn_domain::ids::AdminId, role: AdminRole) -> AdminPrincipa
         utm_links: None,
         utm_sums: false,
         utm_sources: None,
+        module_pages: Default::default(),
     }
 }
 

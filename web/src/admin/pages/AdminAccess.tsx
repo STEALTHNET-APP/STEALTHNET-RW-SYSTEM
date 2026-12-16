@@ -1,126 +1,60 @@
-import type { Permission } from '../../lib/types';
+import { Fragment } from 'react';
+import type { ModulePages, Permission } from '../../lib/types';
+import {
+  ACCESS_GROUPS,
+  PART_OF,
+  count,
+  pageChanges,
+  pageRows,
+  pageToggled,
+  tagsOf,
+  toggled,
+  type Access,
+  type ModulePage,
+  type UtmLinkBrief,
+  type UtmSource,
+} from './accessModel';
 
-export type UtmLinkBrief = { id: number; title: string; source: string; medium: string | null; campaign: string | null; archived?: boolean };
-
-export type UtmSource = { name: string; links: number };
-
-export type Access = { permissions: Permission[]; utm_links: number[] | null; utm_sources: string[] | null; utm_sums: boolean };
-
-export const ACCESS_GROUPS: Array<{ title: string; items: Array<[Permission, string]> }> = [
-  {
-    title: 'Клиенты',
-    items: [
-      ['clients_read', 'Просмотр'],
-      ['clients_write', 'Изменения'],
-      ['clients_delete', 'Удаление клиентов и подписок'],
-      ['clients_login', 'Вход за клиента'],
-      ['clients_export', 'Выгрузка в CSV и JSON'],
-      ['discounts', 'Личные скидки'],
-    ],
-  },
-  { title: 'Поддержка', items: [['support', 'Обращения клиентов']] },
-  {
-    title: 'Деньги',
-    items: [
-      ['money', 'Платежи, суммы, аналитика, рефералы'],
-      ['refunds', 'Возвраты'],
-    ],
-  },
-  {
-    title: 'Тарифы и серверы',
-    items: [
-      ['tariffs', 'Тарифы'],
-      ['infrastructure', 'Инфраструктура'],
-    ],
-  },
-  {
-    title: 'Маркетинг',
-    items: [
-      ['broadcast', 'Рассылки'],
-      ['promo', 'Промокоды'],
-      ['promolinks', 'Промо-ссылки'],
-      ['gifts', 'Подарки'],
-      ['contests', 'Конкурсы'],
-      ['roulette', 'Рулетка'],
-      ['utm', 'UTM-метки'],
-    ],
-  },
-  {
-    title: 'Система',
-    items: [
-      ['modules', 'Модули'],
-      ['settings', 'Настройки'],
-      ['audit_log', 'Журнал действий'],
-      ['backups', 'Резервные копии'],
-      ['remna_sync', 'Синхронизация с Remnawave'],
-      ['bot_management', 'Дополнительные боты'],
-    ],
-  },
-];
-
-const NEEDS: Partial<Record<Permission, Permission[]>> = {
-  clients_write: ['clients_read'],
-  clients_login: ['clients_read'],
-  clients_export: ['clients_read'],
-  clients_delete: ['clients_read', 'clients_write'],
-  discounts: ['clients_read'],
+type PagesProps = {
+  value: ModulePages;
+  onChange: (next: ModulePages) => void;
+  pages: ModulePage[] | null;
+  rights: Permission[];
+  disabled?: boolean;
 };
 
-const PART_OF: Partial<Record<Permission, [Permission, string]>> = {
-  discounts: ['money', 'входят в «Деньги»'],
-};
-
-export function toggled(access: Access, permission: Permission): Access {
-  const on = access.permissions.includes(permission);
-  const permissions = on
-    ? access.permissions.filter((p) => p !== permission && !NEEDS[p]?.includes(permission))
-    : [...new Set([...access.permissions, permission, ...(NEEDS[permission] ?? [])])];
-  const utm = permissions.includes('utm');
-  const utm_links = utm ? access.utm_links : null;
-  const utm_sources = utm ? access.utm_sources : null;
-  return { permissions, utm_links, utm_sources, utm_sums: (utm_links !== null || utm_sources !== null) && access.utm_sums };
-}
-
-function tagsOf(link: UtmLinkBrief): string {
-  return [link.source, link.medium, link.campaign].filter(Boolean).join(' · ');
-}
-
-function count(n: number, one: string, few: string, many: string): string {
-  const mod10 = n % 10;
-  const mod100 = n % 100;
-  const word = mod10 === 1 && mod100 !== 11 ? one : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) ? few : many;
-  return `${n} ${word}`;
-}
-
-export function accessReady(access: Access): boolean {
-  return access.permissions.length > 0 && access.utm_links?.length !== 0 && access.utm_sources?.length !== 0;
-}
-
-function utmScope(access: Access): string | null {
-  const sums = access.utm_sums ? ', с суммами' : '';
-  if (access.utm_sources) {
-    return `${count(access.utm_sources.length, 'источник', 'источника', 'источников')}${sums}`;
+export function ModulePagesGroup({ value, onChange, pages, rights, disabled }: PagesProps) {
+  const rows = pageRows(value, pages, rights);
+  if (!rows.length) {
+    return null;
   }
-  return access.utm_links ? `${count(access.utm_links.length, 'ссылка', 'ссылки', 'ссылок')}${sums}` : null;
-}
-
-export function accessSummary(access: Access): string {
-  const names: string[] = [];
-  const scope = utmScope(access);
-  for (const group of ACCESS_GROUPS) {
-    const on = group.items.filter(([p]) => access.permissions.includes(p));
-    if (!on.length) {
-      continue;
-    }
-    if (group.title === 'Маркетинг' || group.title === 'Система' || group.title === 'Тарифы и серверы') {
-      for (const [p, label] of on) {
-        names.push(p === 'utm' && scope ? `${label} (${scope})` : label);
-      }
-    } else {
-      names.push(`${group.title}: ${on.map(([, label]) => label.toLowerCase()).join(', ')}`);
-    }
-  }
-  return names.length ? names.join(' · ') : 'Пока ничего не отмечено';
+  return (
+    <div className="acc-group">
+      <span className="acc-title">Страницы модулей</span>
+      <span className="acc">
+        {rows.map((row) => (
+          <Fragment key={row.id}>
+            <label className="key-grant">
+              <input type="checkbox" checked={row.access !== null} onChange={() => onChange(pageToggled(value, row.id))} disabled={disabled} />
+              <span>
+                {row.title}
+                {row.note ? <span className="muted"> {row.note}</span> : null}
+              </span>
+            </label>
+            {row.access && row.installed ? (
+              <span className="acc-links">
+                <label className="key-grant">
+                  <input type="checkbox" checked={row.access === 'full'} onChange={() => onChange(pageChanges(value, row.id))} disabled={disabled} />
+                  <span>Можно менять: начисления, призы и настройки модуля</span>
+                </label>
+              </span>
+            ) : null}
+          </Fragment>
+        ))}
+        <span className="cap">Отмеченная страница появится у сотрудника в меню, по умолчанию только для просмотра.</span>
+      </span>
+    </div>
+  );
 }
 
 type EditorProps = {
@@ -128,11 +62,12 @@ type EditorProps = {
   onChange: (next: Access) => void;
   links: UtmLinkBrief[] | null;
   sources: UtmSource[] | null;
+  pages: ModulePage[] | null;
   disabled?: boolean;
   idPrefix: string;
 };
 
-export function AccessEditor({ value, onChange, links, sources, disabled, idPrefix }: EditorProps) {
+export function AccessEditor({ value, onChange, links, sources, pages, disabled, idPrefix }: EditorProps) {
   const utm = value.permissions.includes('utm');
   const bySource = value.utm_sources !== null;
   const only = !bySource && value.utm_links !== null;
@@ -260,6 +195,13 @@ export function AccessEditor({ value, onChange, links, sources, disabled, idPref
           </span>
         </div>
       ))}
+      <ModulePagesGroup
+        value={value.module_pages}
+        onChange={(module_pages) => onChange({ ...value, module_pages })}
+        pages={pages}
+        rights={value.permissions}
+        disabled={disabled}
+      />
     </div>
   );
 }

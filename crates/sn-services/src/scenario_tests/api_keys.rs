@@ -13,6 +13,7 @@ fn session(admin_id: AdminId, role: AdminRole) -> AdminPrincipal {
         utm_links: None,
         utm_sums: false,
         utm_sources: None,
+        module_pages: Default::default(),
     }
 }
 
@@ -43,6 +44,7 @@ async fn member(
                 utm_links: None,
                 utm_sums: false,
                 utm_sources: None,
+                module_pages: None,
             },
         )
         .await

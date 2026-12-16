@@ -733,6 +733,7 @@ async fn суммы_подарков_видны_только_с_правом_д�
             utm_links: None,
             utm_sums: false,
             utm_sources: None,
+            module_pages: Default::default(),
         };
         let router = router.clone();
         async move {

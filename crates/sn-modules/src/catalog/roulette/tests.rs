@@ -548,6 +548,7 @@ async fn рулетка_настраивается_и_крутится_чере�
         utm_links: None,
         utm_sums: false,
         utm_sources: None,
+        module_pages: Default::default(),
     };
     let admin_router = registry.admin_router(ctx.clone());
     let saved = admin_router

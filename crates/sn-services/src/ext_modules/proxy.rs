@@ -1,5 +1,5 @@
 use super::signing::{self, PageClaims};
-use super::{ExtModulesOps, runtime, secret_key, store};
+use super::{ExtModulesOps, Pass, pass, runtime, secret_key, store};
 use crate::error::ServiceResult;
 use crate::settings::read_secret;
 use base64::Engine;
@@ -7,7 +7,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::Duration;
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
-use sn_domain::access::{AdminPrincipal, AdminRole, Permission};
+use sn_domain::access::AdminPrincipal;
 use sn_domain::ids::AdminId;
 use sn_store::Db;
 use std::collections::HashMap;
@@ -148,8 +148,7 @@ pub struct PageEntry {
     key: Vec<u8>,
     admin_id: i64,
     email: String,
-    role: AdminRole,
-    permissions: Vec<Permission>,
+    pass: Pass,
 }
 
 impl PageEntry {
@@ -164,8 +163,8 @@ impl PageEntry {
             module: self.module.clone(),
             admin_id: self.admin_id,
             email: self.email.clone(),
-            role: self.role,
-            permissions: self.permissions.clone(),
+            role: self.pass.role,
+            permissions: self.pass.permissions.clone(),
         };
         signing::page_token(&self.key, &claims)
     }
@@ -405,13 +404,10 @@ impl ExtModulesOps<'_> {
         let Some((claims, scope)) = read_scoped(&key, module, cap, now.timestamp()) else {
             return Ok(None);
         };
-        let (needs, only) = match scope {
-            Scope::Page => match row.manifest.page.as_ref() {
-                Some(page) => (page.permission, None),
-                None => return Ok(None),
-            },
+        let only = match scope {
+            Scope::Page => None,
             Scope::Card => match row.manifest.client_card.as_ref() {
-                Some(card) => (card.permission, Some(card.path.clone())),
+                Some(card) => Some(card.path.clone()),
                 None => return Ok(None),
             },
         };
@@ -428,16 +424,17 @@ impl ExtModulesOps<'_> {
         let principal = AdminPrincipal {
             admin_id,
             role: admin.role,
-            permissions: admin.permissions.clone(),
+            permissions: admin.permissions,
             session_id: claims.session,
             api_key: None,
-            utm_links: admin.utm_links.clone(),
+            utm_links: admin.utm_links,
             utm_sums: admin.utm_sums,
-            utm_sources: admin.utm_sources.clone(),
+            utm_sources: admin.utm_sources,
+            module_pages: admin.module_pages,
         };
-        if !principal.can(needs) {
+        let Some(pass) = pass(&principal, &row.manifest, scope) else {
             return Ok(None);
-        }
+        };
         let entry = Arc::new(PageEntry {
             module: module.to_string(),
             base: runtime::url(
@@ -451,11 +448,7 @@ impl ExtModulesOps<'_> {
             key,
             admin_id: claims.admin,
             email: admin.email,
-            role: admin.role,
-            permissions: Permission::ALL
-                .into_iter()
-                .filter(|p| principal.can(*p))
-                .collect(),
+            pass,
         });
         remember(cache_key, entry.clone());
         Ok(Some(entry))

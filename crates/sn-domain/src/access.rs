@@ -2,6 +2,7 @@ use crate::DomainError;
 use crate::ids::{AdminId, ClientId};
 use crate::module::ModuleId;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -183,7 +184,48 @@ impl AdminRole {
             AdminRole::Custom => false,
         }
     }
+
+    pub const fn takes_module_pages(self) -> bool {
+        match self {
+            AdminRole::Owner | AdminRole::Admin => false,
+            AdminRole::Support | AdminRole::ReadOnly | AdminRole::Custom => true,
+        }
+    }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModuleAccess {
+    View,
+    Full,
+}
+
+impl ModuleAccess {
+    pub const ALL: [ModuleAccess; 2] = [ModuleAccess::View, ModuleAccess::Full];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            ModuleAccess::View => "view",
+            ModuleAccess::Full => "full",
+        }
+    }
+
+    pub const fn title(self) -> &'static str {
+        match self {
+            ModuleAccess::View => "просмотр",
+            ModuleAccess::Full => "просмотр и изменения",
+        }
+    }
+
+    pub fn parse(value: &str) -> Result<Self, DomainError> {
+        ModuleAccess::ALL
+            .into_iter()
+            .find(|access| access.as_str() == value)
+            .ok_or_else(|| DomainError::unknown("module_access", value))
+    }
+}
+
+pub type ModulePages = BTreeMap<String, ModuleAccess>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdminPrincipal {
@@ -199,6 +241,8 @@ pub struct AdminPrincipal {
     pub utm_sums: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub utm_sources: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "ModulePages::is_empty")]
+    pub module_pages: ModulePages,
 }
 
 impl AdminPrincipal {
@@ -207,6 +251,13 @@ impl AdminPrincipal {
             return holds(&self.permissions, permission);
         }
         is_allowed(self.role, &self.permissions, permission)
+    }
+
+    pub fn module_access(&self, module: &str) -> Option<ModuleAccess> {
+        if self.api_key.is_some() || !self.role.takes_module_pages() {
+            return None;
+        }
+        self.module_pages.get(module).copied()
     }
 
     pub fn own_utm_only(&self) -> bool {
@@ -246,6 +297,20 @@ pub fn utm_sources_apply(
     utm_sources.filter(|sources| {
         role == AdminRole::Custom && utm_links.is_some_and(<[i64]>::is_empty) && !sources.is_empty()
     })
+}
+
+pub fn module_pages_apply(role: AdminRole, stored: &serde_json::Value) -> ModulePages {
+    if !role.takes_module_pages() {
+        return ModulePages::new();
+    }
+    stored
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(module, access)| {
+            Some((module.clone(), ModuleAccess::parse(access.as_str()?).ok()?))
+        })
+        .collect()
 }
 
 pub fn same_source(a: &str, b: &str) -> bool {
@@ -510,6 +575,7 @@ mod tests {
             utm_links: None,
             utm_sums: false,
             utm_sources: None,
+            module_pages: ModulePages::new(),
         }
     }
 
@@ -638,6 +704,105 @@ mod tests {
             ])
             .sees_client_balance()
         );
+    }
+
+    fn marked(role: AdminRole, permissions: &[Permission]) -> AdminPrincipal {
+        AdminPrincipal {
+            module_pages: ModulePages::from([
+                ("bonus-game".to_string(), ModuleAccess::View),
+                ("shop".to_string(), ModuleAccess::Full),
+            ]),
+            ..principal(role, permissions, None)
+        }
+    }
+
+    #[test]
+    fn страницы_модулей_отмечаются_только_сотрудникам_и_не_действуют_у_ключа() {
+        for role in [AdminRole::Support, AdminRole::ReadOnly, AdminRole::Custom] {
+            assert!(role.takes_module_pages(), "{role:?}");
+            let staff = marked(role, &[]);
+            assert_eq!(
+                staff.module_access("bonus-game"),
+                Some(ModuleAccess::View),
+                "{role:?}"
+            );
+            assert_eq!(
+                staff.module_access("shop"),
+                Some(ModuleAccess::Full),
+                "{role:?}"
+            );
+            assert_eq!(staff.module_access("other"), None, "{role:?}");
+            let key = AdminPrincipal {
+                api_key: Some(4),
+                ..marked(role, &[])
+            };
+            assert_eq!(key.module_access("shop"), None, "{role:?}");
+        }
+        for role in [AdminRole::Owner, AdminRole::Admin] {
+            assert!(!role.takes_module_pages(), "{role:?}");
+            assert_eq!(marked(role, &[]).module_access("shop"), None, "{role:?}");
+        }
+    }
+
+    #[test]
+    fn страницы_модулей_не_добавляют_прав_в_самой_панели() {
+        for role in AdminRole::ALL {
+            for extra in [&[][..], &[Permission::Utm], &[Permission::Money]] {
+                let plain = principal(role, extra, None);
+                let with_pages = marked(role, extra);
+                for permission in Permission::ALL {
+                    assert_eq!(
+                        with_pages.can(permission),
+                        plain.can(permission),
+                        "{role:?} {extra:?} {permission:?}"
+                    );
+                }
+            }
+        }
+        assert!(!marked(AdminRole::Support, &[]).can(Permission::Modules));
+    }
+
+    #[test]
+    fn страницы_модулей_читаются_из_базы_и_не_выводятся_пустыми() {
+        let stored = serde_json::json!({
+            "bonus-game": "view",
+            "shop": "full",
+            "later": "owner",
+            "broken": 1
+        });
+        let expected = ModulePages::from([
+            ("bonus-game".to_string(), ModuleAccess::View),
+            ("shop".to_string(), ModuleAccess::Full),
+        ]);
+        for role in [AdminRole::Support, AdminRole::ReadOnly, AdminRole::Custom] {
+            assert_eq!(module_pages_apply(role, &stored), expected, "{role:?}");
+        }
+        for role in [AdminRole::Owner, AdminRole::Admin] {
+            assert!(module_pages_apply(role, &stored).is_empty(), "{role:?}");
+        }
+        assert!(module_pages_apply(AdminRole::Support, &serde_json::json!([])).is_empty());
+        let plain = serde_json::to_value(principal(AdminRole::Support, &[], None)).unwrap();
+        assert!(plain.get("module_pages").is_none(), "{plain}");
+        let back: AdminPrincipal = serde_json::from_value(plain).unwrap();
+        assert!(back.module_pages.is_empty());
+        let staff = marked(AdminRole::Support, &[]);
+        let json = serde_json::to_value(&staff).unwrap();
+        assert_eq!(
+            json["module_pages"],
+            serde_json::json!({ "bonus-game": "view", "shop": "full" })
+        );
+        assert_eq!(
+            serde_json::from_value::<AdminPrincipal>(json).unwrap(),
+            staff
+        );
+        for access in ModuleAccess::ALL {
+            assert_eq!(ModuleAccess::parse(access.as_str()).unwrap(), access);
+            assert_eq!(
+                serde_json::to_value(access).unwrap(),
+                serde_json::json!(access.as_str())
+            );
+        }
+        assert!(ModuleAccess::parse("owner").is_err());
     }
 
     #[test]

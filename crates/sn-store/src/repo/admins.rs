@@ -2,9 +2,12 @@ use crate::crypto::SealedSecret;
 use crate::error::{StoreError, StoreResult};
 use crate::repo::sessions::AdminLoginMethod;
 use chrono::{DateTime, Utc};
-use sn_domain::access::{AdminRole, Permission, utm_sources_apply, utm_sums_apply};
+use sn_domain::access::{
+    AdminRole, ModulePages, Permission, module_pages_apply, utm_sources_apply, utm_sums_apply,
+};
 use sn_domain::ids::AdminId;
 use sqlx::PgConnection;
+use sqlx::types::Json;
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +26,7 @@ pub struct AdminRecord {
     pub utm_links: Option<Vec<i64>>,
     pub utm_sums: bool,
     pub utm_sources: Option<Vec<String>>,
+    pub module_pages: ModulePages,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,11 +54,12 @@ struct AdminRow {
     utm_links: Option<Vec<i64>>,
     utm_sums: bool,
     utm_sources: Option<Vec<String>>,
+    module_pages: Json<serde_json::Value>,
 }
 
 const COLUMNS: &str = "id, email, password_hash, role, permissions, totp_secret, totp_nonce, totp_last_step, \
                        telegram_ids, must_change_password, disabled_at, created_at, utm_links, utm_sums, \
-                       utm_sources";
+                       utm_sources, module_pages";
 
 impl TryFrom<AdminRow> for AdminRecord {
     type Error = StoreError;
@@ -85,6 +90,7 @@ impl TryFrom<AdminRow> for AdminRecord {
             utm_sums: utm_sums_apply(role, row.utm_links.as_deref(), row.utm_sums),
             utm_sources: utm_sources_apply(role, row.utm_links.as_deref(), row.utm_sources),
             utm_links: row.utm_links,
+            module_pages: module_pages_apply(role, &row.module_pages.0),
         })
     }
 }
@@ -219,11 +225,14 @@ impl<'c> AdminsRepo<'c> {
             "UPDATE admins SET role = $2, permissions = $3, \
              utm_links = CASE WHEN $2 = 'custom' THEN utm_links END, \
              utm_sums = CASE WHEN $2 = 'custom' THEN utm_sums ELSE false END, \
-             utm_sources = CASE WHEN $2 = 'custom' THEN utm_sources END WHERE id = $1",
+             utm_sources = CASE WHEN $2 = 'custom' THEN utm_sources END, \
+             module_pages = CASE WHEN $4 AND role NOT IN ('owner', 'admin') THEN module_pages ELSE '{}' END \
+             WHERE id = $1",
         )
         .bind(id.0)
         .bind(role.as_str())
         .bind(&permissions)
+        .bind(role.takes_module_pages())
         .execute(&mut *self.conn)
         .await?;
         Ok(())
@@ -240,7 +249,8 @@ impl<'c> AdminsRepo<'c> {
     ) -> StoreResult<()> {
         let permissions: Vec<&str> = permissions.iter().map(|p| p.as_str()).collect();
         let done = sqlx::query(
-            "UPDATE admins SET role = $2, permissions = $3, utm_links = $4, utm_sums = $5, utm_sources = $6 \
+            "UPDATE admins SET role = $2, permissions = $3, utm_links = $4, utm_sums = $5, utm_sources = $6, \
+             module_pages = CASE WHEN $7 AND role NOT IN ('owner', 'admin') THEN module_pages ELSE '{}' END \
              WHERE id = $1",
         )
         .bind(id.0)
@@ -253,12 +263,35 @@ impl<'c> AdminsRepo<'c> {
             utm_links,
             utm_sources.map(<[String]>::to_vec),
         ))
+        .bind(role.takes_module_pages())
         .execute(&mut *self.conn)
         .await?;
         if done.rows_affected() == 0 {
             return Err(StoreError::NotFound("администратор"));
         }
         Ok(())
+    }
+
+    pub async fn set_module_pages(&mut self, id: AdminId, pages: &ModulePages) -> StoreResult<()> {
+        let done = sqlx::query("UPDATE admins SET module_pages = $2 WHERE id = $1")
+            .bind(id.0)
+            .bind(Json(pages))
+            .execute(&mut *self.conn)
+            .await?;
+        if done.rows_affected() == 0 {
+            return Err(StoreError::NotFound("администратор"));
+        }
+        Ok(())
+    }
+
+    pub async fn drop_module_page(&mut self, module: &str) -> StoreResult<u64> {
+        let done = sqlx::query(
+            "UPDATE admins SET module_pages = module_pages - $1::text WHERE module_pages ? $1::text",
+        )
+        .bind(module)
+        .execute(&mut *self.conn)
+        .await?;
+        Ok(done.rows_affected())
     }
 
     pub async fn set_totp(&mut self, id: AdminId, totp: Option<&SealedSecret>) -> StoreResult<()> {
@@ -378,6 +411,7 @@ mod tests {
     use crate::db::Db;
     use crate::testing::test_store;
     use chrono::{Duration, TimeZone};
+    use sn_domain::access::ModuleAccess;
 
     async fn admin(db: &mut impl Db, email: &str) -> AdminId {
         db.admins()
@@ -400,6 +434,140 @@ mod tests {
         .fetch_all(db.conn())
         .await
         .unwrap()
+    }
+
+    fn marks(pages: &[(&str, ModuleAccess)]) -> ModulePages {
+        pages
+            .iter()
+            .map(|(module, access)| (module.to_string(), *access))
+            .collect()
+    }
+
+    async fn pages_of(db: &mut impl Db, id: AdminId) -> ModulePages {
+        db.admins().get(id).await.unwrap().module_pages
+    }
+
+    async fn staff(db: &mut impl Db, email: &str, pages: &ModulePages) -> AdminId {
+        let id = admin(db, email).await;
+        db.admins()
+            .set_role(id, AdminRole::Support, &[])
+            .await
+            .unwrap();
+        db.admins().set_module_pages(id, pages).await.unwrap();
+        id
+    }
+
+    #[tokio::test]
+    async fn страницы_модулей_переживают_смену_роли_сотрудника_и_стираются_у_администратора() {
+        let Some(db) = test_store().await else { return };
+        let mut conn = db.store.conn().await.unwrap();
+        let fresh = admin(&mut conn, "fresh@example.com").await;
+        assert!(pages_of(&mut conn, fresh).await.is_empty());
+        let both = marks(&[
+            ("bonus-game", ModuleAccess::View),
+            ("shop", ModuleAccess::Full),
+        ]);
+        let id = staff(&mut conn, "helper@example.com", &both).await;
+        assert_eq!(pages_of(&mut conn, id).await, both);
+        for role in [AdminRole::ReadOnly, AdminRole::Custom, AdminRole::Support] {
+            conn.admins().set_role(id, role, &[]).await.unwrap();
+            assert_eq!(pages_of(&mut conn, id).await, both, "{role:?}");
+            conn.admins()
+                .set_access(id, role, &[], None, false, None)
+                .await
+                .unwrap();
+            assert_eq!(pages_of(&mut conn, id).await, both, "{role:?}");
+        }
+        for role in [AdminRole::Admin, AdminRole::Owner] {
+            for by_access in [false, true] {
+                conn.admins().set_module_pages(id, &both).await.unwrap();
+                if by_access {
+                    conn.admins()
+                        .set_access(id, role, &[], None, false, None)
+                        .await
+                        .unwrap();
+                } else {
+                    conn.admins().set_role(id, role, &[]).await.unwrap();
+                }
+                let stored: serde_json::Value =
+                    sqlx::query_scalar("SELECT module_pages FROM admins WHERE id = $1")
+                        .bind(id.0)
+                        .fetch_one(conn.conn())
+                        .await
+                        .unwrap();
+                assert_eq!(stored, serde_json::json!({}), "{role:?}");
+                conn.admins().set_module_pages(id, &both).await.unwrap();
+                assert!(pages_of(&mut conn, id).await.is_empty(), "{role:?}");
+                conn.admins()
+                    .set_role(id, AdminRole::Support, &[])
+                    .await
+                    .unwrap();
+                assert!(pages_of(&mut conn, id).await.is_empty(), "{role:?}");
+            }
+        }
+        assert!(
+            conn.admins()
+                .set_module_pages(AdminId(999_999), &both)
+                .await
+                .is_err()
+        );
+        drop(conn);
+        db.cleanup().await;
+    }
+
+    #[tokio::test]
+    async fn отметка_удалённого_модуля_снимается_у_всех_а_чужие_остаются() {
+        let Some(db) = test_store().await else { return };
+        let mut conn = db.store.conn().await.unwrap();
+        let both = marks(&[
+            ("bonus-game", ModuleAccess::View),
+            ("shop", ModuleAccess::Full),
+        ]);
+        let only_shop = marks(&[("shop", ModuleAccess::View)]);
+        let first = staff(&mut conn, "first@example.com", &both).await;
+        let second = staff(&mut conn, "second@example.com", &only_shop).await;
+        let third = staff(&mut conn, "third@example.com", &ModulePages::new()).await;
+        assert_eq!(conn.admins().drop_module_page("other").await.unwrap(), 0);
+        assert_eq!(conn.admins().drop_module_page("shop").await.unwrap(), 2);
+        assert_eq!(conn.admins().drop_module_page("shop").await.unwrap(), 0);
+        assert_eq!(
+            pages_of(&mut conn, first).await,
+            marks(&[("bonus-game", ModuleAccess::View)])
+        );
+        assert!(pages_of(&mut conn, second).await.is_empty());
+        assert!(pages_of(&mut conn, third).await.is_empty());
+        drop(conn);
+        db.cleanup().await;
+    }
+
+    #[tokio::test]
+    async fn незнакомая_отметка_в_базе_не_мешает_входу_а_не_объект_не_сохраняется() {
+        let Some(db) = test_store().await else { return };
+        let mut conn = db.store.conn().await.unwrap();
+        let id = staff(&mut conn, "helper@example.com", &ModulePages::new()).await;
+        sqlx::query("UPDATE admins SET module_pages = $2 WHERE id = $1")
+            .bind(id.0)
+            .bind(serde_json::json!({ "shop": "full", "later": "owner", "broken": 1 }))
+            .execute(conn.conn())
+            .await
+            .unwrap();
+        assert_eq!(
+            pages_of(&mut conn, id).await,
+            marks(&[("shop", ModuleAccess::Full)])
+        );
+        for wrong in [serde_json::json!([]), serde_json::json!("full")] {
+            assert!(
+                sqlx::query("UPDATE admins SET module_pages = $2 WHERE id = $1")
+                    .bind(id.0)
+                    .bind(&wrong)
+                    .execute(conn.conn())
+                    .await
+                    .is_err(),
+                "{wrong}"
+            );
+        }
+        drop(conn);
+        db.cleanup().await;
     }
 
     #[tokio::test]

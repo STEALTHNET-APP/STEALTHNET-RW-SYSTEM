@@ -812,6 +812,7 @@ fn principal(admin_id: AdminId, permissions: Vec<Permission>, key: Option<i64>) 
         utm_links: None,
         utm_sums: false,
         utm_sources: None,
+        module_pages: Default::default(),
     }
 }
 

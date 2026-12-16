@@ -12,6 +12,7 @@ fn admin(role: AdminRole, extra: &[Permission]) -> AdminPrincipal {
         utm_links: None,
         utm_sums: false,
         utm_sources: None,
+        module_pages: Default::default(),
     }
 }
 

@@ -12,6 +12,7 @@ import {
   installedNote,
   MANIFEST_LIMIT,
   noEventsNote,
+  pageOpen,
   type ExtCard,
   type ExtEvent,
   type ExtPermission,
@@ -529,7 +530,7 @@ export function ExtInstall() {
   const [params] = useSearchParams();
   const update = params.get('update');
   const navigate = useNavigate();
-  const { can, reload } = useSession();
+  const { can, me, reload } = useSession();
   const phone = usePhone();
   const input = useRef<HTMLInputElement>(null);
   const xhr = useRef<XMLHttpRequest | null>(null);
@@ -901,7 +902,7 @@ export function ExtInstall() {
     </>
   ) : null;
 
-  const canPage = Boolean(installed?.page && can(installed.page.permission));
+  const canPage = installed !== null && pageOpen(me.admin, can, installed);
 
   return (
     <div className={zipMode ? 'mz-page' : 'md-page'}>

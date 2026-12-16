@@ -9,16 +9,19 @@ use sn_domain::access::{AdminRole, Permission};
 use sn_domain::ids::AdminId;
 use sn_modules::catalog::utm::sources::KnownSource;
 use sn_services::admins::{
-    AccessRequest, AdminView, IssuedPassword, NewAdminRequest, UtmLinkBrief,
+    AccessRequest, AdminView, IssuedPassword, ModulePagesRequest, NewAdminRequest, UtmLinkBrief,
 };
+use sn_services::ext_modules::StaffPage;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/admins", get(list).post(create))
         .route("/admins/utm-links", get(utm_links))
         .route("/admins/utm-sources", get(utm_sources))
+        .route("/admins/module-pages", get(module_pages))
         .route("/admins/{id}/role", post(set_role))
         .route("/admins/{id}/access", put(set_access))
+        .route("/admins/{id}/module-pages", post(set_module_pages))
         .route("/admins/{id}/remna-sync", post(set_remna_sync))
         .route("/admins/{id}/backups", post(set_backups))
         .route("/admins/{id}/audit-log", post(set_audit_log))
@@ -63,6 +66,31 @@ async fn utm_sources(
 ) -> ApiResult<Json<Vec<KnownSource>>> {
     admin.require(Permission::Admins)?;
     Ok(Json(state.services.admins().utm_sources().await?))
+}
+
+async fn module_pages(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<StaffPage>>> {
+    admin.require(Permission::Admins)?;
+    Ok(Json(state.services.ext_modules().pages().await?))
+}
+
+async fn set_module_pages(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    ApiJson(body): ApiJson<ModulePagesRequest>,
+) -> ApiResult<Json<AdminView>> {
+    admin.require(Permission::Admins)?;
+    admin.require_session()?;
+    Ok(Json(
+        state
+            .services
+            .admins()
+            .set_module_pages(admin.0.admin_id, AdminId(id), &body)
+            .await?,
+    ))
 }
 
 async fn set_access(

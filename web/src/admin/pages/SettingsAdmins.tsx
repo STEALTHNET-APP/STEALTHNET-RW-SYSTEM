@@ -2,11 +2,24 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError } from '../../lib/api';
 import { dateTime } from '../../lib/format';
-import type { AdminRole, Permission } from '../../lib/types';
+import type { AdminRole, ModulePages, Permission } from '../../lib/types';
 import { ROLE_LABEL, useSession } from '../session';
 import { Switch } from '../ui';
 import { AdminLinkBlock } from './AdminLink';
-import { AccessEditor, accessReady, accessSummary, type Access, type UtmLinkBrief, type UtmSource } from './AdminAccess';
+import { AccessEditor, ModulePagesGroup } from './AdminAccess';
+import {
+  NO_ACCESS,
+  accessReady,
+  accessSummary,
+  newAdminBody,
+  pageRows,
+  pagesSummary,
+  staffRights,
+  type Access,
+  type ModulePage,
+  type UtmLinkBrief,
+  type UtmSource,
+} from './accessModel';
 import '../form.css';
 import './admins.css';
 import { SettingsLayout } from './SettingsLayout';
@@ -31,6 +44,7 @@ type AdminItem = {
   utm_links?: number[] | null;
   utm_sources?: string[] | null;
   utm_sums?: boolean;
+  module_pages?: ModulePages;
 };
 
 type Issued = { admin: AdminItem; password: string };
@@ -39,11 +53,15 @@ type Ask = { id: number; kind: 'disable' | 'password' | 'totp' };
 
 const ROLES: AdminRole[] = ['owner', 'admin', 'support', 'read_only', 'custom'];
 
-const NO_ACCESS: Access = { permissions: [], utm_links: null, utm_sources: null, utm_sums: false };
-
 function accessOf(item: AdminItem): Access {
   const utm_sources = item.utm_sources ?? null;
-  return { permissions: item.permissions ?? [], utm_links: utm_sources ? null : (item.utm_links ?? null), utm_sources, utm_sums: item.utm_sums === true };
+  return {
+    permissions: item.permissions ?? [],
+    utm_links: utm_sources ? null : (item.utm_links ?? null),
+    utm_sources,
+    utm_sums: item.utm_sums === true,
+    module_pages: item.module_pages ?? {},
+  };
 }
 
 const ROLE_NOTE: Record<AdminRole, string> = {
@@ -125,8 +143,10 @@ export function SettingsAdmins() {
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<AdminRole>('support');
   const [editing, setEditing] = useState<{ id: number | 'new'; access: Access } | null>(null);
+  const [marking, setMarking] = useState<{ id: number; pages: ModulePages } | null>(null);
   const [links, setLinks] = useState<UtmLinkBrief[] | null>(null);
   const [sources, setSources] = useState<UtmSource[] | null>(null);
+  const [pages, setPages] = useState<ModulePage[] | null>(null);
   const [newAccess, setNewAccess] = useState<Access>(NO_ACCESS);
 
   useEffect(() => {
@@ -136,6 +156,9 @@ export function SettingsAdmins() {
     api<UtmSource[]>('/api/admin/admins/utm-sources')
       .then(setSources)
       .catch(() => setSources([]));
+    api<ModulePage[]>('/api/admin/admins/module-pages')
+      .then(setPages)
+      .catch(() => undefined);
   }, []);
 
   const saveAccess = async (id: number, access: Access) => {
@@ -166,7 +189,7 @@ export function SettingsAdmins() {
 
   const put = (next: AdminItem) => setItems((list) => (list ? list.map((item) => (item.id === next.id ? next : item)) : list));
 
-  const act = async (id: number, path: string, body?: unknown) => {
+  const act = async (id: number, path: string, body?: unknown): Promise<boolean> => {
     setBusy(id);
     setRowError(null);
     try {
@@ -178,10 +201,18 @@ export function SettingsAdmins() {
         put(result);
       }
       setAsk(null);
+      return true;
     } catch (err) {
       setRowError({ id, text: failText(err, 'Не получилось') });
+      return false;
     } finally {
       setBusy(null);
+    }
+  };
+
+  const savePages = async (id: number, module_pages: ModulePages) => {
+    if (await act(id, 'module-pages', { module_pages })) {
+      setMarking(null);
     }
   };
 
@@ -194,7 +225,7 @@ export function SettingsAdmins() {
     try {
       const result = await api<Issued>('/api/admin/admins', {
         method: 'POST',
-        body: role === 'custom' ? { email: email.trim(), role, ...newAccess } : { email: email.trim(), role },
+        body: newAdminBody(email.trim(), role, newAccess),
       });
       setItems((list) => (list ? [...list, result.admin] : [result.admin]));
       setIssued(result);
@@ -206,6 +237,8 @@ export function SettingsAdmins() {
       setBusy(null);
     }
   };
+
+  const newRights = staffRights(role);
 
   return (
     <SettingsLayout>
@@ -233,6 +266,9 @@ export function SettingsAdmins() {
           const self = item.id === me.admin.admin_id;
           const status = statusLine(item);
           const open = ask?.id === item.id ? ask : null;
+          const marks = item.module_pages ?? {};
+          const rights = editing?.id === item.id ? null : staffRights(item.role, item.discounts);
+          const mark = marking?.id === item.id && !item.disabled ? marking : null;
           return (
             <div key={item.id} className="adm-item">
               <div className="row adm-row">
@@ -254,8 +290,9 @@ export function SettingsAdmins() {
                     disabled={self || busy !== null}
                     onChange={(e) => {
                       const next = e.target.value as AdminRole;
+                      setMarking(null);
                       if (next === 'custom') {
-                        setEditing({ id: item.id, access: item.role === 'custom' ? accessOf(item) : NO_ACCESS });
+                        setEditing({ id: item.id, access: item.role === 'custom' ? accessOf(item) : { ...NO_ACCESS, module_pages: marks } });
                         return;
                       }
                       setEditing(null);
@@ -315,7 +352,7 @@ export function SettingsAdmins() {
               </div>
               {item.role === 'custom' && editing?.id !== item.id ? (
                 <div className="row adm-grant">
-                  <span className="cap acc-line">Доступ: {accessSummary(accessOf(item))}</span>
+                  <span className="cap acc-line">Доступ: {accessSummary(accessOf(item), pages)}</span>
                   {!self && !item.disabled ? (
                     <button type="button" className="b34 hov" disabled={busy !== null} onClick={() => setEditing({ id: item.id, access: accessOf(item) })}>
                       Изменить доступ
@@ -331,6 +368,7 @@ export function SettingsAdmins() {
                       onChange={(access) => setEditing({ id: item.id, access })}
                       links={links}
                       sources={sources}
+                      pages={pages}
                       disabled={busy !== null}
                       idPrefix={`adm-${item.id}`}
                     />
@@ -344,6 +382,45 @@ export function SettingsAdmins() {
                         {busy === item.id ? 'Сохраняем…' : 'Сохранить доступ'}
                       </button>
                       <button type="button" className="btn-line hov" disabled={busy !== null} onClick={() => setEditing(null)}>
+                        Отменить
+                      </button>
+                    </span>
+                  </span>
+                </div>
+              ) : null}
+              {rights && !mark && pageRows(marks, pages, rights).length ? (
+                <div className="row adm-grant">
+                  <span className="cap acc-line">Страницы модулей: {pagesSummary(marks, pages)}</span>
+                  {!self && !item.disabled ? (
+                    <button
+                      type="button"
+                      className="b34 hov"
+                      aria-label={`Изменить страницы модулей для ${item.email}`}
+                      disabled={busy !== null}
+                      onClick={() => setMarking({ id: item.id, pages: marks })}
+                    >
+                      Изменить
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+              {rights && mark ? (
+                <div className="row acc-row">
+                  <span className="rc">
+                    <div className="acc" role="group" aria-label={`Страницы модулей для ${item.email}`}>
+                      <ModulePagesGroup
+                        value={mark.pages}
+                        onChange={(next) => setMarking({ id: item.id, pages: next })}
+                        pages={pages}
+                        rights={rights}
+                        disabled={busy !== null}
+                      />
+                    </div>
+                    <span className="acc-acts">
+                      <button type="button" className="btn-main btn" disabled={busy !== null} onClick={() => void savePages(item.id, mark.pages)}>
+                        {busy === item.id ? 'Сохраняем…' : 'Сохранить'}
+                      </button>
+                      <button type="button" className="btn-line hov" disabled={busy !== null} onClick={() => setMarking(null)}>
                         Отменить
                       </button>
                     </span>
@@ -482,7 +559,18 @@ export function SettingsAdmins() {
               {ROLE_LABEL[role]}: {ROLE_NOTE[role]}. Пароль придумает система и покажет один раз.
             </span>
             {role === 'custom' ? (
-              <AccessEditor value={newAccess} onChange={setNewAccess} links={links} sources={sources} disabled={busy !== null} idPrefix="adm-new" />
+              <AccessEditor value={newAccess} onChange={setNewAccess} links={links} sources={sources} pages={pages} disabled={busy !== null} idPrefix="adm-new" />
+            ) : null}
+            {newRights && pages?.length ? (
+              <div className="acc" role="group" aria-label="Страницы модулей для нового администратора">
+                <ModulePagesGroup
+                  value={newAccess.module_pages}
+                  onChange={(module_pages) => setNewAccess({ ...newAccess, module_pages })}
+                  pages={pages}
+                  rights={newRights}
+                  disabled={busy !== null}
+                />
+              </div>
             ) : null}
             {rowError?.id === 'new' ? (
               <span className="err" role="alert">

@@ -120,6 +120,16 @@ pub async fn list(db: &mut impl Db) -> ServiceResult<Vec<ModuleRow>> {
     rows.into_iter().map(row).collect()
 }
 
+pub async fn list_shared(db: &mut impl Db) -> ServiceResult<Vec<ModuleRow>> {
+    let rows: Vec<RawModule> = sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM ext_modules m JOIN admins a ON a.id = m.installed_by \
+         ORDER BY m.installed_at, m.id FOR SHARE OF m"
+    ))
+    .fetch_all(db.conn())
+    .await?;
+    rows.into_iter().map(row).collect()
+}
+
 fn manifest_json(manifest: &Manifest) -> ServiceResult<Value> {
     serde_json::to_value(manifest).map_err(|e| ServiceError::Internal(e.to_string()))
 }
@@ -290,6 +300,7 @@ pub async fn delete(db: &mut impl Db, id: &str) -> ServiceResult<bool> {
         .bind(id)
         .execute(db.conn())
         .await?;
+    db.admins().drop_module_page(id).await?;
     Ok(done.rows_affected() > 0)
 }
 

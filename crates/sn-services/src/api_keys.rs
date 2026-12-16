@@ -6,7 +6,7 @@ use chrono::{DateTime, Duration, Utc};
 use rand::RngCore;
 use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
-use sn_domain::access::{AdminPrincipal, Permission, is_allowed};
+use sn_domain::access::{AdminPrincipal, ModulePages, Permission, is_allowed};
 use sn_store::{ApiKeyRecord, Db, NewApiKey};
 
 pub const TOKEN_PREFIX: &str = "snk_";
@@ -284,6 +284,7 @@ impl<'a> ApiKeysOps<'a> {
             utm_links: owner.utm_links,
             utm_sums: owner.utm_sums,
             utm_sources: owner.utm_sources,
+            module_pages: ModulePages::new(),
         })
     }
 }

@@ -20,6 +20,7 @@ async fn add(
                 utm_links: None,
                 utm_sums: false,
                 utm_sources: None,
+                module_pages: None,
             },
         )
         .await
@@ -54,6 +55,7 @@ async fn владелец_добавляет_администратора_с_в�
                     utm_links: None,
                     utm_sums: false,
                     utm_sources: None,
+                    module_pages: None,
                 },
             )
             .await
@@ -71,6 +73,7 @@ async fn владелец_добавляет_администратора_с_в�
                     utm_links: None,
                     utm_sums: false,
                     utm_sources: None,
+                    module_pages: None,
                 },
             )
             .await

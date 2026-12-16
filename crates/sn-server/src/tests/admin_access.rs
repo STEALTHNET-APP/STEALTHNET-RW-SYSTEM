@@ -1416,3 +1416,107 @@ async fn база_до_галочки_сумм_обновляется_без_и�
         assert!(admin.get("utm_sums").is_none(), "{admin}");
     }
 }
+
+#[tokio::test]
+async fn база_до_страниц_модулей_обновляется_без_изменения_доступа() {
+    let Some(db) = sn_store::testing::empty_test_store().await else {
+        return;
+    };
+    let before = sqlx::migrate::Migrator {
+        migrations: Cow::Owned(
+            sn_store::MIGRATOR
+                .iter()
+                .filter(|m| m.version < 1718)
+                .cloned()
+                .collect(),
+        ),
+        ignore_missing: false,
+        locking: true,
+        no_tx: false,
+    };
+    before.run(db.store.pool()).await.unwrap();
+    let hash = sn_services::auth::hash_password(PASSWORD).unwrap();
+    let admins: [OldAdmin<'_>; 5] = [
+        ("owner@example.com", "owner", &[], None),
+        ("admin@example.com", "admin", &["audit_log"], None),
+        ("support@example.com", "support", &[], None),
+        ("reader@example.com", "readonly", &[], None),
+        ("custom@example.com", "custom", &["modules", "promo"], None),
+    ];
+    for (email, role, permissions, utm_links) in &admins {
+        sqlx::query(
+            "INSERT INTO admins (email, password_hash, role, permissions, utm_links) \
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(email)
+        .bind(&hash)
+        .bind(role)
+        .bind(permissions)
+        .bind(utm_links)
+        .execute(db.store.pool())
+        .await
+        .unwrap();
+    }
+    let rows = async || -> Vec<AdminRow> {
+        sqlx::query_as("SELECT id, role, permissions, utm_links FROM admins ORDER BY id")
+            .fetch_all(db.store.pool())
+            .await
+            .unwrap()
+    };
+    let admins_before = rows().await;
+    db.store.migrate().await.unwrap();
+    db.store.migrate().await.unwrap();
+    assert_eq!(rows().await, admins_before);
+    let pages: Vec<Value> = sqlx::query_scalar("SELECT module_pages FROM admins")
+        .fetch_all(db.store.pool())
+        .await
+        .unwrap();
+    assert_eq!(pages, vec![json!({}); 5]);
+    let h = access_http_on(db).await;
+    let owner = h.login("owner@example.com").await;
+    for (id, permission) in [("journal", "modules"), ("bonus-game", "marketing")] {
+        let manifest = json!({
+            "format": 1,
+            "id": id,
+            "name": id,
+            "version": "1.0.0",
+            "author": "Студия Пример",
+            "page": { "url": format!("https://{id}.example.com/admin"), "title": id, "permission": permission }
+        });
+        let (status, body) = h
+            .write(
+                Method::POST,
+                "/api/admin/ext-modules",
+                &owner,
+                json!({ "manifest": manifest.to_string() }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let open: [&[&str]; 5] = [
+        &["bonus-game", "journal"],
+        &["bonus-game", "journal"],
+        &[],
+        &[],
+        &["journal"],
+    ];
+    for ((email, _, _, _), expected) in admins.iter().zip(open) {
+        let token = h.login(email).await;
+        let (status, me) = h.get("/api/admin/me", &token).await;
+        assert_eq!(status, StatusCode::OK, "{me}");
+        assert!(me["admin"].get("module_pages").is_none(), "{me}");
+        let menu: Vec<&str> = me["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|page| page["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(menu, expected, "{email}");
+    }
+    let (status, list) = h.get("/api/admin/admins", &owner).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    for admin in list.as_array().unwrap() {
+        assert!(admin.get("module_pages").is_none(), "{admin}");
+    }
+    h.db.cleanup().await;
+}

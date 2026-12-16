@@ -1,10 +1,14 @@
 use super::*;
-use crate::admins::NewAdminRequest;
+use crate::admins::{AccessRequest, ModulePagesRequest, NewAdminRequest};
+use crate::api_keys::NewKeyRequest;
 use crate::ext_modules::{
-    Change, ConfigUpdate, Credentials, Deliverer, InstallRequest, InstallResult, signing, store,
+    Change, ConfigUpdate, Credentials, Deliverer, InstallRequest, InstallResult, secret_key,
+    signing, store,
 };
 use base64::Engine;
-use sn_domain::access::{AdminPrincipal, AdminRole, Permission};
+use sn_domain::access::{
+    AdminPrincipal, AdminRole, ModuleAccess, ModulePages, Permission, is_allowed,
+};
 use sn_domain::events::DomainEvent;
 use sn_domain::ids::{OrderId, PaymentId};
 use sn_domain::money::{Amount, PayCurrency};
@@ -22,6 +26,7 @@ fn session(admin_id: AdminId, role: AdminRole, extra: &[Permission]) -> AdminPri
         utm_links: None,
         utm_sums: false,
         utm_sources: None,
+        module_pages: Default::default(),
     }
 }
 
@@ -243,6 +248,7 @@ async fn права_модуля_не_шире_прав_установившег
                 utm_links: None,
                 utm_sums: false,
                 utm_sources: None,
+                module_pages: None,
             },
         )
         .await
@@ -1035,6 +1041,7 @@ async fn события_не_уходят_модулю_без_действующ
                 utm_links: None,
                 utm_sums: false,
                 utm_sources: None,
+                module_pages: None,
             },
         )
         .await
@@ -1331,7 +1338,9 @@ async fn install_packaged(
     id: &str,
     events_path: Option<&str>,
 ) {
-    let manifest = crate::ext_modules::manifest::parse_package(
+    put_package(
+        services,
+        admin,
         &serde_json::json!({
             "format": 1,
             "id": id,
@@ -1342,22 +1351,30 @@ async fn install_packaged(
                 { "key": "greeting", "type": "text", "label": "Текст приветствия", "required": true },
                 { "key": "crm_token", "type": "secret", "label": "Токен CRM" }
             ],
-            "run": {
-                "port": 8095,
-                "events_path": events_path,
-                "health_path": "/healthz",
-                "images": {
-                    "linux/amd64": {
-                        "file": "image-linux-amd64.tar",
-                        "sha256": "0".repeat(64),
-                        "bytes": 1
-                    }
-                }
-            }
-        })
-        .to_string(),
+            "run": run(events_path)
+        }),
     )
-    .unwrap();
+    .await;
+}
+
+fn run(events_path: Option<&str>) -> serde_json::Value {
+    serde_json::json!({
+        "port": 8095,
+        "events_path": events_path,
+        "health_path": "/healthz",
+        "images": {
+            "linux/amd64": {
+                "file": "image-linux-amd64.tar",
+                "sha256": "0".repeat(64),
+                "bytes": 1
+            }
+        }
+    })
+}
+
+async fn put_package(services: &Services, admin: AdminId, source: &serde_json::Value) {
+    let manifest = crate::ext_modules::manifest::parse_package(&source.to_string()).unwrap();
+    let id = manifest.id.clone();
     let token = crate::api_keys::new_token();
     let mut tx = services.store().begin().await.unwrap();
     let key = tx
@@ -1612,5 +1629,1033 @@ async fn медленный_модуль_не_задерживает_событ�
     assert!(journal.attempts.is_empty());
     let _ = stop.send(());
     worker.await.unwrap();
+    env.db.cleanup().await;
+}
+
+fn marks(pages: &[(&str, ModuleAccess)]) -> ModulePages {
+    pages
+        .iter()
+        .map(|(module, access)| (module.to_string(), *access))
+        .collect()
+}
+
+fn with_page(id: &str, title: &str, permission: &str) -> String {
+    let mut value: serde_json::Value =
+        serde_json::from_str(&manifest("https://hello.example.com/events", &[], &[])).unwrap();
+    value["id"] = id.into();
+    value["name"] = format!("Модуль «{title}»").into();
+    value["page"] = serde_json::json!({
+        "url": format!("https://{id}.example.com/admin"),
+        "title": title,
+        "permission": permission
+    });
+    value.to_string()
+}
+
+async fn install_pages(services: &Services, owner: AdminId) -> AdminPrincipal {
+    let by_owner = session(owner, AdminRole::Owner, &[]);
+    for (id, title, permission) in [
+        ("journal", "Журнал", "modules"),
+        ("bonus-game", "Бонус-игра", "marketing"),
+    ] {
+        install(services, &by_owner, &with_page(id, title, permission)).await;
+    }
+    by_owner
+}
+
+async fn install_with_card(
+    services: &Services,
+    admin: AdminId,
+    (id, title): (&str, &str),
+    (page, card): (&str, &str),
+) {
+    put_package(
+        services,
+        admin,
+        &serde_json::json!({
+            "format": 1,
+            "id": id,
+            "name": format!("Модуль «{title}»"),
+            "version": "1.0.0",
+            "author": "Студия Пример",
+            "page": { "path": "/admin", "title": title, "permission": page },
+            "client_card": { "path": "/card", "title": title, "permission": card },
+            "run": run(None)
+        }),
+    )
+    .await;
+    let mut conn = services.store().conn().await.unwrap();
+    crate::settings::write_secret(
+        &mut conn,
+        services.secrets(),
+        &secret_key(id),
+        Some(&signing::new_secret()),
+        Some(admin),
+    )
+    .await
+    .unwrap();
+}
+
+struct Staff {
+    id: AdminId,
+    token: String,
+    password: String,
+}
+
+impl Staff {
+    async fn principal(&self, services: &Services) -> AdminPrincipal {
+        services.auth().admin_session(&self.token).await.unwrap()
+    }
+}
+
+async fn staff(
+    services: &Services,
+    owner: AdminId,
+    email: &str,
+    (role, permissions): (AdminRole, &[Permission]),
+    pages: &[(&str, ModuleAccess)],
+) -> Staff {
+    let issued = services
+        .admins()
+        .create(
+            owner,
+            &NewAdminRequest {
+                email: email.into(),
+                role,
+                permissions: permissions.to_vec(),
+                utm_links: None,
+                utm_sums: false,
+                utm_sources: None,
+                module_pages: Some(marks(pages)),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(issued.admin.role, role);
+    assert_eq!(issued.admin.module_pages, marks(pages));
+    run_sql(
+        services,
+        "UPDATE admins SET must_change_password = false WHERE id = $1",
+        issued.admin.id,
+    )
+    .await;
+    let login = services
+        .auth()
+        .admin_login(email, &issued.password, None, &RequestMeta::default())
+        .await
+        .unwrap();
+    assert_eq!(login.principal.module_pages, marks(pages));
+    Staff {
+        id: issued.admin.id,
+        token: login.token,
+        password: issued.password,
+    }
+}
+
+async fn read_claims(services: &Services, module: &str, token: &str) -> signing::PageClaims {
+    let mut conn = services.store().conn().await.unwrap();
+    let secret = crate::settings::read_secret(&mut conn, services.secrets(), &secret_key(module))
+        .await
+        .unwrap()
+        .unwrap();
+    let key = signing::key(&secret).unwrap();
+    signing::read_page_token(&key, token, module, start().timestamp()).unwrap()
+}
+
+async fn inside(
+    services: &Services,
+    actor: &AdminPrincipal,
+    module: &str,
+) -> ServiceResult<(AdminRole, Vec<Permission>)> {
+    let page = services.ext_modules().page_token(actor, module).await?;
+    let claims = read_claims(services, module, &page.token).await;
+    assert_eq!(claims.admin_id, actor.admin_id.0);
+    Ok((claims.role, claims.permissions))
+}
+
+async fn menu_of(services: &Services, actor: &AdminPrincipal) -> Vec<String> {
+    services
+        .ext_modules()
+        .menu(actor)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|page| page.id)
+        .collect()
+}
+
+fn rights(holds: impl Fn(Permission) -> bool) -> Vec<Permission> {
+    Permission::ALL.into_iter().filter(|p| holds(*p)).collect()
+}
+
+fn raised(actor: &AdminPrincipal) -> Vec<Permission> {
+    rights(|p| AdminRole::Admin.allows(p) || actor.can(p))
+}
+
+#[tokio::test]
+async fn без_галочек_страницы_модулей_открываются_только_по_праву() {
+    let Some(env) = env().await else { return };
+    let services = &env.services;
+    let owner = owner(services).await;
+    install_pages(services, owner).await;
+    let parts = Permission::MARKETING_PARTS.to_vec();
+    let mut with_modules = parts.clone();
+    with_modules.push(Permission::Modules);
+    let cases: [(AdminRole, Vec<Permission>, &[&str]); 8] = [
+        (AdminRole::Owner, Vec::new(), &["bonus-game", "journal"]),
+        (AdminRole::Admin, Vec::new(), &["bonus-game", "journal"]),
+        (AdminRole::Support, Vec::new(), &[]),
+        (AdminRole::ReadOnly, Vec::new(), &[]),
+        (AdminRole::Custom, vec![Permission::ClientsWrite], &[]),
+        (AdminRole::Custom, vec![Permission::Modules], &["journal"]),
+        (AdminRole::Custom, parts, &["bonus-game"]),
+        (AdminRole::Custom, with_modules, &["bonus-game", "journal"]),
+    ];
+    for (role, extra, open) in cases {
+        let actor = session(owner, role, &extra);
+        assert_eq!(menu_of(services, &actor).await, open, "{role:?} {extra:?}");
+        for module in ["bonus-game", "journal"] {
+            let seen = inside(services, &actor, module).await;
+            if open.contains(&module) {
+                assert_eq!(
+                    seen.unwrap(),
+                    (role, rights(|p| is_allowed(role, &extra, p))),
+                    "{role:?} {extra:?} {module}"
+                );
+            } else {
+                assert_eq!(code(seen), "auth.forbidden", "{role:?} {extra:?} {module}");
+            }
+        }
+    }
+    env.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn галочка_просмотра_открывает_одну_страницу_и_только_смотреть() {
+    let Some(env) = env().await else { return };
+    let services = &env.services;
+    let owner = owner(services).await;
+    let by_owner = install_pages(services, owner).await;
+    let view = [("bonus-game", ModuleAccess::View)];
+    let cases: [(AdminRole, &[Permission]); 4] = [
+        (AdminRole::Support, &[]),
+        (AdminRole::ReadOnly, &[]),
+        (AdminRole::Custom, &[]),
+        (
+            AdminRole::Custom,
+            &[Permission::ClientsWrite, Permission::Promo],
+        ),
+    ];
+    for (n, access) in cases.into_iter().enumerate() {
+        let email = format!("staff{n}@example.com");
+        let member = staff(services, owner, &email, access, &view).await;
+        let actor = member.principal(services).await;
+        assert_eq!(
+            menu_of(services, &actor).await,
+            ["bonus-game"],
+            "{access:?}"
+        );
+        assert_eq!(
+            inside(services, &actor, "bonus-game").await.unwrap(),
+            (
+                AdminRole::ReadOnly,
+                vec![Permission::ClientsRead, Permission::Marketing]
+            ),
+            "{access:?}"
+        );
+        let ops = services.ext_modules();
+        for refused in [
+            code(inside(services, &actor, "journal").await),
+            code(ops.list(&actor).await),
+            code(ops.card_for(&actor, "bonus-game").await),
+            code(ops.set_enabled(&actor, "bonus-game", false).await),
+            code(ops.remove(&actor, "bonus-game", &Default::default()).await),
+        ] {
+            assert_eq!(refused, "auth.forbidden", "{access:?}");
+        }
+        assert_eq!(
+            rights(|p| actor.can(p)),
+            rights(|p| is_allowed(access.0, access.1, p)),
+            "{access:?}"
+        );
+    }
+    let marketer = staff(
+        services,
+        owner,
+        "marketer@example.com",
+        (AdminRole::Custom, &Permission::MARKETING_PARTS),
+        &view,
+    )
+    .await
+    .principal(services)
+    .await;
+    assert_eq!(
+        inside(services, &marketer, "bonus-game").await.unwrap(),
+        (AdminRole::Custom, rights(|p| marketer.can(p)))
+    );
+    services
+        .ext_modules()
+        .set_enabled(&by_owner, "bonus-game", false)
+        .await
+        .unwrap();
+    assert!(menu_of(services, &marketer).await.is_empty());
+    assert_eq!(
+        code(inside(services, &marketer, "bonus-game").await),
+        "ext_modules.disabled"
+    );
+    env.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn галочка_изменений_даёт_роль_администратора_только_внутри_модуля() {
+    let Some(env) = env().await else { return };
+    let services = &env.services;
+    let owner = owner(services).await;
+    install_pages(services, owner).await;
+    let cases: [(AdminRole, &[Permission]); 5] = [
+        (AdminRole::Support, &[]),
+        (AdminRole::ReadOnly, &[]),
+        (AdminRole::Custom, &[]),
+        (AdminRole::Custom, &[Permission::AuditLog]),
+        (AdminRole::Custom, &Permission::MARKETING_PARTS),
+    ];
+    for (n, access) in cases.into_iter().enumerate() {
+        let member = staff(
+            services,
+            owner,
+            &format!("staff{n}@example.com"),
+            access,
+            &[("bonus-game", ModuleAccess::Full)],
+        )
+        .await;
+        let actor = member.principal(services).await;
+        assert_eq!(
+            menu_of(services, &actor).await,
+            ["bonus-game"],
+            "{access:?}"
+        );
+        let (role, permissions) = inside(services, &actor, "bonus-game").await.unwrap();
+        assert_eq!(role, AdminRole::Admin, "{access:?}");
+        assert_eq!(permissions, raised(&actor), "{access:?}");
+        for needed in [
+            Permission::ClientsRead,
+            Permission::ClientsWrite,
+            Permission::Promo,
+            Permission::Marketing,
+        ] {
+            assert!(permissions.contains(&needed), "{access:?} {needed:?}");
+        }
+        assert!(!permissions.contains(&Permission::Admins), "{access:?}");
+        assert_eq!(
+            permissions.contains(&Permission::AuditLog),
+            access.1.contains(&Permission::AuditLog),
+            "{access:?}"
+        );
+        assert_eq!(
+            code(inside(services, &actor, "journal").await),
+            "auth.forbidden",
+            "{access:?}"
+        );
+        assert_eq!(
+            rights(|p| actor.can(p)),
+            rights(|p| is_allowed(access.0, access.1, p)),
+            "{access:?}"
+        );
+    }
+    for role in [AdminRole::Owner, AdminRole::Admin] {
+        let actor = AdminPrincipal {
+            module_pages: marks(&[("bonus-game", ModuleAccess::View)]),
+            ..session(owner, role, &[])
+        };
+        assert_eq!(
+            inside(services, &actor, "bonus-game").await.unwrap(),
+            (role, rights(|p| actor.can(p))),
+            "{role:?}"
+        );
+    }
+    env.db.cleanup().await;
+}
+
+async fn cards_of(
+    services: &Services,
+    actor: &AdminPrincipal,
+    client: ClientId,
+) -> Vec<(String, AdminRole, Vec<Permission>)> {
+    let ops = services.ext_modules();
+    let mut out = Vec::new();
+    for frame in ops.client_cards(actor, client).await.unwrap() {
+        let url = reqwest::Url::parse("http://panel.invalid")
+            .unwrap()
+            .join(&frame.url)
+            .unwrap();
+        let token = url
+            .query_pairs()
+            .find(|(name, _)| name == signing::TOKEN_PARAM)
+            .unwrap()
+            .1
+            .to_string();
+        let claims = read_claims(services, &frame.module, &token).await;
+        let cap = url.path().split('/').nth(3).unwrap();
+        let entry = ops.page_access(&frame.module, cap).await.unwrap().unwrap();
+        assert_eq!(entry.only.as_deref(), Some("/card"));
+        let identity = entry.identity(start()).unwrap();
+        let identity = read_claims(services, &frame.module, &identity).await;
+        assert_eq!(identity.role, claims.role);
+        assert_eq!(identity.permissions, claims.permissions);
+        out.push((frame.module, claims.role, claims.permissions));
+    }
+    out
+}
+
+#[tokio::test]
+async fn раздел_в_карточке_клиента_меняет_только_галочка_изменений() {
+    let Some(env) = env().await else { return };
+    let services = &env.services;
+    let owner = owner(services).await;
+    install_with_card(
+        services,
+        owner,
+        ("bonus-game", "Бонус-игра"),
+        ("marketing", "clients_read"),
+    )
+    .await;
+    install_with_card(
+        services,
+        owner,
+        ("shop", "Магазин"),
+        ("marketing", "marketing"),
+    )
+    .await;
+    let client = telegram_client(services, 5_093_118_422).await;
+    let member = staff(
+        services,
+        owner,
+        "support@example.com",
+        (AdminRole::Support, &[]),
+        &[],
+    )
+    .await;
+    let actor = member.principal(services).await;
+    let own = |module: &str| {
+        (
+            module.to_string(),
+            AdminRole::Support,
+            rights(|p| AdminRole::Support.allows(p)),
+        )
+    };
+    let full = |module: &str| {
+        (
+            module.to_string(),
+            AdminRole::Admin,
+            rights(|p| AdminRole::Admin.allows(p)),
+        )
+    };
+    assert_eq!(
+        cards_of(services, &actor, client).await,
+        [own("bonus-game")]
+    );
+    for (pages, expected) in [
+        (
+            marks(&[
+                ("bonus-game", ModuleAccess::View),
+                ("shop", ModuleAccess::View),
+            ]),
+            vec![own("bonus-game")],
+        ),
+        (
+            marks(&[("shop", ModuleAccess::Full)]),
+            vec![own("bonus-game"), full("shop")],
+        ),
+        (
+            marks(&[("bonus-game", ModuleAccess::Full)]),
+            vec![full("bonus-game")],
+        ),
+        (ModulePages::new(), vec![own("bonus-game")]),
+    ] {
+        services
+            .admins()
+            .set_module_pages(
+                owner,
+                member.id,
+                &ModulePagesRequest {
+                    module_pages: pages.clone(),
+                },
+            )
+            .await
+            .unwrap();
+        let actor = member.principal(services).await;
+        assert_eq!(
+            cards_of(services, &actor, client).await,
+            expected,
+            "{pages:?}"
+        );
+    }
+    let by_owner = services
+        .auth()
+        .admin_login("owner@example.com", PASSWORD, None, &RequestMeta::default())
+        .await
+        .unwrap()
+        .principal;
+    let seen = cards_of(services, &by_owner, client).await;
+    assert_eq!(seen.len(), 2);
+    for (module, role, permissions) in seen {
+        assert_eq!(role, AdminRole::Owner, "{module}");
+        assert_eq!(permissions, Permission::ALL, "{module}");
+    }
+    env.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn ключу_api_галочки_страниц_не_достаются() {
+    let Some(env) = env().await else { return };
+    let services = &env.services;
+    let owner = owner(services).await;
+    install_with_card(
+        services,
+        owner,
+        ("bonus-game", "Бонус-игра"),
+        ("marketing", "clients_read"),
+    )
+    .await;
+    let client = telegram_client(services, 5_093_118_422).await;
+    let member = staff(
+        services,
+        owner,
+        "support@example.com",
+        (AdminRole::Support, &[]),
+        &[("bonus-game", ModuleAccess::Full)],
+    )
+    .await;
+    let issued = services
+        .api_keys()
+        .create(
+            &member.principal(services).await,
+            &NewKeyRequest {
+                name: "Выгрузка".into(),
+                permissions: vec![Permission::ClientsRead],
+                expires_in_days: None,
+                password: member.password.clone(),
+                code: None,
+            },
+        )
+        .await
+        .unwrap();
+    let key = services.api_keys().principal(&issued.token).await.unwrap();
+    assert_eq!(key.admin_id, member.id);
+    assert!(key.module_pages.is_empty());
+    let forced = AdminPrincipal {
+        module_pages: marks(&[("bonus-game", ModuleAccess::Full)]),
+        ..key.clone()
+    };
+    for actor in [&key, &forced] {
+        assert!(menu_of(services, actor).await.is_empty());
+        assert_eq!(
+            code(services.ext_modules().page_token(actor, "bonus-game").await),
+            "auth.forbidden"
+        );
+        assert!(
+            services
+                .ext_modules()
+                .client_cards(actor, client)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(rights(|p| actor.can(p)), [Permission::ClientsRead]);
+    }
+    env.db.cleanup().await;
+}
+
+async fn marked(services: &Services, id: AdminId) -> ModulePages {
+    let mut conn = services.store().conn().await.unwrap();
+    conn.admins().get(id).await.unwrap().module_pages
+}
+
+#[tokio::test]
+async fn удаление_модуля_снимает_его_отметки_у_всех_сотрудников() {
+    let Some(env) = env().await else { return };
+    let services = &env.services;
+    let owner = owner(services).await;
+    let by_owner = install_pages(services, owner).await;
+    let both = staff(
+        services,
+        owner,
+        "support@example.com",
+        (AdminRole::Support, &[]),
+        &[
+            ("bonus-game", ModuleAccess::Full),
+            ("journal", ModuleAccess::View),
+        ],
+    )
+    .await;
+    let single = staff(
+        services,
+        owner,
+        "helper@example.com",
+        (AdminRole::Custom, &[]),
+        &[("bonus-game", ModuleAccess::View)],
+    )
+    .await;
+    services
+        .ext_modules()
+        .remove(&by_owner, "bonus-game", &Default::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        marked(services, both.id).await,
+        marks(&[("journal", ModuleAccess::View)])
+    );
+    assert!(marked(services, single.id).await.is_empty());
+    install(
+        services,
+        &by_owner,
+        &with_page("bonus-game", "Бонус-игра", "marketing"),
+    )
+    .await;
+    assert_eq!(
+        menu_of(services, &both.principal(services).await).await,
+        ["journal"]
+    );
+    assert!(
+        menu_of(services, &single.principal(services).await)
+            .await
+            .is_empty()
+    );
+    env.db.cleanup().await;
+}
+
+async fn last_record(services: &Services) -> (String, serde_json::Value) {
+    let mut conn = services.store().conn().await.unwrap();
+    sqlx::query_as("SELECT action, details FROM audit_log ORDER BY id DESC LIMIT 1")
+        .fetch_one(conn.conn())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn смена_роли_сохраняет_отметки_сотрудника_и_стирает_у_администратора() {
+    let Some(env) = env().await else { return };
+    let services = &env.services;
+    let owner = owner(services).await;
+    install_pages(services, owner).await;
+    let ops = services.admins();
+    let full = marks(&[("bonus-game", ModuleAccess::Full)]);
+    let member = staff(
+        services,
+        owner,
+        "helper@example.com",
+        (AdminRole::Support, &[]),
+        &[("bonus-game", ModuleAccess::Full)],
+    )
+    .await;
+    assert_eq!(
+        last_record(services).await,
+        (
+            "admin.created".to_string(),
+            serde_json::json!({
+                "role": "support",
+                "module_pages": ["Бонус-игра: просмотр и изменения"]
+            })
+        )
+    );
+    let reader = ops
+        .set_role(owner, member.id, AdminRole::ReadOnly)
+        .await
+        .unwrap();
+    assert_eq!(reader.module_pages, full);
+    assert_eq!(
+        last_record(services).await.1,
+        serde_json::json!({ "from": "support", "to": "readonly" })
+    );
+    let sections = AccessRequest {
+        permissions: vec![Permission::ClientsRead],
+        utm_links: None,
+        utm_sums: false,
+        utm_sources: None,
+        module_pages: None,
+    };
+    let custom = ops.set_access(owner, member.id, &sections).await.unwrap();
+    assert_eq!(custom.role, AdminRole::Custom);
+    assert_eq!(custom.module_pages, full);
+    assert_eq!(
+        last_record(services).await.1,
+        serde_json::json!({
+            "from": { "role": "readonly", "permissions": [], "utm_links": null },
+            "to": { "role": "custom", "permissions": ["clients_read"], "utm_links": null }
+        })
+    );
+    let support = ops
+        .set_role(owner, member.id, AdminRole::Support)
+        .await
+        .unwrap();
+    assert_eq!(support.module_pages, full);
+    for on in [true, false] {
+        let support = ops.set_discounts(owner, member.id, on).await.unwrap();
+        assert_eq!((support.discounts, &support.module_pages), (on, &full));
+    }
+    let admin = ops
+        .set_role(owner, member.id, AdminRole::Admin)
+        .await
+        .unwrap();
+    assert!(admin.module_pages.is_empty());
+    assert_eq!(
+        last_record(services).await,
+        (
+            "admin.role_changed".to_string(),
+            serde_json::json!({
+                "from": "support",
+                "to": "admin",
+                "module_pages_before": ["Бонус-игра: просмотр и изменения"],
+                "module_pages": []
+            })
+        )
+    );
+    let back = ops
+        .set_role(owner, member.id, AdminRole::Support)
+        .await
+        .unwrap();
+    assert!(back.module_pages.is_empty());
+    assert_eq!(
+        last_record(services).await.1,
+        serde_json::json!({ "from": "admin", "to": "support" })
+    );
+    env.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn отметки_сохраняются_в_журнал_названиями_страниц() {
+    let Some(env) = env().await else { return };
+    let services = &env.services;
+    let owner = owner(services).await;
+    install_pages(services, owner).await;
+    let ops = services.admins();
+    let member = staff(
+        services,
+        owner,
+        "support@example.com",
+        (AdminRole::Support, &[]),
+        &[],
+    )
+    .await;
+    assert_eq!(
+        last_record(services).await,
+        (
+            "admin.created".to_string(),
+            serde_json::json!({ "role": "support" })
+        )
+    );
+    let save = |pages: ModulePages| async move {
+        services
+            .admins()
+            .set_module_pages(
+                owner,
+                member.id,
+                &ModulePagesRequest {
+                    module_pages: pages,
+                },
+            )
+            .await
+    };
+    let view = marks(&[
+        ("bonus-game", ModuleAccess::View),
+        ("journal", ModuleAccess::Full),
+    ]);
+    assert_eq!(save(view.clone()).await.unwrap().module_pages, view);
+    let recorded = (
+        "admin.access_changed".to_string(),
+        serde_json::json!({
+            "from": { "role": "support", "permissions": [], "utm_links": null },
+            "to": {
+                "role": "support",
+                "permissions": [],
+                "utm_links": null,
+                "module_pages": ["Бонус-игра: просмотр", "Журнал: просмотр и изменения"]
+            }
+        }),
+    );
+    assert_eq!(last_record(services).await, recorded);
+    let count = || async {
+        let mut conn = services.store().conn().await.unwrap();
+        let total: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_log")
+            .fetch_one(conn.conn())
+            .await
+            .unwrap();
+        total
+    };
+    let before = count().await;
+    save(view.clone()).await.unwrap();
+    assert_eq!(count().await, before);
+    let request = AccessRequest {
+        permissions: vec![Permission::Promo],
+        utm_links: None,
+        utm_sums: false,
+        utm_sources: None,
+        module_pages: Some(marks(&[("bonus-game", ModuleAccess::Full)])),
+    };
+    let custom = ops.set_access(owner, member.id, &request).await.unwrap();
+    assert_eq!(Some(custom.module_pages), request.module_pages);
+    assert_eq!(
+        last_record(services).await.1,
+        serde_json::json!({
+            "from": {
+                "role": "support",
+                "permissions": [],
+                "utm_links": null,
+                "module_pages": ["Бонус-игра: просмотр", "Журнал: просмотр и изменения"]
+            },
+            "to": {
+                "role": "custom",
+                "permissions": ["promo"],
+                "utm_links": null,
+                "module_pages": ["Бонус-игра: просмотр и изменения"]
+            }
+        })
+    );
+    let before = count().await;
+    ops.set_access(owner, member.id, &request).await.unwrap();
+    assert_eq!(count().await, before);
+    env.db.cleanup().await;
+}
+
+fn refusal<T: std::fmt::Debug>(result: ServiceResult<T>) -> (&'static str, String) {
+    let err = result.unwrap_err();
+    (err.code(), err.to_string())
+}
+
+#[tokio::test]
+async fn отметить_можно_только_установленную_страницу_и_только_сотруднику() {
+    let Some(env) = env().await else { return };
+    let services = &env.services;
+    let owner = owner(services).await;
+    let by_owner = install_pages(services, owner).await;
+    let mut plain: serde_json::Value =
+        serde_json::from_str(&with_page("plain", "Без страницы", "modules")).unwrap();
+    plain.as_object_mut().unwrap().remove("page");
+    install(services, &by_owner, &plain.to_string()).await;
+    let ops = services.admins();
+    let unknown = (
+        "admins.access",
+        "Такого модуля нет: обновите страницу".to_string(),
+    );
+    let not_needed = (
+        "admins.access",
+        "Владельцу и администратору страницы модулей и так открыты: галочки не нужны".to_string(),
+    );
+    let empty = ("admins.access", "Отметьте хотя бы один раздел".to_string());
+    let pages = |marked: &[(&str, ModuleAccess)]| ModulePagesRequest {
+        module_pages: marks(marked),
+    };
+    let access = |permissions: &[Permission], pages: Option<ModulePages>| AccessRequest {
+        permissions: permissions.to_vec(),
+        utm_links: None,
+        utm_sums: false,
+        utm_sources: None,
+        module_pages: pages,
+    };
+    let new = |email: &str, role: AdminRole, marked: &[(&str, ModuleAccess)]| NewAdminRequest {
+        email: email.into(),
+        role,
+        permissions: Vec::new(),
+        utm_links: None,
+        utm_sums: false,
+        utm_sources: None,
+        module_pages: Some(marks(marked)),
+    };
+    let view = [("bonus-game", ModuleAccess::View)];
+    let member = staff(
+        services,
+        owner,
+        "support@example.com",
+        (AdminRole::Support, &[]),
+        &[],
+    )
+    .await;
+    let admin = staff(
+        services,
+        owner,
+        "admin@example.com",
+        (AdminRole::Admin, &[]),
+        &[],
+    )
+    .await;
+    for module in ["other", "plain", ""] {
+        let wrong = [
+            ("bonus-game", ModuleAccess::View),
+            (module, ModuleAccess::View),
+        ];
+        assert_eq!(
+            refusal(ops.set_module_pages(owner, member.id, &pages(&wrong)).await),
+            unknown,
+            "{module}"
+        );
+        assert_eq!(
+            refusal(
+                ops.set_access(
+                    owner,
+                    member.id,
+                    &access(&[Permission::Promo], Some(marks(&wrong)))
+                )
+                .await
+            ),
+            unknown,
+            "{module}"
+        );
+        assert_eq!(
+            refusal(
+                ops.create(owner, &new("new@example.com", AdminRole::Support, &wrong))
+                    .await
+            ),
+            unknown,
+            "{module}"
+        );
+    }
+    assert!(marked(services, member.id).await.is_empty());
+    assert_eq!(
+        refusal(ops.set_module_pages(owner, admin.id, &pages(&view)).await),
+        not_needed
+    );
+    for role in [AdminRole::Owner, AdminRole::Admin] {
+        assert_eq!(
+            refusal(
+                ops.create(owner, &new("new@example.com", role, &view))
+                    .await
+            ),
+            not_needed
+        );
+    }
+    assert_eq!(
+        refusal(
+            ops.create(owner, &new("new@example.com", AdminRole::Custom, &[]))
+                .await
+        ),
+        empty
+    );
+    assert_eq!(
+        refusal(ops.set_access(owner, member.id, &access(&[], None)).await),
+        empty
+    );
+    let custom = ops
+        .set_access(owner, member.id, &access(&[], Some(marks(&view))))
+        .await
+        .unwrap();
+    assert_eq!(custom.permissions, Some(Vec::new()));
+    assert_eq!(custom.module_pages, marks(&view));
+    assert_eq!(
+        refusal(ops.set_module_pages(owner, member.id, &pages(&[])).await),
+        empty
+    );
+    assert_eq!(
+        refusal(
+            ops.set_access(owner, member.id, &access(&[], Some(ModulePages::new())))
+                .await
+        ),
+        empty
+    );
+    let kept = ops
+        .set_access(owner, member.id, &access(&[], None))
+        .await
+        .unwrap();
+    assert_eq!(kept.module_pages, marks(&view));
+    assert_eq!(
+        code(ops.set_module_pages(owner, owner, &pages(&view)).await),
+        "admins.self"
+    );
+    assert_eq!(
+        code(
+            ops.set_module_pages(admin.id, member.id, &pages(&view))
+                .await
+        ),
+        "admins.owner_only"
+    );
+    assert_eq!(
+        code(
+            ops.create(admin.id, &new("new@example.com", AdminRole::Support, &view))
+                .await
+        ),
+        "admins.owner_only"
+    );
+    assert_eq!(ops.list().await.unwrap().len(), 3);
+    env.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn смена_доступа_сразу_действует_на_открытую_страницу_модуля() {
+    let Some(env) = env().await else { return };
+    let services = &env.services;
+    let owner = owner(services).await;
+    install_with_card(
+        services,
+        owner,
+        ("live-game", "Бонус-игра"),
+        ("marketing", "clients_read"),
+    )
+    .await;
+    let ops = services.admins();
+    let member = staff(
+        services,
+        owner,
+        "support@example.com",
+        (AdminRole::Support, &[]),
+        &[("live-game", ModuleAccess::Full)],
+    )
+    .await;
+    let page = services
+        .ext_modules()
+        .page_token(&member.principal(services).await, "live-game")
+        .await
+        .unwrap();
+    assert!(page.proxied);
+    let cap = page.url.split('/').nth(3).unwrap();
+    let now = || async {
+        let entry = services
+            .ext_modules()
+            .page_access("live-game", cap)
+            .await
+            .unwrap()?;
+        let identity = entry.identity(start()).unwrap();
+        Some(read_claims(services, "live-game", &identity).await.role)
+    };
+    let pages = |marked: &[(&str, ModuleAccess)]| ModulePagesRequest {
+        module_pages: marks(marked),
+    };
+    assert_eq!(now().await, Some(AdminRole::Admin));
+    ops.set_module_pages(
+        owner,
+        member.id,
+        &pages(&[("live-game", ModuleAccess::View)]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(now().await, Some(AdminRole::ReadOnly));
+    ops.set_access(
+        owner,
+        member.id,
+        &AccessRequest {
+            permissions: vec![Permission::ClientsRead],
+            utm_links: None,
+            utm_sums: false,
+            utm_sources: None,
+            module_pages: Some(marks(&[("live-game", ModuleAccess::Full)])),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(now().await, Some(AdminRole::Admin));
+    ops.set_module_pages(owner, member.id, &pages(&[]))
+        .await
+        .unwrap();
+    assert_eq!(now().await, None);
+    ops.set_module_pages(
+        owner,
+        member.id,
+        &pages(&[("live-game", ModuleAccess::View)]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(now().await, Some(AdminRole::ReadOnly));
+    ops.set_role(owner, member.id, AdminRole::Admin)
+        .await
+        .unwrap();
+    assert_eq!(now().await, Some(AdminRole::Admin));
     env.db.cleanup().await;
 }

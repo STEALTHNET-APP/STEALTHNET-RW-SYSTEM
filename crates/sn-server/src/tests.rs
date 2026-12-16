@@ -92,6 +92,7 @@ mod mini_support;
 mod miniapp;
 mod module_hooks;
 mod module_packages;
+mod module_pages_access;
 mod multi_bots;
 mod multi_subscriptions;
 mod oauth;

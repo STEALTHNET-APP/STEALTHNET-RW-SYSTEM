@@ -943,6 +943,66 @@ fn было_и_стало_собираются_из_подробностей() {
     );
 }
 
+#[test]
+fn страницы_модулей_сотрудника_названы_вместе_с_уровнем() {
+    let (changes, rest) = changes_of(
+        &Names::default(),
+        "admin.access_changed",
+        &json!({
+            "from": { "role": "support", "permissions": [], "utm_links": null },
+            "to": {
+                "role": "support",
+                "permissions": [],
+                "utm_links": null,
+                "module_pages": ["Бонус-игра: просмотр", "Магазин: просмотр и изменения"]
+            },
+        }),
+    );
+    assert_eq!(
+        changes,
+        vec![ChangeView {
+            label: "Страницы модулей".into(),
+            before: "—".into(),
+            after: "Бонус-игра: просмотр, Магазин: просмотр и изменения".into()
+        }]
+    );
+    assert!(rest.is_empty());
+    let (changes, rest) = changes_of(
+        &Names::default(),
+        "admin.role_changed",
+        &json!({
+            "from": "support",
+            "to": "admin",
+            "module_pages_before": ["Бонус-игра: просмотр"],
+            "module_pages": []
+        }),
+    );
+    assert_eq!(
+        changes,
+        vec![
+            ChangeView {
+                label: "Роль".into(),
+                before: "Поддержка".into(),
+                after: "Администратор".into()
+            },
+            ChangeView {
+                label: "Страницы модулей".into(),
+                before: "Бонус-игра: просмотр".into(),
+                after: "—".into()
+            },
+        ]
+    );
+    assert!(rest.is_empty());
+    let fields = shown(
+        "admin.created",
+        json!({ "role": "support", "module_pages": ["Бонус-игра: просмотр"] }),
+    );
+    assert_eq!(
+        fields["module_pages"],
+        pair("Страницы модулей", "Бонус-игра: просмотр")
+    );
+}
+
 fn shown(action: &str, details: Value) -> HashMap<String, (Option<String>, String)> {
     fields_of(
         &Names::default(),

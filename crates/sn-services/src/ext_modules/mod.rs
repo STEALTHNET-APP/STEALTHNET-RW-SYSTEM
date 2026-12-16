@@ -27,7 +27,7 @@ use manifest::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use sn_domain::access::{AdminPrincipal, Permission};
+use sn_domain::access::{AdminPrincipal, AdminRole, ModuleAccess, Permission};
 use sn_store::{Db, NewApiKey};
 use store::{KeyInfo, KeyState, ModuleRow, Stats};
 
@@ -455,6 +455,35 @@ pub struct MenuPage {
     pub title: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StaffPage {
+    pub id: String,
+    pub title: String,
+    pub name: String,
+    pub enabled: bool,
+    pub permission: Permission,
+    pub permission_title: &'static str,
+}
+
+pub(crate) fn staff_pages(rows: Vec<ModuleRow>) -> Vec<StaffPage> {
+    let mut pages: Vec<StaffPage> = rows
+        .into_iter()
+        .filter_map(|row| {
+            let page = row.manifest.page?;
+            Some(StaffPage {
+                id: row.manifest.id,
+                title: page.title,
+                name: row.manifest.name,
+                enabled: row.enabled,
+                permission: page.permission,
+                permission_title: permission_title(page.permission),
+            })
+        })
+        .collect();
+    pages.sort_by(|a, b| a.title.cmp(&b.title).then_with(|| a.id.cmp(&b.id)));
+    pages
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SelfView {
     pub id: String,
@@ -671,8 +700,53 @@ pub(crate) fn build_preview(manifest: Manifest, existing: Option<&ModuleRow>) ->
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Pass {
+    pub(crate) role: AdminRole,
+    pub(crate) permissions: Vec<Permission>,
+}
+
+impl Pass {
+    fn new(role: AdminRole, holds: impl Fn(Permission) -> bool) -> Self {
+        Pass {
+            role,
+            permissions: Permission::ALL.into_iter().filter(|p| holds(*p)).collect(),
+        }
+    }
+}
+
+pub(crate) fn pass(
+    actor: &AdminPrincipal,
+    manifest: &Manifest,
+    scope: proxy::Scope,
+) -> Option<Pass> {
+    let page = manifest.page.as_ref().map(|page| page.permission);
+    let needs = match scope {
+        proxy::Scope::Page => page?,
+        proxy::Scope::Card => manifest.client_card.as_ref()?.permission,
+    };
+    let marked = page.zip(actor.module_access(&manifest.id));
+    if let Some((page, ModuleAccess::Full)) = marked {
+        return Some(Pass::new(AdminRole::Admin, |p| {
+            p == page || actor.can(p) || AdminRole::Admin.allows(p)
+        }));
+    }
+    if actor.can(needs) {
+        return Some(Pass::new(actor.role, |p| actor.can(p)));
+    }
+    match (scope, marked) {
+        (proxy::Scope::Page, Some((page, ModuleAccess::View))) => {
+            Some(Pass::new(AdminRole::ReadOnly, |p| {
+                p == page || p == Permission::ClientsRead
+            }))
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn admin_claims(
     actor: &AdminPrincipal,
+    pass: Pass,
     email: String,
     module: &str,
     now: DateTime<Utc>,
@@ -688,11 +762,8 @@ pub(crate) fn admin_claims(
         module: module.to_string(),
         admin_id: actor.admin_id.0,
         email,
-        role: actor.role,
-        permissions: Permission::ALL
-            .into_iter()
-            .filter(|p| actor.can(*p))
-            .collect(),
+        role: pass.role,
+        permissions: pass.permissions,
     };
     (claims, expires_at)
 }
@@ -1174,6 +1245,7 @@ impl<'a> ExtModulesOps<'a> {
             ))
             .await?;
         tx.commit().await?;
+        proxy::forget(id);
         Ok(())
     }
 
@@ -1538,9 +1610,7 @@ impl<'a> ExtModulesOps<'a> {
             .page
             .clone()
             .ok_or(ServiceError::NotFound("страница модуля"))?;
-        if !actor.can(page.permission) {
-            return Err(ServiceError::Forbidden);
-        }
+        let pass = pass(actor, &row.manifest, proxy::Scope::Page).ok_or(ServiceError::Forbidden)?;
         if !row.enabled {
             return Err(rejected(
                 "ext_modules.disabled",
@@ -1576,7 +1646,7 @@ impl<'a> ExtModulesOps<'a> {
             })?;
         let admin = conn.admins().get(actor.admin_id).await?;
         let now = self.services.now();
-        let (claims, expires_at) = admin_claims(actor, admin.email, id, now);
+        let (claims, expires_at) = admin_claims(actor, pass, admin.email, id, now);
         let token = signing::page_token(&key, &claims)
             .ok_or_else(|| ServiceError::Internal("токен страницы не подписан".into()))?;
         if row.managed {
@@ -1632,17 +1702,21 @@ impl<'a> ExtModulesOps<'a> {
         };
         let mut pages: Vec<MenuPage> = rows
             .into_iter()
-            .filter(|row| row.enabled)
+            .filter(|row| row.enabled && pass(actor, &row.manifest, proxy::Scope::Page).is_some())
             .filter_map(|row| {
-                let page = row.manifest.page?;
-                actor.can(page.permission).then_some(MenuPage {
+                Some(MenuPage {
+                    title: row.manifest.page?.title,
                     id: row.manifest.id,
-                    title: page.title,
                 })
             })
             .collect();
         pages.sort_by(|a, b| a.title.cmp(&b.title).then_with(|| a.id.cmp(&b.id)));
         Ok(pages)
+    }
+
+    pub async fn pages(&self) -> ServiceResult<Vec<StaffPage>> {
+        let mut conn = self.services.store().conn().await?;
+        Ok(staff_pages(store::list(&mut conn).await?))
     }
 
     pub async fn me(&self, principal: &AdminPrincipal) -> ServiceResult<SelfView> {

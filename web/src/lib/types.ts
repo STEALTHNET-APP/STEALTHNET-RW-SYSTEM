@@ -89,8 +89,12 @@ export type ModuleMenuItem = {
 
 export type ExtMenuPage = { id: string; title: string };
 
+export type ModuleAccess = 'view' | 'full';
+
+export type ModulePages = Record<string, ModuleAccess>;
+
 export type Me = {
-  admin: { admin_id: number; role: AdminRole; permissions: Permission[]; session_id: number; utm_links?: number[] | null; utm_sources?: string[] | null; utm_sums?: boolean };
+  admin: { admin_id: number; role: AdminRole; permissions: Permission[]; session_id: number; utm_links?: number[] | null; utm_sources?: string[] | null; utm_sums?: boolean; module_pages?: ModulePages };
   email: string | null;
   must_change_password?: boolean;
   permissions: Permission[];

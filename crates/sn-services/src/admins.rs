@@ -1,12 +1,13 @@
 use crate::Actor;
 use crate::auth::hash_password_async;
 use crate::error::{ServiceError, ServiceResult};
+use crate::ext_modules::{StaffPage, proxy, staff_pages, store};
 use crate::services::Services;
 use chrono::{DateTime, Utc};
 use rand::RngCore;
 use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
-use sn_domain::access::{AdminRole, Permission, holds, is_allowed, same_source};
+use sn_domain::access::{AdminRole, ModulePages, Permission, holds, is_allowed, same_source};
 use sn_domain::ids::AdminId;
 use sn_modules::catalog::utm::sources as utm_sources;
 use sn_store::{AdminLoginMethod, AdminRecord, Db, NewAdmin};
@@ -43,6 +44,8 @@ pub struct AdminView {
     pub utm_sums: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub utm_sources: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "ModulePages::is_empty")]
+    pub module_pages: ModulePages,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -63,6 +66,8 @@ pub struct NewAdminRequest {
     pub utm_sums: bool,
     #[serde(default)]
     pub utm_sources: Option<Vec<String>>,
+    #[serde(default)]
+    pub module_pages: Option<ModulePages>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -74,6 +79,13 @@ pub struct AccessRequest {
     pub utm_sums: bool,
     #[serde(default)]
     pub utm_sources: Option<Vec<String>>,
+    #[serde(default)]
+    pub module_pages: Option<ModulePages>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ModulePagesRequest {
+    pub module_pages: ModulePages,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
@@ -147,11 +159,52 @@ fn view(admin: AdminRecord, logins: &LastLogins) -> AdminView {
         utm_links: admin.utm_links,
         utm_sums: admin.utm_sums,
         utm_sources: admin.utm_sources,
+        module_pages: admin.module_pages,
     }
 }
 
 fn access_rejected(message: &str) -> ServiceError {
     ServiceError::rejected("admins.access", message)
+}
+
+fn nothing_marked() -> ServiceError {
+    access_rejected("Отметьте хотя бы один раздел")
+}
+
+fn pages_already_open() -> ServiceError {
+    access_rejected("Владельцу и администратору страницы модулей и так открыты: галочки не нужны")
+}
+
+fn known_pages(
+    pages: &ModulePages,
+    had: &ModulePages,
+    installed: &[StaffPage],
+) -> ServiceResult<()> {
+    let known = |id: &String| had.contains_key(id) || installed.iter().any(|page| page.id == *id);
+    if pages.keys().all(known) {
+        Ok(())
+    } else {
+        Err(access_rejected("Такого модуля нет: обновите страницу"))
+    }
+}
+
+fn page_lines(pages: &ModulePages, installed: &[StaffPage]) -> Vec<String> {
+    pages
+        .iter()
+        .map(|(id, access)| {
+            let title = installed
+                .iter()
+                .find(|page| page.id == *id)
+                .map_or(id, |page| &page.title);
+            format!("{title}: {}", access.title())
+        })
+        .collect()
+}
+
+fn refresh_pages(pages: &ModulePages) {
+    for module in pages.keys() {
+        proxy::forget(module);
+    }
 }
 
 struct CleanAccess {
@@ -195,6 +248,7 @@ struct WantedAccess<'a> {
     utm_sums: bool,
     utm_sources: Option<&'a [String]>,
     had: &'a [String],
+    with_pages: bool,
 }
 
 async fn clean_access(
@@ -205,6 +259,7 @@ async fn clean_access(
         utm_sums,
         utm_sources,
         had,
+        with_pages,
     }: WantedAccess<'_>,
 ) -> ServiceResult<CleanAccess> {
     let mut permissions = permissions.to_vec();
@@ -214,8 +269,8 @@ async fn clean_access(
     }
     permissions.sort();
     permissions.dedup();
-    if permissions.is_empty() {
-        return Err(access_rejected("Отметьте хотя бы один раздел"));
+    if permissions.is_empty() && !with_pages {
+        return Err(nothing_marked());
     }
     if permissions.contains(&Permission::Admins) {
         return Err(access_rejected(
@@ -305,6 +360,13 @@ fn access_of(
     access
 }
 
+fn with_pages(mut access: serde_json::Value, pages: &[String]) -> serde_json::Value {
+    if !pages.is_empty() {
+        access["module_pages"] = serde_json::json!(pages);
+    }
+    access
+}
+
 fn not_self(actor: AdminId, id: AdminId, message: &str) -> ServiceResult<()> {
     if actor == id {
         Err(ServiceError::rejected("admins.self", message))
@@ -385,14 +447,24 @@ impl<'a> AdminsOps<'a> {
                 "Разделы отмечаются только для роли «Выборочный доступ»",
             ));
         }
+        let pages = request.module_pages.clone().unwrap_or_default();
+        if !pages.is_empty() && !request.role.takes_module_pages() {
+            return Err(pages_already_open());
+        }
         let password = temporary_password();
         let hash = hash_password_async(&password).await?;
         let mut tx = self.services.store().begin().await?;
-        if request.role == AdminRole::Owner
+        if (request.role == AdminRole::Owner || !pages.is_empty())
             && Self::actor_role(&mut tx, actor).await? != AdminRole::Owner
         {
             return Err(owners_only());
         }
+        let installed = if pages.is_empty() {
+            Vec::new()
+        } else {
+            staff_pages(store::list_shared(&mut tx).await?)
+        };
+        known_pages(&pages, &ModulePages::new(), &installed)?;
         let access = if request.role == AdminRole::Custom {
             if Self::actor_role(&mut tx, actor).await? != AdminRole::Owner {
                 return Err(owners_only());
@@ -406,6 +478,7 @@ impl<'a> AdminsOps<'a> {
                         utm_sums: request.utm_sums,
                         utm_sources: request.utm_sources.as_deref(),
                         had: &[],
+                        with_pages: !pages.is_empty(),
                     },
                 )
                 .await?,
@@ -451,6 +524,11 @@ impl<'a> AdminsOps<'a> {
             }
             None => serde_json::json!({ "role": admin.role.as_str() }),
         };
+        let details = with_pages(details, &page_lines(&pages, &installed));
+        if !pages.is_empty() {
+            tx.admins().set_module_pages(admin.id, &pages).await?;
+            admin.module_pages = pages;
+        }
         tx.audit()
             .record(&Actor::Admin(actor).audit("admin.created", "admin", Some(admin.id.0), details))
             .await?;
@@ -495,6 +573,12 @@ impl<'a> AdminsOps<'a> {
                     .collect::<serde_json::Value>();
                 details["permissions"] = serde_json::json!([]);
             }
+            if !role.takes_module_pages() && !admin.module_pages.is_empty() {
+                let installed = staff_pages(store::list(&mut tx).await?);
+                details["module_pages_before"] =
+                    serde_json::json!(page_lines(&admin.module_pages, &installed));
+                details["module_pages"] = serde_json::json!([]);
+            }
             tx.audit()
                 .record(&Actor::Admin(actor).audit(
                     "admin.role_changed",
@@ -505,6 +589,7 @@ impl<'a> AdminsOps<'a> {
                 .await?;
         }
         tx.commit().await?;
+        refresh_pages(&admin.module_pages);
         self.find(id).await
     }
 
@@ -516,6 +601,10 @@ impl<'a> AdminsOps<'a> {
     ) -> ServiceResult<AdminView> {
         not_self(actor, id, "Свои права поменять нельзя")?;
         let mut tx = self.services.store().begin().await?;
+        let installed = match request.module_pages {
+            Some(_) => staff_pages(store::list_shared(&mut tx).await?),
+            None => Vec::new(),
+        };
         let owners = tx.admins().lock_owners().await?;
         if Self::actor_role(&mut tx, actor).await? != AdminRole::Owner {
             return Err(owners_only());
@@ -524,6 +613,8 @@ impl<'a> AdminsOps<'a> {
         if admin.role == AdminRole::Owner && admin.disabled_at.is_none() && owners <= 1 {
             return Err(last_owner());
         }
+        let pages = request.module_pages.as_ref().unwrap_or(&admin.module_pages);
+        known_pages(pages, &admin.module_pages, &installed)?;
         let access = clean_access(
             &mut tx,
             WantedAccess {
@@ -532,6 +623,7 @@ impl<'a> AdminsOps<'a> {
                 utm_sums: request.utm_sums,
                 utm_sources: request.utm_sources.as_deref(),
                 had: admin.utm_sources.as_deref().unwrap_or_default(),
+                with_pages: !pages.is_empty(),
             },
         )
         .await?;
@@ -542,9 +634,18 @@ impl<'a> AdminsOps<'a> {
             && before == access.permissions
             && admin.utm_links == access.links
             && admin.utm_sums == access.sums
-            && admin.utm_sources == access.sources;
+            && admin.utm_sources == access.sources
+            && admin.module_pages == *pages;
         if !unchanged {
             let with_sums = admin.utm_sums || access.sums;
+            let repaged = admin.module_pages != *pages;
+            let lines = |pages: &ModulePages| {
+                if repaged {
+                    page_lines(pages, &installed)
+                } else {
+                    Vec::new()
+                }
+            };
             tx.admins()
                 .set_access(
                     id,
@@ -555,31 +656,96 @@ impl<'a> AdminsOps<'a> {
                     access.sources.as_deref(),
                 )
                 .await?;
+            if repaged {
+                tx.admins().set_module_pages(id, pages).await?;
+            }
             tx.audit()
                 .record(&Actor::Admin(actor).audit(
                     "admin.access_changed",
                     "admin",
                     Some(id.0),
                     serde_json::json!({
-                        "from": access_of(
-                            admin.role,
-                            &admin.permissions,
-                            admin.utm_links.as_deref(),
-                            with_sums.then_some(admin.utm_sums),
-                            admin.utm_sources.as_deref(),
+                        "from": with_pages(
+                            access_of(
+                                admin.role,
+                                &admin.permissions,
+                                admin.utm_links.as_deref(),
+                                with_sums.then_some(admin.utm_sums),
+                                admin.utm_sources.as_deref(),
+                            ),
+                            &lines(&admin.module_pages),
                         ),
-                        "to": access_of(
-                            AdminRole::Custom,
-                            &access.permissions,
-                            access.links.as_deref(),
-                            with_sums.then_some(access.sums),
-                            access.sources.as_deref(),
+                        "to": with_pages(
+                            access_of(
+                                AdminRole::Custom,
+                                &access.permissions,
+                                access.links.as_deref(),
+                                with_sums.then_some(access.sums),
+                                access.sources.as_deref(),
+                            ),
+                            &lines(pages),
                         ),
                     }),
                 ))
                 .await?;
         }
         tx.commit().await?;
+        refresh_pages(&admin.module_pages);
+        refresh_pages(pages);
+        self.find(id).await
+    }
+
+    pub async fn set_module_pages(
+        &self,
+        actor: AdminId,
+        id: AdminId,
+        request: &ModulePagesRequest,
+    ) -> ServiceResult<AdminView> {
+        not_self(actor, id, "Свои права поменять нельзя")?;
+        let pages = &request.module_pages;
+        let mut tx = self.services.store().begin().await?;
+        let installed = staff_pages(store::list_shared(&mut tx).await?);
+        tx.admins().lock_owners().await?;
+        if Self::actor_role(&mut tx, actor).await? != AdminRole::Owner {
+            return Err(owners_only());
+        }
+        let admin = tx.admins().get(id).await?;
+        if !admin.role.takes_module_pages() {
+            return Err(pages_already_open());
+        }
+        known_pages(pages, &admin.module_pages, &installed)?;
+        if admin.role == AdminRole::Custom && admin.permissions.is_empty() && pages.is_empty() {
+            return Err(nothing_marked());
+        }
+        if admin.module_pages != *pages {
+            tx.admins().set_module_pages(id, pages).await?;
+            let access = |pages: &ModulePages| {
+                with_pages(
+                    access_of(
+                        admin.role,
+                        &admin.permissions,
+                        admin.utm_links.as_deref(),
+                        None,
+                        admin.utm_sources.as_deref(),
+                    ),
+                    &page_lines(pages, &installed),
+                )
+            };
+            tx.audit()
+                .record(&Actor::Admin(actor).audit(
+                    "admin.access_changed",
+                    "admin",
+                    Some(id.0),
+                    serde_json::json!({
+                        "from": access(&admin.module_pages),
+                        "to": access(pages),
+                    }),
+                ))
+                .await?;
+        }
+        tx.commit().await?;
+        refresh_pages(&admin.module_pages);
+        refresh_pages(pages);
         self.find(id).await
     }
 

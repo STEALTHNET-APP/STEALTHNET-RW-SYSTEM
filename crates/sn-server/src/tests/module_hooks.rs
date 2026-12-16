@@ -17,10 +17,10 @@ use std::sync::Mutex;
 type Hit = (String, HeaderMap, Vec<u8>);
 
 #[derive(Clone, Default)]
-struct Seen(Arc<Mutex<Vec<Hit>>>);
+pub(super) struct Seen(Arc<Mutex<Vec<Hit>>>);
 
 impl Seen {
-    fn last(&self) -> Hit {
+    pub(super) fn last(&self) -> Hit {
         self.0.lock().unwrap().last().cloned().unwrap()
     }
 }
@@ -60,7 +60,7 @@ async fn game_module(
     }
 }
 
-async fn spawn_game() -> (u16, Seen) {
+pub(super) async fn spawn_game() -> (u16, Seen) {
     let seen = Seen::default();
     let app = axum::Router::new()
         .fallback(game_module)
@@ -97,7 +97,7 @@ fn manifest(port: u16) -> Value {
     })
 }
 
-struct Installed {
+pub(super) struct Installed {
     _dir: Folder,
     _work: Folder,
     key: String,
@@ -114,7 +114,7 @@ fn issued_key(dir: &Path) -> String {
         .unwrap()
 }
 
-async fn install_game(h: &Http, owner: &str, port: u16) -> Installed {
+pub(super) async fn install_game(h: &Http, owner: &str, port: u16) -> Installed {
     let dir = helper_dir(Some(ready()));
     configure(h, Some(&dir.0), None, Some("127.0.0.1"));
     let work = temp("sn-modules-game");

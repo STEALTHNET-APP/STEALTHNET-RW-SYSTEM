@@ -54,6 +54,7 @@ pub fn principal(
         utm_links: None,
         utm_sums: false,
         utm_sources: None,
+        module_pages: Default::default(),
     }
 }
 

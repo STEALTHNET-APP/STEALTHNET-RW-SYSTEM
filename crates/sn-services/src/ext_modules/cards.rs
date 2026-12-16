@@ -1,4 +1,4 @@
-use super::{ExtModulesOps, admin_claims, proxy, secret_key, signing, store};
+use super::{ExtModulesOps, admin_claims, pass, proxy, secret_key, signing, store};
 use crate::error::ServiceResult;
 use crate::settings::read_secret;
 use chrono::Duration;
@@ -32,11 +32,9 @@ impl ExtModulesOps<'_> {
         let wanted: Vec<_> = rows
             .into_iter()
             .filter(|row| row.enabled && row.managed && row.manifest.run.is_some())
-            .filter(|row| {
-                row.manifest
-                    .client_card
-                    .as_ref()
-                    .is_some_and(|card| actor.can(card.permission))
+            .filter_map(|row| {
+                let pass = pass(actor, &row.manifest, proxy::Scope::Card)?;
+                Some((row, pass))
             })
             .collect();
         if wanted.is_empty() {
@@ -45,7 +43,7 @@ impl ExtModulesOps<'_> {
         let email = conn.admins().get(actor.admin_id).await?.email;
         let now = self.services.now();
         let mut out = Vec::new();
-        for row in wanted {
+        for (row, pass) in wanted {
             let Some(card) = row.manifest.client_card.as_ref() else {
                 continue;
             };
@@ -56,7 +54,7 @@ impl ExtModulesOps<'_> {
             else {
                 continue;
             };
-            let (claims, _) = admin_claims(actor, email.clone(), row.id(), now);
+            let (claims, _) = admin_claims(actor, pass, email.clone(), row.id(), now);
             let Some(token) = signing::page_token(&key, &claims) else {
                 continue;
             };

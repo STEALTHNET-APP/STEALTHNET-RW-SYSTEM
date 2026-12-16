@@ -444,6 +444,7 @@ mod tests {
             utm_links: None,
             utm_sums: false,
             utm_sources: None,
+            module_pages: Default::default(),
         }
     }
 
@@ -578,6 +579,7 @@ mod tests {
             utm_links: None,
             utm_sums: false,
             utm_sources: None,
+            module_pages: Default::default(),
         };
         for path in [
             "/utm/report",
@@ -832,6 +834,7 @@ mod tests {
                 utm_links: Some(vec![ids[0]]),
                 utm_sums: false,
                 utm_sources: None,
+                module_pages: Default::default(),
             }
         };
         for principal in [scoped(&[], None), scoped(&[], Some(7))] {
@@ -997,6 +1000,7 @@ mod tests {
             utm_links: Some(vec![ids[0]]),
             utm_sums: sums,
             utm_sources: None,
+            module_pages: Default::default(),
         };
         for principal in [scoped(false, None), scoped(false, Some(7))] {
             let page = call(&router, get("/utm/links", &principal)).await;
@@ -1070,6 +1074,7 @@ mod tests {
             utm_links: None,
             utm_sums: true,
             utm_sources: None,
+            module_pages: Default::default(),
             ..scoped(true, None)
         };
         let page = call(&router, get("/utm/links", &unscoped)).await;
@@ -1221,6 +1226,7 @@ mod tests {
             utm_links: Some(vec![ids[0]]),
             utm_sums: sums,
             utm_sources: None,
+            module_pages: Default::default(),
         };
         let page = call(&router, get("/utm/links", &scoped(false))).await;
         assert_eq!(page["links"], json!([]), "{page}");

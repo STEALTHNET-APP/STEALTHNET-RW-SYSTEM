@@ -11,6 +11,7 @@ import { ManagedManage, RuntimeSection, useRuntimeWatch } from './ExtRuntime';
 import {
   KEY_TEXT,
   extPageLink,
+  pageOpen,
   savedNote,
   stateNote,
   type Attempt,
@@ -465,7 +466,7 @@ export function ExtModule() {
         </div>
         <Switch on={card.enabled} onToggle={() => void toggle()} label={card.name} disabled={busy !== null || running} />
       </section>
-      {card.page && card.enabled && can(card.page.permission) ? (
+      {card.page && card.enabled && pageOpen(me.admin, can, card) ? (
         <Link to={extPageLink(card.id)} className="md-back">
           Открыть страницу «{card.page.title}»
         </Link>

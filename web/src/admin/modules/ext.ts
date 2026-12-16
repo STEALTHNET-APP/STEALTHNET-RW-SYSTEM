@@ -1,4 +1,4 @@
-import type { Permission } from '../../lib/types';
+import type { Me, Permission } from '../../lib/types';
 import type { SettingField } from '../SchemaFields';
 
 export type Change = 'same' | 'added' | 'removed';
@@ -235,6 +235,10 @@ export function extLink(id: string): string {
 
 export function extPageLink(id: string): string {
   return `/admin/ext/${encodeURIComponent(id)}`;
+}
+
+export function pageOpen(admin: Me['admin'], can: (permission: Permission) => boolean, module: Pick<ExtCard, 'id' | 'page'>): boolean {
+  return Boolean(module.page && (can(module.page.permission) || admin.module_pages?.[module.id]));
 }
 
 export function savedNote(eventQueued: boolean): string {
