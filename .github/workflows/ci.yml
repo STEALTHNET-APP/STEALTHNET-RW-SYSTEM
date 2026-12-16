@@ -45,7 +45,7 @@ jobs:
         part: [1, 2, 3, 4]
     services:
       postgres:
-        image: postgres:16-alpine
+        image: public.ecr.aws/docker/library/postgres:16-alpine
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -111,6 +111,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - run: bash tests/ci/docker_mirror.sh
       - name: install before this commit has an image
         run: SN_OWNER_EMAIL=owner@example.com SN_DOMAIN=panel.localhost ./install.sh | tee "$RUNNER_TEMP/install.log"
       - name: a published image was used and it works
@@ -138,6 +139,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - run: bash tests/ci/docker_mirror.sh
       - name: a local registry with the build of this commit
         run: |
           set -x
@@ -228,6 +230,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - run: bash tests/ci/docker_mirror.sh
       - name: install from source
         run: SN_BUILD=1 SN_OWNER_EMAIL=owner@example.com SN_DOMAIN=panel.localhost ./install.sh | tee "$RUNNER_TEMP/install.log"
       - name: sign in with the generated password
@@ -299,6 +302,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - run: bash tests/ci/docker_mirror.sh
       - name: the registry holds no saved sign-in
         run: |
           docker logout ghcr.io
@@ -343,6 +347,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - run: bash tests/ci/docker_mirror.sh
       - name: a local registry with this build and a newer one
         run: |
           set -x
