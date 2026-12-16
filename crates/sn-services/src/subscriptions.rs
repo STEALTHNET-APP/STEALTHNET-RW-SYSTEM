@@ -9,6 +9,7 @@ use serde_json::json;
 use sn_domain::DomainError;
 use sn_domain::ids::{ClientId, PeriodId, RemnaUserId, SubscriptionId};
 use sn_domain::jobs::JobPayload;
+use sn_domain::money::Currency;
 use sn_domain::subscription::{
     AdminStatus, AutoRenewState, PeriodProgress, Subscription, SubscriptionStatus, admin_status,
     period_progress,
@@ -116,19 +117,13 @@ pub struct SubscriptionView {
 async fn tariff_brief(
     db: &mut impl sn_store::Db,
     id: Option<sn_domain::ids::TariffId>,
+    currency: Currency,
 ) -> ServiceResult<Option<crate::clients::TariffBrief>> {
     let Some(id) = id else {
         return Ok(None);
     };
     match db.tariffs().get(id).await {
-        Ok(t) => Ok(Some(crate::clients::TariffBrief {
-            id: t.id,
-            category_id: t.category_id,
-            name: t.name,
-            on_sale: t.on_sale,
-            devices: t.devices,
-            traffic: t.traffic,
-        })),
+        Ok(t) => Ok(Some(crate::clients::TariffBrief::of(t, currency))),
         Err(sn_store::StoreError::NotFound(_)) => Ok(None),
         Err(err) => Err(err.into()),
     }
@@ -595,7 +590,8 @@ impl<'a> SubscriptionOps<'a> {
         let mut conn = self.services.store().conn().await?;
         let client = conn.clients().get(subscription.client_id).await?;
         let now = self.services.now();
-        let tariff = tariff_brief(&mut conn, subscription.tariff_id).await?;
+        let currency = self.services.settings().currency;
+        let tariff = tariff_brief(&mut conn, subscription.tariff_id, currency).await?;
         let renewal = self
             .services
             .renewals()
@@ -666,8 +662,9 @@ impl<'a> SubscriptionOps<'a> {
         let now = self.services.now();
         let subscriptions = conn.subscriptions().by_client(client_id).await?;
         let mut views = Vec::with_capacity(subscriptions.len());
+        let currency = self.services.settings().currency;
         for subscription in subscriptions {
-            let tariff = tariff_brief(&mut conn, subscription.tariff_id).await?;
+            let tariff = tariff_brief(&mut conn, subscription.tariff_id, currency).await?;
             let renewal = self
                 .services
                 .renewals()

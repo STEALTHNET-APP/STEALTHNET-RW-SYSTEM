@@ -5,7 +5,7 @@ import { BrandMark } from '../lib/brand';
 import { dateLong, money, plural } from '../lib/format';
 import { t } from '../lib/i18n';
 import { Icon, type IconName } from '../lib/icons';
-import { pendingTrial } from '../cabinet/subs';
+import { pendingTrial, subUntil } from '../cabinet/subs';
 import { graceOf } from '../cabinet/grace';
 import { photoUrl, resetWhen, trafficMeter } from '../cabinet/model';
 import {
@@ -286,8 +286,8 @@ function Subscription({ block, extras }: { block: SubscriptionBlock; extras: Ext
     : view
     ? expire
       ? expired
-        ? t('{name} · закончилась {date}', { name, date: dateLong(expire, false) })
-        : t('{name} · до {date}', { name, date: dateLong(expire, false) })
+        ? t('{name} · закончилась {date}', { name, date: subUntil(expire, site) })
+        : t('{name} · до {date}', { name, date: subUntil(expire, site) })
       : `${name} · `
     : pick(block.empty?.title, lang, t(EMPTY_TEXTS.title));
   const ringLabel = expired && expire ? t('Подписка закончилась {date}', { date: dateLong(expire, false) }) : t('Осталось {left} из {total}', { left, total });
@@ -339,7 +339,7 @@ function Subscription({ block, extras }: { block: SubscriptionBlock; extras: Ext
           <span className="mn-traffic-sub">
             {t('{n} из {limit}', { n: meter.used, limit: meter.limit })} · {meter.tail}
           </span>
-          {tight && me.options !== false ? (
+          {tight && me.options !== false && view?.tariff?.sells_traffic ? (
             <Link to="/app/addons?kind=traffic" className="mn-link press">
               {t('Докупить трафик')}
             </Link>

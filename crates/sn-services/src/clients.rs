@@ -15,7 +15,7 @@ use sn_domain::ids::{
 };
 use sn_domain::jobs::JobPayload;
 use sn_domain::ledger::{LedgerKind, NewLedgerEntry, Wallet};
-use sn_domain::money::{Amount, Money};
+use sn_domain::money::{Amount, Currency, Money};
 use sn_domain::order::{NewOrder, Order, OrderChannel, OrderKind, OrderStatus, PurchaseIntent};
 use sn_domain::paging::{Page, PageRequest};
 use sn_domain::payment::{PaymentStatus, ProviderId};
@@ -23,7 +23,7 @@ use sn_domain::plan::{CurrentTariff, PlanKind, classify};
 use sn_domain::pricing::{Quote, QuoteLine, QuoteLineKind};
 use sn_domain::subscription::Subscription;
 use sn_domain::support::{TicketFilter, TicketStatus};
-use sn_domain::tariff::{DevicePolicy, months_for_days};
+use sn_domain::tariff::{DevicePolicy, Tariff, months_for_days};
 use sn_domain::traffic::TrafficPolicy;
 use sn_modules::catalog::antibot::signups::{self, Via};
 use sn_modules::catalog::start_param;
@@ -159,6 +159,21 @@ pub struct TariffBrief {
     pub on_sale: bool,
     pub devices: DevicePolicy,
     pub traffic: TrafficPolicy,
+    pub sells_traffic: bool,
+}
+
+impl TariffBrief {
+    pub fn of(tariff: Tariff, currency: Currency) -> Self {
+        TariffBrief {
+            sells_traffic: !tariff.traffic_packs(currency).is_empty(),
+            id: tariff.id,
+            category_id: tariff.category_id,
+            name: tariff.name,
+            on_sale: tariff.on_sale,
+            devices: tariff.devices,
+            traffic: tariff.traffic,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -511,14 +526,7 @@ impl<'a> ClientOps<'a> {
             .await?
             .into_iter()
             .filter(|t| wanted.contains(&t.id))
-            .map(|t| TariffBrief {
-                id: t.id,
-                category_id: t.category_id,
-                name: t.name,
-                on_sale: t.on_sale,
-                devices: t.devices,
-                traffic: t.traffic,
-            })
+            .map(|t| TariffBrief::of(t, currency))
             .collect();
         let stats = conn.clients().card_stats(id, currency).await?;
         let two_factor = crate::two_factor::TwoFactor::of(conn.clients().totp(id).await?.as_ref());

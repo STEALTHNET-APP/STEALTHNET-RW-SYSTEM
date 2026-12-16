@@ -19,6 +19,7 @@ export type TariffBrief = {
   on_sale: boolean;
   devices: { included: number; extra: { max: number; monthly: { usd?: number; rub?: number }; monthly_stars: number | null } | null };
   traffic: { limit_bytes: number | null; reset: TrafficReset };
+  sells_traffic?: boolean;
 };
 
 export type SubStatus = 'active' | 'expiring' | 'trial' | 'limited' | 'expired' | 'blocked' | 'no_subscription';

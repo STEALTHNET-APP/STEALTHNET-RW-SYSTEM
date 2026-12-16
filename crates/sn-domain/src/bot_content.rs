@@ -1464,6 +1464,20 @@ pub static CATALOG: &[Entry] = &[
         &[],
     ),
     text(
+        "buy.ask",
+        Buy,
+        "Первый шаг покупки: продлить или новая",
+        "Продлить подписку или оформить новую?",
+        &[],
+    ),
+    button(
+        "buy.btn.renew",
+        Buy,
+        "Кнопка продления на первом шаге покупки",
+        "Продлить",
+        &[],
+    ),
+    text(
         "buy.which",
         Buy,
         "Какую подписку продлить",
@@ -4452,6 +4466,8 @@ pub struct ContentConfig {
         skip_serializing_if = "crate::bot_connect::BotConnect::is_default"
     )]
     pub connect: crate::bot_connect::BotConnect,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub buy_ask: bool,
     #[serde(default, skip_serializing_if = "Translation::is_empty")]
     pub en: Translation,
 }
@@ -4656,6 +4672,10 @@ impl Content {
 
     pub fn menu_mode(&self) -> crate::bot_layout::MenuMode {
         self.config.menu_mode
+    }
+
+    pub fn buy_ask(&self) -> bool {
+        self.config.buy_ask
     }
 
     pub fn audience(

@@ -5,7 +5,7 @@ import { t } from '../lib/i18n';
 import { useScrollRow } from '../lib/scrollRow';
 import { useCabinet } from './CabinetApp';
 import type { Device, SubscriptionView } from './model';
-import { liveSubs, pickSub, readRemembered, remember, subName, subState, takeBetterStart, useShowPressed, type Remembered } from './subs';
+import { liveSubs, pickSub, readRemembered, remember, subLabel, subState, takeBetterStart, useShowPressed, type Remembered } from './subs';
 
 export const CABINET_SUB_KEY = 'sn.cabinet.sub';
 
@@ -148,7 +148,7 @@ export function useSubDetail(chosen: SubscriptionView | null): SubDetail {
 }
 
 export function SubSwitch({ subs }: { subs: Subs }) {
-  const { me } = useCabinet();
+  const { me, site } = useCabinet();
   const box = useRef<HTMLDivElement>(null);
   const row = useScrollRow(box);
   const list = subs.list ?? [];
@@ -164,10 +164,10 @@ export function SubSwitch({ subs }: { subs: Subs }) {
     <div ref={row} role="group" aria-label={t('Подписки')} className="cb-subs">
       {list.map((v) => {
         const on = v.subscription.id === chosenId;
-        const state = subState(v, blocked);
+        const state = subState(v, blocked, site);
         return (
           <button key={v.subscription.id} type="button" className="cb-subs-item" aria-pressed={on} onClick={() => !on && subs.choose(v.subscription.id)}>
-            <strong>{subName(v, list)}</strong>
+            <strong>{subLabel(v, list, site)}</strong>
             <span className={`cb-subs-state ${state.tone}`}>{state.text}</span>
           </button>
         );

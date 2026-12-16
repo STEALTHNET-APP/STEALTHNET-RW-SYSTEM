@@ -1,11 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, upload } from '../../lib/api';
 import { BrandMark } from '../../lib/brand';
-import type { AdminDesign, AdminTheme, Appearance, ClientDesign, ClientTheme } from '../../lib/types';
+import type { AdminDesign, AdminTheme, Appearance, ClientDesign, ClientTheme, SubscriptionNames } from '../../lib/types';
 import { useSession } from '../session';
 import { SettingsLayout } from './SettingsLayout';
 
 type PreviewTheme = 'dark' | 'light';
+
+const NAME_SAMPLES: Record<SubscriptionNames, string> = {
+  tariff: '«Стандарт · 2», «Активна до 20\u00a0августа»',
+  bot: '«2. Стандарт», «Активна до 20\u00a0августа 2027»',
+  number: '«Подписка №2», «Активна до 20\u00a0августа»',
+};
 
 function previewThemes(choice: AdminTheme | ClientTheme): PreviewTheme[] {
   if (choice === 'dark' || choice === 'light') {
@@ -422,6 +428,7 @@ export function SettingsLook() {
 
   const adminThemes = previewThemes(current.admin_theme);
   const clientThemes = previewThemes(current.client_theme);
+  const names = current.subscription_names ?? 'tariff';
 
   return (
     <SettingsLayout>
@@ -496,6 +503,22 @@ export function SettingsLook() {
               ['client', 'Клиент выбирает сам'],
             ]}
             onPick={(value) => edit({ client_theme: value })}
+          />
+        </div>
+        <div className="split">
+          <div className="head-stack">
+            <h2 className="section-title">Названия подписок</h2>
+            <span className="muted">Когда у клиента их несколько. Он видит: {NAME_SAMPLES[names]}</span>
+          </div>
+          <Segs<SubscriptionNames>
+            label="Названия подписок"
+            value={names}
+            options={[
+              ['tariff', 'Тариф и номер'],
+              ['bot', 'Как в боте'],
+              ['number', 'Только номер'],
+            ]}
+            onPick={(value) => edit({ subscription_names: value })}
           />
         </div>
       </section>

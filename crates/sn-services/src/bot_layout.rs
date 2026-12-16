@@ -365,6 +365,13 @@ pub struct LayoutView {
     pub texts: BTreeMap<&'static str, String>,
     pub texts_en: BTreeMap<&'static str, String>,
     pub connect: ConnectView,
+    pub buy: BuyView,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BuyView {
+    pub ask: bool,
+    pub off: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -381,6 +388,8 @@ pub struct LayoutUpdate {
     pub show: BTreeMap<String, Audience>,
     #[serde(default)]
     pub connect: Option<BotConnect>,
+    #[serde(default)]
+    pub buy_ask: Option<bool>,
 }
 
 const PREVIEW_TEXTS: [&str; 22] = [
@@ -557,6 +566,12 @@ impl<'a> BotLayoutOps<'a> {
                 .map(|key| (key, english.template(key).to_string()))
                 .collect(),
             connect: self.services.bot_connect().view(),
+            buy: BuyView {
+                ask: content.buy_ask(),
+                off: (!install.multi).then_some(
+                    "Сейчас у клиента может быть только одна подписка, поэтому бот не спрашивает",
+                ),
+            },
         })
     }
 
@@ -685,6 +700,9 @@ impl<'a> BotLayoutOps<'a> {
             }
             next.connect = connect;
         }
+        if let Some(ask) = update.buy_ask {
+            next.buy_ask = ask;
+        }
         if next == current {
             return self.view().await;
         }
@@ -705,6 +723,9 @@ impl<'a> BotLayoutOps<'a> {
         }
         if next.connect.apps != current.connect.apps {
             details["bot_connect_apps"] = json!(next.connect.apps);
+        }
+        if next.buy_ask != current.buy_ask {
+            details["bot_buy_ask"] = json!(next.buy_ask);
         }
         for (audience, keys) in &show {
             let field = match audience {

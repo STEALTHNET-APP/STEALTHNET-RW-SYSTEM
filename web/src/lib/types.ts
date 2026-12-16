@@ -3,11 +3,14 @@ export type AdminTheme = 'dark' | 'light' | 'system';
 export type ClientDesign = 'accent' | 'mono';
 export type ClientTheme = 'dark' | 'light' | 'client';
 
+export type SubscriptionNames = 'tariff' | 'bot' | 'number';
+
 export type Appearance = {
   admin: AdminDesign;
   admin_theme: AdminTheme;
   client: ClientDesign;
   client_theme: ClientTheme;
+  subscription_names?: SubscriptionNames;
 };
 
 export type Currency = 'USD' | 'RUB';

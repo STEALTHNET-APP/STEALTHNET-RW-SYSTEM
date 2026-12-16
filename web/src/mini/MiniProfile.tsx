@@ -108,13 +108,13 @@ function Buttons() {
 }
 
 function Money({ shown }: { shown: boolean }) {
-  const { me, view } = useMini();
+  const { me, site, view } = useMini();
   const { held, open, visible } = useMoney(shown);
   if (!shown && !visible) {
     return null;
   }
   const blocked = me.client.status === 'blocked' || view?.status === 'blocked';
-  const state = view ? subState(view, me.client.status === 'blocked') : null;
+  const state = view ? subState(view, me.client.status === 'blocked', site) : null;
   const tone = state && (state.tone === 'warn' || state.tone === 'bad') ? ` mn-tone ${state.tone}` : '';
   const notes = [
     held ? t('Удержано до ответа платёжной системы: {amount}', { amount: money(held) }) : '',

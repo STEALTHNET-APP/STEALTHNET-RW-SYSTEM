@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { betterStart, byTimeLeft, numberOf, numbered } from './subOrder.ts';
+import { betterStart, byTimeLeft, listed, numberOf, numbered } from './subOrder.ts';
 
 const sub = (id, status, expire_at) => ({ status, subscription: { id, mirror: { expire_at } } });
 const ids = (list) => list.map((v) => v.subscription.id);
@@ -44,6 +44,15 @@ test('при нескольких подписках к названию тар�
   assert.equal(numbered('Премиум', 2, list), 'Премиум · 2');
   assert.equal(numbered('Стандарт', 2, [month]), 'Стандарт');
   assert.equal(numbered('Стандарт', 2, []), 'Стандарт');
+});
+
+test('в списке «как в боте» номер стоит перед тарифом, у единственной подписки его нет', () => {
+  const list = byTimeLeft([old, month, half]);
+  assert.deepEqual(
+    list.map((v) => listed('Стандарт', v.subscription.id, list)),
+    ['3. Стандарт', '2. Стандарт', '1. Стандарт'],
+  );
+  assert.equal(listed('Стандарт', 2, [month]), 'Стандарт');
 });
 
 test('закончившаяся подписка не открывается, если есть действующая', () => {

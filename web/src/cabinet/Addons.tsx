@@ -36,7 +36,7 @@ function forgetKey(): void {
 }
 
 export function AddonsPage() {
-  const { me, reload } = useCabinet();
+  const { me, site, reload } = useCabinet();
   const receipt = useReceiptEmail(me);
   const [params, setParams] = useSearchParams();
   const [asked] = useState(() => params.get('kind'));
@@ -314,7 +314,7 @@ export function AddonsPage() {
   }
 
   const expire = devices?.expire_at ?? trafficOffer?.expire_at ?? null;
-  const subTitle = list.length > 1 ? subName(live, list) : (live.tariff?.name ?? t('Подписка'));
+  const subTitle = list.length > 1 ? subName(live, list, site) : (live.tariff?.name ?? t('Подписка'));
 
   return (
     <div className="cb-pay">

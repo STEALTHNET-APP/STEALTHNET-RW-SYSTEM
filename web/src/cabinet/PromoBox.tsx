@@ -5,7 +5,7 @@ import { t } from '../lib/i18n';
 import { useCabinet } from './CabinetApp';
 import { activatePromo, checkPromo, discountTitle, handedCode, promoFailText, promoTargets, type PromoFound } from './promo';
 import type { Subs } from './SubSwitch';
-import { subName, subState } from './subs';
+import { subLabel, subName, subState } from './subs';
 
 type Step =
   | { kind: 'closed' }
@@ -16,7 +16,7 @@ type Step =
   | { kind: 'done'; id: number; days: number; named: boolean };
 
 export function PromoBox({ subs }: { subs: Subs }) {
-  const { me, phone } = useCabinet();
+  const { me, site, phone } = useCabinet();
   const location = useLocation();
   const navigate = useNavigate();
   const blocked = me.client.status === 'blocked';
@@ -129,7 +129,7 @@ export function PromoBox({ subs }: { subs: Subs }) {
     const expire = view?.subscription.mirror.expire_at ?? null;
     return (
       <p className="cb-result" role="status">
-        <strong>{step.named && view ? t('Добавили {days} к «{name}».', { days: days(step.days), name: subName(view, list) }) : t('Добавили {days}.', { days: days(step.days) })}</strong>{' '}
+        <strong>{step.named && view ? t('Добавили {days} к «{name}».', { days: days(step.days), name: subName(view, list, site) }) : t('Добавили {days}.', { days: days(step.days) })}</strong>{' '}
         {expire ? t('Подписка действует до {date}.', { date: dateLong(expire, true) }) : null}
       </p>
     );
@@ -186,12 +186,12 @@ export function PromoBox({ subs }: { subs: Subs }) {
         </p>
         <div role="radiogroup" aria-label={t('К какой подписке добавить дни?')} className="cb-method-grid">
           {targets.map((v) => {
-            const state = subState(v, blocked);
+            const state = subState(v, blocked, site);
             return (
               <button key={v.subscription.id} type="button" role="radio" aria-checked={target === v.subscription.id} className="cb-method cb-target" onClick={() => setTarget(v.subscription.id)} disabled={busy}>
                 <span className="cb-radio" aria-hidden="true" />
                 <span className="cb-method-text">
-                  <strong>{subName(v, list)}</strong>
+                  <strong>{subLabel(v, list, site)}</strong>
                   <span className={`cb-target-note ${state.tone}`}>{state.text}</span>
                 </span>
               </button>

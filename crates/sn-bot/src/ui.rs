@@ -85,7 +85,7 @@ pub fn section_key(data: &str) -> Option<&'static str> {
     Some(match data {
         "subs" => "menu.btn.subscription",
         "bal" => "menu.btn.balance",
-        "buy" => "menu.btn.extend",
+        "buy" | crate::buy::RENEW => "menu.btn.extend",
         "sup" => "menu.btn.support",
         "gl" => "menu.btn.gifts",
         crate::email::CALLBACK => "menu.btn.email",

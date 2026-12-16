@@ -14,7 +14,7 @@ import { useScrollRow } from '../lib/scrollRow';
 import { readStored, useSurface, useSystemTheme, writeStored, type Theme } from '../lib/theme';
 import type { Site } from '../lib/types';
 import type { ClientMe, Device, SubscriptionView } from '../cabinet/model';
-import { liveSubs, pickSub, readRemembered, remember as rememberSub, subName, subState, takeBetterStart, useShowPressed } from '../cabinet/subs';
+import { liveSubs, pickSub, readRemembered, remember as rememberSub, subLabel, subState, takeBetterStart, useShowPressed } from '../cabinet/subs';
 import { initData, launchData, loadTelegram, openExternal, paintTelegram, telegramLanguage, telegramName, telegramUsername, webApp, type WebApp } from './telegram';
 import { backTarget } from './back';
 import { currentTab, normalizeConfig, pick, SECTION_ICONS, sectionPath, type MiniConfig } from './config';
@@ -569,7 +569,7 @@ export function BackHead({ title, to = '/app', sub, onBack }: { title: string; t
 }
 
 export function MiniSubSwitch({ part }: { part?: string }) {
-  const { me, subs, view, choose } = useMini();
+  const { me, site, subs, view, choose } = useMini();
   const box = useRef<HTMLDivElement>(null);
   const row = useScrollRow(box);
   const chosenId = view?.subscription.id ?? null;
@@ -582,10 +582,10 @@ export function MiniSubSwitch({ part }: { part?: string }) {
     <div ref={row} role="group" aria-label={t('Подписки')} className="mn-subs" data-part={part}>
       {subs.map((v) => {
         const on = v.subscription.id === chosenId;
-        const state = subState(v, blocked);
+        const state = subState(v, blocked, site);
         return (
           <button key={v.subscription.id} type="button" className="mn-subs-item press" aria-pressed={on} onClick={() => !on && choose(v.subscription.id)}>
-            <strong>{subName(v, subs)}</strong>
+            <strong>{subLabel(v, subs, site)}</strong>
             <span className={`mn-tone ${state.tone}`}>{state.text}</span>
           </button>
         );

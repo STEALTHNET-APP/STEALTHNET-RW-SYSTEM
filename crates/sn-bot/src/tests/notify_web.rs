@@ -487,6 +487,34 @@ async fn каждая_кнопка_уведомления_в_веб_режиме
 }
 
 #[tokio::test]
+async fn продлить_в_напоминании_минует_вопрос_продлить_или_новая() {
+    let Some((db, services, server, _ctx)) = setup().await else {
+        return;
+    };
+    let admin = menu_mode(&services, MenuMode::Classic).await;
+    let expiring = templates::SUBSCRIPTION_EXPIRING;
+    let shown = delivered(&services, &server, expiring, &json!({})).await;
+    assert_eq!(targets(&shown), [cb("buy")]);
+    services
+        .bot_layout()
+        .update(
+            &LayoutUpdate {
+                buy_ask: Some(true),
+                ..LayoutUpdate::default()
+            },
+            admin,
+        )
+        .await
+        .unwrap();
+    let shown = delivered(&services, &server, expiring, &json!({})).await;
+    assert_eq!(targets(&shown), [cb("buy:renew")]);
+    menu_mode(&services, MenuMode::Web).await;
+    let shown = delivered(&services, &server, expiring, &json!({})).await;
+    assert_eq!(targets(&shown), [app("/plans")]);
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn кнопка_уведомления_остаётся_в_чате_когда_раздела_нет_или_он_выключен() {
     let Some((db, services, server, _ctx)) = setup().await else {
         return;
@@ -671,6 +699,7 @@ fn кнопки_разделов_бота_сопоставлены_кнопка�
         "sup:7",
         "buy:3",
         "buy:all:3",
+        "buy:renew",
         "sub:3",
     ]
     .into_iter()
@@ -695,6 +724,7 @@ fn кнопки_разделов_бота_сопоставлены_кнопка�
             ("sup:7", None),
             ("buy:3", None),
             ("buy:all:3", None),
+            ("buy:renew", Some("menu.btn.extend")),
             ("sub:3", None),
         ]
     );

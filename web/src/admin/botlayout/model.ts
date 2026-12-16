@@ -70,7 +70,10 @@ export type LayoutView = {
   texts: Record<string, string>;
   texts_en: Record<string, string>;
   connect: ConnectView;
+  buy: BuyView;
 };
+
+export type BuyView = { ask: boolean; off: string | null };
 
 export type ConnectApp = { id: string; name: string; auto: boolean; stores: Array<{ ru: string; en: string }> };
 export type ConnectPlatform = { platform: string; title: string; phone: boolean; apps: ConnectApp[] };

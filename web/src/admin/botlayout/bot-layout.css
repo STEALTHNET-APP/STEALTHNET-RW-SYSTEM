@@ -630,7 +630,8 @@
   align-self: flex-start;
 }
 
-.kb-connect > .toggle-row {
+.kb-connect > .toggle-row,
+.kb-buy > .toggle-row {
   border-top: 0;
 }
 

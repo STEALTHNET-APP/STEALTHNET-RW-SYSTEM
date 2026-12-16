@@ -51,7 +51,7 @@ function methodNote(m: CheckoutMethod, balance: Money, starsTotal: number | null
 }
 
 export function MiniPlans() {
-  const { me, subs, view: shown, choose, payments, followPayment } = useMini();
+  const { me, site, subs, view: shown, choose, payments, followPayment } = useMini();
   const receipt = useReceiptEmail(me);
   const location = useLocation();
   const navigate = useNavigate();
@@ -264,7 +264,7 @@ export function MiniPlans() {
   const switching = sameCategory === true && !fromTrial && !!current && !!offer && current.tariff.id !== offer.tariff.id;
   const change = !!view && !!offer && (fromTrial || (sameCategory === null ? quote?.kind === 'change' : !sameCategory));
   const transition = change && !fromTrial;
-  const currentName = view && subs.length > 1 ? subName(view, subs) : (current?.tariff.name ?? view?.tariff?.name ?? null);
+  const currentName = view && subs.length > 1 ? subName(view, subs, site) : (current?.tariff.name ?? view?.tariff?.name ?? null);
   const limitBytes = offer?.tariff.traffic.limit_bytes ?? 0;
   const extraMonthly: Money | null = extra && catalog ? { minor: catalog.currency === 'RUB' ? (extra.monthly.rub ?? 0) : (extra.monthly.usd ?? 0), currency: catalog.currency } : null;
   const limitNote = fullNote(full, offer?.category);
@@ -372,7 +372,7 @@ export function MiniPlans() {
           <button type="button" className="mn-card mn-picked press" onClick={toTerms}>
             <span className="mn-picked-text">
               <strong className="num">{summary}</strong>
-              {targets.length > 1 ? <span>{renewing ? t('Продлить «{name}»', { name: subName(renewing, subs) }) : t('Новая подписка')}</span> : null}
+              {targets.length > 1 ? <span>{renewing ? t('Продлить «{name}»', { name: subName(renewing, subs, site) }) : t('Новая подписка')}</span> : null}
             </span>
             <span className="mn-picked-edit">{t('Изменить')}</span>
           </button>
@@ -519,12 +519,12 @@ export function MiniPlans() {
           <div role="radiogroup" aria-label={t('Что оплачиваем')} className="mn-terms">
             {targets.map((item) => {
               const v = typeof item === 'number' ? targetView(subs, item, multi) : null;
-              const state = v ? subState(v, me.client.status === 'blocked') : null;
+              const state = v ? subState(v, me.client.status === 'blocked', site) : null;
               return (
                 <button key={String(item)} type="button" role="radio" aria-checked={target === item} className="mn-term press" onClick={() => pickTarget(item)}>
                   <span className="mn-dot" aria-hidden="true" />
                   <span className="mn-term-text">
-                    <strong className="mn-target-name">{v ? t('Продлить «{name}»', { name: subName(v, subs) }) : t('Новая подписка')}</strong>
+                    <strong className="mn-target-name">{v ? t('Продлить «{name}»', { name: subName(v, subs, site) }) : t('Новая подписка')}</strong>
                     <span className={`mn-term-sub ${state?.tone ?? ''}`}>{state ? state.text : newTargetNote(subs, multi)}</span>
                   </span>
                 </button>

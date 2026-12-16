@@ -156,6 +156,8 @@ pub fn default(key: &str) -> Option<&'static str> {
         "dev.btn.disconnect_yes" => "Disconnect",
         "dev.disconnected" => "{title} disconnected.",
         "dev.stale" => "The device list is out of date. Open it again.",
+        "buy.ask" => "Renew a subscription or get a new one?",
+        "buy.btn.renew" => "Renew",
         "buy.which" => "Which subscription do you want to renew?",
         "buy.btn.extend_item" => "Renew {tariff} · until {date}",
         "buy.btn.extend_item_open" => "Renew {tariff}",

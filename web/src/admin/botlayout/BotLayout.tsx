@@ -47,6 +47,7 @@ import {
   withConnect,
   withLinks,
 } from './model';
+import { BuySection } from './BuySection';
 import { ConnectSection } from './ConnectSection';
 import { SCREENS_MAX, screenName, supportScreenName } from './screens';
 import { ScreenEditor, ScreensSection } from './ScreensEditor';
@@ -572,6 +573,7 @@ export function SettingsBotLayout() {
           </div>
         </div>
       </section>
+      <BuySection view={view.buy} on={editor.buyAsk} web={web} busy={editor.busy} onChange={editor.setBuyAsk} />
       <ScreensSection editor={screens} />
       <section className="sec" aria-labelledby="kb-h">
         <div className="sec-head">

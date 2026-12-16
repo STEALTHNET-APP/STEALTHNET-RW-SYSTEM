@@ -1079,3 +1079,179 @@ async fn отказ_в_оплате_на_первом_экране_продле�
     assert!(buttons.contains(&all(sub)), "{buttons:?}");
     db.cleanup().await;
 }
+
+async fn ask_first(services: &Services, on: bool) {
+    let (admin, _) = services
+        .auth()
+        .upsert_owner("owner@example.com", "пароль-владельца-первого-шага")
+        .await
+        .unwrap();
+    services
+        .bot_layout()
+        .update(
+            &sn_services::bot_layout::LayoutUpdate {
+                buy_ask: Some(on),
+                ..Default::default()
+            },
+            admin,
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn сначала_продлить_или_новая_и_только_потом_какую_подписку() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    options(&services, false).await;
+    multi(&services, true).await;
+    let base = category(&db, "Базовые").await;
+    let fast = category(&db, "Быстрые").await;
+    let standard = plan(&db, base, "Стандарт", &[(30, 300), (90, 800)], PLAIN).await;
+    let premium = plan(&db, fast, "Премиум", &[(30, 500), (90, 1_400)], PLAIN).await;
+    let client = started(&ctx, &services, 1_051).await;
+    let first = paid(&db, client, &standard).await;
+    let second = paid(&db, client, &premium).await;
+    ask_first(&services, true).await;
+
+    let (text, _) = press(&ctx, &server, 1_051, "buy").await;
+    assert_eq!(text, "Продлить подписку или оформить новую?");
+    assert_eq!(
+        rows(&server).await,
+        [
+            vec!["buy:renew".to_string()],
+            vec!["buy:new".to_string()],
+            vec!["m".to_string()],
+        ]
+    );
+    assert_eq!(
+        last_labels(&server).await[..2],
+        ["Продлить".to_string(), "Новая подписка".to_string()]
+    );
+
+    let list = [
+        vec![format!("buy:{first}")],
+        vec![format!("buy:{second}")],
+        vec!["buy".to_string(), "m".to_string()],
+    ];
+    let (text, _) = press(&ctx, &server, 1_051, "buy:renew").await;
+    assert_eq!(text, "Какую подписку продлить?");
+    assert_eq!(rows(&server).await, list);
+
+    let (text, _) = press(&ctx, &server, 1_051, &format!("buy:{second}")).await;
+    assert!(text.starts_with("<b>Продление: Премиум · 2</b>"), "{text}");
+    assert_eq!(
+        rows(&server).await.last().unwrap(),
+        &vec!["buy:renew".to_string(), "m".to_string()]
+    );
+    let (text, _) = press(&ctx, &server, 1_051, &all(second)).await;
+    assert!(is_list(&text), "{text}");
+    assert_eq!(
+        rows(&server).await.last().unwrap(),
+        &vec![format!("buy:{second}"), "m".to_string()]
+    );
+
+    let (text, _) = press(&ctx, &server, 1_051, "buy:new").await;
+    assert!(is_list(&text), "{text}");
+    assert_eq!(cart(&services, 1_051).await.subscription_id, None);
+    assert_eq!(
+        rows(&server).await.last().unwrap(),
+        &vec!["buy".to_string(), "m".to_string()]
+    );
+
+    ask_first(&services, false).await;
+    for data in ["buy", "buy:renew"] {
+        let (text, _) = press(&ctx, &server, 1_051, data).await;
+        assert_eq!(text, "Какую подписку продлить?", "{data}");
+        assert_eq!(
+            rows(&server).await,
+            [
+                vec![format!("buy:{first}")],
+                vec![format!("buy:{second}")],
+                vec!["buy:new".to_string()],
+                vec!["m".to_string()],
+            ],
+            "{data}"
+        );
+    }
+    let (text, _) = press(&ctx, &server, 1_051, "buy:new").await;
+    assert!(is_list(&text), "{text}");
+    assert_eq!(rows(&server).await.last().unwrap(), &vec!["m".to_string()]);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn с_одной_подпиской_продлить_сразу_открывает_её() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    options(&services, false).await;
+    multi(&services, true).await;
+    let cat = category(&db, "Базовые").await;
+    let standard = plan(&db, cat, "Стандарт", &[(30, 300), (90, 800)], PLAIN).await;
+    ask_first(&services, true).await;
+
+    let client = started(&ctx, &services, 1_052).await;
+    let (text, _) = press(&ctx, &server, 1_052, "buy").await;
+    assert!(text.starts_with("<b>Стандарт</b>"), "{text}");
+    assert_eq!(rows(&server).await.last().unwrap(), &vec!["m".to_string()]);
+
+    let sub = paid(&db, client, &standard).await;
+    let (text, _) = press(&ctx, &server, 1_052, "buy").await;
+    assert_eq!(text, "Продлить подписку или оформить новую?");
+    let (text, _) = press(&ctx, &server, 1_052, "buy:renew").await;
+    assert!(text.starts_with("<b>Продление: Стандарт</b>"), "{text}");
+    assert_eq!(cart(&services, 1_052).await.subscription_id, Some(sub));
+    assert_eq!(
+        rows(&server).await.last().unwrap(),
+        &vec!["buy".to_string(), "m".to_string()]
+    );
+    let (text, _) = press(&ctx, &server, 1_052, "buy:new").await;
+    assert!(text.starts_with("<b>Стандарт</b>"), "{text}");
+    assert_eq!(
+        rows(&server).await.last().unwrap(),
+        &vec!["buy".to_string(), "m".to_string()]
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn когда_подписка_одна_на_клиента_бот_не_спрашивает() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    options(&services, false).await;
+    let cat = category(&db, "Базовые").await;
+    let standard = plan(&db, cat, "Стандарт", &[(30, 300), (90, 800)], PLAIN).await;
+    let client = started(&ctx, &services, 1_053).await;
+    let first = paid(&db, client, &standard).await;
+    ask_first(&services, true).await;
+    for data in ["buy", "buy:renew"] {
+        let (text, _) = press(&ctx, &server, 1_053, data).await;
+        assert!(
+            text.starts_with("<b>Продление: Стандарт</b>"),
+            "{data}: {text}"
+        );
+        assert_eq!(
+            rows(&server).await.last().unwrap(),
+            &vec!["m".to_string()],
+            "{data}"
+        );
+    }
+    let second = paid(&db, client, &standard).await;
+    for data in ["buy", "buy:renew"] {
+        let (text, _) = press(&ctx, &server, 1_053, data).await;
+        assert_eq!(text, "Какую подписку продлить?", "{data}");
+        assert_eq!(
+            rows(&server).await,
+            [
+                vec![format!("buy:{first}")],
+                vec![format!("buy:{second}")],
+                vec!["m".to_string()],
+            ],
+            "{data}"
+        );
+    }
+    db.cleanup().await;
+}

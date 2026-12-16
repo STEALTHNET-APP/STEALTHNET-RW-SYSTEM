@@ -44,6 +44,7 @@ fn update(screen: &str, layout: Option<Rows>) -> LayoutUpdate {
         links: None,
         show: BTreeMap::new(),
         connect: None,
+        buy_ask: None,
     }
 }
 
@@ -267,6 +268,7 @@ async fn кнопку_можно_скрыть_и_вернуть_из_раскл�
         links: None,
         show: BTreeMap::new(),
         connect: None,
+        buy_ask: None,
     };
     let view = ops.update(&hide, admin).await.unwrap();
     let support = screen(&view, Screen::Menu)
@@ -290,6 +292,7 @@ async fn кнопку_можно_скрыть_и_вернуть_из_раскл�
         links: None,
         show: BTreeMap::new(),
         connect: None,
+        buy_ask: None,
     };
     ops.update(&show, admin).await.unwrap();
     assert!(
@@ -307,6 +310,7 @@ async fn кнопку_можно_скрыть_и_вернуть_из_раскл�
         links: None,
         show: BTreeMap::new(),
         connect: None,
+        buy_ask: None,
     };
     assert_eq!(
         ops.update(&fixed, admin).await.unwrap_err().code(),
@@ -1198,5 +1202,61 @@ async fn все_подписки_видны_при_двух_подписках_�
     );
     let (_, details) = last_audit(&services).await;
     assert_eq!(details["hidden"], json!(["sub.btn.all"]));
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn вопрос_продлить_или_новая_включается_отдельно_и_не_стирается() {
+    let Some((db, services, admin)) = setup().await else {
+        return;
+    };
+    let ops = services.bot_layout();
+    let before = serde_json::to_value(services.bot_content().content.config()).unwrap();
+    assert!(before.get("buy_ask").is_none());
+    let view = ops.view().await.unwrap();
+    assert!(!view.buy.ask);
+    assert!(view.buy.off.unwrap().contains("только одна подписка"));
+    let ask = |on: bool| LayoutUpdate {
+        buy_ask: Some(on),
+        ..LayoutUpdate::default()
+    };
+
+    let view = ops.update(&ask(true), admin).await.unwrap();
+    assert!(view.buy.ask);
+    assert!(services.bot_content().content.buy_ask());
+    let (action, details) = last_audit(&services).await;
+    assert_eq!(action, "settings.bot_layout");
+    assert_eq!(details["bot_buy_ask"], json!(true));
+
+    let texts = crate::bot_content::ContentUpdate {
+        texts: BTreeMap::from([("buy.ask".to_string(), Some("Что оформляем?".to_string()))]),
+        ..Default::default()
+    };
+    services
+        .bot_content_ops()
+        .update_content(&texts, admin)
+        .await
+        .unwrap();
+    ops.update(&mode(MenuMode::Classic), admin).await.unwrap();
+    assert!(services.bot_content().content.buy_ask());
+
+    {
+        let mut conn = services.store().conn().await.unwrap();
+        conn.settings()
+            .set(
+                sn_domain::settings::keys::MULTI_SUBSCRIPTIONS,
+                &json!({ "enabled": true }),
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    services.reload().await.unwrap();
+    assert_eq!(ops.view().await.unwrap().buy.off, None);
+
+    let view = ops.update(&ask(false), admin).await.unwrap();
+    assert!(!view.buy.ask);
+    let after = serde_json::to_value(services.bot_content().content.config()).unwrap();
+    assert!(after.get("buy_ask").is_none());
     db.cleanup().await;
 }

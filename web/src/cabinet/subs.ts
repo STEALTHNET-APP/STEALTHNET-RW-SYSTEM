@@ -1,8 +1,9 @@
 import { dateLong } from '../lib/format';
 import { t } from '../lib/i18n';
 import { readStored, writeStored } from '../lib/theme';
+import type { Site } from '../lib/types';
 import type { SubscriptionView, Tone } from './model';
-import { betterStart, byTimeLeft, numbered } from './subOrder';
+import { betterStart, byTimeLeft, listed, numbered, numberOf } from './subOrder';
 
 export { useShowPressed } from '../lib/scrollRow';
 
@@ -24,13 +25,24 @@ function baseName(view: SubscriptionView): string {
   return view.tariff?.name ?? (view.subscription.kind === 'trial' ? t('Пробный период') : t('Подписка'));
 }
 
-export function subName(view: SubscriptionView, list: SubscriptionView[]): string {
+export function subName(view: SubscriptionView, list: SubscriptionView[], site: Site): string {
+  if (site.appearance.subscription_names === 'number' && list.length > 1) {
+    return t('Подписка №{n}', { n: numberOf(view.subscription.id, list) });
+  }
   return numbered(baseName(view), view.subscription.id, list);
 }
 
-export function subState(view: SubscriptionView, blocked: boolean): { text: string; tone: Tone } {
+export function subLabel(view: SubscriptionView, list: SubscriptionView[], site: Site): string {
+  return site.appearance.subscription_names === 'bot' ? listed(baseName(view), view.subscription.id, list) : subName(view, list, site);
+}
+
+export function subUntil(iso: string, site: Site): string {
+  return dateLong(iso, site.appearance.subscription_names === 'bot');
+}
+
+export function subState(view: SubscriptionView, blocked: boolean, site: Site): { text: string; tone: Tone } {
   const expire = view.subscription.mirror.expire_at;
-  const date = expire ? dateLong(expire, false) : '';
+  const date = expire ? subUntil(expire, site) : '';
   if (blocked || view.status === 'blocked') {
     return { text: t('Заблокирована'), tone: 'bad' };
   }

@@ -502,6 +502,15 @@ pub enum ClientTheme {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubscriptionNames {
+    #[default]
+    Tariff,
+    Bot,
+    Number,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Appearance {
     #[serde(default)]
     pub admin: AdminDesign,
@@ -511,6 +520,8 @@ pub struct Appearance {
     pub client: ClientDesign,
     #[serde(default)]
     pub client_theme: ClientTheme,
+    #[serde(default)]
+    pub subscription_names: SubscriptionNames,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -5,7 +5,7 @@ import { dateLong, days } from '../lib/format';
 import { t } from '../lib/i18n';
 import type { SubscriptionView } from '../cabinet/model';
 import { activatePromo, checkPromo, discountTitle, handedCode, promoFailText, promoTargets, type PromoFound } from '../cabinet/promo';
-import { liveSubs, remember, subName, subState } from '../cabinet/subs';
+import { liveSubs, remember, subLabel, subName, subState } from '../cabinet/subs';
 import { BackHead, MINI_SUB_KEY, useMini } from './MiniApp';
 
 type Step =
@@ -16,7 +16,7 @@ type Step =
   | { kind: 'done'; id: number; days: number; named: boolean };
 
 export function MiniPromo() {
-  const { me, subs, view, reload } = useMini();
+  const { me, site, subs, view, reload } = useMini();
   const location = useLocation();
   const navigate = useNavigate();
   const blocked = me.client.status === 'blocked';
@@ -118,7 +118,7 @@ export function MiniPromo() {
       const expire = done?.subscription.mirror.expire_at ?? null;
       return (
         <div className="mn-card mn-pad" role="status">
-          <strong>{step.named && done ? t('Добавили {days} к «{name}».', { days: days(step.days), name: subName(done, subs) }) : t('Добавили {days}.', { days: days(step.days) })}</strong>
+          <strong>{step.named && done ? t('Добавили {days} к «{name}».', { days: days(step.days), name: subName(done, subs, site) }) : t('Добавили {days}.', { days: days(step.days) })}</strong>
           {expire ? <span className="mn-ink2">{t('Подписка действует до {date}.', { date: dateLong(expire, true) })}</span> : null}
           <Link to="/app" className="mn-main sm press">
             {t('На главную')}
@@ -170,12 +170,12 @@ export function MiniPromo() {
             </div>
             <div role="radiogroup" aria-label={t('К какой подписке добавить дни?')} className="mn-terms">
               {targets.map((v) => {
-                const state = subState(v, blocked);
+                const state = subState(v, blocked, site);
                 return (
                   <button key={v.subscription.id} type="button" role="radio" aria-checked={target === v.subscription.id} className="mn-term press" onClick={() => setTarget(v.subscription.id)} disabled={busy}>
                     <span className="mn-dot" aria-hidden="true" />
                     <span className="mn-term-text">
-                      <strong className="mn-target-name">{subName(v, step.list)}</strong>
+                      <strong className="mn-target-name">{subLabel(v, step.list, site)}</strong>
                       <span className={`mn-term-sub ${state.tone}`}>{state.text}</span>
                     </span>
                   </button>

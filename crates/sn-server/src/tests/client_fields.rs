@@ -282,6 +282,7 @@ async fn в_каталоге_клиента_тариф_без_сквадов_и_
     assert_eq!(list[0]["subscription"]["period_days"], 180, "{list}");
     assert_eq!(list[0]["subscription"]["tariff_id"], tariff.id.0);
     assert_eq!(list[0]["tariff"]["name"], "Стандарт");
+    assert_eq!(list[0]["tariff"]["sells_traffic"], true, "{list}");
     let subscription = list[0]["subscription"]["id"].as_i64().unwrap();
     let cart = |days: u32| {
         json!({
@@ -303,5 +304,17 @@ async fn в_каталоге_клиента_тариф_без_сквадов_и_
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(refused["error"]["code"], "tariff.period_inactive");
+
+    {
+        let mut tx = h.services().store().begin().await.unwrap();
+        let periods = vec![term(30, 299, 0, true), term(90, 699, 1, true)];
+        let mut plain = standard(category, &squads, outside, periods);
+        plain.traffic_addon = None;
+        tx.tariffs().update(tariff.id, &plain).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+    let (status, list) = h.get("/api/client/subscriptions", &token).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list[0]["tariff"]["sells_traffic"], false, "{list}");
     h.db.cleanup().await;
 }

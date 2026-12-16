@@ -49,6 +49,7 @@ export function useLayoutEditor() {
   const [mode, setMode] = useState<MenuMode | null>(null);
   const [links, setLinks] = useState<LinkButton[]>([]);
   const [wanted, setWanted] = useState<ConnectState | null>(null);
+  const [ask, setAsk] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<Status>(null);
@@ -62,6 +63,7 @@ export function useLayoutEditor() {
     setMode(null);
     setLinks(linksOf(data));
     setWanted(null);
+    setAsk(null);
   }, []);
 
   useEffect(() => {
@@ -129,11 +131,15 @@ export function useLayoutEditor() {
   const connect: ConnectState = wanted ?? (view ? connectState(view.connect) : { on: false, menu: false, picks: null });
   const connectChanged = view !== null && !sameConnect(connect, connectState(view.connect));
 
+  const buyAsk = ask ?? view?.buy.ask ?? false;
+  const askChanged = view !== null && buyAsk !== view.buy.ask;
+
   const unsaved =
     changedScreens.length +
     new Set([...Object.keys(hiddenChanges), ...Object.keys(showChanges)]).size +
     (modeChanged ? 1 : 0) +
     (connectChanged ? 1 : 0) +
+    (askChanged ? 1 : 0) +
     linkChanges(savedLinks, links);
 
   const setRows = useCallback((key: ScreenKey, rows: Rows) => {
@@ -175,6 +181,11 @@ export function useLayoutEditor() {
 
   const setConnect = useCallback((next: ConnectState) => {
     setWanted(next);
+    setStatus(null);
+  }, []);
+
+  const setBuyAsk = useCallback((next: boolean) => {
+    setAsk(next);
     setStatus(null);
   }, []);
 
@@ -253,6 +264,7 @@ export function useLayoutEditor() {
         ...(modeChanged ? { menu_mode: menuMode } : {}),
         ...(linksChanged ? { links } : {}),
         ...(connectChanged ? { connect: { on: connect.on, menu: connect.menu, apps: connect.picks } } : {}),
+        ...(askChanged ? { buy_ask: buyAsk } : {}),
       };
       const saved = await api<LayoutView>('/api/admin/bot/layout', { method: 'PUT', body });
       apply(saved);
@@ -262,7 +274,7 @@ export function useLayoutEditor() {
     } finally {
       setBusy(false);
     }
-  }, [view, drafts, unsaved, busy, changedScreens, hiddenChanges, showChanges, modeChanged, menuMode, links, linksChanged, connect.on, connect.menu, connect.picks, connectChanged, apply]);
+  }, [view, drafts, unsaved, busy, changedScreens, hiddenChanges, showChanges, modeChanged, menuMode, links, linksChanged, connect.on, connect.menu, connect.picks, connectChanged, buyAsk, askChanged, apply]);
 
   return {
     view,
@@ -278,6 +290,8 @@ export function useLayoutEditor() {
     connect,
     connectChanged,
     setConnect,
+    buyAsk,
+    setBuyAsk,
     setMenuMode,
     setRows,
     resetScreen,

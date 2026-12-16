@@ -718,6 +718,31 @@ fn было_и_стало_собираются_из_подробностей() {
         }]
     );
     assert!(rest.is_empty());
+    let look = serde_json::to_value(sn_domain::settings::Appearance::default()).unwrap();
+    for key in look.as_object().unwrap().keys() {
+        assert!(
+            labels::field_label_in("settings.appearance", key).is_some(),
+            "{key}"
+        );
+    }
+    let numbered = sn_domain::settings::Appearance {
+        subscription_names: sn_domain::settings::SubscriptionNames::Number,
+        ..sn_domain::settings::Appearance::default()
+    };
+    let (changes, rest) = changes_of(
+        &Names::default(),
+        "settings.appearance",
+        &json!({ "from": look, "to": numbered }),
+    );
+    assert_eq!(
+        changes,
+        vec![ChangeView {
+            label: "Названия подписок у клиентов".into(),
+            before: "Тариф и номер".into(),
+            after: "Только номер".into()
+        }]
+    );
+    assert!(rest.is_empty());
     let access = |on: bool| json!({ "miniapp": true, "miniapp_fullscreen": on, "menu_button": true, "site_login": true, "self_devices": true, "self_reissue": true });
     let (changes, rest) = changes_of(
         &Names::default(),

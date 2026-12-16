@@ -40,6 +40,8 @@ use std::collections::BTreeSet;
 use uuid::Uuid;
 
 const ALL_TARIFFS: &str = "all:";
+const RENEW_LIST: &str = "renew";
+pub const RENEW: &str = "buy:renew";
 
 fn mark(turn: &Turn<'_>, client: &Client, step: PurchaseStep, tariff: Option<TariffId>) {
     turn.services()
@@ -51,6 +53,55 @@ fn back_target(cart: &Cart) -> String {
         Some(id) => format!("buy:{ALL_TARIFFS}{id}"),
         None => "buy:new".into(),
     }
+}
+
+fn first_step(c: &BotContent) -> Screen {
+    let keyboard = Keyboard::new()
+        .push(ui::button(c, "buy.btn.renew", &[], RENEW))
+        .push(ui::button(c, "buy.btn.new", &[], "buy:new"))
+        .push(ui::menu(c));
+    Screen::new(ui::text(c, "buy.ask", &[]))
+        .keyboard(keyboard)
+        .section(Section::Buy)
+}
+
+async fn renewal_list(
+    services: &Services,
+    c: &BotContent,
+    subscriptions: &[Subscription],
+    multi: bool,
+    asked: bool,
+) -> Screen {
+    let offset = services.settings().remna_offset();
+    let names = subscription_names(services, subscriptions).await;
+    let mut keyboard = Keyboard::new();
+    for (sub, name) in subscriptions.iter().zip(names) {
+        let data = format!("buy:{}", sub.id);
+        keyboard = keyboard.push(match sub.mirror.expire_at {
+            Some(at) => ui::button(
+                c,
+                "buy.btn.extend_item",
+                &[
+                    ("tariff", Text(&name)),
+                    ("date", Text(&text::day_month(at, offset))),
+                ],
+                data,
+            ),
+            None => ui::button(
+                c,
+                "buy.btn.extend_item_open",
+                &[("tariff", Text(&name))],
+                data,
+            ),
+        });
+    }
+    if multi && !asked {
+        keyboard = keyboard.push(ui::button(c, "buy.btn.new", &[], "buy:new"));
+    }
+    let back = asked.then(|| ui::back(c, "buy")).flatten();
+    Screen::new(ui::text(c, "buy.which", &[]))
+        .keyboard(keyboard.pair(back, ui::menu(c)))
+        .section(Section::Buy)
 }
 
 enum Choice<'a> {
@@ -66,10 +117,19 @@ fn choice(subscriptions: &[Subscription], multi: bool) -> Choice<'_> {
     }
 }
 
-async fn single_back(services: &Services, client: &Client) -> Result<Option<String>, BotError> {
+fn asks_first(services: &Services) -> bool {
+    services.settings().multi_subscriptions && services.bot_content().content.buy_ask()
+}
+
+async fn single_back(
+    services: &Services,
+    client: &Client,
+    target: Option<SubscriptionId>,
+) -> Result<Option<String>, BotError> {
     let subscriptions = live(services.subscriptions().list_for_client(client.id).await?);
     let multi = services.settings().multi_subscriptions;
     Ok(match choice(&subscriptions, multi) {
+        Choice::Ask([_, _, ..]) if target.is_some() && asks_first(services) => Some(RENEW.into()),
         Choice::Ask(_) => Some("buy".into()),
         Choice::Ready(_) => None,
     })
@@ -84,7 +144,7 @@ async fn list_back(
     if let Some(id) = cart.menu_category {
         Ok(Some(format!("bc:{id}")))
     } else if single_tariff {
-        single_back(services, client).await
+        single_back(services, client, cart.subscription_id).await
     } else {
         Ok(Some(back_target(cart)))
     }
@@ -253,7 +313,9 @@ async fn tariff_back(
     single_tariff: bool,
 ) -> Result<Option<String>, BotError> {
     match renewal {
-        Some(renewal) if renewal.opens(tariff_id) => single_back(services, client).await,
+        Some(renewal) if renewal.opens(tariff_id) => {
+            single_back(services, client, Some(renewal.subscription.id)).await
+        }
         Some(renewal) => Ok(Some(format!("buy:{}", renewal.subscription.id))),
         None => list_back(services, client, cart, single_tariff).await,
     }
@@ -279,35 +341,12 @@ pub async fn start(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result<S
             Choice::Ask(many) => {
                 let content = services.bot_content_in(lang::current());
                 let c = &*content;
-                let offset = services.settings().remna_offset();
-                let names = subscription_names(&services, many).await;
-                let mut keyboard = Keyboard::new();
-                for (sub, name) in many.iter().zip(names) {
-                    let data = format!("buy:{}", sub.id);
-                    keyboard = keyboard.push(match sub.mirror.expire_at {
-                        Some(at) => ui::button(
-                            c,
-                            "buy.btn.extend_item",
-                            &[
-                                ("tariff", Text(&name)),
-                                ("date", Text(&text::day_month(at, offset))),
-                            ],
-                            data,
-                        ),
-                        None => ui::button(
-                            c,
-                            "buy.btn.extend_item_open",
-                            &[("tariff", Text(&name))],
-                            data,
-                        ),
-                    });
+                let asks = asks_first(&services);
+                match many {
+                    _ if asks && rest != RENEW_LIST => return Ok(first_step(c)),
+                    [only] if asks => Some(only.id),
+                    _ => return Ok(renewal_list(&services, c, many, multi, asks).await),
                 }
-                if multi {
-                    keyboard = keyboard.push(ui::button(c, "buy.btn.new", &[], "buy:new"));
-                }
-                return Ok(Screen::new(ui::text(c, "buy.which", &[]))
-                    .keyboard(keyboard.push(ui::menu(c)))
-                    .section(Section::Buy));
             }
         }
     };
@@ -380,7 +419,7 @@ async fn terms_screen(
             keyboard = keyboard.push(period_button(c, period, format!("t:{}", offer.tariff.id)));
         }
     }
-    let back = single_back(services, client).await?;
+    let back = single_back(services, client, Some(renewal.subscription.id)).await?;
     Ok(Screen::new(text)
         .keyboard(
             keyboard
@@ -420,6 +459,10 @@ async fn catalog(
             .await?
             .map(|renewal| format!("buy:{}", renewal.subscription.id)),
         None => None,
+    };
+    let back = match back {
+        None if asks_first(turn.services()) => single_back(turn.services(), client, target).await?,
+        back => back,
     };
     let menus = turn.services().tariffs().bot_menus().await?;
     let multiple_categories = offers
@@ -838,7 +881,7 @@ async fn tariff_screen(
                 {
                     Some(format!("bc:{id}"))
                 } else if single_tariff {
-                    single_back(&services, client).await?
+                    single_back(&services, client, target).await?
                 } else {
                     Some("buy:new".into())
                 };

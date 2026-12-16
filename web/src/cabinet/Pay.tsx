@@ -303,7 +303,7 @@ export function Pay() {
   const expire = live?.subscription.mirror.expire_at ?? null;
   const another = !live && list.length > 0;
   const title = !live ? (another ? t('Новая подписка') : t('Покупка подписки')) : fromTrial ? t('Оплата подписки') : transition ? t('Переход на другой тариф') : t('Продление подписки');
-  const currentName = live && list.length > 1 ? subName(live, list) : (current?.tariff.name ?? live?.tariff?.name ?? null);
+  const currentName = live && list.length > 1 ? subName(live, list, site) : (current?.tariff.name ?? live?.tariff?.name ?? null);
   const nextName = offer?.tariff.name ?? t('новый тариф');
   const withSwitch = (text: string) => (switching ? `${text} ${t('Тариф сменится на «{name}».', { name: nextName })}` : text);
   const lead: { text: ReactNode; tone: string } = blocked
@@ -490,12 +490,12 @@ export function Pay() {
               <div role="radiogroup" aria-label={t('Что оплачиваем')} className="cb-method-grid">
                 {targets.map((item) => {
                   const view = typeof item === 'number' ? targetView(list, item, multi) : null;
-                  const state = view ? subState(view, me.client.status === 'blocked') : null;
+                  const state = view ? subState(view, me.client.status === 'blocked', site) : null;
                   return (
                     <button key={String(item)} type="button" role="radio" aria-checked={target === item} className="cb-method cb-target" onClick={() => chooseTarget(item)}>
                       <span className="cb-radio" aria-hidden="true" />
                       <span className="cb-method-text">
-                        <strong>{view ? t('Продлить «{name}»', { name: subName(view, list) }) : t('Новая подписка')}</strong>
+                        <strong>{view ? t('Продлить «{name}»', { name: subName(view, list, site) }) : t('Новая подписка')}</strong>
                         <span className={`cb-target-note ${state?.tone ?? 'muted'}`}>{state ? state.text : newTargetNote(list, multi)}</span>
                       </span>
                     </button>

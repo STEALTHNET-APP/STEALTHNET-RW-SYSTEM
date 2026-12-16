@@ -311,6 +311,11 @@ pub fn render(
         Some(id) if id > 0 => format!("sup:{id}"),
         _ => "sup".to_string(),
     };
+    let extend = if content.buy_ask() {
+        crate::buy::RENEW
+    } else {
+        "buy"
+    };
     let (text, button): (String, Option<(&str, &str)>) = match template {
         templates::PAYMENT_PAID => (
             match &amount {
@@ -353,28 +358,28 @@ pub fn render(
                 Some(date) => t("notify.subscription_expiring", &[("date", Text(date))]),
                 None => t("notify.subscription_expiring_plain", &[]),
             },
-            Some(("notify.btn.extend", "buy")),
+            Some(("notify.btn.extend", extend)),
         ),
         templates::SUBSCRIPTION_GRACE => (
             match &date {
                 Some(date) => t("notify.subscription_grace", &[("date", Text(date))]),
                 None => t("notify.subscription_grace_plain", &[]),
             },
-            Some(("notify.btn.extend", "buy")),
+            Some(("notify.btn.extend", extend)),
         ),
         templates::SUBSCRIPTION_GRACE_LIMITED => (
             match &date {
                 Some(date) => t("notify.subscription_grace_limited", &[("date", Text(date))]),
                 None => t("notify.subscription_grace_limited_plain", &[]),
             },
-            Some(("notify.btn.extend", "buy")),
+            Some(("notify.btn.extend", extend)),
         ),
         templates::SUBSCRIPTION_GRACE_ENDING => (
             match &date {
                 Some(date) => t("notify.subscription_grace_ending", &[("date", Text(date))]),
                 None => t("notify.subscription_grace_ending_plain", &[]),
             },
-            Some(("notify.btn.extend", "buy")),
+            Some(("notify.btn.extend", extend)),
         ),
         templates::AUTORENEW_UPCOMING => (
             match (&date, &amount) {
@@ -391,7 +396,7 @@ pub fn render(
                 Some(date) => t("notify.autorenew_pay", &[("date", Text(date))]),
                 None => t("notify.autorenew_pay_plain", &[]),
             },
-            Some(("notify.btn.extend", "buy")),
+            Some(("notify.btn.extend", extend)),
         ),
         templates::AUTORENEW_FAILED => (
             match param(params, "missing") {
@@ -402,7 +407,7 @@ pub fn render(
         ),
         templates::AUTORENEW_DISABLED => (
             t("notify.autorenew_disabled", &[]),
-            Some(("notify.btn.extend", "buy")),
+            Some(("notify.btn.extend", extend)),
         ),
         templates::RENEWAL_CANCELLED => {
             let provider = param(params, "provider_title")
@@ -419,7 +424,7 @@ pub fn render(
                         &[("provider", Text(&provider))],
                     ),
                 },
-                Some(("notify.btn.extend", "buy")),
+                Some(("notify.btn.extend", extend)),
             )
         }
         templates::RENEWAL_PAST_DUE => {
@@ -442,7 +447,7 @@ pub fn render(
                         &[("provider", Text(&provider)), ("amount", Html(&amount))],
                     ),
                 },
-                Some(("notify.btn.extend", "buy")),
+                Some(("notify.btn.extend", extend)),
             )
         }
         templates::AUTORENEW_AFTER_OFF => (

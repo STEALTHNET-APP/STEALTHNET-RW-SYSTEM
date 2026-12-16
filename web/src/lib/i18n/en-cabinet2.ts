@@ -213,6 +213,7 @@ export const CABINET2: Record<string, string> = {
   'подписку': 'subscription',
   'Срок добавится к этой подписке': 'The time will be added to this subscription',
   'Новая подписка': 'New subscription',
+  'Подписка №{n}': 'Subscription #{n}',
   'Со своей ссылкой, текущие останутся как есть': 'With its own link. Your current ones stay as they are',
   'Это ваш подарок: после активации код другу уже не пригодится.': 'This is your own gift: once you activate it, the code won\'t work for a friend.',
   'Активируем…': 'Activating…',
