@@ -310,6 +310,7 @@ async fn оплата_звёздами_через_доп_бота_идёт_ег�
                 reason: Some("клиент передумал".into()),
                 key: None,
                 outside: false,
+                stop_autorenew: None,
             },
             admin,
         )

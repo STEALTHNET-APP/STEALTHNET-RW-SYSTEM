@@ -331,6 +331,24 @@ pub(crate) async fn settle(
     Ok(())
 }
 
+pub(crate) async fn deny(
+    db: &mut impl Db,
+    subscription: SubscriptionId,
+    ended_at: DateTime<Utc>,
+) -> ServiceResult<()> {
+    sqlx::query(
+        "INSERT INTO subscription_grace (subscription_id, expired_at, grace_until, days, status) \
+         VALUES ($1, $2, $2 + interval '1 millisecond', 1, 'dropped') \
+         ON CONFLICT (subscription_id, expired_at) DO UPDATE SET status = 'dropped' \
+         WHERE subscription_grace.status = 'pending'",
+    )
+    .bind(subscription.0)
+    .bind(ended_at)
+    .execute(db.conn())
+    .await?;
+    Ok(())
+}
+
 pub(crate) async fn close(db: &mut impl Db, subscriptions: &[SubscriptionId]) -> ServiceResult<()> {
     if subscriptions.is_empty() {
         return Ok(());

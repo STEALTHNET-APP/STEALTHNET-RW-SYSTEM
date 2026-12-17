@@ -33,6 +33,7 @@ mod holds;
 mod journal;
 mod notices;
 mod polling;
+mod refund_cut;
 mod resume;
 mod tribute;
 
@@ -51,6 +52,8 @@ struct Kassa {
     refund_status: Mutex<Option<WebhookOutcome>>,
     finds_by_payment: Mutex<bool>,
     knows_order_only: Mutex<bool>,
+    charges_cards: Mutex<bool>,
+    charges: Mutex<Vec<InvoiceRequest>>,
 }
 
 #[async_trait::async_trait]
@@ -92,6 +95,29 @@ impl PaymentProvider for Kassa {
 
     fn supports_refund_polling(&self) -> bool {
         true
+    }
+
+    fn supports_recurring(&self) -> bool {
+        *self.charges_cards.lock().unwrap()
+    }
+
+    async fn charge_saved(
+        &self,
+        _config: &ProviderConfig,
+        request: &InvoiceRequest,
+        _token: &str,
+    ) -> PaymentResult<WebhookOutcome> {
+        self.charges.lock().unwrap().push(request.clone());
+        Ok(WebhookOutcome {
+            event_key: format!("charge:{}", request.payment_id),
+            payment: Some(PaymentRef::Payment(request.payment_id)),
+            provider_txid: Some(format!("ch-{}", request.payment_id)),
+            status: ProviderStatus::Paid,
+            amount: Some(request.amount),
+            saved_method: None,
+            reply: WebhookReply::ok(),
+            signal: None,
+        })
     }
 
     fn polls_by_payment_id(&self) -> bool {
@@ -302,6 +328,7 @@ fn refund_command(
         reason: reason.map(str::to_string),
         key: None,
         outside: false,
+        stop_autorenew: None,
     }
 }
 
@@ -1260,6 +1287,7 @@ async fn админ_возвращает_покупку_на_баланс_или
         reason: Some("Клиент передумал".into()),
         key: None,
         outside: false,
+        stop_autorenew: None,
     };
     let refunded = inbox
         .refund(balance_payment.id, &to_balance, admin)
@@ -1295,6 +1323,7 @@ async fn админ_возвращает_покупку_на_баланс_или
                 reason: None,
                 key: None,
                 outside: false,
+                stop_autorenew: None,
             },
             admin,
         )
@@ -1724,6 +1753,7 @@ async fn возврат_без_подтверждения_кассы_ждёт_и
         reason: Some("Клиент передумал".into()),
         key: None,
         outside: false,
+        stop_autorenew: None,
     };
     let requested = inbox.refund(topped.id, &command, admin).await.unwrap();
     assert_eq!(kassa.refunds.lock().unwrap().len(), 1);
@@ -2659,6 +2689,7 @@ async fn возврат_повторной_оплаты_сторнирует_б�
         reason: None,
         key: None,
         outside: false,
+        stop_autorenew: None,
     };
     assert_eq!(
         inbox

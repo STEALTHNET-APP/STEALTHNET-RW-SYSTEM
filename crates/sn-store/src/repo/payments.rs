@@ -137,6 +137,7 @@ pub struct NewProviderRefund {
     pub provider_refund_id: Option<String>,
     pub hold_entry_id: Option<LedgerEntryId>,
     pub bonus_minor: i64,
+    pub stop_autorenew: Option<bool>,
     pub requested_at: DateTime<Utc>,
 }
 
@@ -158,6 +159,7 @@ pub struct ProviderRefund {
     pub bonus_minor: i64,
     pub action: RefundAction,
     pub polled_at: Option<DateTime<Utc>>,
+    pub stop_autorenew: Option<bool>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -184,6 +186,7 @@ struct ProviderRefundRow {
     action_base_expire_at: Option<DateTime<Utc>>,
     action_target_expire_at: Option<DateTime<Utc>>,
     polled_at: Option<DateTime<Utc>>,
+    stop_autorenew: Option<bool>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -195,7 +198,7 @@ struct FailedRefundActionRow {
     subscription_id: Option<i64>,
 }
 
-const REFUND_FIELDS: [&str; 22] = [
+const REFUND_FIELDS: [&str; 23] = [
     "id",
     "payment_id",
     "amount_minor",
@@ -218,6 +221,7 @@ const REFUND_FIELDS: [&str; 22] = [
     "action_base_expire_at",
     "action_target_expire_at",
     "polled_at",
+    "stop_autorenew",
 ];
 
 fn refund_columns(prefix: &str) -> String {
@@ -273,6 +277,7 @@ impl TryFrom<ProviderRefundRow> for ProviderRefund {
                 target_expire_at: row.action_target_expire_at,
             },
             polled_at: row.polled_at,
+            stop_autorenew: row.stop_autorenew,
         })
     }
 }
@@ -847,8 +852,8 @@ impl<'c> PaymentsRepo<'c> {
         }
         let row: ProviderRefundRow = sqlx::query_as(&format!(
             "INSERT INTO provider_refunds (payment_id, amount_minor, currency, subscription_action, reason, \
-             admin_id, provider_refund_id, created_at, hold_entry_id, bonus_minor) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
+             admin_id, provider_refund_id, created_at, hold_entry_id, bonus_minor, stop_autorenew) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
              RETURNING {}",
             refund_columns("")
         ))
@@ -862,6 +867,7 @@ impl<'c> PaymentsRepo<'c> {
         .bind(refund.requested_at)
         .bind(refund.hold_entry_id.map(|e| e.0))
         .bind(refund.bonus_minor)
+        .bind(refund.stop_autorenew)
         .fetch_one(&mut *self.conn)
         .await?;
         row.try_into()
@@ -1109,6 +1115,19 @@ impl<'c> PaymentsRepo<'c> {
         .fetch_optional(&mut *self.conn)
         .await?;
         plan.ok_or(StoreError::NotFound("заявка на возврат"))
+    }
+
+    pub async fn replan_refund_action(
+        &mut self,
+        id: i64,
+        target_expire_at: DateTime<Utc>,
+    ) -> StoreResult<()> {
+        sqlx::query("UPDATE provider_refunds SET action_target_expire_at = $2 WHERE id = $1")
+            .bind(id)
+            .bind(target_expire_at)
+            .execute(&mut *self.conn)
+            .await?;
+        Ok(())
     }
 
     pub async fn paid_after_refund(

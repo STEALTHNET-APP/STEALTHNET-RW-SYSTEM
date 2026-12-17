@@ -19,6 +19,7 @@ impl PaymentInbox<'_> {
             reason: refund.reason.clone(),
             key: refund.key,
             outside: refund.outside,
+            stop_autorenew: None,
         };
         let (actor, admin) = match refund.by {
             RefundBy::Client(id) => (Actor::Client(id), None),

@@ -251,6 +251,8 @@ pub struct RefundRequest {
     pub key: Option<Uuid>,
     #[serde(default)]
     pub outside: bool,
+    #[serde(default)]
+    pub stop_autorenew: Option<bool>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -1224,6 +1226,7 @@ impl<'a> AdminOps<'a> {
             reason: request.reason.clone(),
             key: request.key,
             outside: request.outside,
+            stop_autorenew: request.stop_autorenew,
         };
         self.services.inbox().refund(id, &command, admin).await
     }

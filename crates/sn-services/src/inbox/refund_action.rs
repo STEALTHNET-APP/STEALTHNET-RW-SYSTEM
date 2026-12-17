@@ -1,6 +1,6 @@
 use super::{PaymentInbox, REFUND_REQUESTED_AUDIT, STORED_TEXT_LIMIT, clip};
 use crate::error::{ServiceError, ServiceResult};
-use crate::subscriptions::{disable_remna_user, with_subscription_lock};
+use crate::subscriptions::{confirm, disable_remna_user, soonest_end, with_subscription_lock};
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 use sn_domain::events::DomainEvent;
@@ -19,6 +19,7 @@ pub const REFUND_ACTION_FAILED: &str = "subscription.refund_action_failed";
 
 const RETRY_BASE_SECONDS: i64 = 60;
 const RETRY_MAX_SECONDS: i64 = 3600;
+const CUT_MARGIN_SECONDS: i64 = 30;
 const ACTION_CONFLICT: &str = "refund.action_conflict";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -75,21 +76,26 @@ pub(super) fn retry_delay(failures: u32) -> Duration {
     Duration::seconds((RETRY_BASE_SECONDS << doublings).min(RETRY_MAX_SECONDS))
 }
 
-fn whole_seconds(at: DateTime<Utc>) -> DateTime<Utc> {
-    DateTime::from_timestamp(at.timestamp(), 0).unwrap_or(at)
-}
-
 fn same_moment(a: DateTime<Utc>, b: DateTime<Utc>) -> bool {
     a.timestamp_millis() == b.timestamp_millis()
 }
 
 pub(super) fn cut_target(current: DateTime<Utc>, days: u32, now: DateTime<Utc>) -> DateTime<Utc> {
-    let wanted = (current - Duration::days(i64::from(days))).max(now);
+    let wanted = days_off(current, days).max(soonest_end(now));
     if wanted >= current {
         current
     } else {
-        whole_seconds(wanted)
+        DateTime::from_timestamp(wanted.timestamp(), 0).unwrap_or(wanted)
     }
+}
+
+fn days_off(expire_at: DateTime<Utc>, days: u32) -> DateTime<Utc> {
+    expire_at - Duration::days(i64::from(days))
+}
+
+struct Cut {
+    base: DateTime<Utc>,
+    target: Option<DateTime<Utc>>,
 }
 
 fn bought_meanwhile(action: RefundSubscriptionAction, order: OrderId) -> ServiceError {
@@ -160,14 +166,15 @@ impl PaymentInbox<'_> {
         request: &ProviderRefund,
         current: DateTime<Utc>,
         days: u32,
-    ) -> ServiceResult<Option<DateTime<Utc>>> {
+    ) -> ServiceResult<Cut> {
+        let now = self.services.now();
         let (base, target) = match (
             request.action.base_expire_at,
             request.action.target_expire_at,
         ) {
             (Some(base), Some(target)) => (base, target),
             _ => {
-                let target = cut_target(current, days, self.services.now());
+                let target = cut_target(current, days, now);
                 let mut conn = self.services.store().conn().await?;
                 conn.payments()
                     .plan_refund_action(request.id, current, target)
@@ -175,15 +182,28 @@ impl PaymentInbox<'_> {
             }
         };
         if same_moment(current, target) {
-            Ok(None)
-        } else if same_moment(current, base) {
-            Ok(Some(target))
-        } else {
-            Err(ServiceError::rejected(
+            return Ok(Cut { base, target: None });
+        }
+        if !same_moment(current, base) {
+            return Err(ServiceError::rejected(
                 ACTION_CONFLICT,
                 "Срок подписки изменился после расчёта: укоротите срок вручную",
-            ))
+            ));
         }
+        let target = if target > now + Duration::seconds(CUT_MARGIN_SECONDS) {
+            target
+        } else {
+            let fresh = cut_target(current, days, now);
+            let mut conn = self.services.store().conn().await?;
+            conn.payments()
+                .replan_refund_action(request.id, fresh)
+                .await?;
+            fresh
+        };
+        Ok(Cut {
+            base,
+            target: Some(target).filter(|target| !same_moment(*target, current)),
+        })
     }
 
     async fn apply_refund_action(
@@ -213,6 +233,7 @@ impl PaymentInbox<'_> {
                 return Err(bought_meanwhile(action, newer));
             }
         }
+        let mut ended = false;
         let user = match action {
             RefundSubscriptionAction::Cut => {
                 let current = remna.get_user(link.user_id).await?;
@@ -221,26 +242,36 @@ impl PaymentInbox<'_> {
                         .skip_undelivered_cut(order, subscription_id, admin, request)
                         .await;
                 }
-                let target = match request {
-                    Some(request) => {
-                        self.planned_cut(request, current.expire_at, order.quote.days)
-                            .await?
+                let days = order.quote.days;
+                let cut = match request {
+                    Some(request) => self.planned_cut(request, current.expire_at, days).await?,
+                    None => {
+                        let target = cut_target(current.expire_at, days, self.services.now());
+                        Cut {
+                            base: current.expire_at,
+                            target: Some(target)
+                                .filter(|target| !same_moment(*target, current.expire_at)),
+                        }
                     }
-                    None => Some(cut_target(
-                        current.expire_at,
-                        order.quote.days,
-                        self.services.now(),
-                    ))
-                    .filter(|target| !same_moment(*target, current.expire_at)),
                 };
-                match target {
+                let user = match cut.target {
                     Some(expire_at) => {
                         let mut update = UpdateUserRequest::new(link.user_id);
                         update.expire_at = Some(expire_at);
-                        remna.update_user(&update).await?
+                        match remna.update_user(&update).await {
+                            Ok(user) => user,
+                            Err(err) => {
+                                confirm(&*remna, link.user_id, err, |u| {
+                                    same_moment(u.expire_at, expire_at)
+                                })
+                                .await?
+                            }
+                        }
                     }
                     None => current,
-                }
+                };
+                ended = days_off(cut.base, days) < user.expire_at;
+                user
             }
             RefundSubscriptionAction::Disable => {
                 let user = disable_remna_user(&*remna, link.user_id).await?;
@@ -258,6 +289,9 @@ impl PaymentInbox<'_> {
         tx.subscriptions()
             .apply_mirror(subscription.id, &mirror)
             .await?;
+        if ended {
+            crate::grace::deny(&mut tx, subscription.id, user.expire_at).await?;
+        }
         if let (Some(from), Some(to)) = (subscription.mirror.status, mirror.status)
             && from != to
         {

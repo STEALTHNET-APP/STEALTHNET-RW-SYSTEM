@@ -125,3 +125,15 @@ test('операция с балансом нескольких клиентов
   assert.equal(rows[0].what, 'Начислено на баланс, операция по нескольким клиентам');
   assert.equal(rows[1].note, 'owner@example.com: «Сбой 12 ноября»');
 });
+
+test('выключенное автопродление объясняет, почему больше не спишет', () => {
+  const refunded = purse('subscription.autorenew_stopped', { reason: 'refund', payment_id: 5, client_id: 7 });
+  assert.equal(refunded.what, 'Автопродление выключено');
+  assert.equal(refunded.note, 'owner@example.com: возврат денег');
+  const disputed = historyLine(
+    { type: 'audit', at: '2026-12-13T15:53:00Z', action: 'subscription.autorenew_stopped', actor_kind: 'system', actor_id: null, actor_email: null, module: null, entity_kind: 'subscription', entity_id: 3, details: { reason: 'chargeback' } },
+    0,
+    who,
+  );
+  assert.equal(disputed.note, 'После чарджбэка');
+});

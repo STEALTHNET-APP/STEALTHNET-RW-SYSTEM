@@ -170,6 +170,7 @@ impl PaymentInbox<'_> {
             reason: Some(BLOCKED_REFUND_REASON.into()),
             key: Some(refund_key(&payment)),
             outside: false,
+            stop_autorenew: None,
         };
         let step = match self.refund_locked(&mut tx, &payment, &command, None).await {
             Ok(step) => step,

@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sn_domain::DomainError;
-use sn_domain::ids::{ClientId, PeriodId, RemnaUserId, SubscriptionId};
+use sn_domain::ids::{ClientId, PaymentId, PeriodId, RemnaUserId, SubscriptionId};
 use sn_domain::jobs::JobPayload;
 use sn_domain::money::Currency;
 use sn_domain::subscription::{
@@ -19,7 +19,7 @@ use sn_remnawave::{
     DateRange, DropConnectionsRequest, HwidDevice, HwidDevices, RemnaError, RemnaUser,
     RemnawaveApi, RevokeRequest, UpdateUserRequest, UserStatus,
 };
-use sn_store::{ActorKind, AuditEntry, Db, LockSpace, PurchaseApplied, StoreError};
+use sn_store::{ActorKind, AuditEntry, Db, LockSpace, PurchaseApplied, StoreError, Tx};
 use std::collections::BTreeSet;
 use std::future::Future;
 use uuid::Uuid;
@@ -56,6 +56,7 @@ const CONNECTION_POLL_DELAY: std::time::Duration = std::time::Duration::from_mil
 const REQUESTS_SHOWN: usize = 20;
 const RENEWED_TEMPLATE: &str = "subscription_renewed";
 const ADDED_NOTICE_DELAY_SECONDS: i64 = 60;
+const CUT_SECONDS: i64 = 60;
 pub(crate) const ALREADY_DISABLED: &str = "A029";
 pub(crate) const ALREADY_ENABLED: &str = "A030";
 const HOLDS_BATCH: i64 = 200;
@@ -81,6 +82,7 @@ pub mod actions {
     pub const TRAFFIC_ADDON: &str = "subscription.traffic_addon";
     pub const QUOTA_ADDON: &str = "subscription.quota_addon";
     pub const QUOTA_ADDON_REVOKED: &str = "subscription.quota_addon_revoked";
+    pub const AUTORENEW_STOPPED: &str = "subscription.autorenew_stopped";
     pub const EXTRA_TRAFFIC_SETTLED: &str = "subscription.extra_traffic_settled";
 }
 
@@ -399,6 +401,60 @@ pub fn device_view(device: &HwidDevice) -> DeviceView {
     }
 }
 
+pub(crate) fn soonest_end(now: DateTime<Utc>) -> DateTime<Utc> {
+    sn_domain::plan::whole_seconds(now + chrono::Duration::seconds(CUT_SECONDS))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StopReason {
+    Refund,
+    Chargeback,
+}
+
+impl StopReason {
+    const fn as_str(self) -> &'static str {
+        match self {
+            StopReason::Refund => "refund",
+            StopReason::Chargeback => "chargeback",
+        }
+    }
+}
+
+pub(crate) async fn stop_autorenew(
+    tx: &mut Tx,
+    id: SubscriptionId,
+    reason: StopReason,
+    payment: PaymentId,
+    actor: Actor,
+) -> ServiceResult<bool> {
+    let subscription = tx.subscriptions().lock(id).await?;
+    if !subscription.autorenew.enabled || crate::renewals::live_link(tx, id).await?.is_some() {
+        return Ok(false);
+    }
+    tx.subscriptions()
+        .set_autorenew(
+            id,
+            AutoRenewState {
+                enabled: false,
+                period_id: subscription.autorenew.period_id,
+            },
+        )
+        .await?;
+    tx.audit()
+        .record(&actor.audit(
+            actions::AUTORENEW_STOPPED,
+            sn_store::audit_entity::SUBSCRIPTION,
+            Some(id.0),
+            json!({
+                "reason": reason.as_str(),
+                "payment_id": payment,
+                "client_id": subscription.client_id,
+            }),
+        ))
+        .await?;
+    Ok(true)
+}
+
 pub(crate) async fn confirm<F>(
     remna: &dyn RemnawaveApi,
     user_id: RemnaUserId,
@@ -585,6 +641,10 @@ impl<'a> SubscriptionOps<'a> {
     }
 
     async fn record(&self, change: Change<'_>) -> ServiceResult<()> {
+        self.record_ended(change, false).await
+    }
+
+    async fn record_ended(&self, change: Change<'_>, ended: bool) -> ServiceResult<()> {
         let subscription = change.subscription;
         let mut tx = self.services.store().begin().await?;
         if let Some(purchase) = &change.purchase {
@@ -602,6 +662,9 @@ impl<'a> SubscriptionOps<'a> {
                     self.services.now(),
                 )
                 .await?;
+                if ended {
+                    crate::grace::deny(&mut tx, subscription.id, user.expire_at).await?;
+                }
             }
             None => {
                 if let Some(count) = change.devices {
@@ -1311,26 +1374,37 @@ impl<'a> SubscriptionOps<'a> {
             if current.expire_at != extended {
                 return Err(changed());
             }
+            let soonest = soonest_end(self.services.now());
+            if extended <= soonest {
+                return Err(ServiceError::rejected(
+                    "subscription.already_expired",
+                    "добавленные дни уже закончились, отменять нечего",
+                ));
+            }
+            let target = previous.max(soonest);
             let mut request = UpdateUserRequest::new(user_id);
-            request.expire_at = Some(previous);
+            request.expire_at = Some(target);
             let after = match remna.update_user(&request).await {
                 Ok(user) => user,
-                Err(err) => confirm(&*remna, user_id, err, |u| u.expire_at == previous).await?,
+                Err(err) => confirm(&*remna, user_id, err, |u| u.expire_at == target).await?,
             };
-            self.record(Change {
-                subscription: &subscription,
-                actor,
-                action: actions::ADD_DAYS_UNDONE,
-                details: json!({
-                    "undone": undone,
-                    "days": days,
-                    "previous_expire_at": extended,
-                    "expire_at": after.expire_at,
-                }),
-                user: Some(&after),
-                devices: None,
-                purchase: None,
-            })
+            self.record_ended(
+                Change {
+                    subscription: &subscription,
+                    actor,
+                    action: actions::ADD_DAYS_UNDONE,
+                    details: json!({
+                        "undone": undone,
+                        "days": days,
+                        "previous_expire_at": extended,
+                        "expire_at": after.expire_at,
+                    }),
+                    user: Some(&after),
+                    devices: None,
+                    purchase: None,
+                },
+                previous < target,
+            )
             .await?;
             Ok(after)
         })
@@ -1356,37 +1430,41 @@ impl<'a> SubscriptionOps<'a> {
         ensure_live(&subscription)?;
         let user_id = linked_user(&subscription)?;
         let remna = self.services.remna()?;
-        let now = self.services.now();
         let after = with_subscription_lock(self.services, id, async {
             let before = self.fetch_user(&*remna, &subscription, user_id).await?;
-            if before.expire_at <= now {
+            let soonest = soonest_end(self.services.now());
+            if before.expire_at <= soonest {
                 return Err(ServiceError::rejected(
                     "subscription.already_expired",
-                    "подписка уже закончилась, убирать нечего",
+                    "подписка уже закончилась или закончится в течение минуты, убирать нечего",
                 ));
             }
-            let target = (before.expire_at - chrono::Duration::days(i64::from(days))).max(now);
+            let wanted = before.expire_at - chrono::Duration::days(i64::from(days));
+            let target = wanted.max(soonest);
             let mut request = UpdateUserRequest::new(user_id);
             request.expire_at = Some(target);
             let after = match remna.update_user(&request).await {
                 Ok(user) => user,
                 Err(err) => confirm(&*remna, user_id, err, |u| u.expire_at == target).await?,
             };
-            self.record(Change {
-                subscription: &subscription,
-                actor,
-                action: actions::REMOVE_DAYS,
-                details: json!({
-                    "days": days,
-                    "previous_expire_at": before.expire_at,
-                    "expire_at": after.expire_at,
-                    "previous_status": status_of(&before),
-                    "status": status_of(&after),
-                }),
-                user: Some(&after),
-                devices: None,
-                purchase: None,
-            })
+            self.record_ended(
+                Change {
+                    subscription: &subscription,
+                    actor,
+                    action: actions::REMOVE_DAYS,
+                    details: json!({
+                        "days": days,
+                        "previous_expire_at": before.expire_at,
+                        "expire_at": after.expire_at,
+                        "previous_status": status_of(&before),
+                        "status": status_of(&after),
+                    }),
+                    user: Some(&after),
+                    devices: None,
+                    purchase: None,
+                },
+                wanted < target,
+            )
             .await?;
             Ok::<RemnaUser, ServiceError>(after)
         })
@@ -2585,6 +2663,76 @@ pub(crate) mod tests {
             .await
             .unwrap_err();
         assert_eq!(code(&err), "subscription.nothing_to_undo");
+        env.finish().await;
+    }
+
+    fn ends_soon(at: DateTime<Utc>) -> bool {
+        let left = at - Utc::now();
+        left > Duration::seconds(20) && left <= Duration::seconds(61)
+    }
+
+    async fn ending(env: &Env, id: i64, left: Duration) -> Subscription {
+        env.fake.refuse_past_expiry();
+        let client = env.client().await;
+        let mut user = sample_user(id, &format!("sn_ending_{id}"));
+        user.expire_at = panel_time(Utc::now() + left);
+        if left <= Duration::zero() {
+            user.status = UserStatus::Expired;
+        }
+        env.linked(client.id, user).await
+    }
+
+    #[tokio::test]
+    async fn убрать_весь_остаток_заканчивает_подписку_за_минуту() {
+        let Some(env) = env().await else { return };
+        let ops = env.services.subscriptions();
+        let whole = ending(&env, 1, Duration::days(5)).await;
+        let view = ops.remove_days(whole.id, 30, ADMIN).await.unwrap();
+        let at = env.fake.user(RemnaUserId(1)).unwrap().expire_at;
+        assert!(ends_soon(at), "{at}");
+        assert_eq!(view.subscription.mirror.expire_at, Some(at));
+        let audit = env.audit("subscription", whole.id.0).await;
+        assert_eq!(audit[0].action, actions::REMOVE_DAYS);
+
+        let part = ending(&env, 2, Duration::days(5)).await;
+        let before = env.fake.user(RemnaUserId(2)).unwrap().expire_at;
+        ops.remove_days(part.id, 3, ADMIN).await.unwrap();
+        assert_eq!(
+            env.fake.user(RemnaUserId(2)).unwrap().expire_at,
+            before - Duration::days(3)
+        );
+        env.finish().await;
+    }
+
+    #[tokio::test]
+    async fn убрать_дни_не_удлиняет_подписку_которой_осталось_меньше_минуты() {
+        let Some(env) = env().await else { return };
+        let ops = env.services.subscriptions();
+        for (id, left) in [(1, Duration::seconds(30)), (2, Duration::hours(-1))] {
+            let subscription = ending(&env, id, left).await;
+            let before = env.fake.user(RemnaUserId(id)).unwrap().expire_at;
+            let err = ops
+                .remove_days(subscription.id, 7, ADMIN)
+                .await
+                .unwrap_err();
+            assert_eq!(code(&err), "subscription.already_expired");
+            assert_eq!(env.fake.user(RemnaUserId(id)).unwrap().expire_at, before);
+        }
+        env.finish().await;
+    }
+
+    #[tokio::test]
+    async fn отмена_дней_у_закончившейся_подписки_заканчивает_её_за_минуту() {
+        let Some(env) = env().await else { return };
+        let ops = env.services.subscriptions();
+        let subscription = ending(&env, 1, Duration::days(-3)).await;
+        ops.add_days(subscription.id, 7, ADMIN).await.unwrap();
+        let view = ops.undo_add_days(subscription.id, 1, ADMIN).await.unwrap();
+        let at = env.fake.user(RemnaUserId(1)).unwrap().expire_at;
+        assert!(ends_soon(at), "{at}");
+        assert_eq!(view.subscription.mirror.expire_at, Some(at));
+        let audit = env.audit("subscription", subscription.id.0).await;
+        assert_eq!(audit[0].action, actions::ADD_DAYS_UNDONE);
         env.finish().await;
     }
 

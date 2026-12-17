@@ -408,6 +408,10 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
           const what = code && percent ? `Личный промокод ${code} на скидку ${percent}%` : 'Награда от модуля';
           return { ...base, what, note: actor, sum: '' };
         }
+        case 'subscription.autorenew_stopped': {
+          const note = details.reason === 'chargeback' ? 'После чарджбэка' : item.actor_kind === 'admin' ? `${actor}: возврат денег` : 'При возврате денег';
+          return { ...base, what: 'Автопродление выключено', note, sum: '' };
+        }
         case 'subscription.remove_days': {
           const n = num(details.days);
           return { ...base, what: n ? `Убрано ${days(n)}` : 'Убраны дни', note: actor, sum: '' };

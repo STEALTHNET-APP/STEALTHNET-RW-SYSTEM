@@ -400,7 +400,7 @@ pub(crate) fn compare(user: &RemnaUser, wanted: &Wanted, ctx: &Ctx<'_>) -> (Vec<
         });
     }
     let (want, have) = (millis(wanted.expire_at), millis(user.expire_at));
-    if want > have + 1000 {
+    if want > have + 1000 && wanted.expire_at > ctx.now {
         diffs.push(Diff {
             field: Field::Expire,
             panel: text::date(wanted.expire_at, ctx.offset),
@@ -1016,11 +1016,15 @@ async fn fix(
     user: &RemnaUser,
     wanted: &Wanted,
     diffs: &[Diff],
+    now: DateTime<Utc>,
 ) -> Made {
     let mut request = UpdateUserRequest::new(user.id);
     let mut patch = false;
     let mut link = false;
     for diff in diffs {
+        if diff.field == Field::Expire && wanted.expire_at <= now {
+            continue;
+        }
         patch |= diff.field != Field::Link;
         match diff.field {
             Field::Link => link = true,
@@ -1280,7 +1284,7 @@ pub(crate) async fn apply(
                     let lines: Vec<String> = diffs.iter().map(Diff::line).collect();
                     let user = user.clone();
                     writes += 1;
-                    match fix(remna.as_ref(), pace, &user, &wanted, &diffs).await {
+                    match fix(remna.as_ref(), pace, &user, &wanted, &diffs, services.now()).await {
                         Made::User(updated, _) => {
                             pass.fixed += 1;
                             pending_notes.push(NoteRow {

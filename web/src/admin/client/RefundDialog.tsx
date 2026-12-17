@@ -4,7 +4,9 @@ import { bonusTaken } from '../../lib/bonus';
 import { days, moneyExact, type Money } from '../../lib/format';
 import { amountText } from './history';
 import { Dialog, parseMinor } from './dialogs';
+import { stopField, stopsByDefault, type Action } from './refundAction';
 import type { Amount } from './types';
+import '../clients/bulkBalance.css';
 
 type Way = { available: boolean; note: string | null };
 
@@ -26,13 +28,14 @@ type Options = {
   outside: Way;
   bonus?: { left: Money };
   gift: { client_id: number; subscription_id: number | null } | null;
+  autorenew: boolean;
+  renewal?: string;
   quota?: string;
 };
 
 export type RefundResult = { refund_id: number | null; request_id: number | null; pending: boolean; amount: Amount; subscription_error: string | null };
 
 type Target = 'balance' | 'provider' | 'outside';
-type Action = 'keep' | 'cut' | 'disable';
 
 type Props = { paymentId: number; onClose: () => void; onDone: (result: RefundResult, text: string) => void };
 
@@ -70,6 +73,7 @@ export function RefundDialog({ paymentId, onClose, onDone }: Props) {
   const [options, setOptions] = useState<Options | null>(null);
   const [target, setTarget] = useState<Target>('balance');
   const [action, setAction] = useState<Action>('keep');
+  const [stop, setStop] = useState(stopsByDefault('keep'));
   const [sum, setSum] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -77,6 +81,7 @@ export function RefundDialog({ paymentId, onClose, onDone }: Props) {
   const key = useMemo(newKey, []);
   const sumId = useId();
   const reasonId = useId();
+  const stopId = useId();
 
   useEffect(() => {
     let cancelled = false;
@@ -89,6 +94,7 @@ export function RefundDialog({ paymentId, onClose, onDone }: Props) {
         setSum(units(data.remaining));
         if (data.gift) {
           setAction('disable');
+          setStop(stopsByDefault('disable'));
         }
         setTarget(data.via_provider.available ? 'provider' : data.to_balance.available ? 'balance' : 'outside');
       })
@@ -126,14 +132,21 @@ export function RefundDialog({ paymentId, onClose, onDone }: Props) {
   const actions: Array<[Action, string, string]> = gift
     ? [
         ['keep', 'Оставить', 'Подписка получателя продолжит работать, хотя деньги за подарок вернутся.'],
-        ['cut', 'Укоротить', options ? `Срок подписки получателя уменьшится на ${days(options.days)} — столько дал подарок.` : ''],
+        ['cut', 'Укоротить', options ? `Срок подписки получателя уменьшится на ${days(options.days)} — столько дал подарок. Если дней осталось меньше, подписка закончится в течение минуты.` : ''],
         ['disable', 'Отключить', 'Подписка получателя перестанет работать, он не сможет подключиться.'],
       ]
     : [
         ['keep', 'Оставить', 'Подписка продолжит работать как сейчас.'],
-        ['cut', 'Снять дни', options ? `Срок подписки уменьшится на ${days(options.days)} — столько добавил этот заказ.` : ''],
+        ['cut', 'Снять дни', options ? `Срок подписки уменьшится на ${days(options.days)} — столько добавил этот заказ. Если дней осталось меньше, подписка закончится в течение минуты.` : ''],
         ['disable', 'Отключить', 'Подписка перестанет работать, клиент не сможет подключиться.'],
       ];
+
+  const choose = (next: Action) => {
+    if (next !== action) {
+      setAction(next);
+      setStop(stopsByDefault(next));
+    }
+  };
 
   const submit = async () => {
     if (!options || minor === null || minor <= 0 || tooMuch) {
@@ -147,6 +160,7 @@ export function RefundDialog({ paymentId, onClose, onDone }: Props) {
         method: target === 'balance' ? 'balance' : 'provider',
         outside: target === 'outside',
         subscription_action: options.subscription ? action : 'keep',
+        ...stopField(options.subscription && options.autorenew, stop),
         key,
       };
       if (reason.trim()) {
@@ -233,12 +247,26 @@ export function RefundDialog({ paymentId, onClose, onDone }: Props) {
               ) : null}
               <div role="group" aria-label="Что сделать с подпиской" className="segs" style={{ alignSelf: 'flex-start' }}>
                 {actions.map(([value, label]) => (
-                  <button key={value} type="button" aria-pressed={action === value} onClick={() => setAction(value)} disabled={busy}>
+                  <button key={value} type="button" aria-pressed={action === value} onClick={() => choose(value)} disabled={busy}>
                     {label}
                   </button>
                 ))}
               </div>
               <span className="cap">{actions.find(([value]) => value === action)?.[2]}</span>
+              {options.autorenew ? (
+                <label className="bb-check" htmlFor={stopId}>
+                  <input id={stopId} type="checkbox" checked={stop} onChange={(event) => setStop(event.target.checked)} disabled={busy} />
+                  <span>
+                    Выключить автопродление
+                    <span className="cap">Иначе панель снова спишет деньги в день продления</span>
+                  </span>
+                </label>
+              ) : null}
+              {options.renewal ? (
+                <span className="warn-line" role="note">
+                  Подписку продлевает {options.renewal}, возврат это не отменит. Отмените автопродление в карточке подписки, иначе деньги спишутся снова.
+                </span>
+              ) : null}
             </div>
           ) : null}
           <div className="field-row">

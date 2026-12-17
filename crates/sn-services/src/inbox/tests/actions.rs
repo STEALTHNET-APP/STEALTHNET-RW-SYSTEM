@@ -8,13 +8,13 @@ use sn_remnawave::UserStatus;
 use sn_remnawave::fake::Fault;
 use sn_store::{RefundAction, RefundActionStatus};
 
-struct Bought {
-    payment: Payment,
-    order: Order,
-    subscription: Subscription,
+pub(super) struct Bought {
+    pub(super) payment: Payment,
+    pub(super) order: Order,
+    pub(super) subscription: Subscription,
 }
 
-async fn clocked_kit(kassa: Arc<Kassa>) -> Option<(Kit, Arc<FixedClock>)> {
+pub(super) async fn clocked_kit(kassa: Arc<Kassa>) -> Option<(Kit, Arc<FixedClock>)> {
     let clock = Arc::new(FixedClock::new(moment(chrono::Duration::zero())));
     let kit = kassa_kit_with_clock(kassa, clock.clone()).await?;
     Some((kit, clock))
@@ -24,7 +24,7 @@ fn advance(kit: &Kit, clock: &FixedClock, by: chrono::Duration) {
     clock.set(kit.services.now() + by);
 }
 
-async fn buy(
+pub(super) async fn buy(
     kit: &Kit,
     client_id: ClientId,
     tariff: &Tariff,
@@ -94,7 +94,7 @@ async fn request_refund(
     requested.request_id.unwrap()
 }
 
-async fn confirm(kit: &Kit, bought: &Bought, refund: &str) {
+pub(super) async fn confirm(kit: &Kit, bought: &Bought, refund: &str) {
     let confirmed = WebhookOutcome {
         event_key: format!("refund:{refund}"),
         ..outcome(&bought.payment, ProviderStatus::Refunded)
@@ -112,7 +112,7 @@ async fn confirm(kit: &Kit, bought: &Bought, refund: &str) {
     );
 }
 
-async fn subscription_audit(kit: &Kit, subscription: &Subscription) -> Vec<String> {
+pub(super) async fn subscription_audit(kit: &Kit, subscription: &Subscription) -> Vec<String> {
     let mut conn = kit.services.store().conn().await.unwrap();
     let mut actions: Vec<String> = conn
         .audit()
@@ -126,7 +126,7 @@ async fn subscription_audit(kit: &Kit, subscription: &Subscription) -> Vec<Strin
     actions
 }
 
-async fn action(kit: &Kit, bought: &Bought) -> RefundAction {
+pub(super) async fn action(kit: &Kit, bought: &Bought) -> RefundAction {
     provider_refunds(kit, bought.payment.id).await[0]
         .action
         .clone()
@@ -165,10 +165,12 @@ fn обрезка_срока_не_продлевает_истёкшую_подп
         cut_target(long, 30, now),
         now + day * 90 - chrono::Duration::milliseconds(250)
     );
-    assert_eq!(
-        cut_target(now + day * 10, 30, now),
-        now - chrono::Duration::milliseconds(250)
-    );
+    let soonest = now + chrono::Duration::milliseconds(60_750);
+    assert_eq!(cut_target(now + day * 10, 30, now), soonest);
+    for left in [0, 1, 30, 60] {
+        let current = now + chrono::Duration::seconds(left);
+        assert_eq!(cut_target(current, 30, now), current);
+    }
     let expired = now - day;
     assert_eq!(cut_target(expired, 30, now), expired);
     assert_eq!(cut_target(now, 30, now), now);
@@ -354,12 +356,12 @@ async fn обрезка_срока_при_возврате_не_применяе
     request_refund(&kit, admin, &renewal, RefundSubscriptionAction::Cut).await;
     kit.remna.fail_on("update_user", Fault::TimeoutAfterApply);
     confirm(&kit, &renewal, "kr-1").await;
-    let waiting = action(&kit, &renewal).await;
-    assert_eq!(waiting.status, RefundActionStatus::Pending);
-    assert_eq!(waiting.attempts, 1);
-    assert!(waiting.base_expire_at.is_some());
+    let done = action(&kit, &renewal).await;
+    assert_eq!(done.status, RefundActionStatus::Done);
+    assert_eq!(done.attempts, 0);
+    assert!(done.base_expire_at.is_some());
     assert_eq!(
-        waiting.target_expire_at.map(|t| t.timestamp()),
+        done.target_expire_at.map(|t| t.timestamp()),
         Some(expected.timestamp())
     );
     let applied = remna_user(&kit, &renewal.subscription).await.expire_at;
@@ -373,7 +375,7 @@ async fn обрезка_срока_при_возврате_не_применяе
             .await
             .unwrap()
             .actions_done,
-        1
+        0
     );
     assert_eq!(kit.remna.calls_of("update_user").len(), updates);
     assert_eq!(

@@ -552,6 +552,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Subscriptions,
     ),
     a(
+        "subscription.autorenew_stopped",
+        "Автопродление выключено",
+        Area::Subscriptions,
+    ),
+    a(
         "subscription.refund_action",
         "Действие с подпиской после возврата",
         Area::Subscriptions,

@@ -1057,6 +1057,7 @@ async fn опрос_оплаченного_автосписания_подтве
                 reason: Some("Клиент передумал".into()),
                 key: None,
                 outside: false,
+                stop_autorenew: None,
             },
             admin,
         )
@@ -1232,6 +1233,7 @@ async fn stalled_order_with_pending_refund(telegram_id: i64) -> Option<PendingRe
                 reason: Some("не выдали, возвращаем".into()),
                 key: None,
                 outside: false,
+                stop_autorenew: None,
             },
             admin,
         )

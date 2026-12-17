@@ -139,6 +139,7 @@ async fn pending_refund(h: &Http, payment: &Payment, minor: i64) {
             hold_entry_id: Some(hold.entry_id),
             bonus_minor: 0,
             requested_at: h.services().now(),
+            stop_autorenew: None,
         })
         .await
         .unwrap();

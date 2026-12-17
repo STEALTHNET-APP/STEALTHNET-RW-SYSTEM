@@ -160,6 +160,7 @@ async fn сто_неопрашиваемых_заявок_не_мешают_по
                     provider_refund_id: Some(format!("mr-{n}")),
                     hold_entry_id: None,
                     requested_at: kit.services.now() - chrono::Duration::hours(2),
+                    stop_autorenew: None,
                 })
                 .await
                 .unwrap();
@@ -286,6 +287,7 @@ async fn заявка_без_номера_возврата_в_опрос_не_п
                 provider_refund_id: None,
                 hold_entry_id: None,
                 requested_at: kit.services.now(),
+                stop_autorenew: None,
             })
             .await
             .unwrap();

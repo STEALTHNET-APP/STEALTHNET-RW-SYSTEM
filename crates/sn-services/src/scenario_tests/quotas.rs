@@ -1498,6 +1498,7 @@ impl Stand {
                     reason: None,
                     key: None,
                     outside: false,
+                    stop_autorenew: None,
                 },
                 admin,
             )

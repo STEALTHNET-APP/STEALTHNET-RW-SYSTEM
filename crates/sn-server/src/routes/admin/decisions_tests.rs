@@ -342,6 +342,7 @@ impl Harness {
                 provider_refund_id: Some(format!("rf-{}", payment.id.0)),
                 hold_entry_id: None,
                 requested_at,
+                stop_autorenew: None,
             })
             .await
             .unwrap()

@@ -2293,6 +2293,7 @@ async fn ручная_отметка_оплаты_ставит_выдачу_и_�
                 reason: None,
                 key: None,
                 outside: false,
+                stop_autorenew: None,
             },
             admin,
         )

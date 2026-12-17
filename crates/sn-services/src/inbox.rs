@@ -1,6 +1,8 @@
+use crate::Actor;
 use crate::error::{ServiceError, ServiceResult};
 use crate::limits::{RATE_LIMITED, RateRule, Strike, UNKNOWN_ADDRESS, ip_key};
 use crate::services::Services;
+use crate::subscriptions::{StopReason, stop_autorenew};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -298,6 +300,8 @@ pub struct RefundCommand {
     pub key: Option<Uuid>,
     #[serde(default)]
     pub outside: bool,
+    #[serde(default)]
+    pub stop_autorenew: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -353,6 +357,9 @@ pub struct RefundOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bonus: Option<RefundBonus>,
     pub gift: Option<GiftRecipient>,
+    pub autorenew: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub renewal: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quota: Option<String>,
 }
@@ -392,6 +399,7 @@ struct RefundSpec<'r> {
     provider_refund_id: Option<&'r str>,
     held_bonus: Option<i64>,
     request: Option<i64>,
+    stop_autorenew: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1316,6 +1324,22 @@ impl<'a> PaymentInbox<'a> {
                     ),
                 })
                 .await?;
+        }
+        if notice.kind == NoticeKind::Chargeback
+            && let Some(payment) = &payment
+            && let Some(subscription) = conn.orders().get(payment.order_id).await?.subscription_id
+        {
+            drop(conn);
+            let mut tx = self.services.store().begin().await?;
+            stop_autorenew(
+                &mut tx,
+                subscription,
+                StopReason::Chargeback,
+                payment.id,
+                Actor::System,
+            )
+            .await?;
+            tx.commit().await?;
         }
         Ok(())
     }
@@ -2376,6 +2400,7 @@ impl<'a> PaymentInbox<'a> {
                     provider_refund_id: Some(&outcome.event_key),
                     held_bonus: None,
                     request: None,
+                    stop_autorenew: false,
                 },
             )
             .await?;
@@ -2486,6 +2511,7 @@ impl<'a> PaymentInbox<'a> {
                     provider_refund_id: Some(&refund_key),
                     held_bonus,
                     request: Some(request.id),
+                    stop_autorenew: request.stop_autorenew == Some(true),
                 },
             )
             .await?;
@@ -2643,6 +2669,19 @@ impl<'a> PaymentInbox<'a> {
             .transition(payment.id, status, None, None)
             .await?;
         let order = tx.orders().lock(payment.order_id).await?;
+        if spec.stop_autorenew {
+            let grant = refund_action::gift_grant(tx, order.id).await?;
+            if let Some(subscription) = grant.as_ref().unwrap_or(&order).subscription_id {
+                stop_autorenew(
+                    tx,
+                    subscription,
+                    StopReason::Refund,
+                    payment.id,
+                    spec.admin.map_or(Actor::System, Actor::Admin),
+                )
+                .await?;
+            }
+        }
         let repeat = tx.payments().repeat_action(payment.id).await?;
         let reverses = spec.method == RefundMethod::Provider && credits_balance(&order, repeat);
         let bonus_minor = match spec.held_bonus {
@@ -3266,6 +3305,7 @@ impl<'a> PaymentInbox<'a> {
                     provider_refund_id: provider_refund_id.clone(),
                     hold_entry_id: hold.map(|h| h.entry),
                     bonus_minor: hold.map_or(0, |h| h.bonus_minor),
+                    stop_autorenew: command.stop_autorenew,
                     requested_at: now,
                 })
                 .await?;
@@ -3300,6 +3340,7 @@ impl<'a> PaymentInbox<'a> {
                     provider_refund_id: provider_refund_id.as_deref(),
                     held_bonus: hold.map(|h| h.bonus_minor),
                     request: None,
+                    stop_autorenew: command.stop_autorenew == Some(true),
                 },
             )
             .await?;
@@ -3399,6 +3440,18 @@ impl<'a> PaymentInbox<'a> {
         } else {
             RefundWay::open()
         };
+        let target = grant.as_ref().unwrap_or(&order).subscription_id;
+        let (autorenew, renewal) = match target {
+            Some(id) => match crate::renewals::live_link(&mut conn, id).await? {
+                Some(link) => (
+                    false,
+                    (link.status() == crate::renewals::LinkStatus::Active)
+                        .then(|| crate::renewals::title_of(self.services, &link.provider)),
+                ),
+                None => (conn.subscriptions().get(id).await?.autorenew.enabled, None),
+            },
+            None => (false, None),
+        };
         Ok(RefundOptions {
             payment_id: payment.id,
             status: payment.status,
@@ -3409,7 +3462,7 @@ impl<'a> PaymentInbox<'a> {
             waiting: Amount::new(waiting, payment.amount.currency),
             remaining: Amount::new(remaining, payment.amount.currency),
             topup,
-            subscription: grant.as_ref().unwrap_or(&order).subscription_id.is_some(),
+            subscription: target.is_some(),
             days: grant.as_ref().unwrap_or(&order).quote.days,
             note,
             to_balance,
@@ -3420,6 +3473,8 @@ impl<'a> PaymentInbox<'a> {
                 client_id: grant.client_id,
                 subscription_id: grant.subscription_id,
             }),
+            autorenew,
+            renewal,
             quota,
         })
     }

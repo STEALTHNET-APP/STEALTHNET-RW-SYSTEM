@@ -358,6 +358,7 @@ async fn ожидающий_возврат_без_удержания_учиты�
                 provider_refund_id: Some("kr-old".into()),
                 hold_entry_id: None,
                 requested_at: kit.services.now(),
+                stop_autorenew: None,
             })
             .await
             .unwrap();

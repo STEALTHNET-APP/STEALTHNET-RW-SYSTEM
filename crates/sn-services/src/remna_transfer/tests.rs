@@ -480,6 +480,56 @@ async fn расхождения_видны_в_проверке_и_правятс
 }
 
 #[tokio::test]
+async fn прошедший_срок_не_мешает_перенести_остальные_поля() {
+    let Some(env) = env().await else { return };
+    let main = uuid(1);
+    env.fake.set_squads(vec![squad(main, "Основной")]);
+    let ivan = env.client(Some((111, "ivan")), None).await;
+    let olga = env.client(Some((222, "olga")), None).await;
+    let mut both = rich_user(1, "ivan_vpn", &ivan, &[(main, "Основной")]);
+    both.expire_at = sn_remnawave::fake::panel_time(Utc::now() - Duration::days(2));
+    both.status = UserStatus::Expired;
+    let mut only = rich_user(2, "olga_vpn", &olga, &[(main, "Основной")]);
+    only.expire_at = both.expire_at;
+    only.status = UserStatus::Expired;
+    env.linked(&ivan, both.clone()).await;
+    env.linked(&olga, only.clone()).await;
+    let earlier = both.expire_at - Duration::days(10);
+    let mut moved = both.clone();
+    moved.expire_at = earlier;
+    moved.traffic_limit_bytes = (10 * GIB) as i64;
+    env.fake.insert_user(moved);
+    let mut moved = only.clone();
+    moved.expire_at = earlier;
+    env.fake.insert_user(moved);
+    env.fake.refuse_past_expiry();
+
+    let checked = env.ops().check_now(Direction::Push, None).await.unwrap();
+    let plan = checked.plan.clone().unwrap();
+    assert_eq!(plan.fix.count, 1);
+    assert_eq!(plan.same, 1);
+    assert_eq!(plan.fields.get("Срок"), None);
+    let progress = done(
+        env.ops()
+            .start_now(
+                checked.id,
+                StartOptions {
+                    mode: Mode::Fix,
+                    ..StartOptions::default()
+                },
+                None,
+            )
+            .await
+            .unwrap(),
+    );
+    assert_eq!((progress.fixed, progress.failed), (1, 0), "{progress:?}");
+    let fixed = env.fake.user(both.id).unwrap();
+    assert_eq!(fixed.traffic_limit_bytes, (50 * GIB) as i64);
+    assert_eq!(fixed.expire_at, earlier);
+    env.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn повторный_перенос_не_создаёт_дублей() {
     let Some(env) = env().await else { return };
     let ivan = env.client(Some((111, "ivan")), None).await;

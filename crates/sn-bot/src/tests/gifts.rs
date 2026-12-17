@@ -380,6 +380,7 @@ async fn возврат_активированного_подарка_отклю
                 reason: Some("подарок вернули".into()),
                 key: None,
                 outside: false,
+                stop_autorenew: None,
             },
             admin,
         )

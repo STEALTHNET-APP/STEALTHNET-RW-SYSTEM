@@ -488,6 +488,7 @@ async fn оплата_с_баланса_тратит_скидку_а_полны�
         reason: None,
         key: None,
         outside: false,
+        stop_autorenew: None,
     };
     let inbox = kit.services.inbox();
     inbox

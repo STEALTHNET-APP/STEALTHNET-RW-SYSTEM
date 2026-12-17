@@ -28,7 +28,7 @@ export function RemoveDaysDialog({ until, onRemove, onClose }: Props) {
     : !result
       ? 'Введите число дней от 1 до 3650.'
       : result.ends
-        ? 'Подписка закончится сразу: дней осталось меньше.'
+        ? 'Дней осталось меньше: подписка закончится в течение минуты.'
         : `Подписка будет действовать до ${dateLong(result.until)}.`;
 
   const submit = async () => {
