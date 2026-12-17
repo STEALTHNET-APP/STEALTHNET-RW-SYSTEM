@@ -168,12 +168,14 @@ jobs:
           grep -q 'сертификат выпущен, https://panel.localhost открывается' "$RUNNER_TEMP/install.log"
           site="--resolve panel.localhost:443:127.0.0.1 --resolve panel.localhost:80:127.0.0.1"
           test "$(curl -sk $site https://panel.localhost/api/health)" = '{"status":"ok"}'
-          curl -sk $site https://panel.localhost/ | grep -q 'STEALTHNET'
+          curl -sk $site https://panel.localhost/ > "$RUNNER_TEMP/site.html"
+          grep -q 'STEALTHNET' "$RUNNER_TEMP/site.html"
           test "$(curl -s -o /dev/null -w '%{http_code}' $site http://panel.localhost/)" = 308
           password=$(sed -n 's/^ *Пароль владельца: *//p' "$RUNNER_TEMP/reset.log" | tail -n 1)
           curl -fsSk $site -o /dev/null -H 'content-type: application/json' \
             -d "{\"email\":\"owner@example.com\",\"password\":\"$password\"}" https://panel.localhost/api/admin/auth/login
-          if (cd deploy && sudo docker compose logs app) | grep -Eq 'нет в SN_TRUSTED_PROXIES|он не в SN_TRUSTED_PROXIES'; then exit 1; fi
+          (cd deploy && sudo docker compose logs app) > "$RUNNER_TEMP/app.log"
+          if grep -Eq 'нет в SN_TRUSTED_PROXIES|он не в SN_TRUSTED_PROXIES' "$RUNNER_TEMP/app.log"; then exit 1; fi
       - name: www leads to the main domain
         run: |
           set -x
@@ -241,8 +243,10 @@ jobs:
           curl -fsS -o /dev/null -H 'content-type: application/json' \
             -d "{\"email\":\"owner@example.com\",\"password\":\"$password\"}" "$LOGIN_URL"
           printf '%s' "$password" > "$RUNNER_TEMP/password.txt"
-          curl -fsS http://127.0.0.1:8080/admin | grep -q '<div id="root">'
-          curl -fsS http://127.0.0.1:8080/api/public/site | grep -q '"appearance"'
+          curl -fsS http://127.0.0.1:8080/admin > "$RUNNER_TEMP/admin.html"
+          grep -q '<div id="root">' "$RUNNER_TEMP/admin.html"
+          curl -fsS http://127.0.0.1:8080/api/public/site > "$RUNNER_TEMP/site.json"
+          grep -q '"appearance"' "$RUNNER_TEMP/site.json"
       - name: rerun keeps secrets and the owner
         run: |
           cp deploy/.env "$RUNNER_TEMP/before.env"
@@ -413,7 +417,8 @@ jobs:
           grep -q "\"label\":\"0.1.99999\",\"commit\":\"$NEXT\"" "$RUNNER_TEMP/after.json"
           grep -q '"update":{[^}]*"state":"done"' "$RUNNER_TEMP/after.json"
           test "$(sudo docker exec "$(cd /opt/stealthnet-rw/deploy && sudo docker compose ps -q postgres)" psql -U stealthnet -d postgres -Atc "SELECT count(*) FROM pg_database WHERE datname = 'stealthnet_prev'")" = 1
-          sudo ls /opt/stealthnet-rw/deploy/backups/ | grep -q '\.dump$'
+          sudo ls /opt/stealthnet-rw/deploy/backups/ > "$RUNNER_TEMP/backups.txt"
+          grep -q '\.dump$' "$RUNNER_TEMP/backups.txt"
           sudo stealthnet status | tee "$RUNNER_TEMP/status.log"
           grep -q 'Последнее обновление: .*установлено (версия 0.1.99999)' "$RUNNER_TEMP/status.log"
           grep -q 'Версия:            0.1.99999 от ' "$RUNNER_TEMP/status.log"
@@ -457,7 +462,8 @@ jobs:
           grep -q 'Модуль ci-demo: работает' "$RUNNER_TEMP/modules.log"
           page=$(curl -fsS -H "$auth" -X POST -H 'content-type: application/json' -d '{}' "$URL/api/admin/ext-modules/ci-demo/page-token" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
           case "$page" in /m/ci-demo/*) ;; *) echo "page: $page"; exit 1 ;; esac
-          curl -fsS -D "$RUNNER_TEMP/page.headers" "$URL$page" | grep -q 'module page'
+          curl -fsS -D "$RUNNER_TEMP/page.headers" "$URL$page" > "$RUNNER_TEMP/page.html"
+          grep -q 'module page' "$RUNNER_TEMP/page.html"
           grep -qi '^content-security-policy: sandbox' "$RUNNER_TEMP/page.headers"
           bash "$GITHUB_WORKSPACE/tests/ci/module_proxy.sh" "$URL" "$token" ci-demo
           curl -fsS -H "$auth" -X DELETE -H 'content-type: application/json' \
