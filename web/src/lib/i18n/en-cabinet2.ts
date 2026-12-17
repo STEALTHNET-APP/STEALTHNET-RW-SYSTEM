@@ -335,6 +335,7 @@ export const CABINET2: Record<string, string> = {
   'Израсходовано {used} из {limit}. Докупленный трафик расходуется после основного.': 'Used {used} of {limit}. Extra traffic is used once your plan traffic runs out.',
   'Пакет трафика': 'Traffic pack',
   '{title}: {used} из {limit}, {tail}.': '{title}: {used} of {limit}, {tail}.',
+  'Докупленные гигабайты прибавятся к квоте. Что не израсходуете, перейдёт в следующий период и не сгорит при продлении.': 'Extra gigabytes are added to the quota. Whatever you don\'t use carries over to the next period and survives renewal.',
   'Докупленные гигабайты прибавятся к этой квоте. Что не израсходуете, сгорит, когда она обновится или вы продлите подписку.': 'Extra gigabytes are added to this quota. Whatever you don\'t use expires when it resets or you renew.',
   'Докупленные гигабайты прибавятся к каждой из этих квот. Что не израсходуете, сгорит, когда квота обновится или вы продлите подписку.': 'Extra gigabytes are added to each of these quotas. Whatever you don\'t use expires when the quota resets or you renew.',
   'Готово, к квоте прибавлено {n} ГБ.': 'Done, {n} GB added to your quota.',

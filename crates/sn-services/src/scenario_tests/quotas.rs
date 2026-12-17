@@ -86,6 +86,7 @@ fn quota(gb: f64) -> QuotaInput {
         message: None,
         message_en: None,
         sell: false,
+        carry: false,
         show_client: false,
         early_percent: None,
         early_message: None,
@@ -1625,5 +1626,161 @@ async fn без_новых_полей_клиент_квоту_не_видит_и
             .is_err(),
         "продавать нечего, если сквад не снимается"
     );
+    s.kit.db.cleanup().await;
+}
+
+fn kept(gb: f64) -> QuotaInput {
+    QuotaInput {
+        period: QuotaPeriod::Day,
+        carry: true,
+        ..sold(gb)
+    }
+}
+
+#[tokio::test]
+async fn докупленный_остаток_переживает_границу_периода_и_продление() {
+    let Some(s) = stand().await else { return };
+    let tariff = with_packs(&s, None).await;
+    let (client_id, sub) = s.buyer(&tariff, 8_270).await;
+    let (burning_id, burning) = s.buyer(&tariff, 8_271).await;
+    let rule = s.add(&kept(10.0)).await;
+    let burns = s
+        .add(&QuotaInput {
+            carry: false,
+            ..kept(10.0)
+        })
+        .await;
+    s.scan().await;
+    for (client_id, sub) in [(client_id, &sub), (burning_id, &burning)] {
+        s.spend(sub, GAMES, gib(1));
+        s.scan().await;
+        buy_pack(&s, client_id, sub).await;
+    }
+    assert!(s.views(client_id).await[0].quotas[0].carry);
+    s.spend(&sub, GAMES, gib(13));
+    s.scan().await;
+    s.pass(60 * 24);
+    assert_eq!(
+        s.views(client_id).await[0].quotas[0].limit_bytes,
+        16 * GIB,
+        "до первой проверки нового периода остаток уже виден"
+    );
+    s.scan().await;
+    assert_eq!(s.extra(rule, &sub).await, gib(6));
+    assert_eq!(s.extra(rule, &burning).await, gib(10));
+    assert_eq!(s.extra(burns, &burning).await, 0);
+
+    s.spend(&sub, GAMES, gib(12));
+    s.scan().await;
+    s.renew(client_id, &tariff, &sub).await;
+    assert_eq!(s.extra(rule, &sub).await, gib(4));
+    s.scan().await;
+    assert_eq!(s.extra(rule, &sub).await, gib(4));
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn остаток_не_теряется_у_клиента_без_единого_подключения() {
+    let Some(s) = stand().await else { return };
+    let tariff = with_packs(&s, None).await;
+    let (client_id, sub) = s.buyer(&tariff, 8_280).await;
+    let rule = s.add(&kept(10.0)).await;
+    s.scan().await;
+    buy_pack(&s, client_id, &sub).await;
+    buy_pack(&s, client_id, &sub).await;
+    assert_eq!(s.extra(rule, &sub).await, gib(20));
+    for _ in 0..3 {
+        s.pass(60 * 24);
+        s.scan().await;
+        assert_eq!(s.extra(rule, &sub).await, gib(20));
+    }
+    s.spend(&sub, GAMES, gib(31));
+    assert_eq!(s.scan().await.cut, 1);
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn возврат_денег_забирает_только_неизрасходованный_перенос() {
+    let Some(s) = stand().await else { return };
+    let tariff = with_packs(&s, None).await;
+    let (client_id, sub) = s.buyer(&tariff, 8_290).await;
+    let rule = s.add(&kept(10.0)).await;
+    s.scan().await;
+    let first = buy_pack(&s, client_id, &sub).await;
+    s.spend(&sub, GAMES, gib(14));
+    s.scan().await;
+    s.pass(60 * 24);
+    s.scan().await;
+    assert_eq!(s.extra(rule, &sub).await, gib(6));
+    buy_pack(&s, client_id, &sub).await;
+    assert_eq!(s.extra(rule, &sub).await, gib(16));
+    assert!(
+        s.refund_note(&first)
+            .await
+            .unwrap()
+            .contains("неизрасходованное")
+    );
+    s.give_back(&first, None).await;
+    assert_eq!(
+        s.extra(rule, &sub).await,
+        gib(10),
+        "второй пакет остался целым"
+    );
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn частая_проверка_касается_только_квот() {
+    let Some(s) = stand().await else { return };
+    let services = &s.kit.services;
+    let tariff = s.wide("Широкий").await;
+    s.buyer(&tariff, 8_300).await;
+    let ctx = services.module_context();
+    let calls = || s.kit.remna.calls_of("node_users_usage").len();
+    s.add(&quota(10.0)).await;
+    s.scan().await;
+    let usual = calls();
+    s.pass(60);
+    LimitsModule
+        .run_task(&ctx, limits::QUOTA_TASK)
+        .await
+        .unwrap();
+    assert_eq!(calls(), usual, "по умолчанию отдельной проверки нет");
+    let pace = |minutes: &str| serde_json::json!({ "quota_minutes": minutes });
+    let save = async |value: serde_json::Value| {
+        services
+            .modules()
+            .set_config(
+                services.store(),
+                ModuleId::Limits,
+                sn_modules::ModuleConfig::from_value(&value),
+                None,
+            )
+            .await
+    };
+    assert!(save(pace("1")).await.is_err());
+    save(pace("5")).await.unwrap();
+    LimitsModule
+        .run_task(&ctx, limits::QUOTA_TASK)
+        .await
+        .unwrap();
+    let often = calls();
+    assert!(often > usual);
+    s.pass(3);
+    LimitsModule
+        .run_task(&ctx, limits::QUOTA_TASK)
+        .await
+        .unwrap();
+    LimitsModule
+        .run_task(&ctx, limits::SCAN_TASK)
+        .await
+        .unwrap();
+    assert_eq!(calls(), often, "раньше срока и общей задачей не проверяем");
+    s.pass(2);
+    LimitsModule
+        .run_task(&ctx, limits::QUOTA_TASK)
+        .await
+        .unwrap();
+    assert!(calls() > often);
     s.kit.db.cleanup().await;
 }

@@ -22,6 +22,7 @@ pub struct SubQuota {
     pub cut: bool,
     pub free: bool,
     pub sell: bool,
+    pub carry: bool,
     #[serde(skip)]
     pub show: bool,
     #[serde(skip)]
@@ -54,9 +55,12 @@ pub async fn of_subscriptions(
                 continue;
             }
             let window = quota_window(rule.period, sub.anchor, now, offset);
-            let counter = counters
-                .get(&(rule.id, id))
-                .filter(|counter| counter.window_start == window.starts_at);
+            let known = counters.get(&(rule.id, id));
+            let counter = known.filter(|counter| counter.window_start == window.starts_at);
+            let earlier = known.filter(|_| rule.carry && counter.is_none());
+            let (left, since) = earlier.map_or((0, window.starts_at), |counter| {
+                (counter.unspent(), counter.window_end)
+            });
             let threshold = scope.threshold(&sub.facts);
             let extra = match counter {
                 Some(counter) => counter.extra,
@@ -65,10 +69,10 @@ pub async fn of_subscriptions(
                     .filter(|pack| {
                         pack.subscription_id == id
                             && pack.rule_id.is_none_or(|of| of == rule.id)
-                            && pack.applied_at >= window.starts_at
+                            && pack.applied_at >= since
                     })
                     .map(|pack| pack.bytes)
-                    .fold(0, u64::saturating_add),
+                    .fold(left, u64::saturating_add),
             };
             let free = counter.is_some_and(|counter| counter.free);
             out.entry(id).or_default().push(SubQuota {
@@ -85,6 +89,7 @@ pub async fn of_subscriptions(
                 cut: cuts.contains(&(rule.id, id)),
                 free,
                 sell: rule.sells() && !free,
+                carry: rule.carry,
                 show: rule.show_client,
                 share: QuotaShare {
                     id: rule.id,

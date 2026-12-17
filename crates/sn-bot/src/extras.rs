@@ -1284,6 +1284,9 @@ fn traffic_screen(turn: &Turn<'_>, offer: &TrafficOffer, both: bool) -> Screen {
                 ("note", Html(&note)),
             ],
         ),
+        _ if offer.quotas.iter().all(|quota| quota.carry) => {
+            ui::text(c, "opt.traffic_quota_kept", &[("quotas", Html(&quotas))])
+        }
         1 => ui::text(c, "opt.traffic_quota", &[("quotas", Html(&quotas))]),
         _ => ui::text(c, "opt.traffic_quotas", &[("quotas", Html(&quotas))]),
     };

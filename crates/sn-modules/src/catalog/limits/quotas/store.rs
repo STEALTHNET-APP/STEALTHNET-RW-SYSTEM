@@ -1,12 +1,12 @@
 use super::squads::ActiveCut;
-use super::{QuotaPeriod, QuotaRule};
-use crate::catalog::limits::store::ExceedFilter;
-use crate::catalog::limits::{Audience, SubFacts, TrafficScope};
+use super::{QuotaPeriod, QuotaRule, quota_window};
+use crate::catalog::limits::store::{ExceedFilter, offset_minutes};
+use crate::catalog::limits::{Audience, SubFacts, TrafficScope, offset_of};
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
 use sn_domain::ids::{AdminId, ClientId, OrderId, RemnaUserId, SubscriptionId, TariffId};
 use sn_domain::paging::{Page, PageRequest};
-use sn_domain::traffic::DayMeter;
+use sn_domain::traffic::{DayMeter, unused_extra};
 use sn_store::{ClientPerson, Db, StoreError, StoreResult};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -45,6 +45,7 @@ struct RuleRow {
     message: Option<String>,
     message_en: Option<String>,
     sell: bool,
+    carry: bool,
     show_client: bool,
     early_percent: Option<i32>,
     early_message: Option<String>,
@@ -85,6 +86,7 @@ impl TryFrom<RuleRow> for QuotaRule {
             message: row.message,
             message_en: row.message_en,
             sell: row.sell,
+            carry: row.carry,
             show_client: row.show_client,
             early_percent: row.early_percent.and_then(|p| u8::try_from(p).ok()),
             early_message: row.early_message,
@@ -101,7 +103,7 @@ impl TryFrom<RuleRow> for QuotaRule {
 
 const RULE_COLUMNS: &str = "id, enabled, title, title_en, nodes, squad_uuid, audience, traffic, tariff_ids, \
      devices_min, period, limit_bytes, per_device, warn, alert, cut_squad, fallback_squad, message, message_en, \
-     sell, show_client, early_percent, early_message, early_message_en, note, counted_nodes, scanned_at, problem, created_at, updated_at";
+     sell, carry, show_client, early_percent, early_message, early_message_en, note, counted_nodes, scanned_at, problem, created_at, updated_at";
 
 pub async fn rules(db: &mut impl Db, only_enabled: bool) -> StoreResult<Vec<QuotaRule>> {
     let rows: Vec<RuleRow> = sqlx::query_as(&format!(
@@ -145,16 +147,16 @@ pub async fn save_rule(
                  message_en = $20, note = $21, updated_at = $22, \
                  scanned_at = CASE WHEN $23 THEN NULL ELSE scanned_at END, \
                  problem = CASE WHEN $23 THEN NULL ELSE problem END, \
-                 sell = $24, show_client = $25, early_percent = $26, early_message = $27, early_message_en = $28 \
+                 sell = $24, show_client = $25, early_percent = $26, early_message = $27, early_message_en = $28, carry = $29 \
              WHERE id = $1 AND deleted_at IS NULL AND $2::bigint IS NOT DISTINCT FROM $2 RETURNING {RULE_COLUMNS}"
         )
     } else {
         format!(
             "INSERT INTO node_quota_rules (created_by, enabled, title, title_en, nodes, squad_uuid, audience, traffic, \
                  tariff_ids, devices_min, period, limit_bytes, per_device, warn, alert, cut_squad, fallback_squad, \
-                 message, message_en, note, updated_at, sell, show_client, early_percent, early_message, early_message_en) \
+                 message, message_en, note, updated_at, sell, show_client, early_percent, early_message, early_message_en, carry) \
              SELECT $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, \
-                 $24, $25, $26, $27, $28 \
+                 $24, $25, $26, $27, $28, $29 \
              WHERE $1::bigint IS NULL AND $23::boolean IS NOT NULL RETURNING {RULE_COLUMNS}"
         )
     };
@@ -187,6 +189,7 @@ pub async fn save_rule(
         .bind(rule.early_percent.map(i32::from))
         .bind(rule.early_message.as_deref())
         .bind(rule.early_message_en.as_deref())
+        .bind(rule.carry)
         .fetch_optional(db.conn())
         .await?;
     row.map(QuotaRule::try_from).transpose()
@@ -238,6 +241,16 @@ pub async fn pause(db: &mut impl Db) -> StoreResult<()> {
         .execute(db.conn())
         .await?;
     Ok(())
+}
+
+pub async fn due(db: &mut impl Db, before: DateTime<Utc>) -> StoreResult<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT count(*) > 0 AND COALESCE(max(scanned_at) <= $1, true) FROM node_quota_rules \
+         WHERE enabled AND deleted_at IS NULL",
+    )
+    .bind(before)
+    .fetch_one(db.conn())
+    .await?)
 }
 
 pub async fn set_problem(db: &mut impl Db, id: i64, text: Option<&str>) -> StoreResult<()> {
@@ -438,6 +451,10 @@ impl Counter {
         self.limit.saturating_add(self.extra)
     }
 
+    pub const fn unspent(&self) -> u64 {
+        unused_extra(self.allowance(), self.used(), self.extra)
+    }
+
     pub const fn over(&self) -> bool {
         !self.free && self.used() >= self.allowance()
     }
@@ -624,14 +641,17 @@ pub async fn restart(
     now: DateTime<Utc>,
 ) -> StoreResult<()> {
     sqlx::query(
-        "UPDATE node_quota_counters SET base_bytes = total_bytes, extra_bytes = 0, free = false, early_at = NULL \
-         WHERE subscription_id = $1",
+        "UPDATE node_quota_counters c SET base_bytes = c.total_bytes, free = false, early_at = NULL, \
+             extra_bytes = CASE WHEN r.carry THEN GREATEST(LEAST(c.extra_bytes, \
+                 c.limit_bytes + c.extra_bytes - (c.total_bytes - c.base_bytes)), 0) ELSE 0 END \
+         FROM node_quota_rules r WHERE r.id = c.rule_id AND c.subscription_id = $1",
     )
     .bind(subscription.0)
     .execute(db.conn())
     .await?;
     sqlx::query(
-        "UPDATE node_quota_orders SET settled_at = $2 WHERE subscription_id = $1 AND settled_at IS NULL",
+        "UPDATE node_quota_orders o SET settled_at = $2 FROM node_quota_rules r \
+         WHERE r.id = o.rule_id AND NOT r.carry AND o.subscription_id = $1 AND o.settled_at IS NULL",
     )
     .bind(subscription.0)
     .bind(now)
@@ -685,6 +705,7 @@ pub async fn sell(
     bought: u64,
     now: DateTime<Utc>,
 ) -> StoreResult<()> {
+    open_counters(db, subscription, rules, now).await?;
     let added: Vec<i64> = sqlx::query_scalar(
         "INSERT INTO node_quota_orders (order_id, rule_id, subscription_id, bytes, applied_at) \
          SELECT $1, r, $3, $4, $5 FROM unnest($2::bigint[]) r ON CONFLICT (order_id, rule_id) DO NOTHING RETURNING rule_id",
@@ -702,6 +723,51 @@ pub async fn sell(
     top_up(db, subscription, Some(&added), bought, now).await
 }
 
+async fn open_counters(
+    db: &mut impl Db,
+    subscription: SubscriptionId,
+    rules: &[i64],
+    now: DateTime<Utc>,
+) -> StoreResult<()> {
+    let rules: Vec<QuotaRule> = lock_rules(db, rules)
+        .await?
+        .into_iter()
+        .filter(|rule| rule.carry)
+        .collect();
+    if rules.is_empty() {
+        return Ok(());
+    }
+    let Some(sub) = subs_of(db, &[subscription]).await?.pop() else {
+        return Ok(());
+    };
+    let offset = offset_of(offset_minutes(db).await?);
+    let packs = packs_of(db, &[subscription]).await?;
+    for rule in rules {
+        let window = quota_window(rule.period, sub.anchor, now, offset);
+        let extra = packs
+            .iter()
+            .filter(|pack| pack.rule_id.is_none_or(|of| of == rule.id))
+            .filter(|pack| pack.applied_at >= window.starts_at)
+            .map(|pack| pack.bytes)
+            .fold(0, u64::saturating_add);
+        sqlx::query(
+            "INSERT INTO node_quota_counters (rule_id, subscription_id, day, day_bytes, total_bytes, window_start, \
+                 window_end, base_bytes, limit_bytes, extra_bytes) \
+             VALUES ($1, $2, $3, 0, 0, $4, $5, 0, $6, $7) ON CONFLICT (rule_id, subscription_id) DO NOTHING",
+        )
+        .bind(rule.id)
+        .bind(subscription.0)
+        .bind(rule.scanned_at.unwrap_or(now).date_naive())
+        .bind(window.starts_at)
+        .bind(window.ends_at)
+        .bind(big(rule.scope().threshold(&sub.facts)))
+        .bind(big(extra))
+        .execute(db.conn())
+        .await?;
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
 pub struct Sale {
     pub rule_id: i64,
@@ -714,8 +780,9 @@ pub struct Sale {
 pub async fn sales(db: &mut impl Db, order: OrderId) -> StoreResult<Vec<Sale>> {
     Ok(sqlx::query_as(
         "SELECT o.rule_id, o.subscription_id, r.title, o.bytes, \
-                o.settled_at IS NULL AND NOT EXISTS (SELECT 1 FROM node_quota_counters c WHERE c.rule_id = o.rule_id \
-                    AND c.subscription_id = o.subscription_id AND c.window_start > o.applied_at) AS open \
+                o.settled_at IS NULL AND (r.carry OR NOT EXISTS (SELECT 1 FROM node_quota_counters c \
+                    WHERE c.rule_id = o.rule_id AND c.subscription_id = o.subscription_id \
+                      AND c.window_start > o.applied_at)) AS open \
          FROM node_quota_orders o JOIN node_quota_rules r ON r.id = o.rule_id \
          WHERE o.order_id = $1 AND o.revoked_at IS NULL ORDER BY o.rule_id",
     )
@@ -742,11 +809,18 @@ pub async fn revoke_sale(
         .execute(db.conn())
         .await?;
     let sales = sales(db, order).await?;
-    sqlx::query(
-        "UPDATE node_quota_counters c SET extra_bytes = GREATEST(c.extra_bytes - o.bytes, 0) \
-         FROM node_quota_orders o WHERE o.order_id = $1 AND o.revoked_at IS NULL AND o.settled_at IS NULL \
-           AND c.rule_id = o.rule_id AND c.subscription_id = o.subscription_id AND c.window_start <= o.applied_at",
-    )
+    sqlx::query(&format!(
+        "UPDATE node_quota_counters c SET extra_bytes = c.extra_bytes - LEAST(o.bytes, GREATEST(LEAST(c.extra_bytes, \
+                 c.limit_bytes + c.extra_bytes - (c.total_bytes - c.base_bytes)) - o.later, 0)) \
+         FROM (SELECT s.rule_id, s.subscription_id, s.bytes, s.applied_at, r.carry, \
+                      (SELECT COALESCE(sum(p.bytes), 0)::bigint FROM ({PACKS}) p \
+                       WHERE p.subscription_id = s.subscription_id AND (p.rule_id IS NULL OR p.rule_id = s.rule_id) \
+                         AND p.applied_at > s.applied_at) AS later \
+               FROM node_quota_orders s JOIN node_quota_rules r ON r.id = s.rule_id \
+               WHERE s.order_id = $1 AND s.revoked_at IS NULL AND s.settled_at IS NULL) o \
+         WHERE c.rule_id = o.rule_id AND c.subscription_id = o.subscription_id \
+           AND (o.carry OR c.window_start <= o.applied_at)"
+    ))
     .bind(order.0)
     .execute(db.conn())
     .await?;

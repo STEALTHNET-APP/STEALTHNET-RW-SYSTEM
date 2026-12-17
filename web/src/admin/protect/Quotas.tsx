@@ -6,8 +6,9 @@ import { personName } from '../home/model';
 import { useSession } from '../session';
 import { Who, type LimitsData } from './Limits';
 import { failText, type Page } from './model';
+import { Segs } from './LimitRule';
 import { QuotaForm } from './QuotaRule';
-import { QUOTAS, quotaActions, quotaInput, quotaState, quotaUsage, sourceText, type Quota, type QuotaEvent, type QuotaInput, type QuotaOptions } from './quotaModel';
+import { PACE_HINT, PACES, QUOTAS, quotaActions, quotaInput, quotaState, quotaUsage, sourceText, type Quota, type QuotaEvent, type QuotaInput, type QuotaOptions } from './quotaModel';
 
 const PAGE = 30;
 
@@ -74,7 +75,12 @@ export function useQuotas(off: boolean) {
     await load();
   };
 
-  return { rules, current, history, next, options, optionsError, error, loadOptions, openHistory, save, remove, lift };
+  const pace = async (minutes: string) => {
+    await api('/api/admin/modules/limits/config', { method: 'PUT', body: { config: { quota_minutes: minutes }, clear: [] } });
+    await loadOptions();
+  };
+
+  return { pace, rules, current, history, next, options, optionsError, error, loadOptions, openHistory, save, remove, lift };
 }
 
 export type QuotasData = ReturnType<typeof useQuotas>;
@@ -199,6 +205,21 @@ export function Quotas({ data, phone }: { data: LimitsData; phone?: boolean }) {
     </>
   );
 
+  const paces =
+    some && quotas.options ? (
+      <div className={phone ? 'hp-card pt-form' : 'pf-field pr-pad'}>
+        <span className="pf-label">Проверять расход раз в</span>
+        <Segs
+          label="Как часто проверять расход"
+          options={PACES}
+          value={String(quotas.options.minutes)}
+          onChange={(minutes) => void run(() => quotas.pace(minutes), 'Частота проверки сохранена')}
+          disabled={busy || !editable}
+        />
+        <span className="cap">{PACE_HINT}</span>
+      </div>
+    ) : null;
+
   const about = (r: Quota) => `${r.description} · ${sourceText(r, nodes, squads)}`;
 
   if (phone) {
@@ -270,6 +291,7 @@ export function Quotas({ data, phone }: { data: LimitsData; phone?: boolean }) {
             Новая квота
           </button>
         ) : null}
+        {paces}
         {quotas.current.length ? (
           <ul className="hp-card hp-list np-ul" aria-label="Квота израсходована сейчас">
             {quotas.current.map((e) => item(e, true))}
@@ -400,6 +422,7 @@ export function Quotas({ data, phone }: { data: LimitsData; phone?: boolean }) {
             ))}
           </div>
         ) : null}
+        {paces}
         {quotas.current.length ? table('Израсходовали сейчас', quotas.current, true) : null}
         {quotas.history?.length ? table('Раньше', quotas.history, false) : null}
         {quotas.history?.length === 0 ? <p className="muted pr-pad">Завершённых случаев ещё не было</p> : null}

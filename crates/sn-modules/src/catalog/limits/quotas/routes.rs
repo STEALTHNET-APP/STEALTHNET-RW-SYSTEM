@@ -1,5 +1,7 @@
 use super::store::{self, ClientQuota, Event, EventItem};
-use super::{KEY_CUT, KEY_EARLY, KEY_WARNING, QuotaInput, QuotaRule, lift_by_admin, save};
+use super::{
+    KEY_CUT, KEY_EARLY, KEY_WARNING, QuotaInput, QuotaRule, interval, lift_by_admin, save,
+};
 use crate::catalog::limits::TariffNames;
 use crate::catalog::limits::routes::{CommonText, common_text};
 use crate::catalog::limits::store::{ExceedFilter, TariffName, offset_minutes, tariff_names};
@@ -39,6 +41,7 @@ struct NodeChoice {
 struct QuotaOptions {
     nodes: Option<Vec<NodeChoice>>,
     counting: Option<bool>,
+    minutes: u32,
     warning: CommonText,
     cut: CommonText,
     early: CommonText,
@@ -78,6 +81,7 @@ async fn options(
     Ok(Json(QuotaOptions {
         nodes,
         counting,
+        minutes: interval(&ctx),
         warning: common_text(&russian, &english, KEY_WARNING),
         cut: common_text(&russian, &english, KEY_CUT),
         early: common_text(&russian, &english, KEY_EARLY),

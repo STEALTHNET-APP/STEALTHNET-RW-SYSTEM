@@ -37,6 +37,7 @@ fn input() -> QuotaInput {
         message: None,
         message_en: None,
         sell: false,
+        carry: false,
         show_client: false,
         early_percent: None,
         early_message: None,
@@ -109,6 +110,7 @@ impl Run {
             today: now.date_naive(),
             now,
             offset: offset(0),
+            grace: Duration::minutes(20),
         };
         if let Some(next) = pass.advance(sub, self.counter.as_ref(), self.rule.limit_bytes) {
             self.counter = Some(next);
@@ -368,4 +370,94 @@ fn начало_периода_посреди_суток_берётся_от_б�
         next(&mut first(minute(11, 10, 5, 0)), minute(11, 10, 9, 8)),
         0
     );
+}
+
+fn carrying(period: QuotaPeriod) -> Run {
+    let mut run = Run::new(period);
+    run.rule.carry = true;
+    run
+}
+
+fn buy(run: &mut Run, at: DateTime<Utc>, gb: u64) {
+    if let Some(counter) = &mut run.counter
+        && counter.window_end > at
+    {
+        counter.extra += gb * GIB;
+    }
+    run.bought
+        .entry(SubscriptionId(1))
+        .or_default()
+        .push((at, gb * GIB));
+}
+
+#[test]
+fn докупленный_остаток_переходит_в_новый_период_один_раз() {
+    let mut run = carrying(QuotaPeriod::Month);
+    let empty = |at| day(at, &[]);
+    run.step(at(11, 10, 10), &[empty(at(11, 10, 0))]);
+    run.step(at(11, 10, 11), &[day(at(11, 10, 0), &[(1, 4)])]);
+    buy(&mut run, at(11, 11, 0), 10);
+    run.step(
+        at(11, 30, 23),
+        &[day(at(11, 10, 0), &[(1, 4)]), day(at(11, 30, 0), &[(1, 9)])],
+    );
+    assert_eq!(run.counter.unwrap().extra, 10 * GIB);
+    run.step(
+        at(12, 1, 0),
+        &[day(at(11, 30, 0), &[(1, 9)]), empty(at(12, 1, 0))],
+    );
+    let carried = run.counter.unwrap();
+    assert_eq!((carried.used(), carried.extra), (0, 7 * GIB));
+    run.step(at(12, 1, 1), &[day(at(12, 1, 0), &[(1, 12)])]);
+    run.step(
+        Utc.with_ymd_and_hms(2027, 1, 1, 0, 0, 0).unwrap(),
+        &[day(at(12, 1, 0), &[(1, 12)])],
+    );
+    assert_eq!(run.counter.unwrap().extra, 5 * GIB);
+}
+
+#[test]
+fn без_переноса_докупленное_сгорает_с_периодом() {
+    let mut run = Run::new(QuotaPeriod::Month);
+    run.step(at(11, 10, 10), &[day(at(11, 10, 0), &[])]);
+    run.step(at(11, 10, 11), &[day(at(11, 10, 0), &[(1, 4)])]);
+    buy(&mut run, at(11, 11, 0), 10);
+    run.step(at(12, 1, 0), &[day(at(11, 10, 0), &[(1, 4)])]);
+    assert_eq!(run.counter.unwrap().extra, 0);
+}
+
+#[test]
+fn после_простоя_остаток_считается_по_каждому_периоду() {
+    let mut run = carrying(QuotaPeriod::Day);
+    run.step(at(11, 2, 10), &[day(at(11, 2, 0), &[])]);
+    run.step(at(11, 2, 11), &[day(at(11, 2, 0), &[(1, 1)])]);
+    buy(&mut run, at(11, 2, 12), 10);
+    buy(&mut run, at(11, 3, 12), 5);
+    run.step(
+        at(11, 5, 10),
+        &[
+            day(at(11, 2, 0), &[(1, 8)]),
+            day(at(11, 3, 0), &[(1, 9)]),
+            day(at(11, 4, 0), &[(1, 13)]),
+            day(at(11, 5, 0), &[(1, 1)]),
+        ],
+    );
+    let counter = run.counter.unwrap();
+    assert_eq!((counter.used() / GIB, counter.extra / GIB), (1, 12));
+}
+
+#[test]
+fn покупка_сразу_после_границы_не_считается_дважды() {
+    let mut run = carrying(QuotaPeriod::Day);
+    run.step(at(11, 2, 10), &[day(at(11, 2, 0), &[])]);
+    run.step(at(11, 2, 11), &[day(at(11, 2, 0), &[(1, 1)])]);
+    buy(&mut run, minute(11, 2, 23, 59), 3);
+    buy(&mut run, minute(11, 3, 0, 1), 5);
+    run.step(
+        minute(11, 3, 0, 5),
+        &[day(at(11, 2, 0), &[(1, 1)]), day(at(11, 3, 0), &[])],
+    );
+    assert_eq!(run.counter.unwrap().extra, 8 * GIB);
+    run.step(minute(11, 3, 0, 15), &[day(at(11, 3, 0), &[])]);
+    assert_eq!(run.counter.unwrap().extra, 8 * GIB);
 }

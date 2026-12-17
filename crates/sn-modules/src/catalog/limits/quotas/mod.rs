@@ -17,7 +17,8 @@ use serde::{Deserialize, Serialize};
 use sn_domain::bot_content::clean_own;
 use sn_domain::format;
 use sn_domain::ids::{AdminId, ClientId, RemnaUserId, SubscriptionId, TariffId};
-use sn_domain::traffic::DayMeter;
+use sn_domain::module::ModuleId;
+use sn_domain::traffic::{DayMeter, unused_extra};
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 use store::{Counter, Event, NewEvent, Sub};
@@ -38,6 +39,8 @@ const CONNECTIONS_PER_CHANGE: u32 = 4;
 pub const BUDGET: std::time::Duration = std::time::Duration::from_secs(60);
 const TITLE_MAX: usize = 60;
 const DROP_RETRY_HOURS: i64 = 1;
+pub const USUAL_MINUTES: u32 = 10;
+const EARLY_SECONDS: i64 = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -166,6 +169,7 @@ pub struct QuotaRule {
     pub message: Option<String>,
     pub message_en: Option<String>,
     pub sell: bool,
+    pub carry: bool,
     pub show_client: bool,
     pub early_percent: Option<u8>,
     pub early_message: Option<String>,
@@ -265,6 +269,8 @@ pub struct QuotaInput {
     pub message_en: Option<String>,
     #[serde(default)]
     pub sell: bool,
+    #[serde(default)]
+    pub carry: bool,
     #[serde(default)]
     pub show_client: bool,
     #[serde(default)]
@@ -372,6 +378,7 @@ pub fn validate(input: &QuotaInput, now: DateTime<Utc>) -> Result<QuotaRule, Mod
         message: None,
         message_en: None,
         sell: input.sell,
+        carry: input.carry,
         show_client: input.show_client,
         early_percent: input.early_percent,
         early_message: None,
@@ -484,6 +491,7 @@ fn total_at(
     start: DateTime<Utc>,
     marks: &[(DateTime<Utc>, u64)],
     latest: (DateTime<Utc>, u64),
+    grace: Duration,
 ) -> u64 {
     let after = marks
         .iter()
@@ -492,12 +500,7 @@ fn total_at(
         .unwrap_or(latest);
     let before = marks.iter().copied().rev().find(|(at, _)| *at < start);
     match before {
-        Some((at, total))
-            if start - at < after.0 - start
-                && start - at <= Duration::minutes(super::BOUNDARY_GRACE_MINUTES) =>
-        {
-            total
-        }
+        Some((at, total)) if start - at < after.0 - start && start - at <= grace => total,
         _ => after.1,
     }
 }
@@ -513,9 +516,56 @@ struct Pass<'a> {
     today: NaiveDate,
     now: DateTime<Utc>,
     offset: FixedOffset,
+    grace: Duration,
 }
 
 impl Pass<'_> {
+    fn bought(
+        &self,
+        subscription: SubscriptionId,
+        from: DateTime<Utc>,
+        until: Option<DateTime<Utc>>,
+    ) -> u64 {
+        self.bought
+            .get(&subscription)
+            .into_iter()
+            .flatten()
+            .filter(|(at, _)| *at >= from && until.is_none_or(|until| *at < until))
+            .map(|(_, bytes)| *bytes)
+            .fold(0, u64::saturating_add)
+    }
+
+    fn carried(
+        &self,
+        sub: &Sub,
+        previous: &Counter,
+        starts_at: DateTime<Utc>,
+        total: impl Fn(DateTime<Utc>) -> u64,
+    ) -> u64 {
+        let id = sub.facts.subscription_id;
+        let mut until = previous.window_end.min(starts_at);
+        let mut base = previous.base;
+        let mut extra = previous.extra;
+        loop {
+            let seen = total(until);
+            extra = unused_extra(
+                previous.limit.saturating_add(extra),
+                seen.saturating_sub(base),
+                extra,
+            );
+            if until >= starts_at {
+                break;
+            }
+            let ends_at = quota_window(self.rule.period, sub.anchor, until, self.offset)
+                .ends_at
+                .min(starts_at);
+            extra = extra.saturating_add(self.bought(id, until, Some(ends_at)));
+            base = seen;
+            until = ends_at;
+        }
+        extra.saturating_add(self.bought(id, until.max(previous.window_end), None))
+    }
+
     fn advance(&self, sub: &Sub, previous: Option<&Counter>, limit: u64) -> Option<Counter> {
         let since = self.rule.scanned_at.map(|at| at.date_naive());
         let today_now = self
@@ -573,22 +623,13 @@ impl Pass<'_> {
         }
         let current = quota_window(self.rule.period, sub.anchor, self.now, self.offset);
         let kept = previous.filter(|c| c.window_start == current.starts_at);
-        let base = kept.map_or_else(
-            || total_at(current.starts_at, &marks, (self.now, meter.total)),
-            |counter| counter.base,
-        );
-        let extra = kept.map_or_else(
-            || {
-                self.bought
-                    .get(&sub.facts.subscription_id)
-                    .into_iter()
-                    .flatten()
-                    .filter(|(at, _)| *at >= current.starts_at)
-                    .map(|(_, bytes)| *bytes)
-                    .fold(0, u64::saturating_add)
-            },
-            |counter| counter.extra,
-        );
+        let total = |at| total_at(at, &marks, (self.now, meter.total), self.grace);
+        let base = kept.map_or_else(|| total(current.starts_at), |counter| counter.base);
+        let extra = match (kept, previous.filter(|_| self.rule.carry)) {
+            (Some(counter), _) => counter.extra,
+            (None, Some(previous)) => self.carried(sub, previous, current.starts_at, total),
+            (None, None) => self.bought(sub.facts.subscription_id, current.starts_at, None),
+        };
         Some(Counter {
             subscription_id: sub.facts.subscription_id,
             meter,
@@ -600,6 +641,35 @@ impl Pass<'_> {
             limit,
             early_at: kept.and_then(|c| c.early_at),
         })
+    }
+}
+
+pub fn interval(ctx: &ModuleContext) -> u32 {
+    match ctx
+        .core
+        .module_config(ModuleId::Limits)
+        .text(super::QUOTA_MINUTES)
+    {
+        Some("5") => 5,
+        Some("2") => 2,
+        _ => USUAL_MINUTES,
+    }
+}
+
+pub async fn scan_often(
+    ctx: &ModuleContext,
+    now: DateTime<Utc>,
+) -> Result<QuotaReport, ModuleError> {
+    let minutes = interval(ctx);
+    let due = minutes != USUAL_MINUTES && {
+        let mut conn = ctx.store.conn().await?;
+        let before = now - Duration::minutes(i64::from(minutes)) + Duration::seconds(EARLY_SECONDS);
+        store::due(&mut conn, before).await?
+    };
+    if due {
+        scan_at(ctx, now).await
+    } else {
+        Ok(QuotaReport::default())
     }
 }
 
@@ -669,6 +739,7 @@ pub async fn scan_at(ctx: &ModuleContext, now: DateTime<Utc>) -> Result<QuotaRep
         now,
         offset,
         until: Instant::now() + BUDGET,
+        grace: Duration::minutes(i64::from(interval(ctx)) * 2),
     };
     for (rule, nodes) in &ready {
         report.rules += 1;
@@ -718,6 +789,7 @@ struct Data<'a> {
     now: DateTime<Utc>,
     offset: FixedOffset,
     until: Instant,
+    grace: Duration,
 }
 
 async fn run_rule(
@@ -734,6 +806,7 @@ async fn run_rule(
         now,
         offset,
         until,
+        grace,
     } = *data;
     let mut tx = ctx.store.begin().await?;
     if !store::mark_scanned(&mut tx, rule, nodes, now).await? {
@@ -752,6 +825,7 @@ async fn run_rule(
         today: now.date_naive(),
         now,
         offset,
+        grace,
     };
     let scope = rule.scope();
     let mut changed: Vec<Counter> = Vec::new();
@@ -957,7 +1031,7 @@ async fn try_cut(
             store::note(
                 &mut conn,
                 event.id,
-                "Remnawave не ответила, повторим через 10 минут",
+                "Remnawave не ответила, повторим при следующей проверке",
                 event.tries,
             )
             .await?;

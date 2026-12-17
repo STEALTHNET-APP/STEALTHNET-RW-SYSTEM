@@ -50,6 +50,7 @@ export type ServerQuota = {
   checked_at: string | null;
   cut: boolean;
   sell: boolean;
+  carry: boolean;
 };
 
 export type ClientMe = {

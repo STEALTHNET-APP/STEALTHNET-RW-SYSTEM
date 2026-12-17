@@ -309,6 +309,13 @@ export function QuotaForm({ rule, data, quotas, onDone, phone }: { rule: Quota |
             </span>
           </span>
         </label>
+        <label className="pf-check">
+          <input type="checkbox" checked={form.carry} onChange={(e) => set('carry', e.target.checked)} disabled={busy} />
+          <span>
+            Переносить докупленный остаток
+            <span className="cap">Неизрасходованное из докупленного перейдёт в следующий период и не сгорит при продлении. Сама квота не копится</span>
+          </span>
+        </label>
         <label className="pf-field">
           <span className="pf-label">Предупредить, когда израсходовано, %</span>
           <input className="field num" inputMode="numeric" value={percent} onChange={(e) => setPercent(e.target.value.replace(/\D/g, '').slice(0, 2))} placeholder="Не предупреждать" disabled={busy} style={{ maxWidth: 220 }} />

@@ -79,6 +79,9 @@ export function offerUrl(subscriptionId: number): string {
 const PERIODIC: TrafficReset[] = ['day', 'week', 'month', 'month_rolling'];
 
 export function leftoverText(offer: TrafficOffer): string {
+  if (offer.quotas?.length && offer.quotas.every((quota) => quota.carry)) {
+    return t('Докупленные гигабайты прибавятся к квоте. Что не израсходуете, перейдёт в следующий период и не сгорит при продлении.');
+  }
   if (offer.quotas?.length) {
     return offer.quotas.length > 1 ? t('Докупленные гигабайты прибавятся к каждой из этих квот. Что не израсходуете, сгорит, когда квота обновится или вы продлите подписку.') : t('Докупленные гигабайты прибавятся к этой квоте. Что не израсходуете, сгорит, когда она обновится или вы продлите подписку.');
   }

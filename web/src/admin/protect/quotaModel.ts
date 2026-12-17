@@ -28,6 +28,7 @@ export type QuotaInput = {
   message: string | null;
   message_en: string | null;
   sell: boolean;
+  carry: boolean;
   show_client: boolean;
   early_percent: number | null;
   early_message: string | null;
@@ -46,7 +47,7 @@ export type Quota = Omit<QuotaInput, 'limit_gb'> & {
 
 export type QuotaNode = { uuid: string; name: string };
 
-export type QuotaOptions = { nodes: QuotaNode[] | null; counting: boolean | null; warning: CommonText; cut: CommonText; early: CommonText };
+export type QuotaOptions = { nodes: QuotaNode[] | null; counting: boolean | null; minutes: number; warning: CommonText; cut: CommonText; early: CommonText };
 
 export type QuotaEvent = {
   id: number;
@@ -129,6 +130,7 @@ export function emptyQuota(): QuotaInput {
     message: null,
     message_en: null,
     sell: false,
+    carry: false,
     show_client: false,
     early_percent: null,
     early_message: null,
@@ -158,6 +160,7 @@ export function quotaInput(rule: Quota): QuotaInput {
     message: rule.message,
     message_en: rule.message_en,
     sell: rule.sell,
+    carry: rule.carry,
     show_client: rule.show_client,
     early_percent: rule.early_percent,
     early_message: rule.early_message,
@@ -206,6 +209,9 @@ export function quotaActions(rule: Quota, squads: Squad[]): string {
   }
   if (rule.sell && rule.cut_squad) {
     parts.push('продавать гигабайты');
+  }
+  if (rule.carry) {
+    parts.push('переносить докупленное');
   }
   const text = parts.join(', ');
   return text.charAt(0).toUpperCase() + text.slice(1);
@@ -327,3 +333,11 @@ export function quotaProblem(form: QuotaInput, source: 'nodes' | 'squad', cut: b
   }
   return null;
 }
+
+export const PACES: Array<[string, string]> = [
+  ['10', '10 минут'],
+  ['5', '5 минут'],
+  ['2', '2 минуты'],
+];
+
+export const PACE_HINT = 'Чем чаще, тем меньше клиент скачает сверх квоты. Remnawave сама записывает расход примерно раз в две минуты, поэтому чаще проверять нет смысла. Каждая проверка — один запрос к Remnawave за расходом всех клиентов: около 2 МБ на 50 000 подписок. Обычных правил это не касается';

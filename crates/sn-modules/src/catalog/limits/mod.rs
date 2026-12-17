@@ -6,7 +6,7 @@ mod tests;
 
 use crate::context::{Lifted, ModuleContext, Notification, Restricted, TrafficRestriction};
 use crate::error::ModuleError;
-use crate::module::{Module, ScheduledTask};
+use crate::module::{Module, ModuleConfig, ScheduledTask};
 use async_trait::async_trait;
 use axum::Router;
 use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate, Offset, TimeZone, Utc};
@@ -15,6 +15,7 @@ use sn_domain::bot_content::clean_own;
 use sn_domain::format;
 use sn_domain::ids::{AdminId, ClientId, SubscriptionId, TariffId};
 use sn_domain::module::ModuleId;
+use sn_domain::settings::SettingField;
 use sn_domain::subscription::SubscriptionStatus;
 use sn_domain::traffic::GIB;
 use sn_store::Db;
@@ -26,6 +27,9 @@ pub use store::{Counts, ExceedFilter, ExceedItem, RuleMessage, TariffNames};
 
 pub const SCAN_TASK: &str = "scan";
 pub const LIFT_TASK: &str = "lift";
+pub const QUOTA_TASK: &str = "quotas";
+pub const QUOTA_MINUTES: &str = "quota_minutes";
+const QUOTA_CHOICES: &[&str] = &["10", "5", "2"];
 pub const TEMPLATE_WARNING: &str = "traffic_warning";
 pub const TEMPLATE_RESTRICTED: &str = "traffic_restricted";
 pub const TEMPLATE_LIFTED: &str = "traffic_lifted";
@@ -992,6 +996,12 @@ async fn module_enabled(ctx: &ModuleContext) -> Result<bool, ModuleError> {
     Ok(enabled.unwrap_or(false))
 }
 
+fn told(report: quotas::QuotaReport) {
+    if report.exceeded > 0 || report.cut > 0 {
+        tracing::info!(?report, "квоты на серверы: найдены превышения");
+    }
+}
+
 pub struct LimitsModule;
 
 #[async_trait]
@@ -1000,15 +1010,43 @@ impl Module for LimitsModule {
         ModuleId::Limits
     }
 
+    fn settings_schema(&self) -> Vec<SettingField> {
+        vec![
+            SettingField::select(
+                QUOTA_MINUTES,
+                "Как часто проверять квоты на серверы",
+                "Remnawave сама записывает расход по нодам примерно раз в две минуты, поэтому чаще проверять нет смысла",
+                QUOTA_CHOICES,
+            )
+            .labels(&["Раз в 10 минут", "Раз в 5 минут", "Раз в 2 минуты"])
+            .with_default("10"),
+        ]
+    }
+
+    fn validate_config(&self, config: &ModuleConfig) -> Result<(), ModuleError> {
+        match config.text(QUOTA_MINUTES) {
+            Some(minutes) if !QUOTA_CHOICES.contains(&minutes) => {
+                Err(invalid("Проверять квоты можно раз в 10, 5 или 2 минуты"))
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn admin_routes(&self, ctx: ModuleContext) -> Option<Router> {
         Some(routes::admin(ctx))
     }
 
     fn tasks(&self) -> Vec<ScheduledTask> {
-        vec![ScheduledTask {
-            name: SCAN_TASK,
-            every: std::time::Duration::from_secs(600),
-        }]
+        vec![
+            ScheduledTask {
+                name: SCAN_TASK,
+                every: std::time::Duration::from_secs(600),
+            },
+            ScheduledTask {
+                name: QUOTA_TASK,
+                every: std::time::Duration::from_secs(60),
+            },
+        ]
     }
 
     fn cleanup_tasks(&self) -> Vec<ScheduledTask> {
@@ -1027,11 +1065,14 @@ impl Module for LimitsModule {
                 {
                     tracing::info!(?report, "лимиты трафика: найдены превышения");
                 }
-                let report = quotas::scan_at(ctx, ctx.core.now()).await?;
-                if report.exceeded > 0 || report.cut > 0 {
-                    tracing::info!(?report, "квоты на серверы: найдены превышения");
+                if quotas::interval(ctx) == quotas::USUAL_MINUTES {
+                    told(quotas::scan_at(ctx, ctx.core.now()).await?);
                 }
                 common.map(|_| ())
+            }
+            QUOTA_TASK => {
+                told(quotas::scan_often(ctx, ctx.core.now()).await?);
+                Ok(())
             }
             LIFT_TASK => {
                 let everything = !module_enabled(ctx).await?;

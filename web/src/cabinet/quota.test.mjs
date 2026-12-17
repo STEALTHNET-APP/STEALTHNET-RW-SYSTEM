@@ -37,6 +37,8 @@ test('перед оплатой названа квота, а не трафик 
   assert.equal(plain(spentText(offer)), 'Игры: 12 ГБ из 35 ГБ, обновится 1 июня.');
   assert.match(leftoverText(offer), /к этой квоте/);
   assert.match(leftoverText({ ...offer, quotas: [quota(), quota({ rule_id: 2 })] }), /к каждой/);
+  assert.match(leftoverText({ ...offer, quotas: [quota({ carry: true })] }), /не сгорит/);
+  assert.match(leftoverText({ ...offer, quotas: [quota({ carry: true }), quota({ rule_id: 2 })] }), /сгорит, когда/);
   assert.equal(doneText({ kind: 'traffic', gb: 10, quota: true }), 'Готово, к квоте прибавлено 10 ГБ.');
   assert.match(spentText({ ...offer, quotas: undefined, used_bytes: GB, limit_bytes: 2 * GB }), /^Израсходовано/);
 });

@@ -472,6 +472,9 @@ pub fn default(key: &str) -> Option<&'static str> {
         "opt.traffic_quotas" => {
             "{quotas}\n\nExtra gigabytes are added to each of these quotas. Whatever you don't use expires when the quota resets or you renew.\nChoose a pack:"
         }
+        "opt.traffic_quota_kept" => {
+            "{quotas}\n\nExtra gigabytes are added to the quota. Whatever you don't use carries over to the next period and survives renewal.\nChoose a pack:"
+        }
         "opt.traffic_burn_payment" => "Whatever you don't use before renewal expires.",
         "opt.traffic_carry_payment" => "Unused traffic carries over after renewal.",
         "opt.traffic_burn_reset" => "Whatever you don't use before the traffic reset expires.",
