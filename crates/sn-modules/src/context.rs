@@ -508,7 +508,7 @@ pub trait CoreApi: Send + Sync {
         &self,
         _order_id: OrderId,
         _subscription_id: SubscriptionId,
-        _devices_after: u32,
+        _count: u32,
     ) -> Result<(), ModuleError> {
         Err(ModuleError::NotImplemented(
             "ядро не умеет добавлять устройства",

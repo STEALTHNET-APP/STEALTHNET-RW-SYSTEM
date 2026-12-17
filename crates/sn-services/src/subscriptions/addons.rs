@@ -13,7 +13,7 @@ use sn_domain::subscription::{ExtraTraffic, Subscription};
 use sn_domain::tariff::TrafficLeftover;
 use sn_domain::traffic::{NextReset, TrafficReset, TrafficStrategy, next_reset, unused_extra};
 use sn_modules::catalog::limits::quotas::{offer, store};
-use sn_modules::catalog::options::limit_without_one;
+use sn_modules::catalog::options::{self, limit_without_one};
 use sn_modules::{DeviceRefusal, DevicesLeft};
 use sn_remnawave::{RemnaUser, UpdateUserRequest, UserStatus};
 use sn_store::{AuditEntry, Db, Tx};
@@ -144,7 +144,7 @@ impl SubscriptionOps<'_> {
         &self,
         order_id: OrderId,
         id: SubscriptionId,
-        devices_after: u32,
+        count: u32,
     ) -> ServiceResult<()> {
         let subscription = self.owned(id, Actor::System).await?;
         ensure_live(&subscription)?;
@@ -161,7 +161,14 @@ impl SubscriptionOps<'_> {
         with_subscription_lock(self.services, id, async {
             let now = self.services.now();
             let subscription = self.owned(id, Actor::System).await?;
-            let extra = subscription.extra_devices.max(devices_after);
+            let applied = {
+                let mut conn = self.services.store().conn().await?;
+                options::devices_applied(&mut conn, order_id).await?
+            };
+            if applied {
+                return Ok(());
+            }
+            let extra = subscription.extra_devices.saturating_add(count);
             let paid = match subscription.device_limit {
                 Some(manual) => manual.saturating_add(extra - subscription.extra_devices),
                 None => included.saturating_add(extra),
@@ -200,6 +207,13 @@ impl SubscriptionOps<'_> {
                 .execute(tx.conn())
                 .await?;
             }
+            options::store_applied_devices(
+                &mut tx,
+                order_id,
+                subscription.extra_devices,
+                extra,
+            )
+            .await?;
             store_user(&mut tx, id, &after, None, now).await?;
             audit(
                 &mut tx,

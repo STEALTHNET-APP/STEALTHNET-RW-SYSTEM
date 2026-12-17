@@ -685,3 +685,149 @@ fn лимит_после_отказа_не_опускается_ниже_тар�
     assert_eq!(limit_without_one(3, 1, Some(2)), Some(2));
     assert_eq!(limit_without_one(0, 1, None), None);
 }
+
+async fn owner(kit: &Kit) -> sn_domain::ids::AdminId {
+    kit.services
+        .auth()
+        .upsert_owner("owner@example.com", "очень-надёжный-пароль")
+        .await
+        .unwrap()
+        .0
+}
+
+async fn stuck_purchase(kit: &Kit, client_id: ClientId, item: ItemRequest) -> Order {
+    let started = kit
+        .services
+        .checkout()
+        .start_item(
+            client_id,
+            &ItemCheckoutRequest {
+                item,
+                provider: providers::BALANCE.into(),
+                method: None,
+                channel: Channel::Cabinet,
+                return_url: None,
+            },
+        )
+        .await
+        .unwrap();
+    let CheckoutResult::Completed { order_id, .. } = started else {
+        panic!("{started:?}");
+    };
+    let stuck = order_by_public_id(&kit.services, order_id).await;
+    kit.remna
+        .fail_on("update_user", sn_remnawave::fake::Fault::Unavailable);
+    let outcome = kit.services.fulfillment().run(stuck.id).await;
+    assert!(
+        !matches!(outcome, Ok(FulfillmentOutcome::Done { .. })),
+        "{outcome:?}"
+    );
+    stuck
+}
+
+async fn give_money_back(kit: &Kit, order: &Order) {
+    let payment = {
+        let mut conn = kit.services.store().conn().await.unwrap();
+        conn.payments().for_order(order.id).await.unwrap().remove(0)
+    };
+    kit.services
+        .inbox()
+        .refund(
+            payment.id,
+            &crate::inbox::RefundCommand {
+                amount: None,
+                method: sn_domain::payment::RefundMethod::Balance,
+                subscription_action: sn_domain::payment::RefundSubscriptionAction::Keep,
+                reason: Some("Не выдано".into()),
+                key: None,
+                outside: false,
+                stop_autorenew: None,
+            },
+            owner(kit).await,
+        )
+        .await
+        .unwrap();
+}
+
+async fn devices_offer(kit: &Kit, client_id: ClientId, sub: &Subscription) -> (u32, u32) {
+    let mut conn = kit.services.store().conn().await.unwrap();
+    let offer = options::offer(
+        &mut conn,
+        client_id,
+        sub.id,
+        kit.services.settings().currency,
+        kit.services.now(),
+    )
+    .await
+    .unwrap();
+    (offer.extra_now, offer.can_add)
+}
+
+#[tokio::test]
+async fn возвращённое_невыданное_устройство_не_мешает_следующей_докупке() {
+    let Some(kit) = options_kit().await else {
+        return;
+    };
+    let client_id = client(&kit.services, 821).await;
+    let tariff = standard(&kit.services).await;
+    let subscription = provision(&kit, client_id, &tariff, 30).await;
+    let max = tariff.devices.max_extra();
+    let included = i64::from(tariff.devices.included);
+    let stuck = stuck_purchase(&kit, client_id, devices_item(&subscription, max)).await;
+    assert_eq!(
+        devices_offer(&kit, client_id, &subscription).await,
+        (max, 0)
+    );
+    give_money_back(&kit, &stuck).await;
+    assert_eq!(
+        devices_offer(&kit, client_id, &subscription).await,
+        (0, max)
+    );
+    buy_item(&kit, client_id, devices_item(&subscription, 1)).await;
+    assert_eq!(stored(&kit, &subscription).await.extra_devices, 1);
+    assert_eq!(
+        remna_user(&kit, &subscription).await.hwid_device_limit,
+        Some(included + 1)
+    );
+    assert_eq!(
+        devices_offer(&kit, client_id, &subscription).await,
+        (1, max - 1)
+    );
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn каждая_докупка_даёт_ровно_оплаченное_число_устройств() {
+    let Some(kit) = options_kit().await else {
+        return;
+    };
+    let client_id = client(&kit.services, 822).await;
+    let tariff = standard(&kit.services).await;
+    let subscription = provision(&kit, client_id, &tariff, 30).await;
+    let included = i64::from(tariff.devices.included);
+    let first = stuck_purchase(&kit, client_id, devices_item(&subscription, 1)).await;
+    let second = buy_item(&kit, client_id, devices_item(&subscription, 1)).await;
+    assert_eq!(stored(&kit, &subscription).await.extra_devices, 1);
+    give_money_back(&kit, &first).await;
+    assert_eq!(stored(&kit, &subscription).await.extra_devices, 1);
+    assert_eq!(
+        remna_user(&kit, &subscription).await.hwid_device_limit,
+        Some(included + 1)
+    );
+    let late = stuck_purchase(&kit, client_id, devices_item(&subscription, 1)).await;
+    kit.services
+        .subscriptions()
+        .apply_device_addon(second.id, subscription.id, 1)
+        .await
+        .unwrap();
+    assert_eq!(stored(&kit, &subscription).await.extra_devices, 1);
+    for _ in 0..2 {
+        kit.services.fulfillment().run(late.id).await.unwrap();
+        assert_eq!(stored(&kit, &subscription).await.extra_devices, 2);
+    }
+    assert_eq!(
+        remna_user(&kit, &subscription).await.hwid_device_limit,
+        Some(included + 2)
+    );
+    kit.db.cleanup().await;
+}

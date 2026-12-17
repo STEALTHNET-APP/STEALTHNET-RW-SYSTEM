@@ -376,7 +376,7 @@ pub async fn offer(
         .ok_or(rejected(OptionsRejection::NoPrice))?;
     let days = days_left(expire_at, now);
     let pending = pending_devices(db, subscription_id).await?;
-    let extra_now = subscription.extra_devices.max(pending);
+    let extra_now = subscription.extra_devices.saturating_add(pending);
     Ok(DevicesOffer {
         subscription_id,
         included: tariff.devices.included,
@@ -672,14 +672,43 @@ pub async fn remove_device(
 }
 
 async fn pending_devices(db: &mut impl Db, subscription_id: SubscriptionId) -> StoreResult<u32> {
-    let pending: Option<i32> = sqlx::query_scalar(
-        "SELECT max(devices_after) FROM option_purchases \
-         WHERE subscription_id = $1 AND item = 'devices' AND applied_at IS NULL",
+    let pending: Option<i64> = sqlx::query_scalar(
+        "SELECT sum(p.devices_after - p.devices_before) FROM option_purchases p \
+         JOIN orders o ON o.id = p.order_id \
+         WHERE p.subscription_id = $1 AND p.item = 'devices' AND p.applied_at IS NULL \
+         AND o.status IN ('paid', 'review')",
     )
     .bind(subscription_id.0)
     .fetch_one(db.conn())
     .await?;
     Ok(pending.and_then(|p| u32::try_from(p).ok()).unwrap_or(0))
+}
+
+pub async fn devices_applied(db: &mut impl Db, order_id: OrderId) -> StoreResult<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM option_purchases WHERE order_id = $1 AND applied_at IS NOT NULL)",
+    )
+    .bind(order_id.0)
+    .fetch_one(db.conn())
+    .await?)
+}
+
+pub async fn store_applied_devices(
+    db: &mut impl Db,
+    order_id: OrderId,
+    before: u32,
+    after: u32,
+) -> StoreResult<()> {
+    sqlx::query(
+        "UPDATE option_purchases SET devices_before = $2, devices_after = $3, applied_at = now() \
+         WHERE order_id = $1 AND applied_at IS NULL",
+    )
+    .bind(order_id.0)
+    .bind(i32::try_from(before).unwrap_or(i32::MAX))
+    .bind(i32::try_from(after).unwrap_or(i32::MAX))
+    .execute(db.conn())
+    .await?;
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -766,7 +795,7 @@ pub async fn record_purchase(ctx: &ModuleContext, order: &Order) -> Result<Purch
     }
     let before = subscription
         .extra_devices
-        .max(pending_devices(&mut tx, subscription_id).await?);
+        .saturating_add(pending_devices(&mut tx, subscription_id).await?);
     let (item_name, after, traffic, days) = match item {
         OptionItem::Devices(request) => (
             ITEM_DEVICES,
@@ -917,7 +946,13 @@ impl Module for OptionsModule {
         match record_purchase(ctx, order).await? {
             Purchase::Devices(purchase) if !purchase.applied => {
                 ctx.core
-                    .apply_device_addon(order.id, purchase.subscription_id, purchase.devices_after)
+                    .apply_device_addon(
+                        order.id,
+                        purchase.subscription_id,
+                        purchase
+                            .devices_after
+                            .saturating_sub(purchase.devices_before),
+                    )
                     .await?;
             }
             Purchase::Traffic(purchase) if !purchase.applied => {

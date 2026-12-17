@@ -289,14 +289,14 @@ impl CoreApi for TestCore {
         &self,
         order_id: OrderId,
         subscription_id: SubscriptionId,
-        devices_after: u32,
+        count: u32,
     ) -> Result<(), ModuleError> {
         if let Ok(mut calls) = self.calls.lock() {
             calls.addons.push((
                 order_id,
                 subscription_id,
                 "devices".into(),
-                u64::from(devices_after),
+                u64::from(count),
             ));
         }
         Ok(())

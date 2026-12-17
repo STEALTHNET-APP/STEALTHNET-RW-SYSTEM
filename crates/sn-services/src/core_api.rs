@@ -211,10 +211,10 @@ impl CoreApi for Services {
         &self,
         order_id: OrderId,
         subscription_id: SubscriptionId,
-        devices_after: u32,
+        count: u32,
     ) -> Result<(), ModuleError> {
         self.subscriptions()
-            .apply_device_addon(order_id, subscription_id, devices_after)
+            .apply_device_addon(order_id, subscription_id, count)
             .await
             .map_err(addon_error)
     }
