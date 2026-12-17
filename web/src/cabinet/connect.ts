@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { lang, t } from '../lib/i18n';
 
-export { HAPP_ADD, fillLink, isWebLink } from './appLink';
+export { HAPP_ADD, fillLink, isWebLink, stepLink } from './appLink';
 
 export type ConnectPlatform = 'ios' | 'android' | 'windows' | 'macos' | 'linux' | 'android_tv' | 'apple_tv';
 export type Words = { ru: string; en: string };

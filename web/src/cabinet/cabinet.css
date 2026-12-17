@@ -480,7 +480,8 @@
   background: var(--surface-2);
 }
 
-.cb-second:disabled {
+.cb-second:disabled,
+.cb-second.off {
   opacity: 0.5;
   cursor: default;
 }

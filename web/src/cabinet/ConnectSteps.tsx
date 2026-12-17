@@ -3,7 +3,7 @@ import { t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
 import { QrCode } from '../lib/qr';
 import { mouseScroll } from '../lib/scrollRow';
-import { GROUP_OF, PLATFORM_NAME, adviceLine, fillLink, isWebLink, local, useConnectApps, usePicked, type ClientApp, type ConnectPlatform, type Group, type LinkButton, type Step } from './connect';
+import { GROUP_OF, PLATFORM_NAME, adviceLine, isWebLink, local, stepLink, useConnectApps, usePicked, type ClientApp, type ConnectPlatform, type Group, type LinkButton, type Step } from './connect';
 import './connect.css';
 
 type Props = {
@@ -35,20 +35,29 @@ export function AppStar({ app, className }: { app: ClientApp; className: string 
   ) : null;
 }
 
+type Fill = (link: string) => string | null;
+
 function linkProps(href: string) {
   return isWebLink(href) ? { href, target: '_blank', rel: 'noreferrer' } : { href };
 }
 
-function Buttons({ buttons, phone }: { buttons: LinkButton[]; phone: boolean }) {
+function StepLink({ button, className, fill }: { button: LinkButton; className: string; fill: Fill }) {
+  const href = fill(button.url);
+  return (
+    <a className={href ? className : `${className} off`} {...(href ? linkProps(href) : {})} aria-disabled={href ? undefined : true}>
+      {local(button.label)}
+    </a>
+  );
+}
+
+function Buttons({ buttons, phone, fill }: { buttons: LinkButton[]; phone: boolean; fill: Fill }) {
   if (!buttons.length) {
     return null;
   }
   return (
     <span className="cb-step-btns">
       {buttons.map((button) => (
-        <a key={`${button.url}-${local(button.label)}`} className={phone ? 'cb-second' : 'cb-second sm'} {...linkProps(button.url)}>
-          {local(button.label)}
-        </a>
+        <StepLink key={`${button.url}-${local(button.label)}`} button={button} className={phone ? 'cb-second' : 'cb-second sm'} fill={fill} />
       ))}
     </span>
   );
@@ -67,6 +76,7 @@ export function ConnectSteps({ url, happ, phone, brand, copied, onCopy, qr, onQr
   const apps = useConnectApps(true);
   const picked = usePicked(apps, phone);
 
+  const fill: Fill = (link) => stepLink(link, url, brand, happ);
   const copyButton = (main: boolean) => (
     <button type="button" className={main ? 'cb-main sm' : 'cb-second sm'} onClick={onCopy} disabled={!url}>
       {copied ? t('Скопировано') : t('Скопировать')}
@@ -143,9 +153,7 @@ export function ConnectSteps({ url, happ, phone, brand, copied, onCopy, qr, onQr
                   {text ? <span className="cb-muted cb-pre">{text}</span> : null}
                 </span>
                 {step.buttons.map((button) => (
-                  <a key={button.url} className="cb-second sm" {...linkProps(button.url)}>
-                    {local(button.label)}
-                  </a>
+                  <StepLink key={button.url} button={button} className="cb-second sm" fill={fill} />
                 ))}
               </span>
             </span>
@@ -169,13 +177,13 @@ export function ConnectSteps({ url, happ, phone, brand, copied, onCopy, qr, onQr
               </span>
             ) : null}
             {many && text ? <span className="cb-muted cb-pre">{text}</span> : null}
-            <Buttons buttons={step.buttons} phone={phone} />
+            <Buttons buttons={step.buttons} phone={phone} fill={fill} />
           </span>
         );
       }
       case 'add': {
         const text = local(step.text);
-        const href = step.link && url ? fillLink(step.link, url, brand, happ) : null;
+        const href = step.link && url ? fill(step.link) : null;
         return (
           <span className="cb-step">
             <span className="cb-step-text">
@@ -206,7 +214,7 @@ export function ConnectSteps({ url, happ, phone, brand, copied, onCopy, qr, onQr
         return step.buttons?.length ? (
           <span className="cb-step">
             {body}
-            <Buttons buttons={step.buttons} phone={phone} />
+            <Buttons buttons={step.buttons} phone={phone} fill={fill} />
           </span>
         ) : (
           body
@@ -220,7 +228,7 @@ export function ConnectSteps({ url, happ, phone, brand, copied, onCopy, qr, onQr
               <strong>{local(step.title)}</strong>
               {text ? <span className="cb-muted cb-pre">{text}</span> : null}
             </span>
-            <Buttons buttons={step.buttons} phone={phone} />
+            <Buttons buttons={step.buttons} phone={phone} fill={fill} />
           </span>
         );
       }

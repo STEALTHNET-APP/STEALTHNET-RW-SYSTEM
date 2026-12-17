@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { AppMark, AppStar } from '../cabinet/ConnectSteps';
-import { GROUP_OF, PLATFORM_NAME, adviceLine, fillLink, local, useConnectApps, usePicked, type ClientApp, type Group, type LinkButton, type Step } from '../cabinet/connect';
+import { GROUP_OF, PLATFORM_NAME, adviceLine, fillLink, local, stepLink, useConnectApps, usePicked, type ClientApp, type Group, type LinkButton, type Step } from '../cabinet/connect';
 import { ApiError } from '../lib/api';
 import { t } from '../lib/i18n';
 import { QrCode } from '../lib/qr';
@@ -22,21 +22,33 @@ type Props = {
   waiting: string;
 };
 
+type Fill = (link: string) => string | null;
+
+type ButtonsProps = { buttons: LinkButton[]; busy?: boolean; fill: Fill; onOpen: (link: string, index: number) => void };
+
 type Jump = { at: string; state: 'busy' | 'sent' | 'failed'; text: string };
 
-function Buttons({ buttons, busy, onOpen }: { buttons: LinkButton[]; busy?: boolean; onOpen: (url: string, index: number) => void }) {
-  if (!buttons.length) {
-    return null;
-  }
+function StepButtons({ buttons, busy, fill, onOpen }: ButtonsProps) {
   return (
-    <span className="mn-step-btns">
-      {buttons.map((button, index) => (
-        <button key={`${button.url}-${local(button.label)}`} type="button" className="mn-btn2 press" onClick={() => onOpen(button.url, index)} disabled={busy}>
-          {local(button.label)}
-        </button>
-      ))}
-    </span>
+    <>
+      {buttons.map((button, index) => {
+        const link = fill(button.url);
+        return (
+          <button key={`${button.url}-${local(button.label)}`} type="button" className="mn-btn2 press" onClick={() => link && onOpen(link, index)} disabled={busy || !link}>
+            {local(button.label)}
+          </button>
+        );
+      })}
+    </>
   );
+}
+
+function Buttons(props: ButtonsProps) {
+  return props.buttons.length ? (
+    <span className="mn-step-btns">
+      <StepButtons {...props} />
+    </span>
+  ) : null;
 }
 
 function addSpot(platform: string | null, app: ClientApp | null, url: string | null, brand: string): Spot | null {
@@ -55,6 +67,7 @@ export function MiniSteps({ subscription, url, happ, brand, copied, onCopy, qr, 
   const ahead = addSpot(picked.platform, picked.app, url, brand);
   useEffect(() => (ahead ? keepReady(subscription, ahead) : undefined), [subscription, ahead?.platform, ahead?.app, ahead?.step]);
 
+  const fill: Fill = (link) => stepLink(link, url, brand, happ);
   const openApp = async (link: string, spot: Spot) => {
     if (!needsJump(link)) {
       openExternal(link);
@@ -150,7 +163,7 @@ export function MiniSteps({ subscription, url, happ, brand, copied, onCopy, qr, 
       buttons.length ? (
         <div key={key} className="mn-card mn-step col">
           <span className={step.kind === 'connect' ? 'mn-step-row top' : 'mn-step-row'}>{head(title, local(step.text))}</span>
-          <Buttons buttons={buttons} busy={busy} onOpen={(link, button) => void openApp(link, { ...spot, button })} />
+          <Buttons buttons={buttons} busy={busy} fill={fill} onOpen={(link, button) => void openApp(link, { ...spot, button })} />
           {jumped(number - 1, t('Открываем {app} через браузер. Если не получилось, нажмите ещё раз.', { app: app.name }), null)}
         </div>
       ) : (
@@ -165,11 +178,7 @@ export function MiniSteps({ subscription, url, happ, brand, copied, onCopy, qr, 
           return (
             <div key={key} className="mn-card mn-step">
               {head(t('Установите {app}', { app: app.name }), text)}
-              {step.buttons.map((button) => (
-                <button key={button.url} type="button" className="mn-btn2 press" onClick={() => openExternal(button.url)}>
-                  {local(button.label)}
-                </button>
-              ))}
+              <StepButtons buttons={step.buttons} fill={fill} onOpen={openExternal} />
             </div>
           );
         }
@@ -188,7 +197,7 @@ export function MiniSteps({ subscription, url, happ, brand, copied, onCopy, qr, 
               </span>
             ) : null}
             {many && text ? <span className="mn-hint mn-pre">{text}</span> : null}
-            <Buttons buttons={step.buttons} onOpen={(link) => openExternal(link)} />
+            <Buttons buttons={step.buttons} fill={fill} onOpen={openExternal} />
           </div>
         );
       }
