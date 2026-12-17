@@ -288,6 +288,7 @@ export function AddonsPage() {
     );
   }
 
+  const soldOut = kind === 'devices' && devices?.can_add === 0;
   const expire = devices?.expire_at ?? trafficOffer?.expire_at ?? null;
   const subTitle = list.length > 1 ? subName(live, list, site) : (live.tariff?.name ?? t('Подписка'));
 
@@ -377,66 +378,70 @@ export function AddonsPage() {
             </Card>
           ) : null}
 
-          <Card className="cb-methods" label={t('Способ оплаты')}>
-            <h2 className="cb-h2">{t('Способ оплаты')}</h2>
-            {methods.length === 0 && quote ? <p className="cb-muted">{t('Здесь пока нет способов оплаты. Докупить можно в боте.')}</p> : null}
-            <div role="radiogroup" aria-label={t('Способ оплаты')} className="cb-method-grid">
-              {methods.map((m) => {
-                const off = !!m.unavailable;
-                const hint =
-                  m.unavailable?.type === 'insufficient_balance'
-                    ? t('Не хватает: на балансе {amount}', { amount: money(m.unavailable.balance) })
-                    : m.unavailable?.type === 'no_stars_price'
-                      ? t('Нет цены в звёздах')
-                      : m.kind === 'balance'
-                        ? t('На балансе {amount}', { amount: money(me.balance) })
-                        : m.hint;
-                return (
-                  <button
-                    key={methodKey(m)}
-                    type="button"
-                    role="radio"
-                    aria-checked={chosen === m}
-                    aria-disabled={off ? true : undefined}
-                    className={off ? 'cb-method off' : 'cb-method'}
-                    onClick={() => !off && setMethod(methodKey(m))}
-                  >
-                    <span className="cb-radio" aria-hidden="true" />
-                    <span className="cb-method-text">
-                      <strong>{m.title}</strong>
-                      {hint ? <span>{hint}</span> : null}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </Card>
+          {soldOut ? null : (
+            <Card className="cb-methods" label={t('Способ оплаты')}>
+              <h2 className="cb-h2">{t('Способ оплаты')}</h2>
+              {methods.length === 0 && quote ? <p className="cb-muted">{t('Здесь пока нет способов оплаты. Докупить можно в боте.')}</p> : null}
+              <div role="radiogroup" aria-label={t('Способ оплаты')} className="cb-method-grid">
+                {methods.map((m) => {
+                  const off = !!m.unavailable;
+                  const hint =
+                    m.unavailable?.type === 'insufficient_balance'
+                      ? t('Не хватает: на балансе {amount}', { amount: money(m.unavailable.balance) })
+                      : m.unavailable?.type === 'no_stars_price'
+                        ? t('Нет цены в звёздах')
+                        : m.kind === 'balance'
+                          ? t('На балансе {amount}', { amount: money(me.balance) })
+                          : m.hint;
+                  return (
+                    <button
+                      key={methodKey(m)}
+                      type="button"
+                      role="radio"
+                      aria-checked={chosen === m}
+                      aria-disabled={off ? true : undefined}
+                      className={off ? 'cb-method off' : 'cb-method'}
+                      onClick={() => !off && setMethod(methodKey(m))}
+                    >
+                      <span className="cb-radio" aria-hidden="true" />
+                      <span className="cb-method-text">
+                        <strong>{m.title}</strong>
+                        {hint ? <span>{hint}</span> : null}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </Card>
+          )}
         </div>
 
-        <div className="cb-col right">
-          <Card className="cb-total" label={t('Итого')}>
-            <h2 className="cb-h2">{t('Итого')}</h2>
-            {q?.lines.map((line) => (
-              <div key={line.label} className="cb-line">
-                <span>{line.label}</span>
-                <span className="num">{starsMode && line.stars !== null ? stars(line.stars) : money(line.amount)}</span>
+        {soldOut ? null : (
+          <div className="cb-col right">
+            <Card className="cb-total" label={t('Итого')}>
+              <h2 className="cb-h2">{t('Итого')}</h2>
+              {q?.lines.map((line) => (
+                <div key={line.label} className="cb-line">
+                  <span>{line.label}</span>
+                  <span className="num">{starsMode && line.stars !== null ? stars(line.stars) : money(line.amount)}</span>
+                </div>
+              ))}
+              <div className="cb-due">
+                <strong>{t('К оплате')}</strong>
+                <span className="cb-due-sum">{totalText}</span>
               </div>
-            ))}
-            <div className="cb-due">
-              <strong>{t('К оплате')}</strong>
-              <span className="cb-due-sum">{totalText}</span>
-            </div>
-            {error ? (
-              <p className="cb-error" role="alert">
-                {error}
-              </p>
-            ) : null}
-            {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} /> : null}
-            <button type="button" className="cb-main big" onClick={() => void pay()} disabled={busy || !chosen || !q || !choice}>
-              {busy ? t('Открываем оплату…') : t('Оплатить {amount}', { amount: totalText })}
-            </button>
-          </Card>
-        </div>
+              {error ? (
+                <p className="cb-error" role="alert">
+                  {error}
+                </p>
+              ) : null}
+              {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} /> : null}
+              <button type="button" className="cb-main big" onClick={() => void pay()} disabled={busy || !chosen || !q || !choice}>
+                {busy ? t('Открываем оплату…') : t('Оплатить {amount}', { amount: totalText })}
+              </button>
+            </Card>
+          </div>
+        )}
       </div>
     </div>
   );

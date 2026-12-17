@@ -218,6 +218,8 @@ export function MiniAddons() {
     );
   }
 
+  const soldOut = kind === 'devices' && devices?.can_add === 0 && bills.length === 0;
+
   return (
     <main className="mn-page plans">
       <BackHead title={t('Докупить')} />
@@ -297,43 +299,47 @@ export function MiniAddons() {
         </>
       ) : null}
 
-      <div className="mn-pay">
-        <div className="mn-pay-head">
-          <h2>{t('Оплата')}</h2>
-        </div>
-        {q && methods.length === 0 ? <p className="mn-muted small">{t('В мини-приложении оплатить сейчас нельзя. Докупить можно в боте или в кабинете на сайте.')}</p> : null}
-        <div role="radiogroup" aria-label={t('Способ оплаты')} className="mn-chips">
-          {methods.map((m) => (
-            <button key={methodKey(m)} type="button" role="radio" aria-checked={chosen === m} className="mn-chip press" disabled={!!m.unavailable} onClick={() => setMethod(methodKey(m))}>
-              {m.title}
-            </button>
-          ))}
-        </div>
-        {balanceShort?.unavailable?.type === 'insufficient_balance' ? <p className="mn-muted small">{t('Не хватает: на балансе {amount}', { amount: money(me.balance) })}</p> : null}
-        {problem ? <p className="mn-error">{problem}</p> : null}
-        {status ? (
-          <p role="status" className="mn-note">
-            {status}
-            {otherWallet && !paid ? (
-              <>
-                {' '}
-                <button type="button" className="mn-link press" onClick={() => openExternal(otherWallet)}>
-                  {t('Оплатить другим кошельком')}
+      {soldOut ? null : (
+        <>
+          <div className="mn-pay">
+            <div className="mn-pay-head">
+              <h2>{t('Оплата')}</h2>
+            </div>
+            {q && methods.length === 0 ? <p className="mn-muted small">{t('В мини-приложении оплатить сейчас нельзя. Докупить можно в боте или в кабинете на сайте.')}</p> : null}
+            <div role="radiogroup" aria-label={t('Способ оплаты')} className="mn-chips">
+              {methods.map((m) => (
+                <button key={methodKey(m)} type="button" role="radio" aria-checked={chosen === m} className="mn-chip press" disabled={!!m.unavailable} onClick={() => setMethod(methodKey(m))}>
+                  {m.title}
                 </button>
-              </>
+              ))}
+            </div>
+            {balanceShort?.unavailable?.type === 'insufficient_balance' ? <p className="mn-muted small">{t('Не хватает: на балансе {amount}', { amount: money(me.balance) })}</p> : null}
+            {problem ? <p className="mn-error">{problem}</p> : null}
+            {status ? (
+              <p role="status" className="mn-note">
+                {status}
+                {otherWallet && !paid ? (
+                  <>
+                    {' '}
+                    <button type="button" className="mn-link press" onClick={() => openExternal(otherWallet)}>
+                      {t('Оплатить другим кошельком')}
+                    </button>
+                  </>
+                ) : null}
+              </p>
             ) : null}
-          </p>
-        ) : null}
-      </div>
-      {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} mini /> : null}
-      {stage === 'late' ? (
-        <button type="button" className="mn-main mn-paybtn press" onClick={() => toHome(null)}>
-          {t('На главную')}
-        </button>
-      ) : (
-        <button type="button" className="mn-main mn-paybtn press" onClick={() => void pay()} disabled={busy || paid || !chosen || !q || !choice}>
-          {paid ? t('Оплачено') : busy ? t('Открываем оплату…') : inTelegramWallet ? t('Оплатить {amount} в Telegram', { amount: totalText }) : t('Оплатить {amount}', { amount: totalText })}
-        </button>
+          </div>
+          {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} mini /> : null}
+          {stage === 'late' ? (
+            <button type="button" className="mn-main mn-paybtn press" onClick={() => toHome(null)}>
+              {t('На главную')}
+            </button>
+          ) : (
+            <button type="button" className="mn-main mn-paybtn press" onClick={() => void pay()} disabled={busy || paid || !chosen || !q || !choice}>
+              {paid ? t('Оплачено') : busy ? t('Открываем оплату…') : inTelegramWallet ? t('Оплатить {amount} в Telegram', { amount: totalText }) : t('Оплатить {amount}', { amount: totalText })}
+            </button>
+          )}
+        </>
       )}
     </main>
   );
