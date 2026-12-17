@@ -17,6 +17,7 @@ pub mod email_bonus;
 pub mod error;
 pub mod errors_en;
 pub mod events;
+pub mod faq;
 pub mod format;
 pub mod ids;
 pub mod image;

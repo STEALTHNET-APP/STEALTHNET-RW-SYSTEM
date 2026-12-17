@@ -10,6 +10,7 @@ import { supportLink, supportTickets } from '../lib/support';
 import { aiAnswering, aiName, aiTyping, authorName, handoffAfter, MAX_BODY, ticketTitle, visibleMessages, type ChatThread, type TicketBrief } from '../lib/supportChat';
 import { AttachButton, DraftList, MessageFiles, useAttachments, type Attachment, type Attachments } from '../lib/ticketFiles';
 import { previewText, ticketGroups, ticketId, ticketMark, ticketWhen, unreadCount, waitingTicket, type TicketMark } from '../lib/tickets';
+import { SECTION_ICONS, sectionPath } from './config';
 import { BackHead, useMini } from './MiniApp';
 import { downloadExternal, openExternal } from './telegram';
 
@@ -197,6 +198,18 @@ function LinkRow({ link }: { link: string }) {
   );
 }
 
+function FaqRow() {
+  return (
+    <div className="mn-list">
+      <Link to={sectionPath('faq')} className="mn-row press">
+        <Icon name={SECTION_ICONS.faq} size={21} />
+        <span className="mn-row-name">{t('Частые вопросы')}</span>
+        <Icon name="chevron-right" size={16} />
+      </Link>
+    </div>
+  );
+}
+
 function LinkCard({ link, text }: { link: string; text: string }) {
   return (
     <div className="mn-card mn-pad">
@@ -239,6 +252,7 @@ export function MiniSupport() {
   return (
     <main className={tickets && some ? 'mn-page support list' : 'mn-page support'}>
       <BackHead title={t('Поддержка')} />
+      {site.faq ? <FaqRow /> : null}
       {!list && !error ? <p className="mn-muted">{t('Загружаем…')}</p> : null}
       {!list && error ? (
         <div className="mn-card mn-pad">

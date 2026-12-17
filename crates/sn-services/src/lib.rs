@@ -41,6 +41,7 @@ pub mod email_change;
 pub mod error;
 pub mod events;
 pub mod ext_modules;
+pub mod faq;
 pub mod fulfillment;
 pub mod grace;
 pub mod grants;

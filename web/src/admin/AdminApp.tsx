@@ -54,6 +54,7 @@ const SettingsBotImages = lazy(() => import('./pages/SettingsBotImages').then((m
 const SettingsBotTexts = lazy(() => import('./pages/SettingsBotTexts').then((m) => ({ default: m.SettingsBotTexts })));
 const SettingsBotLayout = lazy(() => import('./botlayout/BotLayout').then((m) => ({ default: m.SettingsBotLayout })));
 const SettingsDocuments = lazy(() => import('./pages/SettingsDocuments').then((m) => ({ default: m.SettingsDocuments })));
+const SettingsFaq = lazy(() => import('./pages/SettingsFaq').then((m) => ({ default: m.SettingsFaq })));
 const SettingsDocument = lazy(() => import('./pages/SettingsDocument').then((m) => ({ default: m.SettingsDocument })));
 const SettingsLanding = lazy(() => import('./pages/SettingsLanding').then((m) => ({ default: m.SettingsLanding })));
 const SettingsCabinet = lazy(() => import('./cabinet/SettingsCabinet').then((m) => ({ default: m.SettingsCabinet })));
@@ -325,6 +326,7 @@ export function AdminApp() {
             <Route path="bot/images" element={<SettingsBotImages />} />
             <Route path="documents" element={<SettingsDocuments />} />
             <Route path="documents/:id" element={<SettingsDocument />} />
+            <Route path="faq" element={<SettingsFaq />} />
             <Route path="landing" element={<SettingsLanding />} />
             <Route path="cabinet" element={<SettingsCabinet />} />
             <Route path="miniapp" element={<SettingsMiniApp />} />

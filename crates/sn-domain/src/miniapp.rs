@@ -100,10 +100,11 @@ pub enum Section {
     Trial,
     Renew,
     Devices,
+    Faq,
 }
 
 impl Section {
-    pub const ALL: [Section; 16] = [
+    pub const ALL: [Section; 17] = [
         Section::Home,
         Section::Plans,
         Section::Connect,
@@ -120,6 +121,7 @@ impl Section {
         Section::Trial,
         Section::Renew,
         Section::Devices,
+        Section::Faq,
     ];
 
     pub const ROWS: [Section; 8] = [
@@ -161,7 +163,7 @@ impl Section {
         Section::Topup,
     ];
 
-    pub const TARGETS: [Section; 12] = [
+    pub const TARGETS: [Section; 13] = [
         Section::Plans,
         Section::Connect,
         Section::Trial,
@@ -173,6 +175,7 @@ impl Section {
         Section::Roulette,
         Section::Payments,
         Section::Support,
+        Section::Faq,
         Section::Profile,
     ];
 
@@ -196,6 +199,7 @@ impl Section {
             Section::Trial => "trial",
             Section::Renew => "renew",
             Section::Devices => "devices",
+            Section::Faq => "faq",
         }
     }
 
@@ -221,6 +225,7 @@ impl Section {
             Section::Trial => "Пробный период",
             Section::Renew => "Продлить",
             Section::Devices => "Устройства",
+            Section::Faq => "Частые вопросы",
         }
     }
 }

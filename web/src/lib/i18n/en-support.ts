@@ -9,4 +9,9 @@ export const SUPPORT: Record<string, string> = {
   'Обращение закрыто. Если вопрос остался, напишите в чат поддержки.': 'This request is closed. Still have a question? Write to the support chat.',
   'Писать в него больше будет нельзя.': 'You won\'t be able to reply to it anymore.',
   'Закрыто {date}': 'Closed on {date}',
+  'Частые вопросы': 'FAQ',
+  'Возможно, ответ уже есть': 'Your answer may already be here',
+  'Здесь собраны ответы на частые вопросы.': 'Answers to common questions, all in one place.',
+  'Вопросы не загрузились': 'Couldn\'t load the questions',
+  'Вопросов пока нет': 'No questions yet',
 };

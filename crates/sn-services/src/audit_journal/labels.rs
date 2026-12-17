@@ -932,6 +932,7 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Settings,
     ),
     a("settings.documents", "Изменены документы", Area::Settings),
+    a("settings.faq", "Изменены частые вопросы", Area::Settings),
     a("settings.landing", "Изменён лендинг", Area::Settings),
     a(
         "settings.landing_image",
@@ -2419,6 +2420,9 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
         "site_link",
         "Ссылка «На сайт» в кабинете",
     ),
+    ("settings.faq", "enabled", "Раздел включён"),
+    ("settings.faq", "questions", "Вопросов"),
+    ("settings.faq", "questions_hidden", "Скрытых вопросов"),
     ("settings.miniapp", "screens", "Экраны"),
     ("settings.miniapp", "blocks", "Изменены блоки"),
     ("settings.miniapp", "order", "Изменён порядок блоков"),

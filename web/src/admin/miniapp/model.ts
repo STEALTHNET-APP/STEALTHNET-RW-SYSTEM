@@ -156,6 +156,7 @@ export const SECTION_TITLES: Record<SectionKey, string> = {
   trial: 'Пробный период',
   renew: 'Продлить',
   devices: 'Устройства',
+  faq: 'Частые вопросы',
 };
 
 export const TAB_NOTES: Partial<Record<SectionKey, string>> = {

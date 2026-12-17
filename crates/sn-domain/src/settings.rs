@@ -695,6 +695,8 @@ pub struct CoreSettings {
     #[serde(default)]
     pub miniapp: MiniAppConfig,
     #[serde(default)]
+    pub faq: crate::faq::Faq,
+    #[serde(default)]
     pub cabinet_css: CabinetCss,
     #[serde(default)]
     pub multi_subscriptions: bool,
@@ -1169,6 +1171,7 @@ impl Default for CoreSettings {
             favicon: None,
             landing: LandingConfig::standard(),
             miniapp: MiniAppConfig::standard(),
+            faq: crate::faq::Faq::default(),
             cabinet_css: CabinetCss::default(),
             multi_subscriptions: false,
             client_access: ClientAccess::default(),
@@ -1279,6 +1282,7 @@ pub mod keys {
     pub const LANDING: &str = "core.landing";
     pub const OWN_SITE: &str = "core.own_site";
     pub const MINIAPP: &str = "core.miniapp";
+    pub const FAQ: &str = "core.faq";
     pub const CABINET_CSS: &str = "core.cabinet_css";
     pub const LANGUAGES: &str = "core.languages";
     pub const BOT_CONTENT: &str = "bot.content";

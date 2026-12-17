@@ -4,7 +4,7 @@ import { api } from '../lib/api';
 import { count, plural } from '../lib/format';
 import { t } from '../lib/i18n';
 import { Icon, type IconName } from '../lib/icons';
-import { supportWay } from '../lib/support';
+import { supportScreen, supportWay } from '../lib/support';
 import type { Site } from '../lib/types';
 import type { Referral } from '../cabinet/model';
 import { loadTrial, NO_TRIAL, type TrialOffer } from '../cabinet/trial';
@@ -31,6 +31,10 @@ export function actionLabel(key: SectionKey): string {
 
 export function supportTarget(site: Site): Target | null {
   return supportWay(site, sectionPath('support'));
+}
+
+export function supportEntry(site: Site): Target | null {
+  return supportScreen(site) ? { to: sectionPath('support') } : supportTarget(site);
 }
 
 export function unreadText(unread: number): string {
@@ -124,7 +128,9 @@ export function useTargets(extras: Extras): (key: SectionKey) => Target | null {
       case 'trial':
         return extras.trial ? { to: sectionPath(key) } : null;
       case 'support':
-        return supportTarget(site);
+        return supportEntry(site);
+      case 'faq':
+        return site.faq ? { to: sectionPath(key) } : null;
       case 'renew':
       case 'devices':
         return view ? { to: sectionPath(key) } : null;

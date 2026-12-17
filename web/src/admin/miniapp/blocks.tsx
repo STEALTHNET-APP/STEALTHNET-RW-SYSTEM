@@ -72,6 +72,12 @@ function Row({ name, note, bad, icon, open, muted, onOpen, grip, end, drag, mark
   );
 }
 
+function sectionLabel(item: Item, to: string | null): Item['label'] {
+  const own = item.label?.ru?.trim();
+  const standard = !own || (isSection(item.to) && own === SECTION_TITLES[item.to]);
+  return standard && isSection(to) ? { ...item.label, ru: SECTION_TITLES[to] } : item.label;
+}
+
 function ItemsList({ items, onChange, kit, standard, labelMax, removable, what }: { items: Item[]; onChange: (next: Item[]) => void; kit: Kit; standard: (key: SectionKey) => string; labelMax: number; removable: boolean; what: string }) {
   const last = items[items.length - 1];
   const added = !!last && !last.std && !last.label?.ru;
@@ -132,7 +138,7 @@ function ItemsList({ items, onChange, kit, standard, labelMax, removable, what }
             />
             {item.std ? null : (
               <>
-                <TargetField label="Куда ведёт" to={item.to} sections={kit.sections} max={kit.limits.url} onChange={(to) => set({ ...item, to: to ?? undefined })} />
+                <TargetField label="Куда ведёт" to={item.to} sections={kit.sections} max={kit.limits.url} onChange={(to) => set({ ...item, to: to ?? undefined, label: sectionLabel(item, to) })} />
                 <GlyphField value={item.icon} shown={itemIcon(item)} onChange={(icon) => set({ ...item, icon })} />
                 <AudienceField value={item.for} onChange={(next) => set({ ...item, for: next })} />
               </>

@@ -19,6 +19,7 @@ mod decisions_tests;
 mod delivery;
 mod documents;
 mod ext_modules;
+mod faq;
 mod import;
 mod infra;
 mod landing;
@@ -80,6 +81,7 @@ pub fn routes() -> Router<AppState> {
         .merge(bot_content::routes())
         .merge(bot_screens::routes())
         .merge(documents::routes())
+        .merge(faq::routes())
         .merge(import::routes())
         .merge(remna_sync::routes())
         .merge(remna_link::routes())

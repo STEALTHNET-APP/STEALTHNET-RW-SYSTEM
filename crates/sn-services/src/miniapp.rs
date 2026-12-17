@@ -159,6 +159,8 @@ impl<'a> MiniAppOps<'a> {
             Section::Addons => self.module_off(ModuleId::Options),
             Section::Trial => (!self.services.settings().trial.is_offered())
                 .then(|| "Пробный период выключен в «Тарифы»".to_string()),
+            Section::Faq => (!self.services.settings().faq.visible())
+                .then(|| "Раздел выключен в «Частые вопросы»".to_string()),
             _ => None,
         }
     }
@@ -737,6 +739,7 @@ mod tests {
         assert_eq!(off(Section::Promo), module(ModuleId::Promo));
         assert_eq!(off(Section::Addons), module(ModuleId::Options));
         assert!(off(Section::Roulette).is_some());
+        assert!(off(Section::Faq).unwrap().contains("Частые вопросы"));
         ops.update(
             &json!({ "tabs": [
                 { "std": "home" }, { "std": "plans" }, { "std": "roulette" }, { "std": "profile" }

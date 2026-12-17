@@ -22,7 +22,8 @@ export type SectionKey =
   | 'topup'
   | 'trial'
   | 'renew'
-  | 'devices';
+  | 'devices'
+  | 'faq';
 
 export type Glyph = 'send' | 'globe' | 'chat' | 'mail' | 'book' | 'file' | 'gift' | 'percent' | 'trophy' | 'zap' | 'flag' | 'phone';
 
@@ -74,7 +75,7 @@ export const PROFILE_KINDS: ProfileKind[] = ['person', 'balance', 'friends', 'he
 export const ROW_KEYS: SectionKey[] = ['friends', 'roulette', 'addons', 'gifts', 'promo', 'payments', 'guide', 'support'];
 export const ACTION_KEYS: SectionKey[] = ['renew', 'devices', 'addons', 'topup', 'friends', 'gifts', 'promo', 'roulette', 'payments', 'guide', 'support'];
 export const TAB_KEYS: SectionKey[] = ['home', 'plans', 'connect', 'profile', 'friends', 'support', 'roulette', 'gifts', 'promo', 'payments', 'topup'];
-export const TARGET_KEYS: SectionKey[] = ['plans', 'connect', 'trial', 'topup', 'addons', 'friends', 'gifts', 'promo', 'roulette', 'payments', 'support', 'profile'];
+export const TARGET_KEYS: SectionKey[] = ['plans', 'connect', 'trial', 'topup', 'addons', 'friends', 'gifts', 'promo', 'roulette', 'payments', 'support', 'faq', 'profile'];
 export const ALWAYS_TABS: SectionKey[] = ['home', 'plans', 'profile'];
 export const STANDARD_ACTIONS: SectionKey[] = ['renew', 'devices'];
 export const STANDARD_TABS: SectionKey[] = ['home', 'plans', 'connect', 'profile'];
@@ -100,6 +101,7 @@ export const SECTION_ICONS: Record<SectionKey, IconName> = {
   trial: 'gift',
   renew: 'refresh',
   devices: 'phone',
+  faq: 'book',
 };
 
 const PATHS: Record<SectionKey, string> = {
@@ -119,6 +121,7 @@ const PATHS: Record<SectionKey, string> = {
   trial: '/app/trial',
   renew: '/app/plans',
   devices: '/app/connect',
+  faq: '/app/support/faq',
 };
 
 const HOME_PATHS = ['/app', '/app/', '/app/topup', '/app/payments', '/app/roulette', '/app/promo'];

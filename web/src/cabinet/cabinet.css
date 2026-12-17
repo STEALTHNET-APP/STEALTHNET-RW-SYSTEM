@@ -2065,6 +2065,66 @@ a.cb-card[id] {
   text-decoration: underline;
 }
 
+.cb-faq {
+  gap: 0;
+  padding: 4px 26px;
+}
+
+.cb-faq-item + .cb-faq-item {
+  border-top: 1px solid var(--line);
+}
+
+.cb-faq-item summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  list-style: none;
+}
+
+.cb-faq-item summary::-webkit-details-marker {
+  display: none;
+}
+
+.cb-faq-item summary > span {
+  min-width: 0;
+}
+
+.cb-faq-item summary svg {
+  flex: 0 0 auto;
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+
+.cb-faq-item[open] summary svg {
+  transform: rotate(180deg);
+}
+
+.cb-faq-answer {
+  max-width: 68ch;
+  padding: 0 34px 20px 0;
+  color: var(--ink-2);
+}
+
+.cb-phone .cb-faq {
+  gap: 0;
+  padding: 0 16px;
+}
+
+.cb-phone .cb-faq-item summary {
+  min-height: 54px;
+  padding: 12px 0;
+  box-sizing: border-box;
+}
+
+.cb-phone .cb-faq-answer {
+  padding: 0 0 16px;
+}
+
 .cb-thread {
   gap: 16px;
 }

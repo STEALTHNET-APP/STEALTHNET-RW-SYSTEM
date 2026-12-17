@@ -10,7 +10,7 @@ import { useMedia, usePhone } from '../lib/media';
 import { styleFile, useOwnStyles } from '../lib/ownStyles';
 import { maintenanceOf, useMaintenanceWatch } from '../lib/maintenance';
 import { DEFAULT_SITE, showTitle, useSite } from '../lib/site';
-import { supportLink, supportTickets } from '../lib/support';
+import { supportLink, supportScreen, supportTickets } from '../lib/support';
 import { useSupportUnread } from '../lib/supportUnread';
 import { designOf, readStored, useSurface, useSystemTheme, writeStored, type Theme } from '../lib/theme';
 import type { Site } from '../lib/types';
@@ -303,7 +303,7 @@ function useTabs() {
   const referral = useProbe('/api/client/m/referral/me', knowReferral, rememberReferral);
   const gifts = useProbe('/api/client/m/gifts/offers', knowGifts, rememberGifts);
   const roulette = useProbe('/api/client/m/roulette/state', knowRoulette, rememberRoulette, rouletteReady);
-  const help = supportTickets(site) || supportLink(site) !== null;
+  const help = supportScreen(site) || supportLink(site) !== null;
   const shown: Record<string, boolean> = { friends: referral === true, gifts: gifts === true, roulette: roulette === true, help };
   return TABS.filter((t) => shown[t.key] ?? true);
 }
@@ -629,7 +629,7 @@ function Footer() {
   const link = supportLink(site);
   return (
     <footer className="cb-foot" data-part="footer">
-      {supportTickets(site) ? (
+      {supportScreen(site) ? (
         <Link to="/cabinet/help">{t('Помощь')}</Link>
       ) : link ? (
         <a href={link} target="_blank" rel="noreferrer">

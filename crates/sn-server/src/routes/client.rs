@@ -73,6 +73,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/subscriptions/{id}/reissue", post(reissue))
         .route("/subscriptions/{id}/app-link", post(app_link))
+        .route("/faq", get(faq))
         .route("/support/unread", get(support_unread))
         .route("/support/tickets", get(tickets).post(open_ticket))
         .route("/support/tickets/{id}", get(ticket).post(reply))
@@ -638,6 +639,14 @@ async fn photo_version(state: &AppState, id: ClientId) -> ApiResult<Option<Strin
 #[derive(Deserialize)]
 struct LocaleBody {
     locale: sn_domain::client::Locale,
+}
+
+async fn faq(
+    client: CurrentClient,
+    State(state): State<AppState>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let items = state.services.faq().shown(client.0.client_id).await?;
+    Ok(Json(serde_json::json!({ "items": items })))
 }
 
 async fn set_locale(

@@ -1,0 +1,27 @@
+.faq-bar,
+.faq-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.faq-bar {
+  justify-content: space-between;
+  min-height: 36px;
+}
+
+.faq-count {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.faq .tf-desc-text,
+.faq .tf-desc-visual {
+  height: auto;
+}
+
+.adm[data-layout='phone'] .faq .mce-save [role='status']:empty {
+  display: none;
+}

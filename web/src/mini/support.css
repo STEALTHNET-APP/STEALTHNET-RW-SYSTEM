@@ -101,3 +101,45 @@ li + li > .mn-tk {
     right: calc(50% - 380px);
   }
 }
+
+.mn-faq-item + .mn-faq-item {
+  border-top: 1px solid var(--line);
+}
+
+.mn-faq-item summary {
+  min-height: 54px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 16px;
+  box-sizing: border-box;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  list-style: none;
+}
+
+.mn-faq-item summary::-webkit-details-marker {
+  display: none;
+}
+
+.mn-faq-item summary > span {
+  min-width: 0;
+}
+
+.mn-faq-item summary svg {
+  flex: 0 0 auto;
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+
+.mn-faq-item[open] summary svg {
+  transform: rotate(180deg);
+}
+
+.mn-faq-answer {
+  padding: 0 16px 16px;
+  color: var(--ink-2);
+  line-height: 1.5;
+}

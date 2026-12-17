@@ -29,6 +29,10 @@ export function supportWay(site: Site, screen: string): { to?: string; url?: str
   return url ? { url } : null;
 }
 
+export function supportScreen(site: Site): boolean {
+  return supportTickets(site) || site.faq === true;
+}
+
 export function telegramLink(raw: string): string | null {
   const value = raw.trim();
   if (!value) {

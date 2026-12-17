@@ -915,6 +915,10 @@ impl Services {
         &self.inner.own_site
     }
 
+    pub fn faq(&self) -> crate::faq::FaqOps<'_> {
+        crate::faq::FaqOps::new(self)
+    }
+
     pub fn miniapp(&self) -> crate::miniapp::MiniAppOps<'_> {
         crate::miniapp::MiniAppOps::new(self)
     }

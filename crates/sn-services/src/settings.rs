@@ -249,6 +249,11 @@ pub async fn load_core(db: &mut impl Db) -> ServiceResult<CoreSettings> {
                     tracing::warn!(key, "настройка не разобрана, взято значение по умолчанию");
                 }
             },
+            keys::FAQ => {
+                if let Some(v) = parse::<sn_domain::faq::Faq>(&key, value) {
+                    settings.faq = v;
+                }
+            }
             keys::CABINET_CSS => {
                 if let Some(v) = parse::<CabinetCss>(&key, value) {
                     settings.cabinet_css = v;

@@ -5,7 +5,7 @@ import { money } from '../lib/format';
 import { t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
 import { giftLabel } from '../lib/referral';
-import { supportLink, supportTickets } from '../lib/support';
+import { supportLink, supportScreen, supportTickets } from '../lib/support';
 import { heldBalance, photoUrl } from '../cabinet/model';
 import { subState } from '../cabinet/subs';
 import { audienceOf, profileBlock, profileButtons, profileOn, SECTION_ICONS, sectionPath, type FriendsBlock, type HelpBlock, type LinksBlock, type ProfileBlock } from './config';
@@ -73,7 +73,7 @@ function Buttons() {
   const cash = useMoney(profileOn(profileBlock(config, 'balance')));
   const friends = profileBlock(config, 'friends');
   const link = supportLink(site);
-  const tickets = supportTickets(site);
+  const screen = supportScreen(site);
   return (
     <nav className="mn-quick" aria-label={t('Быстрые действия')} data-part="person">
       {cash.open && cash.visible ? (
@@ -83,7 +83,7 @@ function Buttons() {
         </Link>
       ) : null}
       {profileOn(friends) && friends.place !== 'card' ? <FriendsButton /> : null}
-      {tickets ? (
+      {screen ? (
         <Link to={sectionPath('support')} className="mn-quick-btn press">
           <Icon name={SECTION_ICONS.support} size={22} />
           <span className="mn-quick-name">{t('Поддержка')}</span>
@@ -203,16 +203,17 @@ function Help({ block, buttons }: { block: HelpBlock; buttons: boolean }) {
   const gifts = useGifts(block.gifts === true);
   const link = supportLink(site);
   const tickets = supportTickets(site);
-  const chat = !!link && (!buttons || tickets);
+  const screen = supportScreen(site);
+  const chat = !!link && (!buttons || screen);
   if (buttons && !chat && !gifts) {
     return null;
   }
   return (
     <div className="mn-list" data-part="help">
-      {tickets && !buttons ? (
+      {screen && !buttons ? (
         <Link to={sectionPath('support')} className="mn-row press">
           <Icon name="chat" size={21} />
-          <span className="mn-row-name">{link ? t('Написать в поддержку') : t('Поддержка')}</span>
+          <span className="mn-row-name">{tickets && link ? t('Написать в поддержку') : t('Поддержка')}</span>
           {unread > 0 ? <span className="mn-row-val num fresh">{unreadText(unread)}</span> : null}
           <Icon name="chevron-right" size={16} />
         </Link>
@@ -220,7 +221,7 @@ function Help({ block, buttons }: { block: HelpBlock; buttons: boolean }) {
       {link && chat ? (
         <button type="button" className="mn-row press" onClick={() => openExternal(link)}>
           <Icon name="chat" size={21} />
-          <span className="mn-row-name">{tickets ? t('Чат поддержки') : t('Поддержка')}</span>
+          <span className="mn-row-name">{screen ? t('Чат поддержки') : t('Поддержка')}</span>
           <Icon name="chevron-right" size={16} />
         </button>
       ) : null}

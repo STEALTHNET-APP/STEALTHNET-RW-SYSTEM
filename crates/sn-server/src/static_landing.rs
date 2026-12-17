@@ -4,12 +4,14 @@ use chrono::Datelike;
 use serde::Deserialize;
 use sn_domain::client::Locale;
 use sn_domain::documents::plain_text;
+use sn_domain::faq::Question;
 use sn_domain::image::ImageKind;
 use sn_domain::landing::{
     Art, Block, BlockKind, Cta, Footer, Hero, Item, LandingImage, Link, ListBlock, Plans, Servers,
     TARGET_BOT, TARGET_CABINET, TARGET_SUPPORT, Term, Text, featured_term, image_path, plans_block,
 };
 use sn_domain::landing_markup;
+use sn_domain::module::ModuleId;
 use sn_domain::money::{Currency, Money};
 use sn_domain::tariff::PeriodOffer;
 use sn_domain::traffic::{TrafficPolicy, TrafficReset};
@@ -81,6 +83,36 @@ struct Inputs {
 
 impl StaticLanding {
     pub async fn html(&self, state: &AppState, lang: Locale) -> String {
+        self.with_view(state, lang, render).await
+    }
+
+    pub async fn questions(&self, state: &AppState) -> Vec<Question> {
+        let published = state.services.modules().is_enabled(ModuleId::Landing);
+        let russian = self
+            .with_view(state, Locale::Ru, |view| questions(view, published))
+            .await;
+        if russian.is_empty() || !state.services.settings().languages.several() {
+            return russian
+                .iter()
+                .map(|(title, text)| Question::from_plain((title, text), ("", "")))
+                .collect();
+        }
+        let english = self
+            .with_view(state, Locale::En, |view| questions(view, published))
+            .await;
+        russian
+            .iter()
+            .zip(&english)
+            .map(|(ru, en)| Question::from_plain((&ru.0, &ru.1), (&en.0, &en.1)))
+            .collect()
+    }
+
+    async fn with_view<R>(
+        &self,
+        state: &AppState,
+        lang: Locale,
+        read: impl FnOnce(&View) -> R,
+    ) -> R {
         let inputs = self.inputs(state).await;
         let settings = state.services.settings();
         let blocks = settings.landing.with_urls().arranged().blocks;
@@ -94,7 +126,7 @@ impl StaticLanding {
             0
         };
         let documents = public_list(&state.services.bot_content().documents);
-        render(&View {
+        read(&View {
             lang,
             brand: &settings.brand_name,
             currency: settings.currency,
@@ -173,6 +205,20 @@ pub fn render(view: &View) -> String {
     page.footer(&footer.unwrap_or_default(), &mut out);
     out.push_str("</div>\n");
     out
+}
+
+fn questions(view: &View, published: bool) -> Vec<(String, String)> {
+    let page = Page::new(view);
+    view.blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Faq(list) if list.items.is_some() || (published && list.on) => Some(list),
+            _ => None,
+        })
+        .flat_map(|list| page.items(BlockKind::Faq, list))
+        .filter(|item| !item.title.is_empty() && !item.text.is_empty())
+        .map(|item| (item.title, item.text))
+        .collect()
 }
 
 fn word(key: &str, lang: Locale) -> &'static str {

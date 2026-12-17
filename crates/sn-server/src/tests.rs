@@ -73,6 +73,7 @@ mod documents;
 mod email_reminder;
 mod email_signup;
 mod ext_modules;
+mod faq;
 mod featured_term;
 mod freekassa;
 mod gram;

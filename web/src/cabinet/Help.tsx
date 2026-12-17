@@ -11,6 +11,7 @@ import { aiAnswering, aiName, aiTyping, authorName, handoffAfter, MAX_BODY, tick
 import { AttachButton, DraftList, MessageFiles, useAttachments, type FileLimits } from '../lib/ticketFiles';
 import { freshFirst, ticketMark, unreadCount, waitingTicket, type TicketMark } from '../lib/tickets';
 import { Card, useCabinet } from './CabinetApp';
+import { FaqPage } from './Faq';
 
 const FILES = '/api/client/support/files';
 const TICKETS = '/api/client/support/tickets';
@@ -47,9 +48,24 @@ function LinkCard({ url, alone }: { url: string; alone: boolean }) {
   );
 }
 
+function FaqCard() {
+  return (
+    <Link className="cb-card cb-help hov" to="/cabinet/help/faq">
+      <span>
+        <strong>{t('Частые вопросы')}</strong>
+        <span className="cb-small cb-muted">{t('Возможно, ответ уже есть')}</span>
+      </span>
+      <Icon name="chevron-right" size={20} />
+    </Link>
+  );
+}
+
 export function HelpPage() {
   const { site } = useCabinet();
   const { id } = useParams();
+  if (id === 'faq' && site.faq) {
+    return <FaqPage />;
+  }
   const ticketId = id ? Number.parseInt(id, 10) : null;
   if (ticketId && Number.isFinite(ticketId)) {
     return <TicketPage key={ticketId} id={ticketId} />;
@@ -61,7 +77,7 @@ export function HelpPage() {
 
 function TicketsPage({ link, tickets, ai, limits }: { link: string | null; tickets: boolean; ai: boolean; limits: FileLimits | null }) {
   const navigate = useNavigate();
-  const { setUnread } = useCabinet();
+  const { site, setUnread } = useCabinet();
   const [list, setList] = useState<TicketBrief[] | null>(null);
   const [lost, setLost] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -123,9 +139,12 @@ function TicketsPage({ link, tickets, ai, limits }: { link: string | null; ticke
               : link
                 ? t('Напишите здесь — ответ появится на этой странице. Или откройте чат поддержки.')
                 : t('Опишите вопрос — ответ появится на этой странице.')
-            : t('Поддержка отвечает в чате — кнопка ниже откроет его.')}
+            : link || !site.faq
+              ? t('Поддержка отвечает в чате — кнопка ниже откроет его.')
+              : t('Здесь собраны ответы на частые вопросы.')}
         </p>
       </header>
+      {site.faq ? <FaqCard /> : null}
       {link ? <LinkCard url={link} alone={!tickets} /> : null}
       {tickets ? (
         <Card className="cb-newticket" label={t('Новое обращение')}>

@@ -26,6 +26,7 @@ export type Site = {
   support_tickets?: boolean;
   support_ai?: { cabinet: boolean; miniapp: boolean };
   support_files?: { max_bytes: number; max_files: number } | null;
+  faq?: boolean;
   bot_username: string | null;
   appearance: Appearance;
   connect?: { mode: 'ours' | 'remnawave'; page_config: string | null };

@@ -24,6 +24,7 @@ import { watchInsets } from './insets';
 import { fullscreenOn, holdFullscreen, holdScreen } from './screen';
 import { lockZoom } from './zoom';
 import { MiniConnect } from './MiniConnect';
+import { MiniFaq } from './MiniFaq';
 import { MiniFriends } from './MiniFriends';
 import { MiniHome } from './MiniHome';
 import { MiniPayments } from './MiniPayments';
@@ -38,7 +39,7 @@ import { MiniTrial } from './MiniTrial';
 import { MiniRoulette } from './MiniRoulette';
 import { MiniWithdraw } from './MiniWithdraw';
 import { MiniNewTicket, MiniSupport, MiniTicket } from './MiniSupport';
-import { supportTarget, tabLabel, unreadText, type Extras } from './sections';
+import { supportEntry, tabLabel, unreadText, type Extras } from './sections';
 import './mini.css';
 import './support.css';
 import './amber.css';
@@ -453,6 +454,7 @@ export function MiniApp() {
           <Route path="roulette" element={<MiniRoulette />} />
           <Route path="withdraw" element={<MiniWithdraw />} />
           <Route path="support" element={<MiniSupport />} />
+          <Route path="support/faq" element={<MiniFaq />} />
           <Route path="support/new" element={<MiniNewTicket />} />
           <Route path="support/:id" element={<MiniTicket />} />
           <Route path="*" element={<MiniHome />} />
@@ -498,7 +500,7 @@ export function MiniNav({ path }: { path?: string }) {
   const { config, lang, site, unread } = useMini();
   const current = currentTab(config.tabs, path ?? pathname);
   const tabs = config.tabs.flatMap((tab) => {
-    const target = tab.std === 'support' ? supportTarget(site) : { to: sectionPath(tab.std) };
+    const target = tab.std === 'support' ? supportEntry(site) : { to: sectionPath(tab.std) };
     return target ? [{ tab, target }] : [];
   });
   const own = tabs.length !== 4 || tabs.some(({ tab }) => tab.label);

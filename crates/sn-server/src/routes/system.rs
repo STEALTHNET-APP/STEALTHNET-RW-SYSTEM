@@ -191,6 +191,7 @@ async fn site(State(state): State<AppState>, headers: HeaderMap) -> Response {
             } else {
                 None
             },
+            "faq": settings.faq.visible(),
             "bot_username": bot_username,
             "appearance": settings.appearance,
             "connect": settings.connect,

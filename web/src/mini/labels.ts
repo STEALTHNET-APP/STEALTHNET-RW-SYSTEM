@@ -18,6 +18,7 @@ export const TAB_LABELS: Record<SectionKey, string> = {
   trial: msg('Попробовать бесплатно'),
   renew: msg('Продлить'),
   devices: msg('Устройства'),
+  faq: msg('Частые вопросы'),
 };
 
 const ROWS: Partial<Record<SectionKey, string>> = {
