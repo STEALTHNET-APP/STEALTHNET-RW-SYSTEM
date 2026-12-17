@@ -193,6 +193,67 @@
   cursor: pointer;
 }
 
+.rf-recipient {
+  overflow-wrap: anywhere;
+}
+
+.rf-pform {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.rf-pform .rf-percent .field {
+  flex: none;
+  width: 96px;
+  text-align: left;
+}
+
+.rf-people > .muted {
+  margin-right: auto;
+}
+
+.rf-chosen {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.rf-chosen .pr-cell {
+  flex: 1 1 auto;
+}
+
+.rf-chosen .rf-copy {
+  margin: 0;
+}
+
+.rf-found {
+  display: flex;
+  flex-direction: column;
+  max-height: 336px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.rf-opt {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rf-opt:first-child {
+  border-top: 0;
+}
+
 .rf-acts {
   flex-direction: row;
   justify-content: flex-end;

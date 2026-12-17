@@ -157,6 +157,11 @@ export const MINI: Record<string, string> = {
   'Подарок за друга: {gift}': 'For each friend: {gift}',
   'Скопировать ссылку на сайт': 'Copy the website link',
   'Ссылка на сайт скопирована': 'Website link copied',
+  'Показать QR-код': 'Show QR code',
+  'Скрыть QR-код': 'Hide QR code',
+  'Куда ведёт код': 'Where the code leads',
+  'Сохранить или отправить картинку': 'Save or send the image',
+  'Чтобы сохранить код, сделайте снимок экрана.': 'Take a screenshot to save the code.',
   'Проценты': 'Your share',
   'Быстрые действия': 'Quick actions',
 };

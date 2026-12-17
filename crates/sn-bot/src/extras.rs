@@ -498,6 +498,9 @@ async fn referral_screen(turn: &mut Turn<'_>, client: &Client) -> Result<Screen,
                     ("status", Text(&status)),
                 ],
             ));
+            if let Some(target) = payout_target(c, withdrawal) {
+                lines.add(target);
+            }
             if withdrawal.status == WithdrawalStatus::Pending {
                 add(
                     "ref.btn.cancel_withdrawal",
@@ -580,7 +583,7 @@ pub async fn referral_action(
             };
             turn.session.withdrawal = Some(WithdrawalDraft {
                 method: Some(method.id.clone()),
-                amount: None,
+                ..WithdrawalDraft::default()
             });
             turn.session.wait_for(Awaiting::WithdrawalAmount);
             let overview = referral::overview(&ctx, client.id).await?;
@@ -785,18 +788,100 @@ pub async fn withdrawal_amount(
     };
     let amount = typed_amount(raw);
     turn.session.withdrawal = Some(WithdrawalDraft {
-        method: Some(method.id),
+        method: Some(method.id.clone()),
         amount: Some(amount),
+        ..WithdrawalDraft::default()
     });
+    if method.recipient {
+        return Ok(ask_bank(turn, None));
+    }
+    Ok(ask_details(turn, &method))
+}
+
+fn ask_details(turn: &mut Turn<'_>, method: &PayoutOption) -> Screen {
     turn.session.wait_for(Awaiting::WithdrawalDetails);
-    let content = turn.content();
-    Ok(Screen::new(ui::text(
-        &content,
+    let shown = ui::text(
+        &turn.content(),
         "ref.details",
         &[("hint", Text(&method.hint))],
+    );
+    withdrawal_question(turn, shown)
+}
+
+fn ask_bank(turn: &mut Turn<'_>, refused: Option<ReferralRejection>) -> Screen {
+    turn.session.wait_for(Awaiting::WithdrawalBank);
+    let shown = ui::text(&turn.content(), "ref.bank", &[]);
+    withdrawal_question(turn, refused_first(refused, shown))
+}
+
+fn ask_recipient(turn: &mut Turn<'_>, refused: Option<ReferralRejection>) -> Screen {
+    turn.session.wait_for(Awaiting::WithdrawalRecipient);
+    let shown = ui::text(&turn.content(), "ref.recipient", &[]);
+    withdrawal_question(turn, refused_first(refused, shown))
+}
+
+fn refused_first(refused: Option<ReferralRejection>, shown: String) -> String {
+    match refused {
+        Some(refused) => format!("{}.\n\n{shown}", refused.message()),
+        None => shown,
+    }
+}
+
+fn withdrawal_question(turn: &Turn<'_>, shown: String) -> Screen {
+    Screen::new(shown)
+        .keyboard(back_to_referral(turn, "common.btn.cancel"))
+        .section(Section::Referral)
+}
+
+fn payout_target(c: &BotContent, withdrawal: &Withdrawal) -> Option<String> {
+    Some(ui::text(
+        c,
+        "ref.payout_to",
+        &[
+            ("bank", Text(withdrawal.bank.as_deref()?)),
+            ("recipient", Text(withdrawal.recipient.as_deref()?)),
+            ("card", Text(withdrawal.card_tail()?)),
+        ],
     ))
-    .keyboard(back_to_referral(turn, "common.btn.cancel"))
-    .section(Section::Referral))
+}
+
+pub async fn withdrawal_bank(
+    turn: &mut Turn<'_>,
+    client: &Client,
+    raw: &str,
+) -> Result<Screen, BotError> {
+    let Some(draft) = turn.session.withdrawal.as_mut() else {
+        return referral_screen(turn, client).await;
+    };
+    let Some(bank) = referral::clean_bank(raw) else {
+        return Ok(ask_bank(turn, Some(ReferralRejection::NeedBank)));
+    };
+    draft.bank = Some(bank);
+    Ok(ask_recipient(turn, None))
+}
+
+pub async fn withdrawal_recipient(
+    turn: &mut Turn<'_>,
+    client: &Client,
+    raw: &str,
+) -> Result<Screen, BotError> {
+    let Some(draft) = turn.session.withdrawal.as_mut() else {
+        return referral_screen(turn, client).await;
+    };
+    let Some(recipient) = referral::clean_recipient(raw) else {
+        return Ok(ask_recipient(turn, Some(ReferralRejection::NeedRecipient)));
+    };
+    draft.recipient = Some(recipient);
+    let id = draft.method.clone().unwrap_or_default();
+    let ctx = turn.services().module_context();
+    let Some(method) = payout_option(&ctx, &id).await? else {
+        turn.session.withdrawal = None;
+        return Ok(withdrawal_retry(
+            turn,
+            ReferralRejection::MethodUnavailable.message(),
+        ));
+    };
+    Ok(ask_details(turn, &method))
 }
 
 pub async fn withdrawal_details(
@@ -807,6 +892,8 @@ pub async fn withdrawal_details(
     let Some(WithdrawalDraft {
         method: Some(method),
         amount: Some(amount),
+        bank,
+        recipient,
     }) = turn.session.withdrawal.take()
     else {
         return referral_screen(turn, client).await;
@@ -821,18 +908,26 @@ pub async fn withdrawal_details(
             amount,
             method,
             details: raw.to_string(),
+            bank,
+            recipient,
         },
     )
     .await
     {
-        Ok(withdrawal) => Ok(Screen::new(ui::text(
-            c,
-            "ref.requested",
-            &[
-                ("id", Text(&withdrawal.id.to_string())),
-                ("amount", Text(&text::money(withdrawal.amount))),
-            ],
-        ))
+        Ok(withdrawal) => Ok(Screen::new({
+            let accepted = ui::text(
+                c,
+                "ref.requested",
+                &[
+                    ("id", Text(&withdrawal.id.to_string())),
+                    ("amount", Text(&text::money(withdrawal.amount))),
+                ],
+            );
+            match payout_target(c, &withdrawal) {
+                Some(target) => format!("{accepted}\n{target}"),
+                None => accepted,
+            }
+        })
         .keyboard(back_to_referral(turn, "common.btn.back"))
         .section(Section::Referral)),
         Err(err) => Ok(withdrawal_retry(turn, referral_error(err))),

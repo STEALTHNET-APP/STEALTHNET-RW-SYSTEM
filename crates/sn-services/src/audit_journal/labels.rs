@@ -130,6 +130,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Clients,
     ),
     a(
+        "client.referral_percent",
+        "Изменён личный реферальный процент",
+        Area::Clients,
+    ),
+    a(
         "client.discount_granted",
         "Выдана личная скидка",
         Area::Clients,
@@ -2305,6 +2310,8 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
         "balance",
         "Стало на реферальном балансе",
     ),
+    ("client.referral_percent", "from", "Было, %"),
+    ("client.referral_percent", "to", "Стало, %"),
     ("client.discount_granted", "percent", "Скидка, %"),
     ("client.discount_granted", "once", "На одну оплату"),
     ("client.discount_granted", "tariffs", "Тарифы"),

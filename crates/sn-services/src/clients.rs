@@ -11,14 +11,15 @@ use sn_domain::client::{
 };
 use sn_domain::events::DomainEvent;
 use sn_domain::ids::{
-    AdminId, CategoryId, ClientId, OrderId, PaymentId, PeriodId, SubscriptionId, TariffId, TicketId,
+    AdminId, CategoryId, ClientId, EventId, OrderId, PaymentId, PeriodId, SubscriptionId, TariffId,
+    TicketId,
 };
 use sn_domain::jobs::JobPayload;
 use sn_domain::ledger::{LedgerKind, NewLedgerEntry, Wallet};
 use sn_domain::money::{Amount, Currency, Money};
 use sn_domain::order::{NewOrder, Order, OrderChannel, OrderKind, OrderStatus, PurchaseIntent};
 use sn_domain::paging::{Page, PageRequest};
-use sn_domain::payment::{PaymentStatus, ProviderId};
+use sn_domain::payment::{Payment, PaymentStatus, ProviderId};
 use sn_domain::plan::{CurrentTariff, PlanKind, classify};
 use sn_domain::pricing::{Quote, QuoteLine, QuoteLineKind};
 use sn_domain::subscription::Subscription;
@@ -89,6 +90,16 @@ pub struct TicketBrief {
     pub state: TicketFilter,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReferralCreditBrief {
+    pub level: i32,
+    pub percent: i32,
+    pub client: ClientPerson,
+    pub payment: PaymentBrief,
+    pub paid_at: Option<DateTime<Utc>>,
+    pub order: Option<OrderBrief>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HistoryRecord {
@@ -107,6 +118,8 @@ pub enum HistoryRecord {
         kind: String,
         event: DomainEvent,
         ticket: Option<TicketBrief>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        referral: Option<Box<ReferralCreditBrief>>,
     },
     Audit {
         action: String,
@@ -230,6 +243,17 @@ pub struct GrantResult {
 }
 
 pub const MAX_GRANT_DAYS: u32 = 3650;
+
+fn payment_brief(payment: Payment) -> PaymentBrief {
+    PaymentBrief {
+        id: payment.public_id,
+        number: payment.id,
+        status: payment.status,
+        amount: payment.amount,
+        provider: payment.provider,
+        method: payment.method,
+    }
+}
 
 pub(crate) fn order_brief(order: &Order, tariffs: &HashMap<TariffId, String>) -> OrderBrief {
     let tariff_id = match &order.intent {
@@ -1197,6 +1221,35 @@ impl<'a> ClientOps<'a> {
             .into_iter()
             .map(|t| (t.id, t.name))
             .collect();
+        let credits: Vec<EventId> = feed
+            .items
+            .iter()
+            .filter_map(|item| match &item.entry {
+                ClientHistoryEntry::Event(stored)
+                    if matches!(
+                        stored.event,
+                        DomainEvent::BalanceChanged {
+                            kind: LedgerKind::ReferralCredit,
+                            ..
+                        }
+                    ) =>
+                {
+                    Some(stored.id)
+                }
+                _ => None,
+            })
+            .collect();
+        let sources = conn.clients().referral_sources(id, &credits).await?;
+        let friends: Vec<ClientId> = sources.values().map(|s| s.client_id).collect();
+        let friends = conn.clients().people(&friends).await?;
+        let source_payments: Vec<PaymentId> = sources.values().map(|s| s.payment_id).collect();
+        let source_payments: HashMap<PaymentId, Payment> = conn
+            .payments()
+            .by_ids(&source_payments)
+            .await?
+            .into_iter()
+            .map(|payment| (payment.id, payment))
+            .collect();
         let order_ids: Vec<OrderId> = feed
             .items
             .iter()
@@ -1204,6 +1257,7 @@ impl<'a> ClientOps<'a> {
                 ClientHistoryEntry::Payment(payment) => Some(payment.order_id),
                 _ => None,
             })
+            .chain(source_payments.values().map(|payment| payment.order_id))
             .collect();
         let orders: HashMap<OrderId, Order> = conn
             .orders()
@@ -1303,14 +1357,7 @@ impl<'a> ClientOps<'a> {
                             .map(|order| order_brief(order, &tariffs)),
                         review: reviews.remove(&payment.id),
                         failure_reason: failures.remove(&payment.id),
-                        payment: PaymentBrief {
-                            id: payment.public_id,
-                            number: payment.id,
-                            status: payment.status,
-                            amount: payment.amount,
-                            provider: payment.provider,
-                            method: payment.method,
-                        },
+                        payment: payment_brief(payment),
                     },
                     ClientHistoryEntry::Order(order) => HistoryRecord::Order {
                         order: order_brief(&order, &tariffs),
@@ -1323,10 +1370,24 @@ impl<'a> ClientOps<'a> {
                             }
                             _ => None,
                         };
+                        let referral = sources.get(&stored.id).and_then(|source| {
+                            let payment = source_payments.get(&source.payment_id)?;
+                            Some(Box::new(ReferralCreditBrief {
+                                level: source.level,
+                                percent: source.percent,
+                                client: friends.get(&source.client_id)?.clone(),
+                                payment: payment_brief(payment.clone()),
+                                paid_at: payment.paid_at,
+                                order: orders
+                                    .get(&payment.order_id)
+                                    .map(|order| order_brief(order, &tariffs)),
+                            }))
+                        });
                         HistoryRecord::Event {
                             kind: stored.event.kind().to_string(),
                             event: admin_event(stored.event),
                             ticket,
+                            referral,
                         }
                     }
                     ClientHistoryEntry::Audit(record) => HistoryRecord::Audit {

@@ -55,7 +55,7 @@ export type HomeKind = HomeBlock['kind'];
 
 export type PersonBlock = { kind: 'person'; on?: boolean; buttons?: boolean };
 export type BalanceBlock = { kind: 'balance'; on?: boolean };
-export type FriendsBlock = { kind: 'friends'; on?: boolean; place?: 'card' | 'screen'; title?: Phrase; text?: Phrase };
+export type FriendsBlock = { kind: 'friends'; on?: boolean; place?: 'card' | 'screen'; title?: Phrase; text?: Phrase; qr?: boolean };
 export type HelpBlock = { kind: 'help'; gifts?: boolean };
 export type LinksBlock = { kind: 'links'; on?: boolean; items?: Item[] };
 export type DocumentsBlock = { kind: 'documents' };

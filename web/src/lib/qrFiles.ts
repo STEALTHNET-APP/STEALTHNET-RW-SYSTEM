@@ -195,12 +195,16 @@ export function saveQrSvg(text: string, name: string) {
   saveBlob(new Blob([qrSvg(text)], { type: 'image/svg+xml' }), name);
 }
 
-export async function saveQrPng(text: string, name: string) {
+export async function qrPng(text: string): Promise<Blob> {
   const code = qrModules(text);
   const cell = cellSize(code.size);
   const [canvas, ctx] = canvasOf(cell * code.size, cell * code.size);
   drawModules(ctx, code, 0, 0, cell);
-  saveBlob(await pngOf(canvas), name);
+  return pngOf(canvas);
+}
+
+export async function saveQrPng(text: string, name: string) {
+  saveBlob(await qrPng(text), name);
 }
 
 export async function saveSheet(sheet: Sheet, name: string) {

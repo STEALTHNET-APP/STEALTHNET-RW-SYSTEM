@@ -784,6 +784,8 @@ pub struct Friends {
     pub title: Phrase,
     #[serde(default, skip_serializing_if = "Phrase::is_unset")]
     pub text: Phrase,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub qr: bool,
 }
 
 impl Default for Friends {
@@ -793,6 +795,7 @@ impl Default for Friends {
             place: FriendsPlace::default(),
             title: Phrase::default(),
             text: Phrase::default(),
+            qr: false,
         }
     }
 }
@@ -1773,6 +1776,7 @@ impl Friends {
             text: self
                 .text
                 .optional_paragraph(&at.then("текст"), FRIENDS_TEXT_MAX)?,
+            qr: self.qr,
         })
     }
 }
@@ -2413,6 +2417,14 @@ mod tests {
             serde_json::to_value(card.friends()).unwrap(),
             json!({ "place": "card" })
         );
+        assert!(!card.friends().qr);
+        let coded = parse(json!({ "profile": [{ "kind": "friends", "qr": true }] })).unwrap();
+        assert!(coded.friends().qr);
+        assert_eq!(
+            serde_json::to_value(coded.friends()).unwrap(),
+            json!({ "qr": true })
+        );
+        assert_eq!(stored(serde_json::to_value(&coded).unwrap()), coded);
         assert_eq!(stored(serde_json::to_value(&card).unwrap()), card);
 
         assert_eq!(

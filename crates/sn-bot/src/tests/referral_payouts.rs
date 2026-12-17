@@ -293,3 +293,72 @@ async fn перевод_с_реферального_баланса_на_осно
     assert!(!last_buttons(&server).await.contains(&"ref:t".to_string()));
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn банк_и_имя_спрашиваются_перед_номером_карты() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    handle_update(&ctx, text_update(1, 761, "/start")).await;
+    let client = client_of(&services, 761).await.unwrap();
+    referral_money(&services, client.id, 2000).await;
+    referral_config(&services, serde_json::json!({ "card_recipient": true }))
+        .await
+        .unwrap();
+
+    handle_update(&ctx, callback_update(2, 761, "ref:m:card")).await;
+    handle_update(&ctx, text_update(3, 761, "5")).await;
+    assert_eq!(
+        last_text(&server).await,
+        "В каком банке карта? Напишите название."
+    );
+    handle_update(&ctx, text_update(4, 761, "7")).await;
+    let text = last_text(&server).await;
+    assert!(text.starts_with("Укажите название банка."), "{text}");
+    assert!(text.contains("В каком банке карта?"), "{text}");
+    handle_update(&ctx, text_update(5, 761, "Банк <Пример>")).await;
+    assert!(last_text(&server).await.contains("На чьё имя карта?"));
+    handle_update(&ctx, text_update(6, 761, "Иван П.")).await;
+    assert!(last_text(&server).await.contains("Номер карты, 16 цифр"));
+    let dialog: serde_json::Value = {
+        let mut conn = services.store().conn().await.unwrap();
+        conn.bot_state().dialog(761).await.unwrap().unwrap()
+    };
+    assert_eq!(dialog["withdrawal"]["recipient"], "Иван П.");
+    handle_update(&ctx, text_update(7, 761, "4111 1111 1111 1111")).await;
+    let text = last_text(&server).await;
+    assert!(text.contains("принята"), "{text}");
+    assert!(
+        text.ends_with("Куда: Банк &lt;Пример&gt;, Иван П., карта •• 1111"),
+        "{text}"
+    );
+    assert!(!text.contains("4111"), "{text}");
+
+    let overview = referral::overview(&services.module_context(), client.id)
+        .await
+        .unwrap();
+    let request = &overview.withdrawals[0];
+    assert_eq!(request.bank.as_deref(), Some("Банк <Пример>"));
+    assert_eq!(request.recipient.as_deref(), Some("Иван П."));
+    assert_eq!(request.details, "4111111111111111");
+    let dialog = {
+        let mut conn = services.store().conn().await.unwrap();
+        conn.bot_state().dialog(761).await.unwrap()
+    };
+    assert!(
+        !dialog.is_some_and(|d| d.to_string().contains("Иван")),
+        "имя не должно оставаться в диалоге"
+    );
+
+    handle_update(&ctx, callback_update(8, 761, "x:referral")).await;
+    let text = last_text(&server).await;
+    assert!(
+        text.contains("Куда: Банк &lt;Пример&gt;, Иван П., карта •• 1111"),
+        "{text}"
+    );
+
+    handle_update(&ctx, callback_update(9, 761, "ref:m:usdt_trc20")).await;
+    handle_update(&ctx, text_update(10, 761, "5")).await;
+    assert!(last_text(&server).await.contains("Адрес кошелька TRC20"));
+    db.cleanup().await;
+}

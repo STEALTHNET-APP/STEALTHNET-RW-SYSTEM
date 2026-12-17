@@ -16,6 +16,7 @@ import {
   percentText,
   queueText,
   recentText,
+  recipientText,
   statusText,
   termsText,
   totalsText,
@@ -23,10 +24,12 @@ import {
   useReferral,
   WHO_BRINGS,
   type Referrer,
+  type Summary,
   type Verdict,
   type Withdrawal,
 } from './model';
 import { GiftsCard } from './GiftsCard';
+import { PercentDialog } from './PercentDialog';
 import { ReferralPhone } from './ReferralPhone';
 import { TermsCard } from './TermsCard';
 import { giftTotals } from './giftModel';
@@ -54,7 +57,8 @@ function Who({ id, person }: { id: number; person: Withdrawal['client'] }) {
   );
 }
 
-function Details({ w, copied, onCopy }: { w: Withdrawal; copied: boolean; onCopy: () => void }) {
+function Details({ w, summary, copied, onCopy }: { w: Withdrawal; summary: Summary | null; copied: boolean; onCopy: () => void }) {
+  const recipient = recipientText(w, summary);
   return (
     <span className="pr-cell">
       <span className="pr-sub">{methodName(w)}</span>
@@ -64,6 +68,7 @@ function Details({ w, copied, onCopy }: { w: Withdrawal; copied: boolean; onCopy
           {copied ? 'Скопировано' : 'Скопировать'}
         </button>
       </span>
+      {recipient ? <span className={recipient.known ? 'rf-recipient' : 'rf-recipient muted'}>{recipient.text}</span> : null}
     </span>
   );
 }
@@ -198,6 +203,7 @@ function ReferralDesk() {
   const [askError, setAskError] = useState<string | null>(null);
   const [done, setDone] = useState<{ head: string; text: string } | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
+  const [adding, setAdding] = useState(false);
 
   if (!data.allowed) {
     return <NoAccess title="Рефералы" text="Раздел доступен администраторам с правом «Деньги»." />;
@@ -255,6 +261,7 @@ function ReferralDesk() {
   const referrers = data.referrers ?? [];
   const general = data.summary ? data.summary.levels[0] : null;
   const canPercent = can('money');
+  const canAdd = canPercent && can('clients_read') && !gift && general !== null;
   const showQueue = !gift || queue.length > 0 || (data.summary?.balance.minor ?? 0) > 0;
   const showHistory = !gift || history.length > 0 || data.filter !== 'decided';
 
@@ -324,7 +331,7 @@ function ReferralDesk() {
                       <strong className="num rf-sum">{money(w.amount)}</strong>
                     </span>
                     <span role="cell" className="pr-cell">
-                      <Details w={w} copied={copied === `q${w.id}`} onCopy={() => copy(`q${w.id}`, w.details)} />
+                      <Details w={w} summary={data.summary} copied={copied === `q${w.id}`} onCopy={() => copy(`q${w.id}`, w.details)} />
                     </span>
                     <span role="cell" className="pr-cell">
                       <span>{dateTime(w.created_at)}</span>
@@ -443,7 +450,7 @@ function ReferralDesk() {
                     <strong className="num rf-sum">{money(w.amount)}</strong>
                   </span>
                   <span role="cell" className="pr-cell">
-                    <Details w={w} copied={copied === `h${w.id}`} onCopy={() => copy(`h${w.id}`, w.details)} />
+                    <Details w={w} summary={data.summary} copied={copied === `h${w.id}`} onCopy={() => copy(`h${w.id}`, w.details)} />
                   </span>
                   <span role="cell" className="pr-cell">
                     <span className={`pr-state ${state.tone}`}>{state.text}</span>
@@ -468,7 +475,7 @@ function ReferralDesk() {
       </section>
 
       <section className="card pr-list" aria-labelledby="rf-r-h">
-        <div className="pr-top">
+        <div className="pr-top rf-people">
           <h2 id="rf-r-h" className="section-title">
             Участники программы
           </h2>
@@ -476,6 +483,11 @@ function ReferralDesk() {
           <Link to={WHO_BRINGS} className="pr-inline-link">
             Кто сколько принёс — в аналитике
           </Link>
+          {canAdd ? (
+            <button type="button" className="b34 hov" aria-haspopup="dialog" onClick={() => setAdding(true)}>
+              Добавить участника
+            </button>
+          ) : null}
         </div>
         {data.referrers === null ? <p className="muted pr-pad">Загружаем участников…</p> : null}
         {data.referrers !== null && referrers.length === 0 ? (
@@ -567,6 +579,16 @@ function ReferralDesk() {
           </div>
         ) : null}
       </section>
+      {adding && general !== null ? (
+        <PercentDialog
+          general={general}
+          onClose={() => setAdding(false)}
+          onSaved={(id, percent, referrer) => {
+            data.applyPercent(id, percent, referrer);
+            setAdding(false);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

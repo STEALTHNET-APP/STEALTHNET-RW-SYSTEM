@@ -8,6 +8,7 @@ import type { Referral } from '../cabinet/model';
 import { giftTerms, inviteShareUrl, levelRows, siteInviteLink } from '../lib/referral';
 import { pick, profileBlock, profileOn, sectionPath, withPercent } from './config';
 import { FRIENDS_TEXTS } from './labels';
+import { InviteQr } from './InviteQr';
 import { BackHead, useMini } from './MiniApp';
 import { openExternal } from './telegram';
 
@@ -66,7 +67,8 @@ function RefMoney({ referral }: { referral: Referral }) {
 }
 
 function FriendsParts({ referral, part }: { referral: Referral; part?: string }) {
-  const { site } = useMini();
+  const { site, config } = useMini();
+  const [qr, setQr] = useState(false);
   const { text } = useFriendsText();
   const { copied, failed, copy } = useCopy();
   const siteLink = siteInviteLink(referral.code);
@@ -92,6 +94,14 @@ function FriendsParts({ referral, part }: { referral: Referral; part?: string })
           <button type="button" className="mn-textbtn" onClick={() => void copy(siteLink, 'site')}>
             {copied === 'site' ? t('Ссылка на сайт скопирована') : t('Скопировать ссылку на сайт')}
           </button>
+        ) : null}
+        {profileBlock(config, 'friends').qr === true ? (
+          <>
+            <button type="button" className="mn-textbtn" aria-expanded={qr} onClick={() => setQr(!qr)}>
+              {qr ? t('Скрыть QR-код') : t('Показать QR-код')}
+            </button>
+            {qr ? <InviteQr siteLink={siteLink} botLink={referral.bot_link} code={referral.code} /> : null}
+          </>
         ) : null}
         {failed ? (
           <>

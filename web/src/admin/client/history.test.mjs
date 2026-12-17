@@ -62,3 +62,54 @@ test('личная скидка в истории говорит об услов
   assert.equal(flat(revoked.what), 'Отозвана личная скидка 15 %, на все оплаты');
   assert.equal(revoked.note, 'owner@example.com');
 });
+
+const credited = (referral) =>
+  historyLine(
+    {
+      type: 'event',
+      at: '2026-12-13T15:53:00Z',
+      kind: 'balance_changed',
+      event: { type: 'balance_changed', wallet: 'referral', kind: 'referral_credit', delta: { minor: 300, currency: 'USD' } },
+      ticket: null,
+      ...(referral ? { referral } : {}),
+    },
+    0,
+    who,
+  );
+
+const credit = {
+  level: 1,
+  percent: 30,
+  client: { client_id: 12, name: 'Вера', telegram_username: null },
+  payment: { id: 'x', number: 81, status: 'paid', amount: { minor: 1000, currency: 'USD' }, provider: 'cryptopay', method: null },
+  paid_at: '2026-12-12T10:00:00Z',
+  order: { kind: 'renewal', tariff_name: 'Стандарт', days: 30, label: null },
+};
+
+test('начисление называет друга, платёж и процент', () => {
+  const flat = (text) => text.replaceAll('\u00a0', ' ');
+  const line = credited(credit);
+  assert.equal(line.what, 'Начислено за приглашённого друга');
+  assert.deepEqual(line.from, { clientId: 12, name: 'Вера', payment: 81, date: line.from.date });
+  assert.match(line.from.date, /12/);
+  assert.match(flat(line.note), /^Оплата «Стандарт» на .*, \$10(\.00)? · 30% на реферальный баланс$/);
+  assert.match(flat(line.sum), /^\+\$3/);
+  assert.match(credited({ ...credit, level: 2 }).what, /второй уровень/);
+  assert.match(credited({ ...credit, level: 3 }).what, /третий уровень/);
+});
+
+test('старое начисление без связи выглядит как раньше', () => {
+  const line = credited(null);
+  assert.equal(line.what, 'Начислено за приглашённого друга');
+  assert.equal(line.note, 'Реферальный баланс');
+  assert.equal(line.from, undefined);
+});
+
+test('смена личного процента видна в истории', () => {
+  const set = purse('client.referral_percent', { from: null, to: 45 });
+  assert.equal(set.what, 'Личный реферальный процент 45%');
+  assert.equal(set.note, 'owner@example.com: был общий');
+  const reset = purse('client.referral_percent', { from: 45, to: null });
+  assert.equal(reset.what, 'Реферальный процент снова общий');
+  assert.equal(reset.note, 'owner@example.com: было 45%');
+});

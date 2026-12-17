@@ -460,6 +460,15 @@ async fn personal_data(kit: &Kit, gone: ClientId, trial_sub: &Subscription) {
     .await
     .unwrap();
     sqlx::query(
+        "INSERT INTO referral_withdrawals (client_id, amount_minor, currency, method, details, bank, recipient, status, decided_at) \
+         VALUES ($1, 500, $2, 'card', '4111111111111111', 'Банк Пример', 'Иван П.', 'paid', now())",
+    )
+    .bind(gone.0)
+    .bind(kit.services.settings().currency.code())
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
         "INSERT INTO remna_snapshots (subscription_id, telegram_id, email) VALUES ($1, 9100002, 'gone@example.com')",
     )
     .bind(trial_sub.id.0)
@@ -539,6 +548,16 @@ async fn удалённый_клиент_возвращается_новым_а_
     assert!(
         kit.remna.user(paid_user.id).is_none(),
         "пользователь оплаченной подписки остался в Remnawave"
+    );
+    assert_eq!(
+        scalar(
+            &kit,
+            "SELECT count(*) FROM referral_withdrawals WHERE client_id = $1 \
+             AND amount_minor = 500 AND bank IS NULL AND recipient IS NULL",
+            gone.0
+        )
+        .await,
+        1
     );
     assert_eq!(takings(&kit).await, before);
     assert_eq!(

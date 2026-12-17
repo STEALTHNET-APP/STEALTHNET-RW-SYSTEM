@@ -126,6 +126,15 @@ export type OrderBrief = {
   total: Money;
 };
 
+export type ReferralCredit = {
+  level: number;
+  percent: number;
+  client: Person & { telegram_id?: string | null; email?: string | null };
+  payment: { id: string; number: number; status: string; amount: Amount; provider: string; method: string | null };
+  paid_at: string | null;
+  order: OrderBrief | null;
+};
+
 export type HistoryItem = { at: string } & (
   | {
       type: 'payment';
@@ -147,6 +156,7 @@ export type HistoryItem = { at: string } & (
       kind: string;
       event: Record<string, unknown> & { type: string };
       ticket: { id: number; subject: string | null; status: string; state?: 'waiting' | 'answered' | 'closed' } | null;
+      referral?: ReferralCredit;
     }
   | {
       type: 'audit';

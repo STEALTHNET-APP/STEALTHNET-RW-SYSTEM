@@ -128,6 +128,7 @@ async fn экран_с_подарком_называет_условия_и_пр�
             amount: "5".into(),
             method: "sbp".into(),
             details: "+79161234567".into(),
+            ..Default::default()
         },
     )
     .await

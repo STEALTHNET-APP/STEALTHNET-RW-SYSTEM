@@ -322,12 +322,18 @@ struct PercentBody {
     percent: Option<u8>,
 }
 
+#[derive(Serialize)]
+struct PercentSaved {
+    personal_percent: Option<u8>,
+    referrer: Option<Referrer>,
+}
+
 async fn set_percent(
     State(ctx): State<ModuleContext>,
     admin: Admin,
     Path(client_id): Path<ClientId>,
     Json(body): Json<PercentBody>,
-) -> Result<Json<serde_json::Value>, WebError> {
+) -> Result<Json<PercentSaved>, WebError> {
     admin.require(Permission::Money)?;
     if body.percent.is_some_and(|p| p > 100) {
         return Err(WebError::rejected(
@@ -335,13 +341,11 @@ async fn set_percent(
             "процент от 0 до 100",
         ));
     }
-    let mut conn = ctx.store.conn().await?;
-    conn.clients().get(client_id).await?;
-    super::ensure_code(&mut conn, client_id).await?;
-    store::set_personal_percent(&mut conn, client_id, body.percent).await?;
-    Ok(Json(
-        serde_json::json!({ "personal_percent": body.percent }),
-    ))
+    let referrer = super::set_percent(&ctx, client_id, body.percent, admin.0.admin_id).await?;
+    Ok(Json(PercentSaved {
+        personal_percent: body.percent,
+        referrer,
+    }))
 }
 
 async fn me(

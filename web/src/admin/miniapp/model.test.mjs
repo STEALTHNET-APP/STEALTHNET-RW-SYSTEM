@@ -82,7 +82,12 @@ test('в запрос уходят только заданные поля', () =
     out.profile.find((item) => item.kind === 'friends'),
     { kind: 'friends', place: 'card', text: { ru: '' } },
   );
-  const screen = model.canonical(normalizeConfig({ profile: [{ kind: 'friends', place: 'screen' }, { kind: 'person', on: false }] }));
+  const coded = model.canonical(normalizeConfig({ profile: [{ kind: 'friends', qr: true }] }));
+  assert.deepEqual(
+    coded.profile.find((item) => item.kind === 'friends'),
+    { kind: 'friends', qr: true },
+  );
+  const screen = model.canonical(normalizeConfig({ profile: [{ kind: 'friends', place: 'screen', qr: false }, { kind: 'person', on: false }] }));
   assert.deepEqual(screen.profile[0], { kind: 'person', on: false });
   assert.deepEqual(
     screen.profile.find((item) => item.kind === 'friends'),

@@ -15,6 +15,7 @@ import { TelegramDialog, TelegramRow } from './TelegramDialog';
 import { eventsCount, historyLine } from './history';
 import { PasswordDialog } from './PasswordDialog';
 import { RefundDialog } from './RefundDialog';
+import { CreditFrom } from './HistoryFrom';
 import { ClientReferrals } from './Referrals';
 import { ModuleCards } from './ModuleCards';
 import { RemnaAddButton } from './RemnaLink';
@@ -450,6 +451,7 @@ function ClientDesktop() {
                 <span className="cc-small muted">{line.when}</span>
                 <span className="cc-col" style={{ minWidth: 0 }}>
                   <span style={{ fontWeight: 600 }}>{line.what}</span>
+                  {line.from ? <CreditFrom from={line.from} className="cc-small cc-his-from" /> : null}
                   {line.note ? <span className="cc-small muted">{line.note}</span> : null}
                   {refundsOk && line.refund ? (
                     <button type="button" className="cc-his-act" onClick={() => setRefundFor(line.refund ?? null)}>

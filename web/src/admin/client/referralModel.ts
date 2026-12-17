@@ -51,6 +51,7 @@ export type ReferralSection = {
   invited_count: number;
   money?: ReferralMoney;
   gifts?: RewardCounts & { on: boolean };
+  percent?: { personal: number | null; general: number };
   invited: InvitedPage;
 };
 

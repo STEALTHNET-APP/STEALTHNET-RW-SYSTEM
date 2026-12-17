@@ -6,6 +6,7 @@ import { Avatar } from '../Avatar';
 import { ReferralBalanceDialog } from './ReferralBalance';
 import { ReferralQrDialog } from './ReferralQr';
 import { friendGift } from '../referral/giftModel';
+import { PercentDialog } from '../referral/PercentDialog';
 import { useSession } from '../session';
 import {
   askSetText,
@@ -61,6 +62,7 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
   const [asking, setAsking] = useState<'remove' | number | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
   const [adjusting, setAdjusting] = useState(false);
+  const [percentOpen, setPercentOpen] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -82,6 +84,7 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
     setError(null);
     setQrOpen(false);
     setAdjusting(false);
+    setPercentOpen(false);
     void load();
   }, [load]);
 
@@ -395,6 +398,34 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
       </div>
     </>
   ) : null;
+  const percent = can('money') ? section.percent : undefined;
+  const percentRow = percent ? (
+    <>
+      <h3 className={capClass}>Реферальный процент</h3>
+      <div className={phone ? 'pc-rf-row' : 'cc-rf-row'}>
+        <span className={phone ? 'pc-rf-who' : 'cc-rf-who'}>
+          <span className="cc-rfb-sum num">{percent.personal ?? percent.general}%</span>
+          <span className={small}>{percent.personal === null ? 'общий, с оплат приглашённых' : `личный, вместо общих ${percent.general}%`}</span>
+        </span>
+        <button type="button" className={phone ? 'pc-text press' : 'b34 hov'} aria-haspopup="dialog" aria-label="Изменить реферальный процент" onClick={() => setPercentOpen(true)}>
+          Изменить
+        </button>
+      </div>
+    </>
+  ) : null;
+  const percentDialog =
+    percent && percentOpen ? (
+      <PercentDialog
+        general={percent.general}
+        client={{ id: clientId, percent: percent.personal }}
+        onClose={() => setPercentOpen(false)}
+        onSaved={() => {
+          setPercentOpen(false);
+          void load();
+          onChanged?.();
+        }}
+      />
+    ) : null;
   const purseDialog =
     purseBalance && purseFree && adjusting ? (
       <ReferralBalanceDialog
@@ -422,11 +453,17 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
         <>
           <p className={phone ? 'pc-rf-lead' : 'cc-rf-lead'}>{leadText(section, FMT, !purse)}</p>
           {purseRow}
+          {percentRow}
           <h3 className={capClass}>Пригласивший</h3>
           {inviterBlock}
         </>
       )}
-      {empty && !picking ? purseRow : null}
+      {empty && !picking ? (
+        <>
+          {purseRow}
+          {percentRow}
+        </>
+      ) : null}
       {pick}
       {error ? (
         <p className="err cc-rf-err" role="alert">
@@ -461,6 +498,7 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
         <div className="pc-card pc-list pc-rf">
           {body}
           {purseDialog}
+          {percentDialog}
           {section.module_enabled ? (
             <span className="pc-rf-qr">
               <button type="button" className="pc-text press" aria-haspopup="dialog" onClick={() => setQrOpen(true)}>
@@ -487,6 +525,7 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
       </div>
       {body}
       {purseDialog}
+      {percentDialog}
       {qrDialog}
     </section>
   );

@@ -432,6 +432,11 @@ function FriendsBody({ block, change, kit, percent, gift }: BodyProps<Extract<Pr
         }
         onChange={(text) => change({ ...block, text })}
       />
+      <label className="mce-toggle">
+        <Switch on={block.qr === true} onToggle={() => change({ ...block, qr: block.qr === true ? undefined : true })} label="Показывать QR-код приглашения" />
+        <span>QR-код приглашения</span>
+      </label>
+      <span className="cap">Под ссылкой появится «Показать QR-код»: клиент откроет код ссылки на сайт или на бота и покажет его другу</span>
     </>
   );
 }

@@ -543,6 +543,7 @@ async fn возврат_оплаты_сторнирует_начисление_�
             amount: "5.00".into(),
             method: "card".into(),
             details: "4111 1111 1111 1111".into(),
+            ..Default::default()
         },
     )
     .await
@@ -630,6 +631,7 @@ async fn вывод_только_из_реферального_кошелька_
         amount: amount.into(),
         method: "usdt_trc20".into(),
         details: "TJRyWwFs9wTFGZg3JbrVriFbNfCug5tDeC".into(),
+        ..Default::default()
     };
     assert!(matches!(
         request_withdrawal(&ctx, referrer, &ask("1.00")).await,
@@ -747,6 +749,7 @@ async fn клиент_отменяет_свою_заявку_и_деньги_в�
             amount: "3".into(),
             method: "sbp".into(),
             details: "+7 900 123-45-67, Т-Банк".into(),
+            ..Default::default()
         },
     )
     .await
@@ -1230,7 +1233,7 @@ async fn админка_видит_очередь_историю_сводку_и
     {
         let mut conn = db.store.conn().await.unwrap();
         ensure_code(&mut conn, partner).await.unwrap();
-        store::set_personal_percent(&mut conn, partner, Some(50))
+        store::replace_percent(&mut conn, partner, Some(50))
             .await
             .unwrap();
     }
@@ -1238,6 +1241,7 @@ async fn админка_видит_очередь_историю_сводку_и
         amount: amount.into(),
         method: "usdt_trc20".into(),
         details: "TJRyWwFs9wTFGZg3JbrVriFbNfCug5tDeC".into(),
+        ..Default::default()
     };
     let paid = request_withdrawal(&ctx, anna, &ask("5.00")).await.unwrap();
     let waiting = request_withdrawal(&ctx, anna, &ask("4.00")).await.unwrap();
@@ -1648,6 +1652,7 @@ fn ask_with(method: &str, amount: &str, details: &str) -> WithdrawalRequest {
         amount: amount.into(),
         method: method.into(),
         details: details.into(),
+        ..Default::default()
     }
 }
 
@@ -2068,6 +2073,7 @@ async fn деньги_из_заявок_на_вывод_не_переводят�
             amount: "6".into(),
             method: "sbp".into(),
             details: "+7 900 123-45-67, Т-Банк".into(),
+            ..Default::default()
         },
     )
     .await
@@ -2086,7 +2092,12 @@ async fn деньги_из_заявок_на_вывод_не_переводят�
     let stale = {
         let mut conn = db.store.conn().await.unwrap();
         let method = PayoutMethod::builtin().remove(0);
-        store::insert_withdrawal(&mut conn, referrer, usd(100), &method, "+7 900 123-45-67")
+        let target = PayoutTarget {
+            details: "+7 900 123-45-67".into(),
+            bank: None,
+            recipient: None,
+        };
+        store::insert_withdrawal(&mut conn, referrer, usd(100), &method, &target)
             .await
             .unwrap()
     };
@@ -2371,6 +2382,7 @@ async fn наименьшая_сумма_вывода_берётся_по_все
         title: "Карта".into(),
         hint: String::new(),
         min: min.map(usd),
+        recipient: false,
     };
     for (mins, least) in [
         (vec![], None),
@@ -2479,5 +2491,227 @@ async fn клиентский_api_переводит_на_основной_ба�
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(blocked["error"]["code"], "referral.blocked");
     assert_eq!(wallets(&db.store, referrer).await, (250, 750));
+    db.cleanup().await;
+}
+
+async fn saved_percent(
+    router: &axum::Router,
+    client: ClientId,
+    principal: &sn_domain::access::AdminPrincipal,
+    percent: Option<u8>,
+) -> serde_json::Value {
+    use tower::ServiceExt;
+    let response = router
+        .clone()
+        .oneshot(
+            axum::http::Request::put(format!("/referral/clients/{}/percent", client.0))
+                .header("content-type", "application/json")
+                .extension(principal.clone())
+                .body(axum::body::Body::from(
+                    serde_json::json!({ "percent": percent }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+#[tokio::test]
+async fn личный_процент_до_первого_приглашения_действует_с_первой_оплаты() {
+    use sn_domain::access::AdminRole;
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    let registry =
+        std::sync::Arc::new(crate::registry::ModuleRegistry::new(crate::catalog::all()).unwrap());
+    let router = registry.admin_router(ctx.clone());
+    let admin = admin_as(owner(&db.store).await, AdminRole::Owner);
+    let partner = client(&db.store).await;
+    let friend = client(&db.store).await;
+
+    let saved = saved_percent(&router, partner, &admin, Some(45)).await;
+    assert_eq!(saved["personal_percent"], 45);
+    assert_eq!(saved["referrer"]["client_id"], partner.0);
+    assert_eq!(saved["referrer"]["invited"], 0);
+    assert_eq!(saved["referrer"]["personal_percent"], 45);
+    saved_percent(&router, partner, &admin, Some(45)).await;
+
+    invite(&ctx, partner, friend).await;
+    let (_, event) = pay(
+        &db.store,
+        friend,
+        "cryptopay",
+        Amount::new(1000, PayCurrency::Usd),
+    )
+    .await;
+    ReferralModule.on_event(&ctx, &event).await.unwrap();
+    assert_eq!(referral_balance(&db.store, partner).await, usd(450));
+
+    let saved = saved_percent(&router, partner, &admin, None).await;
+    assert_eq!(saved["personal_percent"], serde_json::Value::Null);
+    assert_eq!(saved["referrer"]["invited"], 1);
+    let (_, event) = pay(
+        &db.store,
+        friend,
+        "cryptopay",
+        Amount::new(1000, PayCurrency::Usd),
+    )
+    .await;
+    ReferralModule.on_event(&ctx, &event).await.unwrap();
+    assert_eq!(referral_balance(&db.store, partner).await, usd(750));
+
+    let lonely = client(&db.store).await;
+    saved_percent(&router, lonely, &admin, Some(0)).await;
+    let saved = saved_percent(&router, lonely, &admin, None).await;
+    assert_eq!(saved["referrer"], serde_json::Value::Null);
+
+    let mut conn = db.store.conn().await.unwrap();
+    let journal: Vec<serde_json::Value> = sqlx::query_scalar(
+        "SELECT details FROM audit_log WHERE action = 'client.referral_percent' \
+         AND entity_kind = 'client' AND entity_id = $1 ORDER BY id",
+    )
+    .bind(partner.0)
+    .fetch_all(conn.conn())
+    .await
+    .unwrap();
+    assert_eq!(
+        journal,
+        [
+            serde_json::json!({ "from": null, "to": 45 }),
+            serde_json::json!({ "from": 45, "to": null }),
+        ]
+    );
+    drop(conn);
+    db.cleanup().await;
+}
+
+#[test]
+fn банк_и_имя_получателя_приводятся_к_одному_виду() {
+    assert_eq!(
+        clean_bank("  Банк \n Пример ").as_deref(),
+        Some("Банк Пример")
+    );
+    assert_eq!(clean_recipient("Иван  П.").as_deref(), Some("Иван П."));
+    for bad in ["", "   ", "я", "12345", "4111 1111 1111 1111 Иван"] {
+        assert_eq!(clean_bank(bad), None, "{bad}");
+        assert_eq!(clean_recipient(bad), None, "{bad}");
+    }
+    assert_eq!(
+        clean_bank(&"я".repeat(BANK_MAX)),
+        Some("я".repeat(BANK_MAX))
+    );
+    assert_eq!(clean_bank(&"я".repeat(BANK_MAX + 1)), None);
+    assert_eq!(clean_recipient(&"я".repeat(RECIPIENT_MAX + 1)), None);
+}
+
+#[tokio::test]
+async fn банк_и_имя_спрашиваются_только_у_карты_и_только_по_настройке() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    let buyer = client(&db.store).await;
+    {
+        let mut conn = db.store.conn().await.unwrap();
+        conn.ledger()
+            .append(&NewLedgerEntry {
+                client_id: buyer,
+                wallet: Wallet::Referral,
+                amount: usd(5000),
+                kind: LedgerKind::Contest,
+                order_id: None,
+                payment_id: None,
+                admin_id: None,
+                comment: None,
+                idempotency_key: None,
+            })
+            .await
+            .unwrap();
+    }
+    let card = |bank: Option<&str>, recipient: Option<&str>| WithdrawalRequest {
+        bank: bank.map(Into::into),
+        recipient: recipient.map(Into::into),
+        ..ask_with("card", "5", "4111 1111 1111 1111")
+    };
+
+    let before = request_withdrawal(&ctx, buyer, &card(Some("Банк Пример"), Some("Иван П.")))
+        .await
+        .unwrap();
+    assert_eq!((&before.bank, &before.recipient), (&None, &None));
+    assert_eq!(before.card_tail(), None);
+    let shown = serde_json::to_value(&before).unwrap();
+    assert!(shown.get("bank").is_none() && shown.get("recipient").is_none());
+    let options = serde_json::to_value(payout_options(&ctx).await.unwrap()).unwrap();
+    assert!(options[1].get("recipient").is_none(), "{options}");
+
+    configure(&db.store, serde_json::json!({ "card_recipient": true })).await;
+    let options = payout_options(&ctx).await.unwrap();
+    assert_eq!(
+        options
+            .iter()
+            .map(|m| (m.id.as_str(), m.recipient))
+            .collect::<Vec<_>>(),
+        [("sbp", false), ("card", true), ("usdt_trc20", false)]
+    );
+    for (request, code) in [
+        (card(None, Some("Иван П.")), "referral.need_bank"),
+        (card(Some("  "), Some("Иван П.")), "referral.need_bank"),
+        (card(Some("Банк Пример"), None), "referral.need_recipient"),
+        (
+            card(Some("Банк Пример"), Some("7")),
+            "referral.need_recipient",
+        ),
+    ] {
+        match request_withdrawal(&ctx, buyer, &request).await {
+            Err(ReferralError::Rejected(rejection)) => assert_eq!(rejection.code(), code),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(referral_balance(&db.store, buyer).await, usd(4500));
+
+    let full = request_withdrawal(&ctx, buyer, &card(Some(" Банк  Пример "), Some("Иван  П.")))
+        .await
+        .unwrap();
+    assert_eq!(full.bank.as_deref(), Some("Банк Пример"));
+    assert_eq!(full.recipient.as_deref(), Some("Иван П."));
+    assert_eq!(full.card_tail(), Some("1111"));
+    let phone = request_withdrawal(&ctx, buyer, &ask_with("sbp", "5", "+7 900 123-45-67"))
+        .await
+        .unwrap();
+    assert_eq!((&phone.bank, &phone.recipient), (&None, &None));
+
+    let mut conn = db.store.conn().await.unwrap();
+    let queue = store::list_withdrawals(
+        &mut conn,
+        WithdrawalFilter::All,
+        PageRequest::new(Some(10), None),
+    )
+    .await
+    .unwrap();
+    let seen: Vec<_> = queue
+        .items
+        .iter()
+        .map(|w| {
+            (
+                w.withdrawal.id,
+                w.withdrawal.bank.as_deref(),
+                w.withdrawal.recipient.as_deref(),
+            )
+        })
+        .collect();
+    assert!(seen.contains(&(before.id, None, None)), "{seen:?}");
+    assert!(
+        seen.contains(&(full.id, Some("Банк Пример"), Some("Иван П."))),
+        "{seen:?}"
+    );
+    drop(conn);
     db.cleanup().await;
 }

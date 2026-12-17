@@ -11,6 +11,7 @@ pub mod referral_audit {
     pub const REFERRER_REMOVED: &str = "client.referrer_removed";
     pub const BALANCE_CREDITED: &str = "client.referral_credited";
     pub const BALANCE_DEBITED: &str = "client.referral_debited";
+    pub const PERCENT_CHANGED: &str = "client.referral_percent";
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -4,10 +4,13 @@ import { ago, count, money, plural, type Money } from '../../lib/format';
 import type { Person } from '../home/model';
 import { useSession } from '../session';
 import type { Model, RewardCounts } from './giftModel';
+import { joinReferrers, putReferrer } from './participants';
+
+export { recipientText } from './participants';
 
 export type WithdrawalStatus = 'holding' | 'pending' | 'paid' | 'rejected' | 'canceled';
 
-export type PayoutOption = { id: string; title: string; hint: string; min: Money | null };
+export type PayoutOption = { id: string; title: string; hint: string; min: Money | null; recipient?: boolean };
 
 export type Withdrawal = {
   id: number;
@@ -17,6 +20,8 @@ export type Withdrawal = {
   method: string;
   method_title?: string;
   details: string;
+  bank?: string;
+  recipient?: string;
   status: WithdrawalStatus;
   comment: string | null;
   created_at: string;
@@ -58,6 +63,10 @@ export type Referrer = {
   gifts?: number;
 };
 
+export type ClientStats = { code: string | null; personal_percent: number | null; invited: number };
+
+export type PercentSaved = { personal_percent: number | null; referrer?: Referrer | null };
+
 type Page<T> = { items: T[]; next: number | null };
 
 export type HistoryFilter = 'decided' | 'paid' | 'rejected' | 'canceled';
@@ -80,6 +89,10 @@ export function detailsText(w: Withdrawal): string {
     return w.details.replace(/(\d{4})(?=\d)/g, '$1 ');
   }
   return w.details;
+}
+
+export function savePercent(id: number, percent: number | null): Promise<PercentSaved> {
+  return api<PercentSaved>(`/api/admin/m/referral/clients/${id}/percent`, { method: 'PUT', body: { percent } });
 }
 
 export function contactLine(person: Person | null): string | null {
@@ -275,7 +288,7 @@ export function useReferral() {
         setHistoryNext(page.next);
       } else if (what === 'referrers' && referrersNext !== null) {
         const page = await api<Page<Referrer>>(`/api/admin/m/referral/referrers?limit=20&after=${referrersNext}`);
-        setReferrers((list) => [...(list ?? []), ...page.items]);
+        setReferrers((list) => joinReferrers(list ?? [], page.items));
         setReferrersNext(page.next);
       }
     } catch (err) {
@@ -299,9 +312,13 @@ export function useReferral() {
     return decided;
   };
 
+  const applyPercent = (id: number, percent: number | null, referrer: Referrer | null) => {
+    setReferrers((list) => putReferrer(list ?? [], id, percent, referrer));
+  };
+
   const setPercent = async (r: Referrer, percent: number | null) => {
-    await api(`/api/admin/m/referral/clients/${r.client_id}/percent`, { method: 'PUT', body: { percent } });
-    setReferrers((list) => list?.map((x) => (x.client_id === r.client_id ? { ...x, personal_percent: percent } : x)) ?? list);
+    const saved = await savePercent(r.client_id, percent);
+    applyPercent(r.client_id, percent, saved.referrer ?? null);
   };
 
   const reloadQueue = async () => {
@@ -329,6 +346,7 @@ export function useReferral() {
     more,
     decide,
     setPercent,
+    applyPercent,
     reloadQueue,
     reload,
   };

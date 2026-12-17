@@ -14,6 +14,8 @@ pub enum Awaiting {
     TopUpAmount,
     SupportMessage,
     WithdrawalAmount,
+    WithdrawalBank,
+    WithdrawalRecipient,
     WithdrawalDetails,
     TransferAmount,
     GiftCode,
@@ -55,6 +57,10 @@ pub struct DevicePick {
 pub struct WithdrawalDraft {
     pub method: Option<String>,
     pub amount: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bank: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipient: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

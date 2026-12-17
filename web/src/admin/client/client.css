@@ -264,6 +264,11 @@
   color: var(--ink-2);
 }
 
+.cc-his-from a {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
 .cc-his {
   display: grid;
   grid-template-columns: 120px 1fr auto;

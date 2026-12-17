@@ -59,9 +59,10 @@ fn feed_sql(money: bool) -> String {
         String::new()
     } else {
         format!(
-            "AND a.action NOT IN ('{}', '{}') ",
+            "AND a.action NOT IN ('{}', '{}', '{}') ",
             referral_audit::BALANCE_CREDITED,
-            referral_audit::BALANCE_DEBITED
+            referral_audit::BALANCE_DEBITED,
+            referral_audit::PERCENT_CHANGED
         )
     };
     let payments = if money {
@@ -147,6 +148,23 @@ struct StatsRow {
     referrer_last_name: Option<String>,
     cabinet_seen_at: Option<DateTime<Utc>>,
     miniapp_seen_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReferralSource {
+    pub payment_id: PaymentId,
+    pub client_id: ClientId,
+    pub level: i32,
+    pub percent: i32,
+}
+
+#[derive(sqlx::FromRow)]
+struct SourceRow {
+    event_id: i64,
+    payment_id: i64,
+    referral_id: i64,
+    level: i32,
+    percent: i32,
 }
 
 #[derive(sqlx::FromRow)]
@@ -240,6 +258,48 @@ impl<'c> ClientsRepo<'c> {
             })
             .collect();
         Ok(Page { items, next })
+    }
+
+    pub async fn referral_sources(
+        &mut self,
+        id: ClientId,
+        events: &[EventId],
+    ) -> StoreResult<HashMap<EventId, ReferralSource>> {
+        if events.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let events: Vec<i64> = events.iter().map(|event| event.0).collect();
+        let rows: Vec<SourceRow> = sqlx::query_as(
+            "SELECT e.id AS event_id, c.payment_id, c.referral_id, c.level, c.percent \
+             FROM domain_events e \
+             JOIN balance_entries b ON b.client_id = e.client_id AND b.created_at = e.occurred_at \
+                 AND b.wallet = 'referral' AND b.kind = 'referral_credit' \
+                 AND b.delta_minor::text = e.payload -> 'delta' ->> 'minor' \
+             JOIN referral_credits c ON c.payment_id = b.payment_id AND c.referrer_id = b.client_id \
+                 AND b.idempotency_key = 'referral:' || c.payment_id || ':' || c.level \
+             WHERE e.id = ANY($2) AND e.client_id = $1 AND e.kind = 'balance_changed' \
+                 AND e.payload ->> 'kind' = 'referral_credit'",
+        )
+        .bind(id.0)
+        .bind(&events)
+        .fetch_all(&mut *self.conn)
+        .await?;
+        let mut found: HashMap<EventId, Option<ReferralSource>> = HashMap::new();
+        for row in rows {
+            found
+                .entry(EventId(row.event_id))
+                .and_modify(|known| *known = None)
+                .or_insert(Some(ReferralSource {
+                    payment_id: PaymentId(row.payment_id),
+                    client_id: ClientId(row.referral_id),
+                    level: row.level,
+                    percent: row.percent,
+                }));
+        }
+        Ok(found
+            .into_iter()
+            .filter_map(|(event, source)| source.map(|source| (event, source)))
+            .collect())
     }
 
     pub async fn card_stats(

@@ -709,3 +709,121 @@ async fn ссылки_для_qr_совпадают_с_тем_что_видит_�
     let missing = ops.links(ClientId(987_654_321)).await.unwrap_err();
     assert_eq!(missing.code(), "not_found", "{missing:?}");
 }
+
+#[tokio::test]
+async fn история_называет_кто_заплатил_и_за_что_начислено() {
+    use crate::clients::HistoryRecord;
+    let Some(kit) = kit_with(vec![Arc::new(ReferralModule)]).await else {
+        return;
+    };
+    let actor = owner(&kit).await;
+    let ops = kit.services.referral_links();
+    let top = person(&kit, 7_910_001, "Анна", None).await;
+    let partner = person(&kit, 7_910_002, "Борис", None).await;
+    let friend = person(&kit, 7_910_003, "Вера", None).await;
+    let other = person(&kit, 7_910_004, "Глеб", None).await;
+    ops.set_referrer(partner, top, actor).await.unwrap();
+    ops.set_referrer(friend, partner, actor).await.unwrap();
+    ops.set_referrer(other, partner, actor).await.unwrap();
+    let first = pay(&kit, friend, 10_000).await;
+    let second = pay(&kit, other, 10_000).await;
+
+    let events = |page: crate::clients::HistoryPage| -> Vec<_> {
+        page.items
+            .into_iter()
+            .filter_map(|item| match item.record {
+                HistoryRecord::Event { kind, referral, .. } if kind == "balance_changed" => {
+                    Some(referral)
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let history = async |id: ClientId, money: bool| {
+        kit.services
+            .clients()
+            .history(id, PageRequest::new(Some(50), None), money)
+            .await
+            .unwrap()
+    };
+    let found = events(history(partner, true).await);
+    assert_eq!(found.len(), 2);
+    for (payer, name, payment) in [(friend, "Вера", first), (other, "Глеб", second)] {
+        let credit = found
+            .iter()
+            .flatten()
+            .find(|credit| credit.client.client_id == payer)
+            .unwrap();
+        assert_eq!(credit.payment.number, payment);
+        assert_eq!(credit.payment.amount.minor, 10_000);
+        assert_eq!((credit.level, credit.percent), (1, 30));
+        assert_eq!(credit.client.name.as_deref(), Some(name));
+        assert!(credit.paid_at.is_some());
+        assert_eq!(credit.order.as_ref().and_then(|o| o.days), Some(30));
+    }
+    let deeper = events(history(top, true).await);
+    assert_eq!(deeper.len(), 2);
+    assert!(deeper.iter().flatten().all(|credit| credit.level == 2));
+    assert!(events(history(partner, false).await).is_empty());
+
+    sqlx::query("UPDATE balance_entries SET idempotency_key = NULL WHERE payment_id = $1")
+        .bind(first.0)
+        .execute(kit.services.store().pool())
+        .await
+        .unwrap();
+    let old = events(history(partner, true).await);
+    assert_eq!(old.len(), 2);
+    assert_eq!(old.iter().flatten().count(), 1);
+}
+
+#[tokio::test]
+async fn раздел_рефералов_отдаёт_процент_только_с_правом_денег() {
+    let Some(kit) = kit_with(vec![Arc::new(ReferralModule)]).await else {
+        return;
+    };
+    let Actor::Admin(admin) = owner(&kit).await else {
+        panic!("владелец")
+    };
+    let ops = kit.services.referral_links();
+    let partner = person(&kit, 7_920_001, "Партнёр", None).await;
+    let percent = ops.section(partner, true, None).await.unwrap().percent;
+    assert_eq!(
+        percent,
+        Some(PersonalPercent {
+            personal: None,
+            general: 30
+        })
+    );
+    referral::set_percent(&kit.services.module_context(), partner, Some(55), admin)
+        .await
+        .unwrap();
+    let percent = ops.section(partner, true, None).await.unwrap().percent;
+    assert_eq!(percent.unwrap().personal, Some(55));
+    assert_eq!(
+        ops.section(partner, false, None).await.unwrap().percent,
+        None
+    );
+
+    let seen = |money: bool| {
+        let services = kit.services.clone();
+        async move {
+            services
+                .clients()
+                .history(partner, PageRequest::new(Some(50), None), money)
+                .await
+                .unwrap()
+                .items
+                .iter()
+                .filter(|item| {
+                    matches!(
+                        &item.record,
+                        crate::clients::HistoryRecord::Audit { action, .. }
+                            if action == "client.referral_percent"
+                    )
+                })
+                .count()
+        }
+    };
+    assert_eq!(seen(true).await, 1);
+    assert_eq!(seen(false).await, 0);
+}

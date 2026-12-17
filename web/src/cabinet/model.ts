@@ -161,6 +161,7 @@ export type PayoutOption = {
   title: string;
   hint: string;
   min: Money | null;
+  recipient?: boolean;
 };
 
 export type Withdrawal = {
@@ -169,6 +170,8 @@ export type Withdrawal = {
   method: string;
   method_title?: string;
   details: string;
+  bank?: string;
+  recipient?: string;
   status: WithdrawalStatus;
   comment: string | null;
   created_at: string;

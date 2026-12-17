@@ -12,7 +12,7 @@ use sn_domain::module::ModuleId;
 use sn_domain::money::Money;
 use sn_domain::paging::{Page, PageRequest};
 use sn_modules::catalog::referral::rewards::{self, Reward, RewardCounts};
-use sn_modules::catalog::referral::{self, Model, terms};
+use sn_modules::catalog::referral::{self, Model, PersonalPercent, terms};
 use sn_modules::catalog::start_param;
 use sn_store::{
     ClientFilter, ClientPerson, Db, InvitedClient, LockSpace, ReferralLink, StoreError,
@@ -99,6 +99,8 @@ pub struct ReferralSection {
     pub money: Option<ReferralMoney>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gifts: Option<ReferralGifts>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub percent: Option<PersonalPercent>,
     pub invited: Page<Invited>,
 }
 
@@ -242,6 +244,12 @@ impl<'a> ReferralLinkOps<'a> {
         } else {
             None
         };
+        let module_enabled = self.services.modules().is_enabled(ModuleId::Referral);
+        let percent = if money && module_enabled {
+            referral::percent_of(&mut conn, client).await?
+        } else {
+            None
+        };
         let money = if money {
             let balance = conn
                 .ledger()
@@ -263,11 +271,12 @@ impl<'a> ReferralLinkOps<'a> {
             None
         };
         Ok(ReferralSection {
-            module_enabled: self.services.modules().is_enabled(ModuleId::Referral),
+            module_enabled,
             inviter,
             invited_count: totals.invited,
             money,
             gifts,
+            percent,
             invited,
         })
     }

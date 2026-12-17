@@ -9,6 +9,7 @@ import { useSession } from '../session';
 import { BalanceDialog, BlockDialog, ConfirmDialog, GrantDialog, LimitsDialog, MessageDialog } from './dialogs';
 import { ClientDiscounts, DiscountDialog, useDiscounts } from './Discounts';
 import { historyLine } from './history';
+import { CreditFrom } from './HistoryFrom';
 import { ClientReferrals } from './Referrals';
 import { ModuleCards } from './ModuleCards';
 import { PasswordDialog } from './PasswordDialog';
@@ -925,6 +926,12 @@ export function ClientPhone() {
               <div key={l.key} className="pc-hist">
                 <span className="pc-hist-text">
                   <b>{l.what}</b>
+                  {l.from ? (
+                    <>
+                      <CreditFrom from={l.from} className="pc-small pc-his-from" />
+                      <span className="pc-small pc-muted">{l.note}</span>
+                    </>
+                  ) : null}
                   <span className="pc-small pc-muted">{l.when}</span>
                   {refundsOk && l.refund ? (
                     <button type="button" className="pc-his-act press" onClick={() => setRefundFor(l.refund ?? null)}>

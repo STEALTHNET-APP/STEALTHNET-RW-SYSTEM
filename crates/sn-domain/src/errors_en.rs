@@ -231,6 +231,8 @@ pub fn by_code(code: &str) -> Option<&'static str> {
         "referral.below_minimum" => "The amount is below the minimum.",
         "referral.not_enough" => "There isn't enough on your referral balance.",
         "referral.bad_details" => "The payout details look wrong.",
+        "referral.need_bank" => "Enter the name of the bank.",
+        "referral.need_recipient" => "Enter the recipient's name.",
         "referral.already_decided" => "This request has already been processed.",
         "validation.invalid_value" | "validation.unknown_variant" => "Some data looks wrong.",
         "internal" => "Something went wrong. Please try again.",

@@ -1,4 +1,4 @@
-use super::{PayoutMethod, payout_title};
+use super::{PayoutMethod, PayoutTarget, payout_title};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sn_domain::ids::{AdminId, ClientId, PaymentId};
@@ -111,6 +111,10 @@ pub struct Withdrawal {
     pub method: String,
     pub method_title: String,
     pub details: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bank: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recipient: Option<String>,
     pub status: WithdrawalStatus,
     pub comment: Option<String>,
     pub created_at: DateTime<Utc>,
@@ -127,6 +131,8 @@ struct WithdrawalRow {
     method: String,
     method_title: Option<String>,
     details: String,
+    bank: Option<String>,
+    recipient: Option<String>,
     status: String,
     comment: Option<String>,
     created_at: DateTime<Utc>,
@@ -134,7 +140,7 @@ struct WithdrawalRow {
 }
 
 const W_COLUMNS: &str = "id, public_id, client_id, amount_minor, currency, method, method_title, details, \
-                         status, comment, created_at, decided_at";
+                         bank, recipient, status, comment, created_at, decided_at";
 
 impl TryFrom<WithdrawalRow> for Withdrawal {
     type Error = StoreError;
@@ -148,11 +154,23 @@ impl TryFrom<WithdrawalRow> for Withdrawal {
             method_title: payout_title(&row.method, row.method_title.as_deref()),
             method: row.method,
             details: row.details,
+            bank: row.bank,
+            recipient: row.recipient,
             status: WithdrawalStatus::parse(&row.status)?,
             comment: row.comment,
             created_at: row.created_at,
             decided_at: row.decided_at,
         })
+    }
+}
+
+impl Withdrawal {
+    pub fn card_tail(&self) -> Option<&str> {
+        self.recipient.as_ref()?;
+        let start = self.details.len().checked_sub(4)?;
+        self.details
+            .get(start..)
+            .filter(|tail| tail.bytes().all(|b| b.is_ascii_digit()))
     }
 }
 
@@ -359,17 +377,22 @@ pub async fn personal_percent(db: &mut impl Db, client_id: ClientId) -> StoreRes
     Ok(percent.flatten().and_then(|p| u8::try_from(p).ok()))
 }
 
-pub async fn set_personal_percent(
+pub async fn replace_percent(
     db: &mut impl Db,
     client_id: ClientId,
     percent: Option<u8>,
-) -> StoreResult<()> {
+) -> StoreResult<Option<u8>> {
+    let before: Option<i32> =
+        sqlx::query_scalar("SELECT percent FROM referral_codes WHERE client_id = $1 FOR UPDATE")
+            .bind(client_id.0)
+            .fetch_one(db.conn())
+            .await?;
     sqlx::query("UPDATE referral_codes SET percent = $2 WHERE client_id = $1")
         .bind(client_id.0)
         .bind(percent.map(i32::from))
         .execute(db.conn())
         .await?;
-    Ok(())
+    Ok(before.and_then(|p| u8::try_from(p).ok()))
 }
 
 pub async fn ancestors(
@@ -626,18 +649,20 @@ pub async fn insert_withdrawal(
     client_id: ClientId,
     amount: Money,
     method: &PayoutMethod,
-    details: &str,
+    target: &PayoutTarget,
 ) -> StoreResult<Withdrawal> {
     let row: WithdrawalRow = sqlx::query_as(&format!(
-        "INSERT INTO referral_withdrawals (client_id, amount_minor, currency, method, method_title, details) \
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING {W_COLUMNS}"
+        "INSERT INTO referral_withdrawals (client_id, amount_minor, currency, method, method_title, details, bank, recipient) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING {W_COLUMNS}"
     ))
     .bind(client_id.0)
     .bind(amount.minor)
     .bind(amount.currency.code())
     .bind(&method.id)
     .bind(&method.title)
-    .bind(details)
+    .bind(&target.details)
+    .bind(&target.bank)
+    .bind(&target.recipient)
     .fetch_one(db.conn())
     .await?;
     row.try_into()
@@ -916,6 +941,28 @@ pub async fn referrers(
     by_gifts: bool,
     page: PageRequest,
 ) -> StoreResult<Page<Referrer>> {
+    referrers_where(db, currency, by_gifts, None, page).await
+}
+
+pub async fn referrer(
+    db: &mut impl Db,
+    client_id: ClientId,
+    currency: Currency,
+) -> StoreResult<Option<Referrer>> {
+    let page = PageRequest::new(Some(1), None);
+    Ok(referrers_where(db, currency, false, Some(client_id), page)
+        .await?
+        .items
+        .pop())
+}
+
+async fn referrers_where(
+    db: &mut impl Db,
+    currency: Currency,
+    by_gifts: bool,
+    only: Option<ClientId>,
+    page: PageRequest,
+) -> StoreResult<Page<Referrer>> {
     let offset = page.after.unwrap_or(0).max(0);
     let found: Vec<ReferrerRow> = sqlx::query_as(
         "WITH ids AS ( \
@@ -948,6 +995,7 @@ pub async fn referrers(
          LEFT JOIN given ON given.client_id = ids.client_id \
          LEFT JOIN referral_codes rc ON rc.client_id = ids.client_id \
          LEFT JOIN client_balances b ON b.client_id = ids.client_id AND b.wallet = 'referral' AND b.currency = $1 \
+         WHERE $5::bigint IS NULL OR ids.client_id = $5 \
          ORDER BY CASE WHEN $4 THEN COALESCE(given.gifts, 0) ELSE COALESCE(earn.earned, 0) END DESC, \
              invited DESC, ids.client_id DESC OFFSET $2 LIMIT $3",
     )
@@ -955,6 +1003,7 @@ pub async fn referrers(
     .bind(offset)
     .bind(page.fetch_limit())
     .bind(by_gifts)
+    .bind(only.map(|id| id.0))
     .fetch_all(db.conn())
     .await?;
     let more = found.len() > page.limit as usize;

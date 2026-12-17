@@ -4,7 +4,7 @@ import { dateLong, money, type Money } from '../lib/format';
 import { t } from '../lib/i18n';
 import type { PayoutOption, Referral, ReferralTransfer, TransferDone, Withdrawal } from '../cabinet/model';
 import { amountBody, refHistory, requestId, TRANSFER_NOTE, wholeAmount } from '../cabinet/transfers';
-import { firstPayout, payoutDetails, payoutLabel, WITHDRAWAL_STATUS } from '../cabinet/withdrawals';
+import { EMPTY_PAYOUT, firstPayout, payoutFields, payoutLabel, payoutProblem, payoutTarget, payoutTo, WITHDRAWAL_STATUS } from '../cabinet/withdrawals';
 import { BackHead, useMini } from './MiniApp';
 
 type Status = { text: string } | null;
@@ -81,7 +81,7 @@ function WithdrawBlock({ balance, methods, onDone }: { balance: Money; methods: 
   const { me } = useMini();
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('');
-  const [details, setDetails] = useState('');
+  const [form, setForm] = useState(EMPTY_PAYOUT);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<Status>(null);
   const chosen = methods.find((m) => m.id === method) ?? methods.find((m) => m.id === firstPayout(methods, me.currency)) ?? null;
@@ -94,16 +94,17 @@ function WithdrawBlock({ balance, methods, onDone }: { balance: Money; methods: 
       setStatus({ text: t('Выберите, куда вывести') });
       return;
     }
-    if (!amount.trim() || !details.trim()) {
-      setStatus({ text: t('Укажите сумму и реквизиты') });
+    const problem = payoutProblem(chosen, amount, form);
+    if (problem) {
+      setStatus({ text: problem });
       return;
     }
     setBusy(true);
     setStatus(null);
     try {
-      await api('/api/client/m/referral/withdrawals', { method: 'POST', body: { amount: amountBody(amount), method: chosen.id, details: details.trim() } });
+      await api('/api/client/m/referral/withdrawals', { method: 'POST', body: { amount: amountBody(amount), ...payoutFields(chosen, form) } });
       setAmount('');
-      setDetails('');
+      setForm(EMPTY_PAYOUT);
       await onDone(t('Заявка отправлена. Деньги придут после проверки, статус виден ниже.'));
     } catch (err) {
       setStatus({ text: failText(err, t('Заявка не отправилась')) });
@@ -128,8 +129,18 @@ function WithdrawBlock({ balance, methods, onDone }: { balance: Money; methods: 
           </button>
         ))}
       </div>
+      {chosen?.recipient ? (
+        <>
+          <div className="mn-field">
+            <input value={form.bank} onChange={(e) => setForm({ ...form, bank: e.target.value })} placeholder={t('Банк')} aria-label={t('Банк')} maxLength={60} disabled={busy} />
+          </div>
+          <div className="mn-field">
+            <input value={form.recipient} onChange={(e) => setForm({ ...form, recipient: e.target.value })} placeholder={t('Имя получателя')} aria-label={t('Имя получателя')} autoComplete="name" maxLength={100} disabled={busy} />
+          </div>
+        </>
+      ) : null}
       <div className="mn-field">
-        <input value={details} onChange={(e) => setDetails(e.target.value)} placeholder={chosen?.hint || t('Реквизиты')} aria-label={t('Реквизиты')} maxLength={200} disabled={busy} />
+        <input value={form.details} onChange={(e) => setForm({ ...form, details: e.target.value })} placeholder={chosen?.hint || t('Реквизиты')} aria-label={t('Реквизиты')} maxLength={200} disabled={busy} />
       </div>
       {status ? (
         <p className="mn-error" role="alert">
@@ -150,8 +161,9 @@ function WithdrawalRow({ w, busy, onCancel }: { w: Withdrawal; busy: boolean; on
     <li className="mn-payrow">
       <span className="mn-payrow-main">
         <strong>
-          {payoutLabel(w)} · {payoutDetails(w.details)}
+          {payoutLabel(w)} · {payoutTarget(w)}
         </strong>
+        {payoutTo(w) ? <span>{payoutTo(w)}</span> : null}
         <span>
           {dateLong(w.created_at, true)}
           {w.comment ? ` · ${w.comment}` : ''}

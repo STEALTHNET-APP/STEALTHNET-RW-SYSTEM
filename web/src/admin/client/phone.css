@@ -437,6 +437,13 @@
   flex-direction: column;
 }
 
+.pc-his-from a {
+  display: inline-block;
+  padding: 6px 0;
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
 .pc-his-act {
   align-self: flex-start;
   min-height: 44px;

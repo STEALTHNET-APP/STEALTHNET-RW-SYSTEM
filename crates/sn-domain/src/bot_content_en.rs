@@ -369,6 +369,11 @@ pub fn default(key: &str) -> Option<&'static str> {
         "ref.minimum" => " Minimum: {amount}.",
         "ref.cancelled" => "Request #{id} cancelled, {amount} is back on your referral balance.",
         "ref.details" => "Enter your payout details. {hint}",
+        "ref.bank" => "Which bank issued the card? Type its name.",
+        "ref.recipient" => {
+            "Whose name is the card in? Type the recipient's name as the bank has it."
+        }
+        "ref.payout_to" => "To: {bank}, {recipient}, card •• {card}",
         "ref.requested" => {
             "Request #{id} for {amount} accepted. The amount is taken from your referral balance and comes back if the request is declined."
         }

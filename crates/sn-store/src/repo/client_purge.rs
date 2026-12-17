@@ -115,7 +115,7 @@ const BY_CLIENT: [&str; 53] = [
      WHERE s.client_id = ANY($1) AND e.subject_kind = 'user' AND e.subject_id = s.remna_user_id::text",
 ];
 
-const SCRUB: [&str; 7] = [
+const SCRUB: [&str; 8] = [
     "DELETE FROM promo_codes p WHERE p.owner_client_id = ANY($1) \
      AND NOT EXISTS (SELECT 1 FROM promo_redemptions r WHERE r.promo_id = p.id)",
     "UPDATE promo_codes SET active = false, disabled_at = COALESCE(disabled_at, now()) \
@@ -131,6 +131,8 @@ const SCRUB: [&str; 7] = [
      AND payload -> 'telegram_id' IS DISTINCT FROM '0'::jsonb",
     "UPDATE domain_events SET payload = jsonb_set(payload, '{reason}', 'null') \
      WHERE client_id = ANY($1) AND kind = 'client_blocked' AND payload ->> 'reason' IS NOT NULL",
+    "UPDATE referral_withdrawals SET bank = NULL, recipient = NULL \
+     WHERE client_id = ANY($1) AND decided_at IS NOT NULL AND (bank IS NOT NULL OR recipient IS NOT NULL)",
     "UPDATE clients SET note = NULL, block_reason = NULL, receipt_email = NULL, purged_at = now() \
      WHERE id = ANY($1)",
 ];

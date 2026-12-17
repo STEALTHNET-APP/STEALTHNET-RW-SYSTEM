@@ -23,7 +23,9 @@ use sn_domain::money::{Amount, Currency, Money, PayCurrency, parse_units};
 use sn_domain::payment::{PaymentStatus, ProviderId, providers};
 use sn_domain::settings::{SettingField, keys};
 use sn_domain::{format, lang};
-use sn_store::{Db, ReferralLevel, StoreError};
+use sn_store::{
+    ActorKind, AuditEntry, Db, ReferralLevel, StoreError, audit_entity, referral_audit,
+};
 use std::sync::LazyLock;
 use std::time::Duration;
 use uuid::Uuid;
@@ -50,12 +52,16 @@ pub const PAYOUT_ID_MAX: usize = 20;
 pub const PAYOUT_TITLE_MAX: usize = 40;
 pub const PAYOUT_HINT_MAX: usize = 120;
 pub const DETAILS_MAX: usize = 200;
+pub const CARD_RECIPIENT_KEY: &str = "card_recipient";
+pub const BANK_MAX: usize = 60;
+pub const RECIPIENT_MAX: usize = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ReferralSettings {
     pub levels: [u8; LEVELS],
     pub withdraw_min: Option<Money>,
     pub withdrawals: bool,
+    pub card_recipient: bool,
     pub payout_methods: Vec<PayoutMethod>,
 }
 
@@ -112,6 +118,10 @@ fn base_settings(
     ))
 }
 
+fn card_recipient(config: &ModuleConfig) -> bool {
+    config_flag(config, CARD_RECIPIENT_KEY).unwrap_or(false)
+}
+
 impl ReferralSettings {
     pub fn parse(config: &ModuleConfig, currency: Currency) -> Result<Self, String> {
         let (levels, withdraw_min, withdrawals) = base_settings(config, currency)?;
@@ -126,6 +136,7 @@ impl ReferralSettings {
             levels,
             withdraw_min,
             withdrawals,
+            card_recipient: card_recipient(config),
             payout_methods,
         })
     }
@@ -144,8 +155,13 @@ impl ReferralSettings {
             levels,
             withdraw_min,
             withdrawals,
+            card_recipient: card_recipient(config),
             payout_methods,
         }
+    }
+
+    pub fn asks_recipient(&self, method: &PayoutMethod) -> bool {
+        self.card_recipient && method.check == DetailsCheck::Card
     }
 
     pub fn minimum_for(&self, method: &PayoutMethod) -> Option<Money> {
@@ -165,6 +181,7 @@ impl ReferralSettings {
                 title: m.title.clone(),
                 hint: m.hint.clone(),
                 min: self.minimum_for(m),
+                recipient: self.asks_recipient(m),
             })
             .collect()
     }
@@ -279,7 +296,29 @@ pub struct PayoutOption {
     pub title: String,
     pub hint: String,
     pub min: Option<Money>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub recipient: bool,
 }
+
+pub fn clean_bank(raw: &str) -> Option<String> {
+    clean_line(raw, BANK_MAX)
+}
+
+pub fn clean_recipient(raw: &str) -> Option<String> {
+    clean_line(raw, RECIPIENT_MAX)
+}
+
+fn clean_line(raw: &str, max: usize) -> Option<String> {
+    let line = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let length = line.chars().count();
+    ((2..=max).contains(&length)
+        && line.chars().any(char::is_alphabetic)
+        && !line.chars().any(char::is_control)
+        && line.chars().filter(char::is_ascii_digit).count() < CARD_DIGITS_MIN)
+        .then_some(line)
+}
+
+const CARD_DIGITS_MIN: usize = 13;
 
 const BUILTIN_METHODS: [(&str, &str, &str, DetailsCheck); 3] = [
     (
@@ -474,6 +513,8 @@ pub enum ReferralRejection {
     BelowMinimum { min: Money },
     NotEnough { balance: Money },
     BadDetails,
+    NeedBank,
+    NeedRecipient,
     AlreadyDecided,
     NeedComment,
     NothingToTransfer,
@@ -489,6 +530,8 @@ impl ReferralRejection {
             ReferralRejection::BelowMinimum { .. } => "referral.below_minimum",
             ReferralRejection::NotEnough { .. } => "referral.not_enough",
             ReferralRejection::BadDetails => "referral.bad_details",
+            ReferralRejection::NeedBank => "referral.need_bank",
+            ReferralRejection::NeedRecipient => "referral.need_recipient",
             ReferralRejection::AlreadyDecided => "referral.already_decided",
             ReferralRejection::NeedComment => "referral.need_comment",
             ReferralRejection::NothingToTransfer => "referral.nothing_to_transfer",
@@ -514,6 +557,8 @@ impl ReferralRejection {
                     format::money_in(balance, locale)
                 ),
                 ReferralRejection::BadDetails => "The payout details look wrong".into(),
+                ReferralRejection::NeedBank => "Enter the name of the bank".into(),
+                ReferralRejection::NeedRecipient => "Enter the recipient's name".into(),
                 ReferralRejection::AlreadyDecided => {
                     "This request has already been processed".into()
                 }
@@ -538,6 +583,8 @@ impl ReferralRejection {
                 format::money(balance)
             ),
             ReferralRejection::BadDetails => "Реквизиты указаны неверно".into(),
+            ReferralRejection::NeedBank => "Укажите название банка".into(),
+            ReferralRejection::NeedRecipient => "Укажите имя получателя".into(),
             ReferralRejection::AlreadyDecided => "Заявка уже обработана".into(),
             ReferralRejection::NeedComment => "Укажите причину отказа".into(),
             ReferralRejection::NothingToTransfer => {
@@ -634,6 +681,55 @@ pub async fn ensure_code(db: &mut impl Db, client_id: ClientId) -> Result<String
         constraint: Some("referral_codes_code_key".into()),
         message: "не удалось подобрать свободный реферальный код".into(),
     })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct PersonalPercent {
+    pub personal: Option<u8>,
+    pub general: u8,
+}
+
+pub async fn percent_of(
+    db: &mut impl Db,
+    client_id: ClientId,
+) -> Result<Option<PersonalPercent>, StoreError> {
+    if terms::current(db).await?.model != Model::Percent {
+        return Ok(None);
+    }
+    let currency = installation_currency(db).await?;
+    Ok(Some(PersonalPercent {
+        personal: store::personal_percent(db, client_id).await?,
+        general: settings(db, currency).await?.levels[0],
+    }))
+}
+
+pub async fn set_percent(
+    ctx: &ModuleContext,
+    client_id: ClientId,
+    percent: Option<u8>,
+    admin_id: AdminId,
+) -> Result<Option<store::Referrer>, StoreError> {
+    let mut tx = ctx.store.begin().await?;
+    tx.clients().get(client_id).await?;
+    ensure_code(&mut tx, client_id).await?;
+    let before = store::replace_percent(&mut tx, client_id, percent).await?;
+    if before != percent {
+        tx.audit()
+            .record(&AuditEntry {
+                actor_kind: ActorKind::Admin,
+                actor_id: Some(admin_id.0),
+                action: referral_audit::PERCENT_CHANGED.into(),
+                entity_kind: Some(audit_entity::CLIENT.into()),
+                entity_id: Some(client_id.0),
+                details: serde_json::json!({ "from": before, "to": percent }),
+                ip: None,
+            })
+            .await?;
+    }
+    tx.commit().await?;
+    let mut conn = ctx.store.conn().await?;
+    let currency = installation_currency(&mut conn).await?;
+    store::referrer(&mut conn, client_id, currency).await
 }
 
 pub async fn bot_invite(db: &mut impl Db, code: &str) -> Result<Option<String>, StoreError> {
@@ -1057,11 +1153,22 @@ pub async fn settle_credit(ctx: &ModuleContext, id: i64) -> Result<bool, ModuleE
     Ok(reversed >= credit.reversal_target_minor)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct WithdrawalRequest {
     pub amount: String,
     pub method: String,
     pub details: String,
+    #[serde(default)]
+    pub bank: Option<String>,
+    #[serde(default)]
+    pub recipient: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PayoutTarget {
+    pub details: String,
+    pub bank: Option<String>,
+    pub recipient: Option<String>,
 }
 
 pub async fn request_withdrawal(
@@ -1088,9 +1195,28 @@ pub async fn request_withdrawal(
     {
         return Err(rejected(ReferralRejection::BelowMinimum { min }));
     }
-    let details = method
-        .normalize_details(&request.details)
-        .ok_or(rejected(ReferralRejection::BadDetails))?;
+    let (bank, recipient) = if settings.asks_recipient(method) {
+        let bank = request
+            .bank
+            .as_deref()
+            .and_then(clean_bank)
+            .ok_or(rejected(ReferralRejection::NeedBank))?;
+        let recipient = request
+            .recipient
+            .as_deref()
+            .and_then(clean_recipient)
+            .ok_or(rejected(ReferralRejection::NeedRecipient))?;
+        (Some(bank), Some(recipient))
+    } else {
+        (None, None)
+    };
+    let target = PayoutTarget {
+        details: method
+            .normalize_details(&request.details)
+            .ok_or(rejected(ReferralRejection::BadDetails))?,
+        bank,
+        recipient,
+    };
     let balance = conn
         .ledger()
         .balance(client_id, Wallet::Referral, currency)
@@ -1098,7 +1224,7 @@ pub async fn request_withdrawal(
     if balance.minor < amount.minor {
         return Err(rejected(ReferralRejection::NotEnough { balance }));
     }
-    let created = store::insert_withdrawal(&mut conn, client_id, amount, method, &details).await?;
+    let created = store::insert_withdrawal(&mut conn, client_id, amount, method, &target).await?;
     drop(conn);
     match hold(ctx, &created).await {
         Ok(withdrawal) => Ok(withdrawal),
@@ -1536,6 +1662,13 @@ impl Module for ReferralModule {
                 "Способы, из которых клиент выбирает, куда получить деньги. Кнопки идут в этом порядке",
             )
             .with_default(BUILTIN_CONFIG.as_str()),
+            SettingField::flag(
+                CARD_RECIPIENT_KEY,
+                "Спрашивать банк и имя получателя",
+                "Для способов, где проверяется номер карты: клиент указывает банк и имя при заявке, \
+                 вы видите их рядом с номером. Старые заявки остаются без этих данных",
+            )
+            .with_default("false"),
         ]
     }
 

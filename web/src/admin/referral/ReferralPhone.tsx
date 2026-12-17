@@ -6,6 +6,7 @@ import { useShortList } from '../../lib/useShortList';
 import { Avatar } from '../Avatar';
 import { personName } from '../home/model';
 import { PhoneHeader } from '../phone';
+import { useSession } from '../session';
 import {
   detailsText,
   failText,
@@ -13,6 +14,7 @@ import {
   methodName,
   percentText,
   queueText,
+  recipientText,
   statusText,
   termsText,
   totalsText,
@@ -23,6 +25,7 @@ import {
   type Withdrawal,
 } from './model';
 import { GiftsPhone } from './GiftsCard';
+import { PercentDialog } from './PercentDialog';
 import { TermsCard } from './TermsCard';
 import { giftTotals } from './giftModel';
 import { useRewards, useTerms } from './useGifts';
@@ -34,6 +37,7 @@ import './referral.css';
 type Ask = { id: number; verdict: Verdict };
 
 export function ReferralPhone() {
+  const { can } = useSession();
   const data = useReferral();
   const ready = data.allowed && !data.off;
   const reload = () => void data.reload();
@@ -50,6 +54,7 @@ export function ReferralPhone() {
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
@@ -114,6 +119,8 @@ export function ReferralPhone() {
   const referrers = data.referrers ?? [];
   const summary = data.queue === null ? 'Загружаем…' : queueText(data.summary, data.queue);
   const showQueue = !gift || queue.length > 0 || (data.summary?.balance.minor ?? 0) > 0;
+  const general = data.summary ? data.summary.levels[0] : null;
+  const canAdd = can('money') && can('clients_read') && !gift && general !== null;
   const showHistory = !gift || history.length > 0 || data.filter !== 'decided';
 
   return (
@@ -155,6 +162,7 @@ export function ReferralPhone() {
               const isOpen = open === key;
               const name = personName(w.client, w.client_id);
               const asking = ask?.id === w.id ? ask.verdict : null;
+              const recipient = recipientText(w, data.summary);
               return (
                 <li key={w.id} className="rf-pitem">
                   <button type="button" className="rf-pmain press" aria-expanded={isOpen} aria-controls={`rf-${key}`} onClick={() => toggle(key)}>
@@ -177,6 +185,7 @@ export function ReferralPhone() {
                           <span>{copied === key ? 'Скопировано' : 'Скопировать'}</span>
                         </button>
                       </div>
+                      {recipient ? <span className={recipient.known ? 'rf-recipient' : 'rf-recipient muted'}>{recipient.text}</span> : null}
                       <Link to={`/admin/clients/${w.client_id}`} className="rf-plink">
                         Открыть клиента
                       </Link>
@@ -267,6 +276,7 @@ export function ReferralPhone() {
             {decided.rows.map((w) => {
               const name = personName(w.client, w.client_id);
               const state = statusText(w);
+              const recipient = recipientText(w, data.summary);
               return (
                 <li key={w.id} className="hp-pay">
                   <Avatar id={w.client_id} name={name} className="hp-ava" />
@@ -279,6 +289,7 @@ export function ReferralPhone() {
                       <span className={`pr-state ${state.tone}`}>{state.text}</span>
                       <span className="muted"> · {dateTime(w.decided_at ?? w.created_at)}</span>
                     </span>
+                    {recipient ? <span className={recipient.known ? 'hp-note' : 'hp-note muted'}>{recipient.text}</span> : null}
                     {w.comment ? <span className="hp-note muted rf-pclamp">{w.comment}</span> : null}
                   </Link>
                 </li>
@@ -335,6 +346,11 @@ export function ReferralPhone() {
             })}
           </ul>
         ) : null}
+        {canAdd ? (
+          <button type="button" className="pr-padd press" aria-haspopup="dialog" onClick={() => setAdding(true)}>
+            Добавить участника
+          </button>
+        ) : null}
         {people.rest > 0 ? (
           <button type="button" className="pr-padd press" onClick={people.showAll}>
             Показать ещё {people.rest}
@@ -358,6 +374,18 @@ export function ReferralPhone() {
             </Link>
           </div>
         </section>
+      ) : null}
+
+      {adding && general !== null ? (
+        <PercentDialog
+          general={general}
+          onClose={() => setAdding(false)}
+          onSaved={(id, percent, referrer) => {
+            data.applyPercent(id, percent, referrer);
+            setAdding(false);
+            setToast(percent === null ? `Действует общий процент, ${general}%` : `Личный процент ${percent}% сохранён`);
+          }}
+        />
       ) : null}
 
       {toast ? (

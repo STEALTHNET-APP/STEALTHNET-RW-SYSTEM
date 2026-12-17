@@ -294,6 +294,7 @@ function profileOut(block: ProfileBlock): ProfileBlock {
         place: block.place === 'card' ? block.place : undefined,
         title: phraseOut(block.title),
         text: phraseOut(block.text, true),
+        qr: block.qr === true ? block.qr : undefined,
       });
     case 'links':
       return compact({ kind: block.kind, on: shown(block.on), items: block.items?.length ? block.items.map((item) => itemOut(item, true)) : undefined });

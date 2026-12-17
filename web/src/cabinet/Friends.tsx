@@ -8,7 +8,7 @@ import { Card, useCabinet } from './CabinetApp';
 import { ReferralQr } from './ReferralQr';
 import type { PayoutOption, Referral, TransferDone, Withdrawal } from './model';
 import { amountBody, refHistory, requestId, TRANSFER_NOTE, wholeAmount } from './transfers';
-import { firstPayout, payoutDetails, payoutLabel as methodLabel, WITHDRAWAL_STATUS as STATUS } from './withdrawals';
+import { EMPTY_PAYOUT, firstPayout, payoutFields, payoutLabel as methodLabel, payoutProblem, payoutTarget, payoutTo, WITHDRAWAL_STATUS as STATUS } from './withdrawals';
 
 type Status = { text: string; bad: boolean } | null;
 
@@ -81,7 +81,7 @@ function WithdrawForm({ balance, methods, onDone }: { balance: Money; methods: P
   const { me } = useCabinet();
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('');
-  const [details, setDetails] = useState('');
+  const [form, setForm] = useState(EMPTY_PAYOUT);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<Status>(null);
   const chosen = methods.find((m) => m.id === method) ?? methods.find((m) => m.id === firstPayout(methods, me.currency)) ?? null;
@@ -94,16 +94,17 @@ function WithdrawForm({ balance, methods, onDone }: { balance: Money; methods: P
       setStatus({ text: t('Выберите, куда вывести'), bad: true });
       return;
     }
-    if (!amount.trim() || !details.trim()) {
-      setStatus({ text: t('Укажите сумму и реквизиты'), bad: true });
+    const problem = payoutProblem(chosen, amount, form);
+    if (problem) {
+      setStatus({ text: problem, bad: true });
       return;
     }
     setBusy(true);
     setStatus(null);
     try {
-      await api('/api/client/m/referral/withdrawals', { method: 'POST', body: { amount: amountBody(amount), method: chosen.id, details: details.trim() } });
+      await api('/api/client/m/referral/withdrawals', { method: 'POST', body: { amount: amountBody(amount), ...payoutFields(chosen, form) } });
       setAmount('');
-      setDetails('');
+      setForm(EMPTY_PAYOUT);
       await onDone(t('Заявка отправлена. Деньги придут после проверки, статус виден ниже.'));
     } catch (err) {
       setStatus({ text: failText(err, t('Заявка не отправилась')), bad: true });
@@ -134,9 +135,21 @@ function WithdrawForm({ balance, methods, onDone }: { balance: Money; methods: P
           ))}
         </span>
       </span>
+      {chosen?.recipient ? (
+        <>
+          <label className="cb-field">
+            {t('Банк')}
+            <input value={form.bank} onChange={(e) => setForm({ ...form, bank: e.target.value })} placeholder={t('Какой банк выпустил карту')} maxLength={60} disabled={busy} />
+          </label>
+          <label className="cb-field">
+            {t('Имя получателя')}
+            <input value={form.recipient} onChange={(e) => setForm({ ...form, recipient: e.target.value })} placeholder={t('Как в банке')} autoComplete="name" maxLength={100} disabled={busy} />
+          </label>
+        </>
+      ) : null}
       <label className="cb-field">
         {t('Реквизиты')}
-        <input value={details} onChange={(e) => setDetails(e.target.value)} placeholder={chosen?.hint ?? ''} maxLength={200} disabled={busy} />
+        <input value={form.details} onChange={(e) => setForm({ ...form, details: e.target.value })} placeholder={chosen?.hint ?? ''} maxLength={200} disabled={busy} />
       </label>
       <StatusLine status={status} />
       <div className="cb-btns">
@@ -403,8 +416,9 @@ export function FriendsPage() {
                 <li key={`w${w.id}`} className="cb-payrow">
                   <span className="cb-payrow-main">
                     <strong>
-                      {methodLabel(w)} · {payoutDetails(w.details)}
+                      {methodLabel(w)} · {payoutTarget(w)}
                     </strong>
+                    {payoutTo(w) ? <span className="cb-small">{payoutTo(w)}</span> : null}
                     <span className="cb-small cb-muted">
                       {dateLong(w.created_at, true)}
                       {w.comment ? ` · ${w.comment}` : ''}

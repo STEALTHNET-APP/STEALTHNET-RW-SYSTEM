@@ -653,6 +653,18 @@ const LINK: Var = Var {
     name: "link",
     hint: "ссылка-приглашение",
 };
+const BANK: Var = Var {
+    name: "bank",
+    hint: "банк, который указал клиент",
+};
+const RECIPIENT: Var = Var {
+    name: "recipient",
+    hint: "имя получателя, которое указал клиент",
+};
+const CARD_TAIL: Var = Var {
+    name: "card",
+    hint: "последние 4 цифры карты",
+};
 const MINIMUM: Var = Var {
     name: "minimum",
     hint: "минимальная сумма вывода",
@@ -2657,6 +2669,27 @@ pub static CATALOG: &[Entry] = &[
         "Реквизиты",
         "Укажите реквизиты. {hint}",
         &[HINT],
+    ),
+    text(
+        "ref.bank",
+        Referral,
+        "Вопрос про банк (если включено «Спрашивать банк и имя получателя»)",
+        "В каком банке карта? Напишите название.",
+        &[],
+    ),
+    text(
+        "ref.recipient",
+        Referral,
+        "Вопрос про имя получателя (если включено «Спрашивать банк и имя получателя»)",
+        "На чьё имя карта? Напишите имя получателя, как в банке.",
+        &[],
+    ),
+    text(
+        "ref.payout_to",
+        Referral,
+        "Куда придут деньги по заявке, с банком и именем",
+        "Куда: {bank}, {recipient}, карта •• {card}",
+        &[BANK, RECIPIENT, CARD_TAIL],
     ),
     text(
         "ref.requested",

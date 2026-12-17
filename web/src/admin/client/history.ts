@@ -1,9 +1,11 @@
 import { count, dateLong, days, money, moneyExact, periodLabel, timeHM, traffic, type Money } from '../../lib/format';
 import { START_VIA_TEXT, startMark, startVia } from '../../lib/utmTags';
-import { referralCode, referralHistory } from './referralModel';
-import type { Amount, HistoryItem, OrderBrief, Person } from './types';
+import { personTitle, referralCode, referralHistory } from './referralModel';
+import type { Amount, HistoryItem, OrderBrief, Person, ReferralCredit } from './types';
 
-export type HistoryLine = { key: string; when: string; what: string; note: string; sum: string; refund?: number };
+export type HistoryLine = { key: string; when: string; what: string; note: string; sum: string; refund?: number; from?: HistoryFrom };
+
+export type HistoryFrom = { clientId: number; name: string; payment: number; date: string };
 
 export type HistoryWho = { clientId: number; referrer: Person | null; referrerManual?: boolean };
 
@@ -219,6 +221,24 @@ function personText(person: Person): string {
   return person.name ?? `клиент ${person.client_id}`;
 }
 
+const CREDIT_TEXT: Record<number, string> = {
+  2: 'Начислено за друга приглашённого, второй уровень',
+  3: 'Начислено за друга друзей, третий уровень',
+};
+
+function referralCredit(credit: ReferralCredit): Pick<HistoryLine, 'what' | 'note' | 'from'> {
+  return {
+    what: CREDIT_TEXT[credit.level] ?? 'Начислено за приглашённого друга',
+    note: `${bought(credit.order)}, ${amountText(credit.payment.amount)} · ${credit.percent}% на реферальный баланс`,
+    from: {
+      clientId: credit.client.client_id,
+      name: personTitle(credit.client),
+      payment: credit.payment.number,
+      date: credit.paid_at ? dateLong(credit.paid_at) : '',
+    },
+  };
+}
+
 export function historyLine(item: HistoryItem, index: number, who: HistoryWho): HistoryLine {
   const base = { key: `${item.type}-${item.at}-${index}`, when: historyWhen(item.at) };
   switch (item.type) {
@@ -290,6 +310,9 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
           }
           const exact = kind.startsWith('topup_bonus') || kind === 'email_bonus' || kind === 'channel_bonus' || kind === 'telegram_bonus';
           const sum = delta ? `${plus ? '+' : ''}${exact ? moneyExact(delta) : money(delta)}` : '';
+          if (kind === 'referral_credit' && item.referral) {
+            return { ...base, ...referralCredit(item.referral), sum };
+          }
           const what =
             kind === 'admin_adjust'
               ? plus
@@ -494,6 +517,12 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
           const minor = amount && typeof amount.minor === 'number' ? Math.abs(amount.minor) : null;
           const sum = amount && minor !== null ? `${plus ? '+' : ''}${moneyExact({ ...amount, minor: plus ? minor : -minor })}` : '';
           return { ...base, what: plus ? 'Начислено на реферальный баланс' : 'Списано с реферального баланса', note: reason ? `${actor}: «${cut(reason, 70)}»` : actor, sum };
+        }
+        case 'client.referral_percent': {
+          const to = num(details.to);
+          const before = num(details.from);
+          const was = before === null ? 'был общий' : `было ${before}%`;
+          return { ...base, what: to === null ? 'Реферальный процент снова общий' : `Личный реферальный процент ${to}%`, note: `${actor}: ${was}`, sum: '' };
         }
         case 'client.discount_granted':
         case 'client.discount_revoked': {
