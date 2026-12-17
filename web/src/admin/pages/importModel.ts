@@ -28,6 +28,10 @@ export type Counts = {
   settings?: number;
   referral_credits?: number;
   access_codes?: number;
+  trials?: number;
+  discounts?: number;
+  blocks?: number;
+  limit_rules?: number;
 };
 
 export type Skip = { code: string; count: number; text: string };
@@ -150,6 +154,10 @@ export const COUNT_LABELS: Array<{ key: keyof Counts; label: string; optional?: 
   { key: 'gifts', label: 'Подарочные коды', optional: true },
   { key: 'withdrawals', label: 'Заявки на вывод', optional: true },
   { key: 'auto_rules', label: 'Авторассылки', optional: true },
+  { key: 'trials', label: 'Варианты пробного', optional: true },
+  { key: 'discounts', label: 'Личные скидки', optional: true },
+  { key: 'blocks', label: 'Запреты тарифов', optional: true },
+  { key: 'limit_rules', label: 'Правила лимитов', optional: true },
   { key: 'access_codes', label: 'Коды доступа', optional: true },
 ];
 

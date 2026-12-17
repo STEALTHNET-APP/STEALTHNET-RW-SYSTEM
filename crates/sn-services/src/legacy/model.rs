@@ -2,9 +2,11 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sn_domain::client::Locale;
 use sn_domain::money::Currency;
+use sn_domain::renewal::RenewalRules;
 use sn_domain::subscription::SubscriptionKind;
 use sn_domain::traffic::TrafficReset;
 use sn_modules::catalog::promo;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -375,8 +377,107 @@ pub struct LAutoRule {
     pub subject: Option<String>,
     pub text: String,
     pub buttons: Vec<(String, String)>,
+    pub offer: Option<LRuleOffer>,
     pub discount: bool,
+    pub notes: Vec<String>,
     pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LRuleOffer {
+    Code { code: String, percent: Option<u8> },
+    Personal { percent: u16, once: bool },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LChoice {
+    pub tariff_old_id: String,
+    pub delta_minor: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct LTrial {
+    pub old_id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub days: u32,
+    pub limit_bytes: Option<u64>,
+    pub reset: TrafficReset,
+    pub squads: Vec<Uuid>,
+    pub devices: u32,
+}
+
+#[derive(Debug, Clone)]
+pub struct LTrialUse {
+    pub client_old_id: String,
+    pub trial_old_id: String,
+    pub used_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LBlock {
+    pub client_old_id: String,
+    pub tariff_old_id: String,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LDiscount {
+    pub client_old_id: String,
+    pub percent: u8,
+    pub once: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LLimitRule {
+    pub old_id: String,
+    pub name: String,
+    pub tariffs: Vec<String>,
+    pub weekly: bool,
+    pub limit_gb: f64,
+    pub block: bool,
+    pub hold_hours: Option<u32>,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Carried {
+    pub choices: HashMap<String, Vec<LChoice>>,
+    pub option_tariff: HashMap<String, String>,
+    pub sub_variant: HashMap<String, String>,
+    pub renewal: HashMap<String, RenewalRules>,
+    pub locations: HashMap<String, String>,
+    pub trials: Vec<LTrial>,
+    pub trial_uses: Vec<LTrialUse>,
+    pub trial_unknown: HashSet<String>,
+    pub blocks: Vec<LBlock>,
+    pub discounts: Vec<LDiscount>,
+    pub people: bool,
+    pub device_prices: HashMap<String, i64>,
+    pub limit_rules: Vec<LLimitRule>,
+    pub limit_skip: Vec<String>,
+}
+
+impl Carried {
+    pub fn family(&self, tariff_old_id: &str) -> Vec<String> {
+        let mut family = vec![tariff_old_id.to_string()];
+        for choice in self.choices.get(tariff_old_id).into_iter().flatten() {
+            if !family.contains(&choice.tariff_old_id) {
+                family.push(choice.tariff_old_id.clone());
+            }
+        }
+        family
+    }
+
+    pub fn base_of(&self, tariff_old_id: &str) -> Option<&str> {
+        self.choices
+            .iter()
+            .find(|(base, choices)| {
+                base.as_str() != tariff_old_id
+                    && choices.iter().any(|c| c.tariff_old_id == tariff_old_id)
+            })
+            .map(|(base, _)| base.as_str())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -432,6 +533,7 @@ pub struct Legacy {
     pub access_codes: Vec<LAccessCode>,
     pub category_limits: std::collections::HashMap<String, u32>,
     pub device_discounts: std::collections::HashMap<String, Vec<sn_domain::tariff::DeviceDiscount>>,
+    pub carried: Carried,
     pub skipped: Vec<Skip>,
     pub problems: Vec<Problem>,
 }
@@ -461,6 +563,7 @@ impl Legacy {
             access_codes: Vec::new(),
             category_limits: std::collections::HashMap::new(),
             device_discounts: std::collections::HashMap::new(),
+            carried: Carried::default(),
             skipped: Vec::new(),
             problems: Vec::new(),
         }

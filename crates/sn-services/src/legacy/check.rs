@@ -602,6 +602,7 @@ pub async fn preview(
     } else {
         (None, None)
     };
+    issues.extend(super::carry::preview(services, legacy, multi.as_ref()).await?);
     let preview = Preview {
         detected: legacy.source,
         dumped_at: legacy.dumped_at,
@@ -615,11 +616,19 @@ pub async fn preview(
             tickets: legacy.tickets.len() as u64,
             admins: legacy.admins.len() as u64,
             gifts: legacy.gifts.len() as u64,
-            auto_rules: legacy.auto_rules.len() as u64,
+            auto_rules: legacy
+                .auto_rules
+                .iter()
+                .filter(|rule| super::extras::carries(rule))
+                .count() as u64,
             withdrawals: legacy.withdrawals.len() as u64,
             settings: legacy.settings.len() as u64,
             referral_credits: legacy.referral_credits.len() as u64,
             access_codes: legacy.access_codes.len() as u64,
+            trials: legacy.carried.trials.len() as u64,
+            discounts: legacy.carried.discounts.len() as u64,
+            blocks: legacy.carried.blocks.len() as u64,
+            limit_rules: legacy.carried.limit_rules.len() as u64,
         },
         balances: Balances {
             clients: positive.len() as u64,

@@ -1,6 +1,7 @@
 pub mod apply;
 pub mod archive;
 pub mod bedolaga;
+pub mod carry;
 pub mod check;
 pub mod chill;
 pub mod chill_file;
@@ -20,9 +21,12 @@ pub mod runs;
 pub mod software;
 pub mod sqlite;
 pub mod stealthnet;
+pub mod stealthnet_carry;
 pub mod table;
 pub mod telegram_shop;
 
+#[cfg(test)]
+mod carry_tests;
 #[cfg(test)]
 mod code_tests;
 #[cfg(test)]
@@ -636,6 +640,10 @@ fn entity_word(entity: &str) -> &'static str {
         "promo" => "Промокод",
         "payment" => "Платёж",
         "ticket" => "Обращение",
+        "trial" => "Пробный период",
+        "auto_rule" => "Авторассылка",
+        "broadcast" => "Рассылка",
+        "limit_rule" => "Лимит трафика",
         _ => "Прочее",
     }
 }

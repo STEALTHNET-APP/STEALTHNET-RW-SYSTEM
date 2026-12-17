@@ -1,7 +1,8 @@
+use super::carry::{self, TrialMode};
 use super::mail::{self, MailPlan};
 use super::model::{
-    DelayUnit, InvoicePurpose, LAdmin, LAutoRule, LGift, LInvoice, LWithdrawal, Legacy, Source,
-    WithdrawalState,
+    DelayUnit, InvoicePurpose, LAdmin, LAutoRule, LGift, LInvoice, LRuleOffer, LWithdrawal, Legacy,
+    Source, WithdrawalState,
 };
 use super::multi::{self, MultiPlan};
 use super::runs::IssueRow;
@@ -22,9 +23,10 @@ use sn_domain::order::PurchaseIntent;
 use sn_domain::settings::{SupportMode, TrialSettings};
 use sn_domain::traffic::{TrafficPolicy, TrafficReset};
 use sn_modules::catalog::broadcast::{
-    BotSection, ButtonSpec, Channel, Delay, RuleDraft, Trigger, Unit, create_rule,
+    BotSection, ButtonSpec, Channel, Delay, Personal, RuleDraft, RulePromo, Trigger, Unit,
+    create_rule,
 };
-use sn_modules::catalog::gifts;
+use sn_modules::catalog::{gifts, limits};
 use sn_store::Db;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -39,7 +41,11 @@ pub struct Done {
     pub gifts: u64,
     pub rules: u64,
     pub invoices: u64,
+    pub trials: u64,
+    pub limit_rules: u64,
 }
+
+const OFFER_REPEAT_DAYS: u16 = 30;
 
 pub struct Extras<'a> {
     pub services: &'a Services,
@@ -52,6 +58,7 @@ pub struct Extras<'a> {
     pub periods_by_days: &'a HashMap<(i64, u32), i64>,
     pub periods: &'a HashMap<String, i64>,
     pub subs: &'a HashMap<String, i64>,
+    pub trial: &'a TrialMode,
     pub issues: Vec<IssueRow>,
     pub done: Done,
 }
@@ -230,12 +237,20 @@ fn trigger_of(rule: &LAutoRule) -> Option<(Trigger, Delay)> {
             Trigger::NoPurchase
         }
         "no_traffic" | "not_connected" => Trigger::NotConnected,
+        "trial_not_connected" | "inactive_no_subscription" => Trigger::NoSubscription,
         _ => return None,
     };
     Some((trigger, delay_of(rule, trigger)))
 }
 
 fn delay_of(rule: &LAutoRule, trigger: Trigger) -> Delay {
+    if rule.unit == DelayUnit::Minutes
+        && trigger.by_minutes()
+        && rule.delay % 60 != 0
+        && rule.delay <= i64::from(trigger.max_amount(Unit::Minutes))
+    {
+        return delay_within(rule.delay, Unit::Minutes, trigger);
+    }
     let hours = match rule.unit {
         DelayUnit::Days => return delay_within(rule.delay, Unit::Days, trigger),
         DelayUnit::Hours => rule.delay,
@@ -251,7 +266,7 @@ fn delay_of(rule: &LAutoRule, trigger: Trigger) -> Delay {
 
 fn delay_within(amount: i64, unit: Unit, trigger: Trigger) -> Delay {
     let (min, max) = (
-        i64::from(trigger.min_amount()),
+        i64::from(trigger.lowest(unit)),
         i64::from(trigger.max_amount(unit)),
     );
     Delay {
@@ -287,15 +302,39 @@ fn rule_notes(rule: &LAutoRule, draft: &RuleDraft) -> Vec<String> {
             draft.trigger.timing(delay, None)
         ));
     }
-    if draft.text != rule.text.trim() {
-        notes.push("Из текста убраны подстановки промокода и скидки: проверьте его.".into());
+    if offer_text(&rule.text, rule.offer.as_ref()).contains("{{") {
+        notes.push("Из текста убраны подстановки, которых здесь нет: проверьте его.".into());
     }
+    match &rule.offer {
+        Some(LRuleOffer::Code { .. }) if rule.text.contains("{{PROMOCODE}}") => notes.push(
+            "В текст вписан общий промокод, как в старой панели. Вместо него можно выбрать в правиле личный промокод для каждого."
+                .into(),
+        ),
+        Some(LRuleOffer::Code { .. }) => notes.push(
+            "К правилу был привязан промокод, но в тексте его нет: проверьте текст.".into(),
+        ),
+        Some(LRuleOffer::Personal { percent, once }) => notes.push(format!(
+            "Вместе с сообщением клиент получит личную скидку {percent} %{}, как в старой панели.",
+            if *once {
+                " на одну покупку"
+            } else {
+                ", пока вы её не отзовёте"
+            }
+        )),
+        None => {}
+    }
+    if draft.trigger == Trigger::NoSubscription {
+        notes.push(
+            "Перенесённым клиентам оно не напишет, только тем, кто зарегистрируется здесь.".into(),
+        );
+    }
+    notes.extend(rule.notes.iter().cloned());
     if draft.buttons.len() < rule.buttons.len() {
         notes.push("Кнопка со ссылкой, которой нет в новом боте, убрана.".into());
     }
     if rule.discount {
         notes.push(
-            "К правилу была привязана скидка или промокод, они не переносятся. Если текст их обещает, выберите в правиле промокод или личную скидку либо поправьте текст."
+            "К правилу был привязан промокод, которого в копии нет. Если текст его обещает, выберите в правиле промокод или личную скидку либо поправьте текст."
                 .into(),
         );
     }
@@ -305,6 +344,105 @@ fn rule_notes(rule: &LAutoRule, draft: &RuleDraft) -> Vec<String> {
         );
     }
     notes
+}
+
+fn offer_text(raw: &str, offer: Option<&LRuleOffer>) -> String {
+    let raw = &raw.replace("{{DISCOUNT}}%", "{{DISCOUNT}}");
+    match offer {
+        Some(LRuleOffer::Code { code, percent }) => {
+            let text = raw.replace("{{PROMOCODE}}", code);
+            match percent {
+                Some(percent) => text.replace("{{DISCOUNT}}", &format!("{percent}%")),
+                None => text,
+            }
+        }
+        Some(LRuleOffer::Personal { .. }) => raw.replace("{{DISCOUNT}}", "{discount}"),
+        None => raw.to_string(),
+    }
+}
+
+fn planned(rule: &LAutoRule) -> Result<(RuleDraft, Vec<String>), String> {
+    let Some((trigger, delay)) = trigger_of(rule) else {
+        return Err(match rule.trigger.as_str() {
+            "inactive_with_subscription" => {
+                "повода «есть подписка, но пробный не брал и ничего не покупал» в новой системе нет"
+                    .into()
+            }
+            _ => "такого повода в новой системе нет".into(),
+        });
+    };
+    let draft = RuleDraft {
+        trigger,
+        amount: delay.amount,
+        unit: delay.unit,
+        percent: None,
+        with_autorenew: false,
+        channel: match rule.channel.as_str() {
+            "email" => Channel::Email,
+            "both" => Channel::Both,
+            _ => Channel::Bot,
+        },
+        subject: rule.subject.clone(),
+        text: clean_rule_text(&offer_text(&rule.text, rule.offer.as_ref())),
+        image_id: None,
+        buttons: rule
+            .buttons
+            .iter()
+            .filter_map(|(label, url)| rule_button(label, url))
+            .collect(),
+        en: None,
+        enabled: false,
+        audience: None,
+        promo: match rule.offer {
+            Some(LRuleOffer::Personal { percent, once }) => Some(RulePromo {
+                percent,
+                amount: None,
+                days: 0,
+                repeat_days: OFFER_REPEAT_DAYS,
+                personal: Some(Personal { once }),
+            }),
+            _ => None,
+        },
+        site: None,
+    };
+    let notes = rule_notes(rule, &draft);
+    Ok((draft, notes))
+}
+
+fn rule_title(rule: &LAutoRule) -> String {
+    rule.name.clone().unwrap_or_else(|| rule.trigger.clone())
+}
+
+pub fn carries(rule: &LAutoRule) -> bool {
+    planned(rule).is_ok()
+}
+
+pub fn rule_issue(stage: &'static str, rule: &LAutoRule) -> Option<IssueRow> {
+    let (word, left) = if stage == "check" {
+        ("Перенесётся", "не перенесётся")
+    } else {
+        ("Перенесена", "не перенесена")
+    };
+    let title = rule_title(rule);
+    let (code, details) = match planned(rule) {
+        Err(why) => (
+            "rule_skipped",
+            format!("Авторассылка «{title}» {left}: {why}"),
+        ),
+        Ok((_, notes)) if notes.is_empty() => return None,
+        Ok((_, notes)) => (
+            "rule_changed",
+            format!("{word} выключенной. {}", notes.join(" ")),
+        ),
+    };
+    Some(carry::issue(
+        stage,
+        code,
+        "auto_rule",
+        Some(&rule.old_id),
+        Some(title),
+        details,
+    ))
 }
 
 impl<'a> Extras<'a> {
@@ -415,18 +553,22 @@ impl<'a> Extras<'a> {
                 match self.actor().await? {
                     Some(actor) => {
                         self.settings(actor).await;
+                        self.trial_claims().await?;
                         self.providers(actor).await;
                         let mut conn = self.services.store().conn().await?;
                         self.remember(&mut conn, "settings", "applied", self.run_id)
                             .await?;
                     }
-                    None => self.issue(
-                        "settings_skipped",
-                        "setting",
-                        None,
-                        None,
-                        "В установке нет владельца — настройки бота и платёжек не перенесены. Создайте владельца и перенесите снова",
-                    ),
+                    None => {
+                        self.issue(
+                            "settings_skipped",
+                            "setting",
+                            None,
+                            None,
+                            "В установке нет владельца — настройки бота и платёжек не перенесены. Создайте владельца и перенесите снова",
+                        );
+                        self.trial_claims().await?;
+                    }
                 }
             } else if !self.legacy.settings.is_empty() {
                 self.issue(
@@ -444,7 +586,176 @@ impl<'a> Extras<'a> {
         self.withdrawals().await?;
         self.gifts().await?;
         self.rules().await?;
+        self.limits().await?;
         self.invoices().await?;
+        Ok(())
+    }
+
+    async fn trials(&mut self, actor: AdminId) -> ServiceResult<HashMap<String, i64>> {
+        let settings = carry::trial_settings(self.legacy);
+        let saved = self
+            .services
+            .settings_ops()
+            .update_trial(&settings, actor)
+            .await?;
+        let map: HashMap<String, i64> = self
+            .legacy
+            .carried
+            .trials
+            .iter()
+            .zip(&saved.variants)
+            .map(|(old, new)| (old.old_id.clone(), i64::from(new.id)))
+            .collect();
+        let mut conn = self.services.store().conn().await?;
+        for (old_id, id) in &map {
+            self.remember(&mut conn, "trial", old_id, *id).await?;
+        }
+        self.done.trials = map.len() as u64;
+        Ok(map)
+    }
+
+    async fn trial_claims(&mut self) -> ServiceResult<()> {
+        if *self.trial != TrialMode::Later {
+            return Ok(());
+        }
+        let map = match self.actor().await? {
+            Some(actor) => match self.trials(actor).await {
+                Ok(map) => {
+                    self.done.settings += 1;
+                    Some(map)
+                }
+                Err(err) => {
+                    self.issue(
+                        "setting_skipped",
+                        "setting",
+                        None,
+                        Some("Пробный период".into()),
+                        format!(
+                            "Не перенесено: {err}. Задайте вручную. Взятый раньше пробный считается взятым целиком"
+                        ),
+                    );
+                    None
+                }
+            },
+            None => None,
+        };
+        let legacy = self.legacy;
+        let claims = carry::TrialClaims::of(legacy);
+        let took: HashSet<&str> = legacy
+            .carried
+            .trial_uses
+            .iter()
+            .map(|u| u.client_old_id.as_str())
+            .chain(legacy.carried.trial_unknown.iter().map(String::as_str))
+            .collect();
+        for chunk in legacy.clients.chunks(400) {
+            let mut tx = self.services.store().begin().await?;
+            for client in chunk {
+                let Some(id) = self.clients.get(&client.old_id) else {
+                    continue;
+                };
+                match &map {
+                    Some(map) => claims.apply(&mut tx, map, client, *id).await?,
+                    None if took.contains(client.old_id.as_str()) => {
+                        carry::claim_all(&mut tx, *id, client).await?;
+                    }
+                    None => {}
+                }
+            }
+            tx.commit().await?;
+        }
+        Ok(())
+    }
+
+    async fn limits(&mut self) -> ServiceResult<()> {
+        let legacy = self.legacy;
+        let ctx = self.services.module_context();
+        let known = self.known("limit_rule").await?;
+        for rule in &legacy.carried.limit_rules {
+            if known.contains_key(&rule.old_id) {
+                continue;
+            }
+            let Some(input) = carry::limit_input(rule, self.tariffs) else {
+                self.issue(
+                    "limit_rule_skipped",
+                    "limit_rule",
+                    Some(&rule.old_id),
+                    Some(rule.name.clone()),
+                    format!(
+                        "Правило «{}» не перенесено: его тарифов здесь нет",
+                        rule.name
+                    ),
+                );
+                continue;
+            };
+            match limits::save(&ctx, None, &input, self.admin).await {
+                Ok(saved) => {
+                    let mut conn = self.services.store().conn().await?;
+                    self.remember(&mut conn, "limit_rule", &rule.old_id, saved.id)
+                        .await?;
+                    self.done.limit_rules += 1;
+                }
+                Err(err) => self.issue(
+                    "limit_rule_skipped",
+                    "limit_rule",
+                    Some(&rule.old_id),
+                    Some(rule.name.clone()),
+                    format!("Правило «{}» не перенесено: {err}", rule.name),
+                ),
+            }
+        }
+        self.limit_skip().await
+    }
+
+    async fn limit_skip(&mut self) -> ServiceResult<()> {
+        let known = self.known("limit_skip").await?;
+        let fresh: Vec<(&String, i64)> = self
+            .legacy
+            .carried
+            .limit_skip
+            .iter()
+            .filter(|old| !known.contains_key(*old))
+            .filter_map(|old| Some((old, *self.clients.get(old)?)))
+            .collect();
+        if fresh.is_empty() {
+            return Ok(());
+        }
+        let Some(actor) = self.actor().await? else {
+            return Ok(());
+        };
+        let mut conn = self.services.store().conn().await?;
+        let mut ids = limits::skip::stored(&mut conn).await?;
+        drop(conn);
+        ids.extend(fresh.iter().map(|(_, id)| *id));
+        let text = ids
+            .iter()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let update = ModuleConfigUpdate {
+            config: Map::from_iter([(limits::skip::KEY.to_string(), Value::String(text))]),
+            clear: Vec::new(),
+        };
+        let saved = self
+            .services
+            .settings_ops()
+            .update_module_config(ModuleId::Limits, &update, actor)
+            .await;
+        match saved {
+            Ok(_) => {
+                let mut conn = self.services.store().conn().await?;
+                for (old, id) in fresh {
+                    self.remember(&mut conn, "limit_skip", old, id).await?;
+                }
+            }
+            Err(err) => self.issue(
+                "limit_skip",
+                "limit_rule",
+                None,
+                None,
+                format!("Исключения из правил лимитов не перенесены: {err}. Добавьте клиентов в «Не трогать» вручную"),
+            ),
+        }
         Ok(())
     }
 
@@ -856,7 +1167,8 @@ impl<'a> Extras<'a> {
             .and_then(|v| v.parse::<u32>().ok())
             .unwrap_or(0);
         let squad = value(old, "trial_squad_uuid").and_then(|v| uuid::Uuid::parse_str(v).ok());
-        if let (true, Some(squad), true) = (days > 0, squad, unset("billing.trial")) {
+        let single = unset("billing.trial") && *self.trial != TrialMode::Later;
+        if let (true, Some(squad), true) = (days > 0, squad, single) {
             let devices = value(old, "trial_device_limit")
                 .or_else(|| value(old, "trial_devices"))
                 .and_then(|v| v.parse::<u32>().ok())
@@ -1598,44 +1910,9 @@ impl<'a> Extras<'a> {
             if known.contains_key(&rule.old_id) {
                 continue;
             }
-            let title = rule.name.clone().unwrap_or_else(|| rule.trigger.clone());
-            let Some((trigger, delay)) = trigger_of(rule) else {
-                self.issue(
-                    "rule_skipped",
-                    "auto_rule",
-                    Some(&rule.old_id),
-                    Some(title),
-                    format!(
-                        "Авторассылка «{}» не перенесена: такого повода в новой системе нет",
-                        rule.trigger
-                    ),
-                );
+            let Ok((draft, _)) = planned(rule) else {
+                self.issues.extend(rule_issue("apply", rule));
                 continue;
-            };
-            let draft = RuleDraft {
-                trigger,
-                amount: delay.amount,
-                unit: delay.unit,
-                percent: None,
-                with_autorenew: false,
-                channel: match rule.channel.as_str() {
-                    "email" => Channel::Email,
-                    "both" => Channel::Both,
-                    _ => Channel::Bot,
-                },
-                subject: rule.subject.clone(),
-                text: clean_rule_text(&rule.text),
-                image_id: None,
-                buttons: rule
-                    .buttons
-                    .iter()
-                    .filter_map(|(label, url)| rule_button(label, url))
-                    .collect(),
-                en: None,
-                enabled: false,
-                audience: None,
-                promo: None,
-                site: None,
             };
             match create_rule(&ctx, &draft, self.admin).await {
                 Ok(created) => {
@@ -1643,22 +1920,13 @@ impl<'a> Extras<'a> {
                     self.remember(&mut conn, "auto_rule", &rule.old_id, created.id)
                         .await?;
                     self.done.rules += 1;
-                    let notes = rule_notes(rule, &draft);
-                    if !notes.is_empty() {
-                        self.issue(
-                            "rule_changed",
-                            "auto_rule",
-                            Some(&rule.old_id),
-                            Some(title),
-                            format!("Перенесена выключенной. {}", notes.join(" ")),
-                        );
-                    }
+                    self.issues.extend(rule_issue("apply", rule));
                 }
                 Err(err) => self.issue(
                     "rule_skipped",
                     "auto_rule",
                     Some(&rule.old_id),
-                    Some(title),
+                    Some(rule_title(rule)),
                     format!("Авторассылка не перенесена: {err}"),
                 ),
             }
@@ -1852,6 +2120,10 @@ mod tests {
     #[test]
     fn срок_старой_авторассылки_приводится_к_часам_и_дням() {
         use DelayUnit::{Days, Hours, Minutes};
+        let minutes = |amount| Delay {
+            amount,
+            unit: Unit::Minutes,
+        };
         let delay = |trigger: &str, delay, unit| {
             let rule = LAutoRule {
                 old_id: "r1".into(),
@@ -1863,6 +2135,8 @@ mod tests {
                 subject: None,
                 text: "Текст".into(),
                 buttons: Vec::new(),
+                offer: None,
+                notes: Vec::new(),
                 discount: false,
                 enabled: true,
             };
@@ -1874,7 +2148,9 @@ mod tests {
             ("subscription_expired", 60, Minutes, Delay::hours(1)),
             ("subscription_expired", 89, Minutes, Delay::hours(1)),
             ("subscription_expired", 90, Minutes, Delay::hours(2)),
-            ("subscription_ending_soon", 5, Minutes, Delay::hours(1)),
+            ("subscription_ending_soon", 5, Minutes, minutes(10)),
+            ("subscription_ending_soon", 45, Minutes, minutes(45)),
+            ("subscription_ending_soon", 120, Minutes, Delay::hours(2)),
             ("after_registration", 10, Minutes, Delay::hours(1)),
             ("no_traffic", 30, Minutes, Delay::hours(1)),
             ("subscription_ending_soon", 168, Hours, Delay::hours(168)),

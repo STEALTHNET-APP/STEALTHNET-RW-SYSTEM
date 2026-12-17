@@ -1,3 +1,4 @@
+use super::carry;
 use super::check::{SubIssues, identity_owners, legacy_map, links};
 use super::matcher::{Matched, RemnaIndex};
 use super::model::*;
@@ -46,6 +47,7 @@ pub struct Applier<'a> {
     periods_by_days: HashMap<(i64, u32), i64>,
     clients: HashMap<String, i64>,
     subs: HashMap<String, i64>,
+    trial: carry::TrialMode,
     notify: Option<super::Notify>,
 }
 
@@ -145,6 +147,7 @@ impl<'a> Applier<'a> {
             periods_by_days: HashMap::new(),
             clients: HashMap::new(),
             subs: HashMap::new(),
+            trial: carry::TrialMode::Plain,
             notify,
         }
     }
@@ -202,7 +205,8 @@ impl<'a> Applier<'a> {
             let mut conn = self.services.store().conn().await?;
             sqlx::query(
                 "DELETE FROM import_issues WHERE run_id = $1 AND (stage = 'apply' \
-                 OR code IN ('subscription_missing', 'subscription_ambiguous', 'subscription_taken', 'subscription_shared'))",
+                 OR code IN ('subscription_missing', 'subscription_ambiguous', 'subscription_taken', 'subscription_shared', \
+                     'rule_skipped', 'rule_changed', 'trial_kept', 'variant_late'))",
             )
             .bind(self.run_id)
             .execute(conn.conn())
@@ -348,8 +352,10 @@ impl<'a> Applier<'a> {
             if let Some((id, data)) = tariff_map.get(&tariff.old_id)
                 && alive(&mut tx, "tariffs", *id).await?
             {
+                let mut marks = carry::object(data);
+                let before = marks.len();
                 if let Some(ladder) = ladder
-                    && data.get("discounts").is_none()
+                    && !marks.contains_key("discounts")
                 {
                     let current = tx.tariffs().get(TariffId(*id)).await?;
                     let max = current.devices.extra.as_ref().map_or(0, |e| e.max);
@@ -360,11 +366,21 @@ impl<'a> Applier<'a> {
                             .set_device_discounts(TariffId(*id), ladder)
                             .await?;
                     }
-                    let mut marked = data.clone();
-                    if let Some(object) = marked.as_object_mut() {
-                        object.insert("discounts".into(), serde_json::Value::Bool(true));
-                    }
-                    tariff_rows.push((tariff.old_id.clone(), *id, marked));
+                    marks.insert("discounts".into(), serde_json::Value::Bool(true));
+                }
+                let issues = carry::tariff(
+                    &mut tx,
+                    self.legacy,
+                    tariff,
+                    TariffId(*id),
+                    false,
+                    &mut marks,
+                    self.admin,
+                )
+                .await?;
+                self.issues.extend(issues);
+                if marks.len() > before {
+                    tariff_rows.push((tariff.old_id.clone(), *id, marks.into()));
                 }
                 let periods: Vec<(i64, i32)> =
                     sqlx::query_as("SELECT id, days FROM tariff_periods WHERE tariff_id = $1")
@@ -404,6 +420,15 @@ impl<'a> Applier<'a> {
                 },
             };
             let mut on_sale = tariff.on_sale;
+            let late = self
+                .legacy
+                .carried
+                .base_of(&tariff.old_id)
+                .is_some_and(|base| tariff_map.contains_key(base));
+            if late {
+                on_sale = false;
+                self.issues.push(carry::variant_late("apply", tariff));
+            }
             if let Some(known) = &squads {
                 let unknown: Vec<String> = tariff
                     .squads
@@ -471,18 +496,29 @@ impl<'a> Applier<'a> {
             let created = tx.tariffs().create(&new).await?;
             let id = created.id.0;
             let max = created.devices.extra.as_ref().map_or(0, |e| e.max);
-            let data = match ladder {
-                Some(ladder) if check_device_discounts(ladder, max).is_ok() => {
-                    tx.tariffs()
-                        .set_device_discounts(created.id, ladder)
-                        .await?;
-                    serde_json::json!({ "discounts": true })
-                }
-                _ => serde_json::json!({}),
-            };
+            let mut marks = serde_json::Map::new();
+            if let Some(ladder) = ladder
+                && check_device_discounts(ladder, max).is_ok()
+            {
+                tx.tariffs()
+                    .set_device_discounts(created.id, ladder)
+                    .await?;
+                marks.insert("discounts".into(), serde_json::Value::Bool(true));
+            }
+            let issues = carry::tariff(
+                &mut tx,
+                self.legacy,
+                tariff,
+                created.id,
+                true,
+                &mut marks,
+                self.admin,
+            )
+            .await?;
+            self.issues.extend(issues);
             self.tariffs.insert(tariff.old_id.clone(), id);
             self.tariff_names.insert(id, created.name.clone());
-            tariff_rows.push((tariff.old_id.clone(), id, data));
+            tariff_rows.push((tariff.old_id.clone(), id, marks.into()));
             for period in &created.periods {
                 self.periods_by_days.insert((id, period.days), period.id.0);
             }
@@ -531,17 +567,26 @@ impl<'a> Applier<'a> {
         let total = self.legacy.clients.len();
         let currency = self.legacy.currency;
         let legacy = self.legacy;
+        self.trial = carry::trial_mode(self.services, legacy).await?;
+        if self.trial == carry::TrialMode::Plain && !legacy.carried.trials.is_empty() {
+            self.issues.push(carry::trial_kept("apply", legacy));
+        }
+        let claims = carry::TrialClaims::of(legacy);
+        let people = carry::People::of(legacy);
         for (batch_no, chunk) in legacy.clients.chunks(BATCH).enumerate() {
             let mut tx = self.services.store().begin().await?;
             let mut rows = Vec::with_capacity(chunk.len());
             for client in chunk {
+                let mut marks = serde_json::Map::new();
                 let mapped = match map.get(&client.old_id) {
-                    Some((id, data)) if alive(&mut tx, "clients", *id).await? => Some((
-                        *id,
-                        data.get("balance")
+                    Some((id, data)) if alive(&mut tx, "clients", *id).await? => {
+                        marks = carry::object(data);
+                        let balance = marks
+                            .get("balance")
                             .and_then(serde_json::Value::as_i64)
-                            .unwrap_or(0),
-                    )),
+                            .unwrap_or(0);
+                        Some((*id, balance))
+                    }
                     _ => None,
                 };
                 let owner = client
@@ -559,9 +604,37 @@ impl<'a> Applier<'a> {
                     Fate::Updated => self.outcome.updated += 1,
                 }
                 self.identities(&mut tx, id, client).await?;
-                if client.trial_used || with_subs.contains(client.old_id.as_str()) {
-                    self.trial_claims(&mut tx, id, client).await?;
+                match &self.trial {
+                    carry::TrialMode::Plain => {
+                        if client.trial_used || with_subs.contains(client.old_id.as_str()) {
+                            carry::claim_all(&mut tx, id, client).await?;
+                        }
+                    }
+                    carry::TrialMode::Variants(map) => {
+                        claims.apply(&mut tx, map, client, id).await?;
+                    }
+                    carry::TrialMode::Later => {}
                 }
+                let issues = people
+                    .apply(
+                        &mut tx,
+                        legacy,
+                        &self.tariffs,
+                        client,
+                        ClientId(id),
+                        &mut marks,
+                        self.admin,
+                        self.services.now(),
+                    )
+                    .await?;
+                self.issues.extend(issues);
+                self.outcome.counts.discounts += u64::from(
+                    marks.contains_key("discount") && !marks.contains_key("discount_kept"),
+                );
+                self.outcome.counts.blocks += marks
+                    .get("blocks")
+                    .and_then(serde_json::Value::as_array)
+                    .map_or(0, |blocks| blocks.len() as u64);
                 let credited = self
                     .balance(&mut tx, id, client, previous, currency)
                     .await?;
@@ -569,11 +642,8 @@ impl<'a> Applier<'a> {
                     self.utm(&mut tx, id, utm).await?;
                 }
                 self.clients.insert(client.old_id.clone(), id);
-                rows.push((
-                    client.old_id.clone(),
-                    id,
-                    serde_json::json!({ "balance": credited }),
-                ));
+                marks.insert("balance".into(), credited.into());
+                rows.push((client.old_id.clone(), id, marks.into()));
             }
             remember(&mut tx, &entity, &rows, self.run_id).await?;
             tx.commit().await?;
@@ -700,27 +770,6 @@ impl<'a> Applier<'a> {
             )
             .bind(id)
             .bind(hash)
-            .execute(tx.conn())
-            .await?;
-        }
-        Ok(())
-    }
-
-    async fn trial_claims(&mut self, tx: &mut Tx, id: i64, client: &LClient) -> ServiceResult<()> {
-        let mut claims: Vec<(&str, String)> = Vec::new();
-        if let Some(tg) = client.telegram_id {
-            claims.push(("telegram", tg.to_string()));
-        }
-        if let Some(email) = &client.email {
-            claims.push(("email", email.clone()));
-        }
-        for (kind, value) in claims {
-            sqlx::query(
-                "INSERT INTO trial_claims (kind, value, client_id) VALUES ($1, $2, $3) ON CONFLICT (kind, value) DO NOTHING",
-            )
-            .bind(kind)
-            .bind(value)
-            .bind(id)
             .execute(tx.conn())
             .await?;
         }
@@ -919,6 +968,7 @@ impl<'a> Applier<'a> {
                 let period = self.autorenew_period(sub, tariff);
                 let mapped = map.get(&sub.old_id).map(|(id, _)| *id);
                 let existing = linked.get(&user.id.0).copied();
+                let mut created = false;
                 let sub_id = match (mapped, existing) {
                     (Some(mid), Some((eid, _))) if mid == eid => Some(eid),
                     (_, Some((eid, owner))) if owner == client_id => Some(eid),
@@ -949,7 +999,7 @@ impl<'a> Applier<'a> {
                         Some(mid)
                     }
                     _ => {
-                        let created: Option<i64> = sqlx::query_scalar(
+                        let inserted: Option<i64> = sqlx::query_scalar(
                             "INSERT INTO subscriptions (client_id, tariff_id, kind, extra_devices, autorenew_enabled, \
                              autorenew_period_id, remna_user_id, remna_username, short_uuid, created_at) \
                              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10, now())) \
@@ -967,7 +1017,8 @@ impl<'a> Applier<'a> {
                         .bind(sub.created_at)
                         .fetch_optional(tx.conn())
                         .await?;
-                        if created.is_none() {
+                        created = inserted.is_some();
+                        if !created {
                             self.issue(
                                 "subscription_taken",
                                 "subscription",
@@ -979,7 +1030,7 @@ impl<'a> Applier<'a> {
                                 ),
                             );
                         }
-                        created
+                        inserted
                     }
                 };
                 let Some(sub_id) = sub_id else { continue };
@@ -987,11 +1038,40 @@ impl<'a> Applier<'a> {
                     .apply_mirror(SubscriptionId(sub_id), &user.mirror(None, now))
                     .await?;
                 self.subs.insert(sub.old_id.clone(), sub_id);
-                rows.push((
-                    sub.old_id.clone(),
-                    sub_id,
-                    serde_json::json!({ "remna": user.id.0 }),
-                ));
+                let mut marks = map
+                    .get(&sub.old_id)
+                    .map(|(_, data)| carry::object(data))
+                    .unwrap_or_default();
+                if !marks.contains_key("device_price")
+                    && carry::device_price(&mut tx, legacy, sub, sub_id, tariff).await?
+                {
+                    marks.insert("device_price".into(), serde_json::Value::Bool(true));
+                }
+                if sub
+                    .tariff_old_id
+                    .as_deref()
+                    .is_some_and(|t| legacy.carried.base_of(t).is_some())
+                {
+                    if created {
+                        marks.insert("variant".into(), serde_json::Value::Bool(true));
+                    } else if !marks.contains_key("variant") {
+                        let name = tariff
+                            .and_then(|t| self.tariff_names.get(&t).cloned())
+                            .unwrap_or_default();
+                        self.issue(
+                            "variant_kept",
+                            "subscription",
+                            Some(&sub.old_id),
+                            None,
+                            format!(
+                                "Подписка {} уже была здесь, её тариф не меняли. В старой панели у неё вариант «{name}»: сверьте тариф в карточке клиента",
+                                user.username
+                            ),
+                        );
+                    }
+                }
+                marks.insert("remna".into(), user.id.0.into());
+                rows.push((sub.old_id.clone(), sub_id, marks.into()));
                 self.outcome.counts.subscriptions += 1;
             }
             remember(&mut tx, &entity, &rows, self.run_id).await?;
@@ -1029,6 +1109,28 @@ impl<'a> Applier<'a> {
         }
     }
 
+    fn paused_firsts(&self) -> Vec<&'a str> {
+        let mut first: HashMap<&str, &LPayment> = HashMap::new();
+        for payment in &self.legacy.payments {
+            let paused = payment
+                .tariff_old_id
+                .as_ref()
+                .and_then(|t| self.legacy.carried.renewal.get(t))
+                .is_some_and(|rules| rules.min_days.is_some());
+            let Some(sub) = payment.subscription_old_id.as_deref() else {
+                continue;
+            };
+            if !paused || payment.kind != PaymentKind::Subscription {
+                continue;
+            }
+            let entry = first.entry(sub).or_insert(payment);
+            if payment.paid_at < entry.paid_at {
+                *entry = payment;
+            }
+        }
+        first.into_values().map(|p| p.old_id.as_str()).collect()
+    }
+
     async fn payments(&mut self) -> ServiceResult<()> {
         let source = self.source();
         let entity = src_entity(source, "payment");
@@ -1046,7 +1148,8 @@ impl<'a> Applier<'a> {
                 *entry = (payment.paid_at, payment.old_id.as_str());
             }
         }
-        let firsts: HashSet<&str> = first.values().map(|(_, id)| *id).collect();
+        let mut firsts: HashSet<&str> = first.values().map(|(_, id)| *id).collect();
+        firsts.extend(self.paused_firsts());
         let total = self.legacy.payments.len();
         let legacy = self.legacy;
         for (batch_no, chunk) in legacy.payments.chunks(PAYMENT_BATCH).enumerate() {
@@ -1230,10 +1333,9 @@ impl<'a> Applier<'a> {
                 .filter(|from| promo.valid_until.is_none_or(|until| until > *from));
             let tariff_ids: Vec<i64> = promo
                 .tariff_old_id
-                .as_ref()
-                .and_then(|t| self.tariffs.get(t))
-                .copied()
-                .into_iter()
+                .iter()
+                .flat_map(|t| legacy.carried.family(t))
+                .filter_map(|t| self.tariffs.get(&t).copied())
                 .collect();
             let id: i64 = sqlx::query_scalar(
                 "INSERT INTO promo_codes (code, kind, percent, amount_minor, currency, days, max_uses, per_client, \
@@ -1594,6 +1696,7 @@ impl<'a> Applier<'a> {
             periods_by_days: &self.periods_by_days,
             periods: &self.periods,
             subs: &self.subs,
+            trial: &self.trial,
             issues: Vec::new(),
             done: super::extras::Done::default(),
         };
@@ -1606,6 +1709,8 @@ impl<'a> Applier<'a> {
         counts.gifts = done.gifts;
         counts.auto_rules = done.rules;
         counts.withdrawals = done.withdrawals;
+        counts.limit_rules = done.limit_rules;
+        counts.trials = done.trials;
         self.outcome.providers = done.providers;
         self.outcome.mail = done.mail;
         self.outcome.multi = done.multi;

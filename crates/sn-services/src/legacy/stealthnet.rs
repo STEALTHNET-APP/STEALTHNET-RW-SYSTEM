@@ -33,6 +33,10 @@ pub const TABLES: &[&str] = &[
     "roulette_spins",
     "roulette_tickets",
     "referral_credits",
+    "tariff_traffic_options",
+    "trials",
+    "traffic_abuse_rules",
+    "auto_renew_notifications",
 ];
 
 pub fn looks_like(dump: &Dump) -> bool {
@@ -41,7 +45,7 @@ pub fn looks_like(dump: &Dump) -> bool {
         || dump.table("tariff_price_options").is_some()
 }
 
-fn currency_of(raw: Option<&str>) -> Option<Currency> {
+pub(super) fn currency_of(raw: Option<&str>) -> Option<Currency> {
     match raw?.trim().to_ascii_lowercase().as_str() {
         "usd" | "$" => Some(Currency::Usd),
         "rub" | "rur" | "₽" => Some(Currency::Rub),
@@ -253,7 +257,7 @@ pub fn format_minor(minor: i64) -> String {
     format!("{}.{:02}", minor / 100, (minor % 100).abs())
 }
 
-fn uuids(values: Vec<String>) -> Vec<Uuid> {
+pub(super) fn uuids(values: Vec<String>) -> Vec<Uuid> {
     values
         .iter()
         .filter_map(|v| Uuid::parse_str(v.trim()).ok())
@@ -324,11 +328,6 @@ fn tariffs(dump: &Dump, legacy: &mut Legacy) -> HashMap<String, u32> {
         let raw_reset = row.text("traffic_reset_mode");
         let reset = parse_reset(raw_reset).unwrap_or(TrafficReset::NoReset);
         let mut notes = Vec::new();
-        if raw_reset.is_some_and(|r| r.eq_ignore_ascii_case("carry_over")) {
-            notes.push(
-                "перенос остатка трафика в новой системе нет — стоит «Без сброса»".to_string(),
-            );
-        }
         if currency != legacy.currency {
             notes.push(format!(
                 "цены тарифа в {}, а основная валюта {} — тариф снят с продажи",
@@ -1101,10 +1100,14 @@ fn gifts(dump: &Dump, legacy: &mut Legacy) {
     let parked: HashMap<String, (Option<String>, Option<chrono::DateTime<chrono::Utc>>)> = dump
         .rows("subscriptions")
         .filter_map(|r| {
-            Some((
-                r.string("id")?,
-                (r.string("tariff_id"), r.time("expire_at")),
-            ))
+            let id = r.string("id")?;
+            let tariff = legacy
+                .carried
+                .sub_variant
+                .get(&id)
+                .cloned()
+                .or_else(|| r.string("tariff_id"));
+            Some((id, (tariff, r.time("expire_at"))))
         })
         .collect();
     let mut stale = 0u64;
@@ -1233,12 +1236,27 @@ fn auto_rules(dump: &Dump, legacy: &mut Legacy) {
                 buttons.push((label, url));
             }
         }
+        let (offer, mut notes) = super::stealthnet_carry::rule_offer(&row, &legacy.promos);
+        notes.extend(super::stealthnet_carry::rule_schedule(&row));
+        let attached = row.text("promo_code_id").is_some()
+            || row
+                .f64("personal_discount_percent")
+                .is_some_and(|percent| percent > 0.0);
+        let delay = row.i64("delay_days").unwrap_or(0).max(0);
+        let (trigger, delay, unit) = match trigger.to_ascii_lowercase() {
+            name if name == "subscription_ending_minutes" => (
+                "subscription_ending_soon".to_string(),
+                delay.max(1),
+                DelayUnit::Minutes,
+            ),
+            name => (name, delay, DelayUnit::parse(row.text("delay_unit"))),
+        };
         legacy.auto_rules.push(LAutoRule {
             old_id,
             name: row.string("name"),
-            trigger: trigger.to_ascii_lowercase(),
-            delay: row.i64("delay_days").unwrap_or(0).max(0),
-            unit: DelayUnit::parse(row.text("delay_unit")),
+            trigger,
+            delay,
+            unit,
             channel: row
                 .string("channel")
                 .unwrap_or_else(|| "telegram".into())
@@ -1246,10 +1264,9 @@ fn auto_rules(dump: &Dump, legacy: &mut Legacy) {
             subject: row.string("subject"),
             text,
             buttons,
-            discount: row.text("promo_code_id").is_some()
-                || row
-                    .f64("personal_discount_percent")
-                    .is_some_and(|percent| percent > 0.0),
+            discount: attached && offer.is_none(),
+            offer,
+            notes,
             enabled: row.bool("enabled").unwrap_or(true),
         });
     }
@@ -1276,10 +1293,12 @@ pub fn map(dump: &Dump) -> Legacy {
     let mut legacy = Legacy::new(Source::Stealthnet, currency);
     legacy.dumped_at = dump.dumped_at;
     let option_days = tariffs(dump, &mut legacy);
+    super::stealthnet_carry::tariffs(dump, &mut legacy);
     clients(dump, &mut legacy, &mixed);
     super::software::attach_to_clients(dump, &mut legacy);
     subscriptions(dump, &mut legacy);
     payments(dump, &mut legacy, &option_days);
+    super::stealthnet_carry::variants(dump, &mut legacy);
     referral_credits(dump, &mut legacy);
     promos(dump, &mut legacy);
     tickets(dump, &mut legacy);
@@ -1289,5 +1308,6 @@ pub fn map(dump: &Dump) -> Legacy {
     admins(dump, &mut legacy);
     auto_rules(dump, &mut legacy);
     legacy.settings = settings.into_iter().collect();
+    super::stealthnet_carry::rest(dump, &mut legacy, &option_days);
     legacy
 }

@@ -2222,7 +2222,7 @@ async fn настройки_админы_подарки_выводы_и_авто
     assert_eq!(preview.counts.admins, 3);
     assert_eq!(preview.counts.gifts, 2);
     assert_eq!(preview.counts.withdrawals, 2);
-    assert_eq!(preview.counts.auto_rules, 2);
+    assert_eq!(preview.counts.auto_rules, 1);
     assert_eq!(outcome.counts.admins, 2);
     assert_eq!(outcome.counts.gifts, 2);
     assert_eq!(outcome.counts.withdrawals, 2);
@@ -3892,7 +3892,7 @@ async fn rule_remarks(services: &Services) -> Vec<(String, String)> {
         .await
         .unwrap()
         .into_iter()
-        .filter(|i| i.code == "rule_changed")
+        .filter(|i| i.code == "rule_changed" && i.stage == "apply")
         .map(|i| (i.old_id.unwrap(), i.details))
         .collect()
 }
@@ -3954,7 +3954,7 @@ async fn срок_авторассылки_переносится_в_часах_
             ("expiring", 10, "days"),
             ("expiring", 8, "days"),
             ("expired", 0, "hours"),
-            ("expiring", 1, "hours"),
+            ("expiring", 15, "minutes"),
             ("trial_ended", 2, "hours"),
             ("expired", 2, "hours"),
             ("expiring", 3, "days"),
@@ -3968,7 +3968,6 @@ async fn срок_авторассылки_переносится_в_часах_
         [
             ("h5", "200 часов", "за 8 дней до окончания"),
             ("m1", "1 минута", "сразу после окончания"),
-            ("m2", "15 минут", "за 1 час до окончания"),
             ("m3", "90 минут", "через 2 часа после окончания"),
         ]
         .map(|(id, old, new)| (
@@ -4066,27 +4065,35 @@ async fn отчёт_переноса_отмечает_авторассылки_�
     let (_, outcome) = import(&env, &rules_dump(&columns, &refs), Some(admin)).await;
     assert_eq!(outcome.counts.auto_rules, 6);
     let s = &env.services;
-    let discount = "К правилу была привязана скидка или промокод";
+    let code = "К правилу был привязан промокод";
+    let personal = "получит личную скидку 15 % на одну покупку";
     let off = "В старой панели правило было выключено";
     let remarks = rule_remarks(s).await;
-    let seen: Vec<(&str, bool, bool)> = remarks
+    let seen: Vec<(&str, bool, bool, bool)> = remarks
         .iter()
-        .map(|(id, text)| (id.as_str(), text.contains(discount), text.contains(off)))
+        .map(|(id, text)| {
+            (
+                id.as_str(),
+                text.contains(code),
+                text.contains(personal),
+                text.contains(off),
+            )
+        })
         .collect();
     assert_eq!(
         seen,
         [
-            ("r1", true, false),
-            ("r2", true, false),
-            ("r4", false, true),
-            ("r5", true, true),
+            ("r1", true, false, false),
+            ("r2", false, true, false),
+            ("r4", false, false, true),
+            ("r5", false, false, true),
         ],
         "{remarks:?}"
     );
     let all = &remarks[3].1;
     assert!(
         all.contains("Срок изменён: в старой панели 90 минут")
-            && all.contains("Из текста убраны подстановки"),
+            && all.contains("В текст вписан общий промокод"),
         "{all}"
     );
     assert_eq!(

@@ -500,7 +500,7 @@ function CheckView({ ctx, run }: { ctx: Ctx; run: Run }) {
       {p.multi ? <MultiChoice ctx={ctx} plan={p.multi} /> : null}
       {p.skipped.length ? (
         <div className="imp-skips">
-          <h3 className="strong">Что не перенесётся</h3>
+          <h3 className="strong">Что не перенесётся или требует проверки</h3>
           <ul>
             {p.skipped.map((s) => (
               <li key={s.code}>
@@ -658,6 +658,14 @@ function NextSteps({ ctx, outcome }: { ctx: Ctx; outcome: Outcome }) {
           <span>
             Они перенесены выключенными, чтобы клиенты не получили сообщения дважды, пока работает старый бот. После переключения включите нужные в{' '}
             <Link to="/admin/m/broadcast/auto">«Рассылки → Автоматические»</Link>.
+          </span>
+        </li>
+      ) : null}
+      {(outcome.counts.limit_rules ?? 0) > 0 ? (
+        <li>
+          <span className="strong">Проверьте лимиты трафика.</span>
+          <span>
+            Правила перенесены выключенными. Откройте <Link to="/admin/clients/limits">«Клиенты → Лимиты трафика»</Link>, включите модуль, если он выключен, сверьте пороги и включите нужные правила.
           </span>
         </li>
       ) : null}

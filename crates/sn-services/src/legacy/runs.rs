@@ -75,6 +75,14 @@ pub struct Counts {
     pub referral_credits: u64,
     #[serde(default)]
     pub access_codes: u64,
+    #[serde(default)]
+    pub trials: u64,
+    #[serde(default)]
+    pub discounts: u64,
+    #[serde(default)]
+    pub blocks: u64,
+    #[serde(default)]
+    pub limit_rules: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
