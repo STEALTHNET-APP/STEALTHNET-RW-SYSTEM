@@ -2247,6 +2247,7 @@ m_reset() {
     M_DATA_BYTES=""
     M_RESTORED=""
     M_LAUNCH="run -d"
+    M_STATS=on
     M_STARTED=$(now_iso)
     M_STEPS=$(module_steps_for "$M_ACTION")
     for key in check load start verify stop clean logs; do
@@ -2340,12 +2341,14 @@ m_finish() {
     if [ -n "${2:-}" ]; then
         M_ERROR=$2
     fi
-    if [ "$M_ACTION" != "module-remove" ] && [ -z "$M_MEMORY$M_DATA_BYTES" ] && valid_module_id "$M_MODULE"; then
+    if [ "$M_STATS" = "on" ] && [ "$M_ACTION" != "module-remove" ] && [ -z "$M_MEMORY$M_DATA_BYTES" ] && valid_module_id "$M_MODULE"; then
         m_collect_stats
     fi
     M_FINISHED=$(now_iso)
     m_write_status
-    rm -f "${RUN_DIR:?}/module-current"
+    case "$(sed -n '1p' "$RUN_DIR/module-current" 2>/dev/null || true)" in
+        "$M_MODULE $M_ID "*) rm -f "${RUN_DIR:?}/module-current" ;;
+    esac
     log_line "модуль $M_MODULE, заявка $M_ID ($M_ACTION): итог $M_STATE $M_ERROR"
 }
 
@@ -2888,6 +2891,11 @@ m_launched() {
     [ "$M_LAUNCH" = "create" ] || m_wait_healthy
 }
 
+m_mark() {
+    printf '%s %s %s%s\n' "$M_MODULE" "$M_ID" "$M_ACTION" "${1:+ $1}" > "$RUN_DIR/.module-current"
+    mv -f "$RUN_DIR/.module-current" "$RUN_DIR/module-current"
+}
+
 module_proxy() {
     if ! m_saved; then
         m_step_begin start
@@ -2899,9 +2907,13 @@ module_proxy() {
         was_proxy=on
     fi
     case "$(docker inspect -f '{{.State.Status}}' "sn-mod-$M_MODULE" 2>/dev/null || true)" in
-        running|restarting|paused) ;;
-        *) M_LAUNCH=create ;;
+        running|restarting|paused) was_state=running ;;
+        *)
+            was_state=stopped
+            M_LAUNCH=create
+            ;;
     esac
+    m_mark "$was_proxy $was_state"
     m_set_proxy "${M_ACTION#module-proxy-}"
     m_step_begin start
     ensure_networks
@@ -2919,12 +2931,27 @@ module_proxy() {
         m_write_logs
     fi
     m_set_proxy "$was_proxy"
+    m_write_status
     M_RESTORED=false
     if m_recreate && m_launched; then
         M_RESTORED=true
     fi
     m_fail "$failed"
     return 1
+}
+
+module_proxy_undo() {
+    m_saved || return 1
+    if [ "$2" = "stopped" ]; then
+        M_LAUNCH=create
+    fi
+    m_set_proxy "$1"
+    m_write_status
+    ensure_networks
+    m_connect_app
+    docker stop -t 20 "sn-mod-$M_MODULE" >/dev/null 2>&1 || true
+    docker rm -f "sn-mod-$M_MODULE" >/dev/null 2>&1 || true
+    m_run_container "$M_IMAGE"
 }
 
 module_stop() {
@@ -2972,7 +2999,10 @@ module_run() {
         m_finish failed busy
         return 0
     fi
-    printf '%s %s %s\n' "$M_MODULE" "$M_ID" "$M_ACTION" > "$RUN_DIR/module-current"
+    if [ -f "$RUN_DIR/module-current" ]; then
+        (module_resume) || true
+    fi
+    m_mark
     m_write_status
     log_line "модуль $M_MODULE, заявка $M_ID ($M_ACTION): начало"
     result=0
@@ -2996,27 +3026,30 @@ module_run() {
 }
 
 module_recover() {
-    line=$(sed -n '1p' "$RUN_DIR/module-current" 2>/dev/null || true)
-    rm -f "${RUN_DIR:?}/module-current"
-    set -- $line
-    if [ "$#" -ne 3 ] || ! valid_module_id "$1"; then
+    reset_run
+    if ! lock_take 30; then
         return 0
     fi
-    printf '%s' "$2" | grep -Eqx '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' || return 0
-    case "$3" in
-        module-install|module-update|module-start|module-stop|module-restart|module-logs|module-secrets|module-proxy-on|module-proxy-off|module-remove) ;;
-        *) return 0 ;;
-    esac
+    module_resume
+    lock_release
+}
+
+module_resume() {
+    line=$(sed -n '1p' "$RUN_DIR/module-current" 2>/dev/null || true)
+    if ! printf '%s\n' "$line" | grep -Eqx '[a-z][a-z0-9-]{1,39} [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} module-(install|update|start|stop|restart|logs|secrets|remove|proxy-(on|off)( (on|off) (running|stopped))?)'; then
+        rm -f "${RUN_DIR:?}/module-current"
+        return 0
+    fi
+    set -- $line
     M_MODULE=$1
     M_ID=$2
     M_ACTION=$3
     m_reset
-    case "$M_ACTION" in
-        module-proxy-*)
-            if module_proxy; then m_finish done; else m_finish failed; fi
-            return 0
-            ;;
-    esac
+    M_STATS=off
+    log_line "модуль $M_MODULE, заявка $M_ID ($M_ACTION): прервалась"
+    if [ "$#" -eq 5 ] && ! module_proxy_undo "$4" "$5"; then
+        log_line "модуль $M_MODULE, заявка $M_ID: прежний запуск не вернулся"
+    fi
     m_finish failed interrupted
 }
 

@@ -15,6 +15,7 @@ import {
   proxyNote,
   runChanges,
   runningNote,
+  shownFailure,
   sizeText,
   stateTitle,
   zipBlocked,
@@ -186,6 +187,17 @@ test('итог заявки словами', () => {
   assert.equal(jobFailure(job('rolled_back', 'module-update')), 'Новая версия не заработала, вернулась прежняя: Контейнер модуля не запустился');
   assert.equal(jobFailure(job('done')), null);
   assert.equal(jobFailure(job('running')), null);
+});
+
+test('прерванное переключение прокси видно и у работающего модуля', () => {
+  const job = (state, action) => ({ id: 'a', action, state, steps: [], error: 'Заявка прервалась', restored: null, requested_at: null, finished_at: null });
+  assert.equal(shownFailure(job('failed', 'module-proxy-on'), 'running'), 'Прокси не включился: Заявка прервалась');
+  assert.equal(shownFailure(job('failed', 'module-proxy-off'), 'stopped'), 'Прокси не выключился: Заявка прервалась');
+  assert.equal(shownFailure(job('done', 'module-proxy-on'), 'running'), null);
+  assert.equal(shownFailure(job('failed', 'module-restart'), 'running'), null);
+  assert.equal(shownFailure(job('failed', 'module-restart'), 'stopped'), 'Перезапуск не прошёл: Заявка прервалась');
+  assert.equal(shownFailure(job('failed', 'module-logs'), 'stopped'), null);
+  assert.equal(shownFailure(null, 'running'), null);
 });
 
 const link = (over = {}) => ({ on: false, server: 'socks5://203.0.113.5:1080', problem: null, denied: null, can_switch: true, ...over });

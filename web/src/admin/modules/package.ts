@@ -62,13 +62,23 @@ export function jobActive(job: RuntimeJob | null | undefined): boolean {
   return job?.state === 'waiting' || job?.state === 'running';
 }
 
+function proxyJob(job: RuntimeJob): boolean {
+  return job.action === 'module-proxy-on' || job.action === 'module-proxy-off';
+}
+
+export function shownFailure(job: RuntimeJob | null | undefined, state: string): string | null {
+  if (!job || job.action === 'module-logs') {
+    return null;
+  }
+  return job.state === 'rolled_back' || state !== 'running' || proxyJob(job) ? jobFailure(job) : null;
+}
+
 export function jobFailure(job: RuntimeJob | null | undefined): string | null {
   if (!job || (job.state !== 'failed' && job.state !== 'rolled_back')) {
     return null;
   }
   const failed = ACTION_FAILED[job.action] ?? 'Заявка не выполнилась';
-  const proxy = job.action === 'module-proxy-on' || job.action === 'module-proxy-off';
-  const back = proxy ? `${failed}, вернулась прежняя настройка` : 'Новая версия не заработала, вернулась прежняя';
+  const back = proxyJob(job) ? `${failed}, вернулась прежняя настройка` : 'Новая версия не заработала, вернулась прежняя';
   const head = job.state === 'rolled_back' ? back : failed;
   return job.error ? `${head}: ${job.error}` : head;
 }

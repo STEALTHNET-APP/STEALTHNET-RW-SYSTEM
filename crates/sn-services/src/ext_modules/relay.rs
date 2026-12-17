@@ -23,13 +23,18 @@ pub struct LastDenied {
     pub text: String,
     #[serde(skip)]
     proxy_fault: bool,
-    #[serde(skip)]
-    logged_at: DateTime<Utc>,
+}
+
+#[derive(Debug)]
+struct Written {
+    at: DateTime<Utc>,
+    skipped: u64,
 }
 
 #[derive(Debug, Default)]
 pub struct RelayLog {
     last: Mutex<HashMap<String, LastDenied>>,
+    written: Mutex<HashMap<String, Written>>,
 }
 
 impl RelayLog {
@@ -55,26 +60,50 @@ impl RelayLog {
         }
     }
 
-    pub fn denied(&self, module: &str, denied: &Denied, now: DateTime<Utc>) {
-        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
-        let logged_at = last
-            .get(module)
-            .filter(|old| {
-                old.text == denied.text && (now - old.logged_at).num_seconds() < LOG_EVERY_SECONDS
-            })
-            .map(|old| old.logged_at);
-        if logged_at.is_none() {
-            tracing::warn!(module, reason = %denied.text, "прокси панели отказал модулю");
+    fn due(&self, module: &str, now: DateTime<Utc>) -> Option<u64> {
+        let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
+        match written.get_mut(module) {
+            Some(line) if (now - line.at).num_seconds() < LOG_EVERY_SECONDS => {
+                line.skipped += 1;
+                None
+            }
+            Some(line) => {
+                line.at = now;
+                Some(std::mem::take(&mut line.skipped))
+            }
+            None => {
+                written.insert(
+                    module.to_string(),
+                    Written {
+                        at: now,
+                        skipped: 0,
+                    },
+                );
+                Some(0)
+            }
         }
-        last.insert(
-            module.to_string(),
-            LastDenied {
-                at: now,
-                text: denied.text.clone(),
-                proxy_fault: denied.proxy_fault,
-                logged_at: logged_at.unwrap_or(now),
-            },
-        );
+    }
+
+    pub fn denied(&self, module: &str, denied: &Denied, now: DateTime<Utc>) {
+        if let Some(skipped) = self.due(module, now) {
+            tracing::warn!(
+                module,
+                reason = %denied.text,
+                skipped,
+                "прокси панели отказал модулю"
+            );
+        }
+        self.last
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                module.to_string(),
+                LastDenied {
+                    at: now,
+                    text: denied.text.clone(),
+                    proxy_fault: denied.proxy_fault,
+                },
+            );
     }
 }
 
@@ -202,5 +231,113 @@ pub async fn run(services: Services, bind: SocketAddr, stop: impl Future<Output 
     match TcpListener::bind(bind).await {
         Ok(listener) => relay.serve(listener, stop).await,
         Err(err) => tracing::warn!(error = %err, %bind, "прокси для модулей не запущен"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use tracing::field::{Field, Visit};
+    use tracing::span::{Attributes, Id, Record};
+    use tracing::{Event, Metadata, Subscriber};
+
+    #[derive(Debug, Clone, Default, PartialEq)]
+    struct Line {
+        module: String,
+        reason: String,
+        skipped: u64,
+    }
+
+    impl Visit for Line {
+        fn record_str(&mut self, field: &Field, value: &str) {
+            if field.name() == "module" {
+                self.module = value.to_string();
+            }
+        }
+
+        fn record_u64(&mut self, field: &Field, value: u64) {
+            if field.name() == "skipped" {
+                self.skipped = value;
+            }
+        }
+
+        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+            if field.name() == "reason" {
+                self.reason = format!("{value:?}");
+            }
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct Lines(Arc<Mutex<Vec<Line>>>);
+
+    impl Subscriber for Lines {
+        fn enabled(&self, _: &Metadata<'_>) -> bool {
+            true
+        }
+
+        fn new_span(&self, _: &Attributes<'_>) -> Id {
+            Id::from_u64(1)
+        }
+
+        fn record(&self, _: &Id, _: &Record<'_>) {}
+
+        fn record_follows_from(&self, _: &Id, _: &Id) {}
+
+        fn event(&self, event: &Event<'_>) {
+            let mut line = Line::default();
+            event.record(&mut line);
+            self.0.lock().unwrap().push(line);
+        }
+
+        fn enter(&self, _: &Id) {}
+
+        fn exit(&self, _: &Id) {}
+    }
+
+    #[test]
+    fn отказы_модуля_пишутся_в_журнал_не_чаще_раза_в_минуту() {
+        let lines = Lines::default();
+        let log = RelayLog::default();
+        let start = Utc::now();
+        let deny = |module: &str, n: i64| {
+            let denied = Denied {
+                status: 403,
+                reason: "closed",
+                text: format!("адрес {n}.example.com закрыт"),
+                proxy_fault: n % 2 == 0,
+            };
+            let at = start + chrono::Duration::milliseconds(n * 100);
+            log.denied(module, &denied, at);
+        };
+        tracing::subscriber::with_default(lines.clone(), || {
+            for n in 0..600 {
+                deny("nodes", n);
+                log.opened("nodes");
+                if n % 100 == 0 {
+                    log.forget("nodes");
+                }
+            }
+            deny("crm", 599);
+            deny("nodes", 600);
+        });
+        let line = |module: &str, n: i64, skipped: u64| Line {
+            module: module.into(),
+            reason: format!("адрес {n}.example.com закрыт"),
+            skipped,
+        };
+        assert_eq!(
+            *lines.0.lock().unwrap(),
+            [
+                line("nodes", 0, 0),
+                line("crm", 599, 0),
+                line("nodes", 600, 599),
+            ]
+        );
+        assert_eq!(
+            log.last("nodes").unwrap().text,
+            "адрес 600.example.com закрыт"
+        );
     }
 }

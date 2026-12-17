@@ -11,6 +11,7 @@ const UPLOAD_PREFIX: &str = "pkg-";
 const UPLOAD_SUFFIX: &str = ".zip";
 const UPLOAD_KEEP: std::time::Duration = std::time::Duration::from_secs(3600);
 pub const REQUEST_EXPIRES_SECONDS: i64 = 600;
+pub const JOB_STALLED_SECONDS: i64 = 2400;
 const LOG_LINES: usize = 200;
 const LOG_LINE_MAX: usize = 500;
 const MESSAGE_MAX: usize = 300;
@@ -509,6 +510,19 @@ fn default_steps(action: &str) -> Vec<StepView> {
         .collect()
 }
 
+pub fn stalled(status: &StatusFile, now: DateTime<Utc>) -> bool {
+    let Some(job) = status.job.as_ref().filter(|job| job.state == "running") else {
+        return false;
+    };
+    let checked = status
+        .container
+        .as_ref()
+        .and_then(|container| time(container.checked_at.as_deref()));
+    time(job.started_at.as_deref())
+        .max(checked)
+        .is_some_and(|at| now - at > Duration::seconds(JOB_STALLED_SECONDS))
+}
+
 pub fn job_view(
     marker: Option<&Marker>,
     status: Option<&StatusFile>,
@@ -516,10 +530,15 @@ pub fn job_view(
     now: DateTime<Utc>,
 ) -> Option<JobView> {
     let file = status.and_then(|s| s.job.as_ref());
+    let stuck = status.is_some_and(|s| stalled(s, now));
     let from_file = |job: &JobFile, requested_at: Option<DateTime<Utc>>| JobView {
         id: job.id.clone(),
         action: job.action.clone(),
-        state: job.state.clone(),
+        state: if stuck {
+            "failed".into()
+        } else {
+            job.state.clone()
+        },
         steps: if job.steps.is_empty() {
             default_steps(&job.action)
         } else {
@@ -527,15 +546,25 @@ pub fn job_view(
                 .iter()
                 .map(|s| StepView {
                     key: s.key.clone(),
-                    state: s.state.clone(),
+                    state: if stuck && s.state == "running" {
+                        "failed".into()
+                    } else {
+                        s.state.clone()
+                    },
                     seconds: s.seconds,
                 })
                 .collect()
         },
-        error: job
-            .error
-            .as_deref()
-            .map(|code| error_text(code, job.message.as_deref())),
+        error: if stuck {
+            Some(error_text(
+                "interrupted",
+                Some("помощник на сервере не сообщил, чем она закончилась"),
+            ))
+        } else {
+            job.error
+                .as_deref()
+                .map(|code| error_text(code, job.message.as_deref()))
+        },
         restored: job.restored,
         requested_at: requested_at.or_else(|| time(job.started_at.as_deref())),
         finished_at: time(job.finished_at.as_deref()),
@@ -684,5 +713,50 @@ mod tests {
         assert!(expired.error.unwrap().contains("не взял заявку"));
         let still = job_view(Some(&old), None, true, now).unwrap();
         assert_eq!(still.state, "waiting");
+    }
+
+    #[test]
+    fn застрявшая_заявка_показывается_прерванной() {
+        let now = Utc::now();
+        let file = |job: i64, checked: i64, state: &str| -> StatusFile {
+            let at = |ago: i64| {
+                (now - Duration::seconds(ago)).to_rfc3339_opts(SecondsFormat::Secs, true)
+            };
+            serde_json::from_value(serde_json::json!({
+                "job": {
+                    "id": "a",
+                    "action": "module-proxy-on",
+                    "state": state,
+                    "steps": [
+                        { "key": "start", "state": "running" },
+                        { "key": "verify", "state": "pending" },
+                    ],
+                    "started_at": at(job),
+                },
+                "container": { "state": "exited", "checked_at": at(checked) },
+            }))
+            .unwrap()
+        };
+        let marker = Marker {
+            id: "a".into(),
+            action: "module-proxy-on".into(),
+            requested_at: now - Duration::days(1),
+            admin_id: Some(1),
+        };
+        let old = JOB_STALLED_SECONDS + 5;
+        for marker in [Some(&marker), None] {
+            let stuck = job_view(marker, Some(&file(old, old, "running")), false, now).unwrap();
+            assert_eq!(stuck.state, "failed");
+            assert!(!stuck.active());
+            assert!(stuck.error.unwrap().starts_with("Заявка прервалась"));
+            assert_eq!(stuck.steps[0].state, "failed");
+            assert_eq!(stuck.steps[1].state, "pending");
+            let moving = job_view(marker, Some(&file(old, 60, "running")), false, now).unwrap();
+            assert_eq!(moving.state, "running");
+            let done = job_view(marker, Some(&file(old, old, "done")), false, now).unwrap();
+            assert_eq!(done.state, "done");
+            assert_eq!(done.error, None);
+        }
+        const { assert!(JOB_STALLED_SECONDS > 30 * 60 + 90) };
     }
 }

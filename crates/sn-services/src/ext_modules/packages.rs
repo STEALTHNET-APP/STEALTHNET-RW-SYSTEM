@@ -259,6 +259,20 @@ pub(crate) fn overall(
     }
 }
 
+fn free(row: &ModuleRow) -> ServiceResult<()> {
+    if row
+        .package
+        .as_ref()
+        .is_some_and(|p| p.get("pending").is_some_and(|pending| !pending.is_null()))
+    {
+        return Err(rejected(
+            "ext_modules.updating",
+            "Модуль обновляется: дождитесь, пока обновление закончится, и повторите",
+        ));
+    }
+    Ok(())
+}
+
 impl ExtModulesOps<'_> {
     fn helper(&self) -> HelperState {
         runtime::helper_state(self.services.update_config().as_deref())
@@ -536,6 +550,7 @@ impl ExtModulesOps<'_> {
             )
         })?;
         let manifest = inspected.manifest.clone();
+        self.settle(&manifest.id).await?;
         if !inspected.signature.verified() && !request.trust_unsigned {
             return Err(rejected(
                 "ext_modules.untrusted",
@@ -563,6 +578,9 @@ impl ExtModulesOps<'_> {
             .next()
         {
             return Err(rejected("ext_modules.package", first.message));
+        }
+        if let Some(row) = &existing {
+            free(row)?;
         }
         let now = self.services.now();
         let package_info = serde_json::json!({
@@ -714,7 +732,10 @@ impl ExtModulesOps<'_> {
         {
             Some(job) if job.state == "done" => Some(true),
             Some(job) if matches!(job.state.as_str(), "failed" | "rolled_back") => Some(false),
-            Some(_) => None,
+            Some(_) => status
+                .as_ref()
+                .is_some_and(|s| runtime::stalled(s, now))
+                .then_some(false),
             None => {
                 let current = marker.as_ref().filter(|m| m.id == request);
                 let stale = current.is_none()
@@ -928,20 +949,28 @@ impl ExtModulesOps<'_> {
         action: Action,
         audit: &str,
     ) -> ServiceResult<RuntimeView> {
-        let request = self.submit(actor, id, action, None, None, None).await?;
+        self.settle(id).await?;
         let mut tx = self.services.store().begin().await?;
-        store::set_job(&mut tx, id, &request.marker()).await?;
-        tx.audit()
-            .record(&Actor::Admin(actor.admin_id).audit(
-                audit,
-                "ext_module",
-                None,
-                serde_json::json!({ "module": id, "request": request.id }),
-            ))
-            .await?;
-        if let Err(err) = tx.commit().await {
+        let row = store::lock(&mut tx, id).await?.ok_or_else(missing)?;
+        free(&row)?;
+        let request = self.submit(actor, id, action, None, None, None).await?;
+        let saved = async {
+            store::set_job(&mut tx, id, &request.marker()).await?;
+            tx.audit()
+                .record(&Actor::Admin(actor.admin_id).audit(
+                    audit,
+                    "ext_module",
+                    None,
+                    serde_json::json!({ "module": id, "request": request.id }),
+                ))
+                .await?;
+            tx.commit().await?;
+            Ok::<(), ServiceError>(())
+        }
+        .await;
+        if let Err(err) = saved {
             self.withdraw(&request).await;
-            return Err(err.into());
+            return Err(err);
         }
         self.runtime_view(actor, id).await
     }
@@ -962,12 +991,23 @@ impl ExtModulesOps<'_> {
     pub async fn refresh(&self, actor: &AdminPrincipal, id: &str) -> ServiceResult<RuntimeView> {
         installer(actor)?;
         self.managed_row(id).await?;
+        self.settle(id).await?;
+        let mut tx = self.services.store().begin().await?;
+        let row = store::lock(&mut tx, id).await?.ok_or_else(missing)?;
+        free(&row)?;
         let request = self
             .submit(actor, id, Action::ModuleLogs, None, None, None)
             .await?;
-        let mut conn = self.services.store().conn().await?;
-        store::set_job(&mut conn, id, &request.marker()).await?;
-        drop(conn);
+        let saved = async {
+            store::set_job(&mut tx, id, &request.marker()).await?;
+            tx.commit().await?;
+            Ok::<(), ServiceError>(())
+        }
+        .await;
+        if let Err(err) = saved {
+            self.withdraw(&request).await;
+            return Err(err);
+        }
         self.runtime_view(actor, id).await
     }
 
@@ -997,33 +1037,36 @@ impl ExtModulesOps<'_> {
         } else {
             Action::ModuleStop
         };
-        let request = self.submit(actor, id, action, None, None, None).await?;
+        self.settle(id).await?;
         let mut tx = self.services.store().begin().await?;
-        let Some(row) = store::lock(&mut tx, id).await? else {
-            self.withdraw(&request).await;
-            return Err(missing());
-        };
-        if row.enabled != enabled {
-            store::set_enabled(&mut tx, id, enabled, actor.admin_id).await?;
-            tx.audit()
-                .record(&Actor::Admin(actor.admin_id).audit(
-                    if enabled {
-                        "ext_module.enabled"
-                    } else {
-                        "ext_module.disabled"
-                    },
-                    "ext_module",
-                    None,
-                    serde_json::json!({ "module": id, "request": request.id }),
-                ))
-                .await?;
+        let row = store::lock(&mut tx, id).await?.ok_or_else(missing)?;
+        free(&row)?;
+        let request = self.submit(actor, id, action, None, None, None).await?;
+        let saved = async {
+            if row.enabled != enabled {
+                store::set_enabled(&mut tx, id, enabled, actor.admin_id).await?;
+                tx.audit()
+                    .record(&Actor::Admin(actor.admin_id).audit(
+                        if enabled {
+                            "ext_module.enabled"
+                        } else {
+                            "ext_module.disabled"
+                        },
+                        "ext_module",
+                        None,
+                        serde_json::json!({ "module": id, "request": request.id }),
+                    ))
+                    .await?;
+            }
+            store::set_job(&mut tx, id, &request.marker()).await?;
+            tx.commit().await?;
+            Ok::<(), ServiceError>(())
         }
-        store::set_job(&mut tx, id, &request.marker()).await?;
-        if let Err(err) = tx.commit().await {
+        .await;
+        if saved.is_err() {
             self.withdraw(&request).await;
-            return Err(err.into());
         }
-        Ok(())
+        saved
     }
 
     pub(crate) async fn remove_managed(
@@ -1045,6 +1088,10 @@ impl ExtModulesOps<'_> {
             .confirm_admin(actor.admin_id, password, body.code.as_deref())
             .await?;
         let id = row.id();
+        self.settle(id).await?;
+        let mut tx = self.services.store().begin().await?;
+        let row = &store::lock(&mut tx, id).await?.ok_or_else(missing)?;
+        free(row)?;
         let request = self
             .submit(
                 actor,
@@ -1056,10 +1103,6 @@ impl ExtModulesOps<'_> {
             )
             .await?;
         let result = async {
-            let mut tx = self.services.store().begin().await?;
-            if store::lock(&mut tx, id).await?.is_none() {
-                return Err(missing());
-            }
             let revoked = match row.api_key_id {
                 Some(key) => tx.api_keys().revoke(key).await?,
                 None => false,
@@ -1113,8 +1156,10 @@ impl ExtModulesOps<'_> {
                 },
             ));
         }
+        self.settle(id).await?;
         let mut tx = self.services.store().begin().await?;
         let row = store::lock(&mut tx, id).await?.ok_or_else(missing)?;
+        free(&row)?;
         if let Some(first) = self
             .rights_problems(actor, &row.manifest)
             .into_iter()

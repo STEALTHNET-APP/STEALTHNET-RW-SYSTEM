@@ -1032,11 +1032,77 @@ module_request 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ea5 module-proxy-on nodes ""
 updater FAKE_BAD_PROXY=1 SN_MODULE_VERIFY_TIMEOUT=2
 module_status nodes | grep -q '"action":"module-proxy-on","state":"rolled_back"' && module_status nodes | grep -q '"error":"unhealthy"' && module_status nodes | grep -q '"restored":true' && module_status nodes | grep -q '"proxy":false' && [ ! -e "$U/modules/nodes/proxy" ] && check ok "модуль не ответил через прокси — вернулся прежний запуск" || check no "откат: $(module_status nodes)"
 case "$(last_run)" in *HTTPS_PROXY*) check no "после отката прокси остался: $(last_run)" ;; *) check ok "после отката модуль снова без прокси" ;; esac
+module_request 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ea8 module-proxy-on nodes ""
+updater
+module_request 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ea9 module-proxy-off nodes ""
+updater FAKE_PROXY_ONLY="$U/ipc/status/modules/nodes.json" SN_MODULE_VERIFY_TIMEOUT=2
+module_status nodes | grep -q '"action":"module-proxy-off","state":"rolled_back"' && module_status nodes | grep -q '"restored":true' && module_status nodes | grep -q '"proxy":true' && [ -f "$U/modules/nodes/proxy" ] && check ok "неудачное выключение возвращено: прокси открыт модулю ещё до проверки" || check no "откат выключения: $(module_status nodes)"
+recover() {
+    run SN_HELPER_TEST=1 SN_UPDATER_APP_UID="$ME" "$@" "$SHELL_BIN" "$R/install.sh" updater recover > "$WORK/recover.txt" 2>&1 </dev/null
+}
+module_state() {
+    cut -d'|' -f1 "$S/mod_sn-mod-nodes" 2>/dev/null
+}
+interrupted() {
+    module_status nodes | grep -q "\"id\":\"$1\",\"action\":\"$2\",\"state\":\"failed\"" && module_status nodes | grep -q '"error":"interrupted"' && json_ok "$U/ipc/status/modules/nodes.json" && [ ! -e "$U/run/module-current" ] && [ ! -d "$U/run/lock" ]
+}
+module_request 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9eaa module-proxy-off nodes ""
+updater
+n=0
+for at in "stop -t 20 sn-mod-" "rm -f sn-mod-" "run -d --name sn-mod-" "exec abc123 curl -fsS -o /dev/null --max-time 3 http://sn-mod-"; do
+    n=$((n + 1))
+    id="6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9eb$n"
+    module_request "$id" module-proxy-on nodes ""
+    updater FAKE_KILL_AFTER="$at" FAKE_BAD_PROXY=1
+    recover FAKE_BAD_PROXY=1 SN_MODULE_VERIFY_TIMEOUT=2
+    [ "$(module_state)" = "running" ] && interrupted "$id" module-proxy-on && module_status nodes | grep -q '"proxy":false' && [ ! -e "$U/modules/nodes/proxy" ] && check ok "обрыв включения на «${at%% *}»: модуль снова работает по-прежнему, заявка прервана" || check no "обрыв на «$at»: $(module_state) $(module_status nodes)"
+    case "$(last_run)" in *HTTPS_PROXY*) check no "после обрыва прокси остался: $(last_run)" ;; *) check ok "после обрыва модуль запущен без прокси" ;; esac
+done
+module_request 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ec1 module-proxy-on nodes ""
+updater
+module_request 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ec2 module-proxy-off nodes ""
+updater FAKE_KILL_AFTER="rm -f sn-mod-"
+recover FAKE_KILL_AFTER="stop -t 20 sn-mod-"
+[ -e "$U/run/module-current" ] && check ok "оборванное восстановление не теряет метку" || check no "метка пропала: $(module_status nodes)"
+recover
+case "$(last_run)" in "run -d "*"$proxy_env"*) check ok "обрыв выключения: прокси возвращён" ;; *) check no "обрыв выключения: $(last_run)" ;; esac
+[ "$(module_state)" = "running" ] && interrupted 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ec2 module-proxy-off && module_status nodes | grep -q '"proxy":true' && check ok "второе восстановление довело дело до конца" || check no "второе восстановление: $(module_state) $(module_status nodes)"
+module_request 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ec3 module-proxy-off nodes ""
+updater FAKE_KILL_AFTER="stop -t 20 sn-mod-"
+module_request 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ec4 module-logs nodes "" "2026-01-01T00:00:00Z"
+updater
+[ -e "$U/run/module-current" ] && check ok "чужая отклонённая заявка не стирает метку" || check no "метка стёрта просроченной заявкой"
+module_request 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ec5 module-logs nodes ""
+updater
+[ "$(module_state)" = "running" ] && module_status nodes | grep -q '"action":"module-logs","state":"done"' && module_status nodes | grep -q '"proxy":true' && [ ! -e "$U/run/module-current" ] && check ok "следующая заявка сначала возвращает прерванный модуль" || check no "следующая заявка: $(module_state) $(module_status nodes)"
+module_request 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ec6 module-proxy-off nodes ""
+updater FAKE_KILL_AFTER="stop -t 20 sn-mod-"
+sleep 3 &
+mkdir -p "$U/run/lock"
+printf '%s\n' "$!" > "$U/run/lock/pid"
+recover &
+sleep 1
+[ -e "$U/run/module-current" ] && [ "$(module_state)" = "exited" ] && check ok "восстановление ждёт, пока помощник занят" || check no "восстановление не ждёт: $(module_state)"
+wait
+[ "$(module_state)" = "running" ] && interrupted 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ec6 module-proxy-off && check ok "после ожидания модуль возвращён" || check no "после ожидания: $(module_state) $(module_status nodes)"
+module_request 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ec7 module-proxy-off nodes ""
+updater
+module_request 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ec8 module-stop nodes ""
+updater
+module_request 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ec9 module-proxy-on nodes ""
+updater FAKE_KILL_AFTER="rm -f sn-mod-"
+recover
+case "$(last_run)" in "create "*HTTPS_PROXY*) check no "прокси остался: $(last_run)" ;; "create "*) check ok "остановленный модуль после обрыва не запускается" ;; *) check no "остановленный модуль: $(last_run)" ;; esac
+[ "$(module_state)" = "created" ] && interrupted 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ec9 module-proxy-on && check ok "заявка остановленного модуля прервана" || check no "остановленный модуль: $(module_state) $(module_status nodes)"
+module_request 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9eca module-start nodes ""
+updater
+runs=$(wc -l < "$S/module_runs")
 printf 'nodes 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ea6 module-proxy-on\n' > "$U/run/module-current"
-: > "$U/modules/nodes/proxy"
-run SN_HELPER_TEST=1 SN_UPDATER_APP_UID="$ME" SN_UPDATER_STATE="$U" SN_VERIFY_PAUSE=0 "$SHELL_BIN" "$R/install.sh" updater recover > "$WORK/recover.txt" 2>&1 </dev/null
-case "$(last_run)" in *"$proxy_env"*) check ok "прерванное переключение доведено до конца" ;; *) check no "восстановление: $(last_run)" ;; esac
-module_status nodes | grep -q '"id":"6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ea6","action":"module-proxy-on","state":"done"' && [ ! -e "$U/run/module-current" ] && check ok "итог прерванной заявки записан" || check no "восстановление: $(module_status nodes)"
+recover
+[ "$(wc -l < "$S/module_runs")" = "$runs" ] && [ "$(module_state)" = "running" ] && interrupted 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ea6 module-proxy-on && check ok "метка прежнего помощника закрывает заявку, модуль не тронут" || check no "прежняя метка: $(module_status nodes)"
+printf 'nodes ../../etc module-proxy-on on running extra\n' > "$U/run/module-current"
+recover
+[ ! -e "$U/run/module-current" ] && [ ! -d "$U/run/lock" ] && [ "$(wc -l < "$S/module_runs")" = "$runs" ] && check ok "испорченная метка убрана без действий" || check no "испорченная метка осталась"
 sed 's/internet=1/internet=0/' "$U/modules/nodes/spec" > "$WORK/spec" && cp "$WORK/spec" "$U/modules/nodes/spec"
 module_request 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ea7 module-proxy-on nodes ""
 updater

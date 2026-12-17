@@ -18,6 +18,7 @@ import {
   momentText,
   proxyNote,
   runningNote,
+  shownFailure,
   sizeText,
   stateTitle,
   stepTitle,
@@ -305,7 +306,7 @@ export function RuntimeSection({ id, runtime, onRuntime }: { id: string; runtime
   const ready = runtime.helper.state === 'ready';
   const note = runningNote(runtime.state, runtime.container, runtime.health, now);
   const sick = healthProblem(runtime.state, runtime.health, now);
-  const failure = job && job.action !== 'module-logs' && (job.state === 'rolled_back' || runtime.state !== 'running') ? jobFailure(job) : null;
+  const failure = shownFailure(job, runtime.state);
   const canRestart = ready && runtime.enabled && runtime.state !== 'missing' && !stepsJob;
   const checkedAt = runtime.container?.checked_at ?? null;
   const measured = checkedAt ? `замер ${momentText(checkedAt, now)}` : null;

@@ -1162,3 +1162,180 @@ async fn ретранслятор_пускает_только_модуль_с_в
     assert!(link(&h, &owner, "nodes").await["denied"].is_null());
     h.db.cleanup().await;
 }
+
+async fn start_update(h: &Http, owner: &str, dir: &Path, work: &Path, version: &str) -> String {
+    let archive = build(work, &module("nodes", version, 8095), version.as_bytes());
+    let upload = upload(h, owner, &archive).await;
+    let (status, body) = install(h, owner, &upload, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["runtime"]["state"], "updating", "{body}");
+    clear_request(dir);
+    body["runtime"]["job"]["id"].as_str().unwrap().to_string()
+}
+
+fn stamp(dir: &Path, at: DateTime<Utc>) {
+    let path = dir.join("status/modules/nodes.json");
+    let mut status: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let at = at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    status["job"]["started_at"] = json!(at);
+    status["container"]["checked_at"] = json!(at);
+    std::fs::write(path, status.to_string()).unwrap();
+}
+
+#[tokio::test]
+async fn пока_модуль_обновляется_другие_заявки_не_теряют_обновление() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let dir = helper_dir(Some(with_proxy()));
+    configure(&h, Some(&dir.0), None, None);
+    set_proxy(&h, &owner, true).await;
+    let work = temp("sn-modules-pack");
+    installed(&h, &owner, &dir.0, &work.0, &module("nodes", "1.0.0", 8095)).await;
+    let job = start_update(&h, &owner, &dir.0, &work.0, "1.1.0").await;
+    let again = upload(
+        &h,
+        &owner,
+        &build(&work.0, &module("nodes", "1.2.0", 8095), b"image next"),
+    )
+    .await;
+
+    for helper_took_it in [false, true] {
+        if helper_took_it {
+            write_status(&dir.0, "nodes", &job, "running", "running");
+            stamp(&dir.0, h.services().now());
+        }
+        let path = "/api/admin/ext-modules/nodes";
+        let asks = [
+            (Method::POST, format!("{path}/restart"), json!({})),
+            (Method::POST, format!("{path}/logs"), json!({})),
+            (Method::POST, format!("{path}/credentials"), json!({})),
+            (
+                Method::PUT,
+                format!("{path}/proxy"),
+                json!({ "enabled": true }),
+            ),
+            (Method::PATCH, path.to_string(), json!({ "enabled": false })),
+            (
+                Method::DELETE,
+                path.to_string(),
+                json!({ "password": PASSWORD, "erase_data": false }),
+            ),
+            (
+                Method::POST,
+                format!("/api/admin/ext-modules/packages/{again}/install"),
+                json!({ "password": PASSWORD, "permissions": [], "events": [], "trust_unsigned": true }),
+            ),
+        ];
+        for (method, path, body) in asks {
+            let (status, body) = h.write(method.clone(), &path, &owner, body).await;
+            assert_eq!(
+                status,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{method} {path} {body}"
+            );
+            assert_eq!(
+                body["error"]["code"], "ext_modules.updating",
+                "{method} {path}"
+            );
+            assert_eq!(request_line(&dir.0), "", "{method} {path}");
+        }
+    }
+
+    write_status(&dir.0, "nodes", &job, "done", "running");
+    let (_, card) = h.get("/api/admin/ext-modules/nodes", &owner).await;
+    assert_eq!(card["version"], "1.1.0", "{card}");
+    assert_eq!(card["enabled"], true);
+    let (status, body) = module_proxy(&h, &owner, "nodes", true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn обновление_начатое_одновременно_с_заявкой_не_теряется() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let dir = helper_dir(Some(ready()));
+    configure(&h, Some(&dir.0), None, None);
+    let work = temp("sn-modules-pack");
+    installed(&h, &owner, &dir.0, &work.0, &module("nodes", "1.0.0", 8095)).await;
+
+    let mut tx = h.services().store().begin().await.unwrap();
+    let row = sn_services::ext_modules::store::lock(&mut tx, "nodes")
+        .await
+        .unwrap()
+        .unwrap();
+    let mut package = row.package.unwrap();
+    package["pending"] = json!({ "request": "new" });
+    let update = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        sn_services::ext_modules::store::set_package(&mut tx, "nodes", &package)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    };
+    let restart = h.write(
+        Method::POST,
+        "/api/admin/ext-modules/nodes/restart",
+        &owner,
+        json!({}),
+    );
+    let ((status, body), ()) = tokio::join!(restart, update);
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"]["code"], "ext_modules.updating");
+    assert_eq!(request_line(&dir.0), "");
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn застрявшая_заявка_становится_прерванной_и_освобождает_модуль() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let dir = helper_dir(Some(with_proxy()));
+    configure(&h, Some(&dir.0), None, None);
+    set_proxy(&h, &owner, true).await;
+    let work = temp("sn-modules-pack");
+    installed(&h, &owner, &dir.0, &work.0, &module("nodes", "1.0.0", 8095)).await;
+    let path = "/api/admin/ext-modules/nodes/runtime";
+
+    let (status, body) = module_proxy(&h, &owner, "nodes", true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    clear_request(&dir.0);
+    let job = body["job"]["id"].as_str().unwrap().to_string();
+    write_status(&dir.0, "nodes", &job, "running", "exited");
+    let began = h.services().now();
+    stamp(&dir.0, began);
+    h.clock.set(began + Duration::minutes(31));
+    let (_, runtime) = h.get(path, &owner).await;
+    assert_eq!(runtime["job"]["state"], "running", "{runtime}");
+    h.clock.set(began + Duration::minutes(41));
+    let (_, runtime) = h.get(path, &owner).await;
+    assert_eq!(runtime["job"]["state"], "failed", "{runtime}");
+    assert_eq!(runtime["state"], "stopped", "{runtime}");
+    assert!(
+        runtime["job"]["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("Заявка прервалась"),
+        "{runtime}"
+    );
+
+    let job = start_update(&h, &owner, &dir.0, &work.0, "1.1.0").await;
+    write_status(&dir.0, "nodes", &job, "running", "missing");
+    let began = h.services().now();
+    stamp(&dir.0, began);
+    h.clock.set(began + Duration::minutes(41));
+    let (_, runtime) = h.get(path, &owner).await;
+    assert_eq!(runtime["job"]["state"], "failed", "{runtime}");
+    assert!(runtime["package"]["pending"].is_null(), "{runtime}");
+    assert_eq!(runtime["version"], "1.0.0");
+    let (status, body) = h
+        .write(
+            Method::POST,
+            "/api/admin/ext-modules/nodes/restart",
+            &owner,
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    h.db.cleanup().await;
+}

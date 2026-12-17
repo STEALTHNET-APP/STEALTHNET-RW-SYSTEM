@@ -1,5 +1,13 @@
 #!/bin/sh
 STATE=${FAKE_STATE:?}
+if [ -n "${FAKE_KILL_AFTER:-}" ]; then
+    case "$*" in
+        "$FAKE_KILL_AFTER"*)
+            FAKE_KILL_AFTER='' "$0" "$@" >/dev/null 2>&1
+            kill -9 "$PPID"
+            exit 0 ;;
+    esac
+fi
 printf '%s\n' "$*" >> "$STATE/calls.log"
 
 label_of() {
@@ -190,6 +198,10 @@ case "$*" in
         printf '%s\n' "$(last_word "$@")" >> "$STATE/module_probes"
         current=$(cut -d'|' -f2 "$(mod_file sn-mod-"${FAKE_MODULE:-nodes}")" 2>/dev/null || true)
         if [ -n "${FAKE_BAD_PROXY:-}" ] && tail -n 1 "$STATE/module_runs" | grep -q 'HTTPS_PROXY='; then exit 1; fi
+        if [ -n "${FAKE_PROXY_ONLY:-}" ]; then
+            tail -n 1 "$STATE/module_runs" | grep -q 'HTTPS_PROXY=' && grep -q '"proxy":true' "$FAKE_PROXY_ONLY"
+            exit $?
+        fi
         if [ -n "${FAKE_BAD_IMAGE:-}" ] && [ "$current" = "$FAKE_BAD_IMAGE" ]; then exit 1; fi
         exit "${FAKE_MODULE_HEALTH:-0}" ;;
     "logs --tail 200 sn-mod-"*)
