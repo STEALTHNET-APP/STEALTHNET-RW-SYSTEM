@@ -43,6 +43,7 @@ export type SubscriptionView = {
   trial_name?: string | null;
   tariff_blocked?: string | null;
   own_devices?: OwnDevices | null;
+  next_charge?: Money | null;
 };
 
 export type ServerQuota = {

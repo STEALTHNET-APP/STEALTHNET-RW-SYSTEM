@@ -111,6 +111,7 @@ export function MiniAddons() {
   const chosen = methods.find((m) => methodKey(m) === method && !m.unavailable) ?? methods.find((m) => !m.unavailable) ?? null;
   const starsMode = chosen?.kind === 'stars';
   const inTelegramWallet = chosen?.provider === 'gram' && webApp() !== null;
+  const starsOff = methods.some((m) => m.unavailable?.type === 'no_stars_price');
   const balanceShort = methods.find((m) => m.kind === 'balance' && m.unavailable?.type === 'insufficient_balance');
   const q = quote?.quote ?? null;
   const addonCut = q ? (linesOf(q.lines, 'device_discount')[0] ?? null) : null;
@@ -314,6 +315,7 @@ export function MiniAddons() {
               ))}
             </div>
             {balanceShort?.unavailable?.type === 'insufficient_balance' ? <p className="mn-muted small">{t('Не хватает: на балансе {amount}', { amount: money(me.balance) })}</p> : null}
+            {starsOff ? <p className="mn-muted small">{t('Нет цены в звёздах')}</p> : null}
             {problem ? <p className="mn-error">{problem}</p> : null}
             {status ? (
               <p role="status" className="mn-note">

@@ -9,7 +9,7 @@ use serde_json::json;
 use sn_domain::DomainError;
 use sn_domain::ids::{ClientId, PaymentId, PeriodId, RemnaUserId, SubscriptionId};
 use sn_domain::jobs::JobPayload;
-use sn_domain::money::Currency;
+use sn_domain::money::{Currency, Money};
 use sn_domain::subscription::{
     AdminStatus, AutoRenewState, PeriodProgress, Subscription, SubscriptionStatus, admin_status,
     period_progress,
@@ -142,6 +142,14 @@ pub struct SubscriptionView {
     pub tariff_blocked: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub own_devices: Option<crate::device_price::OwnDevices>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_charge: Option<Money>,
+}
+
+fn own_renewal(own: &mut Option<crate::device_price::OwnDevices>, next: Option<Money>) {
+    if let Some(own) = own.as_mut().filter(|own| own.applies) {
+        own.renewal = next;
+    }
 }
 
 async fn tariff_brief(
@@ -749,7 +757,8 @@ impl<'a> SubscriptionOps<'a> {
             .await?
             .remove(&subscription.id);
         drop(conn);
-        self.fill_renewal(&mut own_devices, &subscription).await;
+        let next_charge = self.next_charge(&subscription).await;
+        own_renewal(&mut own_devices, next_charge);
         Ok(SubscriptionView {
             status: admin_status(Some(&subscription), client.is_blocked(), now),
             progress: period_progress(&subscription, now),
@@ -768,25 +777,20 @@ impl<'a> SubscriptionOps<'a> {
             trial_name,
             tariff_blocked,
             own_devices,
+            next_charge,
             subscription,
         })
     }
 
-    async fn fill_renewal(
-        &self,
-        own: &mut Option<crate::device_price::OwnDevices>,
-        subscription: &Subscription,
-    ) {
-        let Some(own) = own.as_mut() else {
-            return;
-        };
-        if !own.applies || !subscription.autorenew.enabled || subscription.ended_at.is_some() {
-            return;
+    async fn next_charge(&self, subscription: &Subscription) -> Option<Money> {
+        if !subscription.autorenew.enabled || subscription.ended_at.is_some() {
+            return None;
         }
         match self.services.autorenew().upcoming(subscription).await {
-            Ok(total) => own.renewal = Some(total),
+            Ok(total) => Some(total),
             Err(err) => {
                 tracing::debug!(subscription = %subscription.id, error = %err, "сумма следующего автопродления не посчитана");
+                None
             }
         }
     }
@@ -870,13 +874,14 @@ impl<'a> SubscriptionOps<'a> {
                 trial_name: trial_names.remove(&subscription.id),
                 tariff_blocked,
                 own_devices,
+                next_charge: None,
                 subscription,
             });
         }
         drop(conn);
         for view in &mut views {
-            self.fill_renewal(&mut view.own_devices, &view.subscription)
-                .await;
+            view.next_charge = self.next_charge(&view.subscription).await;
+            own_renewal(&mut view.own_devices, view.next_charge);
         }
         Ok(views)
     }

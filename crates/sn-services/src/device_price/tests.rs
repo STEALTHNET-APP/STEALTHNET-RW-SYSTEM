@@ -525,3 +525,32 @@ async fn выставленный_раньше_счёт_остаётся_с_пр
     assert_eq!(quoted.quote.total.minor, 299 + 160);
     kit.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn сумма_автопродления_включает_докупленные_устройства_без_своей_цены() {
+    let Some(kit) = priced_kit().await else {
+        return;
+    };
+    let client = client(&kit.services, 8_231).await;
+    let tariff = standard(&kit.services).await;
+    let held = provision(&kit, client, &tariff, 30).await;
+    assert_eq!(
+        shown(&kit, client).await.next_charge,
+        Some(Money::new(299, Currency::Usd))
+    );
+    limits(&kit, &held, Some(5), None).await.unwrap();
+    let held = again(&kit, &held).await;
+    assert_eq!(held.device_price, None);
+    let quoted = quote(&kit, client, &renewal(&tariff, 30, &held)).await;
+    assert_eq!(quoted.quote.total.minor, 299 + 198);
+    let view = shown(&kit, client).await;
+    assert!(view.own_devices.is_none());
+    assert_eq!(view.next_charge, Some(quoted.quote.total));
+    kit.services
+        .subscriptions()
+        .set_autorenew(held.id, false, None, crate::Actor::Client(client))
+        .await
+        .unwrap();
+    assert_eq!(shown(&kit, client).await.next_charge, None);
+    kit.db.cleanup().await;
+}

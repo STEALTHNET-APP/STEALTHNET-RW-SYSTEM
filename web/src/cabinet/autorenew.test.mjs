@@ -87,6 +87,12 @@ test('со своей ценой устройств показана сумма,
   assert.equal(of({ view: view({}, silent), short: true }).text, `Спишем ${money(rub(19_900))} ${dateLong(CHARGE, false)}`);
 });
 
+test('докупленные устройства входят в сумму списания', () => {
+  const paid = { next_charge: rub(25_900) };
+  assert.equal(of({ view: view({}, paid), short: true }).text, `Спишем ${money(rub(25_900))} ${dateLong(CHARGE, false)}`);
+  assert.equal(of({ view: view({}, paid), me: me({ balance_enabled: false, balance: rub(20_000) }) }).text, `Напомним продлить ${dateLong(CHARGE, false)}`);
+});
+
 test('запрещённый тариф не обещает списание', () => {
   const blocked = { tariff_blocked: 'Тариф «Стандарт» для вас недоступен.' };
   assert.equal(of({ view: view({}, blocked) }).text, 'Не спишем: тариф вам недоступен');

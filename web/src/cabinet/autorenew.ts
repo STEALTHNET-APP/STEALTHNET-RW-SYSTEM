@@ -64,7 +64,7 @@ export function autoRenewOf({ view, me, catalog, daysBefore = 1, short = false, 
   const charge = base ? new Date(Date.parse(base) - daysBefore * DAY).toISOString() : null;
   const promotion = period?.promotion ?? null;
   const promoOver = promotion !== null && promotion.ends_at !== null && Math.max(now, charge ? Date.parse(charge) : 0) >= Date.parse(promotion.ends_at);
-  const price: Money | null = view.own_devices?.renewal ? view.own_devices.renewal : period ? (promotion && promoOver ? promotion.full_price : period.price) : null;
+  const price: Money | null = view.next_charge ?? view.own_devices?.renewal ?? (period ? (promotion && promoOver ? promotion.full_price : period.price) : null);
   const balanceOff = me.balance_enabled === false;
   const canCharge = !balanceOff || me.autorenew_card === true || (price !== null && me.balance.minor >= price.minor);
   if (!canCharge) {
