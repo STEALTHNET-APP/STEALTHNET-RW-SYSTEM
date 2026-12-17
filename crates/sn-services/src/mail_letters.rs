@@ -517,7 +517,7 @@ impl<'a> LettersOps<'a> {
                 vars: spec.all_vars().map(VarView::of).collect(),
                 required: spec.required,
                 button: spec.has_button(),
-                path: spec.path.first().copied(),
+                path: spec.shown_path(),
                 default: ByLang {
                     ru: default_texts(spec, Locale::Ru),
                     en: default_texts(spec, Locale::En),

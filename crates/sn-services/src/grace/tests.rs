@@ -168,6 +168,7 @@ async fn отсрочка_выдаётся_один_раз_за_окончани
     let sent = grace_notices(&kit).await;
     assert_eq!(sent.len(), 1, "клиенту уходит сообщение об отсрочке");
     assert_eq!(sent[0].0, client_id);
+    assert_eq!(sent[0].1["subscription_id"], json!(subscription.id));
     assert_eq!(at(&sent[0].1["expire_at"]), until);
     assert_eq!(at(&sent[0].1["original_expire_at"]), ended);
     let audit = {
@@ -878,6 +879,7 @@ async fn на_время_отсрочки_остаются_telegram_и_опла�
     let sent = notices_of(&kit, TEMPLATE_LIMITED).await;
     assert_eq!(sent.len(), 1, "клиенту уходит отдельный текст");
     assert_eq!(sent[0].0, client_id);
+    assert_eq!(sent[0].1["subscription_id"], json!(subscription.id));
     assert_eq!(at(&sent[0].1["expire_at"]), until);
     let view = kit
         .services
@@ -1273,6 +1275,7 @@ async fn за_сутки_до_конца_ограниченной_отсрочк
         "напоминание только при ограниченной отсрочке"
     );
     assert_eq!(sent[0].0, client_id);
+    assert_eq!(sent[0].1["subscription_id"], json!(limited.id));
     assert_eq!(at(&sent[0].1["expire_at"]), until);
     assert_eq!(
         autorenew
@@ -1391,11 +1394,13 @@ async fn израсходованный_лимит_заканчивает_отс
         set_of(&[GRACE_SQUAD]),
         "полный доступ не открывается, пока срок не вышел"
     );
+    let sent = notices_of(&kit, TEMPLATE_EXHAUSTED).await;
     assert_eq!(
-        notices_of(&kit, TEMPLATE_EXHAUSTED).await.len(),
+        sent.len(),
         1,
         "клиент узнаёт, что трафик отсрочки закончился"
     );
+    assert_eq!(sent[0].1["subscription_id"], json!(subscription.id));
     assert!(notices_of(&kit, TEMPLATE_ENDING).await.is_empty());
     let view = kit
         .services

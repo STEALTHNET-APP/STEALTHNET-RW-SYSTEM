@@ -264,6 +264,9 @@ fn subject_of(raw: &str) -> String {
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(&word[10..word.len() - 2])
                 .unwrap();
+            if !encoded && !out.is_empty() {
+                out.push(' ');
+            }
             out.push_str(&String::from_utf8_lossy(&bytes));
             encoded = true;
         } else {
@@ -274,7 +277,6 @@ fn subject_of(raw: &str) -> String {
             encoded = false;
         }
     }
-    let _ = encoded;
     out
 }
 
@@ -876,5 +878,253 @@ async fn перенос_telegram_администратором_приходит
         text.contains("https://vpn.example.com/cabinet/security"),
         "{text}"
     );
+    db.cleanup().await;
+}
+
+const RENEWALS: [(&str, &str); 8] = [
+    (
+        notify::templates::AUTORENEW_REMINDER,
+        "Продлите подписку вручную",
+    ),
+    (
+        notify::templates::AUTORENEW_CHARGE_FAILED,
+        "Продлите подписку вручную",
+    ),
+    (
+        notify::templates::SUBSCRIPTION_GRACE,
+        "Подписка закончилась, продлите её",
+    ),
+    (
+        notify::templates::SUBSCRIPTION_GRACE_LIMITED,
+        "Подписка закончилась: работают только Telegram и оплата",
+    ),
+    (
+        notify::templates::SUBSCRIPTION_GRACE_ENDING,
+        "Завтра VPN отключится",
+    ),
+    (
+        notify::templates::SUBSCRIPTION_GRACE_EXHAUSTED,
+        "Трафик на время отсрочки закончился",
+    ),
+    (
+        notify::templates::AUTORENEW_TURNED_OFF,
+        "Автопродление выключено",
+    ),
+    (
+        notify::templates::RENEWAL_PAST_DUE,
+        "Не получилось списать оплату",
+    ),
+];
+
+const PLAIN_PAY: &str = "https://vpn.example.com/cabinet/pay";
+
+fn renewal_params(subscription: Option<serde_json::Value>) -> serde_json::Value {
+    let mut params = serde_json::json!({
+        "expire_at": "2026-12-20T09:00:00Z",
+        "amount": {"minor": 1000, "currency": "USD"},
+        "provider_title": "Platega",
+        "balance_off": true,
+    });
+    if let Some(id) = subscription {
+        params["subscription_id"] = id;
+    }
+    params
+}
+
+async fn ask_to_renew(services: &Services, buy_ask: bool, several: bool) {
+    let owner = owner(services).await;
+    let ops = services.settings_ops();
+    ops.update_client_access(
+        &sn_domain::settings::ClientAccess {
+            buy_ask,
+            ..ops.client_access()
+        },
+        owner,
+    )
+    .await
+    .unwrap();
+    ops.update_multi_subscriptions(
+        &sn_domain::settings::MultiSubscriptions { enabled: several },
+        owner,
+    )
+    .await
+    .unwrap();
+}
+
+fn assert_leads(letter: &str, label: &str, url: &str, what: &str) {
+    let letter = &decoded(letter)[letter.len()..];
+    let links: Vec<&str> = letter
+        .match_indices(PLAIN_PAY)
+        .map(|(at, _)| {
+            letter[at..]
+                .split(|c: char| c.is_whitespace() || c == '"')
+                .next()
+                .unwrap()
+        })
+        .collect();
+    let html = url.replace('&', "&amp;");
+    assert!(!links.is_empty(), "{what}: {letter}");
+    assert!(
+        links.iter().all(|link| *link == url || *link == html),
+        "{what}: {links:?}"
+    );
+    assert!(letter.contains(&format!("href=\"{html}\"")), "{what}");
+    let line = format!("{label}: {url}");
+    assert!(letter.lines().any(|l| l.trim() == line), "{what}: {letter}");
+    assert!(letter.contains(&format!(">{label}</a>")), "{what}");
+}
+
+#[tokio::test]
+async fn продлить_в_письме_открывает_подписку_только_когда_кабинет_спрашивает() {
+    let Some((db, services, server, _ctx)) = setup().await else {
+        return;
+    };
+    site_on(&services).await;
+    let client = email_client(&services, "renew@example.com").await;
+    let (port, letters) = fake_smtp().await;
+    mail_on(&services, port, serde_json::json!({})).await;
+    let handler = handler_for(&server);
+    let asked = "https://vpn.example.com/cabinet/pay?ask=renew&sub=41";
+    for (buy_ask, several, number, url) in [
+        (false, false, Some(serde_json::json!(41)), PLAIN_PAY),
+        (false, true, Some(serde_json::json!(41)), PLAIN_PAY),
+        (true, false, Some(serde_json::json!(41)), PLAIN_PAY),
+        (true, true, Some(serde_json::json!(41)), asked),
+        (true, true, Some(serde_json::Value::Null), PLAIN_PAY),
+        (true, true, Some(serde_json::json!(0)), PLAIN_PAY),
+        (true, true, None, PLAIN_PAY),
+    ] {
+        ask_to_renew(&services, buy_ask, several).await;
+        for (template, subject) in RENEWALS {
+            let what = format!("{template}: {buy_ask}, {several}, {number:?}");
+            letters.lock().unwrap().clear();
+            assert_eq!(
+                notify(
+                    &services,
+                    &handler,
+                    client,
+                    template,
+                    renewal_params(number.clone())
+                )
+                .await,
+                JobResult::Done,
+                "{what}"
+            );
+            let sent = letters.lock().unwrap().clone();
+            assert_eq!(sent.len(), 1, "{what}");
+            assert_eq!(subject_of(&sent[0]), subject, "{what}");
+            assert_leads(&sent[0], "Продлить", url, &what);
+        }
+    }
+    assert!(sent_to_telegram(&server).await.is_empty());
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn ссылка_на_продление_есть_в_английских_письмах_и_с_кнопкой_оператора() {
+    let Some((db, services, server, _ctx)) = setup().await else {
+        return;
+    };
+    site_on(&services).await;
+    let owner = owner(&services).await;
+    services
+        .settings_ops()
+        .update_languages(
+            &sn_domain::client::Languages {
+                english: true,
+                default: Locale::Ru,
+            },
+            owner,
+        )
+        .await
+        .unwrap();
+    let russian = email_client(&services, "olga@example.com").await;
+    let english = email_client(&services, "john@example.com").await;
+    {
+        let mut conn = services.store().conn().await.unwrap();
+        conn.clients()
+            .set_locale(english, Locale::En)
+            .await
+            .unwrap();
+    }
+    let (port, letters) = fake_smtp().await;
+    mail_on(&services, port, serde_json::json!({})).await;
+    ask_to_renew(&services, true, true).await;
+    let handler = handler_for(&server);
+    let send = async |client: ClientId, template: &str| {
+        letters.lock().unwrap().clear();
+        let params = renewal_params(Some(serde_json::json!(41)));
+        assert_eq!(
+            notify(&services, &handler, client, template, params).await,
+            JobResult::Done,
+            "{template}"
+        );
+        let sent = letters.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1, "{template}");
+        sent[0].clone()
+    };
+    let url = "https://vpn.example.com/cabinet/pay?ask=renew&sub=41";
+    for (template, _) in RENEWALS {
+        assert_leads(&send(english, template).await, "Renew", url, template);
+    }
+    let mut update = LettersUpdate::default();
+    for id in [
+        "renewal_manual",
+        "subscription_grace",
+        "subscription_grace_limited",
+        "subscription_grace_ending",
+        "subscription_grace_exhausted",
+        "renewal_off",
+        "renewal_past_due",
+    ] {
+        update.letters.insert(
+            id.into(),
+            LangDrafts {
+                ru: Some(DraftTexts {
+                    subject: "Пора продлить".into(),
+                    text: "Продлите подписку на сайте {brand}.".into(),
+                    button: "Открыть продление".into(),
+                }),
+                en: Some(DraftTexts {
+                    subject: String::new(),
+                    text: String::new(),
+                    button: "Keep my VPN".into(),
+                }),
+            },
+        );
+    }
+    let view = services.letters().update(&update, owner).await.unwrap();
+    for (template, _) in RENEWALS {
+        let ru = send(russian, template).await;
+        assert_eq!(subject_of(&ru), "Пора продлить", "{template}");
+        assert_leads(&ru, "Открыть продление", url, template);
+        assert_leads(&send(english, template).await, "Keep my VPN", url, template);
+    }
+    for id in update.letters.keys() {
+        let letter = view
+            .letters
+            .iter()
+            .find(|l| l.id.as_str() == id.as_str())
+            .unwrap();
+        assert_eq!(letter.path, Some("/cabinet/pay"), "{id}");
+        assert!(letter.vars.iter().all(|v| v.name != "subscription"), "{id}");
+        let preview = services
+            .letters()
+            .preview(&sn_services::mail_letters::DraftLetter {
+                letter: id.clone(),
+                lang: Locale::Ru,
+                subject: String::new(),
+                text: String::new(),
+                button: String::new(),
+                sign: None,
+            })
+            .await
+            .unwrap();
+        assert!(
+            preview.html.contains(&format!("href=\"{PLAIN_PAY}\"")),
+            "{id}"
+        );
+        assert!(!preview.html.contains("ask=renew"), "{id}");
+    }
     db.cleanup().await;
 }

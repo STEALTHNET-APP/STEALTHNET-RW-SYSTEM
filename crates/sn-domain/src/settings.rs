@@ -1309,6 +1309,10 @@ impl CoreSettings {
         base.starts_with("https://").then(|| format!("{base}/app"))
     }
 
+    pub const fn asks_to_renew(&self) -> bool {
+        self.client_access.buy_ask && self.multi_subscriptions
+    }
+
     pub fn support_app_url(&self) -> Option<String> {
         self.miniapp_url()
             .filter(|_| self.support_tickets())
@@ -1665,6 +1669,19 @@ mod tests {
             }
         );
         assert_eq!(serde_json::to_value(on).unwrap()["buy_ask"], true);
+        for (client_access, multi_subscriptions, asks) in [
+            (on, true, true),
+            (on, false, false),
+            (ClientAccess::default(), true, false),
+            (ClientAccess::default(), false, false),
+        ] {
+            let settings = CoreSettings {
+                client_access,
+                multi_subscriptions,
+                ..CoreSettings::default()
+            };
+            assert_eq!(settings.asks_to_renew(), asks);
+        }
     }
 
     #[test]

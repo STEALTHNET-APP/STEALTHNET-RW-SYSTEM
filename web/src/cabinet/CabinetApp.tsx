@@ -21,6 +21,7 @@ import { FriendsPage } from './Friends';
 import { GiftsPage } from './Gifts';
 import { HelpPage } from './Help';
 import { Login } from './Login';
+import { keepWay } from './loginWay';
 import { CabinetMaintenance } from './Maintenance';
 import { partOf, type Part } from './parts';
 import { photoUrl, type ClientMe } from './model';
@@ -138,6 +139,12 @@ export function CabinetApp() {
   }, [theme]);
 
   const signedIn = state.kind === 'in';
+  useEffect(() => {
+    if (signedIn) {
+      keepWay(null);
+    }
+  }, [signedIn]);
+
   const accountLocale = state.kind === 'in' ? state.me.locale : null;
   useEffect(() => {
     if (!signedIn || !picked || picked === accountLocale) {

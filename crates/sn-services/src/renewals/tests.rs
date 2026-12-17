@@ -229,15 +229,21 @@ async fn notices(kit: &Kit) -> Vec<String> {
         .unwrap()
 }
 
-async fn templates(kit: &Kit) -> Vec<String> {
+async fn told(kit: &Kit) -> Vec<(String, serde_json::Value)> {
     jobs(&kit.services)
         .await
         .into_iter()
         .filter_map(|job| match job {
-            JobPayload::Notify { template, .. } => Some(template),
+            JobPayload::Notify {
+                template, params, ..
+            } => Some((template, params)),
             _ => None,
         })
         .collect()
+}
+
+async fn templates(kit: &Kit) -> Vec<String> {
+    told(kit).await.into_iter().map(|(name, _)| name).collect()
 }
 
 struct Subscribed {
@@ -649,12 +655,12 @@ async fn неудача_и_отмена_со_стороны_lava_закрыва�
     assert_eq!(deliver(&kit, failed()).await, 200);
     let link = link_of(&kit).await;
     assert_eq!(link.status(), LinkStatus::Failed);
-    assert!(
-        templates(&kit)
-            .await
-            .iter()
-            .any(|t| t == TURNED_OFF_TEMPLATE)
-    );
+    let sent = told(&kit).await;
+    let (_, params) = sent
+        .iter()
+        .find(|(name, _)| name == TURNED_OFF_TEMPLATE)
+        .unwrap();
+    assert_eq!(params["subscription_id"], json!(subscribed.subscription.id));
     assert!(
         kit.services
             .renewals()

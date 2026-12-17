@@ -251,15 +251,21 @@ async fn month_passed(kit: &Kit) {
     .unwrap();
 }
 
-async fn templates(kit: &Kit) -> Vec<String> {
+async fn told(kit: &Kit) -> Vec<(String, serde_json::Value)> {
     jobs(&kit.services)
         .await
         .into_iter()
         .filter_map(|job| match job {
-            JobPayload::Notify { template, .. } => Some(template),
+            JobPayload::Notify {
+                template, params, ..
+            } => Some((template, params)),
             _ => None,
         })
         .collect()
+}
+
+async fn templates(kit: &Kit) -> Vec<String> {
+    told(kit).await.into_iter().map(|(name, _)| name).collect()
 }
 
 async fn payment_by_txid(kit: &Kit, txid: &str) -> Option<Payment> {
@@ -602,7 +608,13 @@ async fn неудачное_списание_ждёт_конца_срока_и_�
     let link = link_of(&kit).await;
     assert_eq!(link.status(), LinkStatus::Active);
     assert!(link.past_due_at.is_some());
-    assert_eq!(templates(&kit).await, ["renewal.past_due"]);
+    let sent = told(&kit).await;
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, "renewal.past_due");
+    assert_eq!(
+        sent[0].1["subscription_id"],
+        json!(subscribed.subscription.id)
+    );
     let view = kit
         .services
         .renewals()

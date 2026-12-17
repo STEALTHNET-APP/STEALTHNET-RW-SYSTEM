@@ -12,7 +12,7 @@ use sn_domain::client::{IdentityKind, Locale};
 use sn_domain::ids::ClientId;
 use sn_domain::jobs::{JobPayload, retry_delay};
 use sn_domain::lang;
-use sn_domain::mail_letters::{LetterId, Values};
+use sn_domain::mail_letters::{LetterId, RENEWED, Values};
 use sn_domain::money::{Money, Stars};
 use sn_domain::recipient::{self, Recipient};
 use sn_domain::settings::CoreSettings;
@@ -1473,6 +1473,14 @@ fn addressed(values: Values, email: &str) -> Values {
         })
 }
 
+fn renewed(settings: &CoreSettings, params: &serde_json::Value) -> Option<String> {
+    params
+        .get("subscription_id")
+        .and_then(serde_json::Value::as_i64)
+        .filter(|id| *id > 0 && settings.asks_to_renew())
+        .map(|id| id.to_string())
+}
+
 async fn mail_notice(
     services: &Services,
     email: &str,
@@ -1484,12 +1492,14 @@ async fn mail_notice(
     let Some(letters) = mail.letters() else {
         return JobResult::Done;
     };
-    let Some((id, values)) = letter_of(template, params, services.settings().remna_offset()) else {
+    let settings = services.settings();
+    let Some((id, values)) = letter_of(template, params, settings.remna_offset()) else {
         return JobResult::Done;
     };
     if !letters.allows(id.spec().group) {
         return JobResult::Done;
     }
+    let values = values.maybe(RENEWED, renewed(&settings, params));
     let own = match template {
         limits::TEMPLATE_WARNING
         | limits::TEMPLATE_RESTRICTED

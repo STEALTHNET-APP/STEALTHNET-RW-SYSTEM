@@ -90,7 +90,7 @@ impl<'a> CabinetOps<'a> {
             },
             image: ImageRulesView::landing(),
             english: settings.languages.several(),
-            buy_ask: settings.client_access.buy_ask && settings.multi_subscriptions,
+            buy_ask: settings.asks_to_renew(),
             off: (!settings.client_access.site_login)
                 .then_some("Вход на сайт выключен в «Кабинет и мини-приложение»"),
         }

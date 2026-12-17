@@ -393,7 +393,12 @@ async fn после_срока_попыток_автопродление_вык�
     );
     assert_eq!(balance(&kit.services, client_id).await, before);
     let queued = jobs(&kit.services).await;
-    assert_eq!(notifications(&queued, "autorenew.disabled"), 1);
+    let told = notices(&queued, "autorenew.disabled");
+    assert_eq!(told.len(), 1);
+    assert_eq!(
+        told[0].1["subscription_id"],
+        serde_json::json!(subscription.id)
+    );
     assert_eq!(
         kit.services
             .autorenew()
@@ -472,7 +477,12 @@ async fn отказ_карты_отменяет_заказ_и_предупреж
     assert_eq!(order.status, OrderStatus::Canceled);
     assert_eq!(payments[0].status, PaymentStatus::Failed);
     let queued = jobs(&kit.services).await;
-    assert_eq!(notifications(&queued, "autorenew.failed"), 1);
+    let told = notices(&queued, "autorenew.failed");
+    assert_eq!(told.len(), 1);
+    assert_eq!(
+        told[0].1["subscription_id"],
+        serde_json::json!(subscription.id)
+    );
     assert_eq!(attempts(&kit, &subscription).await, 1);
     kit.db.cleanup().await;
 }
@@ -1426,6 +1436,10 @@ async fn при_выключенном_балансе_тратится_оста�
         })
         .unwrap();
     assert_eq!(reminder["balance_off"], serde_json::json!(true));
+    assert_eq!(
+        reminder["subscription_id"],
+        serde_json::json!(poor_subscription.id)
+    );
     assert!(!autorenew.has_saved_card(poor).await.unwrap());
     save_card(&kit, poor).await;
     assert!(autorenew.has_saved_card(poor).await.unwrap());

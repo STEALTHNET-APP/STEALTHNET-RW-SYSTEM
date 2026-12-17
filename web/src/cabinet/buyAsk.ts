@@ -41,7 +41,11 @@ export function buyStep(me: Asker, list: SubscriptionView[], offers: Roomed[], p
   }
   if (way === 'renew') {
     const own = renewable(list);
-    const picked = own.length === 1 ? own[0] : own.find((v) => String(v.subscription.id) === sub);
+    const named = list.find((v) => String(v.subscription.id) === sub);
+    if (named && !own.includes(named)) {
+      return { at: 'plain' };
+    }
+    const picked = named ?? (own.length === 1 ? own[0] : undefined);
     return picked ? { at: 'plans', answer: picked.subscription.id } : { at: 'which' };
   }
   if (held || sub === 'new' || list.some((v) => String(v.subscription.id) === sub)) {

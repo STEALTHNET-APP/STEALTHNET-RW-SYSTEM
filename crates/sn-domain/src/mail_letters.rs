@@ -10,6 +10,9 @@ pub const BUTTON_MAX: usize = 40;
 pub const SIGN_MAX: usize = 300;
 const NAME_MAX: usize = 32;
 
+pub const RENEWED: &str = "subscription";
+const RENEWAL: &[&str] = &["/cabinet/pay?ask=renew&sub={subscription}", "/cabinet/pay"];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
@@ -147,6 +150,13 @@ impl Spec {
 
     pub fn has_button(&self) -> bool {
         !self.path.is_empty()
+    }
+
+    pub fn shown_path(&self) -> Option<&'static str> {
+        self.path
+            .iter()
+            .copied()
+            .find(|path| used(path).iter().all(|name| self.var(name).is_some()))
     }
 
     pub fn all_vars(&self) -> impl Iterator<Item = &'static Var> + Clone + '_ {
@@ -730,7 +740,7 @@ pub const CATALOG: [Spec; 45] = [
         when: "Автопродление не сработает: оплата с баланса выключена",
         vars: &[DATE],
         required: &[],
-        path: &["/cabinet/pay"],
+        path: RENEWAL,
         ru: Texts {
             subject: &["Продлите подписку вручную"],
             text: &[
@@ -751,7 +761,7 @@ pub const CATALOG: [Spec; 45] = [
         when: "Платная подписка закончилась, и панель продлила её на дни отсрочки",
         vars: &[DATE],
         required: &[],
-        path: &["/cabinet/pay"],
+        path: RENEWAL,
         ru: Texts {
             subject: &["Подписка закончилась, продлите её"],
             text: &[
@@ -774,7 +784,7 @@ pub const CATALOG: [Spec; 45] = [
         when: "Платная подписка закончилась, панель дала дни отсрочки и на это время оставила клиенту только Telegram и оплату",
         vars: &[DATE],
         required: &[],
-        path: &["/cabinet/pay"],
+        path: RENEWAL,
         ru: Texts {
             subject: &["Подписка закончилась: работают только Telegram и оплата"],
             text: &[
@@ -797,7 +807,7 @@ pub const CATALOG: [Spec; 45] = [
         when: "Остались последние сутки отсрочки, во время которой работают только Telegram и оплата",
         vars: &[DATE],
         required: &[],
-        path: &["/cabinet/pay"],
+        path: RENEWAL,
         ru: Texts {
             subject: &["Завтра VPN отключится"],
             text: &[
@@ -820,7 +830,7 @@ pub const CATALOG: [Spec; 45] = [
         when: "Клиент израсходовал лимит трафика на время отсрочки. Уходит, если сообщение включено в «Настройки → Оплата»",
         vars: &[],
         required: &[],
-        path: &["/cabinet/pay"],
+        path: RENEWAL,
         ru: Texts {
             subject: &["Трафик на время отсрочки закончился"],
             text: &[
@@ -843,7 +853,7 @@ pub const CATALOG: [Spec; 45] = [
         when: "Оплатить продление так и не удалось",
         vars: &[DATE],
         required: &[],
-        path: &["/cabinet/pay"],
+        path: RENEWAL,
         ru: Texts {
             subject: &["Автопродление выключено"],
             text: &[
@@ -889,7 +899,7 @@ pub const CATALOG: [Spec; 45] = [
         when: "Платёжная система не смогла списать очередной платёж по автопродлению и может повторить попытку до конца оплаченного срока",
         vars: &[PAY_PROVIDER, AMOUNT, DATE],
         required: &[],
-        path: &["/cabinet/pay"],
+        path: RENEWAL,
         ru: Texts {
             subject: &["Не получилось списать оплату"],
             text: &[
@@ -1877,6 +1887,50 @@ mod tests {
         }
         assert!(clean_sign(SIGN_DEFAULT_RU).unwrap().is_some());
         assert!(clean_sign(SIGN_DEFAULT_EN).unwrap().is_some());
+    }
+
+    #[test]
+    fn кнопка_продления_называет_подписку_только_когда_известен_её_номер() {
+        let renewing: Vec<LetterId> = CATALOG
+            .iter()
+            .filter(|spec| spec.path == RENEWAL)
+            .map(|spec| spec.id)
+            .collect();
+        assert_eq!(
+            renewing,
+            [
+                LetterId::RenewalManual,
+                LetterId::SubscriptionGrace,
+                LetterId::SubscriptionGraceLimited,
+                LetterId::SubscriptionGraceEnding,
+                LetterId::SubscriptionGraceExhausted,
+                LetterId::RenewalOff,
+                LetterId::RenewalPastDue,
+            ]
+        );
+        for spec in &CATALOG {
+            let link = |values: &Values| first_plain(spec.path.iter().copied(), values);
+            let numbered = Values::new().with(RENEWED, "41");
+            if renewing.contains(&spec.id) {
+                assert_eq!(link(&Values::new()).as_deref(), Some("/cabinet/pay"));
+                assert_eq!(
+                    link(&numbered).as_deref(),
+                    Some("/cabinet/pay?ask=renew&sub=41")
+                );
+                assert_eq!(spec.shown_path(), Some("/cabinet/pay"));
+            } else {
+                assert_eq!(link(&numbered), link(&Values::new()), "{:?}", spec.id);
+                assert_eq!(spec.shown_path(), spec.path.first().copied());
+            }
+            assert!(spec.var(RENEWED).is_none(), "{:?}", spec.id);
+            let example = samples(spec, Locale::Ru, Currency::Rub, "STEALTHNET");
+            assert!(example.get(RENEWED).is_none(), "{:?}", spec.id);
+            assert!(clean(spec, Field::Text, "Продлите подписку {subscription}").is_err());
+        }
+        assert_eq!(
+            LetterId::SupportReply.spec().shown_path(),
+            Some("/cabinet/help/{ticket}")
+        );
     }
 
     #[test]

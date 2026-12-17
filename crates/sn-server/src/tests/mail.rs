@@ -58,6 +58,29 @@ async fn шаблоны_писем_правит_только_администр�
         .map(|l| l["id"].as_str().unwrap())
         .collect();
     assert!(ids.contains(&"login_code") && ids.contains(&"renewal_short"));
+    let button_of = |id: &str| {
+        view["letters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["id"] == id)
+            .map(|l| l["path"].clone())
+            .unwrap()
+    };
+    for id in [
+        "renewal_manual",
+        "subscription_grace",
+        "subscription_grace_limited",
+        "subscription_grace_ending",
+        "subscription_grace_exhausted",
+        "renewal_off",
+        "renewal_past_due",
+    ] {
+        assert_eq!(button_of(id), "/cabinet/pay", "{id}");
+    }
+    assert_eq!(button_of("support_reply"), "/cabinet/help/{ticket}");
+    assert_eq!(button_of("renewal_short"), "/cabinet/topup");
+    assert!(button_of("login_code").is_null());
     assert_eq!(view["limits"]["subject"], 150);
     assert_eq!(view["sends"], false);
     let typo = json!({

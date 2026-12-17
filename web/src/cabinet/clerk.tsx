@@ -153,15 +153,18 @@ type Props = {
   site: ClerkSite;
   theme: Theme;
   keep: boolean;
+  home?: string | null;
   hidden?: boolean;
   onSession: (session: ClerkSession) => void;
 };
 
-export function ClerkForm({ site, theme, keep, hidden = false, onSession }: Props) {
+export function ClerkForm({ site, theme, keep, home = null, hidden = false, onSession }: Props) {
   const node = useRef<HTMLDivElement>(null);
   const sessionRef = useRef(onSession);
   sessionRef.current = onSession;
   const keepRef = useRef(keep);
+  const homeRef = useRef(home);
+  homeRef.current = home;
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [retry, setRetry] = useState(0);
 
@@ -194,11 +197,12 @@ export function ClerkForm({ site, theme, keep, hidden = false, onSession }: Prop
           sessionRef.current(session);
         }
       });
+      const back = homeRef.current ?? window.location.pathname;
       clerk.mountSignIn(el, {
         routing: 'hash',
         withSignUp: true,
-        forceRedirectUrl: window.location.pathname,
-        signUpForceRedirectUrl: window.location.pathname,
+        forceRedirectUrl: back,
+        signUpForceRedirectUrl: back,
       });
       mounted = el;
       setState('ready');

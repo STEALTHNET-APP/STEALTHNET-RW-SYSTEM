@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { BrandMark } from '../lib/brand';
 import { Captcha, type CaptchaWidget } from '../lib/captcha';
@@ -14,6 +14,7 @@ import { startParam } from '../lib/utmTags';
 import { accessCode } from './accessCode';
 import { ConsentTick } from './Consent';
 import { ClerkForm, clerkReturn, signOutClerk, type ClerkSession } from './clerk';
+import { askedWay, keepWay, keptWay } from './loginWay';
 import { finishOauth, leaveFor, providerTitle, ProviderMark, returnedProvider, type OauthDone, type OauthProvider } from './oauth';
 import { shownProviders } from './oauthProviders';
 import { PasswordRule } from './PasswordRule';
@@ -91,12 +92,17 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
   const [back] = useState<OauthProvider | null>(returnedProvider);
   const [finishing, setFinishing] = useState(back !== null);
   const [leaving, setLeaving] = useState<OauthProvider | null>(null);
+  const { pathname, search } = useLocation();
+  const [kept] = useState(() => (back !== null || clerkBack ? keptWay() : null));
+  const way = askedWay(pathname, search) ?? kept;
   const finished = useRef(false);
   const providers = shownProviders(site.oauth);
 
   useEffect(() => {
     reportVisit();
   }, []);
+
+  useEffect(() => keepWay(way), [way]);
 
   const completeOauth = async (captcha?: string) => {
     setError(null);
@@ -106,7 +112,7 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
         setChallenge(res.challenge);
         setTotp('');
       } else {
-        navigate('/cabinet', { replace: true });
+        navigate(way ?? '/cabinet', { replace: true });
         onDone();
         return;
       }
@@ -121,7 +127,7 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
     }
     setAsked(false);
     setFinishing(false);
-    navigate('/cabinet', { replace: true });
+    navigate(way ?? '/cabinet', { replace: true });
   };
 
   useEffect(() => {
@@ -147,7 +153,7 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
 
   const clerkAgain = () => {
     setClerkHeld(null);
-    navigate(window.location.pathname, { replace: true });
+    navigate(way ?? window.location.pathname, { replace: true });
     setClerkRound((n) => n + 1);
   };
 
@@ -168,7 +174,7 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
       setClerkHeld(null);
       setAsked(false);
       void signOutClerk();
-      navigate(window.location.pathname, { replace: true });
+      navigate(way ?? window.location.pathname, { replace: true });
       if (res.status === 'totp_required') {
         setChallenge(res.challenge);
         setTotp('');
@@ -671,6 +677,7 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
               site={clerk}
               theme={theme}
               keep={clerkBack && clerkRound === 0}
+              home={way}
               hidden={clerkWait || clerkHeld !== null}
               onSession={(session) => void clerkLogin(session)}
             />

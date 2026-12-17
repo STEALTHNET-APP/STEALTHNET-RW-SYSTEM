@@ -71,8 +71,32 @@ test('«Продлить»: одна подписка сразу, при нес�
   assert.deepEqual(at('?ask=renew'), { at: 'which' });
   assert.deepEqual(at('?ask=renew&sub=7'), { at: 'plans', answer: 7 });
   assert.deepEqual(at('?ask=renew&sub=77'), { at: 'which' });
-  assert.deepEqual(at('?ask=renew&sub=9', [...two, trial]), { at: 'which' });
   assert.deepEqual(renewable([...two, trial]).map((v) => v.subscription.id), [5, 7]);
+});
+
+test('«Продлить» из письма открывает подписку из письма', () => {
+  const full = [offer(1, category(1, 1))];
+  assert.deepEqual(at('?ask=renew&sub=5'), { at: 'plans', answer: 5 });
+  assert.deepEqual(at('?ask=renew&sub=7'), { at: 'plans', answer: 7 });
+  assert.deepEqual(at('?ask=renew&sub=5', paid), { at: 'plans', answer: 5 });
+  for (const list of [[...paid, trial], [...two, trial]]) {
+    assert.deepEqual(at('?ask=renew&sub=9', list), at('?sub=9', list), 'пробный период продлевается как с самой подписки');
+    assert.deepEqual(at('?ask=renew&sub=9', list), { at: 'plain' });
+  }
+  for (const list of [[], [trial]]) {
+    assert.deepEqual(at('?ask=renew&sub=9', list), { at: 'plain' });
+    assert.deepEqual(at('?ask=renew&sub=77', list), { at: 'plain' });
+  }
+  assert.deepEqual(at('?ask=renew&sub=5', paid, full), { at: 'plain' });
+  assert.deepEqual(at('?ask=renew&sub=5', paid, []), { at: 'plain' });
+  assert.deepEqual(at('?ask=renew&sub=5', two, open, me({ client: { status: 'blocked' } })), { at: 'plain' });
+});
+
+test('подписки из письма у клиента уже нет: он выбирает из своих', () => {
+  for (const sub of ['77', 'нет', '', '0', '-5', '5.5']) {
+    assert.deepEqual(at(`?ask=renew&sub=${sub}`), { at: 'which' }, sub);
+    assert.deepEqual(at(`?ask=renew&sub=${sub}`, paid), { at: 'plans', answer: 5 }, sub);
+  }
 });
 
 test('«Оформить новую» сразу открывает тарифы, а без места вопроса уже нет', () => {
