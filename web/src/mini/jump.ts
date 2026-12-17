@@ -1,6 +1,7 @@
 import { api, ApiError } from '../lib/api';
 import { appScheme } from '../lib/appScheme';
 import { t } from '../lib/i18n';
+import { telegramWeb } from '../lib/telegramUrl';
 import { webApp } from './telegram';
 
 export type Spot = { platform: string; app: string; step: number; button?: number };
@@ -17,7 +18,7 @@ const ready = new Map<string, Ready>();
 const asking = new Set<string>();
 
 export function needsJump(link: string): boolean {
-  return Boolean(webApp()?.openLink) && appScheme(link) !== null;
+  return Boolean(webApp()?.openLink) && appScheme(telegramWeb(link)) !== null;
 }
 
 export function readyAhead(): boolean {

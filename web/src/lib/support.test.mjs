@@ -1,6 +1,14 @@
+import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { supportLink, supportTickets, supportWay } from './support.ts';
+
+registerHooks({
+  resolve(specifier, context, next) {
+    return next(specifier.startsWith('.') && !/\.[a-z]+$/.test(specifier) ? `${specifier}.ts` : specifier, context);
+  },
+});
+
+const { supportLink, supportTickets, supportWay } = await import('./support.ts');
 
 const LINK = 'https://t.me/help_chat';
 const SCREEN = '/app/support';

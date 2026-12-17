@@ -1,4 +1,5 @@
 import { bridgeApp, launchFrom, saveLaunch, savedLaunch, type BridgeHost, type Launch, type NativeProxy } from './bridge';
+import { telegramWeb } from '../lib/telegramUrl';
 import type { InsetBox } from './insets';
 
 export type WebAppListener = (payload?: unknown) => void;
@@ -129,13 +130,14 @@ export function initData(): string {
   return webApp()?.initData || launchData();
 }
 
-export function openExternal(url: string): void {
+export function openExternal(raw: string): void {
+  const url = telegramWeb(raw);
   const app = webApp();
   if (url.startsWith('https://t.me/') && app?.openTelegramLink) {
     app.openTelegramLink(url);
     return;
   }
-  if (app?.openLink) {
+  if (app?.openLink && !/^tg:/i.test(url)) {
     app.openLink(url);
     return;
   }

@@ -163,11 +163,30 @@ test('если Telegram не открыл браузер, ошибка не ос
   await assert.rejects(jump(42, SPOT), /Telegram не открыл браузер/);
 });
 
+test('ссылка tg:// открывает Telegram, а не падает в мосте', async () => {
+  for (const telegram of ['sdk', 'bridge']) {
+    const { page, sent, tg } = await start({ telegram });
+    const opened = [];
+    if (telegram === 'sdk') {
+      page.Telegram.WebApp.openTelegramLink = (url) => opened.push(url);
+    }
+    tg.openExternal('tg://resolve?domain=help_bot&start=vpn');
+    if (telegram === 'sdk') {
+      assert.deepEqual(opened, ['https://t.me/help_bot?start=vpn']);
+    } else {
+      assert.deepEqual(sent, [['web_app_open_tg_link', { path_full: '/help_bot?start=vpn' }]]);
+    }
+    tg.openExternal('tg://user?id=42');
+    assert.equal(page.location.href, 'tg://user?id=42');
+  }
+});
+
 test('кнопки подключения не отдают схему приложения Telegram напрямую', () => {
   const steps = readFileSync(new URL('./MiniSteps.tsx', import.meta.url), 'utf8');
   assert.ok(!/openExternal\(fillLink/.test(steps));
   assert.match(steps, /openApp\(fillLink\(link, url, brand, happ\), spot\)/);
   assert.match(steps, /openApp\(link, \{ \.\.\.spot, button \}\)/);
+  assert.ok(!/openExternal\(button\.url/.test(steps));
 });
 
 async function settled() {

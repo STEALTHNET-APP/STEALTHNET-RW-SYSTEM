@@ -1,3 +1,4 @@
+import { telegramWeb } from './telegramUrl';
 import type { Site } from './types';
 
 export function supportTickets(site: Site): boolean {
@@ -6,19 +7,7 @@ export function supportTickets(site: Site): boolean {
 
 export function supportLink(site: Site): string | null {
   const url = site.support_url?.trim();
-  return url ? webLink(url) : null;
-}
-
-function webLink(url: string): string {
-  const found = /^tg:\/\/resolve\/?\?(.+)$/i.exec(url);
-  const params = new URLSearchParams(found?.[1] ?? '');
-  const name = params.get('domain') ?? '';
-  if (!/^[A-Za-z0-9_]{4,64}$/.test(name)) {
-    return url;
-  }
-  params.delete('domain');
-  const rest = params.toString();
-  return `https://t.me/${name}${rest ? `?${rest}` : ''}`;
+  return url ? telegramWeb(url) : null;
 }
 
 export function supportWay(site: Site, screen: string): { to?: string; url?: string } | null {
