@@ -1971,20 +1971,22 @@ impl<'a> Fulfillment<'a> {
         };
         let base: Vec<SquadId> = {
             let mut conn = self.services.store().conn().await?;
-            crate::subscriptions::quota::unwind(
+            let id = context.subscription.id;
+            let base = crate::subscriptions::quota::beneath(
                 &mut conn,
-                remna,
-                context.subscription.id,
+                id,
                 base.into_iter().map(|s: SquadId| s.0).collect(),
             )
-            .await
-            .map_err(|err| match err {
-                ServiceError::Remna(err) => remna_halt("список сквадов", err),
-                other => other.into(),
-            })?
-            .into_iter()
-            .map(SquadId)
-            .collect()
+            .await?;
+            crate::subscriptions::quota::unwind(&mut conn, remna, id, base)
+                .await
+                .map_err(|err| match err {
+                    ServiceError::Remna(err) => remna_halt("список сквадов", err),
+                    other => other.into(),
+                })?
+                .into_iter()
+                .map(SquadId)
+                .collect()
         };
         Ok(base
             .into_iter()
@@ -2518,6 +2520,13 @@ impl<'a> Fulfillment<'a> {
             subscription.id,
             &plan.target.squads.iter().map(|s| s.0).collect::<Vec<_>>(),
             &user.squad_ids().iter().map(|s| s.0).collect::<Vec<_>>(),
+            self.services.now(),
+        )
+        .await?;
+        crate::subscriptions::quota::close_undone(
+            &mut tx,
+            subscription.id,
+            user,
             self.services.now(),
         )
         .await?;

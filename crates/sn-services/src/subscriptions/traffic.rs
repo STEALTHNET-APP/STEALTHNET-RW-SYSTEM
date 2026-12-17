@@ -140,8 +140,18 @@ impl SubscriptionOps<'_> {
         let remna = self.services.remna()?;
         let result = with_subscription_lock(self.services, id, async {
             let current = remna.get_user(user_id).await?;
+            let shared = match restriction {
+                TrafficRestriction::Squad { squad, .. } => {
+                    let mut conn = self.services.store().conn().await?;
+                    super::quota::shared(&mut conn, id, *squad, &squads_of(&current)).await?
+                }
+                TrafficRestriction::Disable => None,
+            };
+            if let Some(previous) = shared {
+                return Ok::<_, ServiceError>(Ok((None, previous)));
+            }
             if current.status != UserStatus::Active {
-                return Ok::<_, ServiceError>(Err("подписка не активна"));
+                return Ok(Err("подписка не активна"));
             }
             match restriction {
                 TrafficRestriction::Disable => {
@@ -152,7 +162,7 @@ impl SubscriptionOps<'_> {
                                 .await?
                         }
                     };
-                    Ok(Ok((user, Vec::new())))
+                    Ok(Ok((Some(user), Vec::new())))
                 }
                 TrafficRestriction::Squad { squad, .. } => {
                     let swapped = {
@@ -164,7 +174,7 @@ impl SubscriptionOps<'_> {
                     }
                     let previous = squads_of(&current);
                     if previous == [*squad] {
-                        return Ok(Ok((current, Vec::new())));
+                        return Ok(Ok((Some(current), Vec::new())));
                     }
                     let mut request = UpdateUserRequest::new(user_id);
                     request.active_internal_squads = Some(vec![*squad]);
@@ -176,7 +186,9 @@ impl SubscriptionOps<'_> {
                                 .await?
                         }
                     };
-                    Ok(Ok((user, previous)))
+                    let mut conn = self.services.store().conn().await?;
+                    super::quota::renew_holds(&mut conn, id, *squad, &previous).await?;
+                    Ok(Ok((Some(user), previous)))
                 }
             }
         })
@@ -184,6 +196,11 @@ impl SubscriptionOps<'_> {
         let (user, previous) = match result {
             Ok(applied) => applied,
             Err(reason) => return Ok(Restricted::Skipped(reason.into())),
+        };
+        let Some(user) = user else {
+            return Ok(Restricted::Applied {
+                previous_squads: previous,
+            });
         };
         if let Err(err) = drop_everywhere(&*remna, vec![user_id]).await {
             tracing::warn!(subscription = %id, error = %err, "подключения ограниченной подписки не сброшены");

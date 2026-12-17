@@ -191,6 +191,7 @@ impl QuotaRule {
             audience: self.audience,
             traffic: self.traffic,
             tariff_ids: self.tariff_ids.clone(),
+            client_ids: Vec::new(),
             devices_min: self.devices_min,
             period: Period::Day,
             limit_bytes: self.limit_bytes,
@@ -199,6 +200,7 @@ impl QuotaRule {
             alert: self.alert,
             restriction: Restriction::None,
             squad: None,
+            hold_hours: None,
             message: None,
             message_en: None,
             note: None,
@@ -300,6 +302,7 @@ pub fn validate(input: &QuotaInput, now: DateTime<Utc>) -> Result<QuotaRule, Mod
             audience: input.audience,
             traffic: input.traffic,
             tariff_ids: input.tariff_ids.clone(),
+            client_ids: Vec::new(),
             devices_min: input.devices_min,
             period: Period::Day,
             limit_gb: input.limit_gb,
@@ -308,6 +311,7 @@ pub fn validate(input: &QuotaInput, now: DateTime<Utc>) -> Result<QuotaRule, Mod
             alert: true,
             restriction: Restriction::None,
             squad: None,
+            hold_hours: None,
             message: None,
             message_en: None,
             note: input.note.clone(),
@@ -828,6 +832,7 @@ async fn run_rule(
         grace,
     };
     let scope = rule.scope();
+    let skip = super::skip::of(ctx);
     let mut changed: Vec<Counter> = Vec::new();
     let mut over: Vec<(&Sub, Counter)> = Vec::new();
     let mut near: Vec<(&Sub, Counter)> = Vec::new();
@@ -842,7 +847,8 @@ async fn run_rule(
         let Some(mut counter) = pass.advance(sub, previous, scope.threshold(&sub.facts)) else {
             continue;
         };
-        if matches
+        let acts = matches && !skip.contains(&sub.facts.client_id.0);
+        if acts
             && let Some(percent) = rule.early_percent
             && counter.near(percent)
         {
@@ -851,7 +857,7 @@ async fn run_rule(
                 near.push((sub, counter));
             }
         }
-        if matches && counter.over() {
+        if acts && counter.over() {
             over.push((sub, counter));
         }
         if previous != Some(&counter) {

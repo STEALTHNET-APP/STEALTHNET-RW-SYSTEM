@@ -1,6 +1,6 @@
 use super::store;
 use super::{QuotaPeriod, QuotaRule, quota_window};
-use crate::catalog::limits::offset_of;
+use crate::catalog::limits::{offset_of, skip};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sn_domain::client::Locale;
@@ -42,6 +42,7 @@ pub async fn of_subscriptions(
     if rules.is_empty() {
         return Ok(out);
     }
+    let skip = skip::stored(db).await?;
     let offset = offset_of(crate::catalog::limits::store::offset_minutes(db).await?);
     let subs = store::subs_of(db, subscriptions).await?;
     let counters = store::counters_of(db, subscriptions).await?;
@@ -52,6 +53,10 @@ pub async fn of_subscriptions(
         for rule in &rules {
             let scope = rule.scope();
             if !scope.matches(&sub.facts) {
+                continue;
+            }
+            let cut = cuts.contains(&(rule.id, id));
+            if !cut && skip.contains(&sub.facts.client_id.0) {
                 continue;
             }
             let window = quota_window(rule.period, sub.anchor, now, offset);
@@ -86,7 +91,7 @@ pub async fn of_subscriptions(
                 limit_bytes: threshold.saturating_add(extra),
                 resets_at: window.ends_at,
                 checked_at: rule.scanned_at,
-                cut: cuts.contains(&(rule.id, id)),
+                cut,
                 free,
                 sell: rule.sells() && !free,
                 carry: rule.carry,

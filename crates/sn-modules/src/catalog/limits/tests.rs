@@ -27,6 +27,7 @@ fn input() -> RuleInput {
         audience: Audience::All,
         traffic: TrafficScope::Any,
         tariff_ids: Vec::new(),
+        client_ids: Vec::new(),
         devices_min: None,
         period: Period::Day,
         limit_gb: 50.0,
@@ -35,6 +36,7 @@ fn input() -> RuleInput {
         alert: false,
         restriction: Restriction::None,
         squad: None,
+        hold_hours: None,
         message: None,
         message_en: None,
         note: None,
@@ -331,6 +333,7 @@ fn уведомление_клиенту_несёт_готовые_значен�
         lifted_at: None,
         lift_reason: None,
         lift_due_at: None,
+        hold_hours: None,
     };
     let warning = notice(&exceed, TEMPLATE_RESTRICTED, None, moscow());
     assert_eq!(warning.template, TEMPLATE_RESTRICTED);
@@ -361,4 +364,109 @@ fn уведомление_клиенту_несёт_готовые_значен�
     assert_eq!(params["text"], "Свой текст");
     assert!(params.get("text_en").is_none());
     assert!(told(TEMPLATE_RESTRICTED, &warn).get("text").is_none());
+    let held = store::Exceed {
+        lift_due_at: Some(utc(21, 12, 0)),
+        ..exceed
+    };
+    let params = notice(&held, TEMPLATE_RESTRICTED, None, moscow()).params;
+    assert_eq!(params["until"], "21.11 в 15:00");
+    assert_eq!(params["until_at"], serde_json::json!(utc(21, 12, 0)));
+}
+
+#[test]
+fn правило_для_выбранных_клиентов_берёт_только_их() {
+    let now = utc(18, 0, 0);
+    let chosen = RuleInput {
+        audience: Audience::Clients,
+        traffic: TrafficScope::Limited,
+        tariff_ids: vec![TariffId(7)],
+        client_ids: vec![ClientId(2), ClientId(5), ClientId(2)],
+        ..input()
+    };
+    let rule = validate(&chosen, now).unwrap();
+    assert_eq!(rule.client_ids, [ClientId(2), ClientId(5)]);
+    assert!(rule.tariff_ids.is_empty());
+    assert_eq!(rule.traffic, TrafficScope::Any);
+    assert!(rule.matches(&sub(true, true, None)));
+    assert!(rule.matches(&sub(false, false, Some(3))));
+    assert!(!rule.matches(&SubFacts {
+        client_id: ClientId(3),
+        ..sub(false, true, None)
+    }));
+    assert_eq!(
+        rule.describe(&TariffNames::new()),
+        "Выбранные клиенты (2) · 50\u{a0}ГБ в сутки"
+    );
+    let empty = Rule {
+        client_ids: Vec::new(),
+        ..rule
+    };
+    assert!(!empty.matches(&sub(true, true, None)));
+    let nobody = RuleInput {
+        client_ids: Vec::new(),
+        ..chosen.clone()
+    };
+    assert!(validate(&nobody, now).is_err());
+    let many = RuleInput {
+        client_ids: (1..=1_001).map(ClientId).collect(),
+        ..chosen
+    };
+    assert!(validate(&many, now).is_err());
+    let ignored = RuleInput {
+        client_ids: vec![ClientId(2)],
+        ..input()
+    };
+    assert!(validate(&ignored, now).unwrap().client_ids.is_empty());
+}
+
+#[test]
+fn срок_меры_от_часа_до_тридцати_дней_и_только_вместе_с_мерой() {
+    let now = utc(18, 0, 0);
+    let with = |restriction, hold_hours| RuleInput {
+        restriction,
+        hold_hours,
+        ..input()
+    };
+    for hours in [1, 72, 720] {
+        let rule = validate(&with(Restriction::Disable, Some(hours)), now).unwrap();
+        assert_eq!(rule.hold_hours, Some(hours));
+    }
+    for hours in [0, 721, u32::MAX] {
+        assert!(validate(&with(Restriction::Disable, Some(hours)), now).is_err());
+    }
+    let warning = validate(&with(Restriction::None, Some(72)), now).unwrap();
+    assert_eq!(warning.hold_hours, None);
+    let usual = validate(&with(Restriction::Disable, None), now).unwrap();
+    assert_eq!(usual.hold_hours, None);
+}
+
+#[test]
+fn старое_правило_без_новых_полей_читается_как_раньше() {
+    let old: RuleInput = serde_json::from_value(serde_json::json!({
+        "audience": "paid", "traffic": "unlimited", "period": "day",
+        "limit_gb": 50, "warn": true, "restriction": "disable"
+    }))
+    .unwrap();
+    let rule = validate(&old, utc(18, 0, 0)).unwrap();
+    assert_eq!(rule.audience, Audience::Paid);
+    assert!(rule.client_ids.is_empty());
+    assert_eq!(rule.hold_hours, None);
+}
+
+#[test]
+fn список_не_трогать_понимает_номера_и_отвергает_остальное() {
+    let config = |text: &str| ModuleConfig::from_value(&serde_json::json!({ "skip": text }));
+    let parsed = skip::parse(&config("12, №7;\n#40  12")).unwrap();
+    assert_eq!(parsed.into_iter().collect::<Vec<_>>(), [7, 12, 40]);
+    assert!(skip::parse(&config("")).unwrap().is_empty());
+    assert!(
+        skip::parse(&ModuleConfig::from_value(&serde_json::json!({})))
+            .unwrap()
+            .is_empty()
+    );
+    for bad in ["@ivan", "0", "-5", "12, abc"] {
+        assert!(skip::parse(&config(bad)).is_err(), "{bad}");
+    }
+    let many: Vec<String> = (1..=1_001).map(|n| n.to_string()).collect();
+    assert!(skip::parse(&config(&many.join(","))).is_err());
 }

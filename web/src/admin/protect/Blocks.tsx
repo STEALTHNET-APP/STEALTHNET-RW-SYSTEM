@@ -4,7 +4,6 @@ import { api } from '../../lib/api';
 import { dateTime } from '../../lib/format';
 import { usePhone } from '../../lib/media';
 import { useShortList } from '../../lib/useShortList';
-import { displayName, type ClientRow } from '../clients/types';
 import { personName } from '../home/model';
 import { PhoneHeader } from '../phone';
 import { NoAccess } from '../promo/Promo';
@@ -56,6 +55,7 @@ import {
   type Term,
 } from './blocksModel';
 import { ClientsTabs } from './ClientsTabs';
+import { ClientSearch, type Picked } from './ClientSearch';
 import { failText, isOff } from './model';
 import { PROTECT_CLOSED, seesProtect } from './sections';
 import { AlertRow, Ask, ModuleOff, useWork, type Work } from './work';
@@ -372,70 +372,6 @@ function AddressForm({ data, onDone, phone }: { data: Data; onDone: (text: strin
         </button>
       </div>
     </form>
-  );
-}
-
-type Picked = { id: number; name: string };
-
-function contactOf(row: ClientRow): string {
-  if (row.telegram_username) {
-    return `@${row.telegram_username}`;
-  }
-  return row.telegram_id ? `Telegram ${row.telegram_id}` : (row.email ?? `№${row.client.id}`);
-}
-
-function ClientSearch({ id, onPick, disabled }: { id: string; onPick: (client: Picked) => void; disabled: boolean }) {
-  const [query, setQuery] = useState('');
-  const [found, setFound] = useState<ClientRow[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const needle = query.trim();
-    if (!needle) {
-      setFound(null);
-      setError(null);
-      return undefined;
-    }
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      api<{ items: ClientRow[] }>(`/api/admin/clients?limit=6&q=${encodeURIComponent(needle)}`, { signal: controller.signal })
-        .then((page) => {
-          setFound(page.items);
-          setError(null);
-        })
-        .catch((err) => {
-          if (!controller.signal.aborted) {
-            setError(failText(err, 'Поиск не сработал'));
-          }
-        });
-    }, 300);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [query]);
-
-  return (
-    <div className="pf-field">
-      <label className="pf-label" htmlFor={id}>
-        Клиент
-      </label>
-      <input id={id} className="field" type="search" autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Имя, @username, Telegram ID или почта" maxLength={200} autoComplete="off" data-lpignore="true" disabled={disabled} />
-      <div role="status">
-        {error ? <span className="err">{error}</span> : null}
-        {found && found.length === 0 ? <span className="cap">Никого не нашли</span> : null}
-      </div>
-      {found && found.length > 0 ? (
-        <div className="pt-found">
-          {found.map((row) => (
-            <button key={row.client.id} type="button" className="hov" onClick={() => onPick({ id: row.client.id, name: displayName(row) })} disabled={disabled}>
-              <span>{displayName(row)}</span>
-              <span className="muted">{contactOf(row)}</span>
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </div>
   );
 }
 

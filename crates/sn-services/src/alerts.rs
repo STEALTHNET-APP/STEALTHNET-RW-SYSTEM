@@ -254,7 +254,7 @@ struct TrafficRow {
     limit_bytes: i64,
     restriction: String,
     restricted_at: Option<DateTime<Utc>>,
-    window_end: DateTime<Utc>,
+    ends_at: DateTime<Utc>,
     restrict_note: Option<String>,
     warned_at: Option<DateTime<Utc>>,
 }
@@ -2904,9 +2904,14 @@ impl<'a> AlertsOps<'a> {
             return Ok(Vec::new());
         }
         let rows: Vec<TrafficRow> = sqlx::query_as(
-            "SELECT client_id, period, used_bytes, limit_bytes, restriction, restricted_at, \
-                    window_end, restrict_note, warned_at \
-             FROM traffic_exceeds WHERE alert AND id > $1 AND id <= $2 ORDER BY id",
+            "SELECT e.client_id, e.period, e.used_bytes, e.limit_bytes, e.restriction, e.restricted_at, \
+                    COALESCE((SELECT max(o.lift_due_at) FROM traffic_exceeds o \
+                        WHERE o.subscription_id = e.subscription_id AND o.restriction = e.restriction \
+                          AND o.squad_uuid IS NOT DISTINCT FROM e.squad_uuid \
+                          AND o.restricted_at IS NOT NULL AND o.lifted_at IS NULL), \
+                        e.lift_due_at, e.window_end) AS ends_at, \
+                    e.restrict_note, e.warned_at \
+             FROM traffic_exceeds e WHERE e.alert AND e.id > $1 AND e.id <= $2 ORDER BY e.id",
         )
         .bind(cursor)
         .bind(newest)
@@ -2935,7 +2940,7 @@ impl<'a> AlertsOps<'a> {
                     ("none", _) => {}
                     (_, Some(_)) => lines.push(format!(
                         "Доступ ограничен до {}",
-                        sn_modules::catalog::limits::until_text(row.window_end, offset)
+                        sn_modules::catalog::limits::until_text(row.ends_at, offset)
                     )),
                     (_, None) => lines.push(match row.restrict_note.as_deref() {
                         Some(note) if !note.trim().is_empty() => {

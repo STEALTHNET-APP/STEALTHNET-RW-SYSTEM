@@ -75,6 +75,7 @@ const BY_CLIENT: [&str; 62] = [
     "DELETE FROM antibot_events t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
     "DELETE FROM antibot_checks t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
     "DELETE FROM traffic_exceeds t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
+    "DELETE FROM traffic_limit_rule_clients t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
     "DELETE FROM node_quota_events t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
     "DELETE FROM node_quota_orders o USING subscriptions s \
      WHERE o.subscription_id = s.id AND s.client_id = ANY($1)",

@@ -9,6 +9,7 @@ use serde_json::json;
 use sn_domain::ids::{AdminId, RemnaUserId, SubscriptionId, TariffId};
 use sn_modules::catalog::limits::quotas::squads::{self, ActiveCut, CutPlan};
 use sn_modules::catalog::limits::quotas::store::{self, Event};
+use sn_modules::catalog::limits::store as limits;
 use sn_modules::{NodeDay, SquadBack, SquadCut};
 use sn_remnawave::{
     DropBy, DropConnectionsRequest, RemnaUser, RemnawaveApi, TargetNodes, UpdateUserRequest,
@@ -88,6 +89,109 @@ pub(super) async fn previous_of(
         return Ok(known.to_vec());
     }
     Ok(own.into_iter().next().unwrap_or_else(|| known.to_vec()))
+}
+
+fn parked(holds: &[Hold], have: &[Uuid]) -> bool {
+    holds.iter().any(|hold| squads::same(have, &[hold.squad]))
+}
+
+impl Hold {
+    fn undone(&self, have: &[Uuid]) -> bool {
+        !have.contains(&self.squad)
+            || (!self.previous.is_empty() && self.previous.iter().all(|s| have.contains(s)))
+    }
+}
+
+pub(super) async fn shared(
+    db: &mut impl Db,
+    id: SubscriptionId,
+    squad: Uuid,
+    have: &[Uuid],
+) -> ServiceResult<Option<Vec<Uuid>>> {
+    let holds = holds(db, id).await?;
+    let parked = parked(&holds, have);
+    let same: Vec<Hold> = holds
+        .into_iter()
+        .filter(|hold| {
+            hold.table == "limits" && hold.squad == squad && (parked || !hold.undone(have))
+        })
+        .collect();
+    if same.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(
+        same.into_iter()
+            .map(|hold| hold.previous)
+            .find(|previous| !previous.is_empty())
+            .unwrap_or_default(),
+    ))
+}
+
+pub(super) async fn renew_holds(
+    db: &mut impl Db,
+    id: SubscriptionId,
+    squad: Uuid,
+    previous: &[Uuid],
+) -> ServiceResult<()> {
+    for hold in holds(db, id).await? {
+        if hold.table != "grace" && hold.squad == squad {
+            save_hold(db, &hold, previous).await?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn beneath(
+    db: &mut impl Db,
+    id: SubscriptionId,
+    current: Vec<Uuid>,
+) -> ServiceResult<Vec<Uuid>> {
+    let holds = holds(db, id).await?;
+    let mut base = current;
+    let mut passed: Vec<Uuid> = Vec::new();
+    while let Some(hold) = holds.iter().find(|hold| {
+        hold.table != "grace"
+            && !hold.previous.is_empty()
+            && !passed.contains(&hold.squad)
+            && squads::same(&base, &[hold.squad])
+    }) {
+        passed.push(hold.squad);
+        base = hold.previous.clone();
+    }
+    Ok(base)
+}
+
+pub(crate) async fn close_undone(
+    db: &mut impl Db,
+    id: SubscriptionId,
+    user: &RemnaUser,
+    now: DateTime<Utc>,
+) -> ServiceResult<()> {
+    let have = squads_of(user);
+    let holds = holds(db, id).await?;
+    let mut gone: Vec<i64> = if parked(&holds, &have) {
+        Vec::new()
+    } else {
+        holds
+            .iter()
+            .filter(|hold| hold.table == "limits" && hold.undone(&have))
+            .map(|hold| hold.id)
+            .collect()
+    };
+    if user.status == UserStatus::Active {
+        let off: Vec<i64> = sqlx::query_scalar(
+            "SELECT id FROM traffic_exceeds WHERE subscription_id = $1 AND restriction = 'disable' \
+             AND restricted_at IS NOT NULL AND lifted_at IS NULL",
+        )
+        .bind(id.0)
+        .fetch_all(db.conn())
+        .await?;
+        gone.extend(off);
+    }
+    for exceed in gone {
+        limits::mark_lifted(db, exceed, now, "changed", None).await?;
+    }
+    Ok(())
 }
 
 pub(super) async fn hand_over(

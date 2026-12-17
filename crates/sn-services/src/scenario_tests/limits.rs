@@ -16,7 +16,7 @@ use sn_remnawave::UserStatus;
 use sn_store::Db;
 use std::sync::Arc;
 
-async fn limits_kit() -> Option<Kit> {
+pub(super) async fn limits_kit() -> Option<Kit> {
     let kit = kit_with(vec![Arc::new(LimitsModule)]).await?;
     kit.services
         .modules()
@@ -26,7 +26,7 @@ async fn limits_kit() -> Option<Kit> {
     Some(kit)
 }
 
-async fn trial_subscription(kit: &Kit, telegram_id: i64) -> (ClientId, Subscription) {
+pub(super) async fn trial_subscription(kit: &Kit, telegram_id: i64) -> (ClientId, Subscription) {
     let services = &kit.services;
     let client_id = client(services, telegram_id).await;
     let order = services
@@ -47,22 +47,23 @@ async fn trial_subscription(kit: &Kit, telegram_id: i64) -> (ClientId, Subscript
     (client_id, subscription)
 }
 
-fn user_of(subscription: &Subscription) -> RemnaUserId {
+pub(super) fn user_of(subscription: &Subscription) -> RemnaUserId {
     subscription.remna.as_ref().unwrap().user_id
 }
 
-fn set_lifetime(kit: &Kit, user: RemnaUserId, bytes: u64) {
+pub(super) fn set_lifetime(kit: &Kit, user: RemnaUserId, bytes: u64) {
     let mut found = kit.remna.user(user).unwrap();
     found.user_traffic.lifetime_used_traffic_bytes = i64::try_from(bytes).unwrap();
     kit.remna.insert_user(found);
 }
 
-fn rule(period: Period, gb: f64, restriction: Restriction) -> RuleInput {
+pub(super) fn rule(period: Period, gb: f64, restriction: Restriction) -> RuleInput {
     RuleInput {
         enabled: true,
         audience: Audience::All,
         traffic: TrafficScope::Any,
         tariff_ids: Vec::new(),
+        client_ids: Vec::new(),
         devices_min: None,
         period,
         limit_gb: gb,
@@ -74,13 +75,14 @@ fn rule(period: Period, gb: f64, restriction: Restriction) -> RuleInput {
             Restriction::Squad => Some(squad(3).0),
             _ => None,
         },
+        hold_hours: None,
         message: None,
         message_en: None,
         note: None,
     }
 }
 
-async fn add_rule(services: &Services, input: RuleInput) -> i64 {
+pub(super) async fn add_rule(services: &Services, input: RuleInput) -> i64 {
     let rule = limits::validate(&input, Utc::now()).unwrap();
     let mut conn = services.store().conn().await.unwrap();
     limits::store::save_rule(&mut conn, None, &rule, None)
@@ -90,7 +92,10 @@ async fn add_rule(services: &Services, input: RuleInput) -> i64 {
         .id
 }
 
-async fn notices(services: &Services, client_id: ClientId) -> Vec<(String, serde_json::Value)> {
+pub(super) async fn notices(
+    services: &Services,
+    client_id: ClientId,
+) -> Vec<(String, serde_json::Value)> {
     let mut conn = services.store().conn().await.unwrap();
     sqlx::query_as(
         "SELECT payload ->> 'template', payload -> 'params' FROM jobs \
@@ -103,16 +108,16 @@ async fn notices(services: &Services, client_id: ClientId) -> Vec<(String, serde
 }
 
 #[derive(sqlx::FromRow)]
-struct ExceedRow {
-    id: i64,
-    used_bytes: i64,
-    restricted_at: Option<DateTime<Utc>>,
-    lift_due_at: Option<DateTime<Utc>>,
-    lifted_at: Option<DateTime<Utc>>,
-    lift_reason: Option<String>,
+pub(super) struct ExceedRow {
+    pub id: i64,
+    pub used_bytes: i64,
+    pub restricted_at: Option<DateTime<Utc>>,
+    pub lift_due_at: Option<DateTime<Utc>>,
+    pub lifted_at: Option<DateTime<Utc>>,
+    pub lift_reason: Option<String>,
 }
 
-async fn exceeds(services: &Services, subscription: SubscriptionId) -> Vec<ExceedRow> {
+pub(super) async fn exceeds(services: &Services, subscription: SubscriptionId) -> Vec<ExceedRow> {
     let mut conn = services.store().conn().await.unwrap();
     sqlx::query_as(
         "SELECT id, used_bytes, restricted_at, lift_due_at, lifted_at, lift_reason FROM traffic_exceeds \
@@ -124,7 +129,7 @@ async fn exceeds(services: &Services, subscription: SubscriptionId) -> Vec<Excee
     .unwrap()
 }
 
-fn at(day: u32, hour: u32, minute: u32) -> DateTime<Utc> {
+pub(super) fn at(day: u32, hour: u32, minute: u32) -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 11, day, hour, minute, 0)
         .unwrap()
 }
@@ -720,6 +725,7 @@ async fn превышение_без_ограничения_после_пере�
                 alert: true,
                 restriction: Restriction::Disable,
                 squad: None,
+                hold_hours: None,
                 at: at(10, 9, 5),
             },
         )

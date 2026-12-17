@@ -83,3 +83,9 @@ test('свой текст начинается с общего и меняетс
   const edited = { ...started, ru: 'Мой текст' };
   assert.equal(followCommon(edited, WARNING, RESTRICTED), edited);
 });
+
+test('со своим сроком пример называет время через столько часов', () => {
+  const look = { period: 'week', gb: 50, offset: 180, now: at('2026-12-15T10:30:00Z'), hold: 72 };
+  assert.equal(sampleValues(look, 'ru').until, '18.12 в 13:30');
+  assert.equal(sampleValues({ ...look, hold: null }, 'ru').until, '21.12 в 00:00');
+});

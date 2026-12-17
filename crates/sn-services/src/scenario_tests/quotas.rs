@@ -800,6 +800,140 @@ async fn квота_и_обычное_правило_со_сквадом_не_м
     s.kit.db.cleanup().await;
 }
 
+impl Stand {
+    async fn leave_alone(&self, clients: &str) {
+        self.kit
+            .services
+            .modules()
+            .set_config(
+                self.kit.services.store(),
+                ModuleId::Limits,
+                sn_modules::ModuleConfig::from_value(&serde_json::json!({ "skip": clients })),
+                None,
+            )
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn не_трогать_не_предупреждают_и_не_продают_гигабайты_к_квоте() {
+    let Some(s) = stand().await else { return };
+    let tariff = with_packs(&s, None).await;
+    let (cut_id, cut) = s.buyer(&tariff, 8_095).await;
+    let (quiet, quiet_sub) = s.buyer(&tariff, 8_096).await;
+    let (plain, plain_sub) = s.buyer(&tariff, 8_097).await;
+    s.add(&QuotaInput {
+        early_percent: Some(80),
+        ..sold(10.0)
+    })
+    .await;
+    s.scan().await;
+    s.spend(&cut, GAMES, gib(12));
+    assert_eq!(s.scan().await.cut, 1);
+    s.leave_alone(&format!("{cut_id}, {quiet}")).await;
+    s.spend(&quiet_sub, GAMES, gib(9));
+    s.spend(&plain_sub, GAMES, gib(9));
+    s.scan().await;
+    assert!(s.told(quiet).await.is_empty());
+    assert_eq!(s.told(plain).await[0].0, TEMPLATE_EARLY);
+    assert!(s.views(quiet).await[0].quotas.is_empty());
+    assert_eq!(s.views(plain).await[0].quotas.len(), 1);
+    credit(&s.kit.services, quiet, 10_000).await;
+    assert!(order_pack(&s, quiet, &quiet_sub).await.is_err());
+    assert!(
+        s.views(cut_id).await[0].quotas[0].cut,
+        "снятое раньше видно и докупается"
+    );
+    buy_pack(&s, cut_id, &cut).await;
+    assert_eq!(s.lift(1).await, 1);
+    assert_eq!(s.squads(&cut).await, [1, 2]);
+    s.leave_alone("").await;
+    s.scan().await;
+    assert_eq!(s.told(quiet).await[0].0, TEMPLATE_EARLY);
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn не_трогать_защищает_от_квоты_но_снятое_раньше_не_возвращает() {
+    let Some(s) = stand().await else { return };
+    let (client_id, sub) = s.cut_one(8_091, &quota(10.0)).await;
+    let tariff = s.tariff_of(&sub).await;
+    let (quiet, quiet_sub) = s.buyer(&tariff, 8_092).await;
+    s.leave_alone(&format!("{client_id}, {quiet}")).await;
+    s.spend(&quiet_sub, GAMES, gib(50));
+    s.spend(&sub, GAMES, gib(1));
+    let report = s.scan().await;
+    assert_eq!((report.exceeded, report.cut), (0, 0), "{report:?}");
+    assert!(s.told(quiet).await.is_empty());
+    assert_eq!(s.squads(&quiet_sub).await, [1, 2]);
+    assert_eq!(s.squads(&sub).await, [1], "снятое раньше остаётся до срока");
+    let holds = {
+        let mut conn = s.kit.services.store().conn().await.unwrap();
+        limits::store::holds_of(&mut conn, &[client_id, quiet])
+            .await
+            .unwrap()
+    };
+    assert_eq!(holds.len(), 1);
+    assert_eq!(holds[&client_id][0].kind, "quota");
+    assert_eq!(s.lift(60 * 24).await, 1);
+    assert_eq!(s.squads(&sub).await, [1, 2]);
+    s.spend(&sub, GAMES, gib(50));
+    assert_eq!(s.scan().await.exceeded, 0);
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn продление_при_любом_сочетании_мер_не_теряет_и_не_прибавляет_сквады() {
+    let stacks: [&[Step]; 7] = [
+        &[Step::Limit(3)],
+        &[Step::Limit(1)],
+        &[Step::Cut, Step::Limit(3)],
+        &[Step::Limit(3), Step::Limit(4)],
+        &[Step::Measure(3), Step::Limit(3)],
+        &[Step::Cut, Step::Measure(3), Step::Limit(4)],
+        &[Step::Cut, Step::Limit(3), Step::Grace],
+    ];
+    let Some(s) = stand().await else { return };
+    let tariff = s.wide("Широкий").await;
+    let mut known = s.kit.remna.squads();
+    for number in [4, 5] {
+        known.push(sn_remnawave::InternalSquad {
+            uuid: uuid(number),
+            ..known[0].clone()
+        });
+    }
+    s.kit.remna.set_squads(known);
+    s.add(&QuotaInput {
+        period: QuotaPeriod::Month,
+        ..quota(10.0)
+    })
+    .await;
+    s.scan().await;
+    let mut wrong = Vec::new();
+    for (telegram_id, stack) in (8_100..).zip(stacks) {
+        let (client_id, sub) = s.buyer(&tariff, telegram_id).await;
+        s.set_squads(&sub, &[1, 2, 5]).await;
+        for step in stack {
+            s.run(&sub, *step).await;
+        }
+        s.renew(client_id, &tariff, &sub).await;
+        let squads = s.squads(&sub).await;
+        let held: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM traffic_exceeds WHERE subscription_id = $1 AND lifted_at IS NULL",
+        )
+        .bind(sub.id.0)
+        .fetch_one(s.kit.services.store().pool())
+        .await
+        .unwrap();
+        if squads != [1, 2, 5] || held != 0 {
+            wrong.push(format!("{stack:?}: {squads:?}, мер осталось {held}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    s.kit.db.cleanup().await;
+}
+
 #[tokio::test]
 async fn выключение_правила_и_модуля_и_кнопка_админа_возвращают_сквад() {
     let Some(s) = stand().await else { return };

@@ -14,7 +14,7 @@ export type MessageDraft = { own: boolean; ru: string; en: string };
 
 export type MessageRules = { vars: MessageVar[]; max: number };
 
-export type MessageLook = { period: Period; gb: number; offset: number; now: Date };
+export type MessageLook = { period: Period; gb: number; offset: number; now: Date; hold?: number | null };
 
 const GIB = 1024 ** 3;
 const SAMPLE_OVER = 1.12;
@@ -36,12 +36,17 @@ function size(gb: number, lang: Lang): string {
   return lang === 'en' ? text.replace('ТБ', 'TB').replace('ГБ', 'GB').replace(',', '.') : text;
 }
 
+export function holdEnd(look: MessageLook): Date {
+  return look.hold ? new Date(look.now.getTime() + look.hold * 3_600_000 + look.offset * 60_000) : windowEnd(look.period, look.offset, look.now);
+}
+
 function untilText(at: Date, lang: Lang): string {
-  if (lang === 'en') {
-    return `${at.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' })}, 00:00`;
-  }
   const two = (value: number) => String(value).padStart(2, '0');
-  return `${two(at.getUTCDate())}.${two(at.getUTCMonth() + 1)} в 00:00`;
+  const time = `${two(at.getUTCHours())}:${two(at.getUTCMinutes())}`;
+  if (lang === 'en') {
+    return `${at.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' })}, ${time}`;
+  }
+  return `${two(at.getUTCDate())}.${two(at.getUTCMonth() + 1)} в ${time}`;
 }
 
 export function sampleValues(look: MessageLook, lang: Lang): Record<string, string> {
@@ -58,7 +63,7 @@ export function sampleValues(look: MessageLook, lang: Lang): Record<string, stri
     per,
     used: size(gb * SAMPLE_OVER, lang),
     limit: size(gb, lang),
-    until: untilText(windowEnd(look.period, look.offset, look.now), lang),
+    until: untilText(holdEnd(look), lang),
   };
 }
 

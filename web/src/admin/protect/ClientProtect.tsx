@@ -127,7 +127,7 @@ export function ClientProtect({ clientId, phone, onChanged }: Props) {
               asking === e.id ? (
                 <div className="pr-ask">
                   <span>
-                    <b>Снять ограничение сейчас?</b> Подписка снова заработает, не дожидаясь конца окна.
+                    <b>Снять ограничение сейчас?</b> Подписка снова заработает, не дожидаясь срока.
                   </span>
                   <span className="pr-ask-btns">
                     <button type="button" className="b34 on-surface hov" disabled={busy} onClick={() => void act(() => api(`${LIMITS}/exceeds/${e.id}/lift`, { method: 'POST', body: {} }))}>

@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { rowsOf } from '../pages/mailText';
 import { TelegramText } from '../pages/telegram';
+import { personName } from '../home/model';
 import { useSession } from '../session';
+import { ClientSearch, type Picked } from './ClientSearch';
 import type { LimitsData } from './Limits';
+import { HOLD_HOURS_DEFAULT, HOLD_HOURS_MAX, holdNotes, hoursOf, hoursText, type SkippedClient } from './limitClients';
 import {
   commonOf,
   draftProblem,
@@ -19,11 +22,15 @@ import {
   type MessageVar,
 } from './limitMessage';
 import { tariffGroups, type RuleTariff } from './limitTariffs';
-import { AUDIENCES, emptyRule, failText, PERIODS, RESTRICTIONS, ruleInput, SCOPES, type Audience, type Restriction, type Rule, type RuleInput } from './model';
+import { AUDIENCES, emptyRule, failText, HOLDS, PERIODS, RESTRICTIONS, ruleInput, SCOPES, type Audience, type RuleAudience, type Restriction, type Rule, type RuleInput } from './model';
 
 export type Target = Audience | 'tariffs';
 
+type RuleTarget = RuleAudience | 'tariffs';
+
 export const TARGETS: Array<[Target, string]> = [...AUDIENCES, ['tariffs', 'Выбранные тарифы']];
+
+const RULE_TARGETS: Array<[RuleTarget, string]> = [...TARGETS, ['clients', 'Выбранные клиенты']];
 
 const SOURCES: Array<['common' | 'own', string]> = [
   ['common', 'Общий текст'],
@@ -73,6 +80,34 @@ export function TariffPick({ data, kept, picked, onChange, disabled }: { data: P
       ) : (
         <span className="cap">{options.tariffs.length ? 'Пробный период и подписки без тарифа в правило не входят' : 'Тарифов пока нет: добавьте их в разделе «Тарифы»'}</span>
       )}
+    </div>
+  );
+}
+
+function ClientsPick({ picked, skipped, max, onChange, disabled }: { picked: Picked[]; skipped: SkippedClient[]; max: number; onChange: (next: Picked[]) => void; disabled: boolean }) {
+  const ids = picked.map((c) => c.id);
+  const untouched = picked.filter((c) => skipped.some((s) => s.id === c.id));
+  return (
+    <div className="lm-clients" role="group" aria-label="Клиенты правила">
+      {picked.length ? (
+        <ul className="lm-picked">
+          {picked.map((c) => (
+            <li key={c.id}>
+              <span>{c.name}</span>
+              <button type="button" className="lm-drop hov" aria-label={`Убрать: ${c.name}`} onClick={() => onChange(picked.filter((x) => x.id !== c.id))} disabled={disabled}>
+                Убрать
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <ClientSearch id="lm-client-q" label="Найти клиента" taken={ids} takenText="уже выбран" focus={false} onPick={(client) => onChange([...picked, client])} disabled={disabled || picked.length >= max} />
+      <span className="cap">Правило действует на все подписки выбранных клиентов, с любым тарифом. Другие правила для них тоже работают.</span>
+      {untouched.length ? (
+        <span className="err" role="status">
+          В списке «Не трогать», правило не сработает: {untouched.map((c) => c.name).join(', ')}
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -189,12 +224,15 @@ export function MessageField({ draft, common, rules, english, sample, lang, onLa
   );
 }
 
-export function RuleForm({ rule, data, onDone, phone }: { rule: Rule | null; data: LimitsData; onDone: (text: string | null) => void; phone?: boolean }) {
+export function RuleForm({ rule, data, skipped, onDone, phone }: { rule: Rule | null; data: LimitsData; skipped: SkippedClient[]; onDone: (text: string | null) => void; phone?: boolean }) {
   const [form, setForm] = useState<RuleInput>(() => (rule ? ruleInput(rule) : emptyRule()));
-  const [target, setTarget] = useState<Target>(() => (rule?.tariff_ids.length ? 'tariffs' : (rule?.audience ?? emptyRule().audience)));
+  const [target, setTarget] = useState<RuleTarget>(() => (rule?.tariff_ids.length ? 'tariffs' : (rule?.audience ?? emptyRule().audience)));
   const [message, setMessage] = useState<MessageDraft>(() => ({ own: Boolean(rule?.message), ru: rule?.message ?? '', en: rule?.message_en ?? '' }));
   const [lang, setLang] = useState<Lang>('ru');
   const [gb, setGb] = useState(() => String(rule ? ruleInput(rule).limit_gb : emptyRule().limit_gb).replace('.', ','));
+  const [clients, setClients] = useState<Picked[]>(() => (rule?.clients ?? []).map((c) => ({ id: c.id, name: personName(c.client, c.id) })));
+  const [timed, setTimed] = useState(() => Boolean(rule?.hold_hours));
+  const [hours, setHours] = useState(() => String(rule?.hold_hours ?? HOLD_HOURS_DEFAULT));
   const [devices, setDevices] = useState(() => (rule?.devices_min ? String(rule.devices_min) : ''));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -203,7 +241,9 @@ export function RuleForm({ rule, data, onDone, phone }: { rule: Rule | null; dat
   const limit = Number(gb.trim().replace(',', '.'));
   const common = options ? commonOf(options.texts, form.restriction) : null;
   const rules = options && common ? { vars: common.vars, max: options.message_max } : null;
-  const look: MessageLook = { period: form.period, gb: limit, offset: data.summary?.offset_minutes ?? 0, now: new Date() };
+  const look: MessageLook = { period: form.period, gb: limit, offset: data.summary?.offset_minutes ?? 0, now: new Date(), hold: timed ? hoursOf(hours) : null };
+  const hold = timed ? hoursOf(hours) : null;
+  const notes = holdNotes(form.restriction, form.period, hold);
 
   useEffect(() => {
     void loadOptions();
@@ -211,7 +251,7 @@ export function RuleForm({ rule, data, onDone, phone }: { rule: Rule | null; dat
 
   useEffect(() => {
     setError(null);
-  }, [form, target, message, gb, devices]);
+  }, [form, target, message, gb, devices, clients, timed, hours]);
 
   useEffect(() => {
     if (form.restriction === 'squad') {
@@ -229,6 +269,14 @@ export function RuleForm({ rule, data, onDone, phone }: { rule: Rule | null; dat
   const save = async () => {
     if (target === 'tariffs' && form.tariff_ids.length === 0) {
       setError('Отметьте хотя бы один тариф');
+      return;
+    }
+    if (target === 'clients' && clients.length === 0) {
+      setError('Выберите хотя бы одного клиента');
+      return;
+    }
+    if (form.restriction !== 'none' && timed && hold === null) {
+      setError(`Срок меры — целое число часов от 1 до ${HOLD_HOURS_MAX}`);
       return;
     }
     if (!Number.isFinite(limit) || limit <= 0) {
@@ -261,8 +309,10 @@ export function RuleForm({ rule, data, onDone, phone }: { rule: Rule | null; dat
       await data.save(rule?.id ?? null, {
         ...form,
         audience: target === 'tariffs' ? 'all' : target,
-        traffic: target === 'tariffs' ? 'any' : form.traffic,
+        traffic: target === 'tariffs' || target === 'clients' ? 'any' : form.traffic,
         tariff_ids: target === 'tariffs' ? form.tariff_ids : [],
+        client_ids: target === 'clients' ? clients.map((c) => c.id) : [],
+        hold_hours: form.restriction === 'none' ? null : hold,
         limit_gb: limit,
         devices_min: min,
         message: own ? message.ru.trim() : null,
@@ -292,10 +342,11 @@ export function RuleForm({ rule, data, onDone, phone }: { rule: Rule | null; dat
       <div className="pt-grid">
         <div className="pf-field lm-wide">
           <span className="pf-label">Каким подпискам</span>
-          <Segs label="Каким подпискам" options={TARGETS} value={target} onChange={setTarget} disabled={busy} />
+          <Segs label="Каким подпискам" options={RULE_TARGETS} value={target} onChange={setTarget} disabled={busy} />
           {target === 'tariffs' ? <TariffPick data={data} kept={rule?.tariffs ?? []} picked={form.tariff_ids} onChange={(ids) => set('tariff_ids', ids)} disabled={busy} /> : null}
+          {target === 'clients' ? <ClientsPick picked={clients} skipped={skipped} max={options?.clients_max ?? 1000} onChange={setClients} disabled={busy} /> : null}
         </div>
-        {target === 'tariffs' ? null : (
+        {target === 'tariffs' || target === 'clients' ? null : (
           <div className="pf-field">
             <span className="pf-label">Трафик по тарифу</span>
             <Segs label="Трафик по тарифу" options={SCOPES} value={form.traffic} onChange={(v) => set('traffic', v)} disabled={busy} />
@@ -362,6 +413,27 @@ export function RuleForm({ rule, data, onDone, phone }: { rule: Rule | null; dat
           </label>
         ) : null}
       </fieldset>
+      {form.restriction === 'none' ? null : (
+        <div className="pf-field">
+          <span className="pf-label">Срок меры</span>
+          <Segs label="Срок меры" options={HOLDS} value={timed ? 'hours' : 'period'} onChange={(v) => setTimed(v === 'hours')} disabled={busy} />
+          {timed ? (
+            <span className="lm-hours">
+              <input className="field num" inputMode="numeric" value={hours} onChange={(e) => setHours(e.target.value)} maxLength={3} aria-label="Срок меры в часах" aria-describedby="lm-hold-cap" aria-invalid={hold === null} disabled={busy} />
+              <span id="lm-hold-cap" className={hold === null ? 'err' : 'muted'}>
+                {hold === null ? `часов, от 1 до ${HOLD_HOURS_MAX}` : hold % 24 === 0 ? `ч — это ${hoursText(hold)}` : 'ч'}
+              </span>
+            </span>
+          ) : (
+            <span className="cap">{form.period === 'week' ? 'До понедельника, 00:00 по часам Remnawave' : 'До полуночи по часам Remnawave'}</span>
+          )}
+          {notes.map((text) => (
+            <span key={text} className="cap lm-hold-note">
+              {text}
+            </span>
+          ))}
+        </div>
+      )}
       {form.warn ? (
         <MessageField
           draft={message}

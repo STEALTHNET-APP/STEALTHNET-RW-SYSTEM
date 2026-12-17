@@ -53,6 +53,7 @@ mod email_bonus;
 mod email_change;
 mod email_link;
 mod ext_modules;
+mod limit_holds;
 mod limits;
 pub(crate) mod mail;
 mod maintenance;

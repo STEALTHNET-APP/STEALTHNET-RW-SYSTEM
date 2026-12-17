@@ -53,6 +53,7 @@ const LEFT_BEHIND: [&str; 27] = [
     "client_discounts",
     "balance_operation_items",
     "antishare_skips",
+    "traffic_limit_rule_clients",
 ];
 pub const EXPIRED: &str = "telegram_link.expired";
 pub const TAKEN: &str = "telegram_link.taken";

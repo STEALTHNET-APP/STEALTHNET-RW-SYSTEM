@@ -21,8 +21,10 @@ struct RuleRow {
     alert: bool,
     restriction: String,
     squad_uuid: Option<Uuid>,
+    hold_hours: Option<i32>,
     note: Option<String>,
     tariff_ids: Vec<i64>,
+    client_ids: Vec<i64>,
     message: Option<String>,
     message_en: Option<String>,
     created_at: DateTime<Utc>,
@@ -45,6 +47,7 @@ impl TryFrom<RuleRow> for Rule {
             traffic: TrafficScope::parse(&row.traffic)
                 .ok_or_else(|| invalid("traffic", &row.traffic))?,
             tariff_ids: row.tariff_ids.into_iter().map(TariffId).collect(),
+            client_ids: row.client_ids.into_iter().map(ClientId).collect(),
             devices_min: row.devices_min.and_then(|d| u32::try_from(d).ok()),
             period: Period::parse(&row.period).ok_or_else(|| invalid("period", &row.period))?,
             limit_bytes: u64::try_from(row.limit_bytes).unwrap_or(0),
@@ -54,6 +57,7 @@ impl TryFrom<RuleRow> for Rule {
             restriction: Restriction::parse(&row.restriction)
                 .ok_or_else(|| invalid("restriction", &row.restriction))?,
             squad: row.squad_uuid,
+            hold_hours: row.hold_hours.and_then(|h| u32::try_from(h).ok()),
             message: row.message,
             message_en: row.message_en,
             note: row.note,
@@ -64,7 +68,10 @@ impl TryFrom<RuleRow> for Rule {
 }
 
 const RULE_COLUMNS: &str = "id, enabled, audience, traffic, devices_min, period, limit_bytes, per_device, \
-     warn, alert, restriction, squad_uuid, note, tariff_ids, message, message_en, created_at, updated_at";
+     warn, alert, restriction, squad_uuid, hold_hours, note, tariff_ids, \
+     ARRAY(SELECT c.client_id FROM traffic_limit_rule_clients c WHERE c.rule_id = traffic_limit_rules.id \
+         ORDER BY c.added_at, c.client_id) AS client_ids, \
+     message, message_en, created_at, updated_at";
 
 pub async fn rules(db: &mut impl Db, only_enabled: bool) -> StoreResult<Vec<Rule>> {
     let rows: Vec<RuleRow> = sqlx::query_as(&format!(
@@ -98,13 +105,14 @@ pub async fn save_rule(
         .map(|d| i32::try_from(d).unwrap_or(i32::MAX));
     let limit = i64::try_from(rule.limit_bytes).unwrap_or(i64::MAX);
     let tariffs: Vec<i64> = rule.tariff_ids.iter().map(|id| id.0).collect();
-    let row: Option<RuleRow> = match id {
-        None => sqlx::query_as(&format!(
+    let hold = rule.hold_hours.and_then(|h| i32::try_from(h).ok());
+    let saved: Option<i64> = match id {
+        None => sqlx::query_scalar(
             "INSERT INTO traffic_limit_rules (enabled, audience, traffic, devices_min, period, limit_bytes, \
-                 per_device, warn, alert, restriction, squad_uuid, note, tariff_ids, message, message_en, created_by) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) \
-             RETURNING {RULE_COLUMNS}"
-        ))
+                 per_device, warn, alert, restriction, squad_uuid, note, tariff_ids, message, message_en, created_by, hold_hours) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) \
+             RETURNING id",
+        )
         .bind(rule.enabled)
         .bind(rule.audience.as_str())
         .bind(rule.traffic.as_str())
@@ -121,14 +129,16 @@ pub async fn save_rule(
         .bind(rule.message.as_deref())
         .bind(rule.message_en.as_deref())
         .bind(admin.map(|a| a.0))
+        .bind(hold)
         .fetch_optional(db.conn())
         .await?,
-        Some(id) => sqlx::query_as(&format!(
+        Some(id) => sqlx::query_scalar(
             "UPDATE traffic_limit_rules SET enabled = $2, audience = $3, traffic = $4, devices_min = $5, \
                  period = $6, limit_bytes = $7, per_device = $8, warn = $9, alert = $10, restriction = $11, \
-                 squad_uuid = $12, note = $13, tariff_ids = $14, message = $15, message_en = $16 \
-             WHERE id = $1 AND deleted_at IS NULL RETURNING {RULE_COLUMNS}"
-        ))
+                 squad_uuid = $12, note = $13, tariff_ids = $14, message = $15, message_en = $16, \
+                 hold_hours = $17 \
+             WHERE id = $1 AND deleted_at IS NULL RETURNING id",
+        )
         .bind(id)
         .bind(rule.enabled)
         .bind(rule.audience.as_str())
@@ -145,10 +155,45 @@ pub async fn save_rule(
         .bind(&tariffs)
         .bind(rule.message.as_deref())
         .bind(rule.message_en.as_deref())
+        .bind(hold)
         .fetch_optional(db.conn())
         .await?,
     };
-    row.map(Rule::try_from).transpose()
+    let Some(saved) = saved else {
+        return Ok(None);
+    };
+    let clients: Vec<i64> = rule.client_ids.iter().map(|id| id.0).collect();
+    sqlx::query(
+        "DELETE FROM traffic_limit_rule_clients WHERE rule_id = $1 AND client_id <> ALL($2)",
+    )
+    .bind(saved)
+    .bind(&clients)
+    .execute(db.conn())
+    .await?;
+    sqlx::query(
+        "INSERT INTO traffic_limit_rule_clients (rule_id, client_id) \
+         SELECT $1, c.id FROM unnest($2::bigint[]) d(id) JOIN clients c ON c.id = d.id \
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(saved)
+    .bind(&clients)
+    .execute(db.conn())
+    .await?;
+    self::rule(db, saved).await
+}
+
+pub async fn live_clients(db: &mut impl Db, ids: &[ClientId]) -> StoreResult<usize> {
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let ids: Vec<i64> = ids.iter().map(|id| id.0).collect();
+    let found: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM clients WHERE id = ANY($1) AND deleted_at IS NULL",
+    )
+    .bind(&ids)
+    .fetch_one(db.conn())
+    .await?;
+    Ok(usize::try_from(found).unwrap_or(0))
 }
 
 pub async fn delete_rule(db: &mut impl Db, id: i64) -> StoreResult<bool> {
@@ -403,6 +448,7 @@ pub struct NewExceed {
     pub alert: bool,
     pub restriction: Restriction,
     pub squad: Option<Uuid>,
+    pub hold_hours: Option<u32>,
     pub at: DateTime<Utc>,
 }
 
@@ -410,8 +456,8 @@ pub async fn upsert_exceed(db: &mut impl Db, new: &NewExceed) -> StoreResult<(i6
     let big = |v: u64| i64::try_from(v).unwrap_or(i64::MAX);
     Ok(sqlx::query_as(
         "INSERT INTO traffic_exceeds (rule_id, subscription_id, client_id, period, window_start, window_end, \
-             limit_bytes, used_bytes, warn, alert, restriction, squad_uuid, exceeded_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) \
+             limit_bytes, used_bytes, warn, alert, restriction, squad_uuid, exceeded_at, hold_hours) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) \
          ON CONFLICT (rule_id, subscription_id, window_start) \
          DO UPDATE SET used_bytes = GREATEST(traffic_exceeds.used_bytes, EXCLUDED.used_bytes) \
          RETURNING id, (xmax = 0)",
@@ -429,6 +475,7 @@ pub async fn upsert_exceed(db: &mut impl Db, new: &NewExceed) -> StoreResult<(i6
     .bind(new.restriction.as_str())
     .bind(new.squad)
     .bind(new.at)
+    .bind(new.hold_hours.and_then(|h| i32::try_from(h).ok()))
     .fetch_one(db.conn())
     .await?)
 }
@@ -457,6 +504,7 @@ pub struct Exceed {
     pub lifted_at: Option<DateTime<Utc>>,
     pub lift_reason: Option<String>,
     pub lift_due_at: Option<DateTime<Utc>>,
+    pub hold_hours: Option<u32>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -483,6 +531,7 @@ struct ExceedRow {
     lifted_at: Option<DateTime<Utc>>,
     lift_reason: Option<String>,
     lift_due_at: Option<DateTime<Utc>>,
+    hold_hours: Option<i32>,
 }
 
 impl TryFrom<ExceedRow> for Exceed {
@@ -516,6 +565,7 @@ impl TryFrom<ExceedRow> for Exceed {
             lifted_at: row.lifted_at,
             lift_reason: row.lift_reason,
             lift_due_at: row.lift_due_at,
+            hold_hours: row.hold_hours.and_then(|h| u32::try_from(h).ok()),
         })
     }
 }
@@ -523,7 +573,7 @@ impl TryFrom<ExceedRow> for Exceed {
 const EXCEED_COLUMNS: &str = "e.id, e.rule_id, e.subscription_id, e.client_id, e.period, e.window_start, \
      e.window_end, e.limit_bytes, e.used_bytes, e.warn, e.alert, e.restriction, e.squad_uuid, e.previous_squads, \
      e.restrict_tries, e.exceeded_at, e.warned_at, e.restricted_at, e.restrict_note, e.lifted_at, e.lift_reason, \
-     e.lift_due_at";
+     e.lift_due_at, e.hold_hours";
 
 pub async fn exceed(db: &mut impl Db, id: i64) -> StoreResult<Option<Exceed>> {
     let row: Option<ExceedRow> = sqlx::query_as(&format!(
@@ -585,6 +635,20 @@ pub async fn active_restrictions(
     .fetch_all(db.conn())
     .await?;
     rows.into_iter().map(Exceed::try_from).collect()
+}
+
+const HELD_UNTIL: &str = "SELECT max(o.lift_due_at) FROM traffic_exceeds o \
+     WHERE o.subscription_id = e.subscription_id AND o.restriction = e.restriction \
+       AND o.squad_uuid IS NOT DISTINCT FROM e.squad_uuid \
+       AND o.restricted_at IS NOT NULL AND o.lifted_at IS NULL";
+
+pub async fn held_until(db: &mut impl Db, exceed: &Exceed) -> StoreResult<Option<DateTime<Utc>>> {
+    Ok(sqlx::query_scalar(&format!(
+        "SELECT ({HELD_UNTIL}) FROM traffic_exceeds e WHERE e.id = $1"
+    ))
+    .bind(exceed.id)
+    .fetch_one(db.conn())
+    .await?)
 }
 
 pub async fn hand_over_previous(db: &mut impl Db, from: &Exceed) -> StoreResult<u64> {
@@ -705,6 +769,7 @@ pub struct ExceedItem {
     pub client: Option<ClientPerson>,
     pub tariff: Option<String>,
     pub rule: Option<String>,
+    pub held_until: Option<DateTime<Utc>>,
 }
 
 pub async fn list(
@@ -714,10 +779,12 @@ pub async fn list(
     now: DateTime<Utc>,
     page: PageRequest,
 ) -> StoreResult<Page<ExceedItem>> {
-    let rows: Vec<(ExceedRow, Option<String>)> = {
+    let rows: Vec<ExceedRowWithTariff> = {
         let current = filter == ExceedFilter::Current;
-        let found: Vec<ExceedRowWithTariff> = sqlx::query_as(&format!(
-            "SELECT {EXCEED_COLUMNS}, t.name AS tariff FROM traffic_exceeds e \
+        sqlx::query_as(&format!(
+            "SELECT {EXCEED_COLUMNS}, t.name AS tariff, \
+                 CASE WHEN e.restricted_at IS NOT NULL AND e.lifted_at IS NULL THEN ({HELD_UNTIL}) END AS held_until \
+             FROM traffic_exceeds e \
              LEFT JOIN subscriptions s ON s.id = e.subscription_id \
              LEFT JOIN tariffs t ON t.id = s.tariff_id \
              WHERE ($1::bigint IS NULL OR e.client_id = $1) \
@@ -731,21 +798,21 @@ pub async fn list(
         .bind(page.after)
         .bind(page.fetch_limit())
         .fetch_all(db.conn())
-        .await?;
-        found.into_iter().map(|r| (r.row, r.tariff)).collect()
+        .await?
     };
     let rules = rules(db, false).await?;
     let names = rule_names(db, &rules).await?;
     let rules: HashMap<i64, Rule> = rules.into_iter().map(|r| (r.id, r)).collect();
     let mut items = Vec::with_capacity(rows.len());
-    for (row, tariff) in rows {
-        let exceed = Exceed::try_from(row)?;
+    for found in rows {
+        let exceed = Exceed::try_from(found.row)?;
         let rule = rules.get(&exceed.rule_id).map(|r| r.describe(&names));
         items.push(ExceedItem {
             exceed,
             client: None,
-            tariff,
+            tariff: found.tariff,
             rule,
+            held_until: found.held_until,
         });
     }
     let mut page = Page::from_overfetch(items, page, |i| i.exceed.id);
@@ -762,6 +829,45 @@ struct ExceedRowWithTariff {
     #[sqlx(flatten)]
     row: ExceedRow,
     tariff: Option<String>,
+    held_until: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Hold {
+    pub kind: &'static str,
+    pub id: i64,
+    pub until: DateTime<Utc>,
+}
+
+pub async fn holds_of(
+    db: &mut impl Db,
+    clients: &[ClientId],
+) -> StoreResult<HashMap<ClientId, Vec<Hold>>> {
+    let mut out: HashMap<ClientId, Vec<Hold>> = HashMap::new();
+    if clients.is_empty() {
+        return Ok(out);
+    }
+    let ids: Vec<i64> = clients.iter().map(|id| id.0).collect();
+    let rows: Vec<(i64, bool, i64, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT client_id, quota, id, until FROM ( \
+             SELECT client_id, false AS quota, id, COALESCE(lift_due_at, window_end) AS until \
+             FROM traffic_exceeds WHERE restricted_at IS NOT NULL AND lifted_at IS NULL \
+             UNION ALL \
+             SELECT client_id, true, id, window_end FROM node_quota_events \
+             WHERE cut_at IS NOT NULL AND lifted_at IS NULL) held \
+         WHERE client_id = ANY($1) ORDER BY quota, until DESC, id",
+    )
+    .bind(&ids)
+    .fetch_all(db.conn())
+    .await?;
+    for (client, quota, id, until) in rows {
+        out.entry(ClientId(client)).or_default().push(Hold {
+            kind: if quota { "quota" } else { "rule" },
+            id,
+            until,
+        });
+    }
+    Ok(out)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -775,7 +881,8 @@ pub struct Counts {
 pub async fn counts(db: &mut impl Db, now: DateTime<Utc>) -> StoreResult<Counts> {
     let (rules, current, restricted, week): (i64, i64, i64, i64) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM traffic_limit_rules WHERE deleted_at IS NULL AND enabled), \
-                (SELECT count(*) FROM traffic_exceeds WHERE window_end > $1), \
+                (SELECT count(*) FROM traffic_exceeds WHERE window_end > $1 \
+                    OR (restricted_at IS NOT NULL AND lifted_at IS NULL)), \
                 (SELECT count(*) FROM traffic_exceeds WHERE restricted_at IS NOT NULL AND lifted_at IS NULL), \
                 (SELECT count(*) FROM traffic_exceeds WHERE exceeded_at > $1 - interval '7 days')",
     )

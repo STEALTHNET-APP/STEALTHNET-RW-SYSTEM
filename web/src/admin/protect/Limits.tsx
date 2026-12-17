@@ -11,6 +11,8 @@ import { contactLine } from '../referral/model';
 import { useSession } from '../session';
 import { ClientsTabs } from './ClientsTabs';
 import { RuleForm } from './LimitRule';
+import { Skips, useSkips } from './LimitSkips';
+import { clientNames } from './limitClients';
 import { Quotas } from './Quotas';
 import {
   actionsText,
@@ -133,7 +135,7 @@ function useLimits() {
     await load();
   };
 
-  return { summary, off, error, rules, current, history, historyNext, more, moreHistory, save, remove, lift, squads, loadSquads, options, optionsError, loadOptions };
+  return { summary, off, error, rules, current, history, historyNext, more, moreHistory, reload: load, save, remove, lift, squads, loadSquads, options, optionsError, loadOptions };
 }
 
 export type LimitsData = ReturnType<typeof useLimits>;
@@ -196,6 +198,7 @@ function LimitsDesk({ data }: { data: LimitsData }) {
   const writable = can('clients_write');
   const squads = data.squads ?? [];
   const { loadSquads } = data;
+  const skips = useSkips(data.off);
 
   useEffect(() => {
     if ((data.rules ?? []).some((r) => r.restriction === 'squad')) {
@@ -253,7 +256,7 @@ function LimitsDesk({ data }: { data: LimitsData }) {
           <div role="row" className="pr-ask-row">
             <div role="cell" className="pr-ask">
               <span>
-                <b>Снять ограничение сейчас?</b> Подписка клиента {personName(e.client, e.client_id)} снова заработает, не дожидаясь конца окна.
+                <b>Снять ограничение сейчас?</b> Подписка клиента {personName(e.client, e.client_id)} снова заработает, не дожидаясь срока.
               </span>
               <span className="pr-ask-btns">
                 <button type="button" className="b34 on-surface hov" disabled={busy} onClick={() => void run(() => data.lift(e.id), () => setLiftNote('Ограничение снято, клиент получит сообщение'))}>
@@ -299,6 +302,7 @@ function LimitsDesk({ data }: { data: LimitsData }) {
         <RuleForm
           rule={editing.rule}
           data={data}
+          skipped={skips.list ?? []}
           onDone={(text) => {
             setEditing(null);
             setNote(text);
@@ -337,6 +341,7 @@ function LimitsDesk({ data }: { data: LimitsData }) {
                     <div role="row" className={r.enabled ? 'pt-row pt-rrow' : 'pt-row pt-rrow pr-dim'}>
                       <span role="cell" className="pr-cell">
                         <span className="pt-strong">{r.description}</span>
+                        {r.clients.length ? <span className="pr-sub">{clientNames(r.clients)}</span> : null}
                         {r.note ? <span className="pr-sub">{r.note}</span> : null}
                       </span>
                       <span role="cell" className="pr-cell">
@@ -395,6 +400,8 @@ function LimitsDesk({ data }: { data: LimitsData }) {
           ) : null}
         </section>
       )}
+
+      <Skips data={data} skips={skips} />
 
       {data.off ? null : (
         <section className="card pr-list" aria-labelledby="lm-c-h">
@@ -473,6 +480,7 @@ function LimitsPhone({ data }: { data: LimitsData }) {
   const editable = can('modules');
   const writable = can('clients_write');
   const squads = data.squads ?? [];
+  const skips = useSkips(data.off);
 
   const run = async (work: () => Promise<void>, text: string) => {
     setBusy(true);
@@ -549,6 +557,7 @@ function LimitsPhone({ data }: { data: LimitsData }) {
           phone
           rule={editing.rule}
           data={data}
+          skipped={skips.list ?? []}
           onDone={(text) => {
             setEditing(null);
             if (text) {
@@ -574,6 +583,7 @@ function LimitsPhone({ data }: { data: LimitsData }) {
                 <li key={r.id} className={r.enabled ? 'pt-pitem' : 'pt-pitem pr-dim'}>
                   <span className="pt-plink">
                     <span className="hp-title">{r.description}</span>
+                    {r.clients.length ? <span className="hp-note">{clientNames(r.clients)}</span> : null}
                     <span className="hp-note muted">{actionsText(r, squads)}</span>
                     {!r.enabled ? <span className="hp-note muted">Выключено</span> : null}
                   </span>
@@ -610,6 +620,8 @@ function LimitsPhone({ data }: { data: LimitsData }) {
           ) : null}
         </section>
       )}
+
+      <Skips data={data} skips={skips} phone />
 
       {data.off ? null : (
         <section className="hp-group" aria-labelledby="lm-pc-h">

@@ -1,5 +1,6 @@
 pub mod quotas;
 mod routes;
+pub mod skip;
 pub mod store;
 #[cfg(test)]
 mod tests;
@@ -38,6 +39,8 @@ pub const RESTRICT_TRIES: i32 = 5;
 pub const MAX_LIMIT_GB: f64 = 1_000_000.0;
 pub const LAST_SCAN_KEY: &str = "limits.last_scan";
 pub const MESSAGE_MAX: usize = 3500;
+pub const HOLD_HOURS_MAX: u32 = 720;
+pub const CLIENTS_MAX: usize = 1_000;
 const NOTE_MAX: usize = 200;
 const NAMES_SHOWN: usize = 3;
 
@@ -85,6 +88,7 @@ pub enum Audience {
     All,
     Trial,
     Paid,
+    Clients,
 }
 
 impl Audience {
@@ -93,6 +97,7 @@ impl Audience {
             Audience::All => "all",
             Audience::Trial => "trial",
             Audience::Paid => "paid",
+            Audience::Clients => "clients",
         }
     }
 
@@ -101,6 +106,7 @@ impl Audience {
             "all" => Some(Audience::All),
             "trial" => Some(Audience::Trial),
             "paid" => Some(Audience::Paid),
+            "clients" => Some(Audience::Clients),
             _ => None,
         }
     }
@@ -181,6 +187,7 @@ pub struct Rule {
     pub audience: Audience,
     pub traffic: TrafficScope,
     pub tariff_ids: Vec<TariffId>,
+    pub client_ids: Vec<ClientId>,
     pub devices_min: Option<u32>,
     pub period: Period,
     pub limit_bytes: u64,
@@ -189,6 +196,7 @@ pub struct Rule {
     pub alert: bool,
     pub restriction: Restriction,
     pub squad: Option<Uuid>,
+    pub hold_hours: Option<u32>,
     pub message: Option<String>,
     pub message_en: Option<String>,
     pub note: Option<String>,
@@ -212,6 +220,7 @@ impl Rule {
             Audience::All => true,
             Audience::Trial => sub.trial,
             Audience::Paid => !sub.trial,
+            Audience::Clients => self.client_ids.contains(&sub.client_id),
         };
         let traffic = match self.traffic {
             TrafficScope::Any => true,
@@ -263,7 +272,9 @@ impl Rule {
 
     pub fn group(&self, names: &TariffNames) -> String {
         let mut parts: Vec<String> = Vec::new();
-        parts.push(if self.tariff_ids.is_empty() {
+        parts.push(if self.audience == Audience::Clients {
+            format!("Выбранные клиенты ({})", self.client_ids.len())
+        } else if self.tariff_ids.is_empty() {
             match (self.audience, self.traffic) {
                 (Audience::All, TrafficScope::Any) => "Все подписки",
                 (Audience::All, TrafficScope::Unlimited) => "Подписки без лимита трафика",
@@ -274,6 +285,7 @@ impl Rule {
                 (Audience::Paid, TrafficScope::Any) => "Платные подписки",
                 (Audience::Paid, TrafficScope::Unlimited) => "Платные без лимита трафика",
                 (Audience::Paid, TrafficScope::Limited) => "Платные с лимитом трафика",
+                (Audience::Clients, _) => "Выбранные клиенты",
             }
             .to_string()
         } else {
@@ -312,6 +324,8 @@ pub struct RuleInput {
     #[serde(default)]
     pub tariff_ids: Vec<TariffId>,
     #[serde(default)]
+    pub client_ids: Vec<ClientId>,
+    #[serde(default)]
     pub devices_min: Option<u32>,
     pub period: Period,
     pub limit_gb: f64,
@@ -324,6 +338,8 @@ pub struct RuleInput {
     pub restriction: Restriction,
     #[serde(default)]
     pub squad: Option<Uuid>,
+    #[serde(default)]
+    pub hold_hours: Option<u32>,
     #[serde(default)]
     pub message: Option<String>,
     #[serde(default)]
@@ -347,6 +363,16 @@ fn own_text(
 ) -> Result<Option<String>, ModuleError> {
     clean_own(restriction.text_key(), raw.unwrap_or_default(), MESSAGE_MAX)
         .map_err(|err| ModuleError::Invalid(format!("{whose}: {}", err.message)))
+}
+
+fn unique<T: Copy + PartialEq>(ids: &[T]) -> Vec<T> {
+    let mut out: Vec<T> = Vec::with_capacity(ids.len());
+    for id in ids {
+        if !out.contains(id) {
+            out.push(*id);
+        }
+    }
+    out
 }
 
 pub fn validate(input: &RuleInput, now: DateTime<Utc>) -> Result<Rule, ModuleError> {
@@ -395,13 +421,39 @@ pub fn validate(input: &RuleInput, now: DateTime<Utc>) -> Result<Rule, ModuleErr
     if message.is_none() && message_en.is_some() {
         return Err(invalid("Напишите сообщение клиенту на русском"));
     }
-    let mut tariff_ids: Vec<TariffId> = Vec::with_capacity(input.tariff_ids.len());
-    for id in &input.tariff_ids {
-        if !tariff_ids.contains(id) {
-            tariff_ids.push(*id);
-        }
+    if input
+        .hold_hours
+        .is_some_and(|hours| hours == 0 || hours > HOLD_HOURS_MAX)
+    {
+        return Err(ModuleError::Invalid(format!(
+            "Срок меры — от 1 до {HOLD_HOURS_MAX} часов"
+        )));
     }
-    let (audience, traffic) = if tariff_ids.is_empty() {
+    let hold_hours = input
+        .hold_hours
+        .filter(|_| input.restriction != Restriction::None);
+    let personal = input.audience == Audience::Clients;
+    let client_ids = if personal {
+        unique(&input.client_ids)
+    } else {
+        Vec::new()
+    };
+    if personal && client_ids.is_empty() {
+        return Err(invalid("Выберите хотя бы одного клиента"));
+    }
+    if client_ids.len() > CLIENTS_MAX {
+        return Err(ModuleError::Invalid(format!(
+            "Клиентов в одном правиле — не больше {CLIENTS_MAX}"
+        )));
+    }
+    let tariff_ids = if personal {
+        Vec::new()
+    } else {
+        unique(&input.tariff_ids)
+    };
+    let (audience, traffic) = if personal {
+        (Audience::Clients, TrafficScope::Any)
+    } else if tariff_ids.is_empty() {
         (input.audience, input.traffic)
     } else {
         (Audience::All, TrafficScope::Any)
@@ -412,6 +464,7 @@ pub fn validate(input: &RuleInput, now: DateTime<Utc>) -> Result<Rule, ModuleErr
         audience,
         traffic,
         tariff_ids,
+        client_ids,
         devices_min: input.devices_min,
         period: input.period,
         limit_bytes,
@@ -420,6 +473,7 @@ pub fn validate(input: &RuleInput, now: DateTime<Utc>) -> Result<Rule, ModuleErr
         alert: input.alert,
         restriction: input.restriction,
         squad,
+        hold_hours,
         message,
         message_en,
         note,
@@ -450,6 +504,24 @@ async fn check_tariffs(
     Ok(())
 }
 
+async fn check_clients(
+    db: &mut impl Db,
+    chosen: &[ClientId],
+    kept: &[ClientId],
+) -> Result<(), ModuleError> {
+    let added: Vec<ClientId> = chosen
+        .iter()
+        .filter(|id| !kept.contains(id))
+        .copied()
+        .collect();
+    if store::live_clients(db, &added).await? < added.len() {
+        return Err(invalid(
+            "Выбранного клиента больше нет. Обновите страницу и выберите клиентов заново",
+        ));
+    }
+    Ok(())
+}
+
 pub async fn save(
     ctx: &ModuleContext,
     id: Option<i64>,
@@ -457,20 +529,23 @@ pub async fn save(
     admin: Option<AdminId>,
 ) -> Result<Rule, ModuleError> {
     let rule = validate(input, ctx.core.now())?;
-    let mut conn = ctx.store.conn().await?;
-    let kept = match id {
+    let mut tx = ctx.store.begin().await?;
+    let (tariffs, clients) = match id {
         Some(id) => {
-            store::rule(&mut conn, id)
+            let kept = store::rule(&mut tx, id)
                 .await?
-                .ok_or(ModuleError::NotFound("правило"))?
-                .tariff_ids
+                .ok_or(ModuleError::NotFound("правило"))?;
+            (kept.tariff_ids, kept.client_ids)
         }
-        None => Vec::new(),
+        None => (Vec::new(), Vec::new()),
     };
-    check_tariffs(&mut conn, &rule.tariff_ids, &kept).await?;
-    store::save_rule(&mut conn, id, &rule, admin)
+    check_tariffs(&mut tx, &rule.tariff_ids, &tariffs).await?;
+    check_clients(&mut tx, &rule.client_ids, &clients).await?;
+    let saved = store::save_rule(&mut tx, id, &rule, admin)
         .await?
-        .ok_or(ModuleError::NotFound("правило"))
+        .ok_or(ModuleError::NotFound("правило"))?;
+    tx.commit().await?;
+    Ok(saved)
 }
 
 pub fn offset_of(minutes: i32) -> FixedOffset {
@@ -594,6 +669,7 @@ pub async fn scan_at(ctx: &ModuleContext, now: DateTime<Utc>) -> Result<ScanRepo
             offset_of(store::offset_minutes(&mut conn).await?),
         )
     };
+    let skip = skip::of(ctx);
     let mut report = ScanReport::default();
     if rules.is_empty() {
         return Ok(report);
@@ -621,6 +697,9 @@ pub async fn scan_at(ctx: &ModuleContext, now: DateTime<Utc>) -> Result<ScanRepo
         );
         updated.push((reading.subscription_id, counter));
         report.subscriptions += 1;
+        if skip.contains(&sub.client_id.0) {
+            continue;
+        }
         for rule in rules.iter().filter(|r| r.matches(sub)) {
             let used = counter.used(rule.period);
             let threshold = rule.threshold(sub);
@@ -644,6 +723,7 @@ pub async fn scan_at(ctx: &ModuleContext, now: DateTime<Utc>) -> Result<ScanRepo
                     alert: rule.alert,
                     restriction: rule.restriction,
                     squad: rule.squad,
+                    hold_hours: rule.hold_hours,
                     at: now,
                 },
             )
@@ -659,13 +739,17 @@ pub async fn scan_at(ctx: &ModuleContext, now: DateTime<Utc>) -> Result<ScanRepo
         store::save_counters(&mut conn, &updated).await?;
     }
     let handled: HashSet<i64> = fresh.iter().map(|(exceed, _)| exceed.id).collect();
-    for (exceed, status) in fresh {
-        let restricted = act(ctx, &exceed, status, now, offset).await?;
-        if restricted {
-            report.restricted += 1;
+    for group in fresh.chunk_by(|a, b| a.0.subscription_id == b.0.subscription_id) {
+        let mut restricted = Vec::with_capacity(group.len());
+        for (exceed, status) in group {
+            restricted.push(restrict(ctx, exceed, *status, now).await?);
         }
-        if exceed.warn {
-            report.warned += 1;
+        for ((exceed, _), restricted) in group.iter().zip(restricted) {
+            report.restricted += usize::from(restricted);
+            if exceed.warn {
+                tell(ctx, exceed, restricted, now, offset).await?;
+                report.warned += 1;
+            }
         }
     }
     let statuses: HashMap<SubscriptionId, SubscriptionStatus> = readings
@@ -676,12 +760,16 @@ pub async fn scan_at(ctx: &ModuleContext, now: DateTime<Utc>) -> Result<ScanRepo
         let mut conn = ctx.store.conn().await?;
         store::pending_restrictions(&mut conn, now, RESTRICT_TRIES).await?
     };
-    for exceed in retry.into_iter().filter(|e| !handled.contains(&e.id)) {
+    for exceed in retry
+        .into_iter()
+        .filter(|e| !handled.contains(&e.id) && !skip.contains(&e.client_id.0))
+    {
         if let Some(status) = statuses.get(&exceed.subscription_id)
             && restrict(ctx, &exceed, *status, now).await?
         {
             report.restricted += 1;
             if exceed.warn {
+                let exceed = held(ctx, &exceed).await?;
                 notify(ctx, &exceed, TEMPLATE_RESTRICTED, offset).await;
             }
         }
@@ -726,8 +814,9 @@ async fn restrict(
         return Ok(false);
     }
     let others = store::active_restrictions(&mut conn, exceed.subscription_id, exceed.id).await?;
-    if let Some(previous) = shared_with(exceed, &others) {
-        store::mark_restricted(&mut conn, exceed.id, now, exceed.window_end, &previous).await?;
+    let due = exceed.due_after(now);
+    if exceed.restriction == Restriction::Disable && disabled_now(&others, now) {
+        store::mark_restricted(&mut conn, exceed.id, now, due, &[]).await?;
         return Ok(true);
     }
     drop(conn);
@@ -738,14 +827,7 @@ async fn restrict(
     {
         Ok(Restricted::Applied { previous_squads }) => {
             let mut conn = ctx.store.conn().await?;
-            store::mark_restricted(
-                &mut conn,
-                exceed.id,
-                now,
-                exceed.window_end,
-                &previous_squads,
-            )
-            .await?;
+            store::mark_restricted(&mut conn, exceed.id, now, due, &previous_squads).await?;
             Ok(true)
         }
         Ok(Restricted::Skipped(reason)) => {
@@ -760,6 +842,35 @@ async fn restrict(
             Ok(false)
         }
     }
+}
+
+impl Exceed {
+    fn due_after(&self, now: DateTime<Utc>) -> DateTime<Utc> {
+        self.hold_hours.map_or(self.window_end, |hours| {
+            now + Duration::hours(i64::from(hours))
+        })
+    }
+
+    pub fn ends_at(&self) -> DateTime<Utc> {
+        self.lift_due_at.unwrap_or(self.window_end)
+    }
+}
+
+fn disabled_now(others: &[Exceed], now: DateTime<Utc>) -> bool {
+    others.iter().any(|other| {
+        other.restriction == Restriction::Disable
+            && other
+                .restricted_at
+                .is_some_and(|at| at > now - Duration::minutes(1))
+    })
+}
+
+async fn held(ctx: &ModuleContext, exceed: &Exceed) -> Result<Exceed, ModuleError> {
+    let mut conn = ctx.store.conn().await?;
+    Ok(Exceed {
+        lift_due_at: store::held_until(&mut conn, exceed).await?,
+        ..exceed.clone()
+    })
 }
 
 fn shared_with(exceed: &Exceed, others: &[Exceed]) -> Option<Vec<Uuid>> {
@@ -777,26 +888,24 @@ fn shared_with(exceed: &Exceed, others: &[Exceed]) -> Option<Vec<Uuid>> {
     }
 }
 
-async fn act(
+async fn tell(
     ctx: &ModuleContext,
     exceed: &Exceed,
-    status: SubscriptionStatus,
+    restricted: bool,
     now: DateTime<Utc>,
     offset: FixedOffset,
-) -> Result<bool, ModuleError> {
-    let restricted = restrict(ctx, exceed, status, now).await?;
-    if exceed.warn {
-        let template = if restricted {
-            TEMPLATE_RESTRICTED
-        } else {
-            TEMPLATE_WARNING
-        };
-        if notify(ctx, exceed, template, offset).await {
-            let mut conn = ctx.store.conn().await?;
-            store::mark_warned(&mut conn, exceed.id, now).await?;
-        }
+) -> Result<(), ModuleError> {
+    let sent = if restricted {
+        let exceed = held(ctx, exceed).await?;
+        notify(ctx, &exceed, TEMPLATE_RESTRICTED, offset).await
+    } else {
+        notify(ctx, exceed, TEMPLATE_WARNING, offset).await
+    };
+    if sent {
+        let mut conn = ctx.store.conn().await?;
+        store::mark_warned(&mut conn, exceed.id, now).await?;
     }
-    Ok(restricted)
+    Ok(())
 }
 
 pub fn notice(
@@ -813,8 +922,8 @@ pub fn notice(
         "period": exceed.period.as_str(),
         "when": exceed.period.during_ru(),
         "per": exceed.period.per_ru(),
-        "until": until_text(exceed.window_end, offset),
-        "until_at": exceed.window_end,
+        "until": until_text(exceed.ends_at(), offset),
+        "until_at": exceed.ends_at(),
         "also_mail": true,
     });
     if template == TEMPLATE_LIFTED {
@@ -948,8 +1057,11 @@ async fn lift_one(
     };
     let mut conn = ctx.store.conn().await?;
     let marked = store::mark_lifted(&mut conn, exceed.id, now, reason, admin).await?;
+    let free = store::active_restrictions(&mut conn, exceed.subscription_id, exceed.id)
+        .await?
+        .is_empty();
     drop(conn);
-    if marked && tell && exceed.warn {
+    if marked && tell && free && exceed.warn {
         notify(ctx, exceed, TEMPLATE_LIFTED, offset).await;
     }
     Ok(marked)
@@ -1012,6 +1124,7 @@ impl Module for LimitsModule {
 
     fn settings_schema(&self) -> Vec<SettingField> {
         vec![
+            skip::field(),
             SettingField::select(
                 QUOTA_MINUTES,
                 "Как часто проверять квоты на серверы",
@@ -1024,6 +1137,7 @@ impl Module for LimitsModule {
     }
 
     fn validate_config(&self, config: &ModuleConfig) -> Result<(), ModuleError> {
+        skip::parse(config)?;
         match config.text(QUOTA_MINUTES) {
             Some(minutes) if !QUOTA_CHOICES.contains(&minutes) => {
                 Err(invalid("Проверять квоты можно раз в 10, 5 или 2 минуты"))

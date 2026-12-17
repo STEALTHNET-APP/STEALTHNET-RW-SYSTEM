@@ -3,6 +3,7 @@ import { ago, count, dateTime, plural, traffic } from '../../lib/format';
 import type { Person } from '../home/model';
 import { captchaTrouble, type CaptchaTrouble } from './captchaText';
 import type { CommonTexts } from './limitMessage';
+import type { RuleClient } from './limitClients';
 import type { RuleTariff, TariffOption } from './limitTariffs';
 import type { Paces, SiteLimits, SiteState } from './siteLimits';
 
@@ -273,6 +274,7 @@ export function markState(m: MarkItem): { text: string; tone: string } {
 }
 
 export type Audience = 'all' | 'trial' | 'paid';
+export type RuleAudience = Audience | 'clients';
 export type TrafficScope = 'any' | 'unlimited' | 'limited';
 export type Period = 'day' | 'week';
 export type Restriction = 'none' | 'disable' | 'squad';
@@ -280,10 +282,12 @@ export type Restriction = 'none' | 'disable' | 'squad';
 export type Rule = {
   id: number;
   enabled: boolean;
-  audience: Audience;
+  audience: RuleAudience;
   traffic: TrafficScope;
   tariff_ids: number[];
   tariffs: RuleTariff[];
+  client_ids: number[];
+  clients: RuleClient[];
   devices_min: number | null;
   period: Period;
   limit_bytes: number;
@@ -292,6 +296,7 @@ export type Rule = {
   alert: boolean;
   restriction: Restriction;
   squad: string | null;
+  hold_hours: number | null;
   message: string | null;
   message_en: string | null;
   note: string | null;
@@ -301,9 +306,10 @@ export type Rule = {
 
 export type RuleInput = {
   enabled: boolean;
-  audience: Audience;
+  audience: RuleAudience;
   traffic: TrafficScope;
   tariff_ids: number[];
+  client_ids: number[];
   devices_min: number | null;
   period: Period;
   limit_gb: number;
@@ -312,6 +318,7 @@ export type RuleInput = {
   alert: boolean;
   restriction: Restriction;
   squad: string | null;
+  hold_hours: number | null;
   message: string | null;
   message_en: string | null;
   note: string | null;
@@ -322,6 +329,8 @@ export type LimitsOptions = {
   texts: CommonTexts;
   english: boolean;
   message_max: number;
+  hold_hours_max: number;
+  clients_max: number;
 };
 
 export type Exceed = {
@@ -346,6 +355,8 @@ export type Exceed = {
   lifted_at: string | null;
   lift_reason: string | null;
   lift_due_at: string | null;
+  hold_hours: number | null;
+  held_until?: string | null;
   client: Person | null;
   tariff: string | null;
   rule: string | null;
@@ -383,8 +394,13 @@ export const PERIODS: Array<[Period, string]> = [
 
 export const RESTRICTIONS: Array<[Restriction, string, string]> = [
   ['none', 'Не ограничивать', 'Только предупреждение и уведомление админам'],
-  ['disable', 'Отключить до конца окна', 'Подписка выключается в Remnawave и включается сама в начале следующих суток или недели'],
+  ['disable', 'Отключить подписку', 'Подписка выключается в Remnawave и включается сама, когда закончится срок'],
   ['squad', 'Перевести в другой сквад', 'Например, в сквад с медленными нодами; прежние сквады вернутся сами'],
+];
+
+export const HOLDS: Array<['period' | 'hours', string]> = [
+  ['period', 'До конца периода'],
+  ['hours', 'Число часов'],
 ];
 
 export function emptyRule(): RuleInput {
@@ -393,6 +409,7 @@ export function emptyRule(): RuleInput {
     audience: 'all',
     traffic: 'unlimited',
     tariff_ids: [],
+    client_ids: [],
     devices_min: null,
     period: 'day',
     limit_gb: 100,
@@ -401,6 +418,7 @@ export function emptyRule(): RuleInput {
     alert: true,
     restriction: 'none',
     squad: null,
+    hold_hours: null,
     message: null,
     message_en: null,
     note: null,
@@ -413,6 +431,7 @@ export function ruleInput(rule: Rule): RuleInput {
     audience: rule.audience,
     traffic: rule.traffic,
     tariff_ids: rule.tariff_ids,
+    client_ids: rule.client_ids,
     devices_min: rule.devices_min,
     period: rule.period,
     limit_gb: Math.round((rule.limit_bytes / GB) * 100) / 100,
@@ -421,6 +440,7 @@ export function ruleInput(rule: Rule): RuleInput {
     alert: rule.alert,
     restriction: rule.restriction,
     squad: rule.squad,
+    hold_hours: rule.hold_hours,
     message: rule.message,
     message_en: rule.message_en,
     note: rule.note,
@@ -436,11 +456,12 @@ export function actionsText(rule: Rule, squads: Squad[]): string {
     parts.push('сообщить админам');
   }
   if (rule.restriction === 'disable') {
-    parts.push(rule.period === 'day' ? 'отключить до конца суток' : 'отключить до конца недели');
+    parts.push(rule.hold_hours ? `отключить на ${rule.hold_hours} ч` : rule.period === 'day' ? 'отключить до конца суток' : 'отключить до конца недели');
   }
   if (rule.restriction === 'squad') {
     const name = squads.find((s) => s.uuid === rule.squad)?.name;
-    parts.push(name ? `перевести в сквад «${name}»` : 'перевести в другой сквад');
+    const hold = rule.hold_hours ? ` на ${rule.hold_hours} ч` : '';
+    parts.push(name ? `перевести в сквад «${name}»${hold}` : `перевести в другой сквад${hold}`);
   }
   const text = parts.join(', ');
   return text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
@@ -462,10 +483,10 @@ const LIFTED: Record<string, string> = {
 
 export function exceedState(e: Exceed): { text: string; sub: string | null; tone: string; active: boolean } {
   if (e.restricted_at && !e.lifted_at) {
-    return { text: `Ограничен до ${dateTime(e.lift_due_at ?? e.window_end).toLowerCase()}`, sub: e.restriction === 'squad' ? 'в другом скваде' : 'подписка отключена', tone: 'warn', active: true };
+    return { text: `Ограничен до ${dateTime(e.held_until ?? e.lift_due_at ?? e.window_end).toLowerCase()}`, sub: e.restriction === 'squad' ? 'в другом скваде' : 'подписка отключена', tone: 'warn', active: true };
   }
   if (e.restricted_at && e.lifted_at) {
-    return { text: 'Ограничение снято', sub: LIFTED[e.lift_reason ?? ''] ?? null, tone: 'ink', active: false };
+    return { text: 'Ограничение снято', sub: e.hold_hours && e.lift_reason === 'window' ? `снято само через ${e.hold_hours} ч` : (LIFTED[e.lift_reason ?? ''] ?? null), tone: 'ink', active: false };
   }
   if (e.restriction !== 'none' && e.restrict_note) {
     return { text: 'Не ограничен', sub: e.restrict_note, tone: 'muted', active: false };

@@ -1,5 +1,10 @@
-use super::store::{self, Counts, Exceed, ExceedFilter, ExceedItem, TariffChoice, TariffName};
-use super::{MESSAGE_MAX, Restriction, Rule, RuleInput, TariffNames, lift_by_admin, save};
+use super::store::{
+    self, Counts, Exceed, ExceedFilter, ExceedItem, Hold, TariffChoice, TariffName,
+};
+use super::{
+    CLIENTS_MAX, HOLD_HOURS_MAX, MESSAGE_MAX, Restriction, Rule, RuleInput, TariffNames,
+    lift_by_admin, save, skip,
+};
 use crate::catalog::broadcast::english_on;
 use crate::catalog::web::{Admin, WebError};
 use crate::context::ModuleContext;
@@ -14,7 +19,8 @@ use sn_domain::client::Locale;
 use sn_domain::ids::ClientId;
 use sn_domain::paging::{Page, PageRequest};
 use sn_domain::settings::keys;
-use sn_store::Db;
+use sn_store::{ClientPerson, Db};
+use std::collections::HashMap;
 
 pub fn admin(ctx: ModuleContext) -> Router {
     Router::new()
@@ -22,6 +28,7 @@ pub fn admin(ctx: ModuleContext) -> Router {
         .route("/options", get(options))
         .route("/rules", get(rules).post(create))
         .route("/rules/{id}", put(update).delete(remove))
+        .route("/skips", get(skips))
         .route("/exceeds", get(exceeds))
         .route("/exceeds/{id}/lift", post(lift))
         .merge(super::quotas::routes::admin())
@@ -84,6 +91,8 @@ struct Options {
     texts: CommonTexts,
     english: bool,
     message_max: usize,
+    hold_hours_max: u32,
+    clients_max: usize,
 }
 
 async fn options(
@@ -108,7 +117,26 @@ async fn options(
         },
         english: english_on(&mut conn).await?,
         message_max: MESSAGE_MAX,
+        hold_hours_max: HOLD_HOURS_MAX,
+        clients_max: CLIENTS_MAX,
     }))
+}
+
+#[derive(Serialize)]
+struct PickedClient {
+    id: ClientId,
+    client: Option<ClientPerson>,
+}
+
+type People = HashMap<ClientId, ClientPerson>;
+
+fn picked(ids: &[ClientId], people: &People) -> Vec<PickedClient> {
+    ids.iter()
+        .map(|id| PickedClient {
+            id: *id,
+            client: people.get(id).cloned(),
+        })
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -116,12 +144,14 @@ struct RuleView {
     #[serde(flatten)]
     rule: Rule,
     tariffs: Vec<TariffName>,
+    clients: Vec<PickedClient>,
     group: String,
     description: String,
 }
 
-fn view(rule: Rule, names: &TariffNames) -> RuleView {
+fn view(rule: Rule, names: &TariffNames, people: &People) -> RuleView {
     RuleView {
+        clients: picked(&rule.client_ids, people),
         tariffs: rule
             .tariff_ids
             .iter()
@@ -136,7 +166,8 @@ fn view(rule: Rule, names: &TariffNames) -> RuleView {
 async fn view_one(ctx: &ModuleContext, rule: Rule) -> Result<RuleView, WebError> {
     let mut conn = ctx.store.conn().await?;
     let names = store::tariff_names(&mut conn, &rule.tariff_ids).await?;
-    Ok(view(rule, &names))
+    let people = conn.clients().people(&rule.client_ids).await?;
+    Ok(view(rule, &names, &people))
 }
 
 async fn rules(
@@ -147,7 +178,14 @@ async fn rules(
     let mut conn = ctx.store.conn().await?;
     let rules = store::rules(&mut conn, false).await?;
     let names = store::rule_names(&mut conn, &rules).await?;
-    Ok(Json(rules.into_iter().map(|r| view(r, &names)).collect()))
+    let chosen: Vec<ClientId> = rules.iter().flat_map(|r| r.client_ids.clone()).collect();
+    let people = conn.clients().people(&chosen).await?;
+    Ok(Json(
+        rules
+            .into_iter()
+            .map(|r| view(r, &names, &people))
+            .collect(),
+    ))
 }
 
 async fn create(
@@ -182,6 +220,33 @@ async fn remove(
         return Err(ModuleError::NotFound("правило").into());
     }
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Serialize)]
+struct SkippedClient {
+    #[serde(flatten)]
+    who: PickedClient,
+    holds: Vec<Hold>,
+}
+
+async fn skips(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+) -> Result<Json<Vec<SkippedClient>>, WebError> {
+    admin.require_client_module()?;
+    let ids: Vec<ClientId> = skip::of(&ctx).into_iter().map(ClientId).collect();
+    let mut conn = ctx.store.conn().await?;
+    let people = conn.clients().people(&ids).await?;
+    let mut holds = store::holds_of(&mut conn, &ids).await?;
+    Ok(Json(
+        picked(&ids, &people)
+            .into_iter()
+            .map(|who| SkippedClient {
+                holds: holds.remove(&who.id).unwrap_or_default(),
+                who,
+            })
+            .collect(),
+    ))
 }
 
 #[derive(Deserialize)]
