@@ -931,7 +931,7 @@ fn pick_method(
             "checkout.method_unavailable",
             match reason {
                 Unavailable::InsufficientBalance { balance, .. } => {
-                    format!("Не хватает: на балансе {}", format::money(*balance))
+                    format!("Не хватает: на балансе {}", format::money_exact(*balance))
                 }
                 Unavailable::NoStarsPrice => "У этого срока нет цены в звёздах".to_string(),
             },

@@ -366,7 +366,7 @@ impl PaymentInbox<'_> {
         let now = self.services.now();
         let charged_at = renewal.charged_at.unwrap_or(now);
         let title = title_of(self.services, provider);
-        let shown = format::money(amount);
+        let shown = format::money_exact(amount);
         let mut tx = self.services.store().begin().await?;
         let Some(link) = renewals::lock_series(&mut tx, provider, &renewal.series).await? else {
             tx.payment_notices()
@@ -423,7 +423,7 @@ impl PaymentInbox<'_> {
             Some(price) if price.currency == amount.currency && amount.minor > price.minor => price,
             _ => amount,
         };
-        let shown = format::money(amount);
+        let shown = format::money_exact(amount);
         let service = self.services.settings().currency;
         if link.amount().map(|a| a.currency) != Some(amount.currency)
             || amount.currency != service

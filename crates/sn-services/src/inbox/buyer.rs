@@ -61,7 +61,7 @@ impl PaymentInbox<'_> {
             ServiceError::rejected("payment.amount_mismatch", "провайдер не подтвердил сумму")
         })?;
         let title = self.title_of(provider);
-        let shown = format::money(amount);
+        let shown = format::money_exact(amount);
         let currency = self.services.settings().currency;
         if amount.currency != currency {
             self.waiting_credit(
@@ -275,7 +275,7 @@ impl PaymentInbox<'_> {
                         "Подписку по оплате {} на {} выдать не удалось: {err}. Деньги зачислены \
                          на баланс клиента: выдайте подписку вручную или оставьте деньги на балансе",
                         self.title_of(provider),
-                        format::money(amount)
+                        format::money_exact(amount)
                     ),
                 )
                 .await?;

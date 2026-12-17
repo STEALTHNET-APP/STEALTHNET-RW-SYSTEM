@@ -464,7 +464,7 @@ fn withdrawal_label(c: &BotContent, overview: &ReferralOverview) -> Option<Butto
     ui::button(
         c,
         "ref.btn.withdraw",
-        &[("min_withdrawal", Text(&text::money(least)))],
+        &[("min_withdrawal", Text(&text::money_exact(least)))],
         "ref:w",
     )
 }
@@ -593,7 +593,7 @@ pub async fn referral_action(
             let overview = referral::overview(&ctx, client.id).await?;
             let minimum = method
                 .min
-                .map(|m| ui::text(c, "ref.minimum", &[("amount", Text(&text::money(m)))]))
+                .map(|m| ui::text(c, "ref.minimum", &[("amount", Text(&text::money_exact(m)))]))
                 .unwrap_or_default();
             Ok(Screen::new(ui::text(
                 c,

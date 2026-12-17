@@ -2715,3 +2715,67 @@ async fn банк_и_имя_спрашиваются_только_у_карты_
     drop(conn);
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn в_сообщениях_о_выводе_видны_копейки() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Rub);
+    let mut config = paypal_config();
+    config["withdraw_min"] = "1".into();
+    configure(&db.store, config).await;
+    {
+        let mut tx = db.store.begin().await.unwrap();
+        tx.settings()
+            .set(
+                sn_domain::settings::keys::CURRENCY,
+                &serde_json::json!("RUB"),
+                None,
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+    let referrer = client(&db.store).await;
+    {
+        let mut tx = db.store.begin().await.unwrap();
+        tx.ledger()
+            .append(&NewLedgerEntry {
+                client_id: referrer,
+                wallet: Wallet::Referral,
+                amount: Money::new(31_550, Currency::Rub),
+                kind: LedgerKind::Contest,
+                order_id: None,
+                payment_id: None,
+                admin_id: None,
+                comment: None,
+                idempotency_key: Some("test:kopecks".into()),
+            })
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+    let wallet = "TJRyWwFs9wTFGZg3JbrVriFbNfCug5tDeC";
+    for (amount, shown) in [("115.50", "115,50\u{a0}₽"), ("200", "200\u{a0}₽")] {
+        let request = request_withdrawal(&ctx, referrer, &ask_with("usdt_trc20", amount, wallet))
+            .await
+            .unwrap();
+        decide(&ctx, request.id, &Decision::Paid { comment: None }, None)
+            .await
+            .unwrap();
+        let (_, told) = core.notifications().pop().unwrap();
+        assert_eq!(told.template, TEMPLATE_WITHDRAWAL_PAID);
+        assert_eq!(told.params["amount"], shown);
+    }
+    let short = ReferralRejection::NotEnough {
+        balance: Money::new(5_005, Currency::Rub),
+    };
+    assert!(
+        short.message().contains("50,05\u{a0}₽"),
+        "{}",
+        short.message()
+    );
+    db.cleanup().await;
+}

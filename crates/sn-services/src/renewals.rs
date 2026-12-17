@@ -1032,11 +1032,11 @@ impl<'a> Renewals<'a> {
                 method.hint = match lang::current() {
                     Locale::En => format!(
                         "{} now and {every} until you turn it off",
-                        format::money(amount)
+                        format::money_exact(amount)
                     ),
                     Locale::Ru => format!(
                         "{} сейчас и {every}, пока не отключите",
-                        format::money(amount)
+                        format::money_exact(amount)
                     ),
                 };
                 Some(method)
@@ -1790,7 +1790,7 @@ pub(crate) async fn mark_past_due(
         serde_json::json!({
             "subscription_id": link.subscription_id,
             "expire_at": expire,
-            "amount": link.amount().map(format::money),
+            "amount": link.amount().map(format::money_exact),
             "provider": link.provider,
             "provider_title": title_of(services, &link.provider),
         }),

@@ -548,7 +548,7 @@ impl<'a> AutoRenew<'a> {
             .await?;
             let details = format!(
                 "списано с баланса {}, платёж {}",
-                format::money(total),
+                format::money_exact(total),
                 paid.payment.public_id
             );
             return self
@@ -583,9 +583,9 @@ impl<'a> AutoRenew<'a> {
                             "subscription_id": current.id,
                             "expire_at": expire_at,
                             "amount": total,
-                            "amount_text": format::money(total),
+                            "amount_text": format::money_exact(total),
                             "balance": balance,
-                            "balance_text": format::money(balance),
+                            "balance_text": format::money_exact(balance),
                             "missing": total.checked_sub(balance)?,
                             "balance_off": !self.services.payments().balance_enabled(),
                         }),
@@ -596,8 +596,8 @@ impl<'a> AutoRenew<'a> {
         }
         let details = format!(
             "на балансе {}, нужно {}",
-            format::money(balance),
-            format::money(total)
+            format::money_exact(balance),
+            format::money_exact(total)
         );
         if reminded {
             self.close(
@@ -1301,7 +1301,7 @@ impl<'a> AutoRenew<'a> {
                             "subscription_id": subscription.id,
                             "expire_at": subscription.mirror.expire_at,
                             "amount": total,
-                            "amount_text": format::money(total),
+                            "amount_text": format::money_exact(total),
                             "balance_off": !self.services.payments().balance_enabled(),
                         }),
                     },

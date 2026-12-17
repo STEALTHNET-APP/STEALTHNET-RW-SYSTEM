@@ -2655,7 +2655,7 @@ impl<'a> Fulfillment<'a> {
                                     "order_id": fulfilled.public_id,
                                     "subscription_id": subscription.id,
                                     "payment_id": charge.id,
-                                    "amount": charge.amount.as_money().map(format::money),
+                                    "amount": charge.amount.as_money().map(format::money_exact),
                                     "expire_at": user.expire_at,
                                 }),
                             },

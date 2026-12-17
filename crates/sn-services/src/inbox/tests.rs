@@ -3163,3 +3163,12 @@ async fn списание_автопродления_не_возвращает_�
     assert_eq!(active_card(&kit, client_id).await.unwrap().1, "pm-4");
     kit.db.cleanup().await;
 }
+
+#[test]
+fn недоплата_в_копейках_видна_в_сумме() {
+    let rub = |minor| Amount::from(sn_domain::money::Money::new(minor, Currency::Rub));
+    assert_eq!(amount_text(rub(19_900)), "199\u{a0}₽");
+    assert_eq!(amount_text(rub(19_870)), "198,70\u{a0}₽");
+    assert_eq!(amount_en(rub(19_900)), "₽199");
+    assert_eq!(amount_en(rub(19_870)), "₽198.70");
+}

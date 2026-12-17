@@ -550,11 +550,11 @@ impl ReferralRejection {
                 ReferralRejection::BadAmount => "The amount looks wrong".into(),
                 ReferralRejection::BelowMinimum { min } => format!(
                     "The minimum withdrawal is {}",
-                    format::money_in(min, locale)
+                    format::money_exact_in(min, locale)
                 ),
                 ReferralRejection::NotEnough { balance } => format!(
                     "Your referral balance is {}, that's not enough",
-                    format::money_in(balance, locale)
+                    format::money_exact_in(balance, locale)
                 ),
                 ReferralRejection::BadDetails => "The payout details look wrong".into(),
                 ReferralRejection::NeedBank => "Enter the name of the bank".into(),
@@ -576,11 +576,11 @@ impl ReferralRejection {
             }
             ReferralRejection::BadAmount => "Сумма указана неверно".into(),
             ReferralRejection::BelowMinimum { min } => {
-                format!("Минимальная сумма вывода — {}", format::money(min))
+                format!("Минимальная сумма вывода — {}", format::money_exact(min))
             }
             ReferralRejection::NotEnough { balance } => format!(
                 "На реферальном балансе {}, этого не хватает",
-                format::money(balance)
+                format::money_exact(balance)
             ),
             ReferralRejection::BadDetails => "Реквизиты указаны неверно".into(),
             ReferralRejection::NeedBank => "Укажите название банка".into(),
@@ -1139,7 +1139,7 @@ pub async fn settle_credit(ctx: &ModuleContext, id: i64) -> Result<bool, ModuleE
                     Notification {
                         template: TEMPLATE_CREDIT.into(),
                         params: serde_json::json!({
-                            "amount": format::money(credit.amount),
+                            "amount": format::money_exact(credit.amount),
                             "level": credit.level,
                         }),
                     },
@@ -1505,7 +1505,7 @@ pub async fn decide(
             Notification {
                 template: template.into(),
                 params: serde_json::json!({
-                    "amount": format::money(withdrawal.amount),
+                    "amount": format::money_exact(withdrawal.amount),
                     "comment": withdrawal.comment,
                 }),
             },

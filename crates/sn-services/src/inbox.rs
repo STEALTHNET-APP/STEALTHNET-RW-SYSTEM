@@ -530,7 +530,7 @@ fn credits_balance(order: &Order, repeat: Option<RepeatAction>) -> bool {
 
 fn amount_text(amount: Amount) -> String {
     match (amount.as_money(), amount.as_stars()) {
-        (Some(money), _) => format::money(money),
+        (Some(money), _) => format::money_exact(money),
         (None, Some(stars)) => format::stars(stars),
         (None, None) => amount.to_string(),
     }
@@ -539,7 +539,7 @@ fn amount_text(amount: Amount) -> String {
 fn amount_en(amount: Amount) -> String {
     let en = sn_domain::client::Locale::En;
     match (amount.as_money(), amount.as_stars()) {
-        (Some(money), _) => format::money_in(money, en),
+        (Some(money), _) => format::money_exact_in(money, en),
         (None, Some(stars)) => format::stars_in(stars, en),
         (None, None) => amount.to_string(),
     }
@@ -2888,7 +2888,7 @@ impl<'a> PaymentInbox<'a> {
                     text: format!(
                         "Платёжная система вернула покупателю {}, но клиент уже потратил часть \
                          пополнения: с баланса списано {}, не хватило {}{wanted}. Решите вручную",
-                        format::money(refunded),
+                        format::money_exact(refunded),
                         format::money_exact(taken),
                         format::money_exact(short)
                     ),
