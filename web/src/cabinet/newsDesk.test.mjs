@@ -56,7 +56,7 @@ test('знаки разметки в тексте не теряются и не 
 });
 
 test('карточки нет при оплате, в уведомлениях и в открытом обращении', () => {
-  for (const path of ['/cabinet', '/cabinet/', '/cabinet/devices', '/cabinet/payments', '/cabinet/help', '/cabinet/security']) {
+  for (const path of ['/cabinet', '/cabinet/', '/cabinet/devices', '/cabinet/payments', '/cabinet/help', '/cabinet/help/faq', '/cabinet/security']) {
     assert.equal(cardFits(path), true, path);
   }
   for (const path of ['/cabinet/pay', '/cabinet/pay/', '/cabinet/topup', '/cabinet/addons', '/cabinet/news', '/cabinet/help/12']) {

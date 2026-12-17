@@ -99,6 +99,10 @@
   font-weight: 500;
 }
 
+:where(.cb-head-in:has(.cb-bell):has(.cb-tab:nth-child(6))) .cb-tab {
+  padding: 0 10px;
+}
+
 .cb-tab[aria-current='page'] {
   background: var(--accent-soft);
   color: var(--ink);

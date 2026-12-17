@@ -48,7 +48,7 @@ const QUIET = ['/cabinet/pay', '/cabinet/topup', '/cabinet/addons', NEWS_PATH];
 
 export function cardFits(pathname: string): boolean {
   const path = pathname.replace(/\/+$/, '');
-  return !QUIET.includes(path) && !path.startsWith('/cabinet/help/');
+  return !QUIET.includes(path) && !/^\/cabinet\/help\/\d+$/.test(path);
 }
 
 export function bellCount(unread: number): string | null {
