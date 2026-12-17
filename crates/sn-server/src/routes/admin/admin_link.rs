@@ -34,7 +34,7 @@ fn owner_only(admin: &CurrentAdmin) -> ApiResult<()> {
     admin.require_session()
 }
 
-fn refused(err: ServiceError) -> ApiError {
+pub(super) fn refused(err: ServiceError) -> ApiError {
     let code = err.code();
     let mut api = ApiError::from(err);
     if code == TOTP_REQUIRED || code == TOTP_INVALID {

@@ -3,6 +3,7 @@ import { api, ApiError } from '../../lib/api';
 import { BrandMark } from '../../lib/brand';
 import { QrCode } from '../../lib/qr';
 import { useSession } from '../session';
+import { AdminBotBlock } from './AdminBot';
 import '../form.css';
 import '../login.css';
 import './admins.css';
@@ -326,6 +327,7 @@ export function Security() {
             </div>
           )}
         </section>
+        <AdminBotBlock onNotice={setNotice} />
       </div>
     </>
   );

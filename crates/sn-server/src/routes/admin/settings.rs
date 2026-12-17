@@ -15,6 +15,7 @@ use sn_domain::settings::{
     Appearance, AutoRenewSettings, ClientAccess, ConnectUpdate, MultiSubscriptions, TrialSettings,
 };
 use sn_modules::ModuleView;
+use sn_services::admin_bot::AdminBotUpdate;
 use sn_services::bot_buttons::ButtonsView;
 use sn_services::branding::{ImageView, SiteUpdate};
 use sn_services::egress::{CheckView, ProxyCheckRequest, ProxyUpdate, ProxyView};
@@ -100,6 +101,7 @@ async fn read(
         "autorenew" => json(&ops.autorenew())?,
         "multi_subscriptions" => json(&ops.multi_subscriptions())?,
         "email_reminder" => json(&ops.email_reminder())?,
+        "bot_admin" => json(&state.services.admin_bot().settings().await?)?,
         "telegram_bonus" => json(&ops.telegram_bonus())?,
         "client_access" => json(&ops.client_access())?,
         "languages" => json(&ops.languages())?,
@@ -152,6 +154,13 @@ async fn write(
         )?,
         "email_reminder" => json(
             &ops.update_email_reminder(&decode::<EmailReminderUpdate>(body)?, by)
+                .await?,
+        )?,
+        "bot_admin" => json(
+            &state
+                .services
+                .admin_bot()
+                .update(&decode::<AdminBotUpdate>(body)?, by)
                 .await?,
         )?,
         "telegram_bonus" => json(

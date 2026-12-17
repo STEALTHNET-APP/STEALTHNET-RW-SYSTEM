@@ -175,7 +175,7 @@ pub async fn user_locale(services: &Services, user: &BotUser) -> Result<Locale, 
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Action {
+pub(crate) enum Action {
     Start(Option<String>),
     Menu,
     Support,
@@ -421,6 +421,9 @@ async fn run_with(
 }
 
 async fn process(turn: &mut Turn<'_>, action: Action) -> Result<Screen, BotError> {
+    if let Some(screen) = crate::admin_menu::before(turn, &action).await? {
+        return Ok(screen);
+    }
     let (action, replayed) = match action {
         Action::PaySupport => return Ok(paysupport(turn.ctx)),
         Action::Callback(data) if data == "terms:ok" => {
@@ -1507,8 +1510,11 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
     } else {
         pack(present, c.content.menu_columns())
     };
+    let keyboard = Keyboard::new()
+        .rows(rows)
+        .push(crate::admin_menu::entry(services, client).await?);
     Ok(Screen::new(lines.text())
-        .keyboard(Keyboard::new().rows(rows))
+        .keyboard(keyboard)
         .section(Section::Menu))
 }
 

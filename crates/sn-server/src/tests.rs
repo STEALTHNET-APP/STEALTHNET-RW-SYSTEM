@@ -26,6 +26,7 @@ use uuid::Uuid;
 
 mod access_code;
 mod admin_access;
+mod admin_bot;
 mod admin_link;
 mod admins;
 mod alert_channels;

@@ -863,6 +863,7 @@ impl<'a> AdminsOps<'a> {
             }
             tx.admins().disable(id).await?;
             tx.sessions().revoke_all_admin(id).await?;
+            crate::admin_bot::forget(&mut tx, id, actor).await?;
             tx.audit()
                 .record(&Actor::Admin(actor).audit(
                     "admin.disabled",
@@ -923,6 +924,7 @@ impl<'a> AdminsOps<'a> {
         tx.admins().set_password(id, &hash, true).await?;
         tx.sessions().revoke_all_admin(id).await?;
         let revoked_keys = tx.api_keys().revoke_personal(id).await?;
+        crate::admin_bot::forget(&mut tx, id, actor).await?;
         tx.audit()
             .record(&Actor::Admin(actor).audit(
                 "admin.password_reset",
@@ -955,6 +957,7 @@ impl<'a> AdminsOps<'a> {
             tx.admins().set_totp(id, None).await?;
             tx.sessions().revoke_all_admin(id).await?;
             let revoked_keys = tx.api_keys().revoke_personal(id).await?;
+            crate::admin_bot::forget(&mut tx, id, actor).await?;
             tx.audit()
                 .record(&Actor::Admin(actor).audit(
                     "admin.totp_reset",

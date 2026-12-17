@@ -381,6 +381,7 @@ impl<'a> Auth<'a> {
                     .await?;
                 tx.admins().set_totp(admin.id, None).await?;
                 tx.sessions().revoke_all_admin(admin.id).await?;
+                crate::admin_bot::forget(&mut tx, admin.id, admin.id).await?;
                 (admin.id, false)
             }
             None => {

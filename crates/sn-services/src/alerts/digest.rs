@@ -84,7 +84,7 @@ fn until_text(at: DateTime<Utc>, offset: FixedOffset) -> String {
     format!("до {} в {}", local.format("%d.%m"), local.format("%H:%M"))
 }
 
-fn bought_text(brief: &OrderBrief) -> String {
+pub(crate) fn bought_text(brief: &OrderBrief) -> String {
     let tariff = brief
         .tariff_name
         .as_deref()

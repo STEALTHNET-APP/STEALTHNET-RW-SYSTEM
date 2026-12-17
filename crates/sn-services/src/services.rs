@@ -719,6 +719,10 @@ impl Services {
         crate::app_api::AppApi::new(self)
     }
 
+    pub fn admin_bot(&self) -> crate::admin_bot::AdminBotOps<'_> {
+        crate::admin_bot::AdminBotOps::new(self)
+    }
+
     pub fn admin_link(&self) -> crate::admin_link::AdminLinkOps<'_> {
         crate::admin_link::AdminLinkOps::new(self)
     }

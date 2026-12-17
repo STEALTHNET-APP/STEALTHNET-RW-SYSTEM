@@ -279,6 +279,11 @@ pub async fn load_core(db: &mut impl Db) -> ServiceResult<CoreSettings> {
                     settings.email_reminder = v;
                 }
             }
+            keys::BOT_ADMIN => {
+                if let Some(v) = parse::<bool>(&key, value) {
+                    settings.bot_admin = v;
+                }
+            }
             keys::TELEGRAM_BONUS => {
                 if let Some(v) = parse::<TelegramBonus>(&key, value) {
                     settings.telegram_bonus = v;

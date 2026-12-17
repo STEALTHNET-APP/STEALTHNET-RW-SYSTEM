@@ -795,6 +795,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Settings,
     ),
     a(
+        "settings.bot_admin",
+        "Изменена «Админка в боте»",
+        Area::Settings,
+    ),
+    a(
         "settings.telegram_bonus",
         "Изменён бонус за привязку Telegram",
         Area::Settings,
@@ -1217,6 +1222,16 @@ pub const ACTIONS: &[ActionLabel] = &[
     a(
         "admin.telegram",
         "Изменён Telegram ID администратора",
+        Area::Admins,
+    ),
+    a(
+        "admin.bot_linked",
+        "Привязан Telegram для админки в боте",
+        Area::Admins,
+    ),
+    a(
+        "admin.bot_unlinked",
+        "Отвязан Telegram для админки в боте",
         Area::Admins,
     ),
     a(

@@ -1,4 +1,4 @@
-use chrono::Duration;
+use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use sn_domain::ids::{CategoryId, PeriodId, SubscriptionId, TariffId};
 use sn_services::Services;
@@ -101,6 +101,8 @@ pub struct Session {
     pub receipt_back: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leaving: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_search: Option<DateTime<Utc>>,
 }
 
 impl Session {

@@ -28,7 +28,7 @@ use sn_modules::catalog::support_queue::{self, schedule};
 use sn_store::Db;
 use std::collections::{BTreeMap, BTreeSet};
 
-mod digest;
+pub(crate) mod digest;
 mod managers;
 mod pay_watch;
 mod revenue_watch;

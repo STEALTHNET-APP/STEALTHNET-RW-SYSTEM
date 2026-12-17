@@ -717,6 +717,8 @@ pub struct CoreSettings {
     #[serde(default)]
     pub email_reminder: EmailReminder,
     #[serde(default)]
+    pub bot_admin: bool,
+    #[serde(default)]
     pub telegram_bonus: TelegramBonus,
     #[serde(default)]
     pub mail_layout: crate::mail_layout::MailLayout,
@@ -1182,6 +1184,7 @@ impl Default for CoreSettings {
             maintenance: crate::maintenance::Maintenance::default(),
             shared_remna: SharedRemna::default(),
             email_reminder: EmailReminder::default(),
+            bot_admin: false,
             telegram_bonus: TelegramBonus::default(),
             mail_layout: crate::mail_layout::MailLayout::default(),
             mail_signs: crate::mail_layout::MailSigns::default(),
@@ -1289,6 +1292,7 @@ pub mod keys {
     pub const BOT_UPDATES: &str = "bot.updates";
     pub const BOT_FLOOD: &str = "bot.flood";
     pub const BOT_CHANNEL: &str = "bot.channel";
+    pub const BOT_ADMIN: &str = "bot.admin_menu";
     pub const MAINTENANCE: &str = "core.maintenance";
     pub const EMAIL_REMINDER: &str = "core.email_reminder";
     pub const TELEGRAM_BONUS: &str = "core.telegram_bonus";

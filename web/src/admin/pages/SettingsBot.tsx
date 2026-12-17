@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../../lib/api';
 import '../form.css';
+import { BotAdminMenu, useBotAdminMenu } from './BotAdminMenu';
 import { BotChannel, channelBody, channelChanged, channelForm, channelInvalid, type ChannelForm, type ChannelView } from './BotChannel';
 import { BotFlood, floodChanged, floodForm, floodInvalid, floodSettings, type FloodForm, type FloodSettings, type FloodStats } from './BotFlood';
 import { BotTabs } from './BotTabs';
@@ -42,6 +43,7 @@ export function SettingsBot() {
   const [askTakeOver, setAskTakeOver] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [fastUntil, setFastUntil] = useState(0);
+  const adminMenu = useBotAdminMenu();
   const touched = useRef(false);
   const modeTouched = useRef(false);
   const floodTouched = useRef(false);
@@ -125,7 +127,8 @@ export function SettingsBot() {
   const floodBad = flood !== null && floodInvalid(flood);
   const channelDirty = channel !== null && channelChanged(channel, bot.channel);
   const channelBad = channel !== null && channelDirty && channelInvalid(channel, bot.channel);
-  const dirty = token.trim() !== '' || clean !== (bot.username ?? '') || modeChanged || floodDirty || channelDirty;
+  const botDirty = token.trim() !== '' || clean !== (bot.username ?? '') || modeChanged || floodDirty || channelDirty;
+  const dirty = botDirty || adminMenu.dirty;
   const editingToken = !bot.token_set || replacing;
   const shown = describe(bot.status);
 
@@ -140,6 +143,13 @@ export function SettingsBot() {
     setBusy(true);
     setStatus(null);
     try {
+      if (adminMenu.dirty) {
+        await adminMenu.save();
+      }
+      if (!botDirty) {
+        setStatus({ text: 'Сохранено', bad: false });
+        return;
+      }
       const body: Record<string, unknown> = {};
       if (token.trim()) {
         body.token = token.trim();
@@ -381,6 +391,8 @@ export function SettingsBot() {
         />
       ) : null}
 
+      <BotAdminMenu model={adminMenu} busy={busy} onChange={() => setStatus(null)} />
+
       <div className="save-row">
         <button type="button" className="btn-main btn" onClick={() => void save()} disabled={busy}>
           {busy ? 'Сохраняем…' : 'Сохранить'}
@@ -400,6 +412,7 @@ export function SettingsBot() {
             setMode(bot.updates.mode);
             setFlood(floodForm(bot.flood.settings));
             setChannel(channelForm(bot.channel));
+            adminMenu.reset();
             setStatus(null);
           }}
         >

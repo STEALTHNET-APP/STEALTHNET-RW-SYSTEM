@@ -1,3 +1,4 @@
+mod admin_bot;
 mod admin_link;
 mod admins;
 mod alert_channels;
@@ -52,6 +53,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .merge(auth::routes())
         .merge(admins::routes())
+        .merge(admin_bot::routes())
         .merge(admin_link::routes())
         .merge(api_keys::routes())
         .merge(audit::routes())

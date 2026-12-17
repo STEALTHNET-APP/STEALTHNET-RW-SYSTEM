@@ -1,4 +1,5 @@
 mod account;
+mod admin_menu;
 pub mod alerts;
 pub mod broadcast;
 mod broadcast_video;

@@ -741,6 +741,7 @@ fn settings_place(action: &str) -> Option<TargetView> {
         | "settings.bot_flood"
         | "settings.bot_flood_blocked"
         | "settings.bot_signups_limited"
+        | "settings.bot_admin"
         | "settings.bot_channel" => ("Бот", "/admin/settings/bot"),
         "settings.bot_content" => ("Тексты бота", "/admin/settings/bot/texts"),
         "settings.bot_image" => ("Картинки бота", "/admin/settings/bot/images"),

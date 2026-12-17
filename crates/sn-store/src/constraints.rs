@@ -1,6 +1,8 @@
 pub const UNIQUE_FIELDS: &[(&str, Option<&str>)] = &[
     ("admins_email_key", Some("Почта")),
     ("admin_sessions_token_key", None),
+    ("admin_bot_accounts_telegram_key", Some("Telegram")),
+    ("admin_bot_links_code_key", None),
     ("api_keys_token_key", None),
     ("ext_modules_api_key_idx", None),
     ("ext_module_deliveries_event_key", None),

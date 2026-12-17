@@ -137,11 +137,14 @@ pub fn with_referral(param: Option<&str>, referral: Option<&str>) -> Option<Stri
 
 pub const LINK_PREFIX: &str = "tglink_";
 
-pub const SECRET_PREFIXES: [&str; 4] = [
+pub const ADMIN_LINK_PREFIX: &str = "admlink_";
+
+pub const SECRET_PREFIXES: [&str; 5] = [
     crate::catalog::gifts::START_PREFIX,
     crate::catalog::promolinks::START_PREFIX,
     "auth_",
     LINK_PREFIX,
+    ADMIN_LINK_PREFIX,
 ];
 
 pub fn masked(raw: &str) -> String {
@@ -291,6 +294,7 @@ mod tests {
         assert_eq!(masked("pl_blogger-nov"), "pl_");
         assert_eq!(masked("auth_0123456789abcdef"), "auth_");
         assert_eq!(masked("tglink_0123456789abcdef"), "tglink_");
+        assert_eq!(masked("admlink_0123456789abcdef"), "admlink_");
         assert_eq!(
             masked("ref_ABC123__s_tiktok__gift_WRWM-48NG-B662"),
             "ref_ABC123__s_tiktok__gift_"
