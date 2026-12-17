@@ -1027,6 +1027,13 @@ async fn lift_one(
     } else {
         false
     };
+    let fresh = if exceed.restriction == Restriction::Squad && exceed.previous_squads.is_empty() {
+        let mut conn = ctx.store.conn().await?;
+        store::exceed(&mut conn, exceed.id).await?
+    } else {
+        None
+    };
+    let exceed = fresh.as_ref().unwrap_or(exceed);
     let outcome = if !live {
         Lifted::Ended
     } else if others {

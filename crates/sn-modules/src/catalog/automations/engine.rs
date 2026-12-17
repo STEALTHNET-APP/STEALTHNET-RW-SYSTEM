@@ -4,6 +4,7 @@ use super::store::{
     Rule,
 };
 use super::{CATCH_UP_HOURS, RULE_ENTITY, STALE_HOURS, Settings, State, state};
+use crate::catalog::limits;
 use crate::context::{Lifted, ModuleContext, Restricted, TrafficRestriction};
 use crate::error::ModuleError;
 use chrono::{DateTime, Duration, Utc};
@@ -1167,15 +1168,27 @@ pub async fn lift(
             Lifted::Changed("прежние сквады подписки неизвестны".into())
         }
         MeasureKind::Squad => {
-            ctx.core
-                .lift_traffic(
-                    sub,
-                    &TrafficRestriction::Squad {
-                        squad: measure.squad.unwrap_or_default(),
-                        previous: measure.previous_squads.clone(),
-                    },
+            let squad = measure.squad.unwrap_or_default();
+            let kept = {
+                let mut conn = ctx.store.conn().await?;
+                limits::store::keep_squad(&mut conn, sub, squad, &measure.previous_squads).await?
+            };
+            if kept {
+                Lifted::Changed(
+                    "доступ ещё ограничен правилом «Лимитов трафика», прежние сквады вернутся после него"
+                        .into(),
                 )
-                .await?
+            } else {
+                ctx.core
+                    .lift_traffic(
+                        sub,
+                        &TrafficRestriction::Squad {
+                            squad,
+                            previous: measure.previous_squads.clone(),
+                        },
+                    )
+                    .await?
+            }
         }
         MeasureKind::Disable => {
             ctx.core

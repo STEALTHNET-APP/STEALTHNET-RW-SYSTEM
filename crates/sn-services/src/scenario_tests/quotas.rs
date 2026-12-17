@@ -1190,6 +1190,26 @@ fn orders(steps: &[Step]) -> Vec<Vec<Step>> {
 }
 
 #[tokio::test]
+async fn автоматизация_не_снимает_сквад_который_ещё_держит_правило() {
+    let Some(s) = stand().await else { return };
+    let tariff = s.wide("Широкий").await;
+    for (telegram_id, lifts) in [
+        (8_401, [Step::Unmeasure, Step::Unlimit(3)]),
+        (8_402, [Step::Unlimit(3), Step::Unmeasure]),
+    ] {
+        let (_, sub) = s.buyer(&tariff, telegram_id).await;
+        s.run(&sub, Step::Measure(3)).await;
+        s.run(&sub, Step::Limit(3)).await;
+        assert_eq!(s.squads(&sub).await, [3]);
+        s.run(&sub, lifts[0]).await;
+        assert_eq!(s.squads(&sub).await, [3], "первым снято {:?}", lifts[0]);
+        s.run(&sub, lifts[1]).await;
+        assert_eq!(s.squads(&sub).await, [1, 2], "вторым снято {:?}", lifts[1]);
+    }
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn после_снятия_всех_ограничений_в_любом_порядке_у_клиента_все_сквады_тарифа() {
     let stacks: [(&[Step], &[Step], Option<Uuid>); 9] = [
         (&[Step::Limit(1)], &[Step::Return, Step::Unlimit(1)], None),

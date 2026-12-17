@@ -667,6 +667,27 @@ pub async fn hand_over_previous(db: &mut impl Db, from: &Exceed) -> StoreResult<
     .rows_affected())
 }
 
+pub async fn keep_squad(
+    db: &mut impl Db,
+    subscription_id: SubscriptionId,
+    squad: Uuid,
+    previous: &[Uuid],
+) -> StoreResult<bool> {
+    Ok(sqlx::query(
+        "UPDATE traffic_exceeds SET previous_squads = \
+             CASE WHEN COALESCE(previous_squads, '[]'::jsonb) = '[]'::jsonb THEN $3 ELSE previous_squads END \
+         WHERE subscription_id = $1 AND restriction = 'squad' AND squad_uuid = $2 \
+           AND restricted_at IS NOT NULL AND lifted_at IS NULL",
+    )
+    .bind(subscription_id.0)
+    .bind(squad)
+    .bind(serde_json::json!(previous))
+    .execute(db.conn())
+    .await?
+    .rows_affected()
+        > 0)
+}
+
 pub async fn mark_restricted(
     db: &mut impl Db,
     id: i64,
