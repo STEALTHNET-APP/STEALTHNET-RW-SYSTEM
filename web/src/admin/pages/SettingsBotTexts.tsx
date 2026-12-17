@@ -115,6 +115,7 @@ const SAMPLES: Record<string, string> = {
   referral: '@lena_k',
   payment: '5 000 ₽',
   level: '1',
+  sub_index: '1',
 };
 
 const SAMPLES_EN: Record<string, string> = {

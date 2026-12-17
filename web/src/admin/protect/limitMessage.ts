@@ -21,6 +21,11 @@ const SAMPLE_OVER = 1.12;
 const SAMPLE_GB = 100;
 const SAMPLE_CLIENT = { id: '42', user: '@morozov_a' };
 
+export const SAMPLE_PLAN: Record<Lang, { tariff: string; sub_index: string }> = {
+  ru: { tariff: '🚀 Стандарт', sub_index: '1' },
+  en: { tariff: '🚀 Standard', sub_index: '1' },
+};
+
 export function commonOf(texts: CommonTexts, restriction: Restriction): CommonText {
   return restriction === 'none' ? texts.warning : texts.restricted;
 }
@@ -59,6 +64,7 @@ export function sampleValues(look: MessageLook, lang: Lang): Record<string, stri
   const [when, per] = words[lang];
   return {
     ...SAMPLE_CLIENT,
+    ...SAMPLE_PLAN[lang],
     when,
     per,
     used: size(gb * SAMPLE_OVER, lang),

@@ -1,6 +1,6 @@
 import { count, dateTime, traffic } from '../../lib/format';
 import type { Person } from '../home/model';
-import { fillText, type CommonText, type Lang } from './limitMessage';
+import { SAMPLE_PLAN, fillText, type CommonText, type Lang } from './limitMessage';
 import type { RuleTariff } from './limitTariffs';
 import { GB, LIMITS, type Audience, type Squad, type TrafficScope } from './model';
 
@@ -300,6 +300,7 @@ export function quotaSample(template: string, look: QuotaLook, lang: Lang, perce
   return fillText(template, {
     id: '42',
     user: '@morozov_a',
+    ...SAMPLE_PLAN[lang],
     title: (lang === 'en' && look.titleEn.trim()) || look.title.trim() || 'Игровые серверы',
     used: size(percent ? (gb * percent) / 100 : gb * 1.02),
     left: size(percent ? (gb * (100 - percent)) / 100 : 0),

@@ -15,6 +15,7 @@ const { commonOf, draftProblem, fillText, followCommon, messageProblem, sampleTe
 
 const vars = (...names) => names.map((name) => ({ name, hint: name }));
 const WARNING = { title: 'Превышен порог трафика', ru: '{when} прошло {used}, порог {limit} {per}.', en: '{when} {used} of {limit} {per}.', vars: vars('when', 'used', 'limit', 'per') };
+const PLAN = { ...WARNING, vars: [...WARNING.vars, ...vars('tariff', 'sub_index')] };
 const RESTRICTED = { title: 'Доступ ограничен', ru: 'Доступ ограничен до {until}.', en: 'Restricted until {until}.', vars: vars('when', 'used', 'limit', 'per', 'until') };
 const at = (text) => new Date(text);
 const plain = (text) => text.replace(/\u00a0/g, ' ');
@@ -88,4 +89,12 @@ test('со своим сроком пример называет время че
   const look = { period: 'week', gb: 50, offset: 180, now: at('2026-12-15T10:30:00Z'), hold: 72 };
   assert.equal(sampleValues(look, 'ru').until, '18.12 в 13:30');
   assert.equal(sampleValues({ ...look, hold: null }, 'ru').until, '21.12 в 00:00');
+});
+
+test('название тарифа и номер подписки видны в примере и проходят проверку', () => {
+  const look = { period: 'day', gb: 50, offset: 0, now: at('2026-12-15T10:00:00Z') };
+  const text = '<b>{tariff}</b>, подписка №{sub_index}: {used}';
+  assert.equal(messageProblem(text, { vars: PLAN.vars, max: 100 }), null);
+  assert.equal(plain(sampleText(text, PLAN.vars, look, 'ru')), '<b>🚀 Стандарт</b>, подписка №1: 56 ГБ');
+  assert.equal(sampleText('{tariff} #{sub_index}', PLAN.vars, look, 'en'), '🚀 Standard #1');
 });

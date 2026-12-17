@@ -36,6 +36,8 @@ test('пример сообщения берёт название, квоту и
   assert.equal(plain(quotaSample(text, look, 'ru')), 'Стриминг: 102 ГБ / 100 ГБ в месяц, 01.01 в 00:00 {foo}');
   assert.equal(plain(quotaSample(text, look, 'en')), 'Streaming: 102 GB / 100 GB per month, 1 January, 00:00 {foo}');
   assert.match(quotaSample('{title}', { ...look, titleEn: '' }, 'en'), /Стриминг/);
+  assert.equal(quotaSample('{tariff} №{sub_index}', look, 'ru'), '🚀 Стандарт №1');
+  assert.equal(quotaSample('{tariff} #{sub_index}', look, 'en'), '🚀 Standard #1');
 });
 
 test('форма не сохраняется без названия, серверов и действия', () => {

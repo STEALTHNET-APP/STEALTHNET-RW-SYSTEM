@@ -758,7 +758,7 @@ async fn правила_лимитов_переносятся_выключенн
                     gb(20)
                 ),
                 format!(
-                    "l2|Неделя|f|custom|168|{}|WARN|until_window_end|-|Тариф {{tariff}}|all|-|-",
+                    "l2|Неделя|f|custom|168|{}|WARN|until_window_end|-|{{tariff}} №{{sub_index}}: {{used}} {{period}}|all|-|-",
                     gb(200)
                 ),
                 format!("l3|Час|t|hour|1|{}|WARN|-|-|-|all|-|-", gb(5)),
@@ -795,6 +795,14 @@ async fn правила_лимитов_переносятся_выключенн
     assert_eq!(
         day.message.as_deref(),
         Some("Прошло {used} из {limit} {per}")
+    );
+    let week = found
+        .iter()
+        .find(|r| r.note.as_deref() == Some("Из старой панели: Неделя"))
+        .unwrap();
+    assert_eq!(
+        week.message.as_deref(),
+        Some("{tariff} №{sub_index}: {used} {per}")
     );
     let skip = sn_modules::catalog::limits::skip::stored(&mut conn)
         .await

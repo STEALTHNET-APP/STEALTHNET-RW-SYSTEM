@@ -97,11 +97,30 @@ async fn правило_трафика_сохраняет_тарифы_и_сво
     assert!(warning["en"].as_str().unwrap().contains("{used}"));
     assert_eq!(
         names(warning),
-        ["when", "used", "limit", "per", "id", "user"]
+        [
+            "when",
+            "used",
+            "limit",
+            "per",
+            "tariff",
+            "sub_index",
+            "id",
+            "user"
+        ]
     );
     assert_eq!(
         names(&options["texts"]["restricted"]),
-        ["when", "used", "limit", "per", "until", "id", "user"]
+        [
+            "when",
+            "used",
+            "limit",
+            "per",
+            "until",
+            "tariff",
+            "sub_index",
+            "id",
+            "user"
+        ]
     );
     assert_eq!(options["english"], false);
     assert_eq!(options["message_max"], 3500);

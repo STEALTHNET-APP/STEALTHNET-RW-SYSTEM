@@ -402,6 +402,10 @@ const TARIFF: Var = Var {
     name: "tariff",
     hint: "название тарифа",
 };
+const SUB_INDEX: Var = Var {
+    name: "sub_index",
+    hint: "номер подписки, как в меню бота",
+};
 const LOCATIONS: Var = Var {
     name: "locations",
     hint: "текст «Локации» из тарифа подписки",
@@ -4691,70 +4695,79 @@ pub static CATALOG: &[Entry] = &[
         Notify,
         "Превышен порог трафика",
         "{when} через VPN прошло {used} — больше лимита {limit} {per}. Пожалуйста, снизьте нагрузку, иначе доступ могут временно ограничить.",
-        &[WHEN, USED, LIMIT, PER],
+        &[WHEN, USED, LIMIT, PER, TARIFF, SUB_INDEX],
     ),
     text(
         "notify.traffic_restricted",
         Notify,
         "Доступ ограничен из-за трафика",
         "{when} через VPN прошло {used} при лимите {limit} {per}. Доступ временно ограничен до {until}, потом включится сам.",
-        &[WHEN, USED, LIMIT, PER, UNTIL],
+        &[WHEN, USED, LIMIT, PER, UNTIL, TARIFF, SUB_INDEX],
     ),
     text(
         "notify.traffic_lifted",
         Notify,
         "Ограничение по трафику снято",
         "Ограничение по трафику снято, VPN снова работает.",
-        &[],
+        &[TARIFF, SUB_INDEX],
     ),
     text(
         "notify.node_quota_early",
         Notify,
         "Квота на серверы: трафик заканчивается",
         "На серверах «{title}» осталось {left}: израсходовано {used} из {limit} {per}. Счётчик обновится {until}.",
-        &[TITLE, USED, LIMIT, LEFT_TRAFFIC, PER, UNTIL],
+        &[
+            TITLE,
+            USED,
+            LIMIT,
+            LEFT_TRAFFIC,
+            PER,
+            UNTIL,
+            TARIFF,
+            SUB_INDEX,
+        ],
     ),
     text(
         "notify.node_quota_warning",
         Notify,
         "Квота на серверы: лимит израсходован",
         "На серверах «{title}» израсходовано {used} из {limit} {per}.",
-        &[TITLE, USED, LIMIT, PER, UNTIL],
+        &[TITLE, USED, LIMIT, PER, UNTIL, TARIFF, SUB_INDEX],
     ),
     text(
         "notify.node_quota_cut",
         Notify,
         "Квота на серверы: серверы отключены",
         "Трафик на серверах «{title}» закончился: {used} из {limit} {per}. Они вернутся {until}, остальные серверы работают как обычно.",
-        &[TITLE, USED, LIMIT, PER, UNTIL],
+        &[TITLE, USED, LIMIT, PER, UNTIL, TARIFF, SUB_INDEX],
     ),
     text(
         "notify.node_quota_back",
         Notify,
         "Квота на серверы: серверы вернулись",
         "Серверы «{title}» снова доступны. Если их нет в списке, обновите подписку в приложении.",
-        &[TITLE],
+        &[TITLE, TARIFF, SUB_INDEX],
     ),
     text(
         "notify.torrent_warning",
         Notify,
         "Торренты через VPN",
         "Похоже, через ваш VPN качают торренты. Пожалуйста, закройте торрент-клиент на всех устройствах или пустите его мимо VPN, иначе доступ могут временно отключить.",
-        &[],
+        &[TARIFF, SUB_INDEX],
     ),
     text(
         "notify.torrent_restricted",
         Notify,
         "Доступ отключён из-за торрентов",
         "Через ваш VPN качали торренты, поэтому доступ отключён до {until}. Потом он включится сам.",
-        &[UNTIL],
+        &[UNTIL, TARIFF, SUB_INDEX],
     ),
     text(
         "notify.torrent_lifted",
         Notify,
         "Доступ после торрентов снова открыт",
         "Доступ снова открыт. Пожалуйста, не качайте торренты через VPN.",
-        &[],
+        &[TARIFF, SUB_INDEX],
     ),
     text(
         "notify.sharing_warning",
@@ -6456,7 +6469,7 @@ mod tests {
         assert!(clean_own(key, "Привет, {user}", 50).is_ok());
         assert_eq!(
             clean_own(key, "Пауза до {until}", 50).unwrap_err().message,
-            "подстановки {until} здесь нет, можно: {when}, {used}, {limit}, {per}, {id}, {user}"
+            "подстановки {until} здесь нет, можно: {when}, {used}, {limit}, {per}, {tariff}, {sub_index}, {id}, {user}"
         );
         assert_eq!(
             clean_own(key, &"я".repeat(51), 50).unwrap_err().message,

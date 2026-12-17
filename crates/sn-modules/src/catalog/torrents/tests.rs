@@ -134,13 +134,19 @@ fn журнал_видит_меры_словами() {
 #[test]
 fn сообщение_клиенту_говорит_срок_по_местному_времени() {
     let offset = offset_of(180);
-    let off = notice(TEMPLATE_RESTRICTED, Some(at(10, 22)), offset);
+    let off = notice(
+        SubscriptionId(3),
+        TEMPLATE_RESTRICTED,
+        Some(at(10, 22)),
+        offset,
+    );
     assert_eq!(off.params["until"], "11.12 в 01:00");
     assert_eq!(off.params["also_mail"], true);
-    let warned = notice(TEMPLATE_WARNING, None, offset);
+    assert_eq!(off.params["subscription_id"], 3);
+    let warned = notice(SubscriptionId(3), TEMPLATE_WARNING, None, offset);
     assert!(warned.params.get("until").is_none());
     assert_eq!(warned.params["also_mail"], true);
-    let back = notice(TEMPLATE_LIFTED, None, offset);
+    let back = notice(SubscriptionId(3), TEMPLATE_LIFTED, None, offset);
     assert_eq!(back.params["also_mail"], false);
 }
 

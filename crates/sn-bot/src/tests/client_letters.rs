@@ -238,7 +238,7 @@ async fn sent_to_telegram(server: &MockServer) -> Vec<serde_json::Value> {
     sent(server).await
 }
 
-fn subject_of(raw: &str) -> String {
+pub(super) fn subject_of(raw: &str) -> String {
     use base64::Engine;
     let mut header = String::new();
     let mut lines = raw.lines();
@@ -280,7 +280,7 @@ fn subject_of(raw: &str) -> String {
     out
 }
 
-async fn site_on(services: &Services) {
+pub(super) async fn site_on(services: &Services) {
     {
         let mut conn = services.store().conn().await.unwrap();
         conn.settings()
@@ -295,7 +295,7 @@ async fn site_on(services: &Services) {
     services.reload().await.unwrap();
 }
 
-async fn email_client(services: &Services, email: &str) -> ClientId {
+pub(super) async fn email_client(services: &Services, email: &str) -> ClientId {
     services
         .auth()
         .email_register(email, "пароль-клиента-1", &RequestMeta::default())
@@ -319,7 +319,7 @@ async fn owner(services: &Services) -> sn_domain::ids::AdminId {
         .0
 }
 
-fn handler_for(server: &MockServer) -> NotifyHandler {
+pub(super) fn handler_for(server: &MockServer) -> NotifyHandler {
     NotifyHandler::new(&BotConfig {
         api_base: server.uri(),
         ..BotConfig::default()

@@ -334,6 +334,17 @@ const SERVERS: Var = var(
     Sample::Text("Игровые серверы", "Gaming servers"),
 );
 
+const SUB_TARIFF: Var = var(
+    "tariff",
+    "название тарифа",
+    Sample::Text("Стандарт", "Standard"),
+);
+const SUB_INDEX: Var = var(
+    "sub_index",
+    "номер подписки, как в меню бота",
+    Sample::Text("1", "1"),
+);
+
 const SUB_URL: Var = var(
     "url",
     "новая ссылка подписки",
@@ -1056,7 +1067,7 @@ pub const CATALOG: [Spec; 45] = [
         group: Group::Service,
         title: "Превышен лимит трафика",
         when: "Трафик выше порога, пока без ограничений",
-        vars: &[WHEN, USED, LIMIT, PER],
+        vars: &[WHEN, USED, LIMIT, PER, SUB_TARIFF, SUB_INDEX],
         required: &[],
         path: &["/cabinet"],
         ru: Texts {
@@ -1079,7 +1090,7 @@ pub const CATALOG: [Spec; 45] = [
         group: Group::Service,
         title: "Доступ временно ограничен",
         when: "Трафик выше лимита, доступ на паузе",
-        vars: &[WHEN, USED, LIMIT, PER, UNTIL],
+        vars: &[WHEN, USED, LIMIT, PER, UNTIL, SUB_TARIFF, SUB_INDEX],
         required: &[],
         path: &["/cabinet"],
         ru: Texts {
@@ -1102,7 +1113,7 @@ pub const CATALOG: [Spec; 45] = [
         group: Group::Service,
         title: "Ограничение по трафику снято",
         when: "Доступ снова открыт",
-        vars: &[],
+        vars: &[SUB_TARIFF, SUB_INDEX],
         required: &[],
         path: &["/cabinet"],
         ru: Texts {
@@ -1121,7 +1132,9 @@ pub const CATALOG: [Spec; 45] = [
         group: Group::Service,
         title: "Квота на серверы: трафик заканчивается",
         when: "Израсходована заданная в правиле доля квоты",
-        vars: &[SERVERS, USED, LIMIT, LEFT, PER, UNTIL],
+        vars: &[
+            SERVERS, USED, LIMIT, LEFT, PER, UNTIL, SUB_TARIFF, SUB_INDEX,
+        ],
         required: &[],
         path: &["/cabinet"],
         ru: Texts {
@@ -1144,7 +1157,7 @@ pub const CATALOG: [Spec; 45] = [
         group: Group::Service,
         title: "Квота на серверы: лимит израсходован",
         when: "Израсходован лимит трафика на выбранные серверы",
-        vars: &[SERVERS, USED, LIMIT, PER, UNTIL],
+        vars: &[SERVERS, USED, LIMIT, PER, UNTIL, SUB_TARIFF, SUB_INDEX],
         required: &[],
         path: &["/cabinet"],
         ru: Texts {
@@ -1163,7 +1176,7 @@ pub const CATALOG: [Spec; 45] = [
         group: Group::Service,
         title: "Квота на серверы: серверы отключены",
         when: "Квота израсходована, выбранные серверы временно сняты",
-        vars: &[SERVERS, USED, LIMIT, PER, UNTIL],
+        vars: &[SERVERS, USED, LIMIT, PER, UNTIL, SUB_TARIFF, SUB_INDEX],
         required: &[],
         path: &["/cabinet"],
         ru: Texts {
@@ -1186,7 +1199,7 @@ pub const CATALOG: [Spec; 45] = [
         group: Group::Service,
         title: "Квота на серверы: серверы вернулись",
         when: "Серверы после квоты снова доступны",
-        vars: &[SERVERS],
+        vars: &[SERVERS, SUB_TARIFF, SUB_INDEX],
         required: &[],
         path: &["/cabinet"],
         ru: Texts {
@@ -1232,7 +1245,7 @@ pub const CATALOG: [Spec; 45] = [
         group: Group::Service,
         title: "Торренты через VPN",
         when: "Ноды заметили торренты, доступ пока открыт",
-        vars: &[],
+        vars: &[SUB_TARIFF, SUB_INDEX],
         required: &[],
         path: &["/cabinet"],
         ru: Texts {
@@ -1255,7 +1268,7 @@ pub const CATALOG: [Spec; 45] = [
         group: Group::Service,
         title: "Доступ отключён из-за торрентов",
         when: "Сработала мера модуля «Торренты»",
-        vars: &[UNTIL],
+        vars: &[UNTIL, SUB_TARIFF, SUB_INDEX],
         required: &[],
         path: &["/cabinet"],
         ru: Texts {
@@ -1278,7 +1291,7 @@ pub const CATALOG: [Spec; 45] = [
         group: Group::Service,
         title: "Доступ после торрентов снова открыт",
         when: "Мера модуля «Торренты» закончилась",
-        vars: &[],
+        vars: &[SUB_TARIFF, SUB_INDEX],
         required: &[],
         path: &["/cabinet"],
         ru: Texts {

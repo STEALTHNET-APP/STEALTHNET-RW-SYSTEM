@@ -1056,6 +1056,7 @@ async fn later(ctx: &ModuleContext, event: &Event, reason: &str) -> Result<bool,
 
 struct Told<'a> {
     template: &'a str,
+    subscription: SubscriptionId,
     period: QuotaPeriod,
     used: u64,
     limit: u64,
@@ -1076,6 +1077,7 @@ fn notice(rule: &QuotaRule, told: &Told<'_>, offset: FixedOffset) -> Notificatio
         "per": told.period.per_ru(),
         "until": until_text(told.until, offset),
         "until_at": told.until,
+        "subscription_id": told.subscription,
         "also_mail": told.template != TEMPLATE_BACK,
     });
     let texts = match told.template {
@@ -1141,6 +1143,7 @@ async fn tell_early(
     } = sub.facts;
     let told = Told {
         template: TEMPLATE_EARLY,
+        subscription: subscription_id,
         period: rule.period,
         used: counter.used(),
         limit: counter.allowance(),
@@ -1171,6 +1174,7 @@ async fn tell(
 ) {
     let told = Told {
         template,
+        subscription: event.subscription_id,
         period: event.period,
         used: event.used_bytes,
         limit: event.limit_bytes,

@@ -1327,9 +1327,17 @@ fn limit_text(raw: &str, block: bool) -> Option<String> {
         .trim()
         .to_string();
     let allowed: &[&str] = if block {
-        &["when", "used", "limit", "per", "until"]
+        &[
+            "when",
+            "used",
+            "limit",
+            "per",
+            "until",
+            "tariff",
+            "sub_index",
+        ]
     } else {
-        &["when", "used", "limit", "per"]
+        &["when", "used", "limit", "per", "tariff", "sub_index"]
     };
     let key = if block {
         "notify.traffic_restricted"
@@ -1709,7 +1717,17 @@ mod tests {
             limit_text("Прошло {used} из {limit} {period}", false).as_deref(),
             Some("Прошло {used} из {limit} {per}")
         );
-        assert_eq!(limit_text("Тариф {tariff}: {used}", false), None);
+        for block in [false, true] {
+            assert_eq!(
+                limit_text(
+                    "<b>{tariff}</b>, подписка №{sub_index}: {used} {period}",
+                    block
+                )
+                .as_deref(),
+                Some("<b>{tariff}</b>, подписка №{sub_index}: {used} {per}")
+            );
+            assert_eq!(limit_text("{tariff} {sub_index}: {balance}", block), None);
+        }
         assert_eq!(limit_text("Пауза до {until}", false), None);
         assert!(limit_text("Пауза до {until}", true).is_some());
         assert_eq!(limit_text("<b>без конца", false), None);

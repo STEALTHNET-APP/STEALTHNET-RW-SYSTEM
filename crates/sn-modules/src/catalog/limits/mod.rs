@@ -924,6 +924,7 @@ pub fn notice(
         "per": exceed.period.per_ru(),
         "until": until_text(exceed.ends_at(), offset),
         "until_at": exceed.ends_at(),
+        "subscription_id": exceed.subscription_id,
         "also_mail": true,
     });
     if template == TEMPLATE_LIFTED {

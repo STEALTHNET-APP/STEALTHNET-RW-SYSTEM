@@ -28,6 +28,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
+mod limited;
+
 pub mod templates {
     pub const TEXT: &str = "text";
     pub const PAYMENT_PAID: &str = "payment_paid";
@@ -432,6 +434,7 @@ pub fn render(
         .get("buy")
         .and_then(serde_json::Value::as_i64)
         .map(|id| format!("opt:{id}:t"));
+    let (plan, index) = limited::words(params);
     let (text, button): (String, Option<(&str, &str)>) = match template {
         templates::PAYMENT_PAID => (
             match &amount {
@@ -768,6 +771,8 @@ pub fn render(
                         ("used", Html(&bytes_param(params, "used_bytes", "used")?)),
                         ("limit", Html(&bytes_param(params, "limit_bytes", "limit")?)),
                         ("per", Text(&per)),
+                        ("tariff", Text(&plan)),
+                        ("sub_index", Text(&index)),
                     ],
                 ),
                 Some(("notify.btn.subscription", "subs")),
@@ -786,13 +791,18 @@ pub fn render(
                         ("limit", Html(&bytes_param(params, "limit_bytes", "limit")?)),
                         ("per", Text(&per)),
                         ("until", Html(&until_param(params, offset)?)),
+                        ("tariff", Text(&plan)),
+                        ("sub_index", Text(&index)),
                     ],
                 ),
                 Some(("notify.btn.subscription", "subs")),
             )
         }
         limits::TEMPLATE_LIFTED => (
-            t("notify.traffic_lifted", &[]),
+            t(
+                "notify.traffic_lifted",
+                &[("tariff", Text(&plan)), ("sub_index", Text(&index))],
+            ),
             Some(("notify.btn.subscription", "subs")),
         ),
         quotas::TEMPLATE_WARNING | quotas::TEMPLATE_CUT | quotas::TEMPLATE_EARLY => (
@@ -814,6 +824,8 @@ pub fn render(
                     ("limit", Html(&bytes_param(params, "limit_bytes", "limit")?)),
                     ("per", Text(&quota_per(params)?)),
                     ("until", Html(&until_param(params, offset)?)),
+                    ("tariff", Text(&plan)),
+                    ("sub_index", Text(&index)),
                 ],
             ),
             Some(match &buy_traffic {
@@ -824,23 +836,37 @@ pub fn render(
         quotas::TEMPLATE_BACK => (
             t(
                 "notify.node_quota_back",
-                &[("title", Text(&quota_title(params)?))],
+                &[
+                    ("title", Text(&quota_title(params)?)),
+                    ("tariff", Text(&plan)),
+                    ("sub_index", Text(&index)),
+                ],
             ),
             Some(("notify.btn.subscription", "subs")),
         ),
         torrents::TEMPLATE_WARNING => (
-            t("notify.torrent_warning", &[]),
+            t(
+                "notify.torrent_warning",
+                &[("tariff", Text(&plan)), ("sub_index", Text(&index))],
+            ),
             Some(("notify.btn.support", "sup")),
         ),
         torrents::TEMPLATE_RESTRICTED => (
             t(
                 "notify.torrent_restricted",
-                &[("until", Html(&until_param(params, offset)?))],
+                &[
+                    ("until", Html(&until_param(params, offset)?)),
+                    ("tariff", Text(&plan)),
+                    ("sub_index", Text(&index)),
+                ],
             ),
             Some(("notify.btn.support", "sup")),
         ),
         torrents::TEMPLATE_LIFTED => (
-            t("notify.torrent_lifted", &[]),
+            t(
+                "notify.torrent_lifted",
+                &[("tariff", Text(&plan)), ("sub_index", Text(&index))],
+            ),
             Some(("notify.btn.subscription", "subs")),
         ),
         sharing::TEMPLATE_WARNING => (
@@ -1088,6 +1114,10 @@ impl NotifyHandler {
         let retry = |error: String| JobResult::Retry {
             after: retry_delay(attempt),
             error,
+        };
+        let params = &match limited::known(services, client_id, template, params).await {
+            Ok(params) => params,
+            Err(err) => return retry(err.to_string()),
         };
         let chat = identities
             .iter()
@@ -1411,7 +1441,7 @@ pub fn letter_of(
         ),
         limits::TEMPLATE_WARNING | limits::TEMPLATE_RESTRICTED => {
             let (when, per) = limits_period(params)?;
-            let values = Values::new()
+            let values = limited::values(params)
                 .with("when", when)
                 .with("per", per)
                 .maybe("used", raw_bytes(params, "used_bytes", "used"))
@@ -1425,14 +1455,14 @@ pub fn letter_of(
                 (LetterId::TrafficWarning, values)
             }
         }
-        limits::TEMPLATE_LIFTED => (LetterId::TrafficLifted, Values::new()),
+        limits::TEMPLATE_LIFTED => (LetterId::TrafficLifted, limited::values(params)),
         quotas::TEMPLATE_WARNING | quotas::TEMPLATE_CUT | quotas::TEMPLATE_EARLY => (
             match template {
                 quotas::TEMPLATE_CUT => LetterId::NodeQuotaCut,
                 quotas::TEMPLATE_EARLY => LetterId::NodeQuotaEarly,
                 _ => LetterId::NodeQuotaWarning,
             },
-            Values::new()
+            limited::values(params)
                 .with("title", quota_title(params)?)
                 .with("per", quota_per(params)?)
                 .maybe("used", raw_bytes(params, "used_bytes", "used"))
@@ -1442,14 +1472,14 @@ pub fn letter_of(
         ),
         quotas::TEMPLATE_BACK => (
             LetterId::NodeQuotaBack,
-            Values::new().with("title", quota_title(params)?),
+            limited::values(params).with("title", quota_title(params)?),
         ),
-        torrents::TEMPLATE_WARNING => (LetterId::TorrentWarning, Values::new()),
+        torrents::TEMPLATE_WARNING => (LetterId::TorrentWarning, limited::values(params)),
         torrents::TEMPLATE_RESTRICTED => (
             LetterId::TorrentRestricted,
-            Values::new().maybe("until", raw_until(params, offset)),
+            limited::values(params).maybe("until", raw_until(params, offset)),
         ),
-        torrents::TEMPLATE_LIFTED => (LetterId::TorrentLifted, Values::new()),
+        torrents::TEMPLATE_LIFTED => (LetterId::TorrentLifted, limited::values(params)),
         sharing::TEMPLATE_WARNING => (LetterId::SharingWarning, Values::new()),
         sharing::TEMPLATE_SUSPENDED => (
             LetterId::SharingSuspended,

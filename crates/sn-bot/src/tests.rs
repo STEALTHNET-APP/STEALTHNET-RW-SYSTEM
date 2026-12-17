@@ -43,6 +43,7 @@ mod hotpay;
 mod languages;
 mod layout;
 mod leaving;
+mod limit_words;
 mod locations;
 mod maintenance;
 mod menu_mode;

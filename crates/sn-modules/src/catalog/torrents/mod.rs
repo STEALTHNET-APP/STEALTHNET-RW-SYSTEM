@@ -439,7 +439,7 @@ pub async fn apply(
                 store::add_measure(&mut conn, WARN, &case, None, now).await?
             };
             if let Some(measure) = added
-                && tell(ctx, measure.client_id, TEMPLATE_WARNING, None, offset).await
+                && tell(ctx, &measure, TEMPLATE_WARNING, None, offset).await
             {
                 let mut conn = ctx.store.conn().await?;
                 store::mark_told(&mut conn, measure.id, now).await?;
@@ -520,23 +520,23 @@ async fn restrict(
         let mut conn = ctx.store.conn().await?;
         store::mark_done(&mut conn, measure.id, now, until).await?;
     }
-    if tell(
-        ctx,
-        measure.client_id,
-        TEMPLATE_RESTRICTED,
-        Some(until),
-        offset,
-    )
-    .await
-    {
+    if tell(ctx, measure, TEMPLATE_RESTRICTED, Some(until), offset).await {
         let mut conn = ctx.store.conn().await?;
         store::mark_told(&mut conn, measure.id, now).await?;
     }
     Ok(true)
 }
 
-pub fn notice(template: &str, until: Option<DateTime<Utc>>, offset: FixedOffset) -> Notification {
-    let mut params = serde_json::json!({ "also_mail": template != TEMPLATE_LIFTED });
+pub fn notice(
+    subscription: SubscriptionId,
+    template: &str,
+    until: Option<DateTime<Utc>>,
+    offset: FixedOffset,
+) -> Notification {
+    let mut params = serde_json::json!({
+        "subscription_id": subscription,
+        "also_mail": template != TEMPLATE_LIFTED,
+    });
     if let Some(until) = until {
         params["until"] = serde_json::json!(until_text(until, offset));
         params["until_at"] = serde_json::json!(until);
@@ -549,19 +549,27 @@ pub fn notice(template: &str, until: Option<DateTime<Utc>>, offset: FixedOffset)
 
 async fn tell(
     ctx: &ModuleContext,
-    client: i64,
+    measure: &Measure,
     template: &str,
     until: Option<DateTime<Utc>>,
     offset: FixedOffset,
 ) -> bool {
     match ctx
         .core
-        .notify(ClientId(client), notice(template, until, offset))
+        .notify(
+            ClientId(measure.client_id),
+            notice(
+                SubscriptionId(measure.subscription_id),
+                template,
+                until,
+                offset,
+            ),
+        )
         .await
     {
         Ok(()) => true,
         Err(err) => {
-            tracing::warn!(client, error = %err, "торренты: сообщение клиенту не поставлено");
+            tracing::warn!(client = measure.client_id, error = %err, "торренты: сообщение клиенту не поставлено");
             false
         }
     }
@@ -628,7 +636,7 @@ async fn lift_one(
         store::close(&mut conn, measure.id, now, reason, None).await?
     };
     if closed && back && measure.told && reason != "off" {
-        tell(ctx, measure.client_id, TEMPLATE_LIFTED, None, offset).await;
+        tell(ctx, measure, TEMPLATE_LIFTED, None, offset).await;
     }
     Ok(closed)
 }

@@ -339,6 +339,7 @@ async fn израсходованная_квота_снимает_только_�
     let told = s.told(client_id).await;
     assert_eq!(told.len(), 2);
     assert_eq!(told[1].0, TEMPLATE_BACK);
+    assert!(told.iter().all(|(_, p)| p["subscription_id"] == sub.id.0));
     let event = &s.events(&sub).await[0];
     assert!(event.lifted_at.is_some());
     assert_eq!(event.lift_reason.as_deref(), Some("window"));

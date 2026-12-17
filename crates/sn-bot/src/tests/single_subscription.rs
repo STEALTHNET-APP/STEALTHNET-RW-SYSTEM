@@ -9,7 +9,7 @@ use sn_domain::tariff::Tariff;
 use sn_domain::traffic::GIB;
 use sn_store::NewSubscription;
 
-async fn tariff_in(db: &TestDb, category: &str, name: &str) -> Tariff {
+pub(super) async fn tariff_in(db: &TestDb, category: &str, name: &str) -> Tariff {
     let mut tx = db.store.begin().await.unwrap();
     let category = tx
         .tariffs()
@@ -53,7 +53,12 @@ async fn tariff_in(db: &TestDb, category: &str, name: &str) -> Tariff {
     tariff
 }
 
-async fn give(db: &TestDb, client_id: ClientId, tariff: &Tariff, user: i64) -> SubscriptionId {
+pub(super) async fn give(
+    db: &TestDb,
+    client_id: ClientId,
+    tariff: &Tariff,
+    user: i64,
+) -> SubscriptionId {
     give_mirror(
         db,
         client_id,
@@ -105,7 +110,7 @@ async fn give_mirror(
     subscription.id
 }
 
-async fn set_multi(services: &Services, enabled: bool) {
+pub(super) async fn set_multi(services: &Services, enabled: bool) {
     {
         let mut conn = services.store().conn().await.unwrap();
         conn.settings()

@@ -223,10 +223,14 @@ fn свой_текст_правила_проверяется_как_тексты
     };
     assert_eq!(
         reason(Restriction::None, Some("Ограничили до {until}"), None),
-        "Сообщение клиенту: подстановки {until} здесь нет, можно: {when}, {used}, {limit}, {per}, {id}, {user}"
+        "Сообщение клиенту: подстановки {until} здесь нет, можно: {when}, {used}, {limit}, {per}, {tariff}, {sub_index}, {id}, {user}"
     );
     assert!(with(Restriction::Disable, Some("Ограничили до {until}"), None).is_ok());
     assert!(with(Restriction::None, Some("Здравствуйте, {user}"), None).is_ok());
+    for restriction in [Restriction::None, Restriction::Disable] {
+        let named = with(restriction, Some("{tariff} №{sub_index}"), None).unwrap();
+        assert_eq!(named.message.as_deref(), Some("{tariff} №{sub_index}"));
+    }
     assert_eq!(
         reason(Restriction::None, Some("<b>жирный"), None),
         "Сообщение клиенту: тег <b> не закрыт"
@@ -343,9 +347,11 @@ fn уведомление_клиенту_несёт_готовые_значен�
     assert_eq!(warning.params["per"], "в сутки");
     assert_eq!(warning.params["until"], "19.11 в 00:00");
     assert_eq!(warning.params["also_mail"], true);
+    assert_eq!(warning.params["subscription_id"], 3);
     assert!(warning.params.get("text").is_none());
     let lifted = notice(&exceed, TEMPLATE_LIFTED, None, moscow());
     assert_eq!(lifted.params["also_mail"], false);
+    assert_eq!(lifted.params["subscription_id"], 3);
     let own = |restriction, text_en: Option<&str>| RuleMessage {
         restriction,
         text: "Свой текст".into(),

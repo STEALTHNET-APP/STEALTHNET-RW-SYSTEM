@@ -1077,12 +1077,12 @@ pub fn numbered_names(
     subs: &[Subscription],
     held: &[SubscriptionId],
 ) -> Vec<String> {
-    let mut ids: Vec<i64> = held
+    let mut ids: Vec<SubscriptionId> = held
         .iter()
-        .chain(subs.iter().map(|s| &s.id))
-        .map(|id| id.0)
+        .copied()
+        .chain(subs.iter().map(|s| s.id))
         .collect();
-    ids.sort_unstable();
+    ids.sort_unstable_by_key(|id| id.0);
     ids.dedup();
     bases
         .iter()
@@ -1091,10 +1091,13 @@ pub fn numbered_names(
             if ids.len() < 2 {
                 return base.clone();
             }
-            let number = ids.iter().filter(|id| **id <= sub.id.0).count();
-            format!("{base} · {number}")
+            format!("{base} · {}", subscription_number(&ids, sub.id))
         })
         .collect()
+}
+
+pub fn subscription_number(held: &[SubscriptionId], id: SubscriptionId) -> usize {
+    1 + held.iter().filter(|other| other.0 < id.0).count()
 }
 
 pub fn live(views: Vec<SubscriptionView>) -> Vec<Subscription> {
@@ -1510,10 +1513,11 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
         }
         many => {
             let names = base_names(services, many).await;
-            for (index, (subscription, tariff)) in many.iter().zip(names).enumerate() {
+            let held: Vec<SubscriptionId> = many.iter().map(|s| s.id).collect();
+            for (subscription, tariff) in many.iter().zip(names) {
                 let status = status_text(c, subscription, now);
                 let mark = text::status_mark(subscription, now);
-                let number = (index + 1).to_string();
+                let number = subscription_number(&held, subscription.id).to_string();
                 lines.add(match subscription.mirror.expire_at {
                     Some(at) => menu_text(
                         c,
