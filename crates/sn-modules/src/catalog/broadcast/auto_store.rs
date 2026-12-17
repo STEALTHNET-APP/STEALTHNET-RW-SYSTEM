@@ -640,7 +640,15 @@ fn audience_tail(
     let tariffs = std::mem::take(&mut rest.tariff);
     let categories = std::mem::take(&mut rest.category);
     let autorenew = rest.autorenew.take();
+    rest.extra_from = None;
+    rest.extra_to = None;
     let mut parts = rest.conditions(args, now, currency)?;
+    if audience.has_extra() {
+        parts.push(format!(
+            "EXISTS (SELECT 1 FROM subscriptions fd WHERE fd.id = f.subscription_id AND {})",
+            audience.extra_condition("fd", args).join(" AND ")
+        ));
+    }
     if !tariffs.is_empty() {
         let list = args.push(SqlArg::Ints(tariffs.iter().map(|t| t.0).collect()));
         parts.push(format!("f.tariff_id = ANY({list})"));

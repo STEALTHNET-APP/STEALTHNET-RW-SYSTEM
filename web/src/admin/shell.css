@@ -1773,7 +1773,7 @@ a.psheet-row {
 }
 
 @media (max-width: 600px) {
-  .adm[data-layout='phone'] :is(.b34, .b36, .b38, .b40, .btn-line, .flt-add, .flt-reset),
+  .adm[data-layout='phone'] :is(.b34, .b36, .b38, .b40, .btn-line, .flt-add, .flt-done, .flt-reset),
   .adm[data-layout='phone'] .segs button,
   .adm[data-layout='phone'] .bt-tabs a,
   .adm[data-layout='phone'] .flt-scroll .chip,

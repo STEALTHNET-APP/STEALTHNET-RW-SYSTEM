@@ -372,7 +372,7 @@ function ruleExclude(option: { tariff: boolean; autorenew: boolean; connections:
     out.push('tariff', 'category');
   }
   if (option && !option.autorenew) {
-    out.push('autorenew');
+    out.push('autorenew', 'extra');
   }
   if (option && !option.connections) {
     out.push('connections');
@@ -637,6 +637,8 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
       tariff: nextOption?.tariff === false ? [] : current.tariff,
       category: nextOption?.tariff === false ? [] : current.category,
       autorenew: nextOption?.autorenew === false ? null : current.autorenew,
+      extra_from: nextOption?.autorenew === false ? null : current.extra_from,
+      extra_to: nextOption?.autorenew === false ? null : current.extra_to,
       connected: nextOption?.connections === false ? null : current.connected,
       connected_days: nextOption?.connections === false ? null : current.connected_days,
       idle_days: nextOption?.connections === false ? null : current.idle_days,
@@ -1071,7 +1073,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
           <div className="row">
             <div className="rc">
               <FilterBar value={who} onChange={setWho} options={options.filter} currency={me.currency} money={can('money')} mode="rule" phone={phone} exclude={exclude} />
-              {option && !option.tariff ? <span className="cap">У этого события ещё нет подписки, поэтому тариф и автопродление здесь не выбираются</span> : null}
+              {option && !option.tariff ? <span className="cap">У этого события ещё нет подписки, поэтому тариф, автопродление и доп. устройства здесь не выбираются</span> : null}
               {trigger === 'unpaid_order' ? <span className="cap">Тариф — тот, который клиент выбрал в неоплаченном счёте</span> : null}
               {trigger === 'lapsed' ? <span className="cap">Тариф — тот, который был в последней подписке</span> : null}
             </div>

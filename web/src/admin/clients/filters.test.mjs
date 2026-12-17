@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { EMPTY, activeKinds, apiPairs, clearKind, conditionsJson, fromAudience, label, pathDetails, readParams, toAudience, writeParams } from './filters.ts';
+import { EMPTY, activeKinds, apiPairs, clearKind, conditionsJson, extraProblem, fromAudience, label, pathDetails, readParams, toAudience, writeParams } from './filters.ts';
 
 const options = {
   tariffs: [
@@ -133,4 +133,46 @@ test('запрет тарифов: адрес, аудитория и подпи�
   assert.deepEqual(activeKinds(blocked, false), ['blocks']);
   assert.deepEqual(clearKind(blocked, 'blocks'), EMPTY);
   assert.deepEqual(apiPairs(blocked), [['tariff_blocked', 'yes']]);
+});
+
+test('доп. устройства: адрес, аудитория и подписи', () => {
+  const cond = readParams(new URLSearchParams('tariff=1,3&extra_from=3'));
+  assert.equal(cond.extra_from, 3);
+  assert.equal(cond.extra_to, null);
+  assert.deepEqual(toAudience(cond), { kind: 'filter', tariff: [1, 3], extra_from: 3 });
+  assert.deepEqual(fromAudience(toAudience(cond)), cond);
+  assert.deepEqual(readParams(writeParams(cond, new URLSearchParams('q=иван'))), cond);
+  assert.deepEqual(apiPairs(cond), [['tariff', '1,3'], ['extra_from', '3']]);
+  assert.deepEqual(activeKinds(cond, true), ['tariff', 'extra']);
+  assert.deepEqual(clearKind(cond, 'extra'), { ...EMPTY, tariff: [1, 3] });
+  const text = (from, to) => label('extra', { ...EMPTY, extra_from: from, extra_to: to }, options, 'RUB');
+  assert.equal(text(3, null), 'Доп. устройств от 3');
+  assert.equal(text(3, 5), 'Доп. устройств от 3 до 5');
+  assert.equal(text(3, 3), 'Доп. устройств: 3');
+  assert.equal(text(null, 2), 'Доп. устройств до 2');
+  assert.equal(text(0, 2), 'Доп. устройств до 2');
+  assert.equal(text(null, 0), 'Без доп. устройств');
+  assert.equal(text(0, 0), 'Без доп. устройств');
+  assert.equal(text(0, null), 'Доп. устройств от 0');
+});
+
+test('доп. устройства: ноль сохраняется, пустое условие не уходит', () => {
+  const none = { ...EMPTY, extra_to: 0 };
+  assert.deepEqual(conditionsJson(none), { extra_to: 0 });
+  assert.deepEqual(activeKinds(none, false), ['extra']);
+  assert.equal(conditionsJson(readParams(new URLSearchParams('extra_from=&extra_to='))), null);
+  const old = fromAudience({ kind: 'filter', tariff: [1] });
+  assert.equal(old.extra_from, null);
+  assert.deepEqual(toAudience(old), { kind: 'filter', tariff: [1] });
+});
+
+test('доп. устройства: неверное число из ссылки не теряется и даёт ошибку', () => {
+  for (const query of ['extra_from=5&extra_to=3', 'extra_from=-1', 'extra_to=1001', 'extra_from=много', 'extra_to=2.5']) {
+    const cond = readParams(new URLSearchParams(query));
+    assert.notEqual(extraProblem(cond), null, query);
+    assert.notEqual(conditionsJson(cond), null, query);
+    assert.equal(label('extra', cond, options, 'RUB'), 'Доп. устройства: неверный диапазон', query);
+  }
+  assert.equal(extraProblem(EMPTY), null);
+  assert.equal(extraProblem({ ...EMPTY, extra_from: 3, extra_to: 3 }), null);
 });

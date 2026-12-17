@@ -1142,3 +1142,247 @@ async fn подключения_отбирают_тех_же_что_строка
         set([fresh])
     );
 }
+
+async fn holding(
+    db: &mut impl Db,
+    telegram: i64,
+    plans: &[(Option<TariffId>, i32, i64, bool)],
+) -> ClientId {
+    let client = person(
+        db,
+        RegistrationSource::Bot,
+        Locale::Ru,
+        Some(telegram),
+        None,
+    )
+    .await;
+    for (tariff, extra, days, ended) in plans {
+        let status = if *days > 0 {
+            SubscriptionStatus::Active
+        } else {
+            SubscriptionStatus::Expired
+        };
+        let id = plan(
+            db,
+            client,
+            *tariff,
+            SubscriptionKind::Paid,
+            status,
+            Utc::now() + Duration::days(*days),
+            false,
+        )
+        .await;
+        sqlx::query(
+            "UPDATE subscriptions SET extra_devices = $2, ended_at = CASE WHEN $3 THEN now() END WHERE id = $1",
+        )
+        .bind(id.0)
+        .bind(extra)
+        .bind(ended)
+        .execute(db.conn())
+        .await
+        .unwrap();
+    }
+    client
+}
+
+#[tokio::test]
+async fn доп_устройства_считаются_у_той_же_подписки() {
+    let Some(db) = test_store().await else { return };
+    let mut conn = db.store.conn().await.unwrap();
+    let c = &mut conn;
+    let now = Utc::now();
+    let main = category(c, "Основные").await;
+    let other = category(c, "Особые").await;
+    let mut new = tariff(main, vec![period(30, 299, 19_900, 150)], &[1]);
+    new.name = "Базовый".into();
+    let base = c.tariffs().create(&new).await.unwrap().id;
+    let mut new = tariff(other, vec![period(30, 349, 24_900, 175)], &[2]);
+    new.name = "Особый".into();
+    let special = c.tariffs().create(&new).await.unwrap().id;
+
+    let zero = holding(c, 7_300_000, &[(Some(base), 0, 30, false)]).await;
+    let two = holding(c, 7_300_002, &[(Some(base), 2, 30, false)]).await;
+    let three = holding(c, 7_300_003, &[(Some(base), 3, 30, false)]).await;
+    let five = holding(c, 7_300_005, &[(Some(special), 5, 30, false)]).await;
+    let untied = holding(c, 7_300_006, &[(None, 4, 30, false)]).await;
+    let split = holding(
+        c,
+        7_300_007,
+        &[(Some(base), 0, 30, false), (Some(special), 4, 30, false)],
+    )
+    .await;
+    let finished = holding(
+        c,
+        7_300_008,
+        &[(Some(base), 4, -90, true), (Some(base), 0, 30, false)],
+    )
+    .await;
+    let lapsed = holding(
+        c,
+        7_300_009,
+        &[(Some(base), 4, -5, false), (Some(special), 0, 30, false)],
+    )
+    .await;
+    let nobody = person(
+        c,
+        RegistrationSource::Bot,
+        Locale::Ru,
+        Some(7_300_010),
+        None,
+    )
+    .await;
+    let own_limit = holding(c, 7_300_011, &[(Some(base), 1, 30, false)]).await;
+    exec(
+        c,
+        "UPDATE subscriptions SET device_limit = 20, hwid_limit = 20 WHERE client_id = $1",
+        own_limit.0,
+    )
+    .await;
+
+    let none = ClientConditions::default();
+    let range = |from: Option<i64>, to: Option<i64>| ClientConditions {
+        extra_from: from,
+        extra_to: to,
+        ..none.clone()
+    };
+    let cases: Vec<(&str, ClientConditions, BTreeSet<ClientId>)> = vec![
+        (
+            "от 3",
+            range(Some(3), None),
+            set([three, five, untied, split, lapsed]),
+        ),
+        (
+            "от 3 до 4",
+            range(Some(3), Some(4)),
+            set([three, untied, split, lapsed]),
+        ),
+        ("ровно 2", range(Some(2), Some(2)), set([two])),
+        (
+            "до 2",
+            range(None, Some(2)),
+            set([zero, two, split, finished, lapsed, own_limit]),
+        ),
+        (
+            "без доп. устройств",
+            range(None, Some(0)),
+            set([zero, split, finished, lapsed]),
+        ),
+        (
+            "от 0 — есть подписка",
+            range(Some(0), None),
+            set([
+                zero, two, three, five, untied, split, finished, lapsed, own_limit,
+            ]),
+        ),
+        ("от 6", range(Some(6), None), set([])),
+        (
+            "тариф и от 3",
+            ClientConditions {
+                tariff: vec![base],
+                ..range(Some(3), None)
+            },
+            set([three, lapsed]),
+        ),
+        (
+            "два тарифа и от 3",
+            ClientConditions {
+                tariff: vec![base, special],
+                ..range(Some(3), None)
+            },
+            set([three, five, split, lapsed]),
+        ),
+        (
+            "категория и от 3",
+            ClientConditions {
+                category: vec![other],
+                ..range(Some(3), None)
+            },
+            set([five, split]),
+        ),
+        (
+            "тариф, категория и от 3",
+            ClientConditions {
+                tariff: vec![base],
+                category: vec![main],
+                ..range(Some(3), None)
+            },
+            set([three, lapsed]),
+        ),
+        (
+            "тариф из другой категории",
+            ClientConditions {
+                tariff: vec![base],
+                category: vec![other],
+                ..range(Some(0), None)
+            },
+            set([]),
+        ),
+        (
+            "действует, тариф и от 3",
+            ClientConditions {
+                tariff: vec![base],
+                status: Some(ClientSegment::Active),
+                ..range(Some(3), None)
+            },
+            set([three, lapsed]),
+        ),
+        (
+            "закончится за 40 дней, особый и от 3",
+            ClientConditions {
+                tariff: vec![special],
+                ends: Some(40),
+                ..range(Some(3), None)
+            },
+            set([five, split]),
+        ),
+        (
+            "закончилась за 7 дней и от 3",
+            ClientConditions {
+                ended: Some(7),
+                ..range(Some(3), None)
+            },
+            set([]),
+        ),
+        (
+            "только тариф — как раньше",
+            ClientConditions {
+                tariff: vec![base],
+                ..none.clone()
+            },
+            set([zero, two, three, split, finished, lapsed, own_limit]),
+        ),
+        (
+            "тариф и категория порознь — как раньше",
+            ClientConditions {
+                tariff: vec![base],
+                category: vec![other],
+                ..none.clone()
+            },
+            set([split, lapsed]),
+        ),
+    ];
+    for (name, conditions, expected) in cases {
+        let filter = ClientFilter {
+            conditions,
+            query: None,
+        };
+        assert_eq!(ids(c, now, &filter).await, expected, "{name}");
+        if filter.conditions.status.is_none() {
+            let counts = c
+                .clients()
+                .segment_counts_where(&filter, now, Currency::Usd)
+                .await
+                .unwrap();
+            assert_eq!(
+                counts.total,
+                i64::try_from(expected.len()).unwrap(),
+                "счётчик: {name}"
+            );
+        }
+    }
+    assert!(
+        !matched(c, now, range(None, Some(0)))
+            .await
+            .contains(&nobody)
+    );
+}

@@ -16,6 +16,8 @@ mod auto_tariff_tests;
 #[cfg(test)]
 mod auto_tests;
 mod engine;
+#[cfg(test)]
+mod extra_devices_tests;
 mod kept;
 #[cfg(test)]
 mod leaving_tests;

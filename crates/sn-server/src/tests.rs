@@ -1996,6 +1996,9 @@ async fn клиенты_отбираются_по_условиям_через_ht
         "from=2026-11-01",
         "utm=a%20b",
         "paid_from=10&paid_to=5",
+        "extra_from=5&extra_to=3",
+        "extra_from=-1",
+        "extra_to=1001",
         "connected=maybe",
         "connected_days=0",
         "idle_days=366",
@@ -2010,6 +2013,8 @@ async fn клиенты_отбираются_по_условиям_через_ht
         "connected=online",
         "connected_days=7",
         "idle_days=30",
+        "extra_from=3",
+        "tariff=1&extra_from=0&extra_to=0",
     ] {
         let (status, body) = h
             .get(&format!("/api/admin/clients?{allowed}"), &support)

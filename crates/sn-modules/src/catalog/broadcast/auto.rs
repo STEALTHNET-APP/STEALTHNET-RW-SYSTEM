@@ -664,6 +664,11 @@ pub fn check_audience(
             "Кому: у этого события нет подписки с автопродлением, это условие не подходит",
         ));
     }
+    if !trigger.has_autorenew() && audience.has_extra() {
+        return Err(invalid(
+            "Кому: у этого события нет действующей подписки, условие о доп. устройствах не подходит",
+        ));
+    }
     if !trigger.has_connections()
         && (audience.connected.is_some()
             || audience.connected_days.is_some()

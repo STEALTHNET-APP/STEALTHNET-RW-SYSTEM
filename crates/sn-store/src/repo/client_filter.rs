@@ -19,6 +19,7 @@ pub const FILTER_DAYS_MAX: u16 = 365;
 pub const FILTER_IDS_MAX: usize = 50;
 pub const FILTER_UTM_MAX: usize = 256;
 pub const FILTER_AMOUNT_MAX: i64 = 1_000_000_000;
+pub const FILTER_EXTRA_MAX: i64 = 1000;
 
 #[derive(Debug, Clone)]
 pub enum SqlArg {
@@ -194,6 +195,10 @@ pub struct ClientConditions {
     pub tariff: Vec<TariffId>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub category: Vec<CategoryId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extra_from: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extra_to: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none", alias = "segment")]
     pub status: Option<ClientSegment>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -277,6 +282,13 @@ fn amount(key: &str, value: &str) -> Result<i64, String> {
         .map_err(|_| format!("{key}: ожидается сумма целым числом"))
 }
 
+fn extra(value: &str) -> Result<i64, String> {
+    value
+        .trim()
+        .parse()
+        .map_err(|_| "Доп. устройства: ожидается целое число".to_string())
+}
+
 fn instant(key: &str, value: &str) -> Result<DateTime<Utc>, String> {
     DateTime::parse_from_rfc3339(value.trim())
         .map(|at| at.with_timezone(&Utc))
@@ -308,6 +320,8 @@ impl ClientConditions {
                 "category" => {
                     out.category = ids(key, value)?.into_iter().map(CategoryId).collect();
                 }
+                "extra_from" => out.extra_from = Some(extra(value)?),
+                "extra_to" => out.extra_to = Some(extra(value)?),
                 "status" | "segment" => {
                     if value != "all" {
                         out.status = Some(
@@ -378,6 +392,16 @@ impl ClientConditions {
         }
         if self.tariff.iter().any(|t| t.0 <= 0) || self.category.iter().any(|c| c.0 <= 0) {
             return Err("Тариф или категория указаны неверно".into());
+        }
+        for value in [self.extra_from, self.extra_to].into_iter().flatten() {
+            if !(0..=FILTER_EXTRA_MAX).contains(&value) {
+                return Err(format!("Доп. устройства: число от 0 до {FILTER_EXTRA_MAX}"));
+            }
+        }
+        if let (Some(low), Some(high)) = (self.extra_from, self.extra_to)
+            && low > high
+        {
+            return Err("Доп. устройства: «от» больше, чем «до»".into());
         }
         for value in [self.ends, self.ended, self.connected_days, self.idle_days]
             .into_iter()
@@ -450,6 +474,12 @@ impl ClientConditions {
                 "category",
                 join(self.category.iter().map(|c| c.0.to_string()).collect()),
             ));
+        }
+        if let Some(value) = self.extra_from {
+            out.push(("extra_from", value.to_string()));
+        }
+        if let Some(value) = self.extra_to {
+            out.push(("extra_to", value.to_string()));
         }
         if let Some(status) = self.status {
             out.push(("status", status.as_str().to_string()));
@@ -535,18 +565,31 @@ impl ClientConditions {
         };
         let est = effective_status("s", "$1");
         let mut out = Vec::new();
+        let mut same = Vec::new();
         if !self.tariff.is_empty() {
             let list = args.push(SqlArg::Ints(self.tariff.iter().map(|t| t.0).collect()));
             out.push(format!(
                 "c.id IN (SELECT ft.client_id FROM subscriptions ft WHERE ft.ended_at IS NULL \
                  AND ft.tariff_id = ANY({list}))"
             ));
+            same.push(format!("fd.tariff_id = ANY({list})"));
         }
         if !self.category.is_empty() {
             let list = args.push(SqlArg::Ints(self.category.iter().map(|c| c.0).collect()));
             out.push(format!(
                 "c.id IN (SELECT fc.client_id FROM subscriptions fc JOIN tariffs fct ON fct.id = fc.tariff_id \
                  WHERE fc.ended_at IS NULL AND fct.category_id = ANY({list}))"
+            ));
+            same.push(format!(
+                "fd.tariff_id IN (SELECT fdt.id FROM tariffs fdt WHERE fdt.category_id = ANY({list}))"
+            ));
+        }
+        let extra = self.extra_condition("fd", args);
+        if !extra.is_empty() {
+            same.extend(extra);
+            out.push(format!(
+                "c.id IN (SELECT fd.client_id FROM subscriptions fd WHERE fd.ended_at IS NULL AND {})",
+                same.join(" AND ")
             ));
         }
         if let Some(segment) = self.status {
@@ -796,6 +839,17 @@ impl ClientConditions {
                 names(list)
             ));
         }
+        match (self.extra_from.filter(|n| *n > 0), self.extra_to) {
+            (_, Some(0)) => out.push("без доп. устройств".into()),
+            (Some(low), Some(high)) if low == high => {
+                out.push(format!("доп. устройств: {low}"));
+            }
+            (Some(low), Some(high)) => out.push(format!("доп. устройств от {low} до {high}")),
+            (Some(low), None) => out.push(format!("доп. устройств от {low}")),
+            (None, Some(high)) => out.push(format!("доп. устройств до {high}")),
+            (None, None) if self.extra_from.is_some() => out.push("доп. устройств от 0".into()),
+            (None, None) => {}
+        }
         if let Some(status) = self.status {
             out.push(status.title().to_string());
         }
@@ -975,6 +1029,22 @@ impl ClientConditions {
 }
 
 impl ClientConditions {
+    pub const fn has_extra(&self) -> bool {
+        self.extra_from.is_some() || self.extra_to.is_some()
+    }
+
+    pub fn extra_condition(&self, alias: &str, args: &mut SqlArgs) -> Vec<String> {
+        [(">=", self.extra_from), ("<=", self.extra_to)]
+            .into_iter()
+            .filter_map(|(sign, value)| {
+                value.map(|value| {
+                    let value = args.push(SqlArg::Int(value));
+                    format!("{alias}.extra_devices {sign} {value}")
+                })
+            })
+            .collect()
+    }
+
     pub fn needs_primary(&self) -> bool {
         self.status.is_some()
             || self.ends.is_some()
@@ -1129,6 +1199,13 @@ mod tests {
             "tariff=0",
             "category=-2",
             "segment=lost",
+            "extra_from=-1",
+            "extra_to=-1",
+            "extra_from=1001",
+            "extra_to=99999999999999999999",
+            "extra_from=x",
+            "extra_from=2.5",
+            "extra_from=5&extra_to=3",
             "ends=0",
             "ends=366",
             "ended=abc",
@@ -1210,6 +1287,78 @@ mod tests {
         let json = serde_json::to_value(parse("idle_days=30").unwrap()).unwrap();
         assert_eq!(json, serde_json::json!({"idle_days": 30}));
         assert!(!parse("connected=never").unwrap().uses_money());
+    }
+
+    #[test]
+    fn доп_устройства_разбираются_и_сохраняются() {
+        for query in [
+            "extra_from=3",
+            "extra_to=0",
+            "extra_from=3&extra_to=5&tariff=2",
+            "extra_from=0&extra_to=0&lang=en",
+            "extra_to=1000",
+        ] {
+            let c = parse(query).unwrap();
+            assert!(c.has_extra() && !c.is_empty(), "{query}");
+            assert!(!c.needs_primary() && !c.uses_money(), "{query}");
+            assert_eq!(ClientConditions::from_query(c.query_pairs()).unwrap(), c);
+            let json = serde_json::to_value(&c).unwrap();
+            assert_eq!(serde_json::from_value::<ClientConditions>(json).unwrap(), c);
+        }
+        assert_eq!(
+            serde_json::to_value(parse("extra_from=3").unwrap()).unwrap(),
+            serde_json::json!({"extra_from": 3})
+        );
+        assert!(parse("extra_from=&extra_to=").unwrap().is_empty());
+        let old: ClientConditions =
+            serde_json::from_value(serde_json::json!({"tariff": [2], "status": "active"})).unwrap();
+        assert!(!old.has_extra());
+        assert_eq!(
+            serde_json::to_value(&old).unwrap(),
+            serde_json::json!({"tariff": [2], "status": "active"})
+        );
+        for (query, message) in [
+            (
+                "extra_from=5&extra_to=3",
+                "Доп. устройства: «от» больше, чем «до»",
+            ),
+            ("extra_from=-1", "Доп. устройства: число от 0 до 1000"),
+            ("extra_to=1001", "Доп. устройства: число от 0 до 1000"),
+            ("extra_to=много", "Доп. устройства: ожидается целое число"),
+        ] {
+            assert_eq!(parse(query).unwrap_err(), message);
+        }
+    }
+
+    #[test]
+    fn доп_устройства_описываются_словами() {
+        for (query, words) in [
+            ("extra_from=3", "доп. устройств от 3"),
+            ("extra_from=3&extra_to=5", "доп. устройств от 3 до 5"),
+            ("extra_from=3&extra_to=3", "доп. устройств: 3"),
+            ("extra_to=2", "доп. устройств до 2"),
+            ("extra_from=0&extra_to=2", "доп. устройств до 2"),
+            ("extra_to=0", "без доп. устройств"),
+            ("extra_from=0&extra_to=0", "без доп. устройств"),
+            ("extra_from=0", "доп. устройств от 0"),
+        ] {
+            assert_eq!(
+                parse(query)
+                    .unwrap()
+                    .describe(&HashMap::new(), &HashMap::new(), Currency::Rub),
+                vec![words],
+                "{query}"
+            );
+        }
+        let tariffs = HashMap::from([(TariffId(1), "Стандарт".to_string())]);
+        assert_eq!(
+            parse("tariff=1&extra_from=3&lang=ru").unwrap().describe(
+                &tariffs,
+                &HashMap::new(),
+                Currency::Rub
+            ),
+            vec!["тариф «Стандарт»", "доп. устройств от 3", "язык русский"]
+        );
     }
 
     #[test]

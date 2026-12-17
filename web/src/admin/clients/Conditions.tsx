@@ -3,11 +3,13 @@ import { Icon } from '../../lib/icons';
 import type { Currency } from '../../lib/types';
 import {
   DAYS_MAX,
+  EXTRA_MAX,
   KINDS,
   ORIGINS,
   STATUSES,
   activeKinds,
   clearKind,
+  extraProblem,
   isSet,
   kindDef,
   label,
@@ -220,6 +222,35 @@ export function ConditionFields({ kind, value, onChange, options, currency, mode
           ))}
         </div>
       );
+    case 'extra': {
+      const problem = extraProblem(value);
+      const field = (key: 'extra_from' | 'extra_to', name: string) => (
+        <input
+          className="fld"
+          inputMode="numeric"
+          aria-label={name}
+          aria-invalid={problem !== null}
+          value={value[key] !== null && value[key] >= 0 ? value[key] : ''}
+          onChange={(e) => set({ [key]: digits(e.target.value, EXTRA_MAX) })}
+        />
+      );
+      return (
+        <div className="flt-rows">
+          <div className="flt-line">
+            <span>От</span>
+            {field('extra_from', 'Доп. устройств от')}
+            <span>до</span>
+            {field('extra_to', 'Доп. устройств до')}
+          </div>
+          {problem ? (
+            <span className="err" role="alert">
+              {problem}
+            </span>
+          ) : null}
+          <span className="cap">Сверх тех, что входят в тариф. Личный лимит устройств не считается.</span>
+        </div>
+      );
+    }
     case 'term': {
       const past = value.ended !== null;
       const n = past ? value.ended : value.ends;
