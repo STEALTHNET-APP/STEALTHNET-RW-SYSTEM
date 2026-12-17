@@ -472,8 +472,16 @@ pub fn device_ladder(
     (ladder, dropped)
 }
 
+fn renewed_tariff(row: &Row<'_>, column: &str, tariffs: &HashSet<String>) -> Option<String> {
+    row.string(column).or_else(|| {
+        row.string("auto_renew_tariff_id")
+            .filter(|t| row.flag("auto_renew_enabled") && tariffs.contains(t))
+    })
+}
+
 fn subscriptions(dump: &Dump, legacy: &mut Legacy) {
     let coded = parked_by_code(dump);
+    let tariffs: HashSet<String> = legacy.tariffs.iter().map(|t| t.old_id.clone()).collect();
     let mut gifts = 0u64;
     let mut hidden = 0u64;
     let now = legacy.dumped_at.unwrap_or_else(chrono::Utc::now);
@@ -500,20 +508,21 @@ fn subscriptions(dump: &Dump, legacy: &mut Legacy) {
         }
         let raw_remna = row.string("remnawave_uuid");
         let remna_id = raw_remna.as_deref().and_then(|v| v.parse::<i64>().ok());
+        let tariff = renewed_tariff(&row, "tariff_id", &tariffs);
         let kind = if row.text("trial_id").is_some() {
             SubscriptionKind::Trial
         } else if row.flag("promo_granted") {
             SubscriptionKind::Promo
         } else if row.flag("purchased_as_gift") {
             SubscriptionKind::Gift
-        } else if row.text("tariff_id").is_none() && row.text("custom_price").is_some() {
+        } else if tariff.is_none() && row.text("custom_price").is_some() {
             SubscriptionKind::Custom
         } else {
             SubscriptionKind::Paid
         };
         legacy.subscriptions.push(LSubscription {
             client_old_id: owner,
-            tariff_old_id: row.string("tariff_id"),
+            tariff_old_id: tariff,
             kind,
             remna_id,
             remna_uuid: raw_remna.filter(|_| remna_id.is_none()),
@@ -549,7 +558,7 @@ fn subscriptions(dump: &Dump, legacy: &mut Legacy) {
         legacy.subscriptions.push(LSubscription {
             old_id: format!("client:{id}"),
             client_old_id: id,
-            tariff_old_id: row.string("current_tariff_id"),
+            tariff_old_id: renewed_tariff(&row, "current_tariff_id", &tariffs),
             kind: SubscriptionKind::Paid,
             remna_id,
             remna_uuid: (remna_id.is_none()).then_some(raw),
@@ -1308,6 +1317,6 @@ pub fn map(dump: &Dump) -> Legacy {
     admins(dump, &mut legacy);
     auto_rules(dump, &mut legacy);
     legacy.settings = settings.into_iter().collect();
-    super::stealthnet_carry::rest(dump, &mut legacy, &option_days);
+    super::stealthnet_carry::rest(dump, &mut legacy);
     legacy
 }

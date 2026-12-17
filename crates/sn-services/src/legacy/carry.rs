@@ -1,4 +1,5 @@
 use super::check::legacy_map;
+use super::matcher::{Matched, RemnaIndex};
 use super::model::*;
 use super::runs::IssueRow;
 use crate::Services;
@@ -7,12 +8,14 @@ use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
 use sn_domain::bot_content::sanitize_markup;
 use sn_domain::client_discount::ClientDiscountDraft;
+use sn_domain::format;
 use sn_domain::ids::{AdminId, ClientId, SquadId, SubscriptionId, TariffId};
 use sn_domain::money::Money;
 use sn_domain::settings::{TrialSettings, TrialVariant, keys};
 use sn_domain::tariff_texts::{TariffText, TariffTexts};
 use sn_domain::traffic::TrafficPolicy;
 use sn_modules::catalog::limits::{Audience, Period, Restriction, RuleInput, TrafficScope};
+use sn_remnawave::RemnaUser;
 use sn_store::{Db, DiscountSource, NewClientDiscount, Tx};
 use std::collections::{HashMap, HashSet};
 
@@ -115,6 +118,154 @@ pub async fn tariff(
     Ok(issues)
 }
 
+pub struct Known {
+    pub id: i64,
+    pub data: Value,
+    pub deleted: bool,
+    pub moved: bool,
+    pub unsure: bool,
+}
+
+#[derive(sqlx::FromRow)]
+struct Carrier {
+    old_id: String,
+    new_id: i64,
+    data: Value,
+    deleted: bool,
+    name: String,
+    limit_bytes: Option<i64>,
+}
+
+impl Carrier {
+    fn volume(&self) -> Option<u64> {
+        self.data
+            .get("volume")
+            .map_or(self.limit_bytes, Value::as_i64)
+            .and_then(|v| u64::try_from(v).ok())
+    }
+
+    fn label(&self) -> &str {
+        label(
+            self.data
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or(&self.name),
+        )
+    }
+}
+
+fn label(name: &str) -> &str {
+    name.rsplit_once(" · ").map_or(name, |(_, label)| label)
+}
+
+pub fn variant_marks(marks: &mut Map<String, Value>, tariff: &LTariff) {
+    marks.insert("volume".into(), tariff.traffic_limit_bytes.into());
+    marks.insert("name".into(), tariff.name.clone().into());
+}
+
+pub async fn known_tariffs(
+    db: &mut impl Db,
+    legacy: &Legacy,
+) -> ServiceResult<HashMap<String, Known>> {
+    let rows: Vec<Carrier> = sqlx::query_as(
+        "SELECT l.old_id, l.new_id, l.data, t.deleted_at IS NOT NULL AS deleted, t.name, \
+         t.traffic_limit_bytes AS limit_bytes \
+         FROM legacy_ids l JOIN tariffs t ON t.id = l.new_id WHERE l.entity = $1 ORDER BY l.updated_at, l.old_id",
+    )
+    .bind(legacy.source.entity("tariff"))
+    .fetch_all(db.conn())
+    .await?;
+    let mut out: HashMap<String, Known> = HashMap::new();
+    let mut taken: HashSet<i64> = HashSet::new();
+    let present: HashSet<&str> = legacy.tariffs.iter().map(|t| t.old_id.as_str()).collect();
+    for row in &rows {
+        if present.contains(row.old_id.as_str()) {
+            taken.insert(row.new_id);
+            out.insert(
+                row.old_id.clone(),
+                Known {
+                    id: row.new_id,
+                    data: row.data.clone(),
+                    deleted: row.deleted,
+                    moved: false,
+                    unsure: false,
+                },
+            );
+        }
+    }
+    let lost: Vec<(&LTariff, &str)> = legacy
+        .tariffs
+        .iter()
+        .filter(|t| !out.contains_key(&t.old_id))
+        .filter_map(|t| Some((t, legacy.carried.base_of(&t.old_id)?)))
+        .collect();
+    type Fits = fn(&Carrier, &LTariff) -> bool;
+    let rules: &[Fits] = &[
+        |row, t| row.volume() == t.traffic_limit_bytes && row.label() == label(&t.name),
+        |row, t| row.volume() == t.traffic_limit_bytes,
+        |row, t| row.label() == label(&t.name),
+    ];
+    for (step, fits) in rules.iter().enumerate() {
+        for (tariff, base) in &lost {
+            if out.contains_key(&tariff.old_id) {
+                continue;
+            }
+            let mut latest: Vec<&Carrier> = Vec::new();
+            for row in rows.iter().rev() {
+                let ours = row
+                    .old_id
+                    .strip_prefix(*base)
+                    .is_some_and(|tail| tail.starts_with(':'));
+                if ours
+                    && !taken.contains(&row.new_id)
+                    && !latest.iter().any(|seen| seen.new_id == row.new_id)
+                {
+                    latest.push(row);
+                }
+            }
+            latest.retain(|row| fits(row, tariff));
+            latest.sort_by_key(|row| row.new_id);
+            let Some(row) = latest.first() else { continue };
+            taken.insert(row.new_id);
+            out.insert(
+                tariff.old_id.clone(),
+                Known {
+                    id: row.new_id,
+                    data: row.data.clone(),
+                    deleted: row.deleted,
+                    moved: true,
+                    unsure: step == 1 && latest.len() > 1,
+                },
+            );
+        }
+    }
+    Ok(out)
+}
+
+pub async fn tariff_ids(db: &mut impl Db, source: Source) -> ServiceResult<HashMap<String, i64>> {
+    let rows: Vec<(String, i64)> =
+        sqlx::query_as("SELECT old_id, new_id FROM legacy_ids WHERE entity = $1")
+            .bind(source.entity("tariff"))
+            .fetch_all(db.conn())
+            .await?;
+    Ok(rows.into_iter().collect())
+}
+
+fn blocked_before(marks: &Map<String, Value>) -> Vec<String> {
+    marks
+        .get("blocks")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect()
+}
+
+fn base(old_id: &str) -> &str {
+    old_id.split_once(':').map_or(old_id, |(base, _)| base)
+}
+
 fn discount_mark(discount: &LDiscount) -> String {
     format!(
         "{}:{}",
@@ -151,6 +302,7 @@ impl<'a> People<'a> {
         tx: &mut Tx,
         legacy: &Legacy,
         tariffs: &HashMap<String, i64>,
+        carried: &HashMap<String, i64>,
         client: &LClient,
         id: ClientId,
         marks: &mut Map<String, Value>,
@@ -226,22 +378,20 @@ impl<'a> People<'a> {
             ),
             _ => {}
         }
-        let mut known: Vec<String> = marks
-            .get("blocks")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_string)
+        let mut known = blocked_before(marks);
+        let mut closed: HashSet<i64> = known
+            .iter()
+            .filter_map(|old| carried.get(old).copied())
             .collect();
         let blocks = self
             .blocks
             .get(client.old_id.as_str())
             .map_or(&[][..], Vec::as_slice);
-        if known
-            .iter()
-            .any(|old| !blocks.iter().any(|b| b.tariff_old_id == *old))
-        {
+        let lifted = |old: &String| {
+            legacy.tariffs.iter().any(|t| t.old_id == base(old))
+                && !blocks.iter().any(|b| base(&b.tariff_old_id) == base(old))
+        };
+        if known.iter().any(lifted) {
             tell(
                 "block_changed",
                 "В старой панели с клиента сняли запрет на тариф. Здесь запрет остался: уберите его в карточке клиента, если он не нужен".into(),
@@ -254,6 +404,9 @@ impl<'a> People<'a> {
             let Some(tariff) = tariffs.get(&block.tariff_old_id) else {
                 continue;
             };
+            if !closed.insert(*tariff) {
+                continue;
+            }
             sqlx::query(
                 "INSERT INTO client_tariff_blocks (client_id, tariff_id, reason, created_by) VALUES ($1, $2, $3, $4) \
                  ON CONFLICT (client_id, tariff_id) DO NOTHING",
@@ -281,14 +434,14 @@ pub enum TrialMode {
 }
 
 pub async fn trial_mode(services: &Services, legacy: &Legacy) -> ServiceResult<TrialMode> {
-    if legacy.carried.trials.is_empty() {
-        return Ok(TrialMode::Plain);
-    }
     let map = legacy_map(services, &legacy.source.entity("trial")).await?;
     if !map.is_empty() {
         return Ok(TrialMode::Variants(
             map.into_iter().map(|(old, (id, _))| (old, id)).collect(),
         ));
+    }
+    if legacy.carried.trials.is_empty() {
+        return Ok(TrialMode::Plain);
     }
     let applied = legacy_map(services, &legacy.source.entity("settings")).await?;
     let mut conn = services.store().conn().await?;
@@ -356,6 +509,16 @@ impl<'a> TrialClaims<'a> {
         }
     }
 
+    fn unclear(&self, map: &HashMap<String, i64>, client: &str) -> bool {
+        self.unknown.contains(client)
+            || self
+                .uses
+                .get(client)
+                .into_iter()
+                .flatten()
+                .any(|used| !used.listed && !map.contains_key(&used.trial_old_id))
+    }
+
     pub async fn apply(
         &self,
         tx: &mut Tx,
@@ -363,7 +526,7 @@ impl<'a> TrialClaims<'a> {
         client: &LClient,
         id: i64,
     ) -> ServiceResult<()> {
-        if self.unknown.contains(&client.old_id) {
+        if self.unclear(map, &client.old_id) {
             return claim_all(tx, id, client).await;
         }
         for used in self.uses.get(client.old_id.as_str()).into_iter().flatten() {
@@ -439,6 +602,36 @@ pub async fn device_price(
             .await?)
 }
 
+pub async fn device_limit(
+    tx: &mut Tx,
+    legacy: &Legacy,
+    sub: &LSubscription,
+    id: i64,
+    tariff: Option<i64>,
+    ours: bool,
+) -> ServiceResult<bool> {
+    let Some((limit, extra)) = legacy.carried.device_limits.get(&sub.old_id) else {
+        return Ok(false);
+    };
+    let (Ok(limit), Ok(extra)) = (i32::try_from(*limit), i32::try_from(*extra)) else {
+        return Ok(false);
+    };
+    let done = sqlx::query(
+        "UPDATE subscriptions SET device_limit = $2, extra_devices = 0, device_price_minor = NULL, \
+         device_price_currency = NULL WHERE id = $1 AND device_limit IS NULL AND extra_devices = $3 \
+         AND tariff_id IS NOT DISTINCT FROM $4 AND kind <> 'trial' \
+         AND (device_price_minor IS NULL OR ($5 AND device_price_minor = 0))",
+    )
+    .bind(id)
+    .bind(limit)
+    .bind(extra)
+    .bind(tariff)
+    .bind(ours)
+    .execute(tx.conn())
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
 pub fn limit_input(rule: &LLimitRule, tariffs: &HashMap<String, i64>) -> Option<RuleInput> {
     let tariff_ids: Vec<TariffId> = rule
         .tariffs
@@ -462,7 +655,7 @@ pub fn limit_input(rule: &LLimitRule, tariffs: &HashMap<String, i64>) -> Option<
             Period::Day
         },
         limit_gb: rule.limit_gb,
-        per_device: false,
+        per_device: rule.per_device,
         warn: true,
         alert: false,
         restriction: if rule.block {
@@ -503,17 +696,106 @@ pub fn trial_kept(stage: &'static str, legacy: &Legacy) -> IssueRow {
     )
 }
 
-pub async fn preview(
-    services: &Services,
-    legacy: &Legacy,
-    multi: Option<&super::multi::MultiPlan>,
-) -> ServiceResult<Vec<IssueRow>> {
-    let mut issues = Vec::new();
-    if !legacy.carried.trials.is_empty() {
-        if trial_mode(services, legacy).await? == TrialMode::Plain {
+pub struct Check<'a> {
+    pub services: &'a Services,
+    pub legacy: &'a Legacy,
+    pub index: Option<&'a RemnaIndex>,
+    pub matched: &'a [Matched],
+    pub clients: &'a HashMap<String, (i64, Value)>,
+    pub subs: &'a HashMap<String, (i64, Value)>,
+}
+
+struct Coming<'a> {
+    sub: &'a LSubscription,
+    user: &'a RemnaUser,
+    who: Option<String>,
+}
+
+impl Check<'_> {
+    pub async fn issues(
+        &self,
+        multi: Option<&super::multi::MultiPlan>,
+        skipped: &mut Vec<Skip>,
+    ) -> ServiceResult<Vec<IssueRow>> {
+        let mut issues = self.trials(multi).await?;
+        let mut conn = self.services.store().conn().await?;
+        let known = known_tariffs(&mut conn, self.legacy).await?;
+        for tariff in &self.legacy.tariffs {
+            let found = known.get(&tariff.old_id);
+            let late = found.is_none()
+                && self
+                    .legacy
+                    .carried
+                    .base_of(&tariff.old_id)
+                    .is_some_and(|base| known.contains_key(base));
+            if late {
+                issues.push(variant_late("check", tariff));
+            }
+            if found.is_some_and(|k| k.unsure && !k.deleted) {
+                issues.push(issue(
+                    "check",
+                    "variant_matched",
+                    "tariff",
+                    Some(&tariff.old_id),
+                    Some(tariff.name.clone()),
+                    format!(
+                        "Вариант «{}» в старой панели пересохранили, а с таким объёмом здесь несколько вариантов. Перенос взял первый из них: сверьте названия и цены в «Тарифах»",
+                        tariff.name
+                    ),
+                ));
+            }
+        }
+        let coming = self.coming();
+        issues.extend(self.deleted(&coming, &known, skipped));
+        issues.extend(self.terms(&mut conn, &coming, &known).await?);
+        issues.extend(self.blocked(&mut conn, &coming, &known, skipped).await?);
+        drop(conn);
+        let known = legacy_map(self.services, &self.legacy.source.entity("auto_rule")).await?;
+        for rule in &self.legacy.auto_rules {
+            if !known.contains_key(&rule.old_id) {
+                issues.extend(super::extras::rule_issue("check", rule));
+            }
+        }
+        Ok(issues)
+    }
+
+    async fn trials(
+        &self,
+        multi: Option<&super::multi::MultiPlan>,
+    ) -> ServiceResult<Vec<IssueRow>> {
+        let mut issues = Vec::new();
+        let legacy = self.legacy;
+        let mode = trial_mode(self.services, legacy).await?;
+        let none = HashMap::new();
+        let map = match &mode {
+            TrialMode::Variants(map) => map,
+            TrialMode::Plain | TrialMode::Later => &none,
+        };
+        let claims = TrialClaims::of(legacy);
+        let unknown = legacy
+            .clients
+            .iter()
+            .filter(|c| claims.unclear(map, &c.old_id))
+            .count();
+        if mode != TrialMode::Plain && unknown > 0 {
+            issues.push(issue(
+                "check",
+                "trial_unknown",
+                "trial",
+                None,
+                None,
+                format!(
+                    "Клиентов, у которых отмечен взятый пробный, но не записано какой: {unknown}. Для них взятыми считаются все варианты: второй раз пробный они не получат"
+                ),
+            ));
+        }
+        if legacy.carried.trials.is_empty() {
+            return Ok(issues);
+        }
+        if mode == TrialMode::Plain {
             issues.push(trial_kept("check", legacy));
         }
-        let allowed = services.settings().multi_subscriptions
+        let allowed = self.services.settings().multi_subscriptions
             || matches!(multi, Some(super::multi::MultiPlan::Enable { .. }));
         if !allowed {
             issues.push(issue(
@@ -525,27 +807,249 @@ pub async fn preview(
                 "В старой панели пробный выдавался рядом с действующей подпиской. Здесь так будет, только если клиенту можно иметь несколько подписок, а сейчас это выключено. Включить можно в «Тарифах»",
             ));
         }
+        Ok(issues)
     }
-    if !legacy.carried.choices.is_empty() {
-        let known = legacy_map(services, &legacy.source.entity("tariff")).await?;
-        for tariff in &legacy.tariffs {
-            let late = legacy
-                .carried
-                .base_of(&tariff.old_id)
-                .is_some_and(|base| known.contains_key(base))
-                && !known.contains_key(&tariff.old_id);
-            if late {
-                issues.push(variant_late("check", tariff));
+
+    fn coming(&self) -> Vec<Coming<'_>> {
+        let Some(index) = self.index else {
+            return Vec::new();
+        };
+        let who: HashMap<&str, String> = self
+            .legacy
+            .clients
+            .iter()
+            .map(|c| (c.old_id.as_str(), c.who()))
+            .collect();
+        self.legacy
+            .subscriptions
+            .iter()
+            .zip(self.matched)
+            .filter_map(|(sub, matched)| match matched {
+                Matched::Found(i, _) => Some(Coming {
+                    sub,
+                    user: &index.users[*i],
+                    who: who.get(sub.client_old_id.as_str()).cloned(),
+                }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn tariff_name(&self, old_id: &str) -> &str {
+        self.legacy
+            .tariffs
+            .iter()
+            .find(|t| t.old_id == old_id)
+            .map_or("", |t| t.name.as_str())
+    }
+
+    fn deleted(
+        &self,
+        coming: &[Coming<'_>],
+        known: &HashMap<String, Known>,
+        skipped: &mut Vec<Skip>,
+    ) -> Vec<IssueRow> {
+        let mut issues = Vec::new();
+        for Coming { sub, user, who } in coming {
+            let Some(tariff) = sub
+                .tariff_old_id
+                .as_deref()
+                .filter(|t| known.get(*t).is_some_and(|k| k.deleted))
+            else {
+                continue;
+            };
+            if self.subs.contains_key(&sub.old_id) {
+                continue;
             }
+            issues.push(issue(
+                "check",
+                "tariff_deleted",
+                "subscription",
+                Some(&sub.old_id),
+                who.clone(),
+                format!(
+                    "Подписка {} на тарифе «{}», который вы здесь удалили. Заново его не создаём: подписка перенесётся и доработает до {}, но продлить её на этом тарифе нельзя, автопродление будет выключено. Переведите клиента на другой тариф",
+                    user.username,
+                    self.tariff_name(tariff),
+                    user.expire_at.format("%d.%m.%Y")
+                ),
+            ));
         }
+        tally(
+            skipped,
+            "tariff_deleted",
+            issues.len(),
+            "подписок на тарифах, которые вы здесь удалили. Тарифы заново не создаём, подписки доработают до своего срока. Список в отчёте.",
+        );
+        issues
     }
-    let known = legacy_map(services, &legacy.source.entity("auto_rule")).await?;
-    for rule in &legacy.auto_rules {
-        if !known.contains_key(&rule.old_id) {
-            issues.extend(super::extras::rule_issue("check", rule));
+
+    async fn terms(
+        &self,
+        conn: &mut impl Db,
+        coming: &[Coming<'_>],
+        known: &HashMap<String, Known>,
+    ) -> ServiceResult<Vec<IssueRow>> {
+        let mut issues = Vec::new();
+        if self.legacy.source != Source::Stealthnet {
+            return Ok(issues);
         }
+        let ids: Vec<i64> = known.values().map(|k| k.id).collect();
+        let rows: Vec<(i64, i32)> = sqlx::query_as(
+            "SELECT tariff_id, days FROM tariff_periods WHERE active AND tariff_id = ANY($1)",
+        )
+        .bind(&ids)
+        .fetch_all(conn.conn())
+        .await?;
+        let mut here: HashMap<i64, Vec<u32>> = HashMap::new();
+        for (tariff, days) in rows {
+            here.entry(tariff).or_default().push(days as u32);
+        }
+        for Coming { sub, user, who } in coming {
+            let (Some(tariff), Some(want)) = (sub.tariff_old_id.as_deref(), sub.autorenew_days)
+            else {
+                continue;
+            };
+            let found = known.get(tariff);
+            if !sub.autorenew
+                || found.is_some_and(|k| k.deleted)
+                || self.subs.contains_key(&sub.old_id)
+            {
+                continue;
+            }
+            let offered = match found {
+                Some(known) => here.get(&known.id).cloned().unwrap_or_default(),
+                None => self
+                    .legacy
+                    .tariffs
+                    .iter()
+                    .filter(|t| t.old_id == tariff)
+                    .flat_map(|t| &t.periods)
+                    .filter(|p| p.price_minor.is_some())
+                    .map(|p| p.days)
+                    .collect(),
+            };
+            let Some(got) = super::settle::shorter(want, &offered).filter(|got| *got != want)
+            else {
+                continue;
+            };
+            issues.push(issue(
+                "check",
+                "autorenew_period",
+                "subscription",
+                Some(&sub.old_id),
+                who.clone(),
+                format!(
+                    "Подписка {}: в старой панели автопродление шло на {}, а у тарифа «{}» здесь такого срока нет. Автопродление будет на {}: сверьте в карточке клиента",
+                    user.username,
+                    format::days(want),
+                    self.tariff_name(tariff),
+                    format::days(got)
+                ),
+            ));
+        }
+        Ok(issues)
     }
-    Ok(issues)
+
+    async fn blocked(
+        &self,
+        conn: &mut impl Db,
+        coming: &[Coming<'_>],
+        known: &HashMap<String, Known>,
+        skipped: &mut Vec<Skip>,
+    ) -> ServiceResult<Vec<IssueRow>> {
+        let mut issues = Vec::new();
+        let blocks: HashSet<(&str, &str)> = self
+            .legacy
+            .carried
+            .blocks
+            .iter()
+            .map(|b| (b.client_old_id.as_str(), b.tariff_old_id.as_str()))
+            .collect();
+        if blocks.is_empty() {
+            return Ok(issues);
+        }
+        let carried = tariff_ids(conn, self.legacy.source).await?;
+        let standing: HashSet<(i64, i64)> =
+            sqlx::query_as("SELECT client_id, tariff_id FROM client_tariff_blocks")
+                .fetch_all(conn.conn())
+                .await?
+                .into_iter()
+                .collect();
+        let renewing: HashMap<i64, (Option<i64>, bool)> =
+            sqlx::query_as::<_, (i64, Option<i64>, bool)>(
+                "SELECT id, tariff_id, autorenew_enabled FROM subscriptions WHERE id = ANY($1)",
+            )
+            .bind(self.subs.values().map(|(id, _)| *id).collect::<Vec<_>>())
+            .fetch_all(conn.conn())
+            .await?
+            .into_iter()
+            .map(|(id, tariff, on)| (id, (tariff, on)))
+            .collect();
+        let now = self.services.now();
+        for Coming { sub, user, who } in coming {
+            let Some(tariff) = sub.tariff_old_id.as_deref() else {
+                continue;
+            };
+            let here = known.get(tariff);
+            if here.is_some_and(|k| k.deleted)
+                || user.expire_at <= now
+                || !blocks.contains(&(sub.client_old_id.as_str(), tariff))
+            {
+                continue;
+            }
+            let renews = match self
+                .subs
+                .get(&sub.old_id)
+                .and_then(|(id, _)| renewing.get(id))
+            {
+                Some((id, on)) => *on && *id == here.map(|k| k.id),
+                None => sub.autorenew,
+            };
+            let stands = match (here, self.clients.get(&sub.client_old_id)) {
+                (Some(here), Some((client, data))) => {
+                    let before = blocked_before(&object(data))
+                        .iter()
+                        .any(|old| carried.get(old) == Some(&here.id));
+                    !before || standing.contains(&(*client, here.id))
+                }
+                _ => true,
+            };
+            if !renews || !stands {
+                continue;
+            }
+            issues.push(issue(
+                "check",
+                "autorenew_blocked",
+                "subscription",
+                Some(&sub.old_id),
+                who.clone(),
+                format!(
+                    "Клиенту запрещён тариф «{}», а у подписки {} включено автопродление. Старая панель её продлевала, здесь запрет действует и на автопродление: подписка закончится {}. Если клиент должен остаться, уберите запрет в его карточке",
+                    self.tariff_name(tariff),
+                    user.username,
+                    user.expire_at.format("%d.%m.%Y")
+                ),
+            ));
+        }
+        tally(
+            skipped,
+            "autorenew_blocked",
+            issues.len(),
+            "подписок с автопродлением на тарифе, который клиенту запрещён. Старая панель их продлевала, здесь они закончатся в свой срок. Список с датами в отчёте.",
+        );
+        Ok(issues)
+    }
+}
+
+fn tally(skipped: &mut Vec<Skip>, code: &str, count: usize, text: &str) {
+    if count > 0 {
+        skipped.push(Skip {
+            code: code.into(),
+            count: count as u64,
+            text: text.into(),
+        });
+    }
 }
 
 pub fn variant_late(stage: &'static str, tariff: &LTariff) -> IssueRow {

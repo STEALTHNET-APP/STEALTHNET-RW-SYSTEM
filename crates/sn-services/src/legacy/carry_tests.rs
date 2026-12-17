@@ -1,6 +1,6 @@
 use super::runs::{self, Counts, IssueRow};
 use super::tests::{Env, S1, S2, env_with, import, owner, scalar, squad, user};
-use sn_domain::ids::{AdminId, ClientId, SubscriptionId, TariffId};
+use sn_domain::ids::{AdminId, ClientId, RemnaUserId, SubscriptionId, TariffId};
 use sn_domain::renewal::{RenewalTraffic, TrafficAfterEnd};
 use sn_domain::traffic::GIB;
 use sn_modules::ModuleRegistry;
@@ -9,15 +9,15 @@ use sn_store::Db;
 const START: &str =
     "--\n-- PostgreSQL database dump\n--\n-- Created at: 2026-11-17T09:00:00.000Z\n\n";
 const TARIFF: &str = "id|category_id|name|price|duration_days|currency|internal_squad_uuids|traffic_limit_bytes|traffic_reset_mode|included_devices|max_extra_devices|price_per_extra_device|carry_over_when_expired|purchase_cooldown_days|locations|menu_emoji";
-const SUB: &str = "id|owner_id|remnawave_uuid|subscription_index|tariff_id|trial_id|extra_devices|extra_devices_monthly_price|custom_price|auto_renew_enabled|auto_renew_price_option_id|auto_renew_promo_code|banned_until|expire_at";
+pub(super) const SUB: &str = "id|owner_id|remnawave_uuid|subscription_index|tariff_id|trial_id|extra_devices|extra_devices_monthly_price|custom_price|auto_renew_enabled|auto_renew_price_option_id|auto_renew_promo_code|banned_until|expire_at";
 const PAY: &str = "id|client_id|amount|currency|status|provider|tariff_id|tariff_price_option_id|tariff_traffic_option_id|subscription_id|metadata|created_at|paid_at";
-const CLIENT: &str = "id|role|balance|telegram_id|trial_used|personal_discount_percent|personal_discount_is_one_time|restricted_tariff_ids|tariff_restriction_reason";
+pub(super) const CLIENT: &str = "id|role|balance|telegram_id|trial_used|personal_discount_percent|personal_discount_is_one_time|restricted_tariff_ids|tariff_restriction_reason";
 
-fn gb(n: u64) -> String {
+pub(super) fn gb(n: u64) -> String {
     (n * GIB).to_string()
 }
 
-fn table(name: &str, columns: &str, rows: &[String]) -> String {
+pub(super) fn table(name: &str, columns: &str, rows: &[String]) -> String {
     let mut out = format!(
         "COPY public.{name} ({}) FROM stdin;\n",
         columns.replace('|', ", ")
@@ -42,7 +42,7 @@ fn table(name: &str, columns: &str, rows: &[String]) -> String {
     out
 }
 
-fn rows<const N: usize>(rows: [&str; N]) -> Vec<String> {
+pub(super) fn rows<const N: usize>(rows: [&str; N]) -> Vec<String> {
     rows.map(str::to_string).to_vec()
 }
 
@@ -56,21 +56,29 @@ fn tariffs() -> Vec<String> {
     ]
 }
 
-struct Old {
-    settings: Vec<String>,
-    tariffs: Vec<String>,
-    options: Vec<String>,
-    clients: Vec<String>,
-    subs: Vec<String>,
-    payments: Vec<String>,
-    rest: String,
+pub(super) struct Old {
+    pub settings: Vec<String>,
+    pub categories: Vec<String>,
+    pub tariffs: Vec<String>,
+    pub prices: Vec<String>,
+    pub options: Vec<String>,
+    pub client_columns: String,
+    pub clients: Vec<String>,
+    pub sub_columns: String,
+    pub subs: Vec<String>,
+    pub payments: Vec<String>,
+    pub rest: String,
 }
 
 impl Default for Old {
     fn default() -> Self {
         Old {
             settings: rows(["s1|default_currency|rub"]),
+            categories: rows(["cat1|VPN|0"]),
             tariffs: tariffs(),
+            prices: rows(["p30|t1|30|150|0", "p90|t1|90|400|1", "q30|t2|30|300|0"]),
+            client_columns: CLIENT.into(),
+            sub_columns: SUB.into(),
             options: vec![
                 format!("o50|t1|50 ГБ|{}|0", gb(50)),
                 format!("o100|t1|100 ГБ|{}|70", gb(100)),
@@ -85,19 +93,15 @@ impl Default for Old {
 }
 
 impl Old {
-    fn bytes(&self) -> Vec<u8> {
+    pub fn bytes(&self) -> Vec<u8> {
         let mut sql = START.to_string();
         sql += &table("system_settings", "id|key|value", &self.settings);
-        sql += &table(
-            "tariff_categories",
-            "id|name|sort_order",
-            &rows(["cat1|VPN|0"]),
-        );
+        sql += &table("tariff_categories", "id|name|sort_order", &self.categories);
         sql += &table("tariffs", TARIFF, &self.tariffs);
         sql += &table(
             "tariff_price_options",
             "id|tariff_id|duration_days|price|sort_order",
-            &rows(["p30|t1|30|150|0", "p90|t1|90|400|1", "q30|t2|30|300|0"]),
+            &self.prices,
         );
         if !self.options.is_empty() {
             sql += &table(
@@ -106,19 +110,19 @@ impl Old {
                 &self.options,
             );
         }
-        sql += &table("clients", CLIENT, &self.clients);
-        sql += &table("subscriptions", SUB, &self.subs);
+        sql += &table("clients", &self.client_columns, &self.clients);
+        sql += &table("subscriptions", &self.sub_columns, &self.subs);
         sql += &table("payments", PAY, &self.payments);
         sql += &self.rest;
         sql.into_bytes()
     }
 }
 
-async fn ready() -> Option<(Env, AdminId)> {
+pub(super) async fn ready() -> Option<(Env, AdminId)> {
     ready_with(ModuleRegistry::catalog_only()).await
 }
 
-async fn ready_with(modules: ModuleRegistry) -> Option<(Env, AdminId)> {
+pub(super) async fn ready_with(modules: ModuleRegistry) -> Option<(Env, AdminId)> {
     let env = env_with(modules).await?;
     env.remna.set_squads(vec![squad(S1, "NL"), squad(S2, "DE")]);
     for id in 1..=6 {
@@ -134,7 +138,13 @@ async fn ready_with(modules: ModuleRegistry) -> Option<(Env, AdminId)> {
     Some((env, admin))
 }
 
-async fn new_id(env: &Env, kind: &str, old: &str) -> i64 {
+pub(super) fn held(env: &Env, id: i64, size: u64) {
+    let mut user = env.remna.user(RemnaUserId(500 + id)).unwrap();
+    user.traffic_limit_bytes = (size * GIB) as i64;
+    env.remna.insert_user(user);
+}
+
+pub(super) async fn new_id(env: &Env, kind: &str, old: &str) -> i64 {
     scalar(
         &env.services,
         &format!(
@@ -144,13 +154,13 @@ async fn new_id(env: &Env, kind: &str, old: &str) -> i64 {
     .await
 }
 
-async fn issues(env: &Env) -> Vec<IssueRow> {
+pub(super) async fn issues(env: &Env) -> Vec<IssueRow> {
     let run = scalar(&env.services, "SELECT max(id) FROM import_runs").await;
     let mut conn = env.services.store().conn().await.unwrap();
     runs::issues(&mut conn, run).await.unwrap()
 }
 
-fn told<'a>(issues: &'a [IssueRow], code: &str) -> Vec<&'a str> {
+pub(super) fn told<'a>(issues: &'a [IssueRow], code: &str) -> Vec<&'a str> {
     issues
         .iter()
         .filter(|i| i.code == code)
@@ -158,7 +168,7 @@ fn told<'a>(issues: &'a [IssueRow], code: &str) -> Vec<&'a str> {
         .collect()
 }
 
-async fn tariff_of(env: &Env, sub: &str) -> String {
+pub(super) async fn tariff_of(env: &Env, sub: &str) -> String {
     let id = new_id(env, "subscription", sub).await;
     let mut conn = env.services.store().conn().await.unwrap();
     sqlx::query_scalar(
@@ -175,6 +185,9 @@ async fn варианты_объёма_становятся_тарифами_а_
     let Some((env, admin)) = ready().await else {
         return;
     };
+    for (id, size) in [(1, 100), (2, 300), (4, 70), (5, 70)] {
+        held(&env, id, size);
+    }
     let old = Old {
         clients: (1..=6)
             .map(|n| format!("k{n}|CLIENT|0|{}|f|-|f|-|-", 1000 + n))
@@ -409,7 +422,7 @@ async fn копия_без_признака_сгорания_переносит_
     assert_eq!(rules.traffic, RenewalTraffic::Transfer);
 }
 
-fn trials() -> String {
+pub(super) fn trials() -> String {
     table(
         "trials",
         "id|name|tariff_id|duration_days|traffic_limit_bytes|enabled|sort_order|description",
@@ -663,7 +676,13 @@ async fn цена_устройств_переносится_за_одно_или
     };
     import(&env, &old.bytes(), Some(admin)).await;
     let s = &env.services;
-    for (sub, price) in [("u1", 3_000), ("u2", -1), ("u3", -1), ("u4", 0), ("u5", -1)] {
+    for (sub, price) in [
+        ("u1", 3_000),
+        ("u2", -1),
+        ("u3", -1),
+        ("u4", -1),
+        ("u5", -1),
+    ] {
         let id = new_id(&env, "subscription", sub).await;
         assert_eq!(
             scalar(
@@ -680,9 +699,10 @@ async fn цена_устройств_переносится_за_одно_или
     let report = issues(&env).await;
     assert_eq!(told(&report, "device_price").len(), 1, "{report:?}");
     assert!(told(&report, "device_price")[0].contains("за 3 шт."));
-    for code in ["custom_price", "autorenew_promo", "abuse_ban"] {
+    for code in ["autorenew_promo", "abuse_ban"] {
         assert_eq!(told(&report, code).len(), 1, "{code}: {report:?}");
     }
+    assert!(told(&report, "custom_price").is_empty(), "{report:?}");
     assert!(
         !report.iter().any(|i| i.details.contains("SKIDKA")),
         "значение промокода в отчёт не попадает"
@@ -702,7 +722,7 @@ async fn цена_устройств_переносится_за_одно_или
             "SELECT count(*) FROM subscriptions WHERE device_price_minor IS NOT NULL"
         )
         .await,
-        1
+        0
     );
 }
 

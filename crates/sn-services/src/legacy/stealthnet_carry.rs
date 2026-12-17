@@ -11,11 +11,12 @@ use sn_domain::traffic::GIB;
 use sn_modules::catalog::limits::HOLD_HOURS_MAX;
 use sn_modules::catalog::promo::SALE_PERCENT_MAX;
 use sn_store::BLOCK_REASON_MAX;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 const TARIFF_NAME_MAX: usize = 64;
 const LABEL_MAX: usize = 40;
 const DISCOUNT_MAX: f64 = 90.0;
+const USUAL_DAYS: u32 = 30;
 
 struct VolumeOption {
     old_id: String,
@@ -332,45 +333,53 @@ fn paid_rows(dump: &Dump, legacy: &Legacy) -> Vec<Paid> {
     out
 }
 
-fn variant_paid(
+fn volumes_paid(
     legacy: &Legacy,
     prices: &HashMap<&str, &LTariff>,
     paid: &Paid,
     devices_monthly: i64,
-) -> Option<String> {
+) -> LPaidVolume {
     if let Some(variant) = paid
         .option
         .as_ref()
         .and_then(|o| legacy.carried.option_tariff.get(o))
     {
-        return Some(variant.clone());
+        return LPaidVolume {
+            by_id: true,
+            fits: vec![variant.clone()],
+        };
     }
-    let amount = paid.amount?;
-    let base = prices.get(paid.tariff.as_str())?;
-    let mut found: HashSet<&str> = HashSet::new();
-    for period in &base.periods {
+    let mut fits: Vec<String> = Vec::new();
+    let periods = prices
+        .get(paid.tariff.as_str())
+        .map_or(&[][..], |t| t.periods.as_slice());
+    for period in periods {
         if paid.period.is_some() && period.old_id != paid.period {
             continue;
         }
-        let Some(price) = period.price_minor else {
+        let (Some(price), Some(amount)) = (period.price_minor, paid.amount) else {
             continue;
         };
         let devices = devices_monthly.saturating_mul(i64::from(period.days)) / 30;
-        for choice in legacy.carried.choices.get(&paid.tariff)? {
+        for choice in legacy
+            .carried
+            .choices
+            .get(&paid.tariff)
+            .into_iter()
+            .flatten()
+        {
             let plain = price.saturating_add(choice.delta_minor);
-            if plain == amount || plain.saturating_add(devices) == amount {
-                found.insert(&choice.tariff_old_id);
+            if (plain == amount || plain.saturating_add(devices) == amount)
+                && !fits.contains(&choice.tariff_old_id)
+            {
+                fits.push(choice.tariff_old_id.clone());
             }
         }
     }
-    let mut found = found.into_iter();
-    match (found.next(), found.next()) {
-        (Some(only), None) => Some(only.to_string()),
-        _ => None,
-    }
+    LPaidVolume { by_id: false, fits }
 }
 
-fn variant_period(base: &str, variant: &str, period: Option<String>) -> Option<String> {
+pub fn variant_period(base: &str, variant: &str, period: Option<String>) -> Option<String> {
     let period = period?;
     Some(match variant.strip_prefix(&format!("{base}:")) {
         Some(option) => format!("{period}:{option}"),
@@ -378,57 +387,71 @@ fn variant_period(base: &str, variant: &str, period: Option<String>) -> Option<S
     })
 }
 
+pub fn only(paid: &LPaidVolume) -> Option<&String> {
+    match paid.fits.as_slice() {
+        [variant] => Some(variant),
+        _ => None,
+    }
+}
+
 pub fn variants(dump: &Dump, legacy: &mut Legacy) {
     if legacy.carried.choices.is_empty() {
         return;
     }
     let paid = paid_rows(dump, legacy);
-    let tariffs = std::mem::take(&mut legacy.tariffs);
-    let prices: HashMap<&str, &LTariff> = tariffs.iter().map(|t| (t.old_id.as_str(), t)).collect();
-    let mut held: Vec<(String, String, String, i64)> = dump
-        .rows("subscriptions")
-        .filter_map(|row| {
+    let prices: HashMap<&str, &LTariff> = legacy
+        .tariffs
+        .iter()
+        .map(|t| (t.old_id.as_str(), t))
+        .collect();
+    let moving: HashMap<&str, &LSubscription> = legacy
+        .subscriptions
+        .iter()
+        .map(|s| (s.old_id.as_str(), s))
+        .collect();
+    let mut held: Vec<(String, String, String)> = legacy
+        .subscriptions
+        .iter()
+        .filter_map(|s| {
             Some((
-                row.string("id")?,
-                row.string("owner_id")?,
-                row.string("tariff_id")
-                    .filter(|t| legacy.carried.choices.contains_key(t))?,
-                row.f64("extra_devices_monthly_price")
-                    .and_then(minor_from_float)
-                    .unwrap_or(0),
+                s.old_id.clone(),
+                s.client_old_id.clone(),
+                s.tariff_old_id.clone()?,
             ))
         })
         .collect();
-    held.extend(
-        legacy
-            .subscriptions
-            .iter()
-            .filter(|s| s.from_client_card())
-            .filter_map(|s| {
-                let tariff = s
-                    .tariff_old_id
-                    .clone()
-                    .filter(|t| legacy.carried.choices.contains_key(t))?;
-                Some((s.old_id.clone(), s.client_old_id.clone(), tariff, 0))
-            }),
-    );
+    let mut devices: HashMap<String, i64> = HashMap::new();
+    for row in dump.rows("subscriptions") {
+        let (Some(id), Some(owner)) = (row.string("id"), row.string("owner_id")) else {
+            continue;
+        };
+        if let Some(monthly) = row
+            .f64("extra_devices_monthly_price")
+            .and_then(minor_from_float)
+        {
+            devices.insert(id.clone(), monthly);
+        }
+        if let Some(tariff) = row.string("tariff_id")
+            && !moving.contains_key(id.as_str())
+        {
+            held.push((id, owner, tariff));
+        }
+    }
+    held.retain(|(_, _, tariff)| legacy.carried.choices.contains_key(tariff));
     let mut same: HashMap<(&str, &str), u32> = HashMap::new();
-    for (_, client, tariff, _) in &held {
+    for (_, client, tariff) in &held {
         *same.entry((client.as_str(), tariff.as_str())).or_default() += 1;
     }
-    let devices: HashMap<&str, i64> = held.iter().map(|(id, .., d)| (id.as_str(), *d)).collect();
     let mut of_sub: HashMap<&str, Vec<&Paid>> = HashMap::new();
     let mut of_client: HashMap<(&str, &str), Vec<&Paid>> = HashMap::new();
-    let mut by_payment: HashMap<&str, String> = HashMap::new();
+    let mut by_payment: HashMap<&str, LPaidVolume> = HashMap::new();
     for paid in &paid {
         let monthly = paid
             .subscription
             .as_deref()
             .and_then(|s| devices.get(s).copied())
             .unwrap_or(0);
-        if let Some(variant) = variant_paid(legacy, &prices, paid, monthly) {
-            by_payment.insert(&paid.id, variant);
-        }
+        by_payment.insert(&paid.id, volumes_paid(legacy, &prices, paid, monthly));
         if !paid.paid {
             continue;
         }
@@ -440,9 +463,9 @@ pub fn variants(dump: &Dump, legacy: &mut Legacy) {
                 .push(paid),
         }
     }
-    let mut known: HashMap<String, String> = HashMap::new();
-    let mut doubts: BTreeMap<String, String> = BTreeMap::new();
-    for (id, client, tariff, _) in &held {
+    let mut parked: HashMap<String, String> = HashMap::new();
+    let mut volumes: HashMap<String, Vec<LPaidVolume>> = HashMap::new();
+    for (id, client, tariff) in &held {
         let alone = same.get(&(client.as_str(), tariff.as_str())) == Some(&1);
         let mut history: Vec<&Paid> = of_sub
             .get(id.as_str())
@@ -460,87 +483,26 @@ pub fn variants(dump: &Dump, legacy: &mut Legacy) {
             );
             history.sort_by_key(|p| std::cmp::Reverse(p.at));
         }
-        let found = history
+        let history: Vec<LPaidVolume> = history
             .iter()
-            .enumerate()
-            .find_map(|(at, p)| Some((at, by_payment.get(p.id.as_str())?.clone())));
-        match found {
-            Some((at, variant)) => {
-                if at > 0 {
-                    doubts.insert(
-                        id.clone(),
-                        "вариант взят из более ранней оплаты: по последней его не определить. Сверьте тариф в карточке клиента"
-                            .into(),
-                    );
-                }
-                known.insert(id.clone(), variant);
+            .filter_map(|p| by_payment.get(p.id.as_str()).cloned())
+            .collect();
+        match moving.get(id.as_str()) {
+            Some(sub) if sub.kind == SubscriptionKind::Trial => {}
+            Some(_) => {
+                volumes.insert(id.clone(), history);
             }
             None => {
-                let why = if history.is_empty() {
-                    "оплат этой подписки в копии нет"
-                } else {
-                    "сумма оплаты не подходит ни одному варианту или подходит сразу нескольким"
-                };
-                doubts.insert(
-                    id.clone(),
-                    format!(
-                        "вариант объёма не определён: {why}. Подписка перенесётся на основной вариант, при продлении клиент получит его объём и цену. Если у клиента другой, смените тариф в карточке клиента"
-                    ),
-                );
+                if let Some(variant) = history.iter().find_map(only) {
+                    parked.insert(id.clone(), variant.clone());
+                }
             }
         }
     }
-    let names: HashMap<&str, &str> = tariffs
-        .iter()
-        .map(|t| (t.old_id.as_str(), t.name.as_str()))
+    let by_payment: HashMap<String, String> = by_payment
+        .into_iter()
+        .filter_map(|(id, paid)| Some((id.to_string(), only(&paid)?.clone())))
         .collect();
-    let who: HashMap<String, String> = legacy
-        .clients
-        .iter()
-        .map(|c| (c.old_id.clone(), c.who()))
-        .collect();
-    let mut unclear = 0u64;
-    let mut problems = Vec::new();
-    for sub in &mut legacy.subscriptions {
-        let Some(base) = sub.tariff_old_id.clone() else {
-            continue;
-        };
-        if sub.kind == SubscriptionKind::Trial {
-            known.remove(&sub.old_id);
-            continue;
-        }
-        if let Some(variant) = known.get(&sub.old_id) {
-            sub.autorenew_period_old_id =
-                variant_period(&base, variant, sub.autorenew_period_old_id.take());
-            sub.tariff_old_id = Some(variant.clone());
-        }
-        if let Some(doubt) = doubts.get(&sub.old_id) {
-            unclear += 1;
-            let tariff = sub.tariff_old_id.as_deref().unwrap_or(&base);
-            problems.push((
-                sub.old_id.clone(),
-                who.get(&sub.client_old_id).cloned(),
-                format!(
-                    "Тариф «{}»: {doubt}",
-                    names.get(tariff).copied().unwrap_or_default()
-                ),
-            ));
-        }
-    }
-    for (old_id, who, details) in problems {
-        legacy.problem(
-            "variant_unclear",
-            "subscription",
-            Some(old_id),
-            who,
-            details,
-        );
-    }
-    legacy.skip(
-        "variant_unclear",
-        unclear,
-        "подписок, у которых вариант объёма по оплатам не определяется точно. Они перенесутся, но их тариф нужно сверить: список в отчёте.",
-    );
     for payment in &mut legacy.payments {
         if let Some(variant) = by_payment.get(payment.old_id.as_str()) {
             payment.tariff_old_id = Some(variant.clone());
@@ -556,22 +518,28 @@ pub fn variants(dump: &Dump, legacy: &mut Legacy) {
         else {
             continue;
         };
+        if !legacy.carried.choices.contains_key(tariff_old_id.as_str()) {
+            continue;
+        }
         let payment = invoice
             .old_id
             .strip_prefix("contract:")
             .unwrap_or(&invoice.old_id);
-        let variant = by_payment
-            .get(payment)
-            .or_else(|| subscription_old_id.as_ref().and_then(|sub| known.get(sub)));
-        if legacy.carried.choices.contains_key(tariff_old_id.as_str())
-            && let Some(variant) = variant
-        {
+        if let Some(variant) = by_payment.get(payment) {
             *period_old_id = variant_period(tariff_old_id, variant, period_old_id.take());
             *tariff_old_id = variant.clone();
+        } else if subscription_old_id
+            .as_ref()
+            .is_some_and(|sub| volumes.contains_key(sub))
+        {
+            legacy
+                .carried
+                .volume_invoices
+                .insert(invoice.old_id.clone());
         }
     }
-    legacy.carried.sub_variant = known;
-    legacy.tariffs = tariffs;
+    legacy.carried.sub_variant = parked;
+    legacy.carried.volumes = volumes;
 }
 
 pub fn rule_offer(row: &Row<'_>, promos: &[LPromo]) -> (Option<LRuleOffer>, Vec<String>) {
@@ -634,15 +602,16 @@ pub fn rule_schedule(row: &Row<'_>) -> Vec<String> {
     notes
 }
 
-pub fn rest(dump: &Dump, legacy: &mut Legacy, option_days: &HashMap<String, u32>) {
+pub fn rest(dump: &Dump, legacy: &mut Legacy) {
     let who: HashMap<String, String> = legacy
         .clients
         .iter()
         .map(|c| (c.old_id.clone(), c.who()))
         .collect();
+    terms(dump, legacy);
     people(dump, legacy, &who);
     trials(dump, legacy);
-    subscriptions(dump, legacy, &who, option_days);
+    subscriptions(dump, legacy, &who);
     limits(dump, legacy, &who);
     promos(dump, legacy);
     broadcasts(dump, legacy);
@@ -680,6 +649,21 @@ fn people(dump: &Dump, legacy: &mut Legacy, who: &HashMap<String, String>) {
         .get("tariff_restriction_message")
         .map(|text| plain(text))
         .filter(|text| !text.is_empty());
+    let cards: HashMap<String, String> = legacy
+        .subscriptions
+        .iter()
+        .filter(|s| s.from_client_card())
+        .filter_map(|s| Some((s.client_old_id.clone(), s.tariff_old_id.clone()?)))
+        .collect();
+    let primary: HashMap<String, String> = legacy
+        .subscriptions
+        .iter()
+        .filter(|s| s.ordinal == 0 && !s.autorenew && !s.from_client_card())
+        .filter_map(|s| {
+            let user = s.remna_id.map(|id| id.to_string());
+            Some((s.client_old_id.clone(), user.or(s.remna_uuid.clone())?))
+        })
+        .collect();
     let mut lowered = 0u64;
     let mut gone = 0u64;
     for row in dump.rows("clients") {
@@ -737,21 +721,22 @@ fn people(dump: &Dump, legacy: &mut Legacy, who: &HashMap<String, String>) {
                 }
             }
         }
-        if row
-            .f64("custom_primary_price")
-            .and_then(minor_from_float)
-            .is_some_and(|price| own_price(legacy, row.text("current_tariff_id"), price))
-        {
-            custom_price(
-                legacy,
-                "client",
-                id.clone(),
-                who.get(&id).cloned(),
-                row.f64("custom_primary_price"),
-            );
+        let tariff = cards.get(&id).map(String::as_str);
+        if let Some(price) = own_price(legacy, &row, tariff, "custom_primary_price") {
+            custom_price(legacy, "client", id.clone(), who.get(&id).cloned(), price);
         }
         if row.flag("auto_renew_enabled") && row.text("auto_renew_promo_code").is_some() {
             autorenew_promo(legacy, "client", id.clone(), who.get(&id).cloned());
+        }
+        if row
+            .text("auto_renew_tariff_id")
+            .is_some_and(|tariff| names.contains_key(tariff))
+            && row.flag("auto_renew_enabled")
+            && !row.flag("is_blocked")
+            && let Some(user) = row.text("remnawave_uuid")
+            && primary.get(&id).is_some_and(|own| own == user)
+        {
+            legacy.carried.client_renewals.insert(id.clone());
         }
     }
     legacy.skip(
@@ -775,18 +760,24 @@ fn people(dump: &Dump, legacy: &mut Legacy, who: &HashMap<String, String>) {
     }
 }
 
-fn own_price(legacy: &Legacy, tariff: Option<&str>, price: i64) -> bool {
-    if price <= 0 {
-        return false;
-    }
-    let Some(tariff) = tariff else { return true };
-    let family = legacy.carried.family(tariff);
-    !legacy
+fn own_price(legacy: &Legacy, row: &Row<'_>, tariff: Option<&str>, column: &str) -> Option<i64> {
+    let price = row
+        .f64(column)
+        .and_then(minor_from_float)
+        .filter(|p| *p > 0)?;
+    let tariff = tariff?;
+    let devices = row
+        .f64("extra_devices_monthly_price")
+        .is_some_and(|monthly| monthly > 0.0);
+    let terms = legacy.carried.terms.get(tariff)?;
+    let usual = legacy
         .tariffs
         .iter()
-        .filter(|t| family.contains(&t.old_id))
-        .flat_map(|t| &t.periods)
-        .any(|p| p.price_minor == Some(price))
+        .find(|t| t.old_id == tariff)?
+        .periods
+        .iter()
+        .any(|p| p.price_minor == Some(price));
+    (terms.options.is_empty() && !devices && !usual).then_some(price)
 }
 
 fn custom_price(
@@ -794,9 +785,8 @@ fn custom_price(
     entity: &'static str,
     old_id: String,
     who: Option<String>,
-    price: Option<f64>,
+    price: i64,
 ) {
-    let price = price.and_then(minor_from_float).unwrap_or(0);
     legacy.problem(
         "custom_price",
         entity,
@@ -907,7 +897,7 @@ fn trials(dump: &Dump, legacy: &mut Legacy) {
             found.len() as u64,
             "вариантов пробного выключены в старой панели: не переносим, пробный останется как в её общих настройках.",
         );
-        return;
+        found.clear();
     }
     found.sort_by_key(|f| (!f.trial.enabled, f.sort));
     for extra in found.iter().skip(TRIAL_VARIANTS_MAX) {
@@ -962,13 +952,14 @@ fn trials(dump: &Dump, legacy: &mut Legacy) {
             ))
         }));
     for (client_old_id, trial, used_at) in uses {
-        let Some(trial_old_id) = trial.filter(|id| every.contains(id)) else {
+        let Some(trial_old_id) = trial else {
             legacy.carried.trial_unknown.insert(client_old_id);
             continue;
         };
         if seen.insert((client_old_id.clone(), trial_old_id.clone())) {
             legacy.carried.trial_uses.push(LTrialUse {
                 client_old_id,
+                listed: every.contains(&trial_old_id),
                 trial_old_id,
                 used_at,
             });
@@ -996,26 +987,50 @@ fn trials(dump: &Dump, legacy: &mut Legacy) {
         .map(str::to_string)
         .collect();
     legacy.carried.trial_unknown.extend(unknown);
-    let unknown = legacy.carried.trial_unknown.len() as u64;
-    if unknown > 0 {
-        legacy.problem(
-            "trial_unknown",
-            "trial",
-            None,
-            None,
-            format!(
-                "Клиентов, у которых отмечен взятый пробный, но не записано какой: {unknown}. Для них взятыми считаются все варианты: второй раз пробный они не получат"
-            ),
+}
+
+fn terms(dump: &Dump, legacy: &mut Legacy) {
+    for row in dump.rows("tariffs") {
+        let Some(id) = row.string("id") else { continue };
+        let days = row
+            .i64("duration_days")
+            .and_then(|d| u32::try_from(d).ok())
+            .filter(|d| *d > 0)
+            .unwrap_or(USUAL_DAYS);
+        legacy.carried.terms.insert(
+            id,
+            LTerms {
+                days,
+                options: Vec::new(),
+            },
         );
+    }
+    let mut rows: Vec<(i64, String, LPriceOption)> = dump
+        .rows("tariff_price_options")
+        .filter_map(|row| {
+            Some((
+                row.i64("sort_order").unwrap_or(0),
+                row.string("tariff_id")?,
+                LPriceOption {
+                    old_id: row.string("id")?,
+                    days: row
+                        .i64("duration_days")
+                        .and_then(|d| u32::try_from(d).ok())
+                        .filter(|d| *d > 0)?,
+                    price_minor: row.f64("price").and_then(minor_from_float),
+                },
+            ))
+        })
+        .collect();
+    rows.sort_by_key(|(sort, _, option)| (*sort, option.days));
+    for (_, tariff, option) in rows {
+        if let Some(terms) = legacy.carried.terms.get_mut(&tariff) {
+            terms.options.push(option);
+        }
     }
 }
 
-fn subscriptions(
-    dump: &Dump,
-    legacy: &mut Legacy,
-    who: &HashMap<String, String>,
-    option_days: &HashMap<String, u32>,
-) {
+fn subscriptions(dump: &Dump, legacy: &mut Legacy, who: &HashMap<String, String>) {
     let now = legacy.dumped_at.unwrap_or_else(Utc::now);
     let at: HashMap<String, usize> = legacy
         .subscriptions
@@ -1028,13 +1043,24 @@ fn subscriptions(
         .iter()
         .map(|t| (t.old_id.clone(), t.clone()))
         .collect();
-    let option_owner: HashMap<String, String> = dump
-        .rows("tariff_price_options")
-        .filter_map(|r| Some((r.string("id")?, r.string("tariff_id")?)))
-        .collect();
     let priced = dump
         .table("subscriptions")
         .is_some_and(|t| t.has("extra_devices_monthly_price"));
+    for row in dump.rows("clients") {
+        let Some(card) = row.string("id").map(|id| format!("client:{id}")) else {
+            continue;
+        };
+        if at.contains_key(&card) && row.flag("auto_renew_enabled") {
+            legacy.carried.renewals.insert(
+                card,
+                LRenewWish {
+                    option: row.string("auto_renew_price_option_id"),
+                    custom_minor: None,
+                    cheapest: true,
+                },
+            );
+        }
+    }
     for row in dump.rows("subscriptions") {
         let Some(id) = row.string("id") else { continue };
         let Some(index) = at.get(&id).copied() else {
@@ -1049,50 +1075,27 @@ fn subscriptions(
         {
             device_price(legacy, &row, &sub, tariff, who.clone());
         }
-        let old_tariff = row.string("tariff_id");
         if sub.kind != SubscriptionKind::Trial
-            && let Some(price) = row.f64("custom_price").and_then(minor_from_float)
-            && own_price(legacy, old_tariff.as_deref(), price)
+            && let Some(price) =
+                own_price(legacy, &row, sub.tariff_old_id.as_deref(), "custom_price")
         {
-            custom_price(
-                legacy,
-                "subscription",
-                id.clone(),
-                who.clone(),
-                row.f64("custom_price"),
-            );
+            custom_price(legacy, "subscription", id.clone(), who.clone(), price);
         }
         if sub.autorenew {
             if row.text("auto_renew_promo_code").is_some() {
                 autorenew_promo(legacy, "subscription", id.clone(), who.clone());
             }
-            let option = row.string("auto_renew_price_option_id");
-            let foreign = option
-                .as_ref()
-                .and_then(|o| option_owner.get(o))
-                .is_some_and(|owner| Some(owner) != old_tariff.as_ref());
-            let other = row
-                .string("auto_renew_tariff_id")
-                .filter(|t| Some(t) != old_tariff.as_ref());
-            if foreign {
-                let held = &mut legacy.subscriptions[index];
-                held.autorenew_period_old_id = None;
-                held.autorenew_days = option.and_then(|o| option_days.get(&o).copied());
-            }
-            if let Some(other) = other {
-                let name = tariffs
-                    .get(&other)
-                    .map_or(other.as_str(), |t| t.name.as_str());
-                legacy.problem(
-                    "autorenew_tariff",
-                    "subscription",
-                    Some(id.clone()),
-                    who.clone(),
-                    format!(
-                        "Автопродление в старой панели было настроено на другой тариф «{name}». Здесь продлится тариф самой подписки: сверьте в карточке клиента"
-                    ),
-                );
-            }
+            legacy.carried.renewals.insert(
+                id.clone(),
+                LRenewWish {
+                    option: row.string("auto_renew_price_option_id"),
+                    custom_minor: row
+                        .f64("custom_price")
+                        .and_then(minor_from_float)
+                        .filter(|p| *p > 0),
+                    cheapest: false,
+                },
+            );
         }
         if let Some(until) = row.time("banned_until").filter(|until| *until > now) {
             legacy.problem(
@@ -1141,6 +1144,16 @@ fn device_price(
         .saturating_mul(left)
         / 100;
     if (usual - total).abs() <= 1 {
+        return;
+    }
+    if total == 0 {
+        legacy.carried.device_limits.insert(
+            sub.old_id.clone(),
+            (
+                tariff.devices_included.saturating_add(sub.extra_devices),
+                sub.extra_devices,
+            ),
+        );
         return;
     }
     let shares = count * left;
@@ -1406,7 +1419,12 @@ fn limit_rule(
     if !row.bool("enabled").unwrap_or(true) {
         notes.push("в старой панели было выключено".into());
     }
+    let per_device = row.flag("scale_with_devices");
+    if per_device {
+        notes.push("порог умножается на число устройств, сверьте его".into());
+    }
     Ok(LLimitRule {
+        per_device,
         old_id: old_id.to_string(),
         name: cut(name, 120),
         tariffs,

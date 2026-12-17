@@ -411,6 +411,7 @@ pub struct LTrial {
 pub struct LTrialUse {
     pub client_old_id: String,
     pub trial_old_id: String,
+    pub listed: bool,
     pub used_at: Option<DateTime<Utc>>,
 }
 
@@ -438,10 +439,43 @@ pub struct LLimitRule {
     pub block: bool,
     pub hold_hours: Option<u32>,
     pub message: Option<String>,
+    pub per_device: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LPriceOption {
+    pub old_id: String,
+    pub days: u32,
+    pub price_minor: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LTerms {
+    pub days: u32,
+    pub options: Vec<LPriceOption>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LRenewWish {
+    pub option: Option<String>,
+    pub custom_minor: Option<i64>,
+    pub cheapest: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LPaidVolume {
+    pub by_id: bool,
+    pub fits: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct Carried {
+    pub terms: HashMap<String, LTerms>,
+    pub renewals: HashMap<String, LRenewWish>,
+    pub client_renewals: HashSet<String>,
+    pub volumes: HashMap<String, Vec<LPaidVolume>>,
+    pub volume_invoices: HashSet<String>,
+    pub device_limits: HashMap<String, (u32, u32)>,
     pub choices: HashMap<String, Vec<LChoice>>,
     pub option_tariff: HashMap<String, String>,
     pub sub_variant: HashMap<String, String>,

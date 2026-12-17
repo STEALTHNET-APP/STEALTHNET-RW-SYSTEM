@@ -3,6 +3,7 @@ use super::check::{SubIssues, identity_owners, legacy_map, links};
 use super::matcher::{Matched, RemnaIndex};
 use super::model::*;
 use super::runs::{self, IssueRow, Outcome, Progress, Stage};
+use super::settle::shorter;
 use crate::Services;
 use crate::error::{ServiceError, ServiceResult};
 use chrono::{DateTime, Utc};
@@ -47,6 +48,8 @@ pub struct Applier<'a> {
     periods_by_days: HashMap<(i64, u32), i64>,
     clients: HashMap<String, i64>,
     subs: HashMap<String, i64>,
+    deleted: HashSet<i64>,
+    offered: HashMap<i64, Vec<(u32, i64)>>,
     trial: carry::TrialMode,
     notify: Option<super::Notify>,
 }
@@ -60,7 +63,6 @@ async fn alive(tx: &mut Tx, table: &str, id: i64) -> ServiceResult<bool> {
         "tariff_categories" => {
             "SELECT EXISTS (SELECT 1 FROM tariff_categories WHERE id = $1 AND deleted_at IS NULL)"
         }
-        "tariffs" => "SELECT EXISTS (SELECT 1 FROM tariffs WHERE id = $1 AND deleted_at IS NULL)",
         "clients" => "SELECT EXISTS (SELECT 1 FROM clients WHERE id = $1 AND deleted_at IS NULL)",
         "subscriptions" => "SELECT EXISTS (SELECT 1 FROM subscriptions WHERE id = $1)",
         "tickets" => "SELECT EXISTS (SELECT 1 FROM tickets WHERE id = $1)",
@@ -147,6 +149,8 @@ impl<'a> Applier<'a> {
             periods_by_days: HashMap::new(),
             clients: HashMap::new(),
             subs: HashMap::new(),
+            deleted: HashSet::new(),
+            offered: HashMap::new(),
             trial: carry::TrialMode::Plain,
             notify,
         }
@@ -288,10 +292,10 @@ impl<'a> Applier<'a> {
         let total = self.legacy.tariffs.len();
         self.progress(Stage::Tariffs, 0, total).await?;
         let cat_map = legacy_map(self.services, &src_entity(source, "category")).await?;
-        let tariff_map = legacy_map(self.services, &src_entity(source, "tariff")).await?;
         let period_map = legacy_map(self.services, &src_entity(source, "period")).await?;
         let squads = self.known_squads().await;
         let mut tx = self.services.store().begin().await?;
+        let known = carry::known_tariffs(&mut tx, self.legacy).await?;
         let mut cat_rows = Vec::new();
         for category in &self.legacy.categories {
             let limit = self.legacy.category_limits.get(&category.old_id).copied();
@@ -316,44 +320,41 @@ impl<'a> Applier<'a> {
                 }
                 continue;
             }
-            let created = tx
-                .tariffs()
-                .create_category(&NewCategory {
-                    name: trimmed(&category.name, 64),
-                    sort: category.sort,
-                    visible: true,
-                })
-                .await?;
-            if let Some(limit) = limit {
-                tx.tariffs()
-                    .set_subscription_limit(created.id, Some(limit))
-                    .await?;
+            if !cat_map.contains_key(&category.old_id) {
+                cat_rows.push(self.create_category(&mut tx, category).await?);
             }
-            self.categories
-                .insert(category.old_id.clone(), created.id.0);
-            let data = match limit {
-                Some(limit) => serde_json::json!({ "limit": limit }),
-                None => serde_json::json!({}),
-            };
-            cat_rows.push((category.old_id.clone(), created.id.0, data));
         }
-        remember(
-            &mut tx,
-            &src_entity(source, "category"),
-            &cat_rows,
-            self.run_id,
-        )
-        .await?;
         let mut tariff_rows = Vec::new();
         let mut period_rows = Vec::new();
         let mut fallback: Option<i64> = None;
         for (done, tariff) in self.legacy.tariffs.iter().enumerate() {
             let ladder = self.legacy.device_discounts.get(&tariff.old_id);
-            if let Some((id, data)) = tariff_map.get(&tariff.old_id)
-                && alive(&mut tx, "tariffs", *id).await?
+            let found = known.get(&tariff.old_id);
+            if let Some(carry::Known {
+                id,
+                data,
+                moved,
+                deleted: true,
+                ..
+            }) = found
+            {
+                if *moved {
+                    tariff_rows.push((tariff.old_id.clone(), *id, data.clone()));
+                }
+                self.deleted.insert(*id);
+                self.tariffs.insert(tariff.old_id.clone(), *id);
+                self.tariff_names.insert(*id, tariff.name.clone());
+                continue;
+            }
+            if let Some(carry::Known {
+                id, data, moved, ..
+            }) = found
             {
                 let mut marks = carry::object(data);
-                let before = marks.len();
+                let before = marks.clone();
+                if self.legacy.carried.base_of(&tariff.old_id).is_some() {
+                    carry::variant_marks(&mut marks, tariff);
+                }
                 if let Some(ladder) = ladder
                     && !marks.contains_key("discounts")
                 {
@@ -379,27 +380,48 @@ impl<'a> Applier<'a> {
                 )
                 .await?;
                 self.issues.extend(issues);
-                if marks.len() > before {
+                if *moved || marks != before {
                     tariff_rows.push((tariff.old_id.clone(), *id, marks.into()));
                 }
-                let periods: Vec<(i64, i32)> =
-                    sqlx::query_as("SELECT id, days FROM tariff_periods WHERE tariff_id = $1")
-                        .bind(id)
-                        .fetch_all(tx.conn())
-                        .await?;
-                for (period, days) in periods {
-                    self.periods_by_days.insert((*id, days as u32), period);
+                let periods: Vec<(i64, i32, bool)> = sqlx::query_as(
+                    "SELECT id, days, active FROM tariff_periods WHERE tariff_id = $1",
+                )
+                .bind(id)
+                .fetch_all(tx.conn())
+                .await?;
+                for (period, days, active) in &periods {
+                    self.periods_by_days.insert((*id, *days as u32), *period);
+                    if *active {
+                        let offered = self.offered.entry(*id).or_default();
+                        offered.push((*days as u32, *period));
+                    }
                 }
                 for period in &tariff.periods {
-                    if let Some(old) = &period.old_id
-                        && let Some((pid, _)) = period_map.get(old)
-                    {
-                        self.periods.insert(old.clone(), *pid);
+                    let Some(old) = &period.old_id else { continue };
+                    let same = period_map
+                        .get(old)
+                        .map(|(pid, _)| *pid)
+                        .filter(|pid| periods.iter().any(|(id, ..)| id == pid));
+                    let by_days = self.periods_by_days.get(&(*id, period.days)).copied();
+                    if let Some(pid) = same.or(by_days) {
+                        self.periods.insert(old.clone(), pid);
+                        if same.is_none() {
+                            period_rows.push((old.clone(), pid, serde_json::json!({})));
+                        }
                     }
                 }
                 self.tariffs.insert(tariff.old_id.clone(), *id);
                 self.tariff_names.insert(*id, tariff.name.clone());
                 continue;
+            }
+            let legacy = self.legacy;
+            if !self.categories.contains_key(&tariff.category_old_id)
+                && let Some(category) = legacy
+                    .categories
+                    .iter()
+                    .find(|c| c.old_id == tariff.category_old_id)
+            {
+                cat_rows.push(self.create_category(&mut tx, category).await?);
             }
             let category_id = match self.categories.get(&tariff.category_old_id) {
                 Some(id) => *id,
@@ -424,7 +446,7 @@ impl<'a> Applier<'a> {
                 .legacy
                 .carried
                 .base_of(&tariff.old_id)
-                .is_some_and(|base| tariff_map.contains_key(base));
+                .is_some_and(|base| known.contains_key(base));
             if late {
                 on_sale = false;
                 self.issues.push(carry::variant_late("apply", tariff));
@@ -497,6 +519,9 @@ impl<'a> Applier<'a> {
             let id = created.id.0;
             let max = created.devices.extra.as_ref().map_or(0, |e| e.max);
             let mut marks = serde_json::Map::new();
+            if self.legacy.carried.base_of(&tariff.old_id).is_some() {
+                carry::variant_marks(&mut marks, tariff);
+            }
             if let Some(ladder) = ladder
                 && check_device_discounts(ladder, max).is_ok()
             {
@@ -521,6 +546,10 @@ impl<'a> Applier<'a> {
             tariff_rows.push((tariff.old_id.clone(), id, marks.into()));
             for period in &created.periods {
                 self.periods_by_days.insert((id, period.days), period.id.0);
+                if period.active {
+                    let offered = self.offered.entry(id).or_default();
+                    offered.push((period.days, period.id.0));
+                }
             }
             for period in &tariff.periods {
                 if let Some(old) = &period.old_id
@@ -537,6 +566,13 @@ impl<'a> Applier<'a> {
         }
         remember(
             &mut tx,
+            &src_entity(source, "category"),
+            &cat_rows,
+            self.run_id,
+        )
+        .await?;
+        remember(
+            &mut tx,
             &src_entity(source, "tariff"),
             &tariff_rows,
             self.run_id,
@@ -551,6 +587,42 @@ impl<'a> Applier<'a> {
         .await?;
         tx.commit().await?;
         self.progress(Stage::Tariffs, total, total).await
+    }
+
+    async fn create_category(
+        &mut self,
+        tx: &mut Tx,
+        category: &LCategory,
+    ) -> ServiceResult<(String, i64, serde_json::Value)> {
+        let created = tx
+            .tariffs()
+            .create_category(&NewCategory {
+                name: trimmed(&category.name, 64),
+                sort: category.sort,
+                visible: true,
+            })
+            .await?;
+        let limit = self.legacy.category_limits.get(&category.old_id).copied();
+        if let Some(limit) = limit {
+            tx.tariffs()
+                .set_subscription_limit(created.id, Some(limit))
+                .await?;
+        }
+        self.categories
+            .insert(category.old_id.clone(), created.id.0);
+        let data = match limit {
+            Some(limit) => serde_json::json!({ "limit": limit }),
+            None => serde_json::json!({}),
+        };
+        Ok((category.old_id.clone(), created.id.0, data))
+    }
+
+    fn live_tariffs(&self) -> HashMap<String, i64> {
+        self.tariffs
+            .iter()
+            .filter(|(_, id)| !self.deleted.contains(id))
+            .map(|(old, id)| (old.clone(), *id))
+            .collect()
     }
 
     async fn clients(&mut self) -> ServiceResult<()> {
@@ -573,6 +645,11 @@ impl<'a> Applier<'a> {
         }
         let claims = carry::TrialClaims::of(legacy);
         let people = carry::People::of(legacy);
+        let live = self.live_tariffs();
+        let carried = {
+            let mut conn = self.services.store().conn().await?;
+            carry::tariff_ids(&mut conn, source).await?
+        };
         for (batch_no, chunk) in legacy.clients.chunks(BATCH).enumerate() {
             let mut tx = self.services.store().begin().await?;
             let mut rows = Vec::with_capacity(chunk.len());
@@ -619,7 +696,8 @@ impl<'a> Applier<'a> {
                     .apply(
                         &mut tx,
                         legacy,
-                        &self.tariffs,
+                        &live,
+                        &carried,
                         client,
                         ClientId(id),
                         &mut marks,
@@ -900,11 +978,24 @@ impl<'a> Applier<'a> {
     }
 
     fn autorenew_period(&self, sub: &LSubscription, tariff: Option<i64>) -> Option<i64> {
-        let tariff = tariff?;
+        let tariff = tariff.filter(|t| !self.deleted.contains(t))?;
+        let offered = self.offered.get(&tariff).map_or(&[][..], Vec::as_slice);
         if let Some(old) = &sub.autorenew_period_old_id
             && let Some(id) = self.periods.get(old)
+            && offered.iter().any(|(_, period)| period == id)
         {
             return Some(*id);
+        }
+        if self.source() == Source::Stealthnet
+            && !offered.is_empty()
+            && let Some(want) = sub.autorenew_days
+        {
+            let days: Vec<u32> = offered.iter().map(|(days, _)| *days).collect();
+            let got = shorter(want, &days)?;
+            return offered
+                .iter()
+                .find(|(days, _)| *days == got)
+                .map(|(_, id)| *id);
         }
         if let Some(days) = sub.autorenew_days
             && let Some(id) = self.periods_by_days.get(&(tariff, days))
@@ -1042,6 +1133,12 @@ impl<'a> Applier<'a> {
                     .get(&sub.old_id)
                     .map(|(_, data)| carry::object(data))
                     .unwrap_or_default();
+                let ours = marks.contains_key("device_price");
+                if !marks.contains_key("device_limit")
+                    && carry::device_limit(&mut tx, legacy, sub, sub_id, tariff, ours).await?
+                {
+                    marks.insert("device_limit".into(), serde_json::Value::Bool(true));
+                }
                 if !marks.contains_key("device_price")
                     && carry::device_price(&mut tx, legacy, sub, sub_id, tariff).await?
                 {
@@ -1685,13 +1782,14 @@ impl<'a> Applier<'a> {
 
     async fn extras(&mut self) -> ServiceResult<()> {
         self.progress(Stage::Extras, 0, 1).await?;
+        let live = self.live_tariffs();
         let mut extras = super::extras::Extras {
             services: self.services,
             legacy: self.legacy,
             admin: self.admin,
             run_id: self.run_id,
             clients: &self.clients,
-            tariffs: &self.tariffs,
+            tariffs: &live,
             tariff_names: &self.tariff_names,
             periods_by_days: &self.periods_by_days,
             periods: &self.periods,

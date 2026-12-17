@@ -18,6 +18,7 @@ pub mod pgcustom;
 pub mod pgdump;
 pub mod remnashop;
 pub mod runs;
+pub mod settle;
 pub mod software;
 pub mod sqlite;
 pub mod stealthnet;
@@ -25,6 +26,8 @@ pub mod stealthnet_carry;
 pub mod table;
 pub mod telegram_shop;
 
+#[cfg(test)]
+mod carry_repeat_tests;
 #[cfg(test)]
 mod carry_tests;
 #[cfg(test)]
@@ -912,6 +915,7 @@ pub async fn apply_legacy(
         }
     };
     let matched = matcher::match_all(legacy, &index, &HashSet::new());
+    let legacy = &*settle::settle(legacy, Some(&index), &matched, &HashSet::new());
     let plan = legacy.source != Source::StealthnetSoftware
         && check_currency(services, legacy.currency).await?;
     let applier = apply::Applier::new(

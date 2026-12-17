@@ -363,12 +363,16 @@ pub async fn preview(
     legacy: &Legacy,
     remna: Result<Option<RemnaIndex>, String>,
 ) -> ServiceResult<Checked> {
-    let mut issues = problem_issues(legacy);
-    let mut skipped = legacy.skipped.clone();
     let source: Source = legacy.source;
     let clients_entity = source.entity("client");
     let mapped = legacy_map(services, &clients_entity).await?;
     let subs_map = legacy_map(services, &source.entity("subscription")).await?;
+    let index = remna.as_ref().ok().and_then(Option::as_ref);
+    let matched = index.map_or_else(Vec::new, |index| match_all(legacy, index, &HashSet::new()));
+    let moved: HashSet<&str> = subs_map.keys().map(String::as_str).collect();
+    let legacy = &*super::settle::settle(legacy, index, &matched, &moved);
+    let mut issues = problem_issues(legacy);
+    let mut skipped = legacy.skipped.clone();
     let (by_tg, by_email) = identity_owners(services, legacy).await?;
     let mut existing = Existing::default();
     let mut target_client: HashMap<&str, i64> = HashMap::new();
@@ -396,12 +400,11 @@ pub async fn preview(
         existing.clients = u64::try_from(total).unwrap_or(0);
     }
     let mut plan = RemnaPlan::default();
-    match remna {
+    match &remna {
         Ok(Some(index)) => {
             plan.connected = true;
             plan.users = index.len() as u64;
-            let matched = match_all(legacy, &index, &HashSet::new());
-            let sub_issues = SubIssues::new(legacy, &index);
+            let sub_issues = SubIssues::new(legacy, index);
             let user_ids: Vec<i64> = matched
                 .iter()
                 .filter_map(|m| match m {
@@ -513,7 +516,7 @@ pub async fn preview(
             );
         }
         Ok(None) => {}
-        Err(err) => plan.error = Some(err),
+        Err(err) => plan.error = Some(err.clone()),
     }
     let currency = currency_plan(
         services,
@@ -602,7 +605,15 @@ pub async fn preview(
     } else {
         (None, None)
     };
-    issues.extend(super::carry::preview(services, legacy, multi.as_ref()).await?);
+    let carried = super::carry::Check {
+        services,
+        legacy,
+        index,
+        matched: &matched,
+        clients: &mapped,
+        subs: &subs_map,
+    };
+    issues.extend(carried.issues(multi.as_ref(), &mut skipped).await?);
     let preview = Preview {
         detected: legacy.source,
         dumped_at: legacy.dumped_at,
