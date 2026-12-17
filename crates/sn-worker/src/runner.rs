@@ -3,6 +3,7 @@ use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use sn_domain::jobs::{JobKind, JobPayload};
 use sn_domain::order::OrderStatus;
+use sn_services::app_api::{FREE_BATCH, FREE_BUDGET};
 use sn_services::audit_journal::clearing::{RETENTION_SWEEP_START, RetentionSweep};
 use sn_services::checkout::cancel_if_unpaid;
 use sn_services::clients::{PURGE_BATCH, PURGE_BUDGET, REMNA_BATCH};
@@ -601,7 +602,7 @@ impl Worker {
                 .await
                 .and_then(|report| serde_json::to_value(report).map_err(json_error)),
         );
-        let (devices, traffic, deleted_remna) = if self.services.remna().is_ok() {
+        let (devices, traffic, deleted_remna, app_free) = if self.services.remna().is_ok() {
             let subscriptions = self.services.subscriptions();
             let devices = step(
                 "release_held_devices",
@@ -624,9 +625,18 @@ impl Worker {
                     .await
                     .and_then(|report| serde_json::to_value(report).map_err(json_error)),
             );
-            (devices, traffic, deleted_remna)
+            let app_free = step(
+                "app_free",
+                self.services
+                    .app_api()
+                    .tend_free(FREE_BATCH, FREE_BUDGET)
+                    .await
+                    .and_then(|report| serde_json::to_value(report).map_err(json_error)),
+            );
+            (devices, traffic, deleted_remna, app_free)
         } else {
             (
+                serde_json::Value::Null,
                 serde_json::Value::Null,
                 serde_json::Value::Null,
                 serde_json::Value::Null,
@@ -645,6 +655,7 @@ impl Worker {
             "settled_traffic": traffic,
             "purged_clients": deleted_clients,
             "deleted_remna_users": deleted_remna,
+            "app_free": app_free,
         }))
     }
 

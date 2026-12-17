@@ -1,5 +1,5 @@
 use super::status::email_of;
-use super::{AppApi, AppResult, AppStatus, DeviceId, Refusal, Registration};
+use super::{AppApi, AppResult, AppSession, AppStatus, DeviceId, Refusal, Registration};
 use crate::auth::{ClientLogin, RequestMeta, hash_password_async};
 use crate::email_change::{EmailProofInput, EmailTake};
 use crate::limits::{address_key, rules};
@@ -42,7 +42,7 @@ pub enum AccountLogin {
     CodeSent(CodeSent),
 }
 
-fn filled(value: &Option<String>) -> Option<&str> {
+pub(super) fn filled(value: &Option<String>) -> Option<&str> {
     value
         .as_deref()
         .map(str::trim)
@@ -57,7 +57,7 @@ fn password_fits(password: &str) -> bool {
     PASSWORD.contains(&password.chars().count())
 }
 
-fn device_of(raw: Option<&str>) -> AppResult<Option<DeviceId>> {
+pub(super) fn device_of(raw: Option<&str>) -> AppResult<Option<DeviceId>> {
     match raw {
         Some(raw) => Ok(Some(
             DeviceId::parse(raw).ok_or_else(Refusal::invalid_device_id)?,
@@ -188,7 +188,7 @@ impl AppApi<'_> {
         }
         let client_id = login.principal.client_id;
         let registration = match &device {
-            Some(device) => Some(self.register(client_id, device, info).await?),
+            Some(device) => Some(self.register(client_id.into(), device, info).await?),
             None => None,
         };
         let status = self.status(client_id, device.as_ref()).await?;
@@ -319,16 +319,21 @@ impl AppApi<'_> {
 
     pub async fn refresh(
         &self,
-        principal: &ClientPrincipal,
+        session: &AppSession,
         meta: &RequestMeta,
     ) -> AppResult<ClientLogin> {
+        let principal = &session.principal;
         self.pace(rules::APP_TOKEN_CLIENT, &principal.client_id.to_string())
             .await?;
-        let login = self
-            .services
-            .auth()
-            .client_session_for(principal.client_id, SessionChannel::Cabinet, meta, false)
-            .await?;
+        let login = match session.key {
+            Some(key) => self.refresh_key(principal.client_id, key, meta).await?,
+            None => {
+                self.services
+                    .auth()
+                    .client_session_for(principal.client_id, SessionChannel::Cabinet, meta, false)
+                    .await?
+            }
+        };
         if let Some(session) = principal.session_id {
             let mut conn = self.services.store().conn().await?;
             conn.sessions()

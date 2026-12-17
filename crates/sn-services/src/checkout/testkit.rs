@@ -51,6 +51,7 @@ pub(crate) struct TestPay {
     pub refunds: Mutex<Vec<RefundRequest>>,
     pub refund_waits: Mutex<bool>,
     pub canceled: Mutex<Vec<String>>,
+    pub wants_email: Mutex<bool>,
 }
 
 #[async_trait]
@@ -96,6 +97,10 @@ impl PaymentProvider for TestPay {
 
     fn supports_refunds(&self) -> bool {
         true
+    }
+
+    fn needs_email(&self, _config: &ProviderConfig, _method: Option<&str>) -> bool {
+        *self.wants_email.lock().unwrap()
     }
 
     async fn create_invoice(

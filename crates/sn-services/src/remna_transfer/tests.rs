@@ -5,6 +5,7 @@ use sn_domain::client::{Client, IdentityKind, Locale, NewIdentity, RegistrationS
 use sn_domain::ids::{RemnaUserId, SquadId, SubscriptionId};
 use sn_domain::subscription::{
     AutoRenewState, RemnaLink, Subscription, SubscriptionKind, remna_description,
+    remna_free_description,
 };
 use sn_domain::tariff::{CurrencyPrices, DevicePolicy, ExtraDevices};
 use sn_domain::traffic::{GIB, TrafficPolicy, TrafficReset, TrafficStrategy};
@@ -633,6 +634,45 @@ async fn подписка_без_ссылки_получает_новую_и_е�
         .find(|u| u.username == "ivan_vpn")
         .unwrap();
     assert_eq!(url, made.subscription_url);
+    env.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn забор_не_превращает_бесплатный_доступ_в_подписку() {
+    let Some(env) = env().await else { return };
+    let ivan = env.client(Some((111, "ivan")), None).await;
+    let mut free = sample_user(1, "ivan");
+    free.description = Some(remna_free_description(ivan.public_id));
+    free.telegram_id = Some(111);
+    let mut stranger = sample_user(2, "chuzhoy-free");
+    stranger.description = Some(remna_free_description(Uuid::from_u128(77)));
+    for user in [&free, &stranger] {
+        env.fake.insert_user((*user).clone());
+    }
+    let checked = env.ops().check_now(Direction::Pull, None).await.unwrap();
+    let plan = checked.plan.clone().unwrap();
+    assert_eq!(
+        (
+            plan.remna_users,
+            plan.same,
+            plan.attach.count,
+            plan.create.count
+        ),
+        (2, 2, 0, 0)
+    );
+    let progress = done(
+        env.ops()
+            .start_now(checked.id, StartOptions::default(), None)
+            .await
+            .unwrap(),
+    );
+    assert_eq!((progress.attached, progress.clients), (0, 0));
+    let mut conn = env.db.store.conn().await.unwrap();
+    for user in [&free, &stranger] {
+        let found = conn.subscriptions().by_remna_user(user.id).await.unwrap();
+        assert!(found.is_none(), "{}", user.username);
+    }
+    drop(conn);
     env.db.cleanup().await;
 }
 

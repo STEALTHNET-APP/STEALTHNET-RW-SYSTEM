@@ -661,12 +661,17 @@ async fn check_device(
     let users: Vec<i64> = found.iter().map(|holder| holder.remna_user.0).collect();
     let mut conn = ctx.store.conn().await?;
     let holders = store::holders(&mut conn, &users).await?;
-    let clients: BTreeSet<i64> = holders.iter().map(|holder| holder.client_id).collect();
+    let free = store::free_holders(&mut conn, &users).await?;
+    let clients: BTreeSet<i64> = holders
+        .iter()
+        .map(|holder| holder.client_id)
+        .chain(free.iter().copied())
+        .collect();
     let ids: Vec<i64> = clients.into_iter().collect();
     let people = store::people(&mut conn, &ids).await?;
     Ok(Json(DeviceCheckView {
         title: found.first().map(|holder| holder.title.clone()),
-        strangers: users.len().saturating_sub(holders.len()),
+        strangers: users.len().saturating_sub(holders.len() + free.len()),
         listed: store::ban_of(&mut conn, hwid).await?.is_some(),
         owners: ids
             .into_iter()

@@ -17,8 +17,8 @@ use sn_domain::access::ClientPrincipal;
 use sn_domain::client::Locale;
 use sn_domain::lang;
 use sn_services::app_api::{
-    AccountLogin, AppError, CodeSent, DeviceId, GuestRequest, LoginRequest, PaymentRequest,
-    Refusal, Registered, Registration, SignIn, moment,
+    AccountLogin, AppError, AppSession, CodeSent, DeviceId, GuestRequest, KeyRequest, LoginRequest,
+    PaymentRequest, Refusal, Registered, Registration, SignIn, moment,
 };
 use sn_services::auth::ClientLogin;
 use sn_store::AppDeviceInfo;
@@ -36,6 +36,7 @@ type Answer = Result<Response, Denied>;
 pub fn routes(state: &AppState) -> Router<AppState> {
     Router::new()
         .route("/guest/login", post(guest_login))
+        .route("/key/login", post(key_login))
         .route("/status", get(status))
         .route("/subscription/status", get(status))
         .route("/plans", get(plans))
@@ -180,20 +181,34 @@ async fn opened(State(state): State<AppState>, request: Request, next: Next) -> 
     }
 }
 
-struct AppClient(ClientPrincipal);
+struct AppClient(AppSession);
 
 impl FromRequestParts<AppState> for AppClient {
     type Rejection = Denied;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Denied> {
         let token = bearer(&parts.headers).ok_or_else(Refusal::unauthorized)?;
-        let principal = state
+        let session = state
             .services
             .auth()
             .app_session(&token)
             .await
             .map_err(AppError::from)?;
-        Ok(AppClient(principal))
+        Ok(AppClient(session))
+    }
+}
+
+struct Holder(ClientPrincipal);
+
+impl FromRequestParts<AppState> for Holder {
+    type Rejection = Denied;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Denied> {
+        let AppClient(session) = AppClient::from_request_parts(parts, state).await?;
+        match session.key {
+            None => Ok(Holder(session.principal)),
+            Some(_) => Err(Refusal::full_login_required().into()),
+        }
     }
 }
 
@@ -342,6 +357,36 @@ async fn guest_login(
     Ok(answer(status, with_token(reply, &entered.login)))
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct KeyBody {
+    #[serde(
+        alias = "token",
+        alias = "url",
+        alias = "subscription_key",
+        alias = "subscription_url",
+        deserialize_with = "text"
+    )]
+    key: Option<String>,
+    #[serde(flatten)]
+    device: Device,
+}
+
+async fn key_login(
+    State(state): State<AppState>,
+    Meta(meta): Meta,
+    AppBody(body): AppBody<KeyBody>,
+) -> Answer {
+    required(&[("key", &body.key)])?;
+    let request = KeyRequest {
+        key: body.key.unwrap_or_default(),
+        info: body.device.info(),
+        device_id: given(body.device.device_id),
+    };
+    let entered = state.services.app_api().key_login(&request, &meta).await?;
+    Ok(signed_in(&entered))
+}
+
 async fn status(
     State(state): State<AppState>,
     client: AppClient,
@@ -350,13 +395,13 @@ async fn status(
     let status = state
         .services
         .app_api()
-        .status(client.0.client_id, device.as_ref())
+        .status(client.0.viewer(), device.as_ref())
         .await?;
     Ok(answer(StatusCode::OK, fields(&status)))
 }
 
 async fn plans(State(state): State<AppState>, client: AppClient) -> Answer {
-    let plans = state.services.app_api().plans(client.0.client_id).await?;
+    let plans = state.services.app_api().plans(client.0.viewer()).await?;
     Ok(answer(StatusCode::OK, fields(&plans)))
 }
 
@@ -388,11 +433,11 @@ async fn pay(
     let address = meta.ip.as_deref().and_then(|ip| ip.parse().ok());
     let created = state
         .services
-        .for_client_session(&client.0)
+        .for_client_session(&client.0.principal)
         .await
         .map_err(AppError::from)?
         .app_api()
-        .pay(client.0.client_id, &request, address)
+        .pay(client.0.viewer(), &request, address)
         .await?;
     Ok(answer(StatusCode::CREATED, fields(&created)))
 }
@@ -405,7 +450,7 @@ async fn payment(
     let payment = state
         .services
         .app_api()
-        .payment(client.0.client_id, &id)
+        .payment(client.0.viewer(), &id)
         .await?;
     Ok(answer(StatusCode::OK, fields(&payment)))
 }
@@ -472,7 +517,7 @@ impl AccountBody {
 
 async fn register(
     State(state): State<AppState>,
-    client: AppClient,
+    client: Holder,
     Meta(meta): Meta,
     AppBody(body): AppBody<AccountBody>,
 ) -> Answer {
@@ -499,7 +544,7 @@ async fn register(
 
 async fn confirm(
     State(state): State<AppState>,
-    client: AppClient,
+    client: Holder,
     Meta(meta): Meta,
     Current(device): Current,
     AppBody(body): AppBody<AccountBody>,
@@ -620,7 +665,7 @@ async fn confirm_password(
 
 async fn devices(
     State(state): State<AppState>,
-    client: AppClient,
+    client: Holder,
     Current(device): Current,
 ) -> Answer {
     let list = state
@@ -633,7 +678,7 @@ async fn devices(
 
 async fn add_device(
     State(state): State<AppState>,
-    client: AppClient,
+    client: Holder,
     AppBody(body): AppBody<Device>,
 ) -> Answer {
     let device_id = body.device_id.clone().unwrap_or_default();
@@ -654,7 +699,7 @@ async fn add_device(
 
 async fn remove_device(
     State(state): State<AppState>,
-    client: AppClient,
+    client: Holder,
     Path(hwid): Path<String>,
 ) -> Answer {
     state

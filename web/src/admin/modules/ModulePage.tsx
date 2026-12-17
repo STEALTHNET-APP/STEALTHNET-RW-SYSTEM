@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
 import { api, ApiError } from '../../lib/api';
 import { pathPart } from '../../lib/apiPath';
 import { AutomationsRelease } from '../automations/Release';
 import { useSession } from '../session';
 import { PAYOUT_KEY, PayoutMethods, payoutItems, payoutProblem, payoutRows, type PayoutRow } from '../referral/PayoutMethods';
-import { changedConfig, initialValues, missingRequired, SchemaFields, type FieldValues, type SecretState } from '../SchemaFields';
+import { changedConfig, initialValues, missingRequired, SchemaFields, type FieldSlot, type FieldValues, type SecretState } from '../SchemaFields';
 import { Switch } from '../ui';
 import { AiModelField } from './AiModelField';
 import { AiUsage } from './AiUsage';
@@ -13,6 +13,7 @@ import type { ModuleConfig, ModulesData, ModuleView } from './model';
 import { ClerkSetup } from './ClerkSetup';
 import { OauthSetup } from './OauthSetup';
 import { ReachStatus } from './ReachStatus';
+import { SquadField } from './SquadField';
 import { Webhooks } from '../webhooks/Webhooks';
 import { AlertChannels } from '../alertchannels/AlertChannels';
 import { GiftModeNote } from '../referral/GiftModeNote';
@@ -163,6 +164,10 @@ export function ModulePage() {
     );
   }
 
+  const ownFields: Record<string, Record<string, (slot: FieldSlot) => ReactNode>> = {
+    ai: { model: (slot) => <AiModelField slot={slot} values={values} config={cfg.config} busy={busy} /> },
+    app_api: { free_squad: (slot) => <SquadField slot={slot} busy={busy} /> },
+  };
   const section = view.info.menu?.label ?? OWN_SCREENS[view.info.id] ?? null;
   const payoutField = cfg.schema.find((f) => f.key === PAYOUT_KEY && f.kind.type === 'list') ?? null;
 
@@ -256,7 +261,7 @@ export function ModulePage() {
             onSecrets={setSecrets}
             busy={busy}
             idPrefix={`mod-${id}`}
-            custom={view.info.id === 'ai' ? { model: (slot) => <AiModelField slot={slot} values={values} config={cfg.config} busy={busy} /> } : undefined}
+            custom={ownFields[view.info.id]}
           />
           {payoutField && payouts ? (
             <PayoutMethods

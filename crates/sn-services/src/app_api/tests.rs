@@ -25,6 +25,9 @@ use sn_store::{AppDeviceInfo, Db, NewClient, NewPeriod, NewTariff};
 use std::sync::Arc;
 use uuid::Uuid;
 
+mod free;
+mod key;
+
 const DEVICE: &str = "a1b2c3d4e5f60718";
 const PASSWORD: &str = "очень-надёжный-пароль";
 
@@ -181,8 +184,12 @@ async fn count(kit: &Kit, table: &str) -> i64 {
         .unwrap()
 }
 
-async fn principal(kit: &Kit, token: &str) -> ClientPrincipal {
+async fn session(kit: &Kit, token: &str) -> AppSession {
     kit.services.auth().app_session(token).await.unwrap()
+}
+
+async fn principal(kit: &Kit, token: &str) -> ClientPrincipal {
+    session(kit, token).await.principal
 }
 
 fn buy(tariff: &Tariff, days: u32) -> PaymentRequest {
@@ -1403,8 +1410,9 @@ async fn пароль_восстанавливается_кодом_и_токе�
             .is_err(),
         "прежние входы закрыты"
     );
-    let me = principal(&kit, &fresh.login.token).await;
-    let next = app.refresh(&me, &who).await.unwrap();
+    let held = session(&kit, &fresh.login.token).await;
+    let next = app.refresh(&held, &who).await.unwrap();
+    let me = held.principal;
     assert_ne!(next.token, fresh.login.token);
     principal(&kit, &next.token).await;
     principal(&kit, &fresh.login.token).await;

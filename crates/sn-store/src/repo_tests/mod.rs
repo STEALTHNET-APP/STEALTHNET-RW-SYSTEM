@@ -1,5 +1,6 @@
 mod antishare;
 mod app_devices;
+mod app_free;
 mod bot_marks;
 mod channel;
 mod client_discounts;

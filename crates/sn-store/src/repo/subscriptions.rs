@@ -342,6 +342,18 @@ impl<'c> SubscriptionsRepo<'c> {
         row.map(TryInto::try_into).transpose()
     }
 
+    pub async fn by_link(&mut self, short_uuids: &[String]) -> StoreResult<Option<Subscription>> {
+        let row: Option<SubscriptionRow> = sqlx::query_as(&format!(
+            "SELECT {COLUMNS} FROM subscriptions WHERE short_uuid = ANY($1) \
+             AND EXISTS (SELECT 1 FROM clients c WHERE c.id = client_id AND c.deleted_at IS NULL) \
+             ORDER BY ended_at IS NOT NULL, array_position($1, short_uuid), id DESC LIMIT 1"
+        ))
+        .bind(short_uuids)
+        .fetch_optional(&mut *self.conn)
+        .await?;
+        row.map(TryInto::try_into).transpose()
+    }
+
     pub async fn by_remna_username(&mut self, username: &str) -> StoreResult<Option<Subscription>> {
         let row: Option<SubscriptionRow> = sqlx::query_as(&format!(
             "SELECT {COLUMNS} FROM subscriptions WHERE remna_username = $1"

@@ -626,6 +626,54 @@ async fn ключу_api_адреса_не_отдаются() {
 }
 
 #[tokio::test]
+async fn устройство_на_бесплатном_доступе_числится_за_клиентом() {
+    let Some(h) = blocks_http(true).await else {
+        return;
+    };
+    let owner = h.owner().await;
+    let (paying, _) = linked(&h, 5_093_118_811, 42).await;
+    let resting = h.client(5_093_118_812).await;
+    for user in [42, 43, 44, 900] {
+        h.remna
+            .add_device(sample_device(RemnaUserId(user), HWID, start()));
+    }
+    {
+        let mut conn = h.services().store().conn().await.unwrap();
+        for (client, user) in [(paying, 43_i64), (resting, 44)] {
+            sqlx::query(
+                "INSERT INTO app_free_access (client_id, entered_at, seen_at, status, remna_user_id, \
+                     squad, traffic_limit_bytes, period_started_at, refresh_at) \
+                 VALUES ($1, $2, $2, 'active', $3, gen_random_uuid(), 1, $2, $2 + interval '30 days')",
+            )
+            .bind(client.0)
+            .bind(start())
+            .bind(user)
+            .execute(conn.conn())
+            .await
+            .unwrap();
+        }
+    }
+    let (status, found) = h
+        .write(
+            Method::POST,
+            &format!("{BASE}/devices/check"),
+            &owner,
+            json!({ "hwid": HWID }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{found}");
+    let owners: Vec<i64> = found["owners"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|owner| owner["client_id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(owners, [paying.0, resting.0]);
+    assert_eq!(found["strangers"], 1, "чужой только 900-й: {found}");
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn устройство_добавляется_и_по_умолчанию_только_отмечается() {
     let Some(h) = blocks_http(true).await else {
         return;

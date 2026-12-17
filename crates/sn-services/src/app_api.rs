@@ -14,7 +14,9 @@ use std::borrow::Cow;
 
 mod account;
 mod devices;
+mod free;
 mod guest;
+mod key;
 mod payments;
 mod status;
 #[cfg(test)]
@@ -22,8 +24,11 @@ mod tests;
 
 pub use account::{AccountLogin, CodeSent, LoginRequest, SignIn};
 pub use devices::{AppDeviceView, DeviceId, DeviceList, Registered, Registration};
+pub(crate) use free::FreeGate;
+pub use free::{AppFreeTraffic, FREE_BATCH, FREE_BUDGET, FreeRun};
 pub(crate) use guest::TrialGate;
 pub use guest::{Entered, GuestRequest};
+pub use key::{AppSession, KeyAccess, KeyRequest, Viewer};
 pub use payments::{
     AppMethod, AppOption, AppPayment, AppPlan, PaymentCreated, PaymentRequest, PaymentReturn,
     Plans, ReturnStatus,
@@ -215,6 +220,51 @@ impl Refusal {
             "account_required",
             "Управлять устройствами можно после создания личного кабинета по почте.",
             "You can manage devices after you create an account with your email.",
+        )
+    }
+
+    pub fn full_login_required() -> Self {
+        Refusal::of(
+            403,
+            "full_login_required",
+            "По ключу подписки это недоступно. Войдите по почте или без регистрации.",
+            "This is not available with a subscription key. Sign in with your email or as a guest.",
+        )
+    }
+
+    fn key_login_disabled() -> Self {
+        Refusal::of(
+            403,
+            "key_login_disabled",
+            "Вход по ключу подписки сейчас выключен. Войдите другим способом.",
+            "Signing in with a subscription key is turned off now. Use another way to sign in.",
+        )
+    }
+
+    fn key_unsupported() -> Self {
+        Refusal::of(
+            400,
+            "key_unsupported",
+            "Это ключ одного сервера. Нужна ссылка подписки: она начинается с https://.",
+            "This is a key for a single server. A subscription link is needed: it starts with https://.",
+        )
+    }
+
+    fn key_not_found() -> Self {
+        Refusal::of(
+            404,
+            "key_not_found",
+            "Ключ не найден. Скопируйте ссылку подписки в боте или личном кабинете целиком.",
+            "The key was not found. Copy the whole subscription link from the bot or your account.",
+        )
+    }
+
+    fn key_outdated() -> Self {
+        Refusal::of(
+            409,
+            "key_outdated",
+            "Эта подписка закрыта, у вас есть новая. Скопируйте её ссылку в боте или личном кабинете.",
+            "This subscription is closed and you have a new one. Copy its link from the bot or your account.",
         )
     }
 

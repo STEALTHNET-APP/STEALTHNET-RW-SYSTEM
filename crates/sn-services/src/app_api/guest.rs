@@ -17,6 +17,7 @@ use sn_domain::order::{NewOrder, OrderKind, OrderStatus, PurchaseIntent};
 use sn_domain::plan::whole_seconds;
 use sn_domain::pricing::Quote;
 use sn_domain::settings::TrialVariant;
+use sn_domain::traffic::{GIB, TrafficPolicy, TrafficReset};
 use sn_modules::catalog::antibot::signups::Origin;
 use sn_store::{
     AppDevice, AppDeviceInfo, AppTrial, Db, LockSpace, NewAppDevice, NewClient, SessionChannel, Tx,
@@ -106,12 +107,22 @@ pub fn note(info: &AppDeviceInfo) -> String {
 
 impl AppApi<'_> {
     pub(super) fn trial_terms(&self) -> Option<TrialVariant> {
-        let days = self.settings().trial_days;
+        let own = self.settings();
+        let days = own.trial_days;
         let settings = self.services.settings();
         let variant = settings.trial.offered().first().copied()?.clone();
+        let traffic = match own.trial_traffic_gb {
+            Some(0) => TrafficPolicy::UNLIMITED,
+            Some(gb) => TrafficPolicy {
+                limit_bytes: Some(u64::from(gb) * GIB),
+                reset: TrafficReset::NoReset,
+            },
+            None => variant.traffic,
+        };
         (days > 0).then_some(TrialVariant {
             days,
             devices: 1,
+            traffic,
             ..variant
         })
     }
@@ -151,6 +162,10 @@ impl AppApi<'_> {
         self.finish_trial(&record).await?;
         self.bind_guest(&record, &device, &request.info).await?;
         let status = self.status(record.client_id, Some(&device)).await?;
+        if status.subscription.free.is_some() {
+            self.bind_free(record.client_id, &device, &request.info)
+                .await?;
+        }
         {
             let mut conn = self.services.store().conn().await?;
             conn.app_devices()

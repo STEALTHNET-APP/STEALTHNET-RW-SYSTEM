@@ -42,6 +42,8 @@ export type CardStats = {
   miniapp_seen_at: string | null;
 };
 
+export type CardFree = { traffic_used_bytes: number; traffic_limit_bytes: number; refresh_at: string };
+
 export type ClientCard = {
   client: Client & { locale: 'ru' | 'en' };
   identities: Identity[];
@@ -56,6 +58,7 @@ export type ClientCard = {
   access_code?: boolean;
   multi_subscriptions?: boolean;
   receipt_email?: string | null;
+  free?: CardFree | null;
   consents?: ConsentRecord[];
 };
 

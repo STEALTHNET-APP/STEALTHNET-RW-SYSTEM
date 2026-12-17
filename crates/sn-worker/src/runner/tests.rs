@@ -35,6 +35,7 @@ use sn_store::{
 };
 use std::sync::Mutex;
 
+mod app_free;
 mod clock;
 mod sessions;
 

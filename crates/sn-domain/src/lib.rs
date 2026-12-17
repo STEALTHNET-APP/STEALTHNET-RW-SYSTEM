@@ -1,5 +1,6 @@
 pub mod access;
 pub mod alerts;
+pub mod app_free;
 pub mod bot_connect;
 pub mod bot_content;
 pub mod bot_content_en;
@@ -45,6 +46,7 @@ pub mod promotion;
 pub mod recipient;
 pub mod renewal;
 pub mod settings;
+pub mod sub_key;
 pub mod subscription;
 pub mod support;
 pub mod tariff;

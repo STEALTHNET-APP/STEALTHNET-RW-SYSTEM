@@ -1,5 +1,5 @@
-use super::status::{AppSubscription, UserType, VpnProfile, limit_of, live, main_subscription};
-use super::{AppApi, AppError, AppResult, RETURN_PATH, Refusal, stamp};
+use super::status::{AppSubscription, UserType, VpnProfile, limit_of, live};
+use super::{AppApi, AppError, AppResult, RETURN_PATH, Refusal, Viewer, stamp};
 use crate::Actor;
 use crate::checkout::{
     CartRequest, Channel, CheckoutRequest, CheckoutResult, ClientOffer, held_subscriptions,
@@ -12,7 +12,7 @@ use serde_json::Number;
 use sn_domain::DomainError;
 use sn_domain::access::ClientChannel;
 use sn_domain::client::Locale;
-use sn_domain::ids::{CategoryId, ClientId, SubscriptionId};
+use sn_domain::ids::{CategoryId, SubscriptionId};
 use sn_domain::lang;
 use sn_domain::money::{Amount, Money};
 use sn_domain::order::{Order, OrderStatus, PurchaseIntent};
@@ -276,7 +276,9 @@ async fn find(conn: &mut Conn, id: Uuid) -> AppResult<Option<(Order, Option<Paym
 }
 
 impl AppApi<'_> {
-    pub async fn plans(&self, client_id: ClientId) -> AppResult<Plans> {
+    pub async fn plans(&self, viewer: impl Into<Viewer>) -> AppResult<Plans> {
+        let viewer = viewer.into();
+        let client_id = viewer.client_id;
         let guest = self.is_guest(client_id).await?;
         let offers = self
             .services
@@ -290,12 +292,12 @@ impl AppApi<'_> {
             .collect();
         totals.sort_by_key(|total| total.minor);
         totals.dedup();
-        let standing = self.standing(client_id).await?;
+        let standing = self.standing(viewer).await?;
         Ok(Plans {
-            user_type: if guest {
-                UserType::Guest
-            } else {
-                UserType::Account
+            user_type: match (viewer.key, guest) {
+                (Some(_), _) => UserType::Key,
+                (None, true) => UserType::Guest,
+                (None, false) => UserType::Account,
             },
             plans: offers
                 .into_iter()
@@ -304,18 +306,21 @@ impl AppApi<'_> {
                     plan(offer, guest, replaces)
                 })
                 .collect(),
-            payment_methods: self.methods(client_id, &totals).await?,
+            payment_methods: self.methods(viewer, &totals).await?,
         })
     }
 
-    async fn standing(&self, client_id: ClientId) -> AppResult<Standing> {
+    async fn standing(&self, viewer: Viewer) -> AppResult<Standing> {
         let now = self.services.now();
-        let mut conn = self.services.store().conn().await?;
-        let all = conn.subscriptions().by_client(client_id).await?;
         let kept: Vec<Subscription> = match self.services.settings().multi_subscriptions {
-            true => main_subscription(all, now).into_iter().collect(),
-            false => all.into_iter().filter(|s| s.ended_at.is_none()).collect(),
+            true => self.main_of(viewer).await?.into_iter().collect(),
+            false => {
+                let mut conn = self.services.store().conn().await?;
+                let all = conn.subscriptions().by_client(viewer.client_id).await?;
+                all.into_iter().filter(|s| s.ended_at.is_none()).collect()
+            }
         };
+        let mut conn = self.services.store().conn().await?;
         Ok(Standing {
             held: held_subscriptions(&mut conn, &kept).await?,
             paid: kept
@@ -341,7 +346,7 @@ impl AppApi<'_> {
             .collect()
     }
 
-    async fn methods(&self, client_id: ClientId, totals: &[Money]) -> AppResult<Vec<AppMethod>> {
+    async fn methods(&self, viewer: Viewer, totals: &[Money]) -> AppResult<Vec<AppMethod>> {
         let mut listed: Vec<(CheckoutMethod, Option<Money>)> = Vec::new();
         for (step, total) in totals.iter().enumerate() {
             for method in self.methods_for(*total) {
@@ -358,8 +363,11 @@ impl AppApi<'_> {
         for (method, from) in listed {
             let needs_email = method.needs_email
                 && checkout
-                    .email_needed(client_id, method.provider, method.method.as_deref())
+                    .email_needed(viewer.client_id, method.provider, method.method.as_deref())
                     .await?;
+            if needs_email && viewer.key.is_some() {
+                continue;
+            }
             methods.push(AppMethod {
                 id: method_id(&method),
                 name: method.title,
@@ -373,10 +381,12 @@ impl AppApi<'_> {
 
     pub async fn pay(
         &self,
-        client_id: ClientId,
+        viewer: impl Into<Viewer>,
         request: &PaymentRequest,
         address: Option<IpAddr>,
     ) -> AppResult<PaymentCreated> {
+        let viewer = viewer.into();
+        let client_id = viewer.client_id;
         let missing: Vec<&str> = [
             ("tariff_id", &request.tariff_id),
             ("price_option_id", &request.price_option_id),
@@ -417,10 +427,10 @@ impl AppApi<'_> {
         if !external || method == Some(RECURRING_METHOD) {
             return Err(method_unavailable().into());
         }
-        self.receipt_email(client_id, provider, method, request.email.as_deref())
+        self.receipt_email(viewer, provider, method, request.email.as_deref())
             .await?;
         let subscription_id = match self.services.settings().multi_subscriptions {
-            true => self.main_of(client_id).await?.map(|main| main.id),
+            true => self.main_of(viewer).await?.map(|main| main.id),
             false => None,
         };
         let checkout = CheckoutRequest {
@@ -451,10 +461,13 @@ impl AppApi<'_> {
             } => (order_id, Some(payment_id), Some(pay_url)),
             CheckoutResult::Completed { order_id, .. } => (order_id, None, None),
         };
-        let mut conn = self.services.store().conn().await?;
-        let (order, payment) = find(&mut conn, payment_id.unwrap_or(order_id))
-            .await?
-            .ok_or_else(Refusal::not_found)?;
+        let (order, payment) = {
+            let mut conn = self.services.store().conn().await?;
+            find(&mut conn, payment_id.unwrap_or(order_id))
+                .await?
+                .ok_or_else(Refusal::not_found)?
+        };
+        self.remember_order(viewer, order.id).await?;
         let amount = payment
             .as_ref()
             .map_or_else(|| order.quote.total.into(), |payment| payment.amount);
@@ -476,7 +489,7 @@ impl AppApi<'_> {
 
     async fn receipt_email(
         &self,
-        client_id: ClientId,
+        viewer: Viewer,
         provider: &str,
         method: Option<&str>,
         email: Option<&str>,
@@ -484,10 +497,13 @@ impl AppApi<'_> {
         let needed = self
             .services
             .checkout()
-            .email_needed(client_id, provider, method)
+            .email_needed(viewer.client_id, provider, method)
             .await?;
         if !needed {
             return Ok(());
+        }
+        if viewer.key.is_some() {
+            return Err(method_unavailable().into());
         }
         let email = email
             .map(str::trim)
@@ -495,7 +511,7 @@ impl AppApi<'_> {
             .ok_or_else(email_required)?;
         self.services
             .clients()
-            .set_receipt_email(client_id, email, Actor::Client(client_id))
+            .set_receipt_email(viewer.client_id, email, Actor::Client(viewer.client_id))
             .await?;
         Ok(())
     }
@@ -511,14 +527,15 @@ impl AppApi<'_> {
         })
     }
 
-    pub async fn payment(&self, client_id: ClientId, id: &str) -> AppResult<AppPayment> {
+    pub async fn payment(&self, viewer: impl Into<Viewer>, id: &str) -> AppResult<AppPayment> {
+        let viewer = viewer.into();
         let id: Uuid = id.trim().parse().map_err(|_| Refusal::not_found())?;
         let found = {
             let mut conn = self.services.store().conn().await?;
             find(&mut conn, id).await?
         };
         let (order, payment) = found
-            .filter(|(order, _)| order.client_id == client_id)
+            .filter(|(order, _)| order.client_id == viewer.client_id)
             .ok_or_else(Refusal::not_found)?;
         let status = payment
             .as_ref()
@@ -535,7 +552,7 @@ impl AppApi<'_> {
             _ => (None, None),
         };
         let state = match status {
-            "paid" => Some(self.status(client_id, None).await?),
+            "paid" => Some(self.status(viewer, None).await?),
             _ => None,
         };
         let (subscription, vpn_profile) = state.map_or((None, None), |s| {

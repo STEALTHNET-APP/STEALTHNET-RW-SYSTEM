@@ -10,7 +10,7 @@ use sn_domain::ids::{RemnaUserId, SubscriptionId};
 use sn_domain::jobs::JobPayload;
 use sn_domain::module::ModuleId;
 use sn_domain::subscription::{
-    RemnaLink, RemnaMirror, Subscription, described_client, remna_description,
+    RemnaLink, RemnaMirror, Subscription, described_client, described_free, remna_description,
 };
 use sn_modules::catalog::{blocks, torrents};
 use sn_remnawave::webhook::{
@@ -218,7 +218,7 @@ async fn about_deleted_client(
         .payload
         .pointer("/data/user/description")
         .and_then(serde_json::Value::as_str)
-        .and_then(described_client);
+        .and_then(|text| described_client(text).or_else(|| described_free(text)));
     Ok(conn
         .remna_events()
         .of_deleted_client(user_id, described)

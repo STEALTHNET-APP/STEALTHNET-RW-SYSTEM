@@ -57,7 +57,7 @@ mod tests;
 
 const MIN_RETRY: Duration = Duration::from_secs(15);
 const REFUND_WAIT: Duration = Duration::from_secs(300);
-const USERNAME_TAKEN: &str = "A019";
+pub(crate) const USERNAME_TAKEN: &str = "A019";
 const FINISH_ATTEMPTS: usize = 3;
 const RESERVE_ATTEMPTS: usize = 5;
 const NAME_CANDIDATES: u32 = 20;

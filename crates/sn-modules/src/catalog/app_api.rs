@@ -2,13 +2,19 @@ use super::{config_flag, config_number};
 use crate::error::ModuleError;
 use crate::module::{Module, ModuleConfig};
 use async_trait::async_trait;
+use sn_domain::ids::SquadId;
 use sn_domain::module::ModuleId;
 use sn_domain::settings::SettingField;
+use sn_domain::traffic::GIB;
 
 pub const TRIAL_DAYS_DEFAULT: u32 = 3;
 pub const TRIAL_DAYS_MAX: u32 = 30;
 pub const TRIALS_PER_IP_DEFAULT: u32 = 5;
 pub const TRIALS_PER_IP_MAX: u32 = 1000;
+pub const FREE_TRAFFIC_DEFAULT: u32 = 20;
+pub const FREE_DAYS_DEFAULT: u32 = 30;
+pub const FREE_DAYS_MAX: u32 = 365;
+pub const TRAFFIC_MAX: u32 = 100_000;
 pub const RETURN_LINK_MAX: usize = 200;
 
 const FORBIDDEN_SCHEMES: [&str; 11] = [
@@ -25,11 +31,27 @@ const FORBIDDEN_SCHEMES: [&str; 11] = [
     "ws",
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FreeTerms {
+    pub squad: SquadId,
+    pub traffic_gb: u32,
+    pub days: u32,
+}
+
+impl FreeTerms {
+    pub fn traffic_bytes(&self) -> u64 {
+        u64::from(self.traffic_gb) * GIB
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     pub guest: bool,
+    pub key_login: bool,
     pub trial_days: u32,
+    pub trial_traffic_gb: Option<u32>,
     pub trials_per_ip: u32,
+    pub free: Option<FreeTerms>,
     pub return_link: Option<String>,
 }
 
@@ -37,11 +59,35 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             guest: true,
+            key_login: false,
             trial_days: TRIAL_DAYS_DEFAULT,
+            trial_traffic_gb: None,
             trials_per_ip: TRIALS_PER_IP_DEFAULT,
+            free: None,
             return_link: None,
         }
     }
+}
+
+fn filled(
+    config: &ModuleConfig,
+    key: &str,
+    label: &str,
+    min: u32,
+    max: u32,
+) -> Result<Option<u32>, String> {
+    let value = match config.get(key) {
+        None | Some(serde_json::Value::Null) => return Ok(None),
+        Some(serde_json::Value::String(s)) if s.trim().is_empty() => return Ok(None),
+        Some(_) => {
+            config_number(config, key).ok_or_else(|| format!("{label}: нужно целое число"))?
+        }
+    };
+    u32::try_from(value)
+        .ok()
+        .filter(|value| (min..=max).contains(value))
+        .map(Some)
+        .ok_or_else(|| format!("{label}: от {min} до {max}"))
 }
 
 fn number(
@@ -52,17 +98,40 @@ fn number(
     max: u32,
     default: u32,
 ) -> Result<u32, String> {
-    let value = match config.get(key) {
-        None | Some(serde_json::Value::Null) => return Ok(default),
-        Some(serde_json::Value::String(s)) if s.trim().is_empty() => return Ok(default),
-        Some(_) => {
-            config_number(config, key).ok_or_else(|| format!("{label}: нужно целое число"))?
-        }
-    };
-    u32::try_from(value)
-        .ok()
-        .filter(|value| (min..=max).contains(value))
-        .ok_or_else(|| format!("{label}: от {min} до {max}"))
+    Ok(filled(config, key, label, min, max)?.unwrap_or(default))
+}
+
+fn free_terms(config: &ModuleConfig) -> Result<Option<FreeTerms>, String> {
+    let squad = config
+        .text("free_squad")
+        .map(|raw| raw.trim().parse().map(SquadId))
+        .transpose()
+        .map_err(|_| "Сквад бесплатного доступа: выберите его из списка".to_string())?;
+    let traffic_gb = number(
+        config,
+        "free_traffic_gb",
+        "Трафик бесплатного доступа",
+        1,
+        TRAFFIC_MAX,
+        FREE_TRAFFIC_DEFAULT,
+    )?;
+    let days = number(
+        config,
+        "free_days",
+        "Обновление бесплатного трафика",
+        1,
+        FREE_DAYS_MAX,
+        FREE_DAYS_DEFAULT,
+    )?;
+    if !config_flag(config, "free").unwrap_or(false) {
+        return Ok(None);
+    }
+    let squad = squad.ok_or("Выберите сквад бесплатного доступа: без него включить нельзя")?;
+    Ok(Some(FreeTerms {
+        squad,
+        traffic_gb,
+        days,
+    }))
 }
 
 pub fn return_link(raw: &str) -> Result<String, String> {
@@ -98,6 +167,7 @@ impl Settings {
         let base = Settings::default();
         Ok(Settings {
             guest: config_flag(config, "guest").unwrap_or(base.guest),
+            key_login: config_flag(config, "key_login").unwrap_or(base.key_login),
             trial_days: number(
                 config,
                 "trial_days",
@@ -105,6 +175,13 @@ impl Settings {
                 0,
                 TRIAL_DAYS_MAX,
                 base.trial_days,
+            )?,
+            trial_traffic_gb: filled(
+                config,
+                "trial_traffic_gb",
+                "Трафик пробного периода",
+                0,
+                TRAFFIC_MAX,
             )?,
             trials_per_ip: number(
                 config,
@@ -114,6 +191,7 @@ impl Settings {
                 TRIALS_PER_IP_MAX,
                 base.trials_per_ip,
             )?,
+            free: free_terms(config)?,
             return_link: config.text("return_link").map(return_link).transpose()?,
         })
     }
@@ -139,6 +217,11 @@ impl Module for AppApiModule {
                 "Приложение входит по номеру устройства. Выключено — только по почте и паролю",
             )
             .with_default("true"),
+            SettingField::flag(
+                "key_login",
+                "Вход по ключу подписки",
+                "Клиент вставляет в приложение ссылку подписки из бота или кабинета. По ключу видны только сама подписка и оплата, почта и устройства закрыты",
+            ),
             SettingField::number(
                 "trial_days",
                 "Пробный период, дней",
@@ -146,11 +229,39 @@ impl Module for AppApiModule {
             )
             .with_default("3"),
             SettingField::number(
+                "trial_traffic_gb",
+                "Трафик пробного периода, ГБ",
+                "Только для приложения. Пусто — как в «Тарифах», 0 — без ограничения",
+            ),
+            SettingField::number(
                 "trials_per_ip",
                 "Пробных периодов с одного адреса в сутки",
                 "От 1 до 1000. Сверх этого гость входит без пробного периода",
             )
             .with_default("5"),
+            SettingField::flag(
+                "free",
+                "Бесплатный доступ после подписки",
+                "Когда пробный период или подписка закончились, приложение само переходит на бесплатный доступ: свои серверы и свой лимит трафика. Достаётся только тем, кто вошёл в приложение",
+            ),
+            SettingField::text(
+                "free_squad",
+                "Сквад бесплатного доступа",
+                "Создайте в Remnawave отдельный сквад с одним-двумя серверами. Остальные серверы на бесплатном доступе не видны",
+            )
+            .optional(),
+            SettingField::number(
+                "free_traffic_gb",
+                "Бесплатный трафик, ГБ",
+                "Когда он закончится, VPN остановится до даты обновления. Остаток на следующий период не переносится",
+            )
+            .with_default("20"),
+            SettingField::number(
+                "free_days",
+                "Период бесплатного трафика, суток",
+                "От 1 до 365. Когда период проходит, трафик снова полный. Дата у каждого клиента своя: отсчёт идёт от начала его бесплатного доступа",
+            )
+            .with_default("30"),
             SettingField::text(
                 "return_link",
                 "Ссылка возврата в приложение",
@@ -203,14 +314,66 @@ mod tests {
                 trial_days: 0,
                 trials_per_ip: 12,
                 return_link: Some("myapp://payment?from=web".into()),
+                ..Settings::default()
             }
         );
         for wrong in [
             json!({ "trial_days": 31 }),
             json!({ "trial_days": -1 }),
             json!({ "trial_days": "три" }),
+            json!({ "trial_traffic_gb": -1 }),
+            json!({ "trial_traffic_gb": "много" }),
             json!({ "trials_per_ip": 0 }),
             json!({ "trials_per_ip": 1001 }),
+        ] {
+            assert!(parse(wrong.clone()).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn трафик_пробного_периода_отличает_пусто_от_нуля() {
+        assert_eq!(parse(json!({})).unwrap().trial_traffic_gb, None);
+        assert_eq!(
+            parse(json!({ "trial_traffic_gb": " " }))
+                .unwrap()
+                .trial_traffic_gb,
+            None
+        );
+        assert_eq!(
+            parse(json!({ "trial_traffic_gb": "0" }))
+                .unwrap()
+                .trial_traffic_gb,
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn бесплатный_доступ_включается_только_со_сквадом() {
+        let squad = "8f14e45f-ceea-467f-a0e6-1f5b6f0c9a01";
+        assert_eq!(parse(json!({})).unwrap().free, None);
+        assert_eq!(parse(json!({ "free_squad": squad })).unwrap().free, None);
+        let on = parse(json!({ "free": true, "free_squad": squad }))
+            .unwrap()
+            .free
+            .unwrap();
+        assert_eq!(on.squad.to_string(), squad);
+        assert_eq!((on.traffic_gb, on.days), (20, 30));
+        assert_eq!(on.traffic_bytes(), 20 * GIB);
+        let own = parse(json!({
+            "free": true, "free_squad": squad, "free_traffic_gb": "5", "free_days": 7
+        }))
+        .unwrap()
+        .free
+        .unwrap();
+        assert_eq!((own.traffic_gb, own.days), (5, 7));
+        for wrong in [
+            json!({ "free": true }),
+            json!({ "free": true, "free_squad": " " }),
+            json!({ "free": true, "free_squad": "бесплатный" }),
+            json!({ "free_squad": "бесплатный" }),
+            json!({ "free": true, "free_squad": squad, "free_traffic_gb": 0 }),
+            json!({ "free": true, "free_squad": squad, "free_days": 0 }),
+            json!({ "free": true, "free_squad": squad, "free_days": 366 }),
         ] {
             assert!(parse(wrong.clone()).is_err(), "{wrong}");
         }

@@ -1,5 +1,5 @@
-use super::status::limit_of;
-use super::{AppApi, AppResult, Refusal, digest, stamp};
+use super::status::Holder;
+use super::{AppApi, AppResult, Refusal, Viewer, digest, stamp};
 use crate::Actor;
 use crate::error::ServiceError;
 use crate::limits::rules;
@@ -208,68 +208,66 @@ impl AppApi<'_> {
         client_id: ClientId,
         current: Option<&DeviceId>,
     ) -> AppResult<DeviceList> {
-        let guest = self.is_guest(client_id).await?;
-        let manageable = !guest && self.services.settings().client_access.self_devices;
-        let empty = DeviceList {
+        let manageable =
+            !self.is_guest(client_id).await? && self.services.settings().client_access.self_devices;
+        let listed = match self.access(client_id.into()).await?.holder() {
+            Some(holder) => self.held(&holder, manageable, current).await?,
+            None => None,
+        };
+        Ok(listed.unwrap_or(DeviceList {
             manageable,
             limit: Some(0),
             used: 0,
             devices: Vec::new(),
-        };
-        let Some(main) = self.main_of(client_id).await? else {
-            return Ok(empty);
-        };
-        let view = self
-            .services
-            .subscriptions()
-            .view(main.id, Actor::Client(client_id), true)
-            .await?;
-        let Some(link) = view
-            .subscription
-            .remna
-            .as_ref()
-            .filter(|_| view.subscription_url.is_some())
-        else {
-            return Ok(empty);
-        };
-        let listed = match self.services.remna()?.user_devices(link.user_id).await {
+        }))
+    }
+
+    async fn held(
+        &self,
+        holder: &Holder,
+        manageable: bool,
+        current: Option<&DeviceId>,
+    ) -> AppResult<Option<DeviceList>> {
+        let listed = match self.services.remna()?.user_devices(holder.user_id).await {
             Ok(listed) => listed,
-            Err(err) if err.is_not_found() => return Ok(empty),
+            Err(err) if err.is_not_found() => return Ok(None),
             Err(err) => return Err(err.into()),
         };
         let used = count(&listed);
-        {
-            let mut conn = self.services.store().conn().await?;
-            conn.subscriptions()
-                .set_devices_count(main.id, used)
-                .await?;
-        }
-        Ok(DeviceList {
+        self.counted(holder, used).await?;
+        Ok(Some(DeviceList {
             manageable,
-            limit: view.subscription.mirror.hwid_limit.and_then(limit_of),
+            limit: holder.limit,
             used,
             devices: listed.devices.iter().map(|d| shown(d, current)).collect(),
-        })
+        }))
+    }
+
+    async fn counted(&self, holder: &Holder, total: u32) -> AppResult<()> {
+        if let Some(subscription) = holder.subscription {
+            let mut conn = self.services.store().conn().await?;
+            conn.subscriptions()
+                .set_devices_count(subscription, total)
+                .await?;
+        }
+        Ok(())
     }
 
     pub(super) async fn register(
         &self,
-        client_id: ClientId,
+        viewer: Viewer,
         device: &DeviceId,
         info: &AppDeviceInfo,
     ) -> AppResult<Registration> {
-        let Some(main) = self.main_of(client_id).await? else {
+        let Some(holder) = self.access(viewer).await?.holder() else {
             return Ok(Registration::of(Registered::NoSubscription));
         };
-        let Some(link) = &main.remna else {
+        let manageable = self.services.settings().client_access.self_devices;
+        let Some(list) = self.held(&holder, manageable, Some(device)).await? else {
             return Ok(Registration::of(Registered::NoSubscription));
         };
-        let list = self.devices(client_id, Some(device)).await?;
         if list.devices.iter().any(|d| d.is_current) {
             return Ok(Registration::of(Registered::AlreadyRegistered));
-        }
-        if list.limit == Some(0) {
-            return Ok(Registration::of(Registered::NoSubscription));
         }
         let full = |list| Registration {
             status: Registered::LimitReached,
@@ -278,18 +276,15 @@ impl AppApi<'_> {
         if list.limit.is_some_and(|limit| list.used >= limit) {
             return Ok(full(list));
         }
-        let hold = match self.hold(link.user_id, device, info).await {
+        let hold = match self.hold(holder.user_id, device, info).await {
             Ok(hold) => hold,
             Err(err) => {
-                tracing::warn!(client = %client_id, error = %err, "устройство приложения не добавлено");
+                tracing::warn!(client = %viewer.client_id, error = %err, "устройство приложения не добавлено");
                 return Ok(Registration::of(Registered::Failed));
             }
         };
         if let Some(total) = hold.total() {
-            let mut conn = self.services.store().conn().await?;
-            conn.subscriptions()
-                .set_devices_count(main.id, total)
-                .await?;
+            self.counted(&holder, total).await?;
         }
         Ok(match hold {
             Hold::Added(_) => Registration::of(Registered::Registered),
@@ -310,7 +305,7 @@ impl AppApi<'_> {
         }
         self.pace(rules::APP_DEVICES_CLIENT, &client_id.to_string())
             .await?;
-        let done = self.register(client_id, &device, info).await?;
+        let done = self.register(client_id.into(), &device, info).await?;
         match (done.status, &done.list) {
             (Registered::LimitReached, Some(list)) => Err(limit_refusal(list).into()),
             (Registered::NoSubscription, _) => Err(no_subscription().into()),
@@ -328,6 +323,11 @@ impl AppApi<'_> {
         }
         self.pace(rules::APP_DEVICES_CLIENT, &client_id.to_string())
             .await?;
+        if self.settings().free.is_some()
+            && let Some(free) = self.access(client_id.into()).await?.free
+        {
+            return self.unlink_free(client_id, free.user_id, hwid).await;
+        }
         let Some(main) = self.main_of(client_id).await? else {
             return Err(Refusal::not_found().into());
         };
@@ -344,6 +344,31 @@ impl AppApi<'_> {
                 Err(not_removed().into())
             }
             Err(err) => Err(err.into()),
+        }
+    }
+    async fn unlink_free(
+        &self,
+        client_id: ClientId,
+        user_id: RemnaUserId,
+        hwid: &str,
+    ) -> AppResult<()> {
+        let remna = self.services.remna()?;
+        let known = remna
+            .user_devices(user_id)
+            .await?
+            .devices
+            .iter()
+            .any(|device| device.hwid == hwid);
+        if !known {
+            return Err(Refusal::not_found().into());
+        }
+        match remna.delete_user_device(user_id, hwid).await {
+            Ok(_) => Ok(()),
+            Err(err) if err.is_not_found() => Ok(()),
+            Err(err) => {
+                tracing::warn!(client = %client_id, error = %err, "устройство бесплатного доступа не отвязано");
+                Err(not_removed().into())
+            }
         }
     }
 }

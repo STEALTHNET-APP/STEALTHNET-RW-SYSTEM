@@ -1,5 +1,6 @@
 use super::mini_account::{letter_code, local_smtp, mini_http};
 use super::*;
+use sn_domain::SubscriptionId;
 use sn_domain::module::ModuleId;
 use sn_domain::settings::TrialSettings;
 use sn_services::settings::ModuleConfigUpdate;
@@ -144,6 +145,7 @@ async fn выключенный_модуль_не_открывает_метод�
     let Some(h) = http().await else { return };
     for (method, path) in [
         (Method::POST, "/guest/login"),
+        (Method::POST, "/key/login"),
         (Method::GET, "/status"),
         (Method::GET, "/plans"),
         (Method::POST, "/payments/create"),
@@ -522,6 +524,176 @@ async fn тарифы_и_платежи_через_http() {
         assert_eq!(reply.headers[header::X_FRAME_OPTIONS], "DENY");
         assert_eq!(reply.headers["x-robots-tag"], "noindex, nofollow");
     }
+    h.db.cleanup().await;
+}
+
+async fn configure(h: &Http, config: Value) {
+    let modules = h.services().modules();
+    modules
+        .set_config(
+            h.services().store(),
+            ModuleId::AppApi,
+            sn_modules::ModuleConfig::from_value(&config),
+            None,
+        )
+        .await
+        .unwrap();
+}
+
+async fn held(h: &Http, client: ClientId, expire_at: DateTime<Utc>) -> sn_remnawave::RemnaUser {
+    let mut user = sn_remnawave::fake::sample_user(4_200, "sn_4200");
+    user.expire_at = expire_at;
+    if expire_at <= start() {
+        user.status = sn_remnawave::UserStatus::Expired;
+    }
+    h.remna.insert_user(user.clone());
+    let mut conn = h.services().store().conn().await.unwrap();
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO subscriptions (client_id, kind, status, remna_user_id, remna_username, short_uuid) \
+         VALUES ($1, 'paid', 'active', $2, $3, $4) RETURNING id",
+    )
+    .bind(client.0)
+    .bind(user.id.0)
+    .bind(&user.username)
+    .bind(&user.short_uuid)
+    .fetch_one(conn.conn())
+    .await
+    .unwrap();
+    conn.subscriptions()
+        .apply_mirror(SubscriptionId(id), &user.mirror(None, start()))
+        .await
+        .unwrap();
+    user
+}
+
+#[tokio::test]
+async fn вход_по_ключу_открывает_статус_и_оплату_но_не_устройства() {
+    let Some(h) = http().await else { return };
+    open(&h).await;
+    let client = h.client(7_700).await;
+    let user = held(&h, client, start() + chrono::Duration::days(9)).await;
+    let link = user.subscription_url.clone();
+    let enter = |body: Value| call(Method::POST, "/key/login").body(body);
+    let reply = enter(json!({ "key": link })).send(&h).await;
+    assert_eq!(reply.error(), (403, "key_login_disabled".into()));
+    configure(&h, json!({ "key_login": true })).await;
+    let reply = enter(json!({ "device_id": DEVICE })).send(&h).await;
+    assert_eq!(reply.error(), (400, "invalid_request".into()));
+    let reply = enter(json!({ "key": "vless://id@203.0.113.7:443" }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.error(), (400, "key_unsupported".into()));
+    let reply = enter(json!({ "key": "https://example.com/нет" }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.error(), (404, "key_not_found".into()));
+    for name in ["token", "url", "subscription_key", "subscription_url"] {
+        let reply = enter(json!({ name: link })).send(&h).await;
+        assert_eq!(reply.status, StatusCode::OK, "{name}: {}", reply.text);
+    }
+
+    let reply = enter(json!({ "key": user.short_uuid, "deviceId": DEVICE }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    assert!(reply.headers.get(header::SET_COOKIE).is_none());
+    let body = reply.json();
+    assert_eq!(body["user_type"], "key");
+    assert_eq!(body["email"], Value::Null);
+    assert_eq!(body["subscription"]["status"], "active");
+    assert_eq!(body["device_registration"]["status"], "registered");
+    assert_eq!(body["device_bound"], json!(true));
+    let token = body["auth_token"].as_str().unwrap().to_string();
+    for path in ["/status", "/plans"] {
+        let reply = call(Method::GET, path).token(&token).send(&h).await;
+        assert_eq!(reply.status, StatusCode::OK, "{path}: {}", reply.text);
+        assert_eq!(reply.json()["user_type"], "key");
+    }
+    let device = format!("/account/devices/{DEVICE}");
+    for (method, path) in [
+        (Method::GET, "/account/devices"),
+        (Method::POST, "/account/devices"),
+        (Method::DELETE, device.as_str()),
+        (Method::POST, "/account/register"),
+        (Method::POST, "/account/confirm"),
+    ] {
+        let reply = call(method.clone(), path)
+            .token(&token)
+            .body(json!({
+                "device_id": "another-device-1",
+                "email": "thief@example.com",
+                "password": PASSWORD,
+                "code": "123456"
+            }))
+            .send(&h)
+            .await;
+        assert_eq!(
+            reply.error(),
+            (403, "full_login_required".into()),
+            "{method} {path}"
+        );
+    }
+    assert_eq!(h.remna.devices(user.id).len(), 1);
+    for path in ["/api/client/me", "/api/client/subscriptions"] {
+        let (status, body) = h.get(path, &token).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}: {body}");
+    }
+    let reply = call(Method::POST, "/token/refresh")
+        .token(&token)
+        .send(&h)
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    let fresh = reply.json()["auth_token"].as_str().unwrap().to_string();
+    let reply = call(Method::GET, "/status").token(&fresh).send(&h).await;
+    assert_eq!(reply.json()["user_type"], "key");
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn бесплатный_доступ_отдаёт_остаток_и_дату_обновления() {
+    let Some(h) = http().await else { return };
+    open(&h).await;
+    configure(
+        &h,
+        json!({
+            "key_login": true,
+            "free": true,
+            "free_squad": squad().0.to_string(),
+            "free_traffic_gb": "20",
+            "free_days": 30
+        }),
+    )
+    .await;
+    let client = h.client(7_701).await;
+    let user = held(&h, client, start() - chrono::Duration::days(2)).await;
+    let reply = call(Method::POST, "/key/login")
+        .body(json!({ "key": user.subscription_url, "device_id": DEVICE }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    let body = reply.json();
+    let subscription = &body["subscription"];
+    assert_eq!(subscription["status"], "free");
+    assert_eq!(subscription["expires_at"], Value::Null);
+    let free = &subscription["free"];
+    assert_eq!(free["traffic_limit_bytes"], json!(21_474_836_480_u64));
+    assert_eq!(free["traffic_used_bytes"], json!(0));
+    assert_eq!(free["traffic_left_bytes"], json!(21_474_836_480_u64));
+    assert_eq!(free["period_hours"], json!(720));
+    for at in [&free["period_started_at"], &free["refresh_at"]] {
+        let at = at.as_str().unwrap();
+        assert!(at.ends_with('Z') && at.len() == 24, "{at}");
+    }
+    assert_eq!(body["vpn_profile"]["status"], "active");
+    assert_ne!(
+        body["vpn_profile"]["config"],
+        json!(user.subscription_url),
+        "ссылка бесплатного доступа своя"
+    );
+    let token = body["auth_token"].as_str().unwrap();
+    let reply = call(Method::GET, "/status").token(token).send(&h).await;
+    assert_eq!(reply.json()["subscription"], body["subscription"]);
+    assert_eq!(reply.json()["vpn_profile"], body["vpn_profile"]);
     h.db.cleanup().await;
 }
 

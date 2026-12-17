@@ -9,7 +9,7 @@ use crate::services::Services;
 use chrono::{DateTime, FixedOffset, Utc};
 use sn_domain::client::{IdentityKind, normalize_identity};
 use sn_domain::ids::{RemnaUserId, SquadId, SubscriptionId};
-use sn_domain::subscription::{RemnaLink, SubscriptionKind, TRIAL_TAG};
+use sn_domain::subscription::{RemnaLink, SubscriptionKind, TRIAL_TAG, described_free};
 use sn_domain::tariff::Tariff;
 use sn_remnawave::RemnaUser;
 use sn_store::Db;
@@ -267,6 +267,14 @@ const FOREIGN: &str = "foreign_squad";
 const FOREIGN_TEXT: &str = "пользователь не из внешних сквадов этой панели";
 
 fn decide(user: &RemnaUser, found: &Lookups, index: &RemnaIndex, own: Option<&OwnSquads>) -> Pull {
+    if user
+        .description
+        .as_deref()
+        .and_then(described_free)
+        .is_some()
+    {
+        return Pull::Already;
+    }
     if let Some(sub) = found.by_user.get(&user.id.0)
         && sub
             .link()

@@ -1,3 +1,4 @@
+use crate::app_api::{AppSession, KeyAccess};
 use crate::error::{ServiceError, ServiceResult};
 use crate::limits::{RateRule, Strike, address_key, ip_key, network_key, rules};
 use crate::server_clock::Blame;
@@ -16,8 +17,8 @@ use sn_domain::client::{RegistrationSource, TelegramProfile};
 use sn_domain::ids::{AdminId, ClientId};
 use sn_modules::catalog::utm::clicks::ClickChannel;
 use sn_store::{
-    AdminLoginMethod, AdminRecord, Db, NewAdmin, NewSession, SealedSecret, SessionChannel,
-    SessionScope,
+    AdminLoginMethod, AdminRecord, AppKeySession, Db, NewAdmin, NewSession, SealedSecret,
+    SessionChannel, SessionScope,
 };
 use std::net::IpAddr;
 use std::sync::{Arc, OnceLock};
@@ -1209,7 +1210,50 @@ impl<'a> Auth<'a> {
         self.client_session_with(token, pending).await
     }
 
-    pub async fn app_session(&self, token: &str) -> ServiceResult<ClientPrincipal> {
+    pub async fn key_session_for(
+        &self,
+        client_id: ClientId,
+        key: &AppKeySession,
+        meta: &RequestMeta,
+    ) -> ServiceResult<(ClientLogin, KeyAccess)> {
+        let (token, hash) = new_token();
+        let expires_at = self.services.now() + Duration::days(CLIENT_SESSION_DAYS);
+        let mut tx = self.services.store().begin().await?;
+        let session_id = tx
+            .sessions()
+            .create_client(
+                client_id,
+                SessionChannel::Cabinet,
+                SessionScope::AppKey,
+                &NewSession {
+                    token_hash: hash,
+                    expires_at,
+                    ip: meta.ip.clone(),
+                    user_agent: meta.user_agent.clone(),
+                },
+            )
+            .await?;
+        tx.app_free().remember_key(session_id, key).await?;
+        tx.commit().await?;
+        let login = ClientLogin {
+            token,
+            expires_at,
+            principal: ClientPrincipal {
+                client_id,
+                channel: ClientChannel::Cabinet,
+                full_access: false,
+                session_id: Some(session_id),
+            },
+            created: false,
+        };
+        let access = KeyAccess {
+            session_id,
+            subscription_id: key.subscription_id,
+        };
+        Ok((login, access))
+    }
+
+    pub async fn app_session(&self, token: &str) -> ServiceResult<AppSession> {
         let mut conn = self.services.store().conn().await?;
         let session = conn
             .sessions()
@@ -1219,15 +1263,30 @@ impl<'a> Auth<'a> {
         if conn.clients().get(session.client_id).await?.is_blocked() {
             return Err(ServiceError::Forbidden);
         }
-        match (session.channel, session.scope) {
-            (SessionChannel::Cabinet, SessionScope::Full) => Ok(ClientPrincipal {
+        let key = match (session.channel, session.scope) {
+            (SessionChannel::Cabinet, SessionScope::Full) => None,
+            (SessionChannel::Cabinet, SessionScope::AppKey) => {
+                let held = conn
+                    .app_free()
+                    .key_session(session.id)
+                    .await?
+                    .ok_or(ServiceError::Unauthorized)?;
+                Some(KeyAccess {
+                    session_id: session.id,
+                    subscription_id: held.subscription_id,
+                })
+            }
+            _ => return Err(ServiceError::Unauthorized),
+        };
+        Ok(AppSession {
+            principal: ClientPrincipal {
                 client_id: session.client_id,
                 channel: ClientChannel::Cabinet,
-                full_access: true,
+                full_access: key.is_none(),
                 session_id: Some(session.id),
-            }),
-            _ => Err(ServiceError::Unauthorized),
-        }
+            },
+            key,
+        })
     }
 
     pub async fn link_login_pending(&self, session_id: i64) -> ServiceResult<bool> {
@@ -1270,7 +1329,7 @@ impl<'a> Auth<'a> {
             SessionChannel::Cabinet => access.site_login,
             SessionChannel::Miniapp => access.miniapp,
         };
-        if !open {
+        if !open || session.scope == SessionScope::AppKey {
             return Err(ServiceError::Unauthorized);
         }
         if session.scope == SessionScope::PasswordChange && !pending.contains(&session.scope) {

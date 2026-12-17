@@ -64,6 +64,7 @@ pub enum SessionScope {
     SubscriptionView,
     PasswordChange,
     LinkLogin,
+    AppKey,
 }
 
 impl SessionScope {
@@ -73,6 +74,7 @@ impl SessionScope {
             SessionScope::SubscriptionView => "subscription_view",
             SessionScope::PasswordChange => "password_change",
             SessionScope::LinkLogin => "link_login",
+            SessionScope::AppKey => "app_key",
         }
     }
 
@@ -82,6 +84,7 @@ impl SessionScope {
             "subscription_view" => Ok(SessionScope::SubscriptionView),
             "password_change" => Ok(SessionScope::PasswordChange),
             "link_login" => Ok(SessionScope::LinkLogin),
+            "app_key" => Ok(SessionScope::AppKey),
             other => Err(StoreError::Decode(format!("права сессии: {other}"))),
         }
     }
@@ -380,7 +383,7 @@ impl<'c> SessionsRepo<'c> {
     ) -> StoreResult<u64> {
         let done = sqlx::query(
             "UPDATE client_sessions SET expires_at = $3 WHERE client_id = $1 AND created_at < $2 \
-             AND expires_at > $3 AND revoked_at IS NULL",
+             AND expires_at > $3 AND revoked_at IS NULL AND scope <> 'app_key'",
         )
         .bind(client_id.0)
         .bind(created_before)

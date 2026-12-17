@@ -274,6 +274,13 @@ pub(crate) async fn is_empty(
             .bind(client.id.0)
             .fetch_one(db.conn())
             .await?
+        } else if table == "app_free_access" {
+            sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM app_free_access WHERE client_id = $1 AND remna_user_id IS NOT NULL)",
+            )
+            .bind(client.id.0)
+            .fetch_one(db.conn())
+            .await?
         } else {
             sqlx::query_scalar(&query)
                 .bind(client.id.0)

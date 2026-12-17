@@ -29,8 +29,8 @@ use sn_domain::traffic::TrafficPolicy;
 use sn_modules::catalog::antibot::signups::{self, Via};
 use sn_modules::catalog::start_param;
 use sn_store::{
-    ClientFilter, ClientHistoryEntry, ClientListItem, ClientPerson, Db, LockSpace, NewClient,
-    StoreError, Tx,
+    AppFree, AppFreeStatus, ClientFilter, ClientHistoryEntry, ClientListItem, ClientPerson, Db,
+    LockSpace, NewClient, StoreError, Tx,
 };
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -334,6 +334,28 @@ pub struct ClientCard {
     pub access_code: bool,
     pub multi_subscriptions: bool,
     pub receipt_email: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub free: Option<CardFree>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CardFree {
+    pub traffic_used_bytes: u64,
+    pub traffic_limit_bytes: u64,
+    pub refresh_at: DateTime<Utc>,
+}
+
+impl CardFree {
+    fn of(row: &AppFree) -> Option<Self> {
+        (row.status == AppFreeStatus::Active)
+            .then_some(row.period.zip(row.traffic_limit_bytes))
+            .flatten()
+            .map(|(period, limit)| CardFree {
+                traffic_used_bytes: row.traffic_used_bytes,
+                traffic_limit_bytes: limit,
+                refresh_at: period.refresh_at,
+            })
+    }
 }
 
 const BLOCKED_REASON: &str = "клиент заблокирован";
@@ -569,8 +591,10 @@ impl<'a> ClientOps<'a> {
         let two_factor = crate::two_factor::TwoFactor::of(conn.clients().totp(id).await?.as_ref());
         let receipt_email = conn.clients().receipt_email(id).await?;
         let access_code = crate::access_code::waiting(&mut conn, id).await?;
+        let free = conn.app_free().get(id).await?;
         Ok(ClientCard {
             receipt_email,
+            free: free.as_ref().and_then(CardFree::of),
             client,
             identities,
             balance,

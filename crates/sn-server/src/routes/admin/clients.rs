@@ -330,6 +330,7 @@ async fn card(
     Path(id): Path<i64>,
 ) -> ApiResult<Json<serde_json::Value>> {
     admin.require(Permission::ClientsRead)?;
+    state.services.app_api().measure_free(ClientId(id)).await;
     let card = state.services.clients().card(ClientId(id)).await?;
     let consents = state.services.consents().history(ClientId(id)).await?;
     let mut value = json(&card)?;

@@ -26,6 +26,7 @@ import { KeysDrawer } from './KeysDrawer';
 import { RemnaAddDialog, RemnaLinkNote } from './RemnaLink';
 import { RemovedPhone } from './RemovedDevices';
 import { QuotaFacts } from './QuotaFacts';
+import { FreeAccess } from './FreeAccess';
 import { graceLine, graceTrafficLine, planTitle, renewalLine, renewalNote } from './SubscriptionBlock';
 import { askedSubscription, keepPicked, newSubscriptionId, shownSubscription, subscriptionTabs } from './subscriptionPick';
 import { SubscriptionTabs } from './SubscriptionTabs';
@@ -781,6 +782,7 @@ export function ClientPhone() {
         ) : null}
         {sub ? <DevicePriceFact subscription={sub} phone /> : null}
         {sub ? <QuotaFacts clientId={sub.client_id} subscriptionId={sub.id} phone /> : null}
+        {card.free ? <FreeAccess free={card.free} phone /> : null}
         {details?.squads.length ? (
           <div className="pc-fact">
             <dt>Сквады</dt>

@@ -538,6 +538,20 @@ pub async fn holders(db: &mut impl Db, users: &[i64]) -> StoreResult<Vec<Holder>
     .await?)
 }
 
+pub async fn free_holders(db: &mut impl Db, users: &[i64]) -> StoreResult<Vec<i64>> {
+    if users.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT f.client_id FROM app_free_access f \
+         JOIN clients c ON c.id = f.client_id AND c.deleted_at IS NULL \
+         WHERE f.remna_user_id = ANY($1) ORDER BY f.client_id",
+    )
+    .bind(users)
+    .fetch_all(db.conn())
+    .await?)
+}
+
 pub async fn mark_gone(db: &mut impl Db, hwid: &str, remna_user: i64) -> StoreResult<()> {
     sqlx::query(
         "UPDATE device_hits h SET present = false FROM device_bans b, subscriptions s \

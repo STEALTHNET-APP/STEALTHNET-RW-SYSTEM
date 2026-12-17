@@ -1,10 +1,11 @@
-use super::{AppApi, AppResult, DeviceId, Refusal, stamp};
+use super::free::FreeView;
+use super::{AppApi, AppFreeTraffic, AppResult, DeviceId, Refusal, Viewer, stamp};
 use crate::Actor;
 use crate::subscriptions::SubscriptionView;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sn_domain::client::{Identity, IdentityKind};
-use sn_domain::ids::ClientId;
+use sn_domain::ids::{RemnaUserId, SubscriptionId};
 use sn_domain::settings::TrialVariant;
 use sn_domain::subscription::{Subscription, SubscriptionKind, SubscriptionStatus};
 use sn_store::{AppDevice, Db};
@@ -15,6 +16,7 @@ use uuid::Uuid;
 pub enum UserType {
     Guest,
     Account,
+    Key,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -42,6 +44,8 @@ pub struct AppSubscription {
     pub tariff: Option<AppTariff>,
     pub traffic_used_bytes: u64,
     pub traffic_limit_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub free: Option<AppFreeTraffic>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -108,6 +112,47 @@ pub(super) fn limit_of(value: u32) -> Option<u32> {
     (value > 0).then_some(value)
 }
 
+pub(super) struct Holder {
+    pub(super) user_id: RemnaUserId,
+    pub(super) limit: Option<u32>,
+    pub(super) subscription: Option<SubscriptionId>,
+}
+
+pub(super) struct Access {
+    pub(super) main: Option<SubscriptionView>,
+    pub(super) free: Option<FreeView>,
+}
+
+impl Access {
+    pub(super) fn holder(&self) -> Option<Holder> {
+        if let Some(free) = &self.free {
+            return Some(Holder {
+                user_id: free.user_id,
+                limit: free.device_limit,
+                subscription: None,
+            });
+        }
+        let view = self
+            .main
+            .as_ref()
+            .filter(|view| view.subscription_url.is_some())?;
+        Some(Holder {
+            user_id: view.subscription.remna.as_ref()?.user_id,
+            limit: view.subscription.mirror.hwid_limit.and_then(limit_of),
+            subscription: Some(view.subscription.id),
+        })
+    }
+}
+
+fn free_profile(free: &FreeView) -> VpnProfile {
+    VpnProfile {
+        status: free.status,
+        config: Some(free.url.clone()),
+        subscription_url: Some(free.url.clone()),
+        device_limit: free.device_limit,
+    }
+}
+
 fn profile_of(view: Option<&SubscriptionView>, now: DateTime<Utc>) -> VpnProfile {
     let found = view.and_then(|view| view.subscription_url.clone().map(|url| (view, url)));
     let Some((view, url)) = found else {
@@ -133,19 +178,41 @@ fn profile_of(view: Option<&SubscriptionView>, now: DateTime<Utc>) -> VpnProfile
 }
 
 impl AppApi<'_> {
-    pub async fn main_of(&self, client_id: ClientId) -> AppResult<Option<Subscription>> {
+    pub async fn main_of(&self, viewer: impl Into<Viewer>) -> AppResult<Option<Subscription>> {
+        let viewer = viewer.into();
         let mut conn = self.services.store().conn().await?;
-        let subscriptions = conn.subscriptions().by_client(client_id).await?;
+        let mut subscriptions = conn.subscriptions().by_client(viewer.client_id).await?;
+        if let Some(key) = viewer.key {
+            subscriptions.retain(|s| s.id == key.subscription_id);
+        }
         Ok(main_subscription(subscriptions, self.services.now()))
+    }
+
+    pub(super) async fn access(&self, viewer: Viewer) -> AppResult<Access> {
+        let main = match self.main_of(viewer).await? {
+            Some(subscription) => Some(
+                self.services
+                    .subscriptions()
+                    .view(subscription.id, Actor::Client(viewer.client_id), true)
+                    .await?,
+            ),
+            None => None,
+        };
+        Ok(Access {
+            free: self.free_access(viewer.client_id).await?,
+            main,
+        })
     }
 
     pub async fn status(
         &self,
-        client_id: ClientId,
+        viewer: impl Into<Viewer>,
         device: Option<&DeviceId>,
     ) -> AppResult<AppStatus> {
+        let viewer = viewer.into();
+        let client_id = viewer.client_id;
         let now = self.services.now();
-        let (client, identities, record, pending_email, main) = {
+        let (client, identities, record, pending_email) = {
             let mut conn = self.services.store().conn().await?;
             let client = conn.clients().get(client_id).await?;
             if client.is_blocked() {
@@ -154,48 +221,37 @@ impl AppApi<'_> {
             let identities = conn.clients().identities(client_id).await?;
             let record = conn.app_devices().by_client(client_id).await?;
             let pending = conn.app_devices().pending_email(client_id, now).await?;
-            let subscriptions = conn.subscriptions().by_client(client_id).await?;
-            (
-                client,
-                identities,
-                record,
-                pending,
-                main_subscription(subscriptions, now),
-            )
+            (client, identities, record, pending)
         };
-        let view = match &main {
-            Some(subscription) => Some(
-                self.services
-                    .subscriptions()
-                    .view(subscription.id, Actor::Client(client_id), true)
-                    .await?,
-            ),
-            None => None,
-        };
-        let guest = record.is_some() && identities.is_empty();
-        let trials = match guest {
+        let access = self.access(viewer).await?;
+        let full = viewer.key.is_none();
+        let guest = full && record.is_some() && identities.is_empty();
+        let trials = match guest || !full {
             true => Vec::new(),
             false => self.services.checkout().trial_variants(client_id).await?,
         };
         let device_bound = match (guest, device) {
             (true, _) => Some(true),
-            (false, Some(device)) => self.has_device(view.as_ref(), device).await,
+            (false, Some(device)) => self.has_device(&access, device).await,
             (false, None) => None,
         };
-        let vpn_profile = profile_of(view.as_ref(), now);
+        let vpn_profile = match &access.free {
+            Some(free) => free_profile(free),
+            None => profile_of(access.main.as_ref(), now),
+        };
         Ok(AppStatus {
-            user_type: if guest {
-                UserType::Guest
-            } else {
-                UserType::Account
+            user_type: match (full, guest) {
+                (false, _) => UserType::Key,
+                (true, true) => UserType::Guest,
+                (true, false) => UserType::Account,
             },
             user_id: client.public_id,
-            email: email_of(&identities).map(str::to_string),
-            pending_email,
+            email: email_of(&identities).filter(|_| full).map(str::to_string),
+            pending_email: pending_email.filter(|_| full),
             device_bound,
             subscription: self.subscription_of(
-                view.as_ref(),
-                record.as_ref(),
+                &access,
+                record.as_ref().filter(|_| full),
                 trials,
                 &vpn_profile,
                 now,
@@ -207,15 +263,20 @@ impl AppApi<'_> {
 
     fn subscription_of(
         &self,
-        view: Option<&SubscriptionView>,
+        access: &Access,
         record: Option<&AppDevice>,
         trials: Vec<TrialVariant>,
         profile: &VpnProfile,
         now: DateTime<Utc>,
     ) -> AppSubscription {
-        let found = view.filter(|_| profile.subscription_url.is_some());
+        let free = access.free.as_ref().map(|free| free.traffic.clone());
+        let found = access
+            .main
+            .as_ref()
+            .filter(|view| free.is_none() && view.subscription_url.is_some());
         let subscription = found.map(|view| &view.subscription);
         let status = match subscription {
+            _ if free.is_some() => "free",
             Some(s) if !live(s, now) => "expired",
             Some(s) if s.kind == SubscriptionKind::Trial => "trial",
             Some(_) => "active",
@@ -225,6 +286,14 @@ impl AppApi<'_> {
         let hours = match trial {
             Some((started, ends)) => (ends - started).num_hours(),
             None => i64::from(self.settings().trial_days) * 24,
+        };
+        let traffic = match (&free, subscription) {
+            (Some(free), _) => (free.traffic_used_bytes, free.traffic_limit_bytes),
+            (None, Some(s)) => (
+                s.mirror.traffic_used_bytes.unwrap_or(0),
+                s.mirror.traffic_limit_bytes.unwrap_or(0),
+            ),
+            (None, None) => (0, 0),
         };
         AppSubscription {
             status,
@@ -255,21 +324,27 @@ impl AppApi<'_> {
                         .map(|included| included.saturating_add(extra)),
                 }
             }),
-            traffic_used_bytes: subscription
-                .and_then(|s| s.mirror.traffic_used_bytes)
-                .unwrap_or(0),
-            traffic_limit_bytes: subscription
-                .and_then(|s| s.mirror.traffic_limit_bytes)
-                .unwrap_or(0),
+            traffic_used_bytes: traffic.0,
+            traffic_limit_bytes: traffic.1,
+            free,
         }
     }
 
-    async fn has_device(&self, view: Option<&SubscriptionView>, device: &DeviceId) -> Option<bool> {
-        let Some(link) = view.and_then(|view| view.subscription.remna.as_ref()) else {
+    async fn has_device(&self, access: &Access, device: &DeviceId) -> Option<bool> {
+        let linked = || {
+            let view = access.main.as_ref()?;
+            view.subscription.remna.as_ref().map(|link| link.user_id)
+        };
+        let Some(user_id) = access
+            .free
+            .as_ref()
+            .map(|free| free.user_id)
+            .or_else(linked)
+        else {
             return Some(false);
         };
         let remna = self.services.remna().ok()?;
-        match remna.user_devices(link.user_id).await {
+        match remna.user_devices(user_id).await {
             Ok(listed) => Some(listed.devices.iter().any(|d| d.hwid == device.as_str())),
             Err(err) => {
                 tracing::debug!(error = %err, "список устройств для приложения не получен");

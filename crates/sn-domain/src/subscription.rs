@@ -322,7 +322,17 @@ pub fn remna_spare_name(base: &str, subscription_public_id: Uuid) -> String {
     with_suffix(base, &format!("_{}", &tail[..10]))
 }
 
+pub fn remna_free_name(base: &str) -> String {
+    with_suffix(base, "-free")
+}
+
+pub fn remna_free_spare_name(base: &str, client_public_id: Uuid) -> String {
+    let tail = client_public_id.simple().to_string();
+    with_suffix(base, &format!("-free-{}", &tail[..10]))
+}
+
 const REMNA_DESCRIPTION_PREFIX: &str = "stealthnet client ";
+const REMNA_FREE_PREFIX: &str = "stealthnet free ";
 
 pub fn remna_description(client_public_id: Uuid) -> String {
     format!("{REMNA_DESCRIPTION_PREFIX}{client_public_id}")
@@ -332,6 +342,18 @@ pub fn described_client(description: &str) -> Option<Uuid> {
     description
         .trim()
         .strip_prefix(REMNA_DESCRIPTION_PREFIX)?
+        .parse()
+        .ok()
+}
+
+pub fn remna_free_description(client_public_id: Uuid) -> String {
+    format!("{REMNA_FREE_PREFIX}{client_public_id}")
+}
+
+pub fn described_free(description: &str) -> Option<Uuid> {
+    description
+        .trim()
+        .strip_prefix(REMNA_FREE_PREFIX)?
         .parse()
         .ok()
 }
@@ -606,6 +628,27 @@ mod tests {
         let spare = remna_spare_name(&base, Uuid::from_u128(0xabcdef));
         assert!(valid(&spare), "{spare}");
         assert!(spare.ends_with("_0000000000"), "{spare}");
+    }
+
+    #[test]
+    fn у_бесплатного_доступа_своё_имя_и_описание() {
+        let id = Uuid::from_u128(0xabcdef);
+        assert_eq!(remna_free_name("Ivan_Petrov"), "Ivan_Petrov-free");
+        let long = "a".repeat(REMNA_USERNAME_MAX);
+        for name in [
+            remna_free_name("id1"),
+            remna_free_name(&long),
+            remna_free_spare_name("id1", id),
+            remna_free_spare_name(&long, id),
+        ] {
+            assert!(valid(&name), "{name}");
+        }
+        assert!(remna_free_name(&long).ends_with("a-free"));
+        assert_eq!(remna_free_spare_name("id7", id), "id7-free-0000000000");
+        let description = remna_free_description(id);
+        assert_eq!(described_free(&description), Some(id));
+        assert_eq!(described_client(&description), None);
+        assert_eq!(described_free(&remna_description(id)), None);
     }
 
     #[test]

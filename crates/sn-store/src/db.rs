@@ -79,6 +79,7 @@ pub enum LockSpace {
     BotScreens = 14,
     AppDevice = 15,
     Renewal = 16,
+    AppFree = 17,
     Alerts = 20,
 }
 
@@ -293,6 +294,10 @@ pub trait Db: Send {
 
     fn app_devices(&mut self) -> AppDevicesRepo<'_> {
         AppDevicesRepo::new(self.conn())
+    }
+
+    fn app_free(&mut self) -> AppFreeRepo<'_> {
+        AppFreeRepo::new(self.conn())
     }
 
     fn tariffs(&mut self) -> TariffsRepo<'_> {
