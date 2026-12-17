@@ -1,8 +1,13 @@
 const KEY = 'sn.cabinet.way';
+const KEPT = ['ask', 'tariff'];
+
+function cabinetPath(pathname: string): boolean {
+  return pathname.startsWith('/cabinet/') && !/\/\/|\\|(^|\/)\.\.?(\/|$)/.test(pathname) && pathname !== '/cabinet/login';
+}
 
 export function askedWay(pathname: string, search: string): string | null {
   const params = new URLSearchParams(search);
-  if (!params.has('ask')) {
+  if (!cabinetPath(pathname) || params.has('oauth') || !KEPT.some((name) => params.has(name))) {
     return null;
   }
   for (const name of [...params.keys()]) {
@@ -15,7 +20,12 @@ export function askedWay(pathname: string, search: string): string | null {
 
 export function keptWay(): string | null {
   try {
-    return window.sessionStorage.getItem(KEY);
+    const way = window.sessionStorage.getItem(KEY);
+    if (way === null) {
+      return null;
+    }
+    const at = way.indexOf('?');
+    return at > 0 && askedWay(way.slice(0, at), way.slice(at)) === way ? way : null;
   } catch {
     return null;
   }
