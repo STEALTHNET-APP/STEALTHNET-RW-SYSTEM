@@ -95,7 +95,9 @@ async fn owner(services: &Services) -> AdminId {
 
 async fn check(env: &Env, legacy: &model::Legacy) -> check::Checked {
     let remna = check::fetch_remna(&env.services).await;
-    check::preview(&env.services, legacy, remna).await.unwrap()
+    check::preview(&env.services, &mut legacy.clone(), remna)
+        .await
+        .unwrap()
 }
 
 async fn apply(env: &Env, legacy: &model::Legacy) -> (Preview, Outcome) {
@@ -114,7 +116,7 @@ async fn apply(env: &Env, legacy: &model::Legacy) -> (Preview, Outcome) {
         .unwrap();
     drop(conn);
     let admin = Some(owner(&env.services).await);
-    let outcome = apply_legacy(&env.services, legacy, run_id, key, admin, None)
+    let outcome = apply_legacy(&env.services, &mut legacy.clone(), run_id, key, admin, None)
         .await
         .unwrap();
     env.services.set_remna(Some(env.remna.clone()));
