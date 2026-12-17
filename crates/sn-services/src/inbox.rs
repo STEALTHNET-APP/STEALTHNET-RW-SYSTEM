@@ -36,6 +36,7 @@ mod bonus;
 mod buyer;
 mod journal;
 mod masking;
+mod module_refund;
 mod refund_action;
 mod refund_requests;
 mod renewal;

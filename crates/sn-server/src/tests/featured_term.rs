@@ -4,7 +4,7 @@ const LANDING: &str = "/api/admin/settings/landing";
 const CATALOG: &str = "/api/client/catalog";
 const GIFTS: &str = "/api/client/m/gifts/offers";
 
-async fn with_gifts() -> Option<Http> {
+pub(super) async fn with_gifts() -> Option<Http> {
     let http = http().await?;
     let services = Services::new(ServiceDeps {
         store: http.db.store.clone(),

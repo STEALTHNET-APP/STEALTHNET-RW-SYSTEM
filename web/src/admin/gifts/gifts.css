@@ -68,6 +68,58 @@
   width: 120px;
 }
 
+.gf-cancel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 640px;
+}
+
+.gf-cancel p {
+  margin: 0;
+}
+
+.gf-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-weight: 600;
+}
+
+.gf-check input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+.gf-warn {
+  color: var(--warn);
+}
+
+.gf-state {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.gf-acts .gf-row {
+  grid-template-columns: minmax(150px, 1fr) minmax(170px, 1.3fr) minmax(120px, 0.9fr) minmax(120px, 0.9fr) 90px minmax(250px, 1.6fr);
+}
+
+.gf-acts .gf-row > .pr-state {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.gf-off {
+  flex: none;
+}
+
 .gf-psearch .field {
   width: 100%;
   height: 44px;
@@ -85,6 +137,7 @@
 }
 
 @container (max-width: 1040px) {
+  .gf-acts .pr-row.gf-row,
   .pr-row.gf-row {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr);
     grid-template-areas:
@@ -122,5 +175,10 @@
   .pr-row.gf-row > :nth-child(6) {
     grid-area: state;
     align-self: start;
+  }
+
+  .gf-acts .gf-row > .pr-state {
+    flex-wrap: wrap;
+    gap: 6px 12px;
   }
 }

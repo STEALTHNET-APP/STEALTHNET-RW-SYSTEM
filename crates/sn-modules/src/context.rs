@@ -11,8 +11,8 @@ use sn_domain::ids::{
 use sn_domain::jobs::JobPayload;
 use sn_domain::ledger::{LedgerKind, Wallet};
 use sn_domain::module::ModuleId;
-use sn_domain::money::{Currency, Money};
-use sn_domain::payment::ProviderFees;
+use sn_domain::money::{Amount, Currency, Money};
+use sn_domain::payment::{ProviderFees, RefundMethod};
 use sn_domain::plan::PlanKind;
 use sn_domain::settings::CoreSettings;
 use sn_domain::subscription::{SubscriptionKind, SubscriptionStatus};
@@ -107,6 +107,34 @@ impl GrantRefusal {
             message: message.into(),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefundBy {
+    Client(ClientId),
+    Admin(AdminId),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaymentRefund {
+    pub payment_id: PaymentId,
+    pub method: RefundMethod,
+    pub outside: bool,
+    pub reason: Option<String>,
+    pub key: Option<Uuid>,
+    pub by: RefundBy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PaymentRefunded {
+    pub amount: Amount,
+    pub pending: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RefundRefusal {
+    pub code: &'static str,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -522,6 +550,20 @@ pub trait CoreApi: Send + Sync {
     ) -> Result<Result<GrantedOrder, GrantRefusal>, ModuleError> {
         Err(ModuleError::NotImplemented(
             "ядро не умеет выдавать подписки модулям",
+        ))
+    }
+
+    fn balance_spendable(&self) -> bool {
+        true
+    }
+
+    async fn refund_payment(
+        &self,
+        _tx: &mut Tx,
+        _refund: &PaymentRefund,
+    ) -> Result<Result<PaymentRefunded, RefundRefusal>, ModuleError> {
+        Err(ModuleError::NotImplemented(
+            "ядро не умеет возвращать деньги по запросу модуля",
         ))
     }
 

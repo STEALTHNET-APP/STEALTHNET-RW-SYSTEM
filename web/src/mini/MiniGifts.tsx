@@ -8,6 +8,7 @@ import { defaultPeriod } from '../lib/offers';
 import { payTaken, stageOf } from '../lib/payWatch';
 import { planWithTerm } from '../lib/planTerm';
 import { promoCut, promoOf, promoTitle } from '../lib/promo';
+import { CancelGift } from '../cabinet/CancelGift';
 import type { ItemQuote, PayResult } from '../cabinet/extras';
 import { codeDaysText, failText, firstTarget, giftItem, giftState, GIFTS, limitNote, planText, targetBody, term, type GiftOffers, type GiftTarget, type MyGift, type RedeemPreview, type Redeemed } from '../cabinet/gifting';
 import { stars } from '../cabinet/model';
@@ -150,7 +151,8 @@ function Bought({ gift, onAgain }: { gift: MyGift | null; onAgain: () => void })
   );
 }
 
-function Mine({ mine }: { mine: MyGift[] }) {
+function Mine({ mine, onCanceled, onStale }: { mine: MyGift[]; onCanceled: (gift: MyGift) => void; onStale: () => void }) {
+  const [note, setNote] = useState<string | null>(null);
   if (mine.length === 0) {
     return null;
   }
@@ -159,6 +161,11 @@ function Mine({ mine }: { mine: MyGift[] }) {
       <div className="mn-pay-head">
         <h2>{t('Мои подарки')}</h2>
       </div>
+      {note ? (
+        <p className="mn-note" role="status">
+          {note}
+        </p>
+      ) : null}
       <div className="mn-card">
         {mine.map((g) => {
           const state = giftState(g);
@@ -172,6 +179,21 @@ function Mine({ mine }: { mine: MyGift[] }) {
               </span>
               <span className={`mn-tone ${state.tone}`}>{state.text}</span>
               {g.status === 'active' ? <CopyGift gift={g} className="mn-link" /> : null}
+              {g.refund ? (
+                <CancelGift
+                  gift={g}
+                  refund={g.refund}
+                  onCanceled={(gift, text) => {
+                    setNote(text);
+                    onCanceled(gift);
+                  }}
+                  onRefused={(text) => {
+                    setNote(text);
+                    onStale();
+                  }}
+                  mini
+                />
+              ) : null}
             </div>
           );
         })}
@@ -273,6 +295,15 @@ export function MiniGifts() {
     setNote(null);
   };
 
+  const stale = () => void loadMine().catch(() => undefined);
+  const canceled = (gift: MyGift) => {
+    if (issued && gift.id === mine[0]?.id) {
+      again();
+    }
+    stale();
+    void reload();
+  };
+
   const pay = async () => {
     if (!offer || !periodOffer || !chosen || paid) {
       return;
@@ -333,7 +364,7 @@ export function MiniGifts() {
         <BackHead title={t('Подарки')} />
         <Bought gift={mine[0] ?? null} onAgain={again} />
         {redeem}
-        <Mine mine={mine} />
+        <Mine mine={mine} onCanceled={canceled} onStale={stale} />
       </main>
     );
   }
@@ -444,7 +475,7 @@ export function MiniGifts() {
         </>
       ) : null}
 
-      <Mine mine={mine} />
+      <Mine mine={mine} onCanceled={canceled} onStale={stale} />
     </main>
   );
 }

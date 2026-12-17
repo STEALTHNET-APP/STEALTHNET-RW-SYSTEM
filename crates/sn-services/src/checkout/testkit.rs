@@ -49,6 +49,7 @@ pub(crate) struct TestPay {
     pub charge: Mutex<Option<ProviderStatus>>,
     pub charges: Mutex<Vec<(InvoiceRequest, String)>>,
     pub refunds: Mutex<Vec<RefundRequest>>,
+    pub refund_waits: Mutex<bool>,
     pub canceled: Mutex<Vec<String>>,
 }
 
@@ -175,7 +176,7 @@ impl PaymentProvider for TestPay {
         self.refunds.lock().unwrap().push(request.clone());
         Ok(RefundOutcome {
             provider_refund_id: Some(format!("rf-{}", request.payment_id)),
-            completed: true,
+            completed: !*self.refund_waits.lock().unwrap(),
         })
     }
 }

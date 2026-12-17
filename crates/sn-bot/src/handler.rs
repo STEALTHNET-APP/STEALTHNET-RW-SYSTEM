@@ -936,6 +936,8 @@ pub(crate) async fn callback(
         "gp" => gifts::summary(turn, client, rest).await?,
         "gy" => gifts::pay(turn, client, rest).await?,
         "gl" => gifts::mine(turn, client).await?,
+        gifts::CANCEL => gifts::cancel_confirm(turn, client, rest).await?,
+        gifts::CANCEL_DONE => gifts::cancel(turn, client, rest).await?,
         "ga" => gifts::ask_code(turn),
         "gr" => gifts::redeem(turn, client, rest).await?,
         gifts::PROMO_CONFIRM => gifts::promo_link_confirmed(turn, client, rest).await?,

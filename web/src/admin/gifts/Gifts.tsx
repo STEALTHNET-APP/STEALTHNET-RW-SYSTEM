@@ -5,7 +5,8 @@ import { Icon } from '../../lib/icons';
 import { usePhone } from '../../lib/media';
 import { PhoneHeader } from '../phone';
 import { NoAccess } from '../promo/Promo';
-import { emptyText, FILTERS, giftText, paidText, stateOf, summaryText, term, who, type AdminGift } from './model';
+import { CancelDialog } from './CancelDialog';
+import { canCancel, emptyText, FILTERS, giftText, paidText, stateOf, summaryText, term, who, type AdminGift } from './model';
 import { useGifts, useGiftSettings } from './useGifts';
 import '../form.css';
 import '../home/phone.css';
@@ -33,6 +34,7 @@ function Settings({ phone, onDone }: { phone?: boolean; onDone: (text: string) =
   const [mode, setMode] = useState<'all' | 'some'>('all');
   const [picked, setPicked] = useState<number[]>([]);
   const [days, setDays] = useState('');
+  const [cancel, setCancel] = useState(false);
   const [fieldError, setFieldError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -42,6 +44,7 @@ function Settings({ phone, onDone }: { phone?: boolean; onDone: (text: string) =
     setMode(data.view.tariffs.length ? 'some' : 'all');
     setPicked(data.view.tariffs);
     setDays(String(data.view.code_days));
+    setCancel(data.view.client_cancel);
   }, [data.view]);
 
   if (!data.view) {
@@ -68,7 +71,7 @@ function Settings({ phone, onDone }: { phone?: boolean; onDone: (text: string) =
       return;
     }
     setFieldError(null);
-    const ok = await data.save(mode === 'all' ? [] : picked, value);
+    const ok = await data.save(mode === 'all' ? [] : picked, value, cancel);
     if (ok) {
       onDone(value === 0 ? 'Настройки сохранены: код подарка действует без срока.' : `Настройки сохранены: новые коды действуют ${term(value)}.`);
     }
@@ -107,6 +110,20 @@ function Settings({ phone, onDone }: { phone?: boolean; onDone: (text: string) =
         <input className="field num" inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value.replace(/\D/g, ''))} maxLength={4} />
         <span className="cap">0 — код действует без срока. Новый срок касается только новых подарков.</span>
       </label>
+      <div className="gf-cancel">
+        <label className="gf-check">
+          <input type="checkbox" checked={cancel} onChange={(e) => setCancel(e.target.checked)} />
+          <span>Клиент может отменить свой неиспользованный код</span>
+        </label>
+        <p className="cap">
+          В боте, кабинете и мини-приложении у кода появится «Отменить». Код погаснет, а уплаченная сумма вернётся на баланс клиента. Коды, оплаченные звёздами, и коды с истёкшим сроком клиент отменить не сможет.
+        </p>
+        {cancel && !data.view.balance_spendable ? (
+          <p className="gf-warn" role="note">
+            Оплата с баланса выключена, поэтому кнопка у клиентов не появится: вернувшиеся деньги негде было бы потратить.
+          </p>
+        ) : null}
+      </div>
       {fieldError || data.error ? (
         <p className="err" role="alert">
           {fieldError ?? data.error}
@@ -125,6 +142,7 @@ function GiftsDesk() {
   const data = useGifts();
   const [settings, setSettings] = useState(false);
   const [done, setDone] = useState<string | null>(null);
+  const [canceling, setCanceling] = useState<AdminGift | null>(null);
 
   if (!data.allowed) {
     return <NoAccess title="Подарки" text="Раздел доступен администраторам с правом «Маркетинг»." />;
@@ -217,7 +235,7 @@ function GiftsDesk() {
         {data.items !== null && items.length === 0 && !data.error ? <p className="muted pr-pad">{emptyText(data.filter, data.search)}</p> : null}
 
         {items.length ? (
-          <div role="table" aria-label="Подарки" className="pr-table">
+          <div role="table" aria-label="Подарки" className={items.some(canCancel) ? 'pr-table gf-acts' : 'pr-table'}>
             <div role="row" className="pr-row gf-row pr-th">
               <span role="columnheader">Код</span>
               <span role="columnheader">Подарок</span>
@@ -229,7 +247,7 @@ function GiftsDesk() {
               <span role="columnheader">Состояние</span>
             </div>
             {items.map((g) => (
-              <GiftRow key={g.id} g={g} />
+              <GiftRow key={g.id} g={g} onCancel={() => setCanceling(g)} />
             ))}
           </div>
         ) : null}
@@ -242,11 +260,23 @@ function GiftsDesk() {
           </div>
         ) : null}
       </section>
+      {canceling ? (
+        <CancelDialog
+          gift={canceling}
+          onClose={() => setCanceling(null)}
+          onStale={() => void data.reload()}
+          onDone={(text) => {
+            setCanceling(null);
+            setDone(text);
+            void data.reload();
+          }}
+        />
+      ) : null}
     </div>
   );
 }
 
-function GiftRow({ g }: { g: AdminGift }) {
+function GiftRow({ g, onCancel }: { g: AdminGift; onCancel: () => void }) {
   const state = stateOf(g);
   const paid = paidText(g);
   return (
@@ -275,8 +305,15 @@ function GiftRow({ g }: { g: AdminGift }) {
         )}
       </span>
       <span role="cell" className={`pr-cell pr-state ${state.tone}`}>
-        {state.text}
-        {state.note ? <span className="pr-sub">{state.note}</span> : null}
+        <span className="gf-state">
+          {state.text}
+          {state.note ? <span className="pr-sub">{state.note}</span> : null}
+        </span>
+        {canCancel(g) ? (
+          <button type="button" className="b34 hov gf-off" onClick={onCancel} aria-label={`Отменить код ${g.code}`}>
+            Отменить
+          </button>
+        ) : null}
       </span>
     </div>
   );
@@ -287,6 +324,7 @@ function GiftsPhone() {
   const [settings, setSettings] = useState(false);
   const [open, setOpen] = useState<number | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [canceling, setCanceling] = useState<AdminGift | null>(null);
 
   useEffect(() => {
     if (!toast) {
@@ -415,6 +453,13 @@ function GiftsPhone() {
                         </div>
                       ) : null}
                     </dl>
+                    {canCancel(g) ? (
+                      <div className="pr-pacts">
+                        <button type="button" className="b40 press" onClick={() => setCanceling(g)}>
+                          Отменить код
+                        </button>
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
               </li>
@@ -427,6 +472,19 @@ function GiftsPhone() {
         <button type="button" className="pr-padd press" onClick={() => void data.loadMore()} disabled={data.more}>
           {data.more ? 'Загружаем…' : 'Показать ещё'}
         </button>
+      ) : null}
+
+      {canceling ? (
+        <CancelDialog
+          gift={canceling}
+          onClose={() => setCanceling(null)}
+          onStale={() => void data.reload()}
+          onDone={(text) => {
+            setCanceling(null);
+            setToast(text);
+            void data.reload();
+          }}
+        />
       ) : null}
 
       {toast ? (

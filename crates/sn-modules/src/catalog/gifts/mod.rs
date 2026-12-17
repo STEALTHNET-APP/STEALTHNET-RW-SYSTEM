@@ -1,3 +1,4 @@
+pub mod cancel;
 mod routes;
 pub mod store;
 #[cfg(test)]
@@ -6,7 +7,7 @@ mod tests;
 use crate::catalog::start_param;
 use crate::catalog::{db_now, installation_currency, module_config};
 use crate::context::{
-    GrantCurrent, GrantRefusal, GrantSpec, GrantTarget, ModuleContext, Notification,
+    GrantCurrent, GrantRefusal, GrantSpec, GrantTarget, ModuleContext, Notification, RefundRefusal,
     SubscriptionGrant,
 };
 use crate::error::ModuleError;
@@ -19,7 +20,7 @@ use sn_domain::client::Locale;
 use sn_domain::events::DomainEvent;
 use sn_domain::ids::{AdminId, CategoryId, ClientId, OrderId, PeriodId, TariffId};
 use sn_domain::module::ModuleId;
-use sn_domain::money::{Currency, Money, Stars};
+use sn_domain::money::{Amount, Currency, Money, Stars};
 use sn_domain::order::{Order, OrderStatus, PurchaseIntent};
 use sn_domain::paging::{Page, PageRequest};
 use sn_domain::plan::PlanKind;
@@ -34,6 +35,7 @@ use sn_domain::{format, lang};
 use sn_store::{Db, StoreError};
 use uuid::Uuid;
 
+pub use cancel::{CancelOrder, GiftCanceled, cancel_by_admin, cancel_own};
 pub use store::{AdminGift, Counts, ListFilter};
 
 pub const BOT_ENTRY: &str = "gifts";
@@ -64,6 +66,7 @@ impl GiftRequest {
 pub struct GiftSettings {
     pub tariffs: Vec<TariffId>,
     pub code_days: u32,
+    pub client_cancel: bool,
 }
 
 impl Default for GiftSettings {
@@ -71,6 +74,7 @@ impl Default for GiftSettings {
         GiftSettings {
             tariffs: Vec::new(),
             code_days: DEFAULT_CODE_DAYS,
+            client_cancel: false,
         }
     }
 }
@@ -101,11 +105,20 @@ impl GiftSettings {
         } else if config.get("code_days").is_some_and(|v| !v.is_null()) {
             return Err(format!("срок действия кода — от 0 до {MAX_CODE_DAYS} дней"));
         }
+        match config.get("client_cancel") {
+            None | Some(serde_json::Value::Null) => {}
+            Some(serde_json::Value::Bool(on)) => settings.client_cancel = *on,
+            Some(_) => return Err("отмена подарка клиентом — да или нет".into()),
+        }
         Ok(settings)
     }
 
     pub fn to_value(&self) -> serde_json::Value {
-        serde_json::json!({ "tariffs": self.tariffs, "code_days": self.code_days })
+        serde_json::json!({
+            "tariffs": self.tariffs,
+            "code_days": self.code_days,
+            "client_cancel": self.client_cancel,
+        })
     }
 
     pub fn allows(&self, tariff: TariffId) -> bool {
@@ -145,6 +158,8 @@ pub struct Gift {
     pub grant_order_id: Option<OrderId>,
     pub canceled_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
+    #[serde(skip)]
+    pub returned: bool,
 }
 
 impl Gift {
@@ -262,6 +277,13 @@ pub enum GiftRejection {
     Canceled,
     RefundPending,
     Grant(GrantRefusal),
+    Withdrawn,
+    AlreadyCanceled,
+    NotCancelable,
+    CancelPending,
+    AmountChanged,
+    SeveralPayments,
+    Refund(RefundRefusal),
 }
 
 impl GiftRejection {
@@ -276,6 +298,12 @@ impl GiftRejection {
             GiftRejection::Canceled => "gifts.canceled",
             GiftRejection::RefundPending => "gifts.refund_pending",
             GiftRejection::Grant(refusal) => refusal.code,
+            GiftRejection::Withdrawn | GiftRejection::AlreadyCanceled => "gifts.canceled",
+            GiftRejection::NotCancelable => "gifts.not_cancelable",
+            GiftRejection::CancelPending => "gifts.refund_pending",
+            GiftRejection::AmountChanged => "gifts.amount_changed",
+            GiftRejection::SeveralPayments => "gifts.several_payments",
+            GiftRejection::Refund(refusal) => refusal.code,
         }
     }
 
@@ -320,6 +348,34 @@ impl GiftRejection {
             )
             .into(),
             GiftRejection::Grant(refusal) => refusal.message.clone(),
+            GiftRejection::Withdrawn => {
+                lang::pick("Этот подарок отменён", "This gift was cancelled").into()
+            }
+            GiftRejection::AlreadyCanceled => lang::pick(
+                "Этот подарок уже отменён",
+                "This gift has already been cancelled",
+            )
+            .into(),
+            GiftRejection::NotCancelable => lang::pick(
+                "Этот подарок нельзя отменить самостоятельно. Напишите в поддержку",
+                "You can't cancel this gift yourself. Please contact support",
+            )
+            .into(),
+            GiftRejection::CancelPending => lang::pick(
+                "По оплате этого подарка уже оформляется возврат",
+                "This gift's payment is already being refunded",
+            )
+            .into(),
+            GiftRejection::AmountChanged => lang::pick(
+                "Сумма возврата изменилась. Откройте подарок ещё раз и проверьте её",
+                "The refund amount has changed. Open the gift again and check it",
+            )
+            .into(),
+            GiftRejection::SeveralPayments => {
+                "По этому подарку несколько оплат: верните деньги в разделе «Деньги → Платежи»"
+                    .into()
+            }
+            GiftRejection::Refund(refusal) => refusal.message.clone(),
         }
     }
 }
@@ -615,12 +671,14 @@ pub struct MyGift {
     pub gift: Gift,
     pub term: String,
     pub links: GiftLinks,
+    pub refund: Option<Amount>,
 }
 
 pub async fn mine(ctx: &ModuleContext, client_id: ClientId) -> Result<Vec<MyGift>, ModuleError> {
     let mut conn = ctx.store.conn().await?;
     let now = db_now(&mut conn).await?;
     let gifts = store::by_giver(&mut conn, client_id, MINE_LIMIT, now).await?;
+    let refunds = cancel::own_refunds(ctx, &mut conn, client_id, &gifts).await?;
     let mut out = Vec::with_capacity(gifts.len());
     for gift in gifts {
         let links = if gift.status == GiftStatus::Active {
@@ -633,6 +691,7 @@ pub async fn mine(ctx: &ModuleContext, client_id: ClientId) -> Result<Vec<MyGift
         };
         out.push(MyGift {
             term: gift.term(),
+            refund: refunds.get(&gift.order_id).copied(),
             gift,
             links,
         });
@@ -663,7 +722,8 @@ fn check_open(gift: &Gift, client_id: ClientId) -> Result<(), GiftError> {
         }
         GiftStatus::Redeemed => rejected(GiftRejection::Redeemed),
         GiftStatus::Expired => rejected(GiftRejection::Expired),
-        GiftStatus::Canceled => rejected(GiftRejection::Canceled),
+        GiftStatus::Canceled if gift.returned => rejected(GiftRejection::Canceled),
+        GiftStatus::Canceled => rejected(GiftRejection::Withdrawn),
     }
 }
 
@@ -846,6 +906,8 @@ pub struct SettingsTariff {
 pub struct SettingsView {
     pub tariffs: Vec<TariffId>,
     pub code_days: u32,
+    pub client_cancel: bool,
+    pub balance_spendable: bool,
     pub available: Vec<SettingsTariff>,
 }
 
@@ -868,6 +930,8 @@ pub async fn settings_view(ctx: &ModuleContext) -> Result<SettingsView, ModuleEr
     Ok(SettingsView {
         tariffs: settings.tariffs,
         code_days: settings.code_days,
+        client_cancel: settings.client_cancel,
+        balance_spendable: ctx.core.balance_spendable(),
         available,
     })
 }
@@ -877,6 +941,8 @@ pub struct SettingsUpdate {
     #[serde(default)]
     pub tariffs: Vec<TariffId>,
     pub code_days: u32,
+    #[serde(default)]
+    pub client_cancel: Option<bool>,
 }
 
 pub async fn save_settings(
@@ -908,6 +974,14 @@ pub async fn save_settings(
     let settings = GiftSettings {
         tariffs,
         code_days: update.code_days,
+        client_cancel: match update.client_cancel {
+            Some(on) => on,
+            None => {
+                GiftSettings::parse(&config)
+                    .map_err(ModuleError::Invalid)?
+                    .client_cancel
+            }
+        },
     };
     if let serde_json::Value::Object(map) = settings.to_value() {
         for (key, value) in map {

@@ -75,7 +75,7 @@ export function useGifts() {
     }
   };
 
-  return { allowed, filter, setFilter, search, setSearch, items, next, counts, error, off, more, loadMore };
+  return { allowed, filter, setFilter, search, setSearch, items, next, counts, error, off, more, loadMore, reload: load };
 }
 
 export function useGiftSettings(open: boolean) {
@@ -92,11 +92,11 @@ export function useGiftSettings(open: boolean) {
       .catch((err) => setError(failText(err, 'Настройки не загрузились')));
   }, [open, view]);
 
-  const save = async (tariffs: number[], codeDays: number): Promise<boolean> => {
+  const save = async (tariffs: number[], codeDays: number, clientCancel: boolean): Promise<boolean> => {
     setBusy(true);
     setError(null);
     try {
-      setView(await api<GiftSettings>(`${ROOT}/settings`, { method: 'PUT', body: { tariffs, code_days: codeDays } }));
+      setView(await api<GiftSettings>(`${ROOT}/settings`, { method: 'PUT', body: { tariffs, code_days: codeDays, client_cancel: clientCancel } }));
       return true;
     } catch (err) {
       setError(failText(err, 'Настройки не сохранились'));

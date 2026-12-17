@@ -2587,6 +2587,21 @@ a.cb-card[id] {
   margin-top: 6px;
 }
 
+.cb-gift-cancel {
+  grid-column: 1 / -1;
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+}
+
+.cb-gift-note {
+  margin: 12px 0 4px;
+}
+
+.cb-gift-cancel .cb-ask {
+  margin: 4px 0;
+}
+
 .cb-gift-code-card .cb-promo input {
   letter-spacing: 0.04em;
 }

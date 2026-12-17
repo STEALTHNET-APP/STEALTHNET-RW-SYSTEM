@@ -487,6 +487,14 @@ pub fn default(key: &str) -> Option<&'static str> {
         "gift.state_redeemed" => "Activated {date}",
         "gift.state_expired" => "Code expired {date}",
         "gift.state_canceled" => "Cancelled, money refunded",
+        "gift.state_withdrawn" => "Cancelled",
+        "gift.btn.cancel" => "Cancel {code}",
+        "gift.cancel_confirm" => {
+            "Cancel the “{tariff}” gift for {term}?\n\nThe code <code>{code}</code> will stop working and {amount} will be returned to your balance."
+        }
+        "gift.btn.cancel_yes" => "Cancel and get {amount} back",
+        "gift.btn.cancel_no" => "Keep the gift",
+        "gift.cancel_done" => "Gift cancelled. {amount} has been returned to your balance.",
         "gift.ask_code" => "Send the gift code in one message. It looks like this: ABCD-EFGH-JKLM.",
         "gift.preview" => "<b>Gift:</b> “{tariff}” subscription for {term}.",
         "gift.plan_new" => "The subscription starts working right after activation.",

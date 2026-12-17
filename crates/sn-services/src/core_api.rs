@@ -18,9 +18,9 @@ use sn_modules::{
     DeviceHolder, DeviceRefusal, DevicesLeft, GrantPreview, GrantRefusal, GrantedOrder,
     HostingPayment, IpBookState, IpNetwork, Lifted, LiveIps, MailSender, MethodTitle, ModuleConfig,
     ModuleError, NodeDaily, NodeDay, NodeOnline, NodeTraffic, NodesReply, Notification, OwnAddress,
-    PaymentTitle, PluginNodeState, ReachNode, RemnaDevices, Restricted, SquadBack, SquadCut,
-    SubscriptionGrant, SuspendCause, Suspended, TorrentSighting, TrafficReading,
-    TrafficRestriction,
+    PaymentRefund, PaymentRefunded, PaymentTitle, PluginNodeState, ReachNode, RefundRefusal,
+    RemnaDevices, Restricted, SquadBack, SquadCut, SubscriptionGrant, SuspendCause, Suspended,
+    TorrentSighting, TrafficReading, TrafficRestriction,
 };
 use sn_payments::ProviderConfig;
 use sn_remnawave::RemnaError;
@@ -253,6 +253,24 @@ impl CoreApi for Services {
         grant: &SubscriptionGrant,
     ) -> Result<Result<GrantedOrder, GrantRefusal>, ModuleError> {
         self.grants().grant(tx, grant).await.map_err(grant_error)
+    }
+
+    fn balance_spendable(&self) -> bool {
+        self.payments().balance_enabled()
+    }
+
+    async fn refund_payment(
+        &self,
+        tx: &mut Tx,
+        refund: &PaymentRefund,
+    ) -> Result<Result<PaymentRefunded, RefundRefusal>, ModuleError> {
+        match self.inbox().refund_in(tx, refund).await {
+            Ok(done) => Ok(Ok(done)),
+            Err(ServiceError::Rejected { code, message }) => {
+                Ok(Err(RefundRefusal { code, message }))
+            }
+            Err(err) => Err(grant_error(err)),
+        }
     }
 
     async fn notify_in(

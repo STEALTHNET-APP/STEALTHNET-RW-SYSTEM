@@ -940,3 +940,103 @@ async fn в_веб_режиме_кнопки_после_подарка_и_про
     );
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn неиспользованный_подарок_отменяется_в_боте_только_с_настройкой() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    enable(&services, ModuleId::Gifts).await;
+    services.set_remna(Some(remnawave()));
+    let tariff = standard(&db).await;
+    let period = tariff.periods[0].id;
+    handle_update(&ctx, text_update(1, 751, "/start")).await;
+    let giver = client_of(&services, 751).await.unwrap();
+    top_up(&db, giver.id, 1_000).await;
+    handle_update(
+        &ctx,
+        callback_update(2, 751, &format!("gy:{}:{}:balance", tariff.id, period)),
+    )
+    .await;
+    let order = orders_of(&db, giver.id)
+        .await
+        .into_iter()
+        .find(|o| o.kind == OrderKind::Module)
+        .expect("заказ подарка");
+    services.fulfillment().run(order.id).await.unwrap();
+    let (id, code): (i64, String) = sqlx::query_as("SELECT id, code FROM gifts")
+        .fetch_one(db.store.pool())
+        .await
+        .unwrap();
+    let ask = format!("gx:{id}");
+    let confirm = format!("gxy:{id}:299");
+    handle_update(&ctx, callback_update(3, 751, "gl")).await;
+    assert!(!last_buttons(&server).await.contains(&ask));
+    handle_update(&ctx, callback_update(4, 751, &ask)).await;
+    assert!(!last_buttons(&server).await.contains(&confirm));
+    handle_update(&ctx, callback_update(5, 751, &confirm)).await;
+    let status = || async {
+        sqlx::query_scalar::<_, String>("SELECT status FROM gifts")
+            .fetch_one(db.store.pool())
+            .await
+            .unwrap()
+    };
+    assert_eq!(status().await, "active");
+    services
+        .modules()
+        .set_config(
+            services.store(),
+            ModuleId::Gifts,
+            sn_modules::ModuleConfig::from_value(&serde_json::json!({"client_cancel": true})),
+            None,
+        )
+        .await
+        .unwrap();
+    handle_update(&ctx, callback_update(6, 751, "gl")).await;
+    assert!(last_buttons(&server).await.contains(&ask));
+    assert!(
+        last_labels(&server)
+            .await
+            .contains(&format!("Отменить {code}")),
+        "{:?}",
+        last_labels(&server).await
+    );
+    handle_update(&ctx, text_update(7, 752, "/start")).await;
+    handle_update(&ctx, callback_update(8, 752, &ask)).await;
+    assert!(!last_buttons(&server).await.contains(&confirm));
+    handle_update(&ctx, callback_update(9, 752, &confirm)).await;
+    assert_eq!(status().await, "active");
+    handle_update(&ctx, callback_update(10, 751, &ask)).await;
+    let question = last_text(&server).await;
+    assert!(question.contains("$2.99"), "{question}");
+    assert!(question.contains(&code), "{question}");
+    assert!(last_buttons(&server).await.contains(&confirm));
+    handle_update(&ctx, callback_update(11, 751, &confirm)).await;
+    let done = last_text(&server).await;
+    assert!(done.contains("$2.99"), "{done}");
+    assert_eq!(status().await, "canceled");
+    handle_update(&ctx, callback_update(12, 751, &confirm)).await;
+    assert!(
+        last_text(&server)
+            .await
+            .contains("Этот подарок уже отменён")
+    );
+    let balance = {
+        let mut conn = db.store.conn().await.unwrap();
+        conn.ledger()
+            .balance(
+                giver.id,
+                sn_domain::ledger::Wallet::Main,
+                sn_domain::money::Currency::Usd,
+            )
+            .await
+            .unwrap()
+            .minor
+    };
+    assert_eq!(balance, 1_000);
+    handle_update(&ctx, callback_update(13, 751, "gl")).await;
+    let mine = last_text(&server).await;
+    assert!(mine.contains("тменён"), "{mine}");
+    assert!(!last_buttons(&server).await.contains(&ask));
+    db.cleanup().await;
+}

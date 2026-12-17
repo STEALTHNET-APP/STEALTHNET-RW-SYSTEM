@@ -7,6 +7,7 @@ import { methodKey } from '../lib/methods';
 import { defaultPeriod } from '../lib/offers';
 import { promoCut, promoOf, promoTitle } from '../lib/promo';
 import { Card, useCabinet } from './CabinetApp';
+import { CancelGift } from './CancelGift';
 import { CancelPaymentButton, CancelPaymentError } from './CancelPayment';
 import type { ItemQuote, PayResult } from './extras';
 import { codeDaysText, failText, firstTarget, giftItem, giftState, GIFTS, limitNote, planText, shareLink, targetBody, term, type GiftOffers, type GiftTarget, type MyGift, type RedeemPreview, type Redeemed } from './gifting';
@@ -105,7 +106,10 @@ function ShareButtons({ gift }: { gift: MyGift }) {
   );
 }
 
-function MineCard({ mine, error }: { mine: MyGift[] | null; error: string | null }) {
+type MineProps = { mine: MyGift[] | null; error: string | null; onCanceled: (gift: MyGift) => void; onStale: () => void };
+
+function MineCard({ mine, error, onCanceled, onStale }: MineProps) {
+  const [note, setNote] = useState<string | null>(null);
   if (error) {
     return (
       <p className="cb-error" role="alert">
@@ -119,6 +123,11 @@ function MineCard({ mine, error }: { mine: MyGift[] | null; error: string | null
   return (
     <Card className="cb-paylist" label={t('Мои подарки')}>
       <h2 className="cb-h2 cb-gift-h">{t('Мои подарки')}</h2>
+      {note ? (
+        <p className="cb-result cb-gift-note" role="status">
+          {note}
+        </p>
+      ) : null}
       <ul className="cb-payrows">
         {mine.map((g) => {
           const state = giftState(g);
@@ -136,6 +145,22 @@ function MineCard({ mine, error }: { mine: MyGift[] | null; error: string | null
                 <span className={`cb-small cb-status ${state.tone}`}>{state.text}</span>
               </span>
               {g.status === 'active' ? <ShareButtons gift={g} /> : null}
+              {g.refund ? (
+                <div className="cb-gift-cancel">
+                  <CancelGift
+                    gift={g}
+                    refund={g.refund}
+                    onCanceled={(gift, text) => {
+                      setNote(text);
+                      onCanceled(gift);
+                    }}
+                    onRefused={(text) => {
+                      setNote(text);
+                      onStale();
+                    }}
+                  />
+                </div>
+              ) : null}
             </li>
           );
         })}
@@ -337,7 +362,7 @@ function PaidCard({ wait, newest }: { wait: PayWait; newest: MyGift | null }) {
 }
 
 export function GiftsPage() {
-  const { me } = useCabinet();
+  const { me, reload } = useCabinet();
   const receipt = useReceiptEmail(me);
   const [params, setParams] = useSearchParams();
   const code = params.get('code');
@@ -453,6 +478,13 @@ export function GiftsPage() {
   const openCode = (value: string) => setParams({ code: value });
   const closeCode = () => setParams({});
   const blocked = me.client.status === 'blocked';
+  const canceled = (gift: MyGift) => {
+    if (wait.state === 'ready' && gift.id === newest?.id) {
+      wait.drop();
+    }
+    void loadMine();
+    void reload();
+  };
 
   return (
     <div className="cb-pay cb-gifts">
@@ -598,7 +630,7 @@ export function GiftsPage() {
         </>
       )}
 
-      <MineCard mine={mine} error={mineError} />
+      <MineCard mine={mine} error={mineError} onCanceled={canceled} onStale={() => void loadMine()} />
     </div>
   );
 }

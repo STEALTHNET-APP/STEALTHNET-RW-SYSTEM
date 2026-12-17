@@ -1,13 +1,16 @@
 use super::{Gift, GiftStatus};
 use chrono::{DateTime, Utc};
-use sn_domain::ids::{ClientId, OrderId, PeriodId, TariffId};
+use sn_domain::ids::{ClientId, OrderId, PaymentId, PeriodId, TariffId};
+use sn_domain::money::{Amount, PayCurrency};
 use sn_domain::paging::{Page, PageRequest};
 use sn_store::{ClientPerson, Db, StoreError, StoreResult};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 pub const COLUMNS: &str = "g.id, g.public_id, g.code, g.order_id, g.giver_id, g.tariff_id, g.period_id, \
     g.days, g.tariff_name, g.status, g.expires_at, g.redeemed_by, g.redeemed_at, g.grant_order_id, \
-    g.canceled_at, g.created_at";
+    g.canceled_at, g.created_at, \
+    (SELECT b.status = 'refunded' FROM orders b WHERE b.id = g.order_id) AS returned";
 
 #[derive(sqlx::FromRow)]
 pub struct GiftRow {
@@ -27,6 +30,7 @@ pub struct GiftRow {
     grant_order_id: Option<i64>,
     canceled_at: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
+    returned: bool,
 }
 
 impl GiftRow {
@@ -62,6 +66,7 @@ impl GiftRow {
             grant_order_id: self.grant_order_id.map(OrderId),
             canceled_at: self.canceled_at,
             created_at: self.created_at,
+            returned: self.returned,
         })
     }
 }
@@ -136,13 +141,80 @@ pub async fn lock_by_code(
     row.map(|r| r.into_gift(now)).transpose()
 }
 
+pub async fn lock_by_id(
+    db: &mut impl Db,
+    id: i64,
+    now: DateTime<Utc>,
+) -> StoreResult<Option<Gift>> {
+    let row: Option<GiftRow> = sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM gifts g WHERE g.id = $1 FOR UPDATE"
+    ))
+    .bind(id)
+    .fetch_optional(db.conn())
+    .await?;
+    row.map(|r| r.into_gift(now)).transpose()
+}
+
 pub async fn order_state(db: &mut impl Db, order_id: OrderId) -> StoreResult<(String, bool)> {
+    let pending = db.orders().refund_pending_settled(order_id).await?;
     let status: String = sqlx::query_scalar("SELECT status FROM orders WHERE id = $1 FOR SHARE")
         .bind(order_id.0)
         .fetch_one(db.conn())
         .await?;
-    let pending = db.orders().refund_pending_settled(order_id).await?;
     Ok((status, pending))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PaidGift {
+    pub payment_id: PaymentId,
+    pub left: Amount,
+    pub pending: bool,
+    pub fulfilled: bool,
+}
+
+pub async fn paid_gifts(
+    db: &mut impl Db,
+    orders: &[OrderId],
+) -> StoreResult<HashMap<OrderId, Vec<PaidGift>>> {
+    if orders.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let ids: Vec<i64> = orders.iter().map(|id| id.0).collect();
+    let rows: Vec<(i64, i64, String, i64, bool, bool)> = sqlx::query_as(
+        "SELECT p.order_id, p.id, p.currency, \
+                (p.amount_minor - COALESCE((SELECT sum(r.amount_minor) FROM refunds r WHERE r.payment_id = p.id), 0))::bigint, \
+                EXISTS (SELECT 1 FROM provider_refunds q WHERE q.payment_id = p.id AND q.status = 'pending'), \
+                o.status = 'fulfilled' \
+         FROM payments p JOIN orders o ON o.id = p.order_id \
+         WHERE p.order_id = ANY($1) AND p.status IN ('paid', 'partially_refunded') AND p.amount_minor > 0 \
+           AND NOT EXISTS (SELECT 1 FROM payment_repeats x WHERE x.payment_id = p.id) \
+         ORDER BY p.id",
+    )
+    .bind(&ids)
+    .fetch_all(db.conn())
+    .await?;
+    let mut found: HashMap<OrderId, Vec<PaidGift>> = HashMap::new();
+    for (order, payment, currency, left, pending, fulfilled) in rows {
+        let currency =
+            PayCurrency::parse(&currency).map_err(|e| StoreError::Invalid(e.to_string()))?;
+        found.entry(OrderId(order)).or_default().push(PaidGift {
+            payment_id: PaymentId(payment),
+            left: Amount::new(left, currency),
+            pending,
+            fulfilled,
+        });
+    }
+    Ok(found)
+}
+
+pub async fn cancel(db: &mut impl Db, id: i64) -> StoreResult<bool> {
+    let done = sqlx::query(
+        "UPDATE gifts SET status = 'canceled', canceled_at = now() WHERE id = $1 AND status = 'active'",
+    )
+    .bind(id)
+    .execute(db.conn())
+    .await?;
+    Ok(done.rows_affected() > 0)
 }
 
 pub async fn mark_redeemed(
@@ -233,6 +305,30 @@ pub struct AdminGift {
     pub recipient: Option<ClientPerson>,
     pub paid: Option<sn_domain::money::Amount>,
     pub refunded: bool,
+    pub cancel: Option<CancelState>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct CancelState {
+    pub payment_id: Option<PaymentId>,
+    pub pending: bool,
+}
+
+fn cancel_state(item: &AdminGift, payments: &[PaidGift]) -> Option<CancelState> {
+    if item.refunded || !matches!(item.gift.status, GiftStatus::Active | GiftStatus::Expired) {
+        return None;
+    }
+    match payments {
+        [] => Some(CancelState {
+            payment_id: None,
+            pending: false,
+        }),
+        [payment] => Some(CancelState {
+            payment_id: Some(payment.payment_id),
+            pending: payment.pending,
+        }),
+        _ => None,
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -297,12 +393,23 @@ pub async fn list(
             recipient: None,
             paid,
             refunded,
+            cancel: None,
         });
     }
     ids.sort_by_key(|id| id.0);
     ids.dedup();
     let people = db.clients().people(&ids).await?;
+    let unused: Vec<OrderId> = items
+        .iter()
+        .filter(|item| matches!(item.gift.status, GiftStatus::Active | GiftStatus::Expired))
+        .map(|item| item.gift.order_id)
+        .collect();
+    let payments = paid_gifts(db, &unused).await?;
     for item in &mut items {
+        item.cancel = cancel_state(
+            item,
+            payments.get(&item.gift.order_id).map_or(&[], Vec::as_slice),
+        );
         item.giver = people.get(&item.gift.giver_id).cloned();
         item.recipient = item
             .gift

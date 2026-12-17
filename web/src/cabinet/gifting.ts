@@ -26,7 +26,11 @@ export type MyGift = {
   created_at: string;
   term: string;
   links: { bot: string | null; cabinet: string | null };
+  refund?: Money;
+  withdrawn?: boolean;
 };
+
+export type GiftCanceled = { amount: Money | null; pending: boolean };
 
 export type GrantCurrent = { subscription_id: number; tariff: string | null; kind: string; expire_at: string | null; active: boolean };
 
@@ -82,7 +86,7 @@ export function giftState(g: MyGift): { text: string; tone: 'ink2' | 'warn' | 'm
     case 'expired':
       return { text: g.expires_at ? t('Срок кода истёк {date}', { date: dateLong(g.expires_at, true) }) : t('Срок кода истёк'), tone: 'muted' };
     case 'canceled':
-      return { text: t('Отменён: деньги вернули'), tone: 'muted' };
+      return { text: g.withdrawn ? t('Отменён') : t('Отменён: деньги вернули'), tone: 'muted' };
   }
 }
 

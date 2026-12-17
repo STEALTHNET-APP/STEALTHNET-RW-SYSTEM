@@ -76,6 +76,7 @@ mod ext_modules;
 mod faq;
 mod featured_term;
 mod freekassa;
+mod gift_cancel;
 mod gram;
 mod heleket;
 mod hosts;

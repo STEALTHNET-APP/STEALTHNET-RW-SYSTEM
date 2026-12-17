@@ -28,6 +28,7 @@ mod actions;
 mod blocked;
 mod bonus;
 mod gate;
+mod gifts;
 mod holds;
 mod journal;
 mod notices;

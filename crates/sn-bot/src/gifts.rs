@@ -10,13 +10,15 @@ use sn_domain::client::Client;
 use sn_domain::ids::{PeriodId, SubscriptionId, TariffId};
 use sn_domain::lang;
 use sn_domain::module::ModuleId;
+use sn_domain::money::Amount;
 use sn_domain::payment::providers;
 use sn_domain::plan::PlanKind;
 use sn_domain::subscription::SubscriptionKind;
 use sn_modules::GrantTarget;
 use sn_modules::catalog::antibot;
 use sn_modules::catalog::gifts::{
-    self, GiftError, GiftOffer, GiftRejection, GiftRequest, GiftStatus, ITEM_GIFT, RedeemPreview,
+    self, GiftError, GiftOffer, GiftRejection, GiftRequest, GiftStatus, ITEM_GIFT, MyGift,
+    RedeemPreview,
 };
 use sn_modules::catalog::promolinks::{self, Activated, LinkError, LinkRejection};
 use sn_payments::Unavailable;
@@ -25,6 +27,8 @@ use sn_services::checkout::{Channel, CheckoutResult, ItemCheckoutRequest, ItemRe
 use sn_store::Db;
 
 pub const PROMO_CONFIRM: &str = "plr";
+pub const CANCEL: &str = "gx";
+pub const CANCEL_DONE: &str = "gxy";
 
 fn enabled(turn: &Turn<'_>) -> bool {
     turn.services().modules().is_enabled(ModuleId::Gifts)
@@ -397,6 +401,7 @@ pub async fn mine(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotErr
     if list.is_empty() {
         lines.add(ui::text(c, "gift.mine_empty", &[]));
     }
+    let mut keyboard = Keyboard::new();
     for entry in list.iter().take(10) {
         let gift = &entry.gift;
         let status = match gift.status {
@@ -434,6 +439,7 @@ pub async fn mine(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotErr
                     ),
                 )],
             ),
+            GiftStatus::Canceled if !gift.returned => ui::text(c, "gift.state_withdrawn", &[]),
             GiftStatus::Canceled => ui::text(c, "gift.state_canceled", &[]),
         };
         lines.blank();
@@ -450,10 +456,120 @@ pub async fn mine(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotErr
         if let Some(link) = &entry.links.bot {
             lines.add(ui::text(c, "gift.mine_link", &[("link", Text(link))]));
         }
+        if entry.refund.is_some() {
+            keyboard = keyboard.push(ui::button(
+                c,
+                "gift.btn.cancel",
+                &[("code", Text(&gift.code))],
+                format!("{CANCEL}:{}", gift.id),
+            ));
+        }
     }
     Ok(Screen::new(lines.text())
-        .keyboard(Keyboard::new().pair(home_button(c), ui::menu(c)))
+        .keyboard(keyboard.pair(home_button(c), ui::menu(c)))
         .section(Section::Gifts))
+}
+
+async fn cancelable(
+    turn: &Turn<'_>,
+    client: &Client,
+    id: i64,
+) -> Result<Option<(MyGift, Amount)>, BotError> {
+    Ok(gifts::mine(&turn.services().module_context(), client.id)
+        .await?
+        .into_iter()
+        .find(|entry| entry.gift.id == id)
+        .and_then(|entry| {
+            let amount = entry.refund?;
+            Some((entry, amount))
+        }))
+}
+
+pub async fn cancel_confirm(
+    turn: &mut Turn<'_>,
+    client: &Client,
+    rest: &str,
+) -> Result<Screen, BotError> {
+    if !enabled(turn) {
+        return main_menu(turn.ctx, client).await;
+    }
+    let found = match id_arg(rest) {
+        Some(id) => cancelable(turn, client, id).await?,
+        None => None,
+    };
+    let Some((entry, amount)) = found else {
+        return mine(turn, client).await;
+    };
+    let content = turn.content();
+    let c = &*content;
+    Ok(Screen::new(ui::text(
+        c,
+        "gift.cancel_confirm",
+        &[
+            ("code", Text(&entry.gift.code)),
+            ("tariff", Text(&entry.gift.tariff_name)),
+            ("term", Text(&entry.term)),
+            ("amount", Text(&text::amount(amount))),
+        ],
+    ))
+    .keyboard(
+        Keyboard::new()
+            .push(ui::button(
+                c,
+                "gift.btn.cancel_yes",
+                &[("amount", Text(&text::amount(amount)))],
+                format!("{CANCEL_DONE}:{}:{}", entry.gift.id, amount.minor),
+            ))
+            .push(ui::button(c, "gift.btn.cancel_no", &[], "gl")),
+    )
+    .section(Section::Gifts))
+}
+
+pub async fn cancel(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result<Screen, BotError> {
+    if !enabled(turn) {
+        return main_menu(turn.ctx, client).await;
+    }
+    let Some((id, minor)) = rest
+        .split_once(':')
+        .and_then(|(id, minor)| Some((id_arg(id)?, minor.parse::<i64>().ok()?)))
+    else {
+        return mine(turn, client).await;
+    };
+    let ctx = turn.services().module_context();
+    let Some(entry) = gifts::mine(&ctx, client.id)
+        .await?
+        .into_iter()
+        .find(|entry| entry.gift.id == id)
+    else {
+        return mine(turn, client).await;
+    };
+    let expected = Amount::new(minor, turn.services().settings().currency.into());
+    let content = turn.content();
+    let c = &*content;
+    let keyboard = Keyboard::new()
+        .push(ui::button(c, "gift.btn.mine", &[], "gl"))
+        .push(ui::menu(c));
+    match gifts::cancel_own(&ctx, client.id, &entry.gift.code, expected).await {
+        Ok(done) => Ok(Screen::new(ui::text(
+            c,
+            "gift.cancel_done",
+            &[
+                ("code", Text(&entry.gift.code)),
+                (
+                    "amount",
+                    Text(&text::amount(done.amount.unwrap_or(expected))),
+                ),
+            ],
+        ))
+        .keyboard(keyboard)
+        .section(Section::Gifts)),
+        Err(GiftError::Rejected(rejection)) => Ok(Screen::new(rejection.message())
+            .keyboard(keyboard)
+            .section(Section::Gifts)),
+        Err(GiftError::Module(err)) => Ok(Screen::notice(text::user_error(
+            &sn_services::ServiceError::Module(err),
+        ))),
+    }
 }
 
 pub fn ask_code(turn: &mut Turn<'_>) -> Screen {

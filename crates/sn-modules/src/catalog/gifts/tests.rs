@@ -199,6 +199,21 @@ fn настройки_подарков_читаются_и_проверяютс�
     let empty = GiftSettings::parse(&ModuleConfig::default()).unwrap();
     assert_eq!(empty.code_days, DEFAULT_CODE_DAYS);
     assert!(empty.allows(TariffId(4)));
+    assert!(!empty.client_cancel);
+    let on = GiftSettings {
+        client_cancel: true,
+        ..GiftSettings::default()
+    };
+    assert_eq!(
+        GiftSettings::parse(&ModuleConfig::from_value(&on.to_value())).unwrap(),
+        on
+    );
+    assert!(
+        GiftSettings::parse(&ModuleConfig::from_value(
+            &serde_json::json!({"client_cancel": "да"})
+        ))
+        .is_err()
+    );
     assert!(
         GiftSettings::parse(&ModuleConfig::from_value(
             &serde_json::json!({"tariffs": "все"})
@@ -301,6 +316,7 @@ async fn настройки_ограничивают_тарифы_и_срок_к
         &SettingsUpdate {
             tariffs: vec![premium.id],
             code_days: 0,
+            client_cancel: None,
         },
         None,
     )
@@ -364,6 +380,7 @@ async fn настройки_ограничивают_тарифы_и_срок_к
             &SettingsUpdate {
                 tariffs: vec![TariffId(999_999)],
                 code_days: 30,
+                client_cancel: None,
             },
             None,
         )

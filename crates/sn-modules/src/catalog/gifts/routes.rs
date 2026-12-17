@@ -1,11 +1,11 @@
 use super::{
-    AdminGift, Counts, GiftError, GiftLinks, GiftOffer, GiftStatus, ListFilter, MyGift,
-    RedeemPreview, Redeemed, SettingsUpdate, SettingsView,
+    AdminGift, CancelOrder, Counts, GiftCanceled, GiftError, GiftLinks, GiftOffer, GiftStatus,
+    ListFilter, MyGift, RedeemPreview, Redeemed, SettingsUpdate, SettingsView,
 };
 use crate::catalog::installation_currency;
 use crate::catalog::web::{Admin, Customer, WebError, drop_fields, json_value};
 use crate::context::{GrantTarget, ModuleContext};
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use sn_domain::access::Permission;
 use sn_domain::ids::{ClientId, PeriodId, SubscriptionId, TariffId};
 use sn_domain::landing::Term;
+use sn_domain::money::Amount;
 use sn_domain::paging::{Page, PageRequest};
 use uuid::Uuid;
 
@@ -30,6 +31,7 @@ impl From<GiftError> for WebError {
 pub fn admin(ctx: ModuleContext) -> Router {
     Router::new()
         .route("/gifts", get(list))
+        .route("/gifts/{id}/cancel", post(admin_cancel))
         .route("/summary", get(summary))
         .route("/settings", get(settings).put(save_settings))
         .with_state(ctx)
@@ -41,6 +43,7 @@ pub fn client(ctx: ModuleContext) -> Router {
         .route("/mine", get(mine))
         .route("/preview", post(preview))
         .route("/redeem", post(redeem))
+        .route("/cancel", post(cancel))
         .with_state(ctx)
 }
 
@@ -79,7 +82,24 @@ async fn list(
     if !admin.sees_money() {
         drop_fields(value.get_mut("items"), &["paid"]);
     }
+    if admin.require(Permission::Refunds).is_err() {
+        drop_fields(value.get_mut("items"), &["cancel"]);
+    }
     Ok(Json(value))
+}
+
+async fn admin_cancel(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Path(id): Path<i64>,
+    Json(body): Json<CancelOrder>,
+) -> Result<Json<GiftCanceled>, WebError> {
+    admin.require(Permission::Gifts)?;
+    admin.require(Permission::Refunds)?;
+    let admin_id = admin.0.admin_id;
+    Ok(Json(
+        finished(async move { super::cancel_by_admin(&ctx, admin_id, id, &body).await }).await?,
+    ))
 }
 
 async fn summary(State(ctx): State<ModuleContext>, admin: Admin) -> Result<Json<Counts>, WebError> {
@@ -145,11 +165,20 @@ struct OwnGift {
     created_at: DateTime<Utc>,
     term: String,
     links: GiftLinks,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refund: Option<Amount>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    withdrawn: bool,
 }
 
 impl From<MyGift> for OwnGift {
     fn from(mine: MyGift) -> Self {
-        let MyGift { gift, term, links } = mine;
+        let MyGift {
+            gift,
+            term,
+            links,
+            refund,
+        } = mine;
         Self {
             id: gift.id,
             public_id: gift.public_id,
@@ -166,6 +195,8 @@ impl From<MyGift> for OwnGift {
             created_at: gift.created_at,
             term,
             links,
+            refund,
+            withdrawn: gift.status == GiftStatus::Canceled && !gift.returned,
         }
     }
 }
@@ -226,4 +257,32 @@ async fn redeem(
                 ))
             })?;
     Ok(Json(result?))
+}
+
+async fn finished<T: Send + 'static>(
+    work: impl Future<Output = Result<T, GiftError>> + Send + 'static,
+) -> Result<T, WebError> {
+    let result = tokio::spawn(work)
+        .await
+        .map_err(|_| WebError::from(crate::error::ModuleError::Core("отмена прервалась".into())))?;
+    Ok(result?)
+}
+
+#[derive(Deserialize)]
+struct CancelRequest {
+    code: String,
+    amount: Amount,
+}
+
+async fn cancel(
+    State(ctx): State<ModuleContext>,
+    customer: Customer,
+    Json(body): Json<CancelRequest>,
+) -> Result<Json<GiftCanceled>, WebError> {
+    customer.require_full()?;
+    let client_id = customer.0.client_id;
+    Ok(Json(
+        finished(async move { super::cancel_own(&ctx, client_id, &body.code, body.amount).await })
+            .await?,
+    ))
 }

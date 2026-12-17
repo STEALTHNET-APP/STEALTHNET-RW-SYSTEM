@@ -2035,6 +2035,16 @@ button.mn-tab {
   height: 36px;
 }
 
+.mn-gift .mn-text {
+  align-self: flex-start;
+  margin: -4px 0 0;
+  padding: 0;
+}
+
+.mn-gift .mn-ask {
+  margin: 4px 0 10px;
+}
+
 .mn-gift-has {
   align-self: flex-start;
 }
