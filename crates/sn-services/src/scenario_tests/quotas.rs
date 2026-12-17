@@ -199,7 +199,18 @@ impl Stand {
     async fn buyer(&self, tariff: &Tariff, telegram_id: i64) -> (ClientId, Subscription) {
         let client_id = client(&self.kit.services, telegram_id).await;
         let sub = provision(&self.kit, client_id, tariff, 90).await;
+        self.period_from_now(&sub).await;
         (client_id, sub)
+    }
+
+    async fn period_from_now(&self, sub: &Subscription) {
+        use crate::Clock;
+        sqlx::query("UPDATE subscriptions SET period_started_at = $2 WHERE id = $1")
+            .bind(sub.id.0)
+            .bind(self.clock.now())
+            .execute(self.kit.services.store().pool())
+            .await
+            .unwrap();
     }
 
     async fn cut_one(&self, telegram_id: i64, input: &QuotaInput) -> (ClientId, Subscription) {
@@ -379,6 +390,7 @@ async fn продление_возвращает_сквад_и_начинает_
     s.pass(60);
     let tariff = s.tariff_of(&sub).await;
     s.renew(client_id, &tariff, &sub).await;
+    s.period_from_now(&sub).await;
     assert_eq!(s.squads(&sub).await, [1, 2]);
     let events = s.events(&sub).await;
     assert_eq!(events.len(), 1);
