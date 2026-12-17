@@ -11,6 +11,7 @@ use sn_domain::tariff::Tariff;
 use sn_domain::traffic::{GIB, TrafficPolicy, TrafficReset};
 use sn_modules::catalog::promo::{self as promo_codes, PromoError, PromoRejection};
 use sn_modules::{GrantRefusal, GrantSpec, GrantTarget, GrantedOrder, SubscriptionGrant};
+use sn_remnawave::fake::Fault;
 use sn_store::Db;
 
 fn gift(client_id: ClientId, tariff: &Tariff, days: u32, target: GrantTarget) -> SubscriptionGrant {
@@ -748,5 +749,101 @@ async fn отказ_в_выдаче_и_отмена_заказа_не_расхо
         .unwrap();
     let subscription = deliver(&kit, granted_order(&kit, client_id).await).await;
     assert_eq!(subscription.kind, SubscriptionKind::Promo);
+    kit.db.cleanup().await;
+}
+
+async fn stuck(kit: &Kit, client_id: ClientId, fault: Option<Fault>) -> OrderId {
+    let order_id = granted_order(kit, client_id).await;
+    if let Some(fault) = fault {
+        kit.remna.fail_on("create_user", fault);
+        let outcome = kit.services.fulfillment().run(order_id).await.unwrap();
+        assert!(
+            matches!(outcome, FulfillmentOutcome::Retry { .. }),
+            "{outcome:?}"
+        );
+    }
+    let mut conn = kit.services.store().conn().await.unwrap();
+    conn.orders()
+        .mark_review(order_id, "выдача не завершилась")
+        .await
+        .unwrap();
+    sqlx::query("UPDATE jobs SET status = 'done' WHERE dedupe_key LIKE $1")
+        .bind(format!("%{order_id}"))
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    order_id
+}
+
+#[tokio::test]
+async fn застрявшая_выдача_по_промокоду_отменяется_с_возвратом_активации() {
+    let Some(kit) = kit_with(vec![std::sync::Arc::new(promo_codes::PromoModule)]).await else {
+        return;
+    };
+    let tariff = standard(&kit.services).await;
+    first_code(&kit, "START7", 7, Some(&tariff)).await;
+    let ctx = kit.services.module_context();
+    let fulfillment = kit.services.fulfillment();
+    let admin = crate::Actor::Admin(sn_domain::ids::AdminId(1));
+    for (telegram_id, fault) in [(731, None), (732, Some(Fault::Timeout))] {
+        let client_id = client(&kit.services, telegram_id).await;
+        promo_codes::activate_first(&ctx, client_id, "START7")
+            .await
+            .unwrap();
+        assert_eq!(
+            rejection(promo_codes::activate_first(&ctx, client_id, "START7").await),
+            PromoRejection::Preparing
+        );
+        let order_id = granted_order(&kit, client_id).await;
+        let early = fulfillment.cancel(order_id, admin).await.unwrap_err();
+        assert_eq!(early.code(), "order.review_status");
+        stuck(&kit, client_id, fault).await;
+        assert_eq!(
+            rejection(promo_codes::activate_first(&ctx, client_id, "START7").await),
+            PromoRejection::Preparing
+        );
+        let listed = fulfillment.review_orders(50).await.unwrap();
+        let item = listed
+            .iter()
+            .find(|item| item.order.order_id == order_id)
+            .unwrap();
+        assert!(
+            item.actions
+                .contains(&crate::fulfillment::ReviewAction::Cancel)
+        );
+        let canceled = fulfillment.cancel(order_id, admin).await.unwrap();
+        assert_eq!(canceled.status, OrderStatus::Canceled);
+        assert!(live(&kit, client_id).await.is_empty());
+        let again = fulfillment.cancel(order_id, admin).await.unwrap_err();
+        assert_eq!(again.code(), "order.review_status");
+        promo_codes::activate_first(&ctx, client_id, "START7")
+            .await
+            .unwrap();
+        let given = deliver(&kit, granted_order(&kit, client_id).await).await;
+        assert_eq!(given.kind, SubscriptionKind::Promo);
+        assert_eq!(
+            rejection(promo_codes::activate_first(&ctx, client_id, "START7").await),
+            PromoRejection::AlreadyUsed
+        );
+        assert_eq!(live(&kit, client_id).await.len(), 1);
+    }
+
+    let client_id = client(&kit.services, 733).await;
+    promo_codes::activate_first(&ctx, client_id, "START7")
+        .await
+        .unwrap();
+    let order_id = stuck(&kit, client_id, Some(Fault::TimeoutAfterApply)).await;
+    let refused = fulfillment.cancel(order_id, admin).await.unwrap_err();
+    assert_eq!(refused.code(), "order.cancel_delivered");
+    assert_eq!(
+        order(&kit.services, order_id).await.status,
+        OrderStatus::Review
+    );
+
+    let buyer = client(&kit.services, 734).await;
+    credit(&kit.services, buyer, 1_000).await;
+    let bought = buy_with_balance(&kit.services, buyer, cart(&tariff, 30, None)).await;
+    let refused = fulfillment.cancel(bought.id, admin).await.unwrap_err();
+    assert_eq!(refused.code(), "order.cancel_kind");
     kit.db.cleanup().await;
 }

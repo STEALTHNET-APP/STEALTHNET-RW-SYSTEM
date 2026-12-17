@@ -243,8 +243,8 @@ impl PromoRejection {
                 "This is a personal promo code, only the person who received it can use it",
             ),
             PromoRejection::Preparing => lang::pick(
-                "Подписка уже создаётся. Введите промокод ещё раз через минуту",
-                "Your subscription is already being set up. Enter the promo code again in a minute",
+                "Подписка уже готовится и скоро появится. Другой промокод введите чуть позже",
+                "Your subscription is already being set up and will appear soon. Enter another promo code a little later",
             ),
             PromoRejection::ChooseSubscription => lang::pick(
                 "Подписок несколько: выберите, к какой добавить дни",
@@ -544,11 +544,40 @@ async fn lookup(
         Vec::new()
     };
     if unpaid.is_empty() {
-        return Err(PromoError::Rejected(rejection));
+        return Err(refused(db, &promo, client_id, rejection).await?);
     }
     let usage = store::usage(db, promo.id, client_id, now, &unpaid).await?;
-    evaluate(&promo, &usage, now, purpose).map_err(PromoError::Rejected)?;
+    admissible(db, &promo, &usage, client_id, now, purpose).await?;
     Ok(promo)
+}
+
+async fn refused(
+    db: &mut impl Db,
+    promo: &PromoCode,
+    client_id: ClientId,
+    rejection: PromoRejection,
+) -> Result<PromoError, StoreError> {
+    let delivering = rejection == PromoRejection::AlreadyUsed
+        && store::delivering(db, promo.id, client_id).await?;
+    Ok(PromoError::Rejected(if delivering {
+        PromoRejection::Preparing
+    } else {
+        rejection
+    }))
+}
+
+async fn admissible(
+    db: &mut impl Db,
+    promo: &PromoCode,
+    usage: &Usage,
+    client_id: ClientId,
+    now: DateTime<Utc>,
+    purpose: Purpose,
+) -> Result<(), PromoError> {
+    match evaluate(promo, usage, now, purpose) {
+        Ok(()) => Ok(()),
+        Err(rejection) => Err(refused(db, promo, client_id, rejection).await?),
+    }
 }
 
 pub async fn mine(
@@ -848,7 +877,7 @@ async fn hold_days(
     owned(&promo, client_id).map_err(PromoError::Rejected)?;
     let now = db_now(&mut tx).await?;
     let usage = store::usage(&mut tx, promo.id, client_id, now, &[]).await?;
-    evaluate(&promo, &usage, now, Purpose::Activate).map_err(PromoError::Rejected)?;
+    admissible(&mut tx, &promo, &usage, client_id, now, Purpose::Activate).await?;
     let PromoKind::Days { days } = promo.kind else {
         return Err(PromoError::Rejected(PromoRejection::DiscountCode));
     };
@@ -1021,7 +1050,7 @@ async fn start_subscription(
     owned(&promo, client_id).map_err(PromoError::Rejected)?;
     let now = db_now(&mut tx).await?;
     let usage = store::usage(&mut tx, promo.id, client_id, now, &[]).await?;
-    evaluate(&promo, &usage, now, Purpose::Activate).map_err(PromoError::Rejected)?;
+    admissible(&mut tx, &promo, &usage, client_id, now, Purpose::Activate).await?;
     let PromoKind::Days { days } = promo.kind else {
         return Err(PromoError::Rejected(PromoRejection::DiscountCode));
     };
@@ -1085,7 +1114,7 @@ fn first_period(tariff: &Tariff) -> Option<PeriodId> {
         .map(|p| p.id)
 }
 
-fn from_promo_code(order: &Order) -> bool {
+pub fn from_promo_code(order: &Order) -> bool {
     matches!(
         order.intent,
         PurchaseIntent::ModuleGrant {

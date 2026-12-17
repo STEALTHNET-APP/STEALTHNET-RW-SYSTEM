@@ -31,6 +31,7 @@ use sn_domain::subscription::{
 use sn_domain::tariff::TariffSnapshot;
 use sn_domain::username_template::UsernameTemplate;
 use sn_modules::ModuleError;
+use sn_modules::catalog::promo::from_promo_code;
 use sn_remnawave::{
     CreateUserRequest, RemnaError, RemnaUser, RemnawaveApi, UpdateUserRequest, UserStatus,
 };
@@ -76,6 +77,7 @@ pub enum ReviewAction {
     Redeliver,
     Recalculate,
     MarkFulfilled,
+    Cancel,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -150,6 +152,9 @@ pub fn review_actions(order: &ReviewOrder) -> Vec<ReviewAction> {
         }
     }
     actions.push(ReviewAction::MarkFulfilled);
+    if order.promo_grant && !order.job.as_ref().is_some_and(ReviewJob::active) {
+        actions.push(ReviewAction::Cancel);
+    }
     actions
 }
 
@@ -204,6 +209,13 @@ fn refund_pending() -> ServiceError {
         "order.refund_pending",
         "По платежу этого заказа ждём решения платёжной системы о возврате. \
          Выдать заказ можно после отказа в возврате",
+    )
+}
+
+fn delivery_running() -> ServiceError {
+    ServiceError::rejected(
+        "order.delivery_running",
+        "Выдача этого заказа уже идёт: дождитесь результата",
     )
 }
 
@@ -296,6 +308,20 @@ enum Panel {
 }
 
 impl Panel {
+    fn delivered(&self, order: &Order, applied: bool) -> bool {
+        let Panel::Found { user, .. } = self else {
+            return false;
+        };
+        match &order.plan {
+            Some(plan) => {
+                applied
+                    || matches!(plan.action, PlanAction::Create { .. })
+                    || user.expire_at >= plan.target.expire_at
+            }
+            None => false,
+        }
+    }
+
     fn audit(&self) -> serde_json::Value {
         match self {
             Panel::Skipped => serde_json::json!("skipped"),
@@ -921,10 +947,7 @@ impl<'a> Fulfillment<'a> {
         let state = tx.orders().plan_state(order.id).await?;
         let running = tx.jobs().active_fulfillment(order.id).await?.is_some();
         if running && matches!(state.stage(), PlanStage::Saved | PlanStage::Applied) {
-            return Err(ServiceError::rejected(
-                "order.delivery_running",
-                "Выдача этого заказа уже идёт: дождитесь результата",
-            ));
+            return Err(delivery_running());
         }
         if state.applied() && !missing {
             return Err(ServiceError::rejected(
@@ -988,6 +1011,76 @@ impl<'a> Fulfillment<'a> {
             }
             None => self.close_order(order_id, note, actor).await,
         }
+    }
+
+    pub async fn cancel(&self, order_id: OrderId, actor: Actor) -> ServiceResult<Order> {
+        let order = {
+            let mut conn = self.services.store().conn().await?;
+            conn.orders().get(order_id).await?
+        };
+        match order.subscription_id {
+            Some(id) => {
+                with_subscription_lock(self.services, id, self.cancel_order(order_id, actor)).await
+            }
+            None => self.cancel_order(order_id, actor).await,
+        }
+    }
+
+    async fn cancel_order(&self, order_id: OrderId, actor: Actor) -> ServiceResult<Order> {
+        let panel = self.panel_state(order_id).await?;
+        let mut tx = self.services.store().begin().await?;
+        let order = tx.orders().lock(order_id).await?;
+        if !from_promo_code(&order) {
+            return Err(ServiceError::rejected(
+                "order.cancel_kind",
+                "Отменить выдачу можно только у подписки по промокоду",
+            ));
+        }
+        if order.status != OrderStatus::Review {
+            return Err(not_in_review(order.status));
+        }
+        if tx.jobs().active_fulfillment(order.id).await?.is_some() {
+            return Err(delivery_running());
+        }
+        let state = tx.orders().plan_state(order.id).await?;
+        if panel.delivered(&order, state.applied()) {
+            return Err(ServiceError::rejected(
+                "order.cancel_delivered",
+                "Подписка по этому промокоду уже есть в Remnawave. Выберите «Отметить выданным»",
+            ));
+        }
+        let reason = tx.orders().review_reason(order.id).await?;
+        let (canceled, _) = tx
+            .orders()
+            .transition(order.id, OrderStatus::Canceled)
+            .await?;
+        self.services
+            .modules()
+            .order_canceled(&self.services.module_context(), &mut tx, &canceled)
+            .await?;
+        let mut ended = None;
+        if let Some(id) = canceled.subscription_id {
+            let unused = tx.subscriptions().get(id).await?.remna.is_none()
+                && !tx.orders().others_for(id, canceled.id).await?;
+            if unused && tx.subscriptions().end_live(id, self.services.now()).await? {
+                ended = Some(id);
+            }
+        }
+        tx.audit()
+            .record(&actor.audit(
+                "order.cancel",
+                audit_entity::ORDER,
+                Some(order.id.0),
+                serde_json::json!({
+                    "review_reason": reason,
+                    "plan": state.stage(),
+                    "panel": panel.audit(),
+                    "subscription_ended": ended,
+                }),
+            ))
+            .await?;
+        tx.commit().await?;
+        Ok(canceled)
     }
 
     async fn panel_user(

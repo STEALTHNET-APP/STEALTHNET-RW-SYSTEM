@@ -349,6 +349,6 @@ async fn код_с_тарифом_активируется_без_подписк
     );
     let (status, again) = activate("START7").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{again}");
-    assert_eq!(again["error"]["code"], "promo.already_used");
+    assert_eq!(again["error"]["code"], "promo.preparing");
     h.db.cleanup().await;
 }

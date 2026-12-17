@@ -2333,6 +2333,7 @@ fn listed(plan: PlanStage, job: Option<sn_domain::jobs::JobStatus>) -> sn_store:
         client_id: ClientId(1),
         subscription_id: Some(SubscriptionId(1)),
         kind: OrderKind::Renewal,
+        promo_grant: false,
         tariff: Some("Стандарт".into()),
         total: sn_domain::money::Money::new(299, sn_domain::money::Currency::Usd),
         stars: None,
@@ -2355,7 +2356,7 @@ fn listed(plan: PlanStage, job: Option<sn_domain::jobs::JobStatus>) -> sn_store:
 
 #[test]
 fn действия_над_заказом_на_проверке_зависят_от_плана_задачи_и_возврата() {
-    use ReviewAction::{MarkFulfilled, Recalculate, Redeliver};
+    use ReviewAction::{Cancel, MarkFulfilled, Recalculate, Redeliver};
     use sn_domain::jobs::JobStatus;
     assert_eq!(
         review_actions(&listed(PlanStage::None, None)),
@@ -2383,6 +2384,15 @@ fn действия_над_заказом_на_проверке_зависят_�
     let mut refund = listed(PlanStage::Stale, None);
     refund.refund_pending = true;
     assert_eq!(review_actions(&refund), vec![MarkFulfilled]);
+    let mut promo = listed(PlanStage::None, None);
+    promo.kind = OrderKind::ModuleGrant;
+    promo.promo_grant = true;
+    assert_eq!(
+        review_actions(&promo),
+        vec![Redeliver, MarkFulfilled, Cancel]
+    );
+    promo.job = listed(PlanStage::None, Some(JobStatus::Running)).job;
+    assert!(!review_actions(&promo).contains(&Cancel));
     assert!(abandoned_reason(12, "Remnawave недоступна").contains("за 12 попыток"));
 }
 

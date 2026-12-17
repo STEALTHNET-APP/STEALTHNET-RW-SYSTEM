@@ -201,6 +201,7 @@ const AUDIT_TEXT: Record<string, string> = {
   'order.redeliver': 'Заказ выдан повторно',
   'order.mark_fulfilled': 'Заказ отмечен выданным',
   'order.recalculate': 'Заказ пересчитан',
+  'order.cancel': 'Выдача по промокоду отменена, код можно ввести снова',
   'order.review': 'Заказ отправлен на проверку',
   'order.replaced': 'Счёт отменён: скидка перешла в новый счёт',
   'client.discount_again': 'Разовая личная скидка использована ещё раз',

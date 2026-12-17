@@ -24,6 +24,7 @@ pub fn routes() -> Router<AppState> {
         .route("/orders/{id}/redeliver", post(redeliver))
         .route("/orders/{id}/recalculate", post(recalculate))
         .route("/orders/{id}/mark-fulfilled", post(mark_fulfilled))
+        .route("/orders/{id}/cancel", post(cancel))
         .route("/events/review", get(events_review))
         .route("/events/{id}/retry", post(event_retry))
 }
@@ -127,6 +128,13 @@ struct MarkedFulfilled {
     fulfilled_at: Option<DateTime<Utc>>,
 }
 
+#[derive(Debug, Serialize)]
+struct Canceled {
+    ok: bool,
+    order_id: OrderId,
+    status: OrderStatus,
+}
+
 async fn orders_review(
     admin: CurrentAdmin,
     State(state): State<AppState>,
@@ -195,6 +203,24 @@ async fn mark_fulfilled(
         order_id: order.id,
         status: order.status,
         fulfilled_at: order.fulfilled_at,
+    }))
+}
+
+async fn cancel(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Canceled>> {
+    admin.require(Permission::Money)?;
+    let order = state
+        .services
+        .fulfillment()
+        .cancel(OrderId(id), admin.actor())
+        .await?;
+    Ok(Json(Canceled {
+        ok: true,
+        order_id: order.id,
+        status: order.status,
     }))
 }
 

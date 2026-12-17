@@ -80,6 +80,8 @@ pub struct ReviewOrder {
     pub client_id: ClientId,
     pub subscription_id: Option<SubscriptionId>,
     pub kind: OrderKind,
+    #[serde(skip_serializing)]
+    pub promo_grant: bool,
     pub tariff: Option<String>,
     pub total: Money,
     pub stars: Option<Stars>,
@@ -100,6 +102,7 @@ struct ReviewRow {
     client_id: i64,
     subscription_id: Option<i64>,
     kind: String,
+    promo_grant: bool,
     tariff: Option<String>,
     currency: String,
     total_minor: i64,
@@ -149,6 +152,7 @@ impl TryFrom<ReviewRow> for ReviewOrder {
             client_id: ClientId(row.client_id),
             subscription_id: row.subscription_id.map(SubscriptionId),
             kind: OrderKind::parse(&row.kind)?,
+            promo_grant: row.promo_grant,
             tariff: row.tariff,
             total: Money::new(row.total_minor, Currency::parse(&row.currency)?),
             stars: row.stars_total.map(Stars),
@@ -423,6 +427,20 @@ impl<'c> OrdersRepo<'c> {
         })
     }
 
+    pub async fn others_for(
+        &mut self,
+        subscription_id: SubscriptionId,
+        except: OrderId,
+    ) -> StoreResult<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM orders WHERE subscription_id = $1 AND id <> $2 AND status <> 'canceled')",
+        )
+        .bind(subscription_id.0)
+        .bind(except.0)
+        .fetch_one(&mut *self.conn)
+        .await?)
+    }
+
     pub async fn review_reason(&mut self, id: OrderId) -> StoreResult<Option<String>> {
         Ok(
             sqlx::query_scalar("SELECT review_reason FROM orders WHERE id = $1")
@@ -565,7 +583,9 @@ impl<'c> OrdersRepo<'c> {
 
     pub async fn in_review(&mut self, limit: i64) -> StoreResult<Vec<ReviewOrder>> {
         let rows: Vec<ReviewRow> = sqlx::query_as(&format!(
-            "SELECT o.id, o.public_id, o.client_id, o.subscription_id, o.kind, o.snapshot ->> 'name' AS tariff, \
+            "SELECT o.id, o.public_id, o.client_id, o.subscription_id, o.kind, \
+             COALESCE(o.kind = 'module_grant' AND o.intent ->> 'module' = 'promo', false) AS promo_grant, \
+             o.snapshot ->> 'name' AS tariff, \
              o.currency, o.total_minor, o.stars_total, o.review_reason, o.plan, o.plan_applied_at, o.plan_stale_at, \
              {REFUND_PENDING} AS refund_pending, j.id AS job_id, j.status AS job_status, j.attempts AS job_attempts, \
              j.last_error AS job_error, j.updated_at AS job_updated_at, o.paid_at, o.updated_at \

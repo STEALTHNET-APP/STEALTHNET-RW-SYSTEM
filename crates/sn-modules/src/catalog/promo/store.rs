@@ -394,6 +394,18 @@ pub async fn restore_order(db: &mut impl Db, order_id: OrderId) -> StoreResult<u
     Ok(done.rows_affected())
 }
 
+pub async fn delivering(db: &mut impl Db, promo_id: i64, client_id: ClientId) -> StoreResult<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM promo_redemptions r JOIN orders o ON o.id = r.order_id \
+         WHERE r.promo_id = $1 AND r.client_id = $2 AND r.status = 'used' \
+         AND o.kind = 'module_grant' AND o.status IN ('paid', 'review'))",
+    )
+    .bind(promo_id)
+    .bind(client_id.0)
+    .fetch_one(db.conn())
+    .await?)
+}
+
 pub async fn subscription_coming(db: &mut impl Db, client_id: ClientId) -> StoreResult<bool> {
     Ok(sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM orders WHERE client_id = $1 AND subscription_id IS NULL \

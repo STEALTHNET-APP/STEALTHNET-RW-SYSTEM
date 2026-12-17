@@ -583,6 +583,7 @@ pub const ACTIONS: &[ActionLabel] = &[
         "Заказ отмечен выданным",
         Area::Money,
     ),
+    a("order.cancel", "Выдача по промокоду отменена", Area::Money),
     a("order.review", "Заказ отправлен на проверку", Area::Money),
     a("order.replaced", "Счёт заменён новым", Area::Money),
     a(
@@ -2312,6 +2313,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("cleared", "Очищено"),
     ("kept_autorenew_payments", "Сохранены автосписания"),
     ("panel_user_missing", "Пользователя нет в Remnawave"),
+    ("subscription_ended", "Закрыта невыданная подписка"),
     ("panel", "Remnawave"),
     ("reference", "Основание"),
     ("providers", "Способы входа"),

@@ -34,10 +34,11 @@ type Ask = {
   confirm: string;
   danger?: boolean;
   note?: string;
+  keep?: string;
   run: (note: string) => Promise<Outcome>;
 };
 
-type OrderAction = 'redeliver' | 'recalculate' | 'mark_fulfilled';
+type OrderAction = 'redeliver' | 'recalculate' | 'mark_fulfilled' | 'cancel';
 
 type OrderItem = {
   order_id: number;
@@ -120,6 +121,7 @@ const ORDER_LABEL: Record<OrderAction, string> = {
   redeliver: 'Повторить выдачу',
   recalculate: 'Пересчитать и выдать',
   mark_fulfilled: 'Отметить выданным',
+  cancel: 'Отменить выдачу',
 };
 
 function failText(err: unknown, fallback: string): string {
@@ -199,7 +201,7 @@ function AskDialog({ ask, onClose, onDone }: { ask: Ask; onClose: () => void; on
           {busy ? 'Выполняем…' : ask.confirm}
         </button>
         <button type="button" className="btn-line hov" onClick={onClose} disabled={busy}>
-          Отменить
+          {ask.keep ?? 'Отменить'}
         </button>
       </div>
     </Dialog>
@@ -301,6 +303,19 @@ function Orders({ report, changed, round }: GroupProps) {
         text: 'План выдачи посчитается заново от текущего срока подписки в Remnawave, и заказ снова уйдёт на выдачу. Если срок в панели уже продлили этой оплатой, лучше отметить заказ выданным.',
         confirm: 'Пересчитать и выдать',
         run: queue(item, name, `${base}/recalculate`, () => `${name}: план пересчитан, заказ выдаётся…`),
+      });
+    } else if (action === 'cancel') {
+      setAsk({
+        title: 'Отменить выдачу по промокоду?',
+        text: 'Подписка по этому заказу не появится, а активация вернётся: клиент сможет ввести промокод снова. Если подписка уже есть в Remnawave, отменить не получится.',
+        confirm: 'Отменить выдачу',
+        keep: 'Не отменять',
+        danger: true,
+        run: async () => {
+          await api(`${base}/cancel`, { method: 'POST' });
+          await load();
+          return { text: `${name}: выдача отменена, промокод можно ввести снова`, tone: 'ok' };
+        },
       });
     } else {
       setAsk({
