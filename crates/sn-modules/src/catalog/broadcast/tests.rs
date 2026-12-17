@@ -153,6 +153,7 @@ struct Core {
     sender: Option<Arc<dyn BotSender>>,
     mail: Option<Arc<dyn MailSender>>,
     held: Arc<AtomicBool>,
+    each_variant: bool,
 }
 
 #[async_trait]
@@ -193,6 +194,7 @@ impl CoreApi for Core {
     fn core_settings(&self) -> Arc<sn_domain::settings::CoreSettings> {
         let mut settings = sn_domain::settings::CoreSettings::default();
         settings.maintenance.enabled = self.held.load(Ordering::SeqCst);
+        settings.trial.each_variant = self.each_variant;
         Arc::new(settings)
     }
 
@@ -225,6 +227,20 @@ pub(super) fn held_context(
             sender: sender.map(|s| s as Arc<dyn BotSender>),
             mail: mail.map(|m| m as Arc<dyn MailSender>),
             held,
+            each_variant: false,
+        }),
+        currency: Currency::Usd,
+    }
+}
+
+pub(super) fn variants_context(store: &Store, sender: Arc<FakeSender>) -> ModuleContext {
+    ModuleContext {
+        store: store.clone(),
+        core: Arc::new(Core {
+            sender: Some(sender),
+            mail: None,
+            held: Arc::new(AtomicBool::new(false)),
+            each_variant: true,
         }),
         currency: Currency::Usd,
     }

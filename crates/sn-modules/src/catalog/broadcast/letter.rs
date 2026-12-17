@@ -1,5 +1,6 @@
 use super::ButtonSpec;
 use super::auto_promo::Words;
+use super::auto_tariff;
 use crate::sender::MailSite;
 use sn_domain::lang;
 use sn_domain::mail_layout::{Look, Page};
@@ -57,6 +58,14 @@ impl Letter {
         Letter {
             subject: words.plain(&self.subject),
             body: words.html(&self.body),
+            ..self.clone()
+        }
+    }
+
+    pub fn about(&self, tariff: &str) -> Self {
+        Letter {
+            subject: auto_tariff::plain(&self.subject, tariff),
+            body: auto_tariff::html(&self.body, tariff),
             ..self.clone()
         }
     }

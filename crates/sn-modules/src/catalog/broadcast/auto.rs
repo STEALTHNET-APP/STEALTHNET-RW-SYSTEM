@@ -1,21 +1,22 @@
 use super::auto_catch_up::{self, CatchUp, Earlier};
 use super::auto_promo::{self, PromoCount, PromoOptions, RulePromo, Words};
-use super::auto_store::{self, Bounds, NewCase, Parsed, Probe, RuleRow, Tally};
+use super::auto_store::{self, Bounds, Found, NewCase, Parsed, Probe, RuleRow, Tally};
+use super::auto_tariff::{About, Note, Parts, Titles, Wants};
 use super::site::{self, RuleMarks, RuleShow};
 use super::store::{self, ImageMeta, Problem, Progress};
 use super::{
-    BroadcastError, ButtonSpec, Channel, DAYS_MAX, Lane, MediaKind, check_media_channel,
-    clean_buttons, clean_caption, clean_subject, invalid, mail_site, media_of, rejected,
-    telegram_video,
+    BroadcastError, ButtonSpec, Channel, DAYS_MAX, Lane, MediaKind, auto_tariff,
+    check_media_channel, clean_buttons, clean_caption, clean_subject, invalid, mail_site, media_of,
+    rejected, telegram_video,
 };
 use crate::context::ModuleContext;
 use crate::error::ModuleError;
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sn_domain::client::{Languages, Locale};
 use sn_domain::format::{group_digits, money_compact, plural_ru};
 use sn_domain::ids::{AdminId, ClientId};
-use sn_domain::settings::keys;
+use sn_domain::settings::{TrialSettings, keys};
 use sn_store::{ActorKind, AuditEntry, ClientConditions, Db, StoreError, Tx};
 use std::collections::{HashMap, HashSet};
 
@@ -675,7 +676,11 @@ pub fn check_audience(
     Ok(Some(audience.clone()))
 }
 
-async fn cleaned(db: &mut impl Db, draft: &RuleDraft) -> Result<RuleContent, BroadcastError> {
+async fn cleaned(
+    db: &mut impl Db,
+    draft: &RuleDraft,
+    trial: &TrialSettings,
+) -> Result<RuleContent, BroadcastError> {
     if draft.channel == Channel::Site {
         return Err(invalid(
             "Правило пишет в бот или на почту, показ на сайте включается отдельно",
@@ -699,26 +704,37 @@ async fn cleaned(db: &mut impl Db, draft: &RuleDraft) -> Result<RuleContent, Bro
         promo: draft.promo.map(RulePromo::checked).transpose()?,
         site: draft.site.map(RuleShow::checked).transpose()?,
     };
+    auto_tariff::absent(content.trigger, texts(&content))?;
     check_promo(&content, media)?;
+    auto_tariff::fits(db, trial, &content, media, |locale, text| {
+        match &content.promo {
+            Some(promo) => Words::longest(promo, locale).html(text),
+            None => text.to_string(),
+        }
+    })
+    .await?;
     if let Some(promo) = &content.promo {
         auto_promo::fits(db, promo).await?;
     }
     Ok(content)
 }
 
-fn check_promo(content: &RuleContent, media: Option<MediaKind>) -> Result<(), BroadcastError> {
+fn texts(content: &RuleContent) -> impl Iterator<Item = &str> {
     let en = content.en.as_ref();
-    let texts = [content.subject.as_deref(), Some(content.text.as_str())]
+    [content.subject.as_deref(), Some(content.text.as_str())]
         .into_iter()
         .chain([
             en.and_then(|en| en.subject.as_deref()),
             en.map(|en| en.text.as_str()),
         ])
-        .flatten();
+        .flatten()
+}
+
+fn check_promo(content: &RuleContent, media: Option<MediaKind>) -> Result<(), BroadcastError> {
     let Some(promo) = &content.promo else {
-        return auto_promo::stray(texts);
+        return auto_promo::stray(texts(content));
     };
-    auto_promo::misplaced(promo, texts)?;
+    auto_promo::misplaced(promo, texts(content))?;
     let with = match promo.personal {
         Some(_) => "Вместе со скидкой",
         None => "Вместе с промокодом",
@@ -983,7 +999,7 @@ pub async fn create_rule(
     admin: Option<AdminId>,
 ) -> Result<Rule, BroadcastError> {
     let mut tx = ctx.store.begin().await?;
-    let content = cleaned(&mut tx, draft).await?;
+    let content = cleaned(&mut tx, draft, &ctx.core.core_settings().trial).await?;
     if auto_store::rows(&mut tx).await?.len() >= RULES_MAX {
         return Err(invalid(format!(
             "Правил не больше {RULES_MAX}: удалите ненужные"
@@ -1013,7 +1029,7 @@ pub async fn update_rule(
 ) -> Result<Rule, BroadcastError> {
     let mut tx = ctx.store.begin().await?;
     let before = auto_store::lock(&mut tx, id).await?;
-    let content = cleaned(&mut tx, draft).await?;
+    let content = cleaned(&mut tx, draft, &ctx.core.core_settings().trial).await?;
     ready(ctx, content.channel, draft.enabled)?;
     promo_ready(&mut tx, content.promo.as_ref(), draft.enabled).await?;
     auto_store::update(&mut tx, id, &content, draft.enabled).await?;
@@ -1107,6 +1123,7 @@ async fn probe_of(db: &mut impl Db, query: &ReachQuery) -> Result<Probe, Broadca
         audience,
         currency: crate::catalog::installation_currency(db).await?,
         promo,
+        shared: None,
         earlier: None,
     })
 }
@@ -1358,8 +1375,62 @@ async fn rule_probe(
         audience: parsed.audience,
         currency,
         promo: parsed.promo,
+        shared: None,
         earlier: None,
     })
+}
+
+struct Target {
+    chat: Option<i64>,
+    email: Option<String>,
+    locale: Locale,
+    part: i32,
+    title: Option<String>,
+}
+
+impl Target {
+    const fn reachable(&self) -> bool {
+        self.chat.is_some() || self.email.is_some()
+    }
+}
+
+async fn name_targets(
+    ctx: &ModuleContext,
+    db: &mut impl Db,
+    row: &RuleRow,
+    wants: Wants,
+    day: NaiveDate,
+    found: &[Found],
+    targets: &mut [Target],
+) -> Result<(), StoreError> {
+    let named: Vec<&Found> = found
+        .iter()
+        .zip(targets.iter())
+        .filter(|(_, target)| wants.apart(target.locale, target.email.is_some()))
+        .map(|(f, _)| f)
+        .collect();
+    if named.is_empty() {
+        return Ok(());
+    }
+    let titles = Titles::load(db, &ctx.core.core_settings().trial, &named).await?;
+    let clients: Vec<i64> = named.iter().map(|f| f.client_id).collect();
+    let mut parts = Parts::load(db, row.id, day, row.version, &clients).await?;
+    for (f, target) in found.iter().zip(targets) {
+        if !wants.apart(target.locale, target.email.is_some()) {
+            continue;
+        }
+        let title = titles.of(f);
+        target.part = parts.place(
+            f.client_id,
+            target.locale,
+            About::of(f.subscription_id, &title),
+        );
+        if target.part > 0 && !wants.in_text(target.locale) {
+            target.chat = None;
+        }
+        target.title = Some(title);
+    }
+    Ok(())
 }
 
 async fn check_rule(
@@ -1405,8 +1476,10 @@ async fn check_rule(
         parsed.promo,
     );
     let urgent = parsed.delay.urgent();
+    let wants = Wants::of(trigger, &row, parsed.en.as_ref());
     let on_site = parsed.site.shown && promo.is_none() && site::on(&mut tx).await?;
     let mut probe = rule_probe(&mut tx, &row, parsed, english).await?;
+    probe.shared = wants.shared(mail_lane);
     let (bounds, limit) = match pass {
         Pass::Fresh => (
             Bounds::of(trigger, span, now, Duration::hours(CATCH_UP_HOURS)),
@@ -1434,33 +1507,38 @@ async fn check_rule(
         let mut clients = HashSet::new();
         found.retain(|f| clients.insert(f.client_id));
     }
-    let targets: Vec<(Option<i64>, Option<String>, Locale)> = found
+    let day = now.date_naive();
+    let mut targets: Vec<Target> = found
         .iter()
-        .map(|f| {
-            (
-                f.chat().filter(|_| bot_lane),
-                f.mailbox().filter(|_| mail_lane).map(str::to_string),
-                f.locale(),
-            )
+        .map(|f| Target {
+            chat: f.chat().filter(|_| bot_lane),
+            email: f.mailbox().filter(|_| mail_lane).map(str::to_string),
+            locale: f.locale(),
+            part: 0,
+            title: None,
         })
         .collect();
-    let mut batches: HashMap<Locale, i64> = HashMap::new();
-    for (chat, email, locale) in &targets {
-        if (on_site || chat.is_some() || email.is_some()) && !batches.contains_key(locale) {
+    name_targets(ctx, &mut tx, &row, wants, day, &found, &mut targets).await?;
+    let mut batches: HashMap<(Locale, i32), i64> = HashMap::new();
+    for target in &targets {
+        let slot = (target.locale, target.part);
+        if (on_site || target.reachable()) && !batches.contains_key(&slot) {
             let batch =
-                auto_store::batch(&mut tx, id, now.date_naive(), row.version, *locale).await?;
-            batches.insert(*locale, batch);
+                auto_store::batch(&mut tx, id, day, row.version, target.locale, target.part)
+                    .await?;
+            batches.insert(slot, batch);
         }
     }
     let cases: Vec<NewCase<'_>> = found
         .iter()
         .zip(&targets)
-        .map(|(f, (chat, email, locale))| NewCase {
+        .map(|(f, target)| NewCase {
             key: &f.case_key,
             client_id: ClientId(f.client_id),
             due_at: f.due_at,
-            batch: (chat.is_some() || email.is_some())
-                .then(|| batches.get(locale).copied())
+            batch: target
+                .reachable()
+                .then(|| batches.get(&(target.locale, target.part)).copied())
                 .flatten(),
         })
         .collect();
@@ -1470,15 +1548,28 @@ async fn check_rule(
         .collect();
     let reserved = match &promo {
         Some(promo) => {
+            let named: Vec<i64> = found
+                .iter()
+                .zip(&targets)
+                .filter(|(_, target)| target.title.is_some())
+                .map(|(f, _)| f.client_id)
+                .collect();
+            let mut reserved: HashMap<i64, i64> = match named.is_empty() {
+                true => HashMap::new(),
+                false => auto_promo::held(&mut tx, id, &named, now).await?,
+            };
+            let mut asked: HashSet<i64> = reserved.keys().copied().collect();
             let mut wanted: HashMap<i64, Vec<ClientId>> = HashMap::new();
             for case in &cases {
-                if let Some(batch) = case.batch.filter(|_| recorded.contains(case.key)) {
+                if let Some(batch) = case.batch.filter(|_| recorded.contains(case.key))
+                    && asked.insert(case.client_id.0)
+                {
                     wanted.entry(batch).or_default().push(case.client_id);
                 }
             }
-            let mut reserved: HashSet<i64> = HashSet::new();
             for (batch, clients) in &wanted {
-                reserved.extend(auto_promo::reserve(&mut tx, *batch, id, promo, clients).await?);
+                let got = auto_promo::reserve(&mut tx, *batch, id, promo, clients).await?;
+                reserved.extend(got.into_iter().map(|client| (client, *batch)));
             }
             Some(reserved)
         }
@@ -1488,27 +1579,37 @@ async fn check_rule(
     let mut mails: HashMap<i64, Vec<(ClientId, String)>> = HashMap::new();
     let mut site_only: HashMap<i64, Vec<i64>> = HashMap::new();
     let mut ends: HashMap<i64, HashMap<i64, DateTime<Utc>>> = HashMap::new();
-    let mut seen_chat: HashSet<i64> = HashSet::new();
-    let mut seen_mail: HashSet<i64> = HashSet::new();
+    let mut seen_chat: HashSet<(i64, i64)> = HashSet::new();
+    let mut seen_mail: HashSet<(i64, i64)> = HashSet::new();
+    let mut notes: Vec<Note> = Vec::new();
     let mut fired: Vec<(i64, i32)> = Vec::new();
     let mut queued = 0usize;
-    for (f, (chat, email, locale)) in found.iter().zip(&targets) {
+    for (f, target) in found.iter().zip(&targets) {
         if !recorded.contains(&f.case_key) {
             continue;
         }
         if let Some(mark) = traffic_mark(&f.case_key) {
             fired.push(mark);
         }
-        if reserved
+        let carrier = reserved
             .as_ref()
-            .is_some_and(|reserved| !reserved.contains(&f.client_id))
-        {
+            .map(|reserved| reserved.get(&f.client_id).copied());
+        if carrier == Some(None) {
             continue;
         }
-        let Some(batch) = batches.get(locale).copied() else {
+        let Some(batch) = batches.get(&(target.locale, target.part)).copied() else {
             continue;
         };
-        if chat.is_some() || email.is_some() {
+        if let Some(title) = &target.title {
+            notes.push(Note {
+                batch,
+                client_id: ClientId(f.client_id),
+                subscription_id: f.subscription_id,
+                title: title.clone(),
+                code_batch: carrier.flatten().filter(|carrier| *carrier != batch),
+            });
+        }
+        if target.reachable() {
             queued += 1;
             if urgent {
                 ends.entry(batch)
@@ -1519,16 +1620,16 @@ async fn check_rule(
         } else if on_site {
             site_only.entry(batch).or_default().push(f.client_id);
         }
-        if let Some(chat) = chat
-            && seen_chat.insert(f.client_id)
+        if let Some(chat) = target.chat
+            && seen_chat.insert((batch, f.client_id))
         {
             chats
                 .entry(batch)
                 .or_default()
-                .push((ClientId(f.client_id), *chat));
+                .push((ClientId(f.client_id), chat));
         }
-        if let Some(email) = email
-            && seen_mail.insert(f.client_id)
+        if let Some(email) = &target.email
+            && seen_mail.insert((batch, f.client_id))
         {
             mails
                 .entry(batch)
@@ -1539,7 +1640,10 @@ async fn check_rule(
     if !fired.is_empty() {
         auto_store::mark_traffic(&mut tx, id, &fired).await?;
     }
-    for batch in batches.values().copied() {
+    auto_tariff::note(&mut tx, &notes).await?;
+    let mut slots: Vec<((Locale, i32), i64)> = batches.into_iter().collect();
+    slots.sort_unstable_by_key(|((_, part), batch)| (*part, *batch));
+    for (_, batch) in slots {
         let added =
             auto_store::queue_bot(&mut tx, batch, chats.get(&batch).map_or(&[], Vec::as_slice))
                 .await?

@@ -7,7 +7,7 @@ use super::{
     Audience, AutoReach, Broadcast, BroadcastError, ButtonSpec, Channel, Draft, EarlierQuery,
     EarlierReach, IMAGE_MAX_BYTES, ImageMeta, ListItem, MailView, MediaKind, MediaPart, Options,
     Reach, ReachQuery, Rule, RuleDraft, RuleItem, RulePromo, TemplateDraft, TemplateItem,
-    TestReport, TestTarget, Unsubscribe, UnsubscribeView, VIDEO_MAX_BYTES, Wanted,
+    TestReport, TestTarget, Unsubscribe, UnsubscribeView, VIDEO_MAX_BYTES, Wanted, auto_tariff,
 };
 use crate::catalog::web::{Admin, WebError};
 use crate::context::{ModuleContext, RateLimit};
@@ -503,10 +503,31 @@ struct TestBody {
     #[serde(default)]
     promo: Option<RulePromo>,
     #[serde(default)]
+    tariff: bool,
+    #[serde(default)]
     locale: Locale,
 }
 
 fn sample(
+    ctx: &ModuleContext,
+    promo: Option<RulePromo>,
+    tariff: bool,
+    locale: Locale,
+    subject: &mut Option<String>,
+    text: &mut String,
+) -> Result<(), BroadcastError> {
+    sample_promo(ctx, promo, locale, subject, text)?;
+    if tariff {
+        let title = auto_tariff::example(locale);
+        *text = auto_tariff::sample(text, title);
+        if let Some(subject) = subject {
+            *subject = auto_tariff::plain(subject, title);
+        }
+    }
+    Ok(())
+}
+
+fn sample_promo(
     ctx: &ModuleContext,
     promo: Option<RulePromo>,
     locale: Locale,
@@ -546,6 +567,7 @@ async fn test(
     sample(
         &ctx,
         body.promo,
+        body.tariff,
         body.locale,
         &mut body.subject,
         &mut body.text,
@@ -602,6 +624,8 @@ struct LetterBody {
     #[serde(default)]
     promo: Option<RulePromo>,
     #[serde(default)]
+    tariff: bool,
+    #[serde(default)]
     locale: Locale,
 }
 
@@ -615,6 +639,7 @@ async fn letter(
     sample(
         &ctx,
         body.promo,
+        body.tariff,
         body.locale,
         &mut body.subject,
         &mut body.text,

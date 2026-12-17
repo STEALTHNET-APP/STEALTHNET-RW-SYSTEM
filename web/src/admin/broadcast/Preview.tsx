@@ -7,7 +7,7 @@ import { themed } from '../pages/mailLayout';
 import { BASE, hasBot, hasEmail, imageUrl, isVideo, posterUrl, type ButtonSpec, type Channel, type Image } from './model';
 import { premiumCount } from './emoji';
 import { SitePreview } from './Site';
-import { subjectSample, textSample, type Lang, type RulePromo } from './promo';
+import { subjectFor, textFor, type Sample } from './promo';
 import '../pages/bot.css';
 
 type Props = {
@@ -77,8 +77,6 @@ export function Preview({ text, image, buttons, className }: Props) {
   );
 }
 
-type Sample = { promo: RulePromo; locale: Lang };
-
 type MailProps = {
   subject: string;
   text: string;
@@ -98,7 +96,7 @@ export function MailPreview({ subject, text, image, buttons, brand, sample }: Ma
   const imageId = image && !video ? image.id : null;
   const filled = text.trim() !== '';
   const ask = JSON.stringify({ subject, text, image_id: imageId, buttons, ...sample });
-  const title = sample ? subjectSample(subject, sample.promo, sample.locale) : subject;
+  const title = sample ? subjectFor(subject, sample) : subject;
 
   useEffect(() => {
     const ticket = ++asked.current;
@@ -179,7 +177,7 @@ export function ChannelPreview({ channel, subject, text, image, buttons, brand, 
   );
   const [picked, setPicked] = useState<keyof typeof VIEWS>(channel === 'email' ? 'email' : 'bot');
   const shown = views.includes(picked) ? picked : views[0];
-  const filled = sample ? textSample(text, sample.promo, sample.locale) : text;
+  const filled = sample ? textFor(text, sample) : text;
   return (
     <div className="bc-preview-wrap">
       {views.length > 1 ? (

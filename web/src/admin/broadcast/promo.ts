@@ -234,3 +234,35 @@ export function placeProblem(shape: Shape | null, ...texts: string[]): string | 
   }
   return shape.days === 0 && has('{until}') ? 'Скидка без срока: уберите {until} или укажите срок' : null;
 }
+
+export type Sample = { promo: RulePromo | null; tariff: boolean; locale: Lang };
+
+export const TARIFF = '{tariff}';
+
+const EXAMPLE: Record<Lang, string> = { ru: '🚀 Стандарт', en: '🚀 Standard' };
+
+export function hasTariff(...texts: string[]): boolean {
+  return texts.some((text) => text.includes(TARIFF));
+}
+
+export function tariffSubject(subject: string, lang: Lang): string {
+  return subject.replaceAll(TARIFF, EXAMPLE[lang]);
+}
+
+export function tariffText(text: string, lang: Lang): string {
+  return text.replace(/<[^<>]*>|\{tariff\}/g, (found) => (found === TARIFF ? EXAMPLE[lang] : found.replaceAll(TARIFF, encodeURIComponent(EXAMPLE[lang]))));
+}
+
+export function tariffProblem(named: boolean, ...texts: string[]): string | null {
+  return named || !hasTariff(...texts) ? null : 'У этого события нет подписки, и вместо {tariff} вставить нечего: уберите {tariff} или выберите другое событие';
+}
+
+export function subjectFor(subject: string, { promo, tariff, locale }: Sample): string {
+  const offered = promo ? subjectSample(subject, promo, locale) : subject;
+  return tariff ? tariffSubject(offered, locale) : offered;
+}
+
+export function textFor(text: string, { promo, tariff, locale }: Sample): string {
+  const offered = promo ? textSample(text, promo, locale) : text;
+  return tariff ? tariffText(offered, locale) : offered;
+}

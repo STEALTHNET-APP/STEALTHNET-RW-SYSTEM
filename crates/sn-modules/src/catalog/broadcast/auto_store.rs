@@ -448,9 +448,15 @@ const LIVE: &str = "s.ended_at IS NULL AND s.remna_missing_at IS NULL \
 const OVER: &str = "s.traffic_limit_bytes > 0 AND s.traffic_used_bytes IS NOT NULL \
                     AND s.traffic_used_bytes::numeric * 100 >= s.traffic_limit_bytes::numeric * $7";
 
-const SUB: &str = "s.tariff_id AS tariff_id, s.autorenew_enabled AS autorenew";
+const SUB: &str = "s.tariff_id AS tariff_id, s.autorenew_enabled AS autorenew, s.id AS subscription_id, \
+                   NULL::bigint AS named_tariff_id";
 
-const NO_SUB: &str = "NULL::bigint AS tariff_id, NULL::boolean AS autorenew";
+const NO_SUB: &str = "NULL::bigint AS tariff_id, NULL::boolean AS autorenew, NULL::bigint AS subscription_id, \
+                      NULL::bigint AS named_tariff_id";
+
+const INTENT_TARIFF: &str = "CASE WHEN jsonb_typeof(o.intent -> 'tariff_id') = 'number' THEN (o.intent ->> 'tariff_id')::bigint END";
+
+const INTENT_TARGET: &str = "CASE WHEN jsonb_typeof(o.intent -> 'target') = 'number' THEN (o.intent ->> 'target')::bigint END";
 
 fn cases_sql(trigger: Trigger) -> String {
     let delay = "make_interval(secs => $4)";
@@ -496,7 +502,8 @@ fn cases_sql(trigger: Trigger) -> String {
         ),
         Trigger::Lapsed => format!(
             "SELECT s.client_id, 'lapsed:' || s.client_id || ':' || {ended} AS case_key, \
-             e.at + {delay} AS due_at, s.tariff_id AS tariff_id, NULL::boolean AS autorenew \
+             e.at + {delay} AS due_at, s.tariff_id AS tariff_id, NULL::boolean AS autorenew, \
+             s.id AS subscription_id, NULL::bigint AS named_tariff_id \
              FROM subscriptions s \
              CROSS JOIN LATERAL (SELECT LEAST(s.expire_at, s.ended_at) AS at) e \
              JOIN clients lc ON lc.id = s.client_id \
@@ -546,8 +553,8 @@ fn cases_sql(trigger: Trigger) -> String {
         ),
         Trigger::UnpaidOrder => format!(
             "SELECT o.client_id, 'unpaid:' || o.id AS case_key, o.created_at + {delay} AS due_at, \
-             CASE WHEN jsonb_typeof(o.intent -> 'tariff_id') = 'number' \
-                 THEN (o.intent ->> 'tariff_id')::bigint END AS tariff_id, NULL::boolean AS autorenew \
+             {INTENT_TARIFF} AS tariff_id, NULL::boolean AS autorenew, \
+             COALESCE(o.subscription_id, {INTENT_TARGET}) AS subscription_id, {INTENT_TARIFF} AS named_tariff_id \
              FROM orders o \
              WHERE o.created_at > $2 AND o.created_at <= $3 AND o.paid_at IS NULL \
              AND o.kind IN ('new', 'renewal', 'change') \
@@ -559,7 +566,8 @@ fn cases_sql(trigger: Trigger) -> String {
         ),
         Trigger::FirstPurchase => format!(
             "SELECT o.client_id, 'first:' || o.client_id AS case_key, o.paid_at + {delay} AS due_at, \
-             s.tariff_id AS tariff_id, s.autorenew_enabled AS autorenew \
+             s.tariff_id AS tariff_id, s.autorenew_enabled AS autorenew, s.id AS subscription_id, \
+             CASE WHEN s.id IS NULL THEN {INTENT_TARIFF} END AS named_tariff_id \
              FROM orders o \
              JOIN clients fc ON fc.id = o.client_id AND fc.registration_source NOT IN ('import', 'migration') \
              LEFT JOIN subscriptions s ON s.id = o.subscription_id \
@@ -606,7 +614,8 @@ fn found_sql(trigger: Trigger, tail: &str) -> String {
          SELECT f.client_id, f.case_key, f.due_at, tg.value AS telegram, \
              c.bot_unreachable AS stopped, em.value AS email, \
              EXISTS (SELECT 1 FROM broadcast_unsubscribes u WHERE u.email = em.value) AS unsubscribed, \
-             CASE WHEN $8 AND c.locale = 'en' THEN 'en' ELSE 'ru' END AS locale \
+             CASE WHEN $8 AND c.locale = 'en' THEN 'en' ELSE 'ru' END AS locale, \
+             f.subscription_id, f.named_tariff_id \
          FROM found f \
          JOIN clients c ON c.id = f.client_id AND c.deleted_at IS NULL AND c.status = 'active' \
          LEFT JOIN LATERAL (SELECT i.value FROM client_identities i WHERE i.client_id = c.id \
@@ -676,6 +685,8 @@ pub struct Found {
     pub email: Option<String>,
     pub unsubscribed: bool,
     pub locale: String,
+    pub subscription_id: Option<i64>,
+    pub named_tariff_id: Option<i64>,
 }
 
 impl Found {
@@ -711,13 +722,19 @@ pub struct Probe {
     pub audience: Option<ClientConditions>,
     pub currency: Currency,
     pub promo: Option<RulePromo>,
+    pub shared: Option<&'static str>,
     pub earlier: Option<Earlier>,
 }
 
 impl Probe {
     fn tail(&self) -> String {
         self.promo
-            .map(|promo| auto_promo::vacant("f.client_id", &promo))
+            .map(
+                |promo| match self.shared.filter(|_| self.earlier.is_none()) {
+                    Some(shared) => auto_promo::vacant_or_shared(&promo, shared),
+                    None => auto_promo::vacant("f.client_id", &promo),
+                },
+            )
             .into_iter()
             .chain(self.earlier.map(Earlier::tail))
             .collect()
@@ -882,15 +899,17 @@ pub async fn batch(
     day: NaiveDate,
     version: i32,
     locale: Locale,
+    part: i32,
 ) -> StoreResult<i64> {
     let existing: Option<i64> = sqlx::query_scalar(
         "SELECT id FROM broadcasts WHERE rule_id = $1 AND rule_day = $2 AND rule_version = $3 \
-         AND rule_locale = $4 FOR UPDATE",
+         AND rule_locale = $4 AND rule_part = $5 FOR UPDATE",
     )
     .bind(rule)
     .bind(day)
     .bind(version)
     .bind(locale.as_str())
+    .bind(part)
     .fetch_optional(db.conn())
     .await?;
     if let Some(id) = existing {
@@ -898,19 +917,20 @@ pub async fn batch(
     }
     Ok(sqlx::query_scalar(
         "INSERT INTO broadcasts (text, image_id, buttons, audience, channel, subject, status, rule_id, rule_day, \
-         rule_version, rule_locale) \
+         rule_version, rule_locale, rule_part) \
          SELECT CASE WHEN $4 = 'en' AND a.en IS NOT NULL THEN a.en ->> 'text' ELSE a.text END, a.image_id, \
              CASE WHEN $4 = 'en' AND a.en IS NOT NULL THEN COALESCE(a.en -> 'buttons', '[]'::jsonb) ELSE a.buttons END, \
              '{\"kind\": \"all\"}'::jsonb, a.channel, \
              CASE WHEN $4 = 'en' AND a.en IS NOT NULL THEN COALESCE(NULLIF(a.en ->> 'subject', ''), a.subject) \
                  ELSE a.subject END, \
-             'done', a.id, $2, $3, $4 \
+             'done', a.id, $2, $3, $4, $5 \
          FROM auto_broadcasts a WHERE a.id = $1 RETURNING id",
     )
     .bind(rule)
     .bind(day)
     .bind(version)
     .bind(locale.as_str())
+    .bind(part)
     .fetch_one(db.conn())
     .await?)
 }

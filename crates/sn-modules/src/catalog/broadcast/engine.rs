@@ -2,7 +2,8 @@ use super::auto_promo::{self, Offer, Words};
 use super::letter::{self, Letter};
 use super::store::{self, Claimed, ImageData, Lease, Message, Outcome};
 use super::{
-    ButtonSpec, Lane, MediaKind, PREVIEW_TOKEN, Status, audit, letter_for, site, telegram_video,
+    ButtonSpec, Lane, MediaKind, PREVIEW_TOKEN, Status, audit, auto_tariff, letter_for, site,
+    telegram_video,
 };
 use crate::context::ModuleContext;
 use crate::error::ModuleError;
@@ -834,6 +835,12 @@ impl Engine {
                         Some(words) => Arc::from(words.html(&text)),
                         None => text,
                     };
+                    let text = match &recipient.tariff {
+                        Some(tariff) => {
+                            Arc::from(auto_tariff::fitted(&text, tariff, source.media().is_some()))
+                        }
+                        None => text,
+                    };
                     let bot = sender.bot_id();
                     let delivery = match recipient.chat_id {
                         Some(chat_id) => {
@@ -877,6 +884,10 @@ impl Engine {
                     let url = letter::unsubscribe_url(&site, token);
                     let letter = match &words {
                         Some(words) => Arc::new(letter.with(words)),
+                        None => letter,
+                    };
+                    let letter = match &recipient.tariff {
+                        Some(tariff) => Arc::new(letter.about(tariff)),
                         None => letter,
                     };
                     let (text, html) = lang::sync_scope(recipient.locale, || {

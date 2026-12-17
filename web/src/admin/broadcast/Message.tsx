@@ -7,7 +7,7 @@ import { unclosedTag, visibleLength } from '../pages/telegram';
 import { BASE, CHANNELS, SITE_ROOT, count, failText, hasBot, hasEmail, isVideo, type ButtonSpec, type Channel, type Image, type Options, type Section } from './model';
 import { MediaBlock } from './Media';
 import { BUTTON_STYLES, emojiIdProblem, insertAt, readPasted, type ButtonStyle } from './emoji';
-import { codeFor, hasPlace, type Lang, type Offer, type RulePromo } from './promo';
+import { TARIFF, codeFor, hasPlace, hasTariff, type Offer, type Sample } from './promo';
 import '../form.css';
 
 type Kind = 'url' | 'section';
@@ -202,6 +202,7 @@ type FieldsProps = {
   subjectPlaceholder: string;
   extra?: ReactNode;
   offer?: Offer | null;
+  tariff?: boolean;
   automatic?: boolean;
 };
 
@@ -220,6 +221,7 @@ export function MessageFields({
   subjectPlaceholder,
   extra,
   offer = null,
+  tariff = false,
   automatic,
 }: FieldsProps) {
   const limits = options.limits;
@@ -258,11 +260,13 @@ export function MessageFields({
     });
   };
 
-  const putCode = () => {
+  const putPlace = (found: string) => {
     const { start, end } = spot();
-    put(codeFor(text, start, end, place));
+    put(codeFor(text, start, end, found));
     onNote(null);
   };
+
+  const putCode = () => putPlace(place);
 
   const pasteEmoji = (raw: string) => {
     const found = readPasted(raw);
@@ -402,6 +406,11 @@ export function MessageFields({
                   {offer === 'promo' ? 'Вставить промокод' : 'Вставить размер скидки'}
                 </button>
               ) : null}
+              {tariff ? (
+                <button type="button" className="bc-tool hov" onClick={() => putPlace(TARIFF)}>
+                  Вставить тариф
+                </button>
+              ) : null}
             </div>
             {emojiOpen ? (
               <div id="bc-emoji" className="bc-emoji" role="group" aria-label="Премиум-эмодзи">
@@ -476,6 +485,13 @@ export function MessageFields({
                 <button type="button" className="bc-tool hov" onClick={putCode}>
                   Вставить {place} туда, где курсор
                 </button>
+              </span>
+            ) : null}
+            {tariff ? (
+              <span className="cap">
+                {hasTariff(text, subject)
+                  ? 'Вместо {tariff} встанет название тарифа. Если подписок несколько, о каждой придёт своё сообщение.'
+                  : 'Название тарифа вставит {tariff}: и в текст, и в тему письма.'}
               </span>
             ) : null}
             <details className="bc-hint">
@@ -646,7 +662,7 @@ type TestProps = {
   setBusy: (busy: string | null) => void;
   onTried: () => void;
   lead: string;
-  sample?: { promo: RulePromo; locale: Lang } | null;
+  sample?: Sample | null;
 };
 
 export function TestFields({ options, value, check, busy, setBusy, onTried, lead, sample }: TestProps) {

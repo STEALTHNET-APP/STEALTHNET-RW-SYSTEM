@@ -28,12 +28,16 @@ import { CatchUpChoice, CatchUpState } from './CatchUp';
 import { pace } from './pace';
 import {
   firstSum,
+  hasTariff,
   lastDay,
   promoBody,
   readSum,
   placeProblem,
   subjectSample,
   sumText,
+  tariffProblem,
+  tariffSubject,
+  tariffText,
   textSample,
   swapLine,
   withLine,
@@ -475,17 +479,21 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
         })
       : null,
   );
-  const filled = (value: MessageValue, locale: 'ru' | 'en'): MessageValue =>
-    promo ? { ...value, subject: subjectSample(value.subject, promo, locale), text: textSample(value.text, promo, locale) } : value;
-  const checkRu = noStray(checkMessage(filled(message, 'ru'), options, tried), placeProblem(promo, message.subject, message.text));
+  const option = auto.triggers.find((t) => t.key === trigger);
+  const named = option?.tariff ?? false;
+  const filled = (value: MessageValue, locale: 'ru' | 'en'): MessageValue => {
+    const offered = promo ? { ...value, subject: subjectSample(value.subject, promo, locale), text: textSample(value.text, promo, locale) } : value;
+    return named ? { ...offered, subject: tariffSubject(offered.subject, locale), text: tariffText(offered.text, locale) } : offered;
+  };
+  const strayIn = (value: { subject: string; text: string }) => placeProblem(promo, value.subject, value.text) ?? tariffProblem(named, value.subject, value.text);
+  const checkRu = noStray(checkMessage(filled(message, 'ru'), options, tried), strayIn(message));
   const checkEn = englishShown
     ? noStray(
         checkMessage(filled({ ...englishShown, subject: englishShown.subject.trim() ? englishShown.subject : message.subject }, 'en'), options, tried),
-        placeProblem(promo, englishShown.subject, englishShown.text),
+        strayIn(englishShown),
       )
     : null;
   const check = lang === 'en' && checkEn ? checkEn : checkRu;
-  const option = auto.triggers.find((t) => t.key === trigger);
   const byPercent = option?.percent ?? false;
   const fixed = option?.fixed ?? false;
   const minAmount = unit === 'minutes' ? auto.minutes_min : (option?.min ?? 1);
@@ -862,7 +870,8 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
     }
   };
 
-  const sample = promo ? { promo, locale: lang } : null;
+  const tariff = named && hasTariff(shown.text, shown.subject, message.subject);
+  const sample = promo || tariff ? { promo, tariff, locale: lang } : null;
   const preview = (
     <ChannelPreview
       key={lang}
@@ -1356,6 +1365,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
             subjectPlaceholder={lang === 'en' ? 'Пусто — тема как у русского письма' : 'Например: Подписка скоро закончится'}
             extra={languages}
             offer={offer}
+            tariff={named}
             automatic
           />
         )}
@@ -1379,13 +1389,13 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
           busy={busy}
           setBusy={setBusy}
           onTried={() => setTried(true)}
-          lead={
+          lead={`${
             offer === 'promo'
               ? 'Отправьте сообщение себе и посмотрите, как его увидит клиент. Вместо кода придёт пример: настоящий промокод не создаётся.'
               : offer === 'personal'
                 ? 'Отправьте сообщение себе и посмотрите, как его увидит клиент. Скидка при этом не выдаётся.'
                 : 'Отправьте сообщение себе и посмотрите, как его увидит клиент.'
-          }
+          }${tariff ? ' Вместо названия тарифа придёт пример.' : ''}`}
           sample={sample}
         />
 

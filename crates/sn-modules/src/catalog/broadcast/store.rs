@@ -1468,7 +1468,9 @@ pub const RENEWED: &str = "Подписку продлили раньше, че�
 const IN_TIME: &str = "(q.not_after IS NULL OR (q.not_after > now() AND EXISTS ( \
      SELECT 1 FROM subscriptions s WHERE s.client_id = q.client_id AND s.ended_at IS NULL \
      AND s.remna_missing_at IS NULL AND s.expire_at > now() \
-     AND s.expire_at <= q.not_after + interval '1 minute')))";
+     AND s.expire_at <= q.not_after + interval '1 minute' \
+     AND s.id = COALESCE((SELECT t.subscription_id FROM auto_broadcast_tariffs t \
+         WHERE t.broadcast_id = q.broadcast_id AND t.client_id = q.client_id), s.id))))";
 
 pub async fn drop_late(db: &mut impl Db, lane: Lane) -> StoreResult<u64> {
     Ok(sqlx::query(&format!(
@@ -1523,7 +1525,10 @@ async fn first_sending(
          WHERE b.status = 'sending' AND (l.broadcast_id IS NULL OR {open}) \
          AND (NOT $2 OR (b.rule_id IS NULL AND b.contest_message_id IS NULL AND l.broadcast_id IS NULL)) \
          AND ($3 OR b.rule_id IS NULL \
-             OR NOT EXISTS (SELECT 1 FROM auto_broadcast_codes k WHERE k.broadcast_id = b.id AND NOT k.personal)) \
+             OR NOT (EXISTS (SELECT 1 FROM auto_broadcast_codes k WHERE k.broadcast_id = b.id AND NOT k.personal) \
+                 OR EXISTS (SELECT 1 FROM auto_broadcast_tariffs t JOIN auto_broadcast_codes k \
+                     ON k.broadcast_id = t.code_broadcast_id AND k.client_id = t.client_id \
+                     WHERE t.broadcast_id = b.id AND t.code_broadcast_id IS NOT NULL AND NOT k.personal))) \
          AND NOT EXISTS (SELECT 1 FROM auto_broadcast_promos p WHERE p.rule_id = b.rule_id AND p.currency <> $4) \
          AND EXISTS ( \
              SELECT 1 FROM broadcast_recipients q WHERE q.broadcast_id = b.id AND q.channel = $1 AND {wanted}) \
@@ -1587,9 +1592,18 @@ pub struct Claimed {
     pub unsubscribe: Option<Uuid>,
     pub attempts: i32,
     pub locale: Locale,
+    pub tariff: Option<String>,
 }
 
-type ClaimRow = (i64, Option<i64>, Option<String>, Option<Uuid>, i32, String);
+type ClaimRow = (
+    i64,
+    Option<i64>,
+    Option<String>,
+    Option<Uuid>,
+    i32,
+    String,
+    Option<String>,
+);
 
 pub async fn client_locale(db: &mut impl Db, client: ClientId) -> StoreResult<Locale> {
     let raw: Option<String> = sqlx::query_scalar(
@@ -1620,7 +1634,8 @@ pub async fn claim(db: &mut impl Db, id: i64, lane: Lane, limit: i64) -> StoreRe
          RETURNING r.client_id, r.chat_id, r.email, r.unsubscribe, r.attempts, \
            CASE WHEN EXISTS (SELECT 1 FROM clients c WHERE c.id = r.client_id AND c.locale = 'en') \
                  AND EXISTS (SELECT 1 FROM settings s WHERE s.key = 'core.languages' AND s.value->>'english' = 'true') \
-                THEN 'en' ELSE 'ru' END",
+                THEN 'en' ELSE 'ru' END, \
+           (SELECT t.title FROM auto_broadcast_tariffs t WHERE t.broadcast_id = $1 AND t.client_id = r.client_id)",
         open = crate::catalog::leaving::OPEN
     ))
     .bind(id)
@@ -1631,13 +1646,14 @@ pub async fn claim(db: &mut impl Db, id: i64, lane: Lane, limit: i64) -> StoreRe
     Ok(rows
         .into_iter()
         .map(
-            |(client_id, chat_id, email, unsubscribe, attempts, locale)| Claimed {
+            |(client_id, chat_id, email, unsubscribe, attempts, locale, tariff)| Claimed {
                 client_id: ClientId(client_id),
                 chat_id,
                 email,
                 unsubscribe,
                 attempts,
                 locale: Locale::parse(&locale).unwrap_or_default(),
+                tariff,
             },
         )
         .collect())

@@ -302,7 +302,13 @@ fn rule_notes(rule: &LAutoRule, draft: &RuleDraft) -> Vec<String> {
             draft.trigger.timing(delay, None)
         ));
     }
-    if offer_text(&rule.text, rule.offer.as_ref()).contains("{{") {
+    if lost_places(&rule.text, draft.trigger, rule.offer.as_ref())
+        || rule
+            .subject
+            .as_deref()
+            .filter(|_| draft.channel != Channel::Bot)
+            .is_some_and(|subject| lost_places(subject, draft.trigger, rule.offer.as_ref()))
+    {
         notes.push("Из текста убраны подстановки, которых здесь нет: проверьте его.".into());
     }
     match &rule.offer {
@@ -361,6 +367,26 @@ fn offer_text(raw: &str, offer: Option<&LRuleOffer>) -> String {
     }
 }
 
+fn carried_text(raw: &str, trigger: Trigger, offer: Option<&LRuleOffer>) -> String {
+    let text = offer_text(raw, offer);
+    match trigger.has_tariff() {
+        true => text.replace("{{TARIFF}}", "{tariff}"),
+        false => text,
+    }
+}
+
+fn carried_subject(raw: &str, trigger: Trigger, offer: Option<&LRuleOffer>) -> String {
+    let subject = carried_text(raw, trigger, offer);
+    Some(clean_rule_text(&subject))
+        .filter(|clean| !clean.is_empty())
+        .unwrap_or(subject)
+}
+
+fn lost_places(raw: &str, trigger: Trigger, offer: Option<&LRuleOffer>) -> bool {
+    let text = carried_text(raw, trigger, offer);
+    clean_rule_text(&text) != text.trim()
+}
+
 fn planned(rule: &LAutoRule) -> Result<(RuleDraft, Vec<String>), String> {
     let Some((trigger, delay)) = trigger_of(rule) else {
         return Err(match rule.trigger.as_str() {
@@ -382,8 +408,11 @@ fn planned(rule: &LAutoRule) -> Result<(RuleDraft, Vec<String>), String> {
             "both" => Channel::Both,
             _ => Channel::Bot,
         },
-        subject: rule.subject.clone(),
-        text: clean_rule_text(&offer_text(&rule.text, rule.offer.as_ref())),
+        subject: rule
+            .subject
+            .as_deref()
+            .map(|subject| carried_subject(subject, trigger, rule.offer.as_ref())),
+        text: clean_rule_text(&carried_text(&rule.text, trigger, rule.offer.as_ref())),
         image_id: None,
         buttons: rule
             .buttons
@@ -2108,6 +2137,79 @@ mod tests {
             clean_rule_text("Скидка {{DISCOUNT}}% по {{PROMOCODE}}"),
             "Скидка % по"
         );
+    }
+
+    #[test]
+    fn тариф_старой_авторассылки_становится_подстановкой_там_где_есть_подписка() {
+        let rule = |trigger: &str, channel: &str, subject: &str, text: &str| LAutoRule {
+            old_id: "r1".into(),
+            name: None,
+            trigger: trigger.into(),
+            delay: 3,
+            unit: DelayUnit::Days,
+            channel: channel.into(),
+            subject: Some(subject.into()),
+            text: text.into(),
+            buttons: Vec::new(),
+            offer: None,
+            notes: Vec::new(),
+            discount: false,
+            enabled: true,
+        };
+        let lost = "Из текста убраны подстановки";
+        for (trigger, channel, subject, text, expected, removed) in [
+            (
+                "subscription_expired",
+                "both",
+                "{{TARIFF}} закончился",
+                "Тариф {{TARIFF}} закончился",
+                ("{tariff} закончился", "Тариф {tariff} закончился"),
+                false,
+            ),
+            (
+                "subscription_ending_soon",
+                "email",
+                "Срок",
+                "{{TARIFF}}: {{SUBSCRIPTION_ID}}",
+                ("Срок", "{tariff}:"),
+                true,
+            ),
+            (
+                "subscription_expired",
+                "both",
+                "Код {{SUBSCRIPTION_ID}} и {{TARIFF}}",
+                "Текст",
+                ("Код  и {tariff}", "Текст"),
+                true,
+            ),
+            (
+                "subscription_expired",
+                "telegram",
+                "{{SUBSCRIPTION_ID}}",
+                "Текст",
+                ("{{SUBSCRIPTION_ID}}", "Текст"),
+                false,
+            ),
+            (
+                "after_registration",
+                "telegram",
+                "Тема",
+                "Тариф {{TARIFF}} ждёт",
+                ("Тема", "Тариф  ждёт"),
+                true,
+            ),
+        ] {
+            let (draft, notes) = planned(&rule(trigger, channel, subject, text)).unwrap();
+            assert_eq!(
+                (draft.subject.as_deref().unwrap(), draft.text.as_str()),
+                expected
+            );
+            assert_eq!(
+                notes.iter().any(|note| note.starts_with(lost)),
+                removed,
+                "{trigger} {text}: {notes:?}"
+            );
+        }
     }
 
     #[test]

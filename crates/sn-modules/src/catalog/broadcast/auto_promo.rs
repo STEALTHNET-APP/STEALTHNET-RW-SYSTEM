@@ -1,5 +1,5 @@
 use super::auto::Trigger;
-use super::{BroadcastError, Lane, invalid, rejected, store};
+use super::{BroadcastError, Lane, auto_tariff, invalid, rejected, store};
 use crate::catalog::promo::PromoKind;
 use crate::catalog::{db_now, installation_currency, prize, promo, referral};
 use crate::context::ModuleContext;
@@ -598,8 +598,56 @@ pub fn spent(broadcast: &str, client: &str, now: &str) -> String {
 }
 
 pub fn vacant(client: &str, promo: &RulePromo) -> String {
+    format!(" AND {}", free(client, promo))
+}
+
+pub fn vacant_or_shared(promo: &RulePromo, shared: &str) -> String {
+    format!(
+        " AND ({free} OR ({shared} AND EXISTS ( \
+             SELECT 1 FROM auto_broadcast_codes h \
+             JOIN auto_broadcast_tariffs ht ON ht.broadcast_id = h.broadcast_id AND ht.client_id = h.client_id \
+             WHERE h.client_id = f.client_id AND h.rule_id = $6 AND {alive} \
+             AND NOT EXISTS (SELECT 1 FROM auto_broadcast_tariffs t WHERE t.client_id = h.client_id \
+                 AND (t.broadcast_id = h.broadcast_id OR t.code_broadcast_id = h.broadcast_id) \
+                 AND t.subscription_id IS NOT DISTINCT FROM f.subscription_id))))",
+        free = free("f.client_id", promo),
+        alive = alive("h", "$1")
+    )
+}
+
+fn alive(alias: &str, now: &str) -> String {
+    format!(
+        "({alias}.state = 'waiting' OR ({alias}.state IN ('issued', 'sent') AND CASE WHEN {alias}.personal \
+             THEN EXISTS (SELECT 1 FROM client_discounts hd WHERE hd.id = {alias}.discount_id AND {live}) \
+             ELSE {unspent} END))",
+        live = discount_live("hd", now),
+        unspent = unspent(&format!("{alias}.promo_id"), now)
+    )
+}
+
+pub async fn held(
+    db: &mut impl Db,
+    rule: i64,
+    clients: &[i64],
+    now: DateTime<Utc>,
+) -> StoreResult<HashMap<i64, i64>> {
+    let rows: Vec<(i64, i64)> = sqlx::query_as(&format!(
+        "SELECT DISTINCT ON (h.client_id) h.client_id, h.broadcast_id FROM auto_broadcast_codes h \
+         WHERE h.rule_id = $1 AND h.client_id = ANY($2) AND {} \
+         ORDER BY h.client_id, h.broadcast_id DESC",
+        alive("h", "$3")
+    ))
+    .bind(rule)
+    .bind(clients)
+    .bind(now)
+    .fetch_all(db.conn())
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
+fn free(client: &str, promo: &RulePromo) -> String {
     let mut sql = format!(
-        " AND NOT EXISTS (SELECT 1 FROM auto_broadcast_codes w WHERE w.client_id = {client} \
+        "(NOT EXISTS (SELECT 1 FROM auto_broadcast_codes w WHERE w.client_id = {client} \
          AND (w.state = 'waiting' OR (w.state IN ('issued', 'sent') \
              AND (w.issued_at > $1 - make_interval(days => {repeat_days}) OR {unspent}))))",
         repeat_days = promo.repeat_days,
@@ -617,6 +665,7 @@ pub fn vacant(client: &str, promo: &RulePromo) -> String {
             )
         ));
     }
+    sql.push(')');
     sql
 }
 
@@ -650,24 +699,32 @@ pub async fn reserve(
     .await?)
 }
 
+fn carried(state: &str) -> String {
+    format!(
+        "(EXISTS (SELECT 1 FROM broadcast_recipients r WHERE r.broadcast_id = k.broadcast_id \
+             AND r.client_id = k.client_id AND {state}) \
+         OR EXISTS (SELECT 1 FROM auto_broadcast_tariffs t JOIN broadcast_recipients r \
+             ON r.broadcast_id = t.broadcast_id AND r.client_id = t.client_id \
+             WHERE t.code_broadcast_id = k.broadcast_id AND t.client_id = k.client_id AND {state}))"
+    )
+}
+
 pub async fn close(db: &mut impl Db, rule: Option<i64>) -> StoreResult<u64> {
-    Ok(sqlx::query(
+    Ok(sqlx::query(&format!(
         "WITH closed AS ( \
-             UPDATE auto_broadcast_codes k SET state = CASE WHEN k.state = 'issued' AND EXISTS ( \
-                 SELECT 1 FROM broadcast_recipients r WHERE r.broadcast_id = k.broadcast_id \
-                     AND r.client_id = k.client_id \
-                     AND (r.state = 'sent' OR (r.state = 'failed' AND r.error = $2))) \
+             UPDATE auto_broadcast_codes k SET state = CASE WHEN k.state = 'issued' AND {delivered} \
                  THEN 'sent' ELSE 'dropped' END \
              WHERE k.state IN ('waiting', 'issued') AND ($1::bigint IS NULL OR k.rule_id = $1) \
-             AND NOT EXISTS (SELECT 1 FROM broadcast_recipients r WHERE r.broadcast_id = k.broadcast_id \
-                 AND r.client_id = k.client_id AND r.state IN ('pending', 'sending')) \
+             AND NOT {open} \
              RETURNING k.state, k.promo_id, k.discount_id), \
          revoked AS ( \
              UPDATE client_discounts d SET revoked_at = now() FROM closed c \
              WHERE c.state = 'dropped' AND d.id = c.discount_id AND d.revoked_at IS NULL) \
          UPDATE promo_codes p SET active = false, disabled_at = COALESCE(p.disabled_at, now()) \
          FROM closed c WHERE c.state = 'dropped' AND p.id = c.promo_id AND p.active",
-    )
+        delivered = carried("(r.state = 'sent' OR (r.state = 'failed' AND r.error = $2))"),
+        open = carried("r.state IN ('pending', 'sending')")
+    ))
     .bind(rule)
     .bind(store::INTERRUPTED)
     .execute(db.conn())
@@ -701,7 +758,9 @@ pub async fn counts(db: &mut impl Db, rules: &[i64]) -> StoreResult<HashMap<i64,
 pub async fn marked(db: &mut impl Db, broadcast: i64) -> StoreResult<Option<Locale>> {
     let locale: Option<Option<String>> = sqlx::query_scalar(
         "SELECT b.rule_locale FROM broadcasts b WHERE b.id = $1 \
-         AND EXISTS (SELECT 1 FROM auto_broadcast_codes k WHERE k.broadcast_id = b.id)",
+         AND (EXISTS (SELECT 1 FROM auto_broadcast_codes k WHERE k.broadcast_id = b.id) \
+             OR EXISTS (SELECT 1 FROM auto_broadcast_tariffs t WHERE t.broadcast_id = b.id \
+                 AND t.code_broadcast_id IS NOT NULL))",
     )
     .bind(broadcast)
     .fetch_optional(db.conn())
@@ -827,6 +886,7 @@ fn stored(percent: i16, minor: Option<i64>, currency: Option<&str>) -> StoreResu
 async fn offer_row(
     db: &mut impl Db,
     broadcast: i64,
+    carrier: i64,
     client: ClientId,
 ) -> StoreResult<Option<OfferRow>> {
     let sql = format!(
@@ -837,9 +897,10 @@ async fn offer_row(
              (c.deleted_at IS NULL AND c.status = 'active') AS alive, \
              c.bot_unreachable AS stopped, \
              EXISTS (SELECT 1 FROM broadcast_recipients r JOIN broadcast_unsubscribes u ON u.email = r.email \
-                 WHERE r.broadcast_id = k.broadcast_id AND r.client_id = k.client_id) AS unsubscribed, \
-             EXISTS (SELECT 1 FROM orders o WHERE o.client_id = k.client_id AND o.paid_at >= k.created_at \
-                 AND o.kind IN ('new', 'renewal', 'change')) AS bought, \
+                 WHERE r.broadcast_id = $1 AND r.client_id = k.client_id) AS unsubscribed, \
+             EXISTS (SELECT 1 FROM orders o WHERE o.client_id = k.client_id \
+                 AND o.paid_at >= COALESCE(t.created_at, k.created_at) \
+                 AND o.kind IN ('new', 'renewal', 'change') AND NOT {elsewhere}) AS bought, \
              EXISTS (SELECT 1 FROM subscriptions s WHERE s.client_id = k.client_id AND s.ended_at IS NULL \
                  AND s.remna_missing_at IS NULL AND s.expire_at > now() \
                  AND (s.status IS NULL OR s.status IN ('active', 'limited'))) AS subscribed, \
@@ -856,7 +917,9 @@ async fn offer_row(
          LEFT JOIN auto_broadcast_promos x ON x.rule_id = k.rule_id \
          LEFT JOIN promo_codes p ON p.id = k.promo_id \
          LEFT JOIN client_discounts d ON d.id = k.discount_id \
-         WHERE k.broadcast_id = $1 AND k.client_id = $2 FOR UPDATE OF k",
+         LEFT JOIN auto_broadcast_tariffs t ON t.broadcast_id = $1 AND t.client_id = k.client_id \
+         WHERE k.broadcast_id = $3 AND k.client_id = $2 FOR UPDATE OF k",
+        elsewhere = auto_tariff::elsewhere("o", "t.subscription_id"),
         other = unspent("w.promo_id", "now()"),
         covered = covered("k.client_id", "k.percent", "k.days::int", "k.once", "now()"),
         live = discount_live("d", "now()"),
@@ -865,8 +928,20 @@ async fn offer_row(
     Ok(sqlx::query_as(&sql)
         .bind(broadcast)
         .bind(client.0)
+        .bind(carrier)
         .fetch_optional(db.conn())
         .await?)
+}
+
+async fn carrier(db: &mut impl Db, broadcast: i64, client: ClientId) -> StoreResult<i64> {
+    let shared: Option<Option<i64>> = sqlx::query_scalar(
+        "SELECT code_broadcast_id FROM auto_broadcast_tariffs WHERE broadcast_id = $1 AND client_id = $2",
+    )
+    .bind(broadcast)
+    .bind(client.0)
+    .fetch_optional(db.conn())
+    .await?;
+    Ok(shared.flatten().unwrap_or(broadcast))
 }
 
 pub async fn offer(
@@ -877,7 +952,8 @@ pub async fn offer(
 ) -> Result<Offer, ModuleError> {
     let mut tx = ctx.store.begin().await?;
     tx.lock(LockSpace::Client, client.0).await?;
-    let Some(row) = offer_row(&mut tx, broadcast, client).await? else {
+    let carrier = carrier(&mut tx, broadcast, client).await?;
+    let Some(row) = offer_row(&mut tx, broadcast, carrier, client).await? else {
         return Ok(Offer::Skip(LOST));
     };
     if !row.personal && !prize::promo_enabled(&mut tx).await? {
@@ -906,7 +982,7 @@ pub async fn offer(
     let offset = ctx.core.core_settings().remna_offset();
     if row.personal {
         let until = ends(now, days, offset);
-        give_personal(&mut tx, broadcast, client, &row, until, now).await?;
+        give_personal(&mut tx, carrier, client, &row, until, now).await?;
         tx.commit().await?;
         return Ok(Offer::Code(Coupon {
             code: None,
@@ -928,7 +1004,7 @@ pub async fn offer(
          percent = COALESCE($5, percent), amount_minor = $6, currency = $7 \
          WHERE broadcast_id = $1 AND client_id = $2",
     )
-    .bind(broadcast)
+    .bind(carrier)
     .bind(client.0)
     .bind(code.id)
     .bind(now)

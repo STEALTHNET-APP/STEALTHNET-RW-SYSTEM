@@ -10,6 +10,9 @@ mod auto_promo_sum_tests;
 #[cfg(test)]
 mod auto_promo_tests;
 mod auto_store;
+mod auto_tariff;
+#[cfg(test)]
+mod auto_tariff_tests;
 #[cfg(test)]
 mod auto_tests;
 mod engine;

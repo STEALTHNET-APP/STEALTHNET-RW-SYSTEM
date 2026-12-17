@@ -2,7 +2,7 @@ use super::auto_promo::{self, Coupon, Discount, Words};
 use super::store::{audience_from, bound, filter_from};
 use super::{
     Audience, BotSection, Broadcast, BroadcastError, ButtonSpec, Channel, Lane, Status, audit,
-    invalid, rejected, store,
+    auto_tariff, invalid, rejected, store,
 };
 use crate::catalog::web::{Admin, Customer, WebError};
 use crate::catalog::{db_now, installation_currency};
@@ -513,7 +513,7 @@ fn entries() -> String {
                  COALESCE(a.enabled AND a.site_card AND got.at > $3 \
                      AND got.at > $2 - make_interval(days => a.site_card_days::int) \
                      AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.client_id = $1 AND o.paid_at >= got.at \
-                         AND o.kind <> 'topup' \
+                         AND o.kind <> 'topup' AND NOT {elsewhere} \
                          AND (o.kind <> 'module' OR a.trigger IN ('devices_full', 'traffic_low'))) \
                      AND NOT {spent}, false), \
                  a.id IS NOT NULL \
@@ -525,13 +525,17 @@ fn entries() -> String {
                  GROUP BY g.broadcast_id) got \
              JOIN broadcasts b ON b.id = got.broadcast_id \
              LEFT JOIN auto_broadcasts a ON a.id = b.rule_id \
+             LEFT JOIN auto_broadcast_tariffs t ON t.broadcast_id = b.id AND t.client_id = $1 \
              WHERE b.on_site IS NULL AND COALESCE(a.on_site, true) AND b.status IN ('sending', 'done') \
                  AND got.at > GREATEST($2 - interval '{FEED_DAYS} days', $3 - interval '{PAST_DAYS} days') \
+                 AND (b.rule_part = 0 OR strpos(b.text, '{{tariff}}') > 0) \
                  AND NOT EXISTS (SELECT 1 FROM leaving_batches l WHERE l.broadcast_id = b.id) \
-                 AND NOT EXISTS (SELECT 1 FROM auto_broadcast_codes k WHERE k.broadcast_id = b.id \
+                 AND NOT EXISTS (SELECT 1 FROM auto_broadcast_codes k \
+                     WHERE k.broadcast_id = COALESCE(t.code_broadcast_id, b.id) \
                      AND k.client_id = $1 \
                      AND (k.state = 'dropped' OR (k.promo_id IS NULL AND k.discount_id IS NULL))))",
-        spent = auto_promo::spent("b.id", "$1", "$2")
+        elsewhere = auto_tariff::elsewhere("o", "t.subscription_id"),
+        spent = auto_promo::spent("COALESCE(t.code_broadcast_id, b.id)", "$1", "$2")
     )
 }
 
@@ -596,6 +600,7 @@ struct Row {
     amount_minor: Option<i64>,
     currency: Option<String>,
     once: bool,
+    tariff: Option<String>,
     unread: bool,
 }
 
@@ -689,6 +694,10 @@ impl Row {
             Some(words) => words.html(&self.text),
             None => self.text,
         };
+        let text = match &self.tariff {
+            Some(tariff) => auto_tariff::html(&text, tariff),
+            None => text,
+        };
         let buttons: Vec<ButtonSpec> = serde_json::from_value(self.buttons).unwrap_or_default();
         Ok(Item {
             id: self.id,
@@ -740,10 +749,12 @@ impl Reader {
             "{entries} SELECT e.id, e.at, b.text, b.buttons, b.rule_locale, i.public_key AS image_key, \
                  i.width AS image_width, i.height AS image_height, p.code, \
                  COALESCE(p.valid_until, d.ends_at) AS valid_until, k.percent, k.amount_minor, k.currency, \
-                 COALESCE(k.once, true) AS once, e.fresh AND {OPEN} AS unread \
+                 COALESCE(k.once, true) AS once, t.title AS tariff, e.fresh AND {OPEN} AS unread \
              FROM entries e JOIN broadcasts b ON b.id = e.id \
              LEFT JOIN broadcast_images i ON i.id = b.image_id AND i.kind = 'photo' \
-             LEFT JOIN auto_broadcast_codes k ON k.broadcast_id = e.id AND k.client_id = $1 \
+             LEFT JOIN auto_broadcast_tariffs t ON t.broadcast_id = e.id AND t.client_id = $1 \
+             LEFT JOIN auto_broadcast_codes k ON k.broadcast_id = COALESCE(t.code_broadcast_id, e.id) \
+                 AND k.client_id = $1 \
              LEFT JOIN promo_codes p ON p.id = k.promo_id \
              LEFT JOIN client_discounts d ON d.id = k.discount_id {MARKS} {tail}",
             entries = entries()

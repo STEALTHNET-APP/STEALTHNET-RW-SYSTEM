@@ -836,8 +836,8 @@ async fn рассылки_со_скидкой_и_минутами_перенос
                 "b1|Минуты|subscription_ending_minutes|15|telegram|Скоро конец|-|-|t|-|t",
                 "b2|Мало|subscription_ending_minutes|5|telegram|Скоро конец|-|-|t|-|t",
                 "b3|Скидка|subscription_expired|3|telegram|Скидка {{DISCOUNT}} ждёт|-|15|f|-|t",
-                "b4|Код|subscription_expired|3|telegram|Код {{PROMOCODE}}: {{DISCOUNT}}|c1|-|t|100|t",
-                "b5|Новички|trial_not_connected|2|telegram|Попробуйте|-|-|t|-|t",
+                "b4|Код|subscription_expired|3|telegram|Код {{PROMOCODE}}: {{DISCOUNT}} на {{TARIFF}}|c1|-|t|100|t",
+                "b5|Новички|trial_not_connected|2|telegram|Попробуйте {{TARIFF}}|-|-|t|-|t",
                 "b6|Тихие|inactive_with_subscription|2|telegram|Привет|-|-|t|-|t",
             ]),
         ) + &table(
@@ -867,7 +867,7 @@ async fn рассылки_со_скидкой_и_минутами_перенос
             ("expiring", 15, "minutes", "Скоро конец"),
             ("expiring", 10, "minutes", "Скоро конец"),
             ("expired", 3, "days", "Скидка {discount} ждёт"),
-            ("expired", 3, "days", "Код OSEN20: 20%"),
+            ("expired", 3, "days", "Код OSEN20: 20% на {tariff}"),
             ("no_subscription", 2, "days", "Попробуйте"),
         ]
         .map(|(trigger, amount, unit, text)| (
