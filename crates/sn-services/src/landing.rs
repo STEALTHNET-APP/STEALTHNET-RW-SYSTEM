@@ -1,4 +1,5 @@
 use crate::Actor;
+use crate::absent::keep_in_blocks;
 use crate::error::{ServiceError, ServiceResult};
 use crate::own_css::{CssCheck, CssPlaces, CssReport, OwnCss, StyleFile, short_hash};
 use crate::services::Services;
@@ -19,6 +20,7 @@ use std::sync::Arc;
 pub const ASSET_PREFIX: &str = "landing.";
 pub const STALE_AFTER_SECONDS: i64 = 3600;
 pub const INVALID: &str = "landing.invalid";
+const KEPT_FIELDS: [(&str, &[&str]); 2] = [("plans", &["flags"]), ("servers", &["flags"])];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ImageRulesView {
@@ -196,8 +198,11 @@ impl<'a> LandingOps<'a> {
         update: &LandingUpdate,
         admin: AdminId,
     ) -> ServiceResult<LandingView> {
-        let raw = update.blocks.as_deref().unwrap_or_default();
-        let mut next = LandingConfig::parse(raw)
+        let mut raw = update.blocks.clone().unwrap_or_default();
+        let blocks = serde_json::to_value(&self.config().blocks)
+            .map_err(|err| ServiceError::Internal(err.to_string()))?;
+        keep_in_blocks(&mut raw, &blocks, &KEPT_FIELDS);
+        let mut next = LandingConfig::parse(&raw)
             .map_err(|err| ServiceError::rejected(INVALID, err.to_string()))?;
         next.css = match &update.css {
             Some(places) => self.own_css().parse(places).await?,

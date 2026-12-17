@@ -102,6 +102,7 @@ mod module_pages_access;
 mod multi_bots;
 mod multi_subscriptions;
 mod oauth;
+mod old_tab;
 mod onepayment;
 mod outgoing_webhooks;
 mod own_site;

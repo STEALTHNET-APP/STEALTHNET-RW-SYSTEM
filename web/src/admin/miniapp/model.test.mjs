@@ -154,6 +154,12 @@ test('переключатель автопродления сохраняетс
   assert.equal(said({ kind: 'subscription', look: 'compact', autorenew: true }), 'Компактно, трафик, автопродление и главная кнопка');
 });
 
+test('выключенные переключатели уходят на сервер явно', () => {
+  const body = model.sent(standardConfig());
+  assert.equal(body.home.find((item) => item.kind === 'subscription').autorenew, false);
+  assert.equal(body.profile.find((item) => item.kind === 'friends').qr, false);
+});
+
 test('скрытие блока само по себе не «свой вид блока»', () => {
   assert.ok(!model.homeChanged({ ...standardHome('sections'), on: false }));
   assert.ok(!model.profileChanged({ kind: 'balance', on: false }));

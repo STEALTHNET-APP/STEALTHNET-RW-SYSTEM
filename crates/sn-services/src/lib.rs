@@ -1,3 +1,4 @@
+pub mod absent;
 pub mod access_code;
 pub mod admin;
 pub mod admin_bot;

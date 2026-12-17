@@ -208,6 +208,10 @@ function canonical(blocks: Block[]): Block[] {
   });
 }
 
+function sent(blocks: Block[]): Block[] {
+  return canonical(blocks).map((block) => (block.kind === 'plans' || block.kind === 'servers' ? { ...block, flags: block.flags === true } : block));
+}
+
 function customized(block: Block): boolean {
   const plain = canonical([block])[0] as Record<string, unknown>;
   return Object.keys(plain).some((key) => key !== 'kind' && key !== 'on');
@@ -1249,7 +1253,7 @@ export function SettingsLanding() {
     setError(null);
     setNote('');
     try {
-      const view = await api<AdminLanding>('/api/admin/settings/landing', { method: 'PUT', body: { blocks: canonical(draft), css: cssOut(CSS_PLACES, cssDraft) } });
+      const view = await api<AdminLanding>('/api/admin/settings/landing', { method: 'PUT', body: { blocks: sent(draft), css: cssOut(CSS_PLACES, cssDraft) } });
       apply(view);
       setNote('Сохранено, на сайте уже новая версия');
     } catch (err) {

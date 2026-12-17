@@ -321,6 +321,15 @@ export function canonical(config: MiniConfig): MiniConfig {
   };
 }
 
+export function sent(config: MiniConfig): MiniConfig {
+  const { home, profile, ...rest } = canonical(config);
+  return {
+    ...rest,
+    home: home.map((block) => (block.kind === 'subscription' ? { ...block, autorenew: block.autorenew === true } : block)),
+    profile: profile.map((block) => (block.kind === 'friends' ? { ...block, qr: block.qr === true } : block)),
+  };
+}
+
 export function sameConfig(a: MiniConfig, b: MiniConfig): boolean {
   return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 }

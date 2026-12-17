@@ -1,4 +1,5 @@
 use crate::Actor;
+use crate::absent::keep_in_blocks;
 use crate::bot_layout::miniapp_off;
 use crate::error::{ServiceError, ServiceResult};
 use crate::landing::ImageRulesView;
@@ -23,6 +24,7 @@ use std::sync::Arc;
 pub const ASSET_PREFIX: &str = "miniapp.";
 pub const STALE_AFTER_SECONDS: i64 = 3600;
 pub const INVALID: &str = "miniapp.invalid";
+const KEPT_FIELDS: [(&str, &[&str]); 2] = [("subscription", &["autorenew"]), ("friends", &["qr"])];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SectionView {
@@ -277,9 +279,20 @@ impl<'a> MiniAppOps<'a> {
     }
 
     pub async fn update(&self, raw: &Value, admin: AdminId) -> ServiceResult<MiniAppView> {
-        let mut next = MiniAppConfig::parse(raw)
+        let mut raw = raw.clone();
+        let now = serde_json::to_value(self.config())
+            .map_err(|err| ServiceError::Internal(err.to_string()))?;
+        for screen in ["home", "profile"] {
+            if let (Some(blocks), Some(now)) = (
+                raw.get_mut(screen).and_then(Value::as_array_mut),
+                now.get(screen),
+            ) {
+                keep_in_blocks(blocks, now, &KEPT_FIELDS);
+            }
+        }
+        let mut next = MiniAppConfig::parse(&raw)
             .map_err(|err| ServiceError::rejected(INVALID, err.to_string()))?;
-        next.css = self.next_css(raw).await?;
+        next.css = self.next_css(&raw).await?;
         self.measure(&mut next).await?;
         let current = self.config();
         if next == current {

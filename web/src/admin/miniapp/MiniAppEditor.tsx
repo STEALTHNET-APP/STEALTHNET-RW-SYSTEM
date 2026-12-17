@@ -34,7 +34,7 @@ import { CSS_PATH, MINI_PLACES, placeHint, placeMax, placeName, placeSample, typ
 import { MINI_SNIPPETS } from './cssSnippets';
 import { Grip, MoveButtons, sendImage, useDragOrder } from './fields';
 import {
-  canonical,
+  sent,
   fromView,
   HOME_NAMES,
   headerSummary,
@@ -289,7 +289,7 @@ export function SettingsMiniApp() {
     setError(null);
     setNote('');
     try {
-      apply(await api<AdminView>(API, { method: 'PUT', body: { ...canonical(draft), css: cssOut(MINI_PLACES, cssDraft) } }));
+      apply(await api<AdminView>(API, { method: 'PUT', body: { ...sent(draft), css: cssOut(MINI_PLACES, cssDraft) } }));
       setNote('Сохранено, клиенты уже видят новый вид');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Не получилось сохранить');
