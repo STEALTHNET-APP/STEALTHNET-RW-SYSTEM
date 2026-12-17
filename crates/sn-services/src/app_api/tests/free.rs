@@ -1,6 +1,7 @@
 use super::*;
 use crate::app_api::{FREE_BATCH, FREE_BUDGET, FreeRun};
 use crate::fulfillment::name_base;
+use futures_util::future::join_all;
 use sn_domain::ClientId;
 use sn_domain::subscription::{
     Subscription, SubscriptionStatus, remna_free_description, remna_free_name,
@@ -65,7 +66,7 @@ async fn age(kit: &Kit, client: ClientId, by: Duration) {
          period_started_at = period_started_at - $2, refresh_at = refresh_at - $2 WHERE client_id = $1",
     )
     .bind(client.0)
-    .bind(by)
+    .bind(Duration::microseconds(by.num_microseconds().unwrap()))
     .execute(conn.conn())
     .await
     .unwrap();
@@ -552,15 +553,15 @@ async fn сбои_и_параллельные_запросы_дают_одног
         "ответ потерялся, пользователь создан"
     );
     assert_eq!(free_users(&kit).len(), 1);
-    let (a, b, c, d) = tokio::join!(
-        app.status(client, None),
-        app.status(client, None),
-        app.status(client, None),
-        app.status(client, None),
-    );
-    for state in [a, b, c, d] {
+    let before = kit.remna.calls_of("update_user").len();
+    for state in join_all((0..8).map(|_| app.status(client, None))).await {
         assert_eq!(state.unwrap().subscription.status, "free");
     }
+    assert_eq!(
+        kit.remna.calls_of("update_user").len() - before,
+        1,
+        "переключает только первый запрос"
+    );
     let user = free_user(&kit);
     assert_eq!(
         row(&kit, client).await.remna.unwrap().user_id,

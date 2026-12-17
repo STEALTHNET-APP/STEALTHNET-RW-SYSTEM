@@ -1,5 +1,6 @@
 use super::status::UserType;
 use super::status::email_of;
+use super::turns::Turns;
 use super::{AppApi, AppResult, AppStatus, DeviceId, Refusal, digest, lock_key};
 use crate::auth::{ClientLogin, RequestMeta};
 use crate::checkout::trial_snapshot;
@@ -22,8 +23,6 @@ use sn_modules::catalog::antibot::signups::Origin;
 use sn_store::{
     AppDevice, AppDeviceInfo, AppTrial, Db, LockSpace, NewAppDevice, NewClient, SessionChannel, Tx,
 };
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
 
 const FINGERPRINT: std::ops::RangeInclusive<usize> = 8..=256;
 const INLINE_HEAD_START: Duration = Duration::seconds(30);
@@ -49,18 +48,7 @@ pub struct Entered {
     pub created: bool,
 }
 
-#[derive(Debug, Default)]
-pub(crate) struct TrialGate {
-    running: Mutex<HashMap<OrderId, Arc<tokio::sync::Mutex<()>>>>,
-}
-
-impl TrialGate {
-    fn slot(&self, order_id: OrderId) -> Arc<tokio::sync::Mutex<()>> {
-        let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
-        running.retain(|_, slot| Arc::strong_count(slot) > 1);
-        Arc::clone(running.entry(order_id).or_default())
-    }
-}
+pub(crate) type TrialGate = Turns<OrderId>;
 
 struct Newcomer<'r> {
     hash: &'r [u8],

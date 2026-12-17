@@ -1,4 +1,5 @@
 use super::status::{limit_of, main_subscription};
+use super::turns::Turns;
 use super::{AppApi, AppError, AppResult, DeviceId, Refusal, stamp};
 use crate::clients::remna_down;
 use crate::error::{ServiceError, ServiceResult};
@@ -23,7 +24,7 @@ use sn_remnawave::{
 };
 use sn_store::{AppDeviceInfo, AppFree, AppFreeGrant, AppFreeStatus, Db, LockSpace, StoreError};
 use std::time::Instant;
-use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::sync::{OwnedMutexGuard, Semaphore, SemaphorePermit};
 
 const EXPIRY_MARGIN: Duration = Duration::days(3);
 const SEEN_EVERY: Duration = Duration::hours(1);
@@ -53,12 +54,28 @@ pub struct AppFreeTraffic {
     pub period_hours: i64,
 }
 
+type FreeTurn<'g> = (OwnedMutexGuard<()>, SemaphorePermit<'g>);
+
 #[derive(Debug)]
-pub(crate) struct FreeGate(Semaphore);
+pub(crate) struct FreeGate {
+    clients: Turns<ClientId>,
+    running: Semaphore,
+}
 
 impl Default for FreeGate {
     fn default() -> Self {
-        FreeGate(Semaphore::new(PARALLEL))
+        FreeGate {
+            clients: Turns::default(),
+            running: Semaphore::new(PARALLEL),
+        }
+    }
+}
+
+impl FreeGate {
+    async fn turn(&self, client_id: ClientId) -> Option<FreeTurn<'_>> {
+        let client = self.clients.slot(client_id).lock_owned().await;
+        let running = self.running.acquire().await.ok()?;
+        Some((client, running))
     }
 }
 
@@ -368,11 +385,11 @@ impl AppApi<'_> {
         Ok(())
     }
 
-    async fn free_turn(&self) -> AppResult<SemaphorePermit<'_>> {
-        match tokio::time::timeout(TURN, self.services.free_gate().0.acquire()).await {
-            Ok(Ok(turn)) => Ok(turn),
-            Ok(Err(_)) | Err(_) => {
-                tracing::warn!("бесплатный доступ приложения ждёт очереди дольше 10 секунд");
+    async fn free_turn(&self, client_id: ClientId) -> AppResult<FreeTurn<'_>> {
+        match tokio::time::timeout(TURN, self.services.free_gate().turn(client_id)).await {
+            Ok(Some(turn)) => Ok(turn),
+            Ok(None) | Err(_) => {
+                tracing::warn!(client = %client_id, "бесплатный доступ приложения ждёт очереди дольше 10 секунд");
                 Err(Refusal::vpn_unavailable().into())
             }
         }
@@ -383,7 +400,7 @@ impl AppApi<'_> {
         client_id: ClientId,
         terms: &FreeTerms,
     ) -> AppResult<Option<FreeView>> {
-        let _turn = self.free_turn().await?;
+        let _turn = self.free_turn(client_id).await?;
         let mut guard = self.services.store().begin().await?;
         guard.lock(LockSpace::AppFree, client_id.0).await?;
         let settled = self.settle_locked(client_id, terms).await;
@@ -399,6 +416,9 @@ impl AppApi<'_> {
         let Some(state) = self.free_state(client_id, terms, false).await? else {
             return Ok(None);
         };
+        if let Some(view) = self.free_ready(&state, terms).await? {
+            return Ok(Some(view));
+        }
         let remna = self.services.remna()?;
         let remna = remna.as_ref();
         let known = match &state.row.remna {
@@ -546,7 +566,7 @@ impl AppApi<'_> {
     }
 
     async fn stop_free(&self, client_id: ClientId, terms: Option<&FreeTerms>) -> AppResult<()> {
-        let _turn = self.free_turn().await?;
+        let _turn = self.free_turn(client_id).await?;
         let mut guard = self.services.store().begin().await?;
         guard.lock(LockSpace::AppFree, client_id.0).await?;
         let stopped = self.stop_locked(client_id, terms).await;
