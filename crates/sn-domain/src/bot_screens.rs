@@ -21,7 +21,17 @@ pub const HISTORY_MAX: usize = 5;
 pub const CALLBACK_MAX: usize = 64;
 pub const DRAFT_BYTES_MAX: usize = 256 * 1024;
 pub const SUPPORT_COMMAND: &str = "support";
-pub const TAKEN_COMMANDS: [&str; 5] = ["start", "language", "lang", "paysupport", "emoji"];
+pub const SUBSCRIPTIONS_COMMAND: &str = "subscriptions";
+pub const REFERRAL_COMMAND: &str = "referral";
+pub const TAKEN_COMMANDS: [&str; 7] = [
+    "start",
+    "language",
+    "lang",
+    "paysupport",
+    "emoji",
+    SUBSCRIPTIONS_COMMAND,
+    REFERRAL_COMMAND,
+];
 const ID_DIGITS_MAX: usize = 6;
 const FILL_SLACK: usize = 96;
 

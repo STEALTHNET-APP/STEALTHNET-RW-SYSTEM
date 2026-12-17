@@ -47,6 +47,7 @@ pub mod settings;
 pub mod subscription;
 pub mod support;
 pub mod tariff;
+pub mod tariff_texts;
 pub mod traffic;
 pub mod username_template;
 pub mod video;

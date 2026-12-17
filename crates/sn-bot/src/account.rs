@@ -366,6 +366,7 @@ pub async fn subscription(
     let facts = SubscriptionFacts {
         link: connect.is_some(),
         remna: sub.remna.is_some(),
+        locations: crate::locations::text_of(&services, sub).await?.is_some(),
         reissue: settings.client_access.self_reissue,
         renewal: renewal.is_some_and(|r| r.status == LinkStatus::Active),
         many,
@@ -380,6 +381,9 @@ pub async fn subscription(
                     .and_then(|url| crate::connect::entry(&services, c, id, url)),
                 "sub.btn.copy_link" => connect.as_ref().and_then(|url| ui::copy(c, key, url)),
                 "sub.btn.devices" => ui::button(c, key, &[], format!("dev:{id}")),
+                "sub.btn.locations" => {
+                    ui::button(c, key, &[], format!("{}:{id}", crate::locations::OPEN))
+                }
                 "sub.btn.reissue" => ui::button(c, key, &[], format!("rei:{id}")),
                 "sub.btn.renewal_off" => ui::button(c, key, &[], format!("rno:{id}")),
                 "sub.btn.extend" => ui::button(c, key, &[], format!("buy:{id}")),

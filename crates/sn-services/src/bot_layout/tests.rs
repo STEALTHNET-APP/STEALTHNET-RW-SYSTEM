@@ -45,6 +45,7 @@ fn update(screen: &str, layout: Option<Rows>) -> LayoutUpdate {
         show: BTreeMap::new(),
         connect: None,
         buy_ask: None,
+        commands: None,
         withdraw_always: None,
     }
 }
@@ -270,6 +271,7 @@ async fn кнопку_можно_скрыть_и_вернуть_из_раскл�
         show: BTreeMap::new(),
         connect: None,
         buy_ask: None,
+        commands: None,
         withdraw_always: None,
     };
     let view = ops.update(&hide, admin).await.unwrap();
@@ -295,6 +297,7 @@ async fn кнопку_можно_скрыть_и_вернуть_из_раскл�
         show: BTreeMap::new(),
         connect: None,
         buy_ask: None,
+        commands: None,
         withdraw_always: None,
     };
     ops.update(&show, admin).await.unwrap();
@@ -314,6 +317,7 @@ async fn кнопку_можно_скрыть_и_вернуть_из_раскл�
         show: BTreeMap::new(),
         connect: None,
         buy_ask: None,
+        commands: None,
         withdraw_always: None,
     };
     assert_eq!(
@@ -1206,6 +1210,45 @@ async fn все_подписки_видны_при_двух_подписках_�
     );
     let (_, details) = last_audit(&services).await;
     assert_eq!(details["hidden"], json!(["sub.btn.all"]));
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn команды_включаются_отдельно_и_не_стираются() {
+    let Some((db, services, admin)) = setup().await else {
+        return;
+    };
+    let ops = services.bot_layout();
+    let before = serde_json::to_value(services.bot_content().content.config()).unwrap();
+    assert!(before.get("commands").is_none());
+    let view = ops.view().await.unwrap();
+    assert!(!view.commands.on);
+    assert_eq!(view.commands.off, None);
+    services
+        .settings_ops()
+        .toggle_module(ModuleId::Referral, false, admin)
+        .await
+        .unwrap();
+    let view = ops.view().await.unwrap();
+    assert!(view.commands.off.unwrap().contains("«Рефералы» выключен"));
+    let set = |on: bool| LayoutUpdate {
+        commands: Some(on),
+        ..LayoutUpdate::default()
+    };
+
+    let view = ops.update(&set(true), admin).await.unwrap();
+    assert!(view.commands.on);
+    assert!(services.bot_content().content.commands());
+    let (action, details) = last_audit(&services).await;
+    assert_eq!(action, "settings.bot_layout");
+    assert_eq!(details["bot_commands"], json!(true));
+    ops.update(&mode(MenuMode::Classic), admin).await.unwrap();
+    assert!(services.bot_content().content.commands());
+
+    let view = ops.update(&set(false), admin).await.unwrap();
+    assert!(!view.commands.on);
+    let after = serde_json::to_value(services.bot_content().content.config()).unwrap();
+    assert!(after.get("commands").is_none());
     db.cleanup().await;
 }
 

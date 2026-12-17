@@ -29,6 +29,10 @@ export type Tariff = {
   device_discounts?: Discount[];
   renewal?: Renewal;
 };
+export type TextKey = 'bot' | 'site' | 'locations';
+export type OwnText = { ru: string; en: string };
+export type Texts = Record<TextKey, OwnText>;
+export type SavedTexts = Partial<Record<TextKey, Partial<OwnText>>>;
 export type MenuText = { text: string; text_en: string };
 export type OptionNote = MenuText & { label?: string; label_en?: string };
 export type CategoryMenu = MenuText & {
@@ -41,12 +45,30 @@ export type Category = { id: number; name: string; sort: number; visible: boolea
 export type Channels = { bot: boolean; cabinet: boolean; miniapp: boolean };
 export type Stats = { tariff_id: number; sales_30d: number; channels: Channels };
 export type BoundTerm = { provider: string; title: string; tariff_id: number; period_id: number; amount: { minor: number; currency: Currency }; every: string };
-export type View = { currency: Currency; categories: Category[]; bot_menus?: Record<number, CategoryMenu>; tariffs: Tariff[]; stats: Stats[]; renewals?: BoundTerm[] };
+export type View = { currency: Currency; categories: Category[]; bot_menus?: Record<number, CategoryMenu>; tariffs: Tariff[]; texts?: Record<number, SavedTexts>; english?: boolean; stats: Stats[]; renewals?: BoundTerm[] };
 export type Squad = { uuid: string; name: string; nodes: number | null };
 export type Applied = { users: number; failed: number; squads: boolean; traffic: boolean; devices: boolean; external?: boolean } | null;
 export type ExternalSquads = { squads: Array<{ uuid: string; name: string; members: number }>; panel: string | null };
 
 export const GIB = 1024 ** 3;
+
+export const TEXT_KEYS: readonly TextKey[] = ['bot', 'site', 'locations'];
+export const LOCATIONS_MAX = 3500;
+export const LOCATIONS_RAW_MAX = 14000;
+
+export function textsOf(saved: SavedTexts | undefined): Texts {
+  const part = (key: TextKey): OwnText => ({ ru: saved?.[key]?.ru ?? '', en: saved?.[key]?.en ?? '' });
+  return { bot: part('bot'), site: part('site'), locations: part('locations') };
+}
+
+export function hasText(text: OwnText, english: boolean): boolean {
+  return Boolean(text.ru.trim() || (english && text.en.trim()));
+}
+
+export function botDescription(tariff: Pick<Tariff, 'description'>, saved: SavedTexts | undefined, lang: 'ru' | 'en'): string {
+  const own = textsOf(saved).bot;
+  return (lang === 'en' && own.en.trim()) || own.ru.trim() || tariff.description?.trim() || '';
+}
 
 export function hasBotTexts(menu: CategoryMenu | undefined): boolean {
   return menu ? [menu, ...Object.values(menu.notes ?? {})].some((t: OptionNote) => [t.text, t.text_en, t.label, t.label_en].some((part) => part?.trim())) : false;
@@ -190,6 +212,7 @@ export type Draft = {
   category_id: number;
   name: string;
   description: string;
+  texts: Texts;
   on_sale: boolean;
   sort: number;
   periods: DraftPeriod[];
@@ -220,13 +243,14 @@ export function nextKey(): string {
   return `p${seq}`;
 }
 
-export function draftOf(tariff: Tariff, channels: Channels, currency: Currency): Draft {
+export function draftOf(tariff: Tariff, channels: Channels, currency: Currency, texts?: SavedTexts): Draft {
   const other = (prices: Prices) => (currency === 'RUB' ? prices.usd : prices.rub);
   return {
     id: tariff.id,
     category_id: tariff.category_id,
     name: tariff.name,
     description: tariff.description ?? '',
+    texts: textsOf(texts),
     on_sale: tariff.on_sale,
     sort: tariff.sort,
     periods: tariff.periods.map((p) => ({
@@ -315,6 +339,7 @@ export function blankDraft(categoryId: number, squads: Squad[], currency: Curren
     category_id: categoryId,
     name: '',
     description: '',
+    texts: textsOf(undefined),
     on_sale: true,
     sort,
     periods: [{ key: nextKey(), id: null, days: '30', price: '', stars: '', other: null, sort: 0, active: true }],
@@ -443,6 +468,7 @@ export function inputOf(draft: Draft, currency: Currency): { body: unknown; erro
       category_id: draft.category_id,
       name: draft.name,
       description: draft.description.trim() ? draft.description.trim() : null,
+      texts: draft.texts,
       on_sale: draft.on_sale,
       sort: draft.sort,
       devices: { included, extra },

@@ -102,6 +102,8 @@ pub fn default(key: &str) -> Option<&'static str> {
         "connect.btn.device" => "Download for {platform} ({app})",
         "connect.btn.page" => "Connection page",
         "sub.btn.devices" => "Devices",
+        "sub.btn.locations" => "Locations",
+        "sub.locations" => "<b>Locations</b>\n\n{locations}",
         "sub.btn.reissue" => "Get a new link",
         "sub.btn.extend" => "Renew",
         "sub.btn.all" => "All subscriptions",

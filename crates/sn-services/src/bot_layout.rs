@@ -49,6 +49,7 @@ pub struct Install {
     pub module_buttons: Vec<crate::ext_modules::bot::ModuleButton>,
     pub connect: bool,
     pub connect_menu: bool,
+    pub locations: bool,
     pub payouts: bool,
     pub payout_min: Option<Money>,
 }
@@ -215,6 +216,7 @@ impl Install {
         SubscriptionFacts {
             link,
             remna,
+            locations: self.locations,
             reissue: self.reissue,
             renewal: false,
             many: self.multi,
@@ -268,6 +270,9 @@ impl Install {
             "menu.btn.language" => (!self.english).then(|| "Английский выключен в «Языки»".to_string()),
             "sub.btn.reissue" => (!self.reissue).then(|| {
                 "Выключено «Выпускать новую ссылку подписки» в «Кабинет и мини-приложение»".to_string()
+            }),
+            "sub.btn.locations" => (!self.locations).then(|| {
+                "Ни у одного тарифа не заполнен текст «Локации» в «Тарифы»".to_string()
             }),
             "sub.btn.renewal_off" => Some(
                 "Видна, только когда подписку продлевает платёжная система, например Lava.top"
@@ -377,12 +382,19 @@ pub struct LayoutView {
     pub texts_en: BTreeMap<&'static str, String>,
     pub connect: ConnectView,
     pub buy: BuyView,
+    pub commands: CommandsView,
     pub referral: ReferralView,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BuyView {
     pub ask: bool,
+    pub off: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct CommandsView {
+    pub on: bool,
     pub off: Option<&'static str>,
 }
 
@@ -414,6 +426,8 @@ pub struct LayoutUpdate {
     pub connect: Option<BotConnect>,
     #[serde(default)]
     pub buy_ask: Option<bool>,
+    #[serde(default)]
+    pub commands: Option<bool>,
     #[serde(default)]
     pub withdraw_always: Option<bool>,
 }
@@ -586,7 +600,16 @@ impl<'a> BotLayoutOps<'a> {
 
     pub async fn view(&self) -> ServiceResult<LayoutView> {
         let terms = referral::conditions(&self.services.module_context()).await?;
+        let locations = {
+            let mut conn = self.services.store().conn().await?;
+            conn.settings()
+                .tariff_texts()
+                .await?
+                .values()
+                .any(|texts| !texts.locations.is_empty())
+        };
         let install = Install {
+            locations,
             payouts: terms.withdrawals,
             payout_min: Some(terms.minimum.unwrap_or(Money::new(0, terms.currency))),
             ..Install::load(self.services).await
@@ -623,6 +646,12 @@ impl<'a> BotLayoutOps<'a> {
                 ask: content.buy_ask(),
                 off: (!install.multi).then_some(
                     "Сейчас у клиента может быть только одна подписка, поэтому бот не спрашивает",
+                ),
+            },
+            commands: CommandsView {
+                on: content.commands(),
+                off: (!install.referral).then_some(
+                    "Модуль «Рефералы» выключен: /referral в меню Telegram не появится и откроет главное меню",
                 ),
             },
             referral: ReferralView {
@@ -775,6 +804,9 @@ impl<'a> BotLayoutOps<'a> {
         if let Some(ask) = update.buy_ask {
             next.buy_ask = ask;
         }
+        if let Some(on) = update.commands {
+            next.commands = on;
+        }
         if let Some(always) = update.withdraw_always {
             next.withdraw_always = always;
         }
@@ -801,6 +833,9 @@ impl<'a> BotLayoutOps<'a> {
         }
         if next.buy_ask != current.buy_ask {
             details["bot_buy_ask"] = json!(next.buy_ask);
+        }
+        if next.commands != current.commands {
+            details["bot_commands"] = json!(next.commands);
         }
         if next.withdraw_always != current.withdraw_always {
             details["bot_withdraw_always"] = json!(next.withdraw_always);

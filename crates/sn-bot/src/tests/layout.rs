@@ -17,7 +17,7 @@ fn rows(raw: &[&[&str]]) -> Rows {
         .collect()
 }
 
-async fn owner(services: &Services) -> AdminId {
+pub(super) async fn owner(services: &Services) -> AdminId {
     services
         .auth()
         .upsert_owner("owner@example.com", "пароль-владельца-раскладки")
@@ -38,6 +38,7 @@ async fn save(services: &Services, admin: AdminId, screen: &str, layout: Option<
                 show: BTreeMap::new(),
                 connect: None,
                 buy_ask: None,
+                commands: None,
                 withdraw_always: None,
             },
             admin,
@@ -56,7 +57,7 @@ async fn put_content(services: &Services, value: serde_json::Value) {
     services.reload().await.unwrap();
 }
 
-async fn keyboard(server: &MockServer) -> Vec<Vec<String>> {
+pub(super) async fn keyboard(server: &MockServer) -> Vec<Vec<String>> {
     sent(server)
         .await
         .last()
@@ -91,7 +92,7 @@ async fn enable(services: &Services, modules: &[ModuleId]) {
     services.reload().await.unwrap();
 }
 
-async fn subscribe(db: &TestDb, client_id: ClientId) -> sn_domain::ids::SubscriptionId {
+pub(super) async fn subscribe(db: &TestDb, client_id: ClientId) -> sn_domain::ids::SubscriptionId {
     subscribe_as(db, client_id, 91).await
 }
 
@@ -297,6 +298,7 @@ async fn в_ряду_бота_не_больше_трёх_кнопок() {
                 show: BTreeMap::new(),
                 connect: None,
                 buy_ask: None,
+                commands: None,
                 withdraw_always: None,
             },
             admin,

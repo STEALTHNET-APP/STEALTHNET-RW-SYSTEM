@@ -50,6 +50,7 @@ export function useLayoutEditor() {
   const [links, setLinks] = useState<LinkButton[]>([]);
   const [wanted, setWanted] = useState<ConnectState | null>(null);
   const [ask, setAsk] = useState<boolean | null>(null);
+  const [commandsOn, setCommandsOn] = useState<boolean | null>(null);
   const [always, setAlways] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -65,6 +66,7 @@ export function useLayoutEditor() {
     setLinks(linksOf(data));
     setWanted(null);
     setAsk(null);
+    setCommandsOn(null);
     setAlways(null);
   }, []);
 
@@ -136,6 +138,9 @@ export function useLayoutEditor() {
   const buyAsk = ask ?? view?.buy.ask ?? false;
   const askChanged = view !== null && buyAsk !== view.buy.ask;
 
+  const commands = commandsOn ?? view?.commands.on ?? false;
+  const commandsChanged = view !== null && commands !== view.commands.on;
+
   const withdrawAlways = always ?? view?.referral.withdraw_always ?? false;
   const alwaysChanged = view !== null && withdrawAlways !== view.referral.withdraw_always;
 
@@ -145,6 +150,7 @@ export function useLayoutEditor() {
     (modeChanged ? 1 : 0) +
     (connectChanged ? 1 : 0) +
     (askChanged ? 1 : 0) +
+    (commandsChanged ? 1 : 0) +
     (alwaysChanged ? 1 : 0) +
     linkChanges(savedLinks, links);
 
@@ -192,6 +198,11 @@ export function useLayoutEditor() {
 
   const setBuyAsk = useCallback((next: boolean) => {
     setAsk(next);
+    setStatus(null);
+  }, []);
+
+  const setCommands = useCallback((next: boolean) => {
+    setCommandsOn(next);
     setStatus(null);
   }, []);
 
@@ -276,6 +287,7 @@ export function useLayoutEditor() {
         ...(linksChanged ? { links } : {}),
         ...(connectChanged ? { connect: { on: connect.on, menu: connect.menu, apps: connect.picks } } : {}),
         ...(askChanged ? { buy_ask: buyAsk } : {}),
+        ...(commandsChanged ? { commands } : {}),
         ...(alwaysChanged ? { withdraw_always: withdrawAlways } : {}),
       };
       const saved = await api<LayoutView>('/api/admin/bot/layout', { method: 'PUT', body });
@@ -286,7 +298,7 @@ export function useLayoutEditor() {
     } finally {
       setBusy(false);
     }
-  }, [view, drafts, unsaved, busy, changedScreens, hiddenChanges, showChanges, modeChanged, menuMode, links, linksChanged, connect.on, connect.menu, connect.picks, connectChanged, buyAsk, askChanged, withdrawAlways, alwaysChanged, apply]);
+  }, [view, drafts, unsaved, busy, changedScreens, hiddenChanges, showChanges, modeChanged, menuMode, links, linksChanged, connect.on, connect.menu, connect.picks, connectChanged, buyAsk, askChanged, commands, commandsChanged, withdrawAlways, alwaysChanged, apply]);
 
   return {
     view,
@@ -304,6 +316,8 @@ export function useLayoutEditor() {
     setConnect,
     buyAsk,
     setBuyAsk,
+    commands,
+    setCommands,
     withdrawAlways,
     alwaysChanged,
     setWithdrawAlways,

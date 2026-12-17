@@ -11,7 +11,7 @@ registerHooks({
   },
 });
 
-const { blankDraft, categoryTitle, dropPlace, hasBotTexts, draftOf, inputOf, moveItem, nextSort, notesOf, renewalExample, removalPath, sortPeriodsByDays } = await import('./model.ts');
+const { blankDraft, botDescription, categoryTitle, draftOf, dropPlace, hasBotTexts, hasText, inputOf, moveItem, nextSort, notesOf, removalPath, renewalExample, sortPeriodsByDays, textsOf } = await import('./model.ts');
 
 test('moveItem переставляет элементы и не меняет исходный список', () => {
   const source = ['a', 'b', 'c', 'd'];
@@ -137,4 +137,27 @@ test('подписи кнопок уходят для всех тарифов, �
     4: { text: 'Надолго', text_en: '', label: '100 ГБ', label_en: '' },
     5: { text: '', text_en: '', label: '', label_en: '' },
   });
+});
+
+test('textsOf дополняет сохранённые тексты пустыми полями', () => {
+  const empty = { ru: '', en: '' };
+  assert.deepEqual(textsOf(undefined), { bot: empty, site: empty, locations: empty });
+  assert.deepEqual(textsOf({ site: { en: 'For the site' } }), { bot: empty, site: { ru: '', en: 'For the site' }, locations: empty });
+});
+
+test('hasText учитывает перевод, только когда включён второй язык', () => {
+  assert.equal(hasText({ ru: ' ', en: '' }, true), false);
+  assert.equal(hasText({ ru: 'Хельсинки', en: '' }, false), true);
+  assert.equal(hasText({ ru: '', en: 'Helsinki' }, false), false);
+  assert.equal(hasText({ ru: '', en: 'Helsinki' }, true), true);
+});
+
+test('botDescription берёт текст бота, а без него общее описание', () => {
+  const tariff = { description: 'Общее' };
+  assert.equal(botDescription(tariff, undefined, 'ru'), 'Общее');
+  assert.equal(botDescription(tariff, { site: { ru: 'Сайт' } }, 'ru'), 'Общее');
+  assert.equal(botDescription(tariff, { bot: { ru: 'Бот', en: 'Bot' } }, 'ru'), 'Бот');
+  assert.equal(botDescription(tariff, { bot: { ru: 'Бот', en: 'Bot' } }, 'en'), 'Bot');
+  assert.equal(botDescription(tariff, { bot: { ru: 'Бот' } }, 'en'), 'Бот');
+  assert.equal(botDescription({ description: null }, { bot: { en: 'Bot' } }, 'ru'), '');
 });

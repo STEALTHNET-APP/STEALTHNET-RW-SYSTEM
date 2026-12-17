@@ -11,6 +11,7 @@ use sn_domain::tariff::{
     Category, CurrencyPrices, DeviceDiscount, DevicePolicy, Tariff, TariffChannels, TariffPeriod,
     TrafficAddon, check_device_discounts, check_subscription_limit, clean_description,
 };
+use sn_domain::tariff_texts::TariffTexts;
 use sn_domain::traffic::TrafficPolicy;
 use sn_remnawave::{BulkSquadsRequest, BulkUpdateRequest, BulkUserFields};
 use sn_store::{Db, NewCategory, NewPeriod, NewTariff, StoreError, TariffUsage};
@@ -124,6 +125,24 @@ async fn read_menus(db: &mut impl Db) -> ServiceResult<BTreeMap<CategoryId, Cate
     Ok(menus)
 }
 
+async fn save_texts(
+    db: &mut impl Db,
+    id: TariffId,
+    texts: Option<&TariffTexts>,
+    admin: AdminId,
+) -> ServiceResult<Vec<&'static str>> {
+    let Some(texts) = texts else {
+        return Ok(Vec::new());
+    };
+    let changed = texts.changed(&db.settings().tariff_texts_of(id).await?);
+    if !changed.is_empty() {
+        db.settings()
+            .set_tariff_texts(id, texts, Some(admin))
+            .await?;
+    }
+    Ok(changed)
+}
+
 async fn save_menu(
     db: &mut impl Db,
     id: CategoryId,
@@ -213,6 +232,8 @@ pub struct TariffInput {
     pub device_discounts: Vec<DeviceDiscount>,
     #[serde(default)]
     pub renewal: Option<RenewalRules>,
+    #[serde(default)]
+    pub texts: Option<TariffTexts>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -337,6 +358,9 @@ pub struct TariffsView {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub bot_menus: BTreeMap<CategoryId, CategoryMenu>,
     pub tariffs: Vec<Tariff>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub texts: BTreeMap<TariffId, TariffTexts>,
+    pub english: bool,
     pub stats: Vec<TariffStats>,
     pub renewals: Vec<crate::renewals::BoundTerm>,
 }
@@ -406,6 +430,7 @@ impl TariffInput {
         if let Some(description) = self.description.as_deref() {
             clean_description(description).map_err(|err| invalid_from("Описание", err))?;
         }
+        self.clean_texts()?;
         if self.periods.is_empty() {
             return Err(invalid("Сроки", "нужен хотя бы один срок"));
         }
@@ -513,6 +538,14 @@ impl TariffInput {
         }
     }
 
+    fn clean_texts(&self) -> ServiceResult<Option<TariffTexts>> {
+        self.texts
+            .as_ref()
+            .map(TariffTexts::clean)
+            .transpose()
+            .map_err(|(field, err)| invalid_from(field, err))
+    }
+
     fn addon(&self) -> Option<TrafficAddon> {
         self.traffic_addon
             .clone()
@@ -607,6 +640,8 @@ impl<'a> TariffAdmin<'a> {
             categories: conn.tariffs().categories(true).await?,
             bot_menus: read_menus(&mut conn).await?,
             tariffs,
+            texts: conn.settings().tariff_texts().await?,
+            english: self.services.settings().languages.several(),
             stats,
             renewals: crate::renewals::bound_terms(self.services),
         })
@@ -660,6 +695,9 @@ impl<'a> TariffAdmin<'a> {
             ));
         }
         tx.tariffs().soft_delete(id).await?;
+        tx.settings()
+            .set_tariff_texts(id, &TariffTexts::default(), Some(admin))
+            .await?;
         tx.audit()
             .record(&Actor::Admin(admin).audit(
                 "tariff.delete",
@@ -945,6 +983,7 @@ impl<'a> TariffAdmin<'a> {
         tx.tariffs()
             .set_renewal(created.id, &input.renewal_over(RenewalRules::default())?)
             .await?;
+        save_texts(&mut tx, created.id, input.clean_texts()?.as_ref(), admin).await?;
         let tariff = tx.tariffs().get(created.id).await?;
         tx.audit()
             .record(&Actor::Admin(admin).audit(
@@ -984,20 +1023,20 @@ impl<'a> TariffAdmin<'a> {
             .set_device_discounts(id, &input.discounts())
             .await?;
         tx.tariffs().set_renewal(id, &renewal).await?;
+        let texts = save_texts(&mut tx, id, input.clean_texts()?.as_ref(), admin).await?;
         let tariff = tx.tariffs().get(id).await?;
+        let mut details = update_details(
+            &tariff.name,
+            &current.periods,
+            &tariff.periods,
+            self.services.settings().currency,
+            moved.as_ref().map(|m| (m.from.as_str(), m.to.as_str())),
+        );
+        if !texts.is_empty() {
+            details["texts"] = serde_json::json!(texts);
+        }
         tx.audit()
-            .record(&Actor::Admin(admin).audit(
-                "tariff.update",
-                "tariff",
-                Some(id.0),
-                update_details(
-                    &tariff.name,
-                    &current.periods,
-                    &tariff.periods,
-                    self.services.settings().currency,
-                    moved.as_ref().map(|m| (m.from.as_str(), m.to.as_str())),
-                ),
-            ))
+            .record(&Actor::Admin(admin).audit("tariff.update", "tariff", Some(id.0), details))
             .await?;
         tx.commit().await?;
         Ok(tariff)
@@ -1229,6 +1268,7 @@ mod tests {
             external_squad: None,
             device_discounts: Vec::new(),
             renewal: None,
+            texts: None,
             periods: vec![PeriodInput {
                 days: 30,
                 prices: CurrencyPrices {

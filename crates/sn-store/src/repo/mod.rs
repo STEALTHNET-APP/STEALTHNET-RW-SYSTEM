@@ -37,6 +37,7 @@ mod sessions;
 mod settings;
 mod site_assets;
 mod subscriptions;
+mod tariff_texts;
 mod tariffs;
 mod ticket_files;
 mod tickets;

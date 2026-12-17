@@ -5,6 +5,7 @@ pub mod broadcast;
 mod broadcast_video;
 mod buy;
 pub mod channel;
+mod commands;
 mod connect;
 pub mod consent;
 pub mod contests;
@@ -16,6 +17,7 @@ pub mod handler;
 pub mod lanes;
 mod leaving;
 pub mod link;
+mod locations;
 pub mod login;
 pub mod maintenance;
 pub mod media;
@@ -37,6 +39,7 @@ mod tests;
 
 use handler::BotCtx;
 use lanes::Lanes;
+use sn_domain::client::Locale;
 use sn_domain::recipient;
 use sn_domain::settings::keys;
 use sn_modules::ModuleError;
@@ -275,21 +278,16 @@ impl<T: PartialEq> Refused<T> {
 struct CommandSet {
     languages: sn_domain::client::Languages,
     support: bool,
+    sections: commands::Sections,
 }
 
-fn with_support<'a>(
+fn with_extra<'a>(
     list: &[(&'a str, &'a str)],
     support: Option<(&'a str, &'a str)>,
+    sections: Vec<(&'a str, &'a str)>,
 ) -> Vec<(&'a str, &'a str)> {
-    let mut out = Vec::with_capacity(list.len() + 1);
-    for (index, command) in list.iter().enumerate() {
-        out.push(*command);
-        if index == 0
-            && let Some(extra) = support
-        {
-            out.push(extra);
-        }
-    }
+    let mut out = list.to_vec();
+    out.splice(1..1, sections.into_iter().chain(support));
     out
 }
 
@@ -302,6 +300,7 @@ async fn sync_commands(
     let wanted = CommandSet {
         languages: services.settings().languages,
         support: screens::support_bound(services),
+        sections: commands::Sections::of(services),
     };
     if *applied == Some(wanted) || Refused::holds(refused, &wanted) {
         return;
@@ -313,21 +312,23 @@ async fn sync_commands(
     let support_en = wanted
         .support
         .then_some((sn_domain::bot_screens::SUPPORT_COMMAND, "Support"));
-    let russian = with_support(
+    let russian = with_extra(
         &[
             ("start", "Главное меню"),
             ("language", "Язык"),
             ("paysupport", "Вопросы по оплате звёздами"),
         ],
         support_ru,
+        wanted.sections.list(Locale::Ru),
     );
-    let english = with_support(
+    let english = with_extra(
         &[
             ("start", "Main menu"),
             ("language", "Language"),
             ("paysupport", "Questions about paying with Stars"),
         ],
         support_en,
+        wanted.sections.list(Locale::En),
     );
     let mut failed = None;
     if languages.several() {

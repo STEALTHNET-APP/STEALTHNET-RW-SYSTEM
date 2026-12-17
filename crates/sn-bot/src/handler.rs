@@ -8,7 +8,7 @@ use crate::text::{self, escape};
 use crate::ui::{self, Html, Lines, Text, Value};
 use crate::{
     BotError, account, buy, connect, consent, contests, email, extras, gifts, gram_wallet, leaving,
-    link, login, media,
+    link, locations, login, media,
 };
 use sn_domain::bot_content::{ImageSlot, Section};
 use sn_domain::bot_layout::{Screen as LayoutScreen, arrange, pack};
@@ -286,7 +286,10 @@ async fn dispatch(ctx: &BotCtx, update: Update) -> Result<(), BotError> {
             {
                 Action::Support
             }
-            _ => Action::Menu,
+            other => match crate::commands::opens(&ctx.services, other) {
+                Some(data) => Action::Callback(data),
+                None => Action::Menu,
+            },
         },
         None => match session.awaiting {
             Some(awaiting) if awaiting.secret() => Action::Input(awaiting, text.to_string()),
@@ -836,6 +839,10 @@ pub(crate) async fn callback(
         },
         connect::OTHERS => match id_arg(rest) {
             Some(id) => connect::others(turn, client, id).await?,
+            None => main_menu(turn.ctx, client).await?,
+        },
+        locations::OPEN => match id_arg(rest) {
+            Some(id) => locations::screen(turn, client, id).await?,
             None => main_menu(turn.ctx, client).await?,
         },
         "dev" => match id_arg(rest) {

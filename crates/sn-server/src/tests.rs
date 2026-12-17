@@ -2200,6 +2200,66 @@ async fn открытый_каталог_без_входа_и_без_сквад�
     h.db.cleanup().await;
 }
 
+#[tokio::test]
+async fn открытый_каталог_отдаёт_текст_сайта_на_языке_посетителя() {
+    let Some(h) = http().await else { return };
+    let tariff = h.tariff().await;
+    let (_, _, before) = h.send(Method::GET, "/api/public/catalog", None, None).await;
+    let text = |ru: &str, en: &str| sn_domain::tariff_texts::TariffText {
+        ru: ru.into(),
+        en: en.into(),
+    };
+    {
+        let mut conn = h.state.services.store().conn().await.unwrap();
+        conn.settings()
+            .set_tariff_texts(
+                tariff.id,
+                &sn_domain::tariff_texts::TariffTexts {
+                    bot: text("Текст бота", "Bot text"),
+                    ..Default::default()
+                },
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    let (_, _, same) = h.send(Method::GET, "/api/public/catalog", None, None).await;
+    assert_eq!(same, before, "текст бота на сайт не попадает");
+    {
+        let mut conn = h.state.services.store().conn().await.unwrap();
+        conn.settings()
+            .set_tariff_texts(
+                tariff.id,
+                &sn_domain::tariff_texts::TariffTexts {
+                    bot: text("Текст бота", "Bot text"),
+                    site: text("Текст сайта", "Site text"),
+                    locations: text("Хельсинки", "Helsinki"),
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        conn.settings()
+            .set(
+                sn_domain::settings::keys::LANGUAGES,
+                &json!({ "english": true, "default": "ru" }),
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    h.state.services.reload().await.unwrap();
+    for (lang, text) in [("ru", "Текст сайта"), ("en", "Site text")] {
+        let (status, _, body) =
+            documents::page_with(&h, "/api/public/catalog", &[("x-sn-lang", lang)]).await;
+        assert_eq!(status, StatusCode::OK);
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body["tariffs"][0]["tariff"]["description"], text);
+        assert!(body["tariffs"][0].get("texts").is_none());
+    }
+    h.db.cleanup().await;
+}
+
 async fn public_get(h: &Http, path: &str, etag: Option<&str>) -> (StatusCode, HeaderMap, usize) {
     let mut builder = Request::builder().method(Method::GET).uri(path);
     if let Some(etag) = etag {

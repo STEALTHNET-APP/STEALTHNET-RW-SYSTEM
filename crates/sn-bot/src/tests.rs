@@ -73,6 +73,7 @@ mod support_files;
 mod support_followup;
 mod support_mode;
 mod tariff_description;
+mod tariff_texts;
 mod telegram_link;
 mod topup_amounts;
 mod trial_variants;

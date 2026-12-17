@@ -620,6 +620,15 @@ pub const DESCRIPTION_MAX: usize = 2_000;
 pub const DESCRIPTION_MARKUP_MAX: usize = 8_000;
 
 pub fn clean_description(raw: &str) -> Result<Option<String>, DomainError> {
+    clean_rich("описание", raw, DESCRIPTION_MAX, DESCRIPTION_MARKUP_MAX)
+}
+
+pub fn clean_rich(
+    what: &str,
+    raw: &str,
+    max: usize,
+    markup_max: usize,
+) -> Result<Option<String>, DomainError> {
     let text = raw.replace("\r\n", "\n").replace('\r', "\n");
     let text = text.trim();
     if text.is_empty() {
@@ -628,17 +637,17 @@ pub fn clean_description(raw: &str) -> Result<Option<String>, DomainError> {
     let html = normalize_static_markup(text)
         .map_err(|problem| DomainError::invalid("description", problem.message()))?;
     let length = visible_len(&html);
-    if length > DESCRIPTION_MAX {
+    if length > max {
         return Err(DomainError::invalid(
             "description",
-            format!("описание длиннее {DESCRIPTION_MAX} знаков, сейчас {length}"),
+            format!("{what} длиннее {max} знаков, сейчас {length}"),
         ));
     }
-    if html.chars().count() > DESCRIPTION_MARKUP_MAX {
+    if html.chars().count() > markup_max {
         return Err(DomainError::invalid(
             "description",
             format!(
-                "слишком много оформления: вместе с разметкой описание длиннее {DESCRIPTION_MARKUP_MAX} знаков"
+                "слишком много оформления: вместе с разметкой {what} длиннее {markup_max} знаков"
             ),
         ));
     }

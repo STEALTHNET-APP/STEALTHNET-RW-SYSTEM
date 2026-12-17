@@ -402,6 +402,10 @@ const TARIFF: Var = Var {
     name: "tariff",
     hint: "название тарифа",
 };
+const LOCATIONS: Var = Var {
+    name: "locations",
+    hint: "текст «Локации» из тарифа подписки",
+};
 const STATUS: Var = Var {
     name: "status",
     hint: "состояние подписки словом",
@@ -1310,6 +1314,19 @@ pub static CATALOG: &[Entry] = &[
         Subscription,
         "Кнопка «Устройства»",
         "Устройства",
+    ),
+    hideable(
+        "sub.btn.locations",
+        Subscription,
+        "Кнопка «Локации»",
+        "Локации",
+    ),
+    text(
+        "sub.locations",
+        Subscription,
+        "Экран «Локации»",
+        "<b>Локации</b>\n\n{locations}",
+        &[LOCATIONS, TARIFF],
     ),
     hideable(
         "sub.btn.reissue",
@@ -4913,6 +4930,8 @@ pub struct ContentConfig {
     pub connect: crate::bot_connect::BotConnect,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub buy_ask: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub commands: bool,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub added: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -5259,6 +5278,10 @@ impl Content {
 
     pub fn buy_ask(&self) -> bool {
         self.config.buy_ask
+    }
+
+    pub fn commands(&self) -> bool {
+        self.config.commands
     }
 
     pub fn withdraw_always(&self) -> bool {

@@ -13,6 +13,7 @@ use sn_domain::ids::{
     CategoryId, ClientId, OrderId, PaymentId, PeriodId, SubscriptionId, TariffId,
 };
 use sn_domain::jobs::JobPayload;
+use sn_domain::lang;
 use sn_domain::ledger::{LedgerKind, NewLedgerEntry, Wallet};
 use sn_domain::module::ModuleId;
 use sn_domain::money::{Amount, Currency, Money, PayCurrency};
@@ -28,6 +29,7 @@ use sn_domain::subscription::{Subscription, SubscriptionKind, SubscriptionStatus
 use sn_domain::tariff::{
     Category, PeriodOffer, Tariff, TariffPeriod, TariffSnapshot, period_offers,
 };
+use sn_domain::tariff_texts::Place;
 use sn_modules::catalog::{antibot, promo};
 use sn_modules::{
     ItemHook, ModuleContext, ModuleRegistry, QuoteHook, QuoteOrigin, client_discount,
@@ -1083,6 +1085,15 @@ impl<'a> Checkout<'a> {
             Some(client_id) => conn.client_discounts().usable(client_id, now).await?,
             None => Vec::new(),
         };
+        let texts = match channel {
+            Some(_) => conn.settings().tariff_texts().await?,
+            None => Default::default(),
+        };
+        let place = match channel {
+            Some(ClientChannel::Bot) => Place::Bot,
+            _ => Place::Site,
+        };
+        let locale = lang::current();
         let mut offers = Vec::new();
         for category in categories {
             for tariff in tariffs.iter().filter(|t| t.category_id == category.id) {
@@ -1104,9 +1115,16 @@ impl<'a> Checkout<'a> {
                 );
                 let mut periods = period_offers(tariff, currency, promotion.as_ref());
                 crate::promotions::label_offers(self.services, &mut periods);
+                let mut tariff = tariff.clone();
+                if let Some(own) = texts
+                    .get(&tariff.id)
+                    .and_then(|texts| texts.description(place, locale))
+                {
+                    tariff.description = Some(own.to_string());
+                }
                 offers.push(TariffOffer {
                     category: category.clone(),
-                    tariff: tariff.clone(),
+                    tariff,
                     periods,
                 });
             }

@@ -200,6 +200,7 @@ fn input_of(tariff: &Tariff) -> crate::tariffs::TariffInput {
             .collect(),
         device_discounts: tariff.device_discounts.clone(),
         renewal: None,
+        texts: None,
     }
 }
 

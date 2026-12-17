@@ -790,3 +790,19 @@
   align-items: center;
   gap: 8px;
 }
+
+.tf-own-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.tf-own-bar .segs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tf-own-bar .tf-own-bad {
+  color: var(--bad);
+}

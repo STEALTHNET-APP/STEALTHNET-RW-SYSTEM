@@ -51,6 +51,7 @@ import {
   withReferral,
 } from './model';
 import { BuySection } from './BuySection';
+import { CommandsSection } from './CommandsSection';
 import { ConnectSection } from './ConnectSection';
 import { ReferralSection } from './ReferralSection';
 import { SCREENS_MAX, screenName, supportScreenName } from './screens';
@@ -588,6 +589,7 @@ export function SettingsBotLayout() {
         </div>
       </section>
       <BuySection view={view.buy} on={editor.buyAsk} web={web} busy={editor.busy} onChange={editor.setBuyAsk} />
+      <CommandsSection view={view.commands} on={editor.commands} busy={editor.busy} onChange={editor.setCommands} />
       <ScreensSection editor={screens} />
       <section className="sec" aria-labelledby="kb-h">
         <div className="sec-head">

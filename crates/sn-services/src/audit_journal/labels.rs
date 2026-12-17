@@ -2244,6 +2244,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("bot_connect_menu", "Кнопка подключения в главном меню бота"),
     ("bot_connect_apps", "Приложения в боте"),
     ("bot_buy_ask", "Вопрос «Продлить или новая» в боте"),
+    ("bot_commands", "Команды /subscriptions и /referral в боте"),
     ("bot_withdraw_always", "Вывод виден и при пустом балансе"),
     ("titles", "Названия"),
     ("width", "Ширина"),
@@ -2295,6 +2296,7 @@ const FIELDS: &[(&str, &str)] = &[
 const ACTION_FIELDS: &[(&str, &str, &str)] = &[
     ("tariff.update", "prices", "Цены"),
     ("tariff.update", "category", "Категория"),
+    ("tariff.update", "texts", "Изменены тексты"),
     ("analytics.mark_added", "day", "День"),
     ("analytics.mark_added", "text", "Отметка"),
     ("analytics.mark_changed", "day", "День"),
@@ -2741,6 +2743,9 @@ const NUMBERED: &[(&str, &str)] = &[
 ];
 
 const VALUES: &[(&str, &str, &str)] = &[
+    ("texts", "bot", "Описание для бота"),
+    ("texts", "site", "Описание для сайта"),
+    ("texts", "locations", "Локации"),
     ("action", "uploaded", "Загружено"),
     ("action", "enabled", "Включено"),
     ("action", "disabled", "Выключено"),

@@ -30,6 +30,7 @@ use sn_domain::promotion::{
 };
 use sn_domain::settings::keys;
 use sn_domain::tariff::{DevicePolicy, PeriodOffer, Tariff, period_offers};
+use sn_domain::tariff_texts::Place;
 use sn_domain::traffic::TrafficPolicy;
 use sn_domain::{format, lang};
 use sn_store::{Db, StoreError};
@@ -433,6 +434,7 @@ pub async fn offers(
     let tariffs = db.tariffs().list(false).await?;
     let running = db.promotions().running(now).await?;
     let locale = lang::current();
+    let texts = db.settings().tariff_texts().await?;
     Ok(tariffs
         .into_iter()
         .filter(|t| settings.allows(t.id) && !t.squads.is_empty())
@@ -446,12 +448,16 @@ pub async fn offers(
                     promotion.until = until_text(end, offset, locale, now);
                 }
             }
+            let own = texts
+                .get(&tariff.id)
+                .and_then(|texts| texts.description(Place::Site, locale))
+                .map(str::to_string);
             (!periods.is_empty()).then_some(GiftOffer {
                 tariff: GiftTariff {
                     id: tariff.id,
                     category_id: tariff.category_id,
                     name: tariff.name,
-                    description: tariff.description,
+                    description: own.or(tariff.description),
                     devices: tariff.devices,
                     traffic: tariff.traffic,
                 },

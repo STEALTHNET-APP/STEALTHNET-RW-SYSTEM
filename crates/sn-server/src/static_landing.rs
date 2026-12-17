@@ -70,9 +70,11 @@ static KNOWN: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| {
         .collect()
 });
 
+type Cached = (Instant, u64, Arc<Inputs>);
+
 #[derive(Default)]
 pub struct StaticLanding {
-    inputs: Mutex<Option<(Instant, u64, Arc<Inputs>)>>,
+    inputs: Mutex<HashMap<Locale, Cached>>,
 }
 
 #[derive(Default)]
@@ -113,7 +115,7 @@ impl StaticLanding {
         lang: Locale,
         read: impl FnOnce(&View) -> R,
     ) -> R {
-        let inputs = self.inputs(state).await;
+        let inputs = self.inputs(state, lang).await;
         let settings = state.services.settings();
         let blocks = settings.landing.with_urls().arranged().blocks;
         let trial = &settings.trial;
@@ -140,21 +142,21 @@ impl StaticLanding {
         })
     }
 
-    async fn inputs(&self, state: &AppState) -> Arc<Inputs> {
+    async fn inputs(&self, state: &AppState, lang: Locale) -> Arc<Inputs> {
         let epoch = state.services.squad_countries_epoch();
         let mut cached = self.inputs.lock().await;
-        if let Some((at, seen, inputs)) = cached.as_ref()
+        if let Some((at, seen, inputs)) = cached.get(&lang)
             && at.elapsed() < FRESH
             && *seen == epoch
         {
             return inputs.clone();
         }
         let fresh = Arc::new(
-            tokio::time::timeout(PATIENCE, load(state))
+            tokio::time::timeout(PATIENCE, sn_domain::lang::scope(lang, load(state)))
                 .await
                 .unwrap_or_default(),
         );
-        *cached = Some((Instant::now(), epoch, fresh.clone()));
+        cached.insert(lang, (Instant::now(), epoch, fresh.clone()));
         fresh
     }
 }

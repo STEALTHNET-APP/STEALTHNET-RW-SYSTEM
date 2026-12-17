@@ -71,8 +71,11 @@ export type LayoutView = {
   texts_en: Record<string, string>;
   connect: ConnectView;
   buy: BuyView;
+  commands: CommandsView;
   referral: ReferralView;
 };
+
+export type CommandsView = { on: boolean; off: string | null };
 
 export type BuyView = { ask: boolean; off: string | null };
 

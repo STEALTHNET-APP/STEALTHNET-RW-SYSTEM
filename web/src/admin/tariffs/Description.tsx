@@ -5,7 +5,7 @@ import { editorHtml, fillEditor, linkAt, pastedHtml, tgFragment } from './tgDom'
 
 export const DESCRIPTION_MAX = 2000;
 export const DESCRIPTION_RAW_MAX = 8000;
-const CAPTION_MAX = 1024;
+export const CAPTION_MAX = 1024;
 
 type Mark = 'b' | 'i' | 'u' | 's';
 
@@ -18,15 +18,15 @@ const MARKS: Array<{ mark: Mark; label: string; title: string; command: string; 
 
 const PLACEHOLDER = 'Например: что входит в тариф, для чего он подходит, условия акции';
 
-export function descriptionProblem(value: string, what = 'описание'): string | null {
+export function descriptionProblem(value: string, what = 'описание', max = DESCRIPTION_MAX, rawMax = DESCRIPTION_RAW_MAX): string | null {
   const parsed = parseTg(value);
   if (parsed.problem) {
     return problemText(parsed.problem);
   }
-  if (tgLength(value) > DESCRIPTION_MAX) {
-    return `${what} длиннее ${DESCRIPTION_MAX} знаков`;
+  if (tgLength(value) > max) {
+    return `${what} длиннее ${max} знаков`;
   }
-  return value.trim().length > DESCRIPTION_RAW_MAX ? `слишком много оформления: вместе с разметкой ${what} длиннее ${DESCRIPTION_RAW_MAX} знаков` : null;
+  return value.trim().length > rawMax ? `слишком много оформления: вместе с разметкой ${what} длиннее ${rawMax} знаков` : null;
 }
 
 function captionNote(value: string, name: string): string | null {
@@ -67,11 +67,12 @@ type Props = {
   disabled: boolean;
   botLabel?: string;
   answer?: { label: string; hint: string; clean: string };
+  own?: { label: string; hint: string; what: string; max: number; rawMax: number };
   placeholder?: string;
   lang?: 'ru' | 'en';
 };
 
-export function DescriptionField({ value, name, onChange, disabled, botLabel, answer, placeholder = PLACEHOLDER, lang }: Props) {
+export function DescriptionField({ value, name, onChange, disabled, botLabel, answer, own, placeholder = PLACEHOLDER, lang }: Props) {
   const id = useId();
   const box = useRef<HTMLDivElement | null>(null);
   const emitted = useRef<string | null>(null);
@@ -81,8 +82,10 @@ export function DescriptionField({ value, name, onChange, disabled, botLabel, an
   const [link, setLink] = useState<LinkDraft | null>(null);
   const [empty, setEmpty] = useState(!value.trim());
   const [working, setWorking] = useState(false);
-  const problem = descriptionProblem(value, answer ? 'ответ' : undefined);
-  const note = problem || botLabel || answer ? null : captionNote(value, name);
+  const max = own?.max ?? DESCRIPTION_MAX;
+  const problemOf = (text: string) => descriptionProblem(text, own?.what ?? (answer ? 'ответ' : undefined), max, own?.rawMax);
+  const problem = problemOf(value);
+  const note = problem || botLabel || answer || own ? null : captionNote(value, name);
   const length = tgLength(value);
 
   useLayoutEffect(() => {
@@ -231,7 +234,7 @@ export function DescriptionField({ value, name, onChange, disabled, botLabel, an
     emitted.current = null;
     setMode('visual');
     window.requestAnimationFrame(() => {
-      if (box.current && descriptionProblem(value) !== null) {
+      if (box.current && problemOf(value) !== null) {
         emit();
       }
     });
@@ -269,7 +272,7 @@ export function DescriptionField({ value, name, onChange, disabled, botLabel, an
     <div className="tf-desc">
       <div className="tf-desc-top">
         <span id={`${id}-label`} className="tf-desc-label">
-          {botLabel ?? answer?.label ?? 'Описание для клиента'}
+          {botLabel ?? answer?.label ?? own?.label ?? 'Описание для клиента'}
         </span>
         <div role="toolbar" aria-label={answer ? 'Оформление ответа' : 'Оформление описания'} className="tf-desc-tools">
           {mode === 'visual'
@@ -383,10 +386,10 @@ export function DescriptionField({ value, name, onChange, disabled, botLabel, an
         <span id={`${id}-meta`} className={problem ? 'err' : 'cap'}>
           {problem ?? note ?? (botLabel
             ? mode === 'visual' ? 'Видно только в боте. Для премиум-эмодзи откройте «Разметка».' : 'Пример премиум-эмодзи <tg-emoji emoji-id="5368324170671202286">🔥</tg-emoji>'
-            : mode === 'visual' ? (answer?.hint ?? 'Переносы строк и пустые строки сохраняются в боте и на сайте') : 'Разметка Telegram: <b>, <i>, <u>, <s>, <a href="https://…">')}
+            : mode === 'visual' ? (answer?.hint ?? own?.hint ?? 'Переносы строк и пустые строки сохраняются в боте и на сайте') : 'Разметка Telegram: <b>, <i>, <u>, <s>, <a href="https://…">')}
         </span>
-        <span className={length > DESCRIPTION_MAX ? 'err num' : 'cap num'}>
-          {length} / {DESCRIPTION_MAX}
+        <span className={length > max ? 'err num' : 'cap num'}>
+          {length} / {max}
         </span>
       </span>
     </div>

@@ -145,7 +145,7 @@ pub static MENU: [Slot; 18] = [
     ),
 ];
 
-pub static SUBSCRIPTION: [Slot; 8] = [
+pub static SUBSCRIPTION: [Slot; 9] = [
     slot(
         "sub.btn.connect",
         Audience::All,
@@ -160,6 +160,11 @@ pub static SUBSCRIPTION: [Slot; 8] = [
         "sub.btn.devices",
         Audience::All,
         "Если подписка связана с Remnawave",
+    ),
+    slot(
+        "sub.btn.locations",
+        Audience::All,
+        "Если у тарифа подписки заполнен текст «Локации»",
     ),
     slot(
         "sub.btn.reissue",
@@ -297,6 +302,7 @@ impl Screen {
                 vec!["sub.btn.connect".into()],
                 vec!["sub.btn.copy_link".into()],
                 vec!["sub.btn.devices".into()],
+                vec!["sub.btn.locations".into()],
                 vec!["sub.btn.reissue".into()],
                 vec!["sub.btn.extend".into()],
                 vec!["sub.btn.renewal_off".into()],
@@ -366,6 +372,7 @@ impl MenuFacts {
 pub struct SubscriptionFacts {
     pub link: bool,
     pub remna: bool,
+    pub locations: bool,
     pub reissue: bool,
     pub renewal: bool,
     pub many: bool,
@@ -376,6 +383,7 @@ impl SubscriptionFacts {
         match key {
             "sub.btn.connect" | "sub.btn.copy_link" => self.link,
             "sub.btn.devices" => self.remna,
+            "sub.btn.locations" => self.locations,
             "sub.btn.reissue" => self.remna && self.reissue,
             "sub.btn.renewal_off" => self.renewal,
             "sub.btn.all" => self.many,
@@ -975,6 +983,7 @@ mod tests {
         let sub = SubscriptionFacts {
             link: true,
             remna: false,
+            locations: false,
             reissue: true,
             renewal: false,
             many: false,

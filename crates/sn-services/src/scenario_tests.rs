@@ -2352,6 +2352,7 @@ async fn тариф_из_админки_проверяет_сквады_в_remna
         }],
         device_discounts: Vec::new(),
         renewal: None,
+        texts: None,
     };
     assert_eq!(
         code(services.tariffs().create(&input, admin).await),
@@ -2439,6 +2440,7 @@ async fn описание_тарифа_с_оформлением_сохраня�
         }],
         device_discounts: Vec::new(),
         renewal: None,
+        texts: None,
     };
     let tariff = services.tariffs().create(&input, admin).await.unwrap();
     let stored = "🎉 <b>Чёрная пятница!</b>\n\n💰 <b>Цена:</b> <s>от 419 ₽</s> &amp; <i>(доп. устройства)</i>";
@@ -2465,6 +2467,204 @@ async fn описание_тарифа_с_оформлением_сохраня�
         updated.description.as_deref(),
         Some("Для мобильного интернета")
     );
+    env.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn тексты_тарифа_для_бота_и_сайта_сохраняются_отдельно_от_описания() {
+    use sn_domain::access::ClientChannel;
+    use sn_domain::client::Locale;
+    use sn_domain::lang;
+    use sn_domain::tariff_texts::{TariffText, TariffTexts};
+    let Some(env) = env().await else { return };
+    let services = &env.services;
+    let admin = owner(services).await;
+    env.remna.set_squads(vec![InternalSquad {
+        uuid: Uuid::from_u128(1),
+        name: "Основной".into(),
+        view_position: 0,
+        info: SquadInfo::default(),
+        inbounds: Vec::new(),
+    }]);
+    let category = services
+        .tariffs()
+        .create_category(
+            &crate::tariffs::CategoryInput {
+                name: "Стандарт".into(),
+                sort: None,
+                visible: true,
+                subscription_limit: None,
+                bot_menu: None,
+            },
+            admin,
+        )
+        .await
+        .unwrap();
+    let mut input = TariffInput {
+        traffic_addon: None,
+        category_id: category.id,
+        name: "Стандарт".into(),
+        description: Some("Общее описание".into()),
+        on_sale: true,
+        sort: 0,
+        devices: DevicePolicy {
+            included: 3,
+            extra: None,
+        },
+        traffic: TrafficPolicy::UNLIMITED,
+        squads: vec![SquadId(Uuid::from_u128(1))],
+        external_squad: None,
+        periods: vec![PeriodInput {
+            days: 30,
+            prices: CurrencyPrices {
+                usd: Some(299),
+                rub: Some(39_900),
+            },
+            stars: None,
+            sort: 0,
+            active: true,
+        }],
+        device_discounts: Vec::new(),
+        renewal: None,
+        texts: None,
+    };
+    let tariff = services.tariffs().create(&input, admin).await.unwrap();
+    let shown = async |channel, locale| {
+        lang::scope(locale, services.checkout().catalog_in(Some(channel), None))
+            .await
+            .unwrap()[0]
+            .tariff
+            .description
+            .clone()
+            .unwrap()
+    };
+    let general = async || {
+        services.checkout().catalog().await.unwrap()[0]
+            .tariff
+            .description
+            .clone()
+            .unwrap()
+    };
+    let channels = [
+        ClientChannel::Bot,
+        ClientChannel::Cabinet,
+        ClientChannel::Miniapp,
+    ];
+    assert!(services.tariffs().list().await.unwrap().texts.is_empty());
+    for channel in channels {
+        assert_eq!(shown(channel, Locale::Ru).await, "Общее описание");
+        assert_eq!(shown(channel, Locale::En).await, "Общее описание");
+    }
+
+    let text = |ru: &str, en: &str| TariffText {
+        ru: ru.into(),
+        en: en.into(),
+    };
+    input.texts = Some(TariffTexts {
+        bot: text(" <B>Для бота</B> ", "For the bot"),
+        site: text("Для сайта", ""),
+        locations: text("Хельсинки", "  "),
+    });
+    services
+        .tariffs()
+        .update(tariff.id, &input, admin)
+        .await
+        .unwrap();
+    let stored = services.tariffs().list().await.unwrap().texts;
+    assert_eq!(
+        stored[&tariff.id],
+        TariffTexts {
+            bot: text("<b>Для бота</b>", "For the bot"),
+            site: text("Для сайта", ""),
+            locations: text("Хельсинки", ""),
+        }
+    );
+    assert_eq!(
+        shown(ClientChannel::Bot, Locale::Ru).await,
+        "<b>Для бота</b>"
+    );
+    assert_eq!(shown(ClientChannel::Bot, Locale::En).await, "For the bot");
+    for channel in [ClientChannel::Cabinet, ClientChannel::Miniapp] {
+        assert_eq!(shown(channel, Locale::Ru).await, "Для сайта");
+        assert_eq!(shown(channel, Locale::En).await, "Для сайта");
+    }
+    let public = services.checkout().public_catalog().await.unwrap();
+    assert_eq!(public[0].tariff.description.as_deref(), Some("Для сайта"));
+    assert_eq!(general().await, "Общее описание");
+    let logged = async || {
+        let mut conn = services.store().conn().await.unwrap();
+        let details: serde_json::Value = sqlx::query_scalar(
+            "SELECT details FROM audit_log WHERE action = 'tariff.update' ORDER BY id DESC LIMIT 1",
+        )
+        .fetch_one(conn.conn())
+        .await
+        .unwrap();
+        details
+    };
+    assert_eq!(
+        logged().await["texts"],
+        serde_json::json!(["bot", "site", "locations"])
+    );
+
+    input.texts = None;
+    input.description = Some("Новое общее".into());
+    services
+        .tariffs()
+        .update(tariff.id, &input, admin)
+        .await
+        .unwrap();
+    assert_eq!(services.tariffs().list().await.unwrap().texts, stored);
+    assert!(logged().await.get("texts").is_none());
+
+    let wrong = |texts: TariffTexts| TariffInput {
+        texts: Some(texts),
+        ..input.clone()
+    };
+    for texts in [
+        TariffTexts {
+            bot: text("<b>не закрыт", ""),
+            ..Default::default()
+        },
+        TariffTexts {
+            site: text("", &"я".repeat(2_001)),
+            ..Default::default()
+        },
+        TariffTexts {
+            locations: text(&"я".repeat(3_501), ""),
+            ..Default::default()
+        },
+    ] {
+        assert_eq!(
+            code(
+                services
+                    .tariffs()
+                    .update(tariff.id, &wrong(texts), admin)
+                    .await
+            ),
+            "tariff.invalid"
+        );
+    }
+    assert_eq!(services.tariffs().list().await.unwrap().texts, stored);
+
+    input.texts = Some(TariffTexts::default());
+    services
+        .tariffs()
+        .update(tariff.id, &input, admin)
+        .await
+        .unwrap();
+    assert!(services.tariffs().list().await.unwrap().texts.is_empty());
+    assert_eq!(shown(ClientChannel::Bot, Locale::Ru).await, "Новое общее");
+
+    input.texts = Some(stored[&tariff.id].clone());
+    services
+        .tariffs()
+        .update(tariff.id, &input, admin)
+        .await
+        .unwrap();
+    services.tariffs().delete(tariff.id, admin).await.unwrap();
+    let mut conn = services.store().conn().await.unwrap();
+    assert!(conn.settings().tariff_texts().await.unwrap().is_empty());
+    drop(conn);
     env.db.cleanup().await;
 }
 

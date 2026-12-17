@@ -8,6 +8,7 @@ import { Dialog } from '../client/dialogs';
 import { DeleteCategory } from './DeleteCategory';
 import { DeleteTariff } from './DeleteTariff';
 import { DescriptionField, descriptionProblem } from './Description';
+import { OwnTexts } from './OwnTexts';
 import { tgLength, tgLine } from '../../lib/tgMarkup';
 import { PromotionsDialog, promotionsSummary, type PromotionsView } from './Promotions';
 import { useSession } from '../session';
@@ -20,6 +21,7 @@ import {
   dropPlace,
   fromRaw,
   GIB,
+  botDescription,
   hasBotTexts,
   inputOf,
   LABEL_MAX,
@@ -42,6 +44,7 @@ import {
   type ExternalSquads,
   type Category,
   type CategoryMenu,
+  type SavedTexts,
   type MenuText,
   type Channels,
   type BoundTerm,
@@ -264,7 +267,7 @@ export function Tariffs() {
     }
     setSaved(null);
     setFormError(null);
-    setDraft(draftOf(tariff, stats.get(tariff.id)?.channels ?? DEFAULT_CHANNELS, currency));
+    setDraft(draftOf(tariff, stats.get(tariff.id)?.channels ?? DEFAULT_CHANNELS, currency, view?.texts?.[tariff.id]));
   };
 
   const startNew = () => {
@@ -549,6 +552,7 @@ export function Tariffs() {
             hwidOff={hwidOff}
             busy={busy}
             error={formError}
+            english={view?.english ?? false}
             renewals={[]}
             onEdit={edit}
             onCategory={changeCategory}
@@ -681,6 +685,7 @@ export function Tariffs() {
                 hwidOff={hwidOff}
                 busy={busy}
                 error={formError}
+                english={view?.english ?? false}
                 renewals={(view?.renewals ?? []).filter((r) => r.tariff_id === draft.id && r.amount.currency === currency)}
                 onEdit={edit}
                 onCategory={changeCategory}
@@ -703,6 +708,7 @@ export function Tariffs() {
           availableInBot={(t) => t.on_sale && (stats.get(t.id)?.channels.bot ?? true)}
           canEditTemplate={settingsOk}
           menu={dialog === 'category-edit' && picked ? view?.bot_menus?.[picked.id] : undefined}
+          texts={view?.texts}
           multi={multi}
           onMulti={settingsOk && multi ? () => setDialog('multi') : null}
           onClose={() => setDialog('')}
@@ -801,6 +807,7 @@ type FormProps = {
   hwidOff: boolean;
   busy: boolean;
   error: string | null;
+  english: boolean;
   renewals: BoundTerm[];
   onEdit: (patch: Partial<Draft>) => void;
   onCategory: (id: number) => void;
@@ -818,7 +825,7 @@ const AFTER_END: Array<[AfterEnd, string]> = [
   ['burn', 'Остаток сгорает'],
 ];
 
-function TariffForm({ draft, categories, home, currency, squads, external, hwidOff, busy, error, renewals, onEdit, onCategory, onSave, onCancel, onDelete }: FormProps) {
+function TariffForm({ draft, categories, home, currency, squads, external, hwidOff, busy, error, english, renewals, onEdit, onCategory, onSave, onCancel, onDelete }: FormProps) {
   const ids = useId();
   const target = home === null || home === draft.category_id ? null : categories.find((c) => c.id === draft.category_id);
   const sym = currency === 'RUB' ? '₽' : '$';
@@ -888,6 +895,7 @@ function TariffForm({ draft, categories, home, currency, squads, external, hwidO
         </p>
       ) : null}
       <DescriptionField value={draft.description} name={draft.name} onChange={(description) => onEdit({ description })} disabled={busy} />
+      <OwnTexts key={`texts-${draft.id ?? 'new'}`} texts={draft.texts} name={draft.name} english={english} onChange={(texts) => onEdit({ texts })} disabled={busy} />
 
       <div className="tf-block" style={{ gap: 8 }}>
         <div className="tf-block-head">
@@ -1391,6 +1399,7 @@ function TariffForm({ draft, categories, home, currency, squads, external, hwidO
 
 type CategoryProps = {
   menu?: CategoryMenu;
+  texts?: Record<number, SavedTexts>;
   tariffs: Tariff[];
   availableInBot: (tariff: Tariff) => boolean;
   canEditTemplate: boolean;
@@ -1404,7 +1413,7 @@ type CategoryProps = {
 
 const TEMPLATE_LINK = `/admin/settings/bot/texts?section=buy&q=${encodeURIComponent('Вложенный выбор')}`;
 
-function CategoryDialog({ category, menu, tariffs, availableInBot, canEditTemplate, multi, onMulti, onClose, onDelete, onDone }: CategoryProps) {
+function CategoryDialog({ category, menu, texts, tariffs, availableInBot, canEditTemplate, multi, onMulti, onClose, onDelete, onDone }: CategoryProps) {
   const [name, setName] = useState(category?.name ?? '');
   const [nested, setNested] = useState(menu?.enabled ?? false);
   const [prices, setPrices] = useState(menu?.show_price ?? false);
@@ -1418,7 +1427,7 @@ function CategoryDialog({ category, menu, tariffs, availableInBot, canEditTempla
   const labelOf = (tariff: Tariff) => (lang === 'en' && notes[tariff.id]?.label_en?.trim()) || notes[tariff.id]?.label?.trim() || tariff.name;
   const labelPart = lang === 'ru' ? 'label' : 'label_en';
   const menuLength = nested ? tariffs.filter(availableInBot).reduce((length, tariff) => {
-    const note = textOf(notes[tariff.id]) || (useDescriptions && tariff.description?.trim());
+    const note = textOf(notes[tariff.id]) || (useDescriptions && botDescription(tariff, texts?.[tariff.id], lang));
     return note ? length + labelOf(tariff).length + 4 + tgLength(note) : length;
   }, name.length + 4 + tgLength(textOf(description))) : 0;
   const current = option === null ? description : notes[option] ?? { text: '', text_en: '' };
@@ -1578,7 +1587,7 @@ function CategoryDialog({ category, menu, tariffs, availableInBot, canEditTempla
                 <Switch on={useDescriptions} onToggle={() => setUseDescriptions(!useDescriptions)} label="Использовать описания тарифов" disabled={busy} />
                 <strong aria-hidden="true">Использовать описания тарифов</strong>
               </span>
-              <span className="cap">Если у тарифа нет своего пояснения, бот подставит его «Описание для клиента». Тарифы без текста останутся только кнопками.</span>
+              <span className="cap">Если у тарифа нет своего пояснения, бот подставит «Описание для бота», а если оно пустое — «Описание для клиента». Тарифы без текста останутся только кнопками.</span>
             </div>
             <div className="field-row">
               <span className="tf-switchrow">

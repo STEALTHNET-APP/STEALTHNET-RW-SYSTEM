@@ -339,10 +339,37 @@ async fn настройки_ограничивают_тарифы_и_срок_к
         offered.iter().map(|o| o.tariff.id).collect::<Vec<_>>(),
         vec![premium.id]
     );
+    assert_eq!(offered[0].tariff.description, premium.description);
     let rub = offers(&mut conn, Currency::Rub, Utc::now(), utc)
         .await
         .unwrap();
     assert_eq!(rub[0].periods.len(), 1);
+    conn.settings()
+        .set_tariff_texts(
+            premium.id,
+            &sn_domain::tariff_texts::TariffTexts {
+                bot: sn_domain::tariff_texts::TariffText {
+                    ru: "Для бота".into(),
+                    en: String::new(),
+                },
+                site: sn_domain::tariff_texts::TariffText {
+                    ru: "Для сайта".into(),
+                    en: String::new(),
+                },
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    let own = offers(&mut conn, Currency::Usd, Utc::now(), utc)
+        .await
+        .unwrap();
+    assert_eq!(
+        own[0].tariff.description.as_deref(),
+        Some("Для сайта"),
+        "подарки продаются на сайте и в мини-приложении"
+    );
     let refused = quote(
         &mut conn,
         GiftRequest {
