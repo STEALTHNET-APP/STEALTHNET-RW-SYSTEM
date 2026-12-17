@@ -33,6 +33,7 @@ import {
   perMonthNote,
   priceOf,
   priceText,
+  otherExample,
   renewalExample,
   RESETS,
   salesWord,
@@ -1238,6 +1239,17 @@ function TariffForm({ draft, categories, home, currency, squads, external, hwidO
               </span>
               <span className="cap">{renewalExample(draft.gb, draft.renewalTraffic)}</span>
             </div>
+            {draft.renewalTraffic === 'transfer' ? (
+              <div className="tf-col" style={{ gap: 6 }}>
+                <span className="tf-switchrow">
+                  <Switch on={draft.fromOther} onToggle={() => onEdit({ fromOther: !draft.fromOther })} label="Переносить и с другого тарифа" disabled={busy} />
+                  <span style={{ fontWeight: 600 }} aria-hidden="true">
+                    Переносить и с другого тарифа
+                  </span>
+                </span>
+                <span className="cap">Когда клиент переходит на этот тариф с пробного периода или с тарифа другой категории. {otherExample(draft.gb)} Остаток дешёвого тарифа тоже перейдёт.</span>
+              </div>
+            ) : null}
             <div className="tf-col" style={{ gap: 6 }}>
               <span id={`${ids}-after`} style={{ fontWeight: 600 }}>
                 Остаток после окончания подписки

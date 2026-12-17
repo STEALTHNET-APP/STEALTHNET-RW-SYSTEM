@@ -12,7 +12,7 @@ export type TrafficAddon = { packs: TrafficPack[]; leftover: Leftover };
 export type Discount = { from: number; percent: number };
 export type RenewalTraffic = 'grow' | 'transfer';
 export type AfterEnd = 'keep' | 'burn';
-export type Renewal = { traffic?: RenewalTraffic; after_end?: AfterEnd; min_days?: number | null };
+export type Renewal = { traffic?: RenewalTraffic; after_end?: AfterEnd; min_days?: number | null; from_other?: boolean };
 export type Tariff = {
   id: number;
   category_id: number;
@@ -90,6 +90,11 @@ export function renewalExample(gb: string, mode: RenewalTraffic): string {
   const used = Math.round(limit * 0.4);
   const after = mode === 'transfer' ? `0 из ${groupDigits(limit * 2 - used)}` : `${groupDigits(used)} из ${groupDigits(limit * 2)}`;
   return `Пример: лимит ${groupDigits(limit)}${NBSP}ГБ, израсходовано ${groupDigits(used)}. После продления у клиента будет ${after}${NBSP}ГБ.`;
+}
+
+export function otherExample(gb: string): string {
+  const limit = Number(gb) >= 5 ? Number(gb) : 100;
+  return `Пример: на пробном осталось 3${NBSP}ГБ, клиент купил ${groupDigits(limit)}. Станет 0 из ${groupDigits(limit + 3)}${NBSP}ГБ.`;
 }
 
 export function removalPath(id: number, moveTo: number | null): string {
@@ -230,6 +235,7 @@ export type Draft = {
   renewalTraffic: RenewalTraffic;
   afterEnd: AfterEnd;
   minDays: string;
+  fromOther: boolean;
   squads: string[];
   external_squad: string | null;
   channels: Channels;
@@ -283,6 +289,7 @@ export function draftOf(tariff: Tariff, channels: Channels, currency: Currency, 
     renewalTraffic: tariff.renewal?.traffic ?? 'grow',
     afterEnd: tariff.renewal?.after_end ?? 'keep',
     minDays: tariff.renewal?.min_days ? String(tariff.renewal.min_days) : '',
+    fromOther: tariff.renewal?.from_other ?? false,
     squads: [...tariff.squads],
     external_squad: tariff.external_squad,
     channels: { ...channels },
@@ -357,6 +364,7 @@ export function blankDraft(categoryId: number, squads: Squad[], currency: Curren
     renewalTraffic: 'grow',
     afterEnd: 'keep',
     minDays: '',
+    fromOther: false,
     squads: squads[0] ? [squads[0].uuid] : [],
     external_squad: null,
     channels: { bot: true, cabinet: true, miniapp: true },
@@ -478,7 +486,7 @@ export function inputOf(draft: Draft, currency: Currency): { body: unknown; erro
       external_squad: draft.external_squad,
       periods,
       device_discounts: discounts,
-      renewal: { traffic: draft.renewalTraffic, after_end: draft.afterEnd, ...(minDays === null ? {} : { min_days: minDays }) },
+      renewal: { traffic: draft.renewalTraffic, after_end: draft.afterEnd, from_other: draft.fromOther && draft.renewalTraffic === 'transfer', ...(minDays === null ? {} : { min_days: minDays }) },
     },
   };
 }

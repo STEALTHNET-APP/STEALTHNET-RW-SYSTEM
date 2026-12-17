@@ -418,6 +418,10 @@ const DATE: Var = Var {
     name: "date",
     hint: "дата",
 };
+const TRAFFIC_TOTAL: Var = Var {
+    name: "total",
+    hint: "весь трафик нового тарифа вместе с остатком",
+};
 const LEFTOVER: Var = Var {
     name: "traffic",
     hint: "неизрасходованный трафик",
@@ -2090,6 +2094,20 @@ pub static CATALOG: &[Entry] = &[
         "Продление: остаток трафика сгорел",
         "Подписка закончилась, поэтому остаток трафика {traffic} не перенесётся.",
         &[LEFTOVER],
+    ),
+    text(
+        "buy.traffic_moved",
+        Buy,
+        "Переход на другой тариф: остаток трафика переносится",
+        "Остаток трафика {traffic} перейдёт на новый тариф: всего будет {total}.",
+        &[LEFTOVER, TRAFFIC_TOTAL],
+    ),
+    text(
+        "buy.traffic_moved_until",
+        Buy,
+        "Переход на другой тариф: остаток переносится до указанного срока",
+        "Остаток трафика {traffic} перейдёт на новый тариф, если оплатить до {date}: всего будет {total}.",
+        &[LEFTOVER, TRAFFIC_TOTAL, DATE],
     ),
     text(
         "buy.summary_change",

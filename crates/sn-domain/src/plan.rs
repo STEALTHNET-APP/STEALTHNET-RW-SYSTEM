@@ -4,7 +4,7 @@ use crate::order::OrderKind;
 use crate::renewal::{Counter, paid_late};
 use crate::subscription::{SubscriptionKind, SubscriptionStatus};
 use crate::tariff::TariffSnapshot;
-use crate::traffic::{TrafficReset, TrafficStrategy, unused_extra};
+use crate::traffic::{TrafficReset, TrafficStrategy};
 use chrono::{DateTime, Duration, Months, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -428,15 +428,29 @@ pub fn plan(input: &PlanInput<'_>) -> Result<FulfillmentPlan, DomainError> {
     };
     let traffic_mode_changed =
         current.traffic_limit_bytes == 0 || current.traffic_strategy != strategy;
-    let carry = snapshot.traffic_leftover.carries();
-    let unused = unused_extra(
+    let counter = Counter::new(
         current.traffic_limit_bytes,
         current.traffic_used_bytes,
         input.extra_traffic,
+        snapshot.traffic_leftover.carries(),
     );
-    let kept = if carry { unused } else { 0 };
-    let (traffic_limit_bytes, reset_traffic, extra_traffic_bytes, keep_traffic_window) = if !renewal
-    {
+    let kept = counter.kept;
+    let late = paid_late(
+        current.expire_at,
+        lapse,
+        input.paid_at,
+        input.grace.and_then(|grace| grace.charged_at),
+    );
+    let moved = input.kind == PlanKind::Change
+        && current.traffic_limit_bytes > 0
+        && snapshot.renewal.takes_other(&traffic);
+    let (traffic_limit_bytes, reset_traffic, extra_traffic_bytes, keep_traffic_window) = if moved {
+        let (limit, reset) = snapshot
+            .renewal
+            .renewed(tariff_limit, counter, late)
+            .ok_or(DomainError::AmountOverflow)?;
+        (limit, reset, kept, false)
+    } else if !renewal {
         (tariff_limit, true, 0, false)
     } else if tariff_limit == 0 {
         (0, false, 0, false)
@@ -453,24 +467,9 @@ pub fn plan(input: &PlanInput<'_>) -> Result<FulfillmentPlan, DomainError> {
                 false,
             ),
             TrafficReset::NoReset => {
-                let late = paid_late(
-                    current.expire_at,
-                    lapse,
-                    input.paid_at,
-                    input.grace.and_then(|grace| grace.charged_at),
-                );
                 let (limit, reset) = snapshot
                     .renewal
-                    .renewed(
-                        tariff_limit,
-                        Counter {
-                            limit: current.traffic_limit_bytes,
-                            used: current.traffic_used_bytes,
-                            burned: unused - kept,
-                            kept,
-                        },
-                        late,
-                    )
+                    .renewed(tariff_limit, counter, late)
                     .ok_or(DomainError::AmountOverflow)?;
                 (limit, reset, kept, false)
             }
@@ -1193,6 +1192,113 @@ mod tests {
         assert_eq!(p.target.traffic_limit_bytes, 300 * GIB);
         assert_eq!(p.extra_traffic_bytes, 0);
         assert!(!p.keep_traffic_window);
+    }
+
+    #[test]
+    fn остаток_другого_тарифа_переходит_по_настройке_нового() {
+        use crate::renewal::{RenewalRules, RenewalTraffic, TrafficAfterEnd};
+        use crate::tariff::TrafficLeftover::{Burn, Carry};
+        let on = RenewalRules {
+            traffic: RenewalTraffic::Transfer,
+            from_other: true,
+            ..Default::default()
+        };
+        let burn = RenewalRules {
+            after_end: TrafficAfterEnd::Burn,
+            ..on
+        };
+        let off = RenewalRules {
+            from_other: false,
+            ..on
+        };
+        let state = |limit, used, strategy, hours| {
+            let mut state = current(
+                SubscriptionStatus::Active,
+                paid_at() + Duration::hours(hours),
+            );
+            state.traffic_limit_bytes = limit * GIB;
+            state.traffic_used_bytes = used * GIB;
+            state.traffic_strategy = strategy;
+            state
+        };
+        let (plain, month) = (TrafficStrategy::NoReset, TrafficStrategy::Month);
+        let no_reset = TrafficReset::NoReset;
+        let cases = [
+            (on, no_reset, Burn, state(10, 7, plain, 5), 0, (303, 0)),
+            (on, no_reset, Burn, state(10, 7, month, 5), 0, (303, 0)),
+            (on, no_reset, Burn, state(10, 12, plain, 5), 0, (300, 0)),
+            (on, no_reset, Burn, state(0, 7, plain, 5), 0, (300, 0)),
+            (on, no_reset, Burn, state(60, 20, plain, 5), 50, (300, 0)),
+            (on, no_reset, Burn, state(100, 20, plain, 5), 50, (330, 0)),
+            (on, no_reset, Carry, state(100, 20, plain, 5), 50, (380, 50)),
+            (on, no_reset, Burn, state(10, 7, plain, -5), 0, (303, 0)),
+            (burn, no_reset, Burn, state(10, 7, plain, 5), 0, (303, 0)),
+            (burn, no_reset, Burn, state(10, 7, plain, -5), 0, (300, 0)),
+            (
+                burn,
+                no_reset,
+                Carry,
+                state(100, 20, plain, -5),
+                50,
+                (350, 50),
+            ),
+            (off, no_reset, Carry, state(100, 20, plain, 5), 50, (300, 0)),
+            (
+                on,
+                TrafficReset::Month,
+                Carry,
+                state(10, 7, plain, 5),
+                0,
+                (300, 0),
+            ),
+            (
+                on,
+                TrafficReset::OnPayment,
+                Carry,
+                state(10, 7, plain, 5),
+                0,
+                (300, 0),
+            ),
+        ];
+        for (index, (rules, reset, packs, state, extra, expected)) in cases.into_iter().enumerate()
+        {
+            let mut tariff = unblock();
+            tariff.traffic.reset = reset;
+            tariff.traffic_addon.as_mut().unwrap().leftover = packs;
+            tariff.renewal = rules;
+            let snapshot = tariff.snapshot(tariff.period(PeriodId(31)).unwrap());
+            let planned = |kind| {
+                plan(&PlanInput {
+                    grace: None,
+                    lapse: None,
+                    kind,
+                    snapshot: &snapshot,
+                    extra_devices: 0,
+                    held_devices: None,
+                    extra_traffic: extra * GIB,
+                    paid_at: paid_at(),
+                    current: Some(&state),
+                    keep_squads: &[],
+                    profile: &profile(),
+                    tag: None,
+                    manual_devices: None,
+                })
+                .unwrap()
+            };
+            let p = planned(PlanKind::Change);
+            assert_eq!(
+                (
+                    p.target.traffic_limit_bytes / GIB,
+                    p.extra_traffic_bytes / GIB
+                ),
+                expected,
+                "случай {index}"
+            );
+            assert!(p.reset_traffic, "случай {index}");
+            assert!(!p.keep_traffic_window, "случай {index}");
+            let fresh = planned(PlanKind::New);
+            assert_eq!(fresh.target.traffic_limit_bytes, 300 * GIB);
+        }
     }
 
     #[test]

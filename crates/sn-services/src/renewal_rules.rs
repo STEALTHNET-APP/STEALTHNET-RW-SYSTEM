@@ -8,7 +8,7 @@ use sn_domain::ids::SubscriptionId;
 use sn_domain::lang;
 use sn_domain::order::{NewOrder, OrderKind};
 use sn_domain::plan::{Lapse, PlanKind};
-use sn_domain::renewal::burn_deadline;
+use sn_domain::renewal::{Counter, burn_deadline};
 use sn_domain::subscription::Subscription;
 use sn_domain::tariff::Tariff;
 use sn_domain::traffic::{TrafficStrategy, unused_extra};
@@ -22,6 +22,14 @@ pub struct LeftoverNote {
     pub bytes: u64,
     pub burned: bool,
     pub until: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct MovedNote {
+    pub bytes: u64,
+    pub total: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until: Option<DateTime<Utc>>,
 }
 
 async fn pause_days(
@@ -167,6 +175,46 @@ pub(crate) async fn leftover_note(
         bytes,
         burned,
         until: if burned || end > now { end } else { deadline },
+    }))
+}
+
+pub(crate) async fn moved_note(
+    db: &mut impl Db,
+    tariff: &Tariff,
+    current: &Subscription,
+    lapse: Option<Lapse>,
+    now: DateTime<Utc>,
+) -> ServiceResult<Option<MovedNote>> {
+    let mirror = &current.mirror;
+    let (Some(limit), Some(used), Some(expire_at)) = (
+        mirror.traffic_limit_bytes.filter(|limit| *limit > 0),
+        mirror.traffic_used_bytes,
+        mirror.expire_at,
+    ) else {
+        return Ok(None);
+    };
+    let extra = db
+        .subscriptions()
+        .extra_traffic(current.id)
+        .await?
+        .map_or(0, |extra| extra.bytes);
+    let base = tariff.traffic.remna_limit_bytes();
+    let counter = Counter::new(limit, used, extra, tariff.traffic_leftover().carries());
+    let end = lapse.map_or(expire_at, |lapse| lapse.until.max(expire_at));
+    let deadline = burn_deadline(expire_at, lapse);
+    let after = |late| {
+        tariff
+            .renewal
+            .renewed(base, counter, late)
+            .map_or(base, |(total, _)| total)
+    };
+    let total = after(now > deadline);
+    let shrinks =
+        now <= deadline && after(true) < total && end <= now + Duration::hours(WARN_HOURS);
+    Ok((total > base).then_some(MovedNote {
+        bytes: total - base,
+        total,
+        until: shrinks.then_some(if end > now { end } else { deadline }),
     }))
 }
 

@@ -1608,6 +1608,24 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
             &[("date", Text(&date)), ("traffic", Text(&traffic))],
         ));
     }
+    if let Some(moved) = &view.moved {
+        let traffic = text::traffic(moved.bytes);
+        let total = text::traffic(moved.total);
+        let date = moved.until.map(|at| moment(at, offset, lang::current()));
+        let mut vars = vec![("traffic", Text(&traffic)), ("total", Text(&total))];
+        if let Some(date) = &date {
+            vars.push(("date", Text(date)));
+        }
+        lines.add(ui::text(
+            c,
+            if date.is_some() {
+                "buy.traffic_moved_until"
+            } else {
+                "buy.traffic_moved"
+            },
+            &vars,
+        ));
+    }
     let mut keyboard = Keyboard::new();
     for method in &view.methods {
         match (&method.unavailable, method.amount) {

@@ -232,6 +232,12 @@ pub fn default(key: &str) -> Option<&'static str> {
         "buy.summary_total" => "Total: <b>{total}</b>",
         "buy.summary_total_stars" => "Total: <b>{total}</b> (or {stars})",
         "buy.summary_renewal" => "Renewal: the subscription will run until {date}.",
+        "buy.traffic_moved" => {
+            "Your {traffic} of unused traffic moves to the new plan: {total} in total."
+        }
+        "buy.traffic_moved_until" => {
+            "Your {traffic} of unused traffic moves to the new plan if you pay by {date}: {total} in total."
+        }
         "buy.leftover_until" => "Pay by {date}, or your {traffic} of unused traffic will expire.",
         "buy.leftover_burned" => {
             "Your subscription has ended, so your {traffic} of unused traffic won't carry over."

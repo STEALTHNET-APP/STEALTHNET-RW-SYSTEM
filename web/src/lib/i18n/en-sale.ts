@@ -4,6 +4,8 @@ export const SALE: Record<string, string> = {
   'Промокод не применён: личная скидка больше.': 'The promo code is not applied: your personal discount is bigger.',
   'Применён промокод: он выгоднее личной скидки.': 'The promo code is applied: it gives more than your personal discount.',
   'Подписка закончилась, поэтому остаток трафика {traffic} не перенесётся.': "Your subscription has ended, so your {traffic} of unused traffic won't carry over.",
+  'Остаток трафика {traffic} перейдёт на новый тариф: всего будет {total}.': 'Your {traffic} of unused traffic moves to the new plan: {total} in total.',
+  'Остаток трафика {traffic} перейдёт на новый тариф, если оплатить до {date}: всего будет {total}.': 'Your {traffic} of unused traffic moves to the new plan if you pay by {date}: {total} in total.',
   'Оплатите до {date}, иначе остаток трафика {traffic} сгорит.': 'Pay by {date}, or your {traffic} of unused traffic will expire.',
   'Продлить можно с {date}': 'You can renew from {date}',
   'Эту подписку уже продлевали недавно.': 'This subscription was renewed recently.',

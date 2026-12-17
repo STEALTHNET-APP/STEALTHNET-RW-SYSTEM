@@ -1,6 +1,6 @@
 use crate::DomainError;
 use crate::plan::Lapse;
-use crate::traffic::{TrafficPolicy, TrafficReset};
+use crate::traffic::{TrafficPolicy, TrafficReset, unused_extra};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +30,12 @@ pub struct RenewalRules {
     pub after_end: TrafficAfterEnd,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min_days: Option<u32>,
+    #[serde(skip_serializing_if = "is_off")]
+    pub from_other: bool,
+}
+
+fn is_off(value: &bool) -> bool {
+    !value
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +46,19 @@ pub struct Counter {
     pub kept: u64,
 }
 
+impl Counter {
+    pub fn new(limit: u64, used: u64, extra: u64, carries: bool) -> Self {
+        let unused = unused_extra(limit, used, extra);
+        let kept = if carries { unused } else { 0 };
+        Counter {
+            limit,
+            used,
+            burned: unused - kept,
+            kept,
+        }
+    }
+}
+
 impl RenewalRules {
     pub fn is_default(&self) -> bool {
         *self == RenewalRules::default()
@@ -47,6 +66,13 @@ impl RenewalRules {
 
     pub fn burns(&self, traffic: &TrafficPolicy) -> bool {
         self.after_end == TrafficAfterEnd::Burn
+            && traffic.is_limited()
+            && traffic.reset == TrafficReset::NoReset
+    }
+
+    pub fn takes_other(&self, traffic: &TrafficPolicy) -> bool {
+        self.from_other
+            && self.traffic == RenewalTraffic::Transfer
             && traffic.is_limited()
             && traffic.reset == TrafficReset::NoReset
     }
@@ -163,7 +189,7 @@ mod tests {
             let rules = RenewalRules {
                 traffic,
                 after_end: TrafficAfterEnd::Burn,
-                min_days: None,
+                ..Default::default()
             };
             let mut packs = counter(150, 40);
             packs.kept = 50 * GIB;
@@ -201,6 +227,44 @@ mod tests {
         assert!(pause(0).validate(None).is_err());
         assert!(pause(4000).validate(None).is_err());
         assert!(RenewalRules::default().validate(Some(1)).is_ok());
+    }
+
+    #[test]
+    fn с_другого_тарифа_переносит_только_включённый_перенос() {
+        let limited = |reset| TrafficPolicy {
+            limit_bytes: Some(90 * GIB),
+            reset,
+        };
+        let on = RenewalRules {
+            traffic: RenewalTraffic::Transfer,
+            from_other: true,
+            ..Default::default()
+        };
+        assert!(on.takes_other(&limited(TrafficReset::NoReset)));
+        assert!(!on.takes_other(&limited(TrafficReset::Month)));
+        assert!(!on.takes_other(&limited(TrafficReset::OnPayment)));
+        assert!(!on.takes_other(&TrafficPolicy::UNLIMITED));
+        for off in [
+            RenewalRules {
+                from_other: false,
+                ..on
+            },
+            RenewalRules {
+                traffic: RenewalTraffic::Grow,
+                ..on
+            },
+        ] {
+            assert!(!off.takes_other(&limited(TrafficReset::NoReset)));
+        }
+        assert_eq!(
+            serde_json::to_value(RenewalRules {
+                from_other: false,
+                ..on
+            })
+            .unwrap()
+            .get("from_other"),
+            None
+        );
     }
 
     #[test]

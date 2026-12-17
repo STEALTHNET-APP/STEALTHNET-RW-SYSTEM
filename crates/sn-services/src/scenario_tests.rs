@@ -2780,6 +2780,7 @@ async fn старая_вкладка_не_стирает_продление_и_�
         traffic: RenewalTraffic::Transfer,
         after_end: TrafficAfterEnd::Burn,
         min_days: Some(10),
+        from_other: true,
     };
     let ops = services.tariffs();
     let saved = ops
@@ -2794,10 +2795,19 @@ async fn старая_вкладка_не_стирает_продление_и_�
     for old in [
         serde_json::json!({}),
         serde_json::json!({ "renewal": null }),
+        serde_json::json!({ "renewal": {"traffic": "transfer", "after_end": "burn", "min_days": 10} }),
     ] {
         let kept = ops.update(tariff.id, &body(old), admin).await.unwrap();
         assert_eq!(kept.renewal, rules);
     }
+    let growing = serde_json::json!({ "renewal": {"traffic": "grow", "from_other": true} });
+    let growing = ops.update(tariff.id, &body(growing), admin).await.unwrap();
+    assert!(growing.renewal.is_default());
+    let again = body(serde_json::json!({ "renewal": rules }));
+    assert_eq!(
+        ops.update(tariff.id, &again, admin).await.unwrap().renewal,
+        rules
+    );
     for wrong in [
         serde_json::json!({ "renewal": { "min_days": 30 } }),
         serde_json::json!({ "renewal": { "min_days": 0 } }),

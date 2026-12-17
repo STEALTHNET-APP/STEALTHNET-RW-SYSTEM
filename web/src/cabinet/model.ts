@@ -8,7 +8,7 @@ import type { News } from './newsDesk';
 import type { Term } from '../lib/offers';
 import { subscriptionTitle } from '../lib/planTerm';
 import type { OfferPromotion, QuotePromotion } from '../lib/promo';
-import type { LeftoverNote } from '../lib/renewalRules';
+import type { LeftoverNote, MovedNote } from '../lib/renewalRules';
 import type { FriendGift } from '../lib/referral';
 import type { Currency } from '../lib/types';
 
@@ -167,6 +167,7 @@ export type Quote = {
   current?: { subscription_id: number; tariff: string | null; trial: boolean; expire_at: string | null } | null;
   promotion?: QuotePromotion | null;
   leftover?: LeftoverNote | null;
+  moved?: MovedNote | null;
 };
 
 export function transitionText(current: string | null): string {

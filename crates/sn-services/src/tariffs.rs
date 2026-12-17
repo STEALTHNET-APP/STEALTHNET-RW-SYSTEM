@@ -6,7 +6,7 @@ use sn_domain::DomainError;
 use sn_domain::format::{self, plural_ru};
 use sn_domain::ids::{AdminId, CategoryId, PeriodId, RemnaUserId, SquadId, TariffId};
 use sn_domain::money::{Currency, Stars};
-use sn_domain::renewal::RenewalRules;
+use sn_domain::renewal::{RenewalRules, RenewalTraffic, TrafficAfterEnd};
 use sn_domain::tariff::{
     Category, CurrencyPrices, DeviceDiscount, DevicePolicy, Tariff, TariffChannels, TariffPeriod,
     TrafficAddon, check_device_discounts, check_subscription_limit, clean_description,
@@ -231,9 +231,18 @@ pub struct TariffInput {
     #[serde(default)]
     pub device_discounts: Vec<DeviceDiscount>,
     #[serde(default)]
-    pub renewal: Option<RenewalRules>,
+    pub renewal: Option<RenewalInput>,
     #[serde(default)]
     pub texts: Option<TariffTexts>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct RenewalInput {
+    pub traffic: RenewalTraffic,
+    pub after_end: TrafficAfterEnd,
+    pub min_days: Option<u32>,
+    pub from_other: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -511,12 +520,25 @@ impl TariffInput {
             squads: self.squads.clone(),
             external_squad: self.external_squad,
             device_discounts: self.discounts(),
-            renewal: self.renewal.unwrap_or_default(),
+            renewal: self.renewal_of(RenewalRules::default()),
+        }
+    }
+
+    fn renewal_of(&self, saved: RenewalRules) -> RenewalRules {
+        let Some(input) = self.renewal else {
+            return saved;
+        };
+        let from_other = input.from_other.unwrap_or(saved.from_other);
+        RenewalRules {
+            traffic: input.traffic,
+            after_end: input.after_end,
+            min_days: input.min_days,
+            from_other: from_other && input.traffic == RenewalTraffic::Transfer,
         }
     }
 
     fn renewal_over(&self, saved: RenewalRules) -> ServiceResult<RenewalRules> {
-        let rules = self.renewal.unwrap_or(saved);
+        let rules = self.renewal_of(saved);
         let shortest = self
             .periods
             .iter()

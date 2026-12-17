@@ -1,7 +1,7 @@
 use super::*;
 use chrono::{DateTime, Duration, Utc};
 use sn_domain::ids::{CategoryId, RemnaUserId, SquadId, SubscriptionId};
-use sn_domain::renewal::{RenewalRules, TrafficAfterEnd};
+use sn_domain::renewal::{RenewalRules, RenewalTraffic, TrafficAfterEnd};
 use sn_domain::subscription::{
     AutoRenewState, RemnaLink, RemnaMirror, SubscriptionKind, SubscriptionStatus,
 };
@@ -236,6 +236,77 @@ async fn бот_предупреждает_что_остаток_сгорит() 
                 assert!(text.contains("60\u{a0}ГБ"), "{text}");
             }
             None => assert!(!text.contains("остаток"), "{text}"),
+        }
+    }
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn бот_называет_остаток_который_перейдёт_на_другой_тариф() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    let category = make_category(&db, "Обычный").await;
+    let other = make_category(&db, "Быстрый").await;
+    let standard = make_tariff(&db, category, "Стандарт", RenewalRules::default()).await;
+    let on = RenewalRules {
+        traffic: RenewalTraffic::Transfer,
+        from_other: true,
+        ..Default::default()
+    };
+    let premium = make_tariff(&db, other, "Премиум", on).await;
+    handle_update(&ctx, text_update(1, 833, "/start")).await;
+    let client = client_of(&services, 833).await.unwrap();
+    let id = subscribed(&db, client.id, &standard, Utc::now() + Duration::hours(5)).await;
+    let period = format!("p:{}", premium.periods[0].id);
+    for (update, rules, wanted) in [
+        (10, on, Some("на новый тариф: всего будет 160\u{a0}ГБ")),
+        (
+            20,
+            RenewalRules {
+                after_end: TrafficAfterEnd::Burn,
+                ..on
+            },
+            Some("если оплатить до"),
+        ),
+        (
+            30,
+            RenewalRules {
+                from_other: false,
+                ..on
+            },
+            None,
+        ),
+    ] {
+        {
+            let mut conn = db.store.conn().await.unwrap();
+            conn.tariffs()
+                .set_renewal(premium.id, &rules)
+                .await
+                .unwrap();
+        }
+        for (step, data) in [
+            "buy".to_string(),
+            format!("buy:all:{id}"),
+            format!("t:{}", premium.id),
+            period.clone(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            handle_update(&ctx, callback_update(update + step as i64, 833, &data)).await;
+        }
+        let text = last_text(&server).await;
+        assert!(text.contains("Будет переход на тариф «Премиум»"), "{text}");
+        match wanted {
+            Some(wanted) => {
+                assert!(
+                    text.contains("Остаток трафика 60\u{a0}ГБ перейдёт"),
+                    "{text}"
+                );
+                assert!(text.contains(wanted), "{text}");
+            }
+            None => assert!(!text.contains("Остаток"), "{text}"),
         }
     }
     db.cleanup().await;

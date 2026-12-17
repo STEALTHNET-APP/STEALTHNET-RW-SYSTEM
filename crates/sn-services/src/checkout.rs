@@ -145,6 +145,8 @@ pub struct QuoteView {
     pub promotion: Option<crate::promotions::PromotionNote>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub leftover: Option<crate::renewal_rules::LeftoverNote>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moved: Option<crate::renewal_rules::MovedNote>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1411,21 +1413,22 @@ impl<'a> Checkout<'a> {
             _ => None,
         };
         let now = self.services.now();
-        let leftover = match (prepared.kind, prepared.current.as_ref()) {
-            (PlanKind::Renewal, Some(current))
-                if prepared.tariff.renewal.burns(&prepared.tariff.traffic) =>
-            {
+        let (tariff, policy) = (&prepared.tariff, &prepared.tariff.traffic);
+        let (leftover, moved) = match (prepared.kind, prepared.current.as_ref()) {
+            (PlanKind::Renewal, Some(current)) if tariff.renewal.burns(policy) => {
                 let mut conn = self.services.store().conn().await?;
-                crate::renewal_rules::leftover_note(
-                    &mut conn,
-                    &prepared.tariff,
-                    current,
-                    lapse,
-                    now,
-                )
-                .await?
+                let note =
+                    crate::renewal_rules::leftover_note(&mut conn, tariff, current, lapse, now)
+                        .await?;
+                (note, None)
             }
-            _ => None,
+            (PlanKind::Change, Some(current)) if tariff.renewal.takes_other(policy) => {
+                let mut conn = self.services.store().conn().await?;
+                let note = crate::renewal_rules::moved_note(&mut conn, tariff, current, lapse, now)
+                    .await?;
+                (None, note)
+            }
+            _ => (None, None),
         };
         let expire_preview = lapsed_expire_at(
             prepared.kind,
@@ -1459,6 +1462,7 @@ impl<'a> Checkout<'a> {
             current,
             promotion: prepared.promotion,
             leftover,
+            moved,
         })
     }
 

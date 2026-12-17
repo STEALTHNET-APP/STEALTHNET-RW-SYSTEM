@@ -17,16 +17,19 @@ const TRANSFER: RenewalRules = RenewalRules {
     traffic: RenewalTraffic::Transfer,
     after_end: TrafficAfterEnd::Keep,
     min_days: None,
+    from_other: false,
 };
 const BURN: RenewalRules = RenewalRules {
     traffic: RenewalTraffic::Grow,
     after_end: TrafficAfterEnd::Burn,
     min_days: None,
+    from_other: false,
 };
 const PAUSE: RenewalRules = RenewalRules {
     traffic: RenewalTraffic::Grow,
     after_end: TrafficAfterEnd::Keep,
     min_days: Some(10),
+    from_other: false,
 };
 
 async fn metered(kit: &Kit, rules: RenewalRules) -> Tariff {
@@ -457,4 +460,197 @@ async fn до_оплаты_видно_сколько_сгорит_и_до_как
 
 async fn soon(kit: &Kit, subscription: &Subscription, left: Duration) -> Subscription {
     expire_in(kit, subscription, moment(left), SubscriptionStatus::Active).await
+}
+
+const FROM_OTHER: RenewalRules = RenewalRules {
+    from_other: true,
+    ..TRANSFER
+};
+
+async fn next_tariff(kit: &Kit, rules: RenewalRules) -> Tariff {
+    let category = category(&kit.services, "Премиум").await;
+    let tariff = tariff(
+        &kit.services,
+        category,
+        "Премиум",
+        TrafficPolicy {
+            limit_bytes: Some(300 * GIB),
+            reset: TrafficReset::NoReset,
+        },
+        vec![squad(2)],
+    )
+    .await;
+    set_rules(kit, &tariff, rules).await
+}
+
+#[tokio::test]
+async fn с_пробного_остаток_переходит_только_при_включённой_настройке() {
+    let Some(kit) = kit().await else { return };
+    let next = next_tariff(&kit, FROM_OTHER).await;
+    let checkout = kit.services.checkout();
+    for (telegram, rules, ago, expected, note) in [
+        (2_100_000_001, FROM_OTHER, None, 303, Some((3, 303, false))),
+        (2_200_000_001, TRANSFER, None, 300, None),
+        (
+            2_300_000_001,
+            RenewalRules {
+                after_end: TrafficAfterEnd::Burn,
+                ..FROM_OTHER
+            },
+            Some(Duration::minutes(20)),
+            303,
+            Some((3, 303, true)),
+        ),
+        (
+            2_400_000_001,
+            RenewalRules {
+                after_end: TrafficAfterEnd::Burn,
+                ..FROM_OTHER
+            },
+            Some(Duration::hours(3)),
+            300,
+            None,
+        ),
+        (
+            2_500_000_001,
+            FROM_OTHER,
+            Some(Duration::hours(3)),
+            303,
+            Some((3, 303, false)),
+        ),
+    ] {
+        let next = set_rules(&kit, &next, rules).await;
+        let client_id = client(&kit.services, telegram).await;
+        credit(&kit.services, client_id, 100_000).await;
+        let order_id = checkout.start_trial(client_id, None).await.unwrap();
+        kit.services.fulfillment().run(order_id).await.unwrap();
+        let trial = order(&kit.services, order_id).await;
+        let trial = subscription(&kit.services, &trial).await;
+        let mut trial = set_user(&kit, &trial, |user| {
+            user.traffic_limit_bytes = (10 * GIB) as i64;
+            user.user_traffic.used_traffic_bytes = (7 * GIB) as i64;
+        })
+        .await;
+        if let Some(ago) = ago {
+            trial = ended(&kit, &trial, ago).await;
+        }
+        let view = checkout
+            .quote(client_id, &cart(&next, 30, Some(&trial)))
+            .await
+            .unwrap();
+        assert_eq!(view.kind, PlanKind::Change);
+        assert_eq!(view.leftover, None);
+        let shown = view
+            .moved
+            .map(|note| (note.bytes / GIB, note.total / GIB, note.until.is_some()));
+        assert_eq!(shown, note, "{telegram}");
+        assert_eq!(
+            serde_json::to_value(&view).unwrap().get("moved").is_some(),
+            note.is_some()
+        );
+        let order = renew(&kit, client_id, &next, &trial).await;
+        assert_eq!(counter(&kit, &trial).await, (expected, 0), "{telegram}");
+        let snapshot = serde_json::to_value(order.snapshot.unwrap()).unwrap();
+        assert_eq!(
+            snapshot["renewal"].get("from_other").is_some(),
+            rules.from_other
+        );
+    }
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn с_тарифа_другой_категории_переходит_остаток_нынешней_подписки() {
+    let Some(kit) = kit().await else { return };
+    let standard = metered(&kit, RenewalRules::default()).await;
+    let next = next_tariff(&kit, FROM_OTHER).await;
+    let checkout = kit.services.checkout();
+    let month = TrafficStrategy::Month;
+    for (telegram, limit, strategy, expected) in [
+        (821, 100, None, 360),
+        (822, 0, None, 300),
+        (823, 100, Some(month), 360),
+        (824, 30, None, 300),
+    ] {
+        let (client_id, current) = holder(&kit, &standard, telegram, 40).await;
+        let current = set_user(&kit, &current, |user| {
+            user.traffic_limit_bytes = (limit * GIB) as i64;
+            if let Some(strategy) = strategy {
+                user.traffic_limit_strategy = strategy;
+            }
+        })
+        .await;
+        let view = checkout
+            .quote(client_id, &cart(&next, 30, Some(&current)))
+            .await
+            .unwrap();
+        assert_eq!(
+            view.moved.map(|note| note.total / GIB),
+            (expected > 300).then_some(expected as u64)
+        );
+        let fresh = checkout
+            .quote(client_id, &cart(&next, 30, None))
+            .await
+            .unwrap();
+        if fresh.kind == PlanKind::New {
+            assert_eq!(fresh.moved, None);
+        }
+        let order = renew(&kit, client_id, &next, &current).await;
+        assert_eq!(order.kind, OrderKind::Change);
+        assert_eq!(counter(&kit, &current).await, (expected, 0), "{telegram}");
+    }
+
+    sqlx::query("UPDATE tariffs SET traffic_reset = 'month' WHERE id = $1")
+        .bind(next.id.0)
+        .execute(kit.services.store().pool())
+        .await
+        .unwrap();
+    let (client_id, current) = holder(&kit, &standard, 825, 40).await;
+    let view = checkout
+        .quote(client_id, &cart(&next, 30, Some(&current)))
+        .await
+        .unwrap();
+    assert_eq!(view.moved, None);
+    renew(&kit, client_id, &next, &current).await;
+    assert_eq!(counter(&kit, &current).await, (300, 0));
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn повтор_перехода_после_сбоя_переносит_остаток_один_раз() {
+    let Some(kit) = kit().await else { return };
+    let standard = metered(&kit, RenewalRules::default()).await;
+    let next = next_tariff(&kit, FROM_OTHER).await;
+    let fulfillment = kit.services.fulfillment();
+    let (client_id, current) = holder(&kit, &standard, 841, 40).await;
+    let order = buy_with_balance(&kit.services, client_id, cart(&next, 30, Some(&current))).await;
+    kit.remna
+        .fail_on("reset_user_traffic", Fault::TimeoutAfterApply);
+    let first = fulfillment.run(order.id).await.unwrap();
+    assert!(
+        matches!(first, FulfillmentOutcome::Retry { .. }),
+        "{first:?}"
+    );
+    set_user(&kit, &current, |user| {
+        user.user_traffic.used_traffic_bytes = (5 * GIB) as i64;
+    })
+    .await;
+    let second = fulfillment.run(order.id).await.unwrap();
+    assert!(
+        matches!(second, FulfillmentOutcome::Done { .. }),
+        "{second:?}"
+    );
+    assert_eq!(counter(&kit, &current).await, (360, 5));
+    assert_eq!(resets(&kit), 1);
+
+    let (client_id, current) = holder(&kit, &standard, 842, 40).await;
+    let order = buy_with_balance(&kit.services, client_id, cart(&next, 30, Some(&current))).await;
+    sqlx::query("UPDATE orders SET snapshot = snapshot #- '{renewal,from_other}' WHERE id = $1")
+        .bind(order.id.0)
+        .execute(kit.services.store().pool())
+        .await
+        .unwrap();
+    fulfillment.run(order.id).await.unwrap();
+    assert_eq!(counter(&kit, &current).await, (300, 0));
+    kit.db.cleanup().await;
 }

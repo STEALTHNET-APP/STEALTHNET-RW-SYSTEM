@@ -11,7 +11,7 @@ registerHooks({
   },
 });
 
-const { leftoverText, pausedUntil } = await import('./renewalRules.ts');
+const { leftoverText, movedText, pausedUntil } = await import('./renewalRules.ts');
 
 const NOW = Date.parse('2026-11-10T12:00:00Z');
 const LATER = '2026-11-15T12:00:00Z';
@@ -30,4 +30,11 @@ test('остаток трафика назван до оплаты', () => {
   assert.equal(leftoverText(undefined, size), null);
   assert.match(leftoverText({ bytes: 60, burned: true, until: LATER }, size), /60\u00a0ГБ не перенесётся/);
   assert.match(leftoverText({ bytes: 60, burned: false, until: LATER }, size), /^Оплатите до 15.ноября/);
+});
+
+test('переход на другой тариф называет остаток и новый объём', () => {
+  const size = (bytes) => `${bytes} ГБ`;
+  assert.equal(movedText(undefined, size), null);
+  assert.match(movedText({ bytes: 3, total: 93 }, size), /3\u00a0ГБ перейдёт на новый тариф: всего будет 93\u00a0ГБ/);
+  assert.match(movedText({ bytes: 3, total: 93, until: LATER }, size), /если оплатить до 15.ноября/);
 });

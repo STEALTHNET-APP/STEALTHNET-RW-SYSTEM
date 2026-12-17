@@ -11,7 +11,7 @@ registerHooks({
   },
 });
 
-const { blankDraft, botDescription, categoryTitle, draftOf, dropPlace, hasBotTexts, hasText, inputOf, moveItem, nextSort, notesOf, removalPath, renewalExample, sortPeriodsByDays, textsOf } = await import('./model.ts');
+const { blankDraft, botDescription, categoryTitle, draftOf, dropPlace, hasBotTexts, hasText, inputOf, moveItem, nextSort, notesOf, otherExample, removalPath, renewalExample, sortPeriodsByDays, textsOf } = await import('./model.ts');
 
 test('moveItem переставляет элементы и не меняет исходный список', () => {
   const source = ['a', 'b', 'c', 'd'];
@@ -102,18 +102,29 @@ test('categoryTitle предупреждает о скрытой категор�
 test('новый тариф сохраняется с прежними правилами продления', () => {
   const draft = { ...blankDraft(1, [{ uuid: 'a', name: 'EU', nodes: 1 }], 'RUB'), name: 'Стандарт' };
   draft.periods[0].price = '199';
-  assert.deepEqual(inputOf(draft, 'RUB').body.renewal, { traffic: 'grow', after_end: 'keep' });
+  assert.deepEqual(inputOf(draft, 'RUB').body.renewal, { traffic: 'grow', after_end: 'keep', from_other: false });
 });
 
 test('правила продления проходят форму туда и обратно', () => {
   const draft = { ...blankDraft(1, [{ uuid: 'a', name: 'EU', nodes: 1 }], 'RUB'), name: 'Стандарт', gb: '100', renewalTraffic: 'transfer', afterEnd: 'burn', minDays: '10' };
   draft.periods[0].price = '199';
   const { body } = inputOf(draft, 'RUB');
-  assert.deepEqual(body.renewal, { traffic: 'transfer', after_end: 'burn', min_days: 10 });
+  assert.deepEqual(body.renewal, { traffic: 'transfer', after_end: 'burn', from_other: false, min_days: 10 });
   const opened = draftOf({ ...body, id: 5, periods: body.periods.map((p, id) => ({ ...p, id })) }, { bot: true, cabinet: true, miniapp: true }, 'RUB');
   assert.deepEqual([opened.renewalTraffic, opened.afterEnd, opened.minDays], ['transfer', 'burn', '10']);
   const old = draftOf({ ...body, renewal: undefined, id: 5, periods: [] }, { bot: true, cabinet: true, miniapp: true }, 'RUB');
   assert.deepEqual([old.renewalTraffic, old.afterEnd, old.minDays], ['grow', 'keep', '']);
+});
+
+test('перенос с другого тарифа сохраняется только вместе с переносом остатка', () => {
+  const draft = { ...blankDraft(1, [{ uuid: 'a', name: 'EU', nodes: 1 }], 'RUB'), name: 'Стандарт', gb: '90', fromOther: true };
+  draft.periods[0].price = '199';
+  assert.equal(inputOf(draft, 'RUB').body.renewal.from_other, false);
+  const { body } = inputOf({ ...draft, renewalTraffic: 'transfer' }, 'RUB');
+  assert.equal(body.renewal.from_other, true);
+  const opened = draftOf({ ...body, id: 5, periods: [] }, { bot: true, cabinet: true, miniapp: true }, 'RUB');
+  assert.equal(opened.fromOther, true);
+  assert.match(otherExample('90'), /осталось 3.ГБ, клиент купил 90. Станет 0 из 93/);
 });
 
 test('перерыв между продлениями короче самого короткого срока', () => {

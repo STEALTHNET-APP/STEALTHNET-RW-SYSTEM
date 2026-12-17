@@ -5,7 +5,7 @@ import { count, dateLong, days as dayCount, money, MINUS, type Money } from '../
 import { t } from '../lib/i18n';
 import { planWithTerm } from '../lib/planTerm';
 import { promoCut, promoOf, promoQuoteNote, promoTitle } from '../lib/promo';
-import { leftoverText, momentText, pausedUntil } from '../lib/renewalRules';
+import { leftoverText, momentText, movedText, pausedUntil } from '../lib/renewalRules';
 import { supportTickets } from '../lib/support';
 import { Card, useCabinet } from './CabinetApp';
 import { CancelPaymentButton, CancelPaymentError } from './CancelPayment';
@@ -338,6 +338,7 @@ export function Pay() {
   const q = quote?.quote ?? null;
   const quoteNote = promoQuoteNote(quote?.promotion);
   const leftover = blocked ? null : leftoverText(quote?.leftover, gbText);
+  const moved = blocked ? null : movedText(quote?.moved, gbText);
   const totalText = starsMode && q?.stars ? stars(q.stars.total) : q ? priceOf(q.total) : '';
   const deviceCut = q ? (linesOf(q.lines, 'device_discount')[0] ?? null) : null;
   const ladder = ladderText(offer?.tariff.device_discounts);
@@ -740,6 +741,11 @@ export function Pay() {
                 <strong>{t('К оплате')}</strong>
                 <span className="cb-due-sum">{totalText}</span>
               </div>
+              {moved ? (
+                <p className="cb-muted" role="status">
+                  {moved}
+                </p>
+              ) : null}
               {leftover ? (
                 <p className="cb-leftover" role="status">
                   {leftover}

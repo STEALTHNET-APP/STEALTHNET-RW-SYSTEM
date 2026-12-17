@@ -12,7 +12,7 @@ import { openExternal, webApp } from './telegram';
 import { methodKey } from '../lib/methods';
 import { payTaken, stageOf } from '../lib/payWatch';
 import { promoCut, promoOf, promoQuoteNote, promoTitle } from '../lib/promo';
-import { leftoverText, momentText, pausedUntil } from '../lib/renewalRules';
+import { leftoverText, momentText, movedText, pausedUntil } from '../lib/renewalRules';
 import { categoryOffers, categoryPick, deviceChoice, devicesNow, firstPick, flatFirst, flatPlans, flatTerm, forSale, offerById, offerCategories, ownOf, plansNote, renewsCurrent, SHORT_PERIOD_DAYS, tariffPick, targetPick, termNote, type OfferPick } from '../lib/offers';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 import { TariffNote, TgSpan } from '../lib/TgText';
@@ -282,7 +282,7 @@ export function MiniPlans() {
   const promoLines = adjustments.filter((line) => !isPersonal(line));
   const saleLines = q ? [...linesOf(q.lines, 'promotion'), ...adjustments.filter(isPersonal)] : [];
   const quoteNote = promoQuoteNote(quote?.promotion);
-  const leftover = leftoverText(quote?.leftover, gbText);
+  const leftover = leftoverText(quote?.leftover, gbText) ?? movedText(quote?.moved, gbText);
   const rows = flat ? flat.flatMap((o) => o.periods.slice(0, 1).map((p) => ({ offer: o, period: p }))) : offer ? offer.periods.map((p) => ({ offer, period: p })) : [];
   const offerPromo = promoOf(rows.map((row) => row.period));
   const description = offer ? plansNote(flat, offer) : '';
