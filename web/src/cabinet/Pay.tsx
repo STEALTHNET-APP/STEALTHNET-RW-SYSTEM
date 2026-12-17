@@ -17,6 +17,7 @@ import { waitTitle, type PaymentProgress } from './payments';
 import { checkPromo, handedCode, mineTitle, promoFailText, useMinePromo } from './promo';
 import { CABINET_SUB_KEY, useSubs } from './SubSwitch';
 import { fullCategory, fullNote, NEWEST, newTargetNote, payTargets, remember, resolveTarget, subName, subState, targetTitle, targetView, type PayTarget } from './subs';
+import { freshPlans, linkedTarget, plansFor, ruledFlat, ruledTargets } from './renewPlans';
 import { usePayWait, type PayWait } from './usePayWait';
 import { methodKey } from '../lib/methods';
 import type { PayState } from '../lib/payWatch';
@@ -132,6 +133,7 @@ export function Pay() {
   const touched = useRef(params.has('tariff'));
   const asking = mayAsk(me);
   const opened = useRef(!asking);
+  const linked = useRef(false);
 
   useEffect(() => {
     api<Catalog>(params.get('payment') || asking ? '/api/client/catalog' : '/api/client/catalog?step=opened')
@@ -142,7 +144,8 @@ export function Pay() {
   const list = subs.list ?? [];
   const options = me.options !== false;
   const common = useMemo(() => (catalog ? forSale(catalog.tariffs, catalog.currency, options) : []), [catalog, options]);
-  const step = asking && (!catalog || subs.list === undefined) ? null : buyStep(me, list, common, params, params.has('payment'));
+  const rule = (multi && catalog?.renewal) || null;
+  const step = asking && (!catalog || subs.list === undefined) ? null : buyStep(me, list, freshPlans(common, rule), params, params.has('payment'));
   const answer = step?.at === 'plans' ? step.answer : null;
   const shown = step?.at === 'plans' || step?.at === 'plain';
   const key = stepKey(step);
@@ -157,9 +160,12 @@ export function Pay() {
     setError(null);
   }
   const base = offerById(common, tariffId);
-  const full = useMemo(() => fullCategory(list, multi, base?.category), [list, multi, base]);
+  const full = useMemo(() => (rule ? null : fullCategory(list, multi, base?.category)), [rule, list, multi, base]);
   const each = site.trial?.each === true;
-  const targets = useMemo(() => (answer === null ? payTargets(list, multi, full, each) : answerTargets(list, full, each, answer)), [list, multi, full, each, answer]);
+  const targets = useMemo(
+    () => (rule ? ruledTargets(list, common, rule, each, answer) : answer === null ? payTargets(list, multi, full, each) : answerTargets(list, full, each, answer)),
+    [rule, common, list, multi, full, each, answer],
+  );
   const asked: PayTarget | null = params.get('sub') === 'new' ? 'new' : (subs.chosen?.subscription.id ?? null);
 
   useLayoutEffect(() => {
@@ -186,12 +192,13 @@ export function Pay() {
   }, [key]);
 
   const live = subs.list === undefined || target === null ? undefined : targetView(list, target, multi);
-  const offers = useMemo(() => withOwnDevices(common, live, options), [common, live, options]);
+  const plain = useMemo(() => plansFor(common, rule, target, list), [common, rule, target, list]);
+  const offers = useMemo(() => withOwnDevices(plain, live, options), [plain, live, options]);
   const picked = offerById(offers, tariffId);
 
   const categories = useMemo(() => offerCategories(offers), [offers]);
   const siblings = useMemo(() => categoryOffers(offers, picked?.category.id), [offers, picked]);
-  const flat = useMemo(() => (catalog ? flatPlans(offers, catalog.currency) : null), [catalog, offers]);
+  const flat = useMemo(() => (catalog ? (rule ? ruledFlat(plain, offers, catalog.currency) : flatPlans(offers, catalog.currency)) : null), [catalog, rule, plain, offers]);
   const featured = catalog?.featured ?? null;
 
   const current = live ? offerById(offers, live.subscription.tariff_id) : null;
@@ -202,16 +209,31 @@ export function Pay() {
       return;
     }
     const link = { tariffId: Number(params.get('tariff')), periodId: Number(params.get('period')) };
+    if (rule && target !== null && answer === null && !linked.current) {
+      const base = targets.includes(target) ? target : resolveTarget(targets, list, multi, asked);
+      const next = linkedTarget(list, common, rule, targets, base, link.tariffId);
+      if (next !== target) {
+        setTarget(next);
+        return;
+      }
+    }
     const start = flat
       ? flatFirst(startOffers(list, flat, answer, link.tariffId), ownOf(live), link, featured)
       : firstPick(startOffers(list, offers, answer, link.tariffId), ownOf(live), link, featured);
     if (!start) {
       return;
     }
+    linked.current = true;
     setTariffId(start.tariffId);
     setPeriod(start.periodId);
     setDevices(start.devices);
-  }, [catalog, flat, live, tariffId, offers, params, featured, answer, subs.list]);
+  }, [catalog, flat, live, tariffId, offers, params, featured, answer, subs.list, rule, target, targets, asked]);
+
+  useLayoutEffect(() => {
+    if (rule && target !== null && tariffId !== null && !picked) {
+      setTariffId(null);
+    }
+  }, [rule, target, tariffId, picked]);
 
   const offer: TariffOffer | null = picked;
   const included = offer?.tariff.devices.included ?? 0;
@@ -259,7 +281,7 @@ export function Pay() {
     }
     setTarget(next);
     const nextView = targetView(list, next, multi);
-    apply(targetPick(withOwnDevices(common, nextView, options), ownOf(nextView), choice, featured));
+    apply(targetPick(withOwnDevices(plansFor(common, rule, next, list), nextView, options), ownOf(nextView), choice, featured));
     if (typeof next === 'number') {
       remember(CABINET_SUB_KEY, next);
     }

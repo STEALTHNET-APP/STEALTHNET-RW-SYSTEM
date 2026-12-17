@@ -1,7 +1,7 @@
 use super::*;
 use crate::auth::ClientLogin;
 use sn_domain::ClientId;
-use sn_domain::settings::MultiSubscriptions;
+use sn_domain::settings::{MultiSubscriptions, RenewalScope};
 use sn_domain::subscription::{Subscription, SubscriptionStatus};
 use sn_remnawave::fake::panel_time;
 
@@ -205,7 +205,10 @@ async fn оплата_по_ключу_продлевает_именно_эту_�
         conn.settings()
             .set_as(
                 keys::MULTI_SUBSCRIPTIONS,
-                &MultiSubscriptions { enabled: true },
+                &MultiSubscriptions {
+                    enabled: true,
+                    ..Default::default()
+                },
                 None,
             )
             .await
@@ -355,5 +358,48 @@ async fn по_ключу_без_подписки_работает_бесплат
     );
     let full = kit.services.app_api().status(owner, None).await.unwrap();
     assert_eq!(full.vpn_profile.config, Some(free));
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn правило_продления_сужает_тарифы_приложения_и_закрывает_оплату_другого() {
+    let Some(kit) = key_kit().await else { return };
+    let own = plan_for(&kit, "Одно устройство", 1).await;
+    let other = plan_for(&kit, "Два устройства", 2).await;
+    let owner = client(&kit.services, 7_005).await;
+    let held = provision(&kit, owner, &own, 30).await;
+    let entered = try_key(&kit, &link(&held)).await.unwrap();
+    let me = viewer(&kit, &entered.login).await;
+    let app = kit.services.app_api();
+    let names = async || -> Vec<String> {
+        let found = app.plans(me).await.unwrap().plans.into_iter();
+        found.map(|plan| plan.name).collect()
+    };
+    for (scope, expected) in [
+        (RenewalScope::Any, vec!["Одно устройство", "Два устройства"]),
+        (RenewalScope::Category, vec!["Одно устройство"]),
+        (RenewalScope::Own, vec!["Одно устройство"]),
+    ] {
+        {
+            let mut conn = kit.services.store().conn().await.unwrap();
+            conn.settings()
+                .set_as(
+                    keys::MULTI_SUBSCRIPTIONS,
+                    &MultiSubscriptions::new(true, scope),
+                    None,
+                )
+                .await
+                .unwrap();
+        }
+        kit.services.reload().await.unwrap();
+        kit.services.set_remna(Some(kit.remna.clone()));
+        assert_eq!(names().await, expected, "{scope:?}");
+    }
+    let refusal = refused(app.pay(me, &buy(&other, 30), None).await);
+    assert_eq!(
+        (refusal.status, refusal.code.as_ref()),
+        (409, "plan_not_for_subscription")
+    );
+    app.pay(me, &buy(&own, 30), None).await.unwrap();
     kit.db.cleanup().await;
 }

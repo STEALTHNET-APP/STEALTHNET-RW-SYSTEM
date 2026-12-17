@@ -16,8 +16,8 @@ use sn_domain::support::TicketChannel;
 use sn_modules::catalog::antibot;
 use sn_services::ServiceError;
 use sn_services::checkout::{
-    CartRequest, Channel, CheckoutRequest, CheckoutResult, ItemCheckoutRequest, ItemQuoteView,
-    ItemRequest,
+    CartRequest, Channel, CheckoutRequest, CheckoutResult, ClientOffer, ItemCheckoutRequest,
+    ItemQuoteView, ItemRequest,
 };
 use sn_services::login::TelegramLoginStatus;
 use sn_services::purchase_steps::PurchaseStep;
@@ -727,14 +727,21 @@ async fn catalog(
     let offers = state
         .services
         .checkout()
-        .client_catalog(client.0.client_id, client.0.channel)
+        .catalog_in(Some(client.0.channel), Some(client.0.client_id))
         .await?;
+    let renewal =
+        sn_services::renewal_plans::plans(&state.services, client.0.client_id, &offers).await?;
+    let offers: Vec<ClientOffer> = offers.into_iter().map(ClientOffer::from).collect();
     let settings = state.services.settings();
-    Ok(Json(serde_json::json!({
+    let mut body = serde_json::json!({
         "currency": settings.currency,
         "tariffs": offers,
         "featured": settings.landing.featured(),
-    })))
+    });
+    if let Some(renewal) = renewal {
+        body["renewal"] = serde_json::json!(renewal);
+    }
+    Ok(Json(body))
 }
 
 async fn quote(

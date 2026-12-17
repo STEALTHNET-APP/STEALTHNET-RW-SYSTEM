@@ -1243,6 +1243,15 @@ impl<'a> Checkout<'a> {
         if promoted {
             let mut conn = self.services.store().conn().await?;
             crate::renewal_rules::allow(self.services, &mut conn, kind, current.as_ref()).await?;
+            drop(conn);
+            crate::renewal_plans::allow(
+                self.services,
+                client_id,
+                current.as_ref(),
+                &tariff,
+                channel,
+            )
+            .await?;
         }
         let hook = QuoteHook {
             client_id,

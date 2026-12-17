@@ -286,6 +286,7 @@
 | 400 | `email_required`, `email_invalid` | Для этого способа нужна почта |
 | 403 | `account_required` | Гость выбрал тариф не на одно устройство |
 | 404 | `plan_not_found` | Тариф не найден или снят с продажи |
+| 409 | `plan_not_for_subscription` | Эту подписку нельзя продлить по этому тарифу: так решил владелец. Загрузите `GET /plans` ещё раз, там только подходящие тарифы |
 | 502 | `payment_provider_error` | Платёжная система не создала счёт |
 | 503 | `payments_unavailable` | Оплата не настроена |
 
@@ -464,6 +465,7 @@
 | `key_unsupported`, `key_not_found`, `key_outdated` | 400, 404, 409 | Показать `message` у поля с ключом |
 | `email_unconfirmed`, `password_change_required`, `login_disabled`, `devices_locked` | 403 | Показать `message` |
 | `plan_not_found`, `not_found` | 404 | Обновить данные |
+| `plan_not_for_subscription` | 409 | Обновить тарифы и предложить выбрать снова |
 | `method_not_allowed` | 405 | Ошибка в приложении |
 | `plan_option_not_found`, `payment_method_unavailable` | 400 | Обновить тарифы |
 | `tariff_blocked` | 400 | Показать `message` и остальные тарифы |

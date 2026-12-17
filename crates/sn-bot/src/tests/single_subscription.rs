@@ -116,7 +116,10 @@ pub(super) async fn set_multi(services: &Services, enabled: bool) {
         conn.settings()
             .set_as(
                 keys::MULTI_SUBSCRIPTIONS,
-                &MultiSubscriptions { enabled },
+                &MultiSubscriptions {
+                    enabled,
+                    ..Default::default()
+                },
                 None,
             )
             .await

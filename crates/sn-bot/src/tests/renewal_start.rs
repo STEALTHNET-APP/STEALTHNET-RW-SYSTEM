@@ -5,7 +5,7 @@ use sn_domain::client::{Languages, Locale};
 use sn_domain::ids::{CategoryId, RemnaUserId, SquadId, SubscriptionId};
 use sn_domain::module::ModuleId;
 use sn_domain::promotion::PromotionDraft;
-use sn_domain::settings::{MultiSubscriptions, keys};
+use sn_domain::settings::{MultiSubscriptions, RenewalScope, keys};
 use sn_domain::subscription::{
     AutoRenewState, RemnaLink, RemnaMirror, SubscriptionKind, SubscriptionStatus,
 };
@@ -158,7 +158,10 @@ async fn multi(services: &Services, enabled: bool) {
         conn.settings()
             .set_as(
                 keys::MULTI_SUBSCRIPTIONS,
-                &MultiSubscriptions { enabled },
+                &MultiSubscriptions {
+                    enabled,
+                    ..Default::default()
+                },
                 None,
             )
             .await
@@ -1253,5 +1256,192 @@ async fn когда_подписка_одна_на_клиента_бот_не_с
             "{data}"
         );
     }
+    db.cleanup().await;
+}
+
+async fn scoped(services: &Services, scope: RenewalScope) {
+    {
+        let mut conn = services.store().conn().await.unwrap();
+        conn.settings()
+            .set_as(
+                keys::MULTI_SUBSCRIPTIONS,
+                &MultiSubscriptions::new(true, scope),
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    services.reload().await.unwrap();
+}
+
+#[tokio::test]
+async fn правило_своего_тарифа_не_предлагает_сменить_его() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    options(&services, false).await;
+    scoped(&services, RenewalScope::Own).await;
+    let base = category(&db, "Базовые").await;
+    let fast = category(&db, "Быстрые").await;
+    let standard = plan(&db, base, "Стандарт", &[(30, 300), (90, 800)], PLAIN).await;
+    let large = plan(&db, base, "Большой", &[(30, 400), (90, 900)], PLAIN).await;
+    let premium = plan(&db, fast, "Премиум", &[(30, 500), (90, 1_400)], PLAIN).await;
+    let client = started(&ctx, &services, 1_101).await;
+    let sub = paid(&db, client, &standard).await;
+
+    let (renewing, buttons) = press(&ctx, &server, 1_101, &format!("buy:{sub}")).await;
+    assert!(
+        renewing.starts_with("<b>Продление: Стандарт</b>"),
+        "{renewing}"
+    );
+    assert!(!has_change(&buttons), "{buttons:?}");
+    for old in [
+        all(sub),
+        format!("t:{}", large.id),
+        format!("t:{}", premium.id),
+        format!("p:{}", premium.periods[0].id),
+    ] {
+        let (text, buttons) = press(&ctx, &server, 1_101, &old).await;
+        assert_eq!(text, renewing, "{old}");
+        assert!(!has_change(&buttons), "{old} {buttons:?}");
+    }
+    press(
+        &ctx,
+        &server,
+        1_101,
+        &format!("p:{}", standard.periods[1].id),
+    )
+    .await;
+    let (text, _) = press(&ctx, &server, 1_101, "sum").await;
+    assert!(text.contains("<b>Оплата</b>"), "{text}");
+
+    press(&ctx, &server, 1_101, "buy:new").await;
+    let (text, buttons) = (last_text(&server).await, last_buttons(&server).await);
+    assert!(is_list(&text), "{text}");
+    for tariff in [&standard, &large, &premium] {
+        assert!(buttons.contains(&format!("t:{}", tariff.id)), "{buttons:?}");
+    }
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn правило_категории_показывает_при_смене_только_её_тарифы() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    options(&services, false).await;
+    scoped(&services, RenewalScope::Category).await;
+    let base = category(&db, "Базовые").await;
+    let fast = category(&db, "Быстрые").await;
+    let standard = plan(&db, base, "Стандарт", &[(30, 300), (90, 800)], PLAIN).await;
+    let large = plan(&db, base, "Большой", &[(30, 400), (90, 900)], PLAIN).await;
+    let premium = plan(&db, fast, "Премиум", &[(30, 500), (90, 1_400)], PLAIN).await;
+    let client = started(&ctx, &services, 1_102).await;
+    let first = paid(&db, client, &standard).await;
+    let second = paid(&db, client, &premium).await;
+
+    let (_, buttons) = press(&ctx, &server, 1_102, &format!("buy:{second}")).await;
+    assert!(!has_change(&buttons), "в категории один тариф: {buttons:?}");
+    let (_, buttons) = press(&ctx, &server, 1_102, &format!("buy:{first}")).await;
+    assert!(buttons.contains(&all(first)), "{buttons:?}");
+    let (text, _) = press(&ctx, &server, 1_102, &all(first)).await;
+    assert!(is_list(&text), "{text}");
+    assert_eq!(
+        rows(&server).await,
+        [
+            vec![format!("t:{}", standard.id)],
+            vec![format!("t:{}", large.id)],
+            vec![format!("buy:{first}"), "m".to_string()],
+        ]
+    );
+    press(&ctx, &server, 1_102, &format!("t:{}", large.id)).await;
+    press(&ctx, &server, 1_102, &format!("p:{}", large.periods[0].id)).await;
+    let (text, _) = press(&ctx, &server, 1_102, "sum").await;
+    assert!(text.contains("<b>Оплата</b>\nБольшой · 30"), "{text}");
+    assert!(text.contains("Продление: подписка будет"), "{text}");
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn после_снятия_своего_тарифа_бот_предлагает_его_категорию_а_пустую_заменяет_всеми() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    options(&services, false).await;
+    scoped(&services, RenewalScope::Own).await;
+    let base = category(&db, "Базовые").await;
+    let fast = category(&db, "Быстрые").await;
+    let standard = plan(&db, base, "Стандарт", &[(30, 300), (90, 800)], PLAIN).await;
+    let large = plan(&db, base, "Большой", &[(30, 400), (90, 900)], PLAIN).await;
+    let small = plan(&db, base, "Малый", &[(30, 200), (90, 500)], PLAIN).await;
+    let premium = plan(&db, fast, "Премиум", &[(30, 500), (90, 1_400)], PLAIN).await;
+    let client = started(&ctx, &services, 1_103).await;
+    let sub = paid(&db, client, &standard).await;
+    let off = async |tariff: &Tariff| {
+        let mut conn = db.store.conn().await.unwrap();
+        conn.tariffs().set_on_sale(tariff.id, false).await.unwrap();
+    };
+    off(&standard).await;
+    let (text, buttons) = press(&ctx, &server, 1_103, &format!("buy:{sub}")).await;
+    assert!(is_list(&text), "{text}");
+    for tariff in [&large, &small] {
+        assert!(buttons.contains(&format!("t:{}", tariff.id)), "{buttons:?}");
+    }
+    assert!(
+        !buttons.contains(&format!("t:{}", premium.id)),
+        "{buttons:?}"
+    );
+    off(&large).await;
+    off(&small).await;
+    press(&ctx, &server, 1_103, &format!("buy:{sub}")).await;
+    let (_, buttons) = press(
+        &ctx,
+        &server,
+        1_103,
+        &format!("p:{}", premium.periods[0].id),
+    )
+    .await;
+    assert!(!buttons.is_empty());
+    let (text, _) = press(&ctx, &server, 1_103, "sum").await;
+    assert!(text.contains("<b>Оплата</b>"), "{text}");
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn в_полной_категории_неподходящий_тариф_ведёт_к_продлению_своей_подписки() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    options(&services, false).await;
+    scoped(&services, RenewalScope::Own).await;
+    let base = category(&db, "Базовые").await;
+    let fast = category(&db, "Быстрые").await;
+    let standard = plan(&db, base, "Стандарт", &[(30, 300), (90, 800)], PLAIN).await;
+    let large = plan(&db, base, "Большой", &[(30, 400), (90, 900)], PLAIN).await;
+    let premium = plan(&db, fast, "Премиум", &[(30, 500), (90, 1_400)], PLAIN).await;
+    {
+        let mut conn = db.store.conn().await.unwrap();
+        conn.tariffs()
+            .set_subscription_limit(base, Some(1))
+            .await
+            .unwrap();
+    }
+    let client = started(&ctx, &services, 1_104).await;
+    paid(&db, client, &standard).await;
+    let (_, buttons) = press(&ctx, &server, 1_104, "buy:new").await;
+    for (tariff, shown) in [(&standard, true), (&large, false), (&premium, true)] {
+        assert_eq!(
+            buttons.contains(&format!("t:{}", tariff.id)),
+            shown,
+            "{} {buttons:?}",
+            tariff.name
+        );
+    }
+    let (text, _) = press(&ctx, &server, 1_104, &format!("t:{}", large.id)).await;
+    assert!(text.starts_with("<b>Продление: Стандарт</b>"), "{text}");
+    press(&ctx, &server, 1_104, "buy:new").await;
+    let (text, buttons) = press(&ctx, &server, 1_104, &format!("t:{}", standard.id)).await;
+    assert!(text.contains("у вас уже есть подписка"), "{text}");
+    assert!(buttons.contains(&"buy:new".to_string()), "{buttons:?}");
     db.cleanup().await;
 }

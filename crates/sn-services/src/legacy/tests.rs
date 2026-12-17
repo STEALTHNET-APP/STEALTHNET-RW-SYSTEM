@@ -3582,7 +3582,13 @@ async fn last_codes(services: &Services) -> Vec<String> {
 async fn set_multi(env: &Env, admin: AdminId, enabled: bool) {
     env.services
         .settings_ops()
-        .update_multi_subscriptions(&sn_domain::settings::MultiSubscriptions { enabled }, admin)
+        .update_multi_subscriptions(
+            &sn_domain::settings::MultiSubscriptions {
+                enabled,
+                ..Default::default()
+            },
+            admin,
+        )
         .await
         .unwrap();
     env.services.set_remna(Some(env.remna.clone()));

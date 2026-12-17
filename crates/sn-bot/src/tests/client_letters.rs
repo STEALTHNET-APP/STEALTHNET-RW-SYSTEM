@@ -944,7 +944,7 @@ async fn ask_to_renew(services: &Services, buy_ask: bool, several: bool) {
     .await
     .unwrap();
     ops.update_multi_subscriptions(
-        &sn_domain::settings::MultiSubscriptions { enabled: several },
+        &sn_domain::settings::MultiSubscriptions::new(several, Default::default()),
         owner,
     )
     .await

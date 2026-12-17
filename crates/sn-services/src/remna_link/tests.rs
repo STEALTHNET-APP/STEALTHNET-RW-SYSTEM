@@ -635,7 +635,10 @@ async fn set_multi(env: &Env, enabled: bool) {
         conn.settings()
             .set_as(
                 keys::MULTI_SUBSCRIPTIONS,
-                &MultiSubscriptions { enabled },
+                &MultiSubscriptions {
+                    enabled,
+                    ..Default::default()
+                },
                 None,
             )
             .await

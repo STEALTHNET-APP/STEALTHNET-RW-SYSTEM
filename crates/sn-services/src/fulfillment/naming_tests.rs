@@ -13,7 +13,10 @@ pub(crate) async fn set_multi(kit: &Kit, enabled: bool) {
     conn.settings()
         .set_as(
             keys::MULTI_SUBSCRIPTIONS,
-            &MultiSubscriptions { enabled },
+            &MultiSubscriptions {
+                enabled,
+                ..Default::default()
+            },
             None,
         )
         .await

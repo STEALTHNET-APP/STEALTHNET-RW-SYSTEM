@@ -234,6 +234,7 @@ pub async fn load_core(db: &mut impl Db) -> ServiceResult<CoreSettings> {
             keys::MULTI_SUBSCRIPTIONS => {
                 if let Some(v) = parse::<MultiSubscriptions>(&key, value) {
                     settings.multi_subscriptions = v.enabled;
+                    settings.renewal_scope = v.renewal.unwrap_or_default();
                 }
             }
             keys::LOGO => settings.logo = parse::<ImageMeta>(&key, value),
@@ -2415,9 +2416,8 @@ impl<'a> SettingsOps<'a> {
     }
 
     pub fn multi_subscriptions(&self) -> MultiSubscriptions {
-        MultiSubscriptions {
-            enabled: self.services.settings().multi_subscriptions,
-        }
+        let settings = self.services.settings();
+        MultiSubscriptions::new(settings.multi_subscriptions, settings.renewal_scope)
     }
 
     pub async fn update_multi_subscriptions(
@@ -2426,15 +2426,32 @@ impl<'a> SettingsOps<'a> {
         admin: AdminId,
     ) -> ServiceResult<MultiSubscriptions> {
         let mut tx = self.services.store().begin().await?;
+        let kept = tx
+            .settings()
+            .get_as::<MultiSubscriptions>(keys::MULTI_SUBSCRIPTIONS)
+            .await
+            .unwrap_or_default()
+            .and_then(|saved| saved.renewal)
+            .unwrap_or_default();
+        let scope = value.renewal.unwrap_or(kept);
         tx.settings()
-            .set_as(keys::MULTI_SUBSCRIPTIONS, value, Some(admin))
+            .set_as(
+                keys::MULTI_SUBSCRIPTIONS,
+                &MultiSubscriptions::new(value.enabled, scope),
+                Some(admin),
+            )
             .await?;
+        let mut details = serde_json::json!({ "enabled": value.enabled });
+        if scope != kept {
+            details["renewal_scope_before"] = kept.as_str().into();
+            details["renewal_scope"] = scope.as_str().into();
+        }
         tx.audit()
             .record(&Actor::Admin(admin).audit(
                 "settings.multi_subscriptions",
                 "settings",
                 None,
-                serde_json::json!({ "enabled": value.enabled }),
+                details,
             ))
             .await?;
         tx.commit().await?;

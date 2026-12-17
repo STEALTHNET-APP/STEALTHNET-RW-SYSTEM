@@ -138,7 +138,11 @@ async fn один_тариф_сразу_открывает_выбор_срока
     tx.settings()
         .set(
             keys::MULTI_SUBSCRIPTIONS,
-            &serde_json::to_value(MultiSubscriptions { enabled: true }).unwrap(),
+            &serde_json::to_value(MultiSubscriptions {
+                enabled: true,
+                ..Default::default()
+            })
+            .unwrap(),
             None,
         )
         .await

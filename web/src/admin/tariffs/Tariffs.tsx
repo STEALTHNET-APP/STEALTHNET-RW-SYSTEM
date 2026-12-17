@@ -91,7 +91,8 @@ function trialSummary(trial: Trial): string {
   }
   return count(offered.length, 'вариант', 'варианта', 'вариантов');
 }
-type Multi = { enabled: boolean };
+type RenewalScope = 'any' | 'category' | 'own';
+type Multi = { enabled: boolean; renewal?: RenewalScope };
 
 const DEFAULT_CHANNELS: Channels = { bot: true, cabinet: true, miniapp: true };
 
@@ -1635,14 +1636,18 @@ function CategoryDialog({ category, menu, texts, tariffs, availableInBot, canEdi
 }
 
 function MultiDialog({ value, onClose, onDone }: { value: Multi; onClose: () => void; onDone: (value: Multi) => void }) {
+  const kept = value.renewal ?? 'any';
   const [enabled, setEnabled] = useState(value.enabled);
+  const [own, setOwn] = useState(kept !== 'any');
+  const [near, setNear] = useState(kept === 'category');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const renewal: RenewalScope = !own ? 'any' : near ? 'category' : 'own';
   const save = async () => {
     setBusy(true);
     setError(null);
     try {
-      onDone(await api<Multi>('/api/admin/settings/multi_subscriptions', { method: 'PUT', body: { enabled } }));
+      onDone(await api<Multi>('/api/admin/settings/multi_subscriptions', { method: 'PUT', body: { enabled, renewal } }));
     } catch (err) {
       setError(failText(err, 'Настройка не сохранилась'));
       setBusy(false);
@@ -1658,13 +1663,43 @@ function MultiDialog({ value, onClose, onDone }: { value: Multi; onClose: () => 
       </span>
       {enabled ? (
         <p className="cap">
-          Клиент может держать несколько подписок. В боте при покупке он выбирает, какую продлить, или оформляет новую. Тариф той же категории продлевает выбранную подписку, другой категории — переводит её на новый тариф. Сколько подписок одной категории может быть у клиента, задаётся в настройках категории.
+          Клиент может держать несколько подписок. В боте при покупке он выбирает, какую продлить, или оформляет новую.
+          {own ? ' ' : ' Тариф той же категории продлевает выбранную подписку, другой категории — переводит её на новый тариф. '}
+          Сколько подписок одной категории может быть у клиента, задаётся в настройках категории.
         </p>
       ) : (
         <p className="cap">
           У клиента одна подписка. Покупка тарифа той же категории продлевает её. Тариф другой категории — переход: перед оплатой клиент видит, что текущая подписка будет удалена, а новая станет доступна сразу. Оставшиеся дни не переносятся, ссылка подписки остаётся прежней. Если у клиента уже несколько подписок, они сохранятся, новые не появятся.
         </p>
       )}
+      {enabled ? (
+        <>
+          <span className="tf-switchrow">
+            <Switch on={own} onToggle={() => setOwn(!own)} label="При продлении — только тот же тариф" disabled={busy} />
+            <span style={{ fontWeight: 600 }} aria-hidden="true">
+              При продлении — только тот же тариф
+            </span>
+          </span>
+          <p className="cap">
+            {own && near
+              ? 'Клиент продлевает подписку по её тарифу или по другому из той же категории. Тарифы других категорий оформляет новой подпиской. Если в категории ничего не продаётся, предлагаются любые.'
+              : own
+              ? 'Клиент продлевает подписку по её тарифу и выбирает только срок и устройства. Если сроки заведены отдельными тарифами с одинаковыми условиями, они тоже видны. Другой тариф клиент оформляет новой подпиской. Если тариф снят с продажи, предлагаются остальные из его категории, а если их нет — любые.'
+              : 'Сейчас при продлении клиент может выбрать любой тариф. Включите, чтобы предлагался только тариф самой подписки.'}
+          </p>
+          {own ? (
+            <>
+              <span className="tf-switchrow">
+                <Switch on={near} onToggle={() => setNear(!near)} label="И другие тарифы той же категории" disabled={busy} />
+                <span style={{ fontWeight: 600 }} aria-hidden="true">
+                  И другие тарифы той же категории
+                </span>
+              </span>
+              <p className="cap">Например, 100, 200 и 300 ГБ — отдельные тарифы одной категории. Клиент сможет выбрать между ними, его тариф отмечен заранее.</p>
+            </>
+          ) : null}
+        </>
+      ) : null}
       <p className="cap">Имя в Remnawave — ник Telegram или имя из почты: у первой подписки без номера, у второй с _2, у третьей с _3. Если имя занято, берётся следующий свободный номер.</p>
       {error ? (
         <p className="err" role="alert">
@@ -1672,7 +1707,7 @@ function MultiDialog({ value, onClose, onDone }: { value: Multi; onClose: () => 
         </p>
       ) : null}
       <div className="dialog-actions">
-        <button type="button" className="btn-main btn" onClick={() => void save()} disabled={busy || enabled === value.enabled}>
+        <button type="button" className="btn-main btn" onClick={() => void save()} disabled={busy || (enabled === value.enabled && renewal === kept)}>
           {busy ? 'Сохраняем…' : 'Сохранить'}
         </button>
         <button type="button" className="btn-line hov" onClick={onClose} disabled={busy}>

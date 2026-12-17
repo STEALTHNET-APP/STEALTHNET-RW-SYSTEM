@@ -16,15 +16,14 @@ use sn_domain::client::mask_email;
 use sn_domain::client::{Client, Locale};
 use sn_domain::device_price;
 use sn_domain::devices::{CurrentDevices, DeviceChoice};
-use sn_domain::ids::{CategoryId, PeriodId, SquadId, SubscriptionId, TariffId};
+use sn_domain::ids::{CategoryId, PeriodId, SubscriptionId, TariffId};
 use sn_domain::lang;
 use sn_domain::module::ModuleId;
-use sn_domain::money::{Money, Stars};
+use sn_domain::money::Money;
 use sn_domain::payment::providers;
 use sn_domain::plan::PlanKind;
 use sn_domain::subscription::{Subscription, SubscriptionKind};
 use sn_domain::tariff::{DeviceDiscount, ExtraDevices, OfferPromotion, PeriodOffer, Tariff};
-use sn_domain::traffic::TrafficPolicy;
 use sn_modules::catalog::promo::{self, PromoError, PromoKind, Purpose};
 use sn_payments::Unavailable;
 use sn_services::bot_content::BotContent;
@@ -34,11 +33,11 @@ use sn_services::checkout::{
 };
 use sn_services::clients::RECEIPT_EMAIL_INVALID;
 use sn_services::purchase_steps::PurchaseStep;
+use sn_services::renewal_plans::{self, OTHER_TARIFF, same_plan, sellable};
 use sn_services::renewal_rules::{TOO_SOON, moment};
 use sn_services::tariffs::CategoryMenu;
 use sn_services::{Actor, ServiceError, Services};
 use sn_store::{Db, StoreError};
-use std::collections::BTreeSet;
 use uuid::Uuid;
 
 const ALL_TARIFFS: &str = "all:";
@@ -55,6 +54,10 @@ fn back_target(cart: &Cart) -> String {
         Some(id) => format!("buy:{ALL_TARIFFS}{id}"),
         None => "buy:new".into(),
     }
+}
+
+fn ruled(services: &Services) -> bool {
+    !services.settings().renewal_rule().is_any()
 }
 
 fn first_step(c: &BotContent) -> Screen {
@@ -145,6 +148,8 @@ async fn list_back(
 ) -> Result<Option<String>, BotError> {
     if let Some(id) = cart.menu_category {
         Ok(Some(format!("bc:{id}")))
+    } else if cart.category_renew && ruled(services) {
+        Ok(Some("buy:new".into()))
     } else if single_tariff {
         single_back(services, client, cart.subscription_id).await
     } else {
@@ -203,57 +208,6 @@ impl Renewal {
     }
 }
 
-#[derive(PartialEq)]
-struct PlanTerms {
-    included: u32,
-    extra: Option<(u32, Money, Option<Stars>, Vec<DeviceDiscount>)>,
-    traffic: Option<TrafficPolicy>,
-    squads: BTreeSet<SquadId>,
-    external_squad: Option<SquadId>,
-}
-
-impl PlanTerms {
-    fn of(services: &Services, tariff: &Tariff) -> PlanTerms {
-        PlanTerms {
-            included: tariff.devices.included,
-            extra: sellable(services, tariff).map(|(extra, monthly)| {
-                (
-                    extra.max,
-                    monthly,
-                    extra.monthly_stars,
-                    tariff.device_discounts.clone(),
-                )
-            }),
-            traffic: tariff.traffic.is_limited().then_some(tariff.traffic),
-            squads: tariff.squads.iter().copied().collect(),
-            external_squad: tariff.external_squad,
-        }
-    }
-}
-
-fn same_plan(services: &Services, own: &TariffOffer, offers: &[TariffOffer]) -> Vec<TariffOffer> {
-    let [period] = own.periods.as_slice() else {
-        return vec![own.clone()];
-    };
-    let terms = PlanTerms::of(services, &own.tariff);
-    let mut lengths = BTreeSet::from([period.days]);
-    offers
-        .iter()
-        .filter(|offer| {
-            if offer.tariff.id == own.tariff.id {
-                return true;
-            }
-            let [only] = offer.periods.as_slice() else {
-                return false;
-            };
-            offer.category.id == own.category.id
-                && PlanTerms::of(services, &offer.tariff) == terms
-                && lengths.insert(only.days)
-        })
-        .cloned()
-        .collect()
-}
-
 async fn renewal(
     services: &Services,
     client: &Client,
@@ -285,13 +239,24 @@ async fn renewal(
     else {
         return Ok(None);
     };
+    let listed = own;
     let mut own = own.clone();
     own.tariff = device_price::tariff_for(
         own.tariff,
         Some(&subscription),
         services.settings().currency,
     );
-    let terms = same_plan(services, &own, offers);
+    let terms = if ruled(services) {
+        same_plan(services, listed, offers)
+            .into_iter()
+            .map(|offer| match offer.tariff.id == own.tariff.id {
+                true => own.clone(),
+                false => offer,
+            })
+            .collect()
+    } else {
+        same_plan(services, &own, offers)
+    };
     let name = subscription_names(services, &held)
         .await
         .into_iter()
@@ -380,8 +345,16 @@ pub async fn start(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result<S
 
 async fn open(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> {
     let services = turn.services().clone();
-    let offers = offers(turn, client).await?;
+    let target = turn.session.cart.as_ref().and_then(|c| c.subscription_id);
+    let offers = offers(turn, client, target).await?;
     let cart = turn.session.cart.get_or_insert_with(Cart::default);
+    if let Some(id) = target.filter(|_| cart.from_list && ruled(&services))
+        && renewal(&services, client, id, &offers)
+            .await?
+            .is_some_and(|renewal| !renewal.others)
+    {
+        cart.from_list = false;
+    }
     let Some(renewal) = renewing(&services, client, cart, &offers).await? else {
         return catalog(turn, client, &offers).await;
     };
@@ -476,12 +449,46 @@ async fn terms_screen(
         .section(Section::Buy))
 }
 
-async fn offers(turn: &Turn<'_>, client: &Client) -> Result<Vec<TariffOffer>, BotError> {
-    Ok(turn
-        .services()
+async fn offers(
+    turn: &Turn<'_>,
+    client: &Client,
+    target: Option<SubscriptionId>,
+) -> Result<Vec<TariffOffer>, BotError> {
+    let services = turn.services();
+    let offers = services
         .checkout()
         .catalog_in(Some(ClientChannel::Bot), Some(client.id))
-        .await?)
+        .await?;
+    Ok(
+        match renewal_plans::plans(services, client.id, &offers).await? {
+            Some(plans) => plans.keep(target, offers),
+            None => offers,
+        },
+    )
+}
+
+async fn instead(
+    services: &Services,
+    client: &Client,
+    target: Option<SubscriptionId>,
+    tariff_id: TariffId,
+) -> String {
+    if !ruled(services) {
+        return String::new();
+    }
+    if let Some(id) = target {
+        return id.to_string();
+    }
+    let full = services
+        .checkout()
+        .category_room(client.id, tariff_id)
+        .await
+        .ok()
+        .flatten();
+    match full.as_ref().map(|full| full.held.as_slice()) {
+        Some([only]) => only.id.to_string(),
+        _ => String::new(),
+    }
 }
 
 async fn catalog(
@@ -507,14 +514,33 @@ async fn catalog(
             .map(|renewal| format!("buy:{}", renewal.subscription.id)),
         None => None,
     };
+    let narrowed = target.is_some() && ruled(turn.services());
     let back = match back {
-        None if asks_first(turn.services()) => single_back(turn.services(), client, target).await?,
+        None if narrowed || asks_first(turn.services()) => {
+            single_back(turn.services(), client, target).await?
+        }
         back => back,
     };
     let menus = turn.services().tariffs().bot_menus().await?;
     let multiple_categories = offers
         .first()
         .is_some_and(|first| offers.iter().any(|o| o.category.id != first.category.id));
+    if narrowed
+        && !multiple_categories
+        && let Some(id) = offers.first().map(|o| o.category.id)
+        && let Some(menu) = menus.get(&id).filter(|m| m.enabled)
+    {
+        if let Some(cart) = turn.session.cart.as_mut() {
+            cart.menu_category = Some(id);
+        }
+        let options: Vec<_> = offers.iter().collect();
+        return Ok(menu_screen(
+            c,
+            menu,
+            &options,
+            back.unwrap_or_else(|| "buy".into()),
+        ));
+    }
     let mut lines = Lines::new();
     lines.add(ui::text(c, "buy.title", &[]));
     let mut keyboard = Keyboard::new();
@@ -723,12 +749,14 @@ pub async fn category(
     {
         return start(turn, client, "").await;
     }
-    let offers = offers(turn, client).await?;
+    let target = turn.session.cart.as_ref().and_then(|c| c.subscription_id);
+    let offers = offers(turn, client, target).await?;
     let menus = turn.services().tariffs().bot_menus().await?;
     let Some(menu) = menus.get(&id).filter(|m| m.enabled) else {
         return catalog(turn, client, &offers).await;
     };
     let options: Vec<_> = offers.iter().filter(|o| o.category.id == id).collect();
+    let whole = target.is_some() && options.len() == offers.len() && ruled(turn.services());
     let cart = turn.session.cart.get_or_insert_with(Cart::default);
     cart.tariff_id = None;
     cart.period_id = None;
@@ -738,6 +766,7 @@ pub async fn category(
     match options.as_slice() {
         [] => catalog(turn, client, &offers).await,
         [only] => tariff_screen(turn, client, only, &offers).await,
+        _ if whole => catalog(turn, client, &offers).await,
         _ => {
             cart.menu_category = Some(id);
             let back = back_target(cart);
@@ -891,9 +920,11 @@ pub async fn tariff(
     client: &Client,
     tariff_id: TariffId,
 ) -> Result<Screen, BotError> {
-    let offers = offers(turn, client).await?;
+    let target = turn.session.cart.as_ref().and_then(|c| c.subscription_id);
+    let offers = offers(turn, client, target).await?;
     let Some(offer) = offers.iter().find(|o| o.tariff.id == tariff_id) else {
-        return start(turn, client, "").await;
+        let rest = instead(turn.services(), client, target, tariff_id).await;
+        return start(turn, client, &rest).await;
     };
     if turn.session.cart.is_none() {
         let services = turn.services().clone();
@@ -933,11 +964,16 @@ async fn tariff_screen(
         return blocked_screen(turn, client, offer, offers, &reason).await;
     }
     let mut renew = false;
-    if let Some(full) = services
+    if let Some(mut full) = services
         .checkout()
         .category_room(client.id, tariff_id)
         .await?
     {
+        if ruled(&services)
+            && let Some(plans) = renewal_plans::plans(&services, client.id, offers).await?
+        {
+            full.held.retain(|sub| plans.allows(sub.id, tariff_id));
+        }
         let target = turn.session.cart.as_ref().and_then(|c| c.subscription_id);
         if !target.is_some_and(|id| full.holds(id)) {
             let [only] = full.held.as_slice() else {
@@ -1304,16 +1340,6 @@ pub(crate) fn promotion_lines(c: &BotContent, lines: &mut Lines, periods: &[Peri
     }
 }
 
-fn sellable(services: &Services, tariff: &Tariff) -> Option<(ExtraDevices, Money)> {
-    let extra = tariff
-        .devices
-        .extra
-        .clone()
-        .filter(|e| e.max > 0 && services.modules().is_enabled(ModuleId::Options))?;
-    let monthly = extra.monthly.get(services.settings().currency)?;
-    Some((extra, monthly))
-}
-
 struct Devices {
     choice: DeviceChoice,
     now: Option<u32>,
@@ -1571,6 +1597,15 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
         .await
     {
         Ok(view) => view,
+        Err(err) if err.code() == OTHER_TARIFF => {
+            let tariff_id = cart_request.tariff_id;
+            let offers = offers(turn, client, cart.subscription_id).await?;
+            if offers.iter().any(|o| o.tariff.id == tariff_id) {
+                return refused(turn, client, &cart, &err).await;
+            }
+            let rest = instead(&services, client, cart.subscription_id, tariff_id).await;
+            return start(turn, client, &rest).await;
+        }
         Err(err) if cart_request.promo_code.is_some() && err.code() != TOO_SOON => {
             notes.push(ui::text(
                 c,
@@ -1841,7 +1876,7 @@ async fn skipped(
         return Ok(None);
     };
     let services = turn.services();
-    let offers = offers(turn, client).await?;
+    let offers = offers(turn, client, cart.subscription_id).await?;
     let Some(offer) = offers.iter().find(|o| {
         o.tariff.id == tariff_id
             && matches!(o.periods.as_slice(), [only] if only.period_id == period_id)

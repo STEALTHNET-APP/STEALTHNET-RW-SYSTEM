@@ -809,7 +809,10 @@ impl<'a> Extras<'a> {
         if enable {
             match self.actor().await? {
                 Some(actor) => {
-                    let value = sn_domain::settings::MultiSubscriptions { enabled: true };
+                    let value = sn_domain::settings::MultiSubscriptions {
+                        enabled: true,
+                        renewal: None,
+                    };
                     match self
                         .services
                         .settings_ops()

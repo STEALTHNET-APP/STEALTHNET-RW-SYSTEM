@@ -1183,7 +1183,10 @@ async fn все_подписки_видны_при_двух_подписках_�
     services
         .settings_ops()
         .update_multi_subscriptions(
-            &sn_domain::settings::MultiSubscriptions { enabled: true },
+            &sn_domain::settings::MultiSubscriptions {
+                enabled: true,
+                ..Default::default()
+            },
             admin,
         )
         .await

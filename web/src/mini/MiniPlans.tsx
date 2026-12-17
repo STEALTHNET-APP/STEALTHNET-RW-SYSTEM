@@ -7,6 +7,7 @@ import { answerTargets, askedSub, buyStep, mayAsk, payingSearch, renewable, star
 import { gbText, isPersonal, ladderText, linesOf, resetPlan, stars, transitionText, type Catalog, type CheckoutMethod, type Quote, TARIFF_BLOCKED, type TariffOffer } from '../cabinet/model';
 import { checkPromo, handedCode, mineTitle, promoFailText, useMinePromo } from '../cabinet/promo';
 import { fullCategory, fullNote, NEWEST, newTargetNote, payTargets, remember, resolveTarget, subName, subState, targetTitle, targetView, type PayTarget } from '../cabinet/subs';
+import { freshPlans, plansFor, ruledFlat, ruledTargets } from '../cabinet/renewPlans';
 import { useWayBack } from '../cabinet/useWayBack';
 import { BackHead, MINI_SUB_KEY, useMini } from './MiniApp';
 import { MiniAsk, MiniWhich } from './MiniWays';
@@ -69,19 +70,24 @@ export function MiniPlans() {
   const [tariffId, setTariffId] = useState<number | null>(null);
   const options = me.options !== false;
   const common = useMemo(() => (catalog ? forSale(catalog.tariffs, catalog.currency, options) : []), [catalog, options]);
-  const step = asking && !catalog ? null : buyStep(me, subs, common, params, paying);
+  const rule = (multi && catalog?.renewal) || null;
+  const step = asking && !catalog ? null : buyStep(me, subs, freshPlans(common, rule), params, paying);
   const answer = step?.at === 'plans' ? step.answer : null;
   const open = step?.at === 'plans' || step?.at === 'plain';
   const key = stepKey(step);
   const base = offerById(common, tariffId);
-  const full = useMemo(() => fullCategory(subs, multi, base?.category), [subs, multi, base]);
+  const full = useMemo(() => (rule ? null : fullCategory(subs, multi, base?.category)), [rule, subs, multi, base]);
   const each = site.trial?.each === true;
-  const targets = useMemo(() => (answer === null ? payTargets(subs, multi, full, each) : answerTargets(subs, full, each, answer)), [subs, multi, full, each, answer]);
+  const targets = useMemo(
+    () => (rule ? ruledTargets(subs, common, rule, each, answer) : answer === null ? payTargets(subs, multi, full, each) : answerTargets(subs, full, each, answer)),
+    [rule, common, subs, multi, full, each, answer],
+  );
   const taken = answer !== null && picked !== null && !targets.includes(picked) ? null : picked;
   const wanted = taken ?? answer ?? (asking ? askedSub(location.search) : null) ?? shown?.subscription.id ?? null;
   const target = full ? (wanted !== null && targets.includes(wanted) ? wanted : (targets[0] ?? 'new')) : resolveTarget(targets, subs, multi, wanted);
   const view = targetView(subs, target, multi);
-  const offers = useMemo(() => withOwnDevices(common, view, options), [common, view, options]);
+  const plain = useMemo(() => plansFor(common, rule, target, subs), [common, rule, target, subs]);
+  const offers = useMemo(() => withOwnDevices(plain, view, options), [plain, view, options]);
   const chosenOffer = offerById(offers, tariffId);
   const [period, setPeriod] = useState<number | null>(null);
   const [devices, setDevices] = useState(0);
@@ -137,7 +143,7 @@ export function MiniPlans() {
 
   const categories = useMemo(() => offerCategories(offers), [offers]);
   const siblings = useMemo(() => categoryOffers(offers, chosenOffer?.category.id), [offers, chosenOffer]);
-  const flat = useMemo(() => (catalog ? flatPlans(offers, catalog.currency) : null), [catalog, offers]);
+  const flat = useMemo(() => (catalog ? (rule ? ruledFlat(plain, offers, catalog.currency) : flatPlans(offers, catalog.currency)) : null), [catalog, rule, plain, offers]);
   const featured = catalog?.featured ?? null;
   const current = view ? offerById(offers, view.subscription.tariff_id) : null;
   const own = ownOf(view);
@@ -155,6 +161,12 @@ export function MiniPlans() {
     setPeriod(start.periodId);
     setDevices(start.devices);
   }, [catalog, open, flat, offers, tariffId, view, featured, answer, subs]);
+
+  useLayoutEffect(() => {
+    if (rule && tariffId !== null && !chosenOffer) {
+      setTariffId(null);
+    }
+  }, [rule, tariffId, chosenOffer]);
 
   const toTerms = () => {
     if (fromTerms(location.state)) {
@@ -263,7 +275,7 @@ export function MiniPlans() {
     }
     setPicked(next);
     const nextView = targetView(subs, next, multi);
-    apply(targetPick(withOwnDevices(common, nextView, options), ownOf(nextView), choice, featured));
+    apply(targetPick(withOwnDevices(plansFor(common, rule, next, subs), nextView, options), ownOf(nextView), choice, featured));
     if (typeof next === 'number') {
       choose(next);
     }

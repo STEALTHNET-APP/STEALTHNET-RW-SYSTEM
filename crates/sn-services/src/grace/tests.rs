@@ -614,7 +614,10 @@ async fn отсрочка_одной_подписки_не_трогает_дру
         conn.settings()
             .set_as(
                 keys::MULTI_SUBSCRIPTIONS,
-                &MultiSubscriptions { enabled: true },
+                &MultiSubscriptions {
+                    enabled: true,
+                    ..Default::default()
+                },
                 None,
             )
             .await

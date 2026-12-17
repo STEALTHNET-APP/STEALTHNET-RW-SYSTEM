@@ -204,3 +204,66 @@ async fn кабинет_знает_режим_и_продлевает_выбра
     assert_eq!(quote["current"], Value::Null);
     h.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn каталог_сообщает_правило_продления_только_когда_оно_включено() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let tariff = h.tariff().await;
+    let client = h.client(5_093_118_803).await;
+    let held = paid_subscription(&h, client, &tariff, 94, "morozov_b").await;
+    let token = h.client_token(client).await;
+    let save = async |body: Value| {
+        let (status, saved) = h
+            .write(
+                Method::PUT,
+                "/api/admin/settings/multi_subscriptions",
+                &owner,
+                body,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        saved
+    };
+    let catalog = async || {
+        let (status, body) = h.get("/api/client/catalog", &token).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body
+    };
+    let plain = catalog().await;
+    let mut keys: Vec<_> = plain.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    assert_eq!(keys, ["currency", "featured", "tariffs"]);
+    for body in [
+        json!({ "enabled": true }),
+        json!({ "enabled": false, "renewal": "own" }),
+    ] {
+        assert_eq!(save(body.clone()).await, body);
+        assert_eq!(catalog().await, plain, "{body}");
+    }
+    save(json!({ "enabled": true })).await;
+    assert_eq!(
+        h.get("/api/admin/settings/multi_subscriptions", &owner)
+            .await
+            .1,
+        json!({ "enabled": true, "renewal": "own" })
+    );
+    let ruled = catalog().await;
+    let mut subscriptions = serde_json::Map::new();
+    subscriptions.insert(held.0.to_string(), json!([tariff.id.0]));
+    assert_eq!(
+        ruled["renewal"],
+        json!({ "subscriptions": subscriptions, "fresh": [tariff.id.0] })
+    );
+    assert_eq!(ruled["tariffs"], plain["tariffs"]);
+    let (status, _) = h
+        .write(
+            Method::PUT,
+            "/api/admin/settings/multi_subscriptions",
+            &owner,
+            json!({ "enabled": true, "renewal": "unknown" }),
+        )
+        .await;
+    assert!(status.is_client_error(), "{status}");
+    h.db.cleanup().await;
+}

@@ -10,6 +10,7 @@ import { subscriptionTitle } from '../lib/planTerm';
 import type { OfferPromotion, QuotePromotion } from '../lib/promo';
 import type { LeftoverNote, MovedNote } from '../lib/renewalRules';
 import type { FriendGift } from '../lib/referral';
+import type { RenewalPlans } from './renewPlans';
 import type { Currency } from '../lib/types';
 
 export type TrafficReset = 'no_reset' | 'day' | 'week' | 'month' | 'month_rolling' | 'on_payment';
@@ -145,7 +146,7 @@ export function isPersonal(line: QuoteLineView): boolean {
   return line.kind.source?.type === 'personal_discount';
 }
 
-export type Catalog = { currency: Currency; tariffs: TariffOffer[]; featured?: Term | null };
+export type Catalog = { currency: Currency; tariffs: TariffOffer[]; featured?: Term | null; renewal?: RenewalPlans | null };
 
 export type CheckoutMethod = {
   provider: string;

@@ -6,6 +6,7 @@ use crate::checkout::{
 };
 use crate::error::ServiceError;
 use crate::limits::rules;
+use crate::renewal_plans::{self, OTHER_TARIFF};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::Number;
@@ -167,6 +168,15 @@ fn plan_not_found() -> Refusal {
     )
 }
 
+fn plan_not_for_subscription() -> Refusal {
+    Refusal::of(
+        409,
+        "plan_not_for_subscription",
+        "Подписку нельзя продлить по этому тарифу. Обновите список тарифов и выберите другой.",
+        "The subscription can't be renewed on this plan. Refresh the plans and choose another one.",
+    )
+}
+
 fn option_not_found() -> Refusal {
     Refusal::of(
         400,
@@ -227,6 +237,7 @@ fn explain(err: ServiceError) -> AppError {
         }
         ServiceError::Rejected { code, .. } => match *code {
             "checkout.method_unavailable" => method_unavailable().into(),
+            OTHER_TARIFF => plan_not_for_subscription().into(),
             "config.public_url" => {
                 tracing::warn!(error = %err, "счёт из приложения не выставлен");
                 payments_unavailable().into()
@@ -280,11 +291,7 @@ impl AppApi<'_> {
         let viewer = viewer.into();
         let client_id = viewer.client_id;
         let guest = self.is_guest(client_id).await?;
-        let offers = self
-            .services
-            .checkout()
-            .client_catalog(client_id, ClientChannel::Cabinet)
-            .await?;
+        let offers = self.offers(viewer).await?;
         let mut totals: Vec<Money> = offers
             .iter()
             .flat_map(|offer| offer.periods.iter().map(|period| period.price))
@@ -308,6 +315,19 @@ impl AppApi<'_> {
                 .collect(),
             payment_methods: self.methods(viewer, &totals).await?,
         })
+    }
+
+    async fn offers(&self, viewer: Viewer) -> AppResult<Vec<ClientOffer>> {
+        let offers = self
+            .services
+            .checkout()
+            .catalog_in(Some(ClientChannel::Cabinet), Some(viewer.client_id))
+            .await?;
+        let offers = match renewal_plans::plans(self.services, viewer.client_id, &offers).await? {
+            Some(plans) => plans.keep(self.main_of(viewer).await?.map(|main| main.id), offers),
+            None => offers,
+        };
+        Ok(offers.into_iter().map(ClientOffer::from).collect())
     }
 
     async fn standing(&self, viewer: Viewer) -> AppResult<Standing> {

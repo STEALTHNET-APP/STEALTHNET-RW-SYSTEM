@@ -129,7 +129,11 @@ async fn multi_on(services: &Services) {
     conn.settings()
         .set(
             keys::MULTI_SUBSCRIPTIONS,
-            &serde_json::to_value(MultiSubscriptions { enabled: true }).unwrap(),
+            &serde_json::to_value(MultiSubscriptions {
+                enabled: true,
+                ..Default::default()
+            })
+            .unwrap(),
             None,
         )
         .await

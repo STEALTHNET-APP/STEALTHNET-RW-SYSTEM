@@ -778,6 +778,8 @@ pub struct CoreSettings {
     pub cabinet_css: CabinetCss,
     #[serde(default)]
     pub multi_subscriptions: bool,
+    #[serde(default, skip_serializing_if = "RenewalScope::is_any")]
+    pub renewal_scope: RenewalScope,
     #[serde(default)]
     pub client_access: ClientAccess,
     #[serde(default)]
@@ -1146,8 +1148,42 @@ impl SupportMode {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RenewalScope {
+    #[default]
+    Any,
+    Category,
+    Own,
+}
+
+impl RenewalScope {
+    pub const fn is_any(&self) -> bool {
+        matches!(self, RenewalScope::Any)
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            RenewalScope::Any => "any",
+            RenewalScope::Category => "category",
+            RenewalScope::Own => "own",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MultiSubscriptions {
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renewal: Option<RenewalScope>,
+}
+
+impl MultiSubscriptions {
+    pub fn new(enabled: bool, renewal: RenewalScope) -> Self {
+        MultiSubscriptions {
+            enabled,
+            renewal: (!renewal.is_any()).then_some(renewal),
+        }
+    }
 }
 
 pub const EMAIL_BONUS_LIMIT: i64 = 100_000;
@@ -1257,6 +1293,7 @@ impl Default for CoreSettings {
             faq: crate::faq::Faq::default(),
             cabinet_css: CabinetCss::default(),
             multi_subscriptions: false,
+            renewal_scope: RenewalScope::Any,
             client_access: ClientAccess::default(),
             languages: Languages::default(),
             bot_updates: BotDelivery::default(),
@@ -1321,6 +1358,14 @@ impl CoreSettings {
 }
 
 impl CoreSettings {
+    pub const fn renewal_rule(&self) -> RenewalScope {
+        if self.multi_subscriptions {
+            self.renewal_scope
+        } else {
+            RenewalScope::Any
+        }
+    }
+
     pub fn remna_offset(&self) -> FixedOffset {
         let seconds = self.remna_utc_offset_minutes.clamp(-1439, 1439) * 60;
         FixedOffset::east_opt(seconds).unwrap_or_else(|| Utc.fix())
