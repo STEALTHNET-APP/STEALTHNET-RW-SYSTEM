@@ -2090,7 +2090,9 @@ pub async fn receipt_email_entered(
         Ok(_) => {
             turn.session.receipt_back = None;
             match turn.session.receipt_resume.take() {
-                Some(data) => crate::handler::callback(turn, client, &data).await,
+                Some(data) => {
+                    crate::handler::apart(|| crate::handler::callback(turn, client, &data)).await
+                }
                 None => crate::handler::main_menu(turn.ctx, client).await,
             }
         }

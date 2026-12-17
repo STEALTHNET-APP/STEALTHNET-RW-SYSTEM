@@ -40,6 +40,7 @@ use sn_services::ext_modules::bot as ext_bot;
 use sn_services::subscriptions::SubscriptionView;
 use sn_store::Db;
 use std::collections::HashMap;
+use std::pin::Pin;
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -486,7 +487,7 @@ async fn process(turn: &mut Turn<'_>, action: Action) -> Result<Screen, BotError
             language_screen(turn, &client).await
         }
         Action::Support => crate::screens::support_command(turn, &client).await,
-        Action::Input(awaiting, text) => input(turn, &client, awaiting, &text).await,
+        Action::Input(awaiting, text) => apart(|| input(turn, &client, awaiting, &text)).await,
         Action::Text(text) => match account::support_followup(turn, &client, &text).await? {
             Some(screen) => Ok(screen),
             None => gated_menu(turn, &client).await,
@@ -494,7 +495,7 @@ async fn process(turn: &mut Turn<'_>, action: Action) -> Result<Screen, BotError
         Action::Callback(data) if sn_domain::bot_screens::is_press(&data) => {
             crate::screens::press(turn, &client, &data).await
         }
-        Action::Callback(data) => callback(turn, &client, &data).await,
+        Action::Callback(data) => apart(|| callback(turn, &client, &data)).await,
         Action::File(file) => match crate::support_files::receive(turn, &client, file).await? {
             Some(screen) => Ok(screen),
             None => gated_menu(turn, &client).await,
@@ -817,6 +818,11 @@ pub fn id_arg(rest: &str) -> Option<i64> {
     rest.parse::<i64>().ok().filter(|id| *id > 0)
 }
 
+#[inline(never)]
+pub(crate) fn apart<F: Future>(scenario: impl FnOnce() -> F) -> Pin<Box<F>> {
+    Box::pin(scenario())
+}
+
 pub(crate) async fn callback(
     turn: &mut Turn<'_>,
     client: &Client,
@@ -828,145 +834,148 @@ pub(crate) async fn callback(
     turn.session.receipt_back = None;
     turn.data = Some(data.to_string());
     let screen = match head {
-        "subs" => account::subscriptions(turn, client).await?,
+        "subs" => apart(|| account::subscriptions(turn, client)).await?,
         "sub" => match id_arg(rest) {
-            Some(id) => account::subscription(turn, client, id).await?,
-            None => main_menu(turn.ctx, client).await?,
+            Some(id) => apart(|| account::subscription(turn, client, id)).await?,
+            None => apart(|| main_menu(turn.ctx, client)).await?,
         },
-        connect::MENU => connect::pick(turn, client).await?,
+        connect::MENU => apart(|| connect::pick(turn, client)).await?,
         connect::OPEN => match id_arg(rest) {
-            Some(id) => connect::screen(turn, client, id).await?,
-            None => main_menu(turn.ctx, client).await?,
+            Some(id) => apart(|| connect::screen(turn, client, id)).await?,
+            None => apart(|| main_menu(turn.ctx, client)).await?,
         },
         connect::OTHERS => match id_arg(rest) {
-            Some(id) => connect::others(turn, client, id).await?,
-            None => main_menu(turn.ctx, client).await?,
+            Some(id) => apart(|| connect::others(turn, client, id)).await?,
+            None => apart(|| main_menu(turn.ctx, client)).await?,
         },
         locations::OPEN => match id_arg(rest) {
-            Some(id) => locations::screen(turn, client, id).await?,
-            None => main_menu(turn.ctx, client).await?,
+            Some(id) => apart(|| locations::screen(turn, client, id)).await?,
+            None => apart(|| main_menu(turn.ctx, client)).await?,
         },
         "dev" => match id_arg(rest) {
-            Some(id) => account::devices(turn, client, id).await?,
-            None => main_menu(turn.ctx, client).await?,
+            Some(id) => apart(|| account::devices(turn, client, id)).await?,
+            None => apart(|| main_menu(turn.ctx, client)).await?,
         },
-        "dx" => account::device_confirm(turn, rest).await?,
-        "dxy" => account::device_disconnect(turn, client, rest).await?,
+        "dx" => apart(|| account::device_confirm(turn, rest)).await?,
+        "dxy" => apart(|| account::device_disconnect(turn, client, rest)).await?,
         "rei" => match id_arg(rest) {
             Some(id) => account::reissue_confirm(&turn.content(), id),
-            None => main_menu(turn.ctx, client).await?,
+            None => apart(|| main_menu(turn.ctx, client)).await?,
         },
         "reiy" => match id_arg(rest) {
-            Some(id) => account::reissue(turn, client, id).await?,
-            None => main_menu(turn.ctx, client).await?,
+            Some(id) => apart(|| account::reissue(turn, client, id)).await?,
+            None => apart(|| main_menu(turn.ctx, client)).await?,
         },
         "rno" => match id_arg(rest) {
-            Some(id) => account::renewal_confirm(turn, client, id).await?,
-            None => main_menu(turn.ctx, client).await?,
+            Some(id) => apart(|| account::renewal_confirm(turn, client, id)).await?,
+            None => apart(|| main_menu(turn.ctx, client)).await?,
         },
         "rnoy" => match id_arg(rest) {
-            Some(id) => account::renewal_off(turn, client, id).await?,
-            None => main_menu(turn.ctx, client).await?,
+            Some(id) => apart(|| account::renewal_off(turn, client, id)).await?,
+            None => apart(|| main_menu(turn.ctx, client)).await?,
         },
-        "bal" => account::balance(turn, client).await?,
+        "bal" => apart(|| account::balance(turn, client)).await?,
         "top" | "topx" | "tp" if !turn.services().payments().balance_enabled() => {
-            account::balance(turn, client).await?
+            apart(|| account::balance(turn, client)).await?
         }
         "top" => match rest.parse::<i64>() {
-            Ok(minor) => account::topup_amount(turn, minor).await?,
-            Err(_) => account::balance(turn, client).await?,
+            Ok(minor) => apart(|| account::topup_amount(turn, minor)).await?,
+            Err(_) => apart(|| account::balance(turn, client)).await?,
         },
         "topx" => account::topup_custom(turn),
-        "tp" => account::topup_start(turn, client, rest).await?,
+        "tp" => apart(|| account::topup_start(turn, client, rest)).await?,
         "sup" => match id_arg(rest) {
-            Some(id) => account::support_reply_prompt(turn, client, id).await?,
+            Some(id) => apart(|| account::support_reply_prompt(turn, client, id)).await?,
             None => account::support_prompt(turn),
         },
         "trial" => match id_arg(rest).and_then(|id| u32::try_from(id).ok()) {
-            Some(id) => account::trial_variant(turn, client, id).await?,
-            None => account::trial(turn, client).await?,
+            Some(id) => apart(|| account::trial_variant(turn, client, id)).await?,
+            None => apart(|| account::trial(turn, client)).await?,
         },
-        "ab" => account::trial_confirmed(turn, client, rest).await?,
-        PRESS => leaving::pressed(turn, client, rest).await?,
-        SKIP => leaving::skipped(turn, client, rest).await?,
-        "buy" => buy::start(turn, client, rest).await?,
+        "ab" => apart(|| account::trial_confirmed(turn, client, rest)).await?,
+        PRESS => apart(|| leaving::pressed(turn, client, rest)).await?,
+        SKIP => apart(|| leaving::skipped(turn, client, rest)).await?,
+        "buy" => apart(|| buy::start(turn, client, rest)).await?,
         "bc" => match id_arg(rest) {
-            Some(id) => buy::category(turn, client, CategoryId(id)).await?,
-            None => buy::start(turn, client, "").await?,
+            Some(id) => apart(|| buy::category(turn, client, CategoryId(id))).await?,
+            None => apart(|| buy::start(turn, client, "")).await?,
         },
         "t" => match id_arg(rest) {
-            Some(id) => buy::tariff(turn, client, TariffId(id)).await?,
-            None => buy::start(turn, client, "").await?,
+            Some(id) => apart(|| buy::tariff(turn, client, TariffId(id))).await?,
+            None => apart(|| buy::start(turn, client, "")).await?,
         },
         "tb" => match rest
             .split_once(':')
             .and_then(|(tariff, sub)| Some((id_arg(tariff)?, id_arg(sub)?)))
         {
             Some((tariff, sub)) => {
-                buy::tariff_for(turn, client, TariffId(tariff), SubscriptionId(sub)).await?
+                apart(|| buy::tariff_for(turn, client, TariffId(tariff), SubscriptionId(sub)))
+                    .await?
             }
-            None => buy::start(turn, client, "").await?,
+            None => apart(|| buy::start(turn, client, "")).await?,
         },
         "p" => match id_arg(rest) {
-            Some(id) => buy::period(turn, client, id).await?,
-            None => buy::start(turn, client, "").await?,
+            Some(id) => apart(|| buy::period(turn, client, id)).await?,
+            None => apart(|| buy::start(turn, client, "")).await?,
         },
         "d" => match rest.parse::<u32>() {
-            Ok(count) => buy::devices(turn, client, count).await?,
-            Err(_) => buy::summary(turn, client).await?,
+            Ok(count) => apart(|| buy::devices(turn, client, count)).await?,
+            Err(_) => apart(|| buy::summary(turn, client)).await?,
         },
-        "dv" => buy::change_devices(turn, client).await?,
-        "sum" => buy::summary(turn, client).await?,
+        "dv" => apart(|| buy::change_devices(turn, client)).await?,
+        "sum" => apart(|| buy::summary(turn, client)).await?,
         "promo" => buy::ask_promo(turn),
-        "mypromo" => buy::promo_mine(turn, client).await?,
+        "mypromo" => apart(|| buy::promo_mine(turn, client)).await?,
         "nopromo" => {
             turn.session.promo = None;
-            buy::summary(turn, client).await?
+            apart(|| buy::summary(turn, client)).await?
         }
-        "pay" => buy::pay(turn, client, rest).await?,
-        "rcpt" => buy::change_receipt_email(turn, client, rest).await?,
-        "x" => extras::entry(turn, client, rest).await?,
+        "pay" => apart(|| buy::pay(turn, client, rest)).await?,
+        "rcpt" => apart(|| buy::change_receipt_email(turn, client, rest)).await?,
+        "x" => apart(|| extras::entry(turn, client, rest)).await?,
         extras::DAYS_PICK => match id_arg(rest) {
-            Some(id) => extras::activate_days(turn, client, id, DaysFrom::Promo).await?,
-            None => main_menu(turn.ctx, client).await?,
+            Some(id) => apart(|| extras::activate_days(turn, client, id, DaysFrom::Promo)).await?,
+            None => apart(|| main_menu(turn.ctx, client)).await?,
         },
         extras::DAYS_PICK_CHECKOUT => match id_arg(rest) {
-            Some(id) => extras::activate_days(turn, client, id, DaysFrom::Checkout).await?,
-            None => buy::summary(turn, client).await?,
+            Some(id) => {
+                apart(|| extras::activate_days(turn, client, id, DaysFrom::Checkout)).await?
+            }
+            None => apart(|| buy::summary(turn, client)).await?,
         },
-        "ref" => extras::referral_action(turn, client, rest).await?,
-        contests::OPEN => contests::open(turn, client, rest).await?,
-        contests::JOIN => contests::join(turn, client, rest).await?,
-        contests::CONFIRM => contests::confirmed(turn, client, rest).await?,
-        "opt" => extras::options_action(turn, client, rest).await?,
-        "op" => extras::options_pay(turn, client, rest).await?,
-        "gb" => gifts::tariffs(turn, client).await?,
+        "ref" => apart(|| extras::referral_action(turn, client, rest)).await?,
+        contests::OPEN => apart(|| contests::open(turn, client, rest)).await?,
+        contests::JOIN => apart(|| contests::join(turn, client, rest)).await?,
+        contests::CONFIRM => apart(|| contests::confirmed(turn, client, rest)).await?,
+        "opt" => apart(|| extras::options_action(turn, client, rest)).await?,
+        "op" => apart(|| extras::options_pay(turn, client, rest)).await?,
+        "gb" => apart(|| gifts::tariffs(turn, client)).await?,
         "gt" => match id_arg(rest) {
-            Some(id) => gifts::periods(turn, client, TariffId(id)).await?,
-            None => gifts::tariffs(turn, client).await?,
+            Some(id) => apart(|| gifts::periods(turn, client, TariffId(id))).await?,
+            None => apart(|| gifts::tariffs(turn, client)).await?,
         },
-        "gp" => gifts::summary(turn, client, rest).await?,
-        "gy" => gifts::pay(turn, client, rest).await?,
-        "gl" => gifts::mine(turn, client).await?,
-        gifts::CANCEL => gifts::cancel_confirm(turn, client, rest).await?,
-        gifts::CANCEL_DONE => gifts::cancel(turn, client, rest).await?,
+        "gp" => apart(|| gifts::summary(turn, client, rest)).await?,
+        "gy" => apart(|| gifts::pay(turn, client, rest)).await?,
+        "gl" => apart(|| gifts::mine(turn, client)).await?,
+        gifts::CANCEL => apart(|| gifts::cancel_confirm(turn, client, rest)).await?,
+        gifts::CANCEL_DONE => apart(|| gifts::cancel(turn, client, rest)).await?,
         "ga" => gifts::ask_code(turn),
-        "gr" => gifts::redeem(turn, client, rest).await?,
-        gifts::PROMO_CONFIRM => gifts::promo_link_confirmed(turn, client, rest).await?,
-        ext_bot::CALLBACK_PREFIX => module_screen(turn, client, rest).await?,
-        "auth" => login_decision(turn, rest).await?,
-        email::CALLBACK => email::action(turn, client, rest).await?,
+        "gr" => apart(|| gifts::redeem(turn, client, rest)).await?,
+        gifts::PROMO_CONFIRM => apart(|| gifts::promo_link_confirmed(turn, client, rest)).await?,
+        ext_bot::CALLBACK_PREFIX => apart(|| module_screen(turn, client, rest)).await?,
+        "auth" => apart(|| login_decision(turn, rest)).await?,
+        email::CALLBACK => apart(|| email::action(turn, client, rest)).await?,
         "docs" => documents_screen(
             &turn.content(),
             turn.services().settings().public_url.as_deref(),
         ),
-        "chan" => match crate::channel::claimed(turn, client).await? {
+        "chan" => match apart(|| crate::channel::claimed(turn, client)).await? {
             Some(screen) => screen,
-            None => main_menu(turn.ctx, client).await?,
+            None => apart(|| main_menu(turn.ctx, client)).await?,
         },
-        "lang" if rest.is_empty() => language_screen(turn, client).await?,
-        "lang" => set_language(turn, client, rest).await?,
-        _ => main_menu(turn.ctx, client).await?,
+        "lang" if rest.is_empty() => apart(|| language_screen(turn, client)).await?,
+        "lang" => apart(|| set_language(turn, client, rest)).await?,
+        _ => apart(|| main_menu(turn.ctx, client)).await?,
     };
     Ok(screen)
 }
