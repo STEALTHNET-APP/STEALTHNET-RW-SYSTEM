@@ -1,5 +1,6 @@
 use super::carry;
 use super::check::{SubIssues, identity_owners, legacy_map, links};
+use super::follow;
 use super::matcher::{Matched, RemnaIndex};
 use super::model::*;
 use super::runs::{self, IssueRow, Outcome, Progress, Stage};
@@ -30,6 +31,17 @@ enum Fate {
     Updated,
 }
 
+struct Follow<'a> {
+    sub: &'a LSubscription,
+    user: &'a sn_remnawave::RemnaUser,
+    id: i64,
+    tariff: Option<i64>,
+    here: &'a follow::Standing,
+    put: Option<follow::State>,
+    who: Option<String>,
+    handed: Option<follow::Handed<'a>>,
+}
+
 pub struct Applier<'a> {
     services: &'a Services,
     legacy: &'a Legacy,
@@ -52,6 +64,8 @@ pub struct Applier<'a> {
     offered: HashMap<i64, Vec<(u32, i64)>>,
     trial: carry::TrialMode,
     notify: Option<super::Notify>,
+    older: bool,
+    told: HashSet<(String, Option<String>)>,
 }
 
 fn src_entity(source: Source, kind: &str) -> String {
@@ -153,6 +167,8 @@ impl<'a> Applier<'a> {
             offered: HashMap::new(),
             trial: carry::TrialMode::Plain,
             notify,
+            older: false,
+            told: HashSet::new(),
         }
     }
 
@@ -195,27 +211,59 @@ impl<'a> Applier<'a> {
     }
 
     async fn flush_issues(&mut self) -> ServiceResult<()> {
-        if self.issues.is_empty() {
+        let mut conn = self.services.store().conn().await?;
+        self.store_issues(&mut conn).await
+    }
+
+    async fn store_issues(&mut self, db: &mut impl Db) -> ServiceResult<()> {
+        let mut issues = std::mem::take(&mut self.issues);
+        issues.retain(|i| {
+            !super::settle::CODES.contains(&i.code.as_str())
+                || self.told.insert((i.code.clone(), i.old_id.clone()))
+        });
+        if issues.is_empty() {
             return Ok(());
         }
-        let issues = std::mem::take(&mut self.issues);
         self.outcome.issues += issues.len() as u64;
+        runs::add_issues(db, self.run_id, &issues).await
+    }
+
+    async fn reopen(&mut self) -> ServiceResult<()> {
         let mut conn = self.services.store().conn().await?;
-        runs::add_issues(&mut conn, self.run_id, &issues).await
+        let codes = &super::settle::CODES[..];
+        sqlx::query(
+            "DELETE FROM import_issues WHERE run_id = $1 AND CASE WHEN code = ANY($2) THEN stage <> 'apply' \
+             ELSE stage = 'apply' OR code IN ('subscription_missing', 'subscription_ambiguous', 'subscription_taken', \
+                 'subscription_shared', 'rule_skipped', 'rule_changed', 'trial_kept', 'variant_late') END",
+        )
+        .bind(self.run_id)
+        .bind(codes)
+        .execute(conn.conn())
+        .await?;
+        let told: Vec<(String, Option<String>)> = sqlx::query_as(
+            "SELECT code, old_id FROM import_issues WHERE run_id = $1 AND code = ANY($2)",
+        )
+        .bind(self.run_id)
+        .bind(codes)
+        .fetch_all(conn.conn())
+        .await?;
+        self.outcome.issues += told.len() as u64;
+        self.told = told.into_iter().collect();
+        if self.source() == Source::Stealthnet {
+            let clients = legacy_map(self.services, &src_entity(self.source(), "client")).await?;
+            let subs =
+                legacy_map(self.services, &src_entity(self.source(), "subscription")).await?;
+            self.older = follow::Age::of(self.legacy).older_than(&follow::Age::known(
+                self.legacy,
+                &clients,
+                &subs,
+            ));
+        }
+        Ok(())
     }
 
     pub async fn run(mut self) -> ServiceResult<Outcome> {
-        {
-            let mut conn = self.services.store().conn().await?;
-            sqlx::query(
-                "DELETE FROM import_issues WHERE run_id = $1 AND (stage = 'apply' \
-                 OR code IN ('subscription_missing', 'subscription_ambiguous', 'subscription_taken', 'subscription_shared', \
-                     'rule_skipped', 'rule_changed', 'trial_kept', 'variant_late'))",
-            )
-            .bind(self.run_id)
-            .execute(conn.conn())
-            .await?;
-        }
+        self.reopen().await?;
         if self.source() == Source::StealthnetSoftware {
             self.access_codes().await?;
             self.flush_issues().await?;
@@ -226,6 +274,15 @@ impl<'a> Applier<'a> {
         if self.switch_currency {
             self.switch().await?;
         }
+        self.issues.extend(
+            super::check::problem_issues(self.legacy)
+                .into_iter()
+                .filter(|i| super::settle::CODES.contains(&i.code.as_str()))
+                .map(|i| IssueRow {
+                    stage: "apply",
+                    ..i
+                }),
+        );
         self.tariffs().await?;
         self.flush_issues().await?;
         self.clients().await?;
@@ -713,9 +770,15 @@ impl<'a> Applier<'a> {
                     .get("blocks")
                     .and_then(serde_json::Value::as_array)
                     .map_or(0, |blocks| blocks.len() as u64);
-                let credited = self
-                    .balance(&mut tx, id, client, previous, currency)
-                    .await?;
+                let credited = if self.older && matches!(fate, Fate::Updated) {
+                    previous
+                } else {
+                    self.balance(&mut tx, id, client, previous, currency)
+                        .await?
+                };
+                if source == Source::Stealthnet && !self.older {
+                    follow::Age::of(legacy).record(&mut marks);
+                }
                 if let Some(utm) = &client.utm {
                     self.utm(&mut tx, id, utm).await?;
                 }
@@ -1009,6 +1072,172 @@ impl<'a> Applier<'a> {
             .map(|(_, id)| *id)
     }
 
+    fn chosen_period(&self, tariff: Option<i64>, chosen: u32) -> Option<(u32, i64)> {
+        let offered = self
+            .offered
+            .get(&tariff.filter(|t| !self.deleted.contains(t))?)?;
+        let days: Vec<u32> = offered.iter().map(|(days, _)| *days).collect();
+        let got = shorter(chosen, &days)?;
+        offered.iter().find(|(days, _)| *days == got).copied()
+    }
+
+    fn autorenew_days(
+        &self,
+        sub: &LSubscription,
+        tariff: Option<i64>,
+        chosen: Option<u32>,
+    ) -> Option<u32> {
+        if let Some(chosen) = chosen {
+            return self.chosen_period(tariff, chosen).map(|(days, _)| days);
+        }
+        let period = self.autorenew_period(sub, tariff)?;
+        let tariff = tariff?;
+        self.offered
+            .get(&tariff)
+            .into_iter()
+            .flatten()
+            .find(|(_, id)| *id == period)
+            .map(|(days, _)| *days)
+            .or_else(|| {
+                self.periods_by_days
+                    .iter()
+                    .find(|((t, _), id)| *t == tariff && **id == period)
+                    .map(|((_, days), _)| *days)
+            })
+    }
+
+    async fn follow(
+        &mut self,
+        tx: &mut Tx,
+        at: &Follow<'_>,
+        marks: &mut serde_json::Map<String, serde_json::Value>,
+    ) -> ServiceResult<()> {
+        let legacy = self.legacy;
+        let (sub, tariff) = (at.sub, at.tariff);
+        let want = follow::wanted(legacy, sub, tariff);
+        let family: HashSet<i64> = legacy
+            .carried
+            .relatives(sub.tariff_old_id.as_deref().unwrap_or_default())
+            .iter()
+            .filter_map(|old| self.tariffs.get(old))
+            .copied()
+            .collect();
+        let name = tariff
+            .and_then(|t| self.tariff_names.get(&t).cloned())
+            .unwrap_or_default();
+        let step = follow::Case {
+            username: &at.user.username,
+            here: at.here,
+            put: at.put.as_ref(),
+            want: &want,
+            want_name: &name,
+            want_deleted: tariff.is_some_and(|t| self.deleted.contains(&t)),
+            doubt: legacy.carried.doubts.get(&sub.old_id).map(String::as_str),
+            family: &family,
+            handed: at.handed,
+        }
+        .step(at.user.expire_at, |t, chosen| {
+            self.autorenew_days(sub, t, chosen)
+        });
+        let here = &at.here.state;
+        if step.next != *here {
+            let next = &step.next;
+            let renewed = next.tariff != here.tariff || next.days != here.days;
+            let period = match next.days {
+                Some(days) if self.autorenew_days(sub, next.tariff, None) != Some(days) => {
+                    self.chosen_period(next.tariff, days).map(|(_, id)| id)
+                }
+                _ => self.autorenew_period(sub, next.tariff),
+            };
+            sqlx::query(
+                "UPDATE subscriptions SET tariff_id = $2, kind = $3, autorenew_enabled = $4, \
+                 autorenew_period_id = CASE WHEN $5 THEN $6 ELSE autorenew_period_id END, extra_devices = $7, \
+                 device_limit = $8, device_price_minor = $9, \
+                 device_price_currency = CASE WHEN $9 IS NULL THEN NULL ELSE COALESCE(device_price_currency, $10) END \
+                 WHERE id = $1",
+            )
+            .bind(at.id)
+            .bind(next.tariff)
+            .bind(&next.kind)
+            .bind(next.on)
+            .bind(renewed)
+            .bind(period)
+            .bind(next.extra)
+            .bind(next.limit)
+            .bind(next.price)
+            .bind(legacy.currency.code())
+            .execute(tx.conn())
+            .await?;
+        }
+        if let Some(mark) = &step.mark {
+            follow::set_mark(marks, mark);
+        }
+        let who = at.who.clone();
+        for line in step.lines {
+            if super::settle::CODES.contains(&line.code) {
+                self.issue(
+                    line.code,
+                    "subscription",
+                    Some(&sub.old_id),
+                    who.clone(),
+                    line.text,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    async fn gone(&mut self, map: &HashMap<String, (i64, serde_json::Value)>) -> ServiceResult<()> {
+        let who: HashMap<i64, String> = self
+            .legacy
+            .clients
+            .iter()
+            .filter_map(|c| Some((*self.clients.get(&c.old_id)?, c.who())))
+            .collect();
+        let occupied: HashSet<i64> = self.subs.values().copied().collect();
+        let lost = follow::lost(self.legacy, map, &occupied);
+        if lost.is_empty() {
+            return Ok(());
+        }
+        let ids: Vec<i64> = lost.iter().map(|(_, id)| *id).collect();
+        let mut tx = self.services.store().begin().await?;
+        let here = follow::hold(&mut tx, &ids).await?;
+        let found = follow::gone(&lost, &here);
+        if found.is_empty() {
+            return Ok(());
+        }
+        let ids: Vec<i64> = found.iter().map(|g| g.id).collect();
+        sqlx::query("UPDATE subscriptions SET autorenew_enabled = false WHERE id = ANY($1)")
+            .bind(&ids)
+            .execute(tx.conn())
+            .await?;
+        let mut rows = Vec::new();
+        for gone in found {
+            for old in &gone.old_ids {
+                if let Some((id, data)) = map.get(*old)
+                    && let Some(mut mark) = follow::mark(data)
+                {
+                    mark.on = false;
+                    let mut marks = carry::object(data);
+                    follow::set_mark(&mut marks, &mark);
+                    rows.push((old.to_string(), *id, marks.into()));
+                }
+            }
+            self.issue(
+                "subscription_gone",
+                "subscription",
+                gone.old_ids.first().copied(),
+                who.get(&gone.client).cloned(),
+                gone.text,
+            );
+        }
+        let entity = src_entity(self.source(), "subscription");
+        remember(&mut tx, &entity, &rows, self.run_id).await?;
+        self.store_issues(&mut tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     async fn subscriptions(&mut self) -> ServiceResult<()> {
         let source = self.source();
         let entity = src_entity(source, "subscription");
@@ -1024,12 +1253,40 @@ impl<'a> Applier<'a> {
         let linked = links(self.services, &user_ids).await?;
         let total = self.legacy.subscriptions.len();
         let now = self.services.now();
+        let follows = source == Source::Stealthnet;
+        let put = follow::Marks::of(self.legacy, &map);
+        let age = follow::Age::of(self.legacy);
+        let older = self.older;
+        let who: HashMap<&str, String> = self
+            .legacy
+            .clients
+            .iter()
+            .map(|c| (c.old_id.as_str(), c.who()))
+            .collect();
         let legacy = self.legacy;
         let sub_issues = SubIssues::new(legacy, self.index);
         let matched = std::mem::take(&mut self.matched);
         for (batch_no, chunk) in legacy.subscriptions.chunks(BATCH).enumerate() {
             let mut tx = self.services.store().begin().await?;
             let mut rows = Vec::new();
+            let mut fresh: Vec<(usize, i64, Option<u32>)> = Vec::new();
+            let here = if follows {
+                let ids: Vec<i64> = chunk
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(offset, sub)| {
+                        let held = match &matched[batch_no * BATCH + offset] {
+                            Matched::Found(i, _) => linked.get(&self.index.users[*i].id.0),
+                            _ => None,
+                        };
+                        let mapped = map.get(&sub.old_id).map(|(id, _)| *id);
+                        mapped.into_iter().chain(held.map(|(id, _)| *id))
+                    })
+                    .collect();
+                follow::hold(&mut tx, &ids).await?
+            } else {
+                HashMap::new()
+            };
             for (offset, sub) in chunk.iter().enumerate() {
                 let at = batch_no * BATCH + offset;
                 let m = &matched[at];
@@ -1099,7 +1356,7 @@ impl<'a> Applier<'a> {
                         .bind(client_id)
                         .bind(tariff)
                         .bind(sub.kind.as_str())
-                        .bind(i32::try_from(sub.extra_devices.min(1000)).unwrap_or(0))
+                        .bind(follow::extra_devices(sub))
                         .bind(sub.autorenew && period.is_some())
                         .bind(period)
                         .bind(user.id.0)
@@ -1133,45 +1390,72 @@ impl<'a> Applier<'a> {
                     .get(&sub.old_id)
                     .map(|(_, data)| carry::object(data))
                     .unwrap_or_default();
+                let own = put.find(&sub.old_id, sub_id).cloned();
+                let handed = here.get(&sub_id).is_some_and(|at| at.client != client_id);
+                let open = own.is_none() && (created || !older) && !handed;
                 let ours = marks.contains_key("device_price");
-                if !marks.contains_key("device_limit")
+                if open
+                    && !marks.contains_key("device_limit")
                     && carry::device_limit(&mut tx, legacy, sub, sub_id, tariff, ours).await?
                 {
                     marks.insert("device_limit".into(), serde_json::Value::Bool(true));
                 }
-                if !marks.contains_key("device_price")
+                if open
+                    && !marks.contains_key("device_price")
                     && carry::device_price(&mut tx, legacy, sub, sub_id, tariff).await?
                 {
                     marks.insert("device_price".into(), serde_json::Value::Bool(true));
                 }
-                if sub
-                    .tariff_old_id
-                    .as_deref()
-                    .is_some_and(|t| legacy.carried.base_of(t).is_some())
-                {
-                    if created {
-                        marks.insert("variant".into(), serde_json::Value::Bool(true));
-                    } else if !marks.contains_key("variant") {
-                        let name = tariff
-                            .and_then(|t| self.tariff_names.get(&t).cloned())
-                            .unwrap_or_default();
-                        self.issue(
-                            "variant_kept",
-                            "subscription",
-                            Some(&sub.old_id),
-                            None,
-                            format!(
-                                "Подписка {} уже была здесь, её тариф не меняли. В старой панели у неё вариант «{name}»: сверьте тариф в карточке клиента",
-                                user.username
-                            ),
-                        );
+                if created {
+                    fresh.push((rows.len(), sub_id, sub.autorenew_days));
+                } else if let Some(here) = here.get(&sub_id).filter(|_| follows && !older) {
+                    let holder = match handed {
+                        true => follow::who_of(&mut tx, here.client).await?,
+                        false => String::new(),
+                    };
+                    let at = Follow {
+                        sub,
+                        user,
+                        id: sub_id,
+                        tariff,
+                        here,
+                        handed: handed.then(|| follow::Handed {
+                            there: who
+                                .get(sub.client_old_id.as_str())
+                                .map(String::as_str)
+                                .unwrap_or_default(),
+                            here: &holder,
+                        }),
+                        put: own,
+                        who: who.get(sub.client_old_id.as_str()).cloned(),
+                    };
+                    self.follow(&mut tx, &at, &mut marks).await?;
+                }
+                if follows && !older {
+                    age.record(&mut marks);
+                    if !handed {
+                        follow::set_client(&mut marks, &sub.client_old_id);
                     }
                 }
                 marks.insert("remna".into(), user.id.0.into());
                 rows.push((sub.old_id.clone(), sub_id, marks.into()));
                 self.outcome.counts.subscriptions += 1;
             }
+            if follows {
+                let ids: Vec<i64> = fresh.iter().map(|(_, id, _)| *id).collect();
+                let placed = follow::standing(&mut tx, &ids).await?;
+                for (at, id, asked) in fresh {
+                    if let Some(placed) = placed.get(&id) {
+                        let mut state = placed.state.clone();
+                        state.asked = asked;
+                        let mut marks = carry::object(&rows[at].2);
+                        follow::set_mark(&mut marks, &state);
+                        rows[at].2 = marks.into();
+                    }
+                }
+            }
             remember(&mut tx, &entity, &rows, self.run_id).await?;
+            self.store_issues(&mut tx).await?;
             tx.commit().await?;
             self.progress(
                 Stage::Subscriptions,
@@ -1179,6 +1463,9 @@ impl<'a> Applier<'a> {
                 total,
             )
             .await?;
+        }
+        if follows && !older && !legacy.carried.partial {
+            self.gone(&map).await?;
         }
         Ok(())
     }

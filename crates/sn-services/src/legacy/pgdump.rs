@@ -2,6 +2,8 @@ use super::table::{Dump, Table, parse_time};
 use std::borrow::Cow;
 use std::io::BufRead;
 
+const END: &[u8] = b"-- PostgreSQL database dump complete";
+
 pub struct CopyHeader {
     pub table: String,
     pub columns: Vec<String>,
@@ -145,6 +147,7 @@ pub fn read(
     let mut copies = 0usize;
     let mut current: Option<(String, Option<Table>)> = None;
     let mut header_lines = 0usize;
+    let mut ended = false;
     loop {
         buffer.clear();
         let read = reader.read_until(b'\n', &mut buffer)?;
@@ -192,6 +195,10 @@ pub fn read(
             }
             continue;
         }
+        if buffer == END {
+            ended = true;
+            continue;
+        }
         if header_lines < 64 && buffer.starts_with(b"--") {
             header_lines += 1;
             if dump.dumped_at.is_none() {
@@ -199,6 +206,7 @@ pub fn read(
             }
         }
     }
+    dump.cut |= copies > 0 && !ended;
     Ok(copies)
 }
 
@@ -223,6 +231,12 @@ m1\tстрока\\nвторая\\tтаб \\\\ слеш\n\
         let mut dump = Dump::default();
         let copies = read(SAMPLE.as_bytes(), &|t| t != "webhook_events", &mut dump).unwrap();
         assert_eq!(copies, 3);
+        assert!(dump.cut);
+        let whole =
+            format!("{SAMPLE}--\n-- PostgreSQL database dump complete\n--\n\n\\unrestrict x\n");
+        let mut full = Dump::default();
+        read(whole.as_bytes(), &|_| true, &mut full).unwrap();
+        assert!(!full.cut);
         assert!(dump.table("webhook_events").is_none());
         let clients: Vec<_> = dump.rows("clients").collect();
         assert_eq!(clients.len(), 2);

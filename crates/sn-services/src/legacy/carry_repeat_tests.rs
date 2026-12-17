@@ -83,10 +83,14 @@ async fn вариант_берётся_по_объёму_в_remnawave_а_не_п
     }
     let report = issues(&env).await;
     let unclear = |sub| of_sub(&report, "variant_unclear", sub);
-    for sub in ["u1", "u2", "u4"] {
+    for sub in ["u2", "u4"] {
         assert_eq!(unclear(sub), None, "{sub}");
     }
-    assert!(unclear("u3").unwrap().contains("по сумме оплаты"));
+    let both = unclear("u1").unwrap();
+    assert!(
+        both.contains("по оплате это «Стандарт · 100 ГБ»") && both.contains("«Стандарт · 300 ГБ»")
+    );
+    assert!(unclear("u3").unwrap().contains("взят по оплате"));
     assert!(unclear("u5").unwrap().contains("такой же объём"));
     assert!(unclear("u6").unwrap().contains("оплат этой подписки"));
     let told = preview
@@ -94,7 +98,7 @@ async fn вариант_берётся_по_объёму_в_remnawave_а_не_п
         .iter()
         .find(|s| s.code == "variant_unclear")
         .unwrap();
-    assert_eq!(told.count, 3);
+    assert_eq!(told.count, 4);
     assert_eq!(
         scalar(
             &env.services,
@@ -363,7 +367,7 @@ async fn подаренные_устройства_остаются_лимито
     .await
     .unwrap();
     sqlx::query(
-        "UPDATE legacy_ids SET data = data - 'device_limit' || '{\"device_price\": true}' \
+        "UPDATE legacy_ids SET data = data - 'device_limit' - 'put' || '{\"device_price\": true}' \
          WHERE entity = 'stealthnet:subscription'",
     )
     .execute(conn.conn())

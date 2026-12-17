@@ -100,6 +100,7 @@ pub struct Dump {
     pub dumped_at: Option<DateTime<Utc>>,
     pub format: &'static str,
     pub files: BTreeMap<String, String>,
+    pub cut: bool,
 }
 
 impl Dump {

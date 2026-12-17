@@ -477,27 +477,44 @@ pub struct LPriceOption {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LTerms {
     pub days: u32,
+    pub price_minor: Option<i64>,
     pub options: Vec<LPriceOption>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LRenewWish {
     pub option: Option<String>,
     pub custom_minor: Option<i64>,
     pub cheapest: bool,
+    pub devices_minor: i64,
+    pub discount: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LPaidVolume {
     pub by_id: bool,
+    pub linked: bool,
+    pub auto: bool,
     pub fits: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OldReset {
+    Fresh,
+    Adds,
+    Carries,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct Carried {
+    pub resets: HashMap<String, OldReset>,
+    pub topped: HashSet<String>,
+    pub doubts: HashMap<String, String>,
+    pub latest: Option<DateTime<Utc>>,
     pub terms: HashMap<String, LTerms>,
     pub renewals: HashMap<String, LRenewWish>,
     pub client_renewals: HashSet<String>,
+    pub partial: bool,
     pub volumes: HashMap<String, Vec<LPaidVolume>>,
     pub volume_invoices: HashSet<String>,
     pub device_limits: HashMap<String, (u32, u32)>,
@@ -526,6 +543,10 @@ impl Carried {
             }
         }
         family
+    }
+
+    pub fn relatives(&self, tariff_old_id: &str) -> Vec<String> {
+        self.family(self.base_of(tariff_old_id).unwrap_or(tariff_old_id))
     }
 
     pub fn base_of(&self, tariff_old_id: &str) -> Option<&str> {

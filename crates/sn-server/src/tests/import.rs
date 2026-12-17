@@ -15,6 +15,7 @@ fn dump(clients: usize) -> Vec<u8> {
     }
     sql.push_str("\\.\n\nCOPY public.subscriptions (id, owner_id, remnawave_uuid, subscription_index, expire_at) FROM stdin;\n");
     sql.push_str("s0\tc0\t801\t0\t2026-12-01 00:00:00\ns1\tc1\t802\t0\t2026-12-01 00:00:00\n\\.\n");
+    sql.push_str("--\n-- PostgreSQL database dump complete\n--\n");
     sql.into_bytes()
 }
 

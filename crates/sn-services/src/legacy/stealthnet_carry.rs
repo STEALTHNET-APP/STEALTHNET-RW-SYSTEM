@@ -285,6 +285,7 @@ struct Paid {
     amount: Option<i64>,
     at: Option<DateTime<Utc>>,
     paid: bool,
+    auto: bool,
 }
 
 fn text_of(meta: &serde_json::Value, key: &str) -> Option<String> {
@@ -325,12 +326,68 @@ fn paid_rows(dump: &Dump, legacy: &Legacy) -> Vec<Paid> {
                 paid: row
                     .text("status")
                     .is_some_and(|s| s.eq_ignore_ascii_case("PAID")),
+                auto: meta.get("autoRenew").and_then(serde_json::Value::as_bool) == Some(true),
                 tariff,
             })
         })
         .collect();
     out.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| b.id.cmp(&a.id)));
     out
+}
+
+struct TopUp {
+    client: String,
+    subscription: Option<String>,
+    at: Option<DateTime<Utc>>,
+}
+
+fn top_ups(dump: &Dump) -> Vec<TopUp> {
+    dump.rows("payments")
+        .filter(|row| {
+            row.text("status")
+                .is_some_and(|s| s.eq_ignore_ascii_case("PAID"))
+        })
+        .filter_map(|row| {
+            let meta = row.json("metadata")?;
+            meta.get("extraOption")?
+                .get("trafficBytes")?
+                .as_f64()
+                .filter(|bytes| *bytes > 0.0)?;
+            Some(TopUp {
+                client: row.string("client_id")?,
+                subscription: row
+                    .string("subscription_id")
+                    .or_else(|| text_of(&meta, "targetSubscriptionId")),
+                at: row.time("paid_at").or_else(|| row.time("created_at")),
+            })
+        })
+        .collect()
+}
+
+fn latest(dump: &Dump) -> Option<DateTime<Utc>> {
+    let dates = ["created_at", "updated_at", "paid_at"];
+    ["payments", "subscriptions", "clients"]
+        .iter()
+        .flat_map(|table| dump.rows(table))
+        .flat_map(|row| dates.iter().filter_map(move |column| row.time(column)))
+        .max()
+}
+
+fn resets(dump: &Dump) -> HashMap<String, OldReset> {
+    dump.rows("tariffs")
+        .filter_map(|row| {
+            let mode = row
+                .text("traffic_reset_mode")
+                .unwrap_or("no_reset")
+                .to_ascii_lowercase();
+            let reset = match mode.as_str() {
+                "on_purchase" | "monthly" => OldReset::Fresh,
+                "carry_over" => OldReset::Carries,
+                _ => OldReset::Adds,
+            };
+            Some((row.string("id")?, reset))
+        })
+        .collect()
 }
 
 fn volumes_paid(
@@ -346,6 +403,8 @@ fn volumes_paid(
     {
         return LPaidVolume {
             by_id: true,
+            linked: paid.subscription.is_some(),
+            auto: paid.auto,
             fits: vec![variant.clone()],
         };
     }
@@ -376,7 +435,12 @@ fn volumes_paid(
             }
         }
     }
-    LPaidVolume { by_id: false, fits }
+    LPaidVolume {
+        by_id: false,
+        linked: paid.subscription.is_some(),
+        auto: paid.auto,
+        fits,
+    }
 }
 
 pub fn variant_period(base: &str, variant: &str, period: Option<String>) -> Option<String> {
@@ -399,6 +463,7 @@ pub fn variants(dump: &Dump, legacy: &mut Legacy) {
         return;
     }
     let paid = paid_rows(dump, legacy);
+    let tops = top_ups(dump);
     let prices: HashMap<&str, &LTariff> = legacy
         .tariffs
         .iter()
@@ -463,6 +528,15 @@ pub fn variants(dump: &Dump, legacy: &mut Legacy) {
                 .push(paid),
         }
     }
+    let mut top_of_sub: HashMap<&str, Option<DateTime<Utc>>> = HashMap::new();
+    let mut top_of_client: HashMap<&str, Option<DateTime<Utc>>> = HashMap::new();
+    for top in &tops {
+        let last = match &top.subscription {
+            Some(sub) => top_of_sub.entry(sub).or_default(),
+            None => top_of_client.entry(&top.client).or_default(),
+        };
+        *last = (*last).max(top.at);
+    }
     let mut parked: HashMap<String, String> = HashMap::new();
     let mut volumes: HashMap<String, Vec<LPaidVolume>> = HashMap::new();
     for (id, client, tariff) in &held {
@@ -482,6 +556,17 @@ pub fn variants(dump: &Dump, legacy: &mut Legacy) {
                     .flatten(),
             );
             history.sort_by_key(|p| std::cmp::Reverse(p.at));
+        }
+        let last = history.first().and_then(|p| p.at);
+        let topped = [
+            top_of_sub.get(id.as_str()),
+            top_of_client.get(client.as_str()),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|top| last.is_none() || *top > last);
+        if topped {
+            legacy.carried.topped.insert(id.clone());
         }
         let history: Vec<LPaidVolume> = history
             .iter()
@@ -603,6 +688,9 @@ pub fn rule_schedule(row: &Row<'_>) -> Vec<String> {
 }
 
 pub fn rest(dump: &Dump, legacy: &mut Legacy) {
+    legacy.carried.resets = resets(dump);
+    legacy.carried.latest = latest(dump);
+    legacy.carried.partial = dump.table("subscriptions").is_none();
     let who: HashMap<String, String> = legacy
         .clients
         .iter()
@@ -1026,6 +1114,7 @@ fn terms(dump: &Dump, legacy: &mut Legacy) {
             id,
             LTerms {
                 days,
+                price_minor: row.f64("price").and_then(minor_from_float),
                 options: Vec::new(),
             },
         );
@@ -1071,10 +1160,14 @@ fn subscriptions(dump: &Dump, legacy: &mut Legacy, who: &HashMap<String, String>
     let priced = dump
         .table("subscriptions")
         .is_some_and(|t| t.has("extra_devices_monthly_price"));
+    let mut discounts: HashMap<String, f64> = HashMap::new();
     for row in dump.rows("clients") {
-        let Some(card) = row.string("id").map(|id| format!("client:{id}")) else {
-            continue;
-        };
+        let Some(id) = row.string("id") else { continue };
+        let card = format!("client:{id}");
+        let discount = row.f64("personal_discount_percent").unwrap_or(0.0);
+        if discount > 0.0 {
+            discounts.insert(id, discount);
+        }
         if at.contains_key(&card) && row.flag("auto_renew_enabled") {
             legacy.carried.renewals.insert(
                 card,
@@ -1082,6 +1175,8 @@ fn subscriptions(dump: &Dump, legacy: &mut Legacy, who: &HashMap<String, String>
                     option: row.string("auto_renew_price_option_id"),
                     custom_minor: None,
                     cheapest: true,
+                    devices_minor: 0,
+                    discount,
                 },
             );
         }
@@ -1119,6 +1214,11 @@ fn subscriptions(dump: &Dump, legacy: &mut Legacy, who: &HashMap<String, String>
                         .and_then(minor_from_float)
                         .filter(|p| *p > 0),
                     cheapest: false,
+                    devices_minor: row
+                        .f64("extra_devices_monthly_price")
+                        .and_then(minor_from_float)
+                        .unwrap_or(0),
+                    discount: discounts.get(&sub.client_old_id).copied().unwrap_or(0.0),
                 },
             );
         }

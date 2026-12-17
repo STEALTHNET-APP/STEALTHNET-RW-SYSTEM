@@ -140,7 +140,7 @@ impl Reader<'_> {
             )
             .map_err(|err| {
                 if err.is_eof() {
-                    unsupported("Файл обрывается на середине. Скачайте выгрузку ещё раз")
+                    unsupported(CUT)
                 } else {
                     unsupported("Файл похож на JSON, но прочитать его как выгрузку не получилось")
                 }
@@ -440,6 +440,8 @@ pub fn extract_zip(
         "В zip-архиве нет резервной копии. Загрузите файл, который прислал бот",
     ))
 }
+
+pub const CUT: &str = "Файл обрывается на середине. Скачайте выгрузку ещё раз";
 
 pub fn open_bytes(bytes: &[u8], wanted: &dyn Fn(&str) -> bool) -> Result<Dump, OpenError> {
     let mut reader = Reader {
