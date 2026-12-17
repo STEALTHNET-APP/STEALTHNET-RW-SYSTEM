@@ -165,6 +165,21 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Clients,
     ),
     a(
+        "client.tariff_blocked",
+        "Клиенту запрещён тариф",
+        Area::Clients,
+    ),
+    a(
+        "client.tariff_unblocked",
+        "Снят запрет тарифа",
+        Area::Clients,
+    ),
+    a(
+        "subscription.device_price",
+        "Изменена цена доп. устройства подписки",
+        Area::Clients,
+    ),
+    a(
         "client.discount_again",
         "Разовая личная скидка использована ещё раз",
         Area::Money,
@@ -2439,6 +2454,10 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
     ("client.discount_revoked", "ends_at", "Действует до"),
     ("client.discount_granted", "discount_id", "Скидка №"),
     ("client.discount_revoked", "discount_id", "Скидка №"),
+    ("client.tariff_blocked", "tariff", "Тариф"),
+    ("client.tariff_unblocked", "tariff", "Тариф"),
+    ("subscription.device_price", "before", "Было"),
+    ("subscription.device_price", "after", "Стало"),
     ("client.discount_again", "percent", "Скидка, %"),
     ("client.discount_again", "used", "Использована раньше, раз"),
     ("client.email_bonus", "amount", "Начислено"),

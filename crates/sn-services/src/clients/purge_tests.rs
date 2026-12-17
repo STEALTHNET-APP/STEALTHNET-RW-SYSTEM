@@ -210,7 +210,7 @@ async fn private_audit(kit: &Kit, id: ClientId) -> i64 {
 }
 
 async fn leftovers(kit: &Kit, id: ClientId) -> Vec<(String, i64)> {
-    let checks: [(&str, &str); 27] = [
+    let checks: [(&str, &str); 28] = [
         (
             "audit_log.disconnected",
             "SELECT count(*) FROM audit_log WHERE actor_kind = 'client' AND actor_id = $1 \
@@ -322,6 +322,10 @@ async fn leftovers(kit: &Kit, id: ClientId) -> Vec<(String, i64)> {
         (
             "client_discounts",
             "SELECT count(*) FROM client_discounts WHERE client_id = $1",
+        ),
+        (
+            "client_tariff_blocks",
+            "SELECT count(*) FROM client_tariff_blocks WHERE client_id = $1",
         ),
     ];
     let mut found = Vec::new();
@@ -465,6 +469,14 @@ async fn personal_data(kit: &Kit, gone: ClientId, trial_sub: &Subscription) {
     sqlx::query(
         "INSERT INTO client_discounts (client_id, percent, once, source, reason) \
          VALUES ($1, 15, true, 'admin', 'Перешёл от друга')",
+    )
+    .bind(gone.0)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO client_tariff_blocks (client_id, tariff_id, reason) \
+         SELECT $1, id, 'Раздавал доступ' FROM tariffs ORDER BY id LIMIT 1",
     )
     .bind(gone.0)
     .execute(pool)

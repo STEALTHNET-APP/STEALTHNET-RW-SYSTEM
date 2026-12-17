@@ -235,6 +235,8 @@ pub struct ClientConditions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub invites: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub tariff_blocked: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub utm: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<Box<ClientPath>>,
@@ -353,6 +355,7 @@ impl ClientConditions {
                 "bot_stopped" => out.bot_stopped = Some(flag(key, value)?),
                 "invited" => out.invited = Some(flag(key, value)?),
                 "invites" => out.invites = Some(flag(key, value)?),
+                "tariff_blocked" => out.tariff_blocked = Some(flag(key, value)?),
                 "utm" => out.utm = Some(value.to_string()),
                 "path" => {
                     out.path = Some(
@@ -492,6 +495,7 @@ impl ClientConditions {
             ("bot_stopped", self.bot_stopped),
             ("invited", self.invited),
             ("invites", self.invites),
+            ("tariff_blocked", self.tariff_blocked),
         ] {
             if let Some(value) = value {
                 out.push((key, yes(value)));
@@ -711,6 +715,16 @@ impl ClientConditions {
             Some(true) => out.push("c.id IN (SELECT fr.referrer_id FROM referral_links fr)".into()),
             Some(false) => out.push(
                 "NOT EXISTS (SELECT 1 FROM referral_links fr WHERE fr.referrer_id = c.id)".into(),
+            ),
+            None => {}
+        }
+        match self.tariff_blocked {
+            Some(true) => {
+                out.push("c.id IN (SELECT fk.client_id FROM client_tariff_blocks fk)".into());
+            }
+            Some(false) => out.push(
+                "NOT EXISTS (SELECT 1 FROM client_tariff_blocks fk WHERE fk.client_id = c.id)"
+                    .into(),
             ),
             None => {}
         }
@@ -936,6 +950,16 @@ impl ClientConditions {
                     "приглашали друзей"
                 } else {
                     "не приглашали друзей"
+                }
+                .into(),
+            );
+        }
+        if let Some(value) = self.tariff_blocked {
+            out.push(
+                if value {
+                    "есть запрет тарифов"
+                } else {
+                    "без запрета тарифов"
                 }
                 .into(),
             );

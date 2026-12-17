@@ -79,6 +79,7 @@ export type Conditions = {
   telegram: Flag;
   email: Flag;
   bot_stopped: Flag;
+  tariff_blocked: Flag;
   invited: Flag;
   invites: Flag;
   utm: string | null;
@@ -110,6 +111,7 @@ export const EMPTY: Conditions = {
   telegram: null,
   email: null,
   bot_stopped: null,
+  tariff_blocked: null,
   invited: null,
   invites: null,
   utm: null,
@@ -152,6 +154,7 @@ export type Kind =
   | 'balance'
   | 'contact'
   | 'bot'
+  | 'blocks'
   | 'referral'
   | 'utm'
   | 'path';
@@ -170,6 +173,7 @@ export const KINDS: KindDef[] = [
   { kind: 'lang', title: 'Язык', group: 'Клиент', keys: ['lang'] },
   { kind: 'contact', title: 'Telegram и почта', group: 'Клиент', keys: ['telegram', 'email'] },
   { kind: 'bot', title: 'Бот остановлен', group: 'Клиент', keys: ['bot_stopped'] },
+  { kind: 'blocks', title: 'Запрет тарифов', group: 'Клиент', keys: ['tariff_blocked'] },
   { kind: 'paid', title: 'Оплаты', group: 'Деньги', money: true, keys: ['paid', 'paid_from', 'paid_to'] },
   { kind: 'balance', title: 'Баланс', group: 'Деньги', money: true, keys: ['balance'] },
   { kind: 'referral', title: 'Приглашения', group: 'Привлечение', keys: ['invited', 'invites'] },
@@ -290,6 +294,7 @@ export function readParams(params: URLSearchParams): Conditions {
     telegram: flagOf(params.get('telegram')),
     email: flagOf(params.get('email')),
     bot_stopped: flagOf(params.get('bot_stopped')),
+    tariff_blocked: flagOf(params.get('tariff_blocked')),
     invited: flagOf(params.get('invited')),
     invites: flagOf(params.get('invites')),
     utm: utm ? utm.slice(0, 256) : null,
@@ -319,6 +324,7 @@ const PARAM_KEYS = [
   'telegram',
   'email',
   'bot_stopped',
+  'tariff_blocked',
   'invited',
   'invites',
   'utm',
@@ -379,7 +385,7 @@ function pairs(c: Conditions, dates: (key: 'from' | 'to', value: string) => stri
   if (c.paid_to !== null) {
     out.push(['paid_to', String(c.paid_to)]);
   }
-  for (const key of ['balance', 'telegram', 'email', 'bot_stopped', 'invited', 'invites'] as const) {
+  for (const key of ['balance', 'telegram', 'email', 'bot_stopped', 'tariff_blocked', 'invited', 'invites'] as const) {
     const value = c[key];
     if (value !== null) {
       out.push([key, yes(value)]);
@@ -450,6 +456,7 @@ export type FilterAudience = { kind: 'filter' } & Partial<{
   telegram: boolean;
   email: boolean;
   bot_stopped: boolean;
+  tariff_blocked: boolean;
   invited: boolean;
   invites: boolean;
   utm: string;
@@ -508,7 +515,7 @@ export function toAudience(c: Conditions): FilterAudience {
   if (c.paid_to !== null) {
     out.paid_to = c.paid_to;
   }
-  for (const key of ['paid', 'balance', 'telegram', 'email', 'bot_stopped', 'invited', 'invites'] as const) {
+  for (const key of ['paid', 'balance', 'telegram', 'email', 'bot_stopped', 'tariff_blocked', 'invited', 'invites'] as const) {
     const value = c[key];
     if (value !== null) {
       out[key] = value;
@@ -545,6 +552,7 @@ export function fromAudience(a: FilterAudience): Conditions {
     telegram: a.telegram ?? null,
     email: a.email ?? null,
     bot_stopped: a.bot_stopped ?? null,
+    tariff_blocked: a.tariff_blocked ?? null,
     invited: a.invited ?? null,
     invites: a.invites ?? null,
     utm: a.utm ?? null,
@@ -645,6 +653,8 @@ export function label(kind: Kind, c: Conditions, options: FilterOptions | null, 
     }
     case 'bot':
       return c.bot_stopped ? 'Бот остановлен' : 'Бот не остановлен';
+    case 'blocks':
+      return c.tariff_blocked ? 'Есть запрет тарифов' : 'Без запрета тарифов';
     case 'paid': {
       if (c.paid === false) {
         return 'Не платили';

@@ -67,6 +67,7 @@ mod client_referrals;
 mod client_remna;
 mod client_seen;
 mod client_sort;
+mod client_terms;
 mod client_views;
 mod config_warnings;
 mod connect_apps;

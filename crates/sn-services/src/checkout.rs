@@ -1199,6 +1199,7 @@ impl<'a> Checkout<'a> {
             .balance(client_id, Wallet::Main, currency)
             .await?;
         let telegram = telegram_linked(&mut conn, client_id).await?;
+        let tariff = sn_domain::device_price::tariff_for(tariff, current.as_ref(), currency);
         Ok(Basis {
             client,
             tariff,
@@ -1225,6 +1226,10 @@ impl<'a> Checkout<'a> {
                 "promo.disabled",
                 "Промокоды сейчас не действуют",
             ));
+        }
+        if promoted {
+            let mut conn = self.services.store().conn().await?;
+            crate::client_tariff_blocks::allowed(&mut conn, client_id, cart.tariff_id).await?;
         }
         let Basis {
             client,
@@ -1997,17 +2002,18 @@ impl<'a> Checkout<'a> {
             let telegram = telegram_linked(&mut conn, client_id).await?;
             (client, balance, telegram)
         };
+        let hook = ItemHook {
+            client_id,
+            currency,
+            kind: item.kind.clone(),
+            payload: item.payload.clone(),
+        };
+        if item.module == ModuleId::Gifts {
+            crate::client_tariff_blocks::gift_allowed(self.services, &hook).await?;
+        }
         let quote = modules
             .get(item.module)
-            .quote_item(
-                &self.services.module_context(),
-                &ItemHook {
-                    client_id,
-                    currency,
-                    kind: item.kind.clone(),
-                    payload: item.payload.clone(),
-                },
-            )
+            .quote_item(&self.services.module_context(), &hook)
             .await?;
         if quote.currency != currency || quote.total.is_negative() {
             return Err(ServiceError::rejected(

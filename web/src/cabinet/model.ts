@@ -41,6 +41,8 @@ export type SubscriptionView = {
   renewal_from?: string | null;
   quotas?: ServerQuota[];
   trial_name?: string | null;
+  tariff_blocked?: string | null;
+  own_devices?: OwnDevices | null;
 };
 
 export type ServerQuota = {
@@ -54,6 +56,10 @@ export type ServerQuota = {
   sell: boolean;
   carry: boolean;
 };
+
+export type OwnDevices = { price: Money; applies: boolean; renewal?: Money | null };
+
+export const TARIFF_BLOCKED = 'tariff.blocked';
 
 export type ClientMe = {
   client: { id: number; status: 'active' | 'blocked'; created_at: string; locale: string };

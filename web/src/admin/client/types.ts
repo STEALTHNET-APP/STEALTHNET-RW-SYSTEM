@@ -26,7 +26,7 @@ export type TariffBrief = {
   id: number;
   name: string;
   on_sale: boolean;
-  devices: { included: number; extra: { max: number } | null };
+  devices: { included: number; extra: { max: number; monthly?: { usd?: number | null; rub?: number | null }; monthly_stars?: number | null } | null };
   traffic: { limit_bytes: number | null; reset: TrafficReset };
 };
 

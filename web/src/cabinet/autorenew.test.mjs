@@ -79,3 +79,16 @@ test('подписка платёжной системы главнее свое
   assert.deepEqual([cancelling.on, cancelling.locked], [false, true]);
   assert.equal(renewalOf(view({}, { renewal: { ...renewal, status: 'cancelled' } })), null);
 });
+
+test('со своей ценой устройств показана сумма, которую посчитал сервер', () => {
+  const own = { own_devices: { price: rub(5_000), applies: true, renewal: rub(29_900) } };
+  assert.equal(of({ view: view({}, own), short: true }).text, `Спишем ${money(rub(29_900))} ${dateLong(CHARGE, false)}`);
+  const silent = { own_devices: { price: rub(5_000), applies: false } };
+  assert.equal(of({ view: view({}, silent), short: true }).text, `Спишем ${money(rub(19_900))} ${dateLong(CHARGE, false)}`);
+});
+
+test('запрещённый тариф не обещает списание', () => {
+  const blocked = { tariff_blocked: 'Тариф «Стандарт» для вас недоступен.' };
+  assert.equal(of({ view: view({}, blocked) }).text, 'Не спишем: тариф вам недоступен');
+  assert.equal(of({ view: view({ enabled: false }, blocked) }).text, 'Выключено, напомним за 3 дня');
+});

@@ -14,6 +14,7 @@ use sn_domain::bot_content::{
 };
 use sn_domain::client::mask_email;
 use sn_domain::client::{Client, Locale};
+use sn_domain::device_price;
 use sn_domain::devices::{CurrentDevices, DeviceChoice};
 use sn_domain::ids::{CategoryId, PeriodId, SquadId, SubscriptionId, TariffId};
 use sn_domain::lang;
@@ -284,7 +285,13 @@ async fn renewal(
     else {
         return Ok(None);
     };
-    let terms = same_plan(services, own, offers);
+    let mut own = own.clone();
+    own.tariff = device_price::tariff_for(
+        own.tariff,
+        Some(&subscription),
+        services.settings().currency,
+    );
+    let terms = same_plan(services, &own, offers);
     let name = subscription_names(services, &held)
         .await
         .into_iter()
@@ -918,6 +925,13 @@ async fn tariff_screen(
     }
     let tariff_id = offer.tariff.id;
     let services = turn.services().clone();
+    if let Some(reason) = services
+        .client_tariff_blocks()
+        .text(client.id, tariff_id)
+        .await?
+    {
+        return blocked_screen(turn, client, offer, offers, &reason).await;
+    }
     let mut renew = false;
     if let Some(full) = services
         .checkout()
@@ -997,6 +1011,39 @@ async fn tariff_screen(
         .keyboard(
             keyboard
                 .push(first.and_then(|renewal| renewal.change(c)))
+                .pair(back.and_then(|target| ui::back(c, target)), ui::menu(c)),
+        )
+        .section(Section::Buy))
+}
+
+async fn blocked_screen(
+    turn: &mut Turn<'_>,
+    client: &Client,
+    offer: &TariffOffer,
+    offers: &[TariffOffer],
+    reason: &str,
+) -> Result<Screen, BotError> {
+    let content = turn.content();
+    let c = &*content;
+    let services = turn.services().clone();
+    let cart = turn.session.cart.get_or_insert_with(Cart::default);
+    let renewal = renewing(&services, client, cart, offers)
+        .await?
+        .filter(|renewal| renewal.holds(offer.tariff.id));
+    let back = tariff_back(
+        &services,
+        client,
+        cart,
+        offer.tariff.id,
+        renewal.as_ref(),
+        offers.len() == 1,
+    )
+    .await?;
+    let change = renewal.and_then(|renewal| renewal.change(c));
+    Ok(Screen::new(escape(reason))
+        .keyboard(
+            Keyboard::new()
+                .push(change)
                 .pair(back.and_then(|target| ui::back(c, target)), ui::menu(c)),
         )
         .section(Section::Buy))
@@ -1272,6 +1319,28 @@ struct Devices {
     now: Option<u32>,
 }
 
+async fn personal(
+    services: &Services,
+    client: &Client,
+    target: Option<SubscriptionId>,
+    tariff: &Tariff,
+) -> Result<Tariff, BotError> {
+    let Some(target) = target else {
+        return Ok(tariff.clone());
+    };
+    let mut conn = services.store().conn().await?;
+    let subscription = match conn.subscriptions().get(target).await {
+        Ok(subscription) if subscription.client_id == client.id => subscription,
+        Ok(_) | Err(StoreError::NotFound(_)) => return Ok(tariff.clone()),
+        Err(err) => return Err(err.into()),
+    };
+    Ok(device_price::tariff_for(
+        tariff.clone(),
+        Some(&subscription),
+        services.settings().currency,
+    ))
+}
+
 async fn devices_for(
     services: &Services,
     client: &Client,
@@ -1323,10 +1392,11 @@ async fn next_step(
     target: Option<SubscriptionId>,
     tariff: &Tariff,
 ) -> Result<Next, BotError> {
-    let Some((extra, monthly)) = sellable(services, tariff) else {
+    let tariff = personal(services, client, target, tariff).await?;
+    let Some((extra, monthly)) = sellable(services, &tariff) else {
         return Ok(Next::Summary(0));
     };
-    let devices = devices_for(services, client, target, tariff).await?;
+    let devices = devices_for(services, client, target, &tariff).await?;
     if devices.choice.suggested > 0 {
         return Ok(Next::Summary(devices.choice.suggested));
     }
@@ -1449,9 +1519,10 @@ pub async fn change_devices(turn: &mut Turn<'_>, client: &Client) -> Result<Scre
         let mut conn = services.store().conn().await?;
         conn.tariffs().get(tariff_id).await?
     };
+    let target = turn.session.cart.as_ref().and_then(|c| c.subscription_id);
+    let tariff = personal(&services, client, target, &tariff).await?;
     match sellable(&services, &tariff) {
         Some((extra, monthly)) => {
-            let target = turn.session.cart.as_ref().and_then(|c| c.subscription_id);
             let devices = devices_for(&services, client, target, &tariff).await?;
             Ok(devices_screen(
                 &content,
@@ -1693,7 +1764,7 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
     for note in notes {
         lines.add(note);
     }
-    if sellable_for(&services, cart.tariff_id).await {
+    if sellable_for(&services, client, &cart).await {
         keyboard = keyboard.push(ui::button(c, "buy.btn.change_devices", &[], "dv"));
     }
     if services.modules().is_enabled(ModuleId::Promo) {
@@ -1822,6 +1893,7 @@ async fn devices_line(
     let target = current
         .map(|current| current.subscription_id)
         .or(cart.subscription_id);
+    let tariff = personal(services, client, target, &tariff).await?;
     let devices = devices_for(services, client, target, &tariff).await?;
     let total = devices.choice.total(cart.extra_devices);
     if total == 0 {
@@ -1838,15 +1910,20 @@ async fn devices_line(
     }))
 }
 
-async fn sellable_for(services: &Services, tariff_id: Option<TariffId>) -> bool {
-    let Some(tariff_id) = tariff_id else {
+async fn sellable_for(services: &Services, client: &Client, cart: &Cart) -> bool {
+    let Some(tariff_id) = cart.tariff_id else {
         return false;
     };
     let tariff = match services.store().conn().await {
         Ok(mut conn) => conn.tariffs().get(tariff_id).await.ok(),
         Err(_) => None,
     };
-    tariff.is_some_and(|tariff| sellable(services, &tariff).is_some())
+    let Some(tariff) = tariff else {
+        return false;
+    };
+    personal(services, client, cart.subscription_id, &tariff)
+        .await
+        .is_ok_and(|tariff| sellable(services, &tariff).is_some())
 }
 
 pub fn ask_promo(turn: &mut Turn<'_>) -> Screen {

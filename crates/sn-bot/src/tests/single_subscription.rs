@@ -470,6 +470,7 @@ fn подписки_подписаны_номером_покупки_вмест�
         created_at: Utc::now(),
         ended_at: None,
         device_limit: None,
+        device_price: None,
     };
     let bases = vec![
         "Стандарт".to_string(),

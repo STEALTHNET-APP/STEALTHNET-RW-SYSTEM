@@ -855,6 +855,10 @@ impl Services {
         crate::client_discounts::ClientDiscounts::new(self)
     }
 
+    pub fn client_tariff_blocks(&self) -> crate::client_tariff_blocks::ClientTariffBlocks<'_> {
+        crate::client_tariff_blocks::ClientTariffBlocks::new(self)
+    }
+
     pub fn update_config(&self) -> Option<Arc<crate::updates::UpdateConfig>> {
         self.read(|r| r.updates.clone())
     }

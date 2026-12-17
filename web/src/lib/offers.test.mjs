@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { categoryOffers, categoryPick, defaultPeriod, deviceChoice, devicesNow, firstPick, flatDefault, flatFirst, flatOffers, flatPlans, flatTerm, forSale, offerCategories, ownOf, planTerms, plansNote, renewsCurrent, tariffPick, targetPick, termNote } from './offers.ts';
+import { categoryOffers, categoryPick, defaultPeriod, deviceChoice, devicesNow, firstPick, flatDefault, flatFirst, flatOffers, flatPlans, flatTerm, forSale, offerCategories, ownOf, planTerms, plansNote, renewsCurrent, tariffPick, targetPick, termNote, withOwnDevices } from './offers.ts';
 
 const period = (id, months) => ({ period_id: id, months, days: months * 30 });
 const offer = (id, category, included, max, periods) => ({
@@ -278,4 +278,16 @@ test('без описаний не показывается ничего', () =>
   const flat = [noted(null), noted('  '), noted('')];
   assert.deepEqual(flat.map((item) => plansNote(flat, item)), ['', '', '']);
   assert.deepEqual(flat.map((item) => termNote(flat, item)), ['', '', '']);
+});
+
+test('своя цена устройств видна только на тарифе своей подписки', () => {
+  const devices = { included: 5, extra: { max: 7, monthly: { rub: 5000 }, monthly_stars: null } };
+  const view = { subscription: { tariff_id: 2 }, tariff: { devices }, own_devices: { applies: true } };
+  const shown = withOwnDevices(offers, view, true);
+  assert.deepEqual(shown.map((o) => o.tariff.devices), [first.tariff.devices, devices, other.tariff.devices]);
+  assert.equal(second.tariff.devices.extra.max, 5);
+  assert.equal(withOwnDevices(offers, { ...view, own_devices: { applies: false } }, true), offers);
+  assert.equal(withOwnDevices(offers, { ...view, own_devices: null }, true), offers);
+  assert.equal(withOwnDevices(offers, view, false), offers);
+  assert.equal(withOwnDevices(offers, null, true), offers);
 });

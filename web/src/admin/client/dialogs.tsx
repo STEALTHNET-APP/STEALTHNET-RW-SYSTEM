@@ -3,9 +3,13 @@ import { api, ApiError } from '../../lib/api';
 import { count, days, groupDigits, money, periodLabel, type Money } from '../../lib/format';
 import type { Currency } from '../../lib/types';
 import type { Subscription } from '../clients/types';
+import { useSession } from '../session';
 import { useAppLinks } from './AppLinks';
+import { DevicePriceField } from './DevicePrice';
+import { mayPrice, ownPrice, parsePrice, priceText } from './devicePriceModel';
 import { QrCode } from './QrCode';
 import { appLinkName } from './subscriptionText';
+import { BlockedTariffNote } from './TariffBlocks';
 import type { TariffBrief } from './types';
 import '../form.css';
 
@@ -235,7 +239,14 @@ function devicesRule(tariff: TariffBrief | null): string {
 }
 
 export function LimitsDialog({ subscription, tariff, trafficLimit, onClose, onDone }: LimitsProps) {
+  const { me, can } = useSession();
   const now = devicesNow(subscription, tariff);
+  const own = ownPrice(subscription, me.currency);
+  const pricing = can('money') && mayPrice(subscription, tariff);
+  const [priceRaw, setPriceRaw] = useState(priceText(own, me.currency));
+  const [priceTouched, setPriceTouched] = useState(false);
+  const price = pricing && priceTouched ? parsePrice(priceRaw, me.currency) : (own?.minor ?? null);
+  const priceChanged = price !== undefined && price !== (own?.minor ?? null);
   const [unlimited, setUnlimited] = useState(!trafficLimit);
   const [gb, setGb] = useState(trafficLimit ? String(Math.round(trafficLimit / GIB)) : '');
   const [devices, setDevices] = useState(now !== null ? String(now) : '');
@@ -251,7 +262,9 @@ export function LimitsDialog({ subscription, tariff, trafficLimit, onClose, onDo
   const devicesValid = devicesEmpty || (Number.isInteger(devicesValue) && devicesValue >= 1 && devicesValue <= MAX_DEVICES);
   const devicesChanged = !devicesEmpty && devicesValid && devicesValue !== now;
   const included = tariff?.devices.included ?? null;
-  const inTariff = included !== null && devicesValue >= included && devicesValue <= included + (tariff?.devices.extra?.max ?? 0);
+  const priced = typeof price === 'number' && mayPrice(subscription, tariff);
+  const inTariff = included !== null && devicesValue >= included && (priced || devicesValue <= included + (tariff?.devices.extra?.max ?? 0));
+  const extraNext = included === null || (!devicesChanged && !priceChanged) || devicesEmpty || !devicesValid ? subscription.extra_devices : Math.max(0, devicesValue - included);
   const connected = subscription.mirror.devices_count ?? 0;
   const outcome = !devicesValid
     ? `Устройств может быть от 1 до ${MAX_DEVICES}.`
@@ -268,8 +281,11 @@ export function LimitsDialog({ subscription, tariff, trafficLimit, onClose, onDo
     if ((nextLimit ?? 0) !== (trafficLimit ?? 0)) {
       limits.traffic_limit_bytes = nextLimit;
     }
-    if (devicesChanged) {
+    if (devicesChanged || (priceChanged && price !== null && extraNext !== subscription.extra_devices)) {
       limits.devices = devicesValue;
+    }
+    if (priceChanged || (priceTouched && price === null && subscription.device_price)) {
+      limits.device_price = price ?? null;
     }
     if (Object.keys(limits).length === 0) {
       onClose();
@@ -334,13 +350,27 @@ export function LimitsDialog({ subscription, tariff, trafficLimit, onClose, onDo
           </span>
         ) : null}
       </div>
+      {pricing ? (
+        <DevicePriceField
+          subscription={subscription}
+          tariff={tariff}
+          value={priceRaw}
+          price={price}
+          extra={extraNext}
+          busy={busy}
+          onChange={(value) => {
+            setPriceRaw(value);
+            setPriceTouched(true);
+          }}
+        />
+      ) : null}
       {error ? (
         <p className="err" role="alert">
           {error}
         </p>
       ) : null}
       <div className="dialog-actions">
-        <button type="button" className="btn-main btn" onClick={() => void save()} disabled={busy || !gbValid || !devicesValid}>
+        <button type="button" className="btn-main btn" onClick={() => void save()} disabled={busy || !gbValid || !devicesValid || price === undefined}>
           {busy ? 'Сохраняем…' : 'Сохранить'}
         </button>
         <button type="button" className="btn-line hov" onClick={onClose} disabled={busy}>
@@ -475,12 +505,13 @@ type GrantProps = {
   subscriptionId: number | null;
   currentTariffId: number | null;
   currentTrial: boolean;
+  ownDevicePrice?: boolean;
   held?: Array<{ id: number; tariff_id: number | null }>;
   onClose: () => void;
   onDone: (result: { plan: 'new' | 'renewal' | 'change'; days: number }) => void;
 };
 
-export function GrantDialog({ clientId, subscriptionId, currentTariffId, currentTrial, held = [], onClose, onDone }: GrantProps) {
+export function GrantDialog({ clientId, subscriptionId, currentTariffId, currentTrial, ownDevicePrice = false, held = [], onClose, onDone }: GrantProps) {
   const [tariffs, setTariffs] = useState<GrantTariffOption[] | null>(null);
   const [multi, setMulti] = useState(false);
   const [tariffId, setTariffId] = useState<number | null>(null);
@@ -625,6 +656,12 @@ export function GrantDialog({ clientId, subscriptionId, currentTariffId, current
             ) : null}
           </div>
           <p className="cap">{explain}</p>
+          <BlockedTariffNote clientId={clientId} tariffId={tariffId} />
+          {ownDevicePrice && tariffId !== currentTariffId ? (
+            <p className="warn-line" role="note">
+              Своя цена доп. устройств сбросится: на новом тарифе будет действовать его цена.
+            </p>
+          ) : null}
           {overLimit && tariff?.category_limit ? (
             <p className="warn-line" role="note">
               У клиента уже {count(sameCategory, 'подписка', 'подписки', 'подписок')} этой категории, а в настройках категории разрешено не больше {tariff.category_limit}.{' '}

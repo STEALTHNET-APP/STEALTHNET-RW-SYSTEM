@@ -914,6 +914,9 @@ async fn subscription_action(
             let change = body.limits.ok_or_else(|| {
                 ApiError::bad_request("validation.limits", "не указаны новые лимиты")
             })?;
+            if change.device_price.is_some() {
+                admin.require(Permission::Money)?;
+            }
             json(&ops.change_limits(id, &change, actor).await?)
         }
         _ => return Err(ApiError::not_found()),

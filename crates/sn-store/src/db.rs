@@ -315,6 +315,10 @@ pub trait Db: Send {
         ReferralNetworkRepo::new(self.conn())
     }
 
+    fn client_tariff_blocks(&mut self) -> ClientTariffBlocksRepo<'_> {
+        ClientTariffBlocksRepo::new(self.conn())
+    }
+
     fn referrals(&mut self) -> ReferralsRepo<'_> {
         ReferralsRepo::new(self.conn())
     }

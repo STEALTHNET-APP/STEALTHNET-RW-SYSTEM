@@ -229,6 +229,7 @@
 | 400 | `invalid_request` | Не хватает полей, каких — в `fields` |
 | 400 | `plan_option_not_found` | У тарифа нет такого срока |
 | 400 | `payment_method_unavailable` | Способ оплаты недоступен |
+| 400 | `tariff_blocked` | Администратор закрыл этот тариф клиенту. Причина — в `message` |
 | 400 | `email_required`, `email_invalid` | Для этого способа нужна почта |
 | 403 | `account_required` | Гость выбрал тариф не на одно устройство |
 | 404 | `plan_not_found` | Тариф не найден или снят с продажи |
@@ -375,6 +376,7 @@
 | `plan_not_found`, `not_found` | 404 | Обновить данные |
 | `method_not_allowed` | 405 | Ошибка в приложении |
 | `plan_option_not_found`, `payment_method_unavailable` | 400 | Обновить тарифы |
+| `tariff_blocked` | 400 | Показать `message` и остальные тарифы |
 | `email_required`, `email_invalid`, `email_rejected`, `password_invalid` | 400 | Показать `message` у поля |
 | `code_invalid`, `code_attempts`, `code_login_only` | 400 | Показать `message` у поля с кодом |
 | `email_taken`, `already_account` | 409 | Открыть вход по почте |

@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { count, days as dayCount, money, MINUS, type Money } from '../lib/format';
 import { t } from '../lib/i18n';
-import { gbText, isPersonal, ladderText, linesOf, resetPlan, stars, transitionText, type Catalog, type CheckoutMethod, type Quote, type TariffOffer } from '../cabinet/model';
+import { gbText, isPersonal, ladderText, linesOf, resetPlan, stars, transitionText, type Catalog, type CheckoutMethod, type Quote, TARIFF_BLOCKED, type TariffOffer } from '../cabinet/model';
 import { checkPromo, handedCode, mineTitle, promoFailText, useMinePromo } from '../cabinet/promo';
 import { fullCategory, fullNote, NEWEST, newTargetNote, payTargets, remember, resolveTarget, subName, subState, targetTitle, targetView, type PayTarget } from '../cabinet/subs';
 import { BackHead, MINI_SUB_KEY, useMini } from './MiniApp';
@@ -13,7 +13,7 @@ import { methodKey } from '../lib/methods';
 import { payTaken, stageOf } from '../lib/payWatch';
 import { promoCut, promoOf, promoQuoteNote, promoTitle } from '../lib/promo';
 import { leftoverText, momentText, movedText, pausedUntil } from '../lib/renewalRules';
-import { categoryOffers, categoryPick, deviceChoice, devicesNow, firstPick, flatFirst, flatPlans, flatTerm, forSale, offerById, offerCategories, ownOf, plansNote, renewsCurrent, SHORT_PERIOD_DAYS, tariffPick, targetPick, termNote, type OfferPick } from '../lib/offers';
+import { categoryOffers, categoryPick, deviceChoice, devicesNow, firstPick, flatFirst, flatPlans, flatTerm, forSale, offerById, offerCategories, ownOf, plansNote, renewsCurrent, SHORT_PERIOD_DAYS, tariffPick, targetPick, termNote, withOwnDevices, type OfferPick } from '../lib/offers';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 import { TariffNote, TgSpan } from '../lib/TgText';
 
@@ -63,13 +63,15 @@ export function MiniPlans() {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [tariffId, setTariffId] = useState<number | null>(null);
   const options = me.options !== false;
-  const offers = useMemo(() => (catalog ? forSale(catalog.tariffs, catalog.currency, options) : []), [catalog, options]);
-  const chosenOffer = offerById(offers, tariffId);
-  const full = useMemo(() => fullCategory(subs, multi, chosenOffer?.category), [subs, multi, chosenOffer]);
+  const common = useMemo(() => (catalog ? forSale(catalog.tariffs, catalog.currency, options) : []), [catalog, options]);
+  const base = offerById(common, tariffId);
+  const full = useMemo(() => fullCategory(subs, multi, base?.category), [subs, multi, base]);
   const targets = useMemo(() => payTargets(subs, multi, full, site.trial?.each === true), [subs, multi, full, site]);
   const wanted = picked ?? shown?.subscription.id ?? null;
   const target = full ? (wanted !== null && targets.includes(wanted) ? wanted : (targets[0] ?? 'new')) : resolveTarget(targets, subs, multi, wanted);
   const view = targetView(subs, target, multi);
+  const offers = useMemo(() => withOwnDevices(common, view, options), [common, view, options]);
+  const chosenOffer = offerById(offers, tariffId);
   const [period, setPeriod] = useState<number | null>(null);
   const [devices, setDevices] = useState(0);
   const promoOn = me.promo_codes === true;
@@ -85,6 +87,7 @@ export function MiniPlans() {
   const [method, setMethod] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [denied, setDenied] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [otherWallet, setOtherWallet] = useState<string | null>(null);
   const [bills, setBills] = useState<string[]>([]);
@@ -205,22 +208,21 @@ export function MiniPlans() {
 
   const forced = full && typeof target === 'number' && target !== wanted ? target : null;
   useEffect(() => {
-    if (forced === null || !chosenOffer) {
-      return;
-    }
-    const held = subs.find((v) => v.subscription.id === forced);
-    if (held) {
-      const kept = deviceChoice(chosenOffer, ownOf(held));
+    const held = forced === null ? undefined : subs.find((v) => v.subscription.id === forced);
+    const heldOffer = offerById(withOwnDevices(common, held, options), tariffId);
+    if (held && heldOffer) {
+      const kept = deviceChoice(heldOffer, ownOf(held));
       setDevices(kept.free + kept.suggested);
     }
-  }, [forced, chosenOffer, subs]);
+  }, [forced, common, options, tariffId, subs]);
 
   const pickTarget = (next: PayTarget) => {
     if (next === target) {
       return;
     }
     setPicked(next);
-    apply(targetPick(offers, ownOf(targetView(subs, next, multi)), choice, featured));
+    const nextView = targetView(subs, next, multi);
+    apply(targetPick(withOwnDevices(common, nextView, options), ownOf(nextView), choice, featured));
     if (typeof next === 'number') {
       choose(next);
     }
@@ -244,10 +246,16 @@ export function MiniPlans() {
         });
         if (mine === seq.current) {
           setQuote(q);
+          setDenied(null);
           setPromoError(null);
         }
       } catch (err) {
         if (mine !== seq.current) {
+          return;
+        }
+        if (err instanceof ApiError && err.code === TARIFF_BLOCKED) {
+          setQuote(null);
+          setDenied(err.message);
           return;
         }
         if (promo) {
@@ -682,6 +690,11 @@ export function MiniPlans() {
         </div>
       ) : null}
       {error && catalog ? <p className="mn-error">{error}</p> : null}
+      {denied ? (
+        <p className="mn-error" role="alert">
+          {denied}
+        </p>
+      ) : null}
       {offer ? (
         <button type="button" className="mn-main mn-paybtn press" onClick={toPay} disabled={!q || !periodOffer || pause !== null}>
           {pause ? t('Пока не продлить') : totalText ? t('Далее · {amount}', { amount: totalText }) : t('Далее')}

@@ -140,6 +140,20 @@ export function forSale<T extends TermsLike>(offers: T[], currency: string, opti
   });
 }
 
+export type OwnDevicesView = {
+  subscription: { tariff_id: number | null };
+  tariff: { devices: TermsLike['tariff']['devices'] } | null;
+  own_devices?: { applies: boolean } | null;
+};
+
+export function withOwnDevices<T extends OfferLike & TermsLike>(offers: T[], view: OwnDevicesView | null | undefined, options: boolean): T[] {
+  const devices = view?.own_devices?.applies && options ? view.tariff?.devices : null;
+  if (!view || !devices) {
+    return offers;
+  }
+  return offers.map((offer) => (offer.tariff.id === view.subscription.tariff_id ? { ...offer, tariff: { ...offer.tariff, devices } } : offer));
+}
+
 export function ownOf(view: OwnView | null | undefined): OwnTariff | null {
   if (!view) {
     return null;

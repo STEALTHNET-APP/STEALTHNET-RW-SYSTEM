@@ -4,6 +4,7 @@ import { dateLong, days, daysLeft, money, NBSP, periodLabel, timeHM, traffic, tr
 import { Icon } from '../../lib/icons';
 import { planWithTerm } from '../../lib/planTerm';
 import type { Grace, GraceTraffic, Renewal, Subscription } from '../clients/types';
+import { DevicePriceFact } from './DevicePrice';
 import { LimitsDialog, QrDialog } from './dialogs';
 import { historyWhen } from './history';
 import { devicesWord, nextReset, platformName, responseText } from './model';
@@ -398,6 +399,7 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
             <span className="muted">Устройства</span>
             <span className="cc-fact-v">{devicesText}</span>
           </div>
+          <DevicePriceFact subscription={sub} />
           {details?.grace ? (
             <div className="cc-fact">
               <span className="muted">Отсрочка</span>

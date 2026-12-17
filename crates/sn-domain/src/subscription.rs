@@ -1,5 +1,6 @@
 use crate::DomainError;
 use crate::ids::{ClientId, PeriodId, RemnaUserId, SubscriptionId, TariffId};
+use crate::money::Money;
 use crate::traffic::TrafficStrategy;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -151,6 +152,8 @@ pub struct Subscription {
     pub ended_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub device_limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_price: Option<Money>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -363,6 +366,7 @@ mod tests {
             created_at: now,
             ended_at: None,
             device_limit: None,
+            device_price: None,
         }
     }
 

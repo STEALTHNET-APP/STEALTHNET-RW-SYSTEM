@@ -5,6 +5,7 @@ export const CABINET: Record<string, string> = {
   'Загружаем подписку…': 'Loading your subscription…',
   'На время блокировки не списываем': 'No charges while your account is blocked',
   'Выключено': 'Off',
+  'Не спишем: тариф вам недоступен': 'Won’t charge: this plan isn’t available to you',
   'Выключено, напомним за 3 дня': 'Off, we\'ll remind you 3 days before',
   'Продлите подписку вручную': 'Renew your subscription manually',
   'Напомним продлить {date}': 'We\'ll remind you to renew on {date}',

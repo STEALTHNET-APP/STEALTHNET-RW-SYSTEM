@@ -2,7 +2,7 @@ use super::{non_negative_u32, non_negative_u64, to_i32, to_i64};
 use crate::error::{StoreError, StoreResult};
 use chrono::{DateTime, Days, Duration, FixedOffset, NaiveDate, NaiveTime, Offset, Utc};
 use sn_domain::ids::{ClientId, PeriodId, RemnaUserId, SubscriptionId, TariffId};
-use sn_domain::money::{Currency, Stars};
+use sn_domain::money::{Currency, Money, Stars};
 use sn_domain::subscription::{
     AutoRenewState, EXPIRING_SOON_DAYS, ExtraTraffic, RemnaLink, RemnaMirror, Subscription,
     SubscriptionKind, SubscriptionStatus,
@@ -161,12 +161,15 @@ struct SubscriptionRow {
     created_at: DateTime<Utc>,
     ended_at: Option<DateTime<Utc>>,
     device_limit: Option<i32>,
+    device_price_minor: Option<i64>,
+    device_price_currency: Option<String>,
 }
 
 const COLUMNS: &str = "id, public_id, client_id, tariff_id, kind, remna_user_id, remna_username, short_uuid, extra_devices, \
                        period_started_at, period_days, autorenew_enabled, autorenew_period_id, status, expire_at, \
                        traffic_used_bytes, traffic_limit_bytes, traffic_strategy, hwid_limit, devices_count, online_at, \
-                       first_connected_at, last_node_uuid, remna_updated_at, synced_at, created_at, ended_at, device_limit";
+                       first_connected_at, last_node_uuid, remna_updated_at, synced_at, created_at, ended_at, device_limit, \
+                       device_price_minor, device_price_currency";
 
 impl TryFrom<SubscriptionRow> for Subscription {
     type Error = StoreError;
@@ -237,6 +240,12 @@ impl TryFrom<SubscriptionRow> for Subscription {
                 .device_limit
                 .map(|v| non_negative_u32(v, "device_limit"))
                 .transpose()?,
+            device_price: match (row.device_price_minor, row.device_price_currency) {
+                (Some(minor), Some(currency)) => {
+                    Some(Money::new(minor, Currency::parse(&currency)?))
+                }
+                _ => None,
+            },
         })
     }
 }
@@ -527,7 +536,10 @@ impl<'c> SubscriptionsRepo<'c> {
     ) -> StoreResult<()> {
         sqlx::query(
             "UPDATE subscriptions SET tariff_id = $2, kind = $3, extra_devices = $4, period_started_at = $5, \
-             period_days = $6, ended_at = NULL WHERE id = $1",
+             period_days = $6, ended_at = NULL, \
+             device_price_minor = CASE WHEN tariff_id IS NOT DISTINCT FROM $2 THEN device_price_minor END, \
+             device_price_currency = CASE WHEN tariff_id IS NOT DISTINCT FROM $2 THEN device_price_currency END \
+             WHERE id = $1",
         )
         .bind(id.0)
         .bind(purchase.tariff_id.map(|t| t.0))
@@ -551,6 +563,25 @@ impl<'c> SubscriptionsRepo<'c> {
             .execute(&mut *self.conn)
             .await?;
         Ok(())
+    }
+
+    pub async fn set_device_price(
+        &mut self,
+        id: SubscriptionId,
+        tariff: Option<TariffId>,
+        price: Option<Money>,
+    ) -> StoreResult<bool> {
+        let done = sqlx::query(
+            "UPDATE subscriptions SET device_price_minor = $3, device_price_currency = $4 \
+             WHERE id = $1 AND tariff_id IS NOT DISTINCT FROM $2",
+        )
+        .bind(id.0)
+        .bind(tariff.map(|t| t.0))
+        .bind(price.map(|p| p.minor))
+        .bind(price.map(|p| p.currency.code()))
+        .execute(&mut *self.conn)
+        .await?;
+        Ok(done.rows_affected() > 0)
     }
 
     pub async fn set_extra_devices(&mut self, id: SubscriptionId, extra: u32) -> StoreResult<()> {

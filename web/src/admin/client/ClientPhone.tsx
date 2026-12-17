@@ -7,10 +7,12 @@ import type { Renewal, Subscription } from '../clients/types';
 import { PhoneHeader } from '../phone';
 import { useSession } from '../session';
 import { BalanceDialog, BlockDialog, ConfirmDialog, GrantDialog, LimitsDialog, MessageDialog } from './dialogs';
+import { DevicePriceFact } from './DevicePrice';
 import { ClientDiscounts, DiscountDialog, useDiscounts } from './Discounts';
 import { historyLine } from './history';
 import { CreditFrom } from './HistoryFrom';
 import { ClientReferrals } from './Referrals';
+import { ClientTariffBlocks, TariffBlockDialog, useTariffBlocks } from './TariffBlocks';
 import { ModuleCards } from './ModuleCards';
 import { ClientConsents } from './Consents';
 import { PasswordDialog } from './PasswordDialog';
@@ -64,7 +66,8 @@ type Dialogs =
   | 'remove-days'
   | 'email'
   | 'telegram'
-  | 'discount';
+  | 'discount'
+  | 'tariff-block';
 type Drop = { device: Device; index: number; subId: number; timer: number };
 type Tone = 'ink2' | 'warn' | 'muted' | 'bad';
 type SheetItem = { key: Dialogs; icon: IconName; label: string; href?: string };
@@ -153,6 +156,7 @@ export function ClientPhone() {
   const drop = useRef<Drop | null>(null);
   const shown = useRef<number | null>(null);
   const discounts = useDiscounts(clientId);
+  const blocks = useTariffBlocks(clientId);
 
   const loadCard = useCallback(async () => {
     try {
@@ -413,6 +417,9 @@ export function ClientPhone() {
   }
   if (can('discounts') && discounts.view) {
     sheetItems.push({ key: 'discount', icon: 'percent', label: 'Выдать личную скидку' });
+  }
+  if (writable && blocks.view) {
+    sheetItems.push({ key: 'tariff-block', icon: 'close', label: 'Запретить тариф' });
   }
   if (writable && sub) {
     sheetItems.push({ key: 'remove-days', icon: 'minus', label: 'Убрать дни' });
@@ -772,6 +779,7 @@ export function ClientPhone() {
             </dd>
           </div>
         ) : null}
+        {sub ? <DevicePriceFact subscription={sub} phone /> : null}
         {sub ? <QuotaFacts clientId={sub.client_id} subscriptionId={sub.id} phone /> : null}
         {details?.squads.length ? (
           <div className="pc-fact">
@@ -918,6 +926,19 @@ export function ClientPhone() {
         onView={discounts.setView}
         onChanged={(text) => {
           show({ kind: 'info', head: text });
+          void loadHistory();
+        }}
+      />
+      <ClientTariffBlocks
+        phone
+        clientId={clientId}
+        view={blocks.view}
+        onAdd={() => setDialog('tariff-block')}
+        onView={blocks.setView}
+        onReload={blocks.load}
+        onChanged={(text) => {
+          show({ kind: 'info', head: text });
+          setDetailsKey((k) => k + 1);
           void loadHistory();
         }}
       />
@@ -1107,6 +1128,19 @@ export function ClientPhone() {
           }}
         />
       ) : null}
+      {dialog === 'tariff-block' && blocks.view ? (
+        <TariffBlockDialog
+          clientId={clientId}
+          view={blocks.view}
+          onClose={() => setDialog('')}
+          onDone={(next, text) => {
+            blocks.setView(next);
+            setDialog('');
+            show({ kind: 'info', head: text });
+            void loadHistory();
+          }}
+        />
+      ) : null}
       {dialog === 'balance' && card.balance ? (
         <BalanceDialog
           clientId={clientId}
@@ -1134,6 +1168,7 @@ export function ClientPhone() {
           subscriptionId={dialog === 'change' && sub ? sub.id : null}
           currentTariffId={dialog === 'change' && sub ? sub.tariff_id : null}
           currentTrial={dialog === 'change' && sub?.kind === 'trial'}
+          ownDevicePrice={dialog === 'change' && !!sub?.device_price}
           held={live.map((s) => ({ id: s.id, tariff_id: s.tariff_id }))}
           onClose={() => setDialog('')}
           onDone={() => {

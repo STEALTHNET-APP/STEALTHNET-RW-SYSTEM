@@ -9,7 +9,7 @@ use sn_domain::subscription::{
 use sn_domain::tariff::{ExtraDevices, Tariff};
 use sn_store::NewSubscription;
 
-async fn with_extra(db: &TestDb, category: &str, name: &str, max: u32) -> Tariff {
+pub(super) async fn with_extra(db: &TestDb, category: &str, name: &str, max: u32) -> Tariff {
     let mut tx = db.store.begin().await.unwrap();
     let category = tx
         .tariffs()
@@ -60,7 +60,7 @@ async fn with_extra(db: &TestDb, category: &str, name: &str, max: u32) -> Tariff
     tariff
 }
 
-async fn subscribed(
+pub(super) async fn subscribed(
     db: &TestDb,
     client_id: ClientId,
     tariff: &Tariff,
@@ -104,7 +104,7 @@ async fn subscribed(
     subscription.id
 }
 
-async fn options_on(services: &Services) {
+pub(super) async fn options_on(services: &Services) {
     services
         .modules()
         .set_enabled(services.store(), ModuleId::Options, true, None)

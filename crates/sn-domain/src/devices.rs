@@ -115,6 +115,7 @@ mod tests {
             created_at: Utc::now(),
             ended_at: None,
             device_limit: limit,
+            device_price: None,
         }
     }
 

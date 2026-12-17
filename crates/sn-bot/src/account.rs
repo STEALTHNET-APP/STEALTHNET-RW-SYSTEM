@@ -333,7 +333,7 @@ pub async fn subscription(
         )),
         None => lines.add(ui::text(
             c,
-            if sub.autorenew.enabled {
+            if sub.autorenew.enabled && view.tariff_blocked.is_none() {
                 "sub.autorenew_on"
             } else {
                 "sub.autorenew_off"

@@ -11,6 +11,7 @@ pub mod client;
 pub mod client_discount;
 pub mod connect;
 pub mod css;
+pub mod device_price;
 pub mod devices;
 pub mod documents;
 pub mod email_bonus;

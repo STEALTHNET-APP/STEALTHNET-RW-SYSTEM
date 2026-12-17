@@ -302,6 +302,8 @@ export function ConditionFields({ kind, value, onChange, options, currency, mode
       );
     case 'bot':
       return <FlagSegs name="Бот" value={value.bot_stopped} onChange={(v) => set({ bot_stopped: v })} yes="Остановлен" no="Не остановлен" />;
+    case 'blocks':
+      return <FlagSegs name="Запрет тарифов" value={value.tariff_blocked} onChange={(v) => set({ tariff_blocked: v })} yes="Есть" no="Нет" />;
     case 'paid': {
       const sign = currency === 'RUB' ? '₽' : '$';
       return (

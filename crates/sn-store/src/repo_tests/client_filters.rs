@@ -394,6 +394,12 @@ async fn каждое_условие_отбирает_своих_клиенто�
         w.blocked,
         w.gone,
     ]);
+    for client in [w.regular, w.silent] {
+        conn.client_tariff_blocks()
+            .put(client, w.unblock, None, None)
+            .await
+            .unwrap();
+    }
     let none = ClientConditions::default();
     let cases: Vec<(&str, ClientConditions, BTreeSet<ClientId>)> = vec![
         ("без условий", none.clone(), all.clone()),
@@ -623,6 +629,29 @@ async fn каждое_условие_отбирает_своих_клиенто�
                 ..none.clone()
             },
             set([w.silent]),
+        ),
+        (
+            "есть запрет тарифов",
+            ClientConditions {
+                tariff_blocked: Some(true),
+                ..none.clone()
+            },
+            set([w.regular, w.silent]),
+        ),
+        (
+            "нет запретов тарифов",
+            ClientConditions {
+                tariff_blocked: Some(false),
+                ..none.clone()
+            },
+            set([
+                w.family_client,
+                w.lapsed,
+                w.old,
+                w.inviter,
+                w.blocked,
+                w.gone,
+            ]),
         ),
         (
             "пришёл по приглашению",

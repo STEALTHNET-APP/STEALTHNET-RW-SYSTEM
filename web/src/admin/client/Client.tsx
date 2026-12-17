@@ -19,6 +19,7 @@ import { RefundDialog } from './RefundDialog';
 import { LINKS_SILENT, ReissueAllDialog } from './ReissueAllDialog';
 import { CreditFrom } from './HistoryFrom';
 import { ClientReferrals } from './Referrals';
+import { ClientTariffBlocks, TariffBlockDialog, useTariffBlocks } from './TariffBlocks';
 import { ModuleCards } from './ModuleCards';
 import { RemnaAddButton } from './RemnaLink';
 import { emailOf, liveSubscriptions, nextReset, oauthLogins, personName, positive, seenText, sinceText, tariffOf, telegramOf, visitText } from './model';
@@ -34,7 +35,7 @@ import { ExtendDialog } from './ExtendDialog';
 const FIRST_PAGE = 5;
 const MORE_PAGE = 20;
 
-type Dialogs = '' | 'message' | 'balance-add' | 'balance-edit' | 'block' | 'grant' | 'change' | 'extend' | 'delete-sub' | 'delete-client' | 'reset-2fa' | 'password' | 'email' | 'telegram' | 'discount' | 'reissue-all';
+type Dialogs = '' | 'message' | 'balance-add' | 'balance-edit' | 'block' | 'grant' | 'change' | 'extend' | 'delete-sub' | 'delete-client' | 'reset-2fa' | 'password' | 'email' | 'telegram' | 'discount' | 'reissue-all' | 'tariff-block';
 
 function fingerprint(card: ClientCard): string {
   return JSON.stringify(card.subscriptions.map((s) => [s.id, s.tariff_id, s.mirror.expire_at, s.ended_at, s.period_days]));
@@ -77,6 +78,7 @@ function ClientDesktop() {
   const [detailsKey, setDetailsKey] = useState(0);
   const extendRef = useRef<((days: number) => Promise<void>) | null>(null);
   const discounts = useDiscounts(clientId);
+  const blocks = useTariffBlocks(clientId);
 
   const loadCard = useCallback(async () => {
     try {
@@ -539,6 +541,19 @@ function ClientDesktop() {
             }}
           />
 
+          <ClientTariffBlocks
+            clientId={clientId}
+            view={blocks.view}
+            onAdd={() => setDialog('tariff-block')}
+            onView={blocks.setView}
+            onReload={blocks.load}
+            onChanged={(text) => {
+              setNotice(text);
+              setDetailsKey((k) => k + 1);
+              refreshHistory();
+            }}
+          />
+
           <section aria-labelledby="prof-h" className="cc-sec cc-box">
             <h2 id="prof-h" className="cc-h2" style={{ marginBottom: 6 }}>
               Профиль
@@ -726,6 +741,19 @@ function ClientDesktop() {
           }}
         />
       ) : null}
+      {dialog === 'tariff-block' && blocks.view ? (
+        <TariffBlockDialog
+          clientId={clientId}
+          view={blocks.view}
+          onClose={() => setDialog('')}
+          onDone={(next, text) => {
+            blocks.setView(next);
+            setDialog('');
+            setNotice(text);
+            refreshHistory();
+          }}
+        />
+      ) : null}
       {dialog === 'extend' && sub ? (
         <ExtendDialog until={sub.mirror.expire_at} onExtend={(n) => extendRef.current?.(n) ?? Promise.resolve()} onClose={() => setDialog('')} />
       ) : null}
@@ -735,6 +763,7 @@ function ClientDesktop() {
           subscriptionId={dialog === 'change' && sub ? sub.id : null}
           currentTariffId={dialog === 'change' && sub ? sub.tariff_id : null}
           currentTrial={dialog === 'change' && sub?.kind === 'trial'}
+          ownDevicePrice={dialog === 'change' && !!sub?.device_price}
           held={live.map((s) => ({ id: s.id, tariff_id: s.tariff_id }))}
           onClose={() => setDialog('')}
           onDone={() => {

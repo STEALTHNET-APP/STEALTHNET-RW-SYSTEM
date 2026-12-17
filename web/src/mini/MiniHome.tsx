@@ -273,7 +273,7 @@ function Subscription({ block, extras, note }: { block: SubscriptionBlock; extra
           : grace
             ? { text: grace.limited ? t('Отсрочка: работают только Telegram и оплата') : t('Отсрочка: продлите, чтобы VPN не отключился'), tone: 'warn' }
             : {
-                text: view.subscription.autorenew.enabled || view.renewal?.status === 'active' ? t('Активна, автопродление включено') : t('Активна'),
+                text: (view.subscription.autorenew.enabled && !view.tariff_blocked) || view.renewal?.status === 'active' ? t('Активна, автопродление включено') : t('Активна'),
                 tone: 'ink2',
               };
 

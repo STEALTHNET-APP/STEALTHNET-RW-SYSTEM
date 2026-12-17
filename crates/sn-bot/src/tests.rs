@@ -31,6 +31,7 @@ mod buy_catalog;
 mod captcha;
 mod channel_gate;
 mod client_letters;
+mod client_terms;
 mod connect;
 mod content;
 mod contests;

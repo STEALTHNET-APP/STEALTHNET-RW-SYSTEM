@@ -6,6 +6,7 @@ use crate::services::Services;
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 use sn_domain::client::Client;
+use sn_domain::device_price::tariff_for;
 use sn_domain::devices::{CurrentDevices, DeviceChoice};
 use sn_domain::format;
 use sn_domain::ids::{ClientId, OrderId, PaymentId};
@@ -470,6 +471,33 @@ impl<'a> AutoRenew<'a> {
                 )
                 .await;
         }
+        if let Some(tariff_id) = current.tariff_id
+            && let Some(block) = tx
+                .client_tariff_blocks()
+                .find(current.client_id, tariff_id)
+                .await?
+        {
+            let reason = match block.reason {
+                Some(reason) => format!(
+                    "тариф «{}» запрещён клиенту, автопродление не списывает: {reason}",
+                    block.tariff
+                ),
+                None => format!(
+                    "тариф «{}» запрещён клиенту, автопродление не списывает",
+                    block.tariff
+                ),
+            };
+            return self
+                .close(
+                    tx,
+                    &slot,
+                    AttemptResult::Skipped,
+                    None,
+                    &reason,
+                    Attempt::Skipped,
+                )
+                .await;
+        }
         if let Some(reason) = self.unfinished(&mut tx, &current).await? {
             return self
                 .close(
@@ -482,7 +510,7 @@ impl<'a> AutoRenew<'a> {
                 )
                 .await;
         }
-        let (order, total) = match self.price(&mut tx, &current).await {
+        let (order, total) = match self.price(&mut tx, &current, self.services.now()).await {
             Ok(priced) => priced,
             Err(err) => {
                 let reason = format!("цена не посчитана: {err}");
@@ -668,12 +696,17 @@ impl<'a> AutoRenew<'a> {
         &self,
         tx: &mut Tx,
         subscription: &Subscription,
+        now: DateTime<Utc>,
     ) -> ServiceResult<(NewOrder, Money)> {
         let currency = self.services.settings().currency;
         let tariff_id = subscription.tariff_id.ok_or_else(|| {
             ServiceError::rejected("autorenew.no_tariff", "у подписки нет тарифа")
         })?;
-        let mut tariff = tx.tariffs().get(tariff_id).await?;
+        let mut tariff = tariff_for(
+            tx.tariffs().get(tariff_id).await?,
+            Some(subscription),
+            currency,
+        );
         tariff.on_sale = true;
         let period = renewal_period(&tariff, subscription, currency).ok_or_else(|| {
             ServiceError::rejected(
@@ -708,7 +741,6 @@ impl<'a> AutoRenew<'a> {
         let adjustments = modules
             .quote_adjustments(&self.services.module_context(), &hook)
             .await?;
-        let now = self.services.now();
         let promotion = crate::promotions::running_terms(tx, tariff_id, now).await?;
         let personal =
             client_discount::locked_terms(tx, subscription.client_id, tariff_id, now).await?;
@@ -742,6 +774,27 @@ impl<'a> AutoRenew<'a> {
             },
             total,
         ))
+    }
+
+    pub(crate) async fn upcoming(&self, subscription: &Subscription) -> ServiceResult<Money> {
+        let now = self.services.now();
+        let mut tx = self.services.store().begin().await?;
+        let lapse = crate::grace::open(&mut tx, subscription.id).await?;
+        let charge_at = subscription.mirror.expire_at.map(|at| {
+            lapse.map_or(at, |lapse| lapse.paid_until(at))
+                - Duration::days(i64::from(
+                    self.services.settings().autorenew.charge_days_before,
+                ))
+        });
+        let (_, total) = self
+            .price(
+                &mut tx,
+                subscription,
+                charge_at.map_or(now, |at| at.max(now)),
+            )
+            .await?;
+        tx.rollback().await?;
+        Ok(total)
     }
 
     fn card_providers(&self) -> Vec<Arc<dyn PaymentProvider>> {

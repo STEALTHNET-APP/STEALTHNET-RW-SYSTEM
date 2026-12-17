@@ -581,6 +581,19 @@ sn-agent — отдельная программа для серверов оп�
 - При слиянии аккаунтов скидки переходят к основному (`telegram_link::carry_discounts`). «Подарок за друга» с `skip_promo` считает покупку с личной скидкой так же, как с промокодом.
 - Веб: `web/src/admin/client/Discounts.tsx` и `discountModel.ts` с тестами, у клиента — общие с акциями `promoTitle` и `promoQuoteNote` (`personal` в `OfferPromotion` и `PromotionNote`).
 
+## Запрет тарифа клиенту
+
+- Таблица `client_tariff_blocks` (миграция `1790`): `client_id`, `tariff_id`, `reason` (до 300 знаков, без `<` и `>`, пусто — общий текст), `created_by`, `created_at`; пара клиент и тариф уникальна (`client_tariff_blocks_client_tariff_key`). Строки уходят вместе с клиентом и тарифом, при слиянии аккаунтов переезжают (`ClientTariffBlocksRepo::carry`), у основного остаётся своя причина.
+- Сервис — `sn_services::client_tariff_blocks`. Отказ `tariff.blocked` с текстом на языке клиента дают `checkout.prepare` (цена и счёт), `prepare_item` для подарков и включение автопродления клиентом; `grant.tariff_blocked` — `grants::decide` для `GrantSpec::Tariff` (подарок, промокод, награды модулей). В `errors_en` этих кодов нет намеренно: английский текст уже собран вместе с причиной. Выдача администратором (`clients().grant`) запрет не проверяет. `plan_order` (Tribute) и списания по договорам платёжек тоже: деньги уже списаны.
+- `autorenew` закрывает попытку `skipped` с причиной до расчёта цены. `SubscriptionView.tariff_blocked` — текст для клиента, поля нет, если запрета нет.
+- API: `GET` и `POST /api/admin/clients/{id}/tariff-blocks` `{tariff_ids, reason}`, `DELETE …/tariff-blocks/{tariff_id}` (права `clients_read` и `clients_write`). В ответе рядом с запретом — действующие подписки на тарифе (`contract` — платёжка, которая её продлевает) и число неоплаченных счетов. Условие списка клиентов — `tariff_blocked=yes|no`. Журнал — `client.tariff_blocked`, `client.tariff_unblocked`. Веб — `web/src/admin/client/TariffBlocks.tsx`.
+
+## Своя цена доп. устройств
+
+- `subscriptions.device_price_minor` и `device_price_currency` (миграция `1791`): обе пусты или обе заданы. Меняется полем `limits.device_price` в `actions/limits` (`null` — цена тарифа), нужно ещё право `money`. Одна цена без других лимитов в Remnawave не уходит. Журнал — `subscription.device_price`.
+- Расчёт — `sn_domain::device_price::tariff_for(tariff, subscription, currency)`: подменяет в тарифе цену устройства, убирает цену в звёздах и поднимает `max` до числа доп. устройств подписки. Его вызывают `checkout.basis`, `autorenew::price`, `catalog::options::offer` и экраны бота. Другой тариф, пробная подписка или чужая валюта — тариф без изменений. Ступени скидки за устройства и личная скидка применяются после.
+- `apply_purchase` обнуляет цену, когда меняется тариф. В `SubscriptionView` тариф уже со своей ценой, рядом `own_devices`: цена, действует ли она и сумма следующего автопродления (`renewal`). Каталог остаётся общим, поэтому кабинет и мини-приложение подставляют цену через `withOwnDevices` (`web/src/lib/offers.ts`).
+
 ## Описание тарифа
 
 - `tariffs.description` хранит разметку Telegram (HTML-режим бота). При сохранении `TariffInput::validate` и `to_new` вызывают `sn_domain::tariff::clean_description`: `\r\n` → `\n`, края обрезаются, пустое — `None`, строгая проверка `bot_content::normalize_static_markup` (как `normalize_markup` у «Текстов и кнопок», но без подстановок `{…}` в `href`), предел `DESCRIPTION_MAX` — 2000 видимых знаков (`visible_len`) и `DESCRIPTION_MARKUP_MAX` — 8000 вместе с разметкой. Перенос из старых панелей кладёт описание как есть, бот всё равно чистит его при выводе.

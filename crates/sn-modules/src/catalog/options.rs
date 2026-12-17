@@ -364,6 +364,7 @@ pub async fn offer(
         tariff,
         expire_at,
     } = live(db, client_id, subscription_id, now).await?;
+    let tariff = sn_domain::device_price::tariff_for(tariff, Some(&subscription), currency);
     let extra = tariff
         .devices
         .extra

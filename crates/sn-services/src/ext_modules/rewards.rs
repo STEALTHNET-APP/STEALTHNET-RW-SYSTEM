@@ -566,6 +566,7 @@ impl ExtModulesOps<'_> {
                     ));
                 }
                 let change = LimitsChange {
+                    device_price: None,
                     traffic_limit_bytes: None,
                     extra_devices: None,
                     devices: Some(total),

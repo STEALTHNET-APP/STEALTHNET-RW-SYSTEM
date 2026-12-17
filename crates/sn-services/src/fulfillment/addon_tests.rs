@@ -367,6 +367,7 @@ async fn ручной_лимит_админа_снимает_докупленн�
         .change_limits(
             subscription.id,
             &crate::subscriptions::LimitsChange {
+                device_price: None,
                 traffic_limit_bytes: Some(Some(200 * GIB)),
                 extra_devices: None,
                 devices: None,
@@ -399,6 +400,7 @@ async fn докупка_прибавляет_устройства_к_ручно�
         .change_limits(
             subscription.id,
             &crate::subscriptions::LimitsChange {
+                device_price: None,
                 devices: Some(10),
                 ..Default::default()
             },

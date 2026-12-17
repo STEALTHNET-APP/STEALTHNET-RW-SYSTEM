@@ -10,7 +10,7 @@ import { supportTickets } from '../lib/support';
 import { Card, useCabinet } from './CabinetApp';
 import { CancelPaymentButton, CancelPaymentError } from './CancelPayment';
 import type { PayResult } from './extras';
-import { gbText, ladderText, linesOf, resetPlan, stars, transitionText, type Catalog, type CheckoutMethod, type Quote, type QuoteLineView, type TariffOffer } from './model';
+import { gbText, ladderText, linesOf, resetPlan, stars, transitionText, type Catalog, type CheckoutMethod, type Quote, type QuoteLineView, TARIFF_BLOCKED, type TariffOffer } from './model';
 import { waitTitle } from './payments';
 import { checkPromo, handedCode, mineTitle, promoFailText, useMinePromo } from './promo';
 import { CABINET_SUB_KEY, useSubs } from './SubSwitch';
@@ -18,7 +18,7 @@ import { fullCategory, fullNote, NEWEST, newTargetNote, payTargets, remember, re
 import { usePayWait } from './usePayWait';
 import { methodKey } from '../lib/methods';
 import type { PayState } from '../lib/payWatch';
-import { categoryOffers, categoryPick, deviceChoice, devicesNow, firstPick, flatFirst, flatPlans, flatTerm, forSale, offerById, offerCategories, ownOf, plansNote, renewsCurrent, SHORT_PERIOD_DAYS, tariffPick, targetPick, termNote, type OfferPick } from '../lib/offers';
+import { categoryOffers, categoryPick, deviceChoice, devicesNow, firstPick, flatFirst, flatPlans, flatTerm, forSale, offerById, offerCategories, ownOf, plansNote, renewsCurrent, SHORT_PERIOD_DAYS, tariffPick, targetPick, termNote, withOwnDevices, type OfferPick } from '../lib/offers';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 import { TariffNote, TgSpan } from '../lib/TgText';
 
@@ -83,6 +83,7 @@ export function Pay() {
   const mine = useMinePromo(promoOn && tariffId !== null, tariffId);
   const [quote, setQuote] = useState<Quote | null>(null);
   const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [tariffBlocked, setTariffBlocked] = useState(false);
   const [method, setMethod] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -104,9 +105,9 @@ export function Pay() {
 
   const list = subs.list ?? [];
   const options = me.options !== false;
-  const offers = useMemo(() => (catalog ? forSale(catalog.tariffs, catalog.currency, options) : []), [catalog, options]);
-  const picked = offerById(offers, tariffId);
-  const full = useMemo(() => fullCategory(list, multi, picked?.category), [list, multi, picked]);
+  const common = useMemo(() => (catalog ? forSale(catalog.tariffs, catalog.currency, options) : []), [catalog, options]);
+  const base = offerById(common, tariffId);
+  const full = useMemo(() => fullCategory(list, multi, base?.category), [list, multi, base]);
   const targets = useMemo(() => payTargets(list, multi, full, site.trial?.each === true), [list, multi, full, site]);
   const asked: PayTarget | null = params.get('sub') === 'new' ? 'new' : (subs.chosen?.subscription.id ?? null);
 
@@ -117,6 +118,8 @@ export function Pay() {
   }, [subs.list, target, targets, multi, asked]);
 
   const live = subs.list === undefined || target === null ? undefined : targetView(list, target, multi);
+  const offers = useMemo(() => withOwnDevices(common, live, options), [common, live, options]);
+  const picked = offerById(offers, tariffId);
 
   const categories = useMemo(() => offerCategories(offers), [offers]);
   const siblings = useMemo(() => categoryOffers(offers, picked?.category.id), [offers, picked]);
@@ -185,7 +188,8 @@ export function Pay() {
       return;
     }
     setTarget(next);
-    apply(targetPick(offers, ownOf(targetView(list, next, multi)), choice, featured));
+    const nextView = targetView(list, next, multi);
+    apply(targetPick(withOwnDevices(common, nextView, options), ownOf(nextView), choice, featured));
     if (typeof next === 'number') {
       remember(CABINET_SUB_KEY, next);
     }
@@ -201,11 +205,12 @@ export function Pay() {
       return;
     }
     setTarget(next.subscription.id);
-    if (offer) {
-      const kept = deviceChoice(offer, ownOf(next));
+    const nextOffer = offerById(withOwnDevices(common, next, options), tariffId);
+    if (nextOffer) {
+      const kept = deviceChoice(nextOffer, ownOf(next));
       setDevices(kept.free + kept.suggested);
     }
-  }, [full, target, keptId, offer]);
+  }, [full, target, keptId, common, options, tariffId]);
 
   useEffect(() => {
     if (!offer || !periodOffer) {
@@ -233,6 +238,7 @@ export function Pay() {
           return;
         }
         setQuote(q);
+        setTariffBlocked(false);
         setQuoteError(null);
         setPromoError(null);
       } catch (err) {
@@ -243,6 +249,11 @@ export function Pay() {
           setPromoError(err.message);
           setPromo(null);
           return;
+        }
+        const refused = err instanceof ApiError && err.code === TARIFF_BLOCKED;
+        setTariffBlocked(refused);
+        if (refused) {
+          setQuote(null);
         }
         setQuoteError(failText(err, t('Сумма не посчиталась')));
       }
@@ -595,7 +606,7 @@ export function Pay() {
             </Card>
           ) : null}
 
-          {pause ? null : (
+          {pause || tariffBlocked ? null : (
             <Card className="cb-methods" label={t('Способ оплаты')}>
               <h2 className="cb-h2">{t('Способ оплаты')}</h2>
               {methods.length === 0 && quote ? <p className="cb-muted">{t('Здесь пока нет способов оплаты. Напишите в поддержку — подскажем, как оплатить.')}</p> : null}

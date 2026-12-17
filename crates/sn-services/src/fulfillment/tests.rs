@@ -1299,6 +1299,7 @@ async fn ручная_правка_доп_устройств_отменяет_о
         .change_limits(
             paid.subscription.id,
             &crate::subscriptions::LimitsChange {
+                device_price: None,
                 traffic_limit_bytes: None,
                 extra_devices: Some(1),
                 devices: None,
@@ -2393,6 +2394,7 @@ async fn ручной_лимит_устройств_переживает_про�
     let subscription = provision(&kit, client_id, &standard, 30).await;
     let ops = kit.services.subscriptions();
     let limits = |devices| crate::subscriptions::LimitsChange {
+        device_price: None,
         devices: Some(devices),
         ..Default::default()
     };
@@ -2510,6 +2512,7 @@ async fn лимит_устройств_без_тарифа_и_вне_преде�
     }
     let ops = kit.services.subscriptions();
     let limits = |devices| crate::subscriptions::LimitsChange {
+        device_price: None,
         devices: Some(devices),
         ..Default::default()
     };
@@ -2534,6 +2537,7 @@ async fn лимит_устройств_без_тарифа_и_вне_преде�
         .change_limits(
             subscription.id,
             &crate::subscriptions::LimitsChange {
+                device_price: None,
                 devices: Some(5),
                 extra_devices: Some(1),
                 ..Default::default()

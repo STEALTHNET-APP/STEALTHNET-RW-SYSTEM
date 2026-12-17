@@ -7,6 +7,7 @@ use sn_domain::subscription::SubscriptionKind;
 use std::borrow::Cow;
 
 const DEVICES_BY_PLACE: i64 = 1_590;
+const SUBSCRIPTION_DEVICE_PRICE: i64 = 1791;
 
 async fn subscriber(db: &mut impl Db) -> SubscriptionId {
     let client = client(db, &Person::NOBODY).await;
@@ -90,7 +91,7 @@ async fn при_обновлении_уходят_подозрения_по_од
         migrations: Cow::Owned(
             MIGRATOR
                 .iter()
-                .filter(|m| m.version < DEVICES_BY_PLACE)
+                .filter(|m| m.version < DEVICES_BY_PLACE || m.version == SUBSCRIPTION_DEVICE_PRICE)
                 .cloned()
                 .collect(),
         ),

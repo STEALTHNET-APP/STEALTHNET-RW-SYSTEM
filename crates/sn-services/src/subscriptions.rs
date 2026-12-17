@@ -136,6 +136,10 @@ pub struct SubscriptionView {
     pub renewal_from: Option<DateTime<Utc>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trial_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tariff_blocked: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub own_devices: Option<crate::device_price::OwnDevices>,
 }
 
 async fn tariff_brief(
@@ -245,6 +249,12 @@ pub struct LimitsChange {
     pub extra_devices: Option<u32>,
     #[serde(default)]
     pub devices: Option<u32>,
+    #[serde(
+        default,
+        deserialize_with = "present_or_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub device_price: Option<Option<i64>>,
 }
 
 pub const MAX_DEVICES: u32 = 100;
@@ -647,6 +657,15 @@ impl<'a> SubscriptionOps<'a> {
         let currency = self.services.settings().currency;
         let mut tariff = tariff_brief(&mut conn, subscription.tariff_id, currency).await?;
         let quotas = client_quotas(&mut conn, &subscription, tariff.as_mut(), now).await?;
+        let mut own_devices =
+            crate::device_price::personal_brief(&mut tariff, &subscription, currency);
+        let tariff_blocked = match subscription.tariff_id {
+            Some(tariff) => {
+                crate::client_tariff_blocks::text_for(&mut conn, subscription.client_id, tariff)
+                    .await?
+            }
+            None => None,
+        };
         let renewal = self
             .services
             .renewals()
@@ -666,6 +685,8 @@ impl<'a> SubscriptionOps<'a> {
             .trial_names(&mut conn, std::slice::from_ref(&subscription))
             .await?
             .remove(&subscription.id);
+        drop(conn);
+        self.fill_renewal(&mut own_devices, &subscription).await;
         Ok(SubscriptionView {
             status: admin_status(Some(&subscription), client.is_blocked(), now),
             progress: period_progress(&subscription, now),
@@ -682,8 +703,29 @@ impl<'a> SubscriptionOps<'a> {
             quotas,
             renewal_from,
             trial_name,
+            tariff_blocked,
+            own_devices,
             subscription,
         })
+    }
+
+    async fn fill_renewal(
+        &self,
+        own: &mut Option<crate::device_price::OwnDevices>,
+        subscription: &Subscription,
+    ) {
+        let Some(own) = own.as_mut() else {
+            return;
+        };
+        if !own.applies || !subscription.autorenew.enabled || subscription.ended_at.is_some() {
+            return;
+        }
+        match self.services.autorenew().upcoming(subscription).await {
+            Ok(total) => own.renewal = Some(total),
+            Err(err) => {
+                tracing::debug!(subscription = %subscription.id, error = %err, "сумма следующего автопродления не посчитана");
+            }
+        }
     }
 
     async fn cut_devices(&self, remna: &dyn RemnawaveApi, user_id: RemnaUserId) -> DevicesCut {
@@ -732,11 +774,18 @@ impl<'a> SubscriptionOps<'a> {
             .checkout()
             .trial_names(&mut conn, &subscriptions)
             .await?;
+        let blocks = conn.client_tariff_blocks().list(client_id).await?;
         let mut views = Vec::with_capacity(subscriptions.len());
         let currency = self.services.settings().currency;
         for subscription in subscriptions {
             let mut tariff = tariff_brief(&mut conn, subscription.tariff_id, currency).await?;
             let quotas = client_quotas(&mut conn, &subscription, tariff.as_mut(), now).await?;
+            let own_devices =
+                crate::device_price::personal_brief(&mut tariff, &subscription, currency);
+            let tariff_blocked = blocks
+                .iter()
+                .find(|block| Some(block.tariff_id) == subscription.tariff_id)
+                .map(crate::client_tariff_blocks::client_text);
             let renewal = self
                 .services
                 .renewals()
@@ -756,8 +805,15 @@ impl<'a> SubscriptionOps<'a> {
                 quotas,
                 renewal_from,
                 trial_name: trial_names.remove(&subscription.id),
+                tariff_blocked,
+                own_devices,
                 subscription,
             });
+        }
+        drop(conn);
+        for view in &mut views {
+            self.fill_renewal(&mut view.own_devices, &view.subscription)
+                .await;
         }
         Ok(views)
     }
@@ -1082,6 +1138,14 @@ impl<'a> SubscriptionOps<'a> {
             let mut conn = self.services.store().conn().await?;
             crate::renewals::live_link(&mut conn, subscription.id).await?
         };
+        if enabled
+            && live.is_none()
+            && actor == Actor::Client(subscription.client_id)
+            && let Some(tariff) = subscription.tariff_id
+        {
+            let mut conn = self.services.store().conn().await?;
+            crate::client_tariff_blocks::allowed(&mut conn, subscription.client_id, tariff).await?;
+        }
         if let Some(link) = live {
             if enabled {
                 return Err(ServiceError::rejected(
@@ -1943,10 +2007,14 @@ impl<'a> SubscriptionOps<'a> {
         let subscription = self.owned(id, actor).await?;
         staff_only(actor)?;
         ensure_live(&subscription)?;
+        let price = crate::device_price::target(self.services, &subscription, change.device_price)?;
         if change.traffic_limit_bytes.is_none()
             && change.extra_devices.is_none()
             && change.devices.is_none()
         {
+            if let Some(price) = price {
+                crate::device_price::save(self.services, &subscription, price, actor).await?;
+            }
             return self.view_of(id, None, Vec::new()).await;
         }
         if change.devices.is_some() && change.extra_devices.is_some() {
@@ -1988,11 +2056,17 @@ impl<'a> SubscriptionOps<'a> {
             None => None,
         };
         let included = policy.as_ref().map(|p| p.included);
+        let priced = crate::device_price::applies(
+            &subscription,
+            price.unwrap_or(subscription.device_price),
+            self.services.settings().currency,
+        );
         let (extra_target, manual_target) = match change.devices {
             Some(total) => match &policy {
                 Some(p)
                     if total >= p.included
-                        && total <= p.included + p.extra.as_ref().map_or(0, |e| e.max) =>
+                        && (priced
+                            || total <= p.included + p.extra.as_ref().map_or(0, |e| e.max)) =>
                 {
                     (Some(total - p.included), Some(None))
                 }
@@ -2108,6 +2182,9 @@ impl<'a> SubscriptionOps<'a> {
             Ok::<_, ServiceError>((after, trimmed.errors))
         })
         .await?;
+        if let Some(price) = price {
+            crate::device_price::save(self.services, &subscription, price, actor).await?;
+        }
         if let Some(err) = errors.into_iter().next() {
             return Err(err);
         }
@@ -2644,6 +2721,7 @@ pub(crate) mod tests {
             "not_found"
         );
         let limits = LimitsChange {
+            device_price: None,
             traffic_limit_bytes: Some(None),
             extra_devices: None,
             devices: None,
@@ -3079,6 +3157,7 @@ pub(crate) mod tests {
             .change_limits(
                 subscription.id,
                 &LimitsChange {
+                    device_price: None,
                     traffic_limit_bytes: Some(Some(200 * GIB)),
                     extra_devices: Some(0),
                     devices: None,
@@ -3125,6 +3204,7 @@ pub(crate) mod tests {
             .change_limits(
                 subscription.id,
                 &LimitsChange {
+                    device_price: None,
                     traffic_limit_bytes: None,
                     extra_devices: Some(2),
                     devices: None,
@@ -3141,6 +3221,7 @@ pub(crate) mod tests {
             .change_limits(
                 subscription.id,
                 &LimitsChange {
+                    device_price: None,
                     traffic_limit_bytes: None,
                     extra_devices: Some(0),
                     devices: None,
@@ -3154,6 +3235,7 @@ pub(crate) mod tests {
             .change_limits(
                 subscription.id,
                 &LimitsChange {
+                    device_price: None,
                     traffic_limit_bytes: Some(Some(GIB)),
                     extra_devices: None,
                     devices: None,
@@ -3167,6 +3249,7 @@ pub(crate) mod tests {
             .change_limits(
                 subscription.id,
                 &LimitsChange {
+                    device_price: None,
                     traffic_limit_bytes: Some(Some(0)),
                     extra_devices: None,
                     devices: None,

@@ -121,3 +121,16 @@ test('битый путь клиента в ссылке отбрасывает�
     assert.equal(readParams(new URLSearchParams({ path: text })).path, null, text);
   }
 });
+
+test('запрет тарифов: адрес, аудитория и подписи', () => {
+  const blocked = readParams(new URLSearchParams('tariff_blocked=yes'));
+  assert.equal(blocked.tariff_blocked, true);
+  assert.equal(label('blocks', blocked, options, 'RUB'), 'Есть запрет тарифов');
+  assert.equal(label('blocks', { ...EMPTY, tariff_blocked: false }, options, 'RUB'), 'Без запрета тарифов');
+  assert.deepEqual(toAudience(blocked), { kind: 'filter', tariff_blocked: true });
+  assert.deepEqual(fromAudience({ kind: 'filter', tariff_blocked: true }), blocked);
+  assert.deepEqual(readParams(writeParams(blocked, new URLSearchParams())), blocked);
+  assert.deepEqual(activeKinds(blocked, false), ['blocks']);
+  assert.deepEqual(clearKind(blocked, 'blocks'), EMPTY);
+  assert.deepEqual(apiPairs(blocked), [['tariff_blocked', 'yes']]);
+});

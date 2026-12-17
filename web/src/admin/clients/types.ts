@@ -55,6 +55,7 @@ export type Subscription = {
   created_at: string;
   ended_at: string | null;
   device_limit?: number | null;
+  device_price?: Money | null;
 };
 
 export type Client = {

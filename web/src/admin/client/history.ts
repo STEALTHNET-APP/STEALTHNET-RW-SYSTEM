@@ -559,6 +559,18 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
           const what = item.action === 'client.discount_granted' ? `Выдана личная скидка${size}` : `Отозвана личная скидка${size}`;
           return { ...base, what: `${what}, ${terms.join(', ')}`, note: reason ? `${actor}: «${cut(reason, 70)}»` : actor, sum: '' };
         }
+        case 'client.tariff_blocked':
+        case 'client.tariff_unblocked': {
+          const name = str(details.tariff);
+          const reason = str(details.reason);
+          const what = item.action === 'client.tariff_blocked' ? 'Запрещён тариф' : 'Снят запрет с тарифа';
+          return { ...base, what: name ? `${what} «${name}»` : what, note: reason ? `${actor}: «${cut(reason, 70)}»` : actor, sum: '' };
+        }
+        case 'subscription.device_price': {
+          const before = str(details.before);
+          const after = str(details.after);
+          return { ...base, what: `Цена доп. устройства: ${after ?? 'изменена'}`, note: before ? `${actor}, было ${before}` : actor, sum: '' };
+        }
         case 'client.email_bonus': {
           const email = str(details.email);
           return { ...base, what: email ? `Начислен бонус за привязку почты ${email}` : 'Начислен бонус за привязку почты', note: actor, sum: '' };

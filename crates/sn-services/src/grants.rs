@@ -21,6 +21,7 @@ use sn_store::{Db, LockSpace, StoreError, Tx};
 mod tests;
 
 pub const GRANT_AUDIT: &str = "subscription.module_grant";
+pub const TARIFF_BLOCKED: &str = "grant.tariff_blocked";
 pub const ACCOUNT_REQUIRED: &str = "grant.account_required";
 
 struct Decision {
@@ -190,6 +191,12 @@ async fn decide(
             "grant.client_blocked",
             "Аккаунт заблокирован. Напишите в поддержку.",
         )));
+    }
+    if let GrantSpec::Tariff { tariff_id, .. } = &grant.spec
+        && let Some(text) =
+            crate::client_tariff_blocks::text_for(db, grant.client_id, *tariff_id).await?
+    {
+        return Ok(Err(GrantRefusal::new(TARIFF_BLOCKED, text)));
     }
     let snapshot = match snapshot(db, &grant.spec).await? {
         Ok(snapshot) => snapshot,
