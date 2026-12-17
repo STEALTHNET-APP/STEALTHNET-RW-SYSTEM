@@ -24,7 +24,7 @@ import { RemnaAddDialog, RemnaLinkNote } from './RemnaLink';
 import { RemovedPhone } from './RemovedDevices';
 import { QuotaFacts } from './QuotaFacts';
 import { graceLine, graceTrafficLine, planTitle, renewalLine, renewalNote } from './SubscriptionBlock';
-import { keepPicked, newSubscriptionId, shownSubscription, subscriptionTabs } from './subscriptionPick';
+import { askedSubscription, keepPicked, newSubscriptionId, shownSubscription, subscriptionTabs } from './subscriptionPick';
 import { SubscriptionTabs } from './SubscriptionTabs';
 import { PASSWORDS_HEAD, PASSWORDS_NOTE, passwordsDone } from './subscriptionText';
 import { ClientProtect } from '../protect/ClientProtect';
@@ -176,7 +176,7 @@ export function ClientPhone() {
 
   useEffect(() => {
     setCard(null);
-    setPicked(null);
+    setPicked(askedSubscription(new URLSearchParams(window.location.search)));
     setHistory(null);
     void loadCard();
     void loadHistory();

@@ -574,6 +574,9 @@ export function Clients() {
           <span className="sr-only">Поиск клиента</span>
           <input type="search" placeholder="Имя, @username, ID, email или ссылка" value={input} onChange={(e) => setInput(e.target.value)} maxLength={200} />
         </label>
+        <Link to="/admin/clients/subscriptions" className="cl-export-btn hov">
+          Все подписки
+        </Link>
         {exportOk ? <ExportMenu search={exportSearch} total={total} phone={phone} onError={(text) => setNotice({ text })} /> : null}
         {writable ? (
           <button type="button" className="cl-new btn" onClick={() => setPicking(true)}>

@@ -22,7 +22,7 @@ import { ModuleCards } from './ModuleCards';
 import { RemnaAddButton } from './RemnaLink';
 import { emailOf, liveSubscriptions, nextReset, oauthLogins, personName, positive, seenText, sinceText, tariffOf, telegramOf, visitText } from './model';
 import { SubscriptionBlock } from './SubscriptionBlock';
-import { shownSubscription, subscriptionTabs } from './subscriptionPick';
+import { askedSubscription, shownSubscription, subscriptionTabs } from './subscriptionPick';
 import { SubscriptionTabs } from './SubscriptionTabs';
 import type { ClientCard, HistoryPage, SubscriptionDetails } from './types';
 import './client.css';
@@ -124,7 +124,7 @@ function ClientDesktop() {
     setDetails(null);
     setHistory(null);
     setHistoryAll(false);
-    setSubId(null);
+    setSubId(askedSubscription(new URLSearchParams(window.location.search)));
     void loadCard();
     refreshHistory();
   }, [loadCard, refreshHistory]);

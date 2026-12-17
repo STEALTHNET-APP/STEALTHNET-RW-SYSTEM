@@ -2508,3 +2508,103 @@ async fn оплата_подпиской_lava_в_отсрочке_даёт_до�
     );
     assert_eq!(crate::grace::tests::rows(&kit, held.id).await.len(), 1);
 }
+
+#[tokio::test]
+async fn удаление_подписки_отменяет_автопродление_lava_только_после_remnawave() {
+    let server = MockServer::start().await;
+    let Some(kit) = lava_kit(&server).await else {
+        return;
+    };
+    let subscribed = subscribe(&kit, &server).await;
+    mount_cancel(&server, EMAIL).await;
+    let admin = kit
+        .services
+        .auth()
+        .upsert_owner("owner@example.com", "очень-надёжный-пароль")
+        .await
+        .unwrap()
+        .0;
+    let id = subscribed.subscription.id;
+    let cancels = || async {
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|r| r.method.as_str() == "DELETE")
+            .count()
+    };
+    templates(&kit).await;
+
+    kit.remna
+        .fail_on("delete_user", sn_remnawave::fake::Fault::Timeout);
+    let failed = kit
+        .services
+        .subscriptions()
+        .delete_many(&[id], Actor::Admin(admin))
+        .await
+        .unwrap();
+    assert!(failed.stopped.is_some());
+    assert_eq!(link_of(&kit).await.status(), LinkStatus::Active);
+    assert!(autorenew_of(&kit, id).await);
+    assert_eq!(cancels().await, 0, "Lava.top не трогали");
+
+    let done = kit
+        .services
+        .subscriptions()
+        .delete_many(&[id], Actor::Admin(admin))
+        .await
+        .unwrap();
+    assert_eq!(done.deleted, vec![id]);
+    let link = link_of(&kit).await;
+    assert_eq!(link.status(), LinkStatus::Cancelled);
+    assert_eq!(link.cancel_source.as_deref(), Some("operator"));
+    assert_eq!(cancels().await, 1);
+    assert!(
+        !templates(&kit)
+            .await
+            .iter()
+            .any(|t| t == CANCELLED_TEMPLATE),
+        "подписки уже нет: письмо «действует до…» клиенту не уходит"
+    );
+    assert_eq!(
+        count(
+            &kit,
+            "SELECT count(*) FROM payments WHERE provider = 'lava' AND status = 'paid'"
+        )
+        .await,
+        1,
+        "оплата остаётся"
+    );
+}
+
+#[tokio::test]
+async fn подписка_удалена_а_lava_не_ответила_отмена_повторяется() {
+    let server = MockServer::start().await;
+    let Some(kit) = lava_kit(&server).await else {
+        return;
+    };
+    let subscribed = subscribe(&kit, &server).await;
+    let id = subscribed.subscription.id;
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(503))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    mount_cancel(&server, EMAIL).await;
+    kit.services
+        .subscriptions()
+        .end_by_admin(id, Actor::Admin(sn_domain::ids::AdminId(1)))
+        .await
+        .unwrap();
+    assert_eq!(link_of(&kit).await.status(), LinkStatus::Cancelling);
+    let report = kit
+        .services
+        .renewals()
+        .sweep(Utc::now() + Duration::hours(1))
+        .await
+        .unwrap();
+    assert_eq!(report.cancelled, 1);
+    assert_eq!(link_of(&kit).await.status(), LinkStatus::Cancelled);
+}

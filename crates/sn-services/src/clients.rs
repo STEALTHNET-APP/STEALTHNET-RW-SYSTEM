@@ -45,6 +45,7 @@ mod purge_tests;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use bulk_delete::remna_down;
 pub use bulk_delete::{
     BULK_LIMIT, BulkDelete, DELETE_BATCH_MAX, DELETE_PREVIEW_MAX, DeletePreview, REMNA_SKIPPED,
 };

@@ -2412,6 +2412,11 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
         "bulk",
         "Удалён вместе с другими отмеченными",
     ),
+    (
+        "subscription.deleted",
+        "bulk",
+        "Удалена вместе с другими отмеченными",
+    ),
     ("settings.username_template", "template", "Шаблон имени"),
     ("settings.core", "topup_amounts", "Кнопки сумм пополнения"),
     (

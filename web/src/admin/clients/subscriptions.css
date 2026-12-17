@@ -1,0 +1,239 @@
+.sl-sec {
+  background: var(--surface);
+  border: 1px solid var(--card-line);
+  border-radius: 14px;
+}
+
+.cl-bulk.sl-bulk {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  border-radius: 13px 13px 0 0;
+}
+
+.sl-bulk .quiet,
+.sl-report .quiet {
+  margin-left: auto;
+}
+
+.sl-bulk .b3.sl-del {
+  color: var(--bad);
+}
+
+.sl-report {
+  border-radius: 13px 13px 0 0;
+}
+
+.sl-bulk + .sl-report {
+  border-radius: 0;
+}
+
+.sl-report-text {
+  flex: 1 1 200px;
+}
+
+.sl-table {
+  min-width: 900px;
+}
+
+.sl-table .sl-row {
+  grid-template-columns: 18px minmax(150px, 2fr) minmax(104px, 1.2fr) 126px 112px minmax(136px, 1fr) 76px 108px;
+}
+
+.sl-table .sl-row > [role='cell'] {
+  min-width: 0;
+}
+
+.sl-check {
+  display: flex;
+}
+
+.sl-strong {
+  font-weight: 700;
+}
+
+.sl-cut {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sl-traffic {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.sl-bar {
+  display: block;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--line);
+}
+
+.sl-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--ink-2);
+}
+
+.sl-bar.warn > span {
+  background: var(--warn);
+}
+
+.flt-add.sl-drop {
+  padding: 0 10px 0 14px;
+}
+
+.flt-pop.sl-pop {
+  min-width: 230px;
+}
+
+.flt-menu-item.sl-pick {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sl-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 28px 18px;
+  color: var(--muted);
+}
+
+.sl-empty b {
+  color: var(--ink);
+}
+
+.sl-empty ul {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.sl-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  color: var(--bad);
+}
+
+.sl-sec.phone {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.sl-sec.phone .cl-bulk {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.sl-sec.phone .cl-bulk.sl-bulk {
+  top: calc(8px + env(safe-area-inset-top, 0px));
+  box-shadow: var(--shadow);
+}
+
+.sl-sec.phone .cl-bulk :is(.b3, .quiet) {
+  height: 44px;
+}
+
+.sl-sec.phone .sl-empty,
+.sl-sec.phone .cl-empty,
+.sl-sec.phone .cl-foot {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.sl-all {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 14px;
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+.sl-all input,
+.sl-tick input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.sl-card {
+  padding: 8px 14px 12px;
+  border: 1px solid var(--card-line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.sl-card.sel {
+  background: var(--sel);
+}
+
+.sl-card-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 52px;
+}
+
+.sl-card-head .two {
+  flex: 1;
+}
+
+.sl-tick {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-left: -12px;
+}
+
+.sl-state {
+  flex: none;
+  padding-left: 8px;
+  font-weight: 700;
+}
+
+.sl-card dl {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 0;
+}
+
+.sl-card dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.sl-card dt {
+  flex: none;
+  color: var(--muted);
+}
+
+.sl-card dd {
+  min-width: 0;
+  margin: 0;
+  font-weight: 600;
+  text-align: right;
+  overflow-wrap: anywhere;
+}

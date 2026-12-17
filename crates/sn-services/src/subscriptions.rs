@@ -25,6 +25,9 @@ use std::future::Future;
 use uuid::Uuid;
 
 mod addons;
+mod bulk_delete;
+#[cfg(test)]
+mod bulk_delete_tests;
 mod connection_keys;
 mod import_links;
 pub(crate) mod quota;
@@ -32,6 +35,10 @@ mod removed;
 pub mod traffic;
 mod usage;
 
+pub use bulk_delete::{
+    SUBSCRIPTION_BULK_LIMIT, SUBSCRIPTION_DELETE_MAX, SUBSCRIPTION_PREVIEW_MAX,
+    SUBSCRIPTION_SKIPPED, SubscriptionBulkDelete, SubscriptionDeletePreview,
+};
 pub use import_links::ImportLink;
 pub use removed::{RemovedBy, RemovedDeviceView};
 pub use usage::{NodeUsageView, UsageView};
@@ -262,12 +269,13 @@ fn linked_user(subscription: &Subscription) -> ServiceResult<RemnaUserId> {
 
 fn ensure_live(subscription: &Subscription) -> ServiceResult<()> {
     if subscription.ended_at.is_some() {
-        return Err(ServiceError::rejected(
-            "subscription.ended",
-            "подписка завершена",
-        ));
+        return Err(already_ended());
     }
     Ok(())
+}
+
+fn already_ended() -> ServiceError {
+    ServiceError::rejected(bulk_delete::ENDED, "подписка завершена")
 }
 
 fn noted(mut details: serde_json::Value, note: Option<&serde_json::Value>) -> serde_json::Value {
@@ -990,13 +998,14 @@ impl<'a> SubscriptionOps<'a> {
     }
 
     pub async fn end_by_admin(&self, id: SubscriptionId, actor: Actor) -> ServiceResult<()> {
+        self.end_one(id, actor, false).await
+    }
+
+    async fn end_one(&self, id: SubscriptionId, actor: Actor, bulk: bool) -> ServiceResult<()> {
         let subscription = self.owned(id, actor).await?;
         staff_only(actor)?;
         ensure_live(&subscription)?;
-        self.services
-            .renewals()
-            .cancel_subscription(id, crate::renewals::CancelSource::Operator, actor)
-            .await?;
+        self.services.renewals().ensure_cancellable(id).await?;
         if let Some(link) = &subscription.remna {
             let remna = self.services.remna()?;
             let user_id = link.user_id;
@@ -1010,8 +1019,20 @@ impl<'a> SubscriptionOps<'a> {
             .await?;
         }
         let (actor_kind, actor_id) = actor_fields(actor);
+        let now = self.services.now();
+        let mut details = json!({
+            "remna_user_id": subscription.remna.as_ref().map(|l| l.user_id),
+            "remna_username": subscription.remna.as_ref().map(|l| l.username.clone()),
+            "expire_at": subscription.mirror.expire_at,
+        });
+        if bulk {
+            details["bulk"] = serde_json::Value::Bool(true);
+        }
         let mut tx = self.services.store().begin().await?;
-        tx.subscriptions().end(id, self.services.now()).await?;
+        let renewal = crate::renewals::release(&mut tx, id, actor, now).await?;
+        if !tx.subscriptions().end_live(id, now).await? {
+            return Err(already_ended());
+        }
         tx.audit()
             .record(&AuditEntry {
                 actor_kind,
@@ -1019,16 +1040,21 @@ impl<'a> SubscriptionOps<'a> {
                 action: actions::DELETED.into(),
                 entity_kind: Some("subscription".into()),
                 entity_id: Some(id.0),
-                details: json!({
-                    "remna_user_id": subscription.remna.as_ref().map(|l| l.user_id),
-                    "remna_username": subscription.remna.as_ref().map(|l| l.username.clone()),
-                    "expire_at": subscription.mirror.expire_at,
-                }),
+                details,
                 ip: None,
             })
             .await?;
         tx.commit().await?;
         self.cancel_added_notice(&subscription).await;
+        if let Some(link) = renewal
+            && let Err(err) = self
+                .services
+                .renewals()
+                .cancel_link(link, crate::renewals::CancelSource::Operator, actor)
+                .await
+        {
+            tracing::warn!(subscription = %id, error = %err, "подписка удалена, автопродление в платёжной системе отменим при сверке");
+        }
         Ok(())
     }
 

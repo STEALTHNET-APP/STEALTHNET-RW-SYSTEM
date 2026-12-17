@@ -467,16 +467,17 @@ pub(crate) async fn notify(
     Ok(())
 }
 
-async fn expire_of(db: &mut impl Db, link: &Link) -> ServiceResult<Option<DateTime<Utc>>> {
-    Ok(match link.subscription_id {
-        Some(id) => db
-            .subscriptions()
-            .get(SubscriptionId(id))
-            .await
-            .ok()
-            .and_then(|s| s.mirror.expire_at),
+async fn subscription_of(db: &mut impl Db, link: &Link) -> Option<Subscription> {
+    match link.subscription_id {
+        Some(id) => db.subscriptions().get(SubscriptionId(id)).await.ok(),
         None => None,
-    })
+    }
+}
+
+async fn expire_of(db: &mut impl Db, link: &Link) -> ServiceResult<Option<DateTime<Utc>>> {
+    Ok(subscription_of(db, link)
+        .await
+        .and_then(|s| s.mirror.expire_at))
 }
 
 pub(crate) struct Closing {
@@ -542,6 +543,13 @@ pub(crate) async fn close(
         None => until,
     };
     let past_due = source.as_deref() == Some(CancelSource::PastDue.as_str());
+    let deleted = source.as_deref() == Some(CancelSource::Operator.as_str())
+        && subscription_of(tx, link)
+            .await
+            .is_some_and(|s| s.ended_at.is_some());
+    if deleted {
+        return Ok(true);
+    }
     if status == LinkStatus::Failed || past_due {
         notify(
             tx,
@@ -614,6 +622,22 @@ pub(crate) async fn request_cancel(
     )
     .await?;
     Ok(true)
+}
+
+pub(crate) async fn release(
+    tx: &mut Tx,
+    subscription: SubscriptionId,
+    actor: Actor,
+    now: DateTime<Utc>,
+) -> ServiceResult<Option<i64>> {
+    let Some(found) = live_link(tx, subscription).await? else {
+        return Ok(None);
+    };
+    let Some(link) = lock_link(tx, found.id).await? else {
+        return Ok(None);
+    };
+    request_cancel(tx, &link, CancelSource::Operator, actor, now).await?;
+    Ok(link.status().live().then_some(link.id))
 }
 
 pub(crate) async fn note_invoice(
@@ -1076,6 +1100,19 @@ impl<'a> Renewals<'a> {
                 .past_due_at
                 .filter(|_| link.status() == LinkStatus::Active),
         }))
+    }
+
+    pub(crate) async fn ensure_cancellable(
+        &self,
+        subscription: SubscriptionId,
+    ) -> ServiceResult<()> {
+        let mut conn = self.services.store().conn().await?;
+        match live_link(&mut conn, subscription).await? {
+            Some(link) if self.provider(&link.provider).is_none() => {
+                Err(ServiceError::NotFound("платёжная система"))
+            }
+            _ => Ok(()),
+        }
     }
 
     pub async fn cancel_subscription(

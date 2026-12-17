@@ -65,7 +65,7 @@ fn checked(ids: &[ClientId], max: usize) -> ServiceResult<Vec<ClientId>> {
     Ok(ids)
 }
 
-pub(super) fn remna_down(err: &ServiceError) -> bool {
+pub(crate) fn remna_down(err: &ServiceError) -> bool {
     match err {
         ServiceError::RemnaNotConfigured(_) => true,
         ServiceError::Remna(err) => matches!(

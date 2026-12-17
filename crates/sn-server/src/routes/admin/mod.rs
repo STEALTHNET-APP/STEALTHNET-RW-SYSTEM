@@ -39,6 +39,7 @@ mod remna_sync;
 mod review_tests;
 mod settings;
 mod stars;
+mod subscription_list;
 mod support;
 mod system;
 
@@ -63,6 +64,7 @@ pub fn routes() -> Router<AppState> {
         .merge(alerts::routes())
         .merge(overview::routes())
         .merge(clients::routes())
+        .merge(subscription_list::routes())
         .merge(referrals::routes())
         .merge(client_discounts::routes())
         .merge(photos::routes())

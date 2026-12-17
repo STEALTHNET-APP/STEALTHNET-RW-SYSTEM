@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { keepPicked, newSubscriptionId, shownSubscription, subscriptionTabs } from './subscriptionPick.ts';
+import { askedSubscription, keepPicked, newSubscriptionId, shownSubscription, subscriptionTabs } from './subscriptionPick.ts';
 
 const byPriority = [{ id: 31 }, { id: 7 }, { id: 18 }];
 
@@ -46,4 +46,15 @@ test('после выдачи находится новая подписка', (
 test('смена тарифа и продление новой подписки не дают', () => {
   assert.equal(newSubscriptionId([7, 18], [{ id: 18 }, { id: 7 }]), null);
   assert.equal(newSubscriptionId([7, 18], [{ id: 18 }]), null);
+});
+
+test('карточка открывается на подписке из адреса, чужое значение не мешает', () => {
+  const live = [{ id: 7 }, { id: 18 }];
+  const asked = (query) => askedSubscription(new URLSearchParams(query));
+  assert.equal(shownSubscription(live, asked('?sub=18'))?.id, 18);
+  assert.equal(keepPicked(asked('?sub=18'), live), 18);
+  assert.equal(shownSubscription(live, asked('?sub=99'))?.id, 7);
+  assert.equal(asked('?sub=abc'), null);
+  assert.equal(asked('?sub=-3'), null);
+  assert.equal(asked(''), null);
 });

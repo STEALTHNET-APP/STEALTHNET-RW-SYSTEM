@@ -15,6 +15,7 @@ import { firstSection } from './pages/settingsAccess';
 import { SessionContext, useSession, type Session } from './session';
 import { Shell } from './Shell';
 const Clients = lazy(() => import('./clients/Clients').then((m) => ({ default: m.Clients })));
+const Subscriptions = lazy(() => import('./clients/Subscriptions').then((m) => ({ default: m.Subscriptions })));
 const ClientPage = lazy(() => import('./client/Client').then((m) => ({ default: m.ClientPage })));
 const Tariffs = lazy(() => import('./tariffs/Tariffs').then((m) => ({ default: m.Tariffs })));
 const Home = lazy(() => import('./home/Home').then((m) => ({ default: m.Home })));
@@ -283,6 +284,7 @@ export function AdminApp() {
         <Routes>
           <Route index element={<Start />} />
           <Route path="clients" element={<Clients />} />
+          <Route path="clients/subscriptions" element={<Subscriptions />} />
           <Route path="clients/antibot" element={<Antibot />} />
           <Route path="clients/limits" element={<Limits />} />
           <Route path="clients/torrents" element={<Torrents />} />

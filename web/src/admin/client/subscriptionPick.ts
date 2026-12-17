@@ -17,3 +17,8 @@ export function newSubscriptionId(known: readonly number[], live: readonly Live[
   const fresh = live.filter((s) => !seen.has(s.id)).map((s) => s.id);
   return fresh.length > 0 ? Math.max(...fresh) : null;
 }
+
+export function askedSubscription(params: URLSearchParams): number | null {
+  const id = Number(params.get('sub'));
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}

@@ -12,6 +12,7 @@ type Can = (permission: Permission) => boolean;
 type Inner = { key: string; label: string; to: string; icon: IconName; where: string; need: Permission[]; module?: string; words?: string[] };
 
 const INNER: Inner[] = [
+  { key: 'subscriptions', label: 'Подписки', to: '/admin/clients/subscriptions', icon: 'users', where: 'Клиенты', need: ['clients_read'], words: ['все подписки', 'удалить подписки'] },
   { key: 'antibot', label: 'Антибот', to: '/admin/clients/antibot', icon: 'users', where: 'Клиенты', need: ['clients_read', 'modules'], module: 'antibot' },
   { key: 'limits', label: 'Лимиты трафика', to: '/admin/clients/limits', icon: 'users', where: 'Клиенты', need: ['clients_read', 'modules'], module: 'limits' },
   { key: 'torrents', label: 'Торренты', to: '/admin/clients/torrents', icon: 'users', where: 'Клиенты', need: ['clients_read', 'modules'], module: 'torrents' },

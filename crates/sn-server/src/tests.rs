@@ -123,6 +123,7 @@ mod server_finance;
 mod servers;
 mod site_limits;
 mod stats_bot;
+mod subscription_list;
 mod support_balance;
 mod support_files;
 mod support_list;

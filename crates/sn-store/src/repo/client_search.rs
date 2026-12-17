@@ -50,7 +50,7 @@ impl SegmentCounts {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Needle {
+pub(super) enum Needle {
     ShortUuid(String),
     Uuid(Uuid),
     Number { id: i64, telegram: String },
@@ -66,7 +66,7 @@ pub(super) fn escape_like(value: &str) -> String {
         .replace('_', "\\_")
 }
 
-fn needle(raw: &str) -> Option<Needle> {
+pub(super) fn needle(raw: &str) -> Option<Needle> {
     let query: String = raw.trim().chars().take(MAX_QUERY_CHARS).collect();
     if query.is_empty() {
         return None;
@@ -122,7 +122,7 @@ fn needle(raw: &str) -> Option<Needle> {
     })
 }
 
-fn needle_condition(needle: &Needle, args: &mut SqlArgs) -> String {
+pub(super) fn needle_condition(needle: &Needle, args: &mut SqlArgs) -> String {
     match needle {
         Needle::ShortUuid(value) => {
             let v = args.push(SqlArg::Text(value.clone()));

@@ -250,7 +250,7 @@ struct ExtraTrafficRow {
 }
 
 pub struct SubscriptionsRepo<'c> {
-    conn: &'c mut PgConnection,
+    pub(super) conn: &'c mut PgConnection,
 }
 
 impl<'c> SubscriptionsRepo<'c> {
