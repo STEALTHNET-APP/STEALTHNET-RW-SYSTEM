@@ -479,12 +479,13 @@ export function Pay() {
                 {targets.map((item) => {
                   const view = typeof item === 'number' ? targetView(list, item, multi) : null;
                   const state = view ? subState(view, me.client.status === 'blocked', site) : null;
+                  const note = state ? state.text : newTargetNote(list, multi);
                   return (
                     <button key={String(item)} type="button" role="radio" aria-checked={target === item} className="cb-method cb-target" onClick={() => chooseTarget(item)}>
                       <span className="cb-radio" aria-hidden="true" />
                       <span className="cb-method-text">
                         <strong>{targetTitle(view, list, multi, site)}</strong>
-                        <span className={`cb-target-note ${state?.tone ?? 'muted'}`}>{state ? state.text : newTargetNote(list, multi)}</span>
+                        {note ? <span className={`cb-target-note ${state?.tone ?? 'muted'}`}>{note}</span> : null}
                       </span>
                     </button>
                   );

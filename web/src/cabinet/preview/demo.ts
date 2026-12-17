@@ -400,7 +400,7 @@ export function demoOf(site: Site, lang: Lang, state: PreviewState): Demo {
     [/^\/api\/client\/subscriptions$/, () => subs],
     [/^\/api\/client\/subscriptions\/\d+$/, () => subs[0] ?? null],
     [/^\/api\/client\/subscriptions\/\d+\/devices$/, () => devices],
-    [/^\/api\/client\/catalog$/, () => catalog],
+    [/^\/api\/client\/catalog(\?.*)?$/, () => catalog],
     [/^\/api\/client\/quote$/, (body) => quote((body ?? {}) as Parameters<typeof quote>[0])],
     [/^\/api\/client\/items\/quote$/, (body) => itemQuote((body ?? {}) as Parameters<typeof itemQuote>[0])],
     [/^\/api\/client\/m\/options\/offer\/\d+$/, () => addons],

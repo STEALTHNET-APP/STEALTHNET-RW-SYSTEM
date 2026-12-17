@@ -539,12 +539,13 @@ export function MiniPlans() {
             {targets.map((item) => {
               const v = typeof item === 'number' ? targetView(subs, item, multi) : null;
               const state = v ? subState(v, me.client.status === 'blocked', site) : null;
+              const note = state ? state.text : newTargetNote(subs, multi);
               return (
                 <button key={String(item)} type="button" role="radio" aria-checked={target === item} className="mn-term press" onClick={() => pickTarget(item)}>
                   <span className="mn-dot" aria-hidden="true" />
                   <span className="mn-term-text">
                     <strong className="mn-target-name">{targetTitle(v, subs, multi, site)}</strong>
-                    <span className={`mn-term-sub ${state?.tone ?? ''}`}>{state ? state.text : newTargetNote(subs, multi)}</span>
+                    {note ? <span className={`mn-term-sub ${state?.tone ?? ''}`}>{note}</span> : null}
                   </span>
                 </button>
               );

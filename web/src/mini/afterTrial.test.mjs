@@ -70,7 +70,7 @@ test('при двух пробных клиент выбирает, какой �
   assert.equal(resolveTarget([1, 2], list.slice(1), true, 'new'), 2);
   assert.equal(targetTitle(list[2], list, true, site), 'Вместо пробного «Мобильный\u00a0·\u00a02»');
   assert.equal(targetTitle(list[0], list, true, site), 'Продлить «Стандарт · 3»');
-  assert.equal(targetTitle(null, list, true, site), 'Новая подписка');
+  assert.equal(targetTitle(null, list, true, site), 'Оформить новую подписку');
 });
 
 test('с одной пробной или без настройки выбор прежний', () => {

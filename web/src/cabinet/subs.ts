@@ -151,12 +151,12 @@ export function targetView(list: SubscriptionView[], target: PayTarget | null, m
 
 export function targetTitle(view: SubscriptionView | null, list: SubscriptionView[], multi: boolean, site: Site): string {
   if (!view) {
-    return t('Новая подписка');
+    return t('Оформить новую подписку');
   }
   const name = subName(view, list, site);
   return multi && view.subscription.kind === 'trial' ? t('Вместо пробного «{name}»', { name: name.replace(/ · (\d+)$/, '\u00a0·\u00a0$1') }) : t('Продлить «{name}»', { name });
 }
 
-export function newTargetNote(list: SubscriptionView[], multi: boolean): string {
-  return multi && list.some((v) => v.subscription.kind === 'trial') ? t('Вместо пробного периода') : t('Своя ссылка и свои устройства');
+export function newTargetNote(list: SubscriptionView[], multi: boolean): string | null {
+  return multi && list.some((v) => v.subscription.kind === 'trial') ? t('Вместо пробного периода') : null;
 }

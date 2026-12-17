@@ -175,7 +175,7 @@ export const CABINET: Record<string, string> = {
   'Активна до {date}': 'Active until {date}',
   'Вместо пробного периода': 'Replaces your free trial',
   'Вместо пробного «{name}»': 'Replaces the “{name}” trial',
-  'Своя ссылка и свои устройства': 'Its own link and devices',
+  'Оформить новую подписку': 'Get a new subscription',
   'Подписка не загрузилась': 'Couldn\'t load the subscription',
   'Неизрасходованный остаток перейдёт на следующий период после сброса трафика.': 'Unused traffic carries over to the next period after the reset.',
   'Неизрасходованный остаток сохранится после продления.': 'Unused traffic carries over after renewal.',
