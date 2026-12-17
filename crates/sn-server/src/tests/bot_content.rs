@@ -665,3 +665,62 @@ async fn свои_кнопки_меню_бота_правятся_из_адми�
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+#[tokio::test]
+async fn тексты_уровней_рефералов_следуют_за_общим() {
+    const COMMON: &str = "notify.referral_credit";
+    const FIRST: &str = "notify.referral_level1";
+    const SECOND: &str = "notify.referral_level2";
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let save = |body: Value| {
+        let h = &h;
+        let owner = owner.clone();
+        async move {
+            let (status, saved) = h
+                .write(Method::PUT, "/api/admin/bot/content", &owner, body)
+                .await;
+            assert_eq!(status, StatusCode::OK, "{saved}");
+            move |key: &str| {
+                saved["entries"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|e| e["key"] == key)
+                    .unwrap()
+                    .clone()
+            }
+        }
+    };
+    let find = save(json!({ "texts": { COMMON: "Бонус {amount}" } })).await;
+    assert_eq!(find(FIRST)["follows"], COMMON);
+    assert!(find(COMMON).get("follows").is_none());
+    assert!(find(FIRST)["text"].is_null());
+
+    let standard = "Начислено {amount} за оплату приглашённого друга.";
+    let find = save(json!({ "texts": { FIRST: standard, SECOND: "Бонус {amount}" } })).await;
+    assert_eq!(find(FIRST)["text"], standard);
+    assert!(find(SECOND)["text"].is_null());
+    let content = h.services().bot_content();
+    assert_eq!(content.content.template(FIRST), standard);
+    assert_eq!(content.content.template(SECOND), "Бонус {amount}");
+
+    let find = save(json!({ "texts": { FIRST: null } })).await;
+    assert!(find(FIRST)["text"].is_null());
+    let find = save(json!({
+        "texts": { SECOND: "{referral} купил на {payment}: {percent}%, уровень {level}" }
+    }))
+    .await;
+    assert!(find(SECOND)["text"].is_string());
+
+    let (status, error) = h
+        .write(
+            Method::PUT,
+            "/api/admin/bot/content",
+            &owner,
+            json!({ "texts": { "notify.referral_joined": "Купил на {payment}" } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{error}");
+    h.db.cleanup().await;
+}

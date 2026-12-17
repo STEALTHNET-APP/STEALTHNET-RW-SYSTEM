@@ -5,7 +5,9 @@ use crate::text::{self, escape};
 use async_trait::async_trait;
 use chrono::{DateTime, FixedOffset, Utc};
 use sn_domain::bot_content::Value::{self, Html, Text};
-use sn_domain::bot_content::{Content, fill_html};
+use sn_domain::bot_content::{
+    Content, REFERRAL_JOINED, default_text, fill_html, fill_lines, placeholders,
+};
 use sn_domain::client::{IdentityKind, Locale};
 use sn_domain::ids::ClientId;
 use sn_domain::jobs::{JobPayload, retry_delay};
@@ -164,6 +166,80 @@ fn raw_bytes(params: &serde_json::Value, bytes: &str, shown: &str) -> Option<Str
 
 fn bytes_param(params: &serde_json::Value, bytes: &str, shown: &str) -> Option<String> {
     raw_bytes(params, bytes, shown).map(|v| escape(&v))
+}
+
+async fn with_referral_name(
+    services: &Services,
+    template: &str,
+    params: &serde_json::Value,
+) -> Result<Option<serde_json::Value>, StoreError> {
+    if !matches!(
+        template,
+        referral::TEMPLATE_CREDIT | referral::TEMPLATE_JOINED
+    ) {
+        return Ok(None);
+    }
+    let Some(id) = params
+        .get("referral_id")
+        .and_then(serde_json::Value::as_i64)
+    else {
+        return Ok(None);
+    };
+    let identities = services
+        .store()
+        .conn()
+        .await?
+        .clients()
+        .identities(ClientId(id))
+        .await?;
+    let mut named = params.clone();
+    named["referral"] = serde_json::json!(recipient::shown_to_others(&identities));
+    Ok(Some(named))
+}
+
+fn referral_name(params: &serde_json::Value, locale: Locale) -> Option<String> {
+    raw(params, "referral").or_else(|| {
+        let id = params.get("referral_id")?.as_i64()?;
+        Some(match locale {
+            Locale::Ru => format!("Клиент {id}"),
+            Locale::En => format!("Client {id}"),
+        })
+    })
+}
+
+fn referral_text(content: &Content, key: &str, params: &serde_json::Value) -> String {
+    let known: Vec<(&str, Option<String>)> = vec![
+        ("amount", raw(params, "amount")),
+        ("referral", referral_name(params, content.locale())),
+        ("payment", raw(params, "payment")),
+        ("percent", raw(params, "percent")),
+        ("level", raw(params, "level")),
+    ];
+    let vars: Vec<(&str, Option<Value<'_>>)> = known
+        .iter()
+        .map(|(name, value)| (*name, value.as_deref().map(Text)))
+        .collect();
+    let template = content.template(key);
+    let lacking = placeholders(template).iter().any(|used| {
+        known
+            .iter()
+            .any(|(name, value)| name == used && value.is_none())
+    });
+    if !lacking {
+        let ready: Vec<(&str, Value<'_>)> = vars
+            .iter()
+            .filter_map(|(name, value)| Some((*name, value.clone()?)))
+            .collect();
+        return fill_html(template, &ready);
+    }
+    let filled = fill_lines(template, &vars);
+    if !filled.trim().is_empty() {
+        return filled;
+    }
+    fill_lines(
+        default_text(key, content.locale()).unwrap_or_default(),
+        &vars,
+    )
 }
 
 fn own_or_common(
@@ -600,11 +676,19 @@ pub fn render(
             ),
             Some(("notify.btn.gifts", "gl")),
         ),
-        referral::TEMPLATE_CREDIT => (
-            t(
-                "notify.referral_credit",
-                &[("amount", Html(&amount.clone()?))],
-            ),
+        referral::TEMPLATE_CREDIT => {
+            amount.as_ref()?;
+            let level = params
+                .get("level")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or_default();
+            (
+                referral_text(content, referral::credit_text_key(level), params),
+                Some(("notify.btn.referral", "x:referral")),
+            )
+        }
+        referral::TEMPLATE_JOINED => (
+            referral_text(content, REFERRAL_JOINED, params),
             Some(("notify.btn.referral", "x:referral")),
         ),
         referral::TEMPLATE_ADMIN_CREDIT => (
@@ -1060,6 +1144,11 @@ impl NotifyHandler {
         } else {
             let content = services.bot_content_in(lang::current());
             let settings = services.settings();
+            let named = match with_referral_name(services, template, params).await {
+                Ok(named) => named,
+                Err(err) => return retry(err.to_string()),
+            };
+            let params = named.as_ref().unwrap_or(params);
             let Some(mut rendered) =
                 render(&content.content, template, params, settings.remna_offset())
             else {

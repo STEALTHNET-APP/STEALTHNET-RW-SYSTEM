@@ -214,6 +214,8 @@ pub struct EntryView {
     pub sample_en: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub twin: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follows: Option<&'static str>,
     pub text: Option<String>,
     pub button: Option<ButtonOverride>,
     pub default_en: &'static str,
@@ -352,7 +354,7 @@ fn apply_translation(
                         format!("{}, английский: {}", label_of(key), p.message),
                     )
                 })?;
-                if clean == standard {
+                if clean == standard && catalog::follows(key).is_none() {
                     own.texts.remove(key);
                 } else {
                     own.texts.insert(key.clone(), clean);
@@ -384,6 +386,25 @@ fn apply_translation(
         }
     }
     Ok(())
+}
+
+fn drop_copies(next: &mut ContentConfig, update: &ContentUpdate) {
+    let current = Content::new(next.clone());
+    let same = |content: &Content, key: &String| {
+        catalog::follows(key).is_some_and(|common| {
+            content.has_own_text(key) && content.template(key) == content.template(common)
+        })
+    };
+    let copies: Vec<&String> = update.texts.keys().filter(|k| same(&current, k)).collect();
+    for key in copies {
+        next.texts.remove(key);
+    }
+    if let Some(en) = &update.en {
+        let english = current.in_locale(Locale::En);
+        for key in en.texts.keys().filter(|k| same(&english, k)) {
+            next.en.texts.remove(key);
+        }
+    }
 }
 
 pub struct BotContentOps<'a> {
@@ -436,6 +457,7 @@ impl<'a> BotContentOps<'a> {
                     sample: catalog::sample(entry.key, Locale::Ru),
                     sample_en: catalog::sample(entry.key, Locale::En),
                     twin: catalog::twin(entry.key),
+                    follows: catalog::follows(entry.key),
                     text: match entry.kind {
                         EntryKind::Text => config.texts.get(entry.key).cloned(),
                         EntryKind::Button => None,
@@ -488,7 +510,7 @@ impl<'a> BotContentOps<'a> {
                             format!("{}: {}", label_of(key), p.message),
                         )
                     })?;
-                    if clean == entry.default {
+                    if clean == entry.default && catalog::follows(key).is_none() {
                         next.texts.remove(key);
                     } else {
                         next.texts.insert(key.clone(), clean);
@@ -518,6 +540,7 @@ impl<'a> BotContentOps<'a> {
         if let Some(en) = &update.en {
             apply_translation(&mut next, Locale::En, en)?;
         }
+        drop_copies(&mut next, update);
         if let Some(columns) = update.menu_columns {
             if !matches!(columns, 1 | 2) {
                 return Err(invalid(

@@ -404,6 +404,18 @@ async fn метка_реферал_и_язык_переходят_в_клиен�
     for module in [ModuleId::Utm, ModuleId::Referral] {
         ops.toggle_module(module, true, admin).await.unwrap();
     }
+    let joined = serde_json::json!({ "notify_joined": true });
+    ops.update_module_config(
+        ModuleId::Referral,
+        &crate::settings::ModuleConfigUpdate {
+            config: joined.as_object().cloned().unwrap(),
+            clear: Vec::new(),
+        },
+        admin,
+    )
+    .await
+    .unwrap();
+    let told = "SELECT count(*) FROM jobs WHERE payload ->> 'template' = 'referral_joined'";
     ops.update_languages(
         &Languages {
             english: true,
@@ -438,6 +450,7 @@ async fn метка_реферал_и_язык_переходят_в_клиен�
     let letter = last_letter(&letters);
     assert!(letter.contains("finish signing up"), "{letter}");
     services.events().dispatch_pending(50).await.unwrap();
+    assert_eq!(count(services, told).await, 0);
     assert_eq!(
         count(services, "SELECT count(*) FROM referral_links").await,
         0
@@ -476,6 +489,7 @@ async fn метка_реферал_и_язык_переходят_в_клиен�
             .await
             .unwrap();
     assert_eq!(linked, Some(referrer.0));
+    assert_eq!(count(services, told).await, 1);
     assert_eq!(conn.clients().get(client).await.unwrap().locale, Locale::En);
     drop(conn);
     env.db.cleanup().await;

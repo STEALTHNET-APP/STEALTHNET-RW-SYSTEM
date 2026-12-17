@@ -7,6 +7,7 @@ import { useSession } from '../session';
 import { Switch } from '../ui';
 import '../form.css';
 import { BotTabs } from './BotTabs';
+import { fillDraft, putText, shownText, textBody, textChanged } from './botFollow';
 import { SettingsLayout } from './SettingsLayout';
 import { TelegramText, unclosedTag, visibleLength } from './telegram';
 
@@ -24,6 +25,7 @@ type Entry = {
   optional: boolean;
   extra?: boolean;
   twin?: string;
+  follows?: string;
   text: string | null;
   button: ButtonOverride | null;
   default_en: string;
@@ -110,6 +112,9 @@ const SAMPLES: Record<string, string> = {
   full_price: '399 ₽',
   full_per_month: '332 ₽',
   user: '@morozov_a',
+  referral: '@lena_k',
+  payment: '5 000 ₽',
+  level: '1',
 };
 
 const SAMPLES_EN: Record<string, string> = {
@@ -156,9 +161,15 @@ const SAMPLES_EN: Record<string, string> = {
   full_price: '$3.99',
   full_per_month: '$3.32',
   user: '@ann_w',
+  payment: '$50.00',
 };
 
 const TELEGRAM_ID = '5093118422';
+
+const LEVELS: Record<string, string> = {
+  'notify.referral_credit': '3',
+  'notify.referral_level2': '2',
+};
 
 const ORDERED = ['menu', 'subscription', 'connect', 'referral'];
 
@@ -167,6 +178,10 @@ const NOTES: Record<string, string> = {
     'Общий шаблон для всех категорий с вложенным выбором. Описание категории и пояснения к тарифам задаются в «Тарифы» → «Изменить категорию», в предпросмотре — пример.',
   'ref.screen':
     'Пусто — бот собирает экран из строк ниже. Строку, для которой нет данных, бот пропускает: например, про третий уровень, если процента за него нет. Заявки на вывод добавит сам. Если вместо процентов за друга даётся подарок, экран остаётся стандартным.',
+  'notify.referral_credit': 'Так бот пишет об оплате друга третьего уровня. Первый и второй уровень берут этот же текст, пока для них не написан свой.',
+  'notify.referral_level1': 'Пока своего текста нет, меняется вместе с «Начисление за друга».',
+  'notify.referral_level2': 'Пока своего текста нет, меняется вместе с «Начисление за друга».',
+  'notify.referral_joined': 'Уходит, только если включено: «Рефералы» → «Сообщения пригласившему». Строку с {percent} бот пропускает, если за друга дают подарок.',
 };
 
 function englishEntry(entry: Entry): Entry {
@@ -181,7 +196,7 @@ function escapeHtml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-function fill(template: string, vars: Var[], brand: string, html: boolean, lang: Lang = 'ru'): string {
+function fill(template: string, vars: Var[], brand: string, html: boolean, lang: Lang = 'ru', level?: string): string {
   const samples = lang === 'en' ? SAMPLES_EN : SAMPLES;
   return template.replace(/\{([a-z0-9_]{1,32})\}/g, (whole, name: string) => {
     const known = vars.find((v) => v.name === name);
@@ -189,7 +204,7 @@ function fill(template: string, vars: Var[], brand: string, html: boolean, lang:
       return whole;
     }
     const sample = name === 'id' && known.hint.includes('Telegram') ? TELEGRAM_ID : samples[name];
-    const value = name === 'brand' ? brand : (sample ?? name);
+    const value = name === 'brand' ? brand : name === 'level' && level ? level : (sample ?? name);
     return html ? escapeHtml(value) : value;
   });
 }
@@ -297,8 +312,8 @@ export function SettingsBotTexts() {
     const nextLabelsEn: Record<string, string> = {};
     for (const entry of data.entries) {
       if (entry.kind === 'text') {
-        nextTexts[entry.key] = entry.text ?? entry.default;
-        nextTextsEn[entry.key] = entry.text_en ?? entry.default_en;
+        fillDraft(nextTexts, entry, entry.text, entry.default);
+        fillDraft(nextTextsEn, entry, entry.text_en, entry.default_en);
       } else {
         nextButtons[entry.key] = buttonDraft(entry);
         nextLabelsEn[entry.key] = entry.text_en ?? '';
@@ -331,7 +346,7 @@ export function SettingsBotTexts() {
     }
     return view.entries.filter((entry) =>
       entry.kind === 'text'
-        ? (texts[entry.key] ?? '') !== (entry.text ?? entry.default)
+        ? textChanged(texts, entry, entry.text, entry.default)
         : !sameButton(buttons[entry.key] ?? buttonDraft(entry), buttonDraft(entry)),
     );
   }, [view, texts, buttons]);
@@ -342,7 +357,7 @@ export function SettingsBotTexts() {
     }
     return view.entries.filter((entry) =>
       entry.kind === 'text'
-        ? (textsEn[entry.key] ?? '') !== (entry.text_en ?? entry.default_en)
+        ? textChanged(textsEn, entry, entry.text_en, entry.default_en)
         : (labelsEn[entry.key] ?? '').trim() !== (entry.text_en ?? '').trim(),
     );
   }, [view, textsEn, labelsEn]);
@@ -391,10 +406,10 @@ export function SettingsBotTexts() {
     if (needle) {
       const value = english
         ? entry.kind === 'text'
-          ? textsEn[entry.key]
+          ? shownText(textsEn, entry)
           : labelsEn[entry.key]
         : entry.kind === 'text'
-          ? texts[entry.key]
+          ? shownText(texts, entry)
           : buttons[entry.key]?.text;
       return [entry.label, english ? entry.default_en : entry.default, value ?? ''].some((part) => part.toLowerCase().includes(needle));
     }
@@ -408,26 +423,33 @@ export function SettingsBotTexts() {
     counts.set(entry.section, (counts.get(entry.section) ?? 0) + 1);
   }
 
-  const setText = (key: string, value: string) => {
+  const drafts = english ? textsEn : texts;
+
+  const setText = (entry: Entry, value: string) => {
     if (english) {
-      setTextsEn({ ...textsEn, [key]: value });
+      setTextsEn(putText(textsEn, entry, value));
     } else {
-      setTexts({ ...texts, [key]: value });
+      setTexts(putText(texts, entry, value));
     }
+  };
+
+  const rowEntry = (entry: Entry): Entry => {
+    const shown = english ? englishEntry(entry) : entry;
+    return entry.follows ? { ...shown, default: drafts[entry.follows] ?? shown.default } : shown;
   };
 
   const insert = (entry: Entry, name: string) => {
     const token = `{${name}}`;
     const area = areas.current[entry.key];
-    const current = (english ? textsEn[entry.key] : texts[entry.key]) ?? '';
+    const current = shownText(drafts, entry);
     if (!area) {
-      setText(entry.key, current + token);
+      setText(entry, current + token);
       return;
     }
     const start = area.selectionStart ?? current.length;
     const end = area.selectionEnd ?? current.length;
     const next = current.slice(0, start) + token + current.slice(end);
-    setText(entry.key, next);
+    setText(entry, next);
     window.requestAnimationFrame(() => {
       area.focus();
       area.setSelectionRange(start + token.length, start + token.length);
@@ -441,7 +463,7 @@ export function SettingsBotTexts() {
     for (const entry of changedRu) {
       const problem =
         entry.kind === 'text'
-          ? textProblem(entry, texts[entry.key] ?? '', view.text_max)
+          ? textProblem(entry, shownText(texts, entry), view.text_max)
           : buttonProblem(entry, buttons[entry.key] ?? buttonDraft(entry), view.button_max);
       if (problem) {
         setStatus({ text: `«${entry.label}»: ${problem}`, bad: true });
@@ -454,7 +476,7 @@ export function SettingsBotTexts() {
     for (const entry of changedEn) {
       const problem =
         entry.kind === 'text'
-          ? textProblem(englishEntry(entry), textsEn[entry.key] ?? '', view.text_max)
+          ? textProblem(englishEntry(entry), shownText(textsEn, entry), view.text_max)
           : labelProblem(entry, labelsEn[entry.key] ?? '', view.button_max);
       if (problem) {
         setStatus({ text: `«${entry.label}», английский: ${problem}`, bad: true });
@@ -476,8 +498,7 @@ export function SettingsBotTexts() {
       const en = { texts: {} as Record<string, string | null>, buttons: {} as Record<string, string | null> };
       for (const entry of changedEn) {
         if (entry.kind === 'text') {
-          const value = textsEn[entry.key] ?? '';
-          en.texts[entry.key] = value === entry.default_en ? null : value;
+          en.texts[entry.key] = textBody(textsEn, entry, entry.default_en);
         } else {
           const label = (labelsEn[entry.key] ?? '').trim();
           en.buttons[entry.key] = label && label !== entry.default_en ? label : null;
@@ -487,8 +508,7 @@ export function SettingsBotTexts() {
     }
     for (const entry of changedRu) {
       if (entry.kind === 'text') {
-        const value = texts[entry.key] ?? '';
-        body.texts[entry.key] = value === entry.default ? null : value;
+        body.texts[entry.key] = textBody(texts, entry, entry.default);
       } else {
         const draft = buttons[entry.key] ?? buttonDraft(entry);
         body.buttons[entry.key] = draftIsPlain(entry, draft)
@@ -626,8 +646,8 @@ export function SettingsBotTexts() {
               entry.kind === 'text' ? (
                 <TextRow
                   key={entry.key}
-                  entry={english ? englishEntry(entry) : entry}
-                  value={(english ? textsEn[entry.key] : texts[entry.key]) ?? ''}
+                  entry={rowEntry(entry)}
+                  value={shownText(drafts, entry)}
                   max={image ? view.caption_max : view.text_max}
                   hardMax={view.text_max}
                   image={image}
@@ -637,7 +657,7 @@ export function SettingsBotTexts() {
                   open={active === entry.key}
                   onFocus={() => setActive(entry.key)}
                   onChange={(value) => {
-                    setText(entry.key, value);
+                    setText(entry, value);
                     setStatus(null);
                   }}
                   onInsert={(name) => insert(entry, name)}
@@ -715,17 +735,18 @@ type TextRowProps = {
 function TextRow({ entry, value, max, hardMax, image, brand, lang, untranslated, open, onFocus, onChange, onInsert, areaRef, disabled }: TextRowProps) {
   const id = `bt-${entry.key}-${lang}`;
   const problem = textProblem(entry, value, hardMax);
-  const filled = fill(value, entry.vars, brand, true, lang);
+  const filled = fill(value, entry.vars, brand, true, lang, LEVELS[entry.key]);
   const length = visibleLength(filled);
   const over = image !== null && length > max;
-  const custom = entry.text !== null || value !== entry.default;
+  const custom = entry.follows ? value !== entry.default : entry.text !== null || value !== entry.default;
   const rows = Math.min(entry.sample ? 30 : 8, Math.max(2, value.split('\n').length + (value.length <= 90 ? 0 : entry.sample ? 3 : 1)));
   const note = NOTES[entry.key];
   return (
     <div className="row bt-entry">
       <label htmlFor={id} className="rl">
         {entry.label}
-        {custom ? <span className="bt-mark">изменено</span> : null}
+        {custom ? <span className="bt-mark">{entry.follows ? 'свой текст' : 'изменено'}</span> : null}
+        {entry.follows && !custom ? <span className="cap">общий текст</span> : null}
         {untranslated ? <span className="bt-mark">русский текст свой</span> : null}
       </label>
       <div className="rc">
@@ -774,7 +795,7 @@ function TextRow({ entry, value, max, hardMax, image, brand, lang, untranslated,
           ) : null}
           {value !== entry.default ? (
             <button type="button" className="bt-reset hov" onClick={() => onChange(entry.default)} disabled={disabled}>
-              Как было
+              {entry.follows ? 'Взять общий текст' : 'Как было'}
             </button>
           ) : null}
         </span>

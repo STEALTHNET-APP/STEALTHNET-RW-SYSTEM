@@ -293,7 +293,9 @@ pub struct Credit {
     pub payment_id: PaymentId,
     pub level: i32,
     pub referrer_id: ClientId,
+    pub referral_id: ClientId,
     pub base_minor: i64,
+    pub percent: i32,
     pub amount: Money,
     pub credited_at: Option<DateTime<Utc>>,
     pub reversal_target_minor: i64,
@@ -306,7 +308,9 @@ struct CreditRow {
     payment_id: i64,
     level: i32,
     referrer_id: i64,
+    referral_id: i64,
     base_minor: i64,
+    percent: i32,
     amount_minor: i64,
     currency: String,
     credited_at: Option<DateTime<Utc>>,
@@ -314,7 +318,7 @@ struct CreditRow {
     reversed_minor: i64,
 }
 
-const C_COLUMNS: &str = "id, payment_id, level, referrer_id, base_minor, amount_minor, currency, credited_at, \
+const C_COLUMNS: &str = "id, payment_id, level, referrer_id, referral_id, base_minor, percent, amount_minor, currency, credited_at, \
                          reversal_target_minor, reversed_minor";
 
 impl TryFrom<CreditRow> for Credit {
@@ -326,7 +330,9 @@ impl TryFrom<CreditRow> for Credit {
             payment_id: PaymentId(row.payment_id),
             level: row.level,
             referrer_id: ClientId(row.referrer_id),
+            referral_id: ClientId(row.referral_id),
             base_minor: row.base_minor,
+            percent: row.percent,
             amount: Money::new(row.amount_minor, Currency::parse(&row.currency)?),
             credited_at: row.credited_at,
             reversal_target_minor: row.reversal_target_minor,

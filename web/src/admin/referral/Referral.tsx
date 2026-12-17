@@ -29,6 +29,7 @@ import {
   type Withdrawal,
 } from './model';
 import { GiftsCard } from './GiftsCard';
+import { NoticesCard } from './NoticesCard';
 import { PercentDialog } from './PercentDialog';
 import { ReferralPhone } from './ReferralPhone';
 import { TermsCard } from './TermsCard';
@@ -292,6 +293,8 @@ function ReferralDesk() {
       ) : null}
 
       <TermsCard data={terms} percentText={data.summary ? termsText(data.summary) : null} />
+
+      <NoticesCard gift={gift} />
 
       {gifts ? <GiftsCard data={rewards} counts={given} /> : null}
 

@@ -25,6 +25,7 @@ import {
   type Withdrawal,
 } from './model';
 import { GiftsPhone } from './GiftsCard';
+import { NoticesCard } from './NoticesCard';
 import { PercentDialog } from './PercentDialog';
 import { TermsCard } from './TermsCard';
 import { giftTotals } from './giftModel';
@@ -151,6 +152,8 @@ export function ReferralPhone() {
       ) : null}
 
       <TermsCard phone data={terms} percentText={data.summary ? termsText(data.summary) : null} />
+
+      <NoticesCard phone gift={gift} />
 
       {gifts ? <GiftsPhone data={rewards} counts={given} /> : null}
 

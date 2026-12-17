@@ -1496,6 +1496,69 @@ async fn вход_через_google_сохраняет_метку_сайта_в�
     );
 }
 
+#[tokio::test]
+async fn о_новом_реферале_пишут_и_после_входа_через_google() {
+    use sn_modules::catalog::referral::{ReferralModule, ensure_code};
+    let Some(h) = harness_with(vec![Arc::new(ReferralModule)]).await else {
+        return;
+    };
+    let ops = h.services.settings_ops();
+    ops.toggle_module(ModuleId::Referral, true, h.admin)
+        .await
+        .unwrap();
+    let on = serde_json::json!({ "notify_joined": true });
+    ops.update_module_config(
+        ModuleId::Referral,
+        &ModuleConfigUpdate {
+            config: on.as_object().cloned().unwrap(),
+            clear: Vec::new(),
+        },
+        h.admin,
+    )
+    .await
+    .unwrap();
+    let host = {
+        let mut conn = h.services.store().conn().await.unwrap();
+        conn.clients()
+            .create(&NewClient {
+                locale: sn_domain::client::Locale::Ru,
+                registration_source: RegistrationSource::Bot,
+                note: None,
+            })
+            .await
+            .unwrap()
+            .id
+    };
+    let code = {
+        let mut conn = h.services.store().conn().await.unwrap();
+        ensure_code(&mut conn, host).await.unwrap()
+    };
+    let guest = serde_json::json!({ "email": "guest@gmail.com", "email_verified": true });
+    let mut guests = Vec::new();
+    for _ in 0..2 {
+        let flow = Harness::flow(
+            h.ops()
+                .start_login_with(Provider::Google, Some(&code), None, &meta())
+                .await
+                .unwrap(),
+        );
+        h.reply(Provider::Google, &flow, "3078", guest.clone())
+            .await;
+        h.back(Provider::Google, &flow, None).await;
+        guests.push(confirmed(h.finish(&flow).await).principal.client_id);
+        h.services.events().dispatch_pending(50).await.unwrap();
+    }
+    assert_eq!(guests[0], guests[1]);
+    let told: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT (payload ->> 'client_id')::bigint, (payload -> 'params' ->> 'referral_id')::bigint \
+         FROM jobs WHERE payload ->> 'template' = 'referral_joined'",
+    )
+    .fetch_all(h.services.store().pool())
+    .await
+    .unwrap();
+    assert_eq!(told, [(host.0, guests[0].0)]);
+}
+
 async fn limited(config: serde_json::Value) -> Option<Harness> {
     limited_with(Vec::new(), config).await
 }

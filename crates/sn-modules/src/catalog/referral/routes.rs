@@ -5,8 +5,8 @@ use super::{
     Decision, LEVELS, PayoutOption, ReferralError, ReferralOverview, ReferralRejection,
     TransferDone, TransferRequest, WithdrawalRequest,
 };
-use crate::catalog::installation_currency;
 use crate::catalog::web::{Admin, Customer, WebError};
+use crate::catalog::{installation_currency, module_config};
 use crate::context::ModuleContext;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -14,10 +14,17 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use sn_domain::access::Permission;
+use sn_domain::bot_content::{
+    Content, ContentConfig, REFERRAL_CREDIT, REFERRAL_JOINED, REFERRAL_LEVEL1, REFERRAL_LEVEL2,
+    entry, markup_plain,
+};
+use sn_domain::client::Locale;
 use sn_domain::ids::{ClientId, TariffId};
 use sn_domain::ledger::Wallet;
+use sn_domain::module::ModuleId;
 use sn_domain::money::Money;
 use sn_domain::paging::{Page, PageRequest};
+use sn_domain::settings::keys;
 use sn_store::Db;
 use std::collections::BTreeSet;
 
@@ -44,6 +51,7 @@ pub fn admin(ctx: ModuleContext) -> Router {
         .route("/clients/{client_id}", get(client_stats))
         .route("/clients/{client_id}/percent", put(set_percent))
         .route("/model", get(model).put(save_model))
+        .route("/notices", get(notices))
         .route("/rewards", get(list_rewards))
         .route("/rewards/{id}/retry", post(retry_reward))
         .with_state(ctx)
@@ -171,6 +179,59 @@ async fn save_model(
     let view = model_view(&ctx, &mut tx).await?;
     tx.commit().await?;
     Ok(Json(view))
+}
+
+#[derive(Serialize)]
+struct Notice {
+    key: &'static str,
+    title: &'static str,
+    text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text_en: Option<String>,
+    own: bool,
+}
+
+#[derive(Serialize)]
+struct Notices {
+    joined_on: bool,
+    joined: Notice,
+    levels: Vec<Notice>,
+    common: Notice,
+}
+
+async fn notices(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+) -> Result<Json<Notices>, WebError> {
+    admin.require(Permission::Money)?;
+    let mut conn = ctx.store.conn().await?;
+    let config: ContentConfig = conn
+        .settings()
+        .get(keys::BOT_CONTENT)
+        .await?
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default();
+    let joined_on = super::joined_notice(&module_config(&mut conn, ModuleId::Referral).await?);
+    let russian = Content::new(config);
+    let english = ctx
+        .core
+        .core_settings()
+        .languages
+        .english
+        .then(|| russian.clone().in_locale(Locale::En));
+    let notice = |key: &'static str| Notice {
+        key,
+        title: entry(key).map(|e| e.label).unwrap_or_default(),
+        text: markup_plain(russian.template(key)),
+        text_en: english.as_ref().map(|en| markup_plain(en.template(key))),
+        own: russian.has_own_text(key) || english.as_ref().is_some_and(|en| en.has_own_text(key)),
+    };
+    Ok(Json(Notices {
+        joined_on,
+        joined: notice(REFERRAL_JOINED),
+        levels: vec![notice(REFERRAL_LEVEL1), notice(REFERRAL_LEVEL2)],
+        common: notice(REFERRAL_CREDIT),
+    }))
 }
 
 #[derive(Deserialize)]

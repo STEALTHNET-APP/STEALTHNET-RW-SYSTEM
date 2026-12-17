@@ -2837,3 +2837,282 @@ async fn решение_по_заявке_удалённого_клиента_с
     }
     db.cleanup().await;
 }
+
+fn told(core: &TestCore, template: &str) -> Vec<(ClientId, serde_json::Value)> {
+    core.notifications()
+        .into_iter()
+        .filter(|(_, n)| n.template == template)
+        .map(|(who, n)| (who, n.params))
+        .collect()
+}
+
+async fn arrives(ctx: &ModuleContext, invited: ClientId, param: Option<String>) {
+    ReferralModule
+        .on_event(
+            ctx,
+            &DomainEvent::ClientRegistered {
+                client_id: invited,
+                source: sn_domain::client::RegistrationSource::Web,
+                start_param: param,
+            },
+        )
+        .await
+        .unwrap();
+}
+
+async fn code_of(store: &Store, referrer: ClientId) -> String {
+    let mut conn = store.conn().await.unwrap();
+    ensure_code(&mut conn, referrer).await.unwrap()
+}
+
+async fn personal(store: &Store, client_id: ClientId, percent: i32) {
+    let mut conn = store.conn().await.unwrap();
+    sqlx::query("UPDATE referral_codes SET percent = $2 WHERE client_id = $1")
+        .bind(client_id.0)
+        .bind(percent)
+        .execute(conn.conn())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn о_новом_реферале_пишут_только_после_включения_и_один_раз() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    let referrer = client(&db.store).await;
+    let code = code_of(&db.store, referrer).await;
+
+    invite(&ctx, referrer, client(&db.store).await).await;
+    assert_eq!(told(&core, TEMPLATE_JOINED), []);
+
+    configure(&db.store, serde_json::json!({ "notify_joined": true })).await;
+    let friend = client(&db.store).await;
+    let expected = |id: ClientId, percent: i32| {
+        (
+            referrer,
+            serde_json::json!({ "referral_id": id.0, "level": 1, "percent": percent }),
+        )
+    };
+    invite(&ctx, referrer, friend).await;
+    invite(&ctx, referrer, friend).await;
+    assert_eq!(told(&core, TEMPLATE_JOINED), [expected(friend, 30)]);
+
+    let other = client(&db.store).await;
+    invite(&ctx, other, friend).await;
+    invite(&ctx, referrer, referrer).await;
+    arrives(&ctx, client(&db.store).await, None).await;
+    arrives(&ctx, client(&db.store).await, Some("s_vk".into())).await;
+    arrives(&ctx, client(&db.store).await, Some("ref_NOPE1234".into())).await;
+    {
+        let mut conn = db.store.conn().await.unwrap();
+        let by_hand = client(&db.store).await;
+        store::link(&mut conn, by_hand, referrer).await.unwrap();
+        drop(conn);
+        arrives(&ctx, by_hand, Some(format!("ref_{code}"))).await;
+    }
+    assert_eq!(told(&core, TEMPLATE_JOINED).len(), 1);
+
+    personal(&db.store, referrer, 45).await;
+    let second = client(&db.store).await;
+    invite(&ctx, referrer, second).await;
+    assert_eq!(told(&core, TEMPLATE_JOINED)[1], expected(second, 45));
+
+    personal(&db.store, referrer, 0).await;
+    let third = client(&db.store).await;
+    invite(&ctx, referrer, third).await;
+    assert_eq!(
+        told(&core, TEMPLATE_JOINED)[2].1["percent"],
+        serde_json::Value::Null
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn о_новом_реферале_не_пишут_заблокированному_удалённому_и_при_подозрении() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    configure(&db.store, serde_json::json!({ "notify_joined": true })).await;
+    for change in ["status = 'blocked'", "deleted_at = now()"] {
+        let referrer = client(&db.store).await;
+        let code = code_of(&db.store, referrer).await;
+        let mut conn = db.store.conn().await.unwrap();
+        sqlx::query(&format!("UPDATE clients SET {change} WHERE id = $1"))
+            .bind(referrer.0)
+            .execute(conn.conn())
+            .await
+            .unwrap();
+        drop(conn);
+        arrives(&ctx, client(&db.store).await, Some(format!("ref_{code}"))).await;
+        assert_eq!(told(&core, TEMPLATE_JOINED), [], "{change}");
+    }
+
+    for (n, mode) in ["mark", "confirm", "block"].into_iter().enumerate() {
+        antibot_on(&db.store, mode).await;
+        let referrer = client(&db.store).await;
+        written_to(&db.store, referrer, &format!("one.more{n}@gmail.com")).await;
+        let before = told(&core, TEMPLATE_JOINED).len();
+
+        let twin = client(&db.store).await;
+        written_to(&db.store, twin, &format!("onemore{n}+x@gmail.com")).await;
+        invite(&ctx, referrer, twin).await;
+        assert_eq!(told(&core, TEMPLATE_JOINED).len(), before, "{mode}");
+        let mut conn = db.store.conn().await.unwrap();
+        let marks: i64 = sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM antibot_marks WHERE client_id = $1) \
+             + (SELECT count(*) FROM antibot_events WHERE client_id = $1)",
+        )
+        .bind(twin.0)
+        .fetch_one(conn.conn())
+        .await
+        .unwrap();
+        drop(conn);
+        assert_eq!(marks, 0, "{mode}: сообщение само отметок не ставит");
+
+        let friend = client(&db.store).await;
+        written_to(&db.store, friend, &format!("friend{n}@gmail.com")).await;
+        invite(&ctx, referrer, friend).await;
+        assert_eq!(told(&core, TEMPLATE_JOINED).len(), before + 1, "{mode}");
+    }
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn в_режиме_подарка_сообщение_о_регистрации_без_процента() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    configure(&db.store, serde_json::json!({ "notify_joined": true })).await;
+    {
+        let draft: terms::TermsDraft = serde_json::from_value(serde_json::json!({
+            "model": "gift", "gift": { "kind": "days", "days": 7 }
+        }))
+        .unwrap();
+        let mut tx = db.store.begin().await.unwrap();
+        terms::save(&mut tx, &draft, None).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+    let referrer = client(&db.store).await;
+    let friend = client(&db.store).await;
+    invite(&ctx, referrer, friend).await;
+    assert_eq!(
+        told(&core, TEMPLATE_JOINED),
+        [(
+            referrer,
+            serde_json::json!({ "referral_id": friend.0, "level": 1, "percent": null })
+        )]
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn в_сообщении_о_начислении_есть_друг_покупка_и_процент() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    let grand = client(&db.store).await;
+    let parent = client(&db.store).await;
+    let child = client(&db.store).await;
+    let buyer = client(&db.store).await;
+    invite(&ctx, grand, parent).await;
+    invite(&ctx, parent, child).await;
+    invite(&ctx, child, buyer).await;
+    personal(&db.store, child, 45).await;
+    let amount = |minor: i64| Amount::new(minor, PayCurrency::Usd);
+    let (first, event) = pay(&db.store, buyer, "cryptopay", amount(1999)).await;
+    ReferralModule.on_event(&ctx, &event).await.unwrap();
+    ReferralModule.on_event(&ctx, &event).await.unwrap();
+    let mut credits = told(&core, TEMPLATE_CREDIT);
+    credits.sort_by_key(|(_, params)| params["level"].as_i64());
+    let params = |sum: &str, level: i64, payment: &str, percent: i64| {
+        serde_json::json!({
+            "amount": sum, "level": level, "referral_id": buyer.0,
+            "payment": payment, "percent": percent
+        })
+    };
+    assert_eq!(
+        credits,
+        [
+            (child, params("$9.00", 1, "$19.99", 45)),
+            (parent, params("$2.00", 2, "$19.99", 10)),
+            (grand, params("$2.00", 3, "$19.99", 10)),
+        ]
+    );
+    let back = refund(&db.store, first, buyer, 1999).await;
+    ReferralModule.on_event(&ctx, &back).await.unwrap();
+    assert_eq!(told(&core, TEMPLATE_CREDIT).len(), 3);
+
+    let (_, again) = pay(&db.store, buyer, "cryptopay", amount(500)).await;
+    ReferralModule.on_event(&ctx, &again).await.unwrap();
+    let credits = told(&core, TEMPLATE_CREDIT);
+    assert_eq!(credits.len(), 6);
+    assert!(
+        credits[3..]
+            .iter()
+            .any(|(who, p)| *who == child && *p == params("$2.25", 1, "$5.00", 45)),
+        "{credits:?}"
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn страница_рефералов_показывает_тексты_и_переключатель() {
+    use sn_domain::access::AdminRole;
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    let owner = owner(&db.store).await;
+    let registry =
+        std::sync::Arc::new(crate::registry::ModuleRegistry::new(crate::catalog::all()).unwrap());
+    let router = registry.admin_router(ctx);
+    let path = "/referral/notices";
+    let (status, _) = get_json(&router, path, &admin_as(owner, AdminRole::ReadOnly)).await;
+    assert_eq!(status, axum::http::StatusCode::FORBIDDEN);
+    let principal = admin_as(owner, AdminRole::Owner);
+    let (status, body) = get_json(&router, path, &principal).await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+    assert_eq!(body["joined_on"], false);
+    assert_eq!(body["joined"]["title"], "Новый реферал");
+    assert_eq!(
+        body["levels"][0]["text"],
+        "Начислено {amount} за оплату приглашённого друга."
+    );
+    assert_eq!(body["levels"][1]["key"], "notify.referral_level2");
+    assert_eq!(body["levels"][1]["own"], false);
+    assert!(body["joined"].get("text_en").is_none(), "{body}");
+
+    configure(&db.store, serde_json::json!({ "notify_joined": true })).await;
+    {
+        let mut conn = db.store.conn().await.unwrap();
+        conn.settings()
+            .set(
+                sn_domain::settings::keys::BOT_CONTENT,
+                &serde_json::json!({ "texts": {
+                    "notify.referral_credit": "<b>Бонус</b> {amount}",
+                    "notify.referral_level2": "Второй круг: {amount}"
+                } }),
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    let (_, body) = get_json(&router, path, &principal).await;
+    assert_eq!(body["joined_on"], true);
+    assert_eq!(body["levels"][0]["text"], "Бонус {amount}");
+    assert_eq!(body["levels"][0]["own"], false);
+    assert_eq!(body["levels"][1]["text"], "Второй круг: {amount}");
+    assert_eq!(body["levels"][1]["own"], true);
+    assert_eq!(body["common"]["text"], "Бонус {amount}");
+    db.cleanup().await;
+}

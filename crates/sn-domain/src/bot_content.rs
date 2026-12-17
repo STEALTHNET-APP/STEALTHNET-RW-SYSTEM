@@ -673,6 +673,29 @@ static REFERRAL_SCREEN: [Var; 17] = [
         hint: "ссылка-приглашение на сайт",
     },
 ];
+const REFERRAL_NAME: Var = Var {
+    name: "referral",
+    hint: "ник, почта или имя друга",
+};
+const REFERRAL_PAYMENT: Var = Var {
+    name: "payment",
+    hint: "сумма покупки друга",
+};
+const REFERRAL_PERCENT: Var = Var {
+    name: "percent",
+    hint: "процент вознаграждения",
+};
+const REFERRAL_LEVEL: Var = Var {
+    name: "level",
+    hint: "уровень реферала: 1, 2 или 3",
+};
+static REFERRAL_PAID: [Var; 5] = [
+    AMOUNT,
+    REFERRAL_NAME,
+    REFERRAL_PAYMENT,
+    REFERRAL_PERCENT,
+    REFERRAL_LEVEL,
+];
 const FRIEND_GIFT: Var = Var {
     name: "gift",
     hint: "подарок из настроек рефералов, например «30 дней к подписке» или «„Премиум“ на 30 дней»",
@@ -4508,7 +4531,28 @@ pub static CATALOG: &[Entry] = &[
         Notify,
         "Начисление за друга",
         "Начислено {amount} за оплату приглашённого друга.",
-        &[AMOUNT],
+        &REFERRAL_PAID,
+    ),
+    text(
+        REFERRAL_JOINED,
+        Notify,
+        "Новый реферал",
+        "Новый друг по вашей ссылке: {referral}.",
+        &[REFERRAL_NAME, REFERRAL_PERCENT, REFERRAL_LEVEL],
+    ),
+    text(
+        REFERRAL_LEVEL1,
+        Notify,
+        "Оплата реферала первого уровня",
+        "Начислено {amount} за оплату приглашённого друга.",
+        &REFERRAL_PAID,
+    ),
+    text(
+        REFERRAL_LEVEL2,
+        Notify,
+        "Оплата реферала второго уровня",
+        "Начислено {amount} за оплату приглашённого друга.",
+        &REFERRAL_PAID,
     ),
     text(
         "notify.referral_admin_credit",
@@ -4906,6 +4950,15 @@ pub fn sample(key: &str, locale: Locale) -> Option<&'static str> {
 
 pub fn entry(key: &str) -> Option<&'static Entry> {
     CATALOG.iter().find(|e| e.key == key)
+}
+
+pub const REFERRAL_CREDIT: &str = "notify.referral_credit";
+pub const REFERRAL_JOINED: &str = "notify.referral_joined";
+pub const REFERRAL_LEVEL1: &str = "notify.referral_level1";
+pub const REFERRAL_LEVEL2: &str = "notify.referral_level2";
+
+pub fn follows(key: &str) -> Option<&'static str> {
+    matches!(key, REFERRAL_LEVEL1 | REFERRAL_LEVEL2).then_some(REFERRAL_CREDIT)
 }
 
 pub const TWINS_HIDDEN: &str = "Обе кнопки продления скрыть нельзя: оставьте «Продлить или сменить тариф» в главном меню или «Продлить» на экране «Подписка»";
@@ -5373,7 +5426,19 @@ impl Content {
         }
     }
 
+    pub fn has_own_text(&self, key: &str) -> bool {
+        match self.config.translation(self.locale) {
+            None => self.config.texts.contains_key(key),
+            Some(own) => own.texts.contains_key(key),
+        }
+    }
+
     pub fn template(&self, key: &str) -> &str {
+        if let Some(common) = follows(key)
+            && !self.has_own_text(key)
+        {
+            return self.template(common);
+        }
         match self.config.translation(self.locale) {
             None => self.russian(key),
             Some(own) => own
@@ -7032,6 +7097,35 @@ mod tests {
         assert_eq!(
             content.text("buy.category", &[("category", Value::Text("Обычный"))]),
             ""
+        );
+    }
+
+    #[test]
+    fn тексты_уровней_идут_за_общим_пока_нет_своего() {
+        let content = |value: serde_json::Value| {
+            Content::new(serde_json::from_value::<ContentConfig>(value).unwrap())
+        };
+        let standard = "Начислено {amount} за оплату приглашённого друга.";
+        let plain = content(serde_json::json!({}));
+        for key in [REFERRAL_CREDIT, REFERRAL_LEVEL1, REFERRAL_LEVEL2] {
+            assert_eq!(plain.template(key), standard);
+            assert!(!plain.has_own_text(key));
+        }
+        let own = content(serde_json::json!({
+            "texts": { REFERRAL_CREDIT: "Бонус {amount}", REFERRAL_LEVEL2: "Второй {amount}" },
+            "en": { "texts": { REFERRAL_CREDIT: "Bonus {amount}", REFERRAL_LEVEL1: "First {amount}" } }
+        }));
+        assert_eq!(own.template(REFERRAL_LEVEL1), "Бонус {amount}");
+        assert_eq!(own.template(REFERRAL_LEVEL2), "Второй {amount}");
+        let english = own.in_locale(Locale::En);
+        assert_eq!(english.template(REFERRAL_LEVEL1), "First {amount}");
+        assert_eq!(english.template(REFERRAL_LEVEL2), "Bonus {amount}");
+        assert!(english.has_own_text(REFERRAL_LEVEL1));
+        let half = content(serde_json::json!({ "texts": { REFERRAL_CREDIT: "Бонус {amount}" } }))
+            .in_locale(Locale::En);
+        assert_eq!(
+            half.template(REFERRAL_LEVEL1),
+            "You earned {amount} from a friend's payment."
         );
     }
 }

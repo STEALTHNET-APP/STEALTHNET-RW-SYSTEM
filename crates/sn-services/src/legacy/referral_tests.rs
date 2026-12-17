@@ -196,9 +196,30 @@ async fn imported_payments_earn_nothing(env: &Env, source: Source) {
 
 async fn checked(bytes: &[u8], source: Source) {
     let Some(env) = env().await else { return };
+    exec(
+        &env,
+        "INSERT INTO module_states (module, enabled, config) \
+         VALUES ('referral', true, '{\"notify_joined\": true}') \
+         ON CONFLICT (module) DO UPDATE SET config = EXCLUDED.config",
+    )
+    .await;
     let admin = owner(&env.services).await;
     let (preview, _) = import(&env, bytes, Some(admin)).await;
     assert_eq!(preview.detected, source);
+    assert!(
+        scalar(&env.services, "SELECT count(*) FROM referral_links").await > 0,
+        "{source:?}"
+    );
+    env.services.events().dispatch_pending(1000).await.unwrap();
+    assert_eq!(
+        scalar(
+            &env.services,
+            "SELECT count(*) FROM jobs WHERE payload ->> 'template' = 'referral_joined'"
+        )
+        .await,
+        0,
+        "{source:?}: о перенесённых рефералах не пишут"
+    );
     imported_payments_earn_nothing(&env, source).await;
 }
 

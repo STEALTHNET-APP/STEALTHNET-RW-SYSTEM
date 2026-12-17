@@ -1146,10 +1146,14 @@ fn known_hwids(hwids: Vec<String>) -> HashSet<String> {
 }
 
 async fn devices_of_both(ctx: &ModuleContext, payer: ClientId, referrer: ClientId) -> Devices {
-    let (mine, theirs) = match (
-        ctx.core.client_devices(payer).await,
-        ctx.core.client_devices(referrer).await,
-    ) {
+    let mine = ctx.core.client_devices(payer).await;
+    if mine
+        .as_ref()
+        .is_ok_and(|hwids| hwids.iter().all(|hwid| hwid.trim().is_empty()))
+    {
+        return Devices::Unknown;
+    }
+    let (mine, theirs) = match (mine, ctx.core.client_devices(referrer).await) {
         (Ok(mine), Ok(theirs)) => (known_hwids(mine), known_hwids(theirs)),
         (Err(err), _) | (_, Err(err)) => {
             tracing::warn!(error = %err, "антибот: устройства клиентов не получены");
@@ -1239,20 +1243,52 @@ async fn mass_invites(
     Ok((many && fresh.contains(&invite.invitee)).then_some(fresh.len()))
 }
 
+enum GateNote {
+    Mark(Signal, serde_json::Value),
+    SharedAddress(ClientId, String),
+}
+
+type Judged = (ReferralGate, Option<GateNote>);
+
 pub async fn referral_gate(
     ctx: &ModuleContext,
     payer: ClientId,
 ) -> Result<ReferralGate, ModuleError> {
+    let (gate, note) = judge_referral(ctx, payer).await?;
+    if let Some(note) = note {
+        let mut conn = ctx.store.conn().await?;
+        match note {
+            GateNote::Mark(signal, details) => {
+                remember(&mut conn, payer, &[signal], &details).await?;
+            }
+            GateNote::SharedAddress(referrer, network) => {
+                note_shared_address(&mut conn, payer, referrer, &network).await?;
+            }
+        }
+    }
+    Ok(gate)
+}
+
+pub async fn referral_counts_now(
+    ctx: &ModuleContext,
+    invited: ClientId,
+) -> Result<bool, ModuleError> {
+    let (gate, _) = judge_referral(ctx, invited).await?;
+    Ok(gate == ReferralGate::Allow)
+}
+
+async fn judge_referral(ctx: &ModuleContext, payer: ClientId) -> Result<Judged, ModuleError> {
+    let allow = (ReferralGate::Allow, None);
     let mut conn = ctx.store.conn().await?;
     let Some(settings) = active(&mut conn).await? else {
-        return Ok(ReferralGate::Allow);
+        return Ok(allow);
     };
     let Some((referrer, linked_at)) = store::referrer(&mut conn, payer).await? else {
-        return Ok(ReferralGate::Allow);
+        return Ok(allow);
     };
     let mark = store::mark_of(&mut conn, payer).await?;
     if mark.as_ref().is_some_and(|m| m.cleared_at.is_some()) {
-        return Ok(ReferralGate::Allow);
+        return Ok(allow);
     }
     let now = db_now(&mut conn).await?;
     let mut shared_network = None;
@@ -1268,8 +1304,10 @@ pub async fn referral_gate(
         };
         if let Some(details) = self_invite(trace.as_ref(), devices) {
             let details = serde_json::json!({ "self_invite": details, "referrer_id": referrer.0 });
-            remember(&mut conn, payer, &[Signal::SelfInvite], &details).await?;
-            return Ok(ReferralGate::NoDirect(Signal::SelfInvite));
+            return Ok((
+                ReferralGate::NoDirect(Signal::SelfInvite),
+                Some(GateNote::Mark(Signal::SelfInvite, details)),
+            ));
         }
         let invite = Invite {
             referrer,
@@ -1278,8 +1316,10 @@ pub async fn referral_gate(
         };
         if let Some(count) = mass_invites(&mut conn, &settings, invite, now, &mut None).await? {
             let details = serde_json::json!({ "invites": count, "referrer_id": referrer.0 });
-            remember(&mut conn, payer, &[Signal::MassInvites], &details).await?;
-            return Ok(ReferralGate::NoDirect(Signal::MassInvites));
+            return Ok((
+                ReferralGate::NoDirect(Signal::MassInvites),
+                Some(GateNote::Mark(Signal::MassInvites, details)),
+            ));
         }
         if let Some(Trace::Network(network)) = trace {
             shared_network = Some(network);
@@ -1291,13 +1331,13 @@ pub async fn referral_gate(
             None => assess(&mut conn, payer, &settings, now).await?.suspicious(),
         };
         if flagged {
-            return Ok(ReferralGate::NoBonus);
+            return Ok((ReferralGate::NoBonus, None));
         }
     }
-    if let Some(network) = shared_network {
-        note_shared_address(&mut conn, payer, referrer, &network).await?;
-    }
-    Ok(ReferralGate::Allow)
+    Ok((
+        ReferralGate::Allow,
+        shared_network.map(|network| GateNote::SharedAddress(referrer, network)),
+    ))
 }
 
 pub async fn record_no_bonus(

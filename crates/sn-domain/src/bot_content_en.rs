@@ -857,6 +857,10 @@ pub fn default(key: &str) -> Option<&'static str> {
             "An administrator issued you a temporary password for the website. Set your own password when you first sign in with it. If you didn't ask for a new password, contact support right away."
         }
         "notify.referral_credit" => "You earned {amount} from a friend's payment.",
+        "notify.referral_joined" => "A new friend joined with your link: {referral}.",
+        "notify.referral_level1" | "notify.referral_level2" => {
+            "You earned {amount} from a friend's payment."
+        }
         "notify.referral_admin_credit" => "{amount} has been added to your referral balance.",
         "notify.link_tariff" => "Subscription “{tariff}”.",
         "notify.balance_admin_credit" => "{amount} has been added to your balance.",

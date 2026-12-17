@@ -14,6 +14,7 @@ use crate::module::{BotEntry, Module, ModuleConfig, ScheduledTask};
 use async_trait::async_trait;
 use axum::Router;
 use serde::{Deserialize, Serialize};
+use sn_domain::bot_content::{REFERRAL_CREDIT, REFERRAL_LEVEL1, REFERRAL_LEVEL2};
 use sn_domain::client::Locale;
 use sn_domain::events::DomainEvent;
 use sn_domain::ids::{AdminId, ClientId, PaymentId};
@@ -38,6 +39,7 @@ pub const BOT_ENTRY: &str = "referral";
 pub const LEVELS: usize = 3;
 pub const SETTLE_TASK: &str = "settle";
 pub const TEMPLATE_CREDIT: &str = "referral_credit";
+pub const TEMPLATE_JOINED: &str = "referral_joined";
 pub const TEMPLATE_ADMIN_CREDIT: &str = "referral_admin_credit";
 pub const TEMPLATE_WITHDRAWAL_PAID: &str = "referral_withdrawal_paid";
 pub const TEMPLATE_WITHDRAWAL_REJECTED: &str = "referral_withdrawal_rejected";
@@ -53,6 +55,7 @@ pub const PAYOUT_TITLE_MAX: usize = 40;
 pub const PAYOUT_HINT_MAX: usize = 120;
 pub const DETAILS_MAX: usize = 200;
 pub const CARD_RECIPIENT_KEY: &str = "card_recipient";
+pub const NOTIFY_JOINED_KEY: &str = "notify_joined";
 pub const BANK_MAX: usize = 60;
 pub const RECIPIENT_MAX: usize = 100;
 
@@ -900,6 +903,53 @@ pub async fn link_by_start_param(
     Ok(linked)
 }
 
+fn joined_notice(config: &ModuleConfig) -> bool {
+    config_flag(config, NOTIFY_JOINED_KEY).unwrap_or(false)
+}
+
+pub const fn credit_text_key(level: i64) -> &'static str {
+    match level {
+        1 => REFERRAL_LEVEL1,
+        2 => REFERRAL_LEVEL2,
+        _ => REFERRAL_CREDIT,
+    }
+}
+
+async fn tell_joined(ctx: &ModuleContext, invited: ClientId) -> Result<bool, ModuleError> {
+    let (referrer, percent) = {
+        let mut conn = ctx.store.conn().await?;
+        if !joined_notice(&module_config(&mut conn, ModuleId::Referral).await?) {
+            return Ok(false);
+        }
+        let ancestors = store::ancestors(&mut conn, invited, 1).await?;
+        let Some(direct) = ancestors.first().filter(|a| !a.blocked) else {
+            return Ok(false);
+        };
+        let percent = percent_of(&mut conn, direct.referrer_id)
+            .await?
+            .map(|p| p.personal.unwrap_or(p.general))
+            .filter(|percent| *percent > 0);
+        (direct.referrer_id, percent)
+    };
+    if !antibot::referral_counts_now(ctx, invited).await? {
+        return Ok(false);
+    }
+    ctx.core
+        .notify(
+            referrer,
+            Notification {
+                template: TEMPLATE_JOINED.into(),
+                params: serde_json::json!({
+                    "referral_id": invited,
+                    "level": 1,
+                    "percent": percent,
+                }),
+            },
+        )
+        .await?;
+    Ok(true)
+}
+
 pub async fn accrue(
     ctx: &ModuleContext,
     payment_id: PaymentId,
@@ -1141,6 +1191,12 @@ pub async fn settle_credit(ctx: &ModuleContext, id: i64) -> Result<bool, ModuleE
                         params: serde_json::json!({
                             "amount": format::money_exact(credit.amount),
                             "level": credit.level,
+                            "referral_id": credit.referral_id,
+                            "payment": format::money_exact(Money::new(
+                                credit.base_minor,
+                                credit.amount.currency,
+                            )),
+                            "percent": credit.percent,
                         }),
                     },
                 )
@@ -1669,6 +1725,12 @@ impl Module for ReferralModule {
                  вы видите их рядом с номером. Старые заявки остаются без этих данных",
             )
             .with_default("false"),
+            SettingField::flag(
+                NOTIFY_JOINED_KEY,
+                "Писать пригласившему о новом реферале",
+                "Сообщение придёт, когда по его ссылке зарегистрируется новый клиент. Текст — «Новый реферал» в текстах бота",
+            )
+            .with_default("false"),
         ]
     }
 
@@ -1707,9 +1769,14 @@ impl Module for ReferralModule {
                 client_id,
                 start_param: Some(param),
                 ..
-            } => link_by_start_param(ctx, *client_id, param)
-                .await
-                .map(|_| ()),
+            } => {
+                if link_by_start_param(ctx, *client_id, param).await?
+                    && let Err(err) = tell_joined(ctx, *client_id).await
+                {
+                    tracing::warn!(error = %err, "уведомление о новом реферале не поставлено");
+                }
+                Ok(())
+            }
             DomainEvent::PaymentPaid {
                 payment_id,
                 client_id,
