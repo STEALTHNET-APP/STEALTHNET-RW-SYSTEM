@@ -40,6 +40,8 @@ mod go_tests;
 #[cfg(test)]
 mod referral_tests;
 #[cfg(test)]
+mod refresh_tests;
+#[cfg(test)]
 mod shop_tests;
 #[cfg(test)]
 mod tests;
@@ -206,6 +208,12 @@ pub enum BotLink {
     Offline,
 }
 
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct OffSale {
+    pub name: String,
+    pub subscriptions: i64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ImportView {
     pub remna: bool,
@@ -215,6 +223,7 @@ pub struct ImportView {
     pub access_codes: bool,
     pub run: Option<RunView>,
     pub history: Vec<RunView>,
+    pub off_sale: Vec<OffSale>,
 }
 
 pub struct LegacyOps<'a> {
@@ -275,7 +284,27 @@ impl LegacyOps<'_> {
             sqlx::query_scalar("SELECT count(*) FROM clients WHERE deleted_at IS NULL")
                 .fetch_one(sn_store::Db::conn(&mut conn))
                 .await?;
+        let late = run
+            .as_ref()
+            .filter(|run| run.state == RunState::Done)
+            .and_then(|run| run.outcome.as_ref())
+            .map_or(&[][..], |outcome| &outcome.late_variants);
+        let off_sale = match late {
+            [] => Vec::new(),
+            late => {
+                sqlx::query_as(
+                    "SELECT t.name, count(*) AS subscriptions FROM tariffs t \
+                 JOIN subscriptions s ON s.tariff_id = t.id AND s.ended_at IS NULL \
+                 WHERE t.id = ANY($1) AND NOT t.on_sale AND t.deleted_at IS NULL \
+                 GROUP BY t.id, t.name, t.sort ORDER BY t.sort, t.id",
+                )
+                .bind(late)
+                .fetch_all(sn_store::Db::conn(&mut conn))
+                .await?
+            }
+        };
         Ok(ImportView {
+            off_sale,
             access_codes: self.services.settings().client_access.access_codes,
             remna: self.services.remna().is_ok(),
             currency: self.services.settings().currency,
@@ -395,10 +424,11 @@ impl LegacyOps<'_> {
         &self,
         id: Uuid,
         admin: Option<AdminId>,
-        options: runs::StartOptions,
+        mut options: runs::StartOptions,
     ) -> ServiceResult<RunView> {
         let mut conn = self.services.store().conn().await?;
         let (row, _) = runs::get(&mut conn, id).await?;
+        options.refresh_subscriptions &= row.preview.as_ref().is_some_and(|p| p.refresh.is_some());
         let allowed = matches!(row.state, RunState::Ready | RunState::Interrupted)
             || (row.state == RunState::Failed && row.preview.is_some());
         if !allowed || row.file_path.is_none() {
@@ -560,7 +590,7 @@ impl LegacyOps<'_> {
     ) -> ServiceResult<Option<Outcome>> {
         let remna = remna_for(self.services, &legacy).await;
         let remna_error = remna.as_ref().err().cloned();
-        let checked = check::preview(self.services, &mut legacy, remna).await?;
+        let checked = check::preview(self.services, &mut legacy, remna, None).await?;
         print_preview(&checked.preview, out);
         for issue in checked.issues.iter().take(30) {
             out(&format!(
@@ -857,7 +887,7 @@ async fn check_run(
     }
     drop(conn);
     let remna = remna_for(services, &legacy).await;
-    let checked = check::preview(services, &mut legacy, remna).await?;
+    let checked = check::preview(services, &mut legacy, remna, Some(run_id)).await?;
     let mut tx = services.store().begin().await?;
     runs::clear_issues(&mut tx, run_id, "check").await?;
     runs::add_issues(&mut tx, run_id, &checked.issues).await?;

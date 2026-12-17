@@ -55,6 +55,17 @@
   cursor: pointer;
 }
 
+.imp-list {
+  align-self: flex-start;
+}
+
+.imp-offsale {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+
 .imp-link:hover {
   text-decoration: underline;
 }

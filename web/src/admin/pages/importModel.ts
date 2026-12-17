@@ -48,6 +48,17 @@ export type MultiPlan =
   | { action: 'same' }
   | { action: 'differs'; setting: boolean; clients: number; recommended: boolean };
 
+export type RefreshPlan = {
+  count: number;
+  starts: number;
+  stops: number;
+  unsold: number;
+  kept: Skip[];
+  taken: Skip[];
+};
+
+export type StartOptions = { replace_mail: boolean; replace_multi: boolean; refresh_subscriptions: boolean };
+
 export type Preview = {
   detected: Source;
   dumped_at: string | null;
@@ -69,6 +80,7 @@ export type Preview = {
   mail?: MailPlan | null;
   multi?: MultiPlan | null;
   codes?: CodesPlan | null;
+  refresh?: RefreshPlan | null;
 };
 
 export type CodesPlan = { total: number; found: number; known: number; missing: number; conflicts: number };
@@ -88,6 +100,7 @@ export type Outcome = {
   providers?: string[];
   mail?: string | null;
   multi?: boolean;
+  refreshed?: number;
 };
 
 export type Run = {
@@ -96,6 +109,7 @@ export type Run = {
   state: RunState;
   file: { name: string; size: number };
   preview: Preview | null;
+  options?: StartOptions;
   progress: Progress | null;
   outcome: Outcome | null;
   error: string | null;
@@ -116,7 +130,37 @@ export type ImportView = {
   access_codes?: boolean;
   run: Run | null;
   history: Run[];
+  off_sale?: OffSale[];
 };
+
+export type OffSale = { name: string; subscriptions: number };
+
+export type RefreshChoice = { run: string; value: boolean };
+
+export function refreshChosen(run: Run | null, choice: RefreshChoice | null): boolean {
+  if (!run?.preview?.refresh) {
+    return false;
+  }
+  return choice?.run === run.id ? choice.value : (run.options?.refresh_subscriptions ?? false);
+}
+
+export function skipsOf(run: Run, refresh: boolean): Skip[] {
+  const plan = run.preview?.refresh;
+  return (plan ? (refresh ? plan.taken : plan.kept) : run.preview?.skipped) ?? [];
+}
+
+export function multiChosen(run: Run | null, choice: boolean | null): boolean {
+  const plan = run?.preview?.multi;
+  return plan?.action === 'differs' ? (choice ?? plan.recommended) : false;
+}
+
+export function startOptions(run: Run | null, mail: boolean, multi: boolean | null, refresh: RefreshChoice | null): StartOptions {
+  return {
+    replace_mail: mail && run?.preview?.mail?.action === 'differs',
+    replace_multi: multiChosen(run, multi),
+    refresh_subscriptions: refreshChosen(run, refresh),
+  };
+}
 
 export const SOURCES: Array<{ id: Source; name: string; what: string; of: string }> = [
   { id: 'stealthnet', name: 'STEALTHNET', what: 'Панель и бот STEALTHNET версии 7', of: 'STEALTHNET' },

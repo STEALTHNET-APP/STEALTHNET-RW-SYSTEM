@@ -363,9 +363,10 @@ pub async fn preview(
     services: &Services,
     legacy: &mut Legacy,
     remna: Result<Option<RemnaIndex>, String>,
+    run: Option<i64>,
 ) -> ServiceResult<Checked> {
     let before = super::settle::Before::of(legacy);
-    let checked = look(services, legacy, remna).await;
+    let checked = look(services, legacy, remna, run).await;
     before.restore(legacy);
     checked
 }
@@ -374,6 +375,7 @@ async fn look(
     services: &Services,
     legacy: &mut Legacy,
     remna: Result<Option<RemnaIndex>, String>,
+    run: Option<i64>,
 ) -> ServiceResult<Checked> {
     let source: Source = legacy.source;
     let clients_entity = source.entity("client");
@@ -624,8 +626,10 @@ async fn look(
         clients: &mapped,
         targets: &target_client,
         subs: &subs_map,
+        run,
     };
-    issues.extend(carried.issues(multi.as_ref(), &mut skipped).await?);
+    let (rows, refresh) = carried.issues(multi.as_ref(), &mut skipped).await?;
+    issues.extend(rows);
     let preview = Preview {
         detected: legacy.source,
         dumped_at: legacy.dumped_at,
@@ -670,6 +674,7 @@ async fn look(
         mail,
         multi,
         codes,
+        refresh,
     };
     Ok(Checked { preview, issues })
 }

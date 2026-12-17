@@ -6,44 +6,44 @@ use super::tests::{Env, S1, import, scalar, user};
 use sn_domain::ids::{RemnaUserId, SubscriptionId, TariffId};
 use sn_store::Db;
 
-const END: &str = "2026-12-10 00:00:00";
+pub(super) const END: &str = "2026-12-10 00:00:00";
 
-fn at(day: u32) -> String {
+pub(super) fn at(day: u32) -> String {
     format!("2026-10-{day:02} 10:00:00|2026-10-{day:02} 10:00:00")
 }
 
-fn client(n: usize) -> String {
+pub(super) fn client(n: usize) -> String {
     format!("k{n}|CLIENT|0|{}|f|-|f|-|-", 1000 + n)
 }
 
-fn sub(n: usize, tariff: &str, renew: &str) -> String {
+pub(super) fn sub(n: usize, tariff: &str, renew: &str) -> String {
     format!("u{n}|k{n}|{}|0|{tariff}|-|0|0|{renew}|-|-|-|{END}", 500 + n)
 }
 
-fn line(report: &[IssueRow], code: &str, old: &str) -> Option<String> {
+pub(super) fn line(report: &[IssueRow], code: &str, old: &str) -> Option<String> {
     report
         .iter()
         .find(|i| i.code == code && i.old_id.as_deref() == Some(old))
         .map(|i| i.details.clone())
 }
 
-async fn run(env: &Env, sql: &str) {
+pub(super) async fn run(env: &Env, sql: &str) {
     let mut conn = env.services.store().conn().await.unwrap();
     sqlx::query(sql).execute(conn.conn()).await.unwrap();
 }
 
 #[derive(Debug, PartialEq, sqlx::FromRow)]
-struct Seen {
-    tariff: String,
-    kind: String,
-    renews: bool,
-    days: Option<i32>,
-    extra: i32,
-    device_limit: Option<i32>,
-    price: Option<i64>,
+pub(super) struct Seen {
+    pub tariff: String,
+    pub kind: String,
+    pub renews: bool,
+    pub days: Option<i32>,
+    pub extra: i32,
+    pub device_limit: Option<i32>,
+    pub price: Option<i64>,
 }
 
-async fn seen(env: &Env, sub: &str) -> Seen {
+pub(super) async fn seen(env: &Env, sub: &str) -> Seen {
     let id = new_id(env, "subscription", sub).await;
     let mut conn = env.services.store().conn().await.unwrap();
     sqlx::query_as(
@@ -58,7 +58,7 @@ async fn seen(env: &Env, sub: &str) -> Seen {
     .unwrap()
 }
 
-fn place(env: &Env, n: usize, size: u64) {
+pub(super) fn place(env: &Env, n: usize, size: u64) {
     let id = n as i64;
     if env.remna.user(RemnaUserId(500 + id)).is_none() {
         env.remna.insert_user(user(
@@ -79,7 +79,7 @@ fn mode_tariff(id: &str, mode: &str) -> String {
     )
 }
 
-fn mode_options(id: &str) -> Vec<String> {
+pub(super) fn mode_options(id: &str) -> Vec<String> {
     [(50, 0), (100, 70), (200, 150)]
         .map(|(size, more)| format!("{id}o{size}|{id}|{size} ГБ|{}|{more}", gb(size)))
         .to_vec()
@@ -246,7 +246,7 @@ async fn докупка_безлимит_и_чужая_оплата_не_под�
     }
 }
 
-fn plain() -> Old {
+pub(super) fn plain() -> Old {
     Old {
         options: Vec::new(),
         clients: (1..=6).map(client).collect(),
@@ -254,7 +254,7 @@ fn plain() -> Old {
     }
 }
 
-fn state(tariff: &str, renews: bool, days: i32, extra: i32) -> Seen {
+pub(super) fn state(tariff: &str, renews: bool, days: i32, extra: i32) -> Seen {
     Seen {
         tariff: tariff.into(),
         kind: "paid".into(),

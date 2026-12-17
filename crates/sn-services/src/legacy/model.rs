@@ -301,7 +301,11 @@ impl Skip {
     }
 
     fn add(&mut self, count: u64) {
-        self.count += count;
+        self.set(self.count + count);
+    }
+
+    pub fn set(&mut self, count: u64) {
+        self.count = count;
         let [one, few, many] = self.words;
         self.text = format!("{}{}", plural_ru(self.count, one, few, many), self.rest);
     }

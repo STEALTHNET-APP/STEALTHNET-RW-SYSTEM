@@ -5,7 +5,28 @@ import { count, dateTime, groupDigits, money, NBSP } from '../../lib/format';
 import { usePhone } from '../../lib/media';
 import '../form.css';
 import './import.css';
-import { ACCEPT, ACTIVE, FILES, MAX_UPLOAD, SOURCES, countLabels, stagesOf, type CodesPlan, type ImportView, type MailPlan, type MultiPlan, type Outcome, type Run, type Source } from './importModel';
+import {
+  ACCEPT,
+  ACTIVE,
+  FILES,
+  MAX_UPLOAD,
+  SOURCES,
+  countLabels,
+  multiChosen,
+  refreshChosen,
+  skipsOf,
+  stagesOf,
+  startOptions,
+  type CodesPlan,
+  type ImportView,
+  type MailPlan,
+  type MultiPlan,
+  type Outcome,
+  type RefreshChoice,
+  type RefreshPlan,
+  type Run,
+  type Source,
+} from './importModel';
 import { SettingsLayout } from './SettingsLayout';
 
 function size(bytes: number): string {
@@ -45,6 +66,8 @@ type Ctx = {
   setReplaceMail: (value: boolean) => void;
   replaceMulti: boolean | null;
   setReplaceMulti: (value: boolean) => void;
+  refresh: boolean;
+  setRefresh: (value: boolean) => void;
   recheck: () => Promise<void>;
   discard: () => Promise<void>;
   again: () => void;
@@ -363,10 +386,6 @@ function multiReason(setting: boolean, clients: number): string {
   return `в старой панели ${many}`;
 }
 
-function replaceMultiOf(ctx: Ctx, plan: MultiPlan | null | undefined): boolean {
-  return plan?.action === 'differs' ? (ctx.replaceMulti ?? plan.recommended) : false;
-}
-
 function MultiFact({ plan }: { plan: MultiPlan }) {
   if (plan.action !== 'enable') {
     return null;
@@ -386,8 +405,40 @@ function MultiChoice({ ctx, plan }: { ctx: Ctx; plan: MultiPlan }) {
         продлить отдельно. Поменять можно и потом в <Link to="/admin/tariffs">«Тарифах»</Link>.
       </span>
       <label className="imp-choice">
-        <input type="checkbox" checked={replaceMultiOf(ctx, plan)} onChange={(e) => ctx.setReplaceMulti(e.target.checked)} disabled={ctx.busy} />
+        <input type="checkbox" checked={multiChosen(ctx.run, ctx.replaceMulti)} onChange={(e) => ctx.setReplaceMulti(e.target.checked)} disabled={ctx.busy} />
         Разрешить несколько подписок, как в старой панели
+      </label>
+    </div>
+  );
+}
+
+function RefreshChoiceBlock({ ctx, run, plan }: { ctx: Ctx; run: Run; plan: RefreshPlan }) {
+  const renewals = [
+    plan.starts > 0 ? `включится у ${groupDigits(plan.starts)}` : '',
+    plan.stops > 0 ? `выключится у ${groupDigits(plan.stops)}` : '',
+  ].filter(Boolean);
+  const begun = run.state !== 'ready' && run.options?.refresh_subscriptions;
+  return (
+    <div className="imp-block">
+      <span className="strong">Подписки, перенесённые раньше</span>
+      <span>
+        У {count(plan.count, 'подписки', 'подписок', 'подписок')} тариф, доп. устройства или автопродление здесь не такие, как в копии. Без
+        отметки всё останется как есть.
+      </span>
+      <span>
+        С отметкой возьмём данные из копии{renewals.length ? `: автопродление ${renewals.join(' и ')}` : ''}. Изменения, сделанные здесь вручную, у
+        этих подписок пропадут. Оплаченные здесь не меняем.
+      </span>
+      {plan.unsold > 0 ? (
+        <span>
+          {count(plan.unsold, 'подписка перейдёт', 'подписки перейдут', 'подписок перейдут')} на варианты объёма, которые сняты с продажи. После
+          переноса включите их в <Link to="/admin/tariffs">«Тарифах»</Link>, иначе клиент не сможет продлить подписку сам.
+        </span>
+      ) : null}
+      {begun ? <span>Прошлый запуск уже обновил часть подписок. Если снять отметку, остальные не изменятся.</span> : null}
+      <label className="imp-choice">
+        <input type="checkbox" checked={ctx.refresh} onChange={(e) => ctx.setRefresh(e.target.checked)} disabled={ctx.busy} />
+        Обновить и подписки, перенесённые раньше
       </label>
     </div>
   );
@@ -398,6 +449,7 @@ function CheckView({ ctx, run }: { ctx: Ctx; run: Run }) {
   if (!p) {
     return null;
   }
+  const skips = skipsOf(run, ctx.refresh);
   const total = p.remna.found + p.remna.missing + p.remna.ambiguous + (p.remna.shared ?? 0);
   return (
     <div className="imp-check">
@@ -470,8 +522,8 @@ function CheckView({ ctx, run }: { ctx: Ctx; run: Run }) {
         ) : null}
         {p.existing.again > 0 ? (
           <li>
-            {count(p.existing.again, 'клиент уже переносился', 'клиента уже переносились', 'клиентов уже переносились')} раньше. Перенесётся только
-            новое, балансы обновятся.
+            {count(p.existing.again, 'клиент уже переносился', 'клиента уже переносились', 'клиентов уже переносились')} раньше.{' '}
+            {ctx.refresh ? 'Перенесётся новое, подписки и балансы обновятся.' : 'Перенесётся только новое, балансы обновятся.'}
           </li>
         ) : null}
         {p.currency.switch ? (
@@ -498,11 +550,12 @@ function CheckView({ ctx, run }: { ctx: Ctx; run: Run }) {
       </ul>
       {p.mail ? <MailChoice ctx={ctx} plan={p.mail} /> : null}
       {p.multi ? <MultiChoice ctx={ctx} plan={p.multi} /> : null}
-      {p.skipped.length ? (
+      {p.refresh ? <RefreshChoiceBlock ctx={ctx} run={run} plan={p.refresh} /> : null}
+      {skips.length ? (
         <div className="imp-skips">
           <h3 className="strong">Что не перенесётся или требует проверки</h3>
           <ul>
-            {p.skipped.map((s) => (
+            {skips.map((s) => (
               <li key={s.code}>
                 <span className="num">{groupDigits(s.count)}</span> {s.text}
               </li>
@@ -512,6 +565,10 @@ function CheckView({ ctx, run }: { ctx: Ctx; run: Run }) {
             Скачать список
           </a>
         </div>
+      ) : p.refresh ? (
+        <a className="imp-link imp-list" href={`/api/admin/import/${run.id}/report`} download>
+          Скачать список
+        </a>
       ) : null}
     </div>
   );
@@ -565,6 +622,7 @@ function RunningView({ run }: { run: Run }) {
 function NextSteps({ ctx, outcome }: { ctx: Ctx; outcome: Outcome }) {
   const bot = ctx.view.bot;
   const providers = outcome.providers ?? [];
+  const offSale = ctx.view.off_sale ?? [];
   return (
     <ol className="imp-next">
       <li>
@@ -590,8 +648,27 @@ function NextSteps({ ctx, outcome }: { ctx: Ctx; outcome: Outcome }) {
       </li>
       <li>
         <span className="strong">Выключите старого бота.</span>
-        <span>Остановите его на старом сервере. Данные там останутся — перенос их не трогал.</span>
+        <span>
+          Остановите его на старом сервере. Данные там останутся: перенос их не трогал. Пока старый бот работает, эта панель тоже продлевает
+          перенесённые подписки и списывает деньги со своих балансов.
+        </span>
       </li>
+      {offSale.length ? (
+        <li>
+          <span className="strong">Включите в продажу варианты объёма.</span>
+          <span>
+            На них уже есть подписки, но перенос добавил эти варианты снятыми с продажи. Пока они выключены, клиент не может продлить подписку сам,
+            работает только автопродление. Проверьте цены и включите варианты в <Link to="/admin/tariffs">«Тарифах»</Link>.
+          </span>
+          <ul className="imp-offsale">
+            {offSale.map((t, i) => (
+              <li key={i}>
+                {t.name}: {count(t.subscriptions, 'подписка', 'подписки', 'подписок')}
+              </li>
+            ))}
+          </ul>
+        </li>
+      ) : null}
       <li>
         <span className="strong">Проверьте оплату.</span>
         {providers.length ? (
@@ -697,6 +774,20 @@ function DoneView({ ctx, run }: { ctx: Ctx; run: Run }) {
       <ul className="imp-facts">
         {o.merged > 0 ? <li>{count(o.merged, 'клиент объединён', 'клиента объединены', 'клиентов объединены')} с теми, кто уже был в установке.</li> : null}
         {o.updated > 0 ? <li>{count(o.updated, 'клиент обновлён', 'клиента обновлены', 'клиентов обновлены')} после прошлого переноса.</li> : null}
+        {o.refreshed ? (
+          <li>
+            {count(o.refreshed, 'подписка, перенесённая раньше, обновлена', 'подписки, перенесённые раньше, обновлены', 'подписок, перенесённых раньше, обновлены')} по
+            копии. Что было и что стало — в отчёте.
+            {run.issues > 0 ? null : (
+              <>
+                {' '}
+                <a className="imp-link" href={`/api/admin/import/${run.id}/report`} download>
+                  Скачать отчёт
+                </a>
+              </>
+            )}
+          </li>
+        ) : null}
         {o.currency_switched ? <li>Валюта установки сменилась на валюту старого бота.</li> : null}
         <li>
           {run.issues > 0 ? (
@@ -950,6 +1041,7 @@ export function SettingsImport() {
   const [fresh, setFresh] = useState(false);
   const [replaceMail, setReplaceMail] = useState(false);
   const [replaceMulti, setReplaceMulti] = useState<boolean | null>(null);
+  const [refresh, setRefresh] = useState<RefreshChoice | null>(null);
   const xhr = useRef<XMLHttpRequest | null>(null);
 
   const load = useCallback(async () => {
@@ -1073,10 +1165,7 @@ export function SettingsImport() {
             () =>
               api<Run>(`/api/admin/import/${run?.id}/start`, {
                 method: 'POST',
-                body: {
-                  replace_mail: replaceMail && run?.preview?.mail?.action === 'differs',
-                  replace_multi: run?.preview?.multi?.action === 'differs' ? (replaceMulti ?? run.preview.multi.recommended) : false,
-                },
+                body: startOptions(run, replaceMail, replaceMulti, refresh),
               }),
             'Перенос не запустился',
           ),
@@ -1084,6 +1173,8 @@ export function SettingsImport() {
         setReplaceMail,
         replaceMulti,
         setReplaceMulti,
+        refresh: refreshChosen(run, refresh),
+        setRefresh: (value) => setRefresh(run ? { run: run.id, value } : null),
         recheck: () => act(() => api<Run>(`/api/admin/import/${run?.id}/check`, { method: 'POST', body: {} }), 'Проверка не запустилась'),
         discard: async () => {
           if (run && run.state !== 'done') {

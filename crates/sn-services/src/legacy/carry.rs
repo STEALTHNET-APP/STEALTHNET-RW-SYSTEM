@@ -725,6 +725,7 @@ pub struct Check<'a> {
     pub clients: &'a HashMap<String, (i64, Value)>,
     pub targets: &'a HashMap<&'a str, i64>,
     pub subs: &'a HashMap<String, (i64, Value)>,
+    pub run: Option<i64>,
 }
 
 const GONE: [&str; 3] = [
@@ -733,12 +734,73 @@ const GONE: [&str; 3] = [
     "подписок из прошлого переноса не найдено в этой копии",
 ];
 const SUBS: [&str; 3] = ["подписка", "подписки", "подписок"];
+const TOLD: [(&str, [&str; 3], &str); 7] = [
+    (
+        "subscription_changed",
+        SUBS,
+        " с изменениями и в старой панели, и здесь. Оставляем то, что здесь. Список в отчёте.",
+    ),
+    (
+        "subscription_differs",
+        SUBS,
+        " с разным тарифом или автопродлением здесь и в копии. То, что здесь, не меняем. Список в отчёте.",
+    ),
+    (
+        "subscription_owner",
+        SUBS,
+        " теперь у другого клиента старой панели. Здесь владелец прежний, автопродление выключится. Список в отчёте.",
+    ),
+    (
+        "subscription_gone",
+        GONE,
+        ". Автопродление выключится. Список в отчёте.",
+    ),
+    (
+        "tariff_deleted",
+        [
+            "подписка на тарифе, который",
+            "подписки на тарифах, которые",
+            "подписок на тарифах, которые",
+        ],
+        " вы здесь удалили. Заново такие тарифы не создаём, до конца срока всё работает как прежде. Список в отчёте.",
+    ),
+    (
+        "autorenew_blocked",
+        [
+            "подписка с автопродлением",
+            "подписки с автопродлением",
+            "подписок с автопродлением",
+        ],
+        " на тарифе, который клиенту запрещён. Старая панель продлевала и такие подписки, здесь автопродления не будет. Список с датами в отчёте.",
+    ),
+    (
+        "variant_unclear",
+        [
+            "подписка, у которой",
+            "подписки, у которых",
+            "подписок, у которых",
+        ],
+        " вариант объёма не определяется точно. Перенос это не остановит, но тариф нужно сверить: список в отчёте.",
+    ),
+];
 
 #[derive(Default)]
 struct Shelf {
     ids: HashMap<String, i64>,
     offered: HashMap<i64, Vec<u32>>,
     deleted: HashSet<i64>,
+    unsold: HashSet<i64>,
+}
+
+#[derive(Default)]
+struct Again {
+    after: HashMap<String, follow::State>,
+    changed: HashSet<String>,
+    starts: u64,
+    stops: u64,
+    unsold: u64,
+    moved: HashMap<&'static str, i64>,
+    differs: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -746,6 +808,7 @@ struct Ahead {
     here: HashSet<String>,
     after: HashMap<String, follow::State>,
     issues: Vec<IssueRow>,
+    again: Again,
 }
 
 struct Coming<'a> {
@@ -759,7 +822,7 @@ impl Check<'_> {
         &self,
         multi: Option<&super::multi::MultiPlan>,
         skipped: &mut Vec<Skip>,
-    ) -> ServiceResult<Vec<IssueRow>> {
+    ) -> ServiceResult<(Vec<IssueRow>, Option<follow::RefreshPlan>)> {
         let mut issues = self.trials(multi).await?;
         let mut conn = self.services.store().conn().await?;
         let known = known_tariffs(&mut conn, self.legacy).await?;
@@ -800,21 +863,22 @@ impl Check<'_> {
         issues.extend(self.terms(&coming_new, &shelf));
         issues.extend(ahead.issues);
         let deleted = issues.iter().filter(|i| i.code == "tariff_deleted").count();
-        tally(
-            skipped,
-            "tariff_deleted",
-            deleted,
-            [
-                "подписка на тарифе, который",
-                "подписки на тарифах, которые",
-                "подписок на тарифах, которые",
-            ],
-            " вы здесь удалили. Заново такие тарифы не создаём, до конца срока всё работает как прежде. Список в отчёте.",
-        );
-        issues.extend(
-            self.blocked(&mut conn, &coming, &known, &ahead.after, skipped)
-                .await?,
-        );
+        tell(skipped, "tariff_deleted", deleted);
+        let blocked = self
+            .blocked(&mut conn, &coming, &known, &ahead.after)
+            .await?;
+        tell(skipped, "autorenew_blocked", blocked.len());
+        issues.extend(blocked);
+        let again = ahead.again;
+        let plan = match again.changed.is_empty() {
+            true => None,
+            false => {
+                let blocked = self
+                    .blocked(&mut conn, &coming, &known, &again.after)
+                    .await?;
+                Some(self.plan(&coming, again, &blocked, skipped, &mut issues))
+            }
+        };
         drop(conn);
         let known = legacy_map(self.services, &self.legacy.source.entity("auto_rule")).await?;
         for rule in &self.legacy.auto_rules {
@@ -822,7 +886,57 @@ impl Check<'_> {
                 issues.extend(super::extras::rule_issue("check", rule));
             }
         }
-        Ok(issues)
+        Ok((issues, plan))
+    }
+
+    fn plan(
+        &self,
+        coming: &[Coming<'_>],
+        again: Again,
+        blocked: &[IssueRow],
+        skipped: &[Skip],
+        issues: &mut [IssueRow],
+    ) -> follow::RefreshPlan {
+        let blocked: HashSet<&str> = blocked.iter().filter_map(|i| i.old_id.as_deref()).collect();
+        let until: HashMap<&str, DateTime<Utc>> = coming
+            .iter()
+            .map(|c| (c.sub.old_id.as_str(), c.user.expire_at))
+            .collect();
+        for row in issues.iter_mut().filter(|i| i.code == follow::REFRESHED) {
+            let Some(old) = row.old_id.as_deref() else {
+                continue;
+            };
+            if let Some(until) = until.get(old).filter(|_| blocked.contains(old)) {
+                row.details = format!("{}. {}", row.details, follow::blocked_note(*until).text);
+            }
+        }
+        let mut kept = skipped.to_vec();
+        shift(
+            &mut kept,
+            "subscription_differs",
+            -(again.differs.len() as i64),
+        );
+        let mut taken = skipped.to_vec();
+        for (code, by) in again.moved {
+            shift(&mut taken, code, by);
+        }
+        let was = taken
+            .iter()
+            .find(|s| s.code == "autorenew_blocked")
+            .map_or(0, |s| s.count);
+        shift(
+            &mut taken,
+            "autorenew_blocked",
+            blocked.len() as i64 - was as i64,
+        );
+        follow::RefreshPlan {
+            count: again.changed.len() as u64,
+            starts: again.starts,
+            stops: again.stops,
+            unsold: again.unsold,
+            kept,
+            taken,
+        }
     }
 
     async fn trials(
@@ -943,11 +1057,27 @@ impl Check<'_> {
                         .map(|p| p.days)
                         .collect();
                     shelf.offered.insert(id, days);
+                    let late = self
+                        .legacy
+                        .carried
+                        .base_of(&tariff.old_id)
+                        .is_some_and(|base| known.contains_key(base));
+                    if late && sold(tariff) {
+                        shelf.unsold.insert(id);
+                    }
                     id
                 }
             };
             shelf.ids.insert(tariff.old_id.clone(), id);
         }
+        let late = late_variants(conn, self.legacy, &shelf.ids).await?;
+        let off: Vec<i64> = sqlx::query_scalar(
+            "SELECT id FROM tariffs WHERE id = ANY($1) AND NOT on_sale AND deleted_at IS NULL",
+        )
+        .bind(&late)
+        .fetch_all(conn.conn())
+        .await?;
+        shelf.unsold.extend(off);
         Ok(shelf)
     }
 
@@ -971,7 +1101,7 @@ impl Check<'_> {
             .collect();
         let mut conn = self.services.store().conn().await?;
         let here = follow::standing(&mut conn, &ids).await?;
-        let put = follow::Marks::of(self.legacy, self.subs);
+        let put = follow::Marks::of(self.legacy, self.subs, self.run);
         let age = follow::Age::of(self.legacy);
         let known = follow::Age::known(self.legacy, self.clients, self.subs);
         let older = age.older_than(&known);
@@ -987,6 +1117,7 @@ impl Check<'_> {
             .collect();
         let mut occupied: HashSet<i64> = HashSet::new();
         let mut lines: Vec<(&str, Option<String>, follow::Line)> = Vec::new();
+        let mut changes: Vec<(&str, Option<String>, String)> = Vec::new();
         for Coming { sub, user, who } in coming {
             let mapped = self.subs.get(&sub.old_id).map(|(id, _)| *id);
             let owner = self.targets.get(sub.client_old_id.as_str());
@@ -1004,9 +1135,8 @@ impl Check<'_> {
             occupied.insert(id);
             ahead.here.insert(sub.old_id.clone());
             if older {
-                ahead
-                    .after
-                    .insert(sub.old_id.clone(), standing.state.clone());
+                let state = standing.state.clone();
+                ahead.after.insert(sub.old_id.clone(), state);
                 continue;
             }
             let old = sub.tariff_old_id.as_deref().unwrap_or_default();
@@ -1024,11 +1154,12 @@ impl Check<'_> {
                 true => follow::who_of(&mut conn, standing.client).await?,
                 false => String::new(),
             };
-            let step = follow::Case {
+            let want = follow::wanted(self.legacy, sub, tariff);
+            let case = follow::Case {
                 username: &user.username,
                 here: standing,
                 put: put.find(&sub.old_id, id),
-                want: &follow::wanted(self.legacy, sub, tariff),
+                want: &want,
                 want_name: self.tariff_name(old),
                 want_deleted: tariff.is_some_and(|t| shelf.deleted.contains(&t)),
                 doubt: self
@@ -1045,10 +1176,44 @@ impl Check<'_> {
                         .unwrap_or_default(),
                     here: &holder,
                 }),
-            }
-            .step(user.expire_at, |t, chosen| {
+                currency: self.legacy.currency,
+            };
+            let days = |t: Option<i64>, chosen: Option<u32>| {
                 shorter(chosen.or(sub.autorenew_days)?, shelf.offered.get(&t?)?)
-            });
+            };
+            let step = case.step(user.expire_at, days);
+            let again = &mut ahead.again;
+            let refresh = (!self.legacy.carried.partial && put.carried(&sub.old_id, id))
+                .then(|| case.refresh(user.expire_at, days))
+                .flatten();
+            let next = match &refresh {
+                Some(refresh) => {
+                    let here = &standing.state;
+                    let next = &refresh.step.next;
+                    for line in &step.lines {
+                        *again.moved.entry(line.code).or_default() -= 1;
+                    }
+                    let notes = refresh.change.iter().flat_map(|c| &c.notes);
+                    for line in refresh.step.lines.iter().chain(notes) {
+                        *again.moved.entry(line.code).or_default() += 1;
+                    }
+                    if let Some(change) = &refresh.change {
+                        again.changed.insert(sub.old_id.clone());
+                        again.starts += u64::from(next.on && !here.on);
+                        again.stops += u64::from(here.on && !next.on);
+                        again.unsold +=
+                            u64::from(next.tariff.is_some_and(|t| shelf.unsold.contains(&t)));
+                        if step.lines.iter().any(|l| l.code == "subscription_differs") {
+                            again.differs.insert(sub.old_id.clone());
+                        }
+                        let text = change.ahead(&user.username);
+                        changes.push((sub.old_id.as_str(), who.clone(), text));
+                    }
+                    next
+                }
+                None => &step.next,
+            };
+            again.after.insert(sub.old_id.clone(), next.clone());
             ahead.after.insert(sub.old_id.clone(), step.next);
             lines.extend(
                 step.lines
@@ -1086,33 +1251,20 @@ impl Check<'_> {
                 },
             ));
         }
-        for (code, words, rest) in [
-            (
-                "subscription_changed",
-                SUBS,
-                " с изменениями и в старой панели, и здесь. Оставляем то, что здесь. Список в отчёте.",
-            ),
-            (
-                "subscription_differs",
-                SUBS,
-                " с разным тарифом или автопродлением здесь и в копии. То, что здесь, не меняем. Список в отчёте.",
-            ),
-            (
-                "subscription_owner",
-                SUBS,
-                " теперь у другого клиента старой панели. Здесь владелец прежний, автопродление выключится. Список в отчёте.",
-            ),
-            (
-                "subscription_gone",
-                GONE,
-                ". Автопродление выключится. Список в отчёте.",
-            ),
+        for code in [
+            "subscription_changed",
+            "subscription_differs",
+            "subscription_owner",
+            "subscription_gone",
         ] {
             let count = lines.iter().filter(|(_, _, l)| l.code == code).count();
-            tally(skipped, code, count, words, rest);
+            tell(skipped, code, count);
         }
         ahead.issues = lines
             .into_iter()
+            .filter(|(old, _, line)| {
+                line.code != "subscription_differs" || !ahead.again.differs.contains(*old)
+            })
             .map(|(old, who, line)| {
                 issue(
                     "check",
@@ -1123,6 +1275,16 @@ impl Check<'_> {
                     line.text,
                 )
             })
+            .chain(changes.into_iter().map(|(old, who, text)| {
+                issue(
+                    "check",
+                    follow::REFRESHED,
+                    "subscription",
+                    Some(old),
+                    who,
+                    text,
+                )
+            }))
             .collect();
         Ok(ahead)
     }
@@ -1187,7 +1349,6 @@ impl Check<'_> {
         coming: &[Coming<'_>],
         known: &HashMap<String, Known>,
         after: &HashMap<String, follow::State>,
-        skipped: &mut Vec<Skip>,
     ) -> ServiceResult<Vec<IssueRow>> {
         let mut issues = Vec::new();
         let blocks: HashSet<(&str, &str)> = self
@@ -1255,17 +1416,6 @@ impl Check<'_> {
                 ),
             ));
         }
-        tally(
-            skipped,
-            "autorenew_blocked",
-            issues.len(),
-            [
-                "подписка с автопродлением",
-                "подписки с автопродлением",
-                "подписок с автопродлением",
-            ],
-            " на тарифе, который клиенту запрещён. Старая панель продлевала и такие подписки, здесь автопродления не будет. Список с датами в отчёте.",
-        );
         Ok(issues)
     }
 }
@@ -1352,6 +1502,61 @@ fn tally(skipped: &mut Vec<Skip>, code: &str, count: usize, words: [&'static str
     if count > 0 {
         skipped.push(Skip::new(code, count as u64, words, rest));
     }
+}
+
+fn told(code: &str, count: u64) -> Option<Skip> {
+    let (_, words, rest) = TOLD.iter().find(|(known, _, _)| *known == code)?;
+    Some(Skip::new(code, count, *words, *rest))
+}
+
+fn tell(skipped: &mut Vec<Skip>, code: &str, count: usize) {
+    if count > 0 {
+        skipped.extend(told(code, count as u64));
+    }
+}
+
+fn shift(skipped: &mut Vec<Skip>, code: &str, by: i64) {
+    let at = skipped.iter().position(|s| s.code == code);
+    let count = at
+        .map_or(0, |at| skipped[at].count)
+        .saturating_add_signed(by);
+    match (at, count) {
+        (Some(at), 0) => {
+            skipped.remove(at);
+        }
+        (Some(at), count) => skipped[at].set(count),
+        (None, 0) => {}
+        (None, count) => skipped.extend(told(code, count)),
+    }
+}
+
+pub fn sold(tariff: &LTariff) -> bool {
+    tariff.on_sale && tariff.periods.iter().any(|p| p.price_minor.is_some())
+}
+
+pub async fn late_variants(
+    db: &mut impl Db,
+    legacy: &Legacy,
+    tariffs: &HashMap<String, i64>,
+) -> ServiceResult<Vec<i64>> {
+    let ids: Vec<i64> = legacy
+        .tariffs
+        .iter()
+        .filter(|t| sold(t) && legacy.carried.base_of(&t.old_id).is_some())
+        .filter_map(|t| tariffs.get(&t.old_id).copied())
+        .collect();
+    if ids.is_empty() {
+        return Ok(ids);
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT DISTINCT l.new_id FROM legacy_ids l WHERE l.entity = $1 AND l.new_id = ANY($2) \
+         AND (l.data ? 'late' OR EXISTS (SELECT 1 FROM import_issues i \
+             WHERE i.code = 'variant_late' AND i.old_id = l.old_id)) ORDER BY l.new_id",
+    )
+    .bind(legacy.source.entity("tariff"))
+    .bind(&ids)
+    .fetch_all(db.conn())
+    .await?)
 }
 
 pub fn variant_late(stage: &'static str, tariff: &LTariff) -> IssueRow {

@@ -4,6 +4,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sn_domain::format;
+use sn_domain::money::{Currency, Money};
 use sn_domain::subscription::SubscriptionKind;
 use sn_store::Db;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -12,6 +13,17 @@ const PUT: &str = "put";
 const COPY: &str = "copy";
 const MADE: &str = "made";
 const CLIENT: &str = "client";
+const MET: &str = "met";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefreshPlan {
+    pub count: u64,
+    pub starts: u64,
+    pub stops: u64,
+    pub unsold: u64,
+    pub kept: Vec<Skip>,
+    pub taken: Vec<Skip>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct State {
@@ -47,6 +59,7 @@ pub struct Standing {
     pub username: Option<String>,
     pub tariff_name: Option<String>,
     pub paid: bool,
+    pub currency: Option<Currency>,
     pub state: State,
 }
 
@@ -64,12 +77,13 @@ struct StandingRow {
     extra_devices: i32,
     device_limit: Option<i32>,
     device_price_minor: Option<i64>,
+    device_price_currency: Option<String>,
 }
 
 pub async fn standing(db: &mut impl Db, ids: &[i64]) -> ServiceResult<HashMap<i64, Standing>> {
     let rows: Vec<StandingRow> = sqlx::query_as(
         "SELECT s.id, s.client_id, s.remna_username, t.name AS tariff_name, s.tariff_id, s.kind, \
-         s.autorenew_enabled, p.days, s.extra_devices, s.device_limit, s.device_price_minor, \
+         s.autorenew_enabled, p.days, s.extra_devices, s.device_limit, s.device_price_minor, s.device_price_currency, \
          EXISTS (SELECT 1 FROM orders o WHERE o.subscription_id = s.id AND o.paid_at IS NOT NULL \
              AND o.kind NOT IN ('admin_grant', 'module_grant') AND o.intent ->> 'type' <> 'imported') AS paid \
          FROM subscriptions s LEFT JOIN tariffs t ON t.id = s.tariff_id \
@@ -96,6 +110,7 @@ pub async fn standing(db: &mut impl Db, ids: &[i64]) -> ServiceResult<HashMap<i6
                 username: row.remna_username,
                 tariff_name: row.tariff_name,
                 paid: row.paid,
+                currency: row.device_price_currency.and_then(|c| c.parse().ok()),
                 state,
             };
             (row.id, standing)
@@ -133,19 +148,35 @@ pub fn mark(data: &Value) -> Option<State> {
     serde_json::from_value(data.get(PUT)?.clone()).ok()
 }
 
+pub fn set_met(marks: &mut Map<String, Value>, run: i64) {
+    marks.insert(MET.into(), run.into());
+}
+
 pub struct Marks {
     by_old: HashMap<String, (i64, State)>,
     by_id: HashMap<i64, State>,
+    carried: HashSet<(String, i64)>,
+    carried_ids: HashSet<i64>,
 }
 
 impl Marks {
-    pub fn of(legacy: &Legacy, map: &HashMap<String, (i64, Value)>) -> Self {
+    pub fn of(legacy: &Legacy, map: &HashMap<String, (i64, Value)>, run: Option<i64>) -> Self {
+        let before = || {
+            map.iter().filter(|(_, (_, data))| {
+                run.is_none() || data.get(MET).and_then(Value::as_i64) != run
+            })
+        };
         let mut rows: Vec<(&String, i64, State)> = map
             .iter()
             .filter_map(|(old, (id, data))| Some((old, *id, mark(data)?)))
             .collect();
         rows.sort_by_key(|(old, _, _)| (!old.starts_with("client:"), *old));
         Marks {
+            carried: before().map(|(old, (id, _))| (old.clone(), *id)).collect(),
+            carried_ids: before()
+                .filter(|_| !legacy.carried.partial)
+                .map(|(_, (id, _))| *id)
+                .collect(),
             by_id: rows
                 .iter()
                 .filter(|_| !legacy.carried.partial)
@@ -163,6 +194,10 @@ impl Marks {
             Some((at, put)) if *at == id => Some(put),
             _ => self.by_id.get(&id),
         }
+    }
+
+    pub fn carried(&self, old_id: &str, id: i64) -> bool {
+        self.carried_ids.contains(&id) || self.carried.contains(&(old_id.to_string(), id))
     }
 }
 
@@ -269,6 +304,7 @@ pub struct Case<'a> {
     pub doubt: Option<&'a str>,
     pub family: &'a HashSet<i64>,
     pub handed: Option<Handed<'a>>,
+    pub currency: Currency,
 }
 
 pub struct Line {
@@ -280,6 +316,69 @@ pub struct Step {
     pub next: State,
     pub mark: Option<State>,
     pub lines: Vec<Line>,
+}
+
+pub struct Refresh {
+    pub step: Step,
+    pub change: Option<Change>,
+}
+
+pub struct Change {
+    pub text: String,
+    pub notes: Vec<Line>,
+}
+
+pub const REFRESHED: &str = "subscription_refreshed";
+
+impl Change {
+    fn tail(&self) -> String {
+        let notes: String = self
+            .notes
+            .iter()
+            .map(|line| format!(". {}", line.text))
+            .collect();
+        format!("{}{notes}", self.text)
+    }
+
+    pub fn ahead(&self, username: &str) -> String {
+        format!(
+            "Подписка {username} изменится, если отметить «Обновить и подписки, перенесённые раньше»: {}",
+            self.tail()
+        )
+    }
+
+    pub fn done(&self, username: &str) -> String {
+        format!("Подписка {username} обновлена по копии: {}", self.tail())
+    }
+}
+
+pub fn blocked_note(until: DateTime<Utc>) -> Line {
+    Line {
+        code: "autorenew_blocked",
+        text: format!(
+            "Этот тариф клиенту запрещён, поэтому автопродление не сработает и подписка закончится {}. Если клиент должен остаться, уберите запрет в его карточке",
+            until.format("%d.%m.%Y")
+        ),
+    }
+}
+
+fn kind_word(kind: &str) -> &'static str {
+    match SubscriptionKind::parse(kind) {
+        Ok(SubscriptionKind::Paid) => "платная",
+        Ok(SubscriptionKind::Trial) => "пробная",
+        Ok(SubscriptionKind::Gift) => "подарочная",
+        Ok(SubscriptionKind::Promo) => "по промокоду",
+        Ok(SubscriptionKind::Manual) => "выдана вручную",
+        Ok(SubscriptionKind::Custom) | Err(_) => "особая",
+    }
+}
+
+fn renewal_word(state: &State) -> String {
+    match state.days.filter(|_| state.on) {
+        Some(days) => format!("на {}", format::days(days)),
+        None if state.on => "включено".into(),
+        None => "выключено".into(),
+    }
 }
 
 pub fn period_text(username: &str, tariff: &str, want: u32, got: u32) -> String {
@@ -315,9 +414,95 @@ impl Case<'_> {
             return self.hand_over(handed);
         }
         match self.put {
-            Some(put) => self.update(put, until, days),
+            Some(put) => self.update(put, false, until, days),
             None => self.compare(days),
         }
+    }
+
+    pub fn refresh(
+        &self,
+        until: DateTime<Utc>,
+        days: impl Fn(Option<i64>, Option<u32>) -> Option<u32>,
+    ) -> Option<Refresh> {
+        if self.here.paid || self.handed.is_some() || self.put.is_some() {
+            return None;
+        }
+        let here = &self.here.state;
+        let mut step = self.update(here, true, until, days);
+        if step.next == *here {
+            return Some(Refresh { step, change: None });
+        }
+        let notes = std::mem::take(&mut step.lines)
+            .into_iter()
+            .map(|line| Line {
+                code: line.code,
+                text: match (line.code, self.want.asked) {
+                    ("tariff_deleted", _) => format!(
+                        "Этот тариф вы здесь удалили: подписка доработает до {}, но продлить её на нём нельзя. Переведите клиента на другой тариф",
+                        until.format("%d.%m.%Y")
+                    ),
+                    ("autorenew_period", Some(asked)) => format!(
+                        "В старой панели автопродление шло на {}, такого срока у тарифа здесь нет",
+                        format::days(asked)
+                    ),
+                    _ => line.text,
+                },
+            })
+            .collect();
+        let change = Change {
+            text: self.difference(&step.next),
+            notes,
+        };
+        Some(Refresh {
+            step,
+            change: Some(change),
+        })
+    }
+
+    fn difference(&self, next: &State) -> String {
+        let here = &self.here.state;
+        let mut parts = Vec::new();
+        if next.tariff != here.tariff {
+            parts.push(format!(
+                "тариф {} → «{}»",
+                match &self.here.tariff_name {
+                    Some(name) => format!("«{name}»"),
+                    None => "не указан".into(),
+                },
+                self.want_name
+            ));
+        }
+        if next.kind != here.kind {
+            parts.push(format!(
+                "вид: {} → {}",
+                kind_word(&here.kind),
+                kind_word(&next.kind)
+            ));
+        }
+        if next.devices() != here.devices() {
+            let priced = here.price.is_some() || next.price.is_some();
+            let shown = |state: &State, currency: Currency| match (state.limit, state.price) {
+                (Some(limit), _) => format!("всего {limit}"),
+                (None, _) if !priced => format!("доп. {}", state.extra),
+                (None, None) => format!("доп. {} по цене тарифа", state.extra),
+                (None, Some(0)) => format!("доп. {} бесплатно", state.extra),
+                (None, Some(price)) => format!(
+                    "доп. {} по {}",
+                    state.extra,
+                    format::money_exact(Money::new(price, currency))
+                ),
+            };
+            parts.push(format!(
+                "устройства: {} → {}",
+                shown(here, self.here.currency.unwrap_or(self.currency)),
+                shown(next, self.currency)
+            ));
+        }
+        let (was, now) = (renewal_word(here), renewal_word(next));
+        if was != now {
+            parts.push(format!("автопродление: {was} → {now}"));
+        }
+        parts.join("; ")
     }
 
     fn hand_over(&self, who: Handed<'_>) -> Step {
@@ -353,6 +538,7 @@ impl Case<'_> {
     fn update(
         &self,
         put: &State,
+        anew: bool,
         until: DateTime<Utc>,
         days: impl Fn(Option<i64>, Option<u32>) -> Option<u32>,
     ) -> Step {
@@ -410,7 +596,7 @@ impl Case<'_> {
         } else {
             days(next.tariff, None)
         };
-        let same = put.on && put.asked == want.asked;
+        let same = !anew && put.on && put.asked == want.asked;
         if !want.on {
             if on_ours {
                 next.on = false;

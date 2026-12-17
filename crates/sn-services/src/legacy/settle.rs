@@ -209,13 +209,14 @@ fn old_price(base_minor: i64, days: u32, wish: &LRenewWish) -> f64 {
     }
 }
 
-pub const CODES: [&str; 6] = [
+pub const CODES: [&str; 7] = [
     "variant_unclear",
     "autorenew_client",
     "subscription_changed",
     "subscription_differs",
     "subscription_gone",
     "subscription_owner",
+    super::follow::REFRESHED,
 ];
 
 pub struct Before {

@@ -153,6 +153,8 @@ pub struct Preview {
     pub multi: Option<super::multi::MultiPlan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codes: Option<CodesPlan>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh: Option<super::follow::RefreshPlan>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,6 +163,8 @@ pub struct StartOptions {
     pub replace_mail: bool,
     #[serde(default)]
     pub replace_multi: bool,
+    #[serde(default)]
+    pub refresh_subscriptions: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,6 +204,10 @@ pub struct Outcome {
     pub mail: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub multi: bool,
+    #[serde(default)]
+    pub refreshed: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub late_variants: Vec<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -215,6 +223,7 @@ pub struct RunView {
     pub state: RunState,
     pub file: FileView,
     pub preview: Option<Preview>,
+    pub options: StartOptions,
     pub progress: Option<Progress>,
     pub outcome: Option<Outcome>,
     pub error: Option<String>,
@@ -248,6 +257,7 @@ struct Raw {
     file_size: i64,
     file_path: Option<String>,
     preview: Option<serde_json::Value>,
+    options: Option<serde_json::Value>,
     progress: Option<serde_json::Value>,
     outcome: Option<serde_json::Value>,
     error: Option<String>,
@@ -260,8 +270,8 @@ struct Raw {
 }
 
 const SELECT: &str = "SELECT r.id, r.public_id, r.source, r.state, r.file_name, r.file_size, r.file_path, \
-    r.preview, r.progress, r.outcome, r.error, r.created_by, r.created_at, r.started_at, r.finished_at, a.email, \
-    (SELECT count(*) FROM import_issues i WHERE i.run_id = r.id) AS issues \
+    r.preview, r.options, r.progress, r.outcome, r.error, r.created_by, r.created_at, r.started_at, r.finished_at, a.email, \
+    (SELECT count(*) FROM import_issues i WHERE i.run_id = r.id AND i.code <> 'subscription_refreshed') AS issues \
     FROM import_runs r LEFT JOIN admins a ON a.id = r.created_by";
 
 fn decode<T: serde::de::DeserializeOwned>(value: Option<serde_json::Value>) -> Option<T> {
@@ -296,6 +306,7 @@ fn row_of(raw: Raw) -> (RunRow, RunView) {
             size: raw.file_size,
         },
         preview,
+        options: decode(raw.options).unwrap_or_default(),
         progress: decode(raw.progress),
         outcome: decode(raw.outcome),
         error: raw.error,
@@ -515,6 +526,15 @@ pub async fn add_issues(db: &mut impl Db, id: i64, issues: &[IssueRow]) -> Servi
         .await?;
     }
     Ok(())
+}
+
+pub async fn options(db: &mut impl Db, id: i64) -> ServiceResult<StartOptions> {
+    let options: Option<serde_json::Value> =
+        sqlx::query_scalar("SELECT options FROM import_runs WHERE id = $1")
+            .bind(id)
+            .fetch_optional(db.conn())
+            .await?;
+    Ok(decode(options).unwrap_or_default())
 }
 
 type IssueRaw = (

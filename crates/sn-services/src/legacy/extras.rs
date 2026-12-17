@@ -761,14 +761,7 @@ impl<'a> Extras<'a> {
 
     async fn options(&self) -> ServiceResult<super::runs::StartOptions> {
         let mut conn = self.services.store().conn().await?;
-        let options: Option<Value> =
-            sqlx::query_scalar("SELECT options FROM import_runs WHERE id = $1")
-                .bind(self.run_id)
-                .fetch_optional(conn.conn())
-                .await?;
-        Ok(options
-            .and_then(|o| serde_json::from_value::<super::runs::StartOptions>(o).ok())
-            .unwrap_or_default())
+        super::runs::options(&mut conn, self.run_id).await
     }
 
     async fn replace_mail(&self) -> ServiceResult<bool> {

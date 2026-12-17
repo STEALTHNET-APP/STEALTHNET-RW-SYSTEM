@@ -781,7 +781,7 @@ pub(super) async fn import_legacy(
 ) -> (Preview, Outcome) {
     let remna = check::fetch_remna(&env.services).await;
     let mut legacy = legacy.clone();
-    let checked = check::preview(&env.services, &mut legacy, remna)
+    let checked = check::preview(&env.services, &mut legacy, remna, None)
         .await
         .unwrap();
     let mut conn = env.services.store().conn().await.unwrap();
@@ -1515,7 +1515,7 @@ async fn без_remnawave_проверка_просит_подключить_п�
     let dump = archive::open_bytes(&stealthnet_dump(false), &wanted).unwrap();
     let mut legacy = map_dump(&dump).unwrap();
     let remna = check::fetch_remna(&env.services).await;
-    let checked = check::preview(&env.services, &mut legacy, remna)
+    let checked = check::preview(&env.services, &mut legacy, remna, None)
         .await
         .unwrap();
     assert!(!checked.preview.remna.connected);
@@ -1941,7 +1941,7 @@ async fn пустая_или_чужая_remnawave_даёт_понятное_пр
     let legacy = map_dump(&dump).unwrap();
     let check = || async {
         let remna = check::fetch_remna(&env.services).await;
-        check::preview(&env.services, &mut legacy.clone(), remna)
+        check::preview(&env.services, &mut legacy.clone(), remna, None)
             .await
             .unwrap()
             .preview

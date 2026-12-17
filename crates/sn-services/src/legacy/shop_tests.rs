@@ -95,7 +95,7 @@ async fn owner(services: &Services) -> AdminId {
 
 async fn check(env: &Env, legacy: &model::Legacy) -> check::Checked {
     let remna = check::fetch_remna(&env.services).await;
-    check::preview(&env.services, &mut legacy.clone(), remna)
+    check::preview(&env.services, &mut legacy.clone(), remna, None)
         .await
         .unwrap()
 }

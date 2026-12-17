@@ -40,6 +40,7 @@ struct Follow<'a> {
     put: Option<follow::State>,
     who: Option<String>,
     handed: Option<follow::Handed<'a>>,
+    again: bool,
 }
 
 pub struct Applier<'a> {
@@ -65,6 +66,7 @@ pub struct Applier<'a> {
     trial: carry::TrialMode,
     notify: Option<super::Notify>,
     older: bool,
+    refresh: bool,
     told: HashSet<(String, Option<String>)>,
 }
 
@@ -132,6 +134,10 @@ pub(super) fn referral_code(raw: &str) -> Option<String> {
     referral::clean_code(&code)
 }
 
+fn worth<'c>(codes: impl Iterator<Item = &'c str>) -> u64 {
+    codes.filter(|code| *code != follow::REFRESHED).count() as u64
+}
+
 impl<'a> Applier<'a> {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -168,6 +174,7 @@ impl<'a> Applier<'a> {
             trial: carry::TrialMode::Plain,
             notify,
             older: false,
+            refresh: false,
             told: HashSet::new(),
         }
     }
@@ -224,31 +231,11 @@ impl<'a> Applier<'a> {
         if issues.is_empty() {
             return Ok(());
         }
-        self.outcome.issues += issues.len() as u64;
+        self.outcome.issues += worth(issues.iter().map(|i| i.code.as_str()));
         runs::add_issues(db, self.run_id, &issues).await
     }
 
     async fn reopen(&mut self) -> ServiceResult<()> {
-        let mut conn = self.services.store().conn().await?;
-        let codes = &super::settle::CODES[..];
-        sqlx::query(
-            "DELETE FROM import_issues WHERE run_id = $1 AND CASE WHEN code = ANY($2) THEN stage <> 'apply' \
-             ELSE stage = 'apply' OR code IN ('subscription_missing', 'subscription_ambiguous', 'subscription_taken', \
-                 'subscription_shared', 'rule_skipped', 'rule_changed', 'trial_kept', 'variant_late') END",
-        )
-        .bind(self.run_id)
-        .bind(codes)
-        .execute(conn.conn())
-        .await?;
-        let told: Vec<(String, Option<String>)> = sqlx::query_as(
-            "SELECT code, old_id FROM import_issues WHERE run_id = $1 AND code = ANY($2)",
-        )
-        .bind(self.run_id)
-        .bind(codes)
-        .fetch_all(conn.conn())
-        .await?;
-        self.outcome.issues += told.len() as u64;
-        self.told = told.into_iter().collect();
         if self.source() == Source::Stealthnet {
             let clients = legacy_map(self.services, &src_entity(self.source(), "client")).await?;
             let subs =
@@ -259,6 +246,32 @@ impl<'a> Applier<'a> {
                 &subs,
             ));
         }
+        let mut conn = self.services.store().conn().await?;
+        let chosen = runs::options(&mut conn, self.run_id).await?;
+        self.refresh = chosen.refresh_subscriptions
+            && self.source() == Source::Stealthnet
+            && !self.older
+            && !self.legacy.carried.partial;
+        let codes = &super::settle::CODES[..];
+        sqlx::query(
+            "DELETE FROM import_issues WHERE run_id = $1 AND CASE WHEN code = ANY($2) THEN stage <> 'apply' OR ($3 AND code = 'subscription_differs') \
+             ELSE stage = 'apply' OR code IN ('subscription_missing', 'subscription_ambiguous', 'subscription_taken', \
+                 'subscription_shared', 'rule_skipped', 'rule_changed', 'trial_kept', 'variant_late') END",
+        )
+        .bind(self.run_id)
+        .bind(codes)
+        .bind(self.refresh)
+        .execute(conn.conn())
+        .await?;
+        let told: Vec<(String, Option<String>)> = sqlx::query_as(
+            "SELECT code, old_id FROM import_issues WHERE run_id = $1 AND code = ANY($2)",
+        )
+        .bind(self.run_id)
+        .bind(codes)
+        .fetch_all(conn.conn())
+        .await?;
+        self.outcome.issues += worth(told.iter().map(|(code, _)| code.as_str()));
+        self.told = told.into_iter().collect();
         Ok(())
     }
 
@@ -578,6 +591,9 @@ impl<'a> Applier<'a> {
             let mut marks = serde_json::Map::new();
             if self.legacy.carried.base_of(&tariff.old_id).is_some() {
                 carry::variant_marks(&mut marks, tariff);
+            }
+            if late {
+                marks.insert("late".into(), serde_json::Value::Bool(true));
             }
             if let Some(ladder) = ladder
                 && check_device_discounts(ladder, max).is_ok()
@@ -1125,7 +1141,7 @@ impl<'a> Applier<'a> {
         let name = tariff
             .and_then(|t| self.tariff_names.get(&t).cloned())
             .unwrap_or_default();
-        let step = follow::Case {
+        let case = follow::Case {
             username: &at.user.username,
             here: at.here,
             put: at.put.as_ref(),
@@ -1135,10 +1151,15 @@ impl<'a> Applier<'a> {
             doubt: legacy.carried.doubts.get(&sub.old_id).map(String::as_str),
             family: &family,
             handed: at.handed,
-        }
-        .step(at.user.expire_at, |t, chosen| {
-            self.autorenew_days(sub, t, chosen)
-        });
+            currency: legacy.currency,
+        };
+        let until = at.user.expire_at;
+        let days = |t, chosen| self.autorenew_days(sub, t, chosen);
+        let refresh = at.again.then(|| case.refresh(until, days)).flatten();
+        let (step, change) = match refresh {
+            Some(refresh) => (refresh.step, refresh.change),
+            None => (case.step(until, days), None),
+        };
         let here = &at.here.state;
         if step.next != *here {
             let next = &step.next;
@@ -1153,7 +1174,8 @@ impl<'a> Applier<'a> {
                 "UPDATE subscriptions SET tariff_id = $2, kind = $3, autorenew_enabled = $4, \
                  autorenew_period_id = CASE WHEN $5 THEN $6 ELSE autorenew_period_id END, extra_devices = $7, \
                  device_limit = $8, device_price_minor = $9, \
-                 device_price_currency = CASE WHEN $9 IS NULL THEN NULL ELSE COALESCE(device_price_currency, $10) END \
+                 device_price_currency = CASE WHEN $9 IS NULL THEN NULL \
+                     WHEN device_price_minor = $9 THEN COALESCE(device_price_currency, $10) ELSE $10 END \
                  WHERE id = $1",
             )
             .bind(at.id)
@@ -1173,6 +1195,33 @@ impl<'a> Applier<'a> {
             follow::set_mark(marks, mark);
         }
         let who = at.who.clone();
+        if let Some(mut change) = change {
+            sqlx::query(
+                "DELETE FROM import_issues WHERE run_id = $1 AND code = 'autorenew_blocked' AND old_id = $2",
+            )
+            .bind(self.run_id)
+            .bind(&sub.old_id)
+            .execute(tx.conn())
+            .await?;
+            let live = step.next.tariff.filter(|t| !self.deleted.contains(t));
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM client_tariff_blocks WHERE client_id = $1 AND tariff_id = $2)",
+            )
+            .bind(at.here.client)
+            .bind(live)
+            .fetch_one(tx.conn())
+            .await?;
+            if step.next.on && blocked && until > self.services.now() {
+                change.notes.push(follow::blocked_note(until));
+            }
+            self.issue(
+                follow::REFRESHED,
+                "subscription",
+                Some(&sub.old_id),
+                who.clone(),
+                change.done(&at.user.username),
+            );
+        }
         for line in step.lines {
             if super::settle::CODES.contains(&line.code) {
                 self.issue(
@@ -1254,7 +1303,7 @@ impl<'a> Applier<'a> {
         let total = self.legacy.subscriptions.len();
         let now = self.services.now();
         let follows = source == Source::Stealthnet;
-        let put = follow::Marks::of(self.legacy, &map);
+        let put = follow::Marks::of(self.legacy, &map, Some(self.run_id));
         let age = follow::Age::of(self.legacy);
         let older = self.older;
         let who: HashMap<&str, String> = self
@@ -1392,7 +1441,12 @@ impl<'a> Applier<'a> {
                     .unwrap_or_default();
                 let own = put.find(&sub.old_id, sub_id).cloned();
                 let handed = here.get(&sub_id).is_some_and(|at| at.client != client_id);
-                let open = own.is_none() && (created || !older) && !handed;
+                let carried = put.carried(&sub.old_id, sub_id);
+                let again = self.refresh
+                    && carried
+                    && own.is_none()
+                    && here.get(&sub_id).is_some_and(|at| !at.paid && !handed);
+                let open = own.is_none() && (created || !older) && !handed && !again;
                 let ours = marks.contains_key("device_price");
                 if open
                     && !marks.contains_key("device_limit")
@@ -1428,8 +1482,12 @@ impl<'a> Applier<'a> {
                         }),
                         put: own,
                         who: who.get(sub.client_old_id.as_str()).cloned(),
+                        again,
                     };
                     self.follow(&mut tx, &at, &mut marks).await?;
+                }
+                if follows && !created && !carried {
+                    follow::set_met(&mut marks, self.run_id);
                 }
                 if follows && !older {
                     age.record(&mut marks);
@@ -2113,6 +2171,16 @@ impl<'a> Applier<'a> {
             .map(|c| c.balance_minor)
             .sum();
         let mut conn = self.services.store().conn().await?;
+        self.outcome.late_variants =
+            carry::late_variants(&mut conn, self.legacy, &self.tariffs).await?;
+        let refreshed: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM import_issues WHERE run_id = $1 AND stage = 'apply' AND code = $2",
+        )
+        .bind(self.run_id)
+        .bind(follow::REFRESHED)
+        .fetch_one(conn.conn())
+        .await?;
+        self.outcome.refreshed = refreshed.max(0) as u64;
         let moved: i64 = sqlx::query_scalar(
             "SELECT COALESCE(sum(delta_minor), 0)::bigint FROM balance_entries \
              WHERE kind IN ('migration_opening', 'admin_adjust') AND idempotency_key LIKE $1",
