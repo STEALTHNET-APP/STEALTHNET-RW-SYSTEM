@@ -1514,7 +1514,7 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
     if let Some(line) = devices_line(&services, c, client, &cart, view.current.as_ref()).await? {
         lines.add(line);
     }
-    let total = text::money(quote.total);
+    let total = text::money_exact(quote.total);
     lines.add(match quote.stars {
         Some(stars) => ui::text(
             c,
@@ -1549,8 +1549,8 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
                     c,
                     "buy.balance_short",
                     &[
-                        ("missing", Text(&text::money(*missing))),
-                        ("balance", Text(&text::money(*balance))),
+                        ("missing", Text(&text::money_exact(*missing))),
+                        ("balance", Text(&text::money_exact(*balance))),
                     ],
                 ));
             }

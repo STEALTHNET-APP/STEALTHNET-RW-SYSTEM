@@ -148,6 +148,10 @@ async fn tap(bench: &Bench, person: &Person, data: &str) -> Shown {
     bench.services.set_remna(Some(person.remna.clone()));
     let seen = bench.server.received_requests().await.unwrap().len();
     handle_update(&bench.ctx, press(1_000 + seen as i64, &person.from, data)).await;
+    last_shown(bench, seen).await
+}
+
+async fn last_shown(bench: &Bench, seen: usize) -> Shown {
     let body = bench
         .server
         .received_requests()
@@ -242,6 +246,94 @@ async fn выключено_кнопка_ведёт_на_страницу_а_с�
 
     switch(&bench, false, None).await;
     let off = tap(&bench, &person, &format!("con:{id}")).await;
+    assert_eq!(off.flat(), usual.flat());
+    bench.db.cleanup().await;
+}
+
+async fn ready(bench: &Bench, person: &Person, order: &str) -> Shown {
+    bench.services.set_remna(Some(person.remna.clone()));
+    let chat = person.from["id"].as_i64().unwrap();
+    let client = client_of(&bench.services, chat).await.unwrap();
+    let config = BotConfig {
+        api_base: bench.server.uri(),
+        ..BotConfig::default()
+    };
+    let sent = NotifyHandler::new(&config)
+        .handle(
+            &bench.services,
+            &JobPayload::Notify {
+                client_id: client.id,
+                template: "order.fulfilled".into(),
+                params: serde_json::json!({
+                    "order_kind": order,
+                    "subscription_id": person.ids[0],
+                    "expire_at": "2027-01-20T10:00:00Z",
+                }),
+            },
+            1,
+        )
+        .await;
+    assert!(matches!(sent, JobResult::Done), "{sent:?}");
+    last_shown(bench, 0).await
+}
+
+async fn ready_button(bench: &Bench, hidden: bool) {
+    bench
+        .services
+        .bot_content_ops()
+        .update_content(
+            &ContentUpdate {
+                buttons: BTreeMap::from([(
+                    "notify.btn.connect".to_string(),
+                    Some(ButtonOverride {
+                        hidden,
+                        ..ButtonOverride::default()
+                    }),
+                )]),
+                ..ContentUpdate::default()
+            },
+            bench.admin,
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn кнопка_подключить_в_сообщении_о_готовой_подписке_только_по_настройке() {
+    let Some(bench) = bench().await else { return };
+    public_site(&bench.services).await;
+    let remna = Arc::new(FakeRemnawave::new());
+    let person = client(&bench, &remna, 4111, "ru", 1).await;
+    let id = person.ids[0];
+    let page = "https://sub.example.com/short41110";
+
+    let usual = ready(&bench, &person, "new").await;
+    assert_eq!(usual.flat(), [("Подписка", "subs")]);
+
+    ready_button(&bench, false).await;
+    let on = ready(&bench, &person, "new").await;
+    assert_eq!(on.text, usual.text);
+    assert_eq!(on.flat(), [("Подключить", page), ("Подписка", "subs")]);
+    assert_eq!(on.rows.len(), 2);
+    let renewed = ready(&bench, &person, "renewal").await;
+    assert_eq!(renewed.flat(), [("Подписка", "subs")]);
+
+    remna.fail_next(Fault::Unavailable);
+    let without = ready(&bench, &person, "new").await;
+    assert_eq!(without.flat(), [("Подписка", "subs")]);
+
+    switch(&bench, true, None).await;
+    let inside = ready(&bench, &person, "new").await;
+    let open = format!("con:{id}");
+    assert_eq!(
+        inside.flat(),
+        [("Подключить", open.as_str()), ("Подписка", "subs")]
+    );
+    let card = tap(&bench, &person, &format!("sub:{id}")).await;
+    assert_eq!(card.target("Подключиться"), Some(open.as_str()));
+
+    ready_button(&bench, true).await;
+    let off = ready(&bench, &person, "new").await;
     assert_eq!(off.flat(), usual.flat());
     bench.db.cleanup().await;
 }

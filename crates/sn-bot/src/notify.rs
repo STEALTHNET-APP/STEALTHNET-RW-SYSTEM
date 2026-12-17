@@ -84,7 +84,7 @@ fn raw(params: &serde_json::Value, key: &str) -> Option<String> {
         serde_json::Value::Number(n) => Some(n.to_string()),
         value @ serde_json::Value::Object(_) => serde_json::from_value::<Money>(value.clone())
             .ok()
-            .map(text::money),
+            .map(text::money_exact),
         _ => None,
     }
 }
@@ -987,6 +987,14 @@ impl NotifyHandler {
             if template == templates::SUPPORT_REPLY
                 && !client.is_blocked()
                 && let Some(button) = ticket_button(&content.content, &settings, params)
+            {
+                rendered.keyboard = Keyboard::new()
+                    .row(vec![button])
+                    .rows(rendered.keyboard.inline_keyboard);
+            }
+            if canonical(template, params) == templates::SUBSCRIPTION_READY
+                && let Some(button) =
+                    crate::connect::ready_button(services, &content.content, client, params).await
             {
                 rendered.keyboard = Keyboard::new()
                     .row(vec![button])

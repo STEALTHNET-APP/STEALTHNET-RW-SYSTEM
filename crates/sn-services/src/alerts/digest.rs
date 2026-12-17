@@ -1,4 +1,4 @@
-use super::{Alert, AlertsOps, amount_text, client_label, cut, escape};
+use super::{Alert, AlertsOps, ClientFace, amount_text, client_face, client_label, cut, escape};
 use crate::checkout::TRIAL_NAME;
 use crate::clients::{OrderBrief, method_title, order_brief};
 use crate::error::ServiceResult;
@@ -49,6 +49,18 @@ fn client_ref(base: Option<&str>, id: ClientId, text: &str) -> String {
         Some(base) => format!("<a href=\"{base}/admin/clients/{}\">{text}</a>", id.0),
         None => text.to_string(),
     }
+}
+
+fn buyer_parts(base: Option<&str>, id: ClientId, face: &ClientFace) -> Vec<String> {
+    let name = escape(&cut(&face.label, NAME_MAX));
+    let Some(link) = &face.telegram else {
+        return vec![client_ref(base, id, &name)];
+    };
+    let mut parts = vec![format!("<a href=\"{link}\">{name}</a>")];
+    if base.is_some() {
+        parts.push(client_ref(base, id, &format!("№{}", id.0)));
+    }
+    parts
 }
 
 fn utm_text(utm: &Utm) -> String {
@@ -331,10 +343,7 @@ impl AlertsOps<'_> {
                 let Some(payment) = payments.get(id) else {
                     continue;
                 };
-                let name = escape(&cut(
-                    &client_label(&mut conn, payment.client_id.0).await,
-                    NAME_MAX,
-                ));
+                let face = client_face(&mut conn, payment.client_id.0).await;
                 let method = escape(&method_title(registry, currency, payment));
                 let via = match registry
                     .get(payment.provider.as_str())
@@ -349,10 +358,10 @@ impl AlertsOps<'_> {
                 if let Some(order) = orders.get(&payment.order_id) {
                     parts.push(bought_text(&order_brief(order, &tariffs)));
                 }
-                parts.push(client_ref(base.as_deref(), payment.client_id, &name));
+                parts.extend(buyer_parts(base.as_deref(), payment.client_id, &face));
                 parts.push(via);
                 if let Some(rest) = left.get(id) {
-                    parts.push(format!("остаток {}", format::money(*rest)));
+                    parts.push(rest_text(*rest));
                 }
                 let outcome = outcomes.get(id).copied().unwrap_or_default();
                 parts.extend(
@@ -469,6 +478,10 @@ impl AlertsOps<'_> {
             .await?;
         Ok(out)
     }
+}
+
+pub(super) fn rest_text(rest: Money) -> String {
+    format!("остаток {}", format::money_exact(rest))
 }
 
 async fn balance_left<'p>(

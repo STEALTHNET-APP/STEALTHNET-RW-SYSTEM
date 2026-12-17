@@ -12,6 +12,7 @@ use sn_domain::alerts::{
     APART_KEY, AlertKind, AlertRoute, AlertsConfig, SETTING_KEY, START_PREFIX, TOPIC_RIGHT,
     TopicMap, clean_topic,
 };
+use sn_domain::channel::username_valid;
 use sn_domain::client::IdentityKind;
 use sn_domain::format;
 use sn_domain::ids::{AdminId, ClientId};
@@ -498,7 +499,7 @@ fn amount_line(amount: &serde_json::Value) -> Option<String> {
 
 fn amount_text(amount: Amount) -> String {
     match amount.as_money() {
-        Some(value) => format::money(value),
+        Some(value) => format::money_exact(value),
         None => format!(
             "{} {}",
             amount.minor,
@@ -1344,9 +1345,34 @@ fn domain_alert(notice: &DomainNotice, offset: FixedOffset, now: DateTime<Utc>) 
     }
 }
 
+struct ClientFace {
+    label: String,
+    telegram: Option<String>,
+}
+
+fn telegram_link(id: &str, username: Option<&str>) -> Option<String> {
+    match username.filter(|name| username_valid(name)) {
+        Some(name) => Some(format!("https://t.me/{name}")),
+        None => id
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .filter(|id| *id > 0)
+            .map(|id| format!("tg://user?id={id}")),
+    }
+}
+
 async fn client_label(db: &mut impl Db, client_id: i64) -> String {
+    client_face(db, client_id).await.label
+}
+
+async fn client_face(db: &mut impl Db, client_id: i64) -> ClientFace {
+    let nameless = |telegram: Option<String>| ClientFace {
+        label: format!("клиент №{client_id}"),
+        telegram,
+    };
     let Ok(identities) = db.clients().identities(ClientId(client_id)).await else {
-        return format!("клиент №{client_id}");
+        return nameless(None);
     };
     if let Some(telegram) = identities.iter().find(|i| i.kind == IdentityKind::Telegram) {
         let field = |key: &str| {
@@ -1363,16 +1389,26 @@ async fn client_label(db: &mut impl Db, client_id: i64) -> String {
             .flatten()
             .collect::<Vec<_>>()
             .join(" ");
-        return match (name.is_empty(), field("username")) {
+        let username = field("username");
+        let link = telegram_link(&telegram.value, username.as_deref());
+        let label = match (name.is_empty(), username) {
             (false, Some(user)) => format!("{name} (@{user})"),
             (false, None) => name,
             (true, Some(user)) => format!("@{user}"),
-            (true, None) => format!("клиент №{client_id}"),
+            (true, None) => return nameless(link),
+        };
+        return ClientFace {
+            label,
+            telegram: link,
         };
     }
-    sn_domain::client::shown_email(&identities)
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("клиент №{client_id}"))
+    match sn_domain::client::shown_email(&identities) {
+        Some(email) => ClientFace {
+            label: email.to_string(),
+            telegram: None,
+        },
+        None => nameless(None),
+    }
 }
 
 impl<'a> AlertsOps<'a> {

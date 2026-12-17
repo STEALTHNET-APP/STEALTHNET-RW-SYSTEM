@@ -366,6 +366,93 @@ async fn баланс_берётся_у_хостеров_по_api() {
 }
 
 #[tokio::test]
+async fn баланс_one_dash_и_понятные_отказы() {
+    let server = MockServer::start().await;
+    let reply = |key: &str, response: ResponseTemplate| {
+        Mock::given(method("GET"))
+            .and(path("/onedash/api/balance"))
+            .and(header("authorization", format!("Bearer {key}").as_str()))
+            .respond_with(response)
+            .mount(&server)
+    };
+    let json =
+        |status: u16, body: serde_json::Value| ResponseTemplate::new(status).set_body_json(body);
+    let refused = |err: &str, message: &str| json!({"type": false, "err": err, "message": message});
+    reply(
+        "good",
+        json(
+            200,
+            json!({"type": true, "data": {"balance": 100.5, "currency": "RUB", "locale": "ru"}}),
+        ),
+    )
+    .await;
+    reply(
+        "text",
+        json(200, json!({"type": true, "data": {"balance": "7"}})),
+    )
+    .await;
+    reply("bad", json(401, refused("unauthorized", "Invalid key"))).await;
+    reply("closed", json(403, refused("ip_denied", "IP denied"))).await;
+    reply(
+        "busy",
+        json(429, refused("rate_limit", "Too many")).insert_header("retry-after", "125"),
+    )
+    .await;
+    reply("busy-plain", ResponseTemplate::new(429)).await;
+    reply(
+        "false",
+        json(200, refused("wrong_parameters", "Bad request")),
+    )
+    .await;
+    reply("odd", json(200, json!({"balance": 100}))).await;
+    reply("empty", json(200, json!({"type": true, "data": {}}))).await;
+    reply(
+        "html",
+        ResponseTemplate::new(200).set_body_string("<html>maintenance</html>"),
+    )
+    .await;
+    reply("down", json(503, refused("unavailable", "Try later"))).await;
+
+    let endpoints = Endpoints::local(&server.uri());
+    let http = client();
+    let ask = |key: &'static str| fetch_balance(&http, &endpoints, Hoster::Onedash, key);
+    assert_eq!(
+        ask("good").await.unwrap(),
+        Balance {
+            minor: 10_050,
+            pending_minor: None,
+            currency: "RUB".into(),
+            hours_left: None,
+        }
+    );
+    let text = ask("text").await.unwrap();
+    assert_eq!((text.minor, text.currency.as_str()), (700, "RUB"));
+    for (key, wanted) in [
+        ("bad", "хостер не принял ключ API"),
+        (
+            "closed",
+            "хостер не пускает с адреса панели: добавьте IP сервера в список разрешённых у ключа One Dash",
+        ),
+        (
+            "busy",
+            "хостер просит реже проверять баланс: подождите 3 мин",
+        ),
+        ("busy-plain", "хостер просит реже проверять баланс"),
+        ("false", "Bad request"),
+        ("odd", "непонятный ответ One Dash"),
+        ("empty", "в ответе One Dash нет баланса"),
+        ("html", "хостер прислал не JSON"),
+        ("down", "хостер ответил 503: Try later"),
+    ] {
+        assert_eq!(ask(key).await.unwrap_err(), wanted, "{key}");
+    }
+    assert_eq!(
+        Endpoints::default().balance_url(Hoster::Onedash),
+        "https://api.rdp-onedash.ru/api/balance"
+    );
+}
+
+#[tokio::test]
 async fn курс_берётся_у_цб_а_при_сбое_у_зеркала() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))

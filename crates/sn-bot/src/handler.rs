@@ -1388,7 +1388,7 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
     } else {
         None
     };
-    let balance_text = balance.map(text::money).unwrap_or_default();
+    let balance_text = balance.map(text::money_exact).unwrap_or_default();
     let common = [
         ("brand", Text(settings.brand_name.as_str())),
         ("name", Text(name.as_str())),

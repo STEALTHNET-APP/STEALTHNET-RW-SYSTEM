@@ -94,7 +94,7 @@ pub fn money_exact(value: Money) -> String {
 }
 
 pub fn money_signed(value: Money) -> String {
-    let shown = money(value);
+    let shown = money_exact(value);
     match shown.strip_prefix('-') {
         Some(rest) => format!("\u{2212}{rest}"),
         None => shown,
@@ -136,7 +136,7 @@ pub fn devices_from(n: u32) -> String {
 
 pub fn amount(value: Amount) -> String {
     match (value.as_money(), value.as_stars()) {
-        (Some(value), _) => money(value),
+        (Some(value), _) => money_exact(value),
         (None, Some(value)) => stars(value),
         (None, None) => value.to_string(),
     }

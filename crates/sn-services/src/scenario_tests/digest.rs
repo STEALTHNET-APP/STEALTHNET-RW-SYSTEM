@@ -213,7 +213,9 @@ async fn новые_оплаты_приходят_пачкой_со_способ
     let name = format!("«{}»", tariff.name);
     assert_eq!(
         lines[1],
-        format!("$7.99 · {name} на 3\u{a0}месяца · Алексей (@morozov_a) · Lava.top, PayPal")
+        format!(
+            "$7.99 · {name} на 3\u{a0}месяца · <a href=\"https://t.me/morozov_a\">Алексей (@morozov_a)</a> · Lava.top, PayPal"
+        )
     );
     assert!(
         lines[2].ends_with("· Crypto Pay · автопродление"),
@@ -236,5 +238,75 @@ async fn новые_оплаты_приходят_пачкой_со_способ
     assert_eq!(alerts[0].html.lines().count(), 2);
     assert_eq!(alerts[0].path, format!("/admin/clients/{}", client.0));
     assert!(collected(services, AlertKind::Sales).await.is_empty());
+    env.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn из_новой_оплаты_можно_перейти_в_telegram_клиента_и_в_админку() {
+    let Some(env) = env().await else { return };
+    let services = &env.services;
+    with_public_url(services);
+    let tariff = tariff_with(
+        services,
+        CurrencyPrices {
+            usd: Some(799),
+            rub: None,
+        },
+    )
+    .await;
+    let named = telegram_client(services, 9_101).await;
+    let nameless = telegram_client(services, 9_102).await;
+    let mailed = telegram_client(services, 9_103).await;
+    for (sql, id) in [
+        (
+            "UPDATE client_identities SET meta = jsonb_build_object('first_name', 'Ира <b>') \
+             WHERE client_id = $1",
+            nameless.0,
+        ),
+        (
+            "UPDATE client_identities SET kind = 'email', value = 'ira@example.com', meta = '{}' \
+             WHERE client_id = $1",
+            mailed.0,
+        ),
+    ] {
+        exec(services, sql, id).await;
+    }
+    assert!(collected(services, AlertKind::Sales).await.is_empty());
+    for client in [named, nameless, mailed] {
+        let payment = pending_payment(services, client, &tariff, providers::CRYPTOPAY, false).await;
+        paid(services, &payment).await;
+    }
+    let alerts = collected(services, AlertKind::Sales).await;
+    let lines: Vec<&str> = alerts[0].html.lines().collect();
+    let admin = |id: ClientId, text: &str| {
+        format!(
+            "<a href=\"https://panel.example.com/admin/clients/{}\">{text}</a>",
+            id.0
+        )
+    };
+    let line = |client: String| {
+        format!(
+            "$7.99 · «{}» на 3\u{a0}месяца · {client} · Crypto Pay",
+            tariff.name
+        )
+    };
+    assert_eq!(
+        lines[1],
+        line(format!(
+            "<a href=\"https://t.me/morozov_a\">Алексей (@morozov_a)</a> · {}",
+            admin(named, &format!("№{}", named.0))
+        ))
+    );
+    assert_eq!(
+        lines[2],
+        line(format!(
+            "<a href=\"tg://user?id=9102\">Ира &lt;b&gt;</a> · {}",
+            admin(nameless, &format!("№{}", nameless.0))
+        ))
+    );
+    assert_eq!(lines[3], line(admin(mailed, "ira@example.com")));
+    let discord = crate::alert_channels::discord(&alerts[0].html);
+    assert!(discord.contains("](https://t.me/morozov_a)"), "{discord}");
+    assert!(!discord.contains("tg://"), "{discord}");
     env.db.cleanup().await;
 }

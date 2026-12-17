@@ -369,7 +369,7 @@ fn standard_referral(c: &BotContent, overview: &ReferralOverview, link: Option<&
             lines.add(ui::text(
                 c,
                 "ref.earned",
-                &[("amount", Text(&text::money(overview.earned)))],
+                &[("amount", Text(&text::money_exact(overview.earned)))],
             ));
             true
         }
@@ -378,13 +378,13 @@ fn standard_referral(c: &BotContent, overview: &ReferralOverview, link: Option<&
         lines.add(ui::text(
             c,
             "ref.balance",
-            &[("amount", Text(&text::money(overview.balance)))],
+            &[("amount", Text(&text::money_exact(overview.balance)))],
         ));
         if overview.transferred.minor > 0 {
             lines.add(ui::text(
                 c,
                 "ref.transferred",
-                &[("amount", Text(&text::money(overview.transferred)))],
+                &[("amount", Text(&text::money_exact(overview.transferred)))],
             ));
         }
     }
@@ -406,20 +406,23 @@ fn own_referral(
         ("percent1", Some(percent(0))),
         ("invited1", Some(first.invited.to_string())),
         ("buyers", Some(details.buyers.to_string())),
-        ("income1", Some(text::money(first.earned))),
+        ("income1", Some(text::money_exact(first.earned))),
         ("percent2", second_on.then(|| percent(1))),
         ("invited2", second_on.then(|| second.invited.to_string())),
-        ("income2", second_on.then(|| text::money(second.earned))),
+        (
+            "income2",
+            second_on.then(|| text::money_exact(second.earned)),
+        ),
         ("percent3", third_on.then(|| percent(2))),
         ("invited3", third_on.then(|| third.invited.to_string())),
-        ("income3", third_on.then(|| text::money(third.earned))),
-        ("earned", Some(text::money(overview.earned))),
+        ("income3", third_on.then(|| text::money_exact(third.earned))),
+        ("earned", Some(text::money_exact(overview.earned))),
         (
             "withdrawn",
-            (payouts || details.withdrawn.minor > 0).then(|| text::money(details.withdrawn)),
+            (payouts || details.withdrawn.minor > 0).then(|| text::money_exact(details.withdrawn)),
         ),
-        ("transferred", Some(text::money(overview.transferred))),
-        ("balance", Some(text::money(overview.balance))),
+        ("transferred", Some(text::money_exact(overview.transferred))),
+        ("balance", Some(text::money_exact(overview.balance))),
         (
             "min_withdrawal",
             overview
@@ -494,7 +497,7 @@ async fn referral_screen(turn: &mut Turn<'_>, client: &Client) -> Result<Screen,
                 "ref.withdrawal",
                 &[
                     ("id", Text(&id)),
-                    ("amount", Text(&text::money(withdrawal.amount))),
+                    ("amount", Text(&text::money_exact(withdrawal.amount))),
                     ("status", Text(&status)),
                 ],
             ));
@@ -595,7 +598,7 @@ pub async fn referral_action(
                 c,
                 "ref.amount",
                 &[
-                    ("amount", Text(&text::money(overview.balance))),
+                    ("amount", Text(&text::money_exact(overview.balance))),
                     ("minimum", Html(&minimum)),
                 ],
             ))
@@ -613,7 +616,7 @@ pub async fn referral_action(
                     "ref.cancelled",
                     &[
                         ("id", Text(&withdrawal.id.to_string())),
-                        ("amount", Text(&text::money(withdrawal.amount))),
+                        ("amount", Text(&text::money_exact(withdrawal.amount))),
                     ],
                 ))
                 .keyboard(back_to_referral(turn, "common.btn.back"))
@@ -636,7 +639,7 @@ fn not_enough(turn: &Turn<'_>, balance: Money, least: Option<Money>) -> Screen {
     let shown = content.content.lines(
         "ref.low",
         &[
-            ("balance", Some(Text(&text::money(balance)))),
+            ("balance", Some(Text(&text::money_exact(balance)))),
             ("min_withdrawal", least.as_deref().map(Text)),
         ],
     );
@@ -659,7 +662,7 @@ async fn transfer_prompt(turn: &mut Turn<'_>, client: &Client) -> Result<Screen,
     turn.session.wait_for(Awaiting::TransferAmount);
     let content = turn.content();
     let c = &*content;
-    let amount = text::money(overview.balance);
+    let amount = text::money_exact(overview.balance);
     Ok(Screen::new(ui::text(
         c,
         "ref.transfer_amount",
@@ -720,8 +723,8 @@ async fn make_transfer(
             c,
             "ref.transfer_done",
             &[
-                ("amount", Text(&text::money(done.transfer.amount))),
-                ("balance", Text(&text::money(done.balance))),
+                ("amount", Text(&text::money_exact(done.transfer.amount))),
+                ("balance", Text(&text::money_exact(done.balance))),
             ],
         ))
         .keyboard(back_to_referral(turn, "common.btn.back").push(ui::menu(c)))
@@ -920,7 +923,7 @@ pub async fn withdrawal_details(
                 "ref.requested",
                 &[
                     ("id", Text(&withdrawal.id.to_string())),
-                    ("amount", Text(&text::money(withdrawal.amount))),
+                    ("amount", Text(&text::money_exact(withdrawal.amount))),
                 ],
             );
             match payout_target(c, &withdrawal) {
@@ -1326,7 +1329,7 @@ async fn addon_summary(
         "opt.quote",
         &[
             ("label", Text(&label)),
-            ("total", Text(&text::money(quote.total))),
+            ("total", Text(&text::money_exact(quote.total))),
             ("stars", Html(&stars)),
         ],
     ));
@@ -1353,8 +1356,8 @@ async fn addon_summary(
                     c,
                     "buy.balance_short",
                     &[
-                        ("missing", Text(&text::money(*missing))),
-                        ("balance", Text(&text::money(*balance))),
+                        ("missing", Text(&text::money_exact(*missing))),
+                        ("balance", Text(&text::money_exact(*balance))),
                     ],
                 ));
             }

@@ -10,7 +10,7 @@ pub const MAX: usize = 800;
 const SOURCE_MAX: usize = 4000;
 const UNKNOWN: &str = "нет данных";
 
-pub const VARS: [&str; 14] = [
+pub const VARS: [&str; 17] = [
     "brand",
     "date",
     "kind",
@@ -23,6 +23,9 @@ pub const VARS: [&str; 14] = [
     "remnawave_version",
     "postgres",
     "disk",
+    "disk_used",
+    "disk_total",
+    "disk_percent",
     "sha256",
     "encryption",
 ];
@@ -37,6 +40,24 @@ pub struct CaptionView {
     pub samples: BTreeMap<&'static str, String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Disk {
+    pub free: u64,
+    pub total: u64,
+}
+
+impl Disk {
+    fn used(self) -> u64 {
+        self.total.saturating_sub(self.free)
+    }
+
+    fn percent(self) -> u64 {
+        let total = u128::from(self.total.max(1));
+        let percent = (u128::from(self.used()) * 100 + total / 2) / total;
+        u64::try_from(percent).unwrap_or(100)
+    }
+}
+
 pub struct Facts {
     pub brand: String,
     pub created_at: DateTime<Utc>,
@@ -46,7 +67,7 @@ pub struct Facts {
     pub panel_version: String,
     pub remnawave_version: Option<String>,
     pub postgres: Option<String>,
-    pub disk: Option<String>,
+    pub disk: Option<Disk>,
     pub sha256: Option<String>,
     pub encryption: &'static str,
 }
@@ -64,6 +85,7 @@ pub fn encryption(key_included: bool, sealed: bool) -> &'static str {
 pub fn values(facts: &Facts, offset: FixedOffset) -> Values {
     let local = facts.created_at.with_timezone(&offset);
     let known = |value: &Option<String>| value.clone().unwrap_or_else(|| UNKNOWN.into());
+    let disk = |shown: fn(Disk) -> String| facts.disk.map_or_else(|| UNKNOWN.into(), shown);
     vec![
         ("brand", facts.brand.clone()),
         (
@@ -92,7 +114,19 @@ pub fn values(facts: &Facts, offset: FixedOffset) -> Values {
         ("panel_version", facts.panel_version.clone()),
         ("remnawave_version", known(&facts.remnawave_version)),
         ("postgres", known(&facts.postgres)),
-        ("disk", known(&facts.disk)),
+        (
+            "disk",
+            disk(|disk| {
+                format!(
+                    "свободно {} из {}",
+                    super::size_text(disk.free),
+                    super::size_text(disk.total)
+                )
+            }),
+        ),
+        ("disk_used", disk(|disk| super::size_text(disk.used()))),
+        ("disk_total", disk(|disk| super::size_text(disk.total))),
+        ("disk_percent", disk(|disk| format!("{}%", disk.percent()))),
         ("sha256", known(&facts.sha256)),
         ("encryption", facts.encryption.into()),
     ]
@@ -116,6 +150,9 @@ fn widest(brand: &str, panel_version: &str) -> Values {
         ("remnawave_version", wide(20)),
         ("postgres", wide(20)),
         ("disk", "свободно 1023,99 ГБ из 1023,99 ГБ".into()),
+        ("disk_used", "1023,99 ГБ".into()),
+        ("disk_total", "1023,99 ГБ".into()),
+        ("disk_percent", "нет данных".into()),
         ("sha256", wide(64)),
         ("encryption", encryption(true, true).into()),
     ]
@@ -220,6 +257,8 @@ pub fn render(
 mod tests {
     use super::*;
 
+    const GB: u64 = 1024 * 1024 * 1024;
+
     fn facts() -> Facts {
         Facts {
             brand: "Test VPN".into(),
@@ -235,7 +274,10 @@ mod tests {
             panel_version: "0.1.540".into(),
             remnawave_version: Some("2.1.19".into()),
             postgres: Some("16.4".into()),
-            disk: Some("свободно 9,70 ГБ из 18,70 ГБ".into()),
+            disk: Some(Disk {
+                free: 9_700 * GB / 1000,
+                total: 18_700 * GB / 1000,
+            }),
             sha256: Some("ab".repeat(32)),
             encryption: encryption(false, true),
         }
@@ -278,6 +320,26 @@ mod tests {
             fill("{name} {brand} {", &values),
             "{name} A&amp;B &lt;VPN&gt; {"
         );
+    }
+
+    #[test]
+    fn занятое_место_размер_диска_и_процент_отдельно() {
+        let line = "Диск: {disk_used} из {disk_total} ({disk_percent})";
+        let shown = |disk: Option<Disk>| {
+            let facts = Facts { disk, ..facts() };
+            fill(line, &values(&facts, msk()))
+        };
+        let disk = |free: u64, total: u64| Some(Disk { free, total });
+        assert_eq!(
+            check(line, "VPN", "0.1.540"),
+            Ok(Some(line.into())),
+            "подстановки известны"
+        );
+        assert_eq!(shown(facts().disk), "Диск: 9,00 ГБ из 18,70 ГБ (48%)");
+        assert_eq!(shown(disk(0, 10 * GB)), "Диск: 10,00 ГБ из 10,00 ГБ (100%)");
+        assert!(shown(disk(10 * GB, 10 * GB)).ends_with("(0%)"));
+        assert!(shown(disk(20 * GB, 10 * GB)).ends_with("(0%)"));
+        assert_eq!(shown(None), "Диск: нет данных из нет данных (нет данных)");
     }
 
     #[test]

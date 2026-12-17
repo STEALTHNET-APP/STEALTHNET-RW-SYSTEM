@@ -199,6 +199,28 @@ async fn без_пробного_периода_вид_не_показывает
     kit.db.cleanup().await;
 }
 
+#[test]
+fn копейки_в_новых_оплатах_не_округляются() {
+    use sn_domain::money::{Amount, Currency, Money};
+    let rub = |minor| Money::new(minor, Currency::Rub);
+    assert_eq!(
+        crate::alerts::digest::rest_text(rub(41_650)),
+        "остаток 416,50\u{a0}₽"
+    );
+    assert_eq!(
+        crate::alerts::digest::rest_text(rub(41_600)),
+        "остаток 416\u{a0}₽"
+    );
+    assert_eq!(
+        crate::alerts::amount_text(Amount::from(rub(18_450))),
+        "184,50\u{a0}₽"
+    );
+    assert_eq!(
+        crate::alerts::amount_text(Amount::from(rub(19_900))),
+        "199\u{a0}₽"
+    );
+}
+
 #[tokio::test]
 async fn продление_показывает_доп_устройства_а_оплата_с_баланса_остаток() {
     let Some(kit) = kit_with(vec![Arc::new(OptionsModule) as Arc<dyn Module>]).await else {

@@ -249,7 +249,7 @@ async fn quote(
         "gift.quote",
         &[
             ("label", Text(&label)),
-            ("total", Text(&text::money(quote.total))),
+            ("total", Text(&text::money_exact(quote.total))),
             ("stars", Html(&stars)),
         ],
     ));
@@ -277,8 +277,8 @@ async fn quote(
                     c,
                     "buy.balance_short",
                     &[
-                        ("missing", Text(&text::money(*missing))),
-                        ("balance", Text(&text::money(*balance))),
+                        ("missing", Text(&text::money_exact(*missing))),
+                        ("balance", Text(&text::money_exact(*balance))),
                     ],
                 ));
             }

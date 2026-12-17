@@ -184,6 +184,74 @@ async fn баланс_имя_и_бренд_подставляются_в_тек�
     db.cleanup().await;
 }
 
+async fn credit(
+    services: &Services,
+    client: ClientId,
+    wallet: sn_domain::ledger::Wallet,
+    minor: i64,
+) {
+    let mut conn = services.store().conn().await.unwrap();
+    conn.ledger()
+        .append(&sn_domain::ledger::NewLedgerEntry {
+            client_id: client,
+            wallet,
+            amount: sn_domain::money::Money::new(minor, sn_domain::money::Currency::Rub),
+            kind: match wallet {
+                sn_domain::ledger::Wallet::Referral => {
+                    sn_domain::ledger::LedgerKind::ReferralCredit
+                }
+                sn_domain::ledger::Wallet::Main => sn_domain::ledger::LedgerKind::TopUp,
+            },
+            order_id: None,
+            payment_id: None,
+            admin_id: None,
+            comment: None,
+            idempotency_key: Some(format!("test:kopecks:{wallet:?}:{minor}")),
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn копейки_на_балансе_видны_а_целая_сумма_без_нулей() {
+    use sn_domain::ledger::Wallet;
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    put_setting(
+        &services,
+        sn_domain::settings::keys::CURRENCY,
+        serde_json::json!("RUB"),
+    )
+    .await;
+    put_setting(
+        &services,
+        CONTENT_KEY,
+        serde_json::json!({ "texts": { "menu.title": "Баланс: {balance}." } }),
+    )
+    .await;
+    handle_update(&ctx, text_update(1, 641, "/start")).await;
+    let client = client_of(&services, 641).await.unwrap().id;
+    let menu = async |update: i64| {
+        handle_update(&ctx, text_update(update, 641, "/start")).await;
+        last_text(&server).await
+    };
+
+    credit(&services, client, Wallet::Main, 11_000).await;
+    let whole = menu(2).await;
+    assert!(whole.starts_with("Баланс: 110\u{a0}₽."), "{whole}");
+    credit(&services, client, Wallet::Main, 550).await;
+    let exact = menu(3).await;
+    assert!(exact.starts_with("Баланс: 115,50\u{a0}₽."), "{exact}");
+
+    credit(&services, client, Wallet::Referral, 4_005).await;
+    handle_update(&ctx, callback_update(4, 641, "bal")).await;
+    let screen = last_text(&server).await;
+    assert!(screen.contains("115,50\u{a0}₽"), "{screen}");
+    assert!(screen.contains("40,05\u{a0}₽"), "{screen}");
+    db.cleanup().await;
+}
+
 #[tokio::test]
 async fn картинка_уходит_файлом_один_раз_дальше_по_коду() {
     let Some((db, services, server, ctx)) = setup().await else {

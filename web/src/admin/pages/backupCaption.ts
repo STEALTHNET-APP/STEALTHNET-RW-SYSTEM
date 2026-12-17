@@ -11,6 +11,9 @@ export const CAPTION_VARS: Array<[string, string]> = [
   ['remnawave_version', 'версия Remnawave'],
   ['postgres', 'версия PostgreSQL'],
   ['disk', 'место на диске'],
+  ['disk_used', 'занято на диске'],
+  ['disk_total', 'размер диска'],
+  ['disk_percent', 'занято в процентах'],
   ['sha256', 'контрольная сумма'],
   ['encryption', 'шифрование'],
 ];

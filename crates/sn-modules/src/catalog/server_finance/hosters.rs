@@ -16,15 +16,17 @@ pub enum Hoster {
     Timeweb,
     Fourvps,
     Vultr,
+    Onedash,
 }
 
 impl Hoster {
-    pub const ALL: [Hoster; 5] = [
+    pub const ALL: [Hoster; 6] = [
         Hoster::Aeza,
         Hoster::AezaRu,
         Hoster::Timeweb,
         Hoster::Fourvps,
         Hoster::Vultr,
+        Hoster::Onedash,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -34,6 +36,7 @@ impl Hoster {
             Hoster::Timeweb => "timeweb",
             Hoster::Fourvps => "fourvps",
             Hoster::Vultr => "vultr",
+            Hoster::Onedash => "onedash",
         }
     }
 
@@ -48,6 +51,7 @@ impl Hoster {
             Hoster::Timeweb => "Timeweb Cloud",
             Hoster::Fourvps => "4VPS",
             Hoster::Vultr => "Vultr",
+            Hoster::Onedash => "One Dash",
         }
     }
 
@@ -57,13 +61,16 @@ impl Hoster {
             Hoster::Timeweb => "Токен API из панели Timeweb Cloud, раздел API и Terraform",
             Hoster::Fourvps => "Ключ API из личного кабинета 4VPS",
             Hoster::Vultr => "Personal Access Token из раздела Account → API в Vultr",
+            Hoster::Onedash => {
+                "Ключ API из личного кабинета One Dash, раздел API. Если у ключа есть список разрешённых IP, добавьте туда адрес сервера панели"
+            }
         }
     }
 
     pub const fn default_currency(self) -> &'static str {
         match self {
             Hoster::Aeza => "EUR",
-            Hoster::AezaRu | Hoster::Timeweb | Hoster::Fourvps => "RUB",
+            Hoster::AezaRu | Hoster::Timeweb | Hoster::Fourvps | Hoster::Onedash => "RUB",
             Hoster::Vultr => "USD",
         }
     }
@@ -76,6 +83,7 @@ pub struct Endpoints {
     pub timeweb: String,
     pub fourvps: String,
     pub vultr: String,
+    pub onedash: String,
     pub cbr_xml: String,
     pub cbr_json: String,
 }
@@ -88,6 +96,7 @@ impl Default for Endpoints {
             timeweb: "https://api.timeweb.cloud".into(),
             fourvps: "https://4vps.su".into(),
             vultr: "https://api.vultr.com".into(),
+            onedash: "https://api.rdp-onedash.ru".into(),
             cbr_xml: "https://www.cbr.ru/scripts/XML_daily.asp".into(),
             cbr_json: "https://www.cbr-xml-daily.ru/daily_json.js".into(),
         }
@@ -103,6 +112,7 @@ impl Endpoints {
             timeweb: format!("{base}/timeweb"),
             fourvps: format!("{base}/fourvps"),
             vultr: format!("{base}/vultr"),
+            onedash: format!("{base}/onedash"),
             cbr_xml: format!("{base}/cbr/XML_daily.asp"),
             cbr_json: format!("{base}/cbr/daily_json.js"),
         }
@@ -118,6 +128,7 @@ impl Endpoints {
             ),
             Hoster::Fourvps => format!("{}/api/userBalance", self.fourvps.trim_end_matches('/')),
             Hoster::Vultr => format!("{}/v2/account", self.vultr.trim_end_matches('/')),
+            Hoster::Onedash => format!("{}/api/balance", self.onedash.trim_end_matches('/')),
         }
     }
 }
@@ -311,6 +322,43 @@ pub fn parse_balance(hoster: Hoster, body: &Value) -> Result<Balance, String> {
                 hours_left: None,
             })
         }
+        Hoster::Onedash => {
+            if body.get("type").and_then(Value::as_bool) != Some(true) {
+                return Err(
+                    onedash_error(body).unwrap_or_else(|| "непонятный ответ One Dash".into())
+                );
+            }
+            let data = body.get("data").ok_or("в ответе One Dash нет баланса")?;
+            let minor = data
+                .get("balance")
+                .and_then(number)
+                .and_then(to_minor)
+                .ok_or("в ответе One Dash нет баланса")?;
+            Ok(Balance {
+                minor,
+                pending_minor: None,
+                currency: code(data.get("currency"), fallback),
+                hours_left: None,
+            })
+        }
+    }
+}
+
+fn onedash_error(body: &Value) -> Option<String> {
+    if body.get("type").and_then(Value::as_bool) != Some(false) {
+        return None;
+    }
+    ["message", "err"]
+        .into_iter()
+        .filter_map(|key| body.get(key).and_then(Value::as_str))
+        .map(short)
+        .find(|text| !text.is_empty())
+}
+
+fn wait_text(seconds: u64) -> String {
+    match seconds {
+        0..=90 => format!("{seconds} с"),
+        _ => format!("{} мин", seconds.div_ceil(60)),
     }
 }
 
@@ -361,16 +409,36 @@ pub async fn fetch_balance(
         .await
         .map_err(|e| format!("{}: {}", hoster.title(), transport(e)))?;
     let status = response.status();
+    let wait = response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|raw| raw.to_str().ok())
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|seconds| (1..=86_400).contains(seconds));
     let body = read_body(response).await?;
     let value: Option<Value> = serde_json::from_slice(&body).ok();
+    if hoster == Hoster::Onedash && status == reqwest::StatusCode::FORBIDDEN {
+        return Err(
+            "хостер не пускает с адреса панели: добавьте IP сервера в список разрешённых у ключа One Dash"
+                .into(),
+        );
+    }
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
         return Err("хостер не принял ключ API".into());
     }
     if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-        return Err("хостер просит реже проверять баланс".into());
+        return Err(match wait {
+            Some(seconds) => format!(
+                "хостер просит реже проверять баланс: подождите {}",
+                wait_text(seconds)
+            ),
+            None => "хостер просит реже проверять баланс".into(),
+        });
     }
     if !status.is_success() {
-        let detail = value.as_ref().and_then(error_text);
+        let detail = value
+            .as_ref()
+            .and_then(|body| error_text(body).or_else(|| onedash_error(body)));
         return Err(match detail {
             Some(detail) => format!("хостер ответил {}: {detail}", status.as_u16()),
             None => format!("хостер ответил {}", status.as_u16()),

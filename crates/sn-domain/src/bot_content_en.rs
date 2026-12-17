@@ -867,6 +867,7 @@ pub fn default(key: &str) -> Option<&'static str> {
             "Access is back. Please don't share your subscription link with others."
         }
         "notify.btn.subscription" => "Subscription",
+        "notify.btn.connect" => "Connect",
         "notify.btn.balance" => "Balance",
         "notify.btn.extend" => "Renew",
         "notify.btn.ticket" => "Open conversation",

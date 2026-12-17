@@ -6,7 +6,7 @@ use crate::telegram::{Button, Keyboard};
 use crate::text;
 use crate::ui::{self, Text};
 use sn_domain::bot_connect::{self, Auto, Download, PHONES, Plan};
-use sn_domain::bot_content::Section;
+use sn_domain::bot_content::{Content, Section};
 use sn_domain::bot_layout::{Screen as LayoutScreen, stack};
 use sn_domain::client::Client;
 use sn_domain::connect::{LINK_MAX, Platform};
@@ -35,6 +35,38 @@ pub fn entry(services: &Services, c: &BotContent, id: i64, url: &str) -> Option<
     let label = c.content.connect_entry()?;
     let button = Button::callback(label.text.clone(), format!("{OPEN}:{id}"));
     Some(ui::look(button, label))
+}
+
+pub async fn ready_button(
+    services: &Services,
+    c: &Content,
+    client: &Client,
+    params: &serde_json::Value,
+) -> Option<Button> {
+    if client.is_blocked() {
+        return None;
+    }
+    let label = c.button("notify.btn.connect", &[])?;
+    let id = params.get("subscription_id")?.as_i64()?;
+    if services.bot_connect().active().is_some() {
+        let button = Button::callback(label.text.clone(), format!("{OPEN}:{id}"));
+        return Some(ui::look(button, label));
+    }
+    let view = match services
+        .subscriptions()
+        .view(SubscriptionId(id), Actor::Client(client.id), true)
+        .await
+    {
+        Ok(view) => view,
+        Err(err) => {
+            tracing::warn!(subscription = id, error = %err, "ссылка для кнопки «Подключить» не получена, сообщение уйдёт без неё");
+            return None;
+        }
+    };
+    let url = view
+        .subscription_url
+        .filter(|url| url.starts_with("http"))?;
+    Some(ui::look(Button::url(label.text.clone(), url), label))
 }
 
 async fn target(turn: &mut Turn<'_>, client: &Client, id: i64) -> Result<Option<Target>, BotError> {

@@ -656,13 +656,13 @@ pub async fn balance(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
     lines.add(ui::text(
         c,
         "bal.amount",
-        &[("amount", Text(&text::money(main)))],
+        &[("amount", Text(&text::money_exact(main)))],
     ));
     if referral.minor > 0 {
         lines.add(ui::text(
             c,
             "bal.referral",
-            &[("amount", Text(&text::money(referral)))],
+            &[("amount", Text(&text::money_exact(referral)))],
         ));
     }
     let transfer = (referral.minor > 0 && services.modules().is_enabled(ModuleId::Referral))
@@ -770,7 +770,7 @@ pub async fn topup_amount(turn: &mut Turn<'_>, minor: i64) -> Result<Screen, Bot
                 "bal.btn.method_hint",
                 &[
                     ("method", Text(&title)),
-                    ("hint", Text(&text::money(charged))),
+                    ("hint", Text(&text::money_exact(charged))),
                 ],
                 data,
             )
@@ -788,7 +788,7 @@ pub async fn topup_amount(turn: &mut Turn<'_>, minor: i64) -> Result<Screen, Bot
     Ok(Screen::new(ui::text(
         c,
         "bal.choose_method",
-        &[("amount", Text(&text::money(amount)))],
+        &[("amount", Text(&text::money_exact(amount)))],
     ))
     .keyboard(keyboard.push(ui::back(c, "bal")))
     .section(Section::Balance))
@@ -875,7 +875,7 @@ pub async fn topup_start(
             let bonus = registry
                 .topup_bonus(provider, method, currency)
                 .map_or_else(|| Money::zero(currency), |terms| terms.bonus(amount));
-            let shown = text::money(amount);
+            let shown = text::money_exact(amount);
             let what = match amount.checked_add(bonus) {
                 Ok(total) if !bonus.is_zero() => ui::text(
                     &content,

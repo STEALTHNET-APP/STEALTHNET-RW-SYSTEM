@@ -485,11 +485,11 @@ fn free_space(path: &Path) -> Option<u64> {
     Some(stat.f_bavail.saturating_mul(stat.f_frsize))
 }
 
-fn disk_text(path: &Path) -> Option<String> {
+fn disk_space(path: &Path) -> Option<caption::Disk> {
     let stat = rustix::fs::statvfs(path).ok()?;
     let total = stat.f_blocks.saturating_mul(stat.f_frsize);
     let free = stat.f_bavail.saturating_mul(stat.f_frsize);
-    (total > 0).then(|| format!("свободно {} из {}", size_text(free), size_text(total)))
+    (total > 0).then_some(caption::Disk { free, total })
 }
 
 fn audit_entry(
@@ -1064,7 +1064,7 @@ impl<'a> BackupOps<'a> {
                 panel_version: copy.app.clone().unwrap_or_else(|| self.app().shown()),
                 remnawave_version,
                 postgres,
-                disk: self.env().dir.as_deref().and_then(disk_text),
+                disk: self.env().dir.as_deref().and_then(disk_space),
                 sha256: sha256.flatten(),
                 encryption: caption::encryption(copy.key_included.unwrap_or(false), copy.sealed),
             },
@@ -1077,7 +1077,7 @@ impl<'a> BackupOps<'a> {
                 panel_version: self.app().shown(),
                 remnawave_version: None,
                 postgres,
-                disk: self.env().dir.as_deref().and_then(disk_text),
+                disk: self.env().dir.as_deref().and_then(disk_space),
                 sha256: None,
                 encryption: caption::encryption(
                     password_set && self.env().secret_key.is_some(),
@@ -2181,7 +2181,7 @@ impl<'a> BackupOps<'a> {
                 .as_ref()
                 .and_then(|remna| remna.version.clone()),
             postgres: manifest.postgres.clone(),
-            disk: made.path.parent().and_then(disk_text),
+            disk: made.path.parent().and_then(disk_space),
             sha256: Some(made.sha256.clone()),
             encryption: caption::encryption(
                 manifest.secret_key.included,

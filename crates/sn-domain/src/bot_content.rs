@@ -4550,6 +4550,12 @@ pub static CATALOG: &[Entry] = &[
         "Кнопка «Подписка»",
         "Подписка",
     ),
+    extra(
+        "notify.btn.connect",
+        Notify,
+        "Кнопка «Подключить» в сообщении «Подписка готова»",
+        "Подключить",
+    ),
     hideable("notify.btn.balance", Notify, "Кнопка «Баланс»", "Баланс"),
     hideable("notify.btn.extend", Notify, "Кнопка «Продлить»", "Продлить"),
     hideable(

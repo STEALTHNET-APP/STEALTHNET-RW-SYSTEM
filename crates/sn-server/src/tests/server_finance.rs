@@ -749,3 +749,52 @@ async fn баланс_хостера_только_через_свою_заглу
     drop(conn);
     h.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn one_dash_сохраняется_и_напоминает_о_низком_балансе() {
+    let Some(h) = finance_http().await else {
+        return;
+    };
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/onedash/api/balance"))
+        .and(header("authorization", "Bearer od-test-key"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"type": true, "data": {"balance": 100, "currency": "RUB", "locale": "ru"}}),
+        ))
+        .mount(&server)
+        .await;
+    h.services()
+        .set_finance_endpoints(Endpoints::local(&server.uri()));
+    let owner = h.owner().await;
+    finance_on(&h, &owner).await;
+    let provider_uuid = provider(&h, &owner, "One Dash").await;
+    let (status, saved) = h
+        .write(
+            Method::PUT,
+            &format!("{BASE}/accounts/{provider_uuid}"),
+            &owner,
+            json!({ "provider": "One Dash", "hoster": "onedash", "token": "od-test-key", "threshold_minor": 50_000 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["balance_minor"], 10_000);
+    assert_eq!(saved["hoster_title"], "One Dash");
+    assert_eq!(saved["low"], true);
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            "/api/admin/alerts",
+            &owner,
+            json!({ "routes": [{ "kind": "server_payments", "on": true, "topic": null }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let alerts = h.services().alerts().collect().await.unwrap();
+    let low: Vec<_> = alerts
+        .iter()
+        .filter(|a| a.html.contains("Мало денег на счёте One Dash"))
+        .collect();
+    assert_eq!(low.len(), 1, "{alerts:?}");
+    h.db.cleanup().await;
+}
