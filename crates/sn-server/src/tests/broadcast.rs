@@ -185,6 +185,20 @@ async fn новости_сайта_приходят_с_профилем_толь
     assert_eq!(news["card"]["id"], id, "{news}");
     assert_eq!(news["card"]["text"], "<b>Новые серверы</b>", "{news}");
 
+    for (from, to) in [
+        ("broadcast_site_clients", "broadcast_site_hidden"),
+        ("broadcast_site_hidden", "broadcast_site_clients"),
+    ] {
+        let mut conn = h.services().store().conn().await.unwrap();
+        sqlx::query(&format!("ALTER TABLE {from} RENAME TO {to}"))
+            .execute(conn.conn())
+            .await
+            .unwrap();
+        drop(conn);
+        let news = profile_news(&h, &cabinet).await;
+        assert_eq!(news.is_null(), to == "broadcast_site_hidden", "{news}");
+    }
+
     let mini = session(&h, client, SessionChannel::Miniapp, SessionScope::Full).await;
     assert_eq!(profile_news(&h, &mini).await, Value::Null);
     let view = session(

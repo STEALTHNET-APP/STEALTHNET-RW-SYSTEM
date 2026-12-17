@@ -574,7 +574,10 @@ async fn me(
             client.0.client_id,
         )
         .await
-        .map_err(ServiceError::from)?
+        .unwrap_or_else(|err| {
+            tracing::warn!(error = %err, "новости для кабинета не загрузились");
+            None
+        })
     } else {
         None
     };
