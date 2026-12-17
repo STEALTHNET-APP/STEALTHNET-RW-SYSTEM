@@ -6,6 +6,7 @@ use sn_domain::DomainError;
 use sn_domain::format::{self, plural_ru};
 use sn_domain::ids::{AdminId, CategoryId, PeriodId, RemnaUserId, SquadId, TariffId};
 use sn_domain::money::{Currency, Stars};
+use sn_domain::renewal::RenewalRules;
 use sn_domain::tariff::{
     Category, CurrencyPrices, DeviceDiscount, DevicePolicy, Tariff, TariffChannels, TariffPeriod,
     TrafficAddon, check_device_discounts, check_subscription_limit, clean_description,
@@ -22,6 +23,32 @@ const MENU_PREFIX: &str = "bot.category_menu.";
 pub struct OptionNote {
     pub text: String,
     pub text_en: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_en: Option<String>,
+}
+
+impl OptionNote {
+    fn is_empty(&self) -> bool {
+        self.text.trim().is_empty()
+            && self.text_en.trim().is_empty()
+            && self.label.is_none()
+            && self.label_en.is_none()
+    }
+}
+
+pub const MAX_LABEL_CHARS: usize = 40;
+
+fn check_label(field: &str, label: Option<&str>) -> ServiceResult<()> {
+    let Some(label) = label else { return Ok(()) };
+    if label.chars().any(char::is_control) {
+        return Err(invalid(field, "одна строка без переносов"));
+    }
+    if label.trim().chars().count() > MAX_LABEL_CHARS {
+        return Err(invalid(field, format!("до {MAX_LABEL_CHARS} символов")));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,8 +78,36 @@ impl CategoryMenu {
         for note in self.notes.values() {
             check("Пояснение к тарифу", &note.text)?;
             check("Пояснение к тарифу на английском", &note.text_en)?;
+            check_label("Подпись кнопки", note.label.as_deref())?;
+            check_label("Подпись кнопки на английском", note.label_en.as_deref())?;
         }
         Ok(())
+    }
+
+    fn over(&self, saved: Option<&CategoryMenu>) -> CategoryMenu {
+        let mut menu = self.clone();
+        for (tariff, old) in saved.iter().flat_map(|saved| &saved.notes) {
+            if old.label.is_none() && old.label_en.is_none() {
+                continue;
+            }
+            let note = menu.notes.entry(*tariff).or_default();
+            if note.label.is_none() {
+                note.label = old.label.clone();
+            }
+            if note.label_en.is_none() {
+                note.label_en = old.label_en.clone();
+            }
+        }
+        for note in menu.notes.values_mut() {
+            for label in [&mut note.label, &mut note.label_en] {
+                *label = label
+                    .take()
+                    .map(|text| text.trim().to_string())
+                    .filter(|text| !text.is_empty());
+            }
+        }
+        menu.notes.retain(|_, note| !note.is_empty());
+        menu
     }
 }
 
@@ -156,6 +211,8 @@ pub struct TariffInput {
     pub periods: Vec<PeriodInput>,
     #[serde(default)]
     pub device_discounts: Vec<DeviceDiscount>,
+    #[serde(default)]
+    pub renewal: Option<RenewalRules>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -399,6 +456,7 @@ impl TariffInput {
             return Err(invalid("Сквады", "сквад указан дважды"));
         }
         self.preview().validate()?;
+        self.renewal_over(RenewalRules::default())?;
         Ok(())
     }
 
@@ -428,7 +486,22 @@ impl TariffInput {
             squads: self.squads.clone(),
             external_squad: self.external_squad,
             device_discounts: self.discounts(),
+            renewal: self.renewal.unwrap_or_default(),
         }
+    }
+
+    fn renewal_over(&self, saved: RenewalRules) -> ServiceResult<RenewalRules> {
+        let rules = self.renewal.unwrap_or(saved);
+        let shortest = self
+            .periods
+            .iter()
+            .filter(|p| p.active)
+            .map(|p| p.days)
+            .min();
+        rules
+            .validate(shortest)
+            .map_err(|err| invalid_from("Продлевать не чаще чем раз в", err))?;
+        Ok(rules)
     }
 
     pub fn discounts(&self) -> Vec<DeviceDiscount> {
@@ -869,6 +942,9 @@ impl<'a> TariffAdmin<'a> {
         tx.tariffs()
             .set_device_discounts(created.id, &input.discounts())
             .await?;
+        tx.tariffs()
+            .set_renewal(created.id, &input.renewal_over(RenewalRules::default())?)
+            .await?;
         let tariff = tx.tariffs().get(created.id).await?;
         tx.audit()
             .record(&Actor::Admin(admin).audit(
@@ -891,6 +967,7 @@ impl<'a> TariffAdmin<'a> {
         input.validate()?;
         let mut tx = self.services.store().begin().await?;
         let current = tx.tariffs().get(id).await?;
+        let renewal = input.renewal_over(current.renewal)?;
         let mut next = input.to_new();
         let moved = if input.category_id == current.category_id {
             None
@@ -906,6 +983,7 @@ impl<'a> TariffAdmin<'a> {
         tx.tariffs()
             .set_device_discounts(id, &input.discounts())
             .await?;
+        tx.tariffs().set_renewal(id, &renewal).await?;
         let tariff = tx.tariffs().get(id).await?;
         tx.audit()
             .record(&Actor::Admin(admin).audit(
@@ -1038,7 +1116,8 @@ impl<'a> TariffAdmin<'a> {
             .tariffs()
             .set_subscription_limit(created.id, input.subscription_limit)
             .await?;
-        save_menu(&mut tx, created.id, input.bot_menu.as_ref(), admin).await?;
+        let menu = input.bot_menu.as_ref().map(|menu| menu.over(None));
+        save_menu(&mut tx, created.id, menu.as_ref(), admin).await?;
         tx.audit()
             .record(&Actor::Admin(admin).audit(
                 "category.create",
@@ -1070,7 +1149,16 @@ impl<'a> TariffAdmin<'a> {
             .tariffs()
             .set_subscription_limit(id, input.subscription_limit)
             .await?;
-        save_menu(&mut tx, updated.id, input.bot_menu.as_ref(), admin).await?;
+        let menu = match &input.bot_menu {
+            Some(menu) => {
+                let saved: Option<serde_json::Value> =
+                    tx.settings().get(&format!("{MENU_PREFIX}{id}")).await?;
+                let saved = saved.and_then(|value| serde_json::from_value(value).ok());
+                Some(menu.over(saved.as_ref()))
+            }
+            None => None,
+        };
+        save_menu(&mut tx, updated.id, menu.as_ref(), admin).await?;
         tx.audit()
             .record(&Actor::Admin(admin).audit(
                 "category.update",
@@ -1140,6 +1228,7 @@ mod tests {
             squads: vec![SquadId(Uuid::from_u128(1))],
             external_squad: None,
             device_discounts: Vec::new(),
+            renewal: None,
             periods: vec![PeriodInput {
                 days: 30,
                 prices: CurrencyPrices {

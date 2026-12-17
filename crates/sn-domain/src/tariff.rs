@@ -4,6 +4,7 @@ use crate::bot_content::{normalize_static_markup, visible_len};
 use crate::ids::{CategoryId, PeriodId, SquadId, TariffId};
 use crate::money::{Currency, Money, Stars, div_round_half_up};
 use crate::promotion::{PromotionTerms, discounted, discounted_stars};
+use crate::renewal::RenewalRules;
 use crate::traffic::{GIB, TrafficPolicy};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -325,6 +326,8 @@ pub struct Tariff {
     pub external_squad: Option<SquadId>,
     #[serde(default)]
     pub device_discounts: Vec<DeviceDiscount>,
+    #[serde(default, skip_serializing_if = "RenewalRules::is_default")]
+    pub renewal: RenewalRules,
 }
 
 impl Tariff {
@@ -380,6 +383,7 @@ impl Tariff {
             max_extra_devices: self.devices.max_extra(),
             traffic: self.traffic,
             traffic_leftover: self.traffic_leftover(),
+            renewal: self.renewal,
             squads: self.squads.clone(),
             external_squad: self.external_squad,
         }
@@ -446,6 +450,8 @@ pub struct TariffSnapshot {
     pub traffic: TrafficPolicy,
     #[serde(default)]
     pub traffic_leftover: TrafficLeftover,
+    #[serde(default, skip_serializing_if = "RenewalRules::is_default")]
+    pub renewal: RenewalRules,
     pub squads: Vec<SquadId>,
     pub external_squad: Option<SquadId>,
 }
@@ -692,6 +698,7 @@ pub(crate) mod fixtures {
             squads: vec![SquadId(Uuid::from_u128(1)), SquadId(Uuid::from_u128(2))],
             external_squad: None,
             device_discounts: Vec::new(),
+            renewal: Default::default(),
         }
     }
 
@@ -730,6 +737,7 @@ pub(crate) mod fixtures {
             squads: vec![SquadId(Uuid::from_u128(3)), SquadId(Uuid::from_u128(1))],
             external_squad: None,
             device_discounts: Vec::new(),
+            renewal: Default::default(),
         }
     }
 }

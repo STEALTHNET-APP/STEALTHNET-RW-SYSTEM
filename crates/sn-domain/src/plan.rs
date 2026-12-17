@@ -1,6 +1,7 @@
 use crate::DomainError;
 use crate::ids::{CategoryId, RemnaUserId, SquadId, SubscriptionId};
 use crate::order::OrderKind;
+use crate::renewal::{Counter, paid_late};
 use crate::subscription::{SubscriptionKind, SubscriptionStatus};
 use crate::tariff::TariffSnapshot;
 use crate::traffic::{TrafficReset, TrafficStrategy, unused_extra};
@@ -225,9 +226,23 @@ pub struct FulfillmentPlan {
     pub devices: Option<PlannedDevices>,
     #[serde(default)]
     pub lapse: Option<Lapse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counter_seen: Option<CounterSeen>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CounterSeen {
+    pub reset_at: Option<DateTime<Utc>>,
 }
 
 impl FulfillmentPlan {
+    pub fn counter_reset(&self, last_reset: Option<DateTime<Utc>>) -> bool {
+        match self.counter_seen {
+            Some(seen) => last_reset.is_some() && last_reset != seen.reset_at,
+            None => last_reset.is_some_and(|at| at >= self.period_started_at),
+        }
+    }
+
     pub fn prolonged(mut self, by: Duration) -> Self {
         if by <= Duration::zero() {
             return self;
@@ -390,6 +405,7 @@ pub fn plan(input: &PlanInput<'_>) -> Result<FulfillmentPlan, DomainError> {
             keep_traffic_window: false,
             devices: None,
             lapse: None,
+            counter_seen: None,
         });
     };
 
@@ -436,16 +452,28 @@ pub fn plan(input: &PlanInput<'_>) -> Result<FulfillmentPlan, DomainError> {
                 kept,
                 false,
             ),
-            TrafficReset::NoReset => (
-                current
-                    .traffic_limit_bytes
-                    .saturating_sub(unused - kept)
-                    .checked_add(tariff_limit)
-                    .ok_or(DomainError::AmountOverflow)?,
-                false,
-                kept,
-                false,
-            ),
+            TrafficReset::NoReset => {
+                let late = paid_late(
+                    current.expire_at,
+                    lapse,
+                    input.paid_at,
+                    input.grace.and_then(|grace| grace.charged_at),
+                );
+                let (limit, reset) = snapshot
+                    .renewal
+                    .renewed(
+                        tariff_limit,
+                        Counter {
+                            limit: current.traffic_limit_bytes,
+                            used: current.traffic_used_bytes,
+                            burned: unused - kept,
+                            kept,
+                        },
+                        late,
+                    )
+                    .ok_or(DomainError::AmountOverflow)?;
+                (limit, reset, kept, false)
+            }
             _ => (
                 tariff_limit
                     .checked_add(input.extra_traffic)
@@ -504,6 +532,7 @@ pub fn plan(input: &PlanInput<'_>) -> Result<FulfillmentPlan, DomainError> {
         keep_traffic_window,
         devices: None,
         lapse,
+        counter_seen: None,
     })
 }
 

@@ -5,6 +5,7 @@ import { count, dateLong, days as dayCount, money, MINUS, type Money } from '../
 import { t } from '../lib/i18n';
 import { planWithTerm } from '../lib/planTerm';
 import { promoCut, promoOf, promoQuoteNote, promoTitle } from '../lib/promo';
+import { leftoverText, momentText, pausedUntil } from '../lib/renewalRules';
 import { supportTickets } from '../lib/support';
 import { Card, useCabinet } from './CabinetApp';
 import { CancelPaymentButton, CancelPaymentError } from './CancelPayment';
@@ -152,6 +153,7 @@ export function Pay() {
   const offerPromo = promoOf(rows.map((row) => row.period));
   const description = offer ? plansNote(flat, offer) : '';
   const subscriptionId = typeof target === 'number' ? target : null;
+  const pause = pausedUntil(live?.renewal_from, renewsCurrent(current, offer), live?.subscription.kind === 'trial');
   const choice: OfferPick | null = tariffId === null ? null : { tariffId, periodId: period, devices };
 
   const apply = (next: OfferPick | null) => {
@@ -210,6 +212,11 @@ export function Pay() {
       return;
     }
     const mine = ++seq.current;
+    if (pause) {
+      setQuote(null);
+      setQuoteError(null);
+      return;
+    }
     const timer = window.setTimeout(async () => {
       try {
         const q = await api<Quote>(`/api/client/quote${method ? '?step=checkout' : touched.current ? '?step=picked' : ''}`, {
@@ -241,7 +248,7 @@ export function Pay() {
       }
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [offer, periodOffer, devices, free, subscriptionId, promo, method !== null]);
+  }, [offer, periodOffer, devices, free, subscriptionId, promo, method !== null, pause]);
 
   const methods = quote?.methods ?? [];
   const chosen = methods.find((m) => methodKey(m) === method && !m.unavailable) ?? methods.find((m) => !m.unavailable) ?? null;
@@ -298,7 +305,14 @@ export function Pay() {
               ),
               tone: 'warn',
             }
-          : expired
+          : pause
+            ? {
+                text: expire
+                  ? t('Сейчас: {name} до {date}. Эту подписку уже продлевали, снова можно с {from}.', { name: currentName ?? t('текущий тариф'), date: dateLong(expire, true), from: dateLong(pause) })
+                  : t('Эту подписку уже продлевали, снова можно с {from}.', { from: dateLong(pause) }),
+                tone: 'muted',
+              }
+            : expired
             ? { text: withSwitch(t('Подписка закончилась {date}. Новый срок начнётся с даты оплаты.', { date: expire ? dateLong(expire, false) : '' })), tone: 'muted' }
             : {
                 text: withSwitch(
@@ -318,6 +332,7 @@ export function Pay() {
 
   const q = quote?.quote ?? null;
   const quoteNote = promoQuoteNote(quote?.promotion);
+  const leftover = blocked ? null : leftoverText(quote?.leftover, gbText);
   const totalText = starsMode && q?.stars ? stars(q.stars.total) : q ? priceOf(q.total) : '';
   const deviceCut = q ? (linesOf(q.lines, 'device_discount')[0] ?? null) : null;
   const ladder = ladderText(offer?.tariff.device_discounts);
@@ -519,7 +534,7 @@ export function Pay() {
             </div>
           </Card>
 
-          {extra && extra.max > 0 ? (
+          {pause ? null : extra && extra.max > 0 ? (
             <Card className="cb-devs" label={t('Устройства')}>
               <span className="cb-devs-text">
                 <h2 className="cb-h2">{t('Устройства')}</h2>
@@ -574,170 +589,187 @@ export function Pay() {
             </Card>
           ) : null}
 
-          <Card className="cb-methods" label={t('Способ оплаты')}>
-            <h2 className="cb-h2">{t('Способ оплаты')}</h2>
-            {methods.length === 0 && quote ? <p className="cb-muted">{t('Здесь пока нет способов оплаты. Напишите в поддержку — подскажем, как оплатить.')}</p> : null}
-            <div role="radiogroup" aria-label={t('Способ оплаты')} className="cb-method-grid">
-              {methods.map((m) => {
-                const off = !!m.unavailable;
-                const sel = chosen === m;
-                const hint =
-                  m.unavailable?.type === 'insufficient_balance'
-                    ? t('Не хватает: на балансе {amount}', { amount: priceOf(m.unavailable.balance) })
-                    : m.unavailable?.type === 'no_stars_price'
-                      ? t('У этого срока нет цены в звёздах')
-                      : m.kind === 'balance'
-                        ? t('На балансе {amount}', { amount: priceOf(me.balance) })
-                        : m.kind === 'stars' && methodAmount(m) !== null
-                          ? t('{stars}, оплата в Telegram', { stars: stars(methodAmount(m) ?? 0) })
-                          : m.hint;
-                return (
-                  <button
-                    key={methodKey(m)}
-                    type="button"
-                    role="radio"
-                    aria-checked={sel}
-                    aria-disabled={off ? true : undefined}
-                    className={off ? 'cb-method off' : 'cb-method'}
-                    onClick={() => !off && setMethod(methodKey(m))}
-                  >
-                    <span className="cb-radio" aria-hidden="true" />
-                    <span className="cb-method-text">
-                      <strong>{m.title}</strong>
-                      <span>{hint}</span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </Card>
+          {pause ? null : (
+            <Card className="cb-methods" label={t('Способ оплаты')}>
+              <h2 className="cb-h2">{t('Способ оплаты')}</h2>
+              {methods.length === 0 && quote ? <p className="cb-muted">{t('Здесь пока нет способов оплаты. Напишите в поддержку — подскажем, как оплатить.')}</p> : null}
+              <div role="radiogroup" aria-label={t('Способ оплаты')} className="cb-method-grid">
+                {methods.map((m) => {
+                  const off = !!m.unavailable;
+                  const sel = chosen === m;
+                  const hint =
+                    m.unavailable?.type === 'insufficient_balance'
+                      ? t('Не хватает: на балансе {amount}', { amount: priceOf(m.unavailable.balance) })
+                      : m.unavailable?.type === 'no_stars_price'
+                        ? t('У этого срока нет цены в звёздах')
+                        : m.kind === 'balance'
+                          ? t('На балансе {amount}', { amount: priceOf(me.balance) })
+                          : m.kind === 'stars' && methodAmount(m) !== null
+                            ? t('{stars}, оплата в Telegram', { stars: stars(methodAmount(m) ?? 0) })
+                            : m.hint;
+                  return (
+                    <button
+                      key={methodKey(m)}
+                      type="button"
+                      role="radio"
+                      aria-checked={sel}
+                      aria-disabled={off ? true : undefined}
+                      className={off ? 'cb-method off' : 'cb-method'}
+                      onClick={() => !off && setMethod(methodKey(m))}
+                    >
+                      <span className="cb-radio" aria-hidden="true" />
+                      <span className="cb-method-text">
+                        <strong>{m.title}</strong>
+                        <span>{hint}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </Card>
+          )}
         </div>
 
         <div className="cb-col right">
-          <Card className="cb-total" label={t('Итого')}>
-            <h2 className="cb-h2">{t('Итого')}</h2>
-            {q && offer && periodOffer
-              ? (() => {
-                  const periodLine = q.lines.find((l) => l.kind.type === 'period') ?? null;
-                  const extraLines = linesOf(q.lines, 'extra_devices');
-                  const extraStars = extraLines.reduce((sum, l) => sum + (l.stars ?? 0), 0);
-                  const extraMinor = extraLines.reduce((sum, l) => sum + l.amount.minor, 0);
-                  return (
-                    <>
-                      <div className="cb-line">
-                        <span>{flat ? monthsLabel(periodOffer.months, periodOffer.days) : planWithTerm(offer.tariff.name, monthsLabel(periodOffer.months, periodOffer.days), periodOffer.days)}</span>
-                        <span className="num">{periodLine ? (starsMode && periodLine.stars !== null ? stars(periodLine.stars) : priceOf(periodLine.amount)) : ''}</span>
-                      </div>
-                      {extra && extra.max > 0 ? (
+          {pause && !blocked ? (
+            <Card className="cb-total" label={t('Продление')}>
+              <h2 className="cb-h2">{t('Продлить можно с {date}', { date: momentText(pause) })}</h2>
+              <p className="cb-muted">{t('До этой даты новый срок не добавить. Подписка работает как обычно.')}</p>
+              <Link to="/cabinet" className="cb-second">
+                {t('В кабинет')}
+              </Link>
+            </Card>
+          ) : (
+            <Card className="cb-total" label={t('Итого')}>
+              <h2 className="cb-h2">{t('Итого')}</h2>
+              {q && offer && periodOffer
+                ? (() => {
+                    const periodLine = q.lines.find((l) => l.kind.type === 'period') ?? null;
+                    const extraLines = linesOf(q.lines, 'extra_devices');
+                    const extraStars = extraLines.reduce((sum, l) => sum + (l.stars ?? 0), 0);
+                    const extraMinor = extraLines.reduce((sum, l) => sum + l.amount.minor, 0);
+                    return (
+                      <>
                         <div className="cb-line">
-                          <span>{t('Доп. устройства: {n}', { n: Math.max(0, devices - free) })}</span>
-                          <span className="num">{starsMode ? stars(extraStars) : priceOf({ minor: extraMinor, currency: q.currency })}</span>
+                          <span>{flat ? monthsLabel(periodOffer.months, periodOffer.days) : planWithTerm(offer.tariff.name, monthsLabel(periodOffer.months, periodOffer.days), periodOffer.days)}</span>
+                          <span className="num">{periodLine ? (starsMode && periodLine.stars !== null ? stars(periodLine.stars) : priceOf(periodLine.amount)) : ''}</span>
                         </div>
-                      ) : null}
-                    </>
-                  );
-                })()
-              : null}
-            {q
-              ? [...linesOf(q.lines, 'promotion'), ...linesOf(q.lines, 'device_discount'), ...linesOf(q.lines, 'adjustment')]
-                  .filter((line) => (starsMode ? (line.stars ?? 0) !== 0 : line.amount.minor !== 0))
-                  .map((line) => (
-                    <div key={`${line.kind.type}:${line.label}`} className="cb-line">
-                      <span>{line.label}</span>
-                      <span className="num">{cutText(line)}</span>
-                    </div>
-                  ))
-              : null}
-            {promoOn || promo ? (
-              <form
-                className="cb-promo"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (promo) {
-                    setPromo(null);
-                    setPromoInput('');
-                    return;
-                  }
-                  void applyPromo();
-                }}
-              >
-                <label className="cb-promo-field">
-                  <span className="sr-only">{t('Промокод')}</span>
-                  <input
-                    value={promoInput}
-                    onChange={(e) => {
-                      setPromoInput(e.target.value.toUpperCase());
-                      setPromoDays(null);
-                    }}
-                    placeholder={t('Промокод')}
-                    maxLength={40}
-                    disabled={!!promo || promoBusy}
-                  />
-                </label>
-                <button type="submit" className="cb-second" disabled={promoBusy}>
-                  {promo ? t('Убрать') : promoBusy ? t('Проверяем…') : t('Применить')}
-                </button>
-              </form>
-            ) : null}
-            {mine && !promo ? (
-              <button
-                type="button"
-                className="cb-second"
-                onClick={() => {
-                  setPromoError(null);
-                  setPromoDays(null);
-                  setPromoInput(mine.code);
-                  setPromo(mine.code);
-                }}
-              >
-                {mineTitle(mine)}
-              </button>
-            ) : null}
-            {promoError ? <p className="cb-error">{promoError}</p> : null}
-            {quoteNote ? <p className="cb-muted">{quoteNote}</p> : null}
-            {promoDays ? (
-              <div className="cb-ask" role="status">
-                <p>{t('Промокод {code} добавляет {days} к подписке, при оплате он не нужен.', { code: promoDays.code, days: dayCount(promoDays.days) })}</p>
-                <span className="cb-ask-btns">
-                  <button type="button" className="cb-main sm" onClick={() => navigate(subs.link('/cabinet'), { state: { promo: promoDays.code } })}>
-                    {t('Добавить дни')}
+                        {extra && extra.max > 0 ? (
+                          <div className="cb-line">
+                            <span>{t('Доп. устройства: {n}', { n: Math.max(0, devices - free) })}</span>
+                            <span className="num">{starsMode ? stars(extraStars) : priceOf({ minor: extraMinor, currency: q.currency })}</span>
+                          </div>
+                        ) : null}
+                      </>
+                    );
+                  })()
+                : null}
+              {q
+                ? [...linesOf(q.lines, 'promotion'), ...linesOf(q.lines, 'device_discount'), ...linesOf(q.lines, 'adjustment')]
+                    .filter((line) => (starsMode ? (line.stars ?? 0) !== 0 : line.amount.minor !== 0))
+                    .map((line) => (
+                      <div key={`${line.kind.type}:${line.label}`} className="cb-line">
+                        <span>{line.label}</span>
+                        <span className="num">{cutText(line)}</span>
+                      </div>
+                    ))
+                : null}
+              {promoOn || promo ? (
+                <form
+                  className="cb-promo"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (promo) {
+                      setPromo(null);
+                      setPromoInput('');
+                      return;
+                    }
+                    void applyPromo();
+                  }}
+                >
+                  <label className="cb-promo-field">
+                    <span className="sr-only">{t('Промокод')}</span>
+                    <input
+                      value={promoInput}
+                      onChange={(e) => {
+                        setPromoInput(e.target.value.toUpperCase());
+                        setPromoDays(null);
+                      }}
+                      placeholder={t('Промокод')}
+                      maxLength={40}
+                      disabled={!!promo || promoBusy}
+                    />
+                  </label>
+                  <button type="submit" className="cb-second" disabled={promoBusy}>
+                    {promo ? t('Убрать') : promoBusy ? t('Проверяем…') : t('Применить')}
                   </button>
-                </span>
+                </form>
+              ) : null}
+              {mine && !promo ? (
+                <button
+                  type="button"
+                  className="cb-second"
+                  onClick={() => {
+                    setPromoError(null);
+                    setPromoDays(null);
+                    setPromoInput(mine.code);
+                    setPromo(mine.code);
+                  }}
+                >
+                  {mineTitle(mine)}
+                </button>
+              ) : null}
+              {promoError ? <p className="cb-error">{promoError}</p> : null}
+              {quoteNote ? <p className="cb-muted">{quoteNote}</p> : null}
+              {promoDays ? (
+                <div className="cb-ask" role="status">
+                  <p>{t('Промокод {code} добавляет {days} к подписке, при оплате он не нужен.', { code: promoDays.code, days: dayCount(promoDays.days) })}</p>
+                  <span className="cb-ask-btns">
+                    <button type="button" className="cb-main sm" onClick={() => navigate(subs.link('/cabinet'), { state: { promo: promoDays.code } })}>
+                      {t('Добавить дни')}
+                    </button>
+                  </span>
+                </div>
+              ) : null}
+              <div className="cb-due">
+                <strong>{t('К оплате')}</strong>
+                <span className="cb-due-sum">{totalText}</span>
               </div>
-            ) : null}
-            <div className="cb-due">
-              <strong>{t('К оплате')}</strong>
-              <span className="cb-due-sum">{totalText}</span>
-            </div>
-            {quoteError ? (
-              <p className="cb-error" role="alert">
-                {quoteError}
-              </p>
-            ) : null}
-            {error ? (
-              <p className="cb-error" role="alert">
-                {error}
-              </p>
-            ) : null}
-            {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} /> : null}
-            {blocked ? (
-              supportTickets(site) ? (
-                <Link className="cb-main big" to="/cabinet/help">
-                  {t('Написать в поддержку')}
-                </Link>
-              ) : site.support_url ? (
-                <a className="cb-main big" href={site.support_url} target="_blank" rel="noreferrer">
-                  {t('Написать в поддержку')}
-                </a>
-              ) : null
-            ) : (
-              <button type="button" className="cb-main big" onClick={() => void pay()} disabled={busy || !chosen || !q}>
-                {busy ? t('Открываем оплату…') : transition ? t('Перейти и оплатить {amount}', { amount: totalText }) : t('Оплатить {amount}', { amount: totalText })}
-              </button>
-            )}
-            {after ? <p className="cb-small cb-muted">{after}</p> : null}
-            {renewalNote ? <p className="cb-small cb-muted">{renewalNote}</p> : null}
-          </Card>
+              {leftover ? (
+                <p className="cb-leftover" role="status">
+                  {leftover}
+                </p>
+              ) : null}
+              {quoteError ? (
+                <p className="cb-error" role="alert">
+                  {quoteError}
+                </p>
+              ) : null}
+              {error ? (
+                <p className="cb-error" role="alert">
+                  {error}
+                </p>
+              ) : null}
+              {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} /> : null}
+              {blocked ? (
+                supportTickets(site) ? (
+                  <Link className="cb-main big" to="/cabinet/help">
+                    {t('Написать в поддержку')}
+                  </Link>
+                ) : site.support_url ? (
+                  <a className="cb-main big" href={site.support_url} target="_blank" rel="noreferrer">
+                    {t('Написать в поддержку')}
+                  </a>
+                ) : null
+              ) : (
+                <button type="button" className="cb-main big" onClick={() => void pay()} disabled={busy || !chosen || !q}>
+                  {busy ? t('Открываем оплату…') : transition ? t('Перейти и оплатить {amount}', { amount: totalText }) : t('Оплатить {amount}', { amount: totalText })}
+                </button>
+              )}
+              {after ? <p className="cb-small cb-muted">{after}</p> : null}
+              {renewalNote ? <p className="cb-small cb-muted">{renewalNote}</p> : null}
+            </Card>
+          )}
         </div>
       </div>
     </div>

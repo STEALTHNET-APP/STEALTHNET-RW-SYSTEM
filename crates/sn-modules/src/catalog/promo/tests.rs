@@ -81,6 +81,7 @@ fn tariff() -> Tariff {
         squads: Vec::new(),
         external_squad: None,
         device_discounts: Vec::new(),
+        renewal: Default::default(),
     }
 }
 

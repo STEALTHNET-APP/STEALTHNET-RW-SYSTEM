@@ -81,6 +81,7 @@ pub mod remna_page;
 pub mod remna_shared;
 pub mod remna_sync;
 pub mod remna_transfer;
+pub mod renewal_rules;
 pub mod renewals;
 pub mod server_clock;
 pub mod server_load;

@@ -2350,6 +2350,7 @@ async fn тариф_из_админки_проверяет_сквады_в_remna
             active: true,
         }],
         device_discounts: Vec::new(),
+        renewal: None,
     };
     assert_eq!(
         code(services.tariffs().create(&input, admin).await),
@@ -2436,6 +2437,7 @@ async fn описание_тарифа_с_оформлением_сохраня�
             active: true,
         }],
         device_discounts: Vec::new(),
+        renewal: None,
     };
     let tariff = services.tariffs().create(&input, admin).await.unwrap();
     let stored = "🎉 <b>Чёрная пятница!</b>\n\n💰 <b>Цена:</b> <s>от 419 ₽</s> &amp; <i>(доп. устройства)</i>";
@@ -2538,4 +2540,138 @@ async fn отсрочка_после_окончания_не_дольше_сем
     ops.update_autorenew(&with(7), admin).await.unwrap();
     assert_eq!(services.settings().autorenew.grace_days, 7);
     env.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn старая_вкладка_не_стирает_продление_и_подписи_кнопок() {
+    use crate::tariffs::{CategoryInput, CategoryMenu};
+    use sn_domain::renewal::{RenewalRules, RenewalTraffic, TrafficAfterEnd};
+
+    let Some(kit) = crate::checkout::testkit::kit().await else {
+        return;
+    };
+    let services = &kit.services;
+    let admin = sn_domain::ids::AdminId(1);
+    kit.remna.set_squads(Vec::new());
+    let category = crate::checkout::testkit::category(services, "Стандарт").await;
+    let tariff = crate::checkout::testkit::tariff(
+        services,
+        category,
+        "Стандарт",
+        TrafficPolicy::UNLIMITED,
+        vec![crate::checkout::testkit::squad(1)],
+    )
+    .await;
+    kit.services.set_remna(None);
+    let body = |extra: serde_json::Value| {
+        let mut body = serde_json::json!({
+            "category_id": category, "name": "Стандарт", "devices": {"included": 3, "extra": null},
+            "squads": [Uuid::from_u128(1)],
+            "periods": [{"days": 30, "prices": {"usd": 299, "rub": 19900}},
+                        {"days": 7, "prices": {"usd": 99, "rub": 5900}, "active": false}]
+        });
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        serde_json::from_value::<TariffInput>(body).unwrap()
+    };
+    let rules = RenewalRules {
+        traffic: RenewalTraffic::Transfer,
+        after_end: TrafficAfterEnd::Burn,
+        min_days: Some(10),
+    };
+    let ops = services.tariffs();
+    let saved = ops
+        .update(
+            tariff.id,
+            &body(serde_json::json!({ "renewal": rules })),
+            admin,
+        )
+        .await
+        .unwrap();
+    assert_eq!(saved.renewal, rules);
+    for old in [
+        serde_json::json!({}),
+        serde_json::json!({ "renewal": null }),
+    ] {
+        let kept = ops.update(tariff.id, &body(old), admin).await.unwrap();
+        assert_eq!(kept.renewal, rules);
+    }
+    for wrong in [
+        serde_json::json!({ "renewal": { "min_days": 30 } }),
+        serde_json::json!({ "renewal": { "min_days": 0 } }),
+        serde_json::json!({ "periods": [{"days": 10, "prices": {"usd": 99, "rub": 5900}}] }),
+    ] {
+        assert_eq!(
+            code(ops.update(tariff.id, &body(wrong), admin).await),
+            "tariff.invalid"
+        );
+    }
+    let cleared = ops
+        .update(
+            tariff.id,
+            &body(serde_json::json!({ "renewal": {} })),
+            admin,
+        )
+        .await
+        .unwrap();
+    assert!(cleared.renewal.is_default());
+    let stored: Option<serde_json::Value> =
+        sqlx::query_scalar("SELECT renewal FROM tariffs WHERE id = $1")
+            .bind(tariff.id.0)
+            .fetch_one(services.store().pool())
+            .await
+            .unwrap();
+    assert_eq!(stored, None);
+
+    let save = async |menu: serde_json::Value| {
+        ops.update_category(
+            category,
+            &CategoryInput {
+                name: "Стандарт".into(),
+                sort: None,
+                visible: true,
+                subscription_limit: None,
+                bot_menu: Some(serde_json::from_value::<CategoryMenu>(menu).unwrap()),
+            },
+            admin,
+        )
+        .await
+    };
+    let note = async || {
+        let menus = ops.bot_menus().await.unwrap();
+        menus
+            .get(&category)
+            .and_then(|menu| menu.notes.get(&tariff.id))
+            .cloned()
+            .unwrap_or_default()
+    };
+    let id = tariff.id.to_string();
+    save(serde_json::json!({"enabled": true, "notes": {
+        id.clone(): {"text": "", "label": " 100 ГБ ", "label_en": ""}}}))
+    .await
+    .unwrap();
+    assert_eq!(note().await.label.as_deref(), Some("100 ГБ"));
+    assert_eq!(note().await.label_en, None);
+    save(serde_json::json!({"enabled": true, "notes": {}}))
+        .await
+        .unwrap();
+    assert_eq!(note().await.label.as_deref(), Some("100 ГБ"));
+    save(serde_json::json!({"enabled": true, "notes": {id.clone(): {"text": "Надолго"}}}))
+        .await
+        .unwrap();
+    assert_eq!(note().await.label.as_deref(), Some("100 ГБ"));
+    assert_eq!(note().await.text, "Надолго");
+    for label in ["я".repeat(41), "две\nстроки".to_string()] {
+        assert!(
+            save(serde_json::json!({"enabled": true, "notes": {id.clone(): {"label": label}}}))
+                .await
+                .is_err()
+        );
+    }
+    save(serde_json::json!({"enabled": true, "notes": {id: {"label": ""}}}))
+        .await
+        .unwrap();
+    assert_eq!(note().await.label, None);
+    kit.db.cleanup().await;
 }

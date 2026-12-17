@@ -168,6 +168,9 @@ pub fn default(key: &str) -> Option<&'static str> {
         "buy.renew_title" => "<b>Renewal: {tariff}</b>",
         "buy.renew_until" => "Active until {date}",
         "buy.renew_ended" => "Ended {date}",
+        "buy.renew_pause" => {
+            "This subscription was renewed recently. You can renew it again from {date}."
+        }
         "buy.btn.change_tariff" => "Change plan",
         "buy.btn.new" => "New subscription",
         "buy.category_renew" => {
@@ -226,6 +229,10 @@ pub fn default(key: &str) -> Option<&'static str> {
         "buy.summary_total" => "Total: <b>{total}</b>",
         "buy.summary_total_stars" => "Total: <b>{total}</b> (or {stars})",
         "buy.summary_renewal" => "Renewal: the subscription will run until {date}.",
+        "buy.leftover_until" => "Pay by {date}, or your {traffic} of unused traffic will expire.",
+        "buy.leftover_burned" => {
+            "Your subscription has ended, so your {traffic} of unused traffic won't carry over."
+        }
         "buy.summary_change" => {
             "<b>You're switching to the “{tariff}” plan.</b> Your current subscription ({current}) will be removed. The new one starts right after payment and runs until {date}. Remaining days don't carry over, and your subscription link stays the same."
         }

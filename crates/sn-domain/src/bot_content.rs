@@ -414,6 +414,10 @@ const DATE: Var = Var {
     name: "date",
     hint: "дата",
 };
+const LEFTOVER: Var = Var {
+    name: "traffic",
+    hint: "неизрасходованный трафик",
+};
 const CURRENT: Var = Var {
     name: "current",
     hint: "тариф текущей подписки",
@@ -1693,6 +1697,13 @@ pub static CATALOG: &[Entry] = &[
         "Закончилась {date}",
         &[DATE],
     ),
+    text(
+        "buy.renew_pause",
+        Buy,
+        "Продлить пока нельзя: перерыв между продлениями из настроек тарифа",
+        "Эту подписку уже продлевали недавно. Продлить снова можно с {date}.",
+        &[DATE],
+    ),
     button(
         "buy.btn.change_tariff",
         Buy,
@@ -2041,6 +2052,20 @@ pub static CATALOG: &[Entry] = &[
         "Продление",
         "Продление: подписка будет действовать до {date}.",
         &[DATE],
+    ),
+    text(
+        "buy.leftover_until",
+        Buy,
+        "Продление: остаток трафика скоро сгорит",
+        "Оплатите до {date}, иначе остаток трафика {traffic} сгорит.",
+        &[DATE, LEFTOVER],
+    ),
+    text(
+        "buy.leftover_burned",
+        Buy,
+        "Продление: остаток трафика сгорел",
+        "Подписка закончилась, поэтому остаток трафика {traffic} не перенесётся.",
+        &[LEFTOVER],
     ),
     text(
         "buy.summary_change",

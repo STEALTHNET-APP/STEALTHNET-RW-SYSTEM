@@ -12,6 +12,7 @@ import { openExternal, webApp } from './telegram';
 import { methodKey } from '../lib/methods';
 import { payTaken, stageOf } from '../lib/payWatch';
 import { promoCut, promoOf, promoQuoteNote, promoTitle } from '../lib/promo';
+import { leftoverText, momentText, pausedUntil } from '../lib/renewalRules';
 import { categoryOffers, categoryPick, deviceChoice, devicesNow, firstPick, flatFirst, flatPlans, flatTerm, forSale, offerById, offerCategories, ownOf, plansNote, renewsCurrent, SHORT_PERIOD_DAYS, tariffPick, targetPick, termNote, type OfferPick } from '../lib/offers';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 import { TariffNote, TgSpan } from '../lib/TgText';
@@ -174,6 +175,7 @@ export function MiniPlans() {
   const fewer = now !== null && devices < now;
   const periodOffer = offer?.periods.find((p) => p.period_id === period) ?? null;
   const subscriptionId = typeof target === 'number' ? target : null;
+  const pause = pausedUntil(view?.renewal_from, renewsCurrent(current, offer), view?.subscription.kind === 'trial');
   const another = !view && subs.length > 0;
   const choice: OfferPick | null = tariffId === null ? null : { tariffId, periodId: period, devices };
 
@@ -229,6 +231,11 @@ export function MiniPlans() {
       return;
     }
     const mine = ++seq.current;
+    if (pause) {
+      setQuote(null);
+      setError(null);
+      return;
+    }
     const timer = window.setTimeout(async () => {
       try {
         const q = await api<Quote>(`/api/client/quote${paying ? '?step=checkout' : touched.current ? '?step=picked' : ''}`, {
@@ -252,7 +259,7 @@ export function MiniPlans() {
       }
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [offer, periodOffer, devices, free, subscriptionId, promo, paying]);
+  }, [offer, periodOffer, devices, free, subscriptionId, promo, paying, pause]);
 
   const methods = quote?.methods ?? [];
   const chosen = methods.find((m) => methodKey(m) === method && !m.unavailable) ?? methods.find((m) => !m.unavailable) ?? null;
@@ -275,6 +282,7 @@ export function MiniPlans() {
   const promoLines = adjustments.filter((line) => !isPersonal(line));
   const saleLines = q ? [...linesOf(q.lines, 'promotion'), ...adjustments.filter(isPersonal)] : [];
   const quoteNote = promoQuoteNote(quote?.promotion);
+  const leftover = leftoverText(quote?.leftover, gbText);
   const rows = flat ? flat.flatMap((o) => o.periods.slice(0, 1).map((p) => ({ offer: o, period: p }))) : offer ? offer.periods.map((p) => ({ offer, period: p })) : [];
   const offerPromo = promoOf(rows.map((row) => row.period));
   const description = offer ? plansNote(flat, offer) : '';
@@ -379,7 +387,7 @@ export function MiniPlans() {
             <span className="mn-picked-edit">{t('Изменить')}</span>
           </button>
         ) : null}
-        {saleLines.length > 0 || quoteNote || promoCutShown ? (
+        {saleLines.length > 0 || quoteNote || promoCutShown || leftover ? (
           <div className="mn-notes">
             {saleLines.map((line) => (
               <span key={line.label}>
@@ -388,6 +396,7 @@ export function MiniPlans() {
               </span>
             ))}
             {quoteNote ? <span>{quoteNote}</span> : null}
+            {leftover ? <span className="mn-notes-strong">{leftover}</span> : null}
             {promoCutShown && q ? (
               <span>{t('Скидка по промокоду: {amount}', { amount: `${MINUS}${starsMode ? stars(promoStars) : money({ minor: promoMinor, currency: q.currency })}` })}</span>
             ) : null}
@@ -562,8 +571,15 @@ export function MiniPlans() {
           <span>{transitionText(currentName)}</span>
         </div>
       ) : null}
-      {(fromTrial && offer) || another || switching || limitBytes || limitNote ? (
+      {pause ? (
+        <div className="mn-card mn-move" role="note">
+          <strong>{t('Продлить можно с {date}', { date: momentText(pause) })}</strong>
+          <span>{t('Эту подписку уже продлевали недавно.')} {t('До этой даты новый срок не добавить. Подписка работает как обычно.')}</span>
+        </div>
+      ) : null}
+      {(fromTrial && offer) || another || switching || limitBytes || limitNote || leftover ? (
         <div className="mn-notes">
+          {leftover ? <span className="mn-notes-strong">{leftover}</span> : null}
           {limitNote ? <span>{limitNote}</span> : null}
           {switching && offer ? <span>{t('Тариф сменится на «{name}»', { name: offer.tariff.name })}</span> : null}
           {fromTrial && offer ? <span>{t('Пробный период закончится сразу после оплаты, тариф «{name}» начнёт действовать с даты оплаты', { name: offer.tariff.name })}</span> : null}
@@ -616,7 +632,7 @@ export function MiniPlans() {
           })}
         </div>
       ) : null}
-      {extra && extra.max > 0 ? (
+      {pause ? null : extra && extra.max > 0 ? (
         <div className="mn-card mn-devs">
           <span className="mn-devs-text">
             <strong>{t('Устройства')}</strong>
@@ -661,8 +677,8 @@ export function MiniPlans() {
       ) : null}
       {error && catalog ? <p className="mn-error">{error}</p> : null}
       {offer ? (
-        <button type="button" className="mn-main mn-paybtn press" onClick={toPay} disabled={!q || !periodOffer}>
-          {totalText ? t('Далее · {amount}', { amount: totalText }) : t('Далее')}
+        <button type="button" className="mn-main mn-paybtn press" onClick={toPay} disabled={!q || !periodOffer || pause !== null}>
+          {pause ? t('Пока не продлить') : totalText ? t('Далее · {amount}', { amount: totalText }) : t('Далее')}
         </button>
       ) : null}
     </main>

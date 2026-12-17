@@ -42,6 +42,7 @@ pub mod plan;
 pub mod pricing;
 pub mod promotion;
 pub mod recipient;
+pub mod renewal;
 pub mod settings;
 pub mod subscription;
 pub mod support;

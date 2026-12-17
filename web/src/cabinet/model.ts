@@ -7,6 +7,7 @@ import type { News } from './newsDesk';
 import type { Term } from '../lib/offers';
 import { subscriptionTitle } from '../lib/planTerm';
 import type { OfferPromotion, QuotePromotion } from '../lib/promo';
+import type { LeftoverNote } from '../lib/renewalRules';
 import type { FriendGift } from '../lib/referral';
 import type { Currency } from '../lib/types';
 
@@ -36,6 +37,7 @@ export type SubscriptionView = {
   tariff: TariffBrief | null;
   renewal?: Renewal | null;
   grace?: Grace | null;
+  renewal_from?: string | null;
   quotas?: ServerQuota[];
 };
 
@@ -160,6 +162,7 @@ export type Quote = {
   methods: CheckoutMethod[];
   current?: { subscription_id: number; tariff: string | null; trial: boolean; expire_at: string | null } | null;
   promotion?: QuotePromotion | null;
+  leftover?: LeftoverNote | null;
 };
 
 export function transitionText(current: string | null): string {

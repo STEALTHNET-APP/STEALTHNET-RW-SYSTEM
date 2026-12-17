@@ -11,7 +11,7 @@ registerHooks({
   },
 });
 
-const { blankDraft, categoryTitle, dropPlace, hasBotTexts, inputOf, moveItem, nextSort, removalPath, sortPeriodsByDays } = await import('./model.ts');
+const { blankDraft, categoryTitle, dropPlace, hasBotTexts, draftOf, inputOf, moveItem, nextSort, notesOf, renewalExample, removalPath, sortPeriodsByDays } = await import('./model.ts');
 
 test('moveItem переставляет элементы и не меняет исходный список', () => {
   const source = ['a', 'b', 'c', 'd'];
@@ -97,4 +97,44 @@ test('categoryTitle предупреждает о скрытой категор�
   const category = { id: 1, name: 'Старая', sort: 0, subscription_limit: null };
   assert.equal(categoryTitle({ ...category, visible: true }), 'Старая');
   assert.equal(categoryTitle({ ...category, visible: false }), 'Старая · скрыта от клиентов');
+});
+
+test('новый тариф сохраняется с прежними правилами продления', () => {
+  const draft = { ...blankDraft(1, [{ uuid: 'a', name: 'EU', nodes: 1 }], 'RUB'), name: 'Стандарт' };
+  draft.periods[0].price = '199';
+  assert.deepEqual(inputOf(draft, 'RUB').body.renewal, { traffic: 'grow', after_end: 'keep' });
+});
+
+test('правила продления проходят форму туда и обратно', () => {
+  const draft = { ...blankDraft(1, [{ uuid: 'a', name: 'EU', nodes: 1 }], 'RUB'), name: 'Стандарт', gb: '100', renewalTraffic: 'transfer', afterEnd: 'burn', minDays: '10' };
+  draft.periods[0].price = '199';
+  const { body } = inputOf(draft, 'RUB');
+  assert.deepEqual(body.renewal, { traffic: 'transfer', after_end: 'burn', min_days: 10 });
+  const opened = draftOf({ ...body, id: 5, periods: body.periods.map((p, id) => ({ ...p, id })) }, { bot: true, cabinet: true, miniapp: true }, 'RUB');
+  assert.deepEqual([opened.renewalTraffic, opened.afterEnd, opened.minDays], ['transfer', 'burn', '10']);
+  const old = draftOf({ ...body, renewal: undefined, id: 5, periods: [] }, { bot: true, cabinet: true, miniapp: true }, 'RUB');
+  assert.deepEqual([old.renewalTraffic, old.afterEnd, old.minDays], ['grow', 'keep', '']);
+});
+
+test('перерыв между продлениями короче самого короткого срока', () => {
+  const draft = { ...blankDraft(1, [{ uuid: 'a', name: 'EU', nodes: 1 }], 'RUB'), name: 'Стандарт' };
+  draft.periods[0].price = '199';
+  for (const minDays of ['30', '45', '0', '5000']) {
+    assert.match(inputOf({ ...draft, minDays }, 'RUB').error, /Продлевать не чаще/);
+  }
+  assert.equal(inputOf({ ...draft, minDays: '29' }, 'RUB').error, null);
+});
+
+test('пример остатка считается от лимита тарифа', () => {
+  assert.match(renewalExample('100', 'transfer'), /0 из 160/);
+  assert.match(renewalExample('100', 'grow'), /40 из 200/);
+  assert.match(renewalExample('', 'transfer'), /0 из 160/);
+});
+
+test('подписи кнопок уходят для всех тарифов, даже пустые', () => {
+  const notes = notesOf({ 4: { text: ' Надолго ', text_en: '', label: ' 100 ГБ ' }, 9: { text: 'чужой', text_en: '' } }, [{ id: 4 }, { id: 5 }]);
+  assert.deepEqual(notes, {
+    4: { text: 'Надолго', text_en: '', label: '100 ГБ', label_en: '' },
+    5: { text: '', text_en: '', label: '', label_en: '' },
+  });
 });

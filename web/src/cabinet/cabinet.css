@@ -1065,6 +1065,12 @@
   color: var(--bad);
 }
 
+.cb-leftover {
+  margin: 0;
+  font-weight: 600;
+  color: var(--warn);
+}
+
 .cb-pick,
 .cb-methods,
 .cb-total {

@@ -78,6 +78,7 @@ pub enum LockSpace {
     SupportReplies = 13,
     BotScreens = 14,
     AppDevice = 15,
+    Renewal = 16,
     Alerts = 20,
 }
 

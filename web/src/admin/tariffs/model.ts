@@ -10,6 +10,9 @@ export type Leftover = 'burn' | 'carry';
 export type TrafficPack = { gb: number; prices: Prices; stars: number | null };
 export type TrafficAddon = { packs: TrafficPack[]; leftover: Leftover };
 export type Discount = { from: number; percent: number };
+export type RenewalTraffic = 'grow' | 'transfer';
+export type AfterEnd = 'keep' | 'burn';
+export type Renewal = { traffic?: RenewalTraffic; after_end?: AfterEnd; min_days?: number | null };
 export type Tariff = {
   id: number;
   category_id: number;
@@ -24,12 +27,14 @@ export type Tariff = {
   squads: string[];
   external_squad: string | null;
   device_discounts?: Discount[];
+  renewal?: Renewal;
 };
 export type MenuText = { text: string; text_en: string };
+export type OptionNote = MenuText & { label?: string; label_en?: string };
 export type CategoryMenu = MenuText & {
   enabled: boolean;
   show_price: boolean;
-  notes?: Record<number, MenuText>;
+  notes?: Record<number, OptionNote>;
   use_tariff_descriptions?: boolean;
 };
 export type Category = { id: number; name: string; sort: number; visible: boolean; subscription_limit?: number | null };
@@ -44,7 +49,25 @@ export type ExternalSquads = { squads: Array<{ uuid: string; name: string; membe
 export const GIB = 1024 ** 3;
 
 export function hasBotTexts(menu: CategoryMenu | undefined): boolean {
-  return menu ? [menu, ...Object.values(menu.notes ?? {})].some((t) => Boolean(t.text.trim() || t.text_en.trim())) : false;
+  return menu ? [menu, ...Object.values(menu.notes ?? {})].some((t: OptionNote) => [t.text, t.text_en, t.label, t.label_en].some((part) => part?.trim())) : false;
+}
+
+export const LABEL_MAX = 40;
+
+export function notesOf(notes: Record<number, OptionNote>, tariffs: readonly Pick<Tariff, 'id'>[]): Record<number, OptionNote> {
+  return Object.fromEntries(
+    tariffs.map(({ id }) => {
+      const note = notes[id];
+      return [id, { text: note?.text.trim() ?? '', text_en: note?.text_en.trim() ?? '', label: note?.label?.trim() ?? '', label_en: note?.label_en?.trim() ?? '' }];
+    }),
+  );
+}
+
+export function renewalExample(gb: string, mode: RenewalTraffic): string {
+  const limit = Number(gb) >= 5 ? Number(gb) : 100;
+  const used = Math.round(limit * 0.4);
+  const after = mode === 'transfer' ? `0 из ${groupDigits(limit * 2 - used)}` : `${groupDigits(used)} из ${groupDigits(limit * 2)}`;
+  return `Пример: лимит ${groupDigits(limit)}${NBSP}ГБ, израсходовано ${groupDigits(used)}. После продления у клиента будет ${after}${NBSP}ГБ.`;
 }
 
 export function removalPath(id: number, moveTo: number | null): string {
@@ -181,6 +204,9 @@ export type Draft = {
   reset: TrafficReset;
   packs: DraftPack[];
   leftover: Leftover;
+  renewalTraffic: RenewalTraffic;
+  afterEnd: AfterEnd;
+  minDays: string;
   squads: string[];
   external_squad: string | null;
   channels: Channels;
@@ -230,6 +256,9 @@ export function draftOf(tariff: Tariff, channels: Channels, currency: Currency):
       other: other(pack.prices),
     })),
     leftover: tariff.traffic_addon?.leftover ?? 'burn',
+    renewalTraffic: tariff.renewal?.traffic ?? 'grow',
+    afterEnd: tariff.renewal?.after_end ?? 'keep',
+    minDays: tariff.renewal?.min_days ? String(tariff.renewal.min_days) : '',
     squads: [...tariff.squads],
     external_squad: tariff.external_squad,
     channels: { ...channels },
@@ -300,6 +329,9 @@ export function blankDraft(categoryId: number, squads: Squad[], currency: Curren
     reset: 'no_reset',
     packs: [],
     leftover: 'burn',
+    renewalTraffic: 'grow',
+    afterEnd: 'keep',
+    minDays: '',
     squads: squads[0] ? [squads[0].uuid] : [],
     external_squad: null,
     channels: { bot: true, cabinet: true, miniapp: true },
@@ -395,6 +427,16 @@ export function inputOf(draft: Draft, currency: Currency): { body: unknown; erro
     const prices = currency === 'RUB' ? { rub: price, usd: pack.other } : { usd: price, rub: pack.other };
     packs.push({ gb: size, prices, stars });
   }
+  const minDays = draft.minDays.trim() ? Number(draft.minDays) : null;
+  if (minDays !== null) {
+    if (!Number.isInteger(minDays) || minDays < 1 || minDays > 3650) {
+      return { body: null, error: 'Продлевать не чаще чем раз в: от 1 до 3650 дней или пусто' };
+    }
+    const shortest = Math.min(...periods.filter((p) => p.active).map((p) => p.days));
+    if (minDays >= shortest) {
+      return { body: null, error: `Продлевать не чаще чем раз в: число должно быть меньше самого короткого срока тарифа, сейчас это ${count(shortest, 'день', 'дня', 'дней')}` };
+    }
+  }
   return {
     error: null,
     body: {
@@ -410,6 +452,7 @@ export function inputOf(draft: Draft, currency: Currency): { body: unknown; erro
       external_squad: draft.external_squad,
       periods,
       device_discounts: discounts,
+      renewal: { traffic: draft.renewalTraffic, after_end: draft.afterEnd, ...(minDays === null ? {} : { min_days: minDays }) },
     },
   };
 }

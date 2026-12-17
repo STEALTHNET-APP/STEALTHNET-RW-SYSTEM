@@ -119,6 +119,8 @@ pub struct SubscriptionView {
     pub grace: Option<crate::grace::GraceView>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub quotas: Vec<SubQuota>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub renewal_from: Option<DateTime<Utc>>,
 }
 
 async fn tariff_brief(
@@ -634,6 +636,8 @@ impl<'a> SubscriptionOps<'a> {
             user.map(|u| u.expire_at).or(subscription.mirror.expire_at),
         )
         .await?;
+        let renewal_from =
+            crate::renewal_rules::renewal_from(&mut conn, subscription.id, now).await?;
         Ok(SubscriptionView {
             status: admin_status(Some(&subscription), client.is_blocked(), now),
             progress: period_progress(&subscription, now),
@@ -648,6 +652,7 @@ impl<'a> SubscriptionOps<'a> {
             renewal,
             grace,
             quotas,
+            renewal_from,
             subscription,
         })
     }
@@ -704,6 +709,8 @@ impl<'a> SubscriptionOps<'a> {
                 .view_in(&mut conn, subscription.id)
                 .await?;
             let grace = crate::grace::view_of(&mut conn, &subscription).await?;
+            let renewal_from =
+                crate::renewal_rules::renewal_from(&mut conn, subscription.id, now).await?;
             views.push(SubscriptionView {
                 status: admin_status(Some(&subscription), client.is_blocked(), now),
                 progress: period_progress(&subscription, now),
@@ -713,6 +720,7 @@ impl<'a> SubscriptionOps<'a> {
                 renewal,
                 grace,
                 quotas,
+                renewal_from,
                 subscription,
             });
         }

@@ -33,6 +33,7 @@ use sn_services::checkout::{
 };
 use sn_services::clients::RECEIPT_EMAIL_INVALID;
 use sn_services::purchase_steps::PurchaseStep;
+use sn_services::renewal_rules::{TOO_SOON, moment};
 use sn_services::tariffs::CategoryMenu;
 use sn_services::{Actor, ServiceError, Services};
 use sn_store::{Db, StoreError};
@@ -156,6 +157,8 @@ struct Renewal {
     grace_after: Option<DateTime<Utc>>,
     terms: Vec<TariffOffer>,
     others: bool,
+    pause: Option<DateTime<Utc>>,
+    category: CategoryId,
 }
 
 impl Renewal {
@@ -263,6 +266,10 @@ async fn renewal(
         .and_then(|v| v.grace)
         .filter(|g| g.until > services.now())
         .map(|g| g.ended_at);
+    let pause = views
+        .iter()
+        .find(|v| v.subscription.id == subscription_id)
+        .and_then(|v| v.renewal_from);
     let held = live(views);
     let Some(at) = held.iter().position(|s| s.id == subscription_id) else {
         return Ok(None);
@@ -287,8 +294,13 @@ async fn renewal(
         subscription,
         name,
         grace_after,
-        others: offers.len() > terms.len(),
+        others: match pause {
+            Some(_) => offers.iter().any(|o| o.category.id != own.category.id),
+            None => offers.len() > terms.len(),
+        },
         terms,
+        pause,
+        category: own.category.id,
     }))
 }
 
@@ -366,6 +378,9 @@ async fn open(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> 
     let Some(renewal) = renewing(&services, client, cart, &offers).await? else {
         return catalog(turn, client, &offers).await;
     };
+    if let Some(from) = renewal.pause {
+        return pause_screen(turn, client, &renewal, from).await;
+    }
     match renewal.terms.as_slice() {
         [only] => tariff_screen(turn, client, only, &offers).await,
         _ => {
@@ -375,6 +390,31 @@ async fn open(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> 
             terms_screen(turn, client, &renewal).await
         }
     }
+}
+
+async fn pause_screen(
+    turn: &Turn<'_>,
+    client: &Client,
+    renewal: &Renewal,
+    from: DateTime<Utc>,
+) -> Result<Screen, BotError> {
+    let services = turn.services();
+    let content = turn.content();
+    let c = &*content;
+    let offset = services.settings().remna_offset();
+    let date = moment(from, offset, lang::current());
+    let mut lines = Lines::new();
+    lines.add(renewal.heading(services, c));
+    lines.blank();
+    lines.add(ui::text(c, "buy.renew_pause", &[("date", Text(&date))]));
+    let back = single_back(services, client, Some(renewal.subscription.id)).await?;
+    Ok(Screen::new(lines.text())
+        .keyboard(
+            Keyboard::new()
+                .push(renewal.change(c))
+                .pair(back.and_then(|target| ui::back(c, target)), ui::menu(c)),
+        )
+        .section(Section::Buy))
 }
 
 async fn terms_screen(
@@ -520,7 +560,7 @@ async fn catalog(
                 [only] => single_line(c, &offer.tariff.name, only),
                 periods => range_line(c, &offer.tariff.name, periods),
             });
-            keyboard = keyboard.push(option_button(c, offer, false));
+            keyboard = keyboard.push(option_button(c, offer, &offer.tariff.name, false));
         }
     }
     Ok(Screen::new(lines.text())
@@ -528,8 +568,25 @@ async fn catalog(
         .section(Section::Buy))
 }
 
-fn option_button(c: &BotContent, offer: &TariffOffer, show_price: bool) -> Option<Button> {
-    let name = &offer.tariff.name;
+fn option_label<'a>(menu: &'a CategoryMenu, tariff: &'a Tariff) -> &'a str {
+    menu.notes
+        .get(&tariff.id)
+        .map(|note| {
+            localized(
+                note.label.as_deref().unwrap_or_default(),
+                note.label_en.as_deref().unwrap_or_default(),
+            )
+        })
+        .filter(|label| !label.is_empty())
+        .unwrap_or(&tariff.name)
+}
+
+fn option_button(
+    c: &BotContent,
+    offer: &TariffOffer,
+    name: &str,
+    show_price: bool,
+) -> Option<Button> {
     let data = format!("t:{}", offer.tariff.id);
     let Some(period) = offer
         .periods
@@ -585,7 +642,7 @@ fn menu_text(c: &BotContent, menu: &CategoryMenu, options: &[&TariffOffer]) -> S
             c,
             "buy.menu_option",
             &[
-                ("tariff", Text(&tariff.name)),
+                ("tariff", Text(option_label(menu, tariff))),
                 ("option", Html(&sanitize_markup(note))),
             ],
         );
@@ -638,7 +695,8 @@ fn menu_screen(
 ) -> Screen {
     let mut keyboard = Keyboard::new();
     for offer in options {
-        keyboard = keyboard.push(option_button(c, offer, menu.show_price));
+        let name = option_label(menu, &offer.tariff);
+        keyboard = keyboard.push(option_button(c, offer, name, menu.show_price));
     }
     Screen::new(menu_text(c, menu, options))
         .keyboard(keyboard.pair(ui::back(c, back), ui::menu(c)))
@@ -894,9 +952,15 @@ async fn tariff_screen(
     cart.period_id = None;
     cart.extra_devices = 0;
     cart.category_renew = renew;
-    let renewal = renewing(&services, client, cart, offers)
-        .await?
-        .filter(|renewal| renewal.holds(tariff_id));
+    let renewal = renewing(&services, client, cart, offers).await?;
+    if let Some((renewal, from)) = renewal
+        .as_ref()
+        .filter(|renewal| renewal.category == offer.category.id)
+        .and_then(|renewal| renewal.pause.map(|at| (renewal, at)))
+    {
+        return pause_screen(turn, client, renewal, from).await;
+    }
+    let renewal = renewal.filter(|renewal| renewal.holds(tariff_id));
     let back = tariff_back(
         &services,
         client,
@@ -1436,7 +1500,7 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
         .await
     {
         Ok(view) => view,
-        Err(err) if cart_request.promo_code.is_some() => {
+        Err(err) if cart_request.promo_code.is_some() && err.code() != TOO_SOON => {
             notes.push(ui::text(
                 c,
                 "buy.promo_removed",
@@ -1527,6 +1591,19 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
         None => ui::text(c, "buy.summary_total", &[("total", Text(&total))]),
     });
     lines.add(after);
+    if let Some(leftover) = &view.leftover {
+        let traffic = text::traffic(leftover.bytes);
+        let date = moment(leftover.until, offset, lang::current());
+        lines.add(ui::text(
+            c,
+            if leftover.burned {
+                "buy.leftover_burned"
+            } else {
+                "buy.leftover_until"
+            },
+            &[("date", Text(&date)), ("traffic", Text(&traffic))],
+        ));
+    }
     let mut keyboard = Keyboard::new();
     for method in &view.methods {
         match (&method.unavailable, method.amount) {

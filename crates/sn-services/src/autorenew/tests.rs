@@ -1298,6 +1298,7 @@ fn удалённый_срок_заменяется_ближайшим_по_дн
         squads: vec![squad(1)],
         external_squad: None,
         device_discounts: Vec::new(),
+        renewal: Default::default(),
     };
     let subscription = Subscription {
         id: sn_domain::ids::SubscriptionId(1),

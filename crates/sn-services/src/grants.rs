@@ -119,6 +119,7 @@ pub fn custom_snapshot(name: &str, days: u32, spec: &GrantSpec) -> Option<Tariff
         traffic: *traffic,
         squads: squads.clone(),
         external_squad: None,
+        renewal: Default::default(),
     })
 }
 

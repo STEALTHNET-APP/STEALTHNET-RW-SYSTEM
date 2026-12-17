@@ -3,4 +3,13 @@ export const SALE: Record<string, string> = {
   'Применён промокод: он выгоднее акции «{name}».': 'The promo code is applied: it gives more than the “{name}” sale.',
   'Промокод не применён: личная скидка больше.': 'The promo code is not applied: your personal discount is bigger.',
   'Применён промокод: он выгоднее личной скидки.': 'The promo code is applied: it gives more than your personal discount.',
+  'Подписка закончилась, поэтому остаток трафика {traffic} не перенесётся.': "Your subscription has ended, so your {traffic} of unused traffic won't carry over.",
+  'Оплатите до {date}, иначе остаток трафика {traffic} сгорит.': 'Pay by {date}, or your {traffic} of unused traffic will expire.',
+  'Продлить можно с {date}': 'You can renew from {date}',
+  'Эту подписку уже продлевали недавно.': 'This subscription was renewed recently.',
+  'Сейчас: {name} до {date}. Эту подписку уже продлевали, снова можно с {from}.': 'Now: {name} until {date}. It was renewed recently, the next renewal opens on {from}.',
+  'Эту подписку уже продлевали, снова можно с {from}.': 'It was renewed recently, the next renewal opens on {from}.',
+  'До этой даты новый срок не добавить. Подписка работает как обычно.': "You can't add another term before then. The subscription works as usual.",
+  'Пока не продлить': 'Renewal not available yet',
+  'Продление': 'Renewal',
 };

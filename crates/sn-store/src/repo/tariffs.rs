@@ -3,6 +3,7 @@ use crate::error::{StoreError, StoreResult};
 use chrono::{DateTime, Utc};
 use sn_domain::ids::{CategoryId, ClientId, PeriodId, SquadId, SubscriptionId, TariffId};
 use sn_domain::money::Stars;
+use sn_domain::renewal::RenewalRules;
 use sn_domain::tariff::{
     Category, CurrencyPrices, DeviceDiscount, DevicePolicy, ExtraDevices, Tariff, TariffChannels,
     TariffPeriod, TrafficAddon,
@@ -101,6 +102,7 @@ struct TariffRow {
     external_squad_uuid: Option<Uuid>,
     traffic_addon: Option<Json<TrafficAddon>>,
     device_discounts: Json<Vec<DeviceDiscount>>,
+    renewal: Option<Json<RenewalRules>>,
 }
 
 #[derive(sqlx::FromRow, serde::Deserialize)]
@@ -118,7 +120,7 @@ struct PeriodRow {
 const TARIFF_COLUMNS: &str = "id, category_id, name, description, on_sale, sort, devices_included, extra_devices_enabled, \
                               extra_devices_max, extra_device_usd_minor, extra_device_rub_minor, extra_device_stars, \
                               traffic_limit_bytes, traffic_reset, external_squad_uuid, traffic_addon, \
-                              device_discounts";
+                              device_discounts, renewal";
 
 const PERIOD_COLUMNS: &str =
     "id, tariff_id, days, price_usd_minor, price_rub_minor, stars, sort, active";
@@ -133,7 +135,7 @@ struct FullTariffRow {
 
 const FULL_TARIFF: &str = "SELECT id, category_id, name, description, on_sale, sort, devices_included, \
      extra_devices_enabled, extra_devices_max, extra_device_usd_minor, extra_device_rub_minor, extra_device_stars, \
-     traffic_limit_bytes, traffic_reset, external_squad_uuid, traffic_addon, device_discounts, \
+     traffic_limit_bytes, traffic_reset, external_squad_uuid, traffic_addon, device_discounts, renewal, \
      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', p.id, 'tariff_id', p.tariff_id, 'days', p.days, \
          'price_usd_minor', p.price_usd_minor, 'price_rub_minor', p.price_rub_minor, 'stars', p.stars, \
          'sort', p.sort, 'active', p.active) ORDER BY p.sort, p.days) \
@@ -192,6 +194,7 @@ fn tariff_from(
         squads,
         external_squad: row.external_squad_uuid.map(SquadId),
         device_discounts: row.device_discounts.0,
+        renewal: row.renewal.map(|rules| rules.0).unwrap_or_default(),
     })
 }
 
@@ -455,6 +458,19 @@ impl<'c> TariffsRepo<'c> {
         .bind(Json(discounts))
         .execute(&mut *self.conn)
         .await?;
+        if done.rows_affected() == 0 {
+            return Err(StoreError::NotFound("тариф"));
+        }
+        Ok(())
+    }
+
+    pub async fn set_renewal(&mut self, id: TariffId, rules: &RenewalRules) -> StoreResult<()> {
+        let done =
+            sqlx::query("UPDATE tariffs SET renewal = $2 WHERE id = $1 AND deleted_at IS NULL")
+                .bind(id.0)
+                .bind((!rules.is_default()).then_some(Json(rules)))
+                .execute(&mut *self.conn)
+                .await?;
         if done.rows_affected() == 0 {
             return Err(StoreError::NotFound("тариф"));
         }

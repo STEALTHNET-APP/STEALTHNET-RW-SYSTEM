@@ -553,3 +553,45 @@ async fn номер_новой_категории_после_последней(
     drop(conn);
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn правила_продления_хранятся_отдельно_от_правки_тарифа() {
+    use sn_domain::renewal::{RenewalRules, RenewalTraffic, TrafficAfterEnd};
+    let Some(db) = test_store().await else { return };
+    let mut conn = db.store.conn().await.unwrap();
+    let group = category(&mut conn, "Стандарт").await;
+    let input = tariff(group, vec![period(30, 349, 24_900, 175)], &[1]);
+    let created = conn.tariffs().create(&input).await.unwrap();
+    assert!(created.renewal.is_default());
+    let rules = RenewalRules {
+        traffic: RenewalTraffic::Transfer,
+        after_end: TrafficAfterEnd::Burn,
+        min_days: Some(10),
+    };
+    conn.tariffs()
+        .set_renewal(created.id, &rules)
+        .await
+        .unwrap();
+    let mut changed = input.clone();
+    changed.name = "Стандарт — 100 ГБ".into();
+    conn.tariffs().update(created.id, &changed).await.unwrap();
+    let read = conn.tariffs().get(created.id).await.unwrap();
+    assert_eq!(read.name, "Стандарт — 100 ГБ");
+    assert_eq!(read.renewal, rules);
+    conn.tariffs()
+        .set_renewal(created.id, &RenewalRules::default())
+        .await
+        .unwrap();
+    let empty: bool = sqlx::query_scalar("SELECT renewal IS NULL FROM tariffs WHERE id = $1")
+        .bind(created.id.0)
+        .fetch_one(conn.conn())
+        .await
+        .unwrap();
+    assert!(empty);
+    assert!(
+        conn.tariffs()
+            .set_renewal(TariffId(created.id.0 + 1_000), &rules)
+            .await
+            .is_err()
+    );
+}

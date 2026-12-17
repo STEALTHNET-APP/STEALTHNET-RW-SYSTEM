@@ -1,0 +1,214 @@
+use crate::DomainError;
+use crate::plan::Lapse;
+use crate::traffic::{TrafficPolicy, TrafficReset};
+use chrono::{DateTime, Duration, Utc};
+use serde::{Deserialize, Serialize};
+
+pub const LATE_ALLOWANCE_MINUTES: i64 = 60;
+pub const MAX_PAUSE_DAYS: u32 = 3_650;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RenewalTraffic {
+    #[default]
+    Grow,
+    Transfer,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrafficAfterEnd {
+    #[default]
+    Keep,
+    Burn,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RenewalRules {
+    pub traffic: RenewalTraffic,
+    pub after_end: TrafficAfterEnd,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_days: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Counter {
+    pub limit: u64,
+    pub used: u64,
+    pub burned: u64,
+    pub kept: u64,
+}
+
+impl RenewalRules {
+    pub fn is_default(&self) -> bool {
+        *self == RenewalRules::default()
+    }
+
+    pub fn burns(&self, traffic: &TrafficPolicy) -> bool {
+        self.after_end == TrafficAfterEnd::Burn
+            && traffic.is_limited()
+            && traffic.reset == TrafficReset::NoReset
+    }
+
+    pub fn renewed(&self, tariff: u64, counter: Counter, late: bool) -> Option<(u64, bool)> {
+        if late && self.after_end == TrafficAfterEnd::Burn {
+            return tariff.checked_add(counter.kept).map(|limit| (limit, true));
+        }
+        match self.traffic {
+            RenewalTraffic::Transfer => counter
+                .limit
+                .saturating_sub(counter.used)
+                .saturating_sub(counter.burned)
+                .checked_add(tariff)
+                .map(|limit| (limit, true)),
+            RenewalTraffic::Grow => counter
+                .limit
+                .saturating_sub(counter.burned)
+                .checked_add(tariff)
+                .map(|limit| (limit, false)),
+        }
+    }
+
+    pub fn validate(&self, shortest: Option<u32>) -> Result<(), DomainError> {
+        let Some(days) = self.min_days else {
+            return Ok(());
+        };
+        if days == 0 || days > MAX_PAUSE_DAYS {
+            return Err(DomainError::invalid(
+                "renewal",
+                "от 1 до 3650 дней или пусто",
+            ));
+        }
+        if let Some(shortest) = shortest.filter(|shortest| days >= *shortest) {
+            return Err(DomainError::invalid(
+                "renewal",
+                format!(
+                    "должно быть меньше самого короткого срока тарифа ({}), иначе клиент не успеет продлить подписку",
+                    crate::format::days(shortest)
+                ),
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub fn burn_deadline(expire_at: DateTime<Utc>, lapse: Option<Lapse>) -> DateTime<Utc> {
+    lapse.map_or(expire_at, |lapse| lapse.until.max(expire_at))
+        + Duration::minutes(LATE_ALLOWANCE_MINUTES)
+}
+
+pub fn paid_late(
+    expire_at: DateTime<Utc>,
+    lapse: Option<Lapse>,
+    paid_at: DateTime<Utc>,
+    charged_at: Option<DateTime<Utc>>,
+) -> bool {
+    charged_at.map_or(paid_at, |at| at.min(paid_at)) > burn_deadline(expire_at, lapse)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::traffic::GIB;
+    use chrono::TimeZone;
+
+    fn at(day: u32, hour: u32, minute: u32) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 11, day, hour, minute, 0)
+            .unwrap()
+    }
+
+    fn counter(limit: u64, used: u64) -> Counter {
+        Counter {
+            limit: limit * GIB,
+            used: used * GIB,
+            burned: 0,
+            kept: 0,
+        }
+    }
+
+    #[test]
+    fn без_настроек_лимит_растёт_и_счётчик_не_трогается() {
+        let rules = RenewalRules::default();
+        assert!(rules.is_default());
+        for late in [false, true] {
+            assert_eq!(
+                rules.renewed(100 * GIB, counter(100, 40), late),
+                Some((200 * GIB, false))
+            );
+        }
+    }
+
+    #[test]
+    fn остаток_переносится_со_сбросом() {
+        let rules = RenewalRules {
+            traffic: RenewalTraffic::Transfer,
+            ..Default::default()
+        };
+        for late in [false, true] {
+            assert_eq!(
+                rules.renewed(100 * GIB, counter(100, 40), late),
+                Some((160 * GIB, true))
+            );
+        }
+        assert_eq!(
+            rules.renewed(100 * GIB, counter(100, 130), false),
+            Some((100 * GIB, true))
+        );
+    }
+
+    #[test]
+    fn после_конца_остаток_сгорает_кроме_докупленного() {
+        for traffic in [RenewalTraffic::Grow, RenewalTraffic::Transfer] {
+            let rules = RenewalRules {
+                traffic,
+                after_end: TrafficAfterEnd::Burn,
+                min_days: None,
+            };
+            let mut packs = counter(150, 40);
+            packs.kept = 50 * GIB;
+            assert_eq!(
+                rules.renewed(100 * GIB, packs, true),
+                Some((150 * GIB, true))
+            );
+        }
+    }
+
+    #[test]
+    fn опоздание_считается_от_настоящего_конца() {
+        let end = at(10, 12, 0);
+        assert!(!paid_late(end, None, at(10, 12, 59), None));
+        assert!(!paid_late(end, None, at(10, 13, 0), None));
+        assert!(paid_late(end, None, at(10, 14, 0), None));
+        assert!(!paid_late(end, None, at(10, 14, 0), Some(at(10, 12, 30))));
+        let lapse = Lapse {
+            ended_at: end,
+            until: at(13, 12, 0),
+        };
+        assert!(!paid_late(lapse.until, Some(lapse), at(12, 12, 0), None));
+        assert!(paid_late(lapse.until, Some(lapse), at(13, 14, 0), None));
+    }
+
+    #[test]
+    fn пауза_короче_самого_короткого_срока() {
+        let pause = |days| RenewalRules {
+            min_days: Some(days),
+            ..Default::default()
+        };
+        assert!(pause(10).validate(Some(30)).is_ok());
+        assert!(pause(10).validate(None).is_ok());
+        assert!(pause(30).validate(Some(30)).is_err());
+        assert!(pause(0).validate(None).is_err());
+        assert!(pause(4000).validate(None).is_err());
+        assert!(RenewalRules::default().validate(Some(1)).is_ok());
+    }
+
+    #[test]
+    fn старые_записи_читаются_без_настроек() {
+        assert!(
+            serde_json::from_str::<RenewalRules>("{}")
+                .unwrap()
+                .is_default()
+        );
+    }
+}

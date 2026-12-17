@@ -22,18 +22,22 @@ import {
   GIB,
   hasBotTexts,
   inputOf,
+  LABEL_MAX,
   limitText,
   moveItem,
   nextKey,
   nextSort,
+  notesOf,
   perMonthNote,
   priceOf,
   priceText,
+  renewalExample,
   RESETS,
   salesWord,
   sortPeriodsByDays,
   termText,
   trafficText,
+  type AfterEnd,
   type Applied,
   type ExternalSquads,
   type Category,
@@ -46,6 +50,8 @@ import {
   type DraftPack,
   type DropAt,
   type Leftover,
+  type OptionNote,
+  type RenewalTraffic,
   type Squad,
   type Tariff,
   type TrafficReset,
@@ -803,6 +809,15 @@ type FormProps = {
   onDelete: (() => void) | null;
 };
 
+const RENEWAL_TRAFFIC: Array<[RenewalTraffic, string]> = [
+  ['grow', 'Лимит растёт'],
+  ['transfer', 'Остаток переносится, счётчик с нуля'],
+];
+const AFTER_END: Array<[AfterEnd, string]> = [
+  ['keep', 'Остаток сохраняется'],
+  ['burn', 'Остаток сгорает'],
+];
+
 function TariffForm({ draft, categories, home, currency, squads, external, hwidOff, busy, error, renewals, onEdit, onCategory, onSave, onCancel, onDelete }: FormProps) {
   const ids = useId();
   const target = home === null || home === draft.category_id ? null : categories.find((c) => c.id === draft.category_id);
@@ -1192,6 +1207,71 @@ function TariffForm({ draft, categories, home, currency, squads, external, hwidO
         </div>
       </div>
 
+      <div className="tf-block" role="group" aria-labelledby={`${ids}-renew`}>
+        <div className="tf-col" style={{ gap: 2 }}>
+          <span id={`${ids}-renew`} className="tf-bt">
+            Продление
+          </span>
+          <span className="muted">Действует со следующей оплаты: уже выданный трафик не меняется.</span>
+        </div>
+        {draft.gb.trim() && draft.reset === 'no_reset' ? (
+          <>
+            <div className="tf-col" style={{ gap: 6 }}>
+              <span id={`${ids}-rest`} style={{ fontWeight: 600 }}>
+                Остаток трафика при продлении
+              </span>
+              <span role="group" aria-labelledby={`${ids}-rest`} className="segs" style={{ alignSelf: 'flex-start' }}>
+                {RENEWAL_TRAFFIC.map(([value, label]) => (
+                  <button key={value} type="button" aria-pressed={draft.renewalTraffic === value} onClick={() => onEdit({ renewalTraffic: value })} disabled={busy}>
+                    {label}
+                  </button>
+                ))}
+              </span>
+              <span className="cap">{renewalExample(draft.gb, draft.renewalTraffic)}</span>
+            </div>
+            <div className="tf-col" style={{ gap: 6 }}>
+              <span id={`${ids}-after`} style={{ fontWeight: 600 }}>
+                Остаток после окончания подписки
+              </span>
+              <span role="group" aria-labelledby={`${ids}-after`} className="segs" style={{ alignSelf: 'flex-start' }}>
+                {AFTER_END.map(([value, label]) => (
+                  <button key={value} type="button" aria-pressed={draft.afterEnd === value} onClick={() => onEdit({ afterEnd: value })} disabled={busy}>
+                    {label}
+                  </button>
+                ))}
+              </span>
+              <span className="cap">
+                {draft.afterEnd === 'burn'
+                  ? 'Если оплатить позже чем через час после окончания, клиент получит только лимит тарифа, счётчик начнётся с нуля. В отсрочке остаток ещё цел. Клиент увидит предупреждение до оплаты. Докупленный трафик живёт по своей настройке.'
+                  : 'Клиент может продлить и после окончания: неизрасходованный трафик останется.'}
+              </span>
+            </div>
+          </>
+        ) : null}
+        <div className="tf-field">
+          <label htmlFor={`${ids}-pause`} style={{ fontWeight: 600 }}>
+            Продлевать не чаще чем раз в
+          </label>
+          <span className="tf-inline">
+            <input
+              id={`${ids}-pause`}
+              className="field num"
+              inputMode="numeric"
+              placeholder="Без ограничения"
+              value={draft.minDays}
+              onChange={(e) => onEdit({ minDays: e.target.value.replace(/\D/g, '').slice(0, 4) })}
+              aria-describedby={`${ids}-pause-d`}
+              style={{ width: 168 }}
+              disabled={busy}
+            />
+            <span className="muted">{plural(Number(draft.minDays) || 0, 'день', 'дня', 'дней')}</span>
+          </span>
+          <span id={`${ids}-pause-d`} className="cap">
+            Считается от последнего оплаченного продления, первая покупка не в счёт. До этой даты клиент не сможет продлить сам и увидит, когда снова можно. Автопродление, выдача из админки и закончившаяся подписка не ограничены.
+          </span>
+        </div>
+      </div>
+
       <div className="tf-block">
         <div className="tf-col" style={{ gap: 2 }}>
           <span id={`${ids}-sq`} className="tf-bt">
@@ -1329,15 +1409,17 @@ function CategoryDialog({ category, menu, tariffs, availableInBot, canEditTempla
   const [nested, setNested] = useState(menu?.enabled ?? false);
   const [prices, setPrices] = useState(menu?.show_price ?? false);
   const [description, setDescription] = useState({ text: menu?.text ?? '', text_en: menu?.text_en ?? '' });
-  const [notes, setNotes] = useState<Record<number, MenuText>>(menu?.notes ?? {});
+  const [notes, setNotes] = useState<Record<number, OptionNote>>(menu?.notes ?? {});
   const [useDescriptions, setUseDescriptions] = useState(menu?.use_tariff_descriptions ?? false);
   const [option, setOption] = useState<number | null>(null);
   const [lang, setLang] = useState<'ru' | 'en'>('ru');
   const part = lang === 'ru' ? 'text' : 'text_en';
   const textOf = (value: MenuText | undefined) => (lang === 'en' && value?.text_en.trim()) || value?.text.trim() || '';
+  const labelOf = (tariff: Tariff) => (lang === 'en' && notes[tariff.id]?.label_en?.trim()) || notes[tariff.id]?.label?.trim() || tariff.name;
+  const labelPart = lang === 'ru' ? 'label' : 'label_en';
   const menuLength = nested ? tariffs.filter(availableInBot).reduce((length, tariff) => {
     const note = textOf(notes[tariff.id]) || (useDescriptions && tariff.description?.trim());
-    return note ? length + tariff.name.length + 4 + tgLength(note) : length;
+    return note ? length + labelOf(tariff).length + 4 + tgLength(note) : length;
   }, name.length + 4 + tgLength(textOf(description))) : 0;
   const current = option === null ? description : notes[option] ?? { text: '', text_en: '' };
   const changeText = (value: string) => {
@@ -1350,13 +1432,13 @@ function CategoryDialog({ category, menu, tariffs, availableInBot, canEditTempla
   const [error, setError] = useState<string | null>(null);
   const field = useId();
   const limitField = useId();
+  const labelField = useId();
   const save = async () => {
     const value = limit.trim() ? Number(limit) : null;
     if (value !== null && (!Number.isInteger(value) || value < 1 || value > 100)) {
       setError('Подписок этой категории у клиента: от 1 до 100 или пусто');
       return;
     }
-    const selectedNotes: Record<number, MenuText> = {};
     const check = (text: MenuText, id: number | null) => {
       const language = descriptionProblem(text.text) ? 'ru' : descriptionProblem(text.text_en) ? 'en' : null;
       if (!language) return true;
@@ -1371,7 +1453,6 @@ function CategoryDialog({ category, menu, tariffs, availableInBot, canEditTempla
       const note = notes[tariff.id];
       if (!note || (!note.text.trim() && !note.text_en.trim())) continue;
       if (!check(note, tariff.id)) return;
-      selectedNotes[tariff.id] = { text: note.text.trim(), text_en: note.text_en.trim() };
     }
     setBusy(true);
     setError(null);
@@ -1385,7 +1466,7 @@ function CategoryDialog({ category, menu, tariffs, availableInBot, canEditTempla
           show_price: prices,
           text: description.text.trim(),
           text_en: description.text_en.trim(),
-          notes: selectedNotes,
+          notes: notesOf(notes, tariffs),
           use_tariff_descriptions: useDescriptions,
         } : undefined,
       };
@@ -1446,7 +1527,7 @@ function CategoryDialog({ category, menu, tariffs, availableInBot, canEditTempla
             <div className="tf-menu-picker">
               <select className="field" aria-label="Что редактировать" value={option ?? ''} disabled={busy} onChange={(e) => setOption(e.target.value ? Number(e.target.value) : null)}>
                 <option value="">Описание категории</option>
-                {tariffs.map((t) => <option key={t.id} value={t.id}>Пояснение к тарифу · {t.name}</option>)}
+                {tariffs.map((t) => <option key={t.id} value={t.id}>Кнопка и пояснение · {t.name}</option>)}
               </select>
               <div className="segs" role="group" aria-label="Язык описания">
                 <button type="button" aria-pressed={lang === 'ru'} onClick={() => setLang('ru')} disabled={busy}>Русский</button>
@@ -1463,6 +1544,25 @@ function CategoryDialog({ category, menu, tariffs, availableInBot, canEditTempla
               onChange={changeText}
               disabled={busy}
             />
+            {option !== null ? (
+              <div className="field-row">
+                <label htmlFor={labelField}>Подпись кнопки{lang === 'en' ? ' на английском' : ''}</label>
+                <input
+                  id={labelField}
+                  className="field"
+                  lang={lang}
+                  maxLength={LABEL_MAX}
+                  value={notes[option]?.[labelPart] ?? ''}
+                  onChange={(e) => setNotes({ ...notes, [option]: { text: '', text_en: '', ...notes[option], [labelPart]: e.target.value } })}
+                  placeholder={tariffs.find((t) => t.id === option)?.name}
+                  aria-describedby={`${labelField}-d`}
+                  disabled={busy}
+                />
+                <span id={`${labelField}-d`} className="cap">
+                  Например, «100 ГБ» вместо полного названия. Пусто — на кнопке будет название тарифа. Подписка клиента называется тарифом в любом случае.
+                </span>
+              </div>
+            ) : null}
             {menuLength > 1024 ? (
               <span className="cap" role="status">
                 С описанием и пояснениями в стандартном шаблоне около {menuLength} знаков. Сообщения длиннее 1024 знаков бот отправляет без картинки. После 4096 знаков текст обрезается.
@@ -1470,7 +1570,7 @@ function CategoryDialog({ category, menu, tariffs, availableInBot, canEditTempla
             ) : null}
             <span className="cap">
               {lang === 'en' ? 'Если английского текста нет, бот покажет русский. ' : null}
-              {tariffs.length ? 'Выберите тариф в списке над редактором, чтобы добавить пояснение.' : 'После добавления тарифов здесь можно будет задать пояснения к ним.'}
+              {tariffs.length ? 'Выберите тариф в списке над редактором, чтобы добавить пояснение или свою подпись кнопки.' : 'После добавления тарифов здесь можно будет задать пояснения и подписи кнопок.'}
               {canEditTemplate ? <> <a className="tf-menu-link" target="_blank" rel="noopener" href={TEMPLATE_LINK}>Общий шаблон сообщения</a></> : null}
             </span>
             <div className="field-row">

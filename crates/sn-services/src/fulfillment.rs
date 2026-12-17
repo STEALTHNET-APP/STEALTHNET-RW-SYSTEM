@@ -21,8 +21,8 @@ use sn_domain::module::ModuleId;
 use sn_domain::order::{Order, OrderKind, OrderStatus, PurchaseIntent};
 use sn_domain::payment::Payment;
 use sn_domain::plan::{
-    CurrentTariff, FulfillmentPlan, HeldDevices, NewUserProfile, PlanAction, PlanInput, PlanKind,
-    PlannedDevices, classify, plan,
+    CounterSeen, CurrentTariff, FulfillmentPlan, HeldDevices, NewUserProfile, PlanAction,
+    PlanInput, PlanKind, PlannedDevices, classify, plan,
 };
 use sn_domain::subscription::{
     AutoRenewState, ExtraTraffic, NameSource, RemnaLink, Subscription, SubscriptionKind, TRIAL_TAG,
@@ -1476,9 +1476,7 @@ impl<'a> Fulfillment<'a> {
             self.mark_applied(context.order.id).await?;
             user
         };
-        let reset_done = user
-            .last_traffic_reset_at
-            .is_some_and(|at| at >= plan.period_started_at);
+        let reset_done = plan.counter_reset(user.last_traffic_reset_at);
         let user = if plan.reset_traffic && !reset_done {
             remna
                 .reset_user_traffic(user.id)
@@ -2167,8 +2165,17 @@ impl<'a> Fulfillment<'a> {
             manual_devices,
         })
         .map_err(|e| Halt::Review(format!("план выдачи не построен: {e}")))?;
+        let counter_seen = match &current {
+            Some(user) if computed.reset_traffic && !context.snapshot.renewal.is_default() => {
+                Some(CounterSeen {
+                    reset_at: user.last_traffic_reset_at,
+                })
+            }
+            _ => None,
+        };
         let mut computed = FulfillmentPlan {
             devices: Some(devices),
+            counter_seen,
             ..computed
         };
         if let Some(user) = &current {

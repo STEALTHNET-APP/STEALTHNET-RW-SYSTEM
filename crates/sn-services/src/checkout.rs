@@ -138,6 +138,8 @@ pub struct QuoteView {
     pub current: Option<CurrentSubscription>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub promotion: Option<crate::promotions::PromotionNote>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leftover: Option<crate::renewal_rules::LeftoverNote>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -200,6 +202,7 @@ impl From<Tariff> for ClientTariff {
             squads: _,
             external_squad: _,
             device_discounts,
+            renewal: _,
         } = tariff;
         ClientTariff {
             id,
@@ -1004,6 +1007,7 @@ pub(crate) fn trial_snapshot(variant: &TrialVariant) -> TariffSnapshot {
         traffic: variant.traffic,
         squads: variant.squads.clone(),
         external_squad: None,
+        renewal: Default::default(),
     }
 }
 
@@ -1216,6 +1220,10 @@ impl<'a> Checkout<'a> {
             balance,
             telegram,
         } = self.basis(client_id, cart, currency).await?;
+        if promoted {
+            let mut conn = self.services.store().conn().await?;
+            crate::renewal_rules::allow(self.services, &mut conn, kind, current.as_ref()).await?;
+        }
         let hook = QuoteHook {
             client_id,
             tariff_id: tariff.id,
@@ -1390,6 +1398,22 @@ impl<'a> Checkout<'a> {
             _ => None,
         };
         let now = self.services.now();
+        let leftover = match (prepared.kind, prepared.current.as_ref()) {
+            (PlanKind::Renewal, Some(current))
+                if prepared.tariff.renewal.burns(&prepared.tariff.traffic) =>
+            {
+                let mut conn = self.services.store().conn().await?;
+                crate::renewal_rules::leftover_note(
+                    &mut conn,
+                    &prepared.tariff,
+                    current,
+                    lapse,
+                    now,
+                )
+                .await?
+            }
+            _ => None,
+        };
         let expire_preview = lapsed_expire_at(
             prepared.kind,
             prepared.current.as_ref().and_then(|s| s.mirror.expire_at),
@@ -1411,6 +1435,7 @@ impl<'a> Checkout<'a> {
             methods: prepared.methods,
             current,
             promotion: prepared.promotion,
+            leftover,
         })
     }
 
@@ -2066,6 +2091,7 @@ impl<'a> Checkout<'a> {
         };
         if sale.amount.minor == 0 {
             let mut tx = self.services.store().begin().await?;
+            crate::renewal_rules::allow_locked(self.services, &mut tx, sale.order).await?;
             let paid = record_paid(
                 &mut tx,
                 sale.order,
@@ -2087,6 +2113,7 @@ impl<'a> Checkout<'a> {
         match sale.kind {
             ProviderKind::Balance => {
                 let mut tx = self.services.store().begin().await?;
+                crate::renewal_rules::allow_locked(self.services, &mut tx, sale.order).await?;
                 let paid = record_paid(
                     &mut tx,
                     sale.order,
@@ -2164,6 +2191,7 @@ impl<'a> Checkout<'a> {
         let ctx = self.services.module_context();
         let modules = self.services.modules();
         let mut tx = self.services.store().begin().await?;
+        crate::renewal_rules::allow_locked(self.services, &mut tx, order).await?;
         let created = tx.orders().create(order).await?;
         tx.orders().set_channel(created.id, channel).await?;
         let payment = tx
