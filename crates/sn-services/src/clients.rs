@@ -35,6 +35,9 @@ use sn_store::{
 use std::collections::HashMap;
 use uuid::Uuid;
 
+mod bulk_balance;
+#[cfg(test)]
+mod bulk_balance_tests;
 mod bulk_delete;
 #[cfg(test)]
 mod delete_tests;
@@ -45,6 +48,10 @@ mod purge_tests;
 #[cfg(test)]
 mod tests;
 
+pub use bulk_balance::{
+    BALANCE_BATCH_MAX, BALANCE_REUSED, BalancePreview, BalanceReport, BulkBalance,
+    TEMPLATE_BALANCE_CREDIT, TEMPLATE_BALANCE_DEBIT,
+};
 pub(crate) use bulk_delete::remna_down;
 pub use bulk_delete::{
     BULK_LIMIT, BulkDelete, DELETE_BATCH_MAX, DELETE_PREVIEW_MAX, DeletePreview, REMNA_SKIPPED,

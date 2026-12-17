@@ -3,6 +3,7 @@ use crate::ids::{ClientId, OrderId, PaymentId, SubscriptionId};
 use crate::module::ModuleId;
 use chrono::Duration;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -14,10 +15,11 @@ pub enum JobKind {
     Notify,
     ModuleTask,
     RemnaContacts,
+    BalanceOperation,
 }
 
 impl JobKind {
-    pub const ALL: [JobKind; 7] = [
+    pub const ALL: [JobKind; 8] = [
         JobKind::FulfillOrder,
         JobKind::ProcessRemnaEvent,
         JobKind::SyncSubscription,
@@ -25,6 +27,7 @@ impl JobKind {
         JobKind::Notify,
         JobKind::ModuleTask,
         JobKind::RemnaContacts,
+        JobKind::BalanceOperation,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -36,6 +39,7 @@ impl JobKind {
             JobKind::Notify => "notify",
             JobKind::ModuleTask => "module_task",
             JobKind::RemnaContacts => "remna_contacts",
+            JobKind::BalanceOperation => "balance_operation",
         }
     }
 
@@ -49,7 +53,10 @@ impl JobKind {
     pub const fn max_attempts(self) -> u32 {
         match self {
             JobKind::FulfillOrder => 12,
-            JobKind::ProcessRemnaEvent | JobKind::SyncSubscription | JobKind::RemnaContacts => 8,
+            JobKind::ProcessRemnaEvent
+            | JobKind::SyncSubscription
+            | JobKind::RemnaContacts
+            | JobKind::BalanceOperation => 8,
             JobKind::PollPayment => 20,
             JobKind::Notify => 6,
             JobKind::ModuleTask => 5,
@@ -85,6 +92,9 @@ pub enum JobPayload {
     RemnaContacts {
         client_id: ClientId,
     },
+    BalanceOperation {
+        operation_id: Uuid,
+    },
 }
 
 impl JobPayload {
@@ -97,6 +107,7 @@ impl JobPayload {
             JobPayload::Notify { .. } => JobKind::Notify,
             JobPayload::ModuleTask { .. } => JobKind::ModuleTask,
             JobPayload::RemnaContacts { .. } => JobKind::RemnaContacts,
+            JobPayload::BalanceOperation { .. } => JobKind::BalanceOperation,
         }
     }
 
@@ -108,7 +119,8 @@ impl JobPayload {
             JobPayload::SyncSubscription { .. }
             | JobPayload::Notify { .. }
             | JobPayload::ModuleTask { .. }
-            | JobPayload::RemnaContacts { .. } => None,
+            | JobPayload::RemnaContacts { .. }
+            | JobPayload::BalanceOperation { .. } => None,
         }
     }
 }

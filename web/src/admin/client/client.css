@@ -400,6 +400,11 @@
   gap: 8px 12px;
 }
 
+.cc-rf-net {
+  display: inline-flex;
+  align-items: center;
+}
+
 .cc-rf-lead {
   margin: 8px 0 0;
   color: var(--ink-2);
@@ -731,4 +736,12 @@
   align-items: center;
   color: var(--ink);
   text-decoration: none;
+}
+
+.cc-subhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
 }

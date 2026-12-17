@@ -138,6 +138,12 @@ export function ReferralPhone() {
         </p>
       ) : null}
 
+      {can('clients_read') ? (
+        <Link to="/admin/clients/network" className="btn-line hov pr-link" style={{ justifyContent: 'center' }}>
+          Сеть: кто кого пригласил
+        </Link>
+      ) : null}
+
       {data.error ? (
         <p className="hp-quiet hp-card" role="alert">
           <span className="err">{data.error}</span>

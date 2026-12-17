@@ -130,6 +130,26 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Clients,
     ),
     a(
+        "client.balance_credited",
+        "Начислено на баланс нескольким клиентам",
+        Area::Clients,
+    ),
+    a(
+        "client.balance_debited",
+        "Списано с баланса у нескольких клиентов",
+        Area::Clients,
+    ),
+    a(
+        "client.balance_credit_undone",
+        "Отменено начисление на баланс",
+        Area::Clients,
+    ),
+    a(
+        "client.balance_debit_undone",
+        "Отменено списание с баланса",
+        Area::Clients,
+    ),
+    a(
         "client.referral_percent",
         "Изменён личный реферальный процент",
         Area::Clients,
@@ -2387,6 +2407,26 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
         "balance",
         "Стало на реферальном балансе",
     ),
+    ("client.balance_credited", "amount", "Начислено"),
+    ("client.balance_credited", "balance", "Стало на балансе"),
+    ("client.balance_debited", "amount", "Списано"),
+    ("client.balance_debited", "balance", "Стало на балансе"),
+    (
+        "client.balance_credit_undone",
+        "amount",
+        "Возвращено с баланса",
+    ),
+    (
+        "client.balance_credit_undone",
+        "balance",
+        "Стало на балансе",
+    ),
+    (
+        "client.balance_debit_undone",
+        "amount",
+        "Возвращено на баланс",
+    ),
+    ("client.balance_debit_undone", "balance", "Стало на балансе"),
     ("client.referral_percent", "from", "Было, %"),
     ("client.referral_percent", "to", "Стало, %"),
     ("client.discount_granted", "percent", "Скидка, %"),

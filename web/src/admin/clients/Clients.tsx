@@ -12,6 +12,8 @@ import './clients.css';
 import { Avatar } from '../Avatar';
 import { usePhone } from '../../lib/media';
 import { FilterBar, filterCount } from './Conditions';
+import { BalanceOperationsDialog, BulkBalanceDialog } from './BulkBalanceDialog';
+import type { BalanceReport } from './bulkBalance';
 import { BulkDeleteDialog } from './BulkDeleteDialog';
 import { headline, reasons, remaining, type Reason } from './bulkDelete';
 import { EMPTY, apiQuery, found, readParams, sameConditions, writeParams, type Conditions, type FilterOptions } from './filters';
@@ -186,6 +188,9 @@ export function Clients() {
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [bulk, setBulk] = useState<Bulk | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [balancing, setBalancing] = useState(false);
+  const [operations, setOperations] = useState<BalanceReport[]>([]);
+  const [showOperations, setShowOperations] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [bulkText, setBulkText] = useState('');
@@ -199,6 +204,7 @@ export function Clients() {
   const moneyOk = can('money');
   const deleteOk = can('clients_delete');
   const balanceOk = moneyOk || can('support');
+  const pickable = writable || moneyOk;
   const access = useMemo(() => ({ balance: balanceOk, money: moneyOk }), [balanceOk, moneyOk]);
   const sort = useMemo(() => parseSort(new URLSearchParams(paramsKey).get('sort'), access), [paramsKey, access]);
   const scope = useMemo(() => ({ ...cond, status: null }), [cond]);
@@ -258,6 +264,16 @@ export function Clients() {
       alive = false;
     };
   }, []);
+
+  const loadOperations = useCallback(() => {
+    if (moneyOk) {
+      api<BalanceReport[]>('/api/admin/clients/bulk-balance')
+        .then(setOperations)
+        .catch(() => undefined);
+    }
+  }, [moneyOk]);
+
+  useEffect(loadOperations, [loadOperations]);
 
   const reload = useCallback(async (): Promise<Page | null> => {
     const id = ++requestRef.current;
@@ -577,6 +593,11 @@ export function Clients() {
         <Link to="/admin/clients/subscriptions" className="cl-export-btn hov">
           Все подписки
         </Link>
+        {operations.length > 0 ? (
+          <button type="button" className="b44 hov" onClick={() => setShowOperations(true)}>
+            Операции с балансом
+          </button>
+        ) : null}
         {exportOk ? <ExportMenu search={exportSearch} total={total} phone={phone} onError={(text) => setNotice({ text })} /> : null}
         {writable ? (
           <button type="button" className="cl-new btn" onClick={() => setPicking(true)}>
@@ -615,31 +636,44 @@ export function Clients() {
       />
 
       <section aria-label="Список клиентов" className="cl-sec">
-        {chosen.length > 0 && writable ? (
+        {chosen.length > 0 && pickable ? (
           <div role="group" aria-label="Действия с выбранными" className="cl-bulk">
             <b>Выбрано: {chosen.length}</b>
-            <button type="button" className="b3 hov" onClick={() => setBulk('extend')}>
-              Продлить
-            </button>
-            <button type="button" className="b3 hov" onClick={() => setBulk('reset')}>
-              Сбросить трафик
-            </button>
-            <button type="button" className="b3 hov" onClick={() => setBulk('message')}>
-              Написать
-            </button>
-            {cond.status === 'blocked' ? (
-              <button type="button" className="b3 hov" onClick={() => setBulk('unblock')}>
-                Разблокировать
+            {writable ? (
+              <>
+                <button type="button" className="b3 hov" onClick={() => setBulk('extend')}>
+                  Продлить
+                </button>
+                <button type="button" className="b3 hov" onClick={() => setBulk('reset')}>
+                  Сбросить трафик
+                </button>
+                <button type="button" className="b3 hov" onClick={() => setBulk('message')}>
+                  Написать
+                </button>
+              </>
+            ) : null}
+            {moneyOk ? (
+              <button type="button" className="b3 hov" onClick={() => setBalancing(true)}>
+                Баланс
               </button>
-            ) : (
-              <button type="button" className="b3 hov" style={{ color: 'var(--bad)' }} onClick={() => setBulk('block')}>
-                Заблокировать
-              </button>
-            )}
-            {deleteOk ? (
-              <button type="button" className="b3 hov" style={{ color: 'var(--bad)' }} onClick={() => setDeleting(true)}>
-                Удалить
-              </button>
+            ) : null}
+            {writable ? (
+              <>
+                {cond.status === 'blocked' ? (
+                  <button type="button" className="b3 hov" onClick={() => setBulk('unblock')}>
+                    Разблокировать
+                  </button>
+                ) : (
+                  <button type="button" className="b3 hov" style={{ color: 'var(--bad)' }} onClick={() => setBulk('block')}>
+                    Заблокировать
+                  </button>
+                )}
+                {deleteOk ? (
+                  <button type="button" className="b3 hov" style={{ color: 'var(--bad)' }} onClick={() => setDeleting(true)}>
+                    Удалить
+                  </button>
+                ) : null}
+              </>
             ) : null}
             <span style={{ flex: 1 }} />
             <button type="button" className="quiet hov" onClick={() => setSelected(new Set())}>
@@ -674,7 +708,7 @@ export function Clients() {
           <div role="table" aria-label="Клиенты" className="cl-table">
             <div role="row" className="cl-row head">
               <span role="columnheader" style={{ display: 'flex' }}>
-                {writable ? <input type="checkbox" aria-label="Выбрать всех" checked={allOn} onChange={toggleAll} /> : null}
+                {pickable ? <input type="checkbox" aria-label="Выбрать всех" checked={allOn} onChange={toggleAll} /> : null}
               </span>
               {HEAD.map(({ key, right }) => {
                 const def = sortDef(key);
@@ -711,7 +745,7 @@ export function Clients() {
                   onAuxClick={(event) => openCard(event, row.client.id)}
                 >
                   <span role="cell" style={{ display: 'flex' }}>
-                    {writable ? <input type="checkbox" aria-label={`Выбрать: ${view.name}`} checked={on} onChange={() => toggle(row.client.id)} /> : null}
+                    {pickable ? <input type="checkbox" aria-label={`Выбрать: ${view.name}`} checked={on} onChange={() => toggle(row.client.id)} /> : null}
                   </span>
                   <div role="cell" className="cl-who">
                     <Avatar id={row.client.id} name={view.name} className="av" />
@@ -820,6 +854,27 @@ export function Clients() {
             setDeleting(false);
             setNotice({ text: headline(outcome, total), lines: reasons(outcome, (id) => names.get(id) ?? `Клиент ${id}`) });
             setSelected(new Set(remaining([...selected], outcome)));
+            void reload();
+          }}
+        />
+      ) : null}
+      {balancing ? (
+        <BulkBalanceDialog
+          ids={chosen.map((row) => row.client.id)}
+          currency={me.currency}
+          onClose={() => setBalancing(false)}
+          onChanged={() => {
+            loadOperations();
+            void reload();
+          }}
+        />
+      ) : null}
+      {showOperations ? (
+        <BalanceOperationsDialog
+          operations={operations}
+          onClose={() => setShowOperations(false)}
+          onChanged={() => {
+            loadOperations();
             void reload();
           }}
         />

@@ -141,6 +141,16 @@ impl JobHandler for CoreHandlers {
                     Err(err) => JobResult::from_error(err, attempt),
                 }
             }
+            JobPayload::BalanceOperation { operation_id } => {
+                match services
+                    .clients()
+                    .run_balance_operation(*operation_id)
+                    .await
+                {
+                    Ok(()) => JobResult::Done,
+                    Err(err) => JobResult::from_error(err, attempt),
+                }
+            }
             JobPayload::Notify { .. } => {
                 JobResult::from_error(ServiceError::NotImplemented("jobs.notify"), attempt)
             }

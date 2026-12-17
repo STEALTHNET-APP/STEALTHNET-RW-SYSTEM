@@ -897,6 +897,37 @@ fn шаблоны_уведомлений_с_параметрами() {
         )
         .is_none()
     );
+    let plain = |template: &str, params: serde_json::Value| {
+        notify::render(
+            &sn_domain::bot_content::Content::default(),
+            template,
+            &params,
+            utc,
+        )
+        .map(|message| message.text)
+    };
+    let sum = serde_json::json!({"amount": {"minor": 50000, "currency": "RUB"}});
+    let shown = sn_domain::format::money_exact(sn_domain::money::Money::new(
+        50000,
+        sn_domain::money::Currency::Rub,
+    ));
+    assert_eq!(
+        plain(notify::templates::BALANCE_CREDIT, sum.clone()).unwrap(),
+        format!("На ваш баланс начислено {shown}.")
+    );
+    assert_eq!(
+        plain(notify::templates::BALANCE_DEBIT, sum).unwrap(),
+        format!("С вашего баланса списано {shown}. Если есть вопросы, напишите в поддержку.")
+    );
+    assert!(plain(notify::templates::BALANCE_CREDIT, serde_json::json!({})).is_none());
+    let link = serde_json::json!({"url": "https://sub.example.com/abc"});
+    let bare = plain(notify::templates::SUBSCRIPTION_LINK, link).unwrap();
+    assert!(bare.starts_with("Новая ссылка подписки"), "{bare}");
+    let named = serde_json::json!({"url": "https://sub.example.com/abc", "tariff": "Стандарт"});
+    assert_eq!(
+        plain(notify::templates::SUBSCRIPTION_LINK, named).unwrap(),
+        format!("Подписка «Стандарт».\n{bare}")
+    );
     let personal = |params: serde_json::Value| {
         notify::render(
             &sn_domain::bot_content::Content::default(),

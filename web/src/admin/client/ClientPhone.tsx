@@ -17,6 +17,7 @@ import { PasswordDialog } from './PasswordDialog';
 import { EmailDialog } from './EmailDialog';
 import { TelegramDialog } from './TelegramDialog';
 import { RefundDialog } from './RefundDialog';
+import { LINKS_SILENT, ReissueAllDialog } from './ReissueAllDialog';
 import { devicesWord, emailOf, liveSubscriptions, nextReset, oauthLogins, personName, positive, seenText, tariffOf, telegramOf } from './model';
 import { AppLinkSheet } from './AppLinks';
 import { KeysDrawer } from './KeysDrawer';
@@ -49,6 +50,7 @@ type Dialogs =
   | 'extend'
   | 'limits'
   | 'reissue'
+  | 'reissue-all'
   | 'passwords'
   | 'app-links'
   | 'keys'
@@ -419,6 +421,9 @@ export function ClientPhone() {
   }
   if (writable && linked) {
     sheetItems.push({ key: 'reissue', icon: 'refresh', label: 'Выпустить новую ссылку' });
+    if (tabs.length > 1) {
+      sheetItems.push({ key: 'reissue-all', icon: 'refresh', label: 'Новые ссылки на все подписки' });
+    }
     sheetItems.push({ key: 'passwords', icon: 'lock', label: 'Сменить только пароли' });
   }
   if (url) {
@@ -1164,6 +1169,18 @@ export function ClientPhone() {
             setFullLink(false);
             setDetailsKey((k) => k + 1);
             show({ kind: 'info', head: 'Новая ссылка выпущена,', tail: ' клиент получит её в боте и в кабинете' });
+            void loadHistory();
+          }}
+        />
+      ) : null}
+      {dialog === 'reissue-all' ? (
+        <ReissueAllDialog
+          clientId={clientId}
+          silent={notifies || email ? null : LINKS_SILENT}
+          onClose={() => setDialog('')}
+          onChanged={() => {
+            setFullLink(false);
+            setDetailsKey((k) => k + 1);
             void loadHistory();
           }}
         />

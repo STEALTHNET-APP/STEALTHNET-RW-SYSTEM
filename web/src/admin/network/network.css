@@ -1,0 +1,543 @@
+.net-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  height: calc(100dvh - 64px);
+  min-height: 560px;
+}
+
+.net-head {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.net-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.net-head .page-title {
+  margin-right: auto;
+}
+
+.net-search {
+  position: relative;
+  z-index: 5;
+  width: 340px;
+  flex: none;
+}
+
+.net-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--card-line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.net-field:focus-within {
+  border-color: var(--accent);
+}
+
+.net-field input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+}
+
+.net-found {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  max-height: min(440px, 60dvh);
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 10px 24px rgb(0 0 0 / 0.22);
+}
+
+.net-found-head,
+.net-found-note {
+  margin: 0;
+  padding: 8px 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.net-opt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.net-opt:hover,
+.net-opt[aria-selected='true'] {
+  background: var(--surface-2);
+}
+
+.net-opt-who {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.net-ava {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 14px;
+  object-fit: cover;
+}
+
+.net-ava.small {
+  width: 32px;
+  height: 32px;
+  font-size: 12px;
+}
+
+.net-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+
+.net-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.net-mark i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--net);
+}
+
+.net-mark,
+.net-node {
+  --net: var(--muted);
+}
+
+.net-mark.active,
+.net-node.active {
+  --net: var(--ok);
+}
+
+.net-mark.ended,
+.net-node.ended {
+  --net: var(--warn);
+}
+
+.net-mark.blocked,
+.net-node.blocked {
+  --net: var(--bad);
+}
+
+.net-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.net-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.net-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-ink);
+  font-weight: 600;
+  text-align: inherit;
+  cursor: pointer;
+}
+
+.net-note {
+  margin: 0;
+}
+
+.net-map {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--card-line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+
+.net-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.net-svg {
+  display: block;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+  outline: none;
+}
+
+.net-svg:active {
+  cursor: grabbing;
+}
+
+.net-svg.hit {
+  cursor: pointer;
+}
+
+.net-map:has(.net-svg:focus-visible) {
+  border-color: var(--accent);
+}
+
+.net-ring {
+  fill: none;
+  stroke: var(--line);
+  stroke-dasharray: 2 6;
+}
+
+.net-line {
+  stroke: var(--switch-off);
+  stroke-width: 1.5;
+}
+
+.net-line.thin {
+  stroke-width: 1;
+  stroke-opacity: 0.35;
+}
+
+.net-line.more {
+  stroke-dasharray: 3 4;
+}
+
+.net-dot {
+  fill: var(--net);
+}
+
+.net-closed {
+  fill: none;
+  stroke: var(--net);
+  stroke-width: 1.4;
+  stroke-dasharray: 3 3;
+}
+
+.net-halo {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+
+.net-halo.soft {
+  stroke: var(--ink-2);
+  stroke-width: 1.5;
+}
+
+.net-num {
+  fill: var(--badge-ink);
+  font-weight: 800;
+  text-anchor: middle;
+  dominant-baseline: central;
+  pointer-events: none;
+}
+
+.net-more circle {
+  fill: var(--surface);
+  stroke: var(--accent);
+  stroke-width: 1.4;
+  stroke-dasharray: 3 3;
+}
+
+.net-more.on circle {
+  stroke-dasharray: none;
+}
+
+.net-more .net-num {
+  fill: var(--accent-ink);
+}
+
+.net-name {
+  fill: var(--ink);
+  stroke: var(--surface);
+  stroke-width: 4;
+  paint-order: stroke;
+  font-size: 13px;
+  font-weight: 500;
+  dominant-baseline: central;
+}
+
+.net-name.strong,
+.net-name.on {
+  font-weight: 700;
+}
+
+.net-tip {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: max-content;
+  max-width: 220px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.net-tip b {
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.net-tools {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  z-index: 2;
+  display: flex;
+  gap: 8px;
+}
+
+.net-tool {
+  flex: none;
+  min-width: 40px;
+  height: 40px;
+  padding: 0 13px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.net-card {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 2;
+  width: 292px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+
+.net-who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.net-who-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.net-who-text > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.net-x {
+  align-self: flex-start;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin: -6px -8px 0 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.net-kv {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 7px 16px;
+  margin: 14px 0;
+  font-size: 14px;
+}
+
+.net-kv dt {
+  color: var(--muted);
+}
+
+.net-kv dd {
+  min-width: 0;
+  margin: 0;
+  text-align: right;
+  font-weight: 700;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.net-kv dd.active {
+  color: var(--ok);
+}
+
+.net-kv dd.ended {
+  color: var(--warn);
+}
+
+.net-kv dd.blocked {
+  color: var(--bad);
+}
+
+.net-kv .net-link {
+  font-weight: 700;
+}
+
+.net-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.net-main {
+  display: inline-flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--btn);
+  color: var(--btn-ink);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.net-card .b40 {
+  border-color: color-mix(in srgb, var(--ink) 20%, transparent);
+}
+
+.net-btn {
+  display: inline-flex;
+  align-items: center;
+}
+
+.net-blank {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  max-width: 560px;
+  padding: 24px;
+  border: 1px solid var(--card-line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+
+.net-blank p {
+  margin: 0 0 6px;
+}
+
+.net-page.phone {
+  gap: 12px;
+  height: calc(100dvh - 124px);
+  min-height: 520px;
+}
+
+.net-page.phone .net-search {
+  width: auto;
+}
+
+.net-page.phone .net-legend {
+  gap: 4px 14px;
+  font-size: 13px;
+}
+
+.net-page.phone .net-tools {
+  position: static;
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.net-page.phone .net-card {
+  top: auto;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  width: auto;
+  padding: 14px;
+}
+
+.net-sum {
+  margin: 10px 0 12px;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+
+.net-page.phone .net-card .net-acts > * {
+  flex: 1 1 auto;
+  justify-content: center;
+  height: 44px;
+  padding: 0 10px;
+}
+
+.net-page.phone .net-sum {
+  font-size: 13px;
+}
+
+.net-root {
+  align-self: center;
+  min-width: 0;
+  margin-left: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

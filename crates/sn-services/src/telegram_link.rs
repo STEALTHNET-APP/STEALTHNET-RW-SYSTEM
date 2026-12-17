@@ -25,7 +25,7 @@ pub const TEMPLATE_LINKED: &str = "telegram_linked";
 pub const LINKED_AUDIT: &str = "client.telegram_linked";
 pub const MERGED_AUDIT: &str = "client.merged_into";
 
-const LEFT_BEHIND: [&str; 26] = [
+const LEFT_BEHIND: [&str; 27] = [
     "client_identities",
     "client_consents",
     "client_sessions",
@@ -51,6 +51,7 @@ const LEFT_BEHIND: [&str; 26] = [
     "automation_notices",
     "auto_broadcast_codes",
     "client_discounts",
+    "balance_operation_items",
     "antishare_skips",
 ];
 pub const EXPIRED: &str = "telegram_link.expired";

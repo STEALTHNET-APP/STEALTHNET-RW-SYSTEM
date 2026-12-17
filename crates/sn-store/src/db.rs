@@ -303,8 +303,16 @@ pub trait Db: Send {
         PromotionsRepo::new(self.conn())
     }
 
+    fn balance_operations(&mut self) -> BalanceOperationsRepo<'_> {
+        BalanceOperationsRepo::new(self.conn())
+    }
+
     fn client_discounts(&mut self) -> ClientDiscountsRepo<'_> {
         ClientDiscountsRepo::new(self.conn())
+    }
+
+    fn referral_network(&mut self) -> ReferralNetworkRepo<'_> {
+        ReferralNetworkRepo::new(self.conn())
     }
 
     fn referrals(&mut self) -> ReferralsRepo<'_> {

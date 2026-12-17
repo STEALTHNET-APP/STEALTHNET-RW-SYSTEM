@@ -31,6 +31,9 @@ mod bulk_delete_tests;
 mod connection_keys;
 mod import_links;
 pub(crate) mod quota;
+mod reissue_all;
+#[cfg(test)]
+mod reissue_all_tests;
 mod removed;
 pub mod traffic;
 mod usage;
@@ -40,6 +43,9 @@ pub use bulk_delete::{
     SUBSCRIPTION_SKIPPED, SubscriptionBulkDelete, SubscriptionDeletePreview,
 };
 pub use import_links::ImportLink;
+pub use reissue_all::{
+    LinkOutcome, LinkRow, LinkStatus, LinkTarget, REISSUE_ALL_MAX, REISSUE_LIMIT,
+};
 pub use removed::{RemovedBy, RemovedDeviceView};
 pub use usage::{NodeUsageView, UsageView};
 
@@ -457,6 +463,12 @@ struct Change<'a> {
     user: Option<&'a RemnaUser>,
     devices: Option<u32>,
     purchase: Option<PurchaseApplied>,
+}
+
+struct Reissued {
+    link: String,
+    changed: bool,
+    trouble: Option<ServiceError>,
 }
 
 struct DevicesCut {
@@ -1424,11 +1436,41 @@ impl<'a> SubscriptionOps<'a> {
     pub async fn reissue_link(&self, id: SubscriptionId, actor: Actor) -> ServiceResult<String> {
         let access = self.services.settings().client_access;
         self.client_may(actor, access.self_reissue, "Выпускать новую ссылку")?;
+        let reissued = self.reissue(id, None, actor).await?;
+        match reissued.trouble {
+            Some(err) => Err(err),
+            None => Ok(reissued.link),
+        }
+    }
+
+    async fn reissue_known(
+        &self,
+        id: SubscriptionId,
+        current: &str,
+        actor: Actor,
+    ) -> ServiceResult<Reissued> {
+        self.reissue(id, Some(current), actor).await
+    }
+
+    async fn reissue(
+        &self,
+        id: SubscriptionId,
+        current: Option<&str>,
+        actor: Actor,
+    ) -> ServiceResult<Reissued> {
         let subscription = self.owned(id, actor).await?;
         ensure_live(&subscription)?;
         let user_id = linked_user(&subscription)?;
         let remna = self.services.remna()?;
         let before = self.fetch_user(&*remna, &subscription, user_id).await?;
+        let shared = self.services.settings().shared_remna.clone();
+        if current.is_some_and(|current| current != before.short_uuid) {
+            return Ok(Reissued {
+                link: shared.client_link(&before.subscription_url, &before.short_uuid),
+                changed: false,
+                trouble: None,
+            });
+        }
         let revoked = match remna.revoke_user(user_id, &RevokeRequest::default()).await {
             Ok(user) => user,
             Err(err) => {
@@ -1453,14 +1495,11 @@ impl<'a> SubscriptionOps<'a> {
             purchase: None,
         })
         .await?;
-        if let Some((_, err)) = cut.failed.into_iter().next() {
-            return Err(err);
-        }
-        Ok(self
-            .services
-            .settings()
-            .shared_remna
-            .client_link(&revoked.subscription_url, &revoked.short_uuid))
+        Ok(Reissued {
+            link: shared.client_link(&revoked.subscription_url, &revoked.short_uuid),
+            changed: true,
+            trouble: cut.trouble(),
+        })
     }
 
     pub async fn disconnect_all_devices(

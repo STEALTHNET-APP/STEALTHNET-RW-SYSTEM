@@ -47,7 +47,7 @@ pub struct BulkDelete {
     pub failed: Vec<(ClientId, ServiceError)>,
 }
 
-fn checked(ids: &[ClientId], max: usize) -> ServiceResult<Vec<ClientId>> {
+pub(super) fn checked(ids: &[ClientId], max: usize) -> ServiceResult<Vec<ClientId>> {
     let mut seen = HashSet::new();
     let ids: Vec<ClientId> = ids.iter().copied().filter(|id| seen.insert(*id)).collect();
     if ids.is_empty() {

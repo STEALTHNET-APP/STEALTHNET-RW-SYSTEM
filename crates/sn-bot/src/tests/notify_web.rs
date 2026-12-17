@@ -369,6 +369,18 @@ fn cases() -> Vec<Case> {
             Some("/friends"),
         ),
         case(
+            templates::BALANCE_CREDIT,
+            json!({"amount": {"minor": 30000, "currency": "RUB"}}),
+            "bal",
+            Some("/topup"),
+        ),
+        case(
+            templates::BALANCE_DEBIT,
+            json!({"amount": {"minor": 30000, "currency": "RUB"}}),
+            "sup",
+            Some("/support"),
+        ),
+        case(
             templates::PERSONAL_DISCOUNT,
             json!({"percent": 20, "once": true, "tariffs": [], "ends_at": null}),
             "buy",

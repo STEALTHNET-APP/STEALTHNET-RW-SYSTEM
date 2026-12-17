@@ -53,6 +53,7 @@ mod channel_gate;
 mod channels;
 mod client_access;
 mod client_app;
+mod client_bulk_balance;
 mod client_bulk_delete;
 mod client_card;
 mod client_discounts;

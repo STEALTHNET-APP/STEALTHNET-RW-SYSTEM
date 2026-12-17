@@ -189,6 +189,8 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
   }
 
   const inviter = section.inviter;
+  const linked = inviter !== null || section.invited_count > 0;
+  const netBack = { back: { to: `/admin/clients/${clientId}`, label: 'Карточка клиента' } };
   const warning = inviter ? inviterWarning(inviter) : null;
   const empty = emptyText(section);
   const shown = section.invited.items.length;
@@ -499,6 +501,13 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
           {body}
           {purseDialog}
           {percentDialog}
+          {linked ? (
+            <span className="pc-rf-qr">
+              <Link to={`/admin/clients/network/${clientId}`} state={netBack} className="pc-text press cc-rf-net">
+                Сеть: кто кого пригласил
+              </Link>
+            </span>
+          ) : null}
           {section.module_enabled ? (
             <span className="pc-rf-qr">
               <button type="button" className="pc-text press" aria-haspopup="dialog" onClick={() => setQrOpen(true)}>
@@ -517,11 +526,18 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
         <h2 id="cc-rf-h" className="cc-h2">
           Рефералы
         </h2>
-        {section.module_enabled ? (
-          <button type="button" className="b34 hov" aria-haspopup="dialog" onClick={() => setQrOpen(true)}>
-            QR-коды приглашения
-          </button>
-        ) : null}
+        <span className="cc-btns">
+          {linked ? (
+            <Link to={`/admin/clients/network/${clientId}`} state={netBack} className="b34 hov cc-rf-net">
+              Сеть
+            </Link>
+          ) : null}
+          {section.module_enabled ? (
+            <button type="button" className="b34 hov" aria-haspopup="dialog" onClick={() => setQrOpen(true)}>
+              QR-коды приглашения
+            </button>
+          ) : null}
+        </span>
       </div>
       {body}
       {purseDialog}

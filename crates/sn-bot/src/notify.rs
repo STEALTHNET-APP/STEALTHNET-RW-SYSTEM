@@ -43,6 +43,8 @@ pub mod templates {
     pub const AUTORENEW_TURNED_OFF: &str = "autorenew.disabled";
     pub const REFERRAL_CREDIT: &str = sn_modules::catalog::referral::TEMPLATE_CREDIT;
     pub const REFERRAL_ADMIN_CREDIT: &str = sn_modules::catalog::referral::TEMPLATE_ADMIN_CREDIT;
+    pub const BALANCE_CREDIT: &str = sn_services::clients::TEMPLATE_BALANCE_CREDIT;
+    pub const BALANCE_DEBIT: &str = sn_services::clients::TEMPLATE_BALANCE_DEBIT;
     pub const PERSONAL_DISCOUNT: &str = sn_modules::client_discount::TEMPLATE;
     pub const REFERRAL_REWARD: &str = sn_modules::catalog::referral::TEMPLATE_REWARD;
     pub const REFERRAL_REWARD_WAITING: &str =
@@ -526,7 +528,16 @@ pub fn render(
             )
         }
         templates::SUBSCRIPTION_LINK => (
-            t("sub.reissued", &[("url", Text(&raw(params, "url")?))]),
+            {
+                let link = t("sub.reissued", &[("url", Text(&raw(params, "url")?))]);
+                match raw(params, "tariff") {
+                    Some(tariff) => {
+                        let name = t("notify.link_tariff", &[("tariff", Text(&tariff))]);
+                        format!("{name}\n{link}").trim().to_string()
+                    }
+                    None => link,
+                }
+            },
             Some(("notify.btn.subscription", "subs")),
         ),
         templates::SUPPORT_REPLY => {
@@ -602,6 +613,20 @@ pub fn render(
                 &[("amount", Text(&exact(params, "amount")?))],
             ),
             Some(("notify.btn.referral", "x:referral")),
+        ),
+        templates::BALANCE_CREDIT => (
+            t(
+                "notify.balance_admin_credit",
+                &[("amount", Text(&exact(params, "amount")?))],
+            ),
+            Some(("notify.btn.balance", "bal")),
+        ),
+        templates::BALANCE_DEBIT => (
+            t(
+                "notify.balance_admin_debit",
+                &[("amount", Text(&exact(params, "amount")?))],
+            ),
+            Some(("notify.btn.support", "sup")),
         ),
         templates::PERSONAL_DISCOUNT => {
             let percent = params.get("percent").and_then(serde_json::Value::as_u64)?;

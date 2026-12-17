@@ -900,7 +900,7 @@ const JOURNAL_READERS: &[(&str, usize, &str)] = &[
     ),
     (
         "crates/sn-store/src/repo/client_history.rs",
-        4,
+        5,
         "история в карточке клиента только показывает записи: после очистки она короче",
     ),
     (

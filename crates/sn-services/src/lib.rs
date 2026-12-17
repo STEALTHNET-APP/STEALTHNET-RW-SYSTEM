@@ -76,6 +76,9 @@ pub mod private_files;
 pub mod promotions;
 pub mod purchase_steps;
 pub mod referral_links;
+pub mod referral_network;
+#[cfg(test)]
+mod referral_network_tests;
 pub mod remna_contacts;
 pub mod remna_journal;
 pub mod remna_link;

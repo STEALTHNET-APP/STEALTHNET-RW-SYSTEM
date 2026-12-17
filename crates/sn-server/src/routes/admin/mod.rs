@@ -9,9 +9,11 @@ mod auth;
 mod backups;
 mod bot_content;
 mod bot_screens;
+mod bulk_balance;
 mod cabinet;
 mod catalog;
 mod client_discounts;
+mod client_links;
 mod client_views;
 mod clients;
 mod connect_apps;
@@ -32,6 +34,7 @@ mod outgoing_webhooks;
 mod overview;
 mod own_site;
 pub(crate) mod photos;
+mod referral_network;
 mod referrals;
 mod remna_link;
 mod remna_sync;
@@ -65,6 +68,9 @@ pub fn routes() -> Router<AppState> {
         .merge(overview::routes())
         .merge(clients::routes())
         .merge(subscription_list::routes())
+        .merge(bulk_balance::routes())
+        .merge(client_links::routes())
+        .merge(referral_network::routes())
         .merge(referrals::routes())
         .merge(client_discounts::routes())
         .merge(photos::routes())

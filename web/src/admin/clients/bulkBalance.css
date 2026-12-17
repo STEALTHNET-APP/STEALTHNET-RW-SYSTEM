@@ -1,0 +1,147 @@
+.bb-list {
+  margin: 0;
+  padding: 0 14px;
+  list-style: none;
+  flex: none;
+  max-height: min(300px, 36dvh);
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.bb-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 14px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+
+.bb-row:first-child {
+  border-top: 0;
+}
+
+.bb-who {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.bb-what {
+  flex: none;
+  max-width: 62%;
+  text-align: right;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.bb-what.muted {
+  color: var(--muted);
+}
+
+.bb-what.warn {
+  color: var(--warn);
+}
+
+.bb-lead {
+  margin: 0;
+  color: var(--ink);
+  line-height: 1.5;
+}
+
+.bb-ops {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.bb-op {
+  width: 100%;
+  padding: 11px 8px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bb-ops li:first-child .bb-op {
+  border-top: 0;
+}
+
+.bb-op b {
+  font-weight: 700;
+}
+
+.bb-op span {
+  color: var(--muted);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.bb-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.bb-check input {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+.bb-check .cap {
+  display: block;
+  font-weight: 400;
+}
+
+.ra-row {
+  align-items: center;
+}
+
+.ra-row .bb-what {
+  max-width: 70%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+@media (max-width: 600px) {
+  .bb-list {
+    max-height: 30dvh;
+  }
+
+  .bb-row {
+    flex-wrap: wrap;
+  }
+
+  .bb-what {
+    max-width: 100%;
+  }
+
+  .ra-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ra-row .bb-what {
+    max-width: none;
+    justify-content: space-between;
+    text-align: left;
+  }
+}

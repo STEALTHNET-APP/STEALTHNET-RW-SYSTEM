@@ -783,6 +783,10 @@ impl Services {
         SubscriptionOps::new(self)
     }
 
+    pub fn referral_network(&self) -> crate::referral_network::ReferralNetwork<'_> {
+        crate::referral_network::ReferralNetwork::new(self)
+    }
+
     pub fn referral_links(&self) -> crate::referral_links::ReferralLinkOps<'_> {
         crate::referral_links::ReferralLinkOps::new(self)
     }

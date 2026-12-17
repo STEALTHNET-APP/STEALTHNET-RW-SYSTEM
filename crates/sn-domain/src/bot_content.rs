@@ -4499,6 +4499,27 @@ pub static CATALOG: &[Entry] = &[
         "Начислено {amount} на реферальный баланс.",
         &[AMOUNT],
     ),
+    line(
+        "notify.link_tariff",
+        Notify,
+        "Новая ссылка: для какой подписки",
+        "Подписка «{tariff}».",
+        &[TARIFF],
+    ),
+    text(
+        "notify.balance_admin_credit",
+        Notify,
+        "Баланс: начисление администратором",
+        "На ваш баланс начислено {amount}.",
+        &[AMOUNT],
+    ),
+    text(
+        "notify.balance_admin_debit",
+        Notify,
+        "Баланс: списание администратором",
+        "С вашего баланса списано {amount}. Если есть вопросы, напишите в поддержку.",
+        &[AMOUNT],
+    ),
     text(
         "notify.personal_discount",
         Notify,

@@ -852,6 +852,11 @@ pub fn default(key: &str) -> Option<&'static str> {
         }
         "notify.referral_credit" => "You earned {amount} from a friend's payment.",
         "notify.referral_admin_credit" => "{amount} has been added to your referral balance.",
+        "notify.link_tariff" => "Subscription “{tariff}”.",
+        "notify.balance_admin_credit" => "{amount} has been added to your balance.",
+        "notify.balance_admin_debit" => {
+            "{amount} has been deducted from your balance. If you have questions, contact support."
+        }
         "notify.personal_discount" => {
             "You have a personal discount of {percent}%. It applies automatically when you pay for a subscription."
         }

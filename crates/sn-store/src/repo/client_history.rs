@@ -1,4 +1,5 @@
 use super::audit::{AuditRecord, AuditRepo, audit_entity};
+use super::balance_operations::balance_audit;
 use super::clients::{ClientsRepo, display_name};
 use super::events::{EventsRepo, StoredEvent};
 use super::orders::OrdersRepo;
@@ -39,6 +40,14 @@ const REPEATED_EVENTS: &str = "('payment_paid', 'payment_refunded', 'order_fulfi
      'subscription_created', 'subscription_renewed', 'tariff_changed', \
      'client_blocked', 'client_unblocked', 'client_telegram_linked')";
 
+fn quoted(actions: &[&str]) -> String {
+    actions
+        .iter()
+        .map(|action| format!("'{action}'"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn feed_sql(money: bool) -> String {
     let payment_audit = if money {
         format!(
@@ -48,18 +57,24 @@ fn feed_sql(money: bool) -> String {
     } else {
         String::new()
     };
+    let bulk_balance = quoted(&balance_audit::ALL);
     let balance_events = if money {
-        "AND NOT (e.kind = 'balance_changed' \
-         AND (COALESCE(e.payload ->> 'kind', '') IN ('top_up', 'purchase', 'auto_renew', 'referral_transfer_in') \
-         OR (e.payload ->> 'kind' = 'admin_adjust' AND e.payload ->> 'wallet' = 'referral')))"
+        format!(
+            "AND NOT (e.kind = 'balance_changed' \
+             AND (COALESCE(e.payload ->> 'kind', '') IN ('top_up', 'purchase', 'auto_renew', 'referral_transfer_in') \
+             OR (e.payload ->> 'kind' = 'admin_adjust' AND (e.payload ->> 'wallet' = 'referral' \
+                 OR EXISTS (SELECT 1 FROM audit_log b WHERE b.entity_kind = '{client}' AND b.entity_id = $1 \
+                     AND b.created_at = e.occurred_at AND b.action IN ({bulk_balance}))))))",
+            client = audit_entity::CLIENT,
+        )
     } else {
-        "AND e.kind <> 'balance_changed'"
+        "AND e.kind <> 'balance_changed'".to_string()
     };
     let money_audit = if money {
         String::new()
     } else {
         format!(
-            "AND a.action NOT IN ('{}', '{}', '{}') ",
+            "AND a.action NOT IN ('{}', '{}', '{}', {bulk_balance}) ",
             referral_audit::BALANCE_CREDITED,
             referral_audit::BALANCE_DEBITED,
             referral_audit::PERCENT_CHANGED

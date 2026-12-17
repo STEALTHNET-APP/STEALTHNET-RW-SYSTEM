@@ -94,7 +94,7 @@ struct State {
     connections_silent: BTreeSet<Uuid>,
     connections_missing: bool,
     faults: VecDeque<Fault>,
-    targeted: Vec<(String, Fault)>,
+    targeted: Vec<(String, usize, Fault)>,
     calls: Vec<FakeCall>,
     create_hook: Option<CreateHook>,
     delete_hook: Option<DeleteHook>,
@@ -102,8 +102,15 @@ struct State {
 
 impl State {
     fn take_fault(&mut self, call: &str) -> Option<Fault> {
-        if let Some(index) = self.targeted.iter().position(|(method, _)| method == call) {
-            return Some(self.targeted.remove(index).1);
+        if let Some(index) = self
+            .targeted
+            .iter()
+            .position(|(method, _, _)| method == call)
+        {
+            if self.targeted[index].1 == 0 {
+                return Some(self.targeted.remove(index).2);
+            }
+            self.targeted[index].1 -= 1;
         }
         self.faults.pop_front()
     }
@@ -524,7 +531,13 @@ impl FakeRemnawave {
     }
 
     pub fn fail_on(&self, method: &str, fault: Fault) {
-        self.lock().targeted.push((method.to_string(), fault));
+        self.fail_after(method, 0, fault);
+    }
+
+    pub fn fail_after(&self, method: &str, passed: usize, fault: Fault) {
+        self.lock()
+            .targeted
+            .push((method.to_string(), passed, fault));
     }
 
     pub fn calls(&self) -> Vec<String> {

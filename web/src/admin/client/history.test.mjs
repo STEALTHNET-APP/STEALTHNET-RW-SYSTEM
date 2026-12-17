@@ -113,3 +113,15 @@ test('смена личного процента видна в истории', 
   assert.equal(reset.what, 'Реферальный процент снова общий');
   assert.equal(reset.note, 'owner@example.com: было 45%');
 });
+
+test('операция с балансом нескольких клиентов и её отмена видны с суммой и причиной', () => {
+  const flat = (text) => text.replaceAll('\u00a0', ' ').replaceAll('−', '-');
+  const details = { amount: { minor: 50000, currency: 'RUB' }, reason: 'Сбой 12 ноября', balance: { minor: 50000, currency: 'RUB' } };
+  const rows = ['client.balance_credited', 'client.balance_credit_undone', 'client.balance_debited', 'client.balance_debit_undone'].map((action) => purse(action, details));
+  assert.deepEqual(
+    rows.map((row) => flat(row.sum)),
+    ['+500 ₽', '-500 ₽', '-500 ₽', '+500 ₽'],
+  );
+  assert.equal(rows[0].what, 'Начислено на баланс, операция по нескольким клиентам');
+  assert.equal(rows[1].note, 'owner@example.com: «Сбой 12 ноября»');
+});

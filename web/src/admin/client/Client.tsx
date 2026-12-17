@@ -16,6 +16,7 @@ import { eventsCount, historyLine } from './history';
 import { ClientConsents } from './Consents';
 import { PasswordDialog } from './PasswordDialog';
 import { RefundDialog } from './RefundDialog';
+import { LINKS_SILENT, ReissueAllDialog } from './ReissueAllDialog';
 import { CreditFrom } from './HistoryFrom';
 import { ClientReferrals } from './Referrals';
 import { ModuleCards } from './ModuleCards';
@@ -33,7 +34,7 @@ import { ExtendDialog } from './ExtendDialog';
 const FIRST_PAGE = 5;
 const MORE_PAGE = 20;
 
-type Dialogs = '' | 'message' | 'balance-add' | 'balance-edit' | 'block' | 'grant' | 'change' | 'extend' | 'delete-sub' | 'delete-client' | 'reset-2fa' | 'password' | 'email' | 'telegram' | 'discount';
+type Dialogs = '' | 'message' | 'balance-add' | 'balance-edit' | 'block' | 'grant' | 'change' | 'extend' | 'delete-sub' | 'delete-client' | 'reset-2fa' | 'password' | 'email' | 'telegram' | 'discount' | 'reissue-all';
 
 function fingerprint(card: ClientCard): string {
   return JSON.stringify(card.subscriptions.map((s) => [s.id, s.tariff_id, s.mirror.expire_at, s.ended_at, s.period_days]));
@@ -389,7 +390,16 @@ function ClientDesktop() {
 
       <div className="cc-cols">
         <div className="cc-main">
-          <SubscriptionTabs tabs={tabs} shown={sub?.id ?? null} onPick={setSubId} />
+          {writable && tabs.length > 1 ? (
+            <div className="cc-subhead">
+              <SubscriptionTabs tabs={tabs} shown={sub?.id ?? null} onPick={setSubId} />
+              <button type="button" className="b34 hov" onClick={() => setDialog('reissue-all')}>
+                Выпустить новые ссылки на все подписки
+              </button>
+            </div>
+          ) : (
+            <SubscriptionTabs tabs={tabs} shown={sub?.id ?? null} onPick={setSubId} />
+          )}
           {sub ? (
             <SubscriptionBlock
               sub={sub}
@@ -701,6 +711,17 @@ function ClientDesktop() {
             discounts.setView(next);
             setDialog('');
             setNotice(`Клиенту выдана личная скидка ${percent}\u00a0%`);
+            refreshHistory();
+          }}
+        />
+      ) : null}
+      {dialog === 'reissue-all' ? (
+        <ReissueAllDialog
+          clientId={clientId}
+          silent={notifies || email ? null : LINKS_SILENT}
+          onClose={() => setDialog('')}
+          onChanged={() => {
+            setDetailsKey((k) => k + 1);
             refreshHistory();
           }}
         />

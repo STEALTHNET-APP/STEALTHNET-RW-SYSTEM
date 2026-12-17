@@ -14,6 +14,7 @@ import { ForcedPassword, Security } from './pages/Security';
 import { firstSection } from './pages/settingsAccess';
 import { SessionContext, useSession, type Session } from './session';
 import { Shell } from './Shell';
+const Network = lazy(() => import('./network/Network').then((m) => ({ default: m.Network })));
 const Clients = lazy(() => import('./clients/Clients').then((m) => ({ default: m.Clients })));
 const Subscriptions = lazy(() => import('./clients/Subscriptions').then((m) => ({ default: m.Subscriptions })));
 const ClientPage = lazy(() => import('./client/Client').then((m) => ({ default: m.ClientPage })));
@@ -292,6 +293,8 @@ export function AdminApp() {
           <Route path="clients/antishare/:id" element={<AntishareCase />} />
           <Route path="clients/blocks" element={<Blocks />} />
           <Route path="clients/geography" element={<Geography />} />
+          <Route path="clients/network" element={<Network />} />
+          <Route path="clients/network/:id" element={<Network />} />
           <Route path="clients/:id" element={<ClientPage />} />
           <Route path="support" element={<Support />} />
           <Route path="money/*" element={<Money />} />

@@ -270,6 +270,11 @@ function ReferralDesk() {
       <div className="pr-head">
         <h1 className="page-title tight">Рефералы</h1>
         <span className="pr-head-acts">
+          {can('clients_read') ? (
+            <Link to="/admin/clients/network" className="btn-line hov pr-link">
+              Сеть
+            </Link>
+          ) : null}
           <Link to="/admin/modules/referral" className="btn-line hov pr-link">
             Настроить
           </Link>

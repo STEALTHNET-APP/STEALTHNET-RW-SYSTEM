@@ -241,6 +241,13 @@ function referralCredit(credit: ReferralCredit): Pick<HistoryLine, 'what' | 'not
   };
 }
 
+const BULK_BALANCE: Record<string, string> = {
+  'client.balance_credited': 'Начислено на баланс, операция по нескольким клиентам',
+  'client.balance_debited': 'Списано с баланса, операция по нескольким клиентам',
+  'client.balance_credit_undone': 'Начисление на баланс отменено',
+  'client.balance_debit_undone': 'Списание с баланса отменено',
+};
+
 export function historyLine(item: HistoryItem, index: number, who: HistoryWho): HistoryLine {
   const base = { key: `${item.type}-${item.at}-${index}`, when: historyWhen(item.at) };
   switch (item.type) {
@@ -519,6 +526,17 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
           const minor = amount && typeof amount.minor === 'number' ? Math.abs(amount.minor) : null;
           const sum = amount && minor !== null ? `${plus ? '+' : ''}${moneyExact({ ...amount, minor: plus ? minor : -minor })}` : '';
           return { ...base, what: plus ? 'Начислено на реферальный баланс' : 'Списано с реферального баланса', note: reason ? `${actor}: «${cut(reason, 70)}»` : actor, sum };
+        }
+        case 'client.balance_credited':
+        case 'client.balance_debited':
+        case 'client.balance_credit_undone':
+        case 'client.balance_debit_undone': {
+          const amount = details.amount as Money | undefined;
+          const reason = str(details.reason);
+          const plus = item.action === 'client.balance_credited' || item.action === 'client.balance_debit_undone';
+          const minor = amount && typeof amount.minor === 'number' ? Math.abs(amount.minor) : null;
+          const sum = amount && minor !== null ? `${plus ? '+' : ''}${moneyExact({ ...amount, minor: plus ? minor : -minor })}` : '';
+          return { ...base, what: BULK_BALANCE[item.action] ?? '', note: reason ? `${actor}: «${cut(reason, 70)}»` : actor, sum };
         }
         case 'client.referral_percent': {
           const to = num(details.to);
