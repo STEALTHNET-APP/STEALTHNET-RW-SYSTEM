@@ -84,6 +84,8 @@ export const KINDS: Array<[PrizeKind, string]> = [
   ['promo', 'Промокод'],
 ];
 
+const EVERY_DEFAULT = 7;
+
 export const FREE_FOR: Array<[FreeFor, string]> = [
   ['paid', 'С купленной или подаренной подпиской'],
   ['subscribers', 'С любой подпиской'],
@@ -210,7 +212,7 @@ export function draftOf(view: AdminView): Draft {
       label: s.label ?? '',
     })),
     free: c.free_every_days !== null,
-    freeEvery: c.free_every_days !== null ? String(c.free_every_days) : '7',
+    freeEvery: c.free_every_days !== null ? String(c.free_every_days) : String(EVERY_DEFAULT),
     freeMode: c.free_mode,
     freeZone: c.free_zone ?? browserZone(),
     showChances: c.show_chances,
@@ -294,7 +296,8 @@ export function buildBody(draft: Draft, currency: Currency, version: number): { 
   }
   const every = whole(draft.freeEvery);
   const daily = draft.freeMode === 'daily';
-  if (draft.free && !daily && (every === null || every < 1 || every > 365)) {
+  const everyOk = every !== null && every >= 1 && every <= 365;
+  if (draft.free && !daily && !everyOk) {
     errors.freeEvery = 'От 1 до 365 дней';
   }
   if (!draft.free && !draft.perPurchase) {
@@ -318,7 +321,7 @@ export function buildBody(draft: Draft, currency: Currency, version: number): { 
     errors,
     body: {
       sectors,
-      free_every_days: draft.free ? (daily ? 1 : (every ?? 0)) : null,
+      free_every_days: draft.free ? (daily && !everyOk ? EVERY_DEFAULT : (every ?? 0)) : null,
       free_mode: draft.freeMode,
       free_zone: daily ? draft.freeZone : null,
       show_chances: draft.showChances,

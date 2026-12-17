@@ -320,9 +320,15 @@
   padding: 10px 14px 14px;
 }
 
-.rl-segs {
+.pf-psegs.rl-segs {
   grid-auto-flow: row;
   grid-auto-rows: minmax(0, auto);
+}
+
+.pf-psegs.rl-segs button {
+  height: auto;
+  min-height: 44px;
+  padding-block: 6px;
 }
 
 @media (max-width: 1100px) {

@@ -180,6 +180,13 @@ impl Config {
         }
     }
 
+    pub fn every_days(&self) -> Option<u32> {
+        self.free_every_days.map(|every| match self.free_mode {
+            FreeMode::Daily => 1,
+            FreeMode::Interval => every,
+        })
+    }
+
     fn remember_zones(&mut self, before: &Config, version: i32, now: DateTime<Utc>) {
         let keep_from = now - Duration::days(PAST_ZONE_DAYS);
         self.past_zones = before
@@ -531,7 +538,7 @@ pub fn validate(draft: &ConfigDraft, currency: Currency) -> Result<Config, Modul
     let free_mode = draft.free_mode.unwrap_or_default();
     let free_zone = zone_text(draft.free_zone.as_deref());
     let free_every_days = match (free_mode, draft.free_every_days.filter(|d| *d > 0)) {
-        (FreeMode::Daily, Some(_)) => Some(1),
+        (FreeMode::Daily, Some(every)) => Some(every.min(FREE_EVERY_MAX)),
         (_, every) => every,
     };
     if free_mode == FreeMode::Daily && free_every_days.is_some() && free_zone.is_none() {
@@ -845,7 +852,7 @@ async fn free_status(
     now: DateTime<Utc>,
     denied: bool,
 ) -> Result<Free, ModuleError> {
-    let Some(every) = config.free_every_days else {
+    let Some(every) = config.every_days() else {
         return Ok(Free::default());
     };
     let allowed = match config.free_for {
@@ -916,7 +923,7 @@ async fn client_state(
             purchase,
             total: purchase + i64::from(free.ready),
         },
-        free_every_days: config.free_every_days,
+        free_every_days: config.every_days(),
         free_mode: config.free_mode,
         free_zone: config.daily_zone().map(str::to_string),
         free_for: config.free_for,

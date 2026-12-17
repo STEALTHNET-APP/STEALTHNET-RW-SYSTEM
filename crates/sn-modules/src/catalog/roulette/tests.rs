@@ -1117,7 +1117,7 @@ async fn next_after(ctx: &ModuleContext, at: &str, version: i32) -> DateTime<Utc
         created_at: utc(at),
         config_version: version,
     };
-    free_again(&mut conn, &config, config.free_every_days.unwrap(), &last)
+    free_again(&mut conn, &config, config.every_days().unwrap(), &last)
         .await
         .unwrap()
 }
@@ -1263,6 +1263,29 @@ async fn смена_режима_и_пояса_не_даёт_вторую_поп
         next_after(&ctx, long_day, 7).await,
         utc("2026-10-25T23:00:00Z")
     );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn режим_раз_в_сутки_помнит_прежний_интервал() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    let player = client(&db.store).await;
+    let mut draft = daily("Europe/Moscow");
+    draft.free_every_days = Some(7);
+    let saved = save(&ctx, &draft, None).await.unwrap();
+    assert_eq!(saved.config.free_every_days, Some(7));
+    let shown = state(&ctx, player).await.unwrap();
+    assert_eq!(shown.free_every_days, Some(1));
+    spin(&ctx, player, Uuid::new_v4(), None).await.unwrap();
+    spun_at(&db.store, player, "2026-12-01T20:59:00Z").await;
+    assert!(state(&ctx, player).await.unwrap().spins.free_ready);
+    draft.free_every_days = Some(FREE_EVERY_MAX + 1);
+    let saved = save(&ctx, &draft, None).await.unwrap();
+    assert_eq!(saved.config.free_every_days, Some(FREE_EVERY_MAX));
     db.cleanup().await;
 }
 
