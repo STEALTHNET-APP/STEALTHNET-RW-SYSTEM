@@ -4,7 +4,7 @@ use crate::state::AppState;
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{StatusCode, header};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -61,6 +61,7 @@ pub fn routes() -> Router<AppState> {
         .route("/ext-modules/{id}/page-token", post(page_token))
         .route("/ext-modules/{id}/runtime", get(runtime))
         .route("/ext-modules/{id}/restart", post(restart))
+        .route("/ext-modules/{id}/proxy", put(switch_proxy))
         .route("/ext-modules/{id}/logs", get(logs).post(refresh_logs))
 }
 
@@ -547,6 +548,29 @@ async fn restart(
     admin.require_session()?;
     Ok(Json(
         state.services.ext_modules().restart(&admin.0, &id).await?,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+struct ProxySwitch {
+    enabled: bool,
+}
+
+async fn switch_proxy(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<ProxySwitch>,
+) -> ApiResult<Json<RuntimeView>> {
+    admin.require(Permission::Modules)?;
+    admin.require(Permission::Settings)?;
+    admin.require_session()?;
+    Ok(Json(
+        state
+            .services
+            .ext_modules()
+            .switch_proxy(&admin.0, &id, body.enabled)
+            .await?,
     ))
 }
 

@@ -4,9 +4,10 @@ mod check;
 mod client;
 mod handle;
 mod plan;
+pub mod relay;
 mod tunnel;
 
-pub use address::{CREDENTIAL_MAX, Proxy, ProxyError, ProxyServer, Scheme, outward};
+pub use address::{CREDENTIAL_MAX, Proxy, ProxyError, ProxyServer, Scheme, external, outward};
 pub use body::{BodyError, read_body};
 pub use check::{Failure, PROBE_TIMEOUT, Problem, Reached, diagnose, explain, probe};
 pub use client::{Http, Profile, build, routed};

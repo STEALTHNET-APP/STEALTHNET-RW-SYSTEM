@@ -30,6 +30,7 @@ pub struct Config {
     pub server: ServerConfig,
     pub env: EnvFallbacks,
     pub updates: UpdateConfig,
+    pub modules_proxy: SocketAddr,
     pub backup_dir: Option<std::path::PathBuf>,
     pub backup_host_dir: Option<String>,
     pub agent_dir: Option<std::path::PathBuf>,
@@ -235,6 +236,10 @@ impl Config {
                 webhooks_loopback: flag(vars, "SN_WEBHOOKS_LOOPBACK", false)?,
             },
             updates: updates(vars)?,
+            modules_proxy: text(vars, "SN_MODULES_PROXY_BIND")
+                .unwrap_or_else(|| format!("0.0.0.0:{}", sn_services::ext_modules::relay::PORT))
+                .parse()
+                .context("SN_MODULES_PROXY_BIND: ожидается адрес вида 0.0.0.0:8081")?,
             backup_dir: text(vars, "SN_BACKUP_DIR").map(std::path::PathBuf::from),
             backup_host_dir: text(vars, "SN_BACKUP_HOST_DIR"),
             agent_dir: text(vars, "SN_AGENT_DIR").map(std::path::PathBuf::from),
@@ -563,6 +568,17 @@ mod tests {
         assert!(
             Config::from_vars(&vars(&[base[0], ("SN_UPDATE_RELEASES", "api.github.com")])).is_err()
         );
+    }
+
+    #[test]
+    fn адрес_прокси_для_модулей_меняется_только_переменной() {
+        let base = ("DATABASE_URL", "postgres://sn@db/sn");
+        let usual = Config::from_vars(&vars(&[base])).unwrap();
+        assert_eq!(usual.modules_proxy, "0.0.0.0:8081".parse().unwrap());
+        let moved = Config::from_vars(&vars(&[base, ("SN_MODULES_PROXY_BIND", "127.0.0.1:19000")]))
+            .unwrap();
+        assert_eq!(moved.modules_proxy, "127.0.0.1:19000".parse().unwrap());
+        assert!(Config::from_vars(&vars(&[base, ("SN_MODULES_PROXY_BIND", "8081")])).is_err());
     }
 
     #[test]

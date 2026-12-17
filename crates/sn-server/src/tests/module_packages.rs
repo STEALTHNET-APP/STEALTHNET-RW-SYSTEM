@@ -951,3 +951,214 @@ async fn модулю_из_архива_без_пути_событий_ниче�
     assert!(seen.0.lock().unwrap().is_empty());
     h.db.cleanup().await;
 }
+
+fn with_proxy() -> Value {
+    json!({ "schema": 2, "panel_updates": true, "modules": true, "module_proxy": true, "blocked": null })
+}
+
+fn set_helper(dir: &Path, helper: Value) {
+    std::fs::write(dir.join("status/helper.json"), helper.to_string()).unwrap();
+}
+
+fn write_proxy(dir: &Path, id: &str, on: bool) {
+    let path = dir.join(format!("status/modules/{id}.json"));
+    let mut status: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    status["container"]["proxy"] = json!(on);
+    std::fs::write(path, status.to_string()).unwrap();
+}
+
+async fn installed(h: &Http, owner: &str, dir: &Path, work: &Path, manifest: &Value) -> String {
+    let id = manifest["id"].as_str().unwrap();
+    let upload = upload(h, owner, &build(work, manifest, b"image bytes")).await;
+    let (status, body) = install(h, owner, &upload, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let job = body["runtime"]["job"]["id"].as_str().unwrap().to_string();
+    clear_request(dir);
+    write_status(dir, id, &job, "done", "running");
+    job
+}
+
+async fn module_proxy(h: &Http, token: &str, id: &str, on: bool) -> (StatusCode, Value) {
+    h.write(
+        Method::PUT,
+        &format!("/api/admin/ext-modules/{id}/proxy"),
+        token,
+        json!({ "enabled": on }),
+    )
+    .await
+}
+
+async fn link(h: &Http, token: &str, id: &str) -> Value {
+    let (status, runtime) = h
+        .get(&format!("/api/admin/ext-modules/{id}/runtime"), token)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{runtime}");
+    runtime["proxy"].clone()
+}
+
+async fn set_proxy(h: &Http, token: &str, enabled: bool) {
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            "/api/admin/settings/proxy",
+            token,
+            json!({
+                "enabled": enabled,
+                "server": "socks5h://198.51.100.20:1080",
+                "username": "proxy-user",
+                "password": "proxy-hidden-word",
+                "routes": ["telegram"],
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn прокси_модуля_включается_только_с_новым_помощником_и_заданным_прокси() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let support = h.admin("support@example.com", AdminRole::Support).await;
+    let dir = helper_dir(Some(ready()));
+    configure(&h, Some(&dir.0), None, None);
+    let work = temp("sn-modules-pack");
+    installed(&h, &owner, &dir.0, &work.0, &module("nodes", "1.0.0", 8095)).await;
+
+    let off = link(&h, &owner, "nodes").await;
+    assert_eq!(off["on"], false, "{off}");
+    assert_eq!(off["problem"], "helper_old", "{off}");
+    let (status, body) = module_proxy(&h, &owner, "nodes", true).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"]["code"], "ext_modules.proxy_helper");
+    assert_eq!(request_line(&dir.0), "");
+
+    set_helper(&dir.0, with_proxy());
+    assert_eq!(link(&h, &owner, "nodes").await["problem"], "no_proxy");
+    let (status, body) = module_proxy(&h, &owner, "nodes", true).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"]["code"], "ext_modules.proxy_missing");
+    set_proxy(&h, &owner, false).await;
+    assert_eq!(link(&h, &owner, "nodes").await["problem"], "no_proxy");
+    assert_eq!(request_line(&dir.0), "");
+
+    set_proxy(&h, &owner, true).await;
+    let free = link(&h, &owner, "nodes").await;
+    assert!(free["problem"].is_null(), "{free}");
+    assert_eq!(free["server"], "socks5h://198.51.100.20:1080");
+    let (status, body) = module_proxy(&h, &support, "nodes", true).await;
+    assert!(status.is_client_error(), "{status} {body}");
+    assert_eq!(request_line(&dir.0), "");
+
+    let (status, body) = module_proxy(&h, &owner, "nodes", true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "starting");
+    assert_eq!(body["proxy"]["on"], true);
+    for hidden in ["proxy-user", "proxy-hidden-word"] {
+        assert!(!body.to_string().contains(hidden), "{body}");
+        assert!(!request_line(&dir.0).contains(hidden));
+    }
+    let line = request_line(&dir.0);
+    assert!(
+        line.contains("\"action\":\"module-proxy-on\",\"module\":\"nodes\""),
+        "{line}"
+    );
+    let job = body["job"]["id"].as_str().unwrap().to_string();
+    clear_request(&dir.0);
+    write_status(&dir.0, "nodes", &job, "done", "running");
+    write_proxy(&dir.0, "nodes", true);
+    assert_eq!(link(&h, &owner, "nodes").await["on"], true);
+
+    set_proxy(&h, &owner, false).await;
+    let lost = link(&h, &owner, "nodes").await;
+    assert_eq!(lost["on"], true, "{lost}");
+    assert_eq!(lost["problem"], "no_proxy", "{lost}");
+    let (status, body) = module_proxy(&h, &owner, "nodes", false).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["proxy"]["on"], false);
+    assert!(request_line(&dir.0).contains("\"action\":\"module-proxy-off\""));
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn модулю_без_интернета_прокси_не_предлагается() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let dir = helper_dir(Some(with_proxy()));
+    configure(&h, Some(&dir.0), None, None);
+    set_proxy(&h, &owner, true).await;
+    let work = temp("sn-modules-pack");
+    let mut manifest = module("quiet", "1.0.0", 8096);
+    manifest["run"]["internet"] = json!(false);
+    installed(&h, &owner, &dir.0, &work.0, &manifest).await;
+    assert!(link(&h, &owner, "quiet").await.is_null());
+    let (status, body) = module_proxy(&h, &owner, "quiet", true).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"]["code"], "ext_modules.proxy_offline");
+    assert_eq!(request_line(&dir.0), "");
+    h.db.cleanup().await;
+}
+
+async fn ask(relay: std::net::SocketAddr, target: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(relay).await.unwrap();
+    stream
+        .write_all(format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n").as_bytes())
+        .await
+        .unwrap();
+    let mut answer = Vec::new();
+    let _ = stream.read_to_end(&mut answer).await;
+    String::from_utf8_lossy(&answer).into_owned()
+}
+
+#[tokio::test]
+async fn ретранслятор_пускает_только_модуль_с_включённым_прокси_и_не_пускает_внутрь() {
+    use sn_egress::relay::{Gate, Relay};
+    use sn_services::ext_modules::relay::ModuleGate;
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let dir = helper_dir(Some(with_proxy()));
+    configure(&h, Some(&dir.0), None, Some("127.0.0.1"));
+    set_proxy(&h, &owner, true).await;
+    let work = temp("sn-modules-pack");
+    installed(&h, &owner, &dir.0, &work.0, &module("nodes", "1.0.0", 8095)).await;
+    let local = std::net::IpAddr::from([127, 0, 0, 1]);
+    let stranger = std::net::IpAddr::from([127, 0, 0, 9]);
+
+    assert!(
+        ModuleGate::new(h.services().clone())
+            .admit(local)
+            .await
+            .is_none()
+    );
+    write_proxy(&dir.0, "nodes", true);
+    let gate = ModuleGate::new(h.services().clone());
+    assert_eq!(gate.admit(local).await.unwrap().id, "nodes");
+    assert!(gate.admit(stranger).await.is_none());
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let relay = Relay::new(ModuleGate::new(h.services().clone())).unwrap();
+    let serving = tokio::spawn(relay.serve(listener, std::future::pending::<()>()));
+    for target in [
+        "169.254.169.254:443",
+        "127.0.0.1:443",
+        "10.0.0.5:443",
+        "[::1]:443",
+        "localhost:443",
+        "stealthnet-panel:443",
+        "203.0.113.10:22",
+    ] {
+        let answer = ask(address, target).await;
+        assert!(answer.starts_with("HTTP/1.1 403 "), "{target}: {answer}");
+    }
+    let last = link(&h, &owner, "nodes").await;
+    let text = last["denied"]["text"].as_str().unwrap();
+    assert!(text.contains("22"), "{last}");
+    assert!(last["denied"]["at"].is_string(), "{last}");
+    assert!(!last.to_string().contains("proxy-hidden-word"), "{last}");
+    serving.abort();
+
+    write_proxy(&dir.0, "nodes", false);
+    assert!(link(&h, &owner, "nodes").await["denied"].is_null());
+    h.db.cleanup().await;
+}

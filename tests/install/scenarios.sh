@@ -1008,6 +1008,39 @@ printf '%s\n%s\n' "snk_$(printf '%048d' 1)" "$SECRET" > "$U/ipc/request/$J9.cred
 module_request "$J9" module-secrets nodes ""
 updater
 [ "$(cat "$U/modules/nodes/secrets/sn_api_key")" = "snk_$(printf '%048d' 1)" ] && module_status nodes | grep -q '"action":"module-secrets","state":"done"' && check ok "новые ключи переданы и модуль перезапущен" || check no "ключи: $(module_status nodes)"
+echo "=== BB2. модуль ходит через прокси панели по переключателю"
+proxy_env='-e HTTPS_PROXY=http://stealthnet-panel:8081 -e https_proxy=http://stealthnet-panel:8081 -e NO_PROXY=stealthnet-panel,localhost,127.0.0.1,panel.test -e no_proxy=stealthnet-panel,localhost,127.0.0.1,panel.test -e NODE_USE_ENV_PROXY=1 '
+last_run() {
+    tail -n 1 "$S/module_runs"
+}
+grep -q '"module_proxy":true' "$U/ipc/status/helper.json" && check ok "приложение видит, что помощник умеет прокси" || check no "helper.json: $(cat "$U/ipc/status/helper.json")"
+! grep -qi 'proxy' "$S/module_runs" && module_status nodes | grep -q '"proxy":false' && check ok "без переключателя модуль запускается без прокси" || check no "прокси без спроса: $(cat "$S/module_runs")"
+module_request 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ea1 module-proxy-on nodes ""
+updater
+case "$(last_run)" in *"$proxy_env"*" $TAG_A") check ok "модуль перезапущен с адресом прокси панели, без логина и пароля" ;; *) check no "запуск с прокси: $(last_run)" ;; esac
+module_status nodes | grep -q '"action":"module-proxy-on","state":"done"' && module_status nodes | grep -q '"state":"running".*"proxy":true' && json_ok "$U/ipc/status/modules/nodes.json" && check ok "состояние говорит, что прокси включён" || check no "состояние: $(module_status nodes)"
+[ "$(cat "$U/modules/nodes/secrets/sn_api_key")" = "snk_$(printf '%048d' 1)" ] && [ -f "$S/vol_sn-mod-nodes-data" ] && check ok "ключи и данные на месте" || check no "ключи или данные после переключения"
+module_request 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ea2 module-stop nodes ""
+updater
+module_request 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ea3 module-proxy-off nodes ""
+updater
+case "$(last_run)" in "create "*HTTPS_PROXY*) check no "прокси остался: $(last_run)" ;; "create "*) check ok "остановленный модуль пересоздан без прокси и не запущен" ;; *) check no "остановленный модуль: $(last_run)" ;; esac
+[ "$(cut -d'|' -f1 "$S/mod_sn-mod-nodes")" = "created" ] && module_status nodes | grep -q '"action":"module-proxy-off","state":"done"' && module_status nodes | grep -q '"proxy":false' && check ok "прокси выключен, модуль стоит" || check no "выключение: $(module_status nodes)"
+module_request 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ea4 module-start nodes ""
+updater
+module_request 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ea5 module-proxy-on nodes ""
+updater FAKE_BAD_PROXY=1 SN_MODULE_VERIFY_TIMEOUT=2
+module_status nodes | grep -q '"action":"module-proxy-on","state":"rolled_back"' && module_status nodes | grep -q '"error":"unhealthy"' && module_status nodes | grep -q '"restored":true' && module_status nodes | grep -q '"proxy":false' && [ ! -e "$U/modules/nodes/proxy" ] && check ok "модуль не ответил через прокси — вернулся прежний запуск" || check no "откат: $(module_status nodes)"
+case "$(last_run)" in *HTTPS_PROXY*) check no "после отката прокси остался: $(last_run)" ;; *) check ok "после отката модуль снова без прокси" ;; esac
+printf 'nodes 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ea6 module-proxy-on\n' > "$U/run/module-current"
+: > "$U/modules/nodes/proxy"
+run SN_HELPER_TEST=1 SN_UPDATER_APP_UID="$ME" SN_UPDATER_STATE="$U" SN_VERIFY_PAUSE=0 "$SHELL_BIN" "$R/install.sh" updater recover > "$WORK/recover.txt" 2>&1 </dev/null
+case "$(last_run)" in *"$proxy_env"*) check ok "прерванное переключение доведено до конца" ;; *) check no "восстановление: $(last_run)" ;; esac
+module_status nodes | grep -q '"id":"6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ea6","action":"module-proxy-on","state":"done"' && [ ! -e "$U/run/module-current" ] && check ok "итог прерванной заявки записан" || check no "восстановление: $(module_status nodes)"
+sed 's/internet=1/internet=0/' "$U/modules/nodes/spec" > "$WORK/spec" && cp "$WORK/spec" "$U/modules/nodes/spec"
+module_request 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9ea7 module-proxy-on nodes ""
+updater
+case "$(last_run)" in *HTTPS_PROXY*) check no "модуль без интернета получил прокси: $(last_run)" ;; *"--network stealthnet-modules-internal "*) check ok "модулю без выхода в интернет прокси не передаётся" ;; *) check no "запуск без интернета: $(last_run)" ;; esac
 module_request 6b6c5d0e-6a1f-4c1e-9d55-3f0c2a7b9e85 module-remove nodes ',"data":"keep"'
 updater
 [ ! -e "$S/mod_sn-mod-nodes" ] && [ -f "$S/vol_sn-mod-nodes-data" ] && [ ! -d "$U/modules/nodes" ] && check ok "удалён без данных: контейнер и ключи убраны, том остался" || check no "удаление: $(ls "$S" | tr '\n' ' ')"

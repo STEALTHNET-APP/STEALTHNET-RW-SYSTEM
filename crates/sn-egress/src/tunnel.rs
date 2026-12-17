@@ -52,6 +52,12 @@ impl std::fmt::Display for Refusal {
     }
 }
 
+pub trait Duplex: AsyncRead + AsyncWrite + Unpin + Send {}
+
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Duplex for T {}
+
+pub type Tunnel = Box<dyn Duplex>;
+
 pub fn tunnel_scheme(scheme: Scheme) -> bool {
     matches!(scheme, Scheme::Socks5 | Scheme::Socks5h | Scheme::Http)
 }
@@ -96,7 +102,11 @@ pub async fn reach(
     let budget = Budget::new(limit);
     let stream = match proxy {
         None => direct(host, port, budget).await?,
-        Some(proxy) => through(proxy, host, port, budget).await?,
+        Some(proxy) => {
+            let mut stream = open(proxy, budget).await?;
+            negotiate(&mut stream, proxy, host, port, budget).await?;
+            stream
+        }
     };
     if let Some(sni) = sni {
         handshake(stream, sni, budget).await?;
@@ -111,6 +121,55 @@ pub async fn alive(proxy: &Proxy, limit: Duration) -> Result<(), Refusal> {
     match proxy.server().scheme() {
         Scheme::Http => within(budget, late, hello_http(&mut stream, proxy)).await,
         _ => within(budget, late, greet_socks(&mut stream, proxy)).await,
+    }
+}
+
+pub fn proxy_tls() -> Result<Arc<rustls::ClientConfig>, rustls::Error> {
+    let roots = rustls::RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    };
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    Ok(Arc::new(
+        rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()?
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+    ))
+}
+
+pub async fn dial(
+    proxy: &Proxy,
+    target: SocketAddr,
+    limit: Duration,
+    tls: &Arc<rustls::ClientConfig>,
+) -> Result<Tunnel, Refusal> {
+    let budget = Budget::new(limit);
+    let stream = connect(proxy, budget).await?;
+    let mut tunnel: Tunnel = match proxy.server().scheme() {
+        Scheme::Https => Box::new(secure(stream, proxy, tls, budget).await?),
+        _ => Box::new(stream),
+    };
+    let host = target.ip().to_string();
+    negotiate(&mut tunnel, proxy, &host, target.port(), budget).await?;
+    Ok(tunnel)
+}
+
+async fn secure(
+    stream: TcpStream,
+    proxy: &Proxy,
+    tls: &Arc<rustls::ClientConfig>,
+    budget: Budget,
+) -> Result<tokio_rustls::client::TlsStream<TcpStream>, Refusal> {
+    let name = ServerName::try_from(proxy.server().host().to_string())
+        .map_err(|_| Refusal::new(Stage::Proxy, "имя прокси не годится для TLS"))?;
+    let connector = TlsConnector::from(tls.clone());
+    match tokio::time::timeout(budget.left(), connector.connect(name, stream)).await {
+        Ok(Ok(stream)) => Ok(stream),
+        Ok(Err(_)) => Err(Refusal::new(
+            Stage::Proxy,
+            "защищённое соединение с прокси не установилось: проверьте его сертификат",
+        )),
+        Err(_) => Err(Refusal::new(Stage::Proxy, "прокси не ответил вовремя")),
     }
 }
 
@@ -158,10 +217,14 @@ fn not_tunnel() -> Refusal {
 }
 
 async fn open(proxy: &Proxy, budget: Budget) -> Result<TcpStream, Refusal> {
-    let server = proxy.server();
-    if !tunnel_scheme(server.scheme()) {
+    if !tunnel_scheme(proxy.server().scheme()) {
         return Err(not_tunnel());
     }
+    connect(proxy, budget).await
+}
+
+async fn connect(proxy: &Proxy, budget: Budget) -> Result<TcpStream, Refusal> {
+    let server = proxy.server();
     let host = server.host().trim_matches(['[', ']']);
     tokio::time::timeout(budget.left(), TcpStream::connect((host, server.port())))
         .await
@@ -169,35 +232,36 @@ async fn open(proxy: &Proxy, budget: Budget) -> Result<TcpStream, Refusal> {
         .map_err(|_| Refusal::new(Stage::Proxy, "прокси не отвечает"))
 }
 
-async fn through(
+async fn negotiate<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
     proxy: &Proxy,
     host: &str,
     port: u16,
     budget: Budget,
-) -> Result<TcpStream, Refusal> {
-    let mut stream = open(proxy, budget).await?;
+) -> Result<(), Refusal> {
     let late = Refusal::new(
         Stage::Connect,
         format!("через прокси порт {port} не ответил за {} с", budget.secs),
     );
     match proxy.server().scheme() {
-        Scheme::Http => within(budget, late, connect_http(&mut stream, proxy, host, port)).await?,
-        _ => {
+        Scheme::Http | Scheme::Https => {
+            within(budget, late, connect_http(stream, proxy, host, port)).await
+        }
+        Scheme::Socks5 | Scheme::Socks5h => {
             within(
                 budget,
                 Refusal::new(Stage::Proxy, "прокси не ответил вовремя"),
-                greet_socks(&mut stream, proxy),
+                greet_socks(stream, proxy),
             )
             .await?;
             within(
                 budget,
                 late,
-                request_socks(&mut stream, proxy, host, port, budget),
+                request_socks(stream, proxy, host, port, budget),
             )
-            .await?
+            .await
         }
     }
-    Ok(stream)
 }
 
 fn broken(_: std::io::Error) -> Refusal {
@@ -385,6 +449,7 @@ async fn connect_http<S: AsyncRead + AsyncWrite + Unpin>(
     }
     request.push_str("\r\n");
     stream.write_all(request.as_bytes()).await.map_err(broken)?;
+    stream.flush().await.map_err(broken)?;
     match status_of(&read_head(stream).await?) {
         Some(200..=299) => Ok(()),
         Some(407) => Err(Refusal::new(

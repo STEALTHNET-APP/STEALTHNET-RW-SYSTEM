@@ -338,7 +338,7 @@ fn split(raw: &str) -> Result<Parts<'_>, ProxyError> {
     })
 }
 
-fn clean_host(raw: &str) -> Result<String, ProxyError> {
+pub(crate) fn clean_host(raw: &str) -> Result<String, ProxyError> {
     let host = raw.trim().trim_start_matches('[').trim_end_matches(']');
     if host.is_empty() || host.len() > HOST_MAX {
         return Err(ProxyError::Host);
@@ -393,6 +393,63 @@ fn decode(text: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+pub fn external(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => external_v4(ip),
+        IpAddr::V6(ip) => external_v6(ip),
+    }
+}
+
+fn external_v4(ip: Ipv4Addr) -> bool {
+    let [a, b, c, _] = ip.octets();
+    !(ip.is_private()
+        || ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_broadcast()
+        || ip.is_multicast()
+        || ip.is_documentation()
+        || a == 0
+        || a >= 240
+        || (a == 100 && (64..128).contains(&b))
+        || (a == 192 && b == 0 && c == 0)
+        || (a == 198 && (18..20).contains(&b)))
+}
+
+fn embedded_v4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
+    let s = ip.segments();
+    let pair = |high: u16, low: u16| {
+        let [a, b] = high.to_be_bytes();
+        let [c, d] = low.to_be_bytes();
+        Ipv4Addr::new(a, b, c, d)
+    };
+    if s[0] == 0x64 && s[1] == 0xff9b && s[2..6] == [0, 0, 0, 0] {
+        return Some(pair(s[6], s[7]));
+    }
+    if s[0] == 0x2002 {
+        return Some(pair(s[1], s[2]));
+    }
+    None
+}
+
+fn external_v6(ip: Ipv6Addr) -> bool {
+    if let Some(v4) = embedded_v4(ip) {
+        return external_v4(v4);
+    }
+    let s = ip.segments();
+    !(ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || s[..6] == [0, 0, 0, 0, 0, 0]
+        || (s[0] & 0xfe00) == 0xfc00
+        || (s[0] & 0xffc0) == 0xfe80
+        || (s[0] & 0xffc0) == 0xfec0
+        || (s[0] == 0x0064 && s[1] == 0xff9b)
+        || (s[0] == 0x2001 && s[1] == 0)
+        || (s[0] == 0x2001 && s[1] == 0x0db8)
+        || (s[0] == 0x0100 && s[1..4] == [0, 0, 0]))
+}
+
 pub fn outward(url: &reqwest::Url) -> bool {
     if url.scheme() != "https" {
         return false;
@@ -408,7 +465,7 @@ pub fn outward(url: &reqwest::Url) -> bool {
     }
 }
 
-fn public_name(name: &str) -> bool {
+pub(crate) fn public_name(name: &str) -> bool {
     let name = name.trim_end_matches('.').to_ascii_lowercase();
     if !name.contains('.') {
         return false;

@@ -1,7 +1,8 @@
 use super::manifest::{Manifest, Problem, Run, Volume};
 use super::package::{self, Signature};
+use super::relay::LastDenied;
 use super::runtime::{
-    self, Action, Availability, ContainerView, HelperState, JobView, Marker, Request,
+    self, Action, Availability, ContainerView, HelperState, JobView, Marker, Request, StatusFile,
 };
 use super::store::{self, ModuleRow};
 use super::{
@@ -129,6 +130,24 @@ pub struct RuntimeView {
     pub owner: bool,
     pub totp_required: bool,
     pub can_logs: bool,
+    pub proxy: Option<ProxyLink>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyProblem {
+    Helper,
+    HelperOld,
+    NoProxy,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProxyLink {
+    pub on: bool,
+    pub server: Option<String>,
+    pub problem: Option<ProxyProblem>,
+    pub denied: Option<LastDenied>,
+    pub can_switch: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -177,7 +196,11 @@ fn busy_state(action: &str) -> Option<&'static str> {
     match Action::parse(action)? {
         Action::ModuleInstall => Some("installing"),
         Action::ModuleUpdate => Some("updating"),
-        Action::ModuleStart | Action::ModuleRestart | Action::ModuleSecrets => Some("starting"),
+        Action::ModuleStart
+        | Action::ModuleRestart
+        | Action::ModuleSecrets
+        | Action::ModuleProxyOn
+        | Action::ModuleProxyOff => Some("starting"),
         Action::ModuleStop => Some("stopping"),
         Action::ModuleRemove => Some("removing"),
         Action::ModuleLogs => None,
@@ -750,6 +773,85 @@ impl ExtModulesOps<'_> {
         Ok(())
     }
 
+    fn proxy_link(
+        &self,
+        actor: &AdminPrincipal,
+        row: &ModuleRow,
+        status: Option<&StatusFile>,
+        job: Option<&JobView>,
+        helper: &HelperState,
+    ) -> Option<ProxyLink> {
+        if !row.manifest.run.as_ref().is_some_and(|run| run.internet) {
+            return None;
+        }
+        let plan = self.services.egress().plan();
+        let on = match job
+            .filter(|job| job.active())
+            .map(|job| job.action.as_str())
+        {
+            Some("module-proxy-on") => true,
+            Some("module-proxy-off") => false,
+            _ => runtime::proxied(status),
+        };
+        let can_switch = installer(actor).is_ok();
+        Some(ProxyLink {
+            on,
+            server: plan
+                .proxy
+                .as_ref()
+                .filter(|_| can_switch)
+                .map(|proxy| proxy.server().to_string()),
+            problem: if !helper.ready() {
+                Some(ProxyProblem::Helper)
+            } else if !helper.module_proxy {
+                Some(ProxyProblem::HelperOld)
+            } else if plan.proxy.is_none() {
+                Some(ProxyProblem::NoProxy)
+            } else {
+                None
+            },
+            denied: self.services.relay_log().last(row.id()).filter(|_| on),
+            can_switch,
+        })
+    }
+
+    pub async fn switch_proxy(
+        &self,
+        actor: &AdminPrincipal,
+        id: &str,
+        on: bool,
+    ) -> ServiceResult<RuntimeView> {
+        installer(actor)?;
+        let row = self.managed_row(id).await?;
+        if !row.manifest.run.as_ref().is_some_and(|run| run.internet) {
+            return Err(rejected(
+                "ext_modules.proxy_offline",
+                "Модуль работает без выхода в интернет, прокси ему не нужен",
+            ));
+        }
+        let helper = self.helper();
+        if helper.ready() && !helper.module_proxy {
+            return Err(rejected(
+                "ext_modules.proxy_helper",
+                "Помощник на сервере не умеет передавать модулю прокси: выполните один раз sudo stealthnet update",
+            ));
+        }
+        if on && self.services.egress().plan().proxy.is_none() {
+            return Err(rejected(
+                "ext_modules.proxy_missing",
+                "Прокси в «Настройки → Общие» не задан или выключен",
+            ));
+        }
+        let (action, audit) = if on {
+            (Action::ModuleProxyOn, "ext_module.proxy_on")
+        } else {
+            (Action::ModuleProxyOff, "ext_module.proxy_off")
+        };
+        let view = self.request_simple(actor, id, action, audit).await?;
+        self.services.relay_log().forget(id);
+        Ok(view)
+    }
+
     async fn runtime_view(&self, actor: &AdminPrincipal, id: &str) -> ServiceResult<RuntimeView> {
         self.settle(id).await?;
         let row = self.row(id).await?;
@@ -771,6 +873,7 @@ impl ExtModulesOps<'_> {
         let container = runtime::container_view(status.as_ref());
         let health = health_of(&row);
         let helper = self.helper();
+        let proxy = self.proxy_link(actor, &row, status.as_ref(), job.as_ref(), &helper);
         Ok(RuntimeView {
             module: id.to_string(),
             state: overall(
@@ -796,6 +899,7 @@ impl ExtModulesOps<'_> {
             owner: actor.role == AdminRole::Owner && actor.api_key.is_none(),
             totp_required: self.totp_required(actor).await?,
             can_logs: actor.can(Permission::Modules) && actor.can(Permission::Settings),
+            proxy,
         })
     }
 
@@ -985,6 +1089,9 @@ impl ExtModulesOps<'_> {
         .await;
         if result.is_err() {
             self.withdraw(&request).await;
+        }
+        if result.is_ok() {
+            self.services.relay_log().forget(row.id());
         }
         result
     }

@@ -4,6 +4,7 @@ import {
   cpuLimit,
   cpuShare,
   dataLine,
+  deniedLine,
   fileKind,
   healthProblem,
   jobFailure,
@@ -11,6 +12,7 @@ import {
   memoryText,
   plainSummary,
   platformsText,
+  proxyNote,
   runChanges,
   runningNote,
   sizeText,
@@ -184,4 +186,47 @@ test('итог заявки словами', () => {
   assert.equal(jobFailure(job('rolled_back', 'module-update')), 'Новая версия не заработала, вернулась прежняя: Контейнер модуля не запустился');
   assert.equal(jobFailure(job('done')), null);
   assert.equal(jobFailure(job('running')), null);
+});
+
+const link = (over = {}) => ({ on: false, server: 'socks5://203.0.113.5:1080', problem: null, denied: null, can_switch: true, ...over });
+const proxyText = (proxy, runtime = { enabled: true, reason: '' }) => {
+  const note = proxyNote(proxy, runtime);
+  return `${note.before}${note.link ? '«Настройки → Общие»' : ''}${note.after}`;
+};
+
+test('прокси модуля: выключен, включён и почему не включить', () => {
+  assert.equal(
+    proxyText(link()),
+    'Выключено: модуль ходит в интернет напрямую. Если включить, запросы HTTPS модуля пойдут через socks5://203.0.113.5:1080, модуль перезапустится.',
+  );
+  assert.ok(!proxyText(link(), { enabled: false, reason: '' }).includes('перезапустится'));
+  assert.equal(proxyText(link({ on: true })), 'Запросы HTTPS модуля идут через socks5://203.0.113.5:1080. Логин и пароль прокси модуль не получает.');
+  assert.equal(proxyText(link({ server: null, problem: 'no_proxy' })), 'Включить нельзя: прокси в «Настройки → Общие» не задан или выключен.');
+  assert.equal(proxyNote(link({ problem: 'no_proxy' }), { enabled: true, reason: '' }).locked, true);
+  assert.ok(proxyText(link({ problem: 'helper_old' })).endsWith('Выполните один раз на сервере: sudo stealthnet update'));
+  assert.equal(proxyNote(link({ problem: 'helper_old' }), { enabled: true, reason: '' }).locked, true);
+  assert.equal(proxyText(link({ problem: 'helper' }), { enabled: true, reason: 'помощника на сервере нет' }), 'Включить нельзя: помощника на сервере нет.');
+});
+
+test('включённый прокси можно выключить, когда его настройка пропала', () => {
+  const note = proxyNote(link({ on: true, server: null, problem: 'no_proxy' }), { enabled: true, reason: '' });
+  assert.equal(note.locked, false);
+  assert.equal(note.bad, true);
+});
+
+test('без права на настройки прокси не переключить', () => {
+  const note = proxyNote(link({ server: null, can_switch: false }), { enabled: true, reason: '' });
+  assert.equal(note.locked, true);
+  assert.ok(note.before.includes('с правом на настройки панели'));
+});
+
+test('последний отказ прокси и неудачное переключение', () => {
+  const now = new Date(2026, 11, 17, 0, 10);
+  const denied = { at: new Date(2026, 11, 17, 0, 5).toISOString(), text: 'прокси не принял логин или пароль' };
+  assert.equal(deniedLine(link({ on: true, denied }), now), 'Последний отказ в 00:05: прокси не принял логин или пароль');
+  assert.equal(deniedLine(link({ denied }), now), null);
+  assert.equal(
+    jobFailure({ id: 'a', action: 'module-proxy-on', state: 'rolled_back', steps: [], error: 'Модуль не ответил на проверку работы за 90 секунд', restored: true }),
+    'Прокси не включился, вернулась прежняя настройка: Модуль не ответил на проверку работы за 90 секунд',
+  );
 });

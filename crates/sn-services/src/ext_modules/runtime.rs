@@ -30,6 +30,8 @@ pub struct HelperState {
     pub state: Availability,
     pub why: Option<String>,
     pub busy: bool,
+    #[serde(skip)]
+    pub module_proxy: bool,
 }
 
 impl HelperState {
@@ -70,10 +72,13 @@ pub fn helper_state(config: Option<&UpdateConfig>) -> HelperState {
             state: Availability::NoHelper,
             why,
             busy: false,
+            module_proxy: false,
         };
     };
     let busy = request_path(dir).exists();
-    let state = match read_helper(dir) {
+    let file = read_helper(dir);
+    let module_proxy = file.as_ref().is_some_and(|file| file.module_proxy);
+    let state = match file {
         None => Availability::NoHelper,
         Some(file) => match file.modules {
             Some(true) => Availability::Ready,
@@ -83,7 +88,12 @@ pub fn helper_state(config: Option<&UpdateConfig>) -> HelperState {
             None => Availability::Outdated,
         },
     };
-    HelperState { state, why, busy }
+    HelperState {
+        state,
+        why,
+        busy,
+        module_proxy,
+    }
 }
 
 pub fn request_path(dir: &Path) -> PathBuf {
@@ -132,6 +142,8 @@ pub enum Action {
     ModuleRestart,
     ModuleLogs,
     ModuleSecrets,
+    ModuleProxyOn,
+    ModuleProxyOff,
     ModuleRemove,
 }
 
@@ -145,6 +157,8 @@ impl Action {
             Action::ModuleRestart => "module-restart",
             Action::ModuleLogs => "module-logs",
             Action::ModuleSecrets => "module-secrets",
+            Action::ModuleProxyOn => "module-proxy-on",
+            Action::ModuleProxyOff => "module-proxy-off",
             Action::ModuleRemove => "module-remove",
         }
     }
@@ -158,6 +172,8 @@ impl Action {
             Action::ModuleRestart,
             Action::ModuleLogs,
             Action::ModuleSecrets,
+            Action::ModuleProxyOn,
+            Action::ModuleProxyOff,
             Action::ModuleRemove,
         ]
         .into_iter()
@@ -167,9 +183,11 @@ impl Action {
     pub const fn steps(&self) -> &'static [&'static str] {
         match self {
             Action::ModuleInstall | Action::ModuleUpdate => &["check", "load", "start", "verify"],
-            Action::ModuleStart | Action::ModuleRestart | Action::ModuleSecrets => {
-                &["start", "verify"]
-            }
+            Action::ModuleStart
+            | Action::ModuleRestart
+            | Action::ModuleSecrets
+            | Action::ModuleProxyOn
+            | Action::ModuleProxyOff => &["start", "verify"],
             Action::ModuleStop => &["stop"],
             Action::ModuleLogs => &["logs"],
             Action::ModuleRemove => &["stop", "clean"],
@@ -332,6 +350,8 @@ pub struct ContainerFile {
     pub memory_bytes: Option<u64>,
     #[serde(default)]
     pub data_bytes: Option<u64>,
+    #[serde(default)]
+    pub proxy: bool,
     #[serde(default)]
     pub checked_at: Option<String>,
 }
@@ -567,6 +587,12 @@ pub fn container_view(status: Option<&StatusFile>) -> Option<ContainerView> {
         data_bytes: container.data_bytes,
         checked_at: time(container.checked_at.as_deref()),
     })
+}
+
+pub fn proxied(status: Option<&StatusFile>) -> bool {
+    status
+        .and_then(|s| s.container.as_ref())
+        .is_some_and(|container| container.proxy)
 }
 
 pub fn host(config: Option<&UpdateConfig>, module: &str) -> String {

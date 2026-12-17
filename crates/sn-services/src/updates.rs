@@ -663,6 +663,8 @@ pub(crate) struct HelperFile {
     #[serde(default)]
     pub(crate) modules: Option<bool>,
     #[serde(default)]
+    pub(crate) module_proxy: bool,
+    #[serde(default)]
     blocked: Option<String>,
 }
 

@@ -180,6 +180,13 @@ async fn serve(config: Config, store: Store) -> Result<()> {
             cancel.clone(),
         )),
     ];
+    if config.updates.dir.is_some() {
+        background.push(tokio::spawn(sn_services::ext_modules::relay::run(
+            services.clone(),
+            config.modules_proxy,
+            cancel.clone().cancelled_owned(),
+        )));
+    }
     let sender: Arc<dyn BotSender> = Arc::new(sn_bot::broadcast::TelegramSender::new(
         services.clone(),
         &config.telegram_api,

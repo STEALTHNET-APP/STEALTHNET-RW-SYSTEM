@@ -196,6 +196,16 @@ export type Health = { ok: boolean; at: string; error: string | null; since: str
 
 export type InstalledPackage = { sha256: string; bytes: number; signature: Signature; platforms?: string[]; image_bytes?: number; installed_at?: string };
 
+export type ProxyProblem = 'helper' | 'helper_old' | 'no_proxy';
+
+export type ProxyLink = {
+  on: boolean;
+  server: string | null;
+  problem: ProxyProblem | null;
+  denied: { at: string; text: string } | null;
+  can_switch: boolean;
+};
+
 export type RuntimeView = {
   module: string;
   state: RuntimeState;
@@ -211,6 +221,7 @@ export type RuntimeView = {
   owner: boolean;
   totp_required: boolean;
   can_logs: boolean;
+  proxy: ProxyLink | null;
 };
 
 export type PackageInstalled = { module: ExtCard; runtime: RuntimeView };

@@ -161,6 +161,10 @@ case "$*" in
         name=${4:-}
         mod_set "$name" running "$(last_word "$@")"
         exit 0 ;;
+    "create --name sn-mod-"*)
+        printf '%s\n' "$*" >> "$STATE/module_runs"
+        mod_set "${3:-}" created "$(last_word "$@")"
+        exit 0 ;;
     "rm -f sn-mod-"*) rm -f "$(mod_file "$(last_word "$@")")"; exit 0 ;;
     "stop -t "*" sn-mod-"*)
         f=$(mod_file "$(last_word "$@")")
@@ -185,6 +189,7 @@ case "$*" in
     "exec abc123 curl -fsS -o /dev/null --max-time 3 http://sn-mod-"*)
         printf '%s\n' "$(last_word "$@")" >> "$STATE/module_probes"
         current=$(cut -d'|' -f2 "$(mod_file sn-mod-"${FAKE_MODULE:-nodes}")" 2>/dev/null || true)
+        if [ -n "${FAKE_BAD_PROXY:-}" ] && tail -n 1 "$STATE/module_runs" | grep -q 'HTTPS_PROXY='; then exit 1; fi
         if [ -n "${FAKE_BAD_IMAGE:-}" ] && [ "$current" = "$FAKE_BAD_IMAGE" ]; then exit 1; fi
         exit "${FAKE_MODULE_HEALTH:-0}" ;;
     "logs --tail 200 sn-mod-"*)

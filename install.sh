@@ -34,6 +34,7 @@ MODULE_UID=${SN_MODULE_UID:-10100}
 MODULES_NET=stealthnet-modules
 MODULES_INNER=stealthnet-modules-internal
 PANEL_ALIAS=stealthnet-panel
+PANEL_PROXY_PORT=8081
 HELPER_CODE=""
 M_ID=""
 M_ACTION=""
@@ -1416,7 +1417,7 @@ write_helper_json() {
         modules=true
     fi
     tmp="$STATUS_DIR/.helper.json.$$"
-    printf '{"schema":2,"panel_updates":%s,"modules":%s,"blocked":%s}\n' "$enabled" "$modules" "$(json_str "$blocked")" > "$tmp"
+    printf '{"schema":2,"panel_updates":%s,"modules":%s,"blocked":%s,"module_proxy":true}\n' "$enabled" "$modules" "$(json_str "$blocked")" > "$tmp"
     chmod 644 "$tmp"
     mv -f "$tmp" "$STATUS_DIR/helper.json"
 }
@@ -2230,7 +2231,7 @@ m_own() {
 module_steps_for() {
     case "$1" in
         module-install|module-update) printf 'check load start verify' ;;
-        module-start|module-restart|module-secrets) printf 'start verify' ;;
+        module-start|module-restart|module-secrets|module-proxy-on|module-proxy-off) printf 'start verify' ;;
         module-stop) printf 'stop' ;;
         module-logs) printf 'logs' ;;
         module-remove) printf 'stop clean' ;;
@@ -2245,6 +2246,7 @@ m_reset() {
     M_MEMORY=""
     M_DATA_BYTES=""
     M_RESTORED=""
+    M_LAUNCH="run -d"
     M_STARTED=$(now_iso)
     M_STEPS=$(module_steps_for "$M_ACTION")
     for key in check load start verify stop clean logs; do
@@ -2254,8 +2256,12 @@ m_reset() {
 
 m_container_json() {
     info=$(docker inspect -f '{{.State.Status}}|{{.State.StartedAt}}|{{.RestartCount}}|{{.Config.Image}}' "sn-mod-$M_MODULE" 2>/dev/null || true)
+    c_proxy=false
+    if [ -f "$MODULES_DIR/$M_MODULE/proxy" ]; then
+        c_proxy=true
+    fi
     if [ -z "$info" ]; then
-        printf '{"state":"missing","checked_at":"%s"}' "$(now_iso)"
+        printf '{"state":"missing","proxy":%s,"checked_at":"%s"}' "$c_proxy" "$(now_iso)"
         return 0
     fi
     c_status=${info%%|*}
@@ -2272,9 +2278,9 @@ m_container_json() {
     case "$c_started" in 0001-*) c_started="" ;; esac
     case "$c_restarts" in ""|*[!0-9]*) c_restarts="" ;; esac
     valid_module_image "$c_image" || c_image=""
-    printf '{"state":"%s","started_at":%s,"restarts":%s,"image":%s,"memory_bytes":%s,"data_bytes":%s,"checked_at":"%s"}' \
+    printf '{"state":"%s","started_at":%s,"restarts":%s,"image":%s,"memory_bytes":%s,"data_bytes":%s,"proxy":%s,"checked_at":"%s"}' \
         "$c_status" "$(json_str "$c_started")" "$(json_num "$c_restarts")" "$(json_str "$c_image")" \
-        "$(json_num "$M_MEMORY")" "$(json_num "$M_DATA_BYTES")" "$(now_iso)"
+        "$(json_num "$M_MEMORY")" "$(json_num "$M_DATA_BYTES")" "$c_proxy" "$(now_iso)"
 }
 
 m_status_json() {
@@ -2592,7 +2598,7 @@ m_run_container() {
     fi
     public=$(env_value SN_PUBLIC_URL)
     printf '%s' "$public" | grep -Eqx 'https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?' || public=""
-    set -- run -d --name "sn-mod-$M_MODULE" --hostname "sn-mod-$M_MODULE" \
+    set -- $M_LAUNCH --name "sn-mod-$M_MODULE" --hostname "sn-mod-$M_MODULE" \
         --label "org.stealthnet.module=$M_MODULE" --restart unless-stopped \
         --network "$net" --user "$MODULE_UID:$MODULE_UID" --read-only \
         --tmpfs "/tmp:rw,noexec,nosuid,nodev,size=64m" \
@@ -2602,6 +2608,12 @@ m_run_container() {
         -e "SN_PANEL_URL=http://$PANEL_ALIAS:8080" -e "SN_PUBLIC_URL=$public" -e "SN_MODULE_ID=$M_MODULE" \
         -e "SN_API_KEY_FILE=/run/secrets/sn_api_key" -e "SN_SIGNING_SECRET_FILE=/run/secrets/sn_signing_secret" \
         --mount "type=bind,source=$MODULES_DIR/$M_MODULE/secrets,target=/run/secrets,readonly"
+    if [ "$SP_INTERNET" = "1" ] && [ -f "$MODULES_DIR/$M_MODULE/proxy" ]; then
+        relay="http://$PANEL_ALIAS:$PANEL_PROXY_PORT"
+        site=${public#*://}
+        direct="$PANEL_ALIAS,localhost,127.0.0.1${site:+,${site%%:*}}"
+        set -- "$@" -e "HTTPS_PROXY=$relay" -e "https_proxy=$relay" -e "NO_PROXY=$direct" -e "no_proxy=$direct" -e NODE_USE_ENV_PROXY=1
+    fi
     for vol in $SP_VOLUMES; do
         set -- "$@" --mount "type=volume,source=sn-mod-$M_MODULE-${vol%%:*},target=${vol#*:},volume-nocopy"
     done
@@ -2857,6 +2869,64 @@ module_secrets() {
     module_start
 }
 
+m_set_proxy() {
+    if [ "$1" = "on" ]; then
+        : > "$M_DIR/proxy"
+    else
+        rm -f "${M_DIR:?}/proxy"
+    fi
+}
+
+m_recreate() {
+    m_prepare_volumes || return 1
+    docker stop -t 20 "sn-mod-$M_MODULE" >/dev/null 2>&1 || true
+    docker rm -f "sn-mod-$M_MODULE" >/dev/null 2>&1 || true
+    m_run_container "$M_IMAGE"
+}
+
+m_launched() {
+    [ "$M_LAUNCH" = "create" ] || m_wait_healthy
+}
+
+module_proxy() {
+    if ! m_saved; then
+        m_step_begin start
+        m_fail not_installed
+        return 1
+    fi
+    was_proxy=off
+    if [ -f "$M_DIR/proxy" ]; then
+        was_proxy=on
+    fi
+    case "$(docker inspect -f '{{.State.Status}}' "sn-mod-$M_MODULE" 2>/dev/null || true)" in
+        running|restarting|paused) ;;
+        *) M_LAUNCH=create ;;
+    esac
+    m_set_proxy "${M_ACTION#module-proxy-}"
+    m_step_begin start
+    ensure_networks
+    m_connect_app
+    failed=start_failed
+    if m_recreate; then
+        m_step_end start done
+        m_step_begin verify
+        if m_launched; then
+            m_step_end verify done
+            m_write_logs
+            return 0
+        fi
+        failed=unhealthy
+        m_write_logs
+    fi
+    m_set_proxy "$was_proxy"
+    M_RESTORED=false
+    if m_recreate && m_launched; then
+        M_RESTORED=true
+    fi
+    m_fail "$failed"
+    return 1
+}
+
 module_stop() {
     m_step_begin stop
     docker stop -t 20 "sn-mod-$M_MODULE" >/dev/null 2>&1 || true
@@ -2910,6 +2980,7 @@ module_run() {
         module-install|module-update) module_install || result=1 ;;
         module-start|module-restart) module_start || result=1 ;;
         module-secrets) module_secrets || result=1 ;;
+        module-proxy-on|module-proxy-off) module_proxy || result=1 ;;
         module-stop) module_stop || result=1 ;;
         module-logs) module_logs || result=1 ;;
         module-remove) module_remove || result=1 ;;
@@ -2933,13 +3004,19 @@ module_recover() {
     fi
     printf '%s' "$2" | grep -Eqx '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' || return 0
     case "$3" in
-        module-install|module-update|module-start|module-stop|module-restart|module-logs|module-secrets|module-remove) ;;
+        module-install|module-update|module-start|module-stop|module-restart|module-logs|module-secrets|module-proxy-on|module-proxy-off|module-remove) ;;
         *) return 0 ;;
     esac
     M_MODULE=$1
     M_ID=$2
     M_ACTION=$3
     m_reset
+    case "$M_ACTION" in
+        module-proxy-*)
+            if module_proxy; then m_finish done; else m_finish failed; fi
+            return 0
+            ;;
+    esac
     m_finish failed interrupted
 }
 
@@ -2958,12 +3035,12 @@ take_module_request() {
         M_PACKAGE=$(printf '%s' "$req_line" | sed -n 's/.*"package":"\([0-9a-f-]\{36\}\)".*/\1/p')
     elif printf '%s\n' "$req_line" | grep -Eqx "\\{\"id\":\"$uuid\",\"action\":\"module-remove\",\"module\":\"$module\",\"data\":\"(keep|erase)\",$tail"; then
         M_DATA=$(printf '%s' "$req_line" | sed -n 's/.*"data":"\([a-z]*\)".*/\1/p')
-    elif ! printf '%s\n' "$req_line" | grep -Eqx "\\{\"id\":\"$uuid\",\"action\":\"module-(start|stop|restart|logs|secrets)\",\"module\":\"$module\",$tail"; then
+    elif ! printf '%s\n' "$req_line" | grep -Eqx "\\{\"id\":\"$uuid\",\"action\":\"module-(start|stop|restart|logs|secrets|proxy-on|proxy-off)\",\"module\":\"$module\",$tail"; then
         log_line "заявка модуля отклонена: неверный вид"
         return 1
     fi
     M_ID=$(printf '%s' "$req_line" | sed -n 's/^{"id":"\([0-9a-f-]\{36\}\)".*/\1/p')
-    M_ACTION=$(printf '%s' "$req_line" | sed -n 's/.*"action":"\(module-[a-z]*\)".*/\1/p')
+    M_ACTION=$(printf '%s' "$req_line" | sed -n 's/.*"action":"\(module-[a-z-]*\)".*/\1/p')
     M_MODULE=$(printf '%s' "$req_line" | sed -n 's/.*"module":"\([a-z0-9-]*\)".*/\1/p')
     req_at=$(printf '%s' "$req_line" | sed -n 's/.*"requested_at":"\([^"]*\)".*/\1/p')
     at=$(iso_epoch "$req_at")

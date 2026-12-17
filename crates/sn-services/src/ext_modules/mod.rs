@@ -8,6 +8,7 @@ pub mod manifest;
 pub mod package;
 pub mod packages;
 pub mod proxy;
+pub mod relay;
 pub mod rewards;
 pub mod runtime;
 pub mod signing;

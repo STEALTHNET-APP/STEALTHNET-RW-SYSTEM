@@ -1260,6 +1260,16 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Keys,
     ),
     a(
+        "ext_module.proxy_on",
+        "Модуль из архива переведён на прокси панели",
+        Area::Keys,
+    ),
+    a(
+        "ext_module.proxy_off",
+        "Модуль из архива снят с прокси панели",
+        Area::Keys,
+    ),
+    a(
         "ext_module.settings",
         "Изменены настройки внешнего модуля",
         Area::Keys,

@@ -1,4 +1,4 @@
-import type { Change, ContainerInfo, Health, InstallInfo, PackagePreview, RunView, RuntimeJob, Signature, Volume } from './ext';
+import type { Change, ContainerInfo, Health, InstallInfo, PackagePreview, ProxyLink, RunView, RuntimeJob, RuntimeView, Signature, Volume } from './ext';
 
 const NBSP = ' ';
 const KB = 1024;
@@ -9,6 +9,8 @@ const MONTHS = ['января', 'февраля', 'марта', 'апреля', 
 export const UPLOAD_PART = 32 * MB;
 
 export const RUNTIME_POLL_MS = 1500;
+
+export const PROXY_POLL_MS = 10_000;
 
 const STEP_TITLE: Record<string, string> = {
   check: 'Проверка архива',
@@ -42,6 +44,8 @@ const ACTION_FAILED: Record<string, string> = {
   'module-restart': 'Перезапуск не прошёл',
   'module-stop': 'Остановка не прошла',
   'module-secrets': 'Новые ключ и секрет не применились',
+  'module-proxy-on': 'Прокси не включился',
+  'module-proxy-off': 'Прокси не выключился',
   'module-remove': 'Удаление не прошло',
   'module-logs': 'Журнал не обновился',
 };
@@ -62,7 +66,10 @@ export function jobFailure(job: RuntimeJob | null | undefined): string | null {
   if (!job || (job.state !== 'failed' && job.state !== 'rolled_back')) {
     return null;
   }
-  const head = job.state === 'rolled_back' ? 'Новая версия не заработала, вернулась прежняя' : (ACTION_FAILED[job.action] ?? 'Заявка не выполнилась');
+  const failed = ACTION_FAILED[job.action] ?? 'Заявка не выполнилась';
+  const proxy = job.action === 'module-proxy-on' || job.action === 'module-proxy-off';
+  const back = proxy ? `${failed}, вернулась прежняя настройка` : 'Новая версия не заработала, вернулась прежняя';
+  const head = job.state === 'rolled_back' ? back : failed;
   return job.error ? `${head}: ${job.error}` : head;
 }
 
@@ -415,4 +422,35 @@ export function dataLine(run: RunView, container: ContainerInfo | null): string 
   }
   const size = container?.data_bytes;
   return size !== null && size !== undefined ? `${folders}, ${sizeText(size)}` : folders;
+}
+
+export type ProxyNote = { before: string; link: boolean; after: string; bad: boolean; locked: boolean };
+
+export function proxyNote(proxy: ProxyLink, runtime: Pick<RuntimeView, 'enabled' | 'reason'>): ProxyNote {
+  const note = (before: string, over: Partial<ProxyNote> = {}): ProxyNote => ({ before, link: false, after: '', bad: false, locked: !proxy.can_switch, ...over });
+  const where = proxy.server ?? 'прокси панели';
+  const cannot = proxy.on ? 'Выключить нельзя' : 'Включить нельзя';
+  if (proxy.problem === 'helper_old') {
+    return note(`${cannot}: помощник на сервере не умеет передавать модулю прокси. Выполните один раз на сервере: sudo stealthnet update`, { locked: true });
+  }
+  if (proxy.problem === 'helper') {
+    return note(`${cannot}: ${runtime.reason}.`, { locked: true });
+  }
+  if (proxy.problem === 'no_proxy') {
+    return proxy.on
+      ? note('Запросы HTTPS модуля не проходят: прокси в ', { link: true, after: ' не задан или выключен. Включите его или выключите этот переключатель.', bad: true })
+      : note('Включить нельзя: прокси в ', { link: true, after: ' не задан или выключен.', locked: true });
+  }
+  const only = proxy.can_switch ? '' : ' Переключить может администратор с правом на настройки панели.';
+  if (proxy.on) {
+    return note(`Запросы HTTPS модуля идут через ${where}. Логин и пароль прокси модуль не получает.${only}`);
+  }
+  if (!proxy.can_switch) {
+    return note(`Выключено: модуль ходит в интернет напрямую.${only}`);
+  }
+  return note(`Выключено: модуль ходит в интернет напрямую. Если включить, запросы HTTPS модуля пойдут через ${where}${runtime.enabled ? ', модуль перезапустится' : ''}.`);
+}
+
+export function deniedLine(proxy: ProxyLink, now: Date): string | null {
+  return proxy.on && proxy.denied ? `Последний отказ ${momentText(proxy.denied.at, now)}: ${proxy.denied.text}` : null;
 }

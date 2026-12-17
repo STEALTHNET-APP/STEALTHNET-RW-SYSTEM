@@ -136,6 +136,7 @@ struct Inner {
     support_live: crate::support::live::SupportLive,
     own_site: crate::own_site::SiteCache,
     trial_gate: crate::app_api::TrialGate,
+    relay_log: crate::ext_modules::relay::RelayLog,
 }
 
 #[derive(Clone)]
@@ -212,6 +213,7 @@ impl Services {
                 support_live: crate::support::live::SupportLive::default(),
                 own_site: crate::own_site::SiteCache::default(),
                 trial_gate: crate::app_api::TrialGate::default(),
+                relay_log: crate::ext_modules::relay::RelayLog::default(),
             }),
         }
     }
@@ -723,6 +725,10 @@ impl Services {
 
     pub fn audit_journal(&self) -> crate::audit_journal::AuditJournalOps<'_> {
         crate::audit_journal::AuditJournalOps::new(self)
+    }
+
+    pub fn relay_log(&self) -> &crate::ext_modules::relay::RelayLog {
+        &self.inner.relay_log
     }
 
     pub fn ext_modules(&self) -> crate::ext_modules::ExtModulesOps<'_> {

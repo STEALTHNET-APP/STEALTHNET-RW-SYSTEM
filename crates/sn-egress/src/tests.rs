@@ -9,6 +9,8 @@ use tokio_rustls::rustls;
 use tokio_rustls::rustls::pki_types::pem::PemObject;
 use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
+mod module_relay;
+
 const CA: &str = include_str!("testdata/ca.pem");
 const CERT: &str = include_str!("testdata/server.crt");
 const KEY: &str = include_str!("testdata/server.key");

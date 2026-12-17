@@ -425,7 +425,7 @@ jobs:
           printf 'FROM busybox:1.36\nRUN mkdir -p /www /data && printf ok > /www/healthz && printf "<p>module page</p>" > /www/index.html\nCMD ["httpd", "-f", "-p", "8095", "-h", "/www"]\n' > "$mod/Dockerfile"
           docker build -t ci-module:1 "$mod"
           docker save -o "$mod/pack/image-linux-amd64.tar" ci-module:1
-          printf '{"format":1,"id":"ci-demo","name":"Проверка CI","version":"1.0.0","author":"CI","page":{"path":"/","title":"CI"},"run":{"port":8095,"health_path":"/healthz","memory_mb":64,"cpus":0.2,"volumes":[{"name":"data","path":"/data"}]}}' > "$mod/pack/module.json"
+          printf '{"format":1,"id":"ci-demo","name":"Проверка CI","version":"1.0.0","author":"CI","page":{"path":"/","title":"CI"},"run":{"port":8095,"health_path":"/healthz","memory_mb":64,"cpus":0.2,"internet":true,"volumes":[{"name":"data","path":"/data"}]}}' > "$mod/pack/module.json"
           image=$(sudo sed -n 's/^SN_IMAGE=//p' /opt/stealthnet-rw/deploy/.env | tail -n 1)
           docker run --rm --user "$(id -u):$(id -g)" -v "$mod:/w" -w /w "$image" module pack /w/pack --out /w/ci-demo.zip
           password=$(sed -n 's/^ *Пароль владельца: *//p' "$RUNNER_TEMP/install.log" | tail -n 1)
@@ -459,6 +459,7 @@ jobs:
           case "$page" in /m/ci-demo/*) ;; *) echo "page: $page"; exit 1 ;; esac
           curl -fsS -D "$RUNNER_TEMP/page.headers" "$URL$page" | grep -q 'module page'
           grep -qi '^content-security-policy: sandbox' "$RUNNER_TEMP/page.headers"
+          bash "$GITHUB_WORKSPACE/tests/ci/module_proxy.sh" "$URL" "$token" ci-demo
           curl -fsS -H "$auth" -X DELETE -H 'content-type: application/json' \
             -d "{\"password\":\"$password\",\"erase_data\":true}" "$URL/api/admin/ext-modules/ci-demo"
           for i in $(seq 1 40); do

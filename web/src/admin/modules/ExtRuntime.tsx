@@ -3,16 +3,20 @@ import { Link, useNavigate } from 'react-router';
 import { api, ApiError } from '../../lib/api';
 import { pathPart } from '../../lib/apiPath';
 import { useSession } from '../session';
-import type { ExtCard, LogsView, RuntimeJob, RuntimeView } from './ext';
+import { Switch } from '../ui';
+import type { ExtCard, LogsView, ProxyLink, RuntimeJob, RuntimeView } from './ext';
 import {
+  PROXY_POLL_MS,
   RUNTIME_POLL_MS,
   capital,
   dataLine,
+  deniedLine,
   healthProblem,
   jobActive,
   jobFailure,
   memoryLine,
   momentText,
+  proxyNote,
   runningNote,
   sizeText,
   stateTitle,
@@ -45,8 +49,9 @@ export function confirmError(err: unknown, fallback: string): ConfirmError {
 
 export function useRuntimeWatch(id: string | null, runtime: RuntimeView | null, setRuntime: (next: RuntimeView) => void): boolean {
   const active = jobActive(runtime?.job);
+  const wait = active ? RUNTIME_POLL_MS : runtime?.proxy?.on ? PROXY_POLL_MS : 0;
   useEffect(() => {
-    if (!id || !active) {
+    if (!id || !wait) {
       return;
     }
     let alive = true;
@@ -63,15 +68,15 @@ export function useRuntimeWatch(id: string | null, runtime: RuntimeView | null, 
         }
       }
       if (alive) {
-        timer = window.setTimeout(() => void tick(), RUNTIME_POLL_MS);
+        timer = window.setTimeout(() => void tick(), wait);
       }
     };
-    timer = window.setTimeout(() => void tick(), RUNTIME_POLL_MS);
+    timer = window.setTimeout(() => void tick(), wait);
     return () => {
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [id, active, setRuntime]);
+  }, [id, wait, setRuntime]);
   return active;
 }
 
@@ -145,6 +150,57 @@ export function OwnerFields({
         </label>
       ) : null}
     </>
+  );
+}
+
+function ProxyRow({ id, runtime, proxy, onRuntime }: { id: string; runtime: RuntimeView; proxy: ProxyLink; onRuntime: (next: RuntimeView) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const note = proxyNote(proxy, runtime);
+  const denied = deniedLine(proxy, new Date());
+
+  const toggle = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      onRuntime(await api<RuntimeView>(`/api/admin/ext-modules/${pathPart(id)}/proxy`, { method: 'PUT', body: { enabled: !proxy.on } }));
+    } catch (err) {
+      setError(failText(err, 'Прокси не переключился'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="row adm-row">
+      <span className="adm-who">
+        <span className="adm-email">Через исходящий прокси панели</span>
+        <span className={note.bad ? 'adm-status bad' : 'adm-status'} id="ext-proxy-note">
+          {note.before}
+          {note.link ? (
+            <Link className="link" to="/admin/settings/general#proxy">
+              «Настройки → Общие»
+            </Link>
+          ) : null}
+          {note.after}
+        </span>
+        {denied ? <span className="adm-status bad">{denied}</span> : null}
+        {error ? (
+          <span className="err" role="alert">
+            {error}
+          </span>
+        ) : null}
+      </span>
+      <span className="adm-acts">
+        <Switch
+          on={proxy.on}
+          onToggle={() => void toggle()}
+          label="Через исходящий прокси панели"
+          describedBy="ext-proxy-note"
+          disabled={busy || note.locked || jobActive(runtime.job)}
+        />
+      </span>
+    </div>
   );
 }
 
@@ -327,6 +383,7 @@ export function RuntimeSection({ id, runtime, onRuntime }: { id: string; runtime
           </div>
         </>
       ) : null}
+      {runtime.proxy ? <ProxyRow id={id} runtime={runtime} proxy={runtime.proxy} onRuntime={onRuntime} /> : null}
       {runtime.can_logs ? <LogsRow id={id} runtime={runtime} onRuntime={onRuntime} /> : null}
     </section>
   );
