@@ -21,5 +21,6 @@ test('кнопки последнего шага показывают и каб�
 test('«Сохранить» и «Отменить» в настройках Remnawave неактивны, пока менять нечего', () => {
   const row = source('../admin/pages/SettingsRemna.tsx').split('className="save-row"').at(-1);
   assert.match(row, /disabled=\{busy \|\| !dirty\}>\s*Сохранить/);
-  assert.match(row, /disabled=\{busy \|\| !\(dirty \|\| tokenEdit \|\| guardEdit\)\}/);
+  assert.match(row, /disabled=\{busy \|\| !touched\}/);
+  assert.match(source('../admin/pages/SettingsRemna.tsx'), /const touched = tokenEdit \|\| guardEdit \|\| JSON\.stringify\(work\) !== JSON\.stringify\(base\);/);
 });

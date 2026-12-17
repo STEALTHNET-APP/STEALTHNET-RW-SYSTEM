@@ -315,6 +315,7 @@ export function SettingsRemna() {
   const domainBad = !!shared && !!domain.problem;
   const squadMissing = !!shared && work.sharedOn && !work.squad;
   const dirty = remChanged || devChanged || linkChanged || browserChanged || connectChanged || appsChanged || namesChanged || sharedChanged;
+  const touched = tokenEdit || guardEdit || JSON.stringify(work) !== JSON.stringify(base);
   const addrBad = noAddr;
   const remBad = work.remOn && REMARKS.some(([key]) => !work.rem[key].trim());
   const limBad = work.devOn && limitBad(work.devLimit);
@@ -1203,7 +1204,7 @@ export function SettingsRemna() {
         <button
           type="button"
           className="btn-line hov"
-          disabled={busy || !(dirty || tokenEdit || guardEdit)}
+          disabled={busy || !touched}
           onClick={() => {
             setWork(base);
             setTokenEdit(false);
