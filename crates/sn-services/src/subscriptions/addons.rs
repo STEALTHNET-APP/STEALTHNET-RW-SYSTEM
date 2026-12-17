@@ -9,6 +9,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde_json::json;
 use sn_domain::ids::{ClientId, OrderId, SubscriptionId};
 use sn_domain::order::OrderStatus;
+use sn_domain::plan::DeviceHold;
 use sn_domain::subscription::{ExtraTraffic, Subscription};
 use sn_domain::tariff::TrafficLeftover;
 use sn_domain::traffic::{NextReset, TrafficReset, TrafficStrategy, next_reset, unused_extra};
@@ -20,12 +21,6 @@ use sn_store::{AuditEntry, Db, Tx};
 
 const SETTLE_BATCH: i64 = 100;
 const RESET_GRACE_HOURS: i64 = 6;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Hold {
-    held_limit: u32,
-    limit_after: u32,
-}
 
 fn bytes_of(value: i64) -> u64 {
     u64::try_from(value).unwrap_or(0)
@@ -124,20 +119,9 @@ impl SubscriptionOps<'_> {
         &self,
         id: SubscriptionId,
         now: DateTime<Utc>,
-    ) -> ServiceResult<Option<Hold>> {
+    ) -> ServiceResult<Option<DeviceHold>> {
         let mut conn = self.services.store().conn().await?;
-        let row: Option<(i32, i32)> = sqlx::query_as(
-            "SELECT held_limit, limit_after FROM subscription_device_holds \
-             WHERE subscription_id = $1 AND held_until > $2",
-        )
-        .bind(id.0)
-        .bind(now)
-        .fetch_optional(conn.conn())
-        .await?;
-        Ok(row.map(|(held, after)| Hold {
-            held_limit: u32::try_from(held).unwrap_or(0),
-            limit_after: u32::try_from(after).unwrap_or(0),
-        }))
+        Ok(options::device_hold(&mut conn, id, now).await?)
     }
 
     pub async fn apply_device_addon(
@@ -269,19 +253,26 @@ impl SubscriptionOps<'_> {
             let Some(tariff_id) = subscription.tariff_id else {
                 return Ok(Err(DeviceRefusal::Nothing));
             };
-            let included = {
+            let tariff = {
                 let mut conn = self.services.store().conn().await?;
-                conn.tariffs().get(tariff_id).await?.devices.included
+                conn.tariffs().get(tariff_id).await?
             };
-            let Some(paid) = limit_without_one(included, extra_now, subscription.device_limit)
-            else {
+            let Some(paid) = limit_without_one(
+                tariff.devices.included,
+                extra_now,
+                subscription.device_limit,
+            ) else {
                 return Ok(Err(DeviceRefusal::Nothing));
             };
+            let currency = self.services.settings().currency;
+            if !options::removal_lowers_price(&tariff, &subscription, paid, currency) {
+                return Ok(Err(DeviceRefusal::Free));
+            }
             if self.delivering(id).await? {
                 return Ok(Err(DeviceRefusal::Busy));
             }
             let hold = self.active_hold(id, now).await?;
-            let target = hold.map_or(paid, |h| h.held_limit.max(paid));
+            let (target, held) = options::shown_limit(hold, paid);
             let connected = devices_total(&remna.user_devices(user_id).await?);
             if connected > target {
                 return Ok(Err(DeviceRefusal::Connected {
@@ -341,6 +332,7 @@ impl SubscriptionOps<'_> {
             Ok(Ok(DevicesLeft {
                 extra_now: extra,
                 limit: target,
+                held,
             }))
         })
         .await

@@ -4,6 +4,7 @@ use crate::session::{Awaiting, WithdrawalDraft};
 use crate::telegram::{Button, Keyboard, strip_tags};
 use crate::text;
 use crate::ui::{self, Html, Lines, Text};
+use chrono::FixedOffset;
 use sn_domain::access::ClientChannel;
 use sn_domain::bot_content::Section;
 use sn_domain::bot_layout::{Screen as LayoutScreen, stack};
@@ -16,7 +17,6 @@ use sn_domain::payment::providers;
 use sn_domain::pricing::QuoteLineKind;
 use sn_domain::tariff::TrafficLeftover;
 use sn_domain::traffic::TrafficReset;
-use sn_modules::ModuleError;
 use sn_modules::catalog::contests;
 use sn_modules::catalog::options::{
     self, AddonsOffer, DevicesOffer, DevicesRemoval, DevicesRequest, ITEM_DEVICES, ITEM_TRAFFIC,
@@ -27,6 +27,7 @@ use sn_modules::catalog::referral::{
     self, PayoutOption, ReferralDetails, ReferralError, ReferralOverview, ReferralRejection,
     TransferRequest, Withdrawal, WithdrawalRequest, WithdrawalStatus,
 };
+use sn_modules::{HeldLimit, ModuleError};
 use sn_payments::Unavailable;
 use sn_services::ServiceError;
 use sn_services::bot_content::BotContent;
@@ -1118,6 +1119,28 @@ fn remove_button(
     ui::button(c, "opt.btn.remove", &[], format!("opt:{subscription_id}:r"))
 }
 
+fn limit_text(
+    c: &BotContent,
+    (now, later): (&str, &str),
+    limit: u32,
+    held: Option<HeldLimit>,
+    offset: FixedOffset,
+) -> String {
+    let count = text::devices(limit);
+    match held {
+        Some(held) => ui::text(
+            c,
+            later,
+            &[
+                ("date", Text(&text::date(held.until, offset))),
+                ("count", Text(&count)),
+                ("later", Text(&text::devices(held.limit_later))),
+            ],
+        ),
+        None => ui::text(c, now, &[("count", Text(&count))]),
+    }
+}
+
 async fn remove_device(
     turn: &mut Turn<'_>,
     client: &Client,
@@ -1126,15 +1149,18 @@ async fn remove_device(
 ) -> Result<Screen, BotError> {
     let content = turn.content();
     let c = &*content;
+    let offset = turn.services().settings().remna_offset();
     let back = || Keyboard::new().pair(ui::back(c, format!("opt:{subscription_id}")), ui::menu(c));
     if let Some(extra_now) = extra_now {
         let ctx = turn.services().module_context();
         let done = options::remove_device(&ctx, client.id, subscription_id, extra_now).await;
         let message = match done {
-            Ok(left) => ui::text(
+            Ok(left) => limit_text(
                 c,
-                "opt.removed",
-                &[("count", Text(&text::devices(left.limit)))],
+                ("opt.removed", "opt.removed_held"),
+                left.limit,
+                left.held,
+                offset,
             ),
             Err(OptionsError::Rejected(rejection)) => {
                 return Ok(Screen::notice(rejection.message())
@@ -1158,10 +1184,12 @@ async fn remove_device(
     else {
         return options_menu(turn, client, subscription_id).await;
     };
-    Ok(Screen::new(ui::text(
+    Ok(Screen::new(limit_text(
         c,
-        "opt.remove",
-        &[("count", Text(&text::devices(removal.limit_after)))],
+        ("opt.remove", "opt.remove_held"),
+        removal.limit_after,
+        removal.held,
+        offset,
     ))
     .keyboard(
         Keyboard::new()

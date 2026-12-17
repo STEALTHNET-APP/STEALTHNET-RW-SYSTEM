@@ -524,7 +524,8 @@ async fn после_отказа_от_устройства_продление_с
         remove(&kit, client_id, &subscription, 2).await,
         Ok(DevicesLeft {
             extra_now: 1,
-            limit: 4
+            limit: 4,
+            held: None,
         })
     );
     assert_eq!(
@@ -536,7 +537,8 @@ async fn после_отказа_от_устройства_продление_с
         remove(&kit, client_id, &subscription, 1).await,
         Ok(DevicesLeft {
             extra_now: 0,
-            limit: 3
+            limit: 3,
+            held: None,
         })
     );
     assert_eq!(
@@ -828,6 +830,105 @@ async fn каждая_докупка_даёт_ровно_оплаченное_ч
     assert_eq!(
         remna_user(&kit, &subscription).await.hwid_device_limit,
         Some(included + 2)
+    );
+    kit.db.cleanup().await;
+}
+
+async fn sell_up_to(kit: &Kit, tariff: &Tariff, max: u32) {
+    let mut conn = kit.services.store().conn().await.unwrap();
+    sqlx::query("UPDATE tariffs SET extra_devices_max = $2 WHERE id = $1")
+        .bind(tariff.id.0)
+        .bind(i32::try_from(max).unwrap())
+        .execute(conn.conn())
+        .await
+        .unwrap();
+}
+
+async fn offered_removal(
+    kit: &Kit,
+    client_id: ClientId,
+    subscription: &Subscription,
+) -> Option<serde_json::Value> {
+    let ctx = kit.services.module_context();
+    let mut conn = kit.services.store().conn().await.unwrap();
+    options::removal(
+        &ctx,
+        &mut conn,
+        client_id,
+        subscription.id,
+        kit.services.now(),
+    )
+    .await
+    .unwrap()
+    .map(|shown| serde_json::to_value(shown).unwrap())
+}
+
+#[tokio::test]
+async fn от_устройства_которое_продлевается_бесплатно_не_отказаться() {
+    let Some(kit) = options_kit().await else {
+        return;
+    };
+    let (client_id, tariff, subscription) = with_extra(&kit, 823, 2).await;
+    allow_removal(&kit, true).await;
+    sell_up_to(&kit, &tariff, 1).await;
+    assert_eq!(offered_removal(&kit, client_id, &subscription).await, None);
+    let refused = remove(&kit, client_id, &subscription, 2).await.unwrap_err();
+    assert_eq!(refused.code(), "options.device_free");
+    assert_eq!(stored(&kit, &subscription).await.extra_devices, 2);
+    sell_up_to(&kit, &tariff, 2).await;
+    let shown = offered_removal(&kit, client_id, &subscription)
+        .await
+        .unwrap();
+    assert_eq!(shown["limit_after"], tariff.devices.included + 1);
+    assert!(shown.get("held").is_none());
+    remove(&kit, client_id, &subscription, 2).await.unwrap();
+    assert_eq!(stored(&kit, &subscription).await.extra_devices, 1);
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn при_отказе_показан_лимит_который_держится_до_конца_старого_срока() {
+    let Some(kit) = options_kit().await else {
+        return;
+    };
+    let (client_id, tariff, subscription) = with_extra(&kit, 824, 1).await;
+    allow_removal(&kit, true).await;
+    let included = tariff.devices.included;
+    let until = kit.services.now() + Days::days(10);
+    {
+        let mut conn = kit.services.store().conn().await.unwrap();
+        sqlx::query(
+            "INSERT INTO subscription_device_holds \
+             (subscription_id, order_id, held_limit, held_until, limit_after) \
+             SELECT $1, max(id), $2, $3, $4 FROM orders",
+        )
+        .bind(subscription.id.0)
+        .bind(i32::try_from(included + 2).unwrap())
+        .bind(until)
+        .bind(i32::try_from(included + 1).unwrap())
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    }
+    let shown = offered_removal(&kit, client_id, &subscription)
+        .await
+        .unwrap();
+    assert_eq!(shown["limit_after"], included + 2, "{shown}");
+    assert_eq!(shown["held"]["limit_later"], included, "{shown}");
+    let left = remove(&kit, client_id, &subscription, 1).await.unwrap();
+    assert_eq!(left.limit, included + 2);
+    assert_eq!(
+        remna_user(&kit, &subscription).await.hwid_device_limit,
+        Some(i64::from(included + 2))
+    );
+    kit.services
+        .subscriptions()
+        .release_held_devices(until + Days::seconds(1))
+        .await
+        .unwrap();
+    assert_eq!(
+        remna_user(&kit, &subscription).await.hwid_device_limit,
+        Some(i64::from(included))
     );
     kit.db.cleanup().await;
 }

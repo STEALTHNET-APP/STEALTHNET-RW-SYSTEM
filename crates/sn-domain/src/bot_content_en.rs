@@ -470,9 +470,15 @@ pub fn default(key: &str) -> Option<&'static str> {
         "opt.remove" => {
             "Remove one extra device? The limit becomes {count} right away.\nThe remaining days aren't refunded. The next renewal is priced without this device, and adding it back takes a new payment."
         }
+        "opt.remove_held" => {
+            "Remove one extra device? You keep {count} until {date}: that time is already paid for. After that it's {later}.\nThere is no refund. The next renewal is priced without this device, and adding it back takes a new payment."
+        }
         "opt.btn.remove_yes" => "Remove without a refund",
         "opt.removed" => {
             "Done, the limit is now {count}. The next renewal is priced without this device."
+        }
+        "opt.removed_held" => {
+            "Done. The limit is {count} until {date}, then {later}. The next renewal is priced without this device."
         }
         "opt.btn.count" => "+{count}",
         "opt.traffic" => {

@@ -1,4 +1,4 @@
-import { count, traffic, type Money } from '../lib/format';
+import { count, dateLong, traffic, type Money } from '../lib/format';
 import { api } from '../lib/api';
 import { t } from '../lib/i18n';
 import { ladderText, quotaMeter, type CheckoutMethod, type DeviceDiscount, type Quote, type ServerQuota, type TrafficReset } from './model';
@@ -43,12 +43,25 @@ export type AddonsOffer = {
   removal?: DevicesRemoval;
 };
 
-export type DevicesRemoval = { included: number; extra_now: number; limit_after: number };
+export type HeldLimit = { until: string; limit_later: number };
 
-export type DevicesLeft = { extra_now: number; limit: number };
+export type DevicesRemoval = { included: number; extra_now: number; limit_after: number; held?: HeldLimit };
+
+export type DevicesLeft = { extra_now: number; limit: number; held?: HeldLimit };
 
 export function removeDevice(subscriptionId: number, extraNow: number): Promise<DevicesLeft> {
   return api<DevicesLeft>('/api/client/m/options/devices/remove', { method: 'POST', body: { subscription_id: subscriptionId, extra_now: extraNow } });
+}
+
+export function removalText(removal: DevicesRemoval): string {
+  const count = devicesText(removal.limit_after);
+  return removal.held
+    ? t('До {date} останется {count}: этот срок уже оплачен. Потом — {later}. Деньги не возвращаются. Следующее продление посчитаем без этого устройства, а чтобы вернуть его, понадобится новая оплата.', {
+        date: dateLong(removal.held.until, true),
+        count,
+        later: devicesText(removal.held.limit_later),
+      })
+    : t('Лимит сразу станет {count}. Деньги за оставшиеся дни не возвращаются. Следующее продление посчитаем без этого устройства, а чтобы вернуть его, понадобится новая оплата.', { count });
 }
 
 export function addonLadder(discounts: DeviceDiscount[]): string {

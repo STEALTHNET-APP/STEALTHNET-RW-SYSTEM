@@ -316,6 +316,7 @@ export const CABINET2: Record<string, string> = {
   'Докупить нечего': 'Nothing to add',
   'Убрать докупленное устройство': 'Remove an extra device',
   'Убрать одно докупленное устройство?': 'Remove one extra device?',
+  'До {date} останется {count}: этот срок уже оплачен. Потом — {later}. Деньги не возвращаются. Следующее продление посчитаем без этого устройства, а чтобы вернуть его, понадобится новая оплата.': 'You keep {count} until {date}: that time is already paid for. After that it\'s {later}. There is no refund. The next renewal is priced without this device, and adding it back takes a new payment.',
   'Лимит сразу станет {count}. Деньги за оставшиеся дни не возвращаются. Следующее продление посчитаем без этого устройства, а чтобы вернуть его, понадобится новая оплата.': 'The limit becomes {count} right away. The remaining days aren\'t refunded. The next renewal is priced without this device, and adding it back takes a new payment.',
   'Убрать без возврата денег': 'Remove without a refund',
   'Убираем…': 'Removing…',

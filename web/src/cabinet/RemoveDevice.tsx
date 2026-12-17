@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ApiError } from '../lib/api';
 import { t } from '../lib/i18n';
-import { devicesText, removeDevice, type DevicesRemoval } from './extras';
+import { removalText, removeDevice, type DevicesRemoval } from './extras';
 
 type Props = {
   subscriptionId: number;
@@ -46,7 +46,7 @@ export function RemoveDevice({ subscriptionId, removal, onRemoved, mini = false,
     <div className={mini ? 'mn-ask' : 'cb-ask cb-remove'}>
       <p>
         <strong>{t('Убрать одно докупленное устройство?')}</strong>{' '}
-        {t('Лимит сразу станет {count}. Деньги за оставшиеся дни не возвращаются. Следующее продление посчитаем без этого устройства, а чтобы вернуть его, понадобится новая оплата.', { count: devicesText(removal.limit_after) })}
+        {removalText(removal)}
       </p>
       {error ? (
         <p className={mini ? 'mn-error' : 'cb-error'} role="alert">

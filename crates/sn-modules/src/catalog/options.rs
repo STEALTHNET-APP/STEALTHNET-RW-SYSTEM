@@ -1,7 +1,7 @@
 use crate::catalog::limits::quotas::offer::{self as quota_offer, SubQuota};
 use crate::catalog::web::{Customer, WebError};
 use crate::catalog::{db_now, installation_currency};
-use crate::context::{DeviceRefusal, DevicesLeft, ModuleContext};
+use crate::context::{DeviceRefusal, DevicesLeft, HeldLimit, ModuleContext};
 use crate::error::ModuleError;
 use crate::module::{BotEntry, ItemHook, Module};
 use async_trait::async_trait;
@@ -11,10 +11,13 @@ use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sn_domain::client::Locale;
+use sn_domain::device_price::devices_for;
+use sn_domain::devices::{CurrentDevices, DeviceChoice};
 use sn_domain::ids::{ClientId, OrderId, SubscriptionId};
 use sn_domain::module::ModuleId;
 use sn_domain::money::{Currency, Money, Stars};
 use sn_domain::order::{Order, OrderStatus, PurchaseIntent};
+use sn_domain::plan::DeviceHold;
 use sn_domain::pricing::{
     QuotaShare, Quote, QuoteLine, QuoteLineKind, StarsTotal, days_left, device_discount_line,
     prorated, prorated_stars, quota_names,
@@ -124,6 +127,8 @@ pub struct DevicesRemoval {
     pub included: u32,
     pub extra_now: u32,
     pub limit_after: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held: Option<HeldLimit>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -144,6 +149,7 @@ pub enum OptionsRejection {
     DevicesChanged,
     DevicesBusy,
     DevicesConnected { connected: u32, limit: u32 },
+    DeviceFree,
 }
 
 impl OptionsRejection {
@@ -164,6 +170,7 @@ impl OptionsRejection {
             OptionsRejection::DevicesChanged => "options.devices_changed",
             OptionsRejection::DevicesBusy => "options.devices_busy",
             OptionsRejection::DevicesConnected { .. } => "options.devices_connected",
+            OptionsRejection::DeviceFree => "options.device_free",
         }
     }
 
@@ -199,6 +206,9 @@ impl OptionsRejection {
                 }
                 OptionsRejection::NothingToRemove => {
                     "This subscription has no extra devices to remove".into()
+                }
+                OptionsRejection::DeviceFree => {
+                    "This device already renews for free, so there's no need to remove it".into()
                 }
                 OptionsRejection::DevicesChanged => {
                     "The number of devices has already changed. Check it and try again".into()
@@ -239,6 +249,9 @@ impl OptionsRejection {
                 "Убрать докупленное устройство здесь нельзя. Напишите в поддержку.".into()
             }
             OptionsRejection::NothingToRemove => "У этой подписки нет докупленных устройств".into(),
+            OptionsRejection::DeviceFree => {
+                "Это устройство и так продлевается бесплатно, убирать его не нужно".into()
+            }
             OptionsRejection::DevicesChanged => {
                 "Число устройств уже изменилось. Проверьте его и попробуйте ещё раз".into()
             }
@@ -602,6 +615,66 @@ pub fn limit_without_one(included: u32, extra: u32, manual: Option<u32>) -> Opti
     (after > 0).then_some(after)
 }
 
+fn paid_devices(tariff: &Tariff, subscription: &Subscription, currency: Currency) -> u32 {
+    let devices = devices_for(
+        tariff.devices.clone(),
+        tariff.id,
+        Some(subscription),
+        currency,
+    );
+    DeviceChoice::new(
+        devices.included,
+        devices.sellable(true, currency),
+        CurrentDevices::of(subscription, tariff.id, None),
+    )
+    .suggested
+}
+
+pub fn removal_lowers_price(
+    tariff: &Tariff,
+    subscription: &Subscription,
+    limit_after: u32,
+    currency: Currency,
+) -> bool {
+    let mut after = subscription.clone();
+    after.extra_devices = after.extra_devices.saturating_sub(1);
+    after.device_limit = after.device_limit.map(|_| limit_after);
+    paid_devices(tariff, &after, currency) < paid_devices(tariff, subscription, currency)
+}
+
+pub async fn device_hold(
+    db: &mut impl Db,
+    subscription_id: SubscriptionId,
+    now: DateTime<Utc>,
+) -> StoreResult<Option<DeviceHold>> {
+    let row: Option<(i32, i32, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT held_limit, limit_after, held_until FROM subscription_device_holds \
+         WHERE subscription_id = $1 AND held_until > $2",
+    )
+    .bind(subscription_id.0)
+    .bind(now)
+    .fetch_optional(db.conn())
+    .await?;
+    Ok(row.map(|(held, after, until)| DeviceHold {
+        held_limit: u32::try_from(held).unwrap_or(0),
+        limit_after: u32::try_from(after).unwrap_or(0),
+        until,
+    }))
+}
+
+pub fn shown_limit(hold: Option<DeviceHold>, paid: u32) -> (u32, Option<HeldLimit>) {
+    match hold.filter(|hold| hold.held_limit > paid) {
+        Some(hold) => (
+            hold.held_limit,
+            Some(HeldLimit {
+                until: hold.until,
+                limit_later: hold.limit_after.min(paid),
+            }),
+        ),
+        None => (paid, None),
+    }
+}
+
 fn removal_allowed(ctx: &ModuleContext) -> bool {
     ctx.core
         .module_config(ModuleId::Options)
@@ -630,15 +703,21 @@ pub async fn removal(
         Err(err) => return Err(err),
     };
     let included = tariff.devices.included;
-    Ok(limit_without_one(
+    let currency = installation_currency(db).await?;
+    let Some(paid) = limit_without_one(
         included,
         subscription.extra_devices,
         subscription.device_limit,
     )
-    .map(|limit_after| DevicesRemoval {
+    .filter(|paid| removal_lowers_price(&tariff, &subscription, *paid, currency)) else {
+        return Ok(None);
+    };
+    let (limit_after, held) = shown_limit(device_hold(db, subscription_id, now).await?, paid);
+    Ok(Some(DevicesRemoval {
         included,
         extra_now: subscription.extra_devices,
         limit_after,
+        held,
     }))
 }
 
@@ -663,6 +742,7 @@ pub async fn remove_device(
             OptionsError::Rejected(match refusal {
                 DeviceRefusal::Changed => OptionsRejection::DevicesChanged,
                 DeviceRefusal::Nothing => OptionsRejection::NothingToRemove,
+                DeviceRefusal::Free => OptionsRejection::DeviceFree,
                 DeviceRefusal::Busy => OptionsRejection::DevicesBusy,
                 DeviceRefusal::Connected { connected, limit } => {
                     OptionsRejection::DevicesConnected { connected, limit }

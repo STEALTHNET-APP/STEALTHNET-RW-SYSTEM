@@ -12,7 +12,7 @@ registerHooks({
 });
 
 const { quotaMeter } = await import('./model.ts');
-const { doneText, leftoverText, spentText } = await import('./extras.ts');
+const { doneText, leftoverText, removalText, spentText } = await import('./extras.ts');
 
 const GB = 1024 ** 3;
 const plain = (text) => text.replace(/ /g, ' ');
@@ -41,4 +41,11 @@ test('перед оплатой названа квота, а не трафик 
   assert.match(leftoverText({ ...offer, quotas: [quota({ carry: true }), quota({ rule_id: 2 })] }), /сгорит, когда/);
   assert.equal(doneText({ kind: 'traffic', gb: 10, quota: true }), 'Готово, к квоте прибавлено 10 ГБ.');
   assert.match(spentText({ ...offer, quotas: undefined, used_bytes: GB, limit_bytes: 2 * GB }), /^Израсходовано/);
+});
+
+test('отказ от устройства: лимит сразу или после оплаченного срока', () => {
+  const removal = { included: 3, extra_now: 1, limit_after: 3 };
+  assert.match(plain(removalText(removal)), /^Лимит сразу станет 3 устройства\./);
+  const held = plain(removalText({ ...removal, limit_after: 5, held: { until: new Date(2027, 0, 5, 12).toISOString(), limit_later: 3 } }));
+  assert.match(held, /^До 5 января 2027 останется 5 устройств: этот срок уже оплачен\. Потом — 3 устройства\./);
 });

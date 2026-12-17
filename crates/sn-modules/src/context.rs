@@ -138,15 +138,24 @@ pub struct RefundRefusal {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct HeldLimit {
+    pub until: DateTime<Utc>,
+    pub limit_later: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct DevicesLeft {
     pub extra_now: u32,
     pub limit: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held: Option<HeldLimit>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceRefusal {
     Changed,
     Nothing,
+    Free,
     Busy,
     Connected { connected: u32, limit: u32 },
 }

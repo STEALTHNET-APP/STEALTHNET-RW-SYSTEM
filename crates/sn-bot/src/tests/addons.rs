@@ -323,7 +323,33 @@ async fn отказ_от_докупленного_устройства_в_бот
     );
     let confirm = last_buttons(&server).await;
     assert!(confirm.contains(&yes), "{confirm:?}");
-    handle_update(&ctx, callback_update(6, 712, &yes)).await;
+    {
+        let mut conn = db.store.conn().await.unwrap();
+        sqlx::query(
+            "WITH paid AS (INSERT INTO orders (client_id, kind, status, quote, intent, currency, total_minor) \
+             SELECT client_id, 'renewal', 'fulfilled', '{}', '{}', 'USD', 0 FROM subscriptions WHERE id = $1 \
+             RETURNING id) INSERT INTO subscription_device_holds \
+             (subscription_id, order_id, held_limit, held_until, limit_after) \
+             SELECT $1, id, 5, now() + interval '14 days', 4 FROM paid",
+        )
+        .bind(sub.0)
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    }
+    handle_update(&ctx, callback_update(6, 712, &ask)).await;
+    let held = last_text(&server).await;
+    assert!(held.contains("останется 5\u{a0}устройств"), "{held}");
+    assert!(held.contains("Потом — 3\u{a0}устройства"), "{held}");
+    {
+        let mut conn = db.store.conn().await.unwrap();
+        sqlx::query("DELETE FROM subscription_device_holds WHERE subscription_id = $1")
+            .bind(sub.0)
+            .execute(conn.conn())
+            .await
+            .unwrap();
+    }
+    handle_update(&ctx, callback_update(7, 712, &yes)).await;
     let done = last_text(&server).await;
     assert!(done.contains("теперь лимит — 3"), "{done}");
     let mut conn = db.store.conn().await.unwrap();
