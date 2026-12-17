@@ -7,7 +7,7 @@ import { Icon, type IconName } from '../lib/icons';
 import { payAccepted } from '../lib/payWatch';
 import { pendingTrial, subUntil } from '../cabinet/subs';
 import { graceOf } from '../cabinet/grace';
-import { photoUrl, resetWhen, trafficMeter } from '../cabinet/model';
+import { photoUrl, quotaMeter, resetWhen, trafficMeter } from '../cabinet/model';
 import {
   audienceOf,
   homeOn,
@@ -239,6 +239,7 @@ function Subscription({ block, extras, note }: { block: SubscriptionBlock; extra
   const unissued = !view || view.status === 'no_subscription';
   const preparing = !blocked && (pendingTrial(view) || (unissued && paid) || (!view && extras.preparing));
   const meter = view && !expired && !blocked && !preparing ? trafficMeter(view) : null;
+  const quotas = view && !expired && !blocked && !preparing ? (view.quotas ?? []).map(quotaMeter) : [];
   const tight = !!meter && (meter.exhausted || meter.share >= 0.9);
   const reset = view?.tariff?.traffic.reset ?? 'no_reset';
   const compact = block.look === 'compact';
@@ -349,6 +350,35 @@ function Subscription({ block, extras, note }: { block: SubscriptionBlock; extra
           ) : null}
         </section>
       ) : null}
+
+      {quotas.map((quota) => (
+        <section key={quota.id} aria-label={quota.title} className="mn-traffic" data-part="subscription">
+          <span className="mn-traffic-top">
+            <span className="mn-traffic-name">{quota.title}</span>
+            <strong className={quota.out || quota.share >= 0.9 ? 'warn' : undefined}>{quota.out ? t('израсходовано') : t('осталось {amount}', { amount: quota.left })}</strong>
+          </span>
+          <span
+            className={quota.out || quota.share >= 0.9 ? 'mn-traffic-bar warn' : 'mn-traffic-bar'}
+            role="progressbar"
+            aria-label={t('Израсходовано трафика')}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(quota.share * 100)}
+            aria-valuetext={t('{n} из {limit}', { n: quota.used, limit: quota.limit })}
+          >
+            <span style={{ width: `${quota.share > 0 ? Math.max(quota.share * 100, 2) : 0}%` }} />
+          </span>
+          <span className="mn-traffic-sub">
+            {t('{n} из {limit}', { n: quota.used, limit: quota.limit })} · {quota.tail}
+          </span>
+          {quota.checked ? <span className="mn-traffic-sub">{quota.checked}</span> : null}
+          {(quota.out || quota.share >= 0.9) && me.options !== false && quota.sell && view?.tariff?.sells_traffic ? (
+            <Link to="/app/addons?kind=traffic" className="mn-link press">
+              {t('Докупить трафик')}
+            </Link>
+          ) : null}
+        </section>
+      ))}
 
       {view && (!blocked || block.autorenew) ? <MiniAutorenew key={view.subscription.id} view={view} full={block.autorenew === true} /> : null}
 

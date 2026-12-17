@@ -537,6 +537,18 @@ pub trait CoreApi: Send + Sync {
         ))
     }
 
+    async fn apply_quota_addon(
+        &self,
+        _order_id: OrderId,
+        _subscription_id: SubscriptionId,
+        _bytes: u64,
+        _quotas: &[i64],
+    ) -> Result<(), ModuleError> {
+        Err(ModuleError::NotImplemented(
+            "ядро не умеет добавлять трафик к квоте",
+        ))
+    }
+
     async fn grant_preview(&self, _grant: &SubscriptionGrant) -> Result<GrantPreview, ModuleError> {
         Err(ModuleError::NotImplemented(
             "ядро не умеет выдавать подписки модулям",

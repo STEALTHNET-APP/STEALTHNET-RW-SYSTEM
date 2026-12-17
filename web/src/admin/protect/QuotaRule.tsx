@@ -60,6 +60,9 @@ export function QuotaForm({ rule, data, quotas, onDone, phone }: { rule: Quota |
   const [cut, setCut] = useState(() => (rule ? rule.cut_squad !== null : true));
   const [target, setTarget] = useState<Target>(() => (rule?.tariff_ids.length ? 'tariffs' : (rule?.audience ?? 'all')));
   const [message, setMessage] = useState<MessageDraft>(() => ({ own: Boolean(rule?.message), ru: rule?.message ?? '', en: rule?.message_en ?? '' }));
+  const [early, setEarly] = useState<MessageDraft>(() => ({ own: Boolean(rule?.early_message), ru: rule?.early_message ?? '', en: rule?.early_message_en ?? '' }));
+  const [percent, setPercent] = useState(() => (rule?.early_percent ? String(rule.early_percent) : ''));
+  const [earlyLang, setEarlyLang] = useState<Lang>('ru');
   const [lang, setLang] = useState<Lang>('ru');
   const [gb, setGb] = useState(() => String(form.limit_gb).replace('.', ','));
   const [devices, setDevices] = useState(() => (rule?.devices_min ? String(rule.devices_min) : ''));
@@ -72,6 +75,8 @@ export function QuotaForm({ rule, data, quotas, onDone, phone }: { rule: Quota |
   const limit = Number(gb.trim().replace(',', '.'));
   const common = options ? (cut ? options.cut : options.warning) : null;
   const rules = data.options && common ? { vars: common.vars, max: data.options.message_max } : null;
+  const earlyRules = data.options && options ? { vars: options.early.vars, max: data.options.message_max } : null;
+  const share = percent.trim() ? Number(percent.trim()) : null;
 
   useEffect(() => {
     void loadSquads();
@@ -80,7 +85,7 @@ export function QuotaForm({ rule, data, quotas, onDone, phone }: { rule: Quota |
 
   useEffect(() => {
     setError(null);
-  }, [form, source, cut, target, message, gb, devices]);
+  }, [form, source, cut, target, message, early, percent, gb, devices]);
 
   const toggleCut = (next: boolean) => {
     if (options) {
@@ -115,6 +120,17 @@ export function QuotaForm({ rule, data, quotas, onDone, phone }: { rule: Quota |
       return;
     }
     const own = message.own && !wrong;
+    if (share !== null && (!Number.isInteger(share) || share < 1 || share > 99)) {
+      setError('Предупредить можно на 1–99% квоты, пусто — не предупреждать');
+      return;
+    }
+    const wrongEarly = share === null ? null : draftProblem(early, earlyRules);
+    if (wrongEarly) {
+      setEarlyLang(wrongEarly.lang);
+      setError(wrongEarly.text);
+      return;
+    }
+    const ownEarly = share !== null && early.own;
     setBusy(true);
     setError(null);
     try {
@@ -132,6 +148,10 @@ export function QuotaForm({ rule, data, quotas, onDone, phone }: { rule: Quota |
         fallback_squad: cut ? form.fallback_squad : null,
         message: own ? message.ru.trim() : null,
         message_en: own ? message.en.trim() || null : null,
+        sell: cut && form.sell,
+        early_percent: share,
+        early_message: ownEarly ? early.ru.trim() : null,
+        early_message_en: ownEarly ? early.en.trim() || null : null,
         note: form.note?.trim() || null,
       });
       onDone(rule ? 'Квота сохранена' : 'Квота добавлена, трафик считается с этого момента');
@@ -198,7 +218,7 @@ export function QuotaForm({ rule, data, quotas, onDone, phone }: { rule: Quota |
         <label className="pf-field">
           <span className="pf-label">Квота, ГБ</span>
           <input className="field num" inputMode="decimal" value={gb} onChange={(e) => setGb(e.target.value)} maxLength={9} disabled={busy} />
-          <span className="cap">Докупленный трафик прибавляется к квоте</span>
+          <span className="cap">Докупленный трафик прибавляется к квоте. У тарифа без лимита — если ниже включена продажа</span>
         </label>
         <label className="pf-check pt-check">
           <input type="checkbox" checked={form.per_device} onChange={(e) => set('per_device', e.target.checked)} disabled={busy} />
@@ -266,6 +286,49 @@ export function QuotaForm({ rule, data, quotas, onDone, phone }: { rule: Quota |
           lang={lang}
           onLang={setLang}
           onChange={setMessage}
+          disabled={busy}
+        />
+      ) : null}
+      <fieldset className="pt-modes">
+        <legend className="pf-label">Что видит клиент</legend>
+        <label className="pf-check">
+          <input type="checkbox" checked={form.show_client} onChange={(e) => set('show_client', e.target.checked)} disabled={busy} />
+          <span>
+            Показывать остаток клиенту
+            <span className="cap">В боте, мини-приложении и кабинете: сколько израсходовано, когда обновится и когда проверяли</span>
+          </span>
+        </label>
+        <label className="pf-check">
+          <input type="checkbox" checked={cut && form.sell} onChange={(e) => set('sell', e.target.checked)} disabled={busy || !cut} />
+          <span>
+            Продавать гигабайты к этой квоте
+            <span className="cap">
+              {cut
+                ? 'Для тарифов без лимита трафика. Пакеты и цены берутся из тарифа: «Докупка трафика». Если таких квот у подписки несколько, пакет прибавится к каждой'
+                : 'Доступно, когда квота снимает сквад: иначе клиент заплатит ни за что'}
+            </span>
+          </span>
+        </label>
+        <label className="pf-field">
+          <span className="pf-label">Предупредить, когда израсходовано, %</span>
+          <input className="field num" inputMode="numeric" value={percent} onChange={(e) => setPercent(e.target.value.replace(/\D/g, '').slice(0, 2))} placeholder="Не предупреждать" disabled={busy} style={{ maxWidth: 220 }} />
+          <span className="cap">Одно сообщение за период, в боте и на почту. Если квота кончилась между проверками, придёт только сообщение о квоте</span>
+        </label>
+      </fieldset>
+      {share !== null ? (
+        <MessageField
+          id="qt-early"
+          legend="Предупреждение заранее"
+          draft={early}
+          common={options?.early ?? null}
+          rules={earlyRules}
+          english={english}
+          sample={(template, _, shown) =>
+            quotaSample(template, { title: form.title, titleEn: form.title_en ?? '', period: form.period, gb: limit, offset: data.summary?.offset_minutes ?? 0, now: new Date() }, shown, share)
+          }
+          lang={earlyLang}
+          onLang={setEarlyLang}
+          onChange={setEarly}
           disabled={busy}
         />
       ) : null}

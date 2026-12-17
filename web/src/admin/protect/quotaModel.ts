@@ -27,6 +27,11 @@ export type QuotaInput = {
   fallback_squad: string | null;
   message: string | null;
   message_en: string | null;
+  sell: boolean;
+  show_client: boolean;
+  early_percent: number | null;
+  early_message: string | null;
+  early_message_en: string | null;
   note: string | null;
 };
 
@@ -41,7 +46,7 @@ export type Quota = Omit<QuotaInput, 'limit_gb'> & {
 
 export type QuotaNode = { uuid: string; name: string };
 
-export type QuotaOptions = { nodes: QuotaNode[] | null; counting: boolean | null; warning: CommonText; cut: CommonText };
+export type QuotaOptions = { nodes: QuotaNode[] | null; counting: boolean | null; warning: CommonText; cut: CommonText; early: CommonText };
 
 export type QuotaEvent = {
   id: number;
@@ -123,6 +128,11 @@ export function emptyQuota(): QuotaInput {
     fallback_squad: null,
     message: null,
     message_en: null,
+    sell: false,
+    show_client: false,
+    early_percent: null,
+    early_message: null,
+    early_message_en: null,
     note: null,
   };
 }
@@ -147,6 +157,11 @@ export function quotaInput(rule: Quota): QuotaInput {
     fallback_squad: rule.fallback_squad,
     message: rule.message,
     message_en: rule.message_en,
+    sell: rule.sell,
+    show_client: rule.show_client,
+    early_percent: rule.early_percent,
+    early_message: rule.early_message,
+    early_message_en: rule.early_message_en,
     note: rule.note,
   };
 }
@@ -182,6 +197,15 @@ export function quotaActions(rule: Quota, squads: Squad[]): string {
   }
   if (rule.alert) {
     parts.push('сообщить админам');
+  }
+  if (rule.early_percent) {
+    parts.push(`предупредить на ${rule.early_percent}%`);
+  }
+  if (rule.show_client) {
+    parts.push('показывать остаток клиенту');
+  }
+  if (rule.sell && rule.cut_squad) {
+    parts.push('продавать гигабайты');
   }
   const text = parts.join(', ');
   return text.charAt(0).toUpperCase() + text.slice(1);
@@ -255,7 +279,7 @@ export function quotaEnd(period: QuotaPeriod, offset: number, now: Date): Date {
 
 export type QuotaLook = { title: string; titleEn: string; period: QuotaPeriod; gb: number; offset: number; now: Date };
 
-export function quotaSample(template: string, look: QuotaLook, lang: Lang): string {
+export function quotaSample(template: string, look: QuotaLook, lang: Lang, percent?: number): string {
   const gb = Number.isFinite(look.gb) && look.gb > 0 ? look.gb : SAMPLE_GB;
   const size = (value: number) => {
     const text = traffic(value * GB);
@@ -271,7 +295,8 @@ export function quotaSample(template: string, look: QuotaLook, lang: Lang): stri
     id: '42',
     user: '@morozov_a',
     title: (lang === 'en' && look.titleEn.trim()) || look.title.trim() || 'Игровые серверы',
-    used: size(gb * 1.02),
+    used: size(percent ? (gb * percent) / 100 : gb * 1.02),
+    left: size(percent ? (gb * (100 - percent)) / 100 : 0),
     limit: size(gb),
     per: per[lang][look.period],
     until:

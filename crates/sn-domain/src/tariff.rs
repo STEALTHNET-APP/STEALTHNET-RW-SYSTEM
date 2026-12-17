@@ -276,16 +276,7 @@ impl TrafficAddon {
         self.packs.iter().find(|p| p.gb == gb)
     }
 
-    pub fn validate(&self, limited: bool) -> Result<(), DomainError> {
-        if self.packs.is_empty() {
-            return Ok(());
-        }
-        if !limited {
-            return Err(DomainError::invalid(
-                "traffic_addon",
-                "докупка трафика есть только у тарифов с лимитом трафика",
-            ));
-        }
+    pub fn validate(&self) -> Result<(), DomainError> {
         if self.packs.len() > MAX_TRAFFIC_PACKS {
             return Err(DomainError::invalid(
                 "traffic_addon",
@@ -405,6 +396,10 @@ impl Tariff {
         if !self.traffic.is_limited() {
             return Vec::new();
         }
+        self.quota_packs(currency)
+    }
+
+    pub fn quota_packs(&self, currency: Currency) -> Vec<&TrafficPack> {
         self.traffic_addon
             .as_ref()
             .map(|a| a.offered(currency))
@@ -433,7 +428,7 @@ impl Tariff {
             check_device_discounts(&self.device_discounts, extra.max)?;
         }
         if let Some(addon) = &self.traffic_addon {
-            addon.validate(self.traffic.is_limited())?;
+            addon.validate()?;
         }
         Ok(())
     }
@@ -913,14 +908,15 @@ mod tests {
     }
 
     #[test]
-    fn пакеты_трафика_только_при_лимите() {
+    fn пакеты_безлимитного_тарифа_идут_только_в_квоту() {
         let mut tariff = unblock();
         assert!(tariff.validate().is_ok());
         assert_eq!(tariff.traffic_packs(Currency::Rub).len(), 1);
         assert_eq!(tariff.traffic_packs(Currency::Rub)[0].bytes(), 50 * GIB);
         tariff.traffic = TrafficPolicy::UNLIMITED;
-        assert!(tariff.validate().is_err());
+        assert!(tariff.validate().is_ok());
         assert!(tariff.traffic_packs(Currency::Rub).is_empty());
+        assert_eq!(tariff.quota_packs(Currency::Rub).len(), 1);
         let mut twins = unblock();
         let pack = twins.traffic_addon.as_ref().unwrap().packs[0].clone();
         twins.traffic_addon.as_mut().unwrap().packs.push(pack);

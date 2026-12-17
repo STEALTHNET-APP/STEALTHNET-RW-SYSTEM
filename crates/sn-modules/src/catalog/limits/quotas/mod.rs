@@ -1,3 +1,4 @@
+pub mod offer;
 pub mod routes;
 pub mod squads;
 pub mod store;
@@ -5,8 +6,8 @@ pub mod store;
 mod tests;
 
 use super::{
-    Audience, Period, Restriction, Rule, RuleInput, TrafficScope, invalid, offset_of, until_text,
-    window,
+    Audience, Period, Restriction, Rule, RuleInput, SubFacts, TrafficScope, invalid, offset_of,
+    until_text, window,
 };
 use crate::context::{ModuleContext, NodeDay, Notification, SquadBack, SquadCut};
 use crate::error::ModuleError;
@@ -15,7 +16,7 @@ use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use sn_domain::bot_content::clean_own;
 use sn_domain::format;
-use sn_domain::ids::{AdminId, RemnaUserId, SubscriptionId, TariffId};
+use sn_domain::ids::{AdminId, ClientId, RemnaUserId, SubscriptionId, TariffId};
 use sn_domain::traffic::DayMeter;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
@@ -24,9 +25,11 @@ use uuid::Uuid;
 
 pub const TEMPLATE_WARNING: &str = "node_quota_warning";
 pub const TEMPLATE_CUT: &str = "node_quota_cut";
+pub const TEMPLATE_EARLY: &str = "node_quota_early";
 pub const TEMPLATE_BACK: &str = "node_quota_back";
 pub const KEY_WARNING: &str = "notify.node_quota_warning";
 pub const KEY_CUT: &str = "notify.node_quota_cut";
+pub const KEY_EARLY: &str = "notify.node_quota_early";
 pub const CUT_TRIES: i32 = 5;
 pub const MAX_NODES: usize = 200;
 pub const REFUSED: &str = "Remnawave отказала снять сквад";
@@ -162,6 +165,11 @@ pub struct QuotaRule {
     pub fallback_squad: Option<Uuid>,
     pub message: Option<String>,
     pub message_en: Option<String>,
+    pub sell: bool,
+    pub show_client: bool,
+    pub early_percent: Option<u8>,
+    pub early_message: Option<String>,
+    pub early_message_en: Option<String>,
     pub note: Option<String>,
     pub problem: Option<String>,
     pub scanned_at: Option<DateTime<Utc>>,
@@ -209,6 +217,10 @@ impl QuotaRule {
         )
     }
 
+    pub const fn sells(&self) -> bool {
+        self.sell && self.cut_squad.is_some()
+    }
+
     const fn text_key(&self) -> &'static str {
         if self.cut_squad.is_some() {
             KEY_CUT
@@ -251,6 +263,16 @@ pub struct QuotaInput {
     pub message: Option<String>,
     #[serde(default)]
     pub message_en: Option<String>,
+    #[serde(default)]
+    pub sell: bool,
+    #[serde(default)]
+    pub show_client: bool,
+    #[serde(default)]
+    pub early_percent: Option<u8>,
+    #[serde(default)]
+    pub early_message: Option<String>,
+    #[serde(default)]
+    pub early_message_en: Option<String>,
     #[serde(default)]
     pub note: Option<String>,
 }
@@ -321,6 +343,14 @@ pub fn validate(input: &QuotaInput, now: DateTime<Utc>) -> Result<QuotaRule, Mod
             "Выберите хотя бы одно действие: снять сквад, сообщить клиенту или админам",
         ));
     }
+    if input.sell && input.cut_squad.is_none() {
+        return Err(invalid(
+            "Гигабайты продаются только к квоте, которая снимает сквад: иначе клиент заплатит ни за что",
+        ));
+    }
+    if input.early_percent.is_some_and(|p| !(1..=99).contains(&p)) {
+        return Err(invalid("Предупредить заранее можно на 1–99% квоты"));
+    }
     let mut rule = QuotaRule {
         id: 0,
         enabled: input.enabled,
@@ -341,6 +371,11 @@ pub fn validate(input: &QuotaInput, now: DateTime<Utc>) -> Result<QuotaRule, Mod
         fallback_squad,
         message: None,
         message_en: None,
+        sell: input.sell,
+        show_client: input.show_client,
+        early_percent: input.early_percent,
+        early_message: None,
+        early_message_en: None,
         note: scope.note,
         problem: None,
         scanned_at: None,
@@ -348,18 +383,29 @@ pub fn validate(input: &QuotaInput, now: DateTime<Utc>) -> Result<QuotaRule, Mod
         created_at: now,
         updated_at: now,
     };
-    let own = |raw: &Option<String>, whose: &str| {
-        clean_own(
-            rule.text_key(),
-            raw.as_deref().unwrap_or_default(),
-            super::MESSAGE_MAX,
-        )
-        .map_err(|err| ModuleError::Invalid(format!("{whose}: {}", err.message)))
+    let own = |key: &str, raw: &Option<String>, whose: &str| {
+        clean_own(key, raw.as_deref().unwrap_or_default(), super::MESSAGE_MAX)
+            .map_err(|err| ModuleError::Invalid(format!("{whose}: {}", err.message)))
     };
-    let message = own(&input.message, "Сообщение клиенту")?;
-    let message_en = own(&input.message_en, "Сообщение клиенту на английском")?;
+    let message = own(rule.text_key(), &input.message, "Сообщение клиенту")?;
+    let message_en = own(
+        rule.text_key(),
+        &input.message_en,
+        "Сообщение клиенту на английском",
+    )?;
     if message.is_none() && message_en.is_some() {
         return Err(invalid("Напишите сообщение клиенту на русском"));
+    }
+    if input.early_percent.is_some() {
+        rule.early_message = own(KEY_EARLY, &input.early_message, "Предупреждение заранее")?;
+        rule.early_message_en = own(
+            KEY_EARLY,
+            &input.early_message_en,
+            "Предупреждение заранее на английском",
+        )?;
+        if rule.early_message.is_none() && rule.early_message_en.is_some() {
+            return Err(invalid("Напишите предупреждение заранее на русском"));
+        }
     }
     rule.message = message;
     rule.message_en = message_en;
@@ -552,6 +598,7 @@ impl Pass<'_> {
             extra,
             free: kept.is_some_and(|c| c.free),
             limit,
+            early_at: kept.and_then(|c| c.early_at),
         })
     }
 }
@@ -688,14 +735,14 @@ async fn run_rule(
         offset,
         until,
     } = *data;
-    let (counters, active, bought) = {
-        let mut conn = ctx.store.conn().await?;
-        (
-            store::counters(&mut conn, rule.id).await?,
-            store::active_of_rule(&mut conn, rule.id).await?,
-            store::bought(&mut conn, now - Duration::days(32)).await?,
-        )
-    };
+    let mut tx = ctx.store.begin().await?;
+    if !store::mark_scanned(&mut tx, rule, nodes, now).await? {
+        tx.rollback().await?;
+        return Ok(report);
+    }
+    let counters = store::counters(&mut tx, rule.id).await?;
+    let active = store::active_of_rule(&mut tx, rule.id).await?;
+    let bought = store::bought(&mut tx, rule.id, now - Duration::days(32)).await?;
     let pass = Pass {
         rule,
         counted: rule.counted_nodes.iter().copied().collect(),
@@ -709,6 +756,7 @@ async fn run_rule(
     let scope = rule.scope();
     let mut changed: Vec<Counter> = Vec::new();
     let mut over: Vec<(&Sub, Counter)> = Vec::new();
+    let mut near: Vec<(&Sub, Counter)> = Vec::new();
     let mut foreign: Vec<i64> = Vec::new();
     for sub in subs {
         let id = sub.facts.subscription_id;
@@ -717,9 +765,18 @@ async fn run_rule(
         if !matches && let Some(event) = active.get(&id) {
             foreign.push(*event);
         }
-        let Some(counter) = pass.advance(sub, previous, scope.threshold(&sub.facts)) else {
+        let Some(mut counter) = pass.advance(sub, previous, scope.threshold(&sub.facts)) else {
             continue;
         };
+        if matches
+            && let Some(percent) = rule.early_percent
+            && counter.near(percent)
+        {
+            counter.early_at = Some(now);
+            if !counter.over() {
+                near.push((sub, counter));
+            }
+        }
         if matches && counter.over() {
             over.push((sub, counter));
         }
@@ -727,15 +784,8 @@ async fn run_rule(
             changed.push(counter);
         }
     }
-    {
-        let mut tx = ctx.store.begin().await?;
-        if !store::mark_scanned(&mut tx, rule, nodes, now).await? {
-            tx.rollback().await?;
-            return Ok(report);
-        }
-        store::save_counters(&mut tx, rule.id, &changed).await?;
-        tx.commit().await?;
-    }
+    store::save_counters(&mut tx, rule.id, &changed).await?;
+    tx.commit().await?;
     for event in foreign {
         if lift(ctx, event, "rule", None, offset).await? {
             report.returned += 1;
@@ -787,6 +837,9 @@ async fn run_rule(
         let (fresh, cut) = outcome?;
         report.exceeded += usize::from(fresh);
         report.cut += usize::from(cut);
+    }
+    for (sub, counter) in near {
+        tell_early(ctx, rule, sub, &counter, offset).await;
     }
     let mut conn = ctx.store.conn().await?;
     if let Some(note) = store::refused(&mut conn, rule.id, now).await? {
@@ -921,36 +974,111 @@ async fn later(ctx: &ModuleContext, event: &Event, reason: &str) -> Result<bool,
     Ok(false)
 }
 
-pub fn notice(
-    rule: &QuotaRule,
-    event: &Event,
-    template: &str,
-    offset: FixedOffset,
-) -> Notification {
+struct Told<'a> {
+    template: &'a str,
+    period: QuotaPeriod,
+    used: u64,
+    limit: u64,
+    until: DateTime<Utc>,
+    buy: Option<SubscriptionId>,
+}
+
+fn notice(rule: &QuotaRule, told: &Told<'_>, offset: FixedOffset) -> Notification {
+    let left = told.limit.saturating_sub(told.used);
     let mut params = serde_json::json!({
         "title": rule.title,
         "title_en": rule.title_en,
-        "used": format::traffic(event.used_bytes),
-        "limit": format::traffic(event.limit_bytes),
-        "used_bytes": event.used_bytes,
-        "limit_bytes": event.limit_bytes,
-        "period": event.period.as_str(),
-        "per": event.period.per_ru(),
-        "until": until_text(event.window_end, offset),
-        "until_at": event.window_end,
-        "also_mail": template != TEMPLATE_BACK,
+        "used": format::traffic(told.used),
+        "limit": format::traffic(told.limit),
+        "used_bytes": told.used,
+        "limit_bytes": told.limit,
+        "period": told.period.as_str(),
+        "per": told.period.per_ru(),
+        "until": until_text(told.until, offset),
+        "until_at": told.until,
+        "also_mail": told.template != TEMPLATE_BACK,
     });
-    if template != TEMPLATE_BACK
-        && let Some(text) = &rule.message
-    {
+    let texts = match told.template {
+        TEMPLATE_BACK => (&None, &None),
+        TEMPLATE_EARLY => (&rule.early_message, &rule.early_message_en),
+        _ => (&rule.message, &rule.message_en),
+    };
+    if let (Some(text), text_en) = texts {
         params["text"] = serde_json::json!(text);
-        if let Some(text) = &rule.message_en {
+        if let Some(text) = text_en {
             params["text_en"] = serde_json::json!(text);
         }
     }
+    if told.template == TEMPLATE_EARLY {
+        params["left"] = serde_json::json!(format::traffic(left));
+        params["left_bytes"] = serde_json::json!(left);
+    }
+    if let Some(subscription) = told.buy {
+        params["buy"] = serde_json::json!(subscription.0);
+    }
     Notification {
-        template: template.to_string(),
+        template: told.template.to_string(),
         params,
+    }
+}
+
+async fn for_sale(
+    ctx: &ModuleContext,
+    rule: &QuotaRule,
+    client: ClientId,
+    subscription: SubscriptionId,
+) -> Option<SubscriptionId> {
+    if !rule.sells() {
+        return None;
+    }
+    let mut conn = ctx.store.conn().await.ok()?;
+    if !store::module_on(&mut conn, "options").await.ok()? {
+        return None;
+    }
+    crate::catalog::options::traffic_offer(
+        &mut conn,
+        client,
+        subscription,
+        ctx.currency,
+        ctx.core.now(),
+    )
+    .await
+    .ok()
+    .map(|_| subscription)
+}
+
+async fn tell_early(
+    ctx: &ModuleContext,
+    rule: &QuotaRule,
+    sub: &Sub,
+    counter: &Counter,
+    offset: FixedOffset,
+) {
+    let SubFacts {
+        client_id,
+        subscription_id,
+        ..
+    } = sub.facts;
+    let told = Told {
+        template: TEMPLATE_EARLY,
+        period: rule.period,
+        used: counter.used(),
+        limit: counter.allowance(),
+        until: counter.window_end,
+        buy: for_sale(ctx, rule, client_id, subscription_id).await,
+    };
+    let Err(err) = ctx
+        .core
+        .notify(client_id, notice(rule, &told, offset))
+        .await
+    else {
+        return;
+    };
+    tracing::warn!(rule = rule.id, error = %err, "квоты на серверы: предупреждение не поставлено");
+    if let Ok(mut conn) = ctx.store.conn().await
+        && let Err(err) = store::clear_early(&mut conn, rule.id, subscription_id).await
+    {
+        tracing::warn!(rule = rule.id, error = %err, "квоты на серверы: предупреждение не отложено");
     }
 }
 
@@ -961,9 +1089,20 @@ async fn tell(
     template: &str,
     offset: FixedOffset,
 ) {
+    let told = Told {
+        template,
+        period: event.period,
+        used: event.used_bytes,
+        limit: event.limit_bytes,
+        until: event.window_end,
+        buy: match template {
+            TEMPLATE_CUT => for_sale(ctx, rule, event.client_id, event.subscription_id).await,
+            _ => None,
+        },
+    };
     let sent = ctx
         .core
-        .notify(event.client_id, notice(rule, event, template, offset))
+        .notify(event.client_id, notice(rule, &told, offset))
         .await;
     let marked = match sent {
         Ok(()) if template != TEMPLATE_BACK => match ctx.store.conn().await {

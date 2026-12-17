@@ -1,5 +1,5 @@
 use super::store::{self, ClientQuota, Event, EventItem};
-use super::{KEY_CUT, KEY_WARNING, QuotaInput, QuotaRule, lift_by_admin, save};
+use super::{KEY_CUT, KEY_EARLY, KEY_WARNING, QuotaInput, QuotaRule, lift_by_admin, save};
 use crate::catalog::limits::TariffNames;
 use crate::catalog::limits::routes::{CommonText, common_text};
 use crate::catalog::limits::store::{ExceedFilter, TariffName, offset_minutes, tariff_names};
@@ -41,6 +41,7 @@ struct QuotaOptions {
     counting: Option<bool>,
     warning: CommonText,
     cut: CommonText,
+    early: CommonText,
 }
 
 async fn options(
@@ -79,6 +80,7 @@ async fn options(
         counting,
         warning: common_text(&russian, &english, KEY_WARNING),
         cut: common_text(&russian, &english, KEY_CUT),
+        early: common_text(&russian, &english, KEY_EARLY),
     }))
 }
 

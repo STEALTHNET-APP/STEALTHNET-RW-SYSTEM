@@ -243,6 +243,19 @@ impl CoreApi for Services {
             .map_err(addon_error)
     }
 
+    async fn apply_quota_addon(
+        &self,
+        order_id: OrderId,
+        subscription_id: SubscriptionId,
+        bytes: u64,
+        quotas: &[i64],
+    ) -> Result<(), ModuleError> {
+        self.subscriptions()
+            .apply_quota_addon(order_id, subscription_id, bytes, quotas)
+            .await
+            .map_err(addon_error)
+    }
+
     async fn grant_preview(&self, grant: &SubscriptionGrant) -> Result<GrantPreview, ModuleError> {
         self.grants().preview(grant).await.map_err(grant_error)
     }

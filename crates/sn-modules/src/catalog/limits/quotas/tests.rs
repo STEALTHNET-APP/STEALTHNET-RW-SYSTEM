@@ -36,6 +36,11 @@ fn input() -> QuotaInput {
         fallback_squad: None,
         message: None,
         message_en: None,
+        sell: false,
+        show_client: false,
+        early_percent: None,
+        early_message: None,
+        early_message_en: None,
         note: None,
     }
 }

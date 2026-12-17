@@ -1,6 +1,7 @@
 use super::*;
 use chrono::{Duration, Utc};
-use sn_domain::ids::{RemnaUserId, SquadId};
+use sn_domain::client::Locale;
+use sn_domain::ids::{ClientId, RemnaUserId, SquadId, SubscriptionId};
 use sn_domain::module::ModuleId;
 use sn_domain::order::{OrderKind, PurchaseIntent};
 use sn_domain::subscription::{
@@ -10,6 +11,110 @@ use sn_domain::tariff::{ExtraDevices, TrafficAddon, TrafficLeftover, TrafficPack
 use sn_domain::traffic::{GIB, TrafficReset};
 use sn_store::NewSubscription;
 
+async fn subscription(
+    db: &TestDb,
+    client_id: ClientId,
+    limit_bytes: Option<u64>,
+) -> SubscriptionId {
+    let mut tx = db.store.begin().await.unwrap();
+    let category = tx
+        .tariffs()
+        .create_category(&NewCategory {
+            name: "Лимит".into(),
+            sort: 0,
+            visible: true,
+        })
+        .await
+        .unwrap();
+    let tariff = tx
+        .tariffs()
+        .create(&NewTariff {
+            category_id: category.id,
+            name: "Сто гигабайт".into(),
+            description: None,
+            on_sale: true,
+            sort: 0,
+            devices: DevicePolicy {
+                included: 3,
+                extra: Some(ExtraDevices {
+                    max: 2,
+                    monthly: CurrencyPrices {
+                        usd: Some(100),
+                        rub: Some(5_000),
+                    },
+                    monthly_stars: Some(Stars(40)),
+                }),
+            },
+            traffic: TrafficPolicy {
+                limit_bytes,
+                reset: limit_bytes
+                    .map_or(TrafficPolicy::UNLIMITED.reset, |_| TrafficReset::OnPayment),
+            },
+            traffic_addon: Some(TrafficAddon {
+                packs: vec![TrafficPack {
+                    gb: 10,
+                    prices: CurrencyPrices {
+                        usd: Some(150),
+                        rub: Some(10_000),
+                    },
+                    stars: Some(Stars(75)),
+                }],
+                leftover: TrafficLeftover::Burn,
+            }),
+            squads: vec![SquadId(uuid::Uuid::from_u128(1))],
+            external_squad: None,
+            periods: vec![NewPeriod {
+                days: 30,
+                prices: CurrencyPrices {
+                    usd: Some(299),
+                    rub: Some(19_900),
+                },
+                stars: None,
+                sort: 0,
+                active: true,
+            }],
+        })
+        .await
+        .unwrap();
+    let sub = tx
+        .subscriptions()
+        .create(&NewSubscription {
+            client_id,
+            tariff_id: Some(tariff.id),
+            kind: SubscriptionKind::Paid,
+            extra_devices: 0,
+            autorenew: AutoRenewState::default(),
+        })
+        .await
+        .unwrap();
+    tx.subscriptions()
+        .link_remna(
+            sub.id,
+            &RemnaLink {
+                user_id: RemnaUserId(91),
+                username: "addons_91".into(),
+                short_uuid: None,
+            },
+        )
+        .await
+        .unwrap();
+    tx.subscriptions()
+        .apply_mirror(
+            sub.id,
+            &RemnaMirror {
+                status: Some(SubscriptionStatus::Active),
+                expire_at: Some(Utc::now() + Duration::days(14) + Duration::hours(12)),
+                traffic_limit_bytes: limit_bytes,
+                traffic_used_bytes: Some(98 * GIB),
+                ..RemnaMirror::default()
+            },
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    sub.id
+}
+
 #[tokio::test]
 async fn докупка_в_боте_по_дням_для_устройств_и_пакетами_для_трафика() {
     let Some((db, services, server, ctx)) = setup().await else {
@@ -17,104 +122,7 @@ async fn докупка_в_боте_по_дням_для_устройств_и_�
     };
     handle_update(&ctx, text_update(1, 711, "/start")).await;
     let client = client_of(&services, 711).await.unwrap();
-    let sub = {
-        let mut tx = db.store.begin().await.unwrap();
-        let category = tx
-            .tariffs()
-            .create_category(&NewCategory {
-                name: "Лимит".into(),
-                sort: 0,
-                visible: true,
-            })
-            .await
-            .unwrap();
-        let tariff = tx
-            .tariffs()
-            .create(&NewTariff {
-                category_id: category.id,
-                name: "Сто гигабайт".into(),
-                description: None,
-                on_sale: true,
-                sort: 0,
-                devices: DevicePolicy {
-                    included: 3,
-                    extra: Some(ExtraDevices {
-                        max: 2,
-                        monthly: CurrencyPrices {
-                            usd: Some(100),
-                            rub: Some(5_000),
-                        },
-                        monthly_stars: Some(Stars(40)),
-                    }),
-                },
-                traffic: TrafficPolicy {
-                    limit_bytes: Some(100 * GIB),
-                    reset: TrafficReset::OnPayment,
-                },
-                traffic_addon: Some(TrafficAddon {
-                    packs: vec![TrafficPack {
-                        gb: 10,
-                        prices: CurrencyPrices {
-                            usd: Some(150),
-                            rub: Some(10_000),
-                        },
-                        stars: Some(Stars(75)),
-                    }],
-                    leftover: TrafficLeftover::Burn,
-                }),
-                squads: vec![SquadId(uuid::Uuid::from_u128(1))],
-                external_squad: None,
-                periods: vec![NewPeriod {
-                    days: 30,
-                    prices: CurrencyPrices {
-                        usd: Some(299),
-                        rub: Some(19_900),
-                    },
-                    stars: None,
-                    sort: 0,
-                    active: true,
-                }],
-            })
-            .await
-            .unwrap();
-        let sub = tx
-            .subscriptions()
-            .create(&NewSubscription {
-                client_id: client.id,
-                tariff_id: Some(tariff.id),
-                kind: SubscriptionKind::Paid,
-                extra_devices: 0,
-                autorenew: AutoRenewState::default(),
-            })
-            .await
-            .unwrap();
-        tx.subscriptions()
-            .link_remna(
-                sub.id,
-                &RemnaLink {
-                    user_id: RemnaUserId(91),
-                    username: "addons_91".into(),
-                    short_uuid: None,
-                },
-            )
-            .await
-            .unwrap();
-        tx.subscriptions()
-            .apply_mirror(
-                sub.id,
-                &RemnaMirror {
-                    status: Some(SubscriptionStatus::Active),
-                    expire_at: Some(Utc::now() + Duration::days(14) + Duration::hours(12)),
-                    traffic_limit_bytes: Some(100 * GIB),
-                    traffic_used_bytes: Some(98 * GIB),
-                    ..RemnaMirror::default()
-                },
-            )
-            .await
-            .unwrap();
-        tx.commit().await.unwrap();
-        sub.id
-    };
+    let sub = subscription(&db, client.id, Some(100 * GIB)).await;
     handle_update(&ctx, callback_update(2, 711, "x:options")).await;
     let menu = last_buttons(&server).await;
     assert!(menu.contains(&format!("opt:{sub}:d")), "{menu:?}");
@@ -324,5 +332,76 @@ async fn отказ_от_докупленного_устройства_в_бот
         0
     );
     drop(conn);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn квота_в_карточке_подписки_докупка_к_ней_и_предупреждение_заранее() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    handle_update(&ctx, text_update(1, 712, "/start")).await;
+    let client = client_of(&services, 712).await.unwrap();
+    let sub = subscription(&db, client.id, None).await;
+    handle_update(&ctx, callback_update(2, 712, &format!("sub:{sub}"))).await;
+    assert!(!last_text(&server).await.contains("Игровые"));
+    services
+        .modules()
+        .set_enabled(services.store(), ModuleId::Limits, true, None)
+        .await
+        .unwrap();
+    let rule: i64 = sqlx::query_scalar(
+        "INSERT INTO node_quota_rules (title, title_en, nodes, period, limit_bytes, cut_squad, sell, show_client, scanned_at) \
+         VALUES ('Игровые', 'Gaming', ARRAY[$1], 'month', $2, $3, true, true, now()) RETURNING id",
+    )
+    .bind(uuid::Uuid::from_u128(5))
+    .bind(i64::try_from(35 * GIB).unwrap())
+    .bind(uuid::Uuid::from_u128(1))
+    .fetch_one(services.store().pool())
+    .await
+    .unwrap();
+    assert!(rule > 0);
+    handle_update(&ctx, callback_update(3, 712, &format!("sub:{sub}"))).await;
+    let card = last_text(&server).await;
+    assert!(card.contains("Игровые: 0"), "{card}");
+    assert!(card.contains("из 35\u{a0}ГБ"), "{card}");
+    assert!(card.contains("обновится"), "{card}");
+    handle_update(&ctx, callback_update(4, 712, &format!("opt:{sub}:t"))).await;
+    let offer = last_text(&server).await;
+    assert!(
+        offer.contains("Игровые") && offer.contains("к этой квоте"),
+        "{offer}"
+    );
+    handle_update(&ctx, callback_update(5, 712, &format!("opt:{sub}:t:10"))).await;
+    let summary = last_text(&server).await;
+    assert!(summary.contains("«Игровые»"), "{summary}");
+    languages::english_on(&services, Locale::Ru).await;
+    let params = serde_json::json!({
+        "title": "Игровые", "title_en": "Gaming", "used_bytes": 28 * GIB, "limit_bytes": 35 * GIB,
+        "left_bytes": 7 * GIB, "period": "month", "per": "в месяц", "until": "01.01 в 00:00", "until_at": "2030-01-01T00:00:00Z", "buy": sub.0,
+    });
+    let offset = chrono::FixedOffset::east_opt(0).unwrap();
+    for (locale, part, button) in [
+        (Locale::Ru, "осталось 7\u{a0}ГБ", "Докупить трафик"),
+        (Locale::En, "7\u{a0}GB left", "Buy more traffic"),
+    ] {
+        let content = services.bot_content_in(locale);
+        let shown = sn_domain::lang::scope(locale, async {
+            crate::notify::render(
+                &content.content,
+                sn_modules::catalog::limits::quotas::TEMPLATE_EARLY,
+                &params,
+                offset,
+            )
+        })
+        .await
+        .unwrap();
+        assert!(shown.text.contains(part), "{}", shown.text);
+        let keys = serde_json::to_string(&shown.keyboard).unwrap();
+        assert!(
+            keys.contains(button) && keys.contains(&format!("opt:{sub}:t")),
+            "{keys}"
+        );
+    }
     db.cleanup().await;
 }

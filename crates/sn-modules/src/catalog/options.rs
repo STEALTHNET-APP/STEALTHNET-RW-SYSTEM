@@ -1,3 +1,4 @@
+use crate::catalog::limits::quotas::offer::{self as quota_offer, SubQuota};
 use crate::catalog::web::{Customer, WebError};
 use crate::catalog::{db_now, installation_currency};
 use crate::context::{DeviceRefusal, DevicesLeft, ModuleContext};
@@ -15,8 +16,8 @@ use sn_domain::module::ModuleId;
 use sn_domain::money::{Currency, Money, Stars};
 use sn_domain::order::{Order, OrderStatus, PurchaseIntent};
 use sn_domain::pricing::{
-    Quote, QuoteLine, QuoteLineKind, StarsTotal, days_left, device_discount_line, prorated,
-    prorated_stars,
+    QuotaShare, Quote, QuoteLine, QuoteLineKind, StarsTotal, days_left, device_discount_line,
+    prorated, prorated_stars, quota_names,
 };
 use sn_domain::settings::SettingField;
 use sn_domain::subscription::{Subscription, SubscriptionStatus};
@@ -93,6 +94,8 @@ pub struct TrafficOffer {
     pub reset: TrafficReset,
     pub expire_at: DateTime<Utc>,
     pub window_ends_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub quotas: Vec<SubQuota>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -470,11 +473,18 @@ pub async fn traffic_offer(
         tariff,
         expire_at,
     } = live(db, client_id, subscription_id, now).await?;
-    if !tariff.traffic.is_limited() || subscription.mirror.traffic_limit_bytes == Some(0) {
+    let unlimited =
+        !tariff.traffic.is_limited() || subscription.mirror.traffic_limit_bytes == Some(0);
+    let quotas = if unlimited {
+        quota_offer::sold(db, subscription_id, now).await?
+    } else {
+        Vec::new()
+    };
+    if unlimited && quotas.is_empty() {
         return Err(rejected(OptionsRejection::TrafficUnlimited));
     }
     let packs: Vec<TrafficPackOffer> = tariff
-        .traffic_packs(currency)
+        .quota_packs(currency)
         .into_iter()
         .filter_map(|pack| {
             Some(TrafficPackOffer {
@@ -487,8 +497,23 @@ pub async fn traffic_offer(
     if packs.is_empty() {
         return Err(rejected(OptionsRejection::TrafficNotSold));
     }
+    if let Some(ends) = quotas.iter().map(|quota| quota.resets_at).min() {
+        return Ok(TrafficOffer {
+            subscription_id,
+            packs,
+            limit_bytes: None,
+            used_bytes: None,
+            extra_bytes: 0,
+            leftover: TrafficLeftover::Burn,
+            reset: tariff.traffic.reset,
+            expire_at,
+            window_ends_at: Some(ends.min(expire_at)),
+            quotas,
+        });
+    }
     let extra = db.subscriptions().extra_traffic(subscription_id).await?;
     Ok(TrafficOffer {
+        quotas,
         subscription_id,
         packs,
         limit_bytes: subscription.mirror.traffic_limit_bytes,
@@ -507,11 +532,16 @@ pub fn traffic_quote(offer: &TrafficOffer, gb: u32) -> Result<Quote, OptionsErro
         .iter()
         .find(|p| p.gb == gb)
         .ok_or(OptionsError::Rejected(OptionsRejection::NoPack))?;
+    let quotas: Vec<QuotaShare> = offer.quotas.iter().map(|q| q.share.clone()).collect();
+    let label = match quota_names(&quotas, Locale::Ru) {
+        Some(names) => format!("Трафик, {names}: +{gb}{}ГБ", format::NBSP),
+        None => format!("Трафик: +{gb}{}ГБ", format::NBSP),
+    };
     Ok(Quote {
         currency: pack.price.currency,
         lines: vec![QuoteLine {
-            kind: QuoteLineKind::TrafficAddon { gb },
-            label: format!("Трафик: +{gb}{}ГБ", format::NBSP),
+            kind: QuoteLineKind::TrafficAddon { gb, quotas },
+            label,
             amount: pack.price,
             stars: pack.stars,
         }],
@@ -659,14 +689,16 @@ pub struct DevicesPurchase {
     pub applied: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TrafficPurchase {
     pub subscription_id: SubscriptionId,
     pub bytes: u64,
     pub applied: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub quotas: Vec<i64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "item", rename_all = "snake_case")]
 pub enum Purchase {
     Devices(DevicesPurchase),
@@ -680,6 +712,20 @@ fn parse_request(kind: &str, payload: &serde_json::Value) -> Result<OptionItem, 
         other => return Err(ModuleError::Invalid(format!("неизвестная опция: {other}"))),
     };
     parsed.map_err(|e| ModuleError::Invalid(format!("опция не разобрана: {e}")))
+}
+
+fn sold_quotas(order: &Order) -> Vec<i64> {
+    order
+        .quote
+        .lines
+        .iter()
+        .find_map(|line| match &line.kind {
+            QuoteLineKind::TrafficAddon { quotas, .. } => {
+                Some(quotas.iter().map(|q| q.id).collect())
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
 }
 
 fn device_days(order: &Order) -> u32 {
@@ -772,6 +818,7 @@ pub async fn record_purchase(ctx: &ModuleContext, order: &Order) -> Result<Purch
                 .and_then(|b| u64::try_from(b).ok())
                 .unwrap_or(0),
             applied: applied.is_some(),
+            quotas: sold_quotas(order),
         })
     } else {
         Purchase::Devices(DevicesPurchase {
@@ -873,9 +920,20 @@ impl Module for OptionsModule {
                     .await?;
             }
             Purchase::Traffic(purchase) if !purchase.applied => {
-                ctx.core
-                    .apply_traffic_addon(order.id, purchase.subscription_id, purchase.bytes)
-                    .await?;
+                if purchase.quotas.is_empty() {
+                    ctx.core
+                        .apply_traffic_addon(order.id, purchase.subscription_id, purchase.bytes)
+                        .await?;
+                } else {
+                    ctx.core
+                        .apply_quota_addon(
+                            order.id,
+                            purchase.subscription_id,
+                            purchase.bytes,
+                            &purchase.quotas,
+                        )
+                        .await?;
+                }
             }
             _ => return Ok(()),
         }
@@ -1121,6 +1179,7 @@ mod tests {
             ],
             limit_bytes: Some(100 * GIB),
             used_bytes: Some(98 * GIB),
+            quotas: Vec::new(),
             extra_bytes: 0,
             leftover: TrafficLeftover::Burn,
             reset: TrafficReset::Month,
@@ -1134,7 +1193,13 @@ mod tests {
         let q = traffic_quote(&sample_traffic(), 10).unwrap();
         assert_eq!(q.total, usd(150));
         assert_eq!(q.stars.unwrap().total, Stars(75));
-        assert_eq!(q.lines[0].kind, QuoteLineKind::TrafficAddon { gb: 10 });
+        assert_eq!(
+            q.lines[0].kind,
+            QuoteLineKind::TrafficAddon {
+                gb: 10,
+                quotas: Vec::new()
+            }
+        );
         assert_eq!(q.lines[0].label, "Трафик: +10\u{a0}ГБ");
         assert!(
             traffic_quote(&sample_traffic(), 50)

@@ -66,6 +66,8 @@ pub enum QuoteLineKind {
     },
     TrafficAddon {
         gb: u32,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        quotas: Vec<QuotaShare>,
     },
     Adjustment {
         source: AdjustmentSource,
@@ -75,6 +77,31 @@ pub enum QuoteLineKind {
         percent: u8,
     },
     TopUp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuotaShare {
+    pub id: i64,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_en: Option<String>,
+}
+
+pub fn quota_names(quotas: &[QuotaShare], locale: Locale) -> Option<String> {
+    if quotas.is_empty() {
+        return None;
+    }
+    Some(
+        quotas
+            .iter()
+            .map(|quota| match (locale, &quota.title_en) {
+                (Locale::En, Some(title)) => format!("“{title}”"),
+                (Locale::En, None) => format!("“{}”", quota.title),
+                (Locale::Ru, _) => format!("«{}»", quota.title),
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,8 +149,12 @@ impl QuoteLine {
             QuoteLineKind::DeviceDiscount { count, percent } => {
                 device_discount_label(*count, *percent, en)
             }
-            QuoteLineKind::TrafficAddon { gb } => {
-                format!("Traffic: +{}", format::gigabytes_in(u64::from(*gb), en))
+            QuoteLineKind::TrafficAddon { gb, quotas } => {
+                let gb = format::gigabytes_in(u64::from(*gb), en);
+                match quota_names(quotas, en) {
+                    Some(names) => format!("Traffic, {names}: +{gb}"),
+                    None => format!("Traffic: +{gb}"),
+                }
             }
             QuoteLineKind::TopUp => "Balance top-up".into(),
             QuoteLineKind::Promotion { .. } => self.label.clone(),

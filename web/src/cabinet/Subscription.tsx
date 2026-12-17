@@ -21,7 +21,7 @@ import { TelegramReminderBlock } from './TelegramReminder';
 import { PromoBox } from './PromoBox';
 import { SubSwitch, useSubDetail, useSubs } from './SubSwitch';
 import { pendingTrial } from './subs';
-import { explanation, heldBalance, periodTitle, statusWord, trafficLine, type Catalog, type Referral } from './model';
+import { explanation, heldBalance, periodTitle, quotaMeter, statusWord, trafficLine, type Catalog, type Referral } from './model';
 import { loadTrial, NO_TRIAL, requestTrial, trialFacts, trialPlaces, trialTitle, TRIAL_PREPARING, type TrialCheck, type TrialOffer } from './trial';
 
 function failText(err: unknown, fallback: string): string {
@@ -247,6 +247,7 @@ export function SubscriptionPage() {
   const status = statusWord(view, blocked);
   const note = explanation(view, blocked);
   const traffic = view ? trafficLine(view) : null;
+  const quotas = view && !blocked && view.status !== 'expired' ? (view.quotas ?? []).map(quotaMeter) : [];
   const expire = view?.subscription.mirror.expire_at ?? null;
   const expired = view?.status === 'expired';
   const left = view?.progress?.days_left ?? 0;
@@ -258,6 +259,13 @@ export function SubscriptionPage() {
   const balanceOff = me.balance_enabled === false;
   const held = heldBalance(me);
   const showBalance = !balanceOff || me.balance.minor > 0 || held !== null;
+
+  const quotaFacts = quotas.map((quota) => (
+    <span key={quota.id}>
+      {quota.title}:{' '}
+      <strong className={quota.out ? 'cb-warn' : undefined}>{t('{n} из {limit}', { n: quota.used, limit: quota.limit })}</strong> · {[quota.tail, quota.checked].filter(Boolean).join(' · ')}
+    </span>
+  ));
 
   const mayReissue = site.client_access?.reissue !== false;
   const reissueBlock = !mayReissue ? null : reissued ? (
@@ -397,7 +405,7 @@ export function SubscriptionPage() {
         <span style={{ width: `${Math.round(share * 100)}%` }} />
       </div>
       {phone ? (
-        traffic || note ? (
+        traffic || note || quotas.length ? (
           <div className="cb-meta">
             {traffic ? (
               <span>
@@ -405,6 +413,7 @@ export function SubscriptionPage() {
                 {traffic.tail}
               </span>
             ) : null}
+            {quotaFacts}
             {note ? <span>{note}</span> : null}
           </div>
         ) : null
@@ -422,6 +431,7 @@ export function SubscriptionPage() {
                 <strong>{t('без лимита')}</strong>
               )}
             </span>
+            {quotaFacts}
             {namedCountries(view.countries).length ? (
               <span>
                 {t('Серверы:')}{' '}

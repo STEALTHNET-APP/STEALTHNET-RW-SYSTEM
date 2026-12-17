@@ -1,5 +1,5 @@
 import type { Grace, Renewal, Subscription } from '../admin/clients/types';
-import { count, dateLong, days, NBSP, type Money } from '../lib/format';
+import { count, dateLong, dateTime, days, NBSP, traffic, type Money } from '../lib/format';
 import { lang, t } from '../lib/i18n';
 import type { ChannelBonusOffer } from './channelOffer';
 import { graceOf } from './grace';
@@ -36,6 +36,18 @@ export type SubscriptionView = {
   tariff: TariffBrief | null;
   renewal?: Renewal | null;
   grace?: Grace | null;
+  quotas?: ServerQuota[];
+};
+
+export type ServerQuota = {
+  rule_id: number;
+  title: string;
+  used_bytes: number;
+  limit_bytes: number;
+  resets_at: string;
+  checked_at: string | null;
+  cut: boolean;
+  sell: boolean;
 };
 
 export type ClientMe = {
@@ -348,6 +360,30 @@ export function trafficMeter(view: SubscriptionView): TrafficMeter | null {
     share: Math.min(1, used / limit),
     tail: resetWhen(reset, view.subscription).tail,
     exhausted,
+  };
+}
+
+function lowerFirst(text: string): string {
+  return text.charAt(0).toLowerCase() + text.slice(1);
+}
+
+export type QuotaMeter = { id: number; title: string; used: string; limit: string; left: string; share: number; tail: string; checked: string | null; out: boolean; sell: boolean };
+
+export function quotaMeter(quota: ServerQuota): QuotaMeter {
+  const limit = Math.max(quota.limit_bytes, 1);
+  const date = dateLong(quota.resets_at, false);
+  const out = quota.cut || quota.used_bytes >= quota.limit_bytes;
+  return {
+    id: quota.rule_id,
+    title: quota.title,
+    used: traffic(quota.used_bytes),
+    limit: traffic(quota.limit_bytes),
+    left: traffic(Math.max(quota.limit_bytes - quota.used_bytes, 0)),
+    share: Math.min(1, quota.used_bytes / limit),
+    tail: quota.cut ? t('серверы вернутся {date}', { date }) : t('обновится {date}', { date }),
+    checked: quota.checked_at ? t('проверено {when}', { when: lowerFirst(dateTime(quota.checked_at)) }) : null,
+    out,
+    sell: quota.sell,
   };
 }
 

@@ -17,6 +17,8 @@ pub fn default(key: &str) -> Option<&'static str> {
         }
         "menu.single_traffic" => "Traffic: {used} of {limit}",
         "menu.single_traffic_unlimited" => "Traffic: unlimited",
+        "menu.single_quota" => "{title}: {used} of {limit} as of {time}, resets {date}",
+        "menu.single_quota_cut" => "{title}: {used} of {limit} used, servers return {date}",
         "menu.single_devices" => "Devices: {count} of {limit}",
         "menu.single_devices_limit" => "Devices allowed: {limit}",
         "menu.balance" => "Balance: {balance}",
@@ -71,6 +73,8 @@ pub fn default(key: &str) -> Option<&'static str> {
         "sub.traffic_reset_date" => ", resets {date}",
         "sub.traffic_reset_payment" => ", resets on renewal",
         "sub.traffic_unlimited" => "Traffic: unlimited",
+        "sub.quota" => "{title}: {used} of {limit} as of {time}, resets {date}",
+        "sub.quota_cut" => "{title}: {used} of {limit} used, servers return {date}",
         "sub.devices" => "Devices: {count} of {limit}",
         "sub.devices_limit" => "Devices allowed: {limit}",
         "sub.autorenew_on" => "Auto-renewal: on",
@@ -454,6 +458,12 @@ pub fn default(key: &str) -> Option<&'static str> {
         "opt.btn.count" => "+{count}",
         "opt.traffic" => {
             "Used {used} of {limit}. Extra traffic is used after the main allowance.\n{note}\nChoose a pack:"
+        }
+        "opt.traffic_quota" => {
+            "{quotas}\n\nExtra gigabytes are added to this quota. Whatever you don't use expires when it resets or you renew.\nChoose a pack:"
+        }
+        "opt.traffic_quotas" => {
+            "{quotas}\n\nExtra gigabytes are added to each of these quotas. Whatever you don't use expires when the quota resets or you renew.\nChoose a pack:"
         }
         "opt.traffic_burn_payment" => "Whatever you don't use before renewal expires.",
         "opt.traffic_carry_payment" => "Unused traffic carries over after renewal.",
@@ -858,6 +868,9 @@ pub fn default(key: &str) -> Option<&'static str> {
             "{when} you've used {used} with a limit of {limit} {per}. Access is restricted until {until} and comes back on its own."
         }
         "notify.traffic_lifted" => "The traffic restriction is lifted, the VPN works again.",
+        "notify.node_quota_early" => {
+            "You have {left} left on the “{title}” servers: {used} of {limit} {per} used. The counter resets on {until}."
+        }
         "notify.node_quota_warning" => {
             "You've used {used} of {limit} {per} on the “{title}” servers."
         }
@@ -891,6 +904,7 @@ pub fn default(key: &str) -> Option<&'static str> {
         "notify.btn.reply" => "Reply",
         "notify.btn.support" => "Support",
         "notify.btn.referral" => "Invite a friend",
+        "notify.btn.buy_traffic" => "Buy more traffic",
         "notify.btn.contests" => "Giveaways",
         "notify.btn.email" => "Sign in by email",
         "common.btn.menu" => "Main menu",

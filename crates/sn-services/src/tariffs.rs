@@ -443,7 +443,7 @@ impl TariffInput {
     fn addon(&self) -> Option<TrafficAddon> {
         self.traffic_addon
             .clone()
-            .filter(|addon| !addon.packs.is_empty() && self.traffic.is_limited())
+            .filter(|addon| !addon.packs.is_empty())
     }
 
     pub fn to_new(&self) -> NewTariff {

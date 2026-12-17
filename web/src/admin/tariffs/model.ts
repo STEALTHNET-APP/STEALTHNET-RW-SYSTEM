@@ -376,26 +376,24 @@ export function inputOf(draft: Draft, currency: Currency): { body: unknown; erro
     return { body: null, error: 'Лимит трафика: целое число гигабайт' };
   }
   const packs: TrafficPack[] = [];
-  if (gb !== null) {
-    for (const pack of draft.packs) {
-      const size = Number(pack.gb);
-      if (!Number.isInteger(size) || size < 1 || size > 100000) {
-        return { body: null, error: 'Пакет трафика: от 1 до 100 000 ГБ' };
-      }
-      if (packs.some((p) => p.gb === size)) {
-        return { body: null, error: `Пакет ${size} ГБ указан дважды` };
-      }
-      const price = fromRaw(pack.price, currency);
-      if (price === 'bad' || price === null) {
-        return { body: null, error: `Пакет ${size} ГБ: укажите цену` };
-      }
-      const stars = pack.stars.trim() ? Number(pack.stars) : null;
-      if (stars !== null && (!Number.isInteger(stars) || stars <= 0)) {
-        return { body: null, error: 'Цена пакета в звёздах: целое число больше нуля' };
-      }
-      const prices = currency === 'RUB' ? { rub: price, usd: pack.other } : { usd: price, rub: pack.other };
-      packs.push({ gb: size, prices, stars });
+  for (const pack of draft.packs) {
+    const size = Number(pack.gb);
+    if (!Number.isInteger(size) || size < 1 || size > 100000) {
+      return { body: null, error: 'Пакет трафика: от 1 до 100 000 ГБ' };
     }
+    if (packs.some((p) => p.gb === size)) {
+      return { body: null, error: `Пакет ${size} ГБ указан дважды` };
+    }
+    const price = fromRaw(pack.price, currency);
+    if (price === 'bad' || price === null) {
+      return { body: null, error: `Пакет ${size} ГБ: укажите цену` };
+    }
+    const stars = pack.stars.trim() ? Number(pack.stars) : null;
+    if (stars !== null && (!Number.isInteger(stars) || stars <= 0)) {
+      return { body: null, error: 'Цена пакета в звёздах: целое число больше нуля' };
+    }
+    const prices = currency === 'RUB' ? { rub: price, usd: pack.other } : { usd: price, rub: pack.other };
+    packs.push({ gb: size, prices, stars });
   }
   return {
     error: null,

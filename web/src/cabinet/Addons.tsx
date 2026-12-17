@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, ApiError } from '../lib/api';
-import { dateLong, money, MINUS, traffic } from '../lib/format';
+import { dateLong, money, MINUS } from '../lib/format';
 import { t } from '../lib/i18n';
-import { addonItem, addonLadder, daysText, doneText, firstKind, leftoverText, offerUrl, type AddonChoice, type AddonKind, type AddonsOffer, type ItemQuote, type PayResult } from './extras';
+import { addonItem, addonLadder, daysText, doneText, firstKind, leftoverText, offerUrl, spentText, type AddonChoice, type AddonKind, type AddonsOffer, type ItemQuote, type PayResult } from './extras';
 import { Card, useCabinet } from './CabinetApp';
 import { RemoveDevice } from './RemoveDevice';
 import { CancelPaymentButton, CancelPaymentError } from './CancelPayment';
@@ -105,7 +105,7 @@ export function AddonsPage() {
   const devices = offer?.devices.offer ?? null;
   const trafficOffer = offer?.traffic.offer ?? null;
   const choice: AddonChoice | null =
-    kind === 'devices' ? (devices && devices.can_add > 0 ? { kind: 'devices', count: Math.min(count, devices.can_add) } : null) : trafficOffer && pack !== null ? { kind: 'traffic', gb: pack } : null;
+    kind === 'devices' ? (devices && devices.can_add > 0 ? { kind: 'devices', count: Math.min(count, devices.can_add) } : null) : trafficOffer && pack !== null ? { kind: 'traffic', gb: pack, quota: Boolean(trafficOffer.quotas?.length) } : null;
   const choiceKey = choice ? JSON.stringify(choice) : '';
 
   useEffect(() => {
@@ -364,7 +364,7 @@ export function AddonsPage() {
             <Card className="cb-pick" label={t('Трафик')}>
               <h2 className="cb-h2">{t('Трафик')}</h2>
               <p className="cb-muted">
-                {t('Израсходовано {used} из {limit}. Докупленный трафик расходуется после основного.', { used: traffic(trafficOffer.used_bytes ?? 0), limit: traffic(trafficOffer.limit_bytes ?? 0) })} {leftoverText(trafficOffer)}
+                {spentText(trafficOffer)} {leftoverText(trafficOffer)}
               </p>
               <div role="radiogroup" aria-label={t('Пакет трафика')} className="cb-terms">
                 {trafficOffer.packs.map((p) => (

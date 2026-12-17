@@ -24,6 +24,7 @@ use sn_domain::settings::CoreSettings;
 use sn_domain::subscription::Subscription;
 use sn_modules::catalog::antibot::signups::Refusal;
 use sn_modules::catalog::leaving::{PRESS, SKIP};
+use sn_modules::catalog::limits::quotas::offer::SubQuota;
 use sn_modules::catalog::utm::clicks::ClickChannel;
 use sn_modules::catalog::{
     antibot, broadcast, gifts as gift_module, options, promo, promolinks, referral,
@@ -1240,7 +1241,7 @@ async fn has_balance(services: &Services, client: &Client) -> Result<bool, BotEr
 
 const MENU_HEAD: [&str; 2] = ["menu.title", "menu.greeting"];
 const MENU_NONE: [&str; 1] = ["menu.no_subscription"];
-const MENU_SINGLE: [&str; 9] = [
+const MENU_SINGLE: [&str; 11] = [
     "menu.single",
     "menu.single_until",
     "menu.single_ended",
@@ -1248,6 +1249,8 @@ const MENU_SINGLE: [&str; 9] = [
     "menu.single_grace_limited",
     "menu.single_traffic",
     "menu.single_traffic_unlimited",
+    "menu.single_quota",
+    "menu.single_quota_cut",
     "menu.single_devices",
     "menu.single_devices_limit",
 ];
@@ -1268,7 +1271,7 @@ fn single_lines(
     c: &BotContent,
     subscription: &Subscription,
     tariff: &str,
-    grace: Option<sn_services::grace::GraceView>,
+    (grace, quotas): (Option<sn_services::grace::GraceView>, &[SubQuota]),
     now: chrono::DateTime<chrono::Utc>,
     offset: chrono::FixedOffset,
     common: &[(&str, Value<'_>)],
@@ -1328,6 +1331,16 @@ fn single_lines(
             None => menu_text(c, "menu.single_traffic_unlimited", &[], common),
         },
     );
+    for quota in quotas {
+        lines.push(account::quota_line(
+            c,
+            quota,
+            ("menu.single_quota", "menu.single_quota_cut"),
+            now,
+            offset,
+            common,
+        ));
+    }
     match (mirror.devices_count, mirror.hwid_limit.filter(|l| *l > 0)) {
         (Some(count), Some(limit)) => lines.push(menu_text(
             c,
@@ -1360,6 +1373,10 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
     let graces: Vec<_> = views
         .iter()
         .filter_map(|v| v.grace.map(|g| (v.subscription.id, g)))
+        .collect();
+    let quotas: std::collections::HashMap<_, _> = views
+        .iter()
+        .map(|v| (v.subscription.id, v.quotas.clone()))
         .collect();
     let subscriptions = live(views);
     let balance_line = subscriptions.len() == 1 && services.payments().balance_enabled();
@@ -1411,7 +1428,8 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
                 .iter()
                 .find(|(id, _)| *id == only.id)
                 .map(|(_, g)| *g);
-            for line in single_lines(c, only, &tariff, grace, now, offset, &common) {
+            let quotas = quotas.get(&only.id).map_or(&[][..], Vec::as_slice);
+            for line in single_lines(c, only, &tariff, (grace, quotas), now, offset, &common) {
                 lines.add(line);
             }
             if balance_line {

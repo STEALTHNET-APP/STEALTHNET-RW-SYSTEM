@@ -72,3 +72,18 @@ test('состояние случая и строка клиента', () => {
   assert.match(quotaLine({ ...quota, event_id: 4 }).note, /новый период/);
   assert.match(quotaLine({ ...quota, free: true }).note, /не действует/);
 });
+
+test('новые действия квоты перечислены в списке, старые правила их не получают', () => {
+  const rule = { ...emptyQuota(), id: 1, warn: true, cut_squad: 'a' };
+  assert.equal(quotaActions(rule, squads), 'Снять сквад «Игры», написать клиенту');
+  assert.equal(
+    quotaActions({ ...rule, sell: true, show_client: true, early_percent: 80 }, squads),
+    'Снять сквад «Игры», написать клиенту, предупредить на 80%, показывать остаток клиенту, продавать гигабайты',
+  );
+  assert.equal(quotaActions({ ...rule, cut_squad: null, sell: true }, squads), 'Написать клиенту');
+});
+
+test('пример предупреждения заранее считает остаток от порога', () => {
+  const look = { title: 'Игры', titleEn: '', period: 'month', gb: 50, offset: 0, now: new Date('2026-12-10T00:00:00Z') };
+  assert.equal(plain(quotaSample('{used} из {limit}, осталось {left}', look, 'ru', 80)), '40 ГБ из 50 ГБ, осталось 10 ГБ');
+});

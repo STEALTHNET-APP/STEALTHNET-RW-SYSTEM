@@ -14,6 +14,7 @@ use sn_domain::subscription::{
     AdminStatus, AutoRenewState, PeriodProgress, Subscription, SubscriptionStatus, admin_status,
     period_progress,
 };
+use sn_modules::catalog::limits::quotas::offer::{self as quota_offer, SubQuota};
 use sn_remnawave::{
     DateRange, DropConnectionsRequest, HwidDevice, HwidDevices, RemnaError, RemnaUser,
     RemnawaveApi, RevokeRequest, UpdateUserRequest, UserStatus,
@@ -65,6 +66,8 @@ pub mod actions {
     pub const DEVICE_ADDON: &str = "subscription.device_addon";
     pub const DEVICE_REMOVED: &str = "subscription.device_removed";
     pub const TRAFFIC_ADDON: &str = "subscription.traffic_addon";
+    pub const QUOTA_ADDON: &str = "subscription.quota_addon";
+    pub const QUOTA_ADDON_REVOKED: &str = "subscription.quota_addon_revoked";
     pub const EXTRA_TRAFFIC_SETTLED: &str = "subscription.extra_traffic_settled";
 }
 
@@ -114,6 +117,8 @@ pub struct SubscriptionView {
     pub tariff: Option<crate::clients::TariffBrief>,
     pub renewal: Option<crate::renewals::RenewalView>,
     pub grace: Option<crate::grace::GraceView>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub quotas: Vec<SubQuota>,
 }
 
 async fn tariff_brief(
@@ -129,6 +134,29 @@ async fn tariff_brief(
         Err(sn_store::StoreError::NotFound(_)) => Ok(None),
         Err(err) => Err(err.into()),
     }
+}
+
+async fn client_quotas(
+    db: &mut impl sn_store::Db,
+    subscription: &Subscription,
+    tariff: Option<&mut crate::clients::TariffBrief>,
+    now: DateTime<Utc>,
+) -> ServiceResult<Vec<SubQuota>> {
+    let found = quota_offer::of_subscriptions(db, &[subscription.id], now)
+        .await?
+        .remove(&subscription.id)
+        .unwrap_or_default();
+    if let Some(tariff) = tariff {
+        let unlimited =
+            !tariff.traffic.is_limited() || subscription.mirror.traffic_limit_bytes == Some(0);
+        if unlimited {
+            tariff.sells_traffic = tariff.quota_packs && found.iter().any(|quota| quota.sell);
+        }
+    }
+    Ok(found
+        .into_iter()
+        .filter(|quota| quota.show && !quota.free && quota.checked_at.is_some())
+        .collect())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -593,7 +621,8 @@ impl<'a> SubscriptionOps<'a> {
         let client = conn.clients().get(subscription.client_id).await?;
         let now = self.services.now();
         let currency = self.services.settings().currency;
-        let tariff = tariff_brief(&mut conn, subscription.tariff_id, currency).await?;
+        let mut tariff = tariff_brief(&mut conn, subscription.tariff_id, currency).await?;
+        let quotas = client_quotas(&mut conn, &subscription, tariff.as_mut(), now).await?;
         let renewal = self
             .services
             .renewals()
@@ -618,6 +647,7 @@ impl<'a> SubscriptionOps<'a> {
             tariff,
             renewal,
             grace,
+            quotas,
             subscription,
         })
     }
@@ -666,7 +696,8 @@ impl<'a> SubscriptionOps<'a> {
         let mut views = Vec::with_capacity(subscriptions.len());
         let currency = self.services.settings().currency;
         for subscription in subscriptions {
-            let tariff = tariff_brief(&mut conn, subscription.tariff_id, currency).await?;
+            let mut tariff = tariff_brief(&mut conn, subscription.tariff_id, currency).await?;
+            let quotas = client_quotas(&mut conn, &subscription, tariff.as_mut(), now).await?;
             let renewal = self
                 .services
                 .renewals()
@@ -681,6 +712,7 @@ impl<'a> SubscriptionOps<'a> {
                 tariff,
                 renewal,
                 grace,
+                quotas,
                 subscription,
             });
         }

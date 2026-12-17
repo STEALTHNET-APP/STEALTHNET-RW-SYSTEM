@@ -1,7 +1,7 @@
-import { count, type Money } from '../lib/format';
+import { count, traffic, type Money } from '../lib/format';
 import { api } from '../lib/api';
 import { t } from '../lib/i18n';
-import { ladderText, type CheckoutMethod, type DeviceDiscount, type Quote, type TrafficReset } from './model';
+import { ladderText, quotaMeter, type CheckoutMethod, type DeviceDiscount, type Quote, type ServerQuota, type TrafficReset } from './model';
 
 export type Unavailable = { code: string; message: string };
 
@@ -33,6 +33,7 @@ export type TrafficOffer = {
   reset: TrafficReset;
   expire_at: string;
   window_ends_at: string | null;
+  quotas?: ServerQuota[];
 };
 
 export type AddonsOffer = {
@@ -56,7 +57,7 @@ export function addonLadder(discounts: DeviceDiscount[]): string {
 
 export type AddonKind = 'devices' | 'traffic';
 
-export type AddonChoice = { kind: 'devices'; count: number } | { kind: 'traffic'; gb: number };
+export type AddonChoice = { kind: 'devices'; count: number } | { kind: 'traffic'; gb: number; quota?: boolean };
 
 export type ItemQuote = { quote: Quote['quote']; methods: CheckoutMethod[] };
 
@@ -78,6 +79,9 @@ export function offerUrl(subscriptionId: number): string {
 const PERIODIC: TrafficReset[] = ['day', 'week', 'month', 'month_rolling'];
 
 export function leftoverText(offer: TrafficOffer): string {
+  if (offer.quotas?.length) {
+    return offer.quotas.length > 1 ? t('Докупленные гигабайты прибавятся к каждой из этих квот. Что не израсходуете, сгорит, когда квота обновится или вы продлите подписку.') : t('Докупленные гигабайты прибавятся к этой квоте. Что не израсходуете, сгорит, когда она обновится или вы продлите подписку.');
+  }
   const periodic = PERIODIC.includes(offer.reset);
   if (offer.leftover === 'carry') {
     return periodic ? t('Неизрасходованный остаток перейдёт на следующий период после сброса трафика.') : t('Неизрасходованный остаток сохранится после продления.');
@@ -103,6 +107,20 @@ export function firstKind(offer: AddonsOffer, asked: string | null): AddonKind {
   return offer.devices.offer && offer.devices.offer.can_add > 0 ? 'devices' : offer.traffic.offer ? 'traffic' : 'devices';
 }
 
+export function spentText(offer: TrafficOffer): string {
+  const quotas = offer.quotas ?? [];
+  if (quotas.length) {
+    return quotas
+      .map(quotaMeter)
+      .map((m) => t('{title}: {used} из {limit}, {tail}.', { title: m.title, used: m.used, limit: m.limit, tail: m.tail }))
+      .join(' ');
+  }
+  return t('Израсходовано {used} из {limit}. Докупленный трафик расходуется после основного.', { used: traffic(offer.used_bytes ?? 0), limit: traffic(offer.limit_bytes ?? 0) });
+}
+
 export function doneText(choice: AddonChoice): string {
+  if (choice.kind === 'traffic' && choice.quota) {
+    return t('Готово, к квоте прибавлено {n} ГБ.', { n: choice.gb });
+  }
   return choice.kind === 'devices' ? t('Готово, лимит устройств вырос на {n}.', { n: choice.count }) : t('Готово, лимит трафика вырос на {n} ГБ.', { n: choice.gb });
 }

@@ -3,7 +3,8 @@ use crate::handler::{Screen, Turn, live, status_text, subscription_names, tariff
 use crate::session::{Awaiting, DevicePick};
 use crate::telegram::{Button, Keyboard};
 use crate::text;
-use crate::ui::{self, Html, Lines, Text};
+use crate::ui::{self, Html, Lines, Text, Value};
+use chrono::{DateTime, FixedOffset, Utc};
 use sn_domain::bot_content::Section;
 use sn_domain::bot_layout::{Screen as LayoutScreen, SubscriptionFacts, arrange};
 use sn_domain::client::{Client, Locale};
@@ -17,6 +18,7 @@ use sn_domain::settings::{TRIAL_NAME_MAX, TrialVariant};
 use sn_domain::subscription::Subscription;
 use sn_domain::traffic::{NextReset, next_reset};
 use sn_modules::catalog::antibot;
+use sn_modules::catalog::limits::quotas::offer::SubQuota;
 use sn_payments::{MethodsContext, ProviderKind};
 use sn_services::bot_content::BotContent;
 use sn_services::checkout::{Channel, CheckoutResult};
@@ -62,6 +64,38 @@ pub(crate) async fn trial_preparing(
         return Ok(false);
     }
     Ok(services.checkout().trial_preparing(client.id).await?)
+}
+
+pub(crate) fn quota_line(
+    c: &BotContent,
+    quota: &SubQuota,
+    (key, cut): (&str, &str),
+    now: DateTime<Utc>,
+    offset: FixedOffset,
+    common: &[(&str, Value<'_>)],
+) -> String {
+    let checked = quota.checked_at.unwrap_or(now).with_timezone(&offset);
+    let time = if checked.date_naive() == now.with_timezone(&offset).date_naive() {
+        checked.format("%H:%M").to_string()
+    } else {
+        format!(
+            "{} {}",
+            text::day_month(checked.with_timezone(&Utc), offset),
+            checked.format("%H:%M")
+        )
+    };
+    let used = text::traffic(quota.used_bytes);
+    let limit = text::traffic(quota.limit_bytes);
+    let date = text::day_month(quota.resets_at, offset);
+    let mut vars = vec![
+        ("title", Text(quota.title.as_str())),
+        ("used", Text(used.as_str())),
+        ("limit", Text(limit.as_str())),
+        ("time", Text(time.as_str())),
+        ("date", Text(date.as_str())),
+    ];
+    vars.extend(common.iter().cloned());
+    ui::text(c, if quota.cut { cut } else { key }, &vars)
 }
 
 pub async fn subscriptions(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> {
@@ -227,6 +261,16 @@ pub async fn subscription(
             ));
         }
         None => lines.add(ui::text(c, "sub.traffic_unlimited", &[])),
+    }
+    for quota in &view.quotas {
+        lines.add(quota_line(
+            c,
+            quota,
+            ("sub.quota", "sub.quota_cut"),
+            now,
+            offset,
+            &[],
+        ));
     }
     match (
         sub.mirror.devices_count,

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, ApiError } from '../lib/api';
-import { dateLong, money, MINUS, traffic } from '../lib/format';
+import { dateLong, money, MINUS } from '../lib/format';
 import { t } from '../lib/i18n';
 import { linesOf, stars } from '../cabinet/model';
-import { addonItem, addonLadder, daysText, doneText, firstKind, leftoverText, offerUrl, type AddonChoice, type AddonKind, type AddonsOffer, type ItemQuote, type PayResult } from '../cabinet/extras';
+import { addonItem, addonLadder, daysText, doneText, firstKind, leftoverText, offerUrl, spentText, type AddonChoice, type AddonKind, type AddonsOffer, type ItemQuote, type PayResult } from '../cabinet/extras';
 import type { HomeNote } from './homeNote';
 import { BackHead, MiniSubSwitch, useMini } from './MiniApp';
 import { openExternal, webApp } from './telegram';
@@ -81,7 +81,7 @@ export function MiniAddons() {
   const devices = offer?.devices.offer ?? null;
   const trafficOffer = offer?.traffic.offer ?? null;
   const choice: AddonChoice | null =
-    kind === 'devices' ? (devices && devices.can_add > 0 ? { kind: 'devices', count: Math.min(count, devices.can_add) } : null) : trafficOffer && pack !== null ? { kind: 'traffic', gb: pack } : null;
+    kind === 'devices' ? (devices && devices.can_add > 0 ? { kind: 'devices', count: Math.min(count, devices.can_add) } : null) : trafficOffer && pack !== null ? { kind: 'traffic', gb: pack, quota: Boolean(trafficOffer.quotas?.length) } : null;
   const choiceKey = choice ? JSON.stringify(choice) : '';
 
   useEffect(() => {
@@ -278,9 +278,7 @@ export function MiniAddons() {
       {kind === 'traffic' && trafficOffer ? (
         <>
           <p className="mn-notes">
-            <span>
-              {t('Израсходовано {used} из {limit}. Докупленный трафик расходуется после основного.', { used: traffic(trafficOffer.used_bytes ?? 0), limit: traffic(trafficOffer.limit_bytes ?? 0) })}
-            </span>
+            <span>{spentText(trafficOffer)}</span>
             <span>{leftoverText(trafficOffer)}</span>
           </p>
           <div role="radiogroup" aria-label={t('Пакет трафика')} className="mn-terms">

@@ -1253,18 +1253,40 @@ fn traffic_screen(turn: &Turn<'_>, offer: &TrafficOffer, both: bool) -> Screen {
     let c = &*content;
     let sub = offer.subscription_id;
     let note = ui::text(c, leftover_key(offer.reset, offer.leftover), &[]);
-    let message = ui::text(
-        c,
-        "opt.traffic",
-        &[
-            ("used", Text(&text::traffic(offer.used_bytes.unwrap_or(0)))),
-            (
-                "limit",
-                Text(&text::traffic(offer.limit_bytes.unwrap_or(0))),
-            ),
-            ("note", Html(&note)),
-        ],
-    );
+    let services = turn.services();
+    let offset = services.settings().remna_offset();
+    let quotas = offer
+        .quotas
+        .iter()
+        .map(|quota| {
+            crate::account::quota_line(
+                c,
+                quota,
+                ("sub.quota", "sub.quota_cut"),
+                services.now(),
+                offset,
+                &[],
+            )
+        })
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let message = match offer.quotas.len() {
+        0 => ui::text(
+            c,
+            "opt.traffic",
+            &[
+                ("used", Text(&text::traffic(offer.used_bytes.unwrap_or(0)))),
+                (
+                    "limit",
+                    Text(&text::traffic(offer.limit_bytes.unwrap_or(0))),
+                ),
+                ("note", Html(&note)),
+            ],
+        ),
+        1 => ui::text(c, "opt.traffic_quota", &[("quotas", Html(&quotas))]),
+        _ => ui::text(c, "opt.traffic_quotas", &[("quotas", Html(&quotas))]),
+    };
     let mut keyboard = Keyboard::new();
     for pack in &offer.packs {
         keyboard = keyboard.push(ui::button(

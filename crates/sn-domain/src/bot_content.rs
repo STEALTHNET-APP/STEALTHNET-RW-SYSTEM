@@ -446,6 +446,18 @@ const ERROR: Var = Var {
     name: "error",
     hint: "текст ошибки",
 };
+const LEFT_TRAFFIC: Var = Var {
+    name: "left",
+    hint: "сколько осталось",
+};
+const QUOTAS: Var = Var {
+    name: "quotas",
+    hint: "квоты на серверы: сколько израсходовано и когда обновятся",
+};
+const CHECKED: Var = Var {
+    name: "time",
+    hint: "когда проверяли расход",
+};
 const TITLE: Var = Var {
     name: "title",
     hint: "название",
@@ -928,6 +940,20 @@ pub static CATALOG: &[Entry] = &[
         &[BRAND, NAME, BALANCE],
     ),
     line(
+        "menu.single_quota",
+        Menu,
+        "Одна подписка: квота на серверы",
+        "{title}: {used} из {limit} на {time}, обновится {date}",
+        &[TITLE, USED, LIMIT, CHECKED, DATE, BRAND, NAME, BALANCE],
+    ),
+    line(
+        "menu.single_quota_cut",
+        Menu,
+        "Одна подписка: квота на серверы израсходована",
+        "{title}: израсходовано {used} из {limit}, серверы вернутся {date}",
+        &[TITLE, USED, LIMIT, CHECKED, DATE, BRAND, NAME, BALANCE],
+    ),
+    line(
         "menu.single_devices",
         Menu,
         "Одна подписка: устройства",
@@ -1206,6 +1232,20 @@ pub static CATALOG: &[Entry] = &[
         "Трафик без лимита",
         "Трафик: без лимита",
         &[],
+    ),
+    line(
+        "sub.quota",
+        Subscription,
+        "Квота на серверы",
+        "{title}: {used} из {limit} на {time}, обновится {date}",
+        &[TITLE, USED, LIMIT, CHECKED, DATE],
+    ),
+    line(
+        "sub.quota_cut",
+        Subscription,
+        "Квота на серверы израсходована",
+        "{title}: израсходовано {used} из {limit}, серверы вернутся {date}",
+        &[TITLE, USED, LIMIT, CHECKED, DATE],
     ),
     line(
         "sub.devices",
@@ -3083,6 +3123,20 @@ pub static CATALOG: &[Entry] = &[
         &[USED, LIMIT, NOTE],
     ),
     text(
+        "opt.traffic_quota",
+        Options,
+        "Трафик к квоте на серверы",
+        "{quotas}\n\nДокупленные гигабайты прибавятся к этой квоте. Что не израсходуете, сгорит, когда она обновится или вы продлите подписку.\nВыберите пакет:",
+        &[QUOTAS],
+    ),
+    text(
+        "opt.traffic_quotas",
+        Options,
+        "Трафик к нескольким квотам на серверы",
+        "{quotas}\n\nДокупленные гигабайты прибавятся к каждой из этих квот. Что не израсходуете, сгорит, когда квота обновится или вы продлите подписку.\nВыберите пакет:",
+        &[QUOTAS],
+    ),
+    text(
         "opt.traffic_burn_payment",
         Options,
         "Остаток сгорает при продлении",
@@ -4490,6 +4544,13 @@ pub static CATALOG: &[Entry] = &[
         &[],
     ),
     text(
+        "notify.node_quota_early",
+        Notify,
+        "Квота на серверы: трафик заканчивается",
+        "На серверах «{title}» осталось {left}: израсходовано {used} из {limit} {per}. Счётчик обновится {until}.",
+        &[TITLE, USED, LIMIT, LEFT_TRAFFIC, PER, UNTIL],
+    ),
+    text(
         "notify.node_quota_warning",
         Notify,
         "Квота на серверы: лимит израсходован",
@@ -4619,6 +4680,12 @@ pub static CATALOG: &[Entry] = &[
         Notify,
         "Кнопка «Подключить» в сообщении «Подписка готова»",
         "Подключить",
+    ),
+    hideable(
+        "notify.btn.buy_traffic",
+        Notify,
+        "Кнопка «Докупить трафик»",
+        "Докупить трафик",
     ),
     hideable("notify.btn.balance", Notify, "Кнопка «Баланс»", "Баланс"),
     hideable("notify.btn.extend", Notify, "Кнопка «Продлить»", "Продлить"),
@@ -6516,6 +6583,8 @@ mod tests {
             "menu.single_grace_limited",
             "menu.single_traffic",
             "menu.single_traffic_unlimited",
+            "menu.single_quota",
+            "menu.single_quota_cut",
             "menu.single_devices",
             "menu.single_devices_limit",
             "menu.balance",

@@ -26,6 +26,7 @@ type Options = {
   outside: Way;
   bonus?: { left: Money };
   gift: { client_id: number; subscription_id: number | null } | null;
+  quota?: string;
 };
 
 export type RefundResult = { refund_id: number | null; request_id: number | null; pending: boolean; amount: Amount; subscription_error: string | null };
@@ -178,6 +179,7 @@ export function RefundDialog({ paymentId, onClose, onDone }: Props) {
         </p>
       ) : null}
       {options?.note ? <p>{options.note}</p> : null}
+      {options?.quota && !options.note ? <p>{options.quota}</p> : null}
       {options && !options.note && open.length === 0 ? <p>{closedNotes[0] ?? 'Этот платёж вернуть нельзя'}</p> : null}
       {options && !options.note && open.length > 0 ? (
         <>

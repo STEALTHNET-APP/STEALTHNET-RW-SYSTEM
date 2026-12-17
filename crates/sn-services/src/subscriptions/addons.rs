@@ -8,9 +8,11 @@ use crate::remna_sync::store_user;
 use chrono::{DateTime, Duration, Utc};
 use serde_json::json;
 use sn_domain::ids::{ClientId, OrderId, SubscriptionId};
+use sn_domain::order::OrderStatus;
 use sn_domain::subscription::{ExtraTraffic, Subscription};
 use sn_domain::tariff::TrafficLeftover;
 use sn_domain::traffic::{NextReset, TrafficReset, TrafficStrategy, next_reset, unused_extra};
+use sn_modules::catalog::limits::quotas::{offer, store};
 use sn_modules::catalog::options::limit_without_one;
 use sn_modules::{DeviceRefusal, DevicesLeft};
 use sn_remnawave::{RemnaUser, UpdateUserRequest, UserStatus};
@@ -428,6 +430,55 @@ impl SubscriptionOps<'_> {
                     "traffic_limit_before": limit_before,
                     "traffic_limit": bytes_of(after.traffic_limit_bytes),
                     "extra_traffic": state.bytes,
+                }),
+                now,
+            )
+            .await?;
+            tx.commit().await?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn apply_quota_addon(
+        &self,
+        order_id: OrderId,
+        id: SubscriptionId,
+        bytes: u64,
+        quotas: &[i64],
+    ) -> ServiceResult<()> {
+        let subscription = self.owned(id, Actor::System).await?;
+        with_subscription_lock(self.services, id, async {
+            let now = self.services.now();
+            let mut tx = self.services.store().begin().await?;
+            let order = tx.orders().lock(order_id).await?;
+            if store::sale_of(&mut tx, order_id).await? {
+                return Ok(());
+            }
+            if !matches!(order.status, OrderStatus::Paid | OrderStatus::Review) {
+                return Err(ServiceError::rejected(
+                    "addon.order_closed",
+                    "заказ уже закрыт, гигабайты к квоте не добавлены",
+                ));
+            }
+            ensure_live(&subscription)?;
+            let counted = offer::still_counted(&mut tx, id, quotas).await?;
+            if counted.is_empty() {
+                return Err(ServiceError::rejected(
+                    "addon.quota_gone",
+                    "квоты, к которой куплены гигабайты, у подписки больше нет: включите квоту и повторите выдачу или верните деньги",
+                ));
+            }
+            let rules: Vec<i64> = counted.iter().map(|quota| quota.id).collect();
+            store::sell(&mut tx, order_id, id, &rules, bytes, now).await?;
+            audit(
+                &mut tx,
+                &subscription,
+                actions::QUOTA_ADDON,
+                json!({
+                    "order_id": order_id,
+                    "bytes": bytes,
+                    "quotas": counted.iter().map(|quota| quota.title.as_str()).collect::<Vec<_>>(),
                 }),
                 now,
             )

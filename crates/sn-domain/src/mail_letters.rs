@@ -86,6 +86,7 @@ pub enum LetterId {
     TrafficWarning,
     TrafficRestricted,
     TrafficLifted,
+    NodeQuotaEarly,
     NodeQuotaWarning,
     NodeQuotaCut,
     NodeQuotaBack,
@@ -315,6 +316,8 @@ const UNTIL: Var = var(
     Sample::Text("15 февраля, 10:00", "15 February, 10:00"),
 );
 
+const LEFT: Var = var("left", "сколько осталось", Sample::Text("20 ГБ", "20 GB"));
+
 const SERVERS: Var = var(
     "title",
     "название серверов из правила",
@@ -336,7 +339,7 @@ const NEW_EMAIL: Var = var(
     Sample::Text("n***@example.com", "n***@example.com"),
 );
 
-pub const CATALOG: [Spec; 44] = [
+pub const CATALOG: [Spec; 45] = [
     Spec {
         id: LetterId::LoginCode,
         group: Group::Login,
@@ -1104,6 +1107,29 @@ pub const CATALOG: [Spec; 44] = [
         },
     },
     Spec {
+        id: LetterId::NodeQuotaEarly,
+        group: Group::Service,
+        title: "Квота на серверы: трафик заканчивается",
+        when: "Израсходована заданная в правиле доля квоты",
+        vars: &[SERVERS, USED, LIMIT, LEFT, PER, UNTIL],
+        required: &[],
+        path: &["/cabinet"],
+        ru: Texts {
+            subject: &["На серверах «{title}» осталось {left}"],
+            text: &[
+                "На серверах «{title}» осталось {left}: израсходовано {used} из {limit} {per}. Счётчик обновится {until}.",
+            ],
+            button: "Открыть кабинет",
+        },
+        en: Texts {
+            subject: &["{left} left on the “{title}” servers"],
+            text: &[
+                "You have {left} left on the “{title}” servers: {used} of {limit} {per} used. The counter resets on {until}.",
+            ],
+            button: "Open your account",
+        },
+    },
+    Spec {
         id: LetterId::NodeQuotaWarning,
         group: Group::Service,
         title: "Квота на серверы: лимит израсходован",
@@ -1360,6 +1386,7 @@ impl LetterId {
             LetterId::TrafficWarning => "traffic_warning",
             LetterId::TrafficRestricted => "traffic_restricted",
             LetterId::TrafficLifted => "traffic_lifted",
+            LetterId::NodeQuotaEarly => "node_quota_early",
             LetterId::NodeQuotaWarning => "node_quota_warning",
             LetterId::NodeQuotaCut => "node_quota_cut",
             LetterId::NodeQuotaBack => "node_quota_back",

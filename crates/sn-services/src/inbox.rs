@@ -15,6 +15,7 @@ use sn_domain::payment::{
     AUTORENEW_METHOD, AmountCheck, NewPayment, NoticeKind, Payment, PaymentStatus, RefundMethod,
     RefundSubscriptionAction, check_paid_amount, providers,
 };
+use sn_modules::catalog::limits::quotas::store as quota_store;
 use sn_modules::{ModuleError, client_discount};
 use sn_payments::providers::{StarsPayment, StarsPreCheckout};
 use sn_payments::{
@@ -352,6 +353,8 @@ pub struct RefundOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bonus: Option<RefundBonus>,
     pub gift: Option<GiftRecipient>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quota: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -532,6 +535,23 @@ fn amount_en(amount: Amount) -> String {
         (None, Some(stars)) => format::stars_in(stars, en),
         (None, None) => amount.to_string(),
     }
+}
+
+fn quota_note(sales: &[quota_store::Sale]) -> Option<String> {
+    let first = sales.first()?;
+    let gb = format::traffic(u64::try_from(first.bytes).unwrap_or(0));
+    let names = sales
+        .iter()
+        .map(|sale| format!("«{}»", sale.title))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(if sales.iter().any(|sale| sale.open) {
+        format!(
+            "После полного возврата {gb} уйдут из квоты {names}. При частичном возврате они останутся у клиента"
+        )
+    } else {
+        format!("Пакет {gb} к квоте {names} уже сгорел вместе со своим периодом, забирать нечего")
+    })
 }
 
 async fn refunded_minor(tx: &mut Tx, payment: PaymentId) -> ServiceResult<i64> {
@@ -2693,6 +2713,7 @@ impl<'a> PaymentInbox<'a> {
                 .transition(order.id, OrderStatus::Refunded)
                 .await?;
             client_discount::returned(tx, &refunded).await?;
+            self.revoke_quota_sale(tx, &refunded, spec.admin).await?;
             refunded
         } else {
             order
@@ -2711,6 +2732,35 @@ impl<'a> PaymentInbox<'a> {
             order,
             bonus_minor,
         })
+    }
+
+    async fn revoke_quota_sale(
+        &self,
+        tx: &mut Tx,
+        order: &Order,
+        admin: Option<AdminId>,
+    ) -> ServiceResult<()> {
+        let sales = quota_store::revoke_sale(tx, order.id, self.services.now()).await?;
+        let Some(first) = sales.first() else {
+            return Ok(());
+        };
+        tx.audit()
+            .record(&AuditEntry {
+                actor_kind: admin.map_or(ActorKind::System, |_| ActorKind::Admin),
+                actor_id: admin.map(|id| id.0),
+                action: crate::subscriptions::actions::QUOTA_ADDON_REVOKED.into(),
+                entity_kind: Some("subscription".into()),
+                entity_id: Some(first.subscription_id),
+                details: serde_json::json!({
+                    "order_id": order.id,
+                    "bytes": first.bytes,
+                    "quotas": sales.iter().map(|sale| sale.title.as_str()).collect::<Vec<_>>(),
+                    "taken": sales.iter().any(|sale| sale.open),
+                }),
+                ip: None,
+            })
+            .await?;
+        Ok(())
     }
 
     async fn reverse_topup(
@@ -3289,6 +3339,7 @@ impl<'a> PaymentInbox<'a> {
         let remaining = (payment.amount.minor - already - waiting).max(0);
         let order = conn.orders().get(payment.order_id).await?;
         let grant = refund_action::gift_grant(&mut conn, order.id).await?;
+        let quota = quota_note(&quota_store::sales(&mut conn, order.id).await?);
         let topup = credits_balance(&order, conn.payments().repeat_action(payment.id).await?);
         let bonus = if topup {
             bonus::left(&mut conn, &payment).await?
@@ -3369,6 +3420,7 @@ impl<'a> PaymentInbox<'a> {
                 client_id: grant.client_id,
                 subscription_id: grant.subscription_id,
             }),
+            quota,
         })
     }
 

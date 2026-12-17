@@ -482,6 +482,16 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Subscriptions,
     ),
     a(
+        "subscription.quota_addon",
+        "Докуплены гигабайты к квоте на серверы",
+        Area::Subscriptions,
+    ),
+    a(
+        "subscription.quota_addon_revoked",
+        "Деньги возвращены, гигабайты убраны из квоты",
+        Area::Subscriptions,
+    ),
+    a(
         "subscription.quota_cut",
         "Снят сквад: израсходована квота на серверы",
         Area::Subscriptions,

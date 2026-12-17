@@ -6,14 +6,16 @@ use chrono::{DateTime, Duration, Utc};
 use sn_domain::alerts::AlertKind;
 use sn_domain::ids::ClientId;
 use sn_domain::module::ModuleId;
-use sn_domain::payment::providers;
+use sn_domain::order::{Order, OrderStatus};
+use sn_domain::payment::{RefundMethod, RefundSubscriptionAction, providers};
 use sn_domain::settings::keys;
 use sn_domain::subscription::{Subscription, SubscriptionStatus};
 use sn_domain::tariff::{CurrencyPrices, Tariff, TrafficAddon, TrafficLeftover, TrafficPack};
 use sn_domain::traffic::{GIB, TrafficPolicy, TrafficReset};
 use sn_modules::Module;
 use sn_modules::catalog::limits::quotas::{
-    self, QuotaInput, QuotaPeriod, QuotaReport, TEMPLATE_BACK, TEMPLATE_CUT, TEMPLATE_WARNING,
+    self, QuotaInput, QuotaPeriod, QuotaReport, TEMPLATE_BACK, TEMPLATE_CUT, TEMPLATE_EARLY,
+    TEMPLATE_WARNING,
 };
 use sn_modules::catalog::limits::{self, Audience, LimitsModule, TrafficScope};
 use sn_modules::catalog::options::{ITEM_TRAFFIC, OptionsModule, TrafficRequest};
@@ -83,6 +85,11 @@ fn quota(gb: f64) -> QuotaInput {
         fallback_squad: None,
         message: None,
         message_en: None,
+        sell: false,
+        show_client: false,
+        early_percent: None,
+        early_message: None,
+        early_message_en: None,
         note: None,
     }
 }
@@ -402,6 +409,10 @@ async fn продление_убирает_выданную_заглушку() {
 }
 
 async fn packed(s: &Stand) -> Tariff {
+    with_packs(s, Some(100 * GIB)).await
+}
+
+async fn with_packs(s: &Stand, limit_bytes: Option<u64>) -> Tariff {
     let services = &s.kit.services;
     let category = category(services, "Пакеты").await;
     let base = tariff(
@@ -409,8 +420,12 @@ async fn packed(s: &Stand) -> Tariff {
         category,
         "С пакетами",
         TrafficPolicy {
-            limit_bytes: Some(100 * GIB),
-            reset: TrafficReset::Month,
+            limit_bytes,
+            reset: if limit_bytes.is_some() {
+                TrafficReset::Month
+            } else {
+                TrafficPolicy::UNLIMITED.reset
+            },
         },
         vec![squad(1), squad(2)],
     )
@@ -436,10 +451,13 @@ async fn packed(s: &Stand) -> Tariff {
     conn.tariffs().get(base.id).await.unwrap()
 }
 
-async fn buy_pack(s: &Stand, client_id: ClientId, sub: &Subscription) {
+async fn order_pack(
+    s: &Stand,
+    client_id: ClientId,
+    sub: &Subscription,
+) -> crate::ServiceResult<Order> {
     let services = &s.kit.services;
-    credit(services, client_id, 10_000).await;
-    let CheckoutResult::Completed { order_id, .. } = services
+    let done = services
         .checkout()
         .start_item(
             client_id,
@@ -460,13 +478,18 @@ async fn buy_pack(s: &Stand, client_id: ClientId, sub: &Subscription) {
                 return_url: None,
             },
         )
-        .await
-        .unwrap()
-    else {
+        .await?;
+    let CheckoutResult::Completed { order_id, .. } = done else {
         panic!("оплата с баланса должна проходить сразу");
     };
-    let order = order_by_public_id(services, order_id).await;
-    services.fulfillment().run(order.id).await.unwrap();
+    Ok(order_by_public_id(services, order_id).await)
+}
+
+async fn buy_pack(s: &Stand, client_id: ClientId, sub: &Subscription) -> Order {
+    credit(&s.kit.services, client_id, 10_000).await;
+    let order = order_pack(s, client_id, sub).await.unwrap();
+    s.kit.services.fulfillment().run(order.id).await.unwrap();
+    order
 }
 
 #[tokio::test]
@@ -1245,6 +1268,362 @@ async fn сквад_снятый_посреди_выдачи_заказа_воз
     assert_eq!(
         s.events(&sub).await[0].lift_reason.as_deref(),
         Some("renewal")
+    );
+    s.kit.db.cleanup().await;
+}
+
+fn sold(gb: f64) -> QuotaInput {
+    QuotaInput {
+        period: QuotaPeriod::Month,
+        sell: true,
+        show_client: true,
+        ..quota(gb)
+    }
+}
+
+impl Stand {
+    async fn extra(&self, rule: i64, sub: &Subscription) -> i64 {
+        sqlx::query_scalar(
+            "SELECT extra_bytes FROM node_quota_counters WHERE rule_id = $1 AND subscription_id = $2",
+        )
+        .bind(rule)
+        .bind(sub.id.0)
+        .fetch_one(self.kit.services.store().pool())
+        .await
+        .unwrap()
+    }
+
+    async fn toggle(&self, rule: i64, input: &QuotaInput, enabled: bool) {
+        let input = QuotaInput {
+            enabled,
+            ..input.clone()
+        };
+        quotas::save(
+            &self.kit.services.module_context(),
+            Some(rule),
+            &input,
+            None,
+        )
+        .await
+        .unwrap();
+    }
+
+    async fn give_back(&self, order: &Order, minor: Option<i64>) {
+        let services = &self.kit.services;
+        let (admin, _) = services
+            .auth()
+            .upsert_owner("owner@example.com", "очень-надёжный-пароль")
+            .await
+            .unwrap();
+        let payment = {
+            let mut conn = services.store().conn().await.unwrap();
+            conn.payments().for_order(order.id).await.unwrap().remove(0)
+        };
+        services
+            .inbox()
+            .refund(
+                payment.id,
+                &crate::inbox::RefundCommand {
+                    amount: minor
+                        .map(|m| sn_domain::money::Amount::new(m, payment.amount.currency)),
+                    method: RefundMethod::Balance,
+                    subscription_action: RefundSubscriptionAction::Keep,
+                    reason: None,
+                    key: None,
+                    outside: false,
+                },
+                admin,
+            )
+            .await
+            .unwrap();
+    }
+
+    async fn refund_note(&self, order: &Order) -> Option<String> {
+        let services = &self.kit.services;
+        let payment = {
+            let mut conn = services.store().conn().await.unwrap();
+            conn.payments().for_order(order.id).await.unwrap().remove(0)
+        };
+        services
+            .inbox()
+            .refund_options(payment.id)
+            .await
+            .unwrap()
+            .quota
+    }
+
+    async fn views(&self, client_id: ClientId) -> Vec<crate::subscriptions::SubscriptionView> {
+        self.kit
+            .services
+            .subscriptions()
+            .list_for_client(client_id)
+            .await
+            .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn пакет_на_безлимитном_тарифе_прибавляется_к_квоте_один_раз() {
+    let Some(s) = stand().await else { return };
+    let services = &s.kit.services;
+    let tariff = with_packs(&s, None).await;
+    let (client_id, sub) = s.buyer(&tariff, 8_200).await;
+    credit(services, client_id, 10_000).await;
+    let refused = order_pack(&s, client_id, &sub).await;
+    assert!(refused.is_err(), "без квоты докупать нечего");
+    assert!(
+        !s.views(client_id).await[0]
+            .tariff
+            .as_ref()
+            .unwrap()
+            .sells_traffic
+    );
+    let rule = s.add(&sold(10.0)).await;
+    s.scan().await;
+    s.spend(&sub, GAMES, gib(13));
+    assert_eq!(s.scan().await.cut, 1);
+    assert_eq!(s.told(client_id).await[0].1["buy"], sub.id.0);
+    let view = s.views(client_id).await.remove(0);
+    assert!(view.tariff.unwrap().sells_traffic);
+    assert_eq!(view.quotas.len(), 1);
+    assert_eq!(view.quotas[0].used_bytes, 13 * GIB);
+    assert_eq!(view.quotas[0].limit_bytes, 10 * GIB);
+    assert!(view.quotas[0].cut);
+
+    let updates = s.updates();
+    let order = order_pack(&s, client_id, &sub).await.unwrap();
+    assert!(order.quote.lines[0].label.contains("«Игровые серверы»"));
+    services.fulfillment().run(order.id).await.unwrap();
+    assert_eq!(s.updates(), updates, "лимит в Remnawave не меняется");
+    assert_eq!(s.extra(rule, &sub).await, gib(13));
+    for _ in 0..2 {
+        services
+            .subscriptions()
+            .apply_quota_addon(order.id, sub.id, 10 * GIB, &[rule])
+            .await
+            .unwrap();
+        services.fulfillment().run(order.id).await.unwrap();
+    }
+    assert_eq!(
+        s.extra(rule, &sub).await,
+        gib(13),
+        "повтор ничего не прибавил"
+    );
+    assert_eq!(s.lift(1).await, 1);
+    assert_eq!(s.squads(&sub).await, [1, 2]);
+    s.spend(&sub, GAMES, gib(9));
+    assert_eq!(s.scan().await.cut, 0);
+    s.spend(&sub, GAMES, gib(2));
+    assert_eq!(s.scan().await.cut, 1);
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn выключенная_после_оплаты_квота_отправляет_заказ_в_разбор_а_не_теряет_его() {
+    let Some(s) = stand().await else { return };
+    let services = &s.kit.services;
+    let tariff = with_packs(&s, None).await;
+    let (client_id, sub) = s.buyer(&tariff, 8_210).await;
+    s.spend(&sub, GAMES, gib(1));
+    let input = sold(10.0);
+    let rule = s.add(&input).await;
+    s.scan().await;
+    credit(services, client_id, 10_000).await;
+    let first = order_pack(&s, client_id, &sub).await.unwrap();
+    s.toggle(rule, &input, false).await;
+    let outcome = services.fulfillment().run(first.id).await.unwrap();
+    assert!(
+        matches!(&outcome, FulfillmentOutcome::Review { reason } if reason.contains("квот")),
+        "{outcome:?}"
+    );
+    assert_eq!(order(services, first.id).await.status, OrderStatus::Review);
+    assert!(order_pack(&s, client_id, &sub).await.is_err());
+    s.toggle(rule, &input, true).await;
+    s.scan().await;
+    services
+        .subscriptions()
+        .apply_quota_addon(first.id, sub.id, 10 * GIB, &[rule])
+        .await
+        .unwrap();
+    assert_eq!(s.extra(rule, &sub).await, gib(10));
+
+    let second = order_pack(&s, client_id, &sub).await.unwrap();
+    s.give_back(&second, None).await;
+    assert!(
+        services
+            .subscriptions()
+            .apply_quota_addon(second.id, sub.id, 10 * GIB, &[rule])
+            .await
+            .is_err(),
+        "после возврата денег пакет не выдаётся"
+    );
+    assert_eq!(s.extra(rule, &sub).await, gib(10));
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn возврат_денег_забирает_гигабайты_из_квоты() {
+    let Some(s) = stand().await else { return };
+    let tariff = with_packs(&s, None).await;
+    let (client_id, sub) = s.buyer(&tariff, 8_220).await;
+    s.spend(&sub, GAMES, gib(1));
+    let rule = s.add(&sold(10.0)).await;
+    s.scan().await;
+    let first = buy_pack(&s, client_id, &sub).await;
+    let second = buy_pack(&s, client_id, &sub).await;
+    assert_eq!(s.extra(rule, &sub).await, gib(20));
+    let note = s.refund_note(&first).await.unwrap();
+    assert!(note.contains("«Игровые серверы»"), "{note}");
+    s.give_back(&first, Some(10)).await;
+    assert_eq!(s.extra(rule, &sub).await, gib(20), "частичный возврат");
+    s.give_back(&first, None).await;
+    assert_eq!(s.extra(rule, &sub).await, gib(10));
+    s.spend(&sub, GAMES, gib(21));
+    assert_eq!(s.scan().await.cut, 1);
+
+    s.renew(client_id, &tariff, &sub).await;
+    assert_eq!(s.squads(&sub).await, [1, 2]);
+    assert!(s.refund_note(&second).await.unwrap().contains("сгорел"));
+    let third = buy_pack(&s, client_id, &sub).await;
+    s.give_back(&second, None).await;
+    assert_eq!(
+        s.extra(rule, &sub).await,
+        gib(10),
+        "возврат старого пакета не трогает новый"
+    );
+    assert_eq!(
+        order(&s.kit.services, third.id).await.status,
+        OrderStatus::Fulfilled
+    );
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn пакет_прибавляется_только_к_квотам_которые_его_продают() {
+    let Some(s) = stand().await else { return };
+    let tariff = with_packs(&s, None).await;
+    let (client_id, sub) = s.buyer(&tariff, 8_230).await;
+    s.spend(&sub, GAMES, gib(1));
+    s.spend(&sub, OTHER, gib(1));
+    let games = s.add(&sold(10.0)).await;
+    let other = s
+        .add(&QuotaInput {
+            title: "Обычные".into(),
+            nodes: vec![uuid(OTHER)],
+            cut_squad: Some(uuid(1)),
+            ..sold(5.0)
+        })
+        .await;
+    let closed = s
+        .add(&QuotaInput {
+            title: "Без продажи".into(),
+            sell: false,
+            show_client: false,
+            ..sold(50.0)
+        })
+        .await;
+    s.scan().await;
+    let view = s.views(client_id).await.remove(0);
+    let titles: Vec<&str> = view.quotas.iter().map(|q| q.title.as_str()).collect();
+    assert_eq!(titles, ["Игровые серверы", "Обычные"]);
+    let bought = buy_pack(&s, client_id, &sub).await;
+    assert!(
+        bought.quote.lines[0]
+            .label
+            .contains("«Игровые серверы», «Обычные»")
+    );
+    assert_eq!(s.extra(games, &sub).await, gib(10));
+    assert_eq!(s.extra(other, &sub).await, gib(10));
+    assert_eq!(s.extra(closed, &sub).await, 0);
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn на_тарифе_с_лимитом_пакет_по_прежнему_идёт_и_в_лимит_и_в_квоту() {
+    let Some(s) = stand().await else { return };
+    let tariff = packed(&s).await;
+    let (client_id, sub) = s.buyer(&tariff, 8_240).await;
+    s.spend(&sub, GAMES, gib(1));
+    let rule = s.add(&sold(10.0)).await;
+    s.scan().await;
+    let bought = buy_pack(&s, client_id, &sub).await;
+    assert!(!bought.quote.lines[0].label.contains('«'));
+    assert_eq!(s.extra(rule, &sub).await, gib(10));
+    assert_eq!(remna_user(&s.kit, &sub).await.traffic_limit_bytes, gib(110));
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn заранее_предупреждает_один_раз_за_период() {
+    let Some(s) = stand().await else { return };
+    let tariff = with_packs(&s, None).await;
+    let (client_id, sub) = s.buyer(&tariff, 8_250).await;
+    let (sudden_id, sudden) = s.buyer(&tariff, 8_251).await;
+    s.add(&QuotaInput {
+        period: QuotaPeriod::Day,
+        early_percent: Some(80),
+        ..sold(10.0)
+    })
+    .await;
+    s.scan().await;
+    s.spend(&sub, GAMES, gib(7));
+    s.scan().await;
+    assert!(s.told(client_id).await.is_empty());
+    s.spend(&sub, GAMES, gib(1));
+    s.spend(&sudden, GAMES, gib(15));
+    s.scan().await;
+    s.scan().await;
+    let told = s.told(client_id).await;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0].0, TEMPLATE_EARLY);
+    assert_eq!(told[0].1["left_bytes"], gib(2));
+    assert_eq!(told[0].1["buy"], sub.id.0);
+    let told = s.told(sudden_id).await;
+    assert_eq!(told.len(), 1, "порог и квота вместе: {told:?}");
+    assert_eq!(told[0].0, TEMPLATE_CUT);
+    s.pass(60 * 24);
+    s.scan().await;
+    s.spend(&sub, GAMES, gib(9));
+    s.scan().await;
+    assert_eq!(
+        s.told(client_id).await.len(),
+        2,
+        "новый период — новое предупреждение"
+    );
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn без_новых_полей_клиент_квоту_не_видит_и_не_покупает() {
+    let Some(s) = stand().await else { return };
+    let services = &s.kit.services;
+    let tariff = with_packs(&s, None).await;
+    let (client_id, sub) = s.buyer(&tariff, 8_260).await;
+    let old = serde_json::json!({
+        "enabled": true, "title": "Старое", "nodes": [uuid(GAMES)], "audience": "all", "traffic": "any",
+        "period": "month", "limit_gb": 10.0, "warn": true, "cut_squad": uuid(2),
+    });
+    let input: QuotaInput = serde_json::from_value(old).unwrap();
+    assert!(!input.sell && !input.show_client && input.early_percent.is_none());
+    s.add(&input).await;
+    s.scan().await;
+    s.spend(&sub, GAMES, gib(12));
+    assert_eq!(s.scan().await.cut, 1);
+    let view = s.views(client_id).await.remove(0);
+    assert!(view.quotas.is_empty() && !view.tariff.as_ref().unwrap().sells_traffic);
+    assert!(serde_json::to_value(&view).unwrap().get("quotas").is_none());
+    assert!(s.told(client_id).await[0].1.get("buy").is_none());
+    credit(services, client_id, 10_000).await;
+    assert!(order_pack(&s, client_id, &sub).await.is_err());
+    let blind = QuotaInput {
+        cut_squad: None,
+        ..sold(10.0)
+    };
+    assert!(
+        quotas::save(&services.module_context(), None, &blind, None)
+            .await
+            .is_err(),
+        "продавать нечего, если сквад не снимается"
     );
     s.kit.db.cleanup().await;
 }

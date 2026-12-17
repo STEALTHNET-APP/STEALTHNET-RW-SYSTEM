@@ -173,12 +173,15 @@ pub struct TariffBrief {
     pub devices: DevicePolicy,
     pub traffic: TrafficPolicy,
     pub sells_traffic: bool,
+    #[serde(skip)]
+    pub quota_packs: bool,
 }
 
 impl TariffBrief {
     pub fn of(tariff: Tariff, currency: Currency) -> Self {
         TariffBrief {
             sells_traffic: !tariff.traffic_packs(currency).is_empty(),
+            quota_packs: !tariff.quota_packs(currency).is_empty(),
             id: tariff.id,
             category_id: tariff.category_id,
             name: tariff.name,

@@ -350,6 +350,10 @@ pub fn render(
     } else {
         "buy"
     };
+    let buy_traffic = params
+        .get("buy")
+        .and_then(serde_json::Value::as_i64)
+        .map(|id| format!("opt:{id}:t"));
     let (text, button): (String, Option<(&str, &str)>) = match template {
         templates::PAYMENT_PAID => (
             match &amount {
@@ -682,16 +686,20 @@ pub fn render(
             t("notify.traffic_lifted", &[]),
             Some(("notify.btn.subscription", "subs")),
         ),
-        quotas::TEMPLATE_WARNING | quotas::TEMPLATE_CUT => (
+        quotas::TEMPLATE_WARNING | quotas::TEMPLATE_CUT | quotas::TEMPLATE_EARLY => (
             own_or_common(
                 content,
                 params,
-                if template == quotas::TEMPLATE_CUT {
-                    quotas::KEY_CUT
-                } else {
-                    quotas::KEY_WARNING
+                match template {
+                    quotas::TEMPLATE_CUT => quotas::KEY_CUT,
+                    quotas::TEMPLATE_EARLY => quotas::KEY_EARLY,
+                    _ => quotas::KEY_WARNING,
                 },
                 &[
+                    (
+                        "left",
+                        Html(&bytes_param(params, "left_bytes", "left").unwrap_or_default()),
+                    ),
                     ("title", Text(&quota_title(params)?)),
                     ("used", Html(&bytes_param(params, "used_bytes", "used")?)),
                     ("limit", Html(&bytes_param(params, "limit_bytes", "limit")?)),
@@ -699,7 +707,10 @@ pub fn render(
                     ("until", Html(&until_param(params, offset)?)),
                 ],
             ),
-            Some(("notify.btn.subscription", "subs")),
+            Some(match &buy_traffic {
+                Some(data) => ("notify.btn.buy_traffic", data.as_str()),
+                None => ("notify.btn.subscription", "subs"),
+            }),
         ),
         quotas::TEMPLATE_BACK => (
             t(
@@ -1301,17 +1312,18 @@ pub fn letter_of(
             }
         }
         limits::TEMPLATE_LIFTED => (LetterId::TrafficLifted, Values::new()),
-        quotas::TEMPLATE_WARNING | quotas::TEMPLATE_CUT => (
-            if template == quotas::TEMPLATE_CUT {
-                LetterId::NodeQuotaCut
-            } else {
-                LetterId::NodeQuotaWarning
+        quotas::TEMPLATE_WARNING | quotas::TEMPLATE_CUT | quotas::TEMPLATE_EARLY => (
+            match template {
+                quotas::TEMPLATE_CUT => LetterId::NodeQuotaCut,
+                quotas::TEMPLATE_EARLY => LetterId::NodeQuotaEarly,
+                _ => LetterId::NodeQuotaWarning,
             },
             Values::new()
                 .with("title", quota_title(params)?)
                 .with("per", quota_per(params)?)
                 .maybe("used", raw_bytes(params, "used_bytes", "used"))
                 .maybe("limit", raw_bytes(params, "limit_bytes", "limit"))
+                .maybe("left", raw_bytes(params, "left_bytes", "left"))
                 .maybe("until", raw_until(params, offset)),
         ),
         quotas::TEMPLATE_BACK => (
@@ -1368,7 +1380,8 @@ async fn mail_notice(
         limits::TEMPLATE_WARNING
         | limits::TEMPLATE_RESTRICTED
         | quotas::TEMPLATE_WARNING
-        | quotas::TEMPLATE_CUT => raw_text(params),
+        | quotas::TEMPLATE_CUT
+        | quotas::TEMPLATE_EARLY => raw_text(params),
         _ => None,
     };
     let values = match own {

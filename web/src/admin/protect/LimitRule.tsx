@@ -87,9 +87,11 @@ type MessageProps = {
   onLang: (lang: Lang) => void;
   onChange: (draft: MessageDraft) => void;
   disabled: boolean;
+  legend?: string;
+  id?: string;
 };
 
-export function MessageField({ draft, common, rules, english, sample, lang, onLang, onChange, disabled }: MessageProps) {
+export function MessageField({ draft, common, rules, english, sample, lang, onLang, onChange, disabled, legend = 'Сообщение клиенту', id = 'lm-msg' }: MessageProps) {
   const { can } = useSession();
   const area = useRef<HTMLTextAreaElement>(null);
   const languages = english || draft.en.trim() !== '';
@@ -114,7 +116,7 @@ export function MessageField({ draft, common, rules, english, sample, lang, onLa
 
   return (
     <fieldset className="pt-modes">
-      <legend className="pf-label">Сообщение клиенту</legend>
+      <legend className="pf-label">{legend}</legend>
       <Segs
         label="Какой текст отправить"
         options={SOURCES}
@@ -134,9 +136,9 @@ export function MessageField({ draft, common, rules, english, sample, lang, onLa
               value={value}
               onChange={(e) => set(e.target.value)}
               placeholder={shownLang === 'en' ? 'Пусто — клиенты с английским получат русский текст' : 'Что увидит клиент'}
-              aria-label={shownLang === 'en' ? 'Сообщение клиенту на английском' : 'Сообщение клиенту'}
+              aria-label={shownLang === 'en' ? `${legend} на английском` : legend}
               aria-invalid={problem !== null}
-              aria-describedby="lm-msg-cap"
+              aria-describedby={`${id}-cap`}
               lang={shownLang}
               spellCheck
               disabled={disabled}
@@ -152,7 +154,7 @@ export function MessageField({ draft, common, rules, english, sample, lang, onLa
               </span>
             ) : null}
             <span className="bt-meta">
-              <span id="lm-msg-cap" className={problem ? 'err' : 'cap'}>
+              <span id={`${id}-cap`} className={problem ? 'err' : 'cap'}>
                 {problem ?? 'Этот же текст уйдёт письмом, если у клиента есть почта'}
               </span>
               {rules ? (

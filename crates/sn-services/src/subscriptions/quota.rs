@@ -165,7 +165,7 @@ pub(crate) async fn restart(
         .map(|cut| cut.id)
         .collect();
     store::mark_lifted(db, &cuts, now, "renewal", None).await?;
-    store::restart(db, id).await?;
+    store::restart(db, id, now).await?;
     Ok(())
 }
 
@@ -175,7 +175,7 @@ pub(crate) async fn top_up(
     bytes: u64,
     now: DateTime<Utc>,
 ) -> ServiceResult<()> {
-    Ok(store::top_up(db, id, bytes, now).await?)
+    Ok(store::top_up(db, id, None, bytes, now).await?)
 }
 
 pub(crate) async fn show_for_tariff(

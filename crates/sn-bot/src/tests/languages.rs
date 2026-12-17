@@ -41,7 +41,7 @@ async fn owner(services: &Services) -> sn_domain::ids::AdminId {
         .0
 }
 
-async fn english_on(services: &Services, default: Locale) {
+pub(super) async fn english_on(services: &Services, default: Locale) {
     let admin = owner(services).await;
     services
         .settings_ops()
