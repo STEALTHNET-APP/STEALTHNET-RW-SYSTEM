@@ -24,6 +24,8 @@ pub const AUTO_EVERY_SECS: u64 = 300;
 pub const CATCH_UP_HOURS: i64 = 24;
 pub const RULE_ENTITY: &str = "broadcast_rule";
 pub const RULES_MAX: usize = 50;
+pub const MINUTES_MIN: u16 = 10;
+pub const MINUTES_MAX: u16 = 10_080;
 pub const HOURS_MAX: u16 = 168;
 pub const LAPSED_DAYS_MAX: u16 = 365;
 pub const PERCENT_MIN: u8 = 10;
@@ -119,8 +121,20 @@ impl Trigger {
         }
     }
 
+    pub const fn lowest(self, unit: Unit) -> u16 {
+        match unit {
+            Unit::Minutes => MINUTES_MIN,
+            Unit::Hours | Unit::Days => self.min_amount(),
+        }
+    }
+
+    pub const fn by_minutes(self) -> bool {
+        matches!(self, Trigger::Expiring)
+    }
+
     pub const fn max_amount(self, unit: Unit) -> u16 {
         match (self, unit) {
+            (_, Unit::Minutes) => MINUTES_MAX,
             (_, Unit::Hours) => HOURS_MAX,
             (Trigger::Lapsed, Unit::Days) => LAPSED_DAYS_MAX,
             (_, Unit::Days) => DAYS_MAX,
@@ -200,6 +214,7 @@ impl Trigger {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Unit {
+    Minutes,
     Hours,
     #[default]
     Days,
@@ -208,13 +223,14 @@ pub enum Unit {
 impl Unit {
     pub const fn as_str(self) -> &'static str {
         match self {
+            Unit::Minutes => "minutes",
             Unit::Hours => "hours",
             Unit::Days => "days",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        [Unit::Hours, Unit::Days]
+        [Unit::Minutes, Unit::Hours, Unit::Days]
             .into_iter()
             .find(|u| u.as_str() == value)
     }
@@ -241,8 +257,20 @@ impl Delay {
         }
     }
 
+    pub const fn minutes(amount: u16) -> Self {
+        Delay {
+            amount,
+            unit: Unit::Minutes,
+        }
+    }
+
+    pub const fn urgent(self) -> bool {
+        matches!(self.unit, Unit::Minutes)
+    }
+
     pub fn span(self) -> Duration {
         match self.unit {
+            Unit::Minutes => Duration::minutes(i64::from(self.amount)),
             Unit::Hours => Duration::hours(i64::from(self.amount)),
             Unit::Days => Duration::days(i64::from(self.amount)),
         }
@@ -251,6 +279,7 @@ impl Delay {
     pub fn words(self) -> String {
         let n = u64::from(self.amount);
         match self.unit {
+            Unit::Minutes => format!("{n} {}", plural_ru(n, "минуту", "минуты", "минут")),
             Unit::Hours => format!("{n} {}", plural_ru(n, "час", "часа", "часов")),
             Unit::Days => format!("{n} {}", plural_ru(n, "день", "дня", "дней")),
         }
@@ -281,6 +310,7 @@ pub struct TriggerOption {
     pub title: &'static str,
     pub min: u16,
     pub days_max: u16,
+    pub minutes: bool,
     pub percent: bool,
     pub fixed: bool,
     pub tariff: bool,
@@ -296,6 +326,8 @@ pub struct AutoOptions {
     pub rules_max: usize,
     pub days_max: u16,
     pub hours_max: u16,
+    pub minutes_min: u16,
+    pub minutes_max: u16,
     pub percent_min: u8,
     pub percent_max: u8,
     pub percent_default: u8,
@@ -320,6 +352,8 @@ pub async fn options(db: &mut impl Db) -> Result<AutoOptions, StoreError> {
         rules_max: RULES_MAX,
         days_max: DAYS_MAX,
         hours_max: HOURS_MAX,
+        minutes_min: MINUTES_MIN,
+        minutes_max: MINUTES_MAX,
         percent_min: PERCENT_MIN,
         percent_max: PERCENT_MAX,
         percent_default: PERCENT_DEFAULT,
@@ -332,6 +366,7 @@ pub async fn options(db: &mut impl Db) -> Result<AutoOptions, StoreError> {
                 title: key.title(),
                 min: key.min_amount(),
                 days_max: key.max_amount(Unit::Days),
+                minutes: key.by_minutes(),
                 percent: key.by_percent(),
                 fixed: key.fixed(),
                 tariff: key.has_tariff(),
@@ -540,10 +575,17 @@ fn check_when(
     if trigger.fixed() {
         return Ok((Delay::days(0), None));
     }
-    let min = trigger.min_amount();
+    if unit == Unit::Minutes && !trigger.by_minutes() {
+        return Err(invalid(format!(
+            "Когда: минуты доступны только для события «{}»",
+            Trigger::Expiring.title()
+        )));
+    }
+    let min = trigger.lowest(unit);
     let max = trigger.max_amount(unit);
     if amount < min || amount > max {
         let what = match unit {
+            Unit::Minutes => "минут",
             Unit::Hours => "часов",
             Unit::Days => "дней",
         };
@@ -1362,6 +1404,7 @@ async fn check_rule(
         parsed.channel,
         parsed.promo,
     );
+    let urgent = parsed.delay.urgent();
     let on_site = parsed.site.shown && promo.is_none() && site::on(&mut tx).await?;
     let mut probe = rule_probe(&mut tx, &row, parsed, english).await?;
     let (bounds, limit) = match pass {
@@ -1444,6 +1487,7 @@ async fn check_rule(
     let mut chats: HashMap<i64, Vec<(ClientId, i64)>> = HashMap::new();
     let mut mails: HashMap<i64, Vec<(ClientId, String)>> = HashMap::new();
     let mut site_only: HashMap<i64, Vec<i64>> = HashMap::new();
+    let mut ends: HashMap<i64, HashMap<i64, DateTime<Utc>>> = HashMap::new();
     let mut seen_chat: HashSet<i64> = HashSet::new();
     let mut seen_mail: HashSet<i64> = HashSet::new();
     let mut fired: Vec<(i64, i32)> = Vec::new();
@@ -1466,6 +1510,12 @@ async fn check_rule(
         };
         if chat.is_some() || email.is_some() {
             queued += 1;
+            if urgent {
+                ends.entry(batch)
+                    .or_default()
+                    .entry(f.client_id)
+                    .or_insert(f.due_at + span);
+            }
         } else if on_site {
             site_only.entry(batch).or_default().push(f.client_id);
         }
@@ -1499,6 +1549,9 @@ async fn check_rule(
                     mails.get(&batch).map_or(&[], Vec::as_slice),
                 )
                 .await?;
+        if let Some(ends) = ends.get(&batch) {
+            auto_store::set_deadlines(&mut tx, batch, ends).await?;
+        }
         if added > 0 {
             auto_store::open_batch(&mut tx, batch, now).await?;
         }

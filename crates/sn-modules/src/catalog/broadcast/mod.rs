@@ -17,8 +17,13 @@ mod kept;
 #[cfg(test)]
 mod leaving_tests;
 mod letter;
+pub mod lists;
+#[cfg(test)]
+mod minutes_tests;
 mod page;
 mod presets;
+#[cfg(test)]
+mod resume_tests;
 mod routes;
 pub mod sales;
 #[cfg(test)]
@@ -55,7 +60,7 @@ use sn_domain::bot_content::{
     ButtonStyle, CAPTION_MAX, EMOJI_ID_MAX, TEXT_MAX, normalize_markup, visible_len,
 };
 use sn_domain::client::Locale;
-use sn_domain::format::plural_ru;
+use sn_domain::format::{group_digits, plural_ru};
 use sn_domain::ids::{AdminId, CategoryId, ClientId, TariffId};
 use sn_domain::image::{self, ImageKind};
 use sn_domain::module::ModuleId;
@@ -81,8 +86,8 @@ pub use engine::{Engine, EngineConfig, Sender};
 pub use letter::{Letter, unsubscribe_url};
 pub use presets::{PRESETS_KEY, Seeded, enable as enable_presets, seed as seed_presets};
 pub use store::{
-    Broadcast, ChannelProgress, FailedEmail, ImageData, ImageMeta, ListItem, Problem, Progress,
-    Reach, Subscriber, TEMPLATE_PREFIX, TemplateItem,
+    Broadcast, ChannelProgress, FailedEmail, ImageData, ImageMeta, Left, ListItem, Problem,
+    Progress, Reach, Subscriber, TEMPLATE_PREFIX, TemplateItem,
 };
 
 pub async fn media_data(db: &mut impl Db, id: i64) -> sn_store::StoreResult<ImageData> {
@@ -376,13 +381,25 @@ impl BotSection {
 pub enum Audience {
     All,
     Active,
-    Expiring { days: u16 },
+    Expiring {
+        days: u16,
+    },
     Expired,
     NeverConnected,
     Trial,
     NoSubscription,
-    Tariff { tariff_id: TariffId },
-    Leaving { answer: String, title: String },
+    Tariff {
+        tariff_id: TariffId,
+    },
+    Leaving {
+        answer: String,
+        title: String,
+    },
+    List {
+        list_id: i64,
+        #[serde(default)]
+        total: u32,
+    },
     Filter(ClientConditions),
 }
 
@@ -401,6 +418,7 @@ impl Audience {
             Audience::Tariff { tariff_id } if tariff_id.0 <= 0 => {
                 Err(invalid("Кому: выберите тариф"))
             }
+            Audience::List { list_id, .. } if list_id <= 0 => Err(invalid(lists::GONE)),
             Audience::Leaving { answer, title } => {
                 let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
                 if !leaving::is_key(&answer)
@@ -445,6 +463,9 @@ impl Audience {
                 Some(name) => format!("Тариф «{name}»"),
                 None => "Тариф удалён".into(),
             },
+            Audience::List { total, .. } => {
+                format!("Список клиентов: {}", group_digits(u64::from(*total)))
+            }
             Audience::Leaving { title, .. } => format!("Ответили «{title}» на «Почему уходят»"),
             Audience::Filter(conditions) => {
                 let fallback = AudienceNames {
@@ -469,6 +490,21 @@ impl Audience {
         match self {
             Audience::Tariff { tariff_id } => Some(*tariff_id),
             _ => None,
+        }
+    }
+
+    pub const fn list(&self) -> Option<i64> {
+        match self {
+            Audience::List { list_id, .. } => Some(*list_id),
+            _ => None,
+        }
+    }
+
+    const fn subject(&self) -> i64 {
+        match self {
+            Audience::Tariff { tariff_id } => tariff_id.0,
+            Audience::List { list_id, .. } => *list_id,
+            _ => 0,
         }
     }
 
@@ -851,6 +887,15 @@ async fn cleaned(db: &mut impl Db, draft: &Draft) -> Result<Cleaned, BroadcastEr
     {
         return Err(invalid("Кому: такого тарифа нет"));
     }
+    let audience = match audience.list() {
+        Some(list_id) => Audience::List {
+            list_id,
+            total: lists::total(db, list_id)
+                .await?
+                .ok_or_else(|| invalid(lists::GONE))?,
+        },
+        None => audience,
+    };
     Ok(Cleaned {
         channel: draft.channel,
         subject: clean_subject(draft.subject.as_deref(), draft.channel)?,
@@ -948,8 +993,12 @@ pub async fn delete(ctx: &ModuleContext, id: i64) -> Result<(), BroadcastError> 
     if status != Status::Draft {
         return Err(rejected("broadcast.state", "Удалить можно только черновик"));
     }
+    let list = store::view(&mut tx, id).await?.audience.list();
     store::forget_template(&mut tx, id).await?;
     store::delete(&mut tx, id).await?;
+    if let Some(list) = list {
+        lists::forget(&mut tx, list).await?;
+    }
     tx.commit().await?;
     Ok(())
 }
@@ -1058,6 +1107,11 @@ pub async fn save_template(
 pub async fn reach(ctx: &ModuleContext, audience: Audience) -> Result<Reach, BroadcastError> {
     let audience = audience.check()?;
     let mut conn = ctx.store.conn().await?;
+    if let Some(list) = audience.list()
+        && lists::total(&mut conn, list).await?.is_none()
+    {
+        return Err(invalid(lists::GONE));
+    }
     let now = crate::catalog::db_now(&mut conn).await?;
     Ok(store::reach(&mut conn, &audience, now).await?)
 }
@@ -1189,6 +1243,50 @@ pub async fn cancel(
     };
     tx.audit()
         .record(&audit(action, admin, Some(id), serde_json::json!({})))
+        .await?;
+    let view = store::view(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(view)
+}
+
+pub async fn resume(
+    ctx: &ModuleContext,
+    id: i64,
+    admin: Option<AdminId>,
+) -> Result<Broadcast, BroadcastError> {
+    let mut tx = ctx.store.begin().await?;
+    let status = store::lock(&mut tx, id).await?;
+    if status != Status::Canceled {
+        return Err(rejected(
+            "broadcast.state",
+            match status {
+                Status::Sending => "Рассылка уже идёт",
+                Status::Done => "Рассылка уже закончилась",
+                _ => "Продолжить можно только остановленную рассылку",
+            },
+        ));
+    }
+    let current = store::view(&mut tx, id).await?;
+    let Some(left) = current.left else {
+        return Err(rejected(
+            "broadcast.empty",
+            "Отправлять больше некому: остальные удалены, остановили бота или отписались",
+        ));
+    };
+    if left.emails > 0 {
+        mail_site(ctx)?;
+    }
+    if let Some(image) = current.image.as_ref().filter(|_| left.recipients > 0) {
+        telegram_video::everywhere(ctx, &mut tx, image).await?;
+    }
+    let total = store::resume(&mut tx, id).await?;
+    tx.audit()
+        .record(&audit(
+            "broadcast.resumed",
+            admin,
+            Some(id),
+            serde_json::json!({ "total": total }),
+        ))
         .await?;
     let view = store::view(&mut tx, id).await?;
     tx.commit().await?;
@@ -1674,6 +1772,8 @@ pub struct Limits {
     pub subject: usize,
     pub template_name: usize,
     pub templates: usize,
+    pub list_rows: usize,
+    pub list_bytes: usize,
 }
 
 pub const LIMITS: Limits = Limits {
@@ -1693,6 +1793,8 @@ pub const LIMITS: Limits = Limits {
     subject: SUBJECT_MAX,
     template_name: TEMPLATE_NAME_MAX,
     templates: TEMPLATES_MAX,
+    list_rows: lists::ROWS_MAX,
+    list_bytes: lists::BYTES_MAX,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1899,6 +2001,7 @@ pub async fn cleanup(ctx: &ModuleContext) -> Result<u64, ModuleError> {
     let mut conn = ctx.store.conn().await?;
     telegram_video::prune(&mut conn).await?;
     site::prune(&mut conn).await?;
+    lists::prune(&mut conn, ORPHAN_AFTER_HOURS).await?;
     Ok(store::prune_images(&mut conn, ORPHAN_AFTER_HOURS).await?)
 }
 

@@ -247,7 +247,7 @@ async fn count(db: &mut impl Db, audience: &Audience, now: DateTime<Utc>) -> Sto
             sqlx::query_as(&format!("SELECT count(*) {from}"))
                 .bind(now)
                 .bind(bound(audience, now))
-                .bind(audience.tariff().map_or(0, |t| t.0))
+                .bind(audience.subject())
                 .fetch_one(db.conn())
                 .await?
         }
@@ -291,7 +291,7 @@ async fn address(
             ))
             .bind(now)
             .bind(bound(audience, now))
-            .bind(audience.tariff().map_or(0, |t| t.0))
+            .bind(audience.subject())
             .bind(id)
             .execute(db.conn())
             .await?

@@ -988,6 +988,25 @@ pub async fn queue_mail(
     .rows_affected())
 }
 
+pub async fn set_deadlines(
+    db: &mut impl Db,
+    batch: i64,
+    ends: &HashMap<i64, DateTime<Utc>>,
+) -> StoreResult<()> {
+    let (clients, ends): (Vec<i64>, Vec<DateTime<Utc>>) = ends.iter().unzip();
+    sqlx::query(
+        "UPDATE broadcast_recipients r SET not_after = t.at \
+         FROM unnest($2::bigint[], $3::timestamptz[]) AS t(c, at) \
+         WHERE r.broadcast_id = $1 AND r.client_id = t.c AND r.state = 'pending' AND r.not_after IS NULL",
+    )
+    .bind(batch)
+    .bind(&clients)
+    .bind(&ends)
+    .execute(db.conn())
+    .await?;
+    Ok(())
+}
+
 pub async fn open_batch(db: &mut impl Db, batch: i64, now: DateTime<Utc>) -> StoreResult<()> {
     sqlx::query(
         "UPDATE broadcasts SET status = 'sending', started_at = COALESCE(started_at, $2), finished_at = NULL, \

@@ -1,4 +1,5 @@
 use super::auto_promo::{self, Words};
+use super::lists::{self, Loaded, Numbers};
 use super::page::{Form, page};
 use super::sales::{self, Buyers, OnceSales, RuleSales, Source};
 use super::telegram_video::{self, Asked, RequestView};
@@ -34,6 +35,8 @@ const UPLOAD_LIMIT: usize = if IMAGE_MAX_BYTES > VIDEO_MAX_BYTES {
     VIDEO_MAX_BYTES
 } + 64 * 1024;
 
+const LIST_LIMIT: usize = lists::BYTES_MAX * 4;
+
 pub const TEST_LETTERS: RateLimit = RateLimit {
     scope: "broadcast_test_letters",
     limit: 20,
@@ -56,11 +59,16 @@ pub fn admin(ctx: ModuleContext) -> Router {
         .route("/broadcasts/{id}", get(view).put(update).delete(remove))
         .route("/broadcasts/{id}/send", post(send))
         .route("/broadcasts/{id}/cancel", post(cancel))
+        .route("/broadcasts/{id}/resume", post(resume))
         .route("/broadcasts/{id}/copy", post(copy))
         .route("/broadcasts/{id}/template", post(template_save))
         .route("/templates", get(template_list).post(template_create))
         .route("/templates/{id}", put(template_update))
         .route("/audience", post(audience))
+        .route(
+            "/lists",
+            post(list_load).layer(DefaultBodyLimit::max(LIST_LIMIT)),
+        )
         .route("/test", post(test))
         .route("/letter", post(letter))
         .route(
@@ -224,6 +232,33 @@ async fn cancel(
 ) -> Result<Json<Broadcast>, WebError> {
     admin.require(Permission::Broadcast)?;
     Ok(Json(super::cancel(&ctx, id, Some(admin.0.admin_id)).await?))
+}
+
+async fn resume(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Path(id): Path<i64>,
+) -> Result<Json<Broadcast>, WebError> {
+    admin.require(Permission::Broadcast)?;
+    Ok(Json(super::resume(&ctx, id, Some(admin.0.admin_id)).await?))
+}
+
+#[derive(Deserialize)]
+struct ListLoad {
+    #[serde(default)]
+    numbers: Numbers,
+}
+
+async fn list_load(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Query(query): Query<ListLoad>,
+    body: Bytes,
+) -> Result<Json<Loaded>, WebError> {
+    admin.require(Permission::Broadcast)?;
+    Ok(Json(
+        lists::load(&ctx, &body, query.numbers, Some(admin.0.admin_id)).await?,
+    ))
 }
 
 async fn copy(

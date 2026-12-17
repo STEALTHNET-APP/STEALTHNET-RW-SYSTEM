@@ -5,6 +5,7 @@ import type { Currency } from '../../lib/types';
 import type { MediaKind } from './files';
 import type { RulePromo } from './promo';
 import type { BotRef } from './remote';
+import type { ListAudience } from './listFile';
 
 export const BASE = '/api/admin/m/broadcast';
 export const ROOT = '/admin/m/broadcast';
@@ -62,6 +63,7 @@ export type Audience =
   | { kind: 'no_subscription' }
   | { kind: 'tariff'; tariff_id: number }
   | { kind: 'leaving'; answer: string; title: string }
+  | ListAudience
   | FilterAudience;
 
 export type AudienceKind = Audience['kind'];
@@ -84,6 +86,8 @@ export type Image = {
 };
 
 export type Progress = { total: number; sent: number; failed: number; blocked: number; skipped: number; pending: number };
+
+export type Left = { clients: number; recipients: number; emails: number };
 
 export type Problem = { channel: Lane; error: string; count: number };
 
@@ -115,6 +119,7 @@ export type Broadcast = {
   queued_behind: number | null;
   template: string | null;
   site: SiteView | null;
+  left: Left | null;
 };
 
 export type TemplateItem = {
@@ -169,6 +174,8 @@ export type Limits = {
   subject: number;
   template_name: number;
   templates: number;
+  list_rows: number;
+  list_bytes: number;
 };
 
 export type Trigger =
@@ -187,7 +194,7 @@ export type Trigger =
   | 'idle'
   | 'devices_full';
 
-export type Unit = 'hours' | 'days';
+export type Unit = 'minutes' | 'hours' | 'days';
 
 export type PromoOptions = {
   enabled: boolean;
@@ -206,6 +213,8 @@ export type AutoOptions = {
   rules_max: number;
   days_max: number;
   hours_max: number;
+  minutes_min: number;
+  minutes_max: number;
   percent_min: number;
   percent_max: number;
   percent_default: number;
@@ -222,6 +231,7 @@ export type AutoOptions = {
     autorenew: boolean;
     connections: boolean;
     catch_up: boolean;
+    minutes: boolean;
   }>;
 };
 
@@ -362,7 +372,14 @@ export const TRIGGER_WHEN: Record<Trigger, { before: string; after: string; amou
 };
 
 export function unitWord(n: number, unit: Unit): string {
-  return unit === 'hours' ? plural(n, 'час', 'часа', 'часов') : plural(n, 'день', 'дня', 'дней');
+  switch (unit) {
+    case 'minutes':
+      return plural(n, 'минуту', 'минуты', 'минут');
+    case 'hours':
+      return plural(n, 'час', 'часа', 'часов');
+    case 'days':
+      return plural(n, 'день', 'дня', 'дней');
+  }
 }
 
 export function timing(trigger: Trigger, amount: number, unit: Unit, percent: number | null): string {
@@ -427,7 +444,7 @@ export function conditionsOf(audience: Audience): Conditions {
 }
 
 export function isLegacy(audience: Audience): boolean {
-  return audience.kind !== 'filter' && audience.kind !== 'all';
+  return audience.kind !== 'filter' && audience.kind !== 'all' && audience.kind !== 'list';
 }
 
 export function failText(err: unknown, fallback: string): string {
@@ -444,6 +461,18 @@ export function clients(n: number): string {
 
 export function addresses(n: number): string {
   return `${groupDigits(n)}${' '}${plural(n, 'адрес', 'адреса', 'адресов')}`;
+}
+
+export function stopReason(notice: string | null): string {
+  return notice ?? 'Остановлена вручную';
+}
+
+export function leftText(left: Left, channel: Channel): string {
+  const parts = [
+    hasBot(channel) && left.recipients > 0 ? `${clients(left.recipients)} в${'\u00a0'}бот` : null,
+    hasEmail(channel) && left.emails > 0 ? `письмом на${'\u00a0'}${addresses(left.emails)}` : null,
+  ].filter((part): part is string => part !== null);
+  return parts.join(' и ');
 }
 
 export function reachText(reach: Reach, channel: Channel): string | null {

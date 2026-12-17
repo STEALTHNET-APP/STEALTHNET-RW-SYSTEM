@@ -1060,6 +1060,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Marketing,
     ),
     a(
+        "broadcast.resumed",
+        "Остановленная рассылка продолжена",
+        Area::Marketing,
+    ),
+    a(
         "broadcast.site_on",
         "Показ рассылок на сайте включён",
         Area::Marketing,

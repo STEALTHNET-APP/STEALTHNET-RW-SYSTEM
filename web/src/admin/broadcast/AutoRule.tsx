@@ -296,6 +296,7 @@ function Work({ rule, siteOn, stopping, onStop }: WorkProps) {
           </div>
           <p className="cap bc-note">
             {stats.last_sent_at ? `Последнее сообщение — ${at(stats.last_sent_at)}. ` : ''}
+            {rule.unit === 'minutes' && p.skipped > 0 ? 'Не отправлено — подписка закончилась или её продлили раньше, чем дошла очередь. ' : ''}
             Без связи — нет Telegram или бот остановлен, нет почты или адрес отписался. Такой случай засчитывается и позже не повторяется
             {siteOn && rule.site.shown && !rule.promo ? ', сообщение клиент видит только на сайте' : ''}.
           </p>
@@ -487,8 +488,9 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
   const option = auto.triggers.find((t) => t.key === trigger);
   const byPercent = option?.percent ?? false;
   const fixed = option?.fixed ?? false;
-  const minAmount = option?.min ?? 1;
-  const maxAmount = unit === 'hours' ? auto.hours_max : (option?.days_max ?? auto.days_max);
+  const minAmount = unit === 'minutes' ? auto.minutes_min : (option?.min ?? 1);
+  const maxAmount = { minutes: auto.minutes_max, hours: auto.hours_max, days: option?.days_max ?? auto.days_max }[unit];
+  const units: Unit[] = option?.minutes ? ['minutes', 'hours', 'days'] : ['hours', 'days'];
   const wholeDays = trigger === 'idle' || trigger === 'lapsed';
   const amountCount = Number.parseInt(amount, 10);
   const amountOk =
@@ -503,7 +505,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
   const whenProblem = !amountOk
     ? wholeDays && unit === 'hours' && amountCount < 24 && amountCount >= minAmount
       ? `${trigger === 'idle' ? 'Без подключений' : 'Без подписки'} — не меньше суток`
-      : `Число ${unit === 'hours' ? 'часов' : 'дней'} от ${minAmount} до ${maxAmount}`
+      : `Число ${unitWord(5, unit)} от ${minAmount} до ${count(maxAmount)}`
     : !percentOk
       ? `Порог от ${auto.percent_min} до ${auto.percent_max}%`
       : null;
@@ -631,7 +633,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
       connected_days: nextOption?.connections === false ? null : current.connected_days,
       idle_days: nextOption?.connections === false ? null : current.idle_days,
     }));
-    if (!rule) {
+    if (!rule || (unit === 'minutes' && !nextOption?.minutes)) {
       setAmount(String(TRIGGER_WHEN[next].amount));
       setUnit(TRIGGER_WHEN[next].unit);
     }
@@ -984,23 +986,27 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
                     className="fld"
                     value={amount}
                     inputMode="numeric"
-                    aria-label={unit === 'hours' ? 'Число часов' : 'Число дней'}
+                    aria-label={`Число ${unitWord(5, unit)}`}
                     aria-invalid={!amountOk}
                     onChange={(e) => {
-                      setAmount(e.target.value.replace(/[^\d]/g, '').slice(0, 3));
+                      setAmount(e.target.value.replace(/[^\d]/g, '').slice(0, unit === 'minutes' ? 5 : 3));
                       setNote(null);
                     }}
                   />
                   <select
                     className="field ar-unit"
                     value={unit}
-                    aria-label="Часы или дни"
+                    aria-label={option?.minutes ? 'Минуты, часы или дни' : 'Часы или дни'}
                     onChange={(e) => {
-                      setUnit(e.target.value as Unit);
+                      const next = e.target.value as Unit;
+                      setUnit(next);
+                      if (next === 'minutes' && !(amountCount >= auto.minutes_min)) {
+                        setAmount('30');
+                      }
                       setNote(null);
                     }}
                   >
-                    {(['hours', 'days'] as Unit[]).map((value) => (
+                    {units.map((value) => (
                       <option key={value} value={value}>
                         {unitWord(Number.isNaN(amountCount) ? 5 : amountCount, value)}
                       </option>
@@ -1015,6 +1021,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
                 <span className="cap">
                   Сообщение уйдёт{byPercent ? ',' : ''} {timing(trigger, amountCount || 0, unit, byPercent ? percentCount : null)}
                   {minAmount === 0 && !byPercent ? '. Ноль — сразу после окончания' : ''}
+                  {unit === 'minutes' ? `. Подписки проверяются раз в ${auto.every_minutes} минут, поэтому может прийти чуть позже. После окончания подписки не отправится` : ''}
                   {trigger === 'trial_not_connected' ? ', если подключений так и не было. Закончится пробный период раньше — сообщения не будет' : ''}
                   {byPercent ? '. Только у подписок с лимитом трафика' : ''}
                 </span>

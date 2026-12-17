@@ -35,6 +35,7 @@ pub struct EngineConfig {
     pub chat_gap: Duration,
     pub in_flight: usize,
     pub idle: Duration,
+    pub urgent_every: Duration,
     pub retries: i32,
     pub retry_pause: Duration,
     pub bot_pause: Duration,
@@ -50,6 +51,7 @@ impl Default for EngineConfig {
             chat_gap: Duration::from_secs(1),
             in_flight: 8,
             idle: Duration::from_secs(2),
+            urgent_every: Duration::from_secs(1),
             retries: 3,
             retry_pause: Duration::from_secs(5),
             bot_pause: Duration::from_secs(30),
@@ -67,6 +69,7 @@ impl EngineConfig {
             chat_gap: Duration::ZERO,
             in_flight: 2,
             idle: Duration::from_secs(2),
+            urgent_every: Duration::from_secs(1),
             retries: 3,
             retry_pause: Duration::from_secs(15),
             bot_pause: Duration::from_secs(60),
@@ -301,12 +304,20 @@ enum Body {
     Mail(MailMessage),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Driven {
+    Spent,
+    Stopping,
+    GaveWay,
+}
+
 struct Prepared {
     id: i64,
     body: Body,
     rejected: u32,
     notice: bool,
     automatic: bool,
+    urgent: bool,
     promo: Option<Locale>,
 }
 
@@ -474,10 +485,23 @@ impl Engine {
             self.start_due().await?;
         }
         let mut conn = self.ctx.store.conn().await?;
+        let late = store::drop_late(&mut conn, self.lane()).await?;
+        if late > 0 {
+            tracing::info!(
+                late,
+                lane = self.lane().as_str(),
+                "рассылки: опоздавшие сообщения не отправлены"
+            );
+        }
         for id in store::complete_finished(&mut conn).await? {
             tracing::info!(broadcast = id, "рассылка отправлена");
         }
-        let Some(id) = store::next_sending(&mut conn, self.lane(), held).await? else {
+        let urgent = store::urgent(&mut conn, self.lane(), held).await?;
+        let next = match urgent {
+            Some(id) => Some(id),
+            None => store::next_sending(&mut conn, self.lane(), held).await?,
+        };
+        let Some(id) = next else {
             state.prepared = None;
             return Ok(self.config.idle);
         };
@@ -497,6 +521,7 @@ impl Engine {
         };
         drop(conn);
         let mut prepared = prepared;
+        prepared.urgent = urgent.is_some();
         let pumped = self
             .pump(&mut prepared, &mut state.pace, &mut state.lead, stop)
             .await;
@@ -568,6 +593,7 @@ impl Engine {
             rejected: 0,
             notice: true,
             automatic: store::automatic(conn, id).await?,
+            urgent: false,
             promo: auto_promo::marked(conn, id).await?,
         }))
     }
@@ -616,7 +642,8 @@ impl Engine {
         let mut flights: JoinSet<Flight> = JoinSet::new();
         let driven = self.drive(prepared, pace, lead, stop, &mut flights).await;
         match driven {
-            Ok(stopping) => self.after(prepared.id, stopping).await,
+            Ok(Driven::GaveWay) => Ok(Duration::ZERO),
+            Ok(driven) => self.after(prepared.id, driven == Driven::Stopping).await,
             Err(err) => {
                 flights.abort_all();
                 *lead = None;
@@ -632,9 +659,11 @@ impl Engine {
         lead: &mut Option<Instant>,
         stop: &mut watch::Receiver<bool>,
         flights: &mut JoinSet<Flight>,
-    ) -> Result<bool, ModuleError> {
+    ) -> Result<Driven, ModuleError> {
         let id = prepared.id;
         let mut exhausted = false;
+        let mut giving_way = false;
+        let mut urgent_at = Instant::now();
         let mut stopping_since: Option<Instant> = None;
         loop {
             while let Some(joined) = flights.try_join_next() {
@@ -658,7 +687,7 @@ impl Engine {
                     );
                     flights.abort_all();
                 }
-                return Ok(true);
+                return Ok(Driven::Stopping);
             }
             let limit = if pace.misses > 0 || prepared.uploading(self.sender.bot_id()) {
                 1
@@ -671,7 +700,13 @@ impl Engine {
                 || flights.len() >= limit
             {
                 if flights.is_empty() {
-                    return Ok(stopping_since.is_some());
+                    return Ok(if stopping_since.is_some() {
+                        Driven::Stopping
+                    } else if giving_way {
+                        Driven::GaveWay
+                    } else {
+                        Driven::Spent
+                    });
                 }
                 let grace = stopping_since.map_or(self.config.idle, |since| {
                     self.config.grace.saturating_sub(since.elapsed())
@@ -698,6 +733,18 @@ impl Engine {
                     _ = stop.changed() => {}
                 }
                 continue;
+            }
+            if !prepared.urgent && urgent_at.elapsed() >= self.config.urgent_every {
+                urgent_at = Instant::now();
+                let mut conn = self.ctx.store.conn().await?;
+                if store::urgent(&mut conn, self.lane(), self.held())
+                    .await?
+                    .is_some()
+                {
+                    giving_way = true;
+                    exhausted = true;
+                    continue;
+                }
             }
             if let Body::Bot(message) = &mut prepared.body
                 && let Some(image) = message.missing(self.sender.bot_id())

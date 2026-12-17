@@ -20,10 +20,12 @@ import {
   failText,
   hasBot,
   hasEmail,
+  leftText,
   outcome,
   percent,
   reachText,
   statusLine,
+  stopReason,
   type Broadcast,
   type Options,
   type Reach,
@@ -69,7 +71,7 @@ export function Report({ broadcast, options, onChange, onCopy }: Props) {
       .catch(() => setReach(null));
   }, [b.status, audienceKey]);
 
-  const act = async (path: 'cancel' | 'copy') => {
+  const act = async (path: 'cancel' | 'copy' | 'resume') => {
     setBusy(true);
     setError(null);
     try {
@@ -81,7 +83,7 @@ export function Report({ broadcast, options, onChange, onCopy }: Props) {
         onChange(next);
       }
     } catch (err) {
-      setError(failText(err, path === 'copy' ? 'Копия не создалась' : 'Не получилось остановить'));
+      setError(failText(err, { copy: 'Копия не создалась', cancel: 'Не получилось остановить', resume: 'Не получилось продолжить' }[path]));
     } finally {
       setBusy(false);
     }
@@ -178,7 +180,11 @@ export function Report({ broadcast, options, onChange, onCopy }: Props) {
               ) : null}
             </div>
           ) : null}
-          {b.notice ? <p className="warn-line bc-note">{b.notice}</p> : null}
+          {b.status === 'canceled' ? (
+            <p className={`${b.notice ? 'warn-line' : 'muted'} bc-note`}>{stopReason(b.notice)}</p>
+          ) : b.notice ? (
+            <p className="warn-line bc-note">{b.notice}</p>
+          ) : null}
           {b.mail_notice ? <p className="warn-line bc-note">{b.mail_notice}</p> : null}
           {b.queued_behind ? (
             <p className="cap bc-note">
@@ -207,7 +213,15 @@ export function Report({ broadcast, options, onChange, onCopy }: Props) {
           ) : null}
           {confirm ? (
             <div className="bc-ask" role="group" aria-label="Подтверждение">
-              {b.status === 'sending' ? (
+              {b.status === 'canceled' && b.left ? (
+                <p>
+                  Сообщение уйдёт <strong>{leftText(b.left, b.channel)}</strong> сразу после подтверждения.{' '}
+                  <span className="muted">
+                    Тем, кому оно уже ушло, второй раз не придёт. Рассылка остановлена {at(b.finished_at)}: проверьте, что текст ещё актуален.
+                    {b.site?.shown ? ' Сообщение снова появится и на сайте.' : ''}
+                  </span>
+                </p>
+              ) : b.status === 'sending' ? (
                 <p>
                   Остановить рассылку?{' '}
                   <span className="muted">Тем, кому сообщение ещё не ушло, оно не придёт. У остальных останется.{site ? ' С сайта оно пропадёт.' : ''}</span>
@@ -218,11 +232,17 @@ export function Report({ broadcast, options, onChange, onCopy }: Props) {
                 </p>
               )}
               <div className="bc-ask-btns">
-                <button type="button" className="btn-bad" onClick={() => void act('cancel')} disabled={busy}>
-                  {busy ? 'Минуту…' : b.status === 'sending' ? 'Остановить' : 'Отменить отправку'}
-                </button>
+                {b.status === 'canceled' ? (
+                  <button type="button" className="btn-main btn" onClick={() => void act('resume')} disabled={busy}>
+                    {busy ? 'Минуту…' : 'Отправить'}
+                  </button>
+                ) : (
+                  <button type="button" className="btn-bad" onClick={() => void act('cancel')} disabled={busy}>
+                    {busy ? 'Минуту…' : b.status === 'sending' ? 'Остановить' : 'Отменить отправку'}
+                  </button>
+                )}
                 <button type="button" className="btn-line hov" onClick={() => setConfirm(false)} disabled={busy}>
-                  {b.status === 'sending' ? 'Продолжить отправку' : 'Оставить как есть'}
+                  {b.status === 'sending' ? 'Продолжить отправку' : b.status === 'canceled' ? 'Не отправлять' : 'Оставить как есть'}
                 </button>
               </div>
             </div>
@@ -230,6 +250,11 @@ export function Report({ broadcast, options, onChange, onCopy }: Props) {
             namingAsk
           ) : (
             <div className="bc-actions">
+              {b.status === 'canceled' && b.left ? (
+                <button type="button" className="btn-main btn" onClick={() => setConfirm(true)} disabled={busy}>
+                  Отправить оставшимся: {count(b.left.clients)}
+                </button>
+              ) : null}
               {b.status === 'sending' ? (
                 <button type="button" className="btn-line hov" onClick={() => setConfirm(true)}>
                   Остановить рассылку

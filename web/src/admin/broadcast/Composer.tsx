@@ -3,6 +3,7 @@ import { api } from '../../lib/api';
 import { useSession } from '../session';
 import { MessageFields, TestFields, checkMessage, messageFrom, subjectOf, toDraft, toSpec, type MessageValue, type Note } from './Message';
 import { ChannelPreview } from './Preview';
+import { ClientList, useClientList } from './ClientList';
 import { SiteFields } from './Site';
 import { siteBody, siteFrom, siteReach, siteShown, siteTail, untilProblem, type SiteDraft } from './siteShow';
 import {
@@ -70,6 +71,9 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
   const [site, setSite] = useState<SiteDraft>(() => siteFrom(initial?.site));
   const [cond, setCond] = useState<Conditions>(() => conditionsOf(start));
   const [legacy, setLegacy] = useState<Audience | null>(isLegacy(start) ? start : null);
+  const [source, setSource] = useState<'filter' | 'list'>(start.kind === 'list' ? 'list' : 'filter');
+  const list = useClientList(start.kind === 'list' ? start : null, limits);
+  const byList = legacy === null && source === 'list';
   const [reach, setReach] = useState<Reach | null>(null);
   const [reachError, setReachError] = useState<string | null>(null);
   const [when, setWhen] = useState<'now' | 'later'>('now');
@@ -85,7 +89,7 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
   const title = cleanName(name);
 
   const termOk = (cond.ends === null || cond.ends > 0) && (cond.ended === null || cond.ended > 0);
-  const audience: Audience | null = legacy ?? (termOk ? toAudience(cond) : null);
+  const audience: Audience | null = legacy ?? (source === 'list' ? list.value : termOk ? toAudience(cond) : null);
   const audienceKey = JSON.stringify(audience);
 
   const { channel, subject, text, image, buttons } = message;
@@ -191,7 +195,7 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
       return false;
     }
     if (!audience) {
-      setNote({ text: 'Выберите, кому отправить', tone: 'bad' });
+      setNote({ text: byList ? 'Загрузите список клиентов или выберите получателей по условиям' : 'Выберите, кому отправить', tone: 'bad' });
       return false;
     }
     return true;
@@ -239,7 +243,7 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
       return;
     }
     if (!audience) {
-      setNote({ text: 'Выберите, кому отправить', tone: 'bad' });
+      setNote({ text: byList ? 'Загрузите список клиентов или выберите получателей по условиям' : 'Выберите, кому отправить', tone: 'bad' });
       return;
     }
     setNote(null);
@@ -397,7 +401,11 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
               Кому
             </h2>
             <span className="muted">
-              {template ? 'Условия перейдут в рассылку из шаблона, получатели соберутся в момент её отправки.' : 'Список получателей соберётся в момент отправки.'}
+              {byList
+                ? 'Сообщение получат только клиенты из списка.'
+                : template
+                  ? 'Условия перейдут в рассылку из шаблона, получатели соберутся в момент её отправки.'
+                  : 'Список получателей соберётся в момент отправки.'}
               {channel === 'site'
                 ? ' Бот и почта клиентам для этого не нужны.'
                 : channel === 'bot'
@@ -428,8 +436,22 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
           ) : (
             <div className="row">
               <div className="rc">
-                <FilterBar value={cond} onChange={setCond} options={options.filter} currency={me.currency} money={can('money')} mode="broadcast" phone={phone} />
-                {filterCount(cond, 'broadcast') === 0 ? <span className="cap">Без условий рассылка уйдёт всем клиентам</span> : null}
+                <span className="segs" role="group" aria-label="Как выбрать получателей">
+                  <button type="button" aria-pressed={source === 'filter'} onClick={() => setSource('filter')}>
+                    По условиям
+                  </button>
+                  <button type="button" aria-pressed={source === 'list'} onClick={() => setSource('list')}>
+                    Список клиентов
+                  </button>
+                </span>
+                {source === 'list' ? (
+                  <ClientList list={list} limits={limits} />
+                ) : (
+                  <>
+                    <FilterBar value={cond} onChange={setCond} options={options.filter} currency={me.currency} money={can('money')} mode="broadcast" phone={phone} />
+                    {filterCount(cond, 'broadcast') === 0 ? <span className="cap">Без условий рассылка уйдёт всем клиентам</span> : null}
+                  </>
+                )}
               </div>
             </div>
           )}
@@ -437,7 +459,7 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
             {reachError ? (
               <span className="err">{reachError}</span>
             ) : !audience ? (
-              <span className="muted">Уточните аудиторию</span>
+              <span className="muted">{byList ? 'Загрузите список, чтобы посчитать получателей' : 'Уточните аудиторию'}</span>
             ) : reach === null ? (
               <span className="muted">Считаем получателей…</span>
             ) : (

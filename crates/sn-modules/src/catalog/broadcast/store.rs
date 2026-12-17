@@ -161,6 +161,13 @@ pub struct Reach {
     pub site: Option<i64>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, sqlx::FromRow)]
+pub struct Left {
+    pub clients: i64,
+    pub recipients: i64,
+    pub emails: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Broadcast {
     pub id: i64,
@@ -186,6 +193,7 @@ pub struct Broadcast {
     pub queued_behind: Option<i64>,
     pub template: Option<String>,
     pub site: Option<site::View>,
+    pub left: Option<Left>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -546,6 +554,11 @@ pub async fn view(db: &mut impl Db, id: i64) -> StoreResult<Broadcast> {
     } else {
         None
     };
+    let left = if parsed.status == Status::Canceled {
+        Some(left(db, id).await?).filter(|left| left.clients > 0)
+    } else {
+        None
+    };
     Ok(Broadcast {
         id: row.id,
         status: parsed.status,
@@ -582,6 +595,7 @@ pub async fn view(db: &mut impl Db, id: i64) -> StoreResult<Broadcast> {
         queued_behind,
         template,
         site: site::view(db, id).await?,
+        left,
     })
 }
 
@@ -671,6 +685,9 @@ fn condition(audience: &Audience) -> String {
              AND h.remna_missing_at IS NULL AND {} = 'active' AND h.tariff_id = $3)",
             status_of("h")
         ),
+        Audience::List { .. } => {
+            "c.id IN (SELECT l.client_id FROM broadcast_list_clients l WHERE l.list_id = $3)".into()
+        }
         Audience::Leaving { answer, .. } => format!(
             "EXISTS (SELECT 1 FROM leaving_asks l WHERE l.client_id = c.id AND l.answer = '{}')",
             crate::catalog::leaving::key(answer)
@@ -784,7 +801,7 @@ async fn count_lane(
     ))
     .bind(now)
     .bind(bound(audience, now))
-    .bind(audience.tariff().map_or(0, |t| t.0))
+    .bind(audience.subject())
     .fetch_one(db.conn())
     .await?)
 }
@@ -941,7 +958,7 @@ pub async fn launch(
             ))
             .bind(now)
             .bind(bound(audience, now))
-            .bind(audience.tariff().map_or(0, |t| t.0))
+            .bind(audience.subject())
             .bind(id)
             .execute(db.conn())
             .await?
@@ -1019,6 +1036,48 @@ pub async fn stop(db: &mut impl Db, id: i64, notice: Option<&str>) -> StoreResul
     .execute(db.conn())
     .await?;
     Ok(())
+}
+
+const UNSENT: &str = "r.broadcast_id = $1 AND r.state = 'skipped' AND r.attempts = 0 \
+     AND EXISTS (SELECT 1 FROM clients c WHERE c.id = r.client_id AND c.deleted_at IS NULL AND c.status = 'active' \
+         AND (r.channel <> 'bot' OR NOT c.bot_unreachable)) \
+     AND CASE r.channel \
+         WHEN 'bot' THEN EXISTS (SELECT 1 FROM client_identities i WHERE i.client_id = r.client_id \
+             AND i.kind = 'telegram' AND i.value = r.chat_id::text) \
+         ELSE EXISTS (SELECT 1 FROM client_identities i WHERE i.client_id = r.client_id \
+                 AND i.kind = 'email' AND lower(i.value) = r.email AND (i.verified OR NOT i.meta ? 'no_code')) \
+             AND NOT EXISTS (SELECT 1 FROM broadcast_unsubscribes u WHERE u.email = r.email) END";
+
+pub async fn left(db: &mut impl Db, id: i64) -> StoreResult<Left> {
+    Ok(sqlx::query_as(&format!(
+        "SELECT count(DISTINCT r.client_id) AS clients, count(*) FILTER (WHERE r.channel = 'bot') AS recipients, \
+         count(*) FILTER (WHERE r.channel = 'email') AS emails FROM broadcast_recipients r WHERE {UNSENT}"
+    ))
+    .bind(id)
+    .fetch_one(db.conn())
+    .await?)
+}
+
+pub async fn resume(db: &mut impl Db, id: i64) -> StoreResult<u64> {
+    let back = sqlx::query(&format!(
+        "UPDATE broadcast_recipients r SET state = 'pending', done_at = NULL, error = NULL, not_before = NULL, \
+         claimed_at = NULL WHERE {UNSENT}"
+    ))
+    .bind(id)
+    .execute(db.conn())
+    .await?
+    .rows_affected();
+    sqlx::query(
+        "UPDATE broadcasts SET status = 'sending', finished_at = NULL, notice = NULL, mail_notice = NULL WHERE id = $1",
+    )
+    .bind(id)
+    .execute(db.conn())
+    .await?;
+    sqlx::query("UPDATE broadcast_sales SET settled = false WHERE broadcast_id = $1")
+        .bind(id)
+        .execute(db.conn())
+        .await?;
+    Ok(back)
 }
 
 pub async fn media_kind(db: &mut impl Db, id: i64) -> StoreResult<Option<MediaKind>> {
@@ -1403,10 +1462,59 @@ pub async fn due(db: &mut impl Db, limit: i64) -> StoreResult<Vec<(i64, Audience
         .collect()
 }
 
+pub const LATE: &str = "Подписка закончилась раньше, чем дошла очередь";
+pub const RENEWED: &str = "Подписку продлили раньше, чем дошла очередь";
+
+const IN_TIME: &str = "(q.not_after IS NULL OR (q.not_after > now() AND EXISTS ( \
+     SELECT 1 FROM subscriptions s WHERE s.client_id = q.client_id AND s.ended_at IS NULL \
+     AND s.remna_missing_at IS NULL AND s.expire_at > now() \
+     AND s.expire_at <= q.not_after + interval '1 minute')))";
+
+pub async fn drop_late(db: &mut impl Db, lane: Lane) -> StoreResult<u64> {
+    Ok(sqlx::query(&format!(
+        "UPDATE broadcast_recipients q SET state = 'skipped', done_at = now(), \
+         error = CASE WHEN q.not_after <= now() THEN $2 ELSE $3 END \
+         WHERE q.channel = $1 AND q.state = 'pending' AND q.not_after IS NOT NULL AND NOT {IN_TIME}"
+    ))
+    .bind(lane.as_str())
+    .bind(LATE)
+    .bind(RENEWED)
+    .execute(db.conn())
+    .await?
+    .rows_affected())
+}
+
+pub async fn urgent(db: &mut impl Db, lane: Lane, manual_only: bool) -> StoreResult<Option<i64>> {
+    let waiting: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM broadcast_recipients q WHERE q.channel = $1 AND q.state = 'pending' \
+         AND q.not_after IS NOT NULL)",
+    )
+    .bind(lane.as_str())
+    .fetch_one(db.conn())
+    .await?;
+    if !waiting {
+        return Ok(None);
+    }
+    let wanted = format!(
+        "q.state = 'pending' AND q.not_after IS NOT NULL \
+         AND (q.not_before IS NULL OR q.not_before <= now()) AND {IN_TIME}"
+    );
+    first_sending(db, lane, manual_only, &wanted).await
+}
+
 pub async fn next_sending(
     db: &mut impl Db,
     lane: Lane,
     manual_only: bool,
+) -> StoreResult<Option<i64>> {
+    first_sending(db, lane, manual_only, "q.state IN ('pending', 'sending')").await
+}
+
+async fn first_sending(
+    db: &mut impl Db,
+    lane: Lane,
+    manual_only: bool,
+    wanted: &str,
 ) -> StoreResult<Option<i64>> {
     let promo = crate::catalog::prize::promo_enabled(db).await?;
     let currency = crate::catalog::installation_currency(db).await?;
@@ -1418,8 +1526,7 @@ pub async fn next_sending(
              OR NOT EXISTS (SELECT 1 FROM auto_broadcast_codes k WHERE k.broadcast_id = b.id AND NOT k.personal)) \
          AND NOT EXISTS (SELECT 1 FROM auto_broadcast_promos p WHERE p.rule_id = b.rule_id AND p.currency <> $4) \
          AND EXISTS ( \
-             SELECT 1 FROM broadcast_recipients r WHERE r.broadcast_id = b.id AND r.channel = $1 \
-             AND r.state IN ('pending', 'sending')) \
+             SELECT 1 FROM broadcast_recipients q WHERE q.broadcast_id = b.id AND q.channel = $1 AND {wanted}) \
          ORDER BY b.started_at, b.id LIMIT 1",
         open = crate::catalog::leaving::OPEN
     ))
@@ -1504,7 +1611,7 @@ pub async fn claim(db: &mut impl Db, id: i64, lane: Lane, limit: i64) -> StoreRe
         "WITH pick AS MATERIALIZED ( \
              SELECT q.client_id FROM broadcast_recipients q \
              WHERE q.broadcast_id = $1 AND q.channel = $3 AND q.state = 'pending' \
-               AND (q.not_before IS NULL OR q.not_before <= now()) \
+               AND (q.not_before IS NULL OR q.not_before <= now()) AND {IN_TIME} \
              ORDER BY q.client_id LIMIT $2 FOR UPDATE SKIP LOCKED) \
          UPDATE broadcast_recipients r SET state = 'sending', attempts = r.attempts + 1, claimed_at = now() \
          FROM pick WHERE r.broadcast_id = $1 AND r.channel = $3 AND r.client_id = pick.client_id \

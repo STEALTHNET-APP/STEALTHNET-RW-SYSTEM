@@ -46,7 +46,7 @@ impl FakeSender {
         Self::slow(Duration::ZERO)
     }
 
-    fn slow(delay: Duration) -> Arc<Self> {
+    pub(super) fn slow(delay: Duration) -> Arc<Self> {
         Arc::new(FakeSender {
             bot: Mutex::new(Some(77)),
             next_bot: Mutex::new(None),
@@ -304,6 +304,7 @@ pub(super) fn fast() -> EngineConfig {
         chat_gap: Duration::from_millis(400),
         in_flight: 4,
         idle: Duration::from_millis(40),
+        urgent_every: Duration::from_millis(50),
         retries: 3,
         retry_pause: Duration::from_millis(40),
         bot_pause: Duration::from_millis(200),
@@ -2012,6 +2013,7 @@ pub(super) fn fast_mail() -> EngineConfig {
         chat_gap: Duration::ZERO,
         in_flight: 2,
         idle: Duration::from_millis(40),
+        urgent_every: Duration::from_millis(50),
         retries: 3,
         retry_pause: Duration::from_millis(40),
         bot_pause: Duration::from_millis(200),
