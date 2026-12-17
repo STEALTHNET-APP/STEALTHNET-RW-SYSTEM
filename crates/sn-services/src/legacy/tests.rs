@@ -780,10 +780,7 @@ pub(super) async fn import_legacy(
     options: runs::StartOptions,
 ) -> (Preview, Outcome) {
     let remna = check::fetch_remna(&env.services).await;
-    let mut legacy = legacy.clone();
-    let checked = check::preview(&env.services, &mut legacy, remna)
-        .await
-        .unwrap();
+    let checked = check::preview(&env.services, legacy, remna).await.unwrap();
     let mut conn = env.services.store().conn().await.unwrap();
     let (run_id, key): (i64, uuid::Uuid) = sqlx::query_as(
         "INSERT INTO import_runs (source, state, file_name, file_size, started_at, options) \
@@ -798,7 +795,7 @@ pub(super) async fn import_legacy(
         .await
         .unwrap();
     drop(conn);
-    let outcome = apply_legacy(&env.services, &mut legacy, run_id, key, admin, None)
+    let outcome = apply_legacy(&env.services, legacy, run_id, key, admin, None)
         .await
         .unwrap();
     env.services.set_remna(Some(env.remna.clone()));
@@ -1513,23 +1510,14 @@ async fn без_remnawave_проверка_просит_подключить_п�
     let Some(env) = env().await else { return };
     env.services.set_remna(None);
     let dump = archive::open_bytes(&stealthnet_dump(false), &wanted).unwrap();
-    let mut legacy = map_dump(&dump).unwrap();
+    let legacy = map_dump(&dump).unwrap();
     let remna = check::fetch_remna(&env.services).await;
-    let checked = check::preview(&env.services, &mut legacy, remna)
-        .await
-        .unwrap();
+    let checked = check::preview(&env.services, &legacy, remna).await.unwrap();
     assert!(!checked.preview.remna.connected);
     assert_eq!(checked.preview.remna.found, 0);
-    let err = apply_legacy(
-        &env.services,
-        &mut legacy,
-        1,
-        uuid::Uuid::new_v4(),
-        None,
-        None,
-    )
-    .await
-    .unwrap_err();
+    let err = apply_legacy(&env.services, &legacy, 1, uuid::Uuid::new_v4(), None, None)
+        .await
+        .unwrap_err();
     assert_eq!(err.code(), "import.remna_required");
     assert_eq!(
         scalar(&env.services, "SELECT count(*) FROM clients").await,
@@ -1941,7 +1929,7 @@ async fn пустая_или_чужая_remnawave_даёт_понятное_пр
     let legacy = map_dump(&dump).unwrap();
     let check = || async {
         let remna = check::fetch_remna(&env.services).await;
-        check::preview(&env.services, &mut legacy.clone(), remna)
+        check::preview(&env.services, &legacy, remna)
             .await
             .unwrap()
             .preview

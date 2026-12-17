@@ -7,7 +7,6 @@ pub mod chill;
 pub mod chill_file;
 pub mod codes;
 pub mod extras;
-pub mod follow;
 pub mod invoices;
 pub mod json_dump;
 pub mod mail;
@@ -33,8 +32,6 @@ mod carry_repeat_tests;
 mod carry_tests;
 #[cfg(test)]
 mod code_tests;
-#[cfg(test)]
-mod follow_tests;
 #[cfg(test)]
 mod go_tests;
 #[cfg(test)]
@@ -548,7 +545,7 @@ impl LegacyOps<'_> {
 
     pub async fn run_cli(
         &self,
-        mut legacy: Legacy,
+        legacy: Legacy,
         file_name: &str,
         dry_run: bool,
         notify: Notify,
@@ -556,7 +553,7 @@ impl LegacyOps<'_> {
     ) -> ServiceResult<Option<Outcome>> {
         let remna = remna_for(self.services, &legacy).await;
         let remna_error = remna.as_ref().err().cloned();
-        let checked = check::preview(self.services, &mut legacy, remna).await?;
+        let checked = check::preview(self.services, &legacy, remna).await?;
         print_preview(&checked.preview, out);
         for issue in checked.issues.iter().take(30) {
             out(&format!(
@@ -612,8 +609,7 @@ impl LegacyOps<'_> {
         runs::add_issues(&mut tx, id.0, &checked.issues).await?;
         tx.commit().await?;
         let admin = owner(self.services).await?;
-        let result =
-            apply_legacy(self.services, &mut legacy, id.0, id.1, admin, Some(notify)).await;
+        let result = apply_legacy(self.services, &legacy, id.0, id.1, admin, Some(notify)).await;
         let mut conn = self.services.store().conn().await?;
         match result {
             Ok(outcome) => {
@@ -824,7 +820,7 @@ async fn check_run(
     };
     let read = blocking_read(path.clone(), password).await;
     let mut conn = services.store().conn().await?;
-    let (mut legacy, extracted) = match read {
+    let (legacy, extracted) = match read {
         Ok(read) => read,
         Err(err @ (OpenError::NeedsPassword | OpenError::WrongPassword)) => {
             let text = (err == OpenError::WrongPassword).then(|| open_message(&err));
@@ -853,7 +849,7 @@ async fn check_run(
     }
     drop(conn);
     let remna = remna_for(services, &legacy).await;
-    let checked = check::preview(services, &mut legacy, remna).await?;
+    let checked = check::preview(services, &legacy, remna).await?;
     let mut tx = services.store().begin().await?;
     runs::clear_issues(&mut tx, run_id, "check").await?;
     runs::add_issues(&mut tx, run_id, &checked.issues).await?;
@@ -889,15 +885,15 @@ async fn execute(
             "файла выгрузки уже нет",
         ));
     };
-    let (mut legacy, _) = blocking_read(path, None)
+    let (legacy, _) = blocking_read(path, None)
         .await
         .map_err(|err| ServiceError::rejected("import.read", open_message(&err)))?;
-    apply_legacy(services, &mut legacy, run_id, run_key, admin, notify).await
+    apply_legacy(services, &legacy, run_id, run_key, admin, notify).await
 }
 
 pub async fn apply_legacy(
     services: &Services,
-    legacy: &mut Legacy,
+    legacy: &Legacy,
     run_id: i64,
     run_key: Uuid,
     admin: Option<AdminId>,
@@ -919,12 +915,7 @@ pub async fn apply_legacy(
         }
     };
     let matched = matcher::match_all(legacy, &index, &HashSet::new());
-    let moved: HashSet<String> = check::legacy_map(services, &legacy.source.entity("subscription"))
-        .await?
-        .into_keys()
-        .collect();
-    settle::settle(legacy, Some(&index), &matched, &moved);
-    let legacy = &*legacy;
+    let legacy = &*settle::settle(legacy, Some(&index), &matched, &HashSet::new());
     let plan = legacy.source != Source::StealthnetSoftware
         && check_currency(services, legacy.currency).await?;
     let applier = apply::Applier::new(

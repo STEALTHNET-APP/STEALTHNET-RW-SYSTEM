@@ -361,18 +361,7 @@ impl<'a> SubIssues<'a> {
 
 pub async fn preview(
     services: &Services,
-    legacy: &mut Legacy,
-    remna: Result<Option<RemnaIndex>, String>,
-) -> ServiceResult<Checked> {
-    let before = super::settle::Before::of(legacy);
-    let checked = look(services, legacy, remna).await;
-    before.restore(legacy);
-    checked
-}
-
-async fn look(
-    services: &Services,
-    legacy: &mut Legacy,
+    legacy: &Legacy,
     remna: Result<Option<RemnaIndex>, String>,
 ) -> ServiceResult<Checked> {
     let source: Source = legacy.source;
@@ -381,9 +370,8 @@ async fn look(
     let subs_map = legacy_map(services, &source.entity("subscription")).await?;
     let index = remna.as_ref().ok().and_then(Option::as_ref);
     let matched = index.map_or_else(Vec::new, |index| match_all(legacy, index, &HashSet::new()));
-    let moved: HashSet<String> = subs_map.keys().cloned().collect();
-    super::settle::settle(legacy, index, &matched, &moved);
-    let legacy = &*legacy;
+    let moved: HashSet<&str> = subs_map.keys().map(String::as_str).collect();
+    let legacy = &*super::settle::settle(legacy, index, &matched, &moved);
     let mut issues = problem_issues(legacy);
     let mut skipped = legacy.skipped.clone();
     let (by_tg, by_email) = identity_owners(services, legacy).await?;
@@ -622,7 +610,6 @@ async fn look(
         index,
         matched: &matched,
         clients: &mapped,
-        targets: &target_client,
         subs: &subs_map,
     };
     issues.extend(carried.issues(multi.as_ref(), &mut skipped).await?);

@@ -10,7 +10,7 @@ const START: &str =
     "--\n-- PostgreSQL database dump\n--\n-- Created at: 2026-11-17T09:00:00.000Z\n\n";
 const TARIFF: &str = "id|category_id|name|price|duration_days|currency|internal_squad_uuids|traffic_limit_bytes|traffic_reset_mode|included_devices|max_extra_devices|price_per_extra_device|carry_over_when_expired|purchase_cooldown_days|locations|menu_emoji";
 pub(super) const SUB: &str = "id|owner_id|remnawave_uuid|subscription_index|tariff_id|trial_id|extra_devices|extra_devices_monthly_price|custom_price|auto_renew_enabled|auto_renew_price_option_id|auto_renew_promo_code|banned_until|expire_at";
-pub(super) const PAY: &str = "id|client_id|amount|currency|status|provider|tariff_id|tariff_price_option_id|tariff_traffic_option_id|subscription_id|metadata|created_at|paid_at";
+const PAY: &str = "id|client_id|amount|currency|status|provider|tariff_id|tariff_price_option_id|tariff_traffic_option_id|subscription_id|metadata|created_at|paid_at";
 pub(super) const CLIENT: &str = "id|role|balance|telegram_id|trial_used|personal_discount_percent|personal_discount_is_one_time|restricted_tariff_ids|tariff_restriction_reason";
 
 pub(super) fn gb(n: u64) -> String {
@@ -142,17 +142,6 @@ pub(super) fn held(env: &Env, id: i64, size: u64) {
     let mut user = env.remna.user(RemnaUserId(500 + id)).unwrap();
     user.traffic_limit_bytes = (size * GIB) as i64;
     env.remna.insert_user(user);
-}
-
-pub(super) async fn forget(env: &Env) {
-    let mut conn = env.services.store().conn().await.unwrap();
-    sqlx::query(
-        "UPDATE legacy_ids SET data = data - 'put' - 'copy' - 'made' \
-         WHERE entity = 'stealthnet:subscription'",
-    )
-    .execute(conn.conn())
-    .await
-    .unwrap();
 }
 
 pub(super) async fn new_id(env: &Env, kind: &str, old: &str) -> i64 {
@@ -297,7 +286,7 @@ async fn варианты_объёма_становятся_тарифами_а_
     assert_eq!(scalar(s, "SELECT count(*) FROM tariffs").await, 4);
     assert_eq!(scalar(s, "SELECT count(*) FROM subscriptions").await, 5);
     assert_eq!(tariff_of(&env, "u1").await, "Премиум");
-    assert!(told(&issues(&env).await, "subscription_changed").is_empty());
+    assert!(told(&issues(&env).await, "variant_kept").is_empty());
 }
 
 #[tokio::test]
@@ -316,7 +305,6 @@ async fn к_перенесённому_раньше_тарифу_вариант�
     import(&env, &old.bytes(), Some(admin)).await;
     assert_eq!(tariff_of(&env, "u1").await, "Стандарт");
     old.options = Old::default().options;
-    forget(&env).await;
     import(&env, &old.bytes(), Some(admin)).await;
     let s = &env.services;
     assert_eq!(scalar(s, "SELECT count(*) FROM tariffs").await, 4);
@@ -328,7 +316,7 @@ async fn к_перенесённому_раньше_тарифу_вариант�
     let report = issues(&env).await;
     assert_eq!(told(&report, "variant_late").len(), 2, "{report:?}");
     assert!(
-        told(&report, "subscription_differs")[0].contains("«Стандарт · 100 ГБ»"),
+        told(&report, "variant_kept")[0].contains("«Стандарт · 100 ГБ»"),
         "{report:?}"
     );
 }
