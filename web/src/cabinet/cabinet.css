@@ -919,6 +919,82 @@
   color: var(--ink-2);
 }
 
+.cb-consent-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.cb-consent-list li + li {
+  border-top: 1px solid var(--line);
+}
+
+.cb-consent-list a {
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  box-sizing: border-box;
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.cb-consent-list a:hover {
+  background: var(--surface-2);
+}
+
+.cb-consent-list a:focus-visible {
+  outline-offset: -2px;
+}
+
+.cb-consent-list span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cb-consent-list svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.cb-consent-tick {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 4px 0;
+  color: var(--ink-2);
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.cb-consent-tick input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.cb-consent-tick span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cb-consent-tick a {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration-line: underline;
+  text-decoration-color: var(--muted);
+  text-underline-offset: 3px;
+}
+
 .cb-seg,
 .cb-cats {
   display: flex;

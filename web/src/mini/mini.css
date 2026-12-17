@@ -2625,6 +2625,57 @@ button.mn-tab {
   overflow-wrap: anywhere;
 }
 
+.mn-solo .mn-error {
+  color: var(--bad);
+}
+
+.mn-consent-list {
+  width: 100%;
+  max-width: 420px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  border-radius: 16px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.mn-consent-list li + li {
+  border-top: 1px solid var(--line);
+}
+
+.mn-consent-list button {
+  width: 100%;
+  min-height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  box-sizing: border-box;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mn-consent-list button:focus-visible {
+  outline-offset: -2px;
+}
+
+.mn-consent-list span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mn-consent-list svg {
+  flex: none;
+  color: var(--muted);
+}
+
 .mn-gate-btns {
   display: grid;
   gap: 10px;

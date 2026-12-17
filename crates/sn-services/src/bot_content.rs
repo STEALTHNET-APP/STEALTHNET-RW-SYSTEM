@@ -1,4 +1,5 @@
 use crate::Actor;
+use crate::consent::{ConsentRules, RULES_KEY};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::Services;
 use chrono::{DateTime, Utc};
@@ -113,6 +114,7 @@ pub struct BotContent {
     pub versions: BTreeMap<ImageSlot, String>,
     pub documents: Vec<Document>,
     pub consent: bool,
+    pub client_consent: ConsentRules,
 }
 
 impl Default for BotContent {
@@ -123,6 +125,7 @@ impl Default for BotContent {
             versions: BTreeMap::new(),
             documents: Vec::new(),
             consent: true,
+            client_consent: ConsentRules::default(),
         }
     }
 }
@@ -166,6 +169,8 @@ pub async fn load(db: &mut impl Db) -> ServiceResult<BotContent> {
             .collect(),
     );
     let consent = parsed::<bool>(db.settings().get(CONSENT_KEY).await?).unwrap_or(true);
+    let client_consent: ConsentRules =
+        parsed(db.settings().get(RULES_KEY).await?).unwrap_or_default();
     let versions = db
         .bot_images()
         .versions()
@@ -181,6 +186,7 @@ pub async fn load(db: &mut impl Db) -> ServiceResult<BotContent> {
         versions,
         documents,
         consent,
+        client_consent,
     })
 }
 

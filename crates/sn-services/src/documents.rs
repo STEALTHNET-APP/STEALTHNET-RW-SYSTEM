@@ -1,5 +1,6 @@
 use crate::Actor;
 use crate::bot_content::{CONSENT_KEY, DOCUMENTS_KEY, Document};
+use crate::consent::{ConsentPatch, ConsentRules, RULES_KEY};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::Services;
 use chrono::{DateTime, Utc};
@@ -43,6 +44,9 @@ pub struct DocumentRow {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DocumentsView {
     pub consent: bool,
+    pub site: bool,
+    pub miniapp: bool,
+    pub existing: bool,
     pub items: Vec<DocumentRow>,
     pub max: usize,
     pub title_max: usize,
@@ -311,6 +315,9 @@ impl<'a> DocumentOps<'a> {
         };
         Ok(DocumentsView {
             consent: runtime.consent,
+            site: runtime.client_consent.site.is_some(),
+            miniapp: runtime.client_consent.miniapp.is_some(),
+            existing: runtime.client_consent.existing,
             items: runtime
                 .documents
                 .iter()
@@ -419,6 +426,25 @@ impl<'a> DocumentOps<'a> {
         update: &ListUpdate,
         admin: Option<AdminId>,
     ) -> ServiceResult<DocumentsView> {
+        self.replace_with(update, &ConsentPatch::default(), admin)
+            .await
+    }
+
+    async fn rules(tx: &mut sn_store::Tx) -> ServiceResult<ConsentRules> {
+        Ok(tx
+            .settings()
+            .get(RULES_KEY)
+            .await?
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default())
+    }
+
+    pub async fn replace_with(
+        &self,
+        update: &ListUpdate,
+        patch: &ConsentPatch,
+        admin: Option<AdminId>,
+    ) -> ServiceResult<DocumentsView> {
         if update.items.len() > DOCUMENTS_MAX {
             return Err(invalid(format!(
                 "Документов может быть не больше {DOCUMENTS_MAX}"
@@ -480,23 +506,32 @@ impl<'a> DocumentOps<'a> {
             }
         }
         unique_targets(&next)?;
-        if next == current && update.consent == current_consent {
+        let rules = Self::rules(&mut tx).await?;
+        let now: DateTime<Utc> = sqlx::query_scalar("SELECT now()")
+            .fetch_one(tx.conn())
+            .await?;
+        let next_rules = rules.patched(patch, now);
+        if next == current && update.consent == current_consent && next_rules == rules {
             tx.rollback().await?;
             return self.view().await;
         }
         self.write(&mut tx, &next, update.consent, admin).await?;
+        if next_rules != rules {
+            tx.settings().set_as(RULES_KEY, &next_rules, admin).await?;
+        }
         if let Some(admin) = admin {
-            Self::audit(
-                &mut tx,
-                admin,
-                json!({
-                    "action": "list",
-                    "count": next.len(),
-                    "titles": next.iter().map(|d| d.title.as_str()).collect::<Vec<_>>(),
-                    "consent": update.consent,
-                }),
-            )
-            .await?;
+            let mut details = json!({
+                "action": "list",
+                "count": next.len(),
+                "titles": next.iter().map(|d| d.title.as_str()).collect::<Vec<_>>(),
+                "consent": update.consent,
+            });
+            if next_rules != rules {
+                details["consent_site"] = next_rules.site.is_some().into();
+                details["consent_miniapp"] = next_rules.miniapp.is_some().into();
+                details["consent_existing"] = next_rules.existing.into();
+            }
+            Self::audit(&mut tx, admin, details).await?;
         }
         tx.commit().await?;
         self.saved().await?;

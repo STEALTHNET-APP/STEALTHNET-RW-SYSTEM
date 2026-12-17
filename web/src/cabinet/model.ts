@@ -1,4 +1,5 @@
 import type { Grace, Renewal, Subscription } from '../admin/clients/types';
+import type { ConsentAsk } from '../lib/consent';
 import { count, dateLong, dateTime, days, NBSP, traffic, type Money } from '../lib/format';
 import { lang, t } from '../lib/i18n';
 import type { ChannelBonusOffer } from './channelOffer';
@@ -76,6 +77,7 @@ export type ClientMe = {
   has_password?: boolean;
   must_change_password?: boolean;
   must_link_login?: boolean;
+  must_accept?: ConsentAsk | null;
   photo?: string | null;
   support_unread?: number;
   news?: News | null;

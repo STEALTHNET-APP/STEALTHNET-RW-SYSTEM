@@ -12,6 +12,7 @@ import { historyLine } from './history';
 import { CreditFrom } from './HistoryFrom';
 import { ClientReferrals } from './Referrals';
 import { ModuleCards } from './ModuleCards';
+import { ClientConsents } from './Consents';
 import { PasswordDialog } from './PasswordDialog';
 import { EmailDialog } from './EmailDialog';
 import { TelegramDialog } from './TelegramDialog';
@@ -952,6 +953,8 @@ export function ClientPhone() {
           </div>
         </section>
       ) : null}
+
+      <ClientConsents phone records={card.consents} />
 
       <ClientProtect phone clientId={clientId} />
 

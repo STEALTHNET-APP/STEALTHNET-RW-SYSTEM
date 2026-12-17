@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
-import { api, ApiError } from '../lib/api';
+import { api, ApiError, CONSENT_EVENT } from '../lib/api';
 import { BrandMark } from '../lib/brand';
 import { documentTitle } from '../lib/documents';
 import { avatarColor, money } from '../lib/format';
@@ -15,6 +15,7 @@ import { useSupportUnread } from '../lib/supportUnread';
 import { designOf, readStored, useSurface, useSystemTheme, writeStored, type Theme } from '../lib/theme';
 import type { Site } from '../lib/types';
 import { AddonsPage } from './Addons';
+import { ConsentGate } from './Consent';
 import { DevicesPage } from './Devices';
 import { FriendsPage } from './Friends';
 import { GiftsPage } from './Gifts';
@@ -82,7 +83,7 @@ export function CabinetApp() {
   const { pathname } = useLocation();
   const [state, setState] = useState<State>({ kind: 'loading' });
   const maintenance = maintenanceOf(loadedSite);
-  const inside = state.kind === 'in' && !state.me.must_link_login && !maintenance;
+  const inside = state.kind === 'in' && !state.me.must_link_login && !state.me.must_accept && !maintenance;
   const [unread, setUnread] = useSupportUnread(inside && supportTickets(site), pathname);
   const [news, setNews, dropNews] = useNews(inside);
   const [personal, setPersonal] = useState<Theme | null>(storedTheme);
@@ -120,6 +121,9 @@ export function CabinetApp() {
 
   useEffect(() => {
     void load();
+    const ask = () => void load();
+    window.addEventListener(CONSENT_EVENT, ask);
+    return () => window.removeEventListener(CONSENT_EVENT, ask);
   }, [load]);
 
   const choice = site.appearance.client_theme;
@@ -190,6 +194,9 @@ export function CabinetApp() {
         </div>
       </div>
     );
+  }
+  if (state.kind === 'in' && state.me.must_accept) {
+    return <ConsentGate site={site} ask={state.me.must_accept} reload={load} onLogout={() => void logout()} />;
   }
   if (state.kind === 'in' && state.me.must_link_login) {
     return <LinkLogin site={site} phone={phone} onDone={() => void load()} onLogout={() => void logout()} />;

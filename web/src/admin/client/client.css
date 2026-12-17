@@ -310,6 +310,30 @@
   color: var(--accent-ink);
 }
 
+.cc-consent {
+  padding: 10px 0;
+}
+
+.cc-consent + .cc-consent {
+  border-top: 1px solid var(--line);
+}
+
+.cc-consent-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cc-consent-text a {
+  color: var(--accent-ink);
+}
+
+.cc-consent-more {
+  align-self: flex-start;
+}
+
 .cc-notefield {
   resize: vertical;
   padding: 10px 12px;

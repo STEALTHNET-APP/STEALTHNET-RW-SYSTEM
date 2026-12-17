@@ -331,9 +331,13 @@ async fn card(
 ) -> ApiResult<Json<serde_json::Value>> {
     admin.require(Permission::ClientsRead)?;
     let card = state.services.clients().card(ClientId(id)).await?;
+    let consents = state.services.consents().history(ClientId(id)).await?;
     let mut value = json(&card)?;
     let sees = Sees::of(&admin);
     if let Some(object) = value.as_object_mut() {
+        if !consents.is_empty() {
+            object.insert("consents".into(), json(&consents)?);
+        }
         if !sees.balance {
             object.remove("balance");
             object.remove("balance_held");

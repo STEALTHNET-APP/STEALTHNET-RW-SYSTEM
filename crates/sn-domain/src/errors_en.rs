@@ -40,6 +40,10 @@ pub fn by_code(code: &str) -> Option<&'static str> {
         "auth.login_expired" => "The sign-in has expired. Please start again.",
         "auth.miniapp_off" => "The mini app is turned off. Please use the bot.",
         "channel.required" => "Subscribe to our channel to use the app.",
+        "consent.required" => {
+            "Please accept the documents first: refresh the page and tap “I accept”."
+        }
+        "consent.changed" => "The documents have just changed. Open them again and tap “I accept”.",
         "auth.no_email" => {
             "No email is linked to this account, so a website password isn't needed."
         }
@@ -283,6 +287,8 @@ mod tests {
             "support.files_quota",
             "remnawave.error",
             "channel.required",
+            "consent.required",
+            "consent.changed",
         ] {
             let text = by_code(code).unwrap();
             assert!(text.ends_with('.'), "{code}");

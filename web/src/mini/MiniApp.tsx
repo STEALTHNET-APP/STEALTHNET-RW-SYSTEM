@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Route, Routes, useLocation, useNavigate } from 'react-router';
-import { api, ApiError, MAINTENANCE_EVENT, setBearer } from '../lib/api';
+import { api, ApiError, CONSENT_EVENT, MAINTENANCE_EVENT, setBearer } from '../lib/api';
 import { BrandMark } from '../lib/brand';
 import { applyLang, guessLang, likelyLang, otherLang, rememberLang, siteLangs, t, useApplied, useLang, type Lang } from '../lib/i18n';
 import { Icon } from '../lib/icons';
@@ -23,6 +23,7 @@ import { currentTab, normalizeConfig, pick, SECTION_ICONS, sectionPath, type Min
 import { watchInsets } from './insets';
 import { fullscreenOn, holdFullscreen, holdScreen } from './screen';
 import { lockZoom } from './zoom';
+import { MiniConsent } from './Consent';
 import { MiniConnect } from './MiniConnect';
 import { MiniFaq } from './MiniFaq';
 import { MiniFriends } from './MiniFriends';
@@ -142,7 +143,7 @@ export function MiniApp() {
   const [, setTick] = useState(0);
   const passed = state.kind === 'in' && state.me.maintenance_pass === true;
   const maintenance = passed ? null : maintenanceOf(loadedSite);
-  const [unread, setUnread] = useSupportUnread(state.kind === 'in' && !maintenance && supportTickets(site));
+  const [unread, setUnread] = useSupportUnread(state.kind === 'in' && !state.me.must_accept && !maintenance && supportTickets(site));
   const [tg, setTg] = useState<WebApp | null>(null);
   const [tgScheme, setTgScheme] = useState<Theme | null>(null);
   const [personal, setPersonal] = useState<Theme | null>(() => {
@@ -169,6 +170,10 @@ export function MiniApp() {
 
   const loadData = useCallback(async (whole = false) => {
     const me = await api<ClientMe>('/api/client/me');
+    if (me.must_accept) {
+      setState({ kind: 'in', me });
+      return;
+    }
     const list = liveSubs(await api<SubscriptionView[]>('/api/client/subscriptions'));
     const chosen = pickSub(list, takeBetterStart(MINI_SUB_KEY, list) ?? readRemembered(MINI_SUB_KEY));
     if (whole && chosen) {
@@ -326,6 +331,12 @@ export function MiniApp() {
     return () => window.removeEventListener(MAINTENANCE_EVENT, recheck);
   }, [passed, reload]);
 
+  useEffect(() => {
+    const ask = () => void reload();
+    window.addEventListener(CONSENT_EVENT, ask);
+    return () => window.removeEventListener(CONSENT_EVENT, ask);
+  }, [reload]);
+
   const switchLang = useCallback(
     (next: Lang) => {
       rememberLang(next);
@@ -403,6 +414,9 @@ export function MiniApp() {
         ) : null}
       </div>
     );
+  }
+  if (state.kind === 'in' && state.me.must_accept) {
+    return <MiniConsent site={site} ask={state.me.must_accept} reload={loadData} />;
   }
   if (!ctx) {
     const text =

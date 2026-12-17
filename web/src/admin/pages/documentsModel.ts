@@ -11,8 +11,13 @@ export type DocRow = {
   updated_at: string | null;
 };
 
+export type AskKey = 'site' | 'miniapp' | 'existing';
+
 export type DocsView = {
   consent: boolean;
+  site: boolean;
+  miniapp: boolean;
+  existing: boolean;
   items: DocRow[];
   max: number;
   title_max: number;

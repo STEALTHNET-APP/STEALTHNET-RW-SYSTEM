@@ -1258,3 +1258,160 @@ async fn вход_и_привязка_через_clerk_по_http() {
             .all(|m| m["kind"] != "clerk")
     );
 }
+
+#[tokio::test]
+async fn новый_клиент_из_google_apple_яндекса_и_clerk_сначала_принимает_документы() {
+    let Some(h) = oauth_http().await else { return };
+    let owner = h.http.owner().await;
+    for (id, config) in [
+        (
+            "oauth",
+            json!({ "yandex_client_id": YANDEX_ID, "yandex_client_secret": YANDEX_SECRET }),
+        ),
+        (
+            "clerk",
+            json!({ "publishable_key": CLERK_PUBLISHABLE, "secret_key": CLERK_SECRET }),
+        ),
+    ] {
+        let (status, body) = h
+            .http
+            .write(
+                Method::PUT,
+                &format!("/api/admin/modules/{id}/config"),
+                &owner,
+                json!({ "config": config, "clear": [] }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (status, body) = h
+        .http
+        .write(
+            Method::PATCH,
+            "/api/admin/modules/clerk",
+            &owner,
+            json!({ "enabled": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    super::consent::publish(
+        &h.http,
+        &owner,
+        "https://example.com/offer",
+        json!({ "site": true }),
+    )
+    .await;
+
+    for provider in ["google", "apple", "yandex"] {
+        let started = h
+            .raw(
+                Method::POST,
+                &format!("/api/client/auth/oauth/{provider}"),
+                &[("origin", PANEL.into())],
+                None,
+            )
+            .await;
+        assert_eq!(started.status, StatusCode::OK, "{}", started.body);
+        let browser = value_of(&started.cookie("sn_oauth").unwrap());
+        let state = query(started.body["url"].as_str().unwrap(), "state").unwrap();
+        let code = code();
+        let cookie = [("cookie", format!("sn_oauth={browser}"))];
+        let callback = format!("/api/client/auth/oauth/{provider}/callback");
+        let back = match provider {
+            "apple" => {
+                h.reply(
+                    &h.apple,
+                    SERVICES_ID,
+                    &browser,
+                    &code,
+                    "000222.apple",
+                    json!({ "email": "relay2@privaterelay.appleid.com", "email_verified": "true" }),
+                )
+                .await;
+                h.raw(
+                    Method::POST,
+                    &callback,
+                    &cookie,
+                    Some((
+                        "application/x-www-form-urlencoded",
+                        format!("state={state}&code={code}"),
+                    )),
+                )
+                .await
+            }
+            _ => {
+                if provider == "google" {
+                    h.reply(
+                        &h.google,
+                        GOOGLE_ID,
+                        &browser,
+                        &code,
+                        "9100",
+                        json!({ "email": "trinity@gmail.com", "email_verified": true }),
+                    )
+                    .await;
+                } else {
+                    Mock::given(method("POST"))
+                        .and(path("/token"))
+                        .respond_with(
+                            wiremock::ResponseTemplate::new(200)
+                                .set_body_json(json!({ "access_token": "test-access" })),
+                        )
+                        .mount(&h.yandex)
+                        .await;
+                    Mock::given(method("GET"))
+                        .and(path("/info"))
+                        .respond_with(
+                            wiremock::ResponseTemplate::new(200)
+                                .set_body_json(json!({ "id": "777001", "client_id": YANDEX_ID })),
+                        )
+                        .mount(&h.yandex)
+                        .await;
+                }
+                h.raw(
+                    Method::GET,
+                    &format!("{callback}?state={state}&code={code}"),
+                    &cookie,
+                    None,
+                )
+                .await
+            }
+        };
+        assert_eq!(back.status, StatusCode::SEE_OTHER, "{provider}");
+        let done = h
+            .raw(
+                Method::POST,
+                "/api/client/auth/oauth/finish",
+                &[
+                    ("cookie", format!("sn_oauth={browser}")),
+                    ("origin", PANEL.into()),
+                ],
+                None,
+            )
+            .await;
+        assert_eq!(done.status, StatusCode::OK, "{provider}: {}", done.body);
+        assert_eq!(done.body["login"]["created"], true, "{provider}");
+        let token = value_of(&done.cookie("sn_client").unwrap());
+        super::consent::passes_gate(&h.http, &token).await;
+    }
+
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/fapi/[0-9a-f]+/\.well-known/jwks\.json$"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
+            "keys": [{ "kty": "RSA", "kid": KID, "use": "sig", "alg": "RS256", "n": IDP_N.trim(), "e": "AQAB" }]
+        })))
+        .mount(&h.clerk)
+        .await;
+    h.clerk_user("user_2morpheus", "morpheus@example.com").await;
+    let done = h
+        .clerk_post(
+            "/api/client/auth/clerk",
+            &[("origin", PANEL.into())],
+            json!({ "token": h.clerk_session("user_2morpheus") }),
+        )
+        .await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    assert_eq!(done.body["login"]["created"], true);
+    let token = value_of(&done.cookie("sn_client").unwrap());
+    super::consent::passes_gate(&h.http, &token).await;
+}

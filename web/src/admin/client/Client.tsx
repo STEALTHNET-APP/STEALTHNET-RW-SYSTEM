@@ -13,6 +13,7 @@ import { ClientDiscounts, DiscountDialog, useDiscounts } from './Discounts';
 import { EmailDialog, EmailRow } from './EmailDialog';
 import { TelegramDialog, TelegramRow } from './TelegramDialog';
 import { eventsCount, historyLine } from './history';
+import { ClientConsents } from './Consents';
 import { PasswordDialog } from './PasswordDialog';
 import { RefundDialog } from './RefundDialog';
 import { CreditFrom } from './HistoryFrom';
@@ -577,6 +578,8 @@ function ClientDesktop() {
               </div>
             ) : null}
           </section>
+
+          <ClientConsents records={card.consents} />
 
           <ClientProtect clientId={clientId} onChanged={() => setDetailsKey((k) => k + 1)} />
 

@@ -5,7 +5,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const WALLET: &str = "UQCD39VS5jcptHL8vMjEXrzGaRcCVYto7HUn4bpAOg8xqEBI";
 
-async fn gram_http(chain: &MockServer) -> Option<Http> {
+pub(super) async fn gram_http(chain: &MockServer) -> Option<Http> {
     let db = test_store().await?;
     let clock = Arc::new(FixedClock::new(start()));
     let services = Services::new(ServiceDeps {
@@ -44,7 +44,7 @@ async fn gram_http(chain: &MockServer) -> Option<Http> {
     })
 }
 
-async fn gram_payment(
+pub(super) async fn gram_payment(
     h: &Http,
     client: ClientId,
     tariff: &Tariff,

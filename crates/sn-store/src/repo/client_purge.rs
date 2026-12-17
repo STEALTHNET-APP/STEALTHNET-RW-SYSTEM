@@ -49,8 +49,9 @@ const BY_FREE_EMAIL: [&str; 4] = [
 const HELD_SINCE: &str = "SELECT 1 FROM client_identities i JOIN clients c ON c.id = i.client_id \
      AND c.deleted_at IS NULL WHERE i.created_at <= x.deleted_at";
 
-const BY_CLIENT: [&str; 59] = [
+const BY_CLIENT: [&str; 60] = [
     "DELETE FROM client_credentials t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
+    "DELETE FROM client_consents t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
     "DELETE FROM client_sessions t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
     "DELETE FROM client_passwords t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
     "DELETE FROM client_photos t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",

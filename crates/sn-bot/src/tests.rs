@@ -387,6 +387,47 @@ async fn согласие_с_документами_до_первого_дейс
 }
 
 #[tokio::test]
+async fn согласие_из_мини_приложения_засчитывается_в_боте() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    handle_update(&ctx, text_update(1, 504, "/start")).await;
+    let client = client_of(&services, 504).await.unwrap();
+    let documents = [sn_services::bot_content::Document::link(
+        "Оферта",
+        "https://example.com/offer",
+    )];
+    {
+        let mut conn = db.store.conn().await.unwrap();
+        conn.settings()
+            .set(
+                consent::DOCUMENTS_KEY,
+                &serde_json::to_value(&documents).unwrap(),
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    services.reload().await.unwrap();
+    handle_update(&ctx, text_update(2, 504, "/menu")).await;
+    assert_eq!(last_buttons(&server).await, vec!["terms:ok".to_string()]);
+    {
+        let mut conn = db.store.conn().await.unwrap();
+        sqlx::query(
+            "INSERT INTO client_consents (client_id, version, channel) VALUES ($1, $2, 'miniapp')",
+        )
+        .bind(client.id.0)
+        .bind(consent::version(&documents).unwrap())
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    }
+    handle_update(&ctx, text_update(3, 504, "/menu")).await;
+    assert!(last_text(&server).await.contains("Подписки пока нет"));
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn промокод_вводится_диалогом_и_запоминается_для_оплаты() {
     let Some((db, services, server, ctx)) = setup().await else {
         return;

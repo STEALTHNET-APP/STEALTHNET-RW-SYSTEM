@@ -610,8 +610,15 @@ impl<'a> Auth<'a> {
             SignupRule::Closed => return Err(signup_closed()),
         }
         self.captcha_gate(antibot::SIGNUP, None, meta).await?;
-        self.register_now(email, password, meta, site_start_param(utm, None), None)
-            .await
+        self.register_now(
+            email,
+            password,
+            meta,
+            site_start_param(utm, None),
+            None,
+            None,
+        )
+        .await
     }
 
     pub(crate) async fn captcha_gate(
@@ -638,6 +645,7 @@ impl<'a> Auth<'a> {
         password: &str,
         meta: &RequestMeta,
         start_param: Option<String>,
+        consent: Option<&str>,
         captcha: Option<&str>,
     ) -> ServiceResult<CabinetLogin> {
         let email = normalize_identity(IdentityKind::Email, email)?;
@@ -669,7 +677,7 @@ impl<'a> Auth<'a> {
         let hash = hash_password_async(password).await?;
         loop {
             match self
-                .create_by_password(&email, &hash, meta, start_param.clone(), human)
+                .create_by_password(&email, &hash, meta, start_param.clone(), consent, human)
                 .await?
             {
                 Ok(login) => return Ok(login),
@@ -687,6 +695,7 @@ impl<'a> Auth<'a> {
         hash: &str,
         meta: &RequestMeta,
         start_param: Option<String>,
+        consent: Option<&str>,
         human: bool,
     ) -> ServiceResult<Result<CabinetLogin, Refusal>> {
         let now = self.services.now();
@@ -724,6 +733,10 @@ impl<'a> Auth<'a> {
             .bind(client.id.0)
             .bind(hash)
             .execute(tx.conn())
+            .await?;
+        self.services
+            .consents()
+            .signed_up(&mut tx, client.id, consent, meta)
             .await?;
         signups::record(&mut tx, admission, client.id, Via::Password).await?;
         tx.events()

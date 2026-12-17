@@ -232,6 +232,8 @@ struct EmailPassword {
     referral: Option<String>,
     #[serde(default)]
     captcha: Option<String>,
+    #[serde(default)]
+    consent: Option<String>,
 }
 
 fn cabinet_response(state: &AppState, login: &CabinetLogin) -> Response {
@@ -247,7 +249,8 @@ async fn email_register(
     ApiJson(body): ApiJson<EmailPassword>,
 ) -> ApiResult<Response> {
     let utm = body.utm.as_ref().and_then(site_utm);
-    let from = Arrival::site(utm.as_ref(), body.referral.as_deref());
+    let from =
+        Arrival::site(utm.as_ref(), body.referral.as_deref()).agreed(body.consent.as_deref());
     let registration = state
         .services
         .auth()
@@ -623,6 +626,7 @@ async fn me(
         "has_password": has_password,
         "must_change_password": must_change_password,
         "must_link_login": must_link_login,
+        "must_accept": state.services.consents().pending(&client.0).await?,
         "photo": photo,
         "support_unread": support_unread,
         "news": news,

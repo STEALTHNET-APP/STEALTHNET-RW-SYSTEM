@@ -78,4 +78,9 @@ export const ACCOUNT: Record<string, string> = {
   'Бонус за подписку уже начислен.': 'The subscription bonus has already been added.',
   'Бонус за подписку сейчас не начисляется.': 'The subscription bonus isn\'t available right now.',
   'Подписка пока не видна. Подпишитесь на канал и нажмите «Получить» ещё раз.': 'We can\'t see your subscription yet. Subscribe to the channel and tap “Get” again.',
+  'Примите документы': 'Accept the documents',
+  'Чтобы открыть кабинет, прочитайте документы и примите их.': 'To open your account, read the documents and accept them.',
+  'Чтобы открыть приложение, прочитайте документы и примите их.': 'To open the app, read the documents and accept them.',
+  'Принимаю': 'I accept',
+  'Принимаю документы:': 'I accept the documents:',
 };

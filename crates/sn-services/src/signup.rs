@@ -22,16 +22,27 @@ use sn_modules::catalog::start_param::Utm;
 use sn_store::{Db, NewClient};
 
 pub const SIGNUP_TTL_SECONDS: i64 = 1800;
+const CONSENT_MAX: usize = 64;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Arrival<'a> {
     pub utm: Option<&'a Utm>,
     pub referral: Option<&'a str>,
+    pub consent: Option<&'a str>,
 }
 
 impl<'a> Arrival<'a> {
     pub fn site(utm: Option<&'a Utm>, referral: Option<&'a str>) -> Self {
-        Arrival { utm, referral }
+        Arrival {
+            utm,
+            referral,
+            consent: None,
+        }
+    }
+
+    pub fn agreed(mut self, consent: Option<&'a str>) -> Self {
+        self.consent = consent;
+        self
     }
 
     pub fn start_param(&self) -> Option<String> {
@@ -63,12 +74,13 @@ struct Pending {
     taken: bool,
     locale: String,
     start_param: Option<String>,
+    consent: Option<String>,
     attempts: i32,
     code_expires_at: DateTime<Utc>,
     expires_at: DateTime<Utc>,
 }
 
-const PENDING_COLUMNS: &str = "id, code_hash, password_hash, taken, locale, start_param, attempts, code_expires_at, expires_at";
+const PENDING_COLUMNS: &str = "id, code_hash, password_hash, taken, locale, start_param, consent, attempts, code_expires_at, expires_at";
 
 pub(crate) fn confirm_required() -> ServiceError {
     ServiceError::rejected(
@@ -100,6 +112,10 @@ fn code_attempts() -> ServiceError {
 
 fn code_digest(email: &str, code: &str) -> Vec<u8> {
     token_hash(&format!("{email}:{code}"))
+}
+
+fn short(raw: &str) -> String {
+    raw.chars().take(CONSENT_MAX).collect()
 }
 
 fn locale_of(raw: &str) -> Locale {
@@ -141,7 +157,14 @@ impl Auth<'_> {
             .await?;
         match rule {
             SignupRule::Open => self
-                .register_now(email, password, meta, from.start_param(), captcha)
+                .register_now(
+                    email,
+                    password,
+                    meta,
+                    from.start_param(),
+                    from.consent,
+                    captcha,
+                )
                 .await
                 .map(Registration::Login),
             SignupRule::Confirm => self
@@ -219,8 +242,8 @@ impl Auth<'_> {
             .await?;
         sqlx::query(
             "INSERT INTO email_signups (email, token_hash, code_hash, password_hash, taken, locale, start_param, \
-             ip, user_agent, created_at, code_expires_at, expires_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+             ip, user_agent, created_at, code_expires_at, expires_at, consent) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
         )
         .bind(&email)
         .bind(&token_digest)
@@ -234,6 +257,7 @@ impl Auth<'_> {
         .bind(now)
         .bind(code_expires_at)
         .bind(now + Duration::seconds(SIGNUP_TTL_SECONDS))
+        .bind(from.consent.filter(|_| !taken).map(short))
         .execute(tx.conn())
         .await?;
         tx.commit().await?;
@@ -455,6 +479,10 @@ impl Auth<'_> {
             .bind(client.id.0)
             .bind(&password_hash)
             .execute(tx.conn())
+            .await?;
+        self.services
+            .consents()
+            .signed_up(&mut tx, client.id, row.consent.as_deref(), meta)
             .await?;
         signups::record(&mut tx, admission, client.id, Via::Password).await?;
         tx.events()

@@ -198,6 +198,7 @@ async fn site(State(state): State<AppState>, headers: HeaderMap) -> Response {
             "autorenew_days_before": settings.autorenew.charge_days_before,
             "trial": trial,
             "documents": sn_services::documents::public_list(&state.services.bot_content().documents),
+            "signup_consent": state.services.consents().signup(),
             "email_auth": email_auth,
             "email_reset": email_reset,
             "email_confirm": email_confirm,

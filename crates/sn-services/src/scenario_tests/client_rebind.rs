@@ -594,6 +594,53 @@ async fn личные_скидки_переходят_на_основной_ак
 }
 
 #[tokio::test]
+async fn согласие_с_документами_переходит_на_основной_аккаунт() {
+    let Some(env) = env().await else { return };
+    let services = &env.services;
+    let admin = Actor::Admin(owner(services).await);
+    let empty = bot_client(services, TG).await;
+    used(
+        services,
+        "INSERT INTO client_consents (client_id, version, channel) \
+         VALUES ($1, 'v1', 'miniapp'), ($1, 'v2', 'miniapp')",
+        empty,
+    )
+    .await;
+    let client = site_client(services, &[email("alexey@mail.example")]).await;
+    used(
+        services,
+        "INSERT INTO client_consents (client_id, version, channel) VALUES ($1, 'v2', 'site')",
+        client,
+    )
+    .await;
+    saved(
+        services
+            .clients()
+            .set_telegram(client, &TG.to_string(), Some(empty), admin)
+            .await
+            .unwrap(),
+    );
+    assert!(!exists(services, empty).await);
+    let mut conn = services.store().conn().await.unwrap();
+    let kept: Vec<(String, String)> = sqlx::query_as(
+        "SELECT version, channel FROM client_consents WHERE client_id = $1 ORDER BY version",
+    )
+    .bind(client.0)
+    .fetch_all(conn.conn())
+    .await
+    .unwrap();
+    assert_eq!(
+        kept,
+        [
+            ("v1".to_string(), "miniapp".to_string()),
+            ("v2".to_string(), "site".to_string())
+        ]
+    );
+    drop(conn);
+    env.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn почта_переносится_с_другого_аккаунта_вместе_с_паролем() {
     let Some(env) = env().await else { return };
     let services = &env.services;

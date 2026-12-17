@@ -12,6 +12,7 @@ import { botLink, storedReferral } from '../lib/referral';
 import { reportVisit, storedUtm } from '../lib/utm';
 import { startParam } from '../lib/utmTags';
 import { accessCode } from './accessCode';
+import { ConsentTick } from './Consent';
 import { ClerkForm, clerkReturn, signOutClerk, type ClerkSession } from './clerk';
 import { finishOauth, leaveFor, providerTitle, ProviderMark, returnedProvider, type OauthDone, type OauthProvider } from './oauth';
 import { shownProviders } from './oauthProviders';
@@ -53,6 +54,7 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
   const [totp, setTotp] = useState('');
   const [password, setPassword] = useState('');
   const [joining, setJoining] = useState(false);
+  const [agreed, setAgreed] = useState(false);
   const [signup, setSignup] = useState<Signup | null>(null);
   const [reset, setReset] = useState<'off' | 'email' | 'code'>('off');
   const [fresh, setFresh] = useState('');
@@ -62,6 +64,7 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
   const [access, setAccess] = useState('');
   const emailAuth = site.email_auth === undefined ? 'code' : site.email_auth;
   const confirmJoin = site.email_confirm === true;
+  const terms = site.signup_consent && site.documents?.length ? site.signup_consent : null;
   const [human, setHuman] = useState<string | null>(null);
   const [humanRound, setHumanRound] = useState(0);
   const humanCheck: CaptchaWidget | null = site.captcha ? { provider: site.captcha.provider, site_key: site.captcha.site_key, action: emailAuth === 'password' ? 'signup' : 'login' } : null;
@@ -319,7 +322,7 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
       const res = await api<Registered>(joining ? '/api/client/auth/email/register' : '/api/client/auth/email/password', {
         method: 'POST',
         body: joining
-          ? { email: email.trim(), password, utm: storedUtm() ?? undefined, ref: storedReferral() ?? undefined, ...(human ? { captcha: human } : {}) }
+          ? { email: email.trim(), password, utm: storedUtm() ?? undefined, ref: storedReferral() ?? undefined, ...(human ? { captcha: human } : {}), ...(terms && agreed ? { consent: terms } : {}) }
           : { email: email.trim(), password },
       });
       if (res.status === 'code_sent' && res.signup_token) {
@@ -780,9 +783,10 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
               />
             </label>
             {joining ? <PasswordRule id="cb-join-password-hint" hint={joinHint} /> : null}
+            {joining && terms ? <ConsentTick documents={site.documents ?? []} on={agreed} onChange={setAgreed} /> : null}
             {joining && humanCheck ? <Captcha widget={humanCheck} round={humanRound} onToken={setHuman} onExpire={() => setHuman(null)} /> : null}
             {joining && !humanCheck ? humanAsk(setHuman) : null}
-            <button type="submit" className="cb-main" disabled={busy || !email.includes('@') || (joining ? !passwordFits(password) : !password) || (joining && !!(humanCheck ?? spare) && !human)}>
+            <button type="submit" className="cb-main" disabled={busy || !email.includes('@') || (joining ? !passwordFits(password) : !password) || (joining && !!(humanCheck ?? spare) && !human) || (joining && terms !== null && !agreed)}>
               {busy ? (joining ? (confirmJoin ? t('Отправляем…') : t('Создаём…')) : t('Входим…')) : joining ? t('Создать аккаунт') : t('Войти')}
             </button>
             {joining && confirmJoin ? <span className="cb-login-help cb-muted">{t('Пришлём на почту код: аккаунт появится, когда вы его введёте.')}</span> : null}

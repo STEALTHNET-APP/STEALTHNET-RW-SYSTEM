@@ -980,6 +980,10 @@ impl Services {
         crate::documents::DocumentOps::new(self)
     }
 
+    pub fn consents(&self) -> crate::consent::Consents<'_> {
+        crate::consent::Consents::new(self)
+    }
+
     pub fn bot_content_ops(&self) -> crate::bot_content::BotContentOps<'_> {
         crate::bot_content::BotContentOps::new(self)
     }

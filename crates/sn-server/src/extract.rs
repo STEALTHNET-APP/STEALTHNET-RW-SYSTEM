@@ -286,6 +286,12 @@ async fn client_principal(
     if crate::routes::client_code::LINK_PATHS.contains(&path) {
         pending.push(sn_store::SessionScope::LinkLogin);
     }
+    if path == crate::routes::client_consent::ACCEPT_PATH {
+        pending = vec![
+            sn_store::SessionScope::PasswordChange,
+            sn_store::SessionScope::LinkLogin,
+        ];
+    }
     let principal = state
         .services
         .auth()
@@ -293,6 +299,16 @@ async fn client_principal(
         .await?;
     if credential.from_cookie() && principal.channel == ClientChannel::Miniapp {
         return Err(ApiError::unauthorized());
+    }
+    if !crate::routes::client_consent::OPEN_PATHS.contains(&path)
+        && state
+            .services
+            .consents()
+            .pending(&principal)
+            .await?
+            .is_some()
+    {
+        return Err(sn_services::consent::required().into());
     }
     Ok(principal)
 }

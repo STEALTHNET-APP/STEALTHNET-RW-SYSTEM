@@ -36,6 +36,7 @@ export type Site = {
   email_auth?: 'password' | 'code' | null;
   email_reset?: boolean;
   email_confirm?: boolean;
+  signup_consent?: string | null;
   captcha?: { provider: 'turnstile' | 'yandex'; site_key: string } | null;
   captcha_spare?: { provider: 'turnstile' | 'yandex'; site_key: string } | null;
   oauth?: { google: boolean; apple: boolean; yandex: boolean };

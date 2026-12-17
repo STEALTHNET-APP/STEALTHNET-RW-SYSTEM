@@ -5,7 +5,7 @@ import { Icon } from '../../lib/icons';
 import { Switch } from '../ui';
 import '../form.css';
 import './documents.css';
-import { DOCS_API, DOCS_PAGE, hostOf, listItem, type DocRow, type DocsView } from './documentsModel';
+import { DOCS_API, DOCS_PAGE, hostOf, listItem, type AskKey, type DocRow, type DocsView } from './documentsModel';
 import { SettingsLayout } from './SettingsLayout';
 
 function failText(err: unknown, fallback: string): string {
@@ -27,6 +27,32 @@ function Where({ row, host }: { row: DocRow; host: string | null }) {
     </span>
   );
 }
+
+type Ask = { key: AskKey; title: string; text: string; on: string; off: string };
+
+const ASKS: Ask[] = [
+  {
+    key: 'site',
+    title: 'Спрашивать согласие на сайте',
+    text: 'Новый клиент после входа увидит экран «Примите документы», а на форме регистрации по почте появится галочка. Новые — те, кто зарегистрируется после включения.',
+    on: 'На сайте согласие будет спрашиваться',
+    off: 'На сайте согласие больше не спрашивается',
+  },
+  {
+    key: 'miniapp',
+    title: 'Спрашивать согласие в мини-приложении',
+    text: 'Такой же экран перед входом в мини-приложение. Кто уже согласился в боте или на сайте, второй раз его не увидит.',
+    on: 'В мини-приложении согласие будет спрашиваться',
+    off: 'В мини-приложении согласие больше не спрашивается',
+  },
+  {
+    key: 'existing',
+    title: 'Спросить и у прежних клиентов',
+    text: 'Экран увидят и те, кто зарегистрировался до включения, когда в следующий раз откроют сайт или мини-приложение. Подписки работают как работали.',
+    on: 'Прежних клиентов тоже спросим',
+    off: 'Прежних клиентов не спрашиваем',
+  },
+];
 
 export function SettingsDocuments() {
   const [data, setData] = useState<DocsView | null>(null);
@@ -61,11 +87,11 @@ export function SettingsDocuments() {
     );
   }
 
-  const save = async (items: DocRow[], consent: boolean, done: string) => {
+  const save = async (items: DocRow[], consent: boolean, done: string, asks: Partial<Record<AskKey, boolean>> = {}) => {
     setBusy(true);
     setStatus(null);
     try {
-      setData(await api<DocsView>(DOCS_API, { method: 'PUT', body: { consent, items: items.map(listItem) } }));
+      setData(await api<DocsView>(DOCS_API, { method: 'PUT', body: { consent, items: items.map(listItem), ...asks } }));
       setStatus({ text: done, bad: false });
     } catch (err) {
       setStatus({ text: failText(err, 'Документы не сохранились'), bad: true });
@@ -169,6 +195,26 @@ export function SettingsDocuments() {
             disabled={busy || data.items.length === 0}
           />
         </div>
+        {ASKS.map((ask) => {
+          const idle = ask.key === 'existing' && !data.site && !data.miniapp && !data.existing;
+          return (
+            <div key={ask.key} className="toggle-row">
+              <div>
+                <strong>{ask.title}</strong>
+                <span className="cap">
+                  {ask.text}
+                  {idle ? ' Сначала включите вопрос на сайте или в мини-приложении.' : ''}
+                </span>
+              </div>
+              <Switch
+                on={data[ask.key]}
+                onToggle={() => void save(data.items, data.consent, data[ask.key] ? ask.off : ask.on, { [ask.key]: !data[ask.key] })}
+                label={ask.title}
+                disabled={busy || data.items.length === 0 || idle}
+              />
+            </div>
+          );
+        })}
       </section>
       {status ? (
         <p role="status" className={status.bad ? 'err' : 'muted'}>

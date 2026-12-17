@@ -17,6 +17,7 @@ export class ApiError extends Error {
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 export const MAINTENANCE_EVENT = 'sn:maintenance';
+export const CONSENT_EVENT = 'sn:consent';
 
 type Options = {
   method?: Method;
@@ -109,6 +110,9 @@ async function read<T>(response: Response): Promise<T> {
     const error = errorFrom(response.status, data);
     if (error.code === 'maintenance' && typeof window !== 'undefined') {
       window.dispatchEvent(new Event(MAINTENANCE_EVENT));
+    }
+    if (error.code === 'consent.required' && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(CONSENT_EVENT));
     }
     throw error;
   }

@@ -1,5 +1,6 @@
 import type { Money } from '../../lib/format';
 import type { Client, Grace, Renewal, Subscription } from '../clients/types';
+import type { ConsentRecord } from './consentModel';
 import type { Usage } from './usage';
 
 export type Identity = {
@@ -55,6 +56,7 @@ export type ClientCard = {
   access_code?: boolean;
   multi_subscriptions?: boolean;
   receipt_email?: string | null;
+  consents?: ConsentRecord[];
 };
 
 export type SubscriptionDetails = {

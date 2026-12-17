@@ -68,6 +68,7 @@ mod client_sort;
 mod client_views;
 mod config_warnings;
 mod connect_apps;
+mod consent;
 mod cryptomus;
 mod documents;
 mod email_reminder;

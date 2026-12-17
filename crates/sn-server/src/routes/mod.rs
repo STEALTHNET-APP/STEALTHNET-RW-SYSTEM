@@ -4,6 +4,7 @@ mod client_app;
 mod client_app_page;
 mod client_channel;
 pub mod client_code;
+pub mod client_consent;
 mod client_email;
 mod client_oauth;
 mod client_photo;
@@ -177,6 +178,7 @@ pub fn router(state: AppState) -> Router {
             "/api/client",
             client::routes()
                 .merge(client_code::routes())
+                .merge(client_consent::routes())
                 .merge(client_photo::routes())
                 .merge(client_oauth::routes())
                 .merge(client_email::routes())

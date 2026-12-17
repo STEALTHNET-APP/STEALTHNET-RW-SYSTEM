@@ -25,8 +25,9 @@ pub const TEMPLATE_LINKED: &str = "telegram_linked";
 pub const LINKED_AUDIT: &str = "client.telegram_linked";
 pub const MERGED_AUDIT: &str = "client.merged_into";
 
-const LEFT_BEHIND: [&str; 24] = [
+const LEFT_BEHIND: [&str; 25] = [
     "client_identities",
+    "client_consents",
     "client_sessions",
     "client_login_requests",
     "client_photos",
@@ -346,6 +347,7 @@ pub(crate) async fn close_empty(
     let identities = tx.clients().delete_identities(empty).await?;
     carry_codes(tx, empty, into).await?;
     carry_discounts(tx, empty, into).await?;
+    crate::consent::carry(tx, empty, into).await?;
     sqlx::query("DELETE FROM client_balances WHERE client_id = $1 AND amount_minor = 0")
         .bind(empty.0)
         .execute(tx.conn())

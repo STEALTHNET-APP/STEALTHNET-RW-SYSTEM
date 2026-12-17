@@ -30,6 +30,7 @@ pub mod client_views;
 pub mod clients;
 pub mod clock;
 pub mod connect_apps;
+pub mod consent;
 pub mod core_api;
 pub mod decisions;
 pub mod documents;

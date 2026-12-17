@@ -210,7 +210,7 @@ async fn private_audit(kit: &Kit, id: ClientId) -> i64 {
 }
 
 async fn leftovers(kit: &Kit, id: ClientId) -> Vec<(String, i64)> {
-    let checks: [(&str, &str); 25] = [
+    let checks: [(&str, &str); 26] = [
         (
             "audit_log.disconnected",
             "SELECT count(*) FROM audit_log WHERE actor_kind = 'client' AND actor_id = $1 \
@@ -267,6 +267,10 @@ async fn leftovers(kit: &Kit, id: ClientId) -> Vec<(String, i64)> {
         (
             "telegram_bonuses",
             "SELECT count(*) FROM telegram_bonuses WHERE client_id = $1",
+        ),
+        (
+            "client_consents",
+            "SELECT count(*) FROM client_consents WHERE client_id = $1",
         ),
         (
             "bot_consents",
@@ -344,6 +348,8 @@ async fn personal_data(kit: &Kit, gone: ClientId, trial_sub: &Subscription) {
         "INSERT INTO trial_claims (kind, value, client_id) VALUES ('email', 'gone@example.com', $1)",
         "INSERT INTO telegram_bonuses (client_id, telegram_id, amount_minor, currency) VALUES ($1, 9100002, 100, 'USD')",
         "INSERT INTO bot_consents (telegram_id, version) VALUES (9100002, 'v1')",
+        "INSERT INTO client_consents (client_id, version, channel, ip, user_agent) \
+         VALUES ($1, 'v1', 'site', '203.0.113.7', 'Safari')",
         "INSERT INTO channel_members (telegram_id, chat_id, member) VALUES (9100002, -100500, true)",
         "INSERT INTO broadcast_unsubscribes (email, client_id) VALUES ('gone@example.com', $1)",
         "INSERT INTO notifications_sent (client_id, kind, cycle_key) VALUES ($1, 'expiring', 'c1')",
