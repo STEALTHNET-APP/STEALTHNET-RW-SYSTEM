@@ -169,6 +169,26 @@ pub enum Lifted {
     Ended,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeDay {
+    pub day: chrono::NaiveDate,
+    pub users: HashMap<RemnaUserId, HashMap<Uuid, u64>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SquadCut {
+    Done,
+    Later(String),
+    Skipped(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SquadBack {
+    Returned,
+    Closed,
+    Waiting,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SuspendCause {
     Torrents,
@@ -544,6 +564,41 @@ pub trait CoreApi: Send + Sync {
     ) -> Result<Lifted, ModuleError> {
         Err(ModuleError::NotImplemented(
             "ядро не умеет снимать ограничение подписки",
+        ))
+    }
+
+    async fn node_traffic(
+        &self,
+        _nodes: &[Uuid],
+        _since: chrono::NaiveDate,
+    ) -> Result<Vec<NodeDay>, ModuleError> {
+        Err(ModuleError::NotImplemented(
+            "ядро не умеет читать расход по нодам",
+        ))
+    }
+
+    async fn node_traffic_kept(&self) -> Result<bool, ModuleError> {
+        Ok(true)
+    }
+
+    async fn squad_nodes(&self, _squad: Uuid) -> Result<Vec<Uuid>, ModuleError> {
+        Err(ModuleError::NotImplemented(
+            "ядро не умеет читать ноды сквада",
+        ))
+    }
+
+    async fn cut_squad(&self, _event: i64, _nodes: &[Uuid]) -> Result<SquadCut, ModuleError> {
+        Err(ModuleError::NotImplemented("ядро не умеет снимать сквад"))
+    }
+
+    async fn return_squad(
+        &self,
+        _event: i64,
+        _reason: &str,
+        _admin: Option<AdminId>,
+    ) -> Result<SquadBack, ModuleError> {
+        Err(ModuleError::NotImplemented(
+            "ядро не умеет возвращать сквад",
         ))
     }
 

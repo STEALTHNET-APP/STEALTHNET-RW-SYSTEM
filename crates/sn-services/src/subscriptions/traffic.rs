@@ -18,6 +18,8 @@ const MAX_PAGES: usize = 20_000;
 pub mod actions {
     pub const RESTRICTED: &str = "subscription.traffic_restricted";
     pub const LIFTED: &str = "subscription.traffic_lifted";
+    pub const QUOTA_CUT: &str = "subscription.quota_cut";
+    pub const QUOTA_RETURNED: &str = "subscription.quota_returned";
     pub const TORRENTS_OFF: &str = "subscription.torrents_off";
     pub const TORRENTS_ON: &str = "subscription.torrents_on";
     pub const DEVICE_OFF: &str = "subscription.device_off";
@@ -26,7 +28,7 @@ pub mod actions {
     pub const SHARING_ON: &str = "subscription.sharing_on";
 }
 
-fn squads_of(user: &RemnaUser) -> Vec<Uuid> {
+pub(super) fn squads_of(user: &RemnaUser) -> Vec<Uuid> {
     user.active_internal_squads.iter().map(|s| s.uuid).collect()
 }
 
@@ -79,7 +81,7 @@ impl SubscriptionOps<'_> {
         Ok(out)
     }
 
-    async fn traffic_target(
+    pub(super) async fn traffic_target(
         &self,
         id: SubscriptionId,
     ) -> ServiceResult<Option<(ClientId, RemnaUserId, bool)>> {

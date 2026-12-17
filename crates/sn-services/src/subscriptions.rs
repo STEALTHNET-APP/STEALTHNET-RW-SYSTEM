@@ -26,6 +26,7 @@ use uuid::Uuid;
 mod addons;
 mod connection_keys;
 mod import_links;
+pub(crate) mod quota;
 mod removed;
 pub mod traffic;
 mod usage;

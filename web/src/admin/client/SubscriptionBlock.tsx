@@ -8,6 +8,7 @@ import { LimitsDialog, QrDialog } from './dialogs';
 import { historyWhen } from './history';
 import { devicesWord, nextReset, platformName, responseText } from './model';
 import { KeysDrawer } from './KeysDrawer';
+import { QuotaFacts } from './QuotaFacts';
 import { RemnaLinkNote } from './RemnaLink';
 import { RemoveDaysDialog } from './RemoveDaysDialog';
 import { RemovedDevices } from './RemovedDevices';
@@ -392,6 +393,7 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
             </span>
           </div>
           {usageOpen && hasUsage(usage) ? <UsageBlock usage={usage} /> : null}
+          <QuotaFacts clientId={sub.client_id} subscriptionId={sub.id} />
           <div className="cc-fact">
             <span className="muted">Устройства</span>
             <span className="cc-fact-v">{devicesText}</span>

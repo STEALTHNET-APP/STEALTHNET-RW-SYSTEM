@@ -24,6 +24,7 @@ pub fn admin(ctx: ModuleContext) -> Router {
         .route("/rules/{id}", put(update).delete(remove))
         .route("/exceeds", get(exceeds))
         .route("/exceeds/{id}/lift", post(lift))
+        .merge(super::quotas::routes::admin())
         .with_state(ctx)
 }
 
@@ -50,7 +51,7 @@ async fn summary(
 }
 
 #[derive(Serialize)]
-struct CommonText {
+pub(super) struct CommonText {
     title: &'static str,
     ru: String,
     en: String,
@@ -58,7 +59,10 @@ struct CommonText {
 }
 
 fn common(russian: &Content, english: &Content, restriction: Restriction) -> CommonText {
-    let key = restriction.text_key();
+    common_text(russian, english, restriction.text_key())
+}
+
+pub(super) fn common_text(russian: &Content, english: &Content, key: &'static str) -> CommonText {
     let found = entry(key);
     CommonText {
         title: found.map(|e| e.label).unwrap_or_default(),

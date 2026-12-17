@@ -1971,6 +1971,23 @@ impl<'a> Fulfillment<'a> {
             }
             None => current,
         };
+        let base: Vec<SquadId> = {
+            let mut conn = self.services.store().conn().await?;
+            crate::subscriptions::quota::unwind(
+                &mut conn,
+                remna,
+                context.subscription.id,
+                base.into_iter().map(|s: SquadId| s.0).collect(),
+            )
+            .await
+            .map_err(|err| match err {
+                ServiceError::Remna(err) => remna_halt("список сквадов", err),
+                other => other.into(),
+            })?
+            .into_iter()
+            .map(SquadId)
+            .collect()
+        };
         Ok(base
             .into_iter()
             .filter(|s| !from_tariffs.contains(s) && !skipped.contains(s))
@@ -2478,6 +2495,7 @@ impl<'a> Fulfillment<'a> {
                 })
                 .await?;
         }
+        crate::subscriptions::quota::restart(&mut tx, subscription.id, self.services.now()).await?;
         if custom && subscription.autorenew.enabled {
             tx.subscriptions()
                 .set_autorenew(subscription.id, AutoRenewState::default())

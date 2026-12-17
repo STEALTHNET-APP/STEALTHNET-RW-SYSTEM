@@ -17,9 +17,10 @@ use sn_modules::{
     AddressOrder, AlertSwitch, BalanceChange, BlockNode, BotSender, ClientDevice, CoreApi,
     DeviceHolder, DeviceRefusal, DevicesLeft, GrantPreview, GrantRefusal, GrantedOrder,
     HostingPayment, IpBookState, IpNetwork, Lifted, LiveIps, MailSender, MethodTitle, ModuleConfig,
-    ModuleError, NodeDaily, NodeOnline, NodeTraffic, NodesReply, Notification, OwnAddress,
-    PaymentTitle, PluginNodeState, ReachNode, RemnaDevices, Restricted, SubscriptionGrant,
-    SuspendCause, Suspended, TorrentSighting, TrafficReading, TrafficRestriction,
+    ModuleError, NodeDaily, NodeDay, NodeOnline, NodeTraffic, NodesReply, Notification, OwnAddress,
+    PaymentTitle, PluginNodeState, ReachNode, RemnaDevices, Restricted, SquadBack, SquadCut,
+    SubscriptionGrant, SuspendCause, Suspended, TorrentSighting, TrafficReading,
+    TrafficRestriction,
 };
 use sn_payments::ProviderConfig;
 use sn_remnawave::RemnaError;
@@ -316,6 +317,50 @@ impl CoreApi for Services {
     ) -> Result<Lifted, ModuleError> {
         self.subscriptions()
             .lift_traffic(subscription_id, restriction)
+            .await
+            .map_err(traffic_error)
+    }
+
+    async fn node_traffic(
+        &self,
+        nodes: &[Uuid],
+        since: chrono::NaiveDate,
+    ) -> Result<Vec<NodeDay>, ModuleError> {
+        self.subscriptions()
+            .node_traffic(nodes, since)
+            .await
+            .map_err(traffic_error)
+    }
+
+    async fn node_traffic_kept(&self) -> Result<bool, ModuleError> {
+        self.subscriptions()
+            .node_traffic_kept()
+            .await
+            .map_err(traffic_error)
+    }
+
+    async fn squad_nodes(&self, squad: Uuid) -> Result<Vec<Uuid>, ModuleError> {
+        self.subscriptions()
+            .squad_nodes(squad)
+            .await
+            .map_err(traffic_error)
+    }
+
+    async fn cut_squad(&self, event: i64, nodes: &[Uuid]) -> Result<SquadCut, ModuleError> {
+        self.subscriptions()
+            .cut_squad(event, nodes)
+            .await
+            .map_err(traffic_error)
+    }
+
+    async fn return_squad(
+        &self,
+        event: i64,
+        reason: &str,
+        admin: Option<AdminId>,
+    ) -> Result<SquadBack, ModuleError> {
+        self.subscriptions()
+            .return_squad(event, reason, admin)
             .await
             .map_err(traffic_error)
     }

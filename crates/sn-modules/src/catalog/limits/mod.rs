@@ -1,3 +1,4 @@
+pub mod quotas;
 mod routes;
 pub mod store;
 #[cfg(test)]
@@ -16,6 +17,7 @@ use sn_domain::ids::{AdminId, ClientId, SubscriptionId, TariffId};
 use sn_domain::module::ModuleId;
 use sn_domain::subscription::SubscriptionStatus;
 use sn_domain::traffic::GIB;
+use sn_store::Db;
 use std::collections::{HashMap, HashSet};
 use store::{Exceed, NewExceed};
 use uuid::Uuid;
@@ -422,6 +424,28 @@ pub fn validate(input: &RuleInput, now: DateTime<Utc>) -> Result<Rule, ModuleErr
     })
 }
 
+async fn check_tariffs(
+    db: &mut impl Db,
+    chosen: &[TariffId],
+    kept: &[TariffId],
+) -> Result<(), ModuleError> {
+    let added: Vec<TariffId> = chosen
+        .iter()
+        .filter(|id| !kept.contains(id))
+        .copied()
+        .collect();
+    let names = store::tariff_names(db, &added).await?;
+    if !added
+        .iter()
+        .all(|id| names.get(id).is_some_and(|name| !name.deleted))
+    {
+        return Err(invalid(
+            "Отмеченного тарифа больше нет. Обновите страницу и отметьте тарифы заново",
+        ));
+    }
+    Ok(())
+}
+
 pub async fn save(
     ctx: &ModuleContext,
     id: Option<i64>,
@@ -439,21 +463,7 @@ pub async fn save(
         }
         None => Vec::new(),
     };
-    let added: Vec<TariffId> = rule
-        .tariff_ids
-        .iter()
-        .filter(|id| !kept.contains(id))
-        .copied()
-        .collect();
-    let names = store::tariff_names(&mut conn, &added).await?;
-    if !added
-        .iter()
-        .all(|id| names.get(id).is_some_and(|name| !name.deleted))
-    {
-        return Err(invalid(
-            "Отмеченного тарифа больше нет. Обновите страницу и отметьте тарифы заново",
-        ));
-    }
+    check_tariffs(&mut conn, &rule.tariff_ids, &kept).await?;
     store::save_rule(&mut conn, id, &rule, admin)
         .await?
         .ok_or(ModuleError::NotFound("правило"))
@@ -1011,19 +1021,31 @@ impl Module for LimitsModule {
     async fn run_task(&self, ctx: &ModuleContext, task: &str) -> Result<(), ModuleError> {
         match task {
             SCAN_TASK => {
-                let report = scan(ctx).await?;
-                if report.exceeded > 0 {
+                let common = scan(ctx).await;
+                if let Ok(report) = &common
+                    && report.exceeded > 0
+                {
                     tracing::info!(?report, "лимиты трафика: найдены превышения");
                 }
-                Ok(())
+                let report = quotas::scan_at(ctx, ctx.core.now()).await?;
+                if report.exceeded > 0 || report.cut > 0 {
+                    tracing::info!(?report, "квоты на серверы: найдены превышения");
+                }
+                common.map(|_| ())
             }
             LIFT_TASK => {
                 let everything = !module_enabled(ctx).await?;
-                let report = lift_due(ctx, ctx.core.now(), everything).await?;
-                if report.lifted > 0 {
+                let common = lift_due(ctx, ctx.core.now(), everything).await;
+                if let Ok(report) = &common
+                    && report.lifted > 0
+                {
                     tracing::info!(?report, "лимиты трафика: ограничения сняты");
                 }
-                Ok(())
+                let report = quotas::lift_due(ctx, ctx.core.now(), everything).await?;
+                if report.lifted > 0 {
+                    tracing::info!(?report, "квоты на серверы: сквады возвращены");
+                }
+                common.map(|_| ())
             }
             other => Err(ModuleError::Invalid(format!("у модуля нет задачи {other}"))),
         }

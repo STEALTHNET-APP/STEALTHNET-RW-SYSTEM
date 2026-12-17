@@ -178,6 +178,8 @@ const AUDIT_TEXT: Record<string, string> = {
   'subscription.device_removed': 'Убрано докупленное устройство',
   'subscription.sharing_off': 'Подписка выключена за шаринг',
   'subscription.sharing_on': 'Подписка снова включена после шаринга',
+  'subscription.quota_cut': 'Снят сквад: израсходована квота на серверы',
+  'subscription.quota_returned': 'Сквад после квоты на серверы возвращён',
   'subscription.grace_squads_restored': 'Возвращены сквады, которые были до отсрочки',
   'subscription.grace_exhausted': 'Отсрочка закончилась раньше: израсходован лимит трафика',
   'payment.mark_paid': 'Платёж отмечен оплаченным вручную',

@@ -722,24 +722,37 @@ impl<'a> TariffAdmin<'a> {
         let mut failed: HashSet<RemnaUserId> = HashSet::new();
         if squads {
             let target: Vec<uuid::Uuid> = after.squads.iter().map(|s| s.0).collect();
-            let held = {
-                let mut conn = self.services.store().conn().await?;
-                crate::grace::hold_for_tariff(&mut conn, after.id, &target).await?
+            let (held, cut) = {
+                let mut tx = self.services.store().begin().await?;
+                let held = crate::grace::hold_for_tariff(&mut tx, after.id, &target).await?;
+                let cut = crate::subscriptions::quota::show_for_tariff(
+                    &mut tx,
+                    after.id,
+                    &target,
+                    &held,
+                    self.services.now(),
+                )
+                .await?;
+                tx.commit().await?;
+                (held, cut)
             };
+            let own: HashSet<RemnaUserId> = cut.values().flatten().copied().collect();
             let movable: Vec<RemnaUserId> = users
                 .iter()
                 .map(|(id, _, _)| *id)
-                .filter(|id| !held.contains(id))
+                .filter(|id| !held.contains(id) && !own.contains(id))
                 .collect();
-            for chunk in movable.chunks(APPLY_BATCH) {
-                let ids: Vec<RemnaUserId> = chunk.to_vec();
-                let request = BulkSquadsRequest {
-                    user_ids: ids.clone(),
-                    active_internal_squads: target.clone(),
-                };
-                if let Err(err) = remna.bulk_update_squads(&request).await {
-                    tracing::warn!(tariff = %after.id, error = %err, "сквады подписчиков не обновились");
-                    failed.extend(ids);
+            for (squads, ids) in std::iter::once((target, movable)).chain(cut) {
+                for chunk in ids.chunks(APPLY_BATCH) {
+                    let ids: Vec<RemnaUserId> = chunk.to_vec();
+                    let request = BulkSquadsRequest {
+                        user_ids: ids.clone(),
+                        active_internal_squads: squads.clone(),
+                    };
+                    if let Err(err) = remna.bulk_update_squads(&request).await {
+                        tracing::warn!(tariff = %after.id, error = %err, "сквады подписчиков не обновились");
+                        failed.extend(ids);
+                    }
                 }
             }
         }

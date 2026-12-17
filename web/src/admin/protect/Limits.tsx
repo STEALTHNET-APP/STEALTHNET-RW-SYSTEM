@@ -11,6 +11,7 @@ import { contactLine } from '../referral/model';
 import { useSession } from '../session';
 import { ClientsTabs } from './ClientsTabs';
 import { RuleForm } from './LimitRule';
+import { Quotas } from './Quotas';
 import {
   actionsText,
   exceedState,
@@ -148,7 +149,7 @@ function LimitsPage() {
   return phone ? <LimitsPhone data={data} /> : <LimitsDesk data={data} />;
 }
 
-function Who({ id, person }: { id: number; person: Exceed['client'] }) {
+export function Who({ id, person }: { id: number; person: Exceed['client'] }) {
   const name = personName(person, id);
   const line = contactLine(person);
   const contact = line === name ? null : line;
@@ -458,6 +459,7 @@ function LimitsDesk({ data }: { data: LimitsData }) {
           ) : null}
         </section>
       )}
+      <Quotas data={data} />
     </div>
   );
 }
@@ -565,7 +567,7 @@ function LimitsPhone({ data }: { data: LimitsData }) {
           <h2 id="lm-pr-h" className="hp-h2">
             Правила
           </h2>
-          {data.rules !== null && rules.length === 0 ? <p className="hp-quiet hp-card">Правил нет: трафик не проверяется</p> : null}
+          {data.rules !== null && rules.length === 0 ? <p className="hp-quiet hp-card">Правил пока нет</p> : null}
           {rules.length ? (
             <ul className="hp-card hp-list np-ul" aria-label="Правила">
               {rules.map((r) => (
@@ -642,6 +644,8 @@ function LimitsPhone({ data }: { data: LimitsData }) {
           ) : null}
         </section>
       )}
+
+      <Quotas data={data} phone />
 
       {toast ? (
         <div className="np-toast-wrap" role="status">

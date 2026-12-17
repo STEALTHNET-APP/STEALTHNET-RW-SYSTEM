@@ -1,0 +1,864 @@
+use crate::FixedClock;
+use crate::checkout::testkit::*;
+use crate::checkout::{Channel, CheckoutResult, ItemCheckoutRequest, ItemRequest};
+use crate::fulfillment::FulfillmentOutcome;
+use chrono::{DateTime, Duration, Utc};
+use sn_domain::alerts::AlertKind;
+use sn_domain::ids::ClientId;
+use sn_domain::module::ModuleId;
+use sn_domain::payment::providers;
+use sn_domain::settings::keys;
+use sn_domain::subscription::{Subscription, SubscriptionStatus};
+use sn_domain::tariff::{CurrencyPrices, Tariff, TrafficAddon, TrafficLeftover, TrafficPack};
+use sn_domain::traffic::{GIB, TrafficPolicy, TrafficReset};
+use sn_modules::Module;
+use sn_modules::catalog::limits::quotas::{
+    self, QuotaInput, QuotaPeriod, QuotaReport, TEMPLATE_BACK, TEMPLATE_CUT, TEMPLATE_WARNING,
+};
+use sn_modules::catalog::limits::{self, Audience, LimitsModule, TrafficScope};
+use sn_modules::catalog::options::{ITEM_TRAFFIC, OptionsModule, TrafficRequest};
+use sn_remnawave::SquadRef;
+use sn_remnawave::fake::{Fault, sample_node};
+use sn_store::Db;
+use std::sync::Arc;
+use uuid::Uuid;
+
+const GAMES: u128 = 0x201;
+const OTHER: u128 = 0x202;
+
+fn uuid(n: u128) -> Uuid {
+    Uuid::from_u128(n)
+}
+
+fn gib(n: u64) -> i64 {
+    i64::try_from(n * GIB).unwrap()
+}
+
+struct Stand {
+    kit: Kit,
+    clock: Arc<FixedClock>,
+}
+
+async fn stand() -> Option<Stand> {
+    let noon = Utc::now()
+        .date_naive()
+        .and_hms_opt(12, 0, 0)
+        .unwrap()
+        .and_utc();
+    let clock = Arc::new(FixedClock::new(noon));
+    let kit = kit_clocked(
+        vec![Arc::new(LimitsModule), Arc::new(OptionsModule)],
+        clock.clone(),
+    )
+    .await?;
+    kit.services
+        .modules()
+        .set_enabled(kit.services.store(), ModuleId::Limits, true, None)
+        .await
+        .unwrap();
+    kit.remna.set_nodes(vec![
+        sample_node(uuid(GAMES), "Игры", "NL"),
+        sample_node(uuid(OTHER), "Обычная", "DE"),
+    ]);
+    Some(Stand { kit, clock })
+}
+
+fn quota(gb: f64) -> QuotaInput {
+    QuotaInput {
+        enabled: true,
+        title: "Игровые серверы".into(),
+        title_en: Some("Gaming servers".into()),
+        nodes: vec![uuid(GAMES)],
+        squad: None,
+        audience: Audience::All,
+        traffic: TrafficScope::Any,
+        tariff_ids: Vec::new(),
+        devices_min: None,
+        period: QuotaPeriod::Day,
+        limit_gb: gb,
+        per_device: false,
+        warn: true,
+        alert: true,
+        cut_squad: Some(uuid(2)),
+        fallback_squad: None,
+        message: None,
+        message_en: None,
+        note: None,
+    }
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct EventRow {
+    id: i64,
+    used_bytes: i64,
+    limit_bytes: i64,
+    cut_at: Option<DateTime<Utc>>,
+    lifted_at: Option<DateTime<Utc>>,
+    lift_reason: Option<String>,
+    note: Option<String>,
+}
+
+impl Stand {
+    async fn add(&self, input: &QuotaInput) -> i64 {
+        quotas::save(&self.kit.services.module_context(), None, input, None)
+            .await
+            .unwrap()
+            .id
+    }
+
+    fn pass(&self, minutes: i64) -> DateTime<Utc> {
+        use crate::Clock;
+        let at = self.clock.now() + Duration::minutes(minutes);
+        self.clock.set(at);
+        at
+    }
+
+    async fn scan(&self) -> QuotaReport {
+        let at = self.pass(10);
+        quotas::scan_at(&self.kit.services.module_context(), at)
+            .await
+            .unwrap()
+    }
+
+    async fn lift(&self, minutes: i64) -> usize {
+        let at = self.pass(minutes);
+        let report = quotas::lift_due(&self.kit.services.module_context(), at, false)
+            .await
+            .unwrap();
+        report.lifted
+    }
+
+    fn spend(&self, sub: &Subscription, node: u128, bytes: i64) {
+        use crate::Clock;
+        self.kit.remna.add_node_traffic(
+            uuid(node),
+            sub.remna.as_ref().unwrap().user_id,
+            self.clock.now().date_naive(),
+            bytes,
+        );
+    }
+
+    async fn squads(&self, sub: &Subscription) -> Vec<u128> {
+        let mut squads: Vec<u128> = remna_user(&self.kit, sub)
+            .await
+            .active_internal_squads
+            .iter()
+            .map(|s| s.uuid.as_u128())
+            .collect();
+        squads.sort_unstable();
+        squads
+    }
+
+    async fn events(&self, sub: &Subscription) -> Vec<EventRow> {
+        sqlx::query_as(
+            "SELECT id, used_bytes, limit_bytes, cut_at, lifted_at, lift_reason, note \
+             FROM node_quota_events WHERE subscription_id = $1 ORDER BY id",
+        )
+        .bind(sub.id.0)
+        .fetch_all(self.kit.services.store().pool())
+        .await
+        .unwrap()
+    }
+
+    async fn told(&self, client_id: ClientId) -> Vec<(String, serde_json::Value)> {
+        sqlx::query_as(
+            "SELECT payload ->> 'template', payload -> 'params' FROM jobs \
+             WHERE kind = 'notify' AND (payload ->> 'client_id')::bigint = $1 \
+               AND payload ->> 'template' LIKE 'node_quota_%' ORDER BY id",
+        )
+        .bind(client_id.0)
+        .fetch_all(self.kit.services.store().pool())
+        .await
+        .unwrap()
+    }
+
+    fn updates(&self) -> usize {
+        self.kit.remna.calls_of("update_user").len()
+    }
+
+    async fn wide(&self, name: &str) -> Tariff {
+        let services = &self.kit.services;
+        tariff(
+            services,
+            category(services, name).await,
+            name,
+            TrafficPolicy::UNLIMITED,
+            vec![squad(1), squad(2)],
+        )
+        .await
+    }
+
+    async fn buyer(&self, tariff: &Tariff, telegram_id: i64) -> (ClientId, Subscription) {
+        let client_id = client(&self.kit.services, telegram_id).await;
+        let sub = provision(&self.kit, client_id, tariff, 90).await;
+        (client_id, sub)
+    }
+
+    async fn cut_one(&self, telegram_id: i64, input: &QuotaInput) -> (ClientId, Subscription) {
+        let tariff = self.wide("Широкий").await;
+        let (client_id, sub) = self.buyer(&tariff, telegram_id).await;
+        self.add(input).await;
+        self.scan().await;
+        self.spend(&sub, GAMES, gib(12));
+        let report = self.scan().await;
+        assert_eq!((report.exceeded, report.cut), (1, 1), "{report:?}");
+        (client_id, sub)
+    }
+
+    async fn renew(&self, client_id: ClientId, tariff: &Tariff, sub: &Subscription) {
+        let services = &self.kit.services;
+        let order = buy_with_balance(services, client_id, cart(tariff, 30, Some(sub))).await;
+        let done = services.fulfillment().run(order.id).await.unwrap();
+        assert!(matches!(done, FulfillmentOutcome::Done { .. }), "{done:?}");
+    }
+
+    async fn set_squads(&self, sub: &Subscription, numbers: &[u128]) {
+        set_user(&self.kit, sub, |user| {
+            user.active_internal_squads = numbers
+                .iter()
+                .map(|n| SquadRef {
+                    uuid: uuid(*n),
+                    name: format!("Сквад {n}"),
+                })
+                .collect();
+        })
+        .await;
+    }
+
+    async fn tariff_of(&self, sub: &Subscription) -> Tariff {
+        let mut conn = self.kit.services.store().conn().await.unwrap();
+        let stored = conn.subscriptions().get(sub.id).await.unwrap();
+        conn.tariffs().get(stored.tariff_id.unwrap()).await.unwrap()
+    }
+
+    async fn apply(&self, before: &Tariff, squads: &[u128]) -> Tariff {
+        let mut after = before.clone();
+        after.squads = squads.iter().map(|n| squad(*n)).collect();
+        let report = self
+            .kit
+            .services
+            .tariffs()
+            .apply_to_subscribers(before, &after)
+            .await
+            .unwrap();
+        assert_eq!(report.failed, 0);
+        after
+    }
+}
+
+#[tokio::test]
+async fn израсходованная_квота_снимает_только_выбранный_сквад_и_сама_его_возвращает() {
+    let Some(s) = stand().await else { return };
+    let tariff = s.wide("Широкий").await;
+    let (client_id, sub) = s.buyer(&tariff, 8_001).await;
+    let (neighbour_id, neighbour) = s.buyer(&tariff, 8_002).await;
+    assert!(
+        s.kit
+            .services
+            .alerts()
+            .collect()
+            .await
+            .unwrap()
+            .iter()
+            .all(|a| a.kind != AlertKind::Traffic)
+    );
+    s.spend(&sub, GAMES, gib(50));
+    s.add(&quota(10.0)).await;
+    let first = s.scan().await;
+    assert_eq!(
+        (first.rules, first.exceeded),
+        (1, 0),
+        "старый расход не считается"
+    );
+    s.spend(&sub, GAMES, gib(9));
+    s.spend(&sub, OTHER, gib(500));
+    s.spend(&neighbour, OTHER, gib(500));
+    assert_eq!(s.scan().await.exceeded, 0);
+    let limit_before = remna_user(&s.kit, &sub).await.traffic_limit_bytes;
+
+    s.spend(&sub, GAMES, gib(2));
+    let usage = s.kit.remna.calls_of("node_users_usage").len();
+    let report = s.scan().await;
+    assert_eq!((report.exceeded, report.cut), (1, 1));
+    assert_eq!(
+        s.kit.remna.calls_of("node_users_usage").len(),
+        usage + 1,
+        "расход берётся одним запросом на всех"
+    );
+    assert_eq!(s.squads(&sub).await, [1]);
+    assert_eq!(s.squads(&neighbour).await, [1, 2]);
+    let user = remna_user(&s.kit, &sub).await;
+    assert_eq!(user.traffic_limit_bytes, limit_before);
+    assert_eq!(user.status, sn_remnawave::UserStatus::Active);
+    assert_eq!(s.kit.remna.calls_of("drop_connections").len(), 1);
+    let told = s.told(client_id).await;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0].0, TEMPLATE_CUT);
+    assert_eq!(told[0].1["title"], "Игровые серверы");
+    assert_eq!(told[0].1["used"], "11\u{a0}ГБ");
+    assert_eq!(told[0].1["limit"], "10\u{a0}ГБ");
+    assert!(s.told(neighbour_id).await.is_empty());
+    let events = s.events(&sub).await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].used_bytes, gib(11));
+    assert_eq!(events[0].limit_bytes, gib(10));
+    assert!(events[0].cut_at.is_some());
+
+    let updates = s.updates();
+    for _ in 0..3 {
+        s.spend(&sub, GAMES, gib(1));
+        let again = s.scan().await;
+        assert_eq!((again.exceeded, again.cut), (0, 0));
+        assert_eq!(s.lift(1).await, 0);
+    }
+    assert_eq!(s.updates(), updates, "повторные проверки ничего не меняют");
+    assert_eq!(s.kit.remna.calls_of("drop_connections").len(), 1);
+
+    assert_eq!(s.lift(60 * 24).await, 1);
+    assert_eq!(s.squads(&sub).await, [1, 2]);
+    let told = s.told(client_id).await;
+    assert_eq!(told.len(), 2);
+    assert_eq!(told[1].0, TEMPLATE_BACK);
+    let event = &s.events(&sub).await[0];
+    assert!(event.lifted_at.is_some());
+    assert_eq!(event.lift_reason.as_deref(), Some("window"));
+    assert_eq!(s.scan().await.exceeded, 0, "новые сутки считаются с нуля");
+    s.spend(&sub, GAMES, gib(11));
+    assert_eq!(s.scan().await.cut, 1);
+    assert_eq!(s.squads(&sub).await, [1]);
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn без_правил_запросов_к_remnawave_не_больше_чем_раньше() {
+    let Some(s) = stand().await else { return };
+    let tariff = s.wide("Широкий").await;
+    let (client_id, sub) = s.buyer(&tariff, 8_010).await;
+    let disabled = QuotaInput {
+        enabled: false,
+        ..quota(1.0)
+    };
+    s.add(&disabled).await;
+    let before = s.kit.remna.calls().len();
+    for _ in 0..3 {
+        s.spend(&sub, GAMES, gib(20));
+        assert_eq!(s.scan().await, QuotaReport::default());
+        assert_eq!(s.lift(2).await, 0);
+    }
+    assert_eq!(s.kit.remna.calls().len(), before);
+    let squads = s.kit.remna.calls_of("internal_squads").len();
+    s.renew(client_id, &tariff, &sub).await;
+    assert_eq!(
+        s.kit.remna.calls_of("internal_squads").len(),
+        squads + 1,
+        "при продлении список сквадов по-прежнему запрашивается один раз"
+    );
+    assert_eq!(s.squads(&sub).await, [1, 2]);
+    assert!(s.events(&sub).await.is_empty());
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn продление_возвращает_сквад_и_начинает_квоту_заново() {
+    let Some(s) = stand().await else { return };
+    let input = QuotaInput {
+        period: QuotaPeriod::Billing,
+        ..quota(10.0)
+    };
+    let (client_id, sub) = s.cut_one(8_020, &input).await;
+    assert_eq!(s.squads(&sub).await, [1]);
+    s.pass(60);
+    let tariff = s.tariff_of(&sub).await;
+    s.renew(client_id, &tariff, &sub).await;
+    assert_eq!(s.squads(&sub).await, [1, 2]);
+    let events = s.events(&sub).await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].lift_reason.as_deref(), Some("renewal"));
+    assert_eq!(s.lift(2).await, 0);
+    let report = s.scan().await;
+    assert_eq!((report.exceeded, report.cut), (0, 0), "{report:?}");
+    s.spend(&sub, GAMES, gib(9));
+    assert_eq!(s.scan().await.exceeded, 0);
+    s.spend(&sub, GAMES, gib(2));
+    assert_eq!(s.scan().await.cut, 1);
+    assert_eq!(s.squads(&sub).await, [1]);
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn продление_убирает_выданную_заглушку() {
+    let Some(s) = stand().await else { return };
+    let input = QuotaInput {
+        fallback_squad: Some(uuid(3)),
+        ..quota(10.0)
+    };
+    let (client_id, sub) = s.cut_one(8_021, &input).await;
+    assert_eq!(s.squads(&sub).await, [1, 3]);
+    let tariff = s.tariff_of(&sub).await;
+    s.renew(client_id, &tariff, &sub).await;
+    assert_eq!(s.squads(&sub).await, [1, 2]);
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn докупка_трафика_возвращает_сквад() {
+    let Some(s) = stand().await else { return };
+    let services = &s.kit.services;
+    let category = category(services, "Пакеты").await;
+    let tariff = {
+        let base = tariff(
+            services,
+            category,
+            "С пакетами",
+            TrafficPolicy {
+                limit_bytes: Some(100 * GIB),
+                reset: TrafficReset::Month,
+            },
+            vec![squad(1), squad(2)],
+        )
+        .await;
+        let addon = TrafficAddon {
+            packs: vec![TrafficPack {
+                gb: 10,
+                prices: CurrencyPrices {
+                    usd: Some(150),
+                    rub: Some(10_000),
+                },
+                stars: None,
+            }],
+            leftover: TrafficLeftover::Burn,
+        };
+        sqlx::query("UPDATE tariffs SET traffic_addon = $2 WHERE id = $1")
+            .bind(base.id.0)
+            .bind(serde_json::to_value(addon).unwrap())
+            .execute(services.store().pool())
+            .await
+            .unwrap();
+        let mut conn = services.store().conn().await.unwrap();
+        conn.tariffs().get(base.id).await.unwrap()
+    };
+    let (client_id, sub) = s.buyer(&tariff, 8_030).await;
+    let input = QuotaInput {
+        period: QuotaPeriod::Month,
+        ..quota(10.0)
+    };
+    s.add(&input).await;
+    s.scan().await;
+    s.spend(&sub, GAMES, gib(13));
+    assert_eq!(s.scan().await.cut, 1);
+    assert_eq!(s.squads(&sub).await, [1]);
+    credit(services, client_id, 10_000).await;
+    let CheckoutResult::Completed { order_id, .. } = services
+        .checkout()
+        .start_item(
+            client_id,
+            &ItemCheckoutRequest {
+                item: ItemRequest {
+                    module: ModuleId::Options,
+                    kind: ITEM_TRAFFIC.into(),
+                    payload: TrafficRequest {
+                        subscription_id: sub.id,
+                        gb: 10,
+                    }
+                    .payload(),
+                    subscription_id: Some(sub.id),
+                },
+                provider: providers::BALANCE.into(),
+                method: None,
+                channel: Channel::Cabinet,
+                return_url: None,
+            },
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("оплата с баланса должна проходить сразу");
+    };
+    let order = order_by_public_id(services, order_id).await;
+    services.fulfillment().run(order.id).await.unwrap();
+    assert_eq!(s.lift(1).await, 1);
+    assert_eq!(s.squads(&sub).await, [1, 2]);
+    assert_eq!(
+        s.events(&sub).await[0].lift_reason.as_deref(),
+        Some("topup")
+    );
+    s.spend(&sub, GAMES, gib(9));
+    assert_eq!(s.scan().await.cut, 0, "докупленные гигабайты ещё есть");
+    s.spend(&sub, GAMES, gib(2));
+    assert_eq!(s.scan().await.cut, 1);
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn сбой_посреди_снятия_и_возврата_доводится_следующими_проходами() {
+    let Some(s) = stand().await else { return };
+    let tariff = s.wide("Широкий").await;
+    let (client_id, sub) = s.buyer(&tariff, 8_040).await;
+    s.add(&quota(10.0)).await;
+    s.scan().await;
+    s.spend(&sub, GAMES, gib(12));
+    s.kit.remna.fail_on("update_user", Fault::Unavailable);
+    let failed = s.scan().await;
+    assert_eq!((failed.exceeded, failed.cut), (1, 0));
+    assert_eq!(s.squads(&sub).await, [1, 2]);
+    assert!(s.told(client_id).await.is_empty());
+    assert!(s.events(&sub).await[0].note.is_some());
+
+    s.kit.remna.fail_on("update_user", Fault::TimeoutAfterApply);
+    assert_eq!(s.scan().await.cut, 1);
+    assert_eq!(s.squads(&sub).await, [1]);
+    assert_eq!(s.told(client_id).await.len(), 1);
+
+    sqlx::query(
+        "UPDATE node_quota_events SET cut_at = NULL, dropped_at = NULL WHERE subscription_id = $1",
+    )
+    .bind(sub.id.0)
+    .execute(s.kit.services.store().pool())
+    .await
+    .unwrap();
+    let updates = s.updates();
+    assert_eq!(s.scan().await.cut, 1, "после перезапуска снятие доводится");
+    assert_eq!(s.updates(), updates, "второй раз сквады не меняются");
+    assert_eq!(s.squads(&sub).await, [1]);
+    assert!(s.events(&sub).await[0].cut_at.is_some());
+
+    s.kit.remna.fail_on("update_user", Fault::Unavailable);
+    assert_eq!(s.lift(60 * 24).await, 0);
+    assert_eq!(s.squads(&sub).await, [1]);
+    assert!(s.events(&sub).await[0].lifted_at.is_none());
+    s.kit.remna.fail_on("update_user", Fault::TimeoutAfterApply);
+    assert_eq!(s.lift(2).await, 1);
+    assert_eq!(s.squads(&sub).await, [1, 2]);
+    assert_eq!(s.lift(2).await, 0);
+
+    s.kit.remna.fail_on("node_users_usage", Fault::Unavailable);
+    let at = s.pass(10);
+    assert!(
+        quotas::scan_at(&s.kit.services.module_context(), at)
+            .await
+            .is_err()
+    );
+    assert_eq!(s.squads(&sub).await, [1, 2]);
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn единственный_сквад_не_снимается_без_заглушки() {
+    let Some(s) = stand().await else { return };
+    let services = &s.kit.services;
+    let narrow = tariff(
+        services,
+        category(services, "Узкий").await,
+        "Узкий",
+        TrafficPolicy::UNLIMITED,
+        vec![squad(2)],
+    )
+    .await;
+    let (client_id, sub) = s.buyer(&narrow, 8_050).await;
+    let rule = s.add(&quota(10.0)).await;
+    s.scan().await;
+    s.spend(&sub, GAMES, gib(12));
+    let report = s.scan().await;
+    assert_eq!((report.exceeded, report.cut), (1, 0));
+    assert_eq!(s.squads(&sub).await, [2]);
+    assert!(
+        s.events(&sub).await[0]
+            .note
+            .as_deref()
+            .unwrap()
+            .contains("единственный сквад")
+    );
+    assert!(s.told(client_id).await.is_empty());
+
+    let input = QuotaInput {
+        fallback_squad: Some(uuid(3)),
+        limit_gb: 11.0,
+        ..quota(11.0)
+    };
+    quotas::save(&services.module_context(), Some(rule), &input, None)
+        .await
+        .unwrap();
+    assert_eq!(s.scan().await.cut, 1);
+    assert_eq!(s.squads(&sub).await, [3]);
+    assert_eq!(s.lift(60 * 24).await, 1);
+    assert_eq!(s.squads(&sub).await, [2]);
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn массовая_смена_сквадов_тарифа_не_возвращает_снятое_и_не_теряет_новое() {
+    let Some(s) = stand().await else { return };
+    let (_, sub) = s.cut_one(8_060, &quota(10.0)).await;
+    let before = s.tariff_of(&sub).await;
+    let (_, free) = s.buyer(&before, 8_061).await;
+    let after = s.apply(&before, &[1, 2, 3]).await;
+    assert_eq!(s.squads(&sub).await, [1, 3]);
+    assert_eq!(s.squads(&free).await, [1, 2, 3]);
+    assert_eq!(s.lift(60 * 24).await, 1);
+    assert_eq!(s.squads(&sub).await, [1, 2, 3]);
+
+    s.scan().await;
+    s.spend(&sub, GAMES, gib(12));
+    assert_eq!(s.scan().await.cut, 1);
+    s.apply(&after, &[1, 9]).await;
+    assert_eq!(s.squads(&sub).await, [1, 9]);
+    let events = s.events(&sub).await;
+    assert_eq!(
+        events.last().unwrap().lift_reason.as_deref(),
+        Some("changed")
+    );
+    assert_eq!(s.lift(60 * 24).await, 0);
+    assert_eq!(s.squads(&sub).await, [1, 9]);
+    s.kit.db.cleanup().await;
+}
+
+async fn set_grace(s: &Stand) {
+    let services = &s.kit.services;
+    let mut settings = services.settings().autorenew;
+    settings.grace_days = 2;
+    settings.grace_squad = Some(squad(9));
+    {
+        let mut conn = services.store().conn().await.unwrap();
+        conn.settings()
+            .set(
+                keys::AUTORENEW,
+                &serde_json::to_value(settings).unwrap(),
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    services.reload().await.unwrap();
+    services.set_remna(Some(s.kit.remna.clone()));
+}
+
+async fn expire(s: &Stand, sub: &Subscription) {
+    use crate::Clock;
+    expire_in(
+        &s.kit,
+        sub,
+        sn_domain::plan::whole_seconds(s.clock.now() - Duration::minutes(5)),
+        SubscriptionStatus::Expired,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn снятый_сквад_возвращается_и_когда_окно_кончилось_во_время_отсрочки() {
+    let Some(s) = stand().await else { return };
+    let (_, sub) = s.cut_one(8_070, &quota(10.0)).await;
+    set_grace(&s).await;
+    expire(&s, &sub).await;
+    let autorenew = s.kit.services.autorenew();
+    let at = s.pass(1);
+    assert_eq!(autorenew.grant_grace(at).await.unwrap(), 1);
+    assert_eq!(s.squads(&sub).await, [9]);
+    assert_eq!(s.lift(60 * 24).await, 1);
+    assert_eq!(
+        s.squads(&sub).await,
+        [9],
+        "отсрочка остаётся на своём скваде"
+    );
+    let at = s.pass(60 * 48);
+    autorenew.grant_grace(at).await.unwrap();
+    assert_eq!(s.squads(&sub).await, [1, 2]);
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn во_время_отсрочки_сквад_не_снимается_а_оплата_в_ней_возвращает_всё() {
+    let Some(s) = stand().await else { return };
+    let tariff = s.wide("Широкий").await;
+    let (client_id, sub) = s.buyer(&tariff, 8_080).await;
+    let (paid_id, paid) = s.buyer(&tariff, 8_081).await;
+    s.add(&quota(10.0)).await;
+    s.scan().await;
+    s.spend(&paid, GAMES, gib(12));
+    assert_eq!(s.scan().await.cut, 1);
+    set_grace(&s).await;
+    expire(&s, &sub).await;
+    expire(&s, &paid).await;
+    let at = s.pass(1);
+    assert_eq!(s.kit.services.autorenew().grant_grace(at).await.unwrap(), 2);
+    s.spend(&sub, GAMES, gib(12));
+    let updates = s.updates();
+    let report = s.scan().await;
+    assert_eq!((report.exceeded, report.cut), (1, 0));
+    assert_eq!(s.updates(), updates);
+    assert_eq!(s.squads(&sub).await, [9]);
+    s.renew(client_id, &tariff, &sub).await;
+    s.renew(paid_id, &tariff, &paid).await;
+    assert_eq!(s.squads(&sub).await, [1, 2]);
+    assert_eq!(s.squads(&paid).await, [1, 2]);
+    assert_eq!(s.scan().await.cut, 0);
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn квота_и_обычное_правило_со_сквадом_не_мешают_друг_другу() {
+    let Some(s) = stand().await else { return };
+    let (_, sub) = s.cut_one(8_090, &quota(10.0)).await;
+    let subs = s.kit.services.subscriptions();
+    let slow = |previous: Vec<Uuid>| sn_modules::TrafficRestriction::Squad {
+        squad: uuid(3),
+        previous,
+    };
+    let sn_modules::Restricted::Applied {
+        previous_squads: previous,
+    } = subs
+        .restrict_traffic(sub.id, &slow(Vec::new()))
+        .await
+        .unwrap()
+    else {
+        panic!("ограничение должно примениться");
+    };
+    assert_eq!(previous, [uuid(1)]);
+    sqlx::query(
+        "WITH rule AS (INSERT INTO traffic_limit_rules (period, limit_bytes, restriction, squad_uuid) \
+             VALUES ('week', 1, 'squad', $2) RETURNING id) \
+         INSERT INTO traffic_exceeds (rule_id, subscription_id, client_id, period, window_start, window_end, limit_bytes, \
+             used_bytes, warn, alert, restriction, squad_uuid, previous_squads, exceeded_at, restricted_at) \
+         SELECT rule.id, s.id, s.client_id, 'week', now(), now() + interval '7 days', 1, 2, false, false, 'squad', $2, $3, now(), now() \
+         FROM subscriptions s, rule WHERE s.id = $1",
+    )
+    .bind(sub.id.0)
+    .bind(uuid(3))
+    .bind(serde_json::json!(previous))
+    .execute(s.kit.services.store().pool())
+    .await
+    .unwrap();
+    assert_eq!(s.squads(&sub).await, [3]);
+    assert_eq!(s.lift(60 * 24).await, 1);
+    assert_eq!(s.squads(&sub).await, [3]);
+    let held: serde_json::Value = sqlx::query_scalar(
+        "SELECT previous_squads FROM traffic_exceeds WHERE subscription_id = $1",
+    )
+    .bind(sub.id.0)
+    .fetch_one(s.kit.services.store().pool())
+    .await
+    .unwrap();
+    let held: Vec<Uuid> = serde_json::from_value(held).unwrap();
+    assert_eq!(held, [uuid(1), uuid(2)]);
+    s.scan().await;
+    s.spend(&sub, GAMES, gib(12));
+    let report = s.scan().await;
+    assert_eq!((report.exceeded, report.cut), (1, 0));
+    assert_eq!(s.squads(&sub).await, [3]);
+    subs.lift_traffic(sub.id, &slow(held)).await.unwrap();
+    sqlx::query("UPDATE traffic_exceeds SET lifted_at = now() WHERE subscription_id = $1")
+        .bind(sub.id.0)
+        .execute(s.kit.services.store().pool())
+        .await
+        .unwrap();
+    assert_eq!(s.squads(&sub).await, [1, 2]);
+    assert_eq!(s.scan().await.cut, 1);
+    assert_eq!(s.squads(&sub).await, [1]);
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn выключение_правила_и_модуля_и_кнопка_админа_возвращают_сквад() {
+    let Some(s) = stand().await else { return };
+    let services = &s.kit.services;
+    let ctx = services.module_context();
+    let tariff = s.wide("Широкий").await;
+    let (_, sub) = s.buyer(&tariff, 8_100).await;
+    let rule = s.add(&quota(10.0)).await;
+    s.scan().await;
+    s.spend(&sub, GAMES, gib(12));
+    assert_eq!(s.scan().await.cut, 1);
+
+    let admin = crate::scenario_tests::owner(services).await;
+    let event = s.events(&sub).await[0].id;
+    let lifted = quotas::lift_by_admin(&ctx, event, admin).await.unwrap();
+    assert_eq!(lifted.lift_reason.as_deref(), Some("admin"));
+    assert_eq!(s.squads(&sub).await, [1, 2]);
+    s.spend(&sub, GAMES, gib(30));
+    assert_eq!(s.scan().await.cut, 0, "до конца суток больше не снимается");
+    assert!(quotas::lift_by_admin(&ctx, event, admin).await.is_err());
+    s.pass(60 * 24);
+    s.scan().await;
+    s.spend(&sub, GAMES, gib(12));
+    assert_eq!(s.scan().await.cut, 1);
+
+    let off = QuotaInput {
+        enabled: false,
+        ..quota(10.0)
+    };
+    quotas::save(&ctx, Some(rule), &off, None).await.unwrap();
+    assert_eq!(s.lift(1).await, 1);
+    assert_eq!(s.squads(&sub).await, [1, 2]);
+
+    quotas::save(&ctx, Some(rule), &quota(10.0), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        s.scan().await.cut,
+        1,
+        "повторное включение не обнуляет расход суток"
+    );
+    services
+        .modules()
+        .set_enabled(services.store(), ModuleId::Limits, false, None)
+        .await
+        .unwrap();
+    LimitsModule
+        .run_task(&ctx, limits::LIFT_TASK)
+        .await
+        .unwrap();
+    assert_eq!(s.squads(&sub).await, [1, 2]);
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn правило_без_снятия_только_сообщает_а_чужие_сквады_не_трогаются() {
+    let Some(s) = stand().await else { return };
+    let tariff = s.wide("Широкий").await;
+    let (client_id, sub) = s.buyer(&tariff, 8_110).await;
+    let quiet = QuotaInput {
+        cut_squad: None,
+        ..quota(10.0)
+    };
+    let rule = s.add(&quiet).await;
+    s.kit.services.alerts().collect().await.unwrap();
+    s.scan().await;
+    s.spend(&sub, GAMES, gib(12));
+    let updates = s.updates();
+    assert_eq!(s.scan().await.exceeded, 1);
+    assert_eq!(s.updates(), updates);
+    let told = s.told(client_id).await;
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].0, TEMPLATE_WARNING);
+    s.pass(5);
+    let alerts = s.kit.services.alerts().collect().await.unwrap();
+    let traffic: Vec<_> = alerts
+        .iter()
+        .filter(|a| a.kind == AlertKind::Traffic)
+        .collect();
+    assert_eq!(traffic.len(), 1, "{alerts:?}");
+    assert!(traffic[0].html.contains("Игровые серверы"));
+
+    quotas::save(
+        &s.kit.services.module_context(),
+        Some(rule),
+        &QuotaInput {
+            fallback_squad: Some(uuid(3)),
+            ..quota(5.0)
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(s.scan().await.cut, 1);
+    assert_eq!(s.squads(&sub).await, [1, 3]);
+    s.set_squads(&sub, &[9]).await;
+    assert_eq!(s.lift(60 * 24).await, 0, "сначала ждём час");
+    assert_eq!(s.squads(&sub).await, [9]);
+    assert_eq!(s.lift(61).await, 1);
+    assert_eq!(s.squads(&sub).await, [9], "ручной выбор не затирается");
+    assert_eq!(
+        s.events(&sub).await.last().unwrap().lift_reason.as_deref(),
+        Some("changed")
+    );
+    s.kit.db.cleanup().await;
+}

@@ -411,6 +411,7 @@ impl SubscriptionOps<'_> {
                 },
             };
             tx.subscriptions().set_extra_traffic(&state).await?;
+            super::quota::top_up(&mut tx, id, bytes, now).await?;
             sqlx::query("UPDATE extra_traffic_orders SET applied_at = $2 WHERE order_id = $1")
                 .bind(order_id.0)
                 .bind(now)

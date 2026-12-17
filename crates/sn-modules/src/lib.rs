@@ -14,10 +14,11 @@ pub use context::{
     AddressOrder, AlertSwitch, BalanceChange, BillingNode, BlockNode, ClientDevice, CoreApi,
     DeviceHolder, DeviceRefusal, DevicesLeft, DomainOrigin, DomainSighting, DomainSightings,
     GrantCurrent, GrantPreview, GrantRefusal, GrantSpec, GrantTarget, GrantedOrder, HostingPayment,
-    Lifted, LiveIp, LiveIps, MethodTitle, ModuleContext, NodeDaily, NodeOnline, NodeTraffic,
-    NodesReply, Notification, OwnAddress, OwnPlace, PaymentTitle, PluginNodeState, PluginTrouble,
-    ReachNode, ReachTarget, RemnaDevice, RemnaDevices, Restricted, SubscriptionGrant, SuspendCause,
-    Suspended, TorrentSighting, TrafficReading, TrafficRestriction,
+    Lifted, LiveIp, LiveIps, MethodTitle, ModuleContext, NodeDaily, NodeDay, NodeOnline,
+    NodeTraffic, NodesReply, Notification, OwnAddress, OwnPlace, PaymentTitle, PluginNodeState,
+    PluginTrouble, ReachNode, ReachTarget, RemnaDevice, RemnaDevices, Restricted, SquadBack,
+    SquadCut, SubscriptionGrant, SuspendCause, Suspended, TorrentSighting, TrafficReading,
+    TrafficRestriction,
 };
 pub use error::ModuleError;
 pub use ip_networks::{IpBookState, IpNetwork, NetworkKind};

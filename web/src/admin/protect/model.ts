@@ -478,7 +478,7 @@ export function exceedState(e: Exceed): { text: string; sub: string | null; tone
 
 export function limitsLead(summary: LimitsSummary): string {
   if (summary.rules === 0) {
-    return 'Правил пока нет: трафик не проверяется. Добавьте порог, и проверка начнётся в течение 10 минут.';
+    return 'Правил пока нет. Добавьте порог, и проверка начнётся в течение 10 минут.';
   }
   const parts: string[] = [];
   parts.push(`${count(summary.rules, 'правило', 'правила', 'правил')} в работе, проверка каждые 10 минут`);

@@ -72,6 +72,7 @@ pub const UNIQUE_FIELDS: &[(&str, Option<&str>)] = &[
     ("provider_refunds_request_key", None),
     ("antibot_events_dedupe_key", None),
     ("traffic_exceeds_window_key", None),
+    ("node_quota_events_window_key", None),
     ("oauth_requests_state_key", None),
     ("email_signups_token_key", None),
     ("antibot_checks_token_key", None),

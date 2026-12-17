@@ -850,6 +850,15 @@ pub fn default(key: &str) -> Option<&'static str> {
             "{when} you've used {used} with a limit of {limit} {per}. Access is restricted until {until} and comes back on its own."
         }
         "notify.traffic_lifted" => "The traffic restriction is lifted, the VPN works again.",
+        "notify.node_quota_warning" => {
+            "You've used {used} of {limit} {per} on the “{title}” servers."
+        }
+        "notify.node_quota_cut" => {
+            "You've used up the traffic on the “{title}” servers: {used} of {limit} {per}. They come back on {until}; all other servers keep working."
+        }
+        "notify.node_quota_back" => {
+            "The “{title}” servers are available again. If you don't see them, refresh the subscription in your app."
+        }
         "notify.torrent_warning" => {
             "It looks like torrents are being downloaded over your VPN. Please close the torrent app on all your devices or keep it outside the VPN, or access may be turned off for a while."
         }

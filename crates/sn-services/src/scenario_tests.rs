@@ -60,6 +60,7 @@ mod multi_bots;
 mod nodes;
 mod one_connection;
 mod paces;
+mod quotas;
 mod remna_guard;
 mod server_clock;
 mod signup;

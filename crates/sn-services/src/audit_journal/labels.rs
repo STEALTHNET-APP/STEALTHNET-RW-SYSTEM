@@ -482,6 +482,16 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Subscriptions,
     ),
     a(
+        "subscription.quota_cut",
+        "Снят сквад: израсходована квота на серверы",
+        Area::Subscriptions,
+    ),
+    a(
+        "subscription.quota_returned",
+        "Сквад после квоты на серверы возвращён",
+        Area::Subscriptions,
+    ),
+    a(
         "subscription.module_grant",
         "Подписка выдана модулем",
         Area::Subscriptions,

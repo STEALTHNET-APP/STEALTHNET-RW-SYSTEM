@@ -4447,6 +4447,27 @@ pub static CATALOG: &[Entry] = &[
         &[],
     ),
     text(
+        "notify.node_quota_warning",
+        Notify,
+        "Квота на серверы: лимит израсходован",
+        "На серверах «{title}» израсходовано {used} из {limit} {per}.",
+        &[TITLE, USED, LIMIT, PER, UNTIL],
+    ),
+    text(
+        "notify.node_quota_cut",
+        Notify,
+        "Квота на серверы: серверы отключены",
+        "Трафик на серверах «{title}» закончился: {used} из {limit} {per}. Они вернутся {until}, остальные серверы работают как обычно.",
+        &[TITLE, USED, LIMIT, PER, UNTIL],
+    ),
+    text(
+        "notify.node_quota_back",
+        Notify,
+        "Квота на серверы: серверы вернулись",
+        "Серверы «{title}» снова доступны. Если их нет в списке, обновите подписку в приложении.",
+        &[TITLE],
+    ),
+    text(
         "notify.torrent_warning",
         Notify,
         "Торренты через VPN",

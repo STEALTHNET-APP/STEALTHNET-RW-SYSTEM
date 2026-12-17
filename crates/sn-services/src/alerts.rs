@@ -62,6 +62,7 @@ const AUTO_REFUND_CURSOR: &str = "alerts.cursor.auto_refunds";
 const PROMO_OVERUSE_CURSOR: &str = "alerts.cursor.promo_overuse";
 const PAYMENTS_CURSOR: &str = "alerts.cursor.payments";
 const TRAFFIC_CURSOR: &str = "alerts.cursor.traffic";
+const NODE_QUOTA_CURSOR: &str = "alerts.cursor.node_quota";
 const TORRENTS_CURSOR: &str = "alerts.cursor.torrents";
 const TRAFFIC_SETTLE_SECONDS: i64 = 60;
 const BODY_MAX: usize = 300;
@@ -255,6 +256,20 @@ struct TrafficRow {
     restricted_at: Option<DateTime<Utc>>,
     window_end: DateTime<Utc>,
     restrict_note: Option<String>,
+    warned_at: Option<DateTime<Utc>>,
+}
+
+#[derive(sqlx::FromRow)]
+struct NodeQuotaRow {
+    client_id: i64,
+    title: String,
+    period: String,
+    used_bytes: i64,
+    limit_bytes: i64,
+    cut_squad: Option<uuid::Uuid>,
+    cut_at: Option<DateTime<Utc>>,
+    window_end: DateTime<Utc>,
+    note: Option<String>,
     warned_at: Option<DateTime<Utc>>,
 }
 
@@ -2010,6 +2025,7 @@ impl<'a> AlertsOps<'a> {
         out.extend(self.auto_refunds(&config).await?);
         out.extend(self.promo_overuse(&config).await?);
         out.extend(self.traffic(&config).await?);
+        out.extend(self.node_quotas(&config).await?);
         out.extend(self.nodes(&config).await?);
         out.extend(self.new_clients(&config).await?);
         out.extend(self.new_sales(&config).await?);
@@ -2943,6 +2959,91 @@ impl<'a> AlertsOps<'a> {
         }
         drop(conn);
         self.put_state(TRAFFIC_CURSOR, &serde_json::json!(newest))
+            .await?;
+        Ok(out)
+    }
+
+    async fn node_quotas(&self, config: &AlertsConfig) -> ServiceResult<Vec<Alert>> {
+        let cursor = self
+            .state(NODE_QUOTA_CURSOR)
+            .await?
+            .and_then(|v| v.as_i64());
+        let settled = self.services.now() - Duration::seconds(TRAFFIC_SETTLE_SECONDS);
+        let mut conn = self.services.store().conn().await?;
+        let newest: i64 = sqlx::query_scalar(
+            "SELECT coalesce(max(id), 0) FROM node_quota_events WHERE exceeded_at <= $1",
+        )
+        .bind(settled)
+        .fetch_one(conn.conn())
+        .await?;
+        let Some(cursor) = cursor else {
+            drop(conn);
+            self.put_state(NODE_QUOTA_CURSOR, &serde_json::json!(newest))
+                .await?;
+            return Ok(Vec::new());
+        };
+        if newest <= cursor {
+            return Ok(Vec::new());
+        }
+        let rows: Vec<NodeQuotaRow> = sqlx::query_as(
+            "SELECT e.client_id, r.title, e.period, e.used_bytes, e.limit_bytes, e.cut_squad, e.cut_at, \
+                    e.window_end, e.note, e.warned_at \
+             FROM node_quota_events e JOIN node_quota_rules r ON r.id = e.rule_id \
+             WHERE e.alert AND e.id > $1 AND e.id <= $2 ORDER BY e.id",
+        )
+        .bind(cursor)
+        .bind(newest)
+        .fetch_all(conn.conn())
+        .await?;
+        let mut out = Vec::new();
+        if config.route(AlertKind::Traffic).on {
+            let offset = self.services.settings().remna_offset();
+            for row in rows.iter().take(PER_KIND) {
+                let used = format::traffic(u64::try_from(row.used_bytes).unwrap_or(0));
+                let limit = format::traffic(u64::try_from(row.limit_bytes).unwrap_or(0));
+                let when = match row.period.as_str() {
+                    "day" => "За сутки",
+                    "week" => "За неделю",
+                    "month" => "За месяц",
+                    _ => "За расчётный период",
+                };
+                let mut lines = vec![
+                    "<b>Израсходована квота на серверы</b>".to_string(),
+                    format!(
+                        "Клиент: {}",
+                        escape(&client_label(&mut conn, row.client_id).await)
+                    ),
+                    format!("Серверы: {}", escape(&row.title)),
+                    format!("{when}: {used} при квоте {limit}"),
+                ];
+                match (row.cut_squad, row.cut_at) {
+                    (None, _) => {}
+                    (Some(_), Some(_)) => lines.push(format!(
+                        "Сквад снят до {}",
+                        sn_modules::catalog::limits::until_text(row.window_end, offset)
+                    )),
+                    (Some(_), None) => lines.push(match row.note.as_deref() {
+                        Some(note) if !note.trim().is_empty() => {
+                            format!("Сквад не снят: {}", escape(&cut(note, BODY_MAX)))
+                        }
+                        _ => "Сквад ещё не снят".to_string(),
+                    }),
+                }
+                if row.warned_at.is_some() {
+                    lines.push("Клиент предупреждён".to_string());
+                }
+                out.push(Alert {
+                    kind: AlertKind::Traffic,
+                    html: lines.join("\n"),
+                    path: "/admin/clients/limits".to_string(),
+                });
+            }
+            if rows.len() > PER_KIND {
+                out.push(summary(AlertKind::Traffic, rows.len() - PER_KIND));
+            }
+        }
+        drop(conn);
+        self.put_state(NODE_QUOTA_CURSOR, &serde_json::json!(newest))
             .await?;
         Ok(out)
     }

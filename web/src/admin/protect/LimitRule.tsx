@@ -16,13 +16,14 @@ import {
   type MessageDraft,
   type MessageLook,
   type MessageRules,
+  type MessageVar,
 } from './limitMessage';
 import { tariffGroups, type RuleTariff } from './limitTariffs';
 import { AUDIENCES, emptyRule, failText, PERIODS, RESTRICTIONS, ruleInput, SCOPES, type Audience, type Restriction, type Rule, type RuleInput } from './model';
 
-type Target = Audience | 'tariffs';
+export type Target = Audience | 'tariffs';
 
-const TARGETS: Array<[Target, string]> = [...AUDIENCES, ['tariffs', 'Выбранные тарифы']];
+export const TARGETS: Array<[Target, string]> = [...AUDIENCES, ['tariffs', 'Выбранные тарифы']];
 
 const SOURCES: Array<['common' | 'own', string]> = [
   ['common', 'Общий текст'],
@@ -34,7 +35,7 @@ const LANGS: Array<[Lang, string]> = [
   ['en', 'English'],
 ];
 
-function Segs<T extends string>({ label, options, value, onChange, disabled }: { label: string; options: Array<[T, string]>; value: T; onChange: (v: T) => void; disabled: boolean }) {
+export function Segs<T extends string>({ label, options, value, onChange, disabled }: { label: string; options: Array<[T, string]>; value: T; onChange: (v: T) => void; disabled: boolean }) {
   return (
     <div role="group" aria-label={label} className="segs pt-segs">
       {options.map(([key, text]) => (
@@ -46,7 +47,7 @@ function Segs<T extends string>({ label, options, value, onChange, disabled }: {
   );
 }
 
-function TariffPick({ data, kept, picked, onChange, disabled }: { data: LimitsData; kept: RuleTariff[]; picked: number[]; onChange: (ids: number[]) => void; disabled: boolean }) {
+export function TariffPick({ data, kept, picked, onChange, disabled }: { data: Pick<LimitsData, 'options' | 'optionsError'>; kept: RuleTariff[]; picked: number[]; onChange: (ids: number[]) => void; disabled: boolean }) {
   const { options, optionsError } = data;
   const groups = tariffGroups(options?.tariffs ?? null, kept);
   return (
@@ -81,14 +82,14 @@ type MessageProps = {
   common: CommonText | null;
   rules: MessageRules | null;
   english: boolean;
-  look: MessageLook;
+  sample: (template: string, vars: MessageVar[], lang: Lang) => string;
   lang: Lang;
   onLang: (lang: Lang) => void;
   onChange: (draft: MessageDraft) => void;
   disabled: boolean;
 };
 
-function MessageField({ draft, common, rules, english, look, lang, onLang, onChange, disabled }: MessageProps) {
+export function MessageField({ draft, common, rules, english, sample, lang, onLang, onChange, disabled }: MessageProps) {
   const { can } = useSession();
   const area = useRef<HTMLTextAreaElement>(null);
   const languages = english || draft.en.trim() !== '';
@@ -96,7 +97,7 @@ function MessageField({ draft, common, rules, english, look, lang, onLang, onCha
   const value = shownLang === 'en' ? draft.en : draft.ru;
   const problem = rules ? messageProblem(value, rules) : null;
   const template = draft.own ? (shownLang === 'en' && draft.en.trim() ? draft.en : draft.ru) : (common?.ru ?? '');
-  const filled = sampleText(template, common?.vars ?? [], look, shownLang);
+  const filled = sample(template, common?.vars ?? [], shownLang);
 
   const set = (text: string) => onChange(shownLang === 'en' ? { ...draft, en: text } : { ...draft, ru: text });
 
@@ -200,6 +201,7 @@ export function RuleForm({ rule, data, onDone, phone }: { rule: Rule | null; dat
   const limit = Number(gb.trim().replace(',', '.'));
   const common = options ? commonOf(options.texts, form.restriction) : null;
   const rules = options && common ? { vars: common.vars, max: options.message_max } : null;
+  const look: MessageLook = { period: form.period, gb: limit, offset: data.summary?.offset_minutes ?? 0, now: new Date() };
 
   useEffect(() => {
     void loadOptions();
@@ -364,7 +366,7 @@ export function RuleForm({ rule, data, onDone, phone }: { rule: Rule | null; dat
           common={common}
           rules={rules}
           english={options?.english ?? false}
-          look={{ period: form.period, gb: limit, offset: data.summary?.offset_minutes ?? 0, now: new Date() }}
+          sample={(template, vars, shown) => sampleText(template, vars, look, shown)}
           lang={lang}
           onLang={setLang}
           onChange={setMessage}

@@ -15,6 +15,7 @@ use sn_domain::money::{Money, Stars};
 use sn_domain::recipient::{self, Recipient};
 use sn_domain::settings::CoreSettings;
 use sn_modules::catalog::antishare::measures as sharing;
+use sn_modules::catalog::limits::quotas;
 use sn_modules::catalog::{contests, gifts, limits, oauth, referral, torrents};
 use sn_services::Services;
 use sn_services::bot_layout::Install;
@@ -186,6 +187,25 @@ fn limits_period(params: &serde_json::Value) -> Option<(String, String)> {
             Some("week") => ("This week".into(), "per week".into()),
             _ => ("Today".into(), "per day".into()),
         },
+    )
+}
+
+fn quota_title(params: &serde_json::Value) -> Option<String> {
+    let english = raw(params, "title_en").filter(|_| lang::current() == Locale::En);
+    english.or_else(|| raw(params, "title"))
+}
+
+fn quota_per(params: &serde_json::Value) -> Option<String> {
+    if lang::current() == Locale::Ru {
+        return raw(params, "per");
+    }
+    Some(
+        match params.get("period").and_then(serde_json::Value::as_str) {
+            Some("day") => "per day",
+            Some("week") => "per week",
+            _ => "per month",
+        }
+        .to_string(),
     )
 }
 
@@ -660,6 +680,32 @@ pub fn render(
         }
         limits::TEMPLATE_LIFTED => (
             t("notify.traffic_lifted", &[]),
+            Some(("notify.btn.subscription", "subs")),
+        ),
+        quotas::TEMPLATE_WARNING | quotas::TEMPLATE_CUT => (
+            own_or_common(
+                content,
+                params,
+                if template == quotas::TEMPLATE_CUT {
+                    quotas::KEY_CUT
+                } else {
+                    quotas::KEY_WARNING
+                },
+                &[
+                    ("title", Text(&quota_title(params)?)),
+                    ("used", Html(&bytes_param(params, "used_bytes", "used")?)),
+                    ("limit", Html(&bytes_param(params, "limit_bytes", "limit")?)),
+                    ("per", Text(&quota_per(params)?)),
+                    ("until", Html(&until_param(params, offset)?)),
+                ],
+            ),
+            Some(("notify.btn.subscription", "subs")),
+        ),
+        quotas::TEMPLATE_BACK => (
+            t(
+                "notify.node_quota_back",
+                &[("title", Text(&quota_title(params)?))],
+            ),
             Some(("notify.btn.subscription", "subs")),
         ),
         torrents::TEMPLATE_WARNING => (
@@ -1255,6 +1301,23 @@ pub fn letter_of(
             }
         }
         limits::TEMPLATE_LIFTED => (LetterId::TrafficLifted, Values::new()),
+        quotas::TEMPLATE_WARNING | quotas::TEMPLATE_CUT => (
+            if template == quotas::TEMPLATE_CUT {
+                LetterId::NodeQuotaCut
+            } else {
+                LetterId::NodeQuotaWarning
+            },
+            Values::new()
+                .with("title", quota_title(params)?)
+                .with("per", quota_per(params)?)
+                .maybe("used", raw_bytes(params, "used_bytes", "used"))
+                .maybe("limit", raw_bytes(params, "limit_bytes", "limit"))
+                .maybe("until", raw_until(params, offset)),
+        ),
+        quotas::TEMPLATE_BACK => (
+            LetterId::NodeQuotaBack,
+            Values::new().with("title", quota_title(params)?),
+        ),
         torrents::TEMPLATE_WARNING => (LetterId::TorrentWarning, Values::new()),
         torrents::TEMPLATE_RESTRICTED => (
             LetterId::TorrentRestricted,
@@ -1302,7 +1365,10 @@ async fn mail_notice(
         return JobResult::Done;
     }
     let own = match template {
-        limits::TEMPLATE_WARNING | limits::TEMPLATE_RESTRICTED => raw_text(params),
+        limits::TEMPLATE_WARNING
+        | limits::TEMPLATE_RESTRICTED
+        | quotas::TEMPLATE_WARNING
+        | quotas::TEMPLATE_CUT => raw_text(params),
         _ => None,
     };
     let values = match own {

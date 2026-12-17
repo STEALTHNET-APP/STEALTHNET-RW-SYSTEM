@@ -86,6 +86,9 @@ pub enum LetterId {
     TrafficWarning,
     TrafficRestricted,
     TrafficLifted,
+    NodeQuotaWarning,
+    NodeQuotaCut,
+    NodeQuotaBack,
     SubscriptionLink,
     TorrentWarning,
     TorrentRestricted,
@@ -312,6 +315,12 @@ const UNTIL: Var = var(
     Sample::Text("15 февраля, 10:00", "15 February, 10:00"),
 );
 
+const SERVERS: Var = var(
+    "title",
+    "название серверов из правила",
+    Sample::Text("Игровые серверы", "Gaming servers"),
+);
+
 const SUB_URL: Var = var(
     "url",
     "новая ссылка подписки",
@@ -327,7 +336,7 @@ const NEW_EMAIL: Var = var(
     Sample::Text("n***@example.com", "n***@example.com"),
 );
 
-pub const CATALOG: [Spec; 41] = [
+pub const CATALOG: [Spec; 44] = [
     Spec {
         id: LetterId::LoginCode,
         group: Group::Login,
@@ -1095,6 +1104,71 @@ pub const CATALOG: [Spec; 41] = [
         },
     },
     Spec {
+        id: LetterId::NodeQuotaWarning,
+        group: Group::Service,
+        title: "Квота на серверы: лимит израсходован",
+        when: "Израсходован лимит трафика на выбранные серверы",
+        vars: &[SERVERS, USED, LIMIT, PER, UNTIL],
+        required: &[],
+        path: &["/cabinet"],
+        ru: Texts {
+            subject: &["Трафик на серверах «{title}» израсходован"],
+            text: &["На серверах «{title}» израсходовано {used} из {limit} {per}."],
+            button: "Открыть кабинет",
+        },
+        en: Texts {
+            subject: &["Traffic on the “{title}” servers is used up"],
+            text: &["You've used {used} of {limit} {per} on the “{title}” servers."],
+            button: "Open your account",
+        },
+    },
+    Spec {
+        id: LetterId::NodeQuotaCut,
+        group: Group::Service,
+        title: "Квота на серверы: серверы отключены",
+        when: "Квота израсходована, выбранные серверы временно сняты",
+        vars: &[SERVERS, USED, LIMIT, PER, UNTIL],
+        required: &[],
+        path: &["/cabinet"],
+        ru: Texts {
+            subject: &["Серверы «{title}» отключены до {until}"],
+            text: &[
+                "Трафик на серверах «{title}» закончился: {used} из {limit} {per}. Они вернутся {until}, остальные серверы работают как обычно.",
+            ],
+            button: "Открыть кабинет",
+        },
+        en: Texts {
+            subject: &["The “{title}” servers are off until {until}"],
+            text: &[
+                "You've used up the traffic on the “{title}” servers: {used} of {limit} {per}. They come back on {until}; all other servers keep working.",
+            ],
+            button: "Open your account",
+        },
+    },
+    Spec {
+        id: LetterId::NodeQuotaBack,
+        group: Group::Service,
+        title: "Квота на серверы: серверы вернулись",
+        when: "Серверы после квоты снова доступны",
+        vars: &[SERVERS],
+        required: &[],
+        path: &["/cabinet"],
+        ru: Texts {
+            subject: &["Серверы «{title}» снова доступны"],
+            text: &[
+                "Серверы «{title}» снова доступны. Если их нет в списке, обновите подписку в приложении.",
+            ],
+            button: "Открыть кабинет",
+        },
+        en: Texts {
+            subject: &["The “{title}” servers are available again"],
+            text: &[
+                "The “{title}” servers are available again. If you don't see them, refresh the subscription in your app.",
+            ],
+            button: "Open your account",
+        },
+    },
+    Spec {
         id: LetterId::SubscriptionLink,
         group: Group::Service,
         title: "Новая ссылка на подписку",
@@ -1286,6 +1360,9 @@ impl LetterId {
             LetterId::TrafficWarning => "traffic_warning",
             LetterId::TrafficRestricted => "traffic_restricted",
             LetterId::TrafficLifted => "traffic_lifted",
+            LetterId::NodeQuotaWarning => "node_quota_warning",
+            LetterId::NodeQuotaCut => "node_quota_cut",
+            LetterId::NodeQuotaBack => "node_quota_back",
             LetterId::SubscriptionLink => "subscription_link",
             LetterId::TorrentWarning => "torrent_warning",
             LetterId::TorrentRestricted => "torrent_restricted",

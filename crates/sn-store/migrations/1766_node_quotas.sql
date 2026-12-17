@@ -1,0 +1,81 @@
+CREATE TABLE IF NOT EXISTS node_quota_rules (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    enabled boolean NOT NULL DEFAULT true,
+    title text NOT NULL,
+    title_en text,
+    nodes uuid[] NOT NULL DEFAULT '{}',
+    squad_uuid uuid,
+    audience text NOT NULL DEFAULT 'all' CHECK (audience IN ('all', 'trial', 'paid')),
+    traffic text NOT NULL DEFAULT 'any' CHECK (traffic IN ('any', 'unlimited', 'limited')),
+    tariff_ids bigint[] NOT NULL DEFAULT '{}',
+    devices_min integer CHECK (devices_min > 0),
+    period text NOT NULL CHECK (period IN ('day', 'week', 'month', 'billing')),
+    limit_bytes bigint NOT NULL CHECK (limit_bytes > 0),
+    per_device boolean NOT NULL DEFAULT false,
+    warn boolean NOT NULL DEFAULT false,
+    alert boolean NOT NULL DEFAULT false,
+    cut_squad uuid,
+    fallback_squad uuid,
+    message text,
+    message_en text,
+    note text,
+    counted_nodes uuid[] NOT NULL DEFAULT '{}',
+    scanned_at timestamptz,
+    problem text,
+    created_by bigint REFERENCES admins (id) ON DELETE SET NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    deleted_at timestamptz,
+    CONSTRAINT node_quota_rules_source_check CHECK ((squad_uuid IS NOT NULL) = (cardinality(nodes) = 0)),
+    CONSTRAINT node_quota_rules_fallback_check CHECK (fallback_squad IS NULL OR cut_squad IS NOT NULL)
+);
+
+CREATE TABLE IF NOT EXISTS node_quota_counters (
+    rule_id bigint NOT NULL REFERENCES node_quota_rules (id) ON DELETE CASCADE,
+    subscription_id bigint NOT NULL REFERENCES subscriptions (id) ON DELETE CASCADE,
+    day date NOT NULL,
+    day_bytes bigint NOT NULL,
+    total_bytes bigint NOT NULL,
+    window_start timestamptz NOT NULL,
+    window_end timestamptz NOT NULL,
+    base_bytes bigint NOT NULL,
+    extra_bytes bigint NOT NULL DEFAULT 0,
+    limit_bytes bigint NOT NULL,
+    free boolean NOT NULL DEFAULT false,
+    PRIMARY KEY (rule_id, subscription_id)
+);
+CREATE INDEX IF NOT EXISTS node_quota_counters_subscription_idx ON node_quota_counters (subscription_id);
+
+CREATE TABLE IF NOT EXISTS node_quota_events (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    rule_id bigint NOT NULL REFERENCES node_quota_rules (id),
+    subscription_id bigint NOT NULL REFERENCES subscriptions (id) ON DELETE CASCADE,
+    client_id bigint NOT NULL REFERENCES clients (id) ON DELETE CASCADE,
+    period text NOT NULL CHECK (period IN ('day', 'week', 'month', 'billing')),
+    window_start timestamptz NOT NULL,
+    window_end timestamptz NOT NULL,
+    base_bytes bigint NOT NULL,
+    limit_bytes bigint NOT NULL,
+    used_bytes bigint NOT NULL,
+    warn boolean NOT NULL,
+    alert boolean NOT NULL,
+    cut_squad uuid,
+    fallback_squad uuid,
+    tries integer NOT NULL DEFAULT 0,
+    note text,
+    exceeded_at timestamptz NOT NULL,
+    warned_at timestamptz,
+    cut_started_at timestamptz,
+    cut_at timestamptz,
+    planned_squads uuid[],
+    gave_fallback boolean NOT NULL DEFAULT false,
+    dropped_at timestamptz,
+    lift_wait_at timestamptz,
+    lifted_at timestamptz,
+    lift_reason text CHECK (lift_reason IN ('window', 'renewal', 'topup', 'rule', 'off', 'admin', 'changed', 'ended', 'gone')),
+    lifted_by bigint REFERENCES admins (id) ON DELETE SET NULL,
+    CONSTRAINT node_quota_events_window_key UNIQUE (rule_id, subscription_id, window_start, base_bytes, limit_bytes)
+);
+CREATE INDEX IF NOT EXISTS node_quota_events_client_idx ON node_quota_events (client_id, id DESC);
+CREATE INDEX IF NOT EXISTS node_quota_events_cut_idx ON node_quota_events (subscription_id)
+    WHERE cut_started_at IS NOT NULL AND lifted_at IS NULL;

@@ -21,6 +21,7 @@ import { AppLinkSheet } from './AppLinks';
 import { KeysDrawer } from './KeysDrawer';
 import { RemnaAddDialog, RemnaLinkNote } from './RemnaLink';
 import { RemovedPhone } from './RemovedDevices';
+import { QuotaFacts } from './QuotaFacts';
 import { graceLine, graceTrafficLine, planTitle, renewalLine, renewalNote } from './SubscriptionBlock';
 import { keepPicked, newSubscriptionId, shownSubscription, subscriptionTabs } from './subscriptionPick';
 import { SubscriptionTabs } from './SubscriptionTabs';
@@ -765,6 +766,7 @@ export function ClientPhone() {
             </dd>
           </div>
         ) : null}
+        {sub ? <QuotaFacts clientId={sub.client_id} subscriptionId={sub.id} phone /> : null}
         {details?.squads.length ? (
           <div className="pc-fact">
             <dt>Сквады</dt>
