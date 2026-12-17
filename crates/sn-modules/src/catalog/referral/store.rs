@@ -142,6 +142,11 @@ struct WithdrawalRow {
 const W_COLUMNS: &str = "id, public_id, client_id, amount_minor, currency, method, method_title, details, \
                          bank, recipient, status, comment, created_at, decided_at";
 
+const FORGET_DELETED: &str = "bank = CASE WHEN deleted_at IS NULL THEN bank END, \
+     recipient = CASE WHEN deleted_at IS NULL THEN recipient END, \
+     details = CASE WHEN deleted_at IS NULL THEN details ELSE '—' END \
+     FROM (SELECT id AS owner_id, deleted_at FROM clients) owner";
+
 impl TryFrom<WithdrawalRow> for Withdrawal {
     type Error = StoreError;
 
@@ -684,10 +689,10 @@ pub async fn mark_held(db: &mut impl Db, id: i64) -> StoreResult<Withdrawal> {
 }
 
 pub async fn cancel_unheld(db: &mut impl Db, id: i64, reason: &str) -> StoreResult<()> {
-    sqlx::query(
-        "UPDATE referral_withdrawals SET status = 'canceled', comment = $2, decided_at = now() \
-         WHERE id = $1 AND status = 'holding' AND held_at IS NULL",
-    )
+    sqlx::query(&format!(
+        "UPDATE referral_withdrawals SET status = 'canceled', comment = $2, decided_at = now(), {FORGET_DELETED} \
+         WHERE id = $1 AND owner_id = client_id AND status = 'holding' AND held_at IS NULL"
+    ))
     .bind(id)
     .bind(reason)
     .execute(db.conn())
@@ -704,8 +709,8 @@ pub async fn decide(
     admin: Option<AdminId>,
 ) -> StoreResult<Option<Withdrawal>> {
     let row: Option<WithdrawalRow> = sqlx::query_as(&format!(
-        "UPDATE referral_withdrawals SET status = $3, comment = COALESCE($4, comment), admin_id = $5, decided_at = now() \
-         WHERE id = $1 AND status = 'pending' AND ($2::bigint IS NULL OR client_id = $2) RETURNING {W_COLUMNS}"
+        "UPDATE referral_withdrawals SET status = $3, comment = COALESCE($4, comment), admin_id = $5, decided_at = now(), {FORGET_DELETED} \
+         WHERE id = $1 AND owner_id = client_id AND status = 'pending' AND ($2::bigint IS NULL OR client_id = $2) RETURNING {W_COLUMNS}"
     ))
     .bind(id)
     .bind(owner.map(|c| c.0))

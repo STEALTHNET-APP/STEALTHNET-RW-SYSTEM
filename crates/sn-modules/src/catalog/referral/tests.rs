@@ -2779,3 +2779,61 @@ async fn в_сообщениях_о_выводе_видны_копейки() {
     );
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn решение_по_заявке_удалённого_клиента_стирает_реквизиты() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    configure(&db.store, serde_json::json!({ "card_recipient": true })).await;
+    let ask = WithdrawalRequest {
+        bank: Some("Банк Пример".into()),
+        recipient: Some("Иван П.".into()),
+        ..ask_with("card", "5", "4111 1111 1111 1111")
+    };
+    let paid = Decision::Paid { comment: None };
+    let refused = Decision::Rejected {
+        comment: "Нет доступа".into(),
+    };
+    for (deleted, decision) in [(true, &paid), (true, &refused), (false, &paid)] {
+        let owner = client(&db.store).await;
+        move_referral(&db.store, owner, 1000, &format!("test:forget:{}", owner.0)).await;
+        let request = request_withdrawal(&ctx, owner, &ask).await.unwrap();
+        let other = request_withdrawal(&ctx, owner, &ask).await.unwrap();
+        if deleted {
+            let mut conn = db.store.conn().await.unwrap();
+            sqlx::query("UPDATE clients SET deleted_at = now() WHERE id = $1")
+                .bind(owner.0)
+                .execute(conn.conn())
+                .await
+                .unwrap();
+        }
+        let done = decide(&ctx, request.id, decision, None).await.unwrap();
+        assert_eq!(done.amount, usd(500));
+        let mut conn = db.store.conn().await.unwrap();
+        let kept = store::withdrawal(&mut conn, request.id)
+            .await
+            .unwrap()
+            .unwrap();
+        let waits = store::withdrawal(&mut conn, other.id)
+            .await
+            .unwrap()
+            .unwrap();
+        let shown = |w: &Withdrawal| (w.bank.clone(), w.recipient.clone(), w.details.clone());
+        let full = (
+            Some("Банк Пример".to_string()),
+            Some("Иван П.".to_string()),
+            waits.details.clone(),
+        );
+        assert_eq!(shown(&waits), full);
+        assert!(waits.details.ends_with("1111"), "{}", waits.details);
+        if deleted {
+            assert_eq!(shown(&kept), (None, None, "—".to_string()));
+        } else {
+            assert_eq!(shown(&kept), full);
+        }
+    }
+    db.cleanup().await;
+}
