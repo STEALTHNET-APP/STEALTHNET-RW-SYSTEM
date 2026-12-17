@@ -8,6 +8,7 @@ import { addonItem, addonLadder, daysText, doneText, firstKind, leftoverText, of
 import type { HomeNote } from './homeNote';
 import { BackHead, MiniSubSwitch, useMini } from './MiniApp';
 import { openExternal, webApp } from './telegram';
+import { RemoveDevice } from '../cabinet/RemoveDevice';
 import { methodKey } from '../lib/methods';
 import { payTaken, stageOf } from '../lib/payWatch';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
@@ -17,7 +18,7 @@ function failText(err: unknown, fallback: string): string {
 }
 
 export function MiniAddons() {
-  const { me, view, payments, followPayment } = useMini();
+  const { me, view, payments, followPayment, reload } = useMini();
   const navigate = useNavigate();
   const receipt = useReceiptEmail(me);
   const [params] = useSearchParams();
@@ -31,6 +32,7 @@ export function MiniAddons() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [removed, setRemoved] = useState(0);
   const [otherWallet, setOtherWallet] = useState<string | null>(null);
   const [bills, setBills] = useState<Array<{ id: string; done: string }>>([]);
   const stage = stageOf(payments, bills.map((bill) => bill.id));
@@ -57,6 +59,7 @@ export function MiniAddons() {
     setQuote(null);
     setError(null);
     setNote(null);
+    setRemoved(0);
     setOtherWallet(null);
     if (subscriptionId !== null) {
       void load(subscriptionId);
@@ -184,6 +187,21 @@ export function MiniAddons() {
     );
   }
 
+  const afterRemoval = async () => {
+    const was = offer.removal?.extra_now ?? 0;
+    await Promise.all([load(subscriptionId), reload()]);
+    setRemoved(was);
+  };
+  const remover = offer.removal ? (
+    <RemoveDevice key={`${subscriptionId}:${offer.removal.extra_now}`} subscriptionId={subscriptionId} removal={offer.removal} onRemoved={afterRemoval} mini />
+  ) : null;
+  const removedLine =
+    removed > (offer.removal?.extra_now ?? 0) ? (
+      <p className="mn-note" role="status">
+        {t('Устройство убрано. Следующее продление посчитаем без него.')}
+      </p>
+    ) : null;
+
   if (!devices && !trafficOffer) {
     const reason = offer.devices.unavailable?.message ?? offer.traffic.unavailable?.message ?? t('Для этой подписки докупить нечего.');
     return (
@@ -193,6 +211,8 @@ export function MiniAddons() {
         <div className="mn-card mn-pad">
           <strong>{t('Докупить нечего')}</strong>
           <span className="mn-ink2">{reason}</span>
+          {removedLine}
+          {remover}
         </div>
       </main>
     );
@@ -250,6 +270,8 @@ export function MiniAddons() {
             {devices.can_add > 0 && devices.discounts?.length ? <span>{addonLadder(devices.discounts)}</span> : null}
             {addonCut ? <span className="mn-notes-strong">{t('{label}: {amount}', { label: addonCut.label, amount: starsMode && addonCut.stars !== null ? stars(addonCut.stars) : money(addonCut.amount) })}</span> : null}
           </p>
+          {removedLine}
+          {remover}
         </>
       ) : null}
 

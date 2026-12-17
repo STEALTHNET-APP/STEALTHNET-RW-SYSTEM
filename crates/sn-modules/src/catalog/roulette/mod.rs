@@ -37,6 +37,8 @@ pub const WEIGHT_MAX: u32 = 10_000;
 pub const FREE_EVERY_MAX: u32 = 365;
 pub const HISTORY: i64 = 10;
 pub const LABEL_MAX: usize = 24;
+pub const ZONE_MAX: usize = 64;
+const PAST_ZONE_DAYS: i64 = 3;
 pub const FREE_DENIED: &str = "Бесплатные вращения для этого аккаунта недоступны";
 pub const CONFIRM_TEXT: &str = "Перед бесплатным вращением подтвердите, что вы не робот.";
 
@@ -57,6 +59,25 @@ impl FreeFor {
             FreeFor::Paid => "клиентам с купленной или подаренной подпиской",
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FreeMode {
+    #[default]
+    Interval,
+    Daily,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PastZone {
+    pub zone: String,
+    pub version: i32,
+    pub until: DateTime<Utc>,
+}
+
+const fn shown() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -141,9 +162,44 @@ pub struct Config {
     pub purchase_min: Option<Money>,
     #[serde(default)]
     pub budget: Budget,
+    #[serde(default)]
+    pub free_mode: FreeMode,
+    #[serde(default)]
+    pub free_zone: Option<String>,
+    #[serde(default = "shown")]
+    pub show_chances: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub past_zones: Vec<PastZone>,
 }
 
 impl Config {
+    pub fn daily_zone(&self) -> Option<&str> {
+        match self.free_mode {
+            FreeMode::Daily if self.free_every_days.is_some() => self.free_zone.as_deref(),
+            _ => None,
+        }
+    }
+
+    fn remember_zones(&mut self, before: &Config, version: i32, now: DateTime<Utc>) {
+        let keep_from = now - Duration::days(PAST_ZONE_DAYS);
+        self.past_zones = before
+            .past_zones
+            .iter()
+            .filter(|past| past.until > keep_from)
+            .cloned()
+            .collect();
+        if let Some(zone) = before.daily_zone()
+            && self.daily_zone() != Some(zone)
+        {
+            self.past_zones.retain(|past| past.zone != zone);
+            self.past_zones.push(PastZone {
+                zone: zone.to_string(),
+                version,
+                until: now,
+            });
+        }
+    }
+
     pub fn starter(currency: Currency) -> Self {
         let unit = currency.minor_per_unit();
         let small = if currency == Currency::Rub { 50 } else { 1 };
@@ -190,6 +246,10 @@ impl Config {
             per_purchase: true,
             purchase_min: None,
             budget: Budget::default(),
+            free_mode: FreeMode::Interval,
+            free_zone: None,
+            show_chances: true,
+            past_zones: Vec::new(),
         }
     }
 }
@@ -228,6 +288,28 @@ pub struct ConfigDraft {
     pub budget: BudgetDraft,
     #[serde(default)]
     pub version: Option<i32>,
+    #[serde(default)]
+    pub free_mode: Option<FreeMode>,
+    #[serde(default)]
+    pub free_zone: Option<String>,
+    #[serde(default)]
+    pub show_chances: Option<bool>,
+}
+
+impl ConfigDraft {
+    fn keeping(&self, current: &Config) -> Self {
+        let mut draft = self.clone();
+        if draft.free_mode.is_none() {
+            draft.free_mode = Some(current.free_mode);
+        }
+        if draft.free_zone.is_none() {
+            draft.free_zone.clone_from(&current.free_zone);
+        }
+        if draft.show_chances.is_none() {
+            draft.show_chances = Some(current.show_chances);
+        }
+        draft
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -239,6 +321,17 @@ pub struct SectorView {
     pub custom: bool,
     pub weight: u32,
     pub chance: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ClientSector {
+    pub index: usize,
+    pub prize: Prize,
+    pub kind: &'static str,
+    pub title: String,
+    pub custom: bool,
+    pub weight: Option<u32>,
+    pub chance: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -287,9 +380,11 @@ pub struct Spins {
 pub struct ClientState {
     pub ready: bool,
     pub version: i32,
-    pub sectors: Vec<SectorView>,
+    pub sectors: Vec<ClientSector>,
     pub spins: Spins,
     pub free_every_days: Option<u32>,
+    pub free_mode: FreeMode,
+    pub free_zone: Option<String>,
     pub free_for: FreeFor,
     pub per_purchase: bool,
     pub purchase_min: Option<Money>,
@@ -364,6 +459,31 @@ fn sector_views(config: &Config) -> Vec<SectorView> {
         .collect()
 }
 
+fn client_sectors(config: &Config) -> Vec<ClientSector> {
+    sector_views(config)
+        .into_iter()
+        .map(|s| ClientSector {
+            index: s.index,
+            prize: s.prize,
+            kind: s.kind,
+            title: s.title,
+            custom: s.custom,
+            weight: config.show_chances.then_some(s.weight),
+            chance: config.show_chances.then_some(s.chance),
+        })
+        .collect()
+}
+
+fn zone_text(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|z| {
+            (1..=ZONE_MAX).contains(&z.len())
+                && z.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '+'))
+        })
+        .map(str::to_string)
+}
+
 pub fn validate(draft: &ConfigDraft, currency: Currency) -> Result<Config, ModuleError> {
     if draft.sectors.len() < SECTORS_MIN || draft.sectors.len() > SECTORS_MAX {
         return Err(invalid(format!(
@@ -408,7 +528,17 @@ pub fn validate(draft: &ConfigDraft, currency: Currency) -> Result<Config, Modul
             "Хотя бы у одного приза вес должен быть больше нуля",
         ));
     }
-    let free_every_days = draft.free_every_days.filter(|d| *d > 0);
+    let free_mode = draft.free_mode.unwrap_or_default();
+    let free_zone = zone_text(draft.free_zone.as_deref());
+    let free_every_days = match (free_mode, draft.free_every_days.filter(|d| *d > 0)) {
+        (FreeMode::Daily, Some(_)) => Some(1),
+        (_, every) => every,
+    };
+    if free_mode == FreeMode::Daily && free_every_days.is_some() && free_zone.is_none() {
+        return Err(invalid(
+            "Выберите часовой пояс, по которому начинаются новые сутки",
+        ));
+    }
     if free_every_days.is_some_and(|d| d > FREE_EVERY_MAX) {
         return Err(invalid(format!(
             "Бесплатное вращение — не реже раза в {FREE_EVERY_MAX} дней"
@@ -456,6 +586,10 @@ pub fn validate(draft: &ConfigDraft, currency: Currency) -> Result<Config, Modul
             days: draft.budget.days,
             promos: draft.budget.promos,
         },
+        free_mode,
+        free_zone,
+        show_chances: draft.show_chances.unwrap_or(true),
+        past_zones: Vec::new(),
     })
 }
 
@@ -530,7 +664,17 @@ pub async fn save(
 ) -> Result<AdminView, ModuleError> {
     let mut tx = ctx.store.begin().await?;
     let currency = installation_currency(&mut tx).await?;
-    let config = validate(draft, currency)?;
+    let current = store::lock_config(&mut tx).await?.unwrap_or(0);
+    let (before, ..) = load(&mut tx).await?;
+    let mut config = validate(&draft.keeping(&before), currency)?;
+    if let Some(zone) = config.daily_zone()
+        && before.daily_zone() != Some(zone)
+        && !store::zone_exists(&mut tx, zone).await?
+    {
+        return Err(invalid(
+            "Такого часового пояса нет: выберите другой из списка",
+        ));
+    }
     if config
         .sectors
         .iter()
@@ -541,7 +685,6 @@ pub async fn save(
             "Промокод в рулетке работает, только когда включён модуль «Промокоды»",
         ));
     }
-    let current = store::lock_config(&mut tx).await?.unwrap_or(0);
     if let Some(expected) = draft.version
         && expected != current
     {
@@ -549,6 +692,8 @@ pub async fn save(
             "Настройки рулетки только что изменил кто-то другой. Обновите страницу",
         ));
     }
+    let now = db_now(&mut tx).await?;
+    config.remember_zones(&before, current, now);
     let value = serde_json::to_value(&config).map_err(|e| ModuleError::Core(e.to_string()))?;
     let version = store::save_config(&mut tx, &value, admin).await?;
     tx.audit()
@@ -664,6 +809,35 @@ struct Free {
     held: bool,
 }
 
+async fn free_again(
+    db: &mut impl Db,
+    config: &Config,
+    every: u32,
+    last: &store::LastFree,
+) -> Result<DateTime<Utc>, ModuleError> {
+    let mut zones: Vec<&str> = config
+        .past_zones
+        .iter()
+        .filter(|past| past.version >= last.config_version)
+        .map(|past| past.zone.as_str())
+        .collect();
+    let interval = match config.daily_zone() {
+        Some(zone) => {
+            zones.push(zone);
+            None
+        }
+        None => Some(last.created_at + Duration::days(i64::from(every))),
+    };
+    let midnight = if zones.is_empty() {
+        None
+    } else {
+        store::next_midnight(db, last.created_at, &zones).await?
+    };
+    Ok(interval
+        .max(midnight)
+        .unwrap_or_else(|| last.created_at + Duration::days(i64::from(every))))
+}
+
 async fn free_status(
     db: &mut impl Db,
     config: &Config,
@@ -689,9 +863,10 @@ async fn free_status(
             ..Free::default()
         });
     }
-    let next = store::last_free(db, client_id)
-        .await?
-        .map(|last| last + Duration::days(i64::from(every)));
+    let next = match store::last_free(db, client_id).await? {
+        Some(last) => Some(free_again(db, config, every, &last).await?),
+        None => None,
+    };
     let ready = next.is_none_or(|at| at <= now);
     if denied {
         return Ok(Free {
@@ -733,7 +908,7 @@ async fn client_state(
     let state = ClientState {
         ready: saved,
         version,
-        sectors: sector_views(&config),
+        sectors: client_sectors(&config),
         spins: Spins {
             free_ready: free.ready,
             free_next_at: free.next_at,
@@ -742,6 +917,8 @@ async fn client_state(
             total: purchase + i64::from(free.ready),
         },
         free_every_days: config.free_every_days,
+        free_mode: config.free_mode,
+        free_zone: config.daily_zone().map(str::to_string),
         free_for: config.free_for,
         per_purchase: config.per_purchase,
         purchase_min: config.purchase_min,

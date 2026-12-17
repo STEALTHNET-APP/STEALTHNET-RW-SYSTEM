@@ -452,6 +452,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Subscriptions,
     ),
     a(
+        "subscription.device_removed",
+        "Клиент отказался от докупленного устройства",
+        Area::Subscriptions,
+    ),
+    a(
         "subscription.traffic_addon",
         "Докуплен трафик",
         Area::Subscriptions,

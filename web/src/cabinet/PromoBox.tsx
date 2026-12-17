@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router';
 import { dateLong, days } from '../lib/format';
 import { t } from '../lib/i18n';
 import { useCabinet } from './CabinetApp';
-import { activatePromo, checkPromo, discountTitle, handedCode, promoFailText, promoTargets, type PromoFound } from './promo';
+import { activatePromo, checkPromo, discountTitle, handedCode, promoFailText, promoTargets, startPromo, waitPromoSub, type PromoFound } from './promo';
 import type { Subs } from './SubSwitch';
 import { subLabel, subName, subState } from './subs';
 
@@ -13,6 +13,8 @@ type Step =
   | { kind: 'discount'; found: PromoFound }
   | { kind: 'pick'; code: string; days: number }
   | { kind: 'none'; code: string; days: number }
+  | { kind: 'starting'; days: number; slow: boolean }
+  | { kind: 'ready'; days: number }
   | { kind: 'done'; id: number; days: number; named: boolean };
 
 export function PromoBox({ subs }: { subs: Subs }) {
@@ -29,17 +31,48 @@ export function PromoBox({ subs }: { subs: Subs }) {
   const [error, setError] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
   const focusNext = useRef(false);
+  const alive = useRef(true);
   const list = subs.list ?? [];
   const targets = promoTargets(list);
 
   const activate = async (code: string, id: number, named: boolean) => {
     const done = await activatePromo(code, id);
+    await added(id, done.days, named);
+  };
+
+  const added = async (id: number, plus: number, named: boolean) => {
     await subs.reload();
-    if (subs.chosen?.subscription.id !== done.subscription_id) {
-      subs.choose(done.subscription_id);
+    if (subs.chosen?.subscription.id !== id) {
+      subs.choose(id);
     }
     setValue('');
-    setStep({ kind: 'done', id: done.subscription_id, days: done.days, named });
+    setStep({ kind: 'done', id, days: plus, named });
+  };
+
+  const wait = async (plus: number) => {
+    setStep({ kind: 'starting', days: plus, slow: false });
+    const ready = await waitPromoSub(() => alive.current);
+    if (!alive.current) {
+      return;
+    }
+    if (!ready) {
+      setStep({ kind: 'starting', days: plus, slow: true });
+      return;
+    }
+    await subs.reload();
+    subs.choose(ready.subscription.id);
+    setValue('');
+    setStep({ kind: 'ready', days: plus });
+  };
+
+  const start = async (code: string) => {
+    const done = await startPromo(code);
+    if (done.subscription_id !== null) {
+      await added(done.subscription_id, done.days, false);
+      return;
+    }
+    setValue('');
+    void wait(done.days);
   };
 
   const submit = async (raw: string) => {
@@ -57,6 +90,10 @@ export function PromoBox({ subs }: { subs: Subs }) {
       }
       const fresh = promoTargets(await subs.reload());
       const [first, ...rest] = fresh;
+      if (!first && found.first_subscription && list.length === 0) {
+        await start(found.code);
+        return;
+      }
       if (!first) {
         setStep({ kind: 'none', code: found.code, days: found.days });
         return;
@@ -98,6 +135,13 @@ export function PromoBox({ subs }: { subs: Subs }) {
   });
 
   useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     if (step.kind === 'form' && focusNext.current) {
       focusNext.current = false;
       field.current?.focus();
@@ -121,6 +165,32 @@ export function PromoBox({ subs }: { subs: Subs }) {
       <button type="button" className="cb-text" onClick={openForm}>
         {t('Есть промокод?')}
       </button>
+    );
+  }
+
+  if (step.kind === 'ready') {
+    return (
+      <p className="cb-result" role="status">
+        {t('Подписка на {days} готова.', { days: days(step.days) })}
+      </p>
+    );
+  }
+
+  if (step.kind === 'starting') {
+    return (
+      <div className="cb-ask cb-promo-box" role="status">
+        <p>
+          <strong>{t('Подписка на {days} оформлена.', { days: days(step.days) })}</strong>{' '}
+          {step.slow ? t('Готовим её дольше обычного. Обновите через минуту.') : t('Готовим её, обычно это занимает меньше минуты.')}
+        </p>
+        {step.slow ? (
+          <span className={phone ? 'cb-ask-btns col' : 'cb-ask-btns'}>
+            <button type="button" className="cb-main sm" onClick={() => void wait(step.days)}>
+              {t('Обновить')}
+            </button>
+          </span>
+        ) : null}
+      </div>
     );
   }
 

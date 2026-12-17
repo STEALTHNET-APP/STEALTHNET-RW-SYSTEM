@@ -103,6 +103,7 @@ async fn promo(services: &Services, code: &str, value: NewPromoValue) {
             first_purchase_only: false,
             tariff_ids: Vec::new(),
             note: None,
+            first_tariff_id: None,
         },
         None,
     )
@@ -660,5 +661,80 @@ async fn сохранённые_правки_убранной_кнопки_не_
         "Сначала оплата, потом промокод на дни."
     );
     assert_eq!(last_labels(&server).await, vec!["↩️ К оплате"]);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn код_с_тарифом_сразу_оформляет_первую_подписку() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    let fake = Arc::new(FakeRemnawave::new());
+    fake.set_squads(vec![sn_remnawave::InternalSquad {
+        uuid: uuid::Uuid::from_u128(1),
+        name: "Германия".into(),
+        view_position: 0,
+        info: sn_remnawave::SquadInfo::default(),
+        inbounds: Vec::new(),
+    }]);
+    services.set_remna(Some(fake));
+    let tariff = tariff(&db).await;
+    sn_modules::catalog::promo::create(
+        &services.module_context(),
+        &serde_json::from_value(serde_json::json!({
+            "code": "START7", "kind": "days", "days": 7, "first_tariff_id": tariff.id,
+        }))
+        .unwrap(),
+        None,
+    )
+    .await
+    .unwrap();
+    week(&services).await;
+    handle_update(&ctx, text_update(1, 831, "/start")).await;
+    handle_update(&ctx, callback_update(2, 831, "x:promo")).await;
+    handle_update(&ctx, text_update(3, 831, "week7")).await;
+    assert_eq!(
+        last_text(&server).await,
+        "Промокод добавляет дни к подписке, а подходящей подписки нет"
+    );
+    handle_update(&ctx, callback_update(4, 831, "x:promo")).await;
+    handle_update(&ctx, text_update(5, 831, "start7")).await;
+    assert_eq!(
+        last_text(&server).await,
+        "Подписка на 7\u{a0}дней оформлена. Пришлём сообщение, как только она заработает."
+    );
+    assert_eq!(
+        last_buttons(&server).await,
+        vec!["subs".to_string(), "m".to_string()]
+    );
+    let client = client_of(&services, 831).await.unwrap();
+    let order: sn_domain::ids::OrderId = {
+        let mut conn = services.store().conn().await.unwrap();
+        sn_domain::ids::OrderId(
+            sqlx::query_scalar("SELECT id FROM orders WHERE client_id = $1")
+                .bind(client.id.0)
+                .fetch_one(conn.conn())
+                .await
+                .unwrap(),
+        )
+    };
+    let done = services.fulfillment().run(order).await.unwrap();
+    assert!(
+        matches!(
+            done,
+            sn_services::fulfillment::FulfillmentOutcome::Done { .. }
+        ),
+        "{done:?}"
+    );
+    let list = services
+        .subscriptions()
+        .list_for_client(client.id)
+        .await
+        .unwrap();
+    assert_eq!(list.len(), 1);
+    assert!(list[0].subscription.remna.is_some());
+    handle_update(&ctx, callback_update(6, 831, "x:promo")).await;
+    handle_update(&ctx, text_update(7, 831, "week7")).await;
+    assert_eq!(last_text(&server).await, ADDED);
     db.cleanup().await;
 }

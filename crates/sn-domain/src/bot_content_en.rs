@@ -341,6 +341,9 @@ pub fn default(key: &str) -> Option<&'static str> {
         "promo.btn.choose_tariff" => "Choose a plan",
         "promo.which_sub" => "Which subscription should get the days?",
         "promo.days_added" => "Added {days} to your subscription.",
+        "promo.started" => {
+            "A subscription for {days} is set up. We'll message you as soon as it's working."
+        }
         "ref.screen" => "",
         "ref.title" => "<b>Invite a friend</b>",
         "ref.percent" => "Your share of every payment:\n{percent}% — friends",
@@ -435,6 +438,14 @@ pub fn default(key: &str) -> Option<&'static str> {
             "Discount on extra devices: {steps}. The step depends on how many extra devices the subscription has after the purchase."
         }
         "opt.stars" => " or {stars}",
+        "opt.btn.remove" => "Remove a device",
+        "opt.remove" => {
+            "Remove one extra device? The limit becomes {count} right away.\nThe remaining days aren't refunded. The next renewal is priced without this device, and adding it back takes a new payment."
+        }
+        "opt.btn.remove_yes" => "Remove without a refund",
+        "opt.removed" => {
+            "Done, the limit is now {count}. The next renewal is priced without this device."
+        }
         "opt.btn.count" => "+{count}",
         "opt.traffic" => {
             "Used {used} of {limit}. Extra traffic is used after the main allowance.\n{note}\nChoose a pack:"

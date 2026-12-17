@@ -300,3 +300,55 @@ async fn кабинет_скрывает_докупку_когда_модуль_
     assert_eq!(me["options"], false);
     h.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn код_с_тарифом_активируется_без_подписки_а_прежний_ответ_не_меняется() {
+    let Some(h) = with_promo().await else { return };
+    let tariff = h.tariff().await;
+    let client = h.client(5_093_118_921).await;
+    let token = h.client_token(client).await;
+    promo(&h, json!({ "code": "WEEK7", "kind": "days", "days": 7 })).await;
+    promo(
+        &h,
+        json!({ "code": "START7", "kind": "days", "days": 7, "first_tariff_id": tariff.id.0 }),
+    )
+    .await;
+    let check = |code: &'static str| {
+        h.write(
+            Method::POST,
+            "/api/client/m/promo/check",
+            &token,
+            json!({ "code": code }),
+        )
+    };
+    let (status, plain) = check("WEEK7").await;
+    assert_eq!(status, StatusCode::OK, "{plain}");
+    assert_eq!(
+        plain,
+        json!({ "code": "WEEK7", "label": "Промокод WEEK7, +7\u{a0}дней", "discount": false, "type": "days", "days": 7 })
+    );
+    let (status, found) = check("START7").await;
+    assert_eq!(status, StatusCode::OK, "{found}");
+    assert_eq!(found["first_subscription"], true);
+    let activate = |code: &'static str| {
+        h.write(
+            Method::POST,
+            "/api/client/m/promo/activate",
+            &token,
+            json!({ "code": code }),
+        )
+    };
+    let (status, refused) = activate("WEEK7").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert_eq!(refused["error"]["code"], "promo.no_subscription");
+    let (status, done) = activate("START7").await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(
+        done,
+        json!({ "code": "START7", "days": 7, "subscription_id": null })
+    );
+    let (status, again) = activate("START7").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{again}");
+    assert_eq!(again["error"]["code"], "promo.already_used");
+    h.db.cleanup().await;
+}

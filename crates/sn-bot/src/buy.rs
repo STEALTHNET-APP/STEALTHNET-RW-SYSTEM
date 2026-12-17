@@ -1793,7 +1793,7 @@ pub async fn promo_entered(
             turn.session.promo = Some(code.code);
             summary(turn, client).await
         }
-        Ok(code) => extras::days_entered(turn, client, code.code, DaysFrom::Checkout).await,
+        Ok(code) => extras::days_entered(turn, client, code, DaysFrom::Checkout).await,
         Err(PromoError::Rejected(rejection)) => Ok(Screen::new(rejection.message())
             .keyboard(
                 Keyboard::new()
@@ -1801,6 +1801,7 @@ pub async fn promo_entered(
                     .push(ui::button(c, "buy.btn.no_promo", &[], "sum")),
             )
             .section(Section::Buy)),
+        Err(PromoError::Grant(refusal)) => Ok(Screen::notice(refusal.message)),
         Err(PromoError::Module(err)) => Ok(Screen::notice(text::user_error(&err.into()))),
     }
 }

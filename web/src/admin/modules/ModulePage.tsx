@@ -193,6 +193,11 @@ export function ModulePage() {
           Открыть список доменов в «Инфраструктуре»
         </Link>
       ) : null}
+      {view.info.id === 'options' && view.active ? (
+        <Link to="/admin/tariffs" className="md-back">
+          Цены устройств и пакеты трафика — в «Тарифах»
+        </Link>
+      ) : null}
       {view.info.id === 'servers' && view.active ? (
         <Link to="/admin/infra/servers" className="md-back">
           Открыть серверы в «Инфраструктуре»

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useState, type DragEvent } from 'react';
+import { Link } from 'react-router';
 import { api, ApiError } from '../../lib/api';
 import { count, groupDigits, money, NBSP, plural } from '../../lib/format';
 import { Icon } from '../../lib/icons';
@@ -1024,6 +1025,14 @@ function TariffForm({ draft, categories, home, currency, squads, external, hwidO
             </>
           ) : null}
         </div>
+        {draft.extraOn ? (
+          <span className="muted">
+            Разрешить клиентам убирать докупленное устройство можно в{' '}
+            <Link to="/admin/modules/options" className="tf-link">
+              настройках модуля «Доп. опции»
+            </Link>
+          </span>
+        ) : null}
         {draft.extraOn ? (
           <div className="tf-col" style={{ gap: 8, marginTop: 8 }}>
             <span className="tf-bt">Скидка за доп. устройства</span>

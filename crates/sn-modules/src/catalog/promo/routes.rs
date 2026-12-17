@@ -24,6 +24,7 @@ impl From<PromoError> for WebError {
             PromoError::Rejected(rejection) => {
                 WebError::rejected(rejection.code(), rejection.message())
             }
+            PromoError::Grant(refusal) => WebError::rejected(refusal.code, refusal.message),
             PromoError::Module(err) => err.into(),
         }
     }
@@ -113,6 +114,8 @@ struct CheckResponse {
     code: String,
     label: String,
     discount: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    first_subscription: bool,
     #[serde(flatten)]
     promo: super::PromoKind,
 }
@@ -122,6 +125,7 @@ impl From<PromoCode> for CheckResponse {
         CheckResponse {
             label: promo.label(),
             discount: promo.is_discount(),
+            first_subscription: promo.first_tariff_id.is_some(),
             code: promo.code,
             promo: promo.kind,
         }
@@ -180,7 +184,8 @@ async fn mine(
 #[derive(Deserialize)]
 struct ActivateRequest {
     code: String,
-    subscription_id: SubscriptionId,
+    #[serde(default)]
+    subscription_id: Option<SubscriptionId>,
 }
 
 async fn activate(
@@ -190,14 +195,10 @@ async fn activate(
     Json(body): Json<ActivateRequest>,
 ) -> Result<Json<Activation>, WebError> {
     customer.require_full()?;
-    Ok(Json(
-        super::activate_from(
-            &ctx,
-            customer.0.client_id,
-            address.0,
-            &body.code,
-            body.subscription_id,
-        )
-        .await?,
-    ))
+    let client_id = customer.0.client_id;
+    let done = match body.subscription_id {
+        Some(id) => super::activate_from(&ctx, client_id, address.0, &body.code, id).await?,
+        None => super::activate_first_from(&ctx, client_id, address.0, &body.code).await?,
+    };
+    Ok(Json(done))
 }

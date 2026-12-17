@@ -103,6 +103,7 @@ struct CodeRow {
     note: Option<String>,
     created_at: DateTime<Utc>,
     owner_client_id: Option<i64>,
+    first_tariff_id: Option<i64>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -115,7 +116,7 @@ struct ListRow {
 
 const COLUMNS: &str = "p.id, p.code, p.kind, p.percent, p.amount_minor, p.currency, p.days, p.max_uses, \
                        p.per_client, p.valid_from, p.valid_until, p.first_purchase_only, p.tariff_ids, p.active, \
-                       p.note, p.created_at, p.owner_client_id";
+                       p.note, p.created_at, p.owner_client_id, p.first_tariff_id";
 
 fn decode(field: &str) -> StoreError {
     StoreError::Decode(format!("промокод: поле {field}"))
@@ -164,6 +165,7 @@ impl TryFrom<CodeRow> for PromoCode {
             note: row.note,
             created_at: row.created_at,
             owner: row.owner_client_id.map(ClientId),
+            first_tariff_id: row.first_tariff_id.map(TariffId),
         })
     }
 }
@@ -392,6 +394,16 @@ pub async fn restore_order(db: &mut impl Db, order_id: OrderId) -> StoreResult<u
     Ok(done.rows_affected())
 }
 
+pub async fn subscription_coming(db: &mut impl Db, client_id: ClientId) -> StoreResult<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM orders WHERE client_id = $1 AND subscription_id IS NULL \
+         AND kind IN ('new', 'trial', 'admin_grant', 'module_grant') AND status IN ('paid', 'review'))",
+    )
+    .bind(client_id.0)
+    .fetch_one(db.conn())
+    .await?)
+}
+
 pub async fn tariffs_exist(db: &mut impl Db, ids: &[TariffId]) -> StoreResult<bool> {
     if ids.is_empty() {
         return Ok(true);
@@ -465,8 +477,8 @@ async fn insert(
     tariffs.dedup();
     let row: Option<CodeRow> = sqlx::query_as(&format!(
         "INSERT INTO promo_codes AS p (code, kind, percent, amount_minor, currency, days, max_uses, per_client, \
-         valid_from, valid_until, first_purchase_only, tariff_ids, note, created_by, owner_client_id) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) {} RETURNING {COLUMNS}",
+         valid_from, valid_until, first_purchase_only, tariff_ids, note, created_by, owner_client_id, first_tariff_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) {} RETURNING {COLUMNS}",
         if skip_taken { "ON CONFLICT (code) DO NOTHING" } else { "" }
     ))
     .bind(code)
@@ -484,6 +496,7 @@ async fn insert(
     .bind(new.note.as_deref().map(str::trim).filter(|n| !n.is_empty()))
     .bind(by.map(|a| a.0))
     .bind(owner.map(|c| c.0))
+    .bind(new.first_tariff_id.map(|t| t.0))
     .fetch_optional(db.conn())
     .await?;
     row.map(TryInto::try_into).transpose()

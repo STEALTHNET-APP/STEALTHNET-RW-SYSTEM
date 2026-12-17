@@ -320,6 +320,7 @@ async fn промокод_меньше_акции_не_применяется_и
                 first_purchase_only: false,
                 tariff_ids: Vec::new(),
                 note: None,
+                first_tariff_id: None,
             },
             None,
         )

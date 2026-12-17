@@ -3,16 +3,17 @@ import { api, ApiError } from '../lib/api';
 import { days, money, type Money } from '../lib/format';
 import { t } from '../lib/i18n';
 import type { SubscriptionView } from './model';
+import { liveSubs } from './subs';
 
 const PROMO = '/api/client/m/promo';
 
-export type PromoFound = { code: string; label: string; discount: boolean } & (
+export type PromoFound = { code: string; label: string; discount: boolean; first_subscription?: boolean } & (
   | { type: 'percent'; percent: number }
   | { type: 'fixed'; amount: Money }
   | { type: 'days'; days: number }
 );
 
-export type Activated = { code: string; days: number; subscription_id: number };
+export type Activated = { code: string; days: number; subscription_id: number | null };
 
 export type Handoff = { promo?: unknown } | null;
 
@@ -67,6 +68,25 @@ export function mineTitle(found: PromoFound): string {
 
 export function activatePromo(code: string, subscriptionId: number): Promise<Activated> {
   return api<Activated>(`${PROMO}/activate`, { method: 'POST', body: { code, subscription_id: subscriptionId } });
+}
+
+export function startPromo(code: string): Promise<Activated> {
+  return api<Activated>(`${PROMO}/activate`, { method: 'POST', body: { code } });
+}
+
+const WAIT_STEP = 1500;
+const WAIT_TRIES = 20;
+
+export async function waitPromoSub(alive: () => boolean): Promise<SubscriptionView | null> {
+  for (let i = 0; i < WAIT_TRIES && alive(); i += 1) {
+    await new Promise((done) => window.setTimeout(done, WAIT_STEP));
+    const list = await api<SubscriptionView[]>('/api/client/subscriptions').catch(() => []);
+    const ready = promoTargets(liveSubs(list))[0];
+    if (ready) {
+      return ready;
+    }
+  }
+  return null;
 }
 
 export function promoTargets(list: SubscriptionView[]): SubscriptionView[] {

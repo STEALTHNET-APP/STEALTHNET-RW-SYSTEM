@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api } from '../../lib/api';
 import { count, dateLong, days as daysText, groupDigits, money, timeHM } from '../../lib/format';
@@ -13,14 +13,18 @@ import {
   disabledModule,
   draftOf,
   failText,
+  farZones,
   FREE_FOR,
+  FREE_MODES,
   KINDS,
+  NEAR_ZONES,
   PERIODS,
   type AdminView,
   type Draft,
   type PrizeKind,
   type SectorDraft,
   type SpinItem,
+  zoneOffset,
 } from './model';
 import '../form.css';
 import '../home/phone.css';
@@ -76,6 +80,9 @@ export function Roulette() {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [spins, setSpins] = useState<SpinItem[] | null>(null);
+
+  const savedZone = draft?.freeZone ?? '';
+  const far = useMemo(() => farZones(savedZone), [savedZone]);
 
   const load = useCallback(async () => {
     try {
@@ -274,6 +281,15 @@ export function Roulette() {
             </button>
           </div>
         ) : null}
+        <div className="rl-form">
+          <label className="pf-check">
+            <input type="checkbox" checked={draft.showChances} onChange={(e) => set('showChances', e.target.checked)} />
+            <span>
+              Показывать шансы клиентам
+              <span className="cap">{draft.showChances ? 'Клиент видит под рулеткой, как часто выпадает каждый приз' : 'Клиент видит призы без процентов. В этой таблице шансы остаются'}</span>
+            </span>
+          </label>
+        </div>
       </Block>
 
       <Block phone={phone} title="Когда можно крутить">
@@ -282,18 +298,55 @@ export function Roulette() {
             <input type="checkbox" checked={draft.free} onChange={(e) => set('free', e.target.checked)} />
             <span>
               Бесплатное вращение
-              <span className="cap">Одно вращение раз в несколько дней</span>
+              <span className="cap">Одно вращение раз в несколько дней или раз в сутки</span>
             </span>
           </label>
           {draft.free ? (
             <div className="rl-indent rl-row">
               <div className="pf-field">
-                <span className="pf-label">Раз в</span>
-                <span className="pf-unit">
-                  <input className="field num rl-short" inputMode="numeric" value={draft.freeEvery} onChange={(e) => set('freeEvery', e.target.value)} maxLength={3} aria-label="Раз в сколько дней" />
-                  <span className="muted">дней</span>
+                <span className="pf-label">Как часто</span>
+                <div role="group" aria-label="Как часто бесплатное вращение" className={phone ? 'pf-psegs rl-segs' : 'segs rl-fit'}>
+                  {FREE_MODES.map(([key, label]) => (
+                    <button key={key} type="button" aria-pressed={draft.freeMode === key} onClick={() => set('freeMode', key)}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <span className="cap">
+                  {draft.freeMode === 'daily'
+                    ? 'Новая попытка появляется в 00:00, во сколько бы клиент ни крутил накануне'
+                    : 'Срок считается от последнего бесплатного вращения'}
                 </span>
               </div>
+              {draft.freeMode === 'daily' ? (
+                <label className="pf-field rl-zone">
+                  <span className="pf-label">Часовой пояс</span>
+                  <select className="field" value={draft.freeZone} onChange={(e) => set('freeZone', e.target.value)}>
+                    <optgroup label="Частые">
+                      {NEAR_ZONES.map(([zone, label]) => (
+                        <option key={zone} value={zone}>
+                          {zone === 'UTC' ? `${label} (UTC)` : `${label} (${zoneOffset(zone)})`}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Остальные">
+                      {far.map((zone) => (
+                        <option key={zone} value={zone}>
+                          {zone.replaceAll('_', ' ')}
+                        </option>
+                      ))}
+                    </optgroup>
+                  </select>
+                </label>
+              ) : (
+                <div className="pf-field">
+                  <span className="pf-label">Раз в</span>
+                  <span className="pf-unit">
+                    <input className="field num rl-short" inputMode="numeric" value={draft.freeEvery} onChange={(e) => set('freeEvery', e.target.value)} maxLength={3} aria-label="Раз в сколько дней" />
+                    <span className="muted">дней</span>
+                  </span>
+                </div>
+              )}
               <div className="pf-field">
                 <span className="pf-label">Кому</span>
                 <div role="group" aria-label="Кому бесплатное вращение" className={phone ? 'pf-psegs rl-segs' : 'segs'}>

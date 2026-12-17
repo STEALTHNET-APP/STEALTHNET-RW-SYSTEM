@@ -46,6 +46,9 @@ fn config(sectors: Vec<SectorDraft>) -> ConfigDraft {
             promos: None,
         },
         version: None,
+        free_mode: None,
+        free_zone: None,
+        show_chances: None,
     }
 }
 
@@ -1079,5 +1082,299 @@ async fn подписка_по_промо_ссылке_не_считается_�
         ready.push(state(&ctx, holder).await.unwrap().spins.free_ready);
     }
     assert_eq!(ready, [true, true, false, false, false, false]);
+    db.cleanup().await;
+}
+
+fn utc(raw: &str) -> DateTime<Utc> {
+    DateTime::parse_from_rfc3339(raw)
+        .unwrap()
+        .with_timezone(&Utc)
+}
+
+fn daily(zone: &str) -> ConfigDraft {
+    ConfigDraft {
+        free_every_days: Some(1),
+        free_mode: Some(FreeMode::Daily),
+        free_zone: Some(zone.into()),
+        ..wheel()
+    }
+}
+
+async fn spun_at(store: &Store, owner: ClientId, at: &str) {
+    let mut conn = store.conn().await.unwrap();
+    sqlx::query("UPDATE roulette_spins SET created_at = $2 WHERE client_id = $1")
+        .bind(owner.0)
+        .bind(utc(at))
+        .execute(conn.conn())
+        .await
+        .unwrap();
+}
+
+async fn next_after(ctx: &ModuleContext, at: &str, version: i32) -> DateTime<Utc> {
+    let mut conn = ctx.store.conn().await.unwrap();
+    let (config, ..) = load(&mut conn).await.unwrap();
+    let last = store::LastFree {
+        created_at: utc(at),
+        config_version: version,
+    };
+    free_again(&mut conn, &config, config.free_every_days.unwrap(), &last)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn новые_сутки_начинаются_в_полночь_выбранного_пояса() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let mut conn = db.store.conn().await.unwrap();
+    for (zone, last, next) in [
+        (
+            "Europe/Moscow",
+            "2026-12-17T20:55:00Z",
+            "2026-12-17T21:00:00Z",
+        ),
+        (
+            "Europe/Moscow",
+            "2026-12-17T21:00:00Z",
+            "2026-12-18T21:00:00Z",
+        ),
+        (
+            "Europe/Moscow",
+            "2026-12-17T21:01:00Z",
+            "2026-12-18T21:00:00Z",
+        ),
+        (
+            "Asia/Vladivostok",
+            "2026-12-17T13:59:59Z",
+            "2026-12-17T14:00:00Z",
+        ),
+        (
+            "Asia/Kolkata",
+            "2026-12-17T18:00:00Z",
+            "2026-12-17T18:30:00Z",
+        ),
+        (
+            "Europe/Berlin",
+            "2026-03-28T22:30:00Z",
+            "2026-03-28T23:00:00Z",
+        ),
+        (
+            "Europe/Berlin",
+            "2026-03-28T23:30:00Z",
+            "2026-03-29T22:00:00Z",
+        ),
+        (
+            "Europe/Berlin",
+            "2026-10-24T22:30:00Z",
+            "2026-10-25T23:00:00Z",
+        ),
+        (
+            "America/Havana",
+            "2026-03-07T17:00:00Z",
+            "2026-03-08T05:00:00Z",
+        ),
+        (
+            "America/Havana",
+            "2026-10-31T16:00:00Z",
+            "2026-11-01T04:00:00Z",
+        ),
+        (
+            "America/Havana",
+            "2026-11-01T04:30:00Z",
+            "2026-11-02T05:00:00Z",
+        ),
+    ] {
+        assert_eq!(
+            store::next_midnight(&mut conn, utc(last), &[zone])
+                .await
+                .unwrap(),
+            Some(utc(next)),
+            "{zone} после {last}"
+        );
+    }
+    assert!(
+        store::zone_exists(&mut conn, "Europe/Moscow")
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store::zone_exists(&mut conn, "Europe/Nowhere")
+            .await
+            .unwrap()
+    );
+    drop(conn);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn смена_режима_и_пояса_не_даёт_вторую_попытку_за_те_же_сутки() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    let late = "2026-12-17T20:55:00Z";
+    let early = "2026-12-17T21:30:00Z";
+    save(&ctx, &wheel(), None).await.unwrap();
+    assert_eq!(
+        next_after(&ctx, late, 1).await,
+        utc(late) + Duration::days(7)
+    );
+    save(&ctx, &daily("Europe/Moscow"), None).await.unwrap();
+    assert_eq!(next_after(&ctx, late, 1).await, utc("2026-12-17T21:00:00Z"));
+    assert_eq!(
+        next_after(&ctx, early, 2).await,
+        utc("2026-12-18T21:00:00Z")
+    );
+    let moved = save(&ctx, &daily("UTC"), None).await.unwrap();
+    assert_eq!(moved.config.past_zones.len(), 1);
+    assert_eq!(moved.config.past_zones[0].zone, "Europe/Moscow");
+    assert_eq!(
+        next_after(&ctx, early, 1).await,
+        utc("2026-12-18T21:00:00Z")
+    );
+    assert_eq!(
+        next_after(&ctx, early, 2).await,
+        utc("2026-12-18T21:00:00Z")
+    );
+    assert_eq!(
+        next_after(&ctx, early, 3).await,
+        utc("2026-12-18T00:00:00Z")
+    );
+    save(&ctx, &daily("America/New_York"), None).await.unwrap();
+    save(&ctx, &daily("UTC"), None).await.unwrap();
+    assert_eq!(
+        next_after(&ctx, early, 2).await,
+        utc("2026-12-18T21:00:00Z")
+    );
+    let mut every_day = wheel();
+    every_day.free_every_days = Some(1);
+    every_day.free_mode = Some(FreeMode::Interval);
+    save(&ctx, &every_day, None).await.unwrap();
+    assert_eq!(
+        next_after(&ctx, early, 2).await,
+        utc(early) + Duration::days(1)
+    );
+    let long_day = "2026-10-24T22:30:00Z";
+    save(&ctx, &daily("Europe/Berlin"), None).await.unwrap();
+    save(&ctx, &every_day, None).await.unwrap();
+    assert_eq!(
+        next_after(&ctx, long_day, 7).await,
+        utc("2026-10-25T23:00:00Z")
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn ежедневное_вращение_одно_на_сутки_даже_при_одновременных_запросах() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    let player = client(&db.store).await;
+    save(&ctx, &daily("Europe/Moscow"), None).await.unwrap();
+    let before = state(&ctx, player).await.unwrap();
+    assert_eq!(before.free_mode, FreeMode::Daily);
+    assert_eq!(before.free_zone.as_deref(), Some("Europe/Moscow"));
+    assert_eq!(before.free_every_days, Some(1));
+    let (one, two) = tokio::join!(
+        spin(&ctx, player, Uuid::new_v4(), None),
+        spin(&ctx, player, Uuid::new_v4(), None)
+    );
+    assert_eq!(usize::from(one.is_ok()) + usize::from(two.is_ok()), 1);
+    let after = state(&ctx, player).await.unwrap();
+    assert!(!after.spins.free_ready);
+    let mut conn = db.store.conn().await.unwrap();
+    let last = store::last_free(&mut conn, player).await.unwrap().unwrap();
+    let midnight = store::next_midnight(&mut conn, last.created_at, &["Europe/Moscow"])
+        .await
+        .unwrap();
+    drop(conn);
+    assert_eq!(after.spins.free_next_at, midnight);
+    spun_at(&db.store, player, "2026-12-01T20:59:00Z").await;
+    assert!(state(&ctx, player).await.unwrap().spins.free_ready);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn шансы_скрываются_только_по_настройке_и_не_уходят_клиенту() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    let player = client(&db.store).await;
+    let mut draft = wheel();
+    let open = save(&ctx, &draft, None).await.unwrap();
+    assert!(open.config.show_chances);
+    assert_eq!(open.config.free_mode, FreeMode::Interval);
+    let seen = serde_json::to_value(state(&ctx, player).await.unwrap()).unwrap();
+    assert!(seen["sectors"][0]["chance"].is_number());
+    assert!(seen["sectors"][0]["weight"].is_number());
+    draft.show_chances = Some(false);
+    let hidden = save(&ctx, &draft, None).await.unwrap();
+    assert!(hidden.sectors.iter().any(|s| s.chance > 0.0));
+    assert_eq!(hidden.config.sectors, open.config.sectors);
+    let spun = spin(&ctx, player, Uuid::new_v4(), None).await.unwrap();
+    for shown in [
+        serde_json::to_value(state(&ctx, player).await.unwrap()).unwrap(),
+        serde_json::to_value(&spun).unwrap()["state"].clone(),
+    ] {
+        for sector in shown["sectors"].as_array().unwrap() {
+            assert!(sector["chance"].is_null(), "{sector}");
+            assert!(sector["weight"].is_null(), "{sector}");
+        }
+    }
+    draft.show_chances = None;
+    let kept = save(&ctx, &draft, None).await.unwrap();
+    assert!(!kept.config.show_chances);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn прежние_настройки_рулетки_работают_без_новых_полей() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    let player = client(&db.store).await;
+    let mut conn = db.store.conn().await.unwrap();
+    store::save_config(
+        &mut conn,
+        &serde_json::json!({
+            "sectors": [
+                { "prize": { "kind": "empty" }, "weight": 1 },
+                { "prize": { "kind": "empty" }, "weight": 3 }
+            ],
+            "free_every_days": 5,
+            "free_for": "all",
+            "per_purchase": false,
+            "purchase_min": null,
+            "budget": { "period": "month", "balance": null, "days": null, "promos": null }
+        }),
+        None,
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    let first = spin(&ctx, player, Uuid::new_v4(), None).await.unwrap();
+    assert_eq!(first.state.free_mode, FreeMode::Interval);
+    assert_eq!(first.state.free_zone, None);
+    assert_eq!(first.state.sectors[1].chance, Some(75.0));
+    assert_eq!(
+        first.state.spins.free_next_at,
+        Some(first.spin.at + Duration::days(5))
+    );
+    let unknown = save(&ctx, &daily("Europe/Nowhere"), None)
+        .await
+        .unwrap_err();
+    assert!(unknown.to_string().contains("часового пояса"), "{unknown}");
+    let mut nowhere = daily("UTC");
+    nowhere.free_zone = None;
+    let missing = save(&ctx, &nowhere, None).await.unwrap_err();
+    assert!(missing.to_string().contains("часовой пояс"), "{missing}");
     db.cleanup().await;
 }

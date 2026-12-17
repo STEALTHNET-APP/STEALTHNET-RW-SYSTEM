@@ -9,6 +9,7 @@ use sn_domain::plan::{PlanKind, whole_seconds};
 use sn_domain::subscription::{Subscription, SubscriptionKind};
 use sn_domain::tariff::Tariff;
 use sn_domain::traffic::{GIB, TrafficPolicy, TrafficReset};
+use sn_modules::catalog::promo::{self as promo_codes, PromoError, PromoRejection};
 use sn_modules::{GrantRefusal, GrantSpec, GrantTarget, GrantedOrder, SubscriptionGrant};
 use sn_store::Db;
 
@@ -574,5 +575,178 @@ async fn подарок_за_друга_заменяет_пробную_и_за�
     let granted = grant(&kit, &reward(same, &prize)).await.unwrap();
     let given = deliver(&kit, granted.order_id).await;
     assert_eq!(given.id, held.id);
+    kit.db.cleanup().await;
+}
+
+async fn first_code(kit: &Kit, code: &str, days: u32, tariff: Option<&Tariff>) {
+    let new = serde_json::from_value(serde_json::json!({
+        "code": code,
+        "kind": "days",
+        "days": days,
+        "first_tariff_id": tariff.map(|t| t.id),
+    }))
+    .unwrap();
+    promo_codes::create(&kit.services.module_context(), &new, None)
+        .await
+        .unwrap();
+}
+
+async fn scalar(kit: &Kit, sql: &str) -> i64 {
+    let mut conn = kit.services.store().conn().await.unwrap();
+    sqlx::query_scalar(sql)
+        .fetch_one(conn.conn())
+        .await
+        .unwrap()
+}
+
+async fn granted_order(kit: &Kit, client_id: ClientId) -> OrderId {
+    OrderId(
+        scalar(
+            kit,
+            &format!("SELECT max(id) FROM orders WHERE client_id = {client_id}"),
+        )
+        .await,
+    )
+}
+
+fn rejection(result: Result<promo_codes::Activation, PromoError>) -> PromoRejection {
+    match result {
+        Err(PromoError::Rejected(rejection)) => rejection,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn промокод_с_тарифом_выдаёт_первую_подписку_а_следующий_её_продлевает() {
+    let Some(kit) = kit().await else { return };
+    let client_id = client(&kit.services, 721).await;
+    let tariff = standard(&kit.services).await;
+    first_code(&kit, "START7", 7, Some(&tariff)).await;
+    first_code(&kit, "NEXT5", 5, Some(&tariff)).await;
+    let ctx = kit.services.module_context();
+    let done = promo_codes::activate_first(&ctx, client_id, "start7")
+        .await
+        .unwrap();
+    assert_eq!((done.days, done.subscription_id), (7, None));
+    assert_eq!(
+        rejection(promo_codes::activate_first(&ctx, client_id, "NEXT5").await),
+        PromoRejection::Preparing
+    );
+    let order_id = granted_order(&kit, client_id).await;
+    let subscription = deliver(&kit, order_id).await;
+    let order = order(&kit.services, order_id).await;
+    assert_eq!(order.kind, OrderKind::ModuleGrant);
+    assert_eq!(subscription.kind, SubscriptionKind::Promo);
+    assert_eq!(subscription.tariff_id, Some(tariff.id));
+    assert!(!subscription.autorenew.enabled);
+    assert_eq!(
+        subscription.mirror.expire_at,
+        Some(whole_seconds(order.paid_at.unwrap() + Duration::days(7)))
+    );
+    let user = remna_user(&kit, &subscription).await;
+    assert_eq!(user.squad_ids(), vec![squad(1), squad(2)]);
+    assert_eq!(
+        rejection(promo_codes::activate_first(&ctx, client_id, "START7").await),
+        PromoRejection::AlreadyUsed
+    );
+    let extended = promo_codes::activate_first(&ctx, client_id, "NEXT5")
+        .await
+        .unwrap();
+    assert_eq!(extended.subscription_id, Some(subscription.id));
+    let list = live(&kit, client_id).await;
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].remna, subscription.remna);
+    assert_eq!(
+        remna_user(&kit, &list[0]).await.expire_at,
+        user.expire_at + Duration::days(5)
+    );
+    for (table, sql) in [
+        ("payments", "SELECT count(*) FROM payments"),
+        ("referral", "SELECT count(*) FROM referral_credits"),
+        ("ledger", "SELECT count(*) FROM balance_entries"),
+    ] {
+        assert_eq!(scalar(&kit, sql).await, 0, "{table}");
+    }
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn одновременные_активации_дают_одну_подписку_и_одно_использование() {
+    let Some(kit) = kit().await else { return };
+    let client_id = client(&kit.services, 722).await;
+    let tariff = standard(&kit.services).await;
+    first_code(&kit, "START7", 7, Some(&tariff)).await;
+    first_code(&kit, "START9", 9, Some(&tariff)).await;
+    let ctx = kit.services.module_context();
+    let (a, b, c, d) = tokio::join!(
+        promo_codes::activate_first(&ctx, client_id, "START7"),
+        promo_codes::activate_first(&ctx, client_id, "START7"),
+        promo_codes::activate_first(&ctx, client_id, "START9"),
+        promo_codes::activate_first(&ctx, client_id, "START9"),
+    );
+    let done = [a, b, c, d];
+    assert_eq!(done.iter().filter(|r| r.is_ok()).count(), 1, "{done:?}");
+    assert_eq!(scalar(&kit, "SELECT count(*) FROM orders").await, 1);
+    assert_eq!(
+        scalar(&kit, "SELECT count(*) FROM promo_redemptions").await,
+        1
+    );
+    deliver(&kit, granted_order(&kit, client_id).await).await;
+    assert_eq!(live(&kit, client_id).await.len(), 1);
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn отказ_в_выдаче_и_отмена_заказа_не_расходуют_промокод() {
+    let Some(kit) = kit_with(vec![std::sync::Arc::new(promo_codes::PromoModule)]).await else {
+        return;
+    };
+    let client_id = client(&kit.services, 723).await;
+    let tariff = standard(&kit.services).await;
+    first_code(&kit, "START7", 7, Some(&tariff)).await;
+    first_code(&kit, "PLAIN7", 7, None).await;
+    let ctx = kit.services.module_context();
+    assert_eq!(
+        rejection(promo_codes::activate_first(&ctx, client_id, "PLAIN7").await),
+        PromoRejection::NoSubscription
+    );
+    let remna = kit.services.remna().unwrap();
+    kit.services.set_remna(None);
+    assert!(matches!(
+        promo_codes::activate_first(&ctx, client_id, "START7").await,
+        Err(PromoError::Grant(refusal)) if refusal.code == "grant.unavailable"
+    ));
+    assert_eq!(
+        scalar(&kit, "SELECT count(*) FROM promo_redemptions").await,
+        0
+    );
+    kit.services.set_remna(Some(remna));
+    promo_codes::activate_first(&ctx, client_id, "START7")
+        .await
+        .unwrap();
+    let order_id = granted_order(&kit, client_id).await;
+    let mut tx = kit.services.store().begin().await.unwrap();
+    let (order, _) = tx
+        .orders()
+        .transition(order_id, OrderStatus::Review)
+        .await
+        .unwrap();
+    assert_eq!(order.status, OrderStatus::Review);
+    let (canceled, _) = tx
+        .orders()
+        .transition(order_id, OrderStatus::Canceled)
+        .await
+        .unwrap();
+    kit.services
+        .modules()
+        .order_canceled(&ctx, &mut tx, &canceled)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    promo_codes::activate_first(&ctx, client_id, "START7")
+        .await
+        .unwrap();
+    let subscription = deliver(&kit, granted_order(&kit, client_id).await).await;
+    assert_eq!(subscription.kind, SubscriptionKind::Promo);
     kit.db.cleanup().await;
 }

@@ -322,6 +322,7 @@ async fn промокод_считается_от_суммы_после_скид
             first_purchase_only: false,
             tariff_ids: Vec::new(),
             note: None,
+            first_tariff_id: None,
         },
         None,
     )

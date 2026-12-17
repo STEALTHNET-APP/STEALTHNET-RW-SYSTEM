@@ -1,6 +1,6 @@
 use crate::catalog::web::{Customer, WebError};
 use crate::catalog::{db_now, installation_currency};
-use crate::context::ModuleContext;
+use crate::context::{DeviceRefusal, DevicesLeft, ModuleContext};
 use crate::error::ModuleError;
 use crate::module::{BotEntry, ItemHook, Module};
 use async_trait::async_trait;
@@ -18,6 +18,7 @@ use sn_domain::pricing::{
     Quote, QuoteLine, QuoteLineKind, StarsTotal, days_left, device_discount_line, prorated,
     prorated_stars,
 };
+use sn_domain::settings::SettingField;
 use sn_domain::subscription::{Subscription, SubscriptionStatus};
 use sn_domain::tariff::{DeviceDiscount, Tariff, TrafficLeftover, device_discount};
 use sn_domain::traffic::{GIB, TrafficReset};
@@ -25,6 +26,7 @@ use sn_domain::{format, lang};
 use sn_store::{Db, StoreError, StoreResult};
 
 pub const BOT_ENTRY: &str = "options";
+pub const REMOVE_DEVICES: &str = "remove_devices";
 pub const ITEM_DEVICES: &str = "devices";
 pub const ITEM_TRAFFIC: &str = "traffic";
 
@@ -110,6 +112,15 @@ pub struct AddonsOffer {
     pub subscription_id: SubscriptionId,
     pub devices: Availability<DevicesOffer>,
     pub traffic: Availability<TrafficOffer>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub removal: Option<DevicesRemoval>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct DevicesRemoval {
+    pub included: u32,
+    pub extra_now: u32,
+    pub limit_after: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -125,6 +136,11 @@ pub enum OptionsRejection {
     TrafficNotSold,
     TrafficUnlimited,
     NoPack,
+    RemovalOff,
+    NothingToRemove,
+    DevicesChanged,
+    DevicesBusy,
+    DevicesConnected { connected: u32, limit: u32 },
 }
 
 impl OptionsRejection {
@@ -140,6 +156,11 @@ impl OptionsRejection {
             OptionsRejection::TrafficNotSold => "options.traffic_not_sold",
             OptionsRejection::TrafficUnlimited => "options.traffic_unlimited",
             OptionsRejection::NoPack => "options.no_pack",
+            OptionsRejection::RemovalOff => "options.removal_off",
+            OptionsRejection::NothingToRemove => "options.nothing_to_remove",
+            OptionsRejection::DevicesChanged => "options.devices_changed",
+            OptionsRejection::DevicesBusy => "options.devices_busy",
+            OptionsRejection::DevicesConnected { .. } => "options.devices_connected",
         }
     }
 
@@ -170,6 +191,23 @@ impl OptionsRejection {
                     "This plan already has unlimited traffic".into()
                 }
                 OptionsRejection::NoPack => "There's no such traffic pack, choose another".into(),
+                OptionsRejection::RemovalOff => {
+                    "Extra devices can't be removed here. Please contact support.".into()
+                }
+                OptionsRejection::NothingToRemove => {
+                    "This subscription has no extra devices to remove".into()
+                }
+                OptionsRejection::DevicesChanged => {
+                    "The number of devices has already changed. Check it and try again".into()
+                }
+                OptionsRejection::DevicesBusy => {
+                    "A payment for this subscription is still being processed. Try again in a minute"
+                        .into()
+                }
+                OptionsRejection::DevicesConnected { connected, limit } => format!(
+                    "{} connected, and {limit} will remain. Disconnect the extra ones first",
+                    format::devices_in(connected, Locale::En)
+                ),
             };
         }
         match self {
@@ -194,6 +232,19 @@ impl OptionsRejection {
             OptionsRejection::TrafficNotSold => "Для этого тарифа трафик не докупается".into(),
             OptionsRejection::TrafficUnlimited => "Трафик в тарифе без ограничений".into(),
             OptionsRejection::NoPack => "Такого пакета трафика нет, выберите другой".into(),
+            OptionsRejection::RemovalOff => {
+                "Убрать докупленное устройство здесь нельзя. Напишите в поддержку.".into()
+            }
+            OptionsRejection::NothingToRemove => "У этой подписки нет докупленных устройств".into(),
+            OptionsRejection::DevicesChanged => {
+                "Число устройств уже изменилось. Проверьте его и попробуйте ещё раз".into()
+            }
+            OptionsRejection::DevicesBusy => {
+                "Оплата по этой подписке ещё обрабатывается. Попробуйте через минуту".into()
+            }
+            OptionsRejection::DevicesConnected { connected, limit } => format!(
+                "Подключено устройств: {connected}, а останется {limit}. Сначала отключите лишние"
+            ),
         }
     }
 
@@ -504,7 +555,89 @@ pub async fn addons_offer(
         subscription_id,
         devices,
         traffic,
+        removal: None,
     })
+}
+
+pub fn limit_without_one(included: u32, extra: u32, manual: Option<u32>) -> Option<u32> {
+    if extra == 0 {
+        return None;
+    }
+    let after = match manual {
+        Some(manual) => manual.saturating_sub(1).max(manual.min(included)),
+        None if included == 0 => 0,
+        None => included.saturating_add(extra - 1),
+    };
+    (after > 0).then_some(after)
+}
+
+fn removal_allowed(ctx: &ModuleContext) -> bool {
+    ctx.core
+        .module_config(ModuleId::Options)
+        .get(REMOVE_DEVICES)
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
+pub async fn removal(
+    ctx: &ModuleContext,
+    db: &mut impl Db,
+    client_id: ClientId,
+    subscription_id: SubscriptionId,
+    now: DateTime<Utc>,
+) -> Result<Option<DevicesRemoval>, OptionsError> {
+    if !removal_allowed(ctx) {
+        return Ok(None);
+    }
+    let Live {
+        subscription,
+        tariff,
+        ..
+    } = match live(db, client_id, subscription_id, now).await {
+        Ok(found) => found,
+        Err(OptionsError::Rejected(_)) => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    let included = tariff.devices.included;
+    Ok(limit_without_one(
+        included,
+        subscription.extra_devices,
+        subscription.device_limit,
+    )
+    .map(|limit_after| DevicesRemoval {
+        included,
+        extra_now: subscription.extra_devices,
+        limit_after,
+    }))
+}
+
+pub async fn remove_device(
+    ctx: &ModuleContext,
+    client_id: ClientId,
+    subscription_id: SubscriptionId,
+    extra_now: u32,
+) -> Result<DevicesLeft, OptionsError> {
+    if !removal_allowed(ctx) {
+        return Err(OptionsError::Rejected(OptionsRejection::RemovalOff));
+    }
+    {
+        let mut conn = ctx.store.conn().await?;
+        let now = db_now(&mut conn).await?;
+        live(&mut conn, client_id, subscription_id, now).await?;
+    }
+    ctx.core
+        .remove_extra_device(client_id, subscription_id, extra_now)
+        .await?
+        .map_err(|refusal| {
+            OptionsError::Rejected(match refusal {
+                DeviceRefusal::Changed => OptionsRejection::DevicesChanged,
+                DeviceRefusal::Nothing => OptionsRejection::NothingToRemove,
+                DeviceRefusal::Busy => OptionsRejection::DevicesBusy,
+                DeviceRefusal::Connected { connected, limit } => {
+                    OptionsRejection::DevicesConnected { connected, limit }
+                }
+            })
+        })
 }
 
 async fn pending_devices(db: &mut impl Db, subscription_id: SubscriptionId) -> StoreResult<u32> {
@@ -670,12 +803,24 @@ impl Module for OptionsModule {
         ModuleId::Options
     }
 
+    fn settings_schema(&self) -> Vec<SettingField> {
+        vec![
+            SettingField::flag(
+                REMOVE_DEVICES,
+                "Клиент может убрать докупленное устройство",
+                "В кабинете, мини-приложении и боте появится кнопка «Убрать устройство». Деньги не возвращаются, лимит уменьшается сразу, следующее продление считается без этого устройства. Устройства из тарифа убрать нельзя",
+            )
+            .with_default("false"),
+        ]
+    }
+
     fn client_routes(&self, ctx: ModuleContext) -> Option<Router> {
         Some(
             Router::new()
                 .route("/offer/{subscription_id}", get(addons))
                 .route("/devices/{subscription_id}", get(devices_offer))
                 .route("/devices/quote", post(devices_price))
+                .route("/devices/remove", post(devices_remove))
                 .route("/traffic/{subscription_id}", get(traffic))
                 .route("/traffic/quote", post(traffic_price))
                 .with_state(ctx),
@@ -746,13 +891,30 @@ async fn addons(
     let mut conn = ctx.store.conn().await?;
     let currency = installation_currency(&mut conn).await?;
     let now = db_now(&mut conn).await?;
+    let client_id = customer.0.client_id;
+    let mut offer = addons_offer(&mut conn, client_id, subscription_id, currency, now).await?;
+    offer.removal = removal(&ctx, &mut conn, client_id, subscription_id, now).await?;
+    Ok(Json(offer))
+}
+
+#[derive(Deserialize)]
+struct RemoveRequest {
+    subscription_id: SubscriptionId,
+    extra_now: u32,
+}
+
+async fn devices_remove(
+    State(ctx): State<ModuleContext>,
+    customer: Customer,
+    Json(request): Json<RemoveRequest>,
+) -> Result<Json<DevicesLeft>, WebError> {
+    customer.require_full()?;
     Ok(Json(
-        addons_offer(
-            &mut conn,
+        remove_device(
+            &ctx,
             customer.0.client_id,
-            subscription_id,
-            currency,
-            now,
+            request.subscription_id,
+            request.extra_now,
         )
         .await?,
     ))

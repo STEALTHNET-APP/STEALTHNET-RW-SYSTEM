@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from './api';
 import { count, days, money, plural, type Money } from './format';
 import { answerOf, startWork, type CheckPrompt } from './humanCheck';
-import { t } from './i18n';
+import { lang, t } from './i18n';
 
 export type Prize =
   | { kind: 'days'; days: number }
@@ -10,7 +10,7 @@ export type Prize =
   | { kind: 'promo'; percent: number; valid_days: number }
   | { kind: 'empty' };
 
-export type Sector = { index: number; prize: Prize; kind: string; title: string; custom: boolean; weight: number; chance: number };
+export type Sector = { index: number; prize: Prize; kind: string; title: string; custom: boolean; weight: number | null; chance: number | null };
 
 export type HistoryItem = { id: number; sector: number; title: string; prize: Prize; state: string; note: string | null; code: string | null; at: string };
 
@@ -20,6 +20,8 @@ export type RouletteState = {
   sectors: Sector[];
   spins: { free_ready: boolean; free_next_at: string | null; free_blocked: string | null; purchase: number; total: number };
   free_every_days: number | null;
+  free_mode?: 'interval' | 'daily';
+  free_zone?: string | null;
   free_for: 'all' | 'subscribers' | 'paid';
   per_purchase: boolean;
   purchase_min: Money | null;
@@ -116,9 +118,36 @@ export function spinsLine(state: RouletteState, now: number = Date.now()): { hea
   return { head: t('вращений нет'), sub: state.per_purchase ? t('Вращение даётся за каждую покупку') : t('Загляните позже'), next: null };
 }
 
+export function zoneLabel(zone: string, now: number = Date.now()): string {
+  if (zone === 'Europe/Moscow') {
+    return lang() === 'en' ? 'Moscow time' : 'МСК';
+  }
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'shortOffset' }).formatToParts(new Date(now));
+    const offset = parts.find((p) => p.type === 'timeZoneName')?.value ?? '';
+    return offset.startsWith('GMT') ? offset.replace('GMT', 'UTC') : zone;
+  } catch {
+    return zone;
+  }
+}
+
+function dailyRule(state: RouletteState, zone: string): string {
+  const vars = { zone: zoneLabel(zone) };
+  switch (state.free_for) {
+    case 'paid':
+      return t('Бесплатная попытка каждый день в 00:00 ({zone}), клиентам с купленной или подаренной подпиской.', vars);
+    case 'subscribers':
+      return t('Бесплатная попытка каждый день в 00:00 ({zone}), клиентам с подпиской.', vars);
+    default:
+      return t('Бесплатная попытка каждый день в 00:00 ({zone}).', vars);
+  }
+}
+
 export function rules(state: RouletteState): string[] {
   const out: string[] = [];
-  if (state.free_every_days) {
+  if (state.free_every_days && state.free_mode === 'daily' && state.free_zone) {
+    out.push(dailyRule(state, state.free_zone));
+  } else if (state.free_every_days) {
     const period = days(state.free_every_days);
     out.push(
       state.free_for === 'paid'
@@ -133,7 +162,7 @@ export function rules(state: RouletteState): string[] {
   }
   const chances = new Map<string, number>();
   for (const s of state.sectors) {
-    if (s.chance <= 0) {
+    if (!s.chance || s.chance <= 0) {
       continue;
     }
     const face = tile(s);

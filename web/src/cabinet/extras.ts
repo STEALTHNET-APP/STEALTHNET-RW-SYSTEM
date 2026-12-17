@@ -1,4 +1,5 @@
 import { count, type Money } from '../lib/format';
+import { api } from '../lib/api';
 import { t } from '../lib/i18n';
 import { ladderText, type CheckoutMethod, type DeviceDiscount, type Quote, type TrafficReset } from './model';
 
@@ -38,7 +39,16 @@ export type AddonsOffer = {
   subscription_id: number;
   devices: Availability<DevicesOffer>;
   traffic: Availability<TrafficOffer>;
+  removal?: DevicesRemoval;
 };
+
+export type DevicesRemoval = { included: number; extra_now: number; limit_after: number };
+
+export type DevicesLeft = { extra_now: number; limit: number };
+
+export function removeDevice(subscriptionId: number, extraNow: number): Promise<DevicesLeft> {
+  return api<DevicesLeft>('/api/client/m/options/devices/remove', { method: 'POST', body: { subscription_id: subscriptionId, extra_now: extraNow } });
+}
 
 export function addonLadder(discounts: DeviceDiscount[]): string {
   return `${ladderText(discounts) ?? ''}. ${t('Скидка считается по числу доп. устройств у подписки после покупки.')}`;

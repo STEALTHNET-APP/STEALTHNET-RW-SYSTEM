@@ -109,14 +109,44 @@ pub async fn recent(db: &mut impl Db, page: PageRequest) -> StoreResult<Page<Spi
     Ok(Page::from_overfetch(rows, page, |r| r.id))
 }
 
-pub async fn last_free(
-    db: &mut impl Db,
-    client_id: ClientId,
-) -> StoreResult<Option<DateTime<Utc>>> {
-    Ok(sqlx::query_scalar(
-        "SELECT max(created_at) FROM roulette_spins WHERE client_id = $1 AND source = 'free'",
+#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::FromRow)]
+pub struct LastFree {
+    pub created_at: DateTime<Utc>,
+    pub config_version: i32,
+}
+
+pub async fn last_free(db: &mut impl Db, client_id: ClientId) -> StoreResult<Option<LastFree>> {
+    Ok(sqlx::query_as(
+        "SELECT created_at, config_version FROM roulette_spins \
+         WHERE client_id = $1 AND source = 'free' ORDER BY created_at DESC, id DESC LIMIT 1",
     )
     .bind(client_id.0)
+    .fetch_optional(db.conn())
+    .await?)
+}
+
+pub async fn zone_exists(db: &mut impl Db, zone: &str) -> StoreResult<bool> {
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = $1)")
+            .bind(zone)
+            .fetch_one(db.conn())
+            .await?,
+    )
+}
+
+pub async fn next_midnight(
+    db: &mut impl Db,
+    at: DateTime<Utc>,
+    zones: &[&str],
+) -> StoreResult<Option<DateTime<Utc>>> {
+    Ok(sqlx::query_scalar(
+        "WITH d AS (SELECT z, ($1 AT TIME ZONE z)::date + 1 AS day FROM unnest($2::text[]) z), \
+         m AS (SELECT z, day, day::timestamp AT TIME ZONE z AS at FROM d) \
+         SELECT max(CASE WHEN ((at - interval '1 hour') AT TIME ZONE z)::date >= day \
+                    THEN at - interval '1 hour' ELSE at END) FROM m",
+    )
+    .bind(at)
+    .bind(zones)
     .fetch_one(db.conn())
     .await?)
 }

@@ -13,9 +13,12 @@ use sn_domain::tariff::{
 use sn_domain::traffic::{GIB, TrafficPolicy, TrafficReset};
 use sn_modules::Module;
 use sn_modules::catalog::options::{
-    DevicesRequest, ITEM_DEVICES, ITEM_TRAFFIC, OptionsModule, TrafficRequest,
+    self, DevicesRequest, ITEM_DEVICES, ITEM_TRAFFIC, OptionsError, OptionsModule,
+    OptionsRejection, REMOVE_DEVICES, TrafficRequest,
 };
+use sn_modules::{DevicesLeft, ModuleConfig};
 use sn_remnawave::UserStatus;
+use sn_remnawave::fake::sample_device;
 use sn_store::{NewPeriod, NewTariff};
 use std::sync::Arc;
 
@@ -418,4 +421,265 @@ async fn докупка_прибавляет_устройства_к_ручно�
     assert_eq!(stored.device_limit, Some(11));
     drop(conn);
     kit.db.cleanup().await;
+}
+
+async fn allow_removal(kit: &Kit, on: bool) {
+    kit.services
+        .modules()
+        .set_config(
+            kit.services.store(),
+            ModuleId::Options,
+            ModuleConfig::from_value(&serde_json::json!({ REMOVE_DEVICES: on })),
+            None,
+        )
+        .await
+        .unwrap();
+}
+
+async fn remove(
+    kit: &Kit,
+    client_id: ClientId,
+    subscription: &Subscription,
+    extra_now: u32,
+) -> Result<DevicesLeft, OptionsRejection> {
+    let ctx = kit.services.module_context();
+    match options::remove_device(&ctx, client_id, subscription.id, extra_now).await {
+        Ok(left) => Ok(left),
+        Err(OptionsError::Rejected(rejection)) => Err(rejection),
+        Err(OptionsError::Module(err)) => panic!("{err:?}"),
+    }
+}
+
+async fn stored(kit: &Kit, subscription: &Subscription) -> Subscription {
+    let mut conn = kit.services.store().conn().await.unwrap();
+    conn.subscriptions().get(subscription.id).await.unwrap()
+}
+
+async fn with_extra(kit: &Kit, telegram: i64, extra: u32) -> (ClientId, Tariff, Subscription) {
+    let client_id = client(&kit.services, telegram).await;
+    let tariff = standard(&kit.services).await;
+    let subscription = provision(kit, client_id, &tariff, 30).await;
+    let subscription = expire_in(
+        kit,
+        &subscription,
+        Utc::now() + Days::hours(12),
+        SubscriptionStatus::Active,
+    )
+    .await;
+    buy_item(kit, client_id, devices_item(&subscription, extra)).await;
+    credit(&kit.services, client_id, 10_000).await;
+    let subscription = stored(kit, &subscription).await;
+    assert_eq!(subscription.extra_devices, extra);
+    (client_id, tariff, subscription)
+}
+
+#[tokio::test]
+async fn без_настройки_докупленное_устройство_не_убирается() {
+    let Some(kit) = options_kit().await else {
+        return;
+    };
+    let (client_id, _, subscription) = with_extra(&kit, 811, 1).await;
+    let ctx = kit.services.module_context();
+    let mut conn = kit.services.store().conn().await.unwrap();
+    let now = kit.services.now();
+    let hidden = options::removal(&ctx, &mut conn, client_id, subscription.id, now)
+        .await
+        .unwrap();
+    assert_eq!(hidden, None);
+    assert_eq!(
+        remove(&kit, client_id, &subscription, 1).await,
+        Err(OptionsRejection::RemovalOff)
+    );
+    allow_removal(&kit, true).await;
+    let shown = options::removal(&ctx, &mut conn, client_id, subscription.id, now)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((shown.extra_now, shown.limit_after), (1, 3));
+    allow_removal(&kit, false).await;
+    assert_eq!(
+        remove(&kit, client_id, &subscription, 1).await,
+        Err(OptionsRejection::RemovalOff)
+    );
+    drop(conn);
+    assert_eq!(stored(&kit, &subscription).await.extra_devices, 1);
+    assert_eq!(
+        remna_user(&kit, &subscription).await.hwid_device_limit,
+        Some(4)
+    );
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn после_отказа_от_устройства_продление_считается_без_него() {
+    let Some(kit) = options_kit().await else {
+        return;
+    };
+    let (client_id, tariff, subscription) = with_extra(&kit, 812, 2).await;
+    allow_removal(&kit, true).await;
+    let money = balance(&kit.services, client_id).await;
+    assert_eq!(
+        remove(&kit, client_id, &subscription, 2).await,
+        Ok(DevicesLeft {
+            extra_now: 1,
+            limit: 4
+        })
+    );
+    assert_eq!(
+        remove(&kit, client_id, &subscription, 2).await,
+        Err(OptionsRejection::DevicesChanged)
+    );
+    assert_eq!(stored(&kit, &subscription).await.extra_devices, 1);
+    assert_eq!(
+        remove(&kit, client_id, &subscription, 1).await,
+        Ok(DevicesLeft {
+            extra_now: 0,
+            limit: 3
+        })
+    );
+    assert_eq!(
+        remove(&kit, client_id, &subscription, 0).await,
+        Err(OptionsRejection::NothingToRemove)
+    );
+    assert_eq!(balance(&kit.services, client_id).await, money);
+    let user = remna_user(&kit, &subscription).await;
+    assert_eq!(user.hwid_device_limit, Some(3));
+    {
+        let mut conn = kit.services.store().conn().await.unwrap();
+        let audit = conn
+            .audit()
+            .for_entity("subscription", subscription.id.0, 20)
+            .await
+            .unwrap();
+        assert_eq!(
+            audit[0].action,
+            crate::subscriptions::actions::DEVICE_REMOVED
+        );
+        assert_eq!(audit[0].actor_id, Some(client_id.0));
+    }
+    let current = stored(&kit, &subscription).await;
+    let price = tariff
+        .periods
+        .iter()
+        .find(|p| p.days == 30)
+        .and_then(|p| p.prices.usd)
+        .unwrap();
+    renew_with_balance(&kit, client_id, &tariff, &current).await;
+    assert_eq!(balance(&kit.services, client_id).await, money - price);
+    let renewed = stored(&kit, &subscription).await;
+    assert_eq!(renewed.extra_devices, 0);
+    assert_eq!(
+        remna_user(&kit, &subscription).await.hwid_device_limit,
+        Some(3)
+    );
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn автопродление_после_отказа_списывает_цену_без_устройства() {
+    let Some(kit) = options_kit().await else {
+        return;
+    };
+    let (client_id, _, subscription) = with_extra(&kit, 813, 1).await;
+    let ops = kit.services.subscriptions();
+    ops.set_autorenew(subscription.id, true, None, crate::Actor::Client(client_id))
+        .await
+        .unwrap();
+    allow_removal(&kit, true).await;
+    remove(&kit, client_id, &subscription, 1).await.unwrap();
+    let before = balance(&kit.services, client_id).await;
+    let now = kit.services.now();
+    let report = kit.services.autorenew().run_due(now).await.unwrap();
+    assert_eq!(report.charged, 1);
+    let order = {
+        let mut conn = kit.services.store().conn().await.unwrap();
+        conn.orders()
+            .for_client(
+                client_id,
+                sn_domain::paging::PageRequest::new(Some(1), None),
+            )
+            .await
+            .unwrap()
+            .items
+            .remove(0)
+    };
+    assert_eq!(
+        order.quote.total.minor,
+        before - balance(&kit.services, client_id).await
+    );
+    assert!(
+        !order.quote.lines.iter().any(|line| matches!(
+            line.kind,
+            sn_domain::pricing::QuoteLineKind::ExtraDevices { .. }
+        )),
+        "{:?}",
+        order.quote.lines
+    );
+    let done = kit.services.fulfillment().run(order.id).await.unwrap();
+    assert!(matches!(done, FulfillmentOutcome::Done { .. }), "{done:?}");
+    assert_eq!(stored(&kit, &subscription).await.extra_devices, 0);
+    assert_eq!(
+        remna_user(&kit, &subscription).await.hwid_device_limit,
+        Some(3)
+    );
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn занятое_место_и_чужая_подписка_не_дают_убрать_устройство() {
+    let Some(kit) = options_kit().await else {
+        return;
+    };
+    let (client_id, _, subscription) = with_extra(&kit, 814, 1).await;
+    allow_removal(&kit, true).await;
+    let user = subscription.remna.as_ref().unwrap().user_id;
+    for n in 0..4 {
+        kit.remna
+            .add_device(sample_device(user, &format!("hwid-{n}"), Utc::now()));
+    }
+    assert_eq!(
+        remove(&kit, client_id, &subscription, 1).await,
+        Err(OptionsRejection::DevicesConnected {
+            connected: 4,
+            limit: 3
+        })
+    );
+    assert_eq!(stored(&kit, &subscription).await.extra_devices, 1);
+    assert_eq!(kit.remna.devices(user).len(), 4);
+    let stranger = client(&kit.services, 815).await;
+    assert!(remove(&kit, stranger, &subscription, 1).await.is_err());
+    sn_remnawave::RemnawaveApi::delete_user_device(&*kit.remna, user, "hwid-0")
+        .await
+        .unwrap();
+    let (first, second) = tokio::join!(
+        remove(&kit, client_id, &subscription, 1),
+        remove(&kit, client_id, &subscription, 1)
+    );
+    assert_eq!(
+        [first.is_ok(), second.is_ok()]
+            .iter()
+            .filter(|ok| **ok)
+            .count(),
+        1,
+        "{first:?} {second:?}"
+    );
+    let left = stored(&kit, &subscription).await;
+    assert_eq!(left.extra_devices, 0);
+    assert_eq!(
+        remna_user(&kit, &subscription).await.hwid_device_limit,
+        Some(3)
+    );
+    kit.db.cleanup().await;
+}
+
+#[test]
+fn лимит_после_отказа_не_опускается_ниже_тарифа() {
+    use options::limit_without_one;
+    assert_eq!(limit_without_one(3, 2, None), Some(4));
+    assert_eq!(limit_without_one(3, 1, None), Some(3));
+    assert_eq!(limit_without_one(3, 0, None), None);
+    assert_eq!(limit_without_one(3, 1, Some(11)), Some(10));
+    assert_eq!(limit_without_one(3, 1, Some(3)), Some(3));
+    assert_eq!(limit_without_one(3, 1, Some(2)), Some(2));
+    assert_eq!(limit_without_one(0, 1, None), None);
 }

@@ -1157,6 +1157,19 @@
   font-weight: 700;
 }
 
+.cb-devs .cb-remove {
+  flex: 1 1 100%;
+}
+
+.cb-phone .cb-remove .cb-text {
+  margin-left: -12px;
+}
+
+.cb-phone .cb-remove .cb-ask-btns.col button {
+  flex: 0 0 auto;
+  min-height: 44px;
+}
+
 .cb-stepper {
   display: flex;
   align-items: center;

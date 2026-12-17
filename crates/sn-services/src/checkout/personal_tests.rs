@@ -168,6 +168,7 @@ async fn create_promo(kit: &Kit, code: &str, percent: u8) {
             first_purchase_only: false,
             tariff_ids: Vec::new(),
             note: None,
+            first_tariff_id: None,
         },
         None,
     )

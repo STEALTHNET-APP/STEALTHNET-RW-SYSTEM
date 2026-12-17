@@ -38,6 +38,7 @@ fn code(kind: PromoKind) -> PromoCode {
         note: None,
         created_at: now(),
         owner: None,
+        first_tariff_id: None,
     }
 }
 
@@ -117,6 +118,7 @@ fn percent(code: &str, percent: u8, max_uses: Option<u32>) -> NewPromo {
         first_purchase_only: false,
         tariff_ids: Vec::new(),
         note: None,
+        first_tariff_id: None,
     }
 }
 
@@ -327,6 +329,11 @@ fn новый_промокод_проверяется_до_записи() {
         validate_new(&new, Currency::Usd).unwrap(),
         ("ZIMA".to_string(), PromoKind::Percent { percent: 10 })
     );
+    new.first_tariff_id = Some(TariffId(1));
+    assert!(validate_new(&new, Currency::Usd).is_err());
+    new.value = NewPromoValue::Days { days: 7 };
+    assert!(validate_new(&new, Currency::Usd).is_ok());
+    new.first_tariff_id = None;
     new.value = NewPromoValue::Percent { percent: 0 };
     assert!(validate_new(&new, Currency::Usd).is_err());
     new.value = NewPromoValue::Fixed {
@@ -724,7 +731,7 @@ async fn промокод_на_дни_добавляет_дни_через_яд�
     ));
     core.fail_days.store(false, Ordering::SeqCst);
     let done = activate(&ctx, owner, "week", sub).await.unwrap();
-    assert_eq!((done.days, done.subscription_id), (7, sub));
+    assert_eq!((done.days, done.subscription_id), (7, Some(sub)));
     assert_eq!(core.days(), vec![(sub, 7, "промокод WEEK".to_string())]);
     assert!(matches!(
         activate(&ctx, owner, "WEEK", sub).await,

@@ -62,6 +62,7 @@ pub mod actions {
     pub const BLOCKED_DELIVERY: &str = "subscription.blocked_delivery";
     pub const DELETED: &str = "subscription.deleted";
     pub const DEVICE_ADDON: &str = "subscription.device_addon";
+    pub const DEVICE_REMOVED: &str = "subscription.device_removed";
     pub const TRAFFIC_ADDON: &str = "subscription.traffic_addon";
     pub const EXTRA_TRAFFIC_SETTLED: &str = "subscription.extra_traffic_settled";
 }
@@ -3457,6 +3458,7 @@ pub(crate) mod tests {
                 first_purchase_only: false,
                 tariff_ids: Vec::new(),
                 note: None,
+                first_tariff_id: None,
             },
             None,
         )

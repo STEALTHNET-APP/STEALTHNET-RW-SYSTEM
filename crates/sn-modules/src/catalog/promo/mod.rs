@@ -5,7 +5,7 @@ mod tests;
 
 use crate::catalog::web::ClientAddr;
 use crate::catalog::{db_now, installation_currency};
-use crate::context::ModuleContext;
+use crate::context::{GrantRefusal, GrantSpec, GrantTarget, ModuleContext, SubscriptionGrant};
 use crate::error::ModuleError;
 use crate::module::{BotEntry, Module, QuoteHook, QuoteOrigin, ScheduledTask};
 use async_trait::async_trait;
@@ -14,13 +14,15 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use sn_domain::client::Locale;
 use sn_domain::events::DomainEvent;
-use sn_domain::ids::{AdminId, ClientId, OrderId, SubscriptionId, TariffId};
+use sn_domain::ids::{AdminId, ClientId, OrderId, PeriodId, SubscriptionId, TariffId};
 use sn_domain::module::ModuleId;
 use sn_domain::money::{Currency, Money, PayCurrency, parse_units};
 use sn_domain::order::{Order, PurchaseIntent};
 use sn_domain::paging::{Page, PageRequest};
 use sn_domain::payment::{Payment, PaymentStatus};
 use sn_domain::pricing::{AdjustmentKind, AdjustmentSource, PriceAdjustment, Quote, QuoteLineKind};
+use sn_domain::subscription::Subscription;
+use sn_domain::tariff::Tariff;
 use sn_domain::{format, lang};
 use sn_store::{Db, LockSpace, StoreError, Tx};
 use std::future::Future;
@@ -63,6 +65,7 @@ pub struct PromoCode {
     pub note: Option<String>,
     pub created_at: DateTime<Utc>,
     pub owner: Option<ClientId>,
+    pub first_tariff_id: Option<TariffId>,
 }
 
 impl PromoCode {
@@ -156,6 +159,8 @@ pub enum PromoRejection {
     Protected,
     NotYours,
     Personal,
+    Preparing,
+    ChooseSubscription,
 }
 
 impl PromoRejection {
@@ -186,6 +191,8 @@ impl PromoRejection {
             PromoRejection::Protected => "promo.protected",
             PromoRejection::NotYours => "promo.not_yours",
             PromoRejection::Personal => "promo.personal",
+            PromoRejection::Preparing => "promo.preparing",
+            PromoRejection::ChooseSubscription => "promo.choose_subscription",
             PromoRejection::NotFound
             | PromoRejection::Disabled
             | PromoRejection::NotStarted
@@ -235,6 +242,14 @@ impl PromoRejection {
                 "Этот промокод личный: применить его может только тот, кому он пришёл",
                 "This is a personal promo code, only the person who received it can use it",
             ),
+            PromoRejection::Preparing => lang::pick(
+                "Подписка уже создаётся. Введите промокод ещё раз через минуту",
+                "Your subscription is already being set up. Enter the promo code again in a minute",
+            ),
+            PromoRejection::ChooseSubscription => lang::pick(
+                "Подписок несколько: выберите, к какой добавить дни",
+                "You have several subscriptions. Choose which one should get the days",
+            ),
             PromoRejection::NotFound
             | PromoRejection::Disabled
             | PromoRejection::NotStarted
@@ -254,6 +269,8 @@ impl PromoRejection {
 pub enum PromoError {
     #[error("{}", .0.message())]
     Rejected(PromoRejection),
+    #[error("{}", .0.message)]
+    Grant(GrantRefusal),
     #[error(transparent)]
     Module(#[from] ModuleError),
 }
@@ -552,7 +569,7 @@ pub async fn mine(
     for code in codes.into_iter().filter(PromoCode::is_discount) {
         match lookup(&mut conn, client_id, &code.code, purpose, now).await {
             Ok(code) => return Ok(Some(code)),
-            Err(PromoError::Rejected(_)) => {}
+            Err(PromoError::Rejected(_) | PromoError::Grant(_)) => {}
             Err(PromoError::Module(err)) => return Err(err),
         }
     }
@@ -802,7 +819,7 @@ pub async fn release(ctx: &ModuleContext, order_id: OrderId) -> Result<bool, Mod
 pub struct Activation {
     pub code: String,
     pub days: u32,
-    pub subscription_id: SubscriptionId,
+    pub subscription_id: Option<SubscriptionId>,
 }
 
 async fn hold_days(
@@ -890,15 +907,7 @@ async fn activate_now(
         admit(&mut conn, client_id, address, now).await?
     };
     let held = hold_days(ctx, client_id, code, subscription_id).await;
-    if !counted(&held) {
-        let forgiven = match ctx.store.conn().await {
-            Ok(mut conn) => forgive(&mut conn, &attempt).await,
-            Err(err) => Err(err),
-        };
-        if let Err(err) = forgiven {
-            left_counted(&attempt, &err);
-        }
-    }
+    settle_attempt(ctx, &attempt, &held).await;
     let (promo, days, redemption) = held?;
     let applied = ctx
         .core
@@ -911,7 +920,7 @@ async fn activate_now(
             Ok(Activation {
                 code: promo.code,
                 days,
-                subscription_id,
+                subscription_id: Some(subscription_id),
             })
         }
         Err(err) => {
@@ -919,6 +928,171 @@ async fn activate_now(
             Err(PromoError::Module(err))
         }
     }
+}
+
+async fn settle_attempt<T>(ctx: &ModuleContext, attempt: &Attempt, result: &Result<T, PromoError>) {
+    if counted(result) {
+        return;
+    }
+    let forgiven = match ctx.store.conn().await {
+        Ok(mut conn) => forgive(&mut conn, attempt).await,
+        Err(err) => Err(err),
+    };
+    if let Err(err) = forgiven {
+        left_counted(attempt, &err);
+    }
+}
+
+pub async fn activate_first(
+    ctx: &ModuleContext,
+    client_id: ClientId,
+    raw: &str,
+) -> Result<Activation, PromoError> {
+    activate_first_from(ctx, client_id, None, raw).await
+}
+
+pub async fn activate_first_from(
+    ctx: &ModuleContext,
+    client_id: ClientId,
+    address: Option<IpAddr>,
+    raw: &str,
+) -> Result<Activation, PromoError> {
+    let code = normalize_code(raw).ok_or(PromoError::Rejected(PromoRejection::NotFound))?;
+    let ctx = ctx.clone();
+    detached(async move { activate_first_now(&ctx, client_id, address, &code).await }).await
+}
+
+async fn live_subscriptions(
+    db: &mut impl Db,
+    client_id: ClientId,
+) -> Result<Vec<Subscription>, StoreError> {
+    Ok(db
+        .subscriptions()
+        .by_client(client_id)
+        .await?
+        .into_iter()
+        .filter(|s| s.ended_at.is_none())
+        .collect())
+}
+
+async fn activate_first_now(
+    ctx: &ModuleContext,
+    client_id: ClientId,
+    address: Option<IpAddr>,
+    code: &str,
+) -> Result<Activation, PromoError> {
+    let ready: Vec<SubscriptionId> = {
+        let mut conn = ctx.store.conn().await?;
+        live_subscriptions(&mut conn, client_id)
+            .await?
+            .into_iter()
+            .filter(|s| s.remna.is_some())
+            .map(|s| s.id)
+            .collect()
+    };
+    match ready.as_slice() {
+        [] => {}
+        [only] => return activate_now(ctx, client_id, address, code, *only).await,
+        _ => return Err(PromoError::Rejected(PromoRejection::ChooseSubscription)),
+    }
+    if !crate::catalog::antibot::promo_allowed(ctx, client_id).await? {
+        return Err(PromoError::Rejected(PromoRejection::Protected));
+    }
+    let attempt = {
+        let mut conn = ctx.store.conn().await?;
+        let now = db_now(&mut conn).await?;
+        admit(&mut conn, client_id, address, now).await?
+    };
+    let started = start_subscription(ctx, client_id, code).await;
+    settle_attempt(ctx, &attempt, &started).await;
+    started
+}
+
+async fn start_subscription(
+    ctx: &ModuleContext,
+    client_id: ClientId,
+    code: &str,
+) -> Result<Activation, PromoError> {
+    let mut tx = ctx.store.begin().await?;
+    tx.lock(LockSpace::Client, client_id.0).await?;
+    let promo = store::by_code(&mut tx, code, true)
+        .await?
+        .ok_or(PromoError::Rejected(PromoRejection::NotFound))?;
+    owned(&promo, client_id).map_err(PromoError::Rejected)?;
+    let now = db_now(&mut tx).await?;
+    let usage = store::usage(&mut tx, promo.id, client_id, now, &[]).await?;
+    evaluate(&promo, &usage, now, Purpose::Activate).map_err(PromoError::Rejected)?;
+    let PromoKind::Days { days } = promo.kind else {
+        return Err(PromoError::Rejected(PromoRejection::DiscountCode));
+    };
+    let Some(tariff_id) = promo.first_tariff_id else {
+        return Err(PromoError::Rejected(PromoRejection::NoSubscription));
+    };
+    if !live_subscriptions(&mut tx, client_id).await?.is_empty()
+        || store::subscription_coming(&mut tx, client_id).await?
+    {
+        return Err(PromoError::Rejected(PromoRejection::Preparing));
+    }
+    let period_id = match tx.tariffs().get(tariff_id).await {
+        Ok(tariff) => first_period(&tariff).unwrap_or(PeriodId(0)),
+        Err(StoreError::NotFound(_)) => PeriodId(0),
+        Err(err) => return Err(err.into()),
+    };
+    let grant = SubscriptionGrant {
+        client_id,
+        module: ModuleId::Promo,
+        reference: format!("promo_code:{}", promo.id),
+        label: promo.label(),
+        spec: GrantSpec::Tariff {
+            tariff_id,
+            period_id,
+            days,
+        },
+        target: GrantTarget::New,
+    };
+    let granted = ctx
+        .core
+        .grant_subscription(&mut tx, &grant)
+        .await?
+        .map_err(PromoError::Grant)?;
+    store::insert_redemption(
+        &mut tx,
+        &store::NewRedemption {
+            promo_id: promo.id,
+            client_id,
+            order_id: Some(granted.order_id),
+            subscription_id: granted.subscription_id,
+            status: store::RedemptionStatus::Used,
+            reserved_until: None,
+        },
+    )
+    .await?
+    .ok_or(ModuleError::Core("промокод не записан".into()))?;
+    tx.commit().await?;
+    Ok(Activation {
+        code: promo.code,
+        days,
+        subscription_id: granted.subscription_id,
+    })
+}
+
+fn first_period(tariff: &Tariff) -> Option<PeriodId> {
+    tariff
+        .periods
+        .iter()
+        .find(|p| p.active)
+        .or_else(|| tariff.periods.first())
+        .map(|p| p.id)
+}
+
+fn from_promo_code(order: &Order) -> bool {
+    matches!(
+        order.intent,
+        PurchaseIntent::ModuleGrant {
+            module: ModuleId::Promo,
+            ..
+        }
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -952,6 +1126,8 @@ pub struct NewPromo {
     pub tariff_ids: Vec<TariffId>,
     #[serde(default)]
     pub note: Option<String>,
+    #[serde(default)]
+    pub first_tariff_id: Option<TariffId>,
 }
 
 fn invalid(message: impl Into<String>) -> ModuleError {
@@ -1001,6 +1177,11 @@ pub fn validate_new(
     if matches!(kind, PromoKind::Days { .. }) && !new.tariff_ids.is_empty() {
         return Err(invalid("промокод на дни не привязывается к тарифам"));
     }
+    if new.first_tariff_id.is_some() && !matches!(kind, PromoKind::Days { .. }) {
+        return Err(invalid(
+            "тариф для первой подписки задаётся только промокоду на дни",
+        ));
+    }
     Ok((code, kind))
 }
 
@@ -1017,6 +1198,20 @@ pub async fn create(
     }
     if !store::tariffs_exist(&mut tx, &new.tariff_ids).await? {
         return Err(invalid("среди тарифов есть несуществующий"));
+    }
+    if let Some(id) = new.first_tariff_id {
+        let tariff = match tx.tariffs().get(id).await {
+            Ok(tariff) => tariff,
+            Err(StoreError::NotFound(_)) => {
+                return Err(invalid("тарифа для первой подписки нет, выберите другой"));
+            }
+            Err(err) => return Err(err.into()),
+        };
+        if tariff.squads.is_empty() || first_period(&tariff).is_none() {
+            return Err(invalid(
+                "у тарифа для первой подписки нет серверов или сроков, выберите другой",
+            ));
+        }
     }
     let created = store::create(&mut tx, &code, kind, new, by).await?;
     tx.commit().await?;
@@ -1084,6 +1279,7 @@ async fn issue_owned(
             first_purchase_only: false,
             tariff_ids: Vec::new(),
             note: Some(note.chars().take(500).collect()),
+            first_tariff_id: None,
         };
         if let Some(created) = store::create_if_free(db, &code, kind, &new, owner).await? {
             return Ok(created);
@@ -1226,7 +1422,12 @@ impl Module for PromoModule {
         tx: &mut Tx,
         order: &Order,
     ) -> Result<(), ModuleError> {
-        store::release_order(tx, order.id, store::RedemptionStatus::Reserved).await?;
+        let held = if from_promo_code(order) {
+            store::RedemptionStatus::Used
+        } else {
+            store::RedemptionStatus::Reserved
+        };
+        store::release_order(tx, order.id, held).await?;
         Ok(())
     }
 
@@ -1274,6 +1475,7 @@ impl Module for PromoModule {
             Err(PromoError::Rejected(rejection)) => {
                 Err(ModuleError::Invalid(rejection.message().to_string()))
             }
+            Err(PromoError::Grant(refusal)) => Err(ModuleError::Invalid(refusal.message)),
             Err(PromoError::Module(err)) => Err(err),
         }
     }

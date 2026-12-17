@@ -1,6 +1,7 @@
 use super::*;
 use chrono::{Duration, Utc};
 use sn_domain::ids::{RemnaUserId, SquadId};
+use sn_domain::module::ModuleId;
 use sn_domain::order::{OrderKind, PurchaseIntent};
 use sn_domain::subscription::{
     AutoRenewState, RemnaLink, RemnaMirror, SubscriptionKind, SubscriptionStatus,
@@ -187,6 +188,141 @@ async fn докупка_в_боте_по_дням_для_устройств_и_�
         PurchaseIntent::Module { kind, .. } if kind == "traffic"
     ));
     assert_eq!(order.quote.total.minor, 150);
+    drop(conn);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn отказ_от_докупленного_устройства_в_боте_только_по_настройке() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    let fake = std::sync::Arc::new(sn_remnawave::fake::FakeRemnawave::new());
+    services.set_remna(Some(fake.clone()));
+    handle_update(&ctx, text_update(1, 712, "/start")).await;
+    let client = client_of(&services, 712).await.unwrap();
+    let user = sn_remnawave::fake::sample_user(92, "addons_92");
+    fake.insert_user(user.clone());
+    let sub = {
+        let mut tx = db.store.begin().await.unwrap();
+        let category = tx
+            .tariffs()
+            .create_category(&NewCategory {
+                name: "Основные".into(),
+                sort: 0,
+                visible: true,
+            })
+            .await
+            .unwrap();
+        let tariff = tx
+            .tariffs()
+            .create(&NewTariff {
+                category_id: category.id,
+                name: "Стандарт".into(),
+                description: None,
+                on_sale: true,
+                sort: 0,
+                devices: DevicePolicy {
+                    included: 3,
+                    extra: Some(ExtraDevices {
+                        max: 2,
+                        monthly: CurrencyPrices {
+                            usd: Some(100),
+                            rub: Some(5_000),
+                        },
+                        monthly_stars: None,
+                    }),
+                },
+                traffic: TrafficPolicy::UNLIMITED,
+                traffic_addon: None,
+                squads: vec![SquadId(uuid::Uuid::from_u128(1))],
+                external_squad: None,
+                periods: vec![NewPeriod {
+                    days: 30,
+                    prices: CurrencyPrices {
+                        usd: Some(299),
+                        rub: Some(19_900),
+                    },
+                    stars: None,
+                    sort: 0,
+                    active: true,
+                }],
+            })
+            .await
+            .unwrap();
+        let sub = tx
+            .subscriptions()
+            .create(&NewSubscription {
+                client_id: client.id,
+                tariff_id: Some(tariff.id),
+                kind: SubscriptionKind::Paid,
+                extra_devices: 1,
+                autorenew: AutoRenewState::default(),
+            })
+            .await
+            .unwrap();
+        tx.subscriptions()
+            .link_remna(
+                sub.id,
+                &RemnaLink {
+                    user_id: user.id,
+                    username: user.username.clone(),
+                    short_uuid: None,
+                },
+            )
+            .await
+            .unwrap();
+        tx.subscriptions()
+            .apply_mirror(
+                sub.id,
+                &RemnaMirror {
+                    status: Some(SubscriptionStatus::Active),
+                    expire_at: Some(Utc::now() + Duration::days(14)),
+                    ..RemnaMirror::default()
+                },
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        sub.id
+    };
+    let ask = format!("opt:{sub}:r");
+    let yes = format!("opt:{sub}:r:1");
+    handle_update(&ctx, callback_update(2, 712, "x:options")).await;
+    let plain = last_buttons(&server).await;
+    assert!(!plain.contains(&ask), "{plain:?}");
+    handle_update(&ctx, callback_update(3, 712, &yes)).await;
+    let refused = last_text(&server).await;
+    assert!(refused.contains("здесь нельзя"), "{refused}");
+    services
+        .modules()
+        .set_config(
+            services.store(),
+            ModuleId::Options,
+            sn_modules::ModuleConfig::from_value(&serde_json::json!({ "remove_devices": true })),
+            None,
+        )
+        .await
+        .unwrap();
+    handle_update(&ctx, callback_update(4, 712, "x:options")).await;
+    let offered = last_buttons(&server).await;
+    assert!(offered.contains(&ask), "{offered:?}");
+    handle_update(&ctx, callback_update(5, 712, &ask)).await;
+    let warning = last_text(&server).await;
+    assert!(
+        warning.contains("Деньги за оставшиеся дни не возвращаются"),
+        "{warning}"
+    );
+    let confirm = last_buttons(&server).await;
+    assert!(confirm.contains(&yes), "{confirm:?}");
+    handle_update(&ctx, callback_update(6, 712, &yes)).await;
+    let done = last_text(&server).await;
+    assert!(done.contains("теперь лимит — 3"), "{done}");
+    let mut conn = db.store.conn().await.unwrap();
+    assert_eq!(
+        conn.subscriptions().get(sub).await.unwrap().extra_devices,
+        0
+    );
     drop(conn);
     db.cleanup().await;
 }

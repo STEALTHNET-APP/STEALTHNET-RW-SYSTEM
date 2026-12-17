@@ -11,7 +11,7 @@ registerHooks({
   },
 });
 
-const { RECHECK_MS, errorText, freeDue, left, prizeGiven, recheckDue, rules, spinsLine, tile } = await import('./roulette.ts');
+const { RECHECK_MS, errorText, freeDue, left, prizeGiven, recheckDue, rules, spinsLine, tile, zoneLabel } = await import('./roulette.ts');
 const { ApiError } = await import('./api.ts');
 
 const plain = (text) => text.replaceAll(' ', ' ');
@@ -108,6 +108,22 @@ test('правила собирают частоту, покупки и шанс
   ]);
   assert.deepEqual(rules(wheel({ free_every_days: 1, free_for: 'subscribers' })).map(plain), ['Бесплатно — раз в 1 день, клиентам с подпиской.']);
   assert.deepEqual(rules(wheel({ per_purchase: true, sectors: [sector(0, { kind: 'days', days: 3 }, 0)] })), ['За каждую оплату — ещё одно вращение.']);
+});
+
+test('без шансов от сервера строка про шансы не появляется', () => {
+  const hidden = [sector(0, { kind: 'empty' }, null, { weight: null }), sector(1, { kind: 'days', days: 3 }, null, { weight: null })];
+  assert.deepEqual(rules(wheel({ per_purchase: true, sectors: hidden })), ['За каждую оплату — ещё одно вращение.']);
+});
+
+test('ежедневная попытка называет полночь и часовой пояс', () => {
+  const daily = (over) => rules(wheel({ free_every_days: 1, free_mode: 'daily', free_zone: 'Europe/Moscow', ...over })).map(plain);
+  assert.deepEqual(daily({}), ['Бесплатная попытка каждый день в 00:00 (МСК).']);
+  assert.deepEqual(daily({ free_for: 'subscribers' }), ['Бесплатная попытка каждый день в 00:00 (МСК), клиентам с подпиской.']);
+  assert.deepEqual(daily({ free_for: 'paid', free_zone: 'Asia/Yekaterinburg' }), ['Бесплатная попытка каждый день в 00:00 (UTC+5), клиентам с купленной или подаренной подпиской.']);
+  assert.deepEqual(daily({ free_mode: 'interval', free_zone: null }), ['Бесплатно — раз в 1 день.']);
+  assert.equal(zoneLabel('Europe/Berlin', Date.parse('2026-07-01T00:00:00Z')), 'UTC+2');
+  assert.equal(zoneLabel('Europe/Berlin', Date.parse('2026-12-01T00:00:00Z')), 'UTC+1');
+  assert.equal(zoneLabel('Nowhere/City'), 'Nowhere/City');
 });
 
 test('выключенный модуль и сбой сети объясняются по-человечески', () => {

@@ -157,6 +157,15 @@
   max-width: 260px;
 }
 
+.rl-fit {
+  align-self: flex-start;
+}
+
+.rl-zone {
+  flex: 0 1 300px;
+  min-width: 0;
+}
+
 .rl-period {
   align-self: flex-start;
 }

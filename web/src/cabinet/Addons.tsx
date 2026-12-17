@@ -5,6 +5,7 @@ import { dateLong, money, MINUS, traffic } from '../lib/format';
 import { t } from '../lib/i18n';
 import { addonItem, addonLadder, daysText, doneText, firstKind, leftoverText, offerUrl, type AddonChoice, type AddonKind, type AddonsOffer, type ItemQuote, type PayResult } from './extras';
 import { Card, useCabinet } from './CabinetApp';
+import { RemoveDevice } from './RemoveDevice';
 import { CancelPaymentButton, CancelPaymentError } from './CancelPayment';
 import { linesOf, stars } from './model';
 import { waitTitle } from './payments';
@@ -39,7 +40,7 @@ function waitText(state: PayState, done: string | null): string {
 }
 
 export function AddonsPage() {
-  const { me, site } = useCabinet();
+  const { me, site, phone } = useCabinet();
   const receipt = useReceiptEmail(me);
   const [params] = useSearchParams();
   const [asked] = useState(() => params.get('kind'));
@@ -55,6 +56,7 @@ export function AddonsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const [removed, setRemoved] = useState(0);
   const seq = useRef(0);
 
   const subscriptionId = live && live.status !== 'expired' ? live.subscription.id : null;
@@ -80,6 +82,7 @@ export function AddonsPage() {
     setCount(1);
     setError(null);
     setDone(null);
+    setRemoved(0);
     api<AddonsOffer>(offerUrl(subscriptionId))
       .then((next) => {
         if (!alive) {
@@ -213,6 +216,21 @@ export function AddonsPage() {
 
   const list = subs.list ?? [];
   const switcher = <SubSwitch subs={subs} />;
+  const afterRemoval = async () => {
+    const was = offer?.removal?.extra_now ?? 0;
+    await issued();
+    setRemoved(was);
+  };
+  const remover =
+    subscriptionId !== null && offer?.removal ? (
+      <RemoveDevice key={`${subscriptionId}:${offer.removal.extra_now}`} subscriptionId={subscriptionId} removal={offer.removal} onRemoved={afterRemoval} phone={phone} />
+    ) : null;
+  const removedLine =
+    removed > (offer?.removal?.extra_now ?? 0) ? (
+      <p className="cb-result cb-remove" role="status">
+        {t('Устройство убрано. Следующее продление посчитаем без него.')}
+      </p>
+    ) : null;
 
   if (subscriptionId !== null && !offer && !loadError) {
     return (
@@ -258,6 +276,8 @@ export function AddonsPage() {
         <Card label={t('Докупка')}>
           <h1 className="cb-h1">{t('Докупить нечего')}</h1>
           <p className="cb-ink2">{offer.devices.unavailable?.message ?? offer.traffic.unavailable?.message ?? t('Для этой подписки докупить нечего.')}</p>
+          {removedLine}
+          {remover}
           <div className="cb-btns">
             <Link to="/cabinet" className="cb-main">
               {t('В кабинет')}
@@ -335,6 +355,8 @@ export function AddonsPage() {
                   </button>
                 </span>
               ) : null}
+              {removedLine}
+              {remover}
             </Card>
           ) : null}
 

@@ -1,5 +1,5 @@
 use super::{
-    SubscriptionOps, actions, actor_fields, confirm, ensure_live, linked_user,
+    SubscriptionOps, actions, actor_fields, confirm, devices_total, ensure_live, linked_user,
     with_subscription_lock,
 };
 use crate::Actor;
@@ -7,10 +7,12 @@ use crate::error::{ServiceError, ServiceResult};
 use crate::remna_sync::store_user;
 use chrono::{DateTime, Duration, Utc};
 use serde_json::json;
-use sn_domain::ids::{OrderId, SubscriptionId};
+use sn_domain::ids::{ClientId, OrderId, SubscriptionId};
 use sn_domain::subscription::{ExtraTraffic, Subscription};
 use sn_domain::tariff::TrafficLeftover;
 use sn_domain::traffic::{NextReset, TrafficReset, TrafficStrategy, next_reset, unused_extra};
+use sn_modules::catalog::options::limit_without_one;
+use sn_modules::{DeviceRefusal, DevicesLeft};
 use sn_remnawave::{RemnaUser, UpdateUserRequest, UserStatus};
 use sn_store::{AuditEntry, Db, Tx};
 
@@ -50,6 +52,17 @@ async fn audit(
     tx: &mut Tx,
     subscription: &Subscription,
     action: &str,
+    details: serde_json::Value,
+    now: DateTime<Utc>,
+) -> ServiceResult<()> {
+    audit_by(tx, Actor::System, subscription, action, details, now).await
+}
+
+async fn audit_by(
+    tx: &mut Tx,
+    actor: Actor,
+    subscription: &Subscription,
+    action: &str,
     mut details: serde_json::Value,
     now: DateTime<Utc>,
 ) -> ServiceResult<()> {
@@ -57,7 +70,7 @@ async fn audit(
         object.insert("client_id".into(), json!(subscription.client_id));
         object.insert("at".into(), json!(now));
     }
-    let (actor_kind, actor_id) = actor_fields(Actor::System);
+    let (actor_kind, actor_id) = actor_fields(actor);
     tx.audit()
         .record(&AuditEntry {
             actor_kind,
@@ -204,6 +217,115 @@ impl SubscriptionOps<'_> {
             .await?;
             tx.commit().await?;
             Ok(())
+        })
+        .await
+    }
+
+    async fn delivering(&self, id: SubscriptionId) -> ServiceResult<bool> {
+        let mut conn = self.services.store().conn().await?;
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM orders WHERE subscription_id = $1 AND kind <> 'topup' \
+             AND (status = 'paid' OR (status = 'review' AND kind = 'module')))",
+        )
+        .bind(id.0)
+        .fetch_one(conn.conn())
+        .await?)
+    }
+
+    pub async fn remove_extra_device(
+        &self,
+        client_id: ClientId,
+        id: SubscriptionId,
+        extra_now: u32,
+    ) -> ServiceResult<Result<DevicesLeft, DeviceRefusal>> {
+        let actor = Actor::Client(client_id);
+        let subscription = self.owned(id, actor).await?;
+        ensure_live(&subscription)?;
+        let user_id = linked_user(&subscription)?;
+        let remna = self.services.remna()?;
+        with_subscription_lock(self.services, id, async {
+            let now = self.services.now();
+            let subscription = self.owned(id, actor).await?;
+            ensure_live(&subscription)?;
+            if subscription.extra_devices != extra_now {
+                return Ok(Err(DeviceRefusal::Changed));
+            }
+            let Some(tariff_id) = subscription.tariff_id else {
+                return Ok(Err(DeviceRefusal::Nothing));
+            };
+            let included = {
+                let mut conn = self.services.store().conn().await?;
+                conn.tariffs().get(tariff_id).await?.devices.included
+            };
+            let Some(paid) = limit_without_one(included, extra_now, subscription.device_limit)
+            else {
+                return Ok(Err(DeviceRefusal::Nothing));
+            };
+            if self.delivering(id).await? {
+                return Ok(Err(DeviceRefusal::Busy));
+            }
+            let hold = self.active_hold(id, now).await?;
+            let target = hold.map_or(paid, |h| h.held_limit.max(paid));
+            let connected = devices_total(&remna.user_devices(user_id).await?);
+            if connected > target {
+                return Ok(Err(DeviceRefusal::Connected {
+                    connected,
+                    limit: target,
+                }));
+            }
+            let before = self.fetch_user(&*remna, &subscription, user_id).await?;
+            let after = if before.hwid_device_limit == Some(i64::from(target)) {
+                before.clone()
+            } else {
+                let mut request = UpdateUserRequest::new(user_id);
+                request.hwid_device_limit = Some(Some(i64::from(target)));
+                match remna.update_user(&request).await {
+                    Ok(user) => user,
+                    Err(err) => {
+                        confirm(&*remna, user_id, err, |u| {
+                            u.hwid_device_limit == Some(i64::from(target))
+                        })
+                        .await?
+                    }
+                }
+            };
+            let extra = extra_now - 1;
+            let mut tx = self.services.store().begin().await?;
+            tx.subscriptions().set_extra_devices(id, extra).await?;
+            if subscription.device_limit.is_some() {
+                tx.subscriptions().set_device_limit(id, Some(paid)).await?;
+            }
+            if hold.is_some_and(|h| paid < h.limit_after) {
+                sqlx::query(
+                    "UPDATE subscription_device_holds SET limit_after = $2 WHERE subscription_id = $1",
+                )
+                .bind(id.0)
+                .bind(i32::try_from(paid).unwrap_or(i32::MAX))
+                .execute(tx.conn())
+                .await?;
+            }
+            store_user(&mut tx, id, &after, None, now).await?;
+            audit_by(
+                &mut tx,
+                actor,
+                &subscription,
+                actions::DEVICE_REMOVED,
+                json!({
+                    "extra_devices_before": extra_now,
+                    "extra_devices": extra,
+                    "device_limit_before": subscription.device_limit,
+                    "device_limit": subscription.device_limit.map(|_| paid),
+                    "hwid_limit_before": before.hwid_device_limit,
+                    "hwid_limit": after.hwid_device_limit,
+                }),
+                now,
+            )
+            .await?;
+            tx.commit().await?;
+            Ok(Ok(DevicesLeft {
+                extra_now: extra,
+                limit: target,
+            }))
         })
         .await
     }

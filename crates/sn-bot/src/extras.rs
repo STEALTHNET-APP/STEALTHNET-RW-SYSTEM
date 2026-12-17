@@ -19,10 +19,10 @@ use sn_domain::traffic::TrafficReset;
 use sn_modules::ModuleError;
 use sn_modules::catalog::contests;
 use sn_modules::catalog::options::{
-    self, AddonsOffer, DevicesOffer, DevicesRequest, ITEM_DEVICES, ITEM_TRAFFIC, OptionsError,
-    TrafficOffer, TrafficRequest,
+    self, AddonsOffer, DevicesOffer, DevicesRemoval, DevicesRequest, ITEM_DEVICES, ITEM_TRAFFIC,
+    OptionsError, TrafficOffer, TrafficRequest,
 };
-use sn_modules::catalog::promo::{self, PromoError, PromoRejection, Purpose};
+use sn_modules::catalog::promo::{self, PromoCode, PromoError, PromoRejection, Purpose};
 use sn_modules::catalog::referral::{
     self, PayoutOption, ReferralDetails, ReferralError, ReferralOverview, ReferralRejection,
     TransferRequest, Withdrawal, WithdrawalRequest, WithdrawalStatus,
@@ -102,6 +102,7 @@ pub async fn promo_entered(
                 )
                 .section(Section::Promo));
         }
+        Err(PromoError::Grant(refusal)) => return Ok(Screen::notice(refusal.message)),
         Err(PromoError::Module(err)) => return Ok(Screen::notice(module_error(err))),
     };
     if code.is_discount() {
@@ -117,7 +118,7 @@ pub async fn promo_entered(
                 .section(Section::Promo),
         );
     }
-    days_entered(turn, client, code.code, DaysFrom::Promo).await
+    days_entered(turn, client, code, DaysFrom::Promo).await
 }
 
 pub const DAYS_PICK: &str = "pc";
@@ -155,7 +156,7 @@ impl DaysFrom {
 pub async fn days_entered(
     turn: &mut Turn<'_>,
     client: &Client,
-    code: String,
+    promo: PromoCode,
     from: DaysFrom,
 ) -> Result<Screen, BotError> {
     let services = turn.services().clone();
@@ -165,7 +166,9 @@ pub async fn days_entered(
         .into_iter()
         .filter(|s| s.remna.is_some())
         .collect();
+    let code = promo.code;
     match subscriptions.as_slice() {
+        [] if promo.first_tariff_id.is_some() => start_days(turn, client, &code, from).await,
         [] => Ok(match from {
             DaysFrom::Promo => {
                 Screen::notice(PromoRejection::NoSubscription.message()).section(Section::Promo)
@@ -199,6 +202,42 @@ pub async fn days_entered(
                 .section(from.section()))
         }
     }
+}
+
+async fn start_days(
+    turn: &mut Turn<'_>,
+    client: &Client,
+    code: &str,
+    from: DaysFrom,
+) -> Result<Screen, BotError> {
+    let content = turn.content();
+    let c = &*content;
+    let ctx = turn.services().module_context();
+    let refused = |message: String| {
+        Screen::notice(message)
+            .keyboard(Keyboard::new().push(from.back(c)).push(ui::menu(c)))
+            .section(from.section())
+    };
+    let done = match promo::activate_first(&ctx, client.id, code).await {
+        Ok(done) => done,
+        Err(PromoError::Rejected(rejection)) => return Ok(refused(rejection.message().into())),
+        Err(PromoError::Grant(refusal)) => return Ok(refused(refusal.message)),
+        Err(PromoError::Module(err)) => return Ok(refused(module_error(err))),
+    };
+    let (key, subscription) = match done.subscription_id {
+        Some(id) => ("promo.days_added", format!("sub:{id}")),
+        None => ("promo.started", "subs".to_string()),
+    };
+    Ok(
+        Screen::new(ui::text(c, key, &[("days", Text(&text::days(done.days)))]))
+            .keyboard(
+                Keyboard::new()
+                    .push(from.back(c))
+                    .push(ui::button(c, "common.btn.subscription", &[], subscription))
+                    .push(ui::menu(c)),
+            )
+            .section(from.section()),
+    )
 }
 
 pub async fn activate_days(
@@ -235,6 +274,9 @@ pub async fn activate_days(
         )
         .section(from.section())),
         Err(PromoError::Rejected(rejection)) => Ok(Screen::notice(rejection.message())
+            .keyboard(Keyboard::new().push(from.back(c)))
+            .section(from.section())),
+        Err(PromoError::Grant(refusal)) => Ok(Screen::notice(refusal.message)
             .keyboard(Keyboard::new().push(from.back(c)))
             .section(from.section())),
         Err(PromoError::Module(err)) => Ok(match from {
@@ -903,6 +945,18 @@ async fn addons(
         services.now(),
     )
     .await;
+    let result = match result {
+        Ok(mut view) => {
+            let ctx = services.module_context();
+            options::removal(&ctx, &mut conn, client.id, subscription_id, services.now())
+                .await
+                .map(|removal| {
+                    view.removal = removal;
+                    view
+                })
+        }
+        Err(err) => Err(err),
+    };
     Ok(match result {
         Ok(view) => Ok(view),
         Err(OptionsError::Rejected(rejection)) => Err(rejection.message()),
@@ -921,8 +975,9 @@ async fn options_menu(
     };
     let content = turn.content();
     let c = &*content;
+    let removal = view.removal;
     match (view.devices.offer, view.traffic.offer) {
-        (Some(devices), None) => Ok(devices_screen(c, &devices, false)),
+        (Some(devices), None) => Ok(devices_screen(c, &devices, removal, false)),
         (None, Some(traffic)) => Ok(traffic_screen(turn, &traffic, false)),
         (Some(devices), Some(_)) => {
             let offset = turn.services().settings().remna_offset();
@@ -949,28 +1004,95 @@ async fn options_menu(
                 .or(view.traffic.unavailable)
                 .map(|u| u.message)
                 .unwrap_or_else(|| ui::text(c, "opt.no_subscription", &[]));
-            Ok(Screen::notice(message).section(Section::Options))
+            Ok(Screen::notice(message)
+                .keyboard(Keyboard::new().push(remove_button(c, subscription_id, removal)))
+                .section(Section::Options))
         }
     }
 }
 
-fn back_or_menu(c: &sn_services::bot_content::BotContent, back: Option<String>) -> Keyboard {
-    match back {
-        Some(target) => Keyboard::new().pair(ui::back(c, target), ui::menu(c)),
-        None => Keyboard::new().push(ui::menu(c)),
+fn remove_button(
+    c: &BotContent,
+    subscription_id: SubscriptionId,
+    removal: Option<DevicesRemoval>,
+) -> Option<Button> {
+    removal?;
+    ui::button(c, "opt.btn.remove", &[], format!("opt:{subscription_id}:r"))
+}
+
+async fn remove_device(
+    turn: &mut Turn<'_>,
+    client: &Client,
+    subscription_id: SubscriptionId,
+    extra_now: Option<u32>,
+) -> Result<Screen, BotError> {
+    let content = turn.content();
+    let c = &*content;
+    let back = || Keyboard::new().pair(ui::back(c, format!("opt:{subscription_id}")), ui::menu(c));
+    if let Some(extra_now) = extra_now {
+        let ctx = turn.services().module_context();
+        let done = options::remove_device(&ctx, client.id, subscription_id, extra_now).await;
+        let message = match done {
+            Ok(left) => ui::text(
+                c,
+                "opt.removed",
+                &[("count", Text(&text::devices(left.limit)))],
+            ),
+            Err(OptionsError::Rejected(rejection)) => {
+                return Ok(Screen::notice(rejection.message())
+                    .keyboard(back())
+                    .section(Section::Options));
+            }
+            Err(OptionsError::Module(err)) => {
+                return Ok(Screen::notice(module_error(err))
+                    .keyboard(back())
+                    .section(Section::Options));
+            }
+        };
+        return Ok(Screen::new(message)
+            .keyboard(back())
+            .section(Section::Options));
     }
+    let Some(removal) = addons(turn, client, subscription_id)
+        .await?
+        .ok()
+        .and_then(|view| view.removal)
+    else {
+        return options_menu(turn, client, subscription_id).await;
+    };
+    Ok(Screen::new(ui::text(
+        c,
+        "opt.remove",
+        &[("count", Text(&text::devices(removal.limit_after)))],
+    ))
+    .keyboard(
+        Keyboard::new()
+            .push(ui::button(
+                c,
+                "opt.btn.remove_yes",
+                &[],
+                format!("opt:{subscription_id}:r:{}", removal.extra_now),
+            ))
+            .pair(ui::back(c, format!("opt:{subscription_id}")), ui::menu(c)),
+    )
+    .section(Section::Options))
 }
 
 fn devices_screen(
     c: &sn_services::bot_content::BotContent,
     offer: &DevicesOffer,
+    removal: Option<DevicesRemoval>,
     both: bool,
 ) -> Screen {
     let sub = offer.subscription_id;
     let back = both.then(|| format!("opt:{sub}"));
     if offer.can_add == 0 {
         return Screen::new(ui::text(c, "opt.max", &[]))
-            .keyboard(back_or_menu(c, back))
+            .keyboard(
+                Keyboard::new()
+                    .push(remove_button(c, sub, removal))
+                    .pair(back.and_then(|target| ui::back(c, target)), ui::menu(c)),
+            )
             .section(Section::Options);
     }
     let stars = offer
@@ -1007,7 +1129,9 @@ fn devices_screen(
             )
         })
         .collect();
-    let keyboard = Keyboard::new().grid(buttons, 4);
+    let keyboard = Keyboard::new()
+        .grid(buttons, 4)
+        .push(remove_button(c, sub, removal));
     let keyboard = match back {
         Some(target) => keyboard.pair(ui::back(c, target), ui::menu(c)),
         None => keyboard.push(ui::menu(c)),
@@ -1171,6 +1295,9 @@ pub async fn options_action(
     if let Some(addon) = Addon::parse(kind, arg) {
         return addon_summary(turn, client, sub, addon).await;
     }
+    if kind == "r" {
+        return remove_device(turn, client, sub, arg.parse().ok()).await;
+    }
     if kind.is_empty() {
         return options_menu(turn, client, sub).await;
     }
@@ -1182,7 +1309,7 @@ pub async fn options_action(
     let content = turn.content();
     match kind {
         "d" => Ok(match &view.devices.offer {
-            Some(offer) => devices_screen(&content, offer, both),
+            Some(offer) => devices_screen(&content, offer, view.removal, both),
             None => unavailable_screen(view.devices.unavailable.map(|u| u.message)),
         }),
         "t" => Ok(match &view.traffic.offer {

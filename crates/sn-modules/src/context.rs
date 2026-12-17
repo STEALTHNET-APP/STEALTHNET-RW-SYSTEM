@@ -109,6 +109,20 @@ impl GrantRefusal {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct DevicesLeft {
+    pub extra_now: u32,
+    pub limit: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceRefusal {
+    Changed,
+    Nothing,
+    Busy,
+    Connected { connected: u32, limit: u32 },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GrantPreview {
     pub plan: PlanKind,
@@ -449,6 +463,17 @@ pub trait CoreApi: Send + Sync {
     ) -> Result<(), ModuleError> {
         Err(ModuleError::NotImplemented(
             "ядро не умеет добавлять устройства",
+        ))
+    }
+
+    async fn remove_extra_device(
+        &self,
+        _client_id: ClientId,
+        _subscription_id: SubscriptionId,
+        _extra_now: u32,
+    ) -> Result<Result<DevicesLeft, DeviceRefusal>, ModuleError> {
+        Err(ModuleError::NotImplemented(
+            "ядро не умеет убирать устройства",
         ))
     }
 

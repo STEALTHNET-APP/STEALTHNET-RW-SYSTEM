@@ -20,6 +20,7 @@ export type PromoCode = {
   created_at: string;
   used: number;
   reserved: number;
+  first_tariff_id?: number | null;
 };
 
 export type PromoPage = { items: PromoCode[]; next: number | null };
@@ -58,6 +59,7 @@ export type Draft = {
   firstOnly: boolean;
   tariffs: number[];
   note: string;
+  first: number | null;
 };
 
 export const EMPTY_DRAFT: Draft = {
@@ -71,6 +73,7 @@ export const EMPTY_DRAFT: Draft = {
   firstOnly: false,
   tariffs: [],
   note: '',
+  first: null,
 };
 
 export type DraftErrors = Partial<Record<'code' | 'value' | 'maxUses' | 'perClient' | 'from' | 'until' | 'note', string>>;
@@ -148,6 +151,10 @@ export function limitsText(p: PromoCode, tariffs: TariffBrief[] | null): string 
   parts.push(p.per_client === 1 ? 'один раз на клиента' : `до ${count(p.per_client, 'раза', 'раз', 'раз')} на клиента`);
   if (p.first_purchase_only) {
     parts.push('только первая покупка');
+  }
+  if (p.first_tariff_id) {
+    const name = tariffs?.find((t) => t.id === p.first_tariff_id)?.name;
+    parts.push(name ? `без подписки выдаёт «${name}»` : 'без подписки выдаёт новую');
   }
   if (p.tariff_ids.length) {
     const names = tariffs ? p.tariff_ids.map((id) => tariffs.find((t) => t.id === id)?.name).filter((n): n is string => !!n) : [];
@@ -253,6 +260,9 @@ export function buildBody(draft: Draft, currency: Currency, today = new Date()):
     } else {
       body.days = n;
     }
+    if (draft.first !== null) {
+      body.first_tariff_id = draft.first;
+    }
   }
   if (draft.maxUses.trim()) {
     const n = wholeNumber(draft.maxUses);
@@ -298,7 +308,12 @@ export function buildBody(draft: Draft, currency: Currency, today = new Date()):
 }
 
 export function createdText(p: PromoCode): string {
-  return p.kind.type === 'days' ? 'Клиенты активируют его в боте, кабинете или мини-приложении: дни сразу добавятся к подписке.' : 'Клиенты вводят его при оплате.';
+  if (p.kind.type !== 'days') {
+    return 'Клиенты вводят его при оплате.';
+  }
+  return p.first_tariff_id
+    ? 'Клиенты активируют его в боте, кабинете или мини-приложении: дни добавятся к подписке, а у кого её нет, сразу получит новую.'
+    : 'Клиенты активируют его в боте, кабинете или мини-приложении: дни сразу добавятся к подписке.';
 }
 
 export function offText(p: PromoCode): string {

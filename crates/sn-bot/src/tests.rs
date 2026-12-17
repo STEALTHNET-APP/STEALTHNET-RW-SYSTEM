@@ -402,6 +402,7 @@ async fn промокод_вводится_диалогом_и_запомина�
             first_purchase_only: false,
             tariff_ids: Vec::new(),
             note: None,
+            first_tariff_id: None,
         },
         None,
     )
@@ -439,6 +440,7 @@ async fn русский_промокод_вводится_в_боте_в_люб�
             first_purchase_only: false,
             tariff_ids: Vec::new(),
             note: None,
+            first_tariff_id: None,
         },
         None,
     )

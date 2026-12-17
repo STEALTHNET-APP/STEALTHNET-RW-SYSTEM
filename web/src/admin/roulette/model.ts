@@ -16,6 +16,8 @@ export type FreeFor = 'all' | 'subscribers' | 'paid';
 
 export type Period = 'day' | 'week' | 'month';
 
+export type FreeMode = 'interval' | 'daily';
+
 export type Sector = { prize: Prize; weight: number; label?: string | null };
 
 export type Config = {
@@ -25,6 +27,9 @@ export type Config = {
   per_purchase: boolean;
   purchase_min: Money | null;
   budget: { period: Period; balance: Money | null; days: number | null; promos: number | null };
+  free_mode: FreeMode;
+  free_zone: string | null;
+  show_chances: boolean;
 };
 
 export type SectorView = { index: number; prize: Prize; kind: PrizeKind; title: string; weight: number; chance: number };
@@ -91,6 +96,62 @@ export const PERIODS: Array<[Period, string]> = [
   ['month', '30 дней'],
 ];
 
+export const FREE_MODES: Array<[FreeMode, string]> = [
+  ['interval', 'Раз в несколько дней'],
+  ['daily', 'Раз в календарные сутки'],
+];
+
+export const NEAR_ZONES: Array<[string, string]> = [
+  ['Europe/Kaliningrad', 'Калининград'],
+  ['Europe/Moscow', 'Москва'],
+  ['Europe/Samara', 'Самара'],
+  ['Asia/Yekaterinburg', 'Екатеринбург'],
+  ['Asia/Omsk', 'Омск'],
+  ['Asia/Novosibirsk', 'Новосибирск'],
+  ['Asia/Krasnoyarsk', 'Красноярск'],
+  ['Asia/Irkutsk', 'Иркутск'],
+  ['Asia/Yakutsk', 'Якутск'],
+  ['Asia/Vladivostok', 'Владивосток'],
+  ['Asia/Magadan', 'Магадан'],
+  ['Asia/Kamchatka', 'Камчатка'],
+  ['Europe/Minsk', 'Минск'],
+  ['Asia/Almaty', 'Алматы'],
+  ['Asia/Tashkent', 'Ташкент'],
+  ['Asia/Bishkek', 'Бишкек'],
+  ['Asia/Tbilisi', 'Тбилиси'],
+  ['Asia/Yerevan', 'Ереван'],
+  ['Asia/Baku', 'Баку'],
+  ['UTC', 'Всемирное время'],
+];
+
+export function browserZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Moscow';
+  } catch {
+    return 'Europe/Moscow';
+  }
+}
+
+export function farZones(current: string): string[] {
+  const near = new Set(NEAR_ZONES.map(([zone]) => zone));
+  let all: string[] = [];
+  try {
+    all = Intl.supportedValuesOf('timeZone');
+  } catch {
+    all = [];
+  }
+  return [...new Set([...all, current])].filter((zone) => zone && !near.has(zone)).sort();
+}
+
+export function zoneOffset(zone: string, now: number = Date.now()): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'shortOffset' }).formatToParts(new Date(now));
+    return (parts.find((p) => p.type === 'timeZoneName')?.value ?? '').replace('GMT', 'UTC');
+  } catch {
+    return '';
+  }
+}
+
 export function failText(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
 }
@@ -105,6 +166,9 @@ export type Draft = {
   sectors: SectorDraft[];
   free: boolean;
   freeEvery: string;
+  freeMode: FreeMode;
+  freeZone: string;
+  showChances: boolean;
   freeFor: FreeFor;
   perPurchase: boolean;
   purchaseMin: string;
@@ -147,6 +211,9 @@ export function draftOf(view: AdminView): Draft {
     })),
     free: c.free_every_days !== null,
     freeEvery: c.free_every_days !== null ? String(c.free_every_days) : '7',
+    freeMode: c.free_mode,
+    freeZone: c.free_zone ?? browserZone(),
+    showChances: c.show_chances,
     freeFor: c.free_for,
     perPurchase: c.per_purchase,
     purchaseMin: units(c.purchase_min),
@@ -226,7 +293,8 @@ export function buildBody(draft: Draft, currency: Currency, version: number): { 
     errors.sectors = 'Хотя бы у одного приза вес должен быть больше нуля';
   }
   const every = whole(draft.freeEvery);
-  if (draft.free && (every === null || every < 1 || every > 365)) {
+  const daily = draft.freeMode === 'daily';
+  if (draft.free && !daily && (every === null || every < 1 || every > 365)) {
     errors.freeEvery = 'От 1 до 365 дней';
   }
   if (!draft.free && !draft.perPurchase) {
@@ -250,7 +318,10 @@ export function buildBody(draft: Draft, currency: Currency, version: number): { 
     errors,
     body: {
       sectors,
-      free_every_days: draft.free ? (every ?? 0) : null,
+      free_every_days: draft.free ? (daily ? 1 : (every ?? 0)) : null,
+      free_mode: draft.freeMode,
+      free_zone: daily ? draft.freeZone : null,
+      show_chances: draft.showChances,
       free_for: draft.freeFor,
       per_purchase: draft.perPurchase,
       purchase_min: draft.perPurchase ? draft.purchaseMin.trim().replace(',', '.') || null : null,

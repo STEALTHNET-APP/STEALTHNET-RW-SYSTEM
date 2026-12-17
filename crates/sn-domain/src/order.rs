@@ -212,7 +212,7 @@ impl PurchaseIntent {
         match self {
             PurchaseIntent::ModuleGrant { module, .. } => Some(match module {
                 ModuleId::Gifts => SubscriptionKind::Gift,
-                ModuleId::Promolinks => SubscriptionKind::Promo,
+                ModuleId::Promolinks | ModuleId::Promo => SubscriptionKind::Promo,
                 _ => SubscriptionKind::Manual,
             }),
             _ => None,

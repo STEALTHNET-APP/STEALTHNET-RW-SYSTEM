@@ -4,15 +4,18 @@ import { api } from '../lib/api';
 import { dateLong, days } from '../lib/format';
 import { t } from '../lib/i18n';
 import type { SubscriptionView } from '../cabinet/model';
-import { activatePromo, checkPromo, discountTitle, handedCode, promoFailText, promoTargets, type PromoFound } from '../cabinet/promo';
+import { activatePromo, checkPromo, discountTitle, handedCode, promoFailText, promoTargets, startPromo, waitPromoSub, type PromoFound } from '../cabinet/promo';
 import { liveSubs, remember, subLabel, subName, subState } from '../cabinet/subs';
 import { BackHead, MINI_SUB_KEY, useMini } from './MiniApp';
+import { openExternal } from './telegram';
 
 type Step =
   | { kind: 'form' }
   | { kind: 'discount'; found: PromoFound }
   | { kind: 'pick'; code: string; days: number; list: SubscriptionView[] }
   | { kind: 'none'; code: string; days: number; waiting: boolean }
+  | { kind: 'starting'; days: number; slow: boolean }
+  | { kind: 'ready'; days: number }
   | { kind: 'done'; id: number; days: number; named: boolean };
 
 export function MiniPromo() {
@@ -27,13 +30,43 @@ export function MiniPromo() {
   const [target, setTarget] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const alive = useRef(true);
 
   const activate = async (code: string, id: number, named: boolean) => {
     const done = await activatePromo(code, id);
-    remember(MINI_SUB_KEY, done.subscription_id);
+    await added(id, done.days, named);
+  };
+
+  const added = async (id: number, plus: number, named: boolean) => {
+    remember(MINI_SUB_KEY, id);
     await reload();
     setValue('');
-    setStep({ kind: 'done', id: done.subscription_id, days: done.days, named });
+    setStep({ kind: 'done', id, days: plus, named });
+  };
+
+  const wait = async (plus: number) => {
+    setStep({ kind: 'starting', days: plus, slow: false });
+    const ready = await waitPromoSub(() => alive.current);
+    if (!alive.current) {
+      return;
+    }
+    if (!ready) {
+      setStep({ kind: 'starting', days: plus, slow: true });
+      return;
+    }
+    remember(MINI_SUB_KEY, ready.subscription.id);
+    await reload();
+    setStep({ kind: 'ready', days: plus });
+  };
+
+  const start = async (code: string) => {
+    const done = await startPromo(code);
+    if (done.subscription_id !== null) {
+      await added(done.subscription_id, done.days, false);
+      return;
+    }
+    setValue('');
+    void wait(done.days);
   };
 
   const submit = async (raw: string) => {
@@ -52,6 +85,10 @@ export function MiniPromo() {
       const list = liveSubs(await api<SubscriptionView[]>('/api/client/subscriptions'));
       const fresh = promoTargets(list);
       const [first, ...rest] = fresh;
+      if (!first && found.first_subscription && list.length === 0) {
+        await start(found.code);
+        return;
+      }
       if (!first) {
         setStep({ kind: 'none', code: found.code, days: found.days, waiting: list.length > 0 });
         return;
@@ -92,6 +129,13 @@ export function MiniPromo() {
     void submit(code);
   });
 
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
   const openForm = () => {
     setError(null);
     setStep({ kind: 'form' });
@@ -113,6 +157,41 @@ export function MiniPromo() {
   ) : null;
 
   const body = () => {
+    if (step.kind === 'starting') {
+      return (
+        <div className="mn-card mn-pad" role="status">
+          <strong className="mn-big">{t('Подписка на {days} оформлена.', { days: days(step.days) })}</strong>
+          <span className="mn-ink2">{step.slow ? t('Готовим её дольше обычного. Обновите через минуту.') : t('Готовим её, обычно это занимает меньше минуты.')}</span>
+          {step.slow ? (
+            <button type="button" className="mn-main sm press" onClick={() => void wait(step.days)}>
+              {t('Обновить')}
+            </button>
+          ) : null}
+        </div>
+      );
+    }
+    if (step.kind === 'ready') {
+      const expire = view?.subscription.mirror.expire_at ?? null;
+      const page = site.connect?.mode === 'remnawave' ? (view?.subscription_url ?? null) : null;
+      return (
+        <div className="mn-card mn-pad" role="status">
+          <strong className="mn-big">{t('Подписка на {days} готова.', { days: days(step.days) })}</strong>
+          {expire ? <span className="mn-ink2">{t('Подписка действует до {date}.', { date: dateLong(expire, true) })}</span> : null}
+          {page ? (
+            <button type="button" className="mn-main press" onClick={() => openExternal(page)}>
+              {t('Открыть страницу подключения')}
+            </button>
+          ) : (
+            <Link to="/app/connect" className="mn-main press">
+              {t('Подключить')}
+            </Link>
+          )}
+          <Link to="/app" className="mn-link press">
+            {t('На главную')}
+          </Link>
+        </div>
+      );
+    }
     if (step.kind === 'done') {
       const done = subs.find((v) => v.subscription.id === step.id) ?? null;
       const expire = done?.subscription.mirror.expire_at ?? null;

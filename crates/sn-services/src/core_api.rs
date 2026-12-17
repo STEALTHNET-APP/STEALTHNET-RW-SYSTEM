@@ -15,11 +15,11 @@ use sn_domain::settings::CoreSettings;
 use sn_modules::context::RateLimit;
 use sn_modules::{
     AddressOrder, AlertSwitch, BalanceChange, BlockNode, BotSender, ClientDevice, CoreApi,
-    DeviceHolder, GrantPreview, GrantRefusal, GrantedOrder, HostingPayment, IpBookState, IpNetwork,
-    Lifted, LiveIps, MailSender, MethodTitle, ModuleConfig, ModuleError, NodeDaily, NodeOnline,
-    NodeTraffic, NodesReply, Notification, OwnAddress, PaymentTitle, PluginNodeState, ReachNode,
-    RemnaDevices, Restricted, SubscriptionGrant, SuspendCause, Suspended, TorrentSighting,
-    TrafficReading, TrafficRestriction,
+    DeviceHolder, DeviceRefusal, DevicesLeft, GrantPreview, GrantRefusal, GrantedOrder,
+    HostingPayment, IpBookState, IpNetwork, Lifted, LiveIps, MailSender, MethodTitle, ModuleConfig,
+    ModuleError, NodeDaily, NodeOnline, NodeTraffic, NodesReply, Notification, OwnAddress,
+    PaymentTitle, PluginNodeState, ReachNode, RemnaDevices, Restricted, SubscriptionGrant,
+    SuspendCause, Suspended, TorrentSighting, TrafficReading, TrafficRestriction,
 };
 use sn_payments::ProviderConfig;
 use sn_remnawave::RemnaError;
@@ -214,6 +214,18 @@ impl CoreApi for Services {
     ) -> Result<(), ModuleError> {
         self.subscriptions()
             .apply_device_addon(order_id, subscription_id, devices_after)
+            .await
+            .map_err(addon_error)
+    }
+
+    async fn remove_extra_device(
+        &self,
+        client_id: ClientId,
+        subscription_id: SubscriptionId,
+        extra_now: u32,
+    ) -> Result<Result<DevicesLeft, DeviceRefusal>, ModuleError> {
+        self.subscriptions()
+            .remove_extra_device(client_id, subscription_id, extra_now)
             .await
             .map_err(addon_error)
     }

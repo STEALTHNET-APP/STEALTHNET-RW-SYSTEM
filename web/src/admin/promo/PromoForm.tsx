@@ -88,12 +88,14 @@ export function PromoForm({ phone = false, currency, tariffs, onCancel, onCreate
     from: `${base}-from`,
     until: `${base}-until`,
     note: `${base}-note`,
+    first: `${base}-first`,
   };
 
   const valueLabel = draft.kind === 'percent' ? 'Размер скидки' : draft.kind === 'fixed' ? 'Сумма скидки' : 'Сколько дней добавить';
   const unitBefore = draft.kind === 'fixed' && currency === 'USD' ? '$' : null;
   const unitAfter = draft.kind === 'percent' ? '%' : draft.kind === 'fixed' ? (currency === 'RUB' ? '₽' : null) : 'дней';
   const valueHint = draft.kind === 'days' ? 'Клиент вводит код в боте, кабинете или мини-приложении, дни сразу добавляются к его подписке' : 'Скидка применяется к оплате тарифа';
+  const showFirst = draft.kind === 'days' && tariffs !== null && tariffs.length > 0;
   const showTariffs = draft.kind !== 'days' && tariffs !== null && tariffs.length > 0;
 
   return (
@@ -247,6 +249,35 @@ export function PromoForm({ phone = false, currency, tariffs, onCancel, onCreate
           <span className="cap">Не примем у клиентов, которые уже платили за подписку</span>
         </span>
       </label>
+
+      {showFirst ? (
+        <Field
+          id={ids.first}
+          label="Если подписки ещё нет"
+          hint={
+            draft.first === null
+              ? 'Клиент без подписки увидит, что сначала её нужно оформить'
+              : 'Клиент без подписки сразу получит её на эти дни. Это не покупка: реферальных начислений и чека не будет'
+          }
+          className="pf-first"
+        >
+          <select
+            id={ids.first}
+            className="field"
+            value={draft.first ?? ''}
+            onChange={(e) => set('first', e.target.value ? Number(e.target.value) : null)}
+            aria-describedby={`${ids.first}-hint`}
+            disabled={busy}
+          >
+            <option value="">Не выдавать подписку</option>
+            {tariffs.map((t) => (
+              <option key={t.id} value={t.id}>
+                Выдать «{t.name}»
+              </option>
+            ))}
+          </select>
+        </Field>
+      ) : null}
 
       {showTariffs ? (
         <fieldset className="pf-tariffs" disabled={busy}>
