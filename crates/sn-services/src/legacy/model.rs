@@ -1,6 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sn_domain::client::Locale;
+use sn_domain::format::plural_ru;
 use sn_domain::money::Currency;
 use sn_domain::renewal::RenewalRules;
 use sn_domain::subscription::SubscriptionKind;
@@ -280,6 +281,30 @@ pub struct Skip {
     pub code: String,
     pub count: u64,
     pub text: String,
+    #[serde(skip)]
+    words: [&'static str; 3],
+    #[serde(skip)]
+    rest: String,
+}
+
+impl Skip {
+    pub fn new(code: &str, count: u64, words: [&'static str; 3], rest: impl Into<String>) -> Self {
+        let mut skip = Skip {
+            code: code.to_string(),
+            count: 0,
+            text: String::new(),
+            words,
+            rest: rest.into(),
+        };
+        skip.add(count);
+        skip
+    }
+
+    fn add(&mut self, count: u64) {
+        self.count += count;
+        let [one, few, many] = self.words;
+        self.text = format!("{}{}", plural_ru(self.count, one, few, many), self.rest);
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -603,19 +628,21 @@ impl Legacy {
         }
     }
 
-    pub fn skip(&mut self, code: &str, count: u64, text: impl Into<String>) {
+    pub fn skip(
+        &mut self,
+        code: &str,
+        count: u64,
+        words: [&'static str; 3],
+        rest: impl Into<String>,
+    ) {
         if count == 0 {
             return;
         }
         if let Some(found) = self.skipped.iter_mut().find(|s| s.code == code) {
-            found.count += count;
+            found.add(count);
             return;
         }
-        self.skipped.push(Skip {
-            code: code.to_string(),
-            count,
-            text: text.into(),
-        });
+        self.skipped.push(Skip::new(code, count, words, rest));
     }
 
     pub fn problem(
@@ -724,5 +751,34 @@ pub fn parse_reset(raw: Option<&str>) -> Option<TrafficReset> {
         "month_rolling" | "monthly_rolling" => Some(TrafficReset::MonthRolling),
         "on_purchase" | "on_payment" => Some(TrafficReset::OnPayment),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Skip;
+
+    #[test]
+    fn строка_проверки_склоняется_по_итоговому_числу() {
+        let words = [
+            "подписка со своей ценой",
+            "подписки со своей ценой",
+            "подписок со своей ценой",
+        ];
+        let mut skip = Skip::new("custom_price", 1, words, ": по цене тарифа.");
+        for (count, text) in [
+            (1, "подписка со своей ценой: по цене тарифа."),
+            (2, "подписки со своей ценой: по цене тарифа."),
+            (5, "подписок со своей ценой: по цене тарифа."),
+            (11, "подписок со своей ценой: по цене тарифа."),
+            (21, "подписка со своей ценой: по цене тарифа."),
+        ] {
+            skip.add(count - skip.count);
+            assert_eq!((skip.count, skip.text.as_str()), (count, text));
+        }
+        let saved = serde_json::to_value(&skip).unwrap();
+        assert_eq!(saved.as_object().unwrap().len(), 3);
+        let read: Skip = serde_json::from_value(saved).unwrap();
+        assert_eq!(read.text, skip.text);
     }
 }

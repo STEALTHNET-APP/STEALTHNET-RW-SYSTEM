@@ -3,6 +3,7 @@ use super::model::{LClient, LPromo, Legacy, Source};
 use super::runs::{Balances, Counts, CurrencyPlan, Existing, IssueRow, Preview, RemnaPlan};
 use crate::Services;
 use crate::error::ServiceResult;
+use sn_domain::format::plural_ru;
 use sn_domain::money::Currency;
 use sn_modules::catalog::referral::{CODE_MAX_LEN, CODE_MIN_LEN};
 use sn_remnawave::UsersStreamQuery;
@@ -468,40 +469,38 @@ pub async fn preview(
             }
             if plan.missing > 0 {
                 let tail = if expired_missing == plan.missing {
-                    " Все они уже истекли."
+                    plural_ru(
+                        plan.missing,
+                        " Она уже истекла.",
+                        " Все они уже истекли.",
+                        " Все они уже истекли.",
+                    )
                 } else if expired_missing > 0 {
                     " Часть из них уже истекла."
                 } else {
                     ""
                 };
-                skipped.push(super::model::Skip {
-                    code: "subscription_missing".into(),
-                    count: plan.missing,
-                    text: format!(
-                        "подписок нет в Remnawave: пользователя удалили из панели или это другая панель. Клиенты перенесутся без этих подписок.{tail} Если пользователи есть в Remnawave под другими данными, после переноса заберите их: «Настройки → Remnawave → Синхронизация» → «Забрать из Remnawave». Сначала нажмите «Проверить»: проверка ничего не меняет и покажет, кому что добавится."
-                    ),
-                });
+                skipped.push(super::model::Skip::new("subscription_missing", plan.missing, ["подписки нет в Remnawave", "подписок нет в Remnawave", "подписок нет в Remnawave"], format!(
+                        ": пользователя удалили из панели или это другая панель. Клиентов переносим без таких подписок.{tail} Если пользователи есть в Remnawave под другими данными, после переноса заберите их: «Настройки → Remnawave → Синхронизация» → «Забрать из Remnawave». Сначала нажмите «Проверить»: проверка ничего не меняет и покажет, кому что добавится."
+                    )));
             }
             if plan.ambiguous > 0 {
-                skipped.push(super::model::Skip {
-                    code: "subscription_ambiguous".into(),
-                    count: plan.ambiguous,
-                    text: "подписок нельзя однозначно сопоставить с пользователями Remnawave. Их не привязываем: клиенты переносятся без этих подписок. Подходящие пользователи — в отчёте, добавить подписку можно в карточке клиента: «Добавить подписку из Remnawave».".into(),
-                });
+                skipped.push(super::model::Skip::new("subscription_ambiguous", plan.ambiguous, ["подписку нельзя однозначно", "подписки нельзя однозначно", "подписок нельзя однозначно"], " сопоставить с пользователями Remnawave. Такие не привязываем: клиенты переносятся без них. Подходящие пользователи — в отчёте, добавить подписку можно в карточке клиента: «Добавить подписку из Remnawave»."));
             }
             if plan.shared > 0 {
-                skipped.push(super::model::Skip {
-                    code: "subscription_shared".into(),
-                    count: plan.shared,
-                    text: "подписок в старой панели вели к тому же пользователю Remnawave, что и подписка другого клиента или вторая подписка того же клиента. Один пользователь Remnawave — одна подписка: переносим её один раз, список в отчёте.".into(),
-                });
+                skipped.push(super::model::Skip::new("subscription_shared", plan.shared, ["подписка в старой панели вела", "подписки в старой панели вели", "подписок в старой панели вели"], " к тому же пользователю Remnawave, что и подписка другого клиента или вторая подписка того же клиента. Один пользователь Remnawave — одна подписка: переносим её один раз, список в отчёте."));
             }
             if conflicts > 0 {
-                skipped.push(super::model::Skip {
-                    code: "subscription_taken".into(),
-                    count: conflicts,
-                    text: "подписок уже привязаны в этой установке к другим клиентам. Их не трогаем — список в отчёте.".into(),
-                });
+                skipped.push(super::model::Skip::new(
+                    "subscription_taken",
+                    conflicts,
+                    [
+                        "подписка уже привязана в этой установке к другому клиенту",
+                        "подписки уже привязаны в этой установке к другим клиентам",
+                        "подписок уже привязаны в этой установке к другим клиентам",
+                    ],
+                    ". Такие не трогаем — список в отчёте.",
+                ));
             }
             let mut how: Vec<(Method, u64)> = methods.into_iter().collect();
             how.sort_by_key(|(m, _)| *m as u8);

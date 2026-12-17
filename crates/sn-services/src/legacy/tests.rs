@@ -1845,6 +1845,16 @@ async fn особые_случаи_старой_панели_переносят�
             .map(|s| s.count)
     };
     assert_eq!(skip("subscription_hidden"), Some(1));
+    let hidden = preview
+        .skipped
+        .iter()
+        .find(|s| s.code == "subscription_hidden")
+        .unwrap();
+    assert!(
+        hidden.text.starts_with("давно истёкшую подписку"),
+        "{}",
+        hidden.text
+    );
     assert_eq!(skip("subscription_shared"), Some(1));
 
     let s = &env.services;
