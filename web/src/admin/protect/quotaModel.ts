@@ -204,7 +204,10 @@ const RETURNED: Record<string, string> = {
 };
 
 export function quotaState(e: QuotaEvent): { text: string; sub: string | null; tone: string; active: boolean } {
-  if (e.cut_started_at && !e.lifted_at) {
+  if (e.cut_started_at && !e.cut_at && !e.lifted_at) {
+    return { text: 'Снимаем сквад', sub: e.note ?? 'ждём ответа Remnawave', tone: 'muted', active: true };
+  }
+  if (e.cut_at && !e.lifted_at) {
     return {
       text: `Сквад снят до ${dateTime(e.window_end).toLowerCase()}`,
       sub: e.gave_fallback ? 'вместо него выдана заглушка' : 'остальные серверы работают',
@@ -227,7 +230,7 @@ export function quotaLine(q: ClientQuota): { text: string; note: string } {
   const limit = q.limit_bytes + q.extra_bytes;
   const until = dateTime(q.window_end).toLowerCase();
   const text = `${traffic(q.used_bytes)} из ${traffic(limit)}`;
-  if (q.event_id !== null) {
+  if (q.cut_at !== null) {
     return { text, note: `сквад снят до ${until}` };
   }
   return { text, note: q.free ? `до ${until} квота не действует` : `новый период ${until}` };

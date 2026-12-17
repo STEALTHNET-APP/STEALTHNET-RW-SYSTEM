@@ -312,6 +312,7 @@ async fn израсходованная_квота_снимает_только_�
         assert_eq!(s.lift(1).await, 0);
     }
     assert_eq!(s.updates(), updates, "повторные проверки ничего не меняют");
+    assert_eq!(s.events(&sub).await[0].used_bytes, gib(14));
     assert_eq!(s.kit.remna.calls_of("drop_connections").len(), 1);
 
     assert_eq!(s.lift(60 * 24).await, 1);
@@ -400,53 +401,43 @@ async fn продление_убирает_выданную_заглушку() {
     s.kit.db.cleanup().await;
 }
 
-#[tokio::test]
-async fn докупка_трафика_возвращает_сквад() {
-    let Some(s) = stand().await else { return };
+async fn packed(s: &Stand) -> Tariff {
     let services = &s.kit.services;
     let category = category(services, "Пакеты").await;
-    let tariff = {
-        let base = tariff(
-            services,
-            category,
-            "С пакетами",
-            TrafficPolicy {
-                limit_bytes: Some(100 * GIB),
-                reset: TrafficReset::Month,
+    let base = tariff(
+        services,
+        category,
+        "С пакетами",
+        TrafficPolicy {
+            limit_bytes: Some(100 * GIB),
+            reset: TrafficReset::Month,
+        },
+        vec![squad(1), squad(2)],
+    )
+    .await;
+    let addon = TrafficAddon {
+        packs: vec![TrafficPack {
+            gb: 10,
+            prices: CurrencyPrices {
+                usd: Some(150),
+                rub: Some(10_000),
             },
-            vec![squad(1), squad(2)],
-        )
-        .await;
-        let addon = TrafficAddon {
-            packs: vec![TrafficPack {
-                gb: 10,
-                prices: CurrencyPrices {
-                    usd: Some(150),
-                    rub: Some(10_000),
-                },
-                stars: None,
-            }],
-            leftover: TrafficLeftover::Burn,
-        };
-        sqlx::query("UPDATE tariffs SET traffic_addon = $2 WHERE id = $1")
-            .bind(base.id.0)
-            .bind(serde_json::to_value(addon).unwrap())
-            .execute(services.store().pool())
-            .await
-            .unwrap();
-        let mut conn = services.store().conn().await.unwrap();
-        conn.tariffs().get(base.id).await.unwrap()
+            stars: None,
+        }],
+        leftover: TrafficLeftover::Burn,
     };
-    let (client_id, sub) = s.buyer(&tariff, 8_030).await;
-    let input = QuotaInput {
-        period: QuotaPeriod::Month,
-        ..quota(10.0)
-    };
-    s.add(&input).await;
-    s.scan().await;
-    s.spend(&sub, GAMES, gib(13));
-    assert_eq!(s.scan().await.cut, 1);
-    assert_eq!(s.squads(&sub).await, [1]);
+    sqlx::query("UPDATE tariffs SET traffic_addon = $2 WHERE id = $1")
+        .bind(base.id.0)
+        .bind(serde_json::to_value(addon).unwrap())
+        .execute(services.store().pool())
+        .await
+        .unwrap();
+    let mut conn = services.store().conn().await.unwrap();
+    conn.tariffs().get(base.id).await.unwrap()
+}
+
+async fn buy_pack(s: &Stand, client_id: ClientId, sub: &Subscription) {
+    let services = &s.kit.services;
     credit(services, client_id, 10_000).await;
     let CheckoutResult::Completed { order_id, .. } = services
         .checkout()
@@ -476,6 +467,23 @@ async fn докупка_трафика_возвращает_сквад() {
     };
     let order = order_by_public_id(services, order_id).await;
     services.fulfillment().run(order.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn докупка_трафика_возвращает_сквад() {
+    let Some(s) = stand().await else { return };
+    let tariff = packed(&s).await;
+    let (client_id, sub) = s.buyer(&tariff, 8_030).await;
+    let input = QuotaInput {
+        period: QuotaPeriod::Month,
+        ..quota(10.0)
+    };
+    s.add(&input).await;
+    s.scan().await;
+    s.spend(&sub, GAMES, gib(13));
+    assert_eq!(s.scan().await.cut, 1);
+    assert_eq!(s.squads(&sub).await, [1]);
+    buy_pack(&s, client_id, &sub).await;
     assert_eq!(s.lift(1).await, 1);
     assert_eq!(s.squads(&sub).await, [1, 2]);
     assert_eq!(
@@ -859,6 +867,384 @@ async fn правило_без_снятия_только_сообщает_а_ч�
     assert_eq!(
         s.events(&sub).await.last().unwrap().lift_reason.as_deref(),
         Some("changed")
+    );
+    s.kit.db.cleanup().await;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Cut,
+    Return,
+    Limit(u128),
+    Unlimit(u128),
+    Measure(u128),
+    Unmeasure,
+    Grace,
+    Ungrace,
+}
+
+impl Stand {
+    async fn hold_squad(&self, sub: &Subscription, squad: u128) -> Vec<Uuid> {
+        let restriction = sn_modules::TrafficRestriction::Squad {
+            squad: uuid(squad),
+            previous: Vec::new(),
+        };
+        let answer = self
+            .kit
+            .services
+            .subscriptions()
+            .restrict_traffic(sub.id, &restriction)
+            .await
+            .unwrap();
+        let sn_modules::Restricted::Applied { previous_squads } = answer else {
+            panic!("ограничение должно примениться: {answer:?}");
+        };
+        previous_squads
+    }
+
+    async fn limit(&self, sub: &Subscription, squad: u128) {
+        use crate::Clock;
+        let previous = self.hold_squad(sub, squad).await;
+        sqlx::query(
+            "WITH rule AS (INSERT INTO traffic_limit_rules (period, limit_bytes, restriction, squad_uuid) \
+                 VALUES ('week', 1, 'squad', $2) RETURNING id) \
+             INSERT INTO traffic_exceeds (rule_id, subscription_id, client_id, period, window_start, window_end, limit_bytes, \
+                 used_bytes, warn, alert, restriction, squad_uuid, previous_squads, exceeded_at, restricted_at, lift_due_at) \
+             SELECT rule.id, s.id, s.client_id, 'week', $4, $4 + interval '90 days', 1, 2, false, false, 'squad', $2, $3, $4, $4, \
+                 $4 + interval '90 days' FROM subscriptions s, rule WHERE s.id = $1",
+        )
+        .bind(sub.id.0)
+        .bind(uuid(squad))
+        .bind(serde_json::json!(previous))
+        .bind(self.clock.now())
+        .execute(self.kit.services.store().pool())
+        .await
+        .unwrap();
+    }
+
+    async fn unlimit(&self, sub: &Subscription, squad: u128) {
+        use crate::Clock;
+        sqlx::query(
+            "UPDATE traffic_exceeds SET lift_due_at = $3 WHERE subscription_id = $1 AND squad_uuid = $2",
+        )
+        .bind(sub.id.0)
+        .bind(uuid(squad))
+        .bind(self.clock.now())
+        .execute(self.kit.services.store().pool())
+        .await
+        .unwrap();
+        let report = limits::lift_due(&self.kit.services.module_context(), self.clock.now(), false)
+            .await
+            .unwrap();
+        assert_eq!(report.failed, 0);
+    }
+
+    async fn measure(&self, sub: &Subscription, squad: u128) {
+        use crate::Clock;
+        let previous = self.hold_squad(sub, squad).await;
+        assert!(!previous.is_empty());
+        sqlx::query(
+            "INSERT INTO automation_measures (subscription_id, client_id, rule_name, kind, squad_uuid, previous_squads, applied_at) \
+             SELECT id, client_id, 'Проверка', 'squad', $2, $3, $4 FROM subscriptions WHERE id = $1",
+        )
+        .bind(sub.id.0)
+        .bind(uuid(squad))
+        .bind(serde_json::json!(previous))
+        .bind(self.clock.now())
+        .execute(self.kit.services.store().pool())
+        .await
+        .unwrap();
+    }
+
+    async fn unmeasure(&self, sub: &Subscription) {
+        use sn_modules::catalog::automations::{self, store};
+        let ctx = self.kit.services.module_context();
+        let measure = {
+            let mut conn = ctx.store.conn().await.unwrap();
+            store::active_measure(&mut conn, sub.id.0, store::MeasureKind::Squad)
+                .await
+                .unwrap()
+                .unwrap()
+        };
+        automations::lift(&ctx, &measure, "проверка", None)
+            .await
+            .unwrap();
+    }
+
+    async fn run(&self, sub: &Subscription, step: Step) {
+        let ctx = self.kit.services.module_context();
+        self.pass(1);
+        match step {
+            Step::Cut => {
+                self.spend(sub, GAMES, gib(12));
+                assert_eq!(self.scan().await.cut, 1);
+            }
+            Step::Return => {
+                let event = self.events(sub).await[0].id;
+                let admin = crate::scenario_tests::owner(&self.kit.services).await;
+                quotas::lift_by_admin(&ctx, event, admin).await.unwrap();
+            }
+            Step::Limit(squad) => self.limit(sub, squad).await,
+            Step::Unlimit(squad) => self.unlimit(sub, squad).await,
+            Step::Measure(squad) => self.measure(sub, squad).await,
+            Step::Unmeasure => self.unmeasure(sub).await,
+            Step::Grace => {
+                set_grace(self).await;
+                expire(self, sub).await;
+                let at = self.pass(1);
+                let granted = self.kit.services.autorenew().grant_grace(at).await.unwrap();
+                assert_eq!(granted, 1);
+            }
+            Step::Ungrace => {
+                let at = self.pass(60 * 72);
+                self.kit.services.autorenew().grant_grace(at).await.unwrap();
+            }
+        }
+    }
+}
+
+fn orders(steps: &[Step]) -> Vec<Vec<Step>> {
+    if steps.is_empty() {
+        return vec![Vec::new()];
+    }
+    (0..steps.len())
+        .flat_map(|at| {
+            let mut rest = steps.to_vec();
+            let first = rest.remove(at);
+            orders(&rest).into_iter().map(move |mut tail| {
+                tail.insert(0, first);
+                tail
+            })
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn после_снятия_всех_ограничений_в_любом_порядке_у_клиента_все_сквады_тарифа() {
+    let stacks: [(&[Step], &[Step], Option<Uuid>); 9] = [
+        (&[Step::Limit(1)], &[Step::Return, Step::Unlimit(1)], None),
+        (
+            &[Step::Limit(3)],
+            &[Step::Return, Step::Unlimit(3)],
+            Some(uuid(3)),
+        ),
+        (
+            &[Step::Measure(3), Step::Limit(4)],
+            &[Step::Return, Step::Unmeasure, Step::Unlimit(4)],
+            None,
+        ),
+        (
+            &[Step::Measure(3), Step::Limit(3)],
+            &[Step::Return, Step::Unmeasure, Step::Unlimit(3)],
+            None,
+        ),
+        (
+            &[Step::Limit(3), Step::Limit(4)],
+            &[Step::Return, Step::Unlimit(3), Step::Unlimit(4)],
+            None,
+        ),
+        (
+            &[Step::Limit(1), Step::Limit(4)],
+            &[Step::Return, Step::Unlimit(1), Step::Unlimit(4)],
+            None,
+        ),
+        (
+            &[Step::Limit(1), Step::Grace],
+            &[Step::Return, Step::Unlimit(1), Step::Ungrace],
+            None,
+        ),
+        (
+            &[Step::Measure(3), Step::Grace],
+            &[Step::Return, Step::Unmeasure, Step::Ungrace],
+            None,
+        ),
+        (
+            &[Step::Measure(3), Step::Limit(4), Step::Grace],
+            &[
+                Step::Return,
+                Step::Unmeasure,
+                Step::Unlimit(4),
+                Step::Ungrace,
+            ],
+            None,
+        ),
+    ];
+    let Some(s) = stand().await else { return };
+    let tariff = s.wide("Широкий").await;
+    let ctx = s.kit.services.module_context();
+    let mut known = s.kit.remna.squads();
+    known.push(sn_remnawave::InternalSquad {
+        uuid: uuid(4),
+        ..known[0].clone()
+    });
+    s.kit.remna.set_squads(known);
+    let mut lost = Vec::new();
+    let mut telegram_id = 8_200;
+    for (applied, lifted, fallback_squad) in stacks {
+        let rule = s
+            .add(&QuotaInput {
+                period: QuotaPeriod::Month,
+                fallback_squad,
+                ..quota(10.0)
+            })
+            .await;
+        s.scan().await;
+        for order in orders(lifted) {
+            telegram_id += 1;
+            let (_, sub) = s.buyer(&tariff, telegram_id).await;
+            s.run(&sub, Step::Cut).await;
+            for step in applied {
+                s.run(&sub, *step).await;
+            }
+            for step in &order {
+                s.run(&sub, *step).await;
+            }
+            let squads = s.squads(&sub).await;
+            if squads != [1, 2] {
+                lost.push(format!("{applied:?} -> {order:?}: {squads:?}"));
+            }
+        }
+        let mut conn = ctx.store.conn().await.unwrap();
+        quotas::store::delete_rule(&mut conn, rule).await.unwrap();
+    }
+    assert!(lost.is_empty(), "{lost:#?}");
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn пока_модуль_выключен_расход_не_считается() {
+    let Some(s) = stand().await else { return };
+    let services = &s.kit.services;
+    let ctx = services.module_context();
+    let tariff = s.wide("Широкий").await;
+    let (_, sub) = s.buyer(&tariff, 8_190).await;
+    s.add(&QuotaInput {
+        period: QuotaPeriod::Month,
+        ..quota(10.0)
+    })
+    .await;
+    s.scan().await;
+    s.spend(&sub, GAMES, gib(4));
+    s.scan().await;
+    let switch = |on| {
+        services
+            .modules()
+            .set_enabled(services.store(), ModuleId::Limits, on, None)
+    };
+    switch(false).await.unwrap();
+    LimitsModule
+        .run_task(&ctx, limits::LIFT_TASK)
+        .await
+        .unwrap();
+    s.spend(&sub, GAMES, gib(50));
+    s.pass(60);
+    switch(true).await.unwrap();
+    assert_eq!(s.scan().await.exceeded, 0);
+    s.spend(&sub, GAMES, gib(5));
+    assert_eq!(s.scan().await.exceeded, 0);
+    s.spend(&sub, GAMES, gib(1));
+    assert_eq!(s.scan().await.cut, 1);
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn пакет_купленный_до_первой_проверки_нового_периода_прибавляется_к_квоте() {
+    let Some(s) = stand().await else { return };
+    let tariff = packed(&s).await;
+    let (client_id, sub) = s.buyer(&tariff, 8_120).await;
+    s.add(&quota(10.0)).await;
+    s.scan().await;
+    s.spend(&sub, GAMES, gib(1));
+    s.scan().await;
+    s.pass(60 * 12);
+    buy_pack(&s, client_id, &sub).await;
+    s.scan().await;
+    s.spend(&sub, GAMES, gib(15));
+    assert_eq!(s.scan().await.cut, 0, "квота вместе с пакетом 20 ГБ");
+    s.spend(&sub, GAMES, gib(6));
+    assert_eq!(s.scan().await.cut, 1);
+    assert_eq!(s.events(&sub).await[0].limit_bytes, gib(20));
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn отказ_remnawave_считается_попыткой_и_не_выдаётся_за_снятие() {
+    let Some(s) = stand().await else { return };
+    let ctx = s.kit.services.module_context();
+    let tariff = s.wide("Широкий").await;
+    let (_, sub) = s.buyer(&tariff, 8_130).await;
+    let rule = s.add(&quota(10.0)).await;
+    s.scan().await;
+    s.spend(&sub, GAMES, gib(12));
+    let updates = s.updates();
+    for _ in 0..5 {
+        s.kit.remna.fail_on("update_user", Fault::Forbidden);
+        assert_eq!(s.scan().await.cut, 0);
+    }
+    assert_eq!(s.scan().await.cut, 0);
+    assert_eq!(s.updates() - updates, 5, "после пяти отказов не пробуем");
+    let started: Option<DateTime<Utc>> =
+        sqlx::query_scalar("SELECT cut_started_at FROM node_quota_events")
+            .fetch_one(s.kit.services.store().pool())
+            .await
+            .unwrap();
+    assert!(started.is_none(), "снятия не было");
+    let problem = {
+        let mut conn = ctx.store.conn().await.unwrap();
+        quotas::store::rule(&mut conn, rule, false)
+            .await
+            .unwrap()
+            .unwrap()
+            .problem
+    };
+    assert!(problem.unwrap().contains("отказала"));
+    assert_eq!(s.squads(&sub).await, [1, 2]);
+    let input = QuotaInput {
+        fallback_squad: Some(uuid(3)),
+        ..quota(10.0)
+    };
+    quotas::save(&ctx, Some(rule), &input, None).await.unwrap();
+    assert_eq!(s.scan().await.cut, 1, "исправленное правило пробует снова");
+    assert_eq!(s.squads(&sub).await, [1, 3]);
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn сквад_снятый_посреди_выдачи_заказа_возвращается() {
+    let Some(s) = stand().await else { return };
+    let services = &s.kit.services;
+    let tariff = s.wide("Широкий").await;
+    let (client_id, sub) = s.buyer(&tariff, 8_140).await;
+    s.add(&quota(10.0)).await;
+    s.scan().await;
+    let order = buy_with_balance(services, client_id, cart(&tariff, 30, Some(&sub))).await;
+    let pool = services.store().pool();
+    sqlx::query("ALTER TABLE orders ADD CONSTRAINT stop CHECK (status <> 'fulfilled') NOT VALID")
+        .execute(pool)
+        .await
+        .unwrap();
+    let first = services.fulfillment().run(order.id).await;
+    assert!(
+        !matches!(first, Ok(FulfillmentOutcome::Done { .. })),
+        "{first:?}"
+    );
+    sqlx::query("ALTER TABLE orders DROP CONSTRAINT stop")
+        .execute(pool)
+        .await
+        .unwrap();
+    s.spend(&sub, GAMES, gib(12));
+    assert_eq!(s.scan().await.cut, 1);
+    assert_eq!(s.squads(&sub).await, [1]);
+    let second = services.fulfillment().run(order.id).await.unwrap();
+    assert!(
+        matches!(second, FulfillmentOutcome::Done { .. }),
+        "{second:?}"
+    );
+    assert_eq!(s.lift(1).await, 1);
+    assert_eq!(s.squads(&sub).await, [1, 2]);
+    assert_eq!(
+        s.events(&sub).await[0].lift_reason.as_deref(),
+        Some("renewal")
     );
     s.kit.db.cleanup().await;
 }

@@ -85,6 +85,10 @@ impl Run {
     }
 
     fn step(&mut self, now: DateTime<Utc>, days: &[NodeDay]) -> u64 {
+        self.step_of(&sub(), now, days)
+    }
+
+    fn step_of(&mut self, sub: &Sub, now: DateTime<Utc>, days: &[NodeDay]) -> u64 {
         let nodes: HashSet<Uuid> = self.rule.nodes.iter().copied().collect();
         let counted = if self.rule.scanned_at.is_some() {
             self.rule.counted_nodes.iter().copied().collect()
@@ -101,7 +105,7 @@ impl Run {
             now,
             offset: offset(0),
         };
-        if let Some(next) = pass.advance(&sub(), self.counter.as_ref(), self.rule.limit_bytes) {
+        if let Some(next) = pass.advance(sub, self.counter.as_ref(), self.rule.limit_bytes) {
             self.counter = Some(next);
         }
         self.rule.scanned_at = Some(now);
@@ -254,4 +258,109 @@ fn заглушка_одного_правила_не_снимается_друг
     assert!(clashes(&second, std::slice::from_ref(&first)));
     assert!(!clashes(&calm, std::slice::from_ref(&first)));
     assert!(!clashes(&first, std::slice::from_ref(&first)));
+}
+
+fn minute(month: u32, day: u32, hour: u32, minute: u32) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, month, day, hour, minute, 0)
+        .unwrap()
+}
+
+#[test]
+fn после_перерыва_расход_прошлых_суток_не_попадает_в_текущие() {
+    let week = |friday, saturday| {
+        vec![
+            day(at(11, 2, 0), &[(1, 2)]),
+            day(at(11, 3, 0), &[(1, 2)]),
+            day(at(11, 4, 0), &[(1, 2)]),
+            day(at(11, 5, 0), &[(1, 2)]),
+            day(at(11, 6, 0), &[(1, friday)]),
+            day(at(11, 7, 0), &[(1, saturday)]),
+        ]
+    };
+    let mut unseen = Run::new(QuotaPeriod::Day);
+    unseen.step(at(11, 2, 10), &[day(at(11, 2, 0), &[])]);
+    assert!(unseen.counter.is_none());
+    assert_eq!(unseen.step(at(11, 7, 10), &week(2, 1)), 1);
+
+    let mut known = Run::new(QuotaPeriod::Day);
+    known.step(at(11, 2, 10), &[day(at(11, 2, 0), &[(1, 1)])]);
+    assert!(known.counter.is_some());
+    assert_eq!(known.step(at(11, 7, 10), &week(9, 1)), 1);
+    assert_eq!(
+        known.step(at(11, 7, 11), &[day(at(11, 7, 0), &[(1, 6)])]),
+        6
+    );
+}
+
+#[test]
+fn простой_внутри_периода_засчитывается() {
+    let mut run = Run::new(QuotaPeriod::Month);
+    run.step(at(11, 10, 10), &[day(at(11, 10, 0), &[])]);
+    assert_eq!(
+        run.step(
+            at(11, 12, 10),
+            &[
+                day(at(11, 10, 0), &[(1, 3)]),
+                day(at(11, 11, 0), &[(1, 4)]),
+                day(at(11, 12, 0), &[(1, 1)]),
+            ]
+        ),
+        8
+    );
+}
+
+#[test]
+fn последние_минуты_старых_суток_не_попадают_в_новые() {
+    let first = |now| {
+        let mut run = Run::new(QuotaPeriod::Day);
+        run.step(at(11, 1, 12), &[day(at(11, 1, 0), &[(1, 1)])]);
+        run.step(now, &[day(at(11, 1, 0), &[(1, 1)])]);
+        run
+    };
+    let mut run = first(minute(11, 1, 23, 50));
+    assert_eq!(
+        run.step(
+            at(11, 2, 0),
+            &[day(at(11, 1, 0), &[(1, 7)]), day(at(11, 2, 0), &[])]
+        ),
+        0
+    );
+    let mut run = first(minute(11, 1, 23, 59));
+    assert_eq!(
+        run.step(
+            minute(11, 2, 0, 9),
+            &[day(at(11, 1, 0), &[(1, 7)]), day(at(11, 2, 0), &[(1, 3)])]
+        ),
+        3
+    );
+}
+
+#[test]
+fn начало_периода_посреди_суток_берётся_от_ближайшей_проверки() {
+    let start = at(11, 10, 9);
+    let first = |now| {
+        let mut run = Run::new(QuotaPeriod::Billing);
+        run.step(at(11, 10, 1), &[day(at(11, 10, 0), &[(1, 1)])]);
+        run.step(now, &[day(at(11, 10, 0), &[(1, 1)])]);
+        run
+    };
+    let next = |run: &mut Run, now| {
+        let anchored = Sub {
+            anchor: start,
+            ..sub()
+        };
+        run.step_of(&anchored, now, &[day(at(11, 10, 0), &[(1, 6)])])
+    };
+    assert_eq!(
+        next(&mut first(minute(11, 10, 8, 52)), minute(11, 10, 9, 2)),
+        0
+    );
+    assert_eq!(
+        next(&mut first(minute(11, 10, 8, 58)), minute(11, 10, 9, 8)),
+        5
+    );
+    assert_eq!(
+        next(&mut first(minute(11, 10, 5, 0)), minute(11, 10, 9, 8)),
+        0
+    );
 }

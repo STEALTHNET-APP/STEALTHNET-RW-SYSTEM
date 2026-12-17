@@ -10,13 +10,15 @@ use super::{
 };
 use crate::context::{ModuleContext, NodeDay, Notification, SquadBack, SquadCut};
 use crate::error::ModuleError;
-use chrono::{DateTime, Datelike, Duration, FixedOffset, Months, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, Duration, FixedOffset, Months, NaiveDate, NaiveTime, Utc};
+use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use sn_domain::bot_content::clean_own;
 use sn_domain::format;
 use sn_domain::ids::{AdminId, RemnaUserId, SubscriptionId, TariffId};
 use sn_domain::traffic::DayMeter;
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 use store::{Counter, Event, NewEvent, Sub};
 use uuid::Uuid;
 
@@ -27,6 +29,10 @@ pub const KEY_WARNING: &str = "notify.node_quota_warning";
 pub const KEY_CUT: &str = "notify.node_quota_cut";
 pub const CUT_TRIES: i32 = 5;
 pub const MAX_NODES: usize = 200;
+pub const REFUSED: &str = "Remnawave отказала снять сквад";
+const PARALLEL_MAX: u32 = 4;
+const CONNECTIONS_PER_CHANGE: u32 = 4;
+pub const BUDGET: std::time::Duration = std::time::Duration::from_secs(60);
 const TITLE_MAX: usize = 60;
 const DROP_RETRY_HOURS: i64 = 1;
 
@@ -413,6 +419,11 @@ pub struct QuotaReport {
     pub returned: usize,
 }
 
+fn parallel(ctx: &ModuleContext) -> usize {
+    let pool = ctx.store.pool().options().get_max_connections();
+    usize::try_from((pool / CONNECTIONS_PER_CHANGE).clamp(1, PARALLEL_MAX)).unwrap_or(1)
+}
+
 fn seen_on(day: &NodeDay, user: RemnaUserId, nodes: &HashSet<Uuid>) -> Option<u64> {
     day.users.get(&user).map(|usage| {
         usage
@@ -421,6 +432,28 @@ fn seen_on(day: &NodeDay, user: RemnaUserId, nodes: &HashSet<Uuid>) -> Option<u6
             .map(|(_, bytes)| *bytes)
             .fold(0, u64::saturating_add)
     })
+}
+
+fn total_at(
+    start: DateTime<Utc>,
+    marks: &[(DateTime<Utc>, u64)],
+    latest: (DateTime<Utc>, u64),
+) -> u64 {
+    let after = marks
+        .iter()
+        .copied()
+        .find(|(at, _)| *at >= start)
+        .unwrap_or(latest);
+    let before = marks.iter().copied().rev().find(|(at, _)| *at < start);
+    match before {
+        Some((at, total))
+            if start - at < after.0 - start
+                && start - at <= Duration::minutes(super::BOUNDARY_GRACE_MINUTES) =>
+        {
+            total
+        }
+        _ => after.1,
+    }
 }
 
 type Bought = HashMap<SubscriptionId, Vec<(DateTime<Utc>, u64)>>;
@@ -450,7 +483,12 @@ impl Pass<'_> {
             (None, Some(since)) => DayMeter::start(since, 0),
             (None, None) => DayMeter::start(self.today, 0),
         };
-        let before = meter.total;
+        let mut marks: Vec<(DateTime<Utc>, u64)> = self
+            .rule
+            .scanned_at
+            .map(|at| (at, meter.total))
+            .into_iter()
+            .collect();
         let mut touched = false;
         match since {
             Some(since) => {
@@ -460,6 +498,11 @@ impl Pass<'_> {
                     {
                         meter.step(day.day, seen);
                         touched = true;
+                    }
+                    if day.day < self.today
+                        && let Some(next) = day.day.succ_opt()
+                    {
+                        marks.push((next.and_time(NaiveTime::MIN).and_utc(), meter.total));
                     }
                 }
                 if self.counted != self.nodes && (previous.is_some() || today_now.is_some()) {
@@ -484,28 +527,22 @@ impl Pass<'_> {
         }
         let current = quota_window(self.rule.period, sub.anchor, self.now, self.offset);
         let kept = previous.filter(|c| c.window_start == current.starts_at);
-        let base = match (kept, self.rule.scanned_at) {
-            (Some(counter), _) => counter.base,
-            (None, Some(at))
-                if at >= current.starts_at - Duration::minutes(super::BOUNDARY_GRACE_MINUTES) =>
-            {
-                before
-            }
-            (None, _) if previous.is_none() => before,
-            (None, _) => meter.total,
-        };
-        let extra = match (kept, previous) {
-            (Some(counter), _) => counter.extra,
-            (None, Some(_)) => 0,
-            (None, None) => self
-                .bought
-                .get(&sub.facts.subscription_id)
-                .into_iter()
-                .flatten()
-                .filter(|(at, _)| *at >= current.starts_at)
-                .map(|(_, bytes)| *bytes)
-                .fold(0, u64::saturating_add),
-        };
+        let base = kept.map_or_else(
+            || total_at(current.starts_at, &marks, (self.now, meter.total)),
+            |counter| counter.base,
+        );
+        let extra = kept.map_or_else(
+            || {
+                self.bought
+                    .get(&sub.facts.subscription_id)
+                    .into_iter()
+                    .flatten()
+                    .filter(|(at, _)| *at >= current.starts_at)
+                    .map(|(_, bytes)| *bytes)
+                    .fold(0, u64::saturating_add)
+            },
+            |counter| counter.extra,
+        );
         Some(Counter {
             subscription_id: sub.facts.subscription_id,
             meter,
@@ -575,19 +612,16 @@ pub async fn scan_at(ctx: &ModuleContext, now: DateTime<Utc>) -> Result<QuotaRep
             return Err(err);
         }
     };
-    let (subs, bought) = {
+    let subs = {
         let mut conn = ctx.store.conn().await?;
-        (
-            store::subs(&mut conn).await?,
-            store::bought(&mut conn, now - Duration::days(32)).await?,
-        )
+        store::subs(&mut conn).await?
     };
     let data = Data {
         days: &days,
         subs: &subs,
-        bought: &bought,
         now,
         offset,
+        until: Instant::now() + BUDGET,
     };
     for (rule, nodes) in &ready {
         report.rules += 1;
@@ -634,9 +668,9 @@ async fn squad_nodes_of(
 struct Data<'a> {
     days: &'a [NodeDay],
     subs: &'a [Sub],
-    bought: &'a Bought,
     now: DateTime<Utc>,
     offset: FixedOffset,
+    until: Instant,
 }
 
 async fn run_rule(
@@ -650,15 +684,16 @@ async fn run_rule(
     let Data {
         days,
         subs,
-        bought,
         now,
         offset,
+        until,
     } = *data;
-    let (counters, active) = {
+    let (counters, active, bought) = {
         let mut conn = ctx.store.conn().await?;
         (
             store::counters(&mut conn, rule.id).await?,
             store::active_of_rule(&mut conn, rule.id).await?,
+            store::bought(&mut conn, now - Duration::days(32)).await?,
         )
     };
     let pass = Pass {
@@ -666,7 +701,7 @@ async fn run_rule(
         counted: rule.counted_nodes.iter().copied().collect(),
         nodes: nodes.iter().copied().collect(),
         days,
-        bought,
+        bought: &bought,
         today: now.date_naive(),
         now,
         offset,
@@ -706,32 +741,101 @@ async fn run_rule(
             report.returned += 1;
         }
     }
-    for (sub, counter) in over {
-        let (event, fresh) = {
+    if !over.is_empty() {
+        let settled = {
             let mut conn = ctx.store.conn().await?;
-            store::upsert_event(
+            store::settled(
                 &mut conn,
-                &NewEvent {
-                    rule,
-                    sub: &sub.facts,
-                    counter: &counter,
-                    at: now,
-                },
+                rule,
+                now,
+                now - Duration::hours(DROP_RETRY_HOURS),
             )
             .await?
         };
-        if fresh {
-            report.exceeded += 1;
-        }
-        if event.cut_squad.is_some() {
-            if try_cut(ctx, rule, &event, sub, nodes, data, squad_nodes).await? {
-                report.cut += 1;
+        let mut used: Vec<(i64, u64)> = Vec::new();
+        over.retain(|(_, counter)| match settled.get(&counter.into()) {
+            Some((event, seen)) => {
+                if counter.used() > *seen {
+                    used.push((*event, counter.used()));
+                }
+                false
             }
-        } else if fresh && event.warn {
-            tell(ctx, rule, &event, TEMPLATE_WARNING, offset).await;
-        }
+            None => true,
+        });
+        let mut conn = ctx.store.conn().await?;
+        store::save_used(&mut conn, &used).await?;
+    }
+    let drop_on = match rule.cut_squad.filter(|_| !over.is_empty()) {
+        Some(squad) => cut_nodes(ctx, squad, nodes, squad_nodes).await,
+        None => nodes.to_vec(),
+    };
+    let drop_on = &drop_on;
+    let mut work = Vec::with_capacity(over.len());
+    for (sub, counter) in over {
+        work.push(async move {
+            if Instant::now() >= until {
+                return Ok((false, false));
+            }
+            exceed(ctx, rule, sub, &counter, drop_on, data).await
+        });
+    }
+    let outcomes: Vec<Result<(bool, bool), ModuleError>> = stream::iter(work)
+        .buffer_unordered(parallel(ctx))
+        .collect()
+        .await;
+    for outcome in outcomes {
+        let (fresh, cut) = outcome?;
+        report.exceeded += usize::from(fresh);
+        report.cut += usize::from(cut);
+    }
+    let mut conn = ctx.store.conn().await?;
+    if let Some(note) = store::refused(&mut conn, rule.id, now).await? {
+        store::set_problem(&mut conn, rule.id, Some(&note)).await?;
     }
     Ok(report)
+}
+
+async fn cut_nodes(
+    ctx: &ModuleContext,
+    squad: Uuid,
+    nodes: &[Uuid],
+    cache: &mut HashMap<Uuid, Vec<Uuid>>,
+) -> Vec<Uuid> {
+    squad_nodes_of(ctx, squad, cache)
+        .await
+        .ok()
+        .filter(|found| !found.is_empty())
+        .unwrap_or_else(|| nodes.to_vec())
+}
+
+async fn exceed(
+    ctx: &ModuleContext,
+    rule: &QuotaRule,
+    sub: &Sub,
+    counter: &Counter,
+    drop_on: &[Uuid],
+    data: &Data<'_>,
+) -> Result<(bool, bool), ModuleError> {
+    let (event, fresh) = {
+        let mut conn = ctx.store.conn().await?;
+        store::upsert_event(
+            &mut conn,
+            &NewEvent {
+                rule,
+                sub: &sub.facts,
+                counter,
+                at: data.now,
+            },
+        )
+        .await?
+    };
+    if event.cut_squad.is_some() {
+        return Ok((fresh, try_cut(ctx, rule, &event, sub, drop_on, data).await?));
+    }
+    if fresh && event.warn {
+        tell(ctx, rule, &event, TEMPLATE_WARNING, data.offset).await;
+    }
+    Ok((fresh, false))
 }
 
 async fn try_cut(
@@ -741,7 +845,6 @@ async fn try_cut(
     sub: &Sub,
     nodes: &[Uuid],
     data: &Data<'_>,
-    squad_nodes: &mut HashMap<Uuid, Vec<Uuid>>,
 ) -> Result<bool, ModuleError> {
     if event.lifted_at.is_some() {
         return Ok(false);
@@ -759,12 +862,11 @@ async fn try_cut(
             return later(ctx, event, "подписка не активна, снимать сквад не стали").await;
         }
     }
-    let drop_on = match event.cut_squad {
-        Some(squad) => squad_nodes_of(ctx, squad, squad_nodes)
-            .await
-            .ok()
-            .filter(|found| !found.is_empty())
-            .unwrap_or_else(|| nodes.to_vec()),
+    let drop_on = match event
+        .cut_squad
+        .filter(|squad| rule.cut_squad != Some(*squad))
+    {
+        Some(squad) => cut_nodes(ctx, squad, nodes, &mut HashMap::new()).await,
         None => nodes.to_vec(),
     };
     match ctx.core.cut_squad(event.id, &drop_on).await {
@@ -778,6 +880,22 @@ async fn try_cut(
         Ok(SquadCut::Skipped(reason)) => {
             let mut conn = ctx.store.conn().await?;
             store::note(&mut conn, event.id, &reason, CUT_TRIES).await?;
+            Ok(false)
+        }
+        Ok(SquadCut::Refused(reason)) => {
+            tracing::warn!(
+                event = event.id,
+                reason,
+                "квоты на серверы: Remnawave отказала снять сквад"
+            );
+            let mut conn = ctx.store.conn().await?;
+            store::note(
+                &mut conn,
+                event.id,
+                &format!("{REFUSED}: {reason}"),
+                event.tries + 1,
+            )
+            .await?;
             Ok(false)
         }
         Err(err) => {
@@ -868,17 +986,34 @@ pub async fn lift_due(
 ) -> Result<super::LiftReport, ModuleError> {
     let (due, offset) = {
         let mut conn = ctx.store.conn().await?;
+        if everything {
+            store::pause(&mut conn).await?;
+        }
         (
             store::due_lifts(&mut conn, now, everything).await?,
             offset_of(super::store::offset_minutes(&mut conn).await?),
         )
     };
     let mut report = super::LiftReport::default();
+    let until = Instant::now() + BUDGET;
+    let mut work = Vec::with_capacity(due.len());
     for (event, reason) in due {
-        match lift(ctx, event, &reason, None, offset).await {
-            Ok(true) => report.lifted += 1,
-            Ok(false) => {}
-            Err(err) => {
+        work.push(async move {
+            if Instant::now() >= until {
+                return (event, None);
+            }
+            (event, Some(lift(ctx, event, &reason, None, offset).await))
+        });
+    }
+    let outcomes: Vec<(i64, Option<Result<bool, ModuleError>>)> = stream::iter(work)
+        .buffer_unordered(parallel(ctx))
+        .collect()
+        .await;
+    for (event, outcome) in outcomes {
+        match outcome {
+            Some(Ok(true)) => report.lifted += 1,
+            Some(Ok(false)) | None => {}
+            Some(Err(err)) => {
                 report.failed += 1;
                 tracing::warn!(event, error = %err, "квоты на серверы: сквад пока не возвращён");
             }

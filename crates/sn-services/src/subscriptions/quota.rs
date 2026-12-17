@@ -29,15 +29,20 @@ struct Hold {
 
 async fn holds(db: &mut impl Db, id: SubscriptionId) -> ServiceResult<Vec<Hold>> {
     let rows: Vec<(String, i64, Uuid, Vec<Uuid>)> = sqlx::query_as(
-        "SELECT 'grace', g.id, g.squad, COALESCE(g.held_squads, '{}') FROM subscription_grace g \
+        "SELECT kind, id, squad, previous FROM ( \
+         SELECT 'grace' AS kind, g.id, g.squad, COALESCE(g.held_squads, '{}') AS previous, \
+                COALESCE(g.granted_at, g.created_at) AS since FROM subscription_grace g \
          WHERE g.subscription_id = $1 AND g.squad IS NOT NULL AND g.restored_at IS NULL \
          UNION ALL \
-         SELECT 'limits', e.id, e.squad_uuid, ARRAY(SELECT jsonb_array_elements_text(COALESCE(e.previous_squads, '[]'::jsonb))::uuid) \
+         SELECT 'limits', e.id, e.squad_uuid, ARRAY(SELECT jsonb_array_elements_text(COALESCE(e.previous_squads, '[]'::jsonb))::uuid), \
+                e.restricted_at \
          FROM traffic_exceeds e WHERE e.subscription_id = $1 AND e.restriction = 'squad' AND e.squad_uuid IS NOT NULL \
            AND e.restricted_at IS NOT NULL AND e.lifted_at IS NULL \
          UNION ALL \
-         SELECT 'automations', m.id, m.squad_uuid, ARRAY(SELECT jsonb_array_elements_text(m.previous_squads)::uuid) \
-         FROM automation_measures m WHERE m.subscription_id = $1 AND m.kind = 'squad' AND m.lifted_at IS NULL",
+         SELECT 'automations', m.id, m.squad_uuid, ARRAY(SELECT jsonb_array_elements_text(m.previous_squads)::uuid), \
+                m.applied_at \
+         FROM automation_measures m WHERE m.subscription_id = $1 AND m.kind = 'squad' AND m.lifted_at IS NULL) held \
+         ORDER BY since, id",
     )
     .bind(id.0)
     .fetch_all(db.conn())
@@ -55,6 +60,51 @@ async fn holds(db: &mut impl Db, id: SubscriptionId) -> ServiceResult<Vec<Hold>>
             previous,
         })
         .collect())
+}
+
+impl Hold {
+    fn over(&self, lower: &Hold) -> bool {
+        if self.previous.is_empty() {
+            self.squad == lower.squad
+        } else {
+            self.squad != lower.squad && self.previous == [lower.squad]
+        }
+    }
+}
+
+pub(super) async fn previous_of(
+    db: &mut impl Db,
+    id: SubscriptionId,
+    squad: Uuid,
+    known: &[Uuid],
+) -> ServiceResult<Vec<Uuid>> {
+    let own: Vec<Vec<Uuid>> = holds(db, id)
+        .await?
+        .into_iter()
+        .filter(|hold| hold.table != "grace" && hold.squad == squad && !hold.previous.is_empty())
+        .map(|hold| hold.previous)
+        .collect();
+    if own.iter().any(|previous| previous == known) {
+        return Ok(known.to_vec());
+    }
+    Ok(own.into_iter().next().unwrap_or_else(|| known.to_vec()))
+}
+
+pub(super) async fn hand_over(
+    db: &mut impl Db,
+    id: SubscriptionId,
+    squad: Uuid,
+    previous: &[Uuid],
+) -> ServiceResult<bool> {
+    let upper: Vec<Hold> = holds(db, id)
+        .await?
+        .into_iter()
+        .filter(|hold| hold.squad != squad && hold.previous == [squad])
+        .collect();
+    for hold in &upper {
+        save_hold(db, hold, previous).await?;
+    }
+    Ok(!upper.is_empty())
 }
 
 async fn save_hold(db: &mut impl Db, hold: &Hold, previous: &[Uuid]) -> ServiceResult<()> {
@@ -104,11 +154,14 @@ pub(crate) async fn unwind(
 pub(crate) async fn restart(
     db: &mut impl Db,
     id: SubscriptionId,
+    planned: &[Uuid],
+    have: &[Uuid],
     now: DateTime<Utc>,
 ) -> ServiceResult<()> {
     let cuts: Vec<i64> = store::active_cuts(db, id)
         .await?
         .iter()
+        .filter(|cut| have.contains(&cut.cut_squad) || !planned.contains(&cut.cut_squad))
         .map(|cut| cut.id)
         .collect();
     store::mark_lifted(db, &cuts, now, "renewal", None).await?;
@@ -373,7 +426,19 @@ impl SubscriptionOps<'_> {
         let user = if squads::same(&have, &wanted) {
             current
         } else {
-            put_squads(remna, user_id, &wanted).await?
+            match put_squads(remna, user_id, &wanted).await {
+                Ok(user) => user,
+                Err(ServiceError::Remna(err)) if !err.outcome_unknown() && !err.is_retryable() => {
+                    let now = remna.get_user(user_id).await?;
+                    if !squads::same(&squads_of(&now), &wanted) {
+                        let mut conn = self.services.store().conn().await?;
+                        store::cancel_cut(&mut conn, event.id).await?;
+                        return Ok(Cutting::Stop(SquadCut::Refused(err.to_string())));
+                    }
+                    now
+                }
+                Err(err) => return Err(err),
+            }
         };
         Ok(Cutting::Cut(Box::new((
             user,
@@ -515,9 +580,17 @@ impl SubscriptionOps<'_> {
             }
         };
         let mut tx = self.services.store().begin().await?;
-        for hold in &held {
-            let previous = squads::give_back(&hold.previous, &closing, &left);
-            if !hold.previous.is_empty() && !squads::same(&previous, &hold.previous) {
+        for (at, hold) in held.iter().enumerate() {
+            if held[..at].iter().any(|lower| hold.over(lower)) {
+                continue;
+            }
+            let own = match hold.previous.as_slice() {
+                [] if parked => vec![hold.squad],
+                [] => continue,
+                own => own.to_vec(),
+            };
+            let previous = squads::give_back(&own, &closing, &left);
+            if !squads::same(&previous, &own) {
                 save_hold(&mut tx, hold, &previous).await?;
             }
         }

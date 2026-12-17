@@ -186,6 +186,13 @@ pub async fn delete_rule(db: &mut impl Db, id: i64) -> StoreResult<bool> {
         > 0)
 }
 
+pub async fn pause(db: &mut impl Db) -> StoreResult<()> {
+    sqlx::query("UPDATE node_quota_rules SET scanned_at = NULL WHERE scanned_at IS NOT NULL")
+        .execute(db.conn())
+        .await?;
+    Ok(())
+}
+
 pub async fn set_problem(db: &mut impl Db, id: i64, text: Option<&str>) -> StoreResult<()> {
     sqlx::query("UPDATE node_quota_rules SET problem = $2 WHERE id = $1")
         .bind(id)
@@ -379,7 +386,7 @@ pub async fn save_counters(db: &mut impl Db, rule: i64, counters: &[Counter]) ->
              ON CONFLICT (rule_id, subscription_id) DO UPDATE SET day = EXCLUDED.day, \
                  day_bytes = EXCLUDED.day_bytes, total_bytes = EXCLUDED.total_bytes, limit_bytes = EXCLUDED.limit_bytes, \
                  base_bytes = CASE WHEN c.window_start = EXCLUDED.window_start THEN c.base_bytes ELSE EXCLUDED.base_bytes END, \
-                 extra_bytes = CASE WHEN c.window_start = EXCLUDED.window_start THEN c.extra_bytes ELSE 0 END, \
+                 extra_bytes = CASE WHEN c.window_start = EXCLUDED.window_start THEN c.extra_bytes ELSE EXCLUDED.extra_bytes END, \
                  free = c.free AND c.window_start = EXCLUDED.window_start, \
                  window_start = EXCLUDED.window_start, window_end = EXCLUDED.window_end",
         )
@@ -582,7 +589,9 @@ pub async fn upsert_event(db: &mut impl Db, new: &NewEvent<'_>) -> StoreResult<(
              cut_started_at = NULL, cut_at = NULL, planned_squads = NULL, gave_fallback = false, dropped_at = NULL, \
              warned_at = NULL, tries = 0, note = NULL, cut_squad = $6, fallback_squad = $7, warn = $8, alert = $9 \
          WHERE rule_id = $1 AND subscription_id = $2 AND window_start = $3 AND base_bytes = $4 AND limit_bytes = $5 \
-           AND lifted_at IS NOT NULL AND lift_reason IN ('off', 'rule', 'topup')",
+           AND ((lifted_at IS NOT NULL AND lift_reason IN ('off', 'rule', 'topup')) \
+                OR (lifted_at IS NULL AND cut_started_at IS NULL AND tries > 0 \
+                    AND (cut_squad IS DISTINCT FROM $6 OR fallback_squad IS DISTINCT FROM $7)))",
     )
     .bind(new.rule.id)
     .bind(new.sub.subscription_id.0)
@@ -625,6 +634,80 @@ pub async fn upsert_event(db: &mut impl Db, new: &NewEvent<'_>) -> StoreResult<(
         .await?
         .ok_or_else(|| StoreError::Invalid("превышение квоты пропало".into()))?;
     Ok((event, inserted || reopened))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct EventKey {
+    pub subscription_id: SubscriptionId,
+    pub window_start: DateTime<Utc>,
+    pub base: u64,
+    pub limit: u64,
+}
+
+impl From<&Counter> for EventKey {
+    fn from(counter: &Counter) -> Self {
+        EventKey {
+            subscription_id: counter.subscription_id,
+            window_start: counter.window_start,
+            base: counter.base,
+            limit: counter.allowance(),
+        }
+    }
+}
+
+pub async fn settled(
+    db: &mut impl Db,
+    rule: &QuotaRule,
+    now: DateTime<Utc>,
+    dropped_before: DateTime<Utc>,
+) -> StoreResult<HashMap<EventKey, (i64, u64)>> {
+    let rows: Vec<(i64, i64, DateTime<Utc>, i64, i64, i64)> = sqlx::query_as(
+        "SELECT id, subscription_id, window_start, base_bytes, limit_bytes, used_bytes FROM node_quota_events \
+         WHERE rule_id = $1 AND window_end > $2 \
+           AND ((lifted_at IS NULL AND cut_at IS NOT NULL AND (dropped_at IS NOT NULL OR cut_at < $3)) \
+                OR (lifted_at IS NULL AND cut_at IS NULL AND cut_started_at IS NULL AND tries >= $4 \
+                    AND cut_squad IS NOT DISTINCT FROM $5 AND fallback_squad IS NOT DISTINCT FROM $6) \
+                OR (lifted_at IS NOT NULL AND lift_reason NOT IN ('off', 'rule', 'topup')) \
+                OR (lifted_at IS NULL AND cut_squad IS NULL AND tries = 0))",
+    )
+    .bind(rule.id)
+    .bind(now)
+    .bind(dropped_before)
+    .bind(super::CUT_TRIES)
+    .bind(rule.cut_squad)
+    .bind(rule.fallback_squad)
+    .fetch_all(db.conn())
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, sub, window_start, base, limit, used)| {
+            (
+                EventKey {
+                    subscription_id: SubscriptionId(sub),
+                    window_start,
+                    base: bytes(base),
+                    limit: bytes(limit),
+                },
+                (id, bytes(used)),
+            )
+        })
+        .collect())
+}
+
+pub async fn save_used(db: &mut impl Db, used: &[(i64, u64)]) -> StoreResult<()> {
+    for part in used.chunks(5_000) {
+        let ids: Vec<i64> = part.iter().map(|(id, _)| *id).collect();
+        let used: Vec<i64> = part.iter().map(|(_, used)| big(*used)).collect();
+        sqlx::query(
+            "UPDATE node_quota_events e SET used_bytes = GREATEST(e.used_bytes, v.used) \
+             FROM unnest($1::bigint[], $2::bigint[]) AS v(id, used) WHERE e.id = v.id",
+        )
+        .bind(&ids)
+        .bind(&used)
+        .execute(db.conn())
+        .await?;
+    }
+    Ok(())
 }
 
 pub async fn event(db: &mut impl Db, id: i64) -> StoreResult<Option<Event>> {
@@ -721,6 +804,33 @@ pub async fn start_cut(
     Ok(())
 }
 
+pub async fn cancel_cut(db: &mut impl Db, id: i64) -> StoreResult<()> {
+    sqlx::query(
+        "UPDATE node_quota_events SET cut_started_at = NULL, planned_squads = NULL, gave_fallback = false \
+         WHERE id = $1 AND cut_at IS NULL AND lifted_at IS NULL",
+    )
+    .bind(id)
+    .execute(db.conn())
+    .await?;
+    Ok(())
+}
+
+pub async fn refused(
+    db: &mut impl Db,
+    rule: i64,
+    now: DateTime<Utc>,
+) -> StoreResult<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT note FROM node_quota_events WHERE rule_id = $1 AND window_end > $2 AND cut_squad IS NOT NULL \
+             AND cut_started_at IS NULL AND lifted_at IS NULL AND starts_with(note, $3) ORDER BY id DESC LIMIT 1",
+    )
+    .bind(rule)
+    .bind(now)
+    .bind(super::REFUSED)
+    .fetch_optional(db.conn())
+    .await?)
+}
+
 pub async fn finish_cut(db: &mut impl Db, id: i64, at: DateTime<Utc>) -> StoreResult<()> {
     sqlx::query(
         "UPDATE node_quota_events SET cut_at = $2, note = NULL WHERE id = $1 AND cut_at IS NULL",
@@ -791,17 +901,18 @@ pub async fn due_lifts(
 ) -> StoreResult<Vec<(i64, String)>> {
     Ok(sqlx::query_as(
         "SELECT id, reason FROM ( \
-             SELECT e.id, CASE \
+             SELECT e.id, e.lift_wait_at, CASE \
                  WHEN $2 THEN 'off' \
                  WHEN e.window_end <= $1 THEN 'window' \
                  WHEN r.deleted_at IS NOT NULL OR NOT r.enabled OR r.cut_squad IS DISTINCT FROM e.cut_squad \
                       OR r.fallback_squad IS DISTINCT FROM e.fallback_squad THEN 'rule' \
-                 WHEN c.free OR c.total_bytes - c.base_bytes < c.limit_bytes + c.extra_bytes THEN 'topup' \
+                 WHEN c.free OR c.total_bytes - c.base_bytes < c.limit_bytes + c.extra_bytes \
+                      THEN CASE WHEN c.base_bytes > e.base_bytes THEN 'renewal' ELSE 'topup' END \
              END AS reason \
              FROM node_quota_events e JOIN node_quota_rules r ON r.id = e.rule_id \
              LEFT JOIN node_quota_counters c ON c.rule_id = e.rule_id AND c.subscription_id = e.subscription_id \
              WHERE e.cut_started_at IS NOT NULL AND e.lifted_at IS NULL) due \
-         WHERE reason IS NOT NULL ORDER BY id LIMIT 500",
+         WHERE reason IS NOT NULL ORDER BY lift_wait_at NULLS FIRST, id LIMIT 5000",
     )
     .bind(now)
     .bind(everything)

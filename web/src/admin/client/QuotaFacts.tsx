@@ -27,7 +27,7 @@ export function QuotaFacts({ clientId, subscriptionId, phone }: { clientId: numb
         <div key={q.rule_id} className="pc-fact">
           <dt>{q.title}</dt>
           <dd>
-            <span className={q.event_id === null ? undefined : 'pc-warn'}>{line.text}</span>, {line.note}
+            <span className={q.cut_at === null ? undefined : 'pc-warn'}>{line.text}</span>, {line.note}
           </dd>
         </div>
       );
@@ -36,7 +36,7 @@ export function QuotaFacts({ clientId, subscriptionId, phone }: { clientId: numb
       <div key={q.rule_id} className="cc-fact">
         <span className="muted">{q.title}</span>
         <span className="cc-fact-v cc-renewal">
-          <span style={{ color: q.event_id === null ? 'inherit' : 'var(--warn)' }}>{line.text}</span>
+          <span style={{ color: q.cut_at === null ? 'inherit' : 'var(--warn)' }}>{line.text}</span>
           <span className="muted cc-renewal-note">{line.note}</span>
         </span>
       </div>

@@ -180,6 +180,7 @@ pub enum SquadCut {
     Done,
     Later(String),
     Skipped(String),
+    Refused(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

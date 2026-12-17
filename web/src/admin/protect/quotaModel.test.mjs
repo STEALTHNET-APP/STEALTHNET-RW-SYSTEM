@@ -59,13 +59,16 @@ test('правило описывается серверами и действи
 });
 
 test('состояние случая и строка клиента', () => {
-  assert.equal(quotaState(event({ cut_started_at: '2026-12-10T00:00:00Z' })).active, true);
+  assert.deepEqual(quotaState(event({ cut_started_at: 'x' })), { text: 'Снимаем сквад', sub: 'ждём ответа Remnawave', tone: 'muted', active: true });
+  assert.match(quotaState(event({ cut_started_at: 'x', cut_at: 'x' })).text, /^Сквад снят до/);
+  assert.deepEqual(quotaState(event({ note: 'Remnawave отказала снять сквад: нет прав' })), { text: 'Сквад не снят', sub: 'Remnawave отказала снять сквад: нет прав', tone: 'muted', active: false });
   assert.deepEqual(quotaState(event({ cut_started_at: 'x', lifted_at: 'y', lift_reason: 'renewal' })), { text: 'Сквад возвращён', sub: 'подписка продлена', tone: 'ink', active: false });
   assert.equal(quotaState(event({ cut_started_at: 'x', lifted_at: 'y', lift_reason: 'changed' })).text, 'Снятие закрыто');
   assert.equal(quotaState(event({ note: 'единственный сквад' })).sub, 'единственный сквад');
   assert.equal(quotaState(event({ cut_squad: null, warned_at: 'x' })).text, 'Клиент предупреждён');
-  const quota = { used_bytes: 12 * GB, limit_bytes: 10 * GB, extra_bytes: 5 * GB, window_end: '2030-01-01T00:00:00Z', free: false, event_id: null };
+  const quota = { used_bytes: 12 * GB, limit_bytes: 10 * GB, extra_bytes: 5 * GB, window_end: '2030-01-01T00:00:00Z', free: false, event_id: null, cut_at: null };
   assert.equal(plain(quotaLine(quota).text), '12 ГБ из 15 ГБ');
-  assert.match(quotaLine({ ...quota, event_id: 4 }).note, /сквад снят до/);
+  assert.match(quotaLine({ ...quota, event_id: 4, cut_at: '2026-12-10T00:00:00Z' }).note, /сквад снят до/);
+  assert.match(quotaLine({ ...quota, event_id: 4 }).note, /новый период/);
   assert.match(quotaLine({ ...quota, free: true }).note, /не действует/);
 });

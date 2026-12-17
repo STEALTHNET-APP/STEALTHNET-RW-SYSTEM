@@ -2495,7 +2495,14 @@ impl<'a> Fulfillment<'a> {
                 })
                 .await?;
         }
-        crate::subscriptions::quota::restart(&mut tx, subscription.id, self.services.now()).await?;
+        crate::subscriptions::quota::restart(
+            &mut tx,
+            subscription.id,
+            &plan.target.squads.iter().map(|s| s.0).collect::<Vec<_>>(),
+            &user.squad_ids().iter().map(|s| s.0).collect::<Vec<_>>(),
+            self.services.now(),
+        )
+        .await?;
         if custom && subscription.autorenew.enabled {
             tx.subscriptions()
                 .set_autorenew(subscription.id, AutoRenewState::default())

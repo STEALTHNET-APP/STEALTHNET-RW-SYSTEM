@@ -320,10 +320,19 @@ impl SubscriptionOps<'_> {
                     Ok(Ok(user))
                 }
                 TrafficRestriction::Squad { squad, previous } => {
+                    let previous = {
+                        let mut conn = self.services.store().conn().await?;
+                        super::quota::previous_of(&mut conn, id, *squad, previous).await?
+                    };
                     if squads_of(&current) != [*squad] {
                         let mut conn = self.services.store().conn().await?;
-                        if crate::grace::hand_over(&mut conn, id, *squad, previous).await? {
+                        if crate::grace::hand_over(&mut conn, id, *squad, &previous).await? {
                             return Ok(Ok(current));
+                        }
+                        if super::quota::hand_over(&mut conn, id, *squad, &previous).await? {
+                            return Ok(Err(Lifted::Changed(
+                                "доступ ещё ограничен другим правилом".into(),
+                            )));
                         }
                         return Ok(Err(Lifted::Changed(
                             "сквады подписки уже поменяли другим действием".into(),
