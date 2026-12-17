@@ -1148,7 +1148,7 @@ async fn subscriptions(
         state
             .services
             .subscriptions()
-            .list_for_client(client.0.client_id)
+            .list_with_charges(client.0.client_id)
             .await?,
     ))
 }

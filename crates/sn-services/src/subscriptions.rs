@@ -832,6 +832,29 @@ impl<'a> SubscriptionOps<'a> {
         &self,
         client_id: ClientId,
     ) -> ServiceResult<Vec<SubscriptionView>> {
+        let mut views = self.views_of(client_id).await?;
+        for view in &mut views {
+            if view.own_devices.as_ref().is_some_and(|own| own.applies) {
+                let next = self.next_charge(&view.subscription).await;
+                own_renewal(&mut view.own_devices, next);
+            }
+        }
+        Ok(views)
+    }
+
+    pub async fn list_with_charges(
+        &self,
+        client_id: ClientId,
+    ) -> ServiceResult<Vec<SubscriptionView>> {
+        let mut views = self.views_of(client_id).await?;
+        for view in &mut views {
+            view.next_charge = self.next_charge(&view.subscription).await;
+            own_renewal(&mut view.own_devices, view.next_charge);
+        }
+        Ok(views)
+    }
+
+    async fn views_of(&self, client_id: ClientId) -> ServiceResult<Vec<SubscriptionView>> {
         let mut conn = self.services.store().conn().await?;
         let client = conn.clients().get(client_id).await?;
         let now = self.services.now();
@@ -877,11 +900,6 @@ impl<'a> SubscriptionOps<'a> {
                 next_charge: None,
                 subscription,
             });
-        }
-        drop(conn);
-        for view in &mut views {
-            view.next_charge = self.next_charge(&view.subscription).await;
-            own_renewal(&mut view.own_devices, view.next_charge);
         }
         Ok(views)
     }

@@ -78,6 +78,15 @@ async fn shown(kit: &Kit, client: ClientId) -> SubscriptionView {
         .remove(0)
 }
 
+async fn charged(kit: &Kit, client: ClientId) -> SubscriptionView {
+    kit.services
+        .subscriptions()
+        .list_with_charges(client)
+        .await
+        .unwrap()
+        .remove(0)
+}
+
 fn monthly(view: &SubscriptionView) -> Option<i64> {
     view.tariff
         .as_ref()?
@@ -535,7 +544,7 @@ async fn сумма_автопродления_включает_докуплен
     let tariff = standard(&kit.services).await;
     let held = provision(&kit, client, &tariff, 30).await;
     assert_eq!(
-        shown(&kit, client).await.next_charge,
+        charged(&kit, client).await.next_charge,
         Some(Money::new(299, Currency::Usd))
     );
     limits(&kit, &held, Some(5), None).await.unwrap();
@@ -543,14 +552,15 @@ async fn сумма_автопродления_включает_докуплен
     assert_eq!(held.device_price, None);
     let quoted = quote(&kit, client, &renewal(&tariff, 30, &held)).await;
     assert_eq!(quoted.quote.total.minor, 299 + 198);
-    let view = shown(&kit, client).await;
+    let view = charged(&kit, client).await;
     assert!(view.own_devices.is_none());
     assert_eq!(view.next_charge, Some(quoted.quote.total));
+    assert_eq!(shown(&kit, client).await.next_charge, None);
     kit.services
         .subscriptions()
         .set_autorenew(held.id, false, None, crate::Actor::Client(client))
         .await
         .unwrap();
-    assert_eq!(shown(&kit, client).await.next_charge, None);
+    assert_eq!(charged(&kit, client).await.next_charge, None);
     kit.db.cleanup().await;
 }
