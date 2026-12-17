@@ -1635,6 +1635,7 @@
 
 .cb-plats.seg button {
   height: 44px;
+  padding-inline: 0;
   border: 2px solid transparent;
   border-radius: 14px;
   background: transparent;

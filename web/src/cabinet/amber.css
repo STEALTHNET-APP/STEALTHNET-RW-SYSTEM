@@ -376,10 +376,6 @@
   box-sizing: border-box;
 }
 
-:where([data-design='c']) .cb-plats.seg button {
-  padding-inline: 0;
-}
-
 @media (max-width: 350px) {
   :where([data-design='c']) .cb-plats.seg button {
     font-size: 14px;
