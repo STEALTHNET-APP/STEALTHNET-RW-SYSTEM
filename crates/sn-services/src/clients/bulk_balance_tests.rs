@@ -67,7 +67,7 @@ fn rows(report: &BalanceReport) -> Vec<(ClientId, Status, Option<Problem>, Optio
 }
 
 async fn letters(kit: &Kit) -> Vec<(ClientId, String)> {
-    jobs(&kit.services)
+    let mut sent: Vec<_> = jobs(&kit.services)
         .await
         .into_iter()
         .filter_map(|job| match job {
@@ -78,7 +78,9 @@ async fn letters(kit: &Kit) -> Vec<(ClientId, String)> {
             } if template.starts_with("balance_admin_") => Some((client_id, template)),
             _ => None,
         })
-        .collect()
+        .collect();
+    sent.sort_by_key(|(client_id, _)| client_id.0);
+    sent
 }
 
 async fn spend(kit: &Kit, id: ClientId, minor: i64) {
