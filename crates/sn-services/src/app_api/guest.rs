@@ -333,6 +333,12 @@ impl AppApi<'_> {
             order_id: order.id,
             started_at,
             ends_at: whole_seconds(started_at + Duration::days(i64::from(trial.days))),
+            variant: self
+                .services
+                .settings()
+                .trial
+                .each_variant
+                .then_some(trial.id),
         })
     }
 

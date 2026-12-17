@@ -503,6 +503,27 @@ impl<'c> OrdersRepo<'c> {
         .await?)
     }
 
+    pub async fn delivery_underway(&mut self, client_id: ClientId) -> StoreResult<bool> {
+        Ok(sqlx::query_scalar(&format!(
+            "SELECT EXISTS (SELECT 1 FROM orders o WHERE o.client_id = $1 \
+                 AND o.kind NOT IN ('topup', 'module') \
+                 AND (o.status = 'paid' OR (o.status = 'review' AND (o.kind = 'trial' OR {LIVE_REVIEW}))))"
+        ))
+        .bind(client_id.0)
+        .fetch_one(&mut *self.conn)
+        .await?)
+    }
+
+    pub async fn trial_underway(&mut self, client_id: ClientId) -> StoreResult<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM orders WHERE client_id = $1 AND kind = 'trial' \
+                 AND status IN ('paid', 'review') AND created_at > now() - interval '1 day')",
+        )
+        .bind(client_id.0)
+        .fetch_one(&mut *self.conn)
+        .await?)
+    }
+
     pub async fn refund_pending_settled(&mut self, id: OrderId) -> StoreResult<bool> {
         sqlx::query("SELECT id FROM payments WHERE order_id = $1 ORDER BY id FOR SHARE")
             .bind(id.0)

@@ -208,6 +208,8 @@ impl<'c> ClientsRepo<'c> {
             "WITH v AS ( \
                  SELECT kind, value FROM client_identities WHERE client_id = ANY($1) AND kind IN ('telegram', 'email') \
                  UNION SELECT kind, value FROM trial_claims WHERE client_id = ANY($1) AND kind IN ('telegram', 'email') \
+                 UNION SELECT kind, value FROM trial_variant_claims WHERE client_id = ANY($1) \
+                     AND kind IN ('telegram', 'email') \
                  UNION SELECT 'telegram', telegram_id::text FROM channel_bonuses WHERE client_id = ANY($1) \
                  UNION SELECT 'telegram', telegram_id::text FROM telegram_bonuses WHERE client_id = ANY($1) \
                  UNION SELECT 'telegram', telegram_id::text FROM client_sessions \
@@ -263,6 +265,10 @@ impl<'c> ClientsRepo<'c> {
         let guarded = [
             format!(
                 "DELETE FROM trial_claims t USING clients x WHERE x.id = ANY($1) AND t.client_id = x.id \
+                 AND NOT EXISTS ({HELD_SINCE} AND i.kind = t.kind AND i.value = t.value)"
+            ),
+            format!(
+                "DELETE FROM trial_variant_claims t USING clients x WHERE x.id = ANY($1) AND t.client_id = x.id \
                  AND NOT EXISTS ({HELD_SINCE} AND i.kind = t.kind AND i.value = t.value)"
             ),
             format!(

@@ -172,6 +172,9 @@ async fn site(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if !settings.trial.after.is_home() {
         trial["after"] = serde_json::json!(settings.trial.after);
     }
+    if settings.trial.after_subscription() {
+        trial["each"] = serde_json::json!(true);
+    }
     tagged(
         &headers,
         &serde_json::json!({

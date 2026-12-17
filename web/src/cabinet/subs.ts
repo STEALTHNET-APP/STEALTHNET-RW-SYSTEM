@@ -2,7 +2,7 @@ import { dateLong } from '../lib/format';
 import { t } from '../lib/i18n';
 import { readStored, writeStored } from '../lib/theme';
 import type { Site } from '../lib/types';
-import type { SubscriptionView, Tone } from './model';
+import { planName, type SubscriptionView, type Tone } from './model';
 import { betterStart, byTimeLeft, listed, numbered, numberOf } from './subOrder';
 
 export { useShowPressed } from '../lib/scrollRow';
@@ -21,19 +21,27 @@ export function pendingTrial(view: SubscriptionView | null | undefined): boolean
   return view?.status === 'no_subscription' && view.subscription.kind === 'trial';
 }
 
-function baseName(view: SubscriptionView): string {
-  return view.tariff?.name ?? (view.subscription.kind === 'trial' ? t('Пробный период') : t('Подписка'));
+export function runningTrials(list: SubscriptionView[]): SubscriptionView[] {
+  return list.filter((v) => v.subscription.kind === 'trial' && !['no_subscription', 'expired', 'blocked'].includes(v.status));
+}
+
+export function freshTrial(list: SubscriptionView[], known: number[] = []): SubscriptionView | null {
+  return runningTrials(list).find((v) => !known.includes(v.subscription.id)) ?? null;
+}
+
+export function listStamp(list: SubscriptionView[]): string {
+  return list.map((v) => `${v.subscription.id}:${v.status}`).join(' ');
 }
 
 export function subName(view: SubscriptionView, list: SubscriptionView[], site: Site): string {
   if (site.appearance.subscription_names === 'number' && list.length > 1) {
     return t('Подписка №{n}', { n: numberOf(view.subscription.id, list) });
   }
-  return numbered(baseName(view), view.subscription.id, list);
+  return numbered(planName(view), view.subscription.id, list);
 }
 
 export function subLabel(view: SubscriptionView, list: SubscriptionView[], site: Site): string {
-  return site.appearance.subscription_names === 'bot' ? listed(baseName(view), view.subscription.id, list) : subName(view, list, site);
+  return site.appearance.subscription_names === 'bot' ? listed(planName(view), view.subscription.id, list) : subName(view, list, site);
 }
 
 export function subUntil(iso: string, site: Site): string {
@@ -103,9 +111,12 @@ export function fullCategory(list: SubscriptionView[], multi: boolean, category:
   return held.length >= limit ? held : null;
 }
 
-export function payTargets(list: SubscriptionView[], multi: boolean, full: SubscriptionView[] | null = null): PayTarget[] {
+export function payTargets(list: SubscriptionView[], multi: boolean, full: SubscriptionView[] | null = null, each = false): PayTarget[] {
   if (full && full.length > 0) {
     return full.map((v) => v.subscription.id);
+  }
+  if (multi && each && list.filter((v) => v.subscription.kind === 'trial').length > 1) {
+    return list.map((v) => v.subscription.id);
   }
   const renewable = list.filter((v) => !(multi && v.subscription.kind === 'trial')).map((v) => v.subscription.id);
   return multi || renewable.length === 0 ? [...renewable, 'new'] : renewable;
@@ -127,7 +138,8 @@ export function resolveTarget(targets: PayTarget[], list: SubscriptionView[], mu
   if (multi && typeof want === 'number' && list.some((v) => v.subscription.id === want && v.subscription.kind === 'trial')) {
     return 'new';
   }
-  return targets[0] ?? 'new';
+  const trials = want === 'new' ? list.filter((v) => v.subscription.kind === 'trial' && targets.includes(v.subscription.id)) : [];
+  return trials.at(-1)?.subscription.id ?? targets[0] ?? 'new';
 }
 
 export function targetView(list: SubscriptionView[], target: PayTarget | null, multi: boolean): SubscriptionView | null {
@@ -135,6 +147,14 @@ export function targetView(list: SubscriptionView[], target: PayTarget | null, m
     return list.find((v) => v.subscription.id === target) ?? null;
   }
   return multi ? (list.find((v) => v.subscription.kind === 'trial') ?? null) : null;
+}
+
+export function targetTitle(view: SubscriptionView | null, list: SubscriptionView[], multi: boolean, site: Site): string {
+  if (!view) {
+    return t('Новая подписка');
+  }
+  const name = subName(view, list, site);
+  return multi && view.subscription.kind === 'trial' ? t('Вместо пробного «{name}»', { name: name.replace(/ · (\d+)$/, '\u00a0·\u00a0$1') }) : t('Продлить «{name}»', { name });
 }
 
 export function newTargetNote(list: SubscriptionView[], multi: boolean): string {

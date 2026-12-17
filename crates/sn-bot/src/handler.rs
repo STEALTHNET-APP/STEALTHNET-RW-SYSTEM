@@ -39,6 +39,7 @@ use sn_services::email_bonus::EmailReminderView;
 use sn_services::ext_modules::bot as ext_bot;
 use sn_services::subscriptions::SubscriptionView;
 use sn_store::Db;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -1020,11 +1021,34 @@ pub async fn tariff_name(services: &Services, tariff_id: Option<TariffId>) -> St
     found.map_or_else(fallback, |t| t.name)
 }
 
-pub async fn subscription_names(services: &Services, subs: &[Subscription]) -> Vec<String> {
-    let mut bases = Vec::with_capacity(subs.len());
+pub async fn base_names(services: &Services, subs: &[Subscription]) -> Vec<String> {
+    let mut trials = match services.store().conn().await {
+        Ok(mut conn) => services
+            .checkout()
+            .trial_names(&mut conn, subs)
+            .await
+            .unwrap_or_default(),
+        Err(_) => HashMap::new(),
+    };
+    let mut names = Vec::with_capacity(subs.len());
     for sub in subs {
-        bases.push(tariff_name(services, sub.tariff_id).await);
+        names.push(match trials.remove(&sub.id) {
+            Some(name) => name,
+            None => tariff_name(services, sub.tariff_id).await,
+        });
     }
+    names
+}
+
+pub async fn base_name(services: &Services, sub: &Subscription) -> String {
+    base_names(services, std::slice::from_ref(sub))
+        .await
+        .pop()
+        .unwrap_or_default()
+}
+
+pub async fn subscription_names(services: &Services, subs: &[Subscription]) -> Vec<String> {
+    let bases = base_names(services, subs).await;
     let mut held = Vec::new();
     if let Some(first) = subs.first()
         && let Ok(mut conn) = services.store().conn().await
@@ -1079,9 +1103,38 @@ pub(crate) async fn trial_available(
     if !services.settings().trial.is_offered() {
         return Ok(false);
     }
+    if services.settings().trial.each_variant {
+        return Ok(services.checkout().trial_open(client.id).await?);
+    }
     let mut conn = services.store().conn().await?;
     let identities = proven_identities(conn.clients().identities(client.id).await?);
     Ok(!conn.trials().was_claimed(client.id, &identities).await?)
+}
+
+async fn trials_left(
+    services: &Services,
+    client: &Client,
+    subscribed: bool,
+) -> Result<(bool, Option<String>), BotError> {
+    if !services.settings().trial.after_subscription() {
+        return Ok((
+            !subscribed && trial_available(services, client).await?,
+            None,
+        ));
+    }
+    let left = services.checkout().trial_variants(client.id).await?;
+    let name = match left.as_slice() {
+        [only] => Some(only.name.trim().to_string()).filter(|name| !name.is_empty()),
+        _ => None,
+    };
+    Ok((!left.is_empty(), name))
+}
+
+fn named_trial(c: &BotContent, button: Button, name: &str) -> Button {
+    Button {
+        text: ui::label(c, "menu.btn.trial_named", &[("variant", Text(name))]),
+        ..button
+    }
 }
 
 const MODULES_SLOT: &str = "menu.btn.modules";
@@ -1433,7 +1486,7 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
         }
         [] => lines.add(menu_text(c, "menu.no_subscription", &[], &common)),
         [only] => {
-            let tariff = tariff_name(services, only.tariff_id).await;
+            let tariff = base_name(services, only).await;
             let grace = graces
                 .iter()
                 .find(|(id, _)| *id == only.id)
@@ -1447,8 +1500,8 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
             }
         }
         many => {
-            for (index, subscription) in many.iter().enumerate() {
-                let tariff = tariff_name(services, subscription.tariff_id).await;
+            let names = base_names(services, many).await;
+            for (index, (subscription, tariff)) in many.iter().zip(names).enumerate() {
                 let status = status_text(c, subscription, now);
                 let mark = text::status_mark(subscription, now);
                 let number = (index + 1).to_string();
@@ -1483,7 +1536,7 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
     lines.add(email_reminder_line(services, c, client, &common).await?);
     let install = Install::load(services).await;
     let subscribed = !subscriptions.is_empty();
-    let trial_left = !subscribed && install.trial && trial_available(services, client).await?;
+    let (trial_left, trial_name) = trials_left(services, client, subscribed).await?;
     let money = !install.balance
         && match balance {
             Some(balance) => balance.minor > 0,
@@ -1501,7 +1554,10 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
                     .collect::<Vec<_>>();
             }
             menu_button(c, &install, key)
-                .map(|button| (key, button))
+                .map(|button| match (&trial_name, key) {
+                    (Some(name), "menu.btn.trial") => (key, named_trial(c, button, name)),
+                    _ => (key, button),
+                })
                 .into_iter()
                 .collect()
         })

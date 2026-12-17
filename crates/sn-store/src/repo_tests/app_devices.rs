@@ -21,6 +21,7 @@ async fn guest(db: &mut impl Db, input: Guest<'_>) -> (ClientId, Option<OrderId>
             order_id: order(db, client, usd(100)).await,
             started_at: now,
             ends_at: now + Duration::days(3),
+            variant: None,
         }),
         false => None,
     };
@@ -329,5 +330,41 @@ async fn удаление_клиента_стирает_запись_устро�
             .is_some()
     );
     drop(conn);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn закончившаяся_подписка_взявшего_один_вариант_завершается_как_у_остальных() {
+    let Some(db) = test_store().await else { return };
+    let tried = {
+        let mut conn = db.store.conn().await.unwrap();
+        let id = client(&mut conn, &Person::NOBODY).await;
+        conn.clients()
+            .add_identity(
+                id,
+                &NewIdentity::new(IdentityKind::Email, "one@example.com", true).unwrap(),
+            )
+            .await
+            .unwrap();
+        let identities = [(IdentityKind::Email, "one@example.com".to_string())];
+        assert!(
+            conn.trials()
+                .claim_variant(id, &identities, 2, &[])
+                .await
+                .unwrap()
+        );
+        assert!(
+            !conn
+                .trials()
+                .claim_variant(id, &identities, 2, &[])
+                .await
+                .unwrap()
+        );
+        let used = conn.trials().used(id, &identities).await.unwrap();
+        assert!(!used.all && used.variants == [2] && used.earlier.is_empty());
+        assert!(!conn.trials().claim(id, &identities).await.unwrap());
+        id
+    };
+    assert!(expired(&db, tried).await);
     db.cleanup().await;
 }

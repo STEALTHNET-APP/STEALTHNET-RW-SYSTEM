@@ -20,9 +20,9 @@ import { EmailReminderBlock } from './EmailReminder';
 import { TelegramReminderBlock } from './TelegramReminder';
 import { PromoBox } from './PromoBox';
 import { SubSwitch, useSubDetail, useSubs } from './SubSwitch';
-import { pendingTrial } from './subs';
+import { freshTrial, listStamp, pendingTrial, runningTrials } from './subs';
 import { explanation, heldBalance, periodTitle, quotaMeter, statusWord, trafficLine, type Catalog, type Referral } from './model';
-import { loadTrial, NO_TRIAL, requestTrial, trialFacts, trialPlaces, trialTitle, TRIAL_PREPARING, type TrialCheck, type TrialOffer } from './trial';
+import { lastTrialName, loadTrial, NO_TRIAL, requestTrial, trialFacts, trialPlaces, trialTitle, TRIAL_PREPARING, type TrialCheck, type TrialOffer } from './trial';
 
 function failText(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
@@ -58,10 +58,12 @@ export function SubscriptionPage() {
   const trialCaptcha = captchaOf(trialCheck);
   const error = pageError ?? subs.error;
   const trialOn = !!site.trial?.enabled;
+  const trialEach = trialOn && site.trial?.each === true;
   const noSub = view === null;
+  const trialStamp = trialEach && subs.list ? listStamp(subs.list) : '';
 
   useEffect(() => {
-    if (!trialOn || !noSub) {
+    if (!trialOn || !(noSub || trialStamp)) {
       setTrial(NO_TRIAL);
       return;
     }
@@ -72,7 +74,7 @@ export function SubscriptionPage() {
     return () => {
       live = false;
     };
-  }, [trialOn, noSub]);
+  }, [trialOn, noSub, trialStamp]);
 
   useEffect(() => {
     api<Referral>('/api/client/m/referral/me')
@@ -187,9 +189,15 @@ export function SubscriptionPage() {
       setTrialCheck(null);
       setTrialOpen(false);
       setTrial(TRIAL_PREPARING);
+      const known = runningTrials(subs.list ?? []).map((v) => v.subscription.id);
       for (let i = 0; i < 10; i += 1) {
         await new Promise((r) => window.setTimeout(r, 1500));
-        if ((await subs.reload()).some((item) => !pendingTrial(item))) {
+        const list = await subs.reload();
+        const fresh = trialEach ? freshTrial(list, known) : null;
+        if (fresh && list.length > 1) {
+          subs.choose(fresh.subscription.id);
+        }
+        if (trialEach ? fresh : list.some((item) => !pendingTrial(item))) {
           break;
         }
       }
@@ -210,7 +218,7 @@ export function SubscriptionPage() {
     setTrialBusy(true);
     setError(null);
     try {
-      if ((await subs.reload()).length === 0) {
+      if ((await subs.reload()).length === 0 || trialEach) {
         setTrial(await loadTrial());
       }
     } catch (err) {
@@ -240,9 +248,10 @@ export function SubscriptionPage() {
   }
 
   const blocked = me.client.status === 'blocked';
-  const preparing = !blocked && (pendingTrial(view) || (!view && trial.preparing === true));
+  const preparing = !blocked && (pendingTrial(view) || ((!view || view.status === 'expired') && trial.preparing === true));
   const trialChoices = trial.available ? trial.variants : [];
   const trialSingle = trialChoices.length === 1 ? trialChoices[0] : null;
+  const trialName = lastTrialName(trial, trialEach);
   const trialPicked = trialChoices.find((choice) => choice.id === trialPick) ?? null;
   const status = statusWord(view, blocked);
   const note = explanation(view, blocked);
@@ -290,37 +299,23 @@ export function SubscriptionPage() {
     </button>
   );
 
-  const subCard = preparing ? (
-    <Card className="cb-sub" label={t('Подписка')}>
-      <h1 className="cb-h1">{t('Подписка готовится')}</h1>
-      <p className="cb-ink2" role="status">
-        {t('Пробный период оформляется, обычно это занимает меньше минуты.')}
-      </p>
-      <div className={phone ? 'cb-btns col' : 'cb-btns'}>
-        <button type="button" className="cb-main" onClick={() => void refreshTrial()} disabled={trialBusy}>
-          {trialBusy ? t('Обновляем…') : t('Обновить')}
+  const trialButtons = (
+    <>
+      {trialSingle && !trialCheck ? (
+        <button type="button" className="cb-second" onClick={() => void startTrial(trialSingle.id)} disabled={trialBusy}>
+          {trialBusy ? t('Включаем…') : trialName ? t('Попробовать «{name}» {days}', { name: trialName, days: days(trialSingle.days) }) : t('Попробовать бесплатно {days}', { days: days(trialSingle.days) })}
         </button>
-      </div>
-    </Card>
-  ) : !view ? (
-    <Card className="cb-sub" label={t('Подписка')}>
-      <h1 className="cb-h1">{t('Подписки пока нет')}</h1>
-      <p className="cb-ink2">{t('Выберите тариф — подписка начнёт работать сразу после оплаты.')}</p>
-      <div className={phone ? 'cb-btns col' : 'cb-btns'}>
-        <Link to="/cabinet/pay" className="cb-main">
-          {t('Выбрать тариф')}
-        </Link>
-        {trialSingle && !trialCheck ? (
-          <button type="button" className="cb-second" onClick={() => void startTrial(trialSingle.id)} disabled={trialBusy}>
-            {trialBusy ? t('Включаем…') : t('Попробовать бесплатно {days}', { days: days(trialSingle.days) })}
-          </button>
-        ) : null}
-        {trialChoices.length > 1 && !trialCheck && !trialOpen ? (
-          <button type="button" className="cb-second" onClick={() => setTrialOpen(true)}>
-            {t('Попробовать бесплатно')}
-          </button>
-        ) : null}
-      </div>
+      ) : null}
+      {trialChoices.length > 1 && !trialCheck && !trialOpen ? (
+        <button type="button" className="cb-second" onClick={() => setTrialOpen(true)}>
+          {view ? t('Выбрать вариант') : t('Попробовать бесплатно')}
+        </button>
+      ) : null}
+    </>
+  );
+
+  const trialPanels = (
+    <>
       {trialChoices.length > 1 && trialOpen && !trialCheck ? (
         <div className="cb-trial" role="group" aria-labelledby="cb-trial-h">
           <h2 id="cb-trial-h" className="cb-trial-h">
@@ -389,6 +384,68 @@ export function SubscriptionPage() {
           ) : null}
         </div>
       ) : null}
+    </>
+  );
+
+  const trialPlacesLeft = trialSingle ? trialPlaces(trialSingle) : [];
+  const trialCard =
+    trialEach && view && !preparing && !blocked && (trialChoices.length || trial.preparing) ? (
+      <Card className="cb-sub" label={t('Попробовать бесплатно')}>
+        <h2 className="cb-h2">{trial.preparing ? t('Пробный период') : t('Попробовать бесплатно')}</h2>
+        {trial.preparing ? (
+          <p className="cb-ink2" role="status">
+            {t('Пробный период оформляется, обычно это занимает меньше минуты.')}
+          </p>
+        ) : trialSingle ? (
+          <p className="cb-ink2">
+            {trialName ? `${trialName}: ` : ''}
+            {trialFacts(trialSingle).replace(/(\d) /g, '$1\u00a0')}
+            {trialPlacesLeft.length ? (
+              <>
+                {'. '}
+                {t('Серверы:')} <Countries codes={trialPlacesLeft} />
+              </>
+            ) : null}
+          </p>
+        ) : (
+          <p className="cb-ink2">{t('Каждый вариант можно попробовать один раз.')}</p>
+        )}
+        <div className={phone ? 'cb-btns col' : 'cb-btns'}>
+          {trial.preparing ? (
+            <button type="button" className="cb-second" onClick={() => void refreshTrial()} disabled={trialBusy}>
+              {trialBusy ? t('Обновляем…') : t('Обновить')}
+            </button>
+          ) : (
+            trialButtons
+          )}
+        </div>
+        {trialPanels}
+      </Card>
+    ) : null;
+
+  const subCard = preparing ? (
+    <Card className="cb-sub" label={t('Подписка')}>
+      <h1 className="cb-h1">{t('Подписка готовится')}</h1>
+      <p className="cb-ink2" role="status">
+        {t('Пробный период оформляется, обычно это занимает меньше минуты.')}
+      </p>
+      <div className={phone ? 'cb-btns col' : 'cb-btns'}>
+        <button type="button" className="cb-main" onClick={() => void refreshTrial()} disabled={trialBusy}>
+          {trialBusy ? t('Обновляем…') : t('Обновить')}
+        </button>
+      </div>
+    </Card>
+  ) : !view ? (
+    <Card className="cb-sub" label={t('Подписка')}>
+      <h1 className="cb-h1">{t('Подписки пока нет')}</h1>
+      <p className="cb-ink2">{t('Выберите тариф — подписка начнёт работать сразу после оплаты.')}</p>
+      <div className={phone ? 'cb-btns col' : 'cb-btns'}>
+        <Link to="/cabinet/pay" className="cb-main">
+          {t('Выбрать тариф')}
+        </Link>
+        {trialButtons}
+      </div>
+      {trialPanels}
       <PromoBox subs={subs} />
     </Card>
   ) : (
@@ -583,6 +640,7 @@ export function SubscriptionPage() {
         <SubSwitch subs={subs} />
         {errorLine}
         {subCard}
+        {trialCard}
         <EmailReminderBlock />
         <TelegramReminderBlock />
         <ChannelBonusBlock />
@@ -608,6 +666,7 @@ export function SubscriptionPage() {
       <div className="cb-col left">
         {errorLine}
         {subCard}
+        {trialCard}
         {connectCard}
         {devicesCard}
       </div>

@@ -19,6 +19,7 @@ pub struct AppTrial {
     pub order_id: OrderId,
     pub started_at: DateTime<Utc>,
     pub ends_at: DateTime<Utc>,
+    pub variant: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -168,8 +169,8 @@ impl<'c> AppDevicesRepo<'c> {
         let row: AppDeviceRow = sqlx::query_as(&format!(
             "INSERT INTO app_devices (device_hash, client_id, fingerprint_hash, network_hash, platform, \
              device_model, os_version, app_version, trial_order_id, trial_started_at, trial_ends_at, \
-             trial_denied_reason, created_at, last_seen_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13) RETURNING {COLUMNS}"
+             trial_denied_reason, created_at, last_seen_at, trial_variant) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, $14) RETURNING {COLUMNS}"
         ))
         .bind(device.device_hash)
         .bind(device.client_id.0)
@@ -184,6 +185,12 @@ impl<'c> AppDevicesRepo<'c> {
         .bind(device.trial.map(|t| t.ends_at))
         .bind(device.trial_denied_reason)
         .bind(device.at)
+        .bind(
+            device
+                .trial
+                .and_then(|t| t.variant)
+                .and_then(|id| i32::try_from(id).ok()),
+        )
         .fetch_one(&mut *self.conn)
         .await?;
         Ok(row.into())
@@ -273,7 +280,8 @@ impl<'c> AppDevicesRepo<'c> {
     ) -> StoreResult<bool> {
         Ok(sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM app_devices d JOIN orders o ON o.id = d.trial_order_id \
-             WHERE d.client_id = $1 AND o.subscription_id = $2)",
+             WHERE d.client_id = $1 AND o.subscription_id = $2 AND NOT EXISTS (SELECT 1 FROM orders l \
+                 WHERE l.subscription_id = $2 AND l.kind = 'trial' AND l.id > o.id))",
         )
         .bind(client_id.0)
         .bind(subscription_id.0)

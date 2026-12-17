@@ -7,13 +7,14 @@ import { Icon, type IconName } from '../lib/icons';
 import { supportScreen, supportWay } from '../lib/support';
 import type { Site } from '../lib/types';
 import type { Referral } from '../cabinet/model';
-import { loadTrial, NO_TRIAL, type TrialOffer } from '../cabinet/trial';
+import { listStamp } from '../cabinet/subs';
+import { lastTrialName, loadTrial, NO_TRIAL, type TrialOffer } from '../cabinet/trial';
 import { friendsPath, isSection, linkIcon, linkUrl, pick, say, SECTION_ICONS, sectionPath, shownTo, type Audience, type Item, type SectionKey } from './config';
 import { actionText, rowText, tabText } from './labels';
 import { useMini } from './MiniApp';
 import { openExternal } from './telegram';
 
-export type Extras = { referral: Referral | null; gifts: boolean; spins: number | null; trial: boolean; preparing: boolean; refreshTrial: () => Promise<void> };
+export type Extras = { referral: Referral | null; gifts: boolean; spins: number | null; trial: boolean; trialName?: string | null; preparing: boolean; refreshTrial: () => Promise<void> };
 
 export type Target = { to?: string; url?: string };
 
@@ -27,6 +28,10 @@ export function rowLabel(key: SectionKey): string {
 
 export function actionLabel(key: SectionKey): string {
   return t(actionText(key));
+}
+
+export function trialText(extras: Extras): string | null {
+  return extras.trialName ? t('Попробовать «{name}»', { name: extras.trialName }) : null;
 }
 
 export function supportTarget(site: Site): Target | null {
@@ -63,7 +68,7 @@ export function useGifts(wanted: boolean): boolean {
 }
 
 export function useExtras(wanted = true): Extras {
-  const { demo, site, view, reload } = useMini();
+  const { demo, site, subs, view, reload } = useMini();
   const [referral, setReferral] = useState<Referral | null>(null);
   const gifts = useGifts(wanted);
   const [spins, setSpins] = useState<number | null>(null);
@@ -71,6 +76,8 @@ export function useExtras(wanted = true): Extras {
   const load = wanted && !demo;
   const noSub = !view;
   const trialOn = !!site.trial?.enabled;
+  const each = trialOn && site.trial?.each === true;
+  const stamp = each ? listStamp(subs) : '';
 
   useEffect(() => {
     if (!load) {
@@ -85,7 +92,7 @@ export function useExtras(wanted = true): Extras {
   }, [load]);
 
   useEffect(() => {
-    if (!load || !noSub || !trialOn) {
+    if (!load || !(noSub || stamp) || !trialOn) {
       setOffer(NO_TRIAL);
       return;
     }
@@ -96,7 +103,7 @@ export function useExtras(wanted = true): Extras {
     return () => {
       live = false;
     };
-  }, [load, noSub, trialOn]);
+  }, [load, noSub, trialOn, stamp]);
 
   const refreshTrial = useCallback(async () => {
     await reload();
@@ -105,7 +112,7 @@ export function useExtras(wanted = true): Extras {
       .catch(() => undefined);
   }, [reload]);
 
-  return demo ?? { referral, gifts, spins, trial: offer.available, preparing: offer.preparing === true, refreshTrial };
+  return demo ?? { referral, gifts, spins, trial: offer.available, trialName: lastTrialName(offer, each), preparing: offer.preparing === true, refreshTrial };
 }
 
 export function useTargets(extras: Extras): (key: SectionKey) => Target | null {
@@ -173,7 +180,7 @@ export function useRows(extras: Extras, state: Audience): (items: Item[]) => Row
         }
         const fresh = item.std === 'support' && !!at.to && unread > 0;
         const value = fresh ? unreadText(unread) : rowValue(item.std, extras, me.payments_count ?? 0);
-        return [{ key: item.std, label: pick(item.label, lang, rowLabel(item.std)), icon: SECTION_ICONS[item.std], value, fresh, target: at, away: false }];
+        return [{ key: item.std, label: pick(item.label, lang, (item.std === 'trial' && trialText(extras)) || rowLabel(item.std)), icon: SECTION_ICONS[item.std], value, fresh, target: at, away: false }];
       }
       const at = shownTo(item.for, state) ? link(item.to) : null;
       const label = say(item.label, lang);

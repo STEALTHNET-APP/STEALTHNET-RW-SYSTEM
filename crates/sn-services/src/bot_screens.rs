@@ -14,6 +14,7 @@ use sn_domain::bot_screens::{
 use sn_domain::client::Locale;
 use sn_domain::ids::AdminId;
 use sn_domain::module::ModuleId;
+use sn_domain::settings::TrialSettings;
 use sn_store::{Db, LockSpace};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -231,6 +232,16 @@ impl Variant {
         }
     }
 
+    fn trial(self, trial: &TrialSettings, multi: bool) -> bool {
+        match self {
+            Variant::New | Variant::NoUsername => trial.is_offered(),
+            Variant::Expired => trial.after_subscription(),
+            Variant::One | Variant::Several | Variant::ModulesOff => {
+                trial.beside_subscription(multi)
+            }
+        }
+    }
+
     fn facts(self, base: &Facts, trial_offered: bool) -> (Facts, Values) {
         let (subscribed, active, visible, count) = match self {
             Variant::New | Variant::NoUsername => (false, false, 0, 0),
@@ -241,7 +252,7 @@ impl Variant {
         let mut facts = base.clone();
         facts.subscribed = Some(subscribed);
         facts.active = Some(active);
-        facts.trial = Some(!subscribed && trial_offered);
+        facts.trial = Some(trial_offered);
         if self == Variant::ModulesOff {
             facts.modules.clear();
         }
@@ -943,7 +954,12 @@ impl<'a> BotScreensOps<'a> {
         let (schema, problems) = screens::prepare(&request.schema, &context(self.services));
         let locale = self.services.locale_of(request.locale);
         let base = base_facts(self.services, locale);
-        let trial = self.services.settings().trial.is_offered();
+        let trial = {
+            let settings = self.services.settings();
+            request
+                .variant
+                .trial(&settings.trial, settings.multi_subscriptions)
+        };
         let (facts, mut values) = request.variant.facts(&base, trial);
         values.unavailable = self
             .services

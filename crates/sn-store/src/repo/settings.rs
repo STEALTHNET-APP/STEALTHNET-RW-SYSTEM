@@ -30,6 +30,14 @@ impl<'c> SettingsRepo<'c> {
         }
     }
 
+    pub async fn lock_as<T: DeserializeOwned>(&mut self, key: &str) -> StoreResult<Option<T>> {
+        sqlx::query("SELECT key FROM settings WHERE key = $1 FOR UPDATE")
+            .bind(key)
+            .execute(&mut *self.conn)
+            .await?;
+        self.get_as(key).await
+    }
+
     pub async fn set(&mut self, key: &str, value: &Value, by: Option<AdminId>) -> StoreResult<()> {
         sqlx::query(
             "INSERT INTO settings (key, value, updated_by, updated_at) VALUES ($1, $2, $3, now()) \

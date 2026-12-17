@@ -1508,3 +1508,85 @@ fn ошибки_сервиса_получают_коды_приложения() 
             .contains("секрет")
     );
 }
+
+#[tokio::test]
+async fn вариант_гостя_помнится_когда_он_создаёт_кабинет() {
+    let Some(kit) = app_kit().await else { return };
+    let each = async |on: bool| {
+        {
+            let mut conn = kit.services.store().conn().await.unwrap();
+            conn.settings()
+                .set_as(
+                    keys::TRIAL,
+                    &TrialSettings {
+                        enabled: true,
+                        each_variant: on,
+                        variants: vec![
+                            trial_variant(1, "Обычный", true, 3, 1, &[1]),
+                            trial_variant(2, "Мобильный", true, 2, 1, &[2]),
+                        ],
+                        ..TrialSettings::default()
+                    },
+                    None,
+                )
+                .await
+                .unwrap();
+        }
+        kit.services.reload().await.unwrap();
+        kit.services.set_remna(Some(kit.remna.clone()));
+    };
+    let app = kit.services.app_api();
+    let finish = async |id| {
+        let found = {
+            let mut conn = kit.services.store().conn().await.unwrap();
+            conn.subscriptions().by_client(id).await.unwrap().remove(0)
+        };
+        expire_in(
+            &kit,
+            &found,
+            Utc::now() - Duration::hours(1),
+            sn_domain::subscription::SubscriptionStatus::Expired,
+        )
+        .await;
+        let mut conn = kit.services.store().conn().await.unwrap();
+        conn.clients()
+            .add_identity(
+                id,
+                &NewIdentity::new(
+                    IdentityKind::Email,
+                    &format!("guest{}@example.com", id.0),
+                    true,
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+    };
+    each(false).await;
+    let old = enter(&kit, "c1b2c3d4e5f60718", "203.0.113.6").await;
+    each(true).await;
+    let guest = enter(&kit, DEVICE, "203.0.113.5").await;
+    assert!(guest.status.subscription.trial_variants.is_empty());
+    let id = guest.login.principal.client_id;
+    finish(id).await;
+    let state = app.status(id, None).await.unwrap().subscription;
+    assert!(state.trial_available);
+    assert_eq!(
+        state
+            .trial_variants
+            .iter()
+            .map(|v| (v.id, v.name.as_str(), v.days))
+            .collect::<Vec<_>>(),
+        [(2, "Мобильный", 2)]
+    );
+    let old_id = old.login.principal.client_id;
+    finish(old_id).await;
+    let state = app.status(old_id, None).await.unwrap().subscription;
+    assert!(!state.trial_available && state.trial_variants.is_empty());
+    each(false).await;
+    let state = app.status(id, None).await.unwrap();
+    assert!(!state.subscription.trial_available);
+    let json = serde_json::to_value(&state).unwrap();
+    assert!(json["subscription"].get("trial_variants").is_none());
+    kit.db.cleanup().await;
+}

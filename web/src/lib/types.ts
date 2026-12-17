@@ -31,7 +31,7 @@ export type Site = {
   appearance: Appearance;
   connect?: { mode: 'ours' | 'remnawave'; page_config: string | null };
   autorenew_days_before?: number;
-  trial?: { enabled: boolean; days: number; after?: 'connect' };
+  trial?: { enabled: boolean; days: number; after?: 'connect'; each?: boolean };
   documents?: SiteDocument[];
   email_auth?: 'password' | 'code' | null;
   email_reset?: boolean;

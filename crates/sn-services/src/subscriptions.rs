@@ -121,6 +121,8 @@ pub struct SubscriptionView {
     pub quotas: Vec<SubQuota>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub renewal_from: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trial_name: Option<String>,
 }
 
 async fn tariff_brief(
@@ -638,6 +640,12 @@ impl<'a> SubscriptionOps<'a> {
         .await?;
         let renewal_from =
             crate::renewal_rules::renewal_from(&mut conn, subscription.id, now).await?;
+        let trial_name = self
+            .services
+            .checkout()
+            .trial_names(&mut conn, std::slice::from_ref(&subscription))
+            .await?
+            .remove(&subscription.id);
         Ok(SubscriptionView {
             status: admin_status(Some(&subscription), client.is_blocked(), now),
             progress: period_progress(&subscription, now),
@@ -653,6 +661,7 @@ impl<'a> SubscriptionOps<'a> {
             grace,
             quotas,
             renewal_from,
+            trial_name,
             subscription,
         })
     }
@@ -698,6 +707,11 @@ impl<'a> SubscriptionOps<'a> {
         let client = conn.clients().get(client_id).await?;
         let now = self.services.now();
         let subscriptions = conn.subscriptions().by_client(client_id).await?;
+        let mut trial_names = self
+            .services
+            .checkout()
+            .trial_names(&mut conn, &subscriptions)
+            .await?;
         let mut views = Vec::with_capacity(subscriptions.len());
         let currency = self.services.settings().currency;
         for subscription in subscriptions {
@@ -721,6 +735,7 @@ impl<'a> SubscriptionOps<'a> {
                 grace,
                 quotas,
                 renewal_from,
+                trial_name: trial_names.remove(&subscription.id),
                 subscription,
             });
         }

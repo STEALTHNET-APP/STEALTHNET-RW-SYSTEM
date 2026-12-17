@@ -40,6 +40,7 @@ export type SubscriptionView = {
   grace?: Grace | null;
   renewal_from?: string | null;
   quotas?: ServerQuota[];
+  trial_name?: string | null;
 };
 
 export type ServerQuota = {
@@ -322,8 +323,12 @@ export function statusWord(view: SubscriptionView | null, blocked: boolean): { t
   }
 }
 
+export function planName(view: SubscriptionView): string {
+  return view.tariff?.name ?? view.trial_name ?? (view.subscription.kind === 'trial' ? t('Пробный период') : t('Подписка'));
+}
+
 export function periodTitle(view: SubscriptionView): string {
-  const name = view.tariff?.name ?? (view.subscription.kind === 'trial' ? t('Пробный период') : t('Подписка'));
+  const name = planName(view);
   const d = view.subscription.period_days;
   if (!d || view.subscription.kind === 'trial') {
     return name;

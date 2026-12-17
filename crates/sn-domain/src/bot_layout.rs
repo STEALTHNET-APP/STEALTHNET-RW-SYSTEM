@@ -74,7 +74,7 @@ pub static MENU: [Slot; 18] = [
     slot(
         "menu.btn.trial",
         Audience::Unsubscribed,
-        "Клиентам без подписки, пока они не брали пробный период",
+        "Клиентам без подписки, пока они не брали пробный период. Если каждый вариант даётся отдельно — пока есть что взять",
     ),
     slot(
         "menu.btn.buy",
@@ -323,6 +323,7 @@ pub struct MenuFacts {
     pub connect: bool,
     pub subscribed: bool,
     pub trial: bool,
+    pub trial_again: bool,
     pub balance: bool,
     pub promo: bool,
     pub options: bool,
@@ -342,7 +343,7 @@ impl MenuFacts {
             "menu.btn.app" => self.miniapp,
             "menu.btn.connect" => self.connect,
             "menu.btn.subscription" | "menu.btn.extend" => self.subscribed,
-            "menu.btn.trial" => !self.subscribed && self.trial,
+            "menu.btn.trial" => self.trial && (!self.subscribed || self.trial_again),
             "menu.btn.buy" => !self.subscribed,
             "menu.btn.balance" => self.balance,
             "menu.btn.promo" => self.promo,
@@ -882,6 +883,20 @@ mod tests {
                 "common.btn.menu".to_string()
             ])
         );
+    }
+
+    #[test]
+    fn пробный_при_подписке_виден_только_с_отдельными_вариантами() {
+        let facts = |trial, subscribed, trial_again| MenuFacts {
+            trial,
+            subscribed,
+            trial_again,
+            ..MenuFacts::default()
+        };
+        assert!(facts(true, false, false).shows("menu.btn.trial"));
+        assert!(!facts(true, true, false).shows("menu.btn.trial"));
+        assert!(facts(true, true, true).shows("menu.btn.trial"));
+        assert!(!facts(false, true, true).shows("menu.btn.trial"));
     }
 
     #[test]

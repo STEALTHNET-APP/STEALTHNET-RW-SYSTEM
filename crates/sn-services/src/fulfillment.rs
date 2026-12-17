@@ -2113,6 +2113,17 @@ impl<'a> Fulfillment<'a> {
         };
         let kind = self.plan_kind(context, current.as_ref()).await?;
         let paid_at = context.order.paid_at.unwrap_or_else(|| self.services.now());
+        if matches!(context.order.intent, PurchaseIntent::Trial)
+            && context.subscription.remna.is_some()
+            && current
+                .as_ref()
+                .is_some_and(|user| user.expire_at > paid_at)
+        {
+            return Err(Halt::Review(
+                "подписка ещё действует в Remnawave, пробный период сократил бы её: решите вручную"
+                    .into(),
+            ));
+        }
         let (keep_squads, held_devices) = match &current {
             Some(user) if kind == PlanKind::Renewal => (
                 self.kept_squads(remna, context, user).await?,
@@ -2510,7 +2521,7 @@ impl<'a> Fulfillment<'a> {
             self.services.now(),
         )
         .await?;
-        if custom && subscription.autorenew.enabled {
+        if (custom || trial) && subscription.autorenew.enabled {
             tx.subscriptions()
                 .set_autorenew(subscription.id, AutoRenewState::default())
                 .await?;

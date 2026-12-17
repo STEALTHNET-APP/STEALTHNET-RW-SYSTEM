@@ -1,5 +1,4 @@
 use super::{Alert, AlertsOps, ClientFace, amount_text, client_face, client_label, cut, escape};
-use crate::checkout::TRIAL_NAME;
 use crate::clients::{OrderBrief, method_title, order_brief};
 use crate::error::ServiceResult;
 use chrono::{DateTime, FixedOffset, Utc};
@@ -11,6 +10,7 @@ use sn_domain::ids::{ClientId, OrderId, PaymentId, SubscriptionId, TariffId};
 use sn_domain::money::{Currency, Money};
 use sn_domain::order::{Order, OrderKind};
 use sn_domain::payment::{Payment, PaymentStatus, providers};
+use sn_domain::settings::TRIAL_NAME;
 use sn_modules::catalog::start_param::{Utm, referral_code};
 use sn_modules::catalog::{gifts, promolinks};
 use sn_store::{Db, RepeatAction};

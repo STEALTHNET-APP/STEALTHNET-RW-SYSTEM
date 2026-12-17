@@ -1,5 +1,5 @@
 use crate::BotError;
-use crate::handler::{Screen, Turn, live, status_text, subscription_names, tariff_name};
+use crate::handler::{Screen, Turn, base_name, live, status_text, subscription_names};
 use crate::session::{Awaiting, DevicePick};
 use crate::telegram::{Button, Keyboard};
 use crate::text;
@@ -192,7 +192,7 @@ pub async fn subscription(
     let now = services.now();
     let settings = services.settings();
     let offset = settings.remna_offset();
-    let name = tariff_name(&services, sub.tariff_id).await;
+    let name = base_name(&services, sub).await;
     let status = status_text(c, sub, now);
     let mut lines = Lines::new();
     lines.add(ui::text(
@@ -1078,14 +1078,13 @@ fn variant_title(variant: &TrialVariant, index: usize) -> String {
     }
 }
 
-fn offered_variants(turn: &Turn<'_>) -> Vec<TrialVariant> {
-    turn.services()
-        .settings()
-        .trial
-        .offered()
-        .into_iter()
-        .cloned()
-        .collect()
+async fn offered_variants(turn: &Turn<'_>, client: &Client) -> Result<Vec<TrialVariant>, BotError> {
+    let services = turn.services();
+    let settings = services.settings();
+    if settings.trial.each_variant {
+        return Ok(services.checkout().trial_variants(client.id).await?);
+    }
+    Ok(settings.trial.offered().into_iter().cloned().collect())
 }
 
 fn trial_choice(c: &BotContent, variants: &[TrialVariant], note: Option<String>) -> Screen {
@@ -1197,25 +1196,32 @@ async fn trial_start(
     {
         Ok(_) => Ok(trial_started(&content)),
         Err(err) if err.code() == antibot::CONFIRM_CODE => trial_check(turn, client, variant).await,
-        Err(err) => Ok(trial_refused(turn, &err)),
+        Err(err) => trial_refused(turn, client, &err).await,
     }
 }
 
-fn trial_refused(turn: &Turn<'_>, err: &ServiceError) -> Screen {
-    let offered = offered_variants(turn);
-    match err.code() {
+async fn trial_refused(
+    turn: &Turn<'_>,
+    client: &Client,
+    err: &ServiceError,
+) -> Result<Screen, BotError> {
+    let offered = offered_variants(turn, client).await?;
+    Ok(match err.code() {
         "trial.variant_required" if offered.len() > 1 => {
             trial_choice(&turn.content(), &offered, None)
         }
         "trial.variant_unavailable" if offered.len() > 1 => {
             trial_choice(&turn.content(), &offered, Some(text::user_error(err)))
         }
+        "trial.variant_used" if !offered.is_empty() => {
+            trial_choice(&turn.content(), &offered, Some(text::user_error(err)))
+        }
         _ => Screen::notice(text::user_error(err)),
-    }
+    })
 }
 
 pub async fn trial(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> {
-    let offered = offered_variants(turn);
+    let offered = offered_variants(turn, client).await?;
     if offered.len() > 1 {
         return Ok(trial_choice(&turn.content(), &offered, None));
     }
@@ -1250,6 +1256,6 @@ pub async fn trial_confirmed(
         Err(err) if matches!(err.code(), antibot::TOO_FAST | antibot::CONFIRM_CODE) => {
             trial_check(turn, client, variant).await
         }
-        Err(err) => Ok(trial_refused(turn, &err)),
+        Err(err) => trial_refused(turn, client, &err).await,
     }
 }

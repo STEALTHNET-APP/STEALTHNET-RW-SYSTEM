@@ -141,6 +141,7 @@
 | `subscription.tariff` | `{ id, name, device_limit }` или `null` |
 | `subscription.traffic_limit_bytes` | `0` — без ограничения |
 | `subscription.trial_available` | Клиент с кабинетом ещё может получить пробный период на сайте или в боте. У гостя всегда `false` |
+| `subscription.trial_variants` | Какие варианты пробного периода клиент ещё может взять: `[{ id, name, days }]`. Поле есть, только если оператор включил «Каждый вариант отдельно» и `trial_available` — `true` |
 | `vpn_profile.status` | `active`, `expired`, `limited` — закончился трафик, `disabled` — отключён администратором, `none` — подписки ещё не было |
 | `vpn_profile.config` | Ссылка подписки или `null` |
 

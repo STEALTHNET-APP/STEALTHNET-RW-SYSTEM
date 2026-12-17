@@ -335,3 +335,171 @@ async fn застрявший_на_сутки_пробный_период_не_�
     assert!(last_buttons(&server).await.contains(&"buy".to_string()));
     db.cleanup().await;
 }
+
+async fn each_variant(services: &Services, on: bool) {
+    each_beside(services, on, false).await;
+}
+
+async fn each_beside(services: &Services, on: bool, beside: bool) {
+    {
+        let mut conn = services.store().conn().await.unwrap();
+        conn.settings()
+            .set_as(
+                keys::TRIAL,
+                &TrialSettings {
+                    enabled: true,
+                    each_variant: on,
+                    with_subscription: beside,
+                    variants: vec![
+                        variant(1, "Обычный", 3, 1, 1),
+                        variant(2, "Мобильный", 2, 1, 2),
+                    ],
+                    ..TrialSettings::default()
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        conn.settings()
+            .set_as(
+                keys::MULTI_SUBSCRIPTIONS,
+                &serde_json::json!({ "enabled": beside }),
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    services.reload().await.unwrap();
+}
+
+async fn finish_trial(services: &Services, telegram_id: i64) {
+    let client = client_of(services, telegram_id).await.unwrap();
+    let mut conn = services.store().conn().await.unwrap();
+    sqlx::query(
+        "UPDATE subscriptions SET expire_at = now() - interval '1 hour', status = 'expired' WHERE client_id = $1",
+    )
+    .bind(client.id.0)
+    .execute(conn.conn())
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn следующий_вариант_появляется_в_меню_когда_прошлый_закончился() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    let remna = remnawave();
+    each_variant(&services, true).await;
+    services.set_remna(Some(remna.clone()));
+    handle_update(&ctx, text_update(1, 811, "/start")).await;
+    let labels = last_labels(&server).await;
+    assert!(last_buttons(&server).await.contains(&"trial".to_string()));
+    assert!(!labels.iter().any(|l| l.contains('«')), "{labels:?}");
+    handle_update(&ctx, callback_update(2, 811, "trial:2")).await;
+    assert!(
+        last_text(&server)
+            .await
+            .contains("Пробный период оформляется")
+    );
+    let order = trial_orders(&services, 811).await.remove(0);
+    services.fulfillment().run(order.id).await.unwrap();
+    handle_update(&ctx, callback_update(3, 811, "m")).await;
+    assert!(!last_buttons(&server).await.contains(&"trial".to_string()));
+    handle_update(&ctx, callback_update(4, 811, "trial:1")).await;
+    let refused = last_text(&server).await;
+    assert!(refused.contains("когда закончится нынешний"), "{refused}");
+
+    finish_trial(&services, 811).await;
+    handle_update(&ctx, callback_update(5, 811, "m")).await;
+    assert!(last_buttons(&server).await.contains(&"trial".to_string()));
+    let labels = last_labels(&server).await;
+    assert!(
+        labels.contains(&"Попробовать «Обычный»".to_string()),
+        "{labels:?}"
+    );
+    handle_update(&ctx, callback_update(6, 811, "trial:2")).await;
+    let used = last_text(&server).await;
+    assert!(used.contains("Этот вариант пробного периода уже"), "{used}");
+    assert_eq!(
+        last_buttons(&server)
+            .await
+            .iter()
+            .filter(|b| b.starts_with("trial:"))
+            .collect::<Vec<_>>(),
+        ["trial:1"]
+    );
+    handle_update(&ctx, callback_update(7, 811, "trial")).await;
+    assert!(
+        last_text(&server)
+            .await
+            .contains("Пробный период оформляется")
+    );
+    let orders = trial_orders(&services, 811).await;
+    assert_eq!(orders.len(), 2);
+    assert!(
+        orders
+            .iter()
+            .any(|o| o.snapshot.as_ref().unwrap().name == "Обычный")
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn с_выключенной_настройкой_кнопка_после_пробного_не_возвращается() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    let remna = remnawave();
+    each_variant(&services, false).await;
+    services.set_remna(Some(remna.clone()));
+    handle_update(&ctx, text_update(1, 812, "/start")).await;
+    handle_update(&ctx, callback_update(2, 812, "trial:2")).await;
+    let order = trial_orders(&services, 812).await.remove(0);
+    services.fulfillment().run(order.id).await.unwrap();
+    finish_trial(&services, 812).await;
+    handle_update(&ctx, callback_update(3, 812, "m")).await;
+    assert!(!last_buttons(&server).await.contains(&"trial".to_string()));
+    handle_update(&ctx, callback_update(4, 812, "trial:1")).await;
+    assert_eq!(trial_orders(&services, 812).await.len(), 1);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn в_боте_можно_взять_оба_варианта_сразу() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    let remna = remnawave();
+    each_beside(&services, true, true).await;
+    services.set_remna(Some(remna.clone()));
+    handle_update(&ctx, text_update(1, 813, "/start")).await;
+    handle_update(&ctx, callback_update(2, 813, "trial:1")).await;
+    let order = trial_orders(&services, 813).await.remove(0);
+    services.fulfillment().run(order.id).await.unwrap();
+    handle_update(&ctx, callback_update(3, 813, "m")).await;
+    let labels = last_labels(&server).await;
+    assert!(
+        labels.contains(&"Попробовать «Мобильный»".to_string()),
+        "{labels:?}"
+    );
+    handle_update(&ctx, callback_update(4, 813, "trial")).await;
+    let orders = trial_orders(&services, 813).await;
+    assert_eq!(orders.len(), 2);
+    let second = orders.iter().find(|o| o.id != order.id).unwrap().id;
+    services.fulfillment().run(second).await.unwrap();
+    assert_eq!(remna.users().len(), 2);
+    handle_update(&ctx, callback_update(5, 813, "m")).await;
+    let menu = last_text(&server).await;
+    assert!(
+        menu.contains("Обычный") && menu.contains("Мобильный"),
+        "{menu}"
+    );
+    assert!(!last_buttons(&server).await.contains(&"trial".to_string()));
+    handle_update(&ctx, callback_update(6, 813, "subs")).await;
+    let labels = last_labels(&server).await;
+    for name in ["Обычный", "Мобильный"] {
+        assert!(labels.iter().any(|l| l.contains(name)), "{labels:?}");
+    }
+    db.cleanup().await;
+}

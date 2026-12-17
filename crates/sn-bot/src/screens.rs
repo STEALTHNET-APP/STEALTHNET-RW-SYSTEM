@@ -94,7 +94,9 @@ async fn open(
                 facts.subscribed = Some(!list.is_empty());
                 facts.active = Some(active > 0);
                 if needs.trial {
-                    facts.trial = if !list.is_empty() || !services.settings().trial.is_offered() {
+                    let trial = services.settings().trial.clone();
+                    let hidden = !list.is_empty() && !trial.after_subscription();
+                    facts.trial = if hidden || !trial.is_offered() {
                         Some(false)
                     } else {
                         match trial_available(&services, client).await {

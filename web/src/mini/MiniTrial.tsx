@@ -6,7 +6,8 @@ import { Countries } from '../lib/Countries';
 import { days } from '../lib/format';
 import { answerOf, captchaOf, startWork, type CheckAnswer } from '../lib/humanCheck';
 import { t } from '../lib/i18n';
-import { loadTrial, NO_TRIAL, requestTrial, trialFacts, trialPlaces, trialTitle, type TrialCheck, type TrialOffer } from '../cabinet/trial';
+import { freshTrial, runningTrials } from '../cabinet/subs';
+import { lastTrialName, loadTrial, NO_TRIAL, requestTrial, trialFacts, trialPlaces, trialTitle, type TrialCheck, type TrialOffer } from '../cabinet/trial';
 import { afterTrial } from './afterTrial';
 import { BackHead, useMini } from './MiniApp';
 
@@ -15,7 +16,7 @@ function failText(err: unknown, fallback: string): string {
 }
 
 export function MiniTrial() {
-  const { site, subs, reload, theme } = useMini();
+  const { site, subs, view, choose, reload, theme } = useMini();
   const navigate = useNavigate();
   const [offer, setOffer] = useState<TrialOffer | null>(null);
   const [pick, setPick] = useState<number | null>(null);
@@ -30,6 +31,7 @@ export function MiniTrial() {
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const alive = useRef(true);
+  const [known, setKnown] = useState(() => runningTrials(subs).map((v) => v.subscription.id));
 
   useEffect(() => {
     alive.current = true;
@@ -57,13 +59,19 @@ export function MiniTrial() {
 
   const preparing = started || offer?.preparing === true;
 
-  const next = afterTrial(site.trial?.after, subs, waiting);
+  const each = site.trial?.each === true;
+  const next = afterTrial(site.trial?.after, subs, waiting, each, known);
+  const fresh = each ? (freshTrial(subs, known)?.subscription.id ?? null) : null;
+  const shown = view?.subscription.id ?? null;
 
   useEffect(() => {
     if (preparing && next) {
+      if (fresh !== null && fresh !== shown) {
+        choose(fresh);
+      }
       navigate(next, { replace: true });
     }
-  }, [preparing, next, navigate]);
+  }, [preparing, next, fresh, shown, choose, navigate]);
 
   const start = async (variant: number, answer?: CheckAnswer) => {
     setBusy(true);
@@ -79,6 +87,7 @@ export function MiniTrial() {
         return;
       }
       setCheck(null);
+      setKnown(runningTrials(subs).map((v) => v.subscription.id));
       setStarted(true);
       setWaiting(true);
       for (let i = 0; i < 10 && alive.current; i += 1) {
@@ -126,6 +135,7 @@ export function MiniTrial() {
 
   const choices = !preparing && offer?.available ? offer.variants : [];
   const single = choices.length === 1 ? choices[0] : null;
+  const named = lastTrialName(offer ?? NO_TRIAL, each);
   const picked = choices.find((choice) => choice.id === pick) ?? null;
   const singlePlaces = single ? trialPlaces(single) : [];
 
@@ -144,6 +154,7 @@ export function MiniTrial() {
       {single ? (
         <div className="mn-card mn-pad">
           <strong className="mn-big">{t('{days} бесплатно', { days: days(single.days) })}</strong>
+          {named ? <span>{named}</span> : null}
           <span className="mn-muted">{trialFacts(single, false)}</span>
           {singlePlaces.length ? (
             <span className="mn-muted">
@@ -234,7 +245,7 @@ export function MiniTrial() {
         </>
       ) : choices.length ? (
         <button type="button" className="mn-main press" disabled={busy || !picked} onClick={() => picked && void start(picked.id)}>
-          {busy ? t('Включаем…') : picked && choices.length > 1 ? t('Включить «{name}»', { name: trialTitle(picked, choices.indexOf(picked)) }) : choices.length > 1 ? t('Выберите вариант') : t('Включить пробный период')}
+          {busy ? t('Включаем…') : picked && choices.length > 1 ? t('Включить «{name}»', { name: trialTitle(picked, choices.indexOf(picked)) }) : choices.length > 1 ? t('Выберите вариант') : named ? t('Включить «{name}»', { name: named }) : t('Включить пробный период')}
         </button>
       ) : null}
     </main>

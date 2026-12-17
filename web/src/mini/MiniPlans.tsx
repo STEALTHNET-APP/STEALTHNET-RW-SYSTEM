@@ -5,7 +5,7 @@ import { count, days as dayCount, money, MINUS, type Money } from '../lib/format
 import { t } from '../lib/i18n';
 import { gbText, isPersonal, ladderText, linesOf, resetPlan, stars, transitionText, type Catalog, type CheckoutMethod, type Quote, type TariffOffer } from '../cabinet/model';
 import { checkPromo, handedCode, mineTitle, promoFailText, useMinePromo } from '../cabinet/promo';
-import { fullCategory, fullNote, NEWEST, newTargetNote, payTargets, remember, resolveTarget, subName, subState, targetView, type PayTarget } from '../cabinet/subs';
+import { fullCategory, fullNote, NEWEST, newTargetNote, payTargets, remember, resolveTarget, subName, subState, targetTitle, targetView, type PayTarget } from '../cabinet/subs';
 import { BackHead, MINI_SUB_KEY, useMini } from './MiniApp';
 import { inStars, planTotal } from './planPrices';
 import { openExternal, webApp } from './telegram';
@@ -66,7 +66,7 @@ export function MiniPlans() {
   const offers = useMemo(() => (catalog ? forSale(catalog.tariffs, catalog.currency, options) : []), [catalog, options]);
   const chosenOffer = offerById(offers, tariffId);
   const full = useMemo(() => fullCategory(subs, multi, chosenOffer?.category), [subs, multi, chosenOffer]);
-  const targets = useMemo(() => payTargets(subs, multi, full), [subs, multi, full]);
+  const targets = useMemo(() => payTargets(subs, multi, full, site.trial?.each === true), [subs, multi, full, site]);
   const wanted = picked ?? shown?.subscription.id ?? null;
   const target = full ? (wanted !== null && targets.includes(wanted) ? wanted : (targets[0] ?? 'new')) : resolveTarget(targets, subs, multi, wanted);
   const view = targetView(subs, target, multi);
@@ -535,7 +535,7 @@ export function MiniPlans() {
                 <button key={String(item)} type="button" role="radio" aria-checked={target === item} className="mn-term press" onClick={() => pickTarget(item)}>
                   <span className="mn-dot" aria-hidden="true" />
                   <span className="mn-term-text">
-                    <strong className="mn-target-name">{v ? t('Продлить «{name}»', { name: subName(v, subs, site) }) : t('Новая подписка')}</strong>
+                    <strong className="mn-target-name">{targetTitle(v, subs, multi, site)}</strong>
                     <span className={`mn-term-sub ${state?.tone ?? ''}`}>{state ? state.text : newTargetNote(subs, multi)}</span>
                   </span>
                 </button>
@@ -582,7 +582,13 @@ export function MiniPlans() {
           {leftover ? <span className="mn-notes-strong">{leftover}</span> : null}
           {limitNote ? <span>{limitNote}</span> : null}
           {switching && offer ? <span>{t('Тариф сменится на «{name}»', { name: offer.tariff.name })}</span> : null}
-          {fromTrial && offer ? <span>{t('Пробный период закончится сразу после оплаты, тариф «{name}» начнёт действовать с даты оплаты', { name: offer.tariff.name })}</span> : null}
+          {fromTrial && offer ? (
+            <span>
+              {view.trial_name
+                ? t('Пробный период «{trial}» закончится сразу после оплаты, тариф «{name}» начнёт действовать с даты оплаты', { trial: view.trial_name, name: offer.tariff.name })
+                : t('Пробный период закончится сразу после оплаты, тариф «{name}» начнёт действовать с даты оплаты', { name: offer.tariff.name })}
+            </span>
+          ) : null}
           {another ? <span>{t('У новой подписки будет своя ссылка, текущие подписки останутся как есть')}</span> : null}
           {limitBytes ? (
             <span>

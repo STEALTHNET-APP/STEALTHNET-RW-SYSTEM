@@ -33,6 +33,7 @@ pub fn default(key: &str) -> Option<&'static str> {
         "menu.btn.subscription" => "Subscription",
         "menu.btn.connect" => "Connect",
         "menu.btn.trial" => "Try for free",
+        "menu.btn.trial_named" => "Try “{variant}” for free",
         "menu.btn.buy" => "Buy a subscription",
         "menu.btn.extend" => "Renew or change plan",
         "menu.btn.app" => "Open the app",
@@ -240,6 +241,9 @@ pub fn default(key: &str) -> Option<&'static str> {
         }
         "buy.summary_from_trial" => {
             "Your free trial ends right after payment, and “{tariff}” runs until {date}."
+        }
+        "buy.summary_from_named_trial" => {
+            "Your “{variant}” free trial ends right after payment, and “{tariff}” runs until {date}."
         }
         "buy.summary_new" => "The subscription will run until {date}.",
         "buy.btn.method" => "{method} — {amount}",

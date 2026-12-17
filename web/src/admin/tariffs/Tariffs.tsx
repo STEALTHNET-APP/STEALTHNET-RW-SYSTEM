@@ -65,7 +65,7 @@ import './tariffs.css';
 
 type TrialVariant = { id: number; name: string; enabled: boolean; days: number; devices: number; squads: string[]; traffic: { limit_bytes: number | null; reset: TrafficReset } };
 type TrialAfter = 'home' | 'connect';
-type Trial = { enabled: boolean; variants: TrialVariant[]; after?: TrialAfter };
+type Trial = { enabled: boolean; variants: TrialVariant[]; after?: TrialAfter; each_variant?: boolean; with_subscription?: boolean };
 type VariantDraft = { key: string; id: number; name: string; enabled: boolean; days: string; devices: string; gb: string; squads: string[] };
 
 const TRIAL_AFTER: Array<[TrialAfter, string]> = [
@@ -746,6 +746,7 @@ export function Tariffs() {
       {dialog === 'trial' && trial ? (
         <TrialDialog
           trial={trial}
+          multi={multi?.enabled === true}
           squads={squads ?? []}
           onClose={() => setDialog('')}
           onDone={(next) => {
@@ -1687,9 +1688,11 @@ function variantLabel(draft: VariantDraft, index: number): string {
   return draft.name.trim() ? `вариант «${draft.name.trim()}»` : `вариант ${index + 1}`;
 }
 
-function TrialDialog({ trial, squads, onClose, onDone }: { trial: Trial; squads: Squad[]; onClose: () => void; onDone: (trial: Trial) => void }) {
+function TrialDialog({ trial, multi, squads, onClose, onDone }: { trial: Trial; multi: boolean; squads: Squad[]; onClose: () => void; onDone: (trial: Trial) => void }) {
   const [enabled, setEnabled] = useState(trial.enabled);
   const [after, setAfter] = useState<TrialAfter>(trial.after ?? 'home');
+  const [each, setEach] = useState(trial.each_variant === true);
+  const [beside, setBeside] = useState(trial.with_subscription === true);
   const [drafts, setDrafts] = useState<VariantDraft[]>(() => trial.variants.map(variantDraft));
   const [added, setAdded] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -1749,7 +1752,7 @@ function TrialDialog({ trial, squads, onClose, onDone }: { trial: Trial; squads:
     setBusy(true);
     setError(null);
     try {
-      const next = await api<Trial>('/api/admin/settings/trial', { method: 'PUT', body: { enabled, variants, after } });
+      const next = await api<Trial>('/api/admin/settings/trial', { method: 'PUT', body: { enabled, variants, after, each_variant: each, with_subscription: beside } });
       onDone(next);
     } catch (err) {
       setError(failText(err, 'Настройки не сохранились'));
@@ -1830,10 +1833,38 @@ function TrialDialog({ trial, squads, onClose, onDone }: { trial: Trial; squads:
         ) : null}
         <span className="muted">
           {many
-            ? 'Клиент выбирает вариант в боте, кабинете или мини-приложении. Пробный период даётся один раз, какой бы вариант клиент ни выбрал.'
+            ? each
+              ? 'Клиент выбирает вариант в боте, кабинете или мини-приложении.'
+              : 'Клиент выбирает вариант в боте, кабинете или мини-приложении. Пробный период даётся один раз, какой бы вариант клиент ни выбрал.'
             : 'Несколько вариантов нужны, если пробный период разный, например по локациям: свои сквады, срок, устройства и трафик.'}
         </span>
       </div>
+      {many || each ? (
+        <div className="field-row">
+          <span className="tf-switchrow">
+            <Switch on={each} onToggle={() => setEach(!each)} label="Каждый вариант отдельно" disabled={busy} />
+            <strong aria-hidden="true">Каждый вариант отдельно</strong>
+          </span>
+          <span className="cap">
+            {each
+              ? `Клиент берёт каждый вариант один раз, в любом порядке. ${beside && multi ? 'Ждать конца прошлого не нужно.' : 'Следующий появляется, когда прошлый закончился и нет действующей подписки.'} Кто уже брал пробный период, сможет взять остальные варианты.`
+              : 'Клиент сможет взять каждый вариант по одному разу, один за другим.'}
+          </span>
+        </div>
+      ) : null}
+      {each ? (
+        <div className="field-row">
+          <span className="tf-switchrow">
+            <Switch on={beside && multi} onToggle={() => setBeside(!beside)} label="Давать и тем, у кого подписка уже есть" disabled={busy || !multi} />
+            <strong aria-hidden="true">Давать и тем, у кого подписка уже есть</strong>
+          </span>
+          <span className="cap">
+            {multi
+              ? 'Клиент может взять все варианты сразу. Каждый станет отдельной подпиской со своей ссылкой, другие подписки не изменятся.'
+              : 'Работает, когда у клиента может быть несколько подписок. Сейчас одна, это меняется кнопкой «Подписок у клиента» вверху раздела.'}
+          </span>
+        </div>
+      ) : null}
       <div className="field-row">
         <span style={{ fontWeight: 600 }}>Что открыть в мини-приложении после включения</span>
         <div role="group" aria-label="Что открыть в мини-приложении после включения" className="chips">

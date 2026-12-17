@@ -26,7 +26,7 @@ use sn_domain::settings::{
     AUTO_CLOSE_MAX_DAYS, AUTO_CLOSE_TEXT, AUTO_CLOSE_TEXT_MAX, Appearance, AutoClose,
     AutoRenewSettings, ClientAccess, ConnectSettings, ConnectUpdate, CoreSettings,
     EMAIL_BONUS_LIMIT, EmailReminder, FieldKind, ImageMeta, MultiSubscriptions, PaymentOrder,
-    SettingField, SiteSettings, SupportMode, TELEGRAM_BONUS_LIMIT, TRIAL_NAME_MAX,
+    RetiredVariant, SettingField, SiteSettings, SupportMode, TELEGRAM_BONUS_LIMIT, TRIAL_NAME_MAX,
     TRIAL_VARIANTS_MAX, TelegramBonus, TopUpAmounts, TopUpSettings, TrialSettings, TrialVariant,
     keys, secret_keys,
 };
@@ -1203,6 +1203,28 @@ fn variant_error(index: usize, variant: &TrialVariant, reason: &str) -> ServiceE
     ServiceError::rejected("settings.invalid_field", format!("{who}: {reason}"))
 }
 
+const RETIRED_VARIANTS_MAX: usize = 200;
+
+fn retired_variants(saved: &TrialSettings, kept: &[TrialVariant]) -> Vec<RetiredVariant> {
+    let mut retired = saved.retired.clone();
+    retired.extend(
+        saved
+            .variants
+            .iter()
+            .filter(|old| !kept.iter().any(|v| v.id == old.id))
+            .map(|old| RetiredVariant {
+                id: old.id,
+                name: old.name.clone(),
+            }),
+    );
+    retired.retain(|old| !kept.iter().any(|v| v.id == old.id));
+    retired.sort_by_key(|old| old.id);
+    retired.dedup_by_key(|old| old.id);
+    let extra = retired.len().saturating_sub(RETIRED_VARIANTS_MAX);
+    retired.drain(..extra);
+    retired
+}
+
 pub(crate) fn checked_trial(
     trial: &TrialSettings,
     saved: &TrialSettings,
@@ -1221,7 +1243,8 @@ pub(crate) fn checked_trial(
         .map(|v| v.id)
         .filter(|id| *id <= TRIAL_ID_MAX)
         .max()
-        .unwrap_or(0);
+        .unwrap_or(0)
+        .max(saved.top_id());
     let mut ids: Vec<u32> = Vec::with_capacity(count);
     let mut names: Vec<String> = Vec::with_capacity(count);
     let mut variants: Vec<TrialVariant> = Vec::with_capacity(count);
@@ -1293,6 +1316,9 @@ pub(crate) fn checked_trial(
     Ok(TrialSettings {
         enabled: trial.enabled,
         after: trial.after,
+        each_variant: trial.each_variant,
+        with_subscription: trial.with_subscription,
+        retired: retired_variants(saved, &variants),
         variants,
     })
 }
@@ -2297,8 +2323,13 @@ impl<'a> SettingsOps<'a> {
         trial: &TrialSettings,
         admin: AdminId,
     ) -> ServiceResult<TrialSettings> {
-        let trial = &checked_trial(trial, &self.services.settings().trial)?;
         let mut tx = self.services.store().begin().await?;
+        let saved = tx
+            .settings()
+            .lock_as::<TrialSettings>(keys::TRIAL)
+            .await?
+            .unwrap_or_default();
+        let trial = &checked_trial(trial, &saved)?;
         tx.settings()
             .set_as(keys::TRIAL, trial, Some(admin))
             .await?;
@@ -4207,6 +4238,38 @@ mod tests {
             Err(ServiceError::Rejected { message, .. }) => message,
             other => panic!("ожидалась ошибка проверки: {other:?}"),
         }
+    }
+
+    #[test]
+    fn номера_вариантов_не_используются_повторно() {
+        let saved = trial(
+            true,
+            vec![variant(1, "", true, &[1]), variant(4, "Второй", true, &[2])],
+        );
+        let shorter =
+            checked_trial(&trial(true, vec![variant(1, "", true, &[1])]), &saved).unwrap();
+        assert_eq!(shorter.retired.len(), 1);
+        let stored = serde_json::to_value(&shorter).unwrap();
+        assert_eq!(stored["retired"][0]["id"], 4);
+        let shorter: TrialSettings = serde_json::from_value(stored).unwrap();
+        let grown = checked_trial(
+            &trial(
+                true,
+                vec![
+                    variant(1, "Один", true, &[1]),
+                    variant(0, "Два", true, &[2]),
+                ],
+            ),
+            &shorter,
+        )
+        .unwrap();
+        assert_eq!(grown.variants[1].id, 5);
+        assert_eq!(grown.numbers_of(&grown.variants[1]), [5]);
+        let mut twin = grown.variants[1].clone();
+        twin.name = " ВТОРОЙ ".into();
+        assert_eq!(grown.numbers_of(&twin), [4, 5]);
+        let same = checked_trial(&grown, &grown).unwrap();
+        assert_eq!(same.retired, grown.retired);
     }
 
     #[test]

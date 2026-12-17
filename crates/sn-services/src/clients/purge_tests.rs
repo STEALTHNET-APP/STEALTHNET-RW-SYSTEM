@@ -210,7 +210,7 @@ async fn private_audit(kit: &Kit, id: ClientId) -> i64 {
 }
 
 async fn leftovers(kit: &Kit, id: ClientId) -> Vec<(String, i64)> {
-    let checks: [(&str, &str); 26] = [
+    let checks: [(&str, &str); 27] = [
         (
             "audit_log.disconnected",
             "SELECT count(*) FROM audit_log WHERE actor_kind = 'client' AND actor_id = $1 \
@@ -243,6 +243,10 @@ async fn leftovers(kit: &Kit, id: ClientId) -> Vec<(String, i64)> {
         (
             "trial_claims",
             "SELECT count(*) FROM trial_claims WHERE client_id = $1",
+        ),
+        (
+            "trial_variant_claims",
+            "SELECT count(*) FROM trial_variant_claims WHERE client_id = $1",
         ),
         (
             "notifications_sent",
@@ -346,6 +350,7 @@ async fn personal_data(kit: &Kit, gone: ClientId, trial_sub: &Subscription) {
     .unwrap();
     for sql in [
         "INSERT INTO trial_claims (kind, value, client_id) VALUES ('email', 'gone@example.com', $1)",
+        "INSERT INTO trial_variant_claims (kind, value, variant, client_id) VALUES ('email', 'gone@example.com', 1, $1)",
         "INSERT INTO telegram_bonuses (client_id, telegram_id, amount_minor, currency) VALUES ($1, 9100002, 100, 'USD')",
         "INSERT INTO bot_consents (telegram_id, version) VALUES (9100002, 'v1')",
         "INSERT INTO client_consents (client_id, version, channel, ip, user_agent) \

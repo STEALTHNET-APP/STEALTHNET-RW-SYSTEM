@@ -5,6 +5,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sn_domain::client::{Identity, IdentityKind};
 use sn_domain::ids::ClientId;
+use sn_domain::settings::TrialVariant;
 use sn_domain::subscription::{Subscription, SubscriptionKind, SubscriptionStatus};
 use sn_store::{AppDevice, Db};
 use uuid::Uuid;
@@ -34,11 +35,20 @@ pub struct AppSubscription {
     #[serde(serialize_with = "stamp::option::serialize")]
     pub trial_ends_at: Option<DateTime<Utc>>,
     pub trial_available: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub trial_variants: Vec<AppTrialVariant>,
     pub trial_denied_reason: Option<String>,
     pub device_limit: Option<u32>,
     pub tariff: Option<AppTariff>,
     pub traffic_used_bytes: u64,
     pub traffic_limit_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AppTrialVariant {
+    pub id: u32,
+    pub name: String,
+    pub days: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -163,7 +173,10 @@ impl AppApi<'_> {
             None => None,
         };
         let guest = record.is_some() && identities.is_empty();
-        let trial_available = !guest && self.services.checkout().trial_open(client_id).await?;
+        let trials = match guest {
+            true => Vec::new(),
+            false => self.services.checkout().trial_variants(client_id).await?,
+        };
         let device_bound = match (guest, device) {
             (true, _) => Some(true),
             (false, Some(device)) => self.has_device(view.as_ref(), device).await,
@@ -183,7 +196,7 @@ impl AppApi<'_> {
             subscription: self.subscription_of(
                 view.as_ref(),
                 record.as_ref(),
-                trial_available,
+                trials,
                 &vpn_profile,
                 now,
             ),
@@ -196,7 +209,7 @@ impl AppApi<'_> {
         &self,
         view: Option<&SubscriptionView>,
         record: Option<&AppDevice>,
-        trial_available: bool,
+        trials: Vec<TrialVariant>,
         profile: &VpnProfile,
         now: DateTime<Utc>,
     ) -> AppSubscription {
@@ -219,7 +232,18 @@ impl AppApi<'_> {
             trial_duration_hours: hours,
             trial_started_at: trial.map(|(started, _)| started),
             trial_ends_at: trial.map(|(_, ends)| ends),
-            trial_available,
+            trial_available: !trials.is_empty(),
+            trial_variants: match self.services.settings().trial.each_variant {
+                true => trials
+                    .into_iter()
+                    .map(|v| AppTrialVariant {
+                        id: v.id,
+                        name: v.name,
+                        days: v.days,
+                    })
+                    .collect(),
+                false => Vec::new(),
+            },
             trial_denied_reason: record.and_then(|r| r.trial_denied_reason.clone()),
             device_limit: profile.device_limit,
             tariff: found.and_then(|view| view.tariff.as_ref()).map(|tariff| {

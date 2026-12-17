@@ -218,8 +218,12 @@ pub fn by_code(code: &str) -> Option<&'static str> {
         }
         "trial.no_identity" => "The free trial needs an account with Telegram or email.",
         "trial.not_configured" => "The free trial isn't set up yet.",
+        "trial.preparing" => "Your previous order is still being set up. Try again in a minute.",
+        "trial.running" => "You can start the next free trial when the current one ends.",
+        "trial.subscribed" => "You can start a free trial when your subscription ends.",
         "trial.used" => "You've already used the free trial.",
         "trial.variant_required" => "Choose which free trial to start.",
+        "trial.variant_used" => "You've already used this free trial option.",
         "trial.variant_unavailable" => {
             "This free trial option isn't available right now. Please choose another one."
         }
@@ -268,6 +272,10 @@ mod tests {
             "trial.used",
             "trial.variant_required",
             "trial.variant_unavailable",
+            "trial.variant_used",
+            "trial.preparing",
+            "trial.running",
+            "trial.subscribed",
             "antibot.expired",
             "antibot.too_fast",
             "antibot.confirm",

@@ -24,7 +24,7 @@ use sn_domain::plan::{
 };
 use sn_domain::pricing::{Quote, QuoteRequest, personal_line, quote, topup_quote};
 use sn_domain::promotion::{greater, running_for};
-use sn_domain::settings::{TrialVariant, keys};
+use sn_domain::settings::{TrialVariant, keys, sold_as};
 use sn_domain::subscription::{Subscription, SubscriptionKind, SubscriptionStatus};
 use sn_domain::tariff::{
     Category, PeriodOffer, Tariff, TariffPeriod, TariffSnapshot, period_offers,
@@ -72,6 +72,9 @@ pub(crate) mod testkit;
 #[cfg(test)]
 mod tests;
 mod topup;
+#[cfg(test)]
+mod trial_tests;
+mod trials;
 
 pub use topup::{TopUpMethod, TopUpOptions};
 
@@ -149,6 +152,8 @@ pub struct CurrentSubscription {
     pub subscription_id: SubscriptionId,
     pub tariff: Option<String>,
     pub trial: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trial_name: Option<String>,
     pub expire_at: Option<DateTime<Utc>>,
 }
 
@@ -975,7 +980,6 @@ pub fn antibot_refusal(outcome: antibot::Confirmation) -> ServiceError {
     }
 }
 
-pub(crate) const TRIAL_NAME: &str = "Пробный период";
 pub(crate) const ORDER_PLACEHOLDER: &str = "{order_id}";
 
 pub(crate) fn sale_snapshot(
@@ -997,11 +1001,7 @@ pub(crate) fn trial_snapshot(variant: &TrialVariant) -> TariffSnapshot {
         traffic_leftover: Default::default(),
         tariff_id: TariffId(0),
         category_id: CategoryId(0),
-        name: if variant.name.is_empty() {
-            TRIAL_NAME.into()
-        } else {
-            variant.name.clone()
-        },
+        name: sold_as(&variant.name).into(),
         period_id: PeriodId(0),
         days: variant.days,
         devices_included: variant.devices,
@@ -1166,12 +1166,7 @@ impl<'a> Checkout<'a> {
                     [only] => Some(only.clone()),
                     _ => return Err(full.choose_error()),
                 },
-                None => conn
-                    .subscriptions()
-                    .by_client(client_id)
-                    .await?
-                    .into_iter()
-                    .find(|s| s.kind == SubscriptionKind::Trial && s.ended_at.is_none()),
+                None => self.trial_to_replace(conn.subscriptions().by_client(client_id).await?),
             },
             None => single_subscription(&mut conn, client_id, tariff.category_id)
                 .await?
@@ -1440,10 +1435,20 @@ impl<'a> Checkout<'a> {
             None,
             lapse,
         ) + self.app_trial_rest(prepared.current.as_ref(), now).await?;
+        let trial_name = match &prepared.current {
+            Some(s) if s.kind == SubscriptionKind::Trial => {
+                let mut conn = self.services.store().conn().await?;
+                self.trial_names(&mut conn, std::slice::from_ref(s))
+                    .await?
+                    .remove(&s.id)
+            }
+            _ => None,
+        };
         let current = prepared.current.as_ref().map(|s| CurrentSubscription {
             subscription_id: s.id,
             tariff: prepared.current_tariff.as_ref().map(|t| t.name.clone()),
             trial: s.kind == SubscriptionKind::Trial,
+            trial_name,
             expire_at: s.mirror.expire_at,
         });
         Ok(QuoteView {
@@ -1755,24 +1760,24 @@ impl<'a> Checkout<'a> {
             ));
         }
         let offered = trial.offered();
-        let variant = match (variant, offered.as_slice()) {
+        let each = trial.each_variant;
+        let chosen = match (variant, offered.as_slice()) {
             (_, []) => {
                 return Err(ServiceError::rejected(
                     "trial.not_configured",
                     "Пробный период не настроен: укажите срок и сквады",
                 ));
             }
-            (Some(id), _) => offered
-                .iter()
-                .find(|v| v.id == id)
-                .copied()
-                .ok_or_else(|| {
+            (Some(id), _) => Some(offered.iter().find(|v| v.id == id).copied().ok_or_else(
+                || {
                     ServiceError::rejected(
                         "trial.variant_unavailable",
                         "Этот вариант пробного периода сейчас недоступен, выберите другой",
                     )
-                })?,
-            (None, [only]) => *only,
+                },
+            )?),
+            (None, [only]) => Some(*only),
+            (None, _) if each => None,
             (None, _) => {
                 return Err(ServiceError::rejected(
                     "trial.variant_required",
@@ -1788,7 +1793,7 @@ impl<'a> Checkout<'a> {
             return Err(ServiceError::Forbidden);
         }
         let subscriptions = tx.subscriptions().by_client(client_id).await?;
-        if subscriptions.iter().any(|s| s.ended_at.is_none()) {
+        if !each && subscriptions.iter().any(|s| s.ended_at.is_none()) {
             return Err(ServiceError::rejected(
                 "trial.has_subscription",
                 "Пробный период доступен только до первой подписки",
@@ -1801,43 +1806,30 @@ impl<'a> Checkout<'a> {
                 "Пробный период выдаётся только аккаунту с Telegram или почтой",
             ));
         }
-        if !tx.trials().claim(client_id, &identities).await? {
-            return Err(ServiceError::rejected(
-                "trial.used",
-                "Пробный период уже был использован",
-            ));
-        }
-        let currency = settings.currency;
-        let order = tx
-            .orders()
-            .create(&NewOrder {
-                client_id,
-                subscription_id: None,
-                kind: OrderKind::Trial,
-                intent: PurchaseIntent::Trial,
-                quote: Quote {
-                    currency,
-                    lines: Vec::new(),
-                    subtotal: Money::zero(currency),
-                    discount: Money::zero(currency),
-                    total: Money::zero(currency),
-                    stars: None,
-                    days: variant.days,
-                    extra_devices: 0,
-                },
-                snapshot: Some(trial_snapshot(variant)),
-            })
-            .await?;
-        tx.orders().transition(order.id, OrderStatus::Paid).await?;
-        tx.jobs()
-            .enqueue(&JobPayload::FulfillOrder { order_id: order.id }, None)
-            .await?;
-        tx.commit().await?;
-        Ok(order.id)
+        let (variant, target) = match chosen.filter(|_| !each) {
+            None => {
+                self.claim_one(&mut tx, client_id, &identities, &offered, variant)
+                    .await?
+            }
+            Some(variant) => {
+                if !tx.trials().claim(client_id, &identities).await? {
+                    return Err(ServiceError::rejected(
+                        "trial.used",
+                        "Пробный период уже был использован",
+                    ));
+                }
+                (variant.clone(), None)
+            }
+        };
+        self.order_trial(tx, client_id, &variant, target).await
     }
 
     async fn trial_guard(&self, client_id: ClientId) -> ServiceResult<()> {
-        {
+        if self.services.settings().trial.each_variant {
+            if self.trial_variants(client_id).await?.is_empty() {
+                return Ok(());
+            }
+        } else {
             let mut conn = self.services.store().conn().await?;
             let live = conn
                 .subscriptions()
@@ -1871,6 +1863,9 @@ impl<'a> Checkout<'a> {
             return Ok(false);
         }
         let mut conn = self.services.store().conn().await?;
+        if self.services.settings().trial.each_variant {
+            return Ok(!self.variants_left(&mut conn, client_id).await?.is_empty());
+        }
         if conn.clients().get(client_id).await?.is_blocked() {
             return Ok(false);
         }
@@ -1889,19 +1884,15 @@ impl<'a> Checkout<'a> {
 
     pub async fn trial_preparing(&self, client_id: ClientId) -> ServiceResult<bool> {
         let mut conn = self.services.store().conn().await?;
+        if self.services.settings().trial.each_variant {
+            return Ok(conn.orders().trial_underway(client_id).await?);
+        }
         Ok(conn.orders().trial_preparing(client_id).await?)
     }
 
     pub async fn trial_offer(&self, client_id: ClientId) -> ServiceResult<TrialOffer> {
-        let offered: Vec<TrialVariant> = self
-            .services
-            .settings()
-            .trial
-            .offered()
-            .into_iter()
-            .cloned()
-            .collect();
-        if offered.is_empty() || !self.trial_open(client_id).await? {
+        let offered = self.trial_variants(client_id).await?;
+        if offered.is_empty() {
             return Ok(TrialOffer {
                 available: false,
                 preparing: self.trial_preparing(client_id).await?,

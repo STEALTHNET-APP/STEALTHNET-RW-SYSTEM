@@ -287,6 +287,9 @@ impl TrialAfter {
 pub struct TrialSettings {
     pub enabled: bool,
     pub after: TrialAfter,
+    pub each_variant: bool,
+    pub with_subscription: bool,
+    pub retired: Vec<RetiredVariant>,
     pub variants: Vec<TrialVariant>,
 }
 
@@ -295,6 +298,9 @@ impl Default for TrialSettings {
         TrialSettings {
             enabled: false,
             after: TrialAfter::default(),
+            each_variant: false,
+            with_subscription: false,
+            retired: Vec::new(),
             variants: vec![TrialVariant::default()],
         }
     }
@@ -310,7 +316,6 @@ impl TrialSettings {
     ) -> Self {
         TrialSettings {
             enabled,
-            after: TrialAfter::default(),
             variants: vec![TrialVariant {
                 days,
                 squads,
@@ -318,6 +323,7 @@ impl TrialSettings {
                 devices,
                 ..TrialVariant::default()
             }],
+            ..TrialSettings::default()
         }
     }
 
@@ -343,6 +349,60 @@ impl TrialSettings {
     pub fn first(&self) -> Option<&TrialVariant> {
         self.variants.first()
     }
+
+    pub fn after_subscription(&self) -> bool {
+        self.each_variant && self.is_offered()
+    }
+
+    pub fn beside_subscription(&self, multi: bool) -> bool {
+        self.after_subscription() && self.with_subscription && multi
+    }
+
+    pub fn top_id(&self) -> u32 {
+        self.variants
+            .iter()
+            .map(|v| v.id)
+            .chain(self.retired.iter().map(|v| v.id))
+            .max()
+            .unwrap_or(0)
+    }
+
+    pub fn numbers_named(&self, name: &str) -> Vec<u32> {
+        let name = same_name(name);
+        self.variants
+            .iter()
+            .map(|v| (v.id, &v.name))
+            .chain(self.retired.iter().map(|v| (v.id, &v.name)))
+            .filter(|(_, known)| same_name(sold_as(known)) == name)
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    pub fn numbers_of(&self, variant: &TrialVariant) -> Vec<u32> {
+        let name = same_name(&variant.name);
+        self.retired
+            .iter()
+            .filter(|v| same_name(&v.name) == name)
+            .map(|v| v.id)
+            .chain([variant.id])
+            .collect()
+    }
+}
+
+pub const TRIAL_NAME: &str = "Пробный период";
+
+pub fn sold_as(name: &str) -> &str {
+    if name.is_empty() { TRIAL_NAME } else { name }
+}
+
+fn same_name(name: &str) -> String {
+    name.trim().to_lowercase()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RetiredVariant {
+    pub id: u32,
+    pub name: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -351,6 +411,12 @@ struct StoredTrial {
     enabled: bool,
     #[serde(skip_serializing_if = "TrialAfter::is_home")]
     after: TrialAfter,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    each_variant: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    with_subscription: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    retired: Vec<RetiredVariant>,
     variants: Vec<TrialVariant>,
     days: u32,
     squads: Vec<SquadId>,
@@ -364,6 +430,9 @@ impl Default for StoredTrial {
         StoredTrial {
             enabled: false,
             after: TrialAfter::default(),
+            each_variant: false,
+            with_subscription: false,
+            retired: Vec::new(),
             variants: Vec::new(),
             days: first.days,
             squads: first.squads,
@@ -379,11 +448,17 @@ impl From<StoredTrial> for TrialSettings {
             return TrialSettings {
                 enabled: stored.enabled,
                 after: stored.after,
+                each_variant: stored.each_variant,
+                with_subscription: stored.with_subscription,
+                retired: stored.retired,
                 variants: stored.variants,
             };
         }
         TrialSettings {
             after: stored.after,
+            each_variant: stored.each_variant,
+            with_subscription: stored.with_subscription,
+            retired: stored.retired,
             ..TrialSettings::single(
                 stored.enabled,
                 stored.days,
@@ -407,6 +482,9 @@ impl From<TrialSettings> for StoredTrial {
         StoredTrial {
             enabled: trial.enabled,
             after: trial.after,
+            each_variant: trial.each_variant,
+            with_subscription: trial.with_subscription,
+            retired: trial.retired,
             days: first.days,
             squads: first.squads,
             traffic: first.traffic,

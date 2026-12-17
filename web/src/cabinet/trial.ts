@@ -45,6 +45,11 @@ export function trialPlaces(choice: TrialChoice): string[] {
   return namedCountries(choice.countries);
 }
 
+export function lastTrialName(offer: TrialOffer, each: boolean): string | null {
+  const [only, other] = offer.available ? offer.variants : [];
+  return each && only && !other ? only.name.trim() || null : null;
+}
+
 export function trialTitle(choice: TrialChoice, index: number): string {
   return choice.name.trim() || t('Вариант {n}', { n: index + 1 });
 }

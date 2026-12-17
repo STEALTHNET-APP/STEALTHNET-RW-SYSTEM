@@ -14,7 +14,7 @@ import { gbText, ladderText, linesOf, resetPlan, stars, transitionText, type Cat
 import { waitTitle } from './payments';
 import { checkPromo, handedCode, mineTitle, promoFailText, useMinePromo } from './promo';
 import { CABINET_SUB_KEY, useSubs } from './SubSwitch';
-import { fullCategory, fullNote, NEWEST, newTargetNote, payTargets, remember, resolveTarget, subName, subState, targetView, type PayTarget } from './subs';
+import { fullCategory, fullNote, NEWEST, newTargetNote, payTargets, remember, resolveTarget, subName, subState, targetTitle, targetView, type PayTarget } from './subs';
 import { usePayWait } from './usePayWait';
 import { methodKey } from '../lib/methods';
 import type { PayState } from '../lib/payWatch';
@@ -107,7 +107,7 @@ export function Pay() {
   const offers = useMemo(() => (catalog ? forSale(catalog.tariffs, catalog.currency, options) : []), [catalog, options]);
   const picked = offerById(offers, tariffId);
   const full = useMemo(() => fullCategory(list, multi, picked?.category), [list, multi, picked]);
-  const targets = useMemo(() => payTargets(list, multi, full), [list, multi, full]);
+  const targets = useMemo(() => payTargets(list, multi, full, site.trial?.each === true), [list, multi, full, site]);
   const asked: PayTarget | null = params.get('sub') === 'new' ? 'new' : (subs.chosen?.subscription.id ?? null);
 
   useEffect(() => {
@@ -295,7 +295,12 @@ export function Pay() {
           tone: 'muted',
         }
       : fromTrial
-        ? { text: t('Пробный период закончится сразу после оплаты, тариф «{name}» начнёт действовать с даты оплаты.', { name: nextName }), tone: 'muted' }
+        ? {
+            text: live.trial_name
+              ? t('Пробный период «{trial}» закончится сразу после оплаты, тариф «{name}» начнёт действовать с даты оплаты.', { trial: live.trial_name, name: nextName })
+              : t('Пробный период закончится сразу после оплаты, тариф «{name}» начнёт действовать с даты оплаты.', { name: nextName }),
+            tone: 'muted',
+          }
         : transition
           ? {
               text: (
@@ -466,7 +471,7 @@ export function Pay() {
                     <button key={String(item)} type="button" role="radio" aria-checked={target === item} className="cb-method cb-target" onClick={() => chooseTarget(item)}>
                       <span className="cb-radio" aria-hidden="true" />
                       <span className="cb-method-text">
-                        <strong>{view ? t('Продлить «{name}»', { name: subName(view, list, site) }) : t('Новая подписка')}</strong>
+                        <strong>{targetTitle(view, list, multi, site)}</strong>
                         <span className={`cb-target-note ${state?.tone ?? 'muted'}`}>{state ? state.text : newTargetNote(list, multi)}</span>
                       </span>
                     </button>

@@ -7,7 +7,7 @@ import { Icon, type IconName } from '../lib/icons';
 import { payAccepted } from '../lib/payWatch';
 import { pendingTrial, subUntil } from '../cabinet/subs';
 import { graceOf } from '../cabinet/grace';
-import { photoUrl, quotaMeter, resetWhen, trafficMeter } from '../cabinet/model';
+import { photoUrl, planName, quotaMeter, resetWhen, trafficMeter } from '../cabinet/model';
 import {
   audienceOf,
   homeOn,
@@ -31,7 +31,7 @@ import {
 import { homeNoteOf } from './homeNote';
 import { EMPTY_TEXTS } from './labels';
 import { MiniSubSwitch, ThemeCirc, useMini } from './MiniApp';
-import { actionLabel, Row, rowLabel, supportTarget, useExtras, useLinkTarget, useRows, useTargets, type Extras, type Target } from './sections';
+import { actionLabel, Row, rowLabel, supportTarget, trialText, useExtras, useLinkTarget, useRows, useTargets, type Extras, type Target } from './sections';
 import { openExternal } from './telegram';
 import { MiniAutorenew } from './MiniAutorenew';
 import { MiniChannelBonus } from './MiniChannelBonus';
@@ -235,9 +235,9 @@ function Subscription({ block, extras, note }: { block: SubscriptionBlock; extra
   const total = view?.progress?.days_total ?? 0;
   const share = !view || expired || !total ? 0 : Math.min(1, left / total);
   const expire = view?.subscription.mirror.expire_at ?? null;
-  const name = view?.tariff?.name ?? (view?.subscription.kind === 'trial' ? t('Пробный период') : t('Подписка'));
+  const name = view ? planName(view) : t('Подписка');
   const unissued = !view || view.status === 'no_subscription';
-  const preparing = !blocked && (pendingTrial(view) || (unissued && paid) || (!view && extras.preparing));
+  const preparing = !blocked && (pendingTrial(view) || (unissued && paid) || ((!view || expired) && extras.preparing));
   const meter = view && !expired && !blocked && !preparing ? trafficMeter(view) : null;
   const quotas = view && !expired && !blocked && !preparing ? (view.quotas ?? []).map(quotaMeter) : [];
   const tight = !!meter && (meter.exhausted || meter.share >= 0.9);
@@ -390,10 +390,10 @@ function Subscription({ block, extras, note }: { block: SubscriptionBlock; extra
       ) : (
         <Act button={main} className="mn-main press" size={20} part="subscription" />
       )}
-      {!view && !preparing && extras.trial ? (
+      {!preparing && !blocked && extras.trial && (!view || site.trial?.each) ? (
         <Link to="/app/trial" className="mn-pairbtn mn-trialbtn press" data-part="subscription">
           <Icon name="gift" size={18} />
-          {t('Попробовать бесплатно')}
+          {trialText(extras) ?? t('Попробовать бесплатно')}
         </Link>
       ) : null}
     </>
@@ -428,7 +428,7 @@ function Actions({ block, extras }: { block: ActionsBlock; extras: Extras }) {
       const own = pick(item.label, lang, '');
       return [{ key: item.std, label: own ? `${own} ${count}` : t('Устройства {count}', { count }), icon: 'phone', target: at }];
     }
-    return [{ key: item.std, label: pick(item.label, lang, actionLabel(item.std)), icon: SECTION_ICONS[item.std], target: at }];
+    return [{ key: item.std, label: pick(item.label, lang, (item.std === 'trial' && trialText(extras)) || actionLabel(item.std)), icon: SECTION_ICONS[item.std], target: at }];
   });
   if (shown.length === 0) {
     return null;

@@ -25,6 +25,8 @@ pub struct Install {
     pub miniapp: Option<String>,
     pub web: bool,
     pub trial: bool,
+    pub trial_after: bool,
+    pub trial_beside: bool,
     pub balance: bool,
     pub promo: bool,
     pub options: bool,
@@ -126,6 +128,10 @@ impl Install {
             roulette_on && links.miniapp.is_some() && roulette::ready(&ctx).await.unwrap_or(false);
         Install {
             trial: settings.trial.is_offered(),
+            trial_after: settings.trial.after_subscription(),
+            trial_beside: settings
+                .trial
+                .beside_subscription(settings.multi_subscriptions),
             contests: contests_on,
             contest_open,
             roulette: roulette_on,
@@ -198,6 +204,7 @@ impl Install {
             connect: self.connect_menu,
             subscribed,
             trial: self.trial && trial_left,
+            trial_again: self.trial_after,
             balance: self.balance || money,
             promo: self.promo,
             options: self.options,
@@ -480,8 +487,13 @@ fn shown_in(screen: Screen, install: &Install, key: &str) -> Vec<ClientState> {
         Screen::Menu => [ClientState::New, ClientState::Active, ClientState::Ended]
             .into_iter()
             .filter(|state| {
+                let trial_left = match state {
+                    ClientState::New => true,
+                    ClientState::Ended => install.trial_after,
+                    ClientState::Active => install.trial_beside,
+                };
                 install
-                    .menu(*state != ClientState::New, true, false)
+                    .menu(*state != ClientState::New, trial_left, false)
                     .shows(key)
             })
             .collect(),

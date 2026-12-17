@@ -1532,18 +1532,22 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
         .as_ref()
         .and_then(|current| current.tariff.clone())
         .unwrap_or_else(|| lang::pick("без тарифа", "no plan").to_string());
+    let trial = view.current.as_ref().filter(|s| s.trial);
+    let trial_name = trial.and_then(|s| s.trial_name.clone());
     let plan_text = ui::text(
         c,
-        match (view.kind, view.current.as_ref().is_some_and(|s| s.trial)) {
+        match (view.kind, trial) {
             (PlanKind::Renewal, _) => "buy.summary_renewal",
-            (PlanKind::Change, true) => "buy.summary_from_trial",
-            (PlanKind::Change, false) => "buy.summary_change",
+            (PlanKind::Change, Some(_)) if trial_name.is_some() => "buy.summary_from_named_trial",
+            (PlanKind::Change, Some(_)) => "buy.summary_from_trial",
+            (PlanKind::Change, None) => "buy.summary_change",
             (PlanKind::New, _) => "buy.summary_new",
         },
         &[
             ("date", Text(&until)),
             ("tariff", Text(&tariff)),
             ("current", Text(&current)),
+            ("variant", Text(trial_name.as_deref().unwrap_or_default())),
         ],
     );
     let (before, after) = match view.kind {
