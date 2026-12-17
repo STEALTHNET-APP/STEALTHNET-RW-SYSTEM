@@ -4,6 +4,7 @@
 
 :where([data-design='c']) .mn-list,
 :where([data-design='c']) .mn-card,
+:where([data-design='c']) .mn-way,
 :where([data-design='c']) .mn-traffic,
 :where([data-design='c']) .mn-sub,
 :where([data-design='c']) .mn-pairbtn,
@@ -20,6 +21,7 @@
 
 :where([data-design='c']) .mn-list,
 :where([data-design='c']) .mn-card,
+:where([data-design='c']) .mn-way,
 :where([data-design='c']) .mn-traffic,
 :where([data-design='c']) .mn-sub.compact,
 :where([data-design='c']) .mn-banner,
@@ -87,6 +89,10 @@
 
 :where([data-design='c']) .mn-invite-icon {
   color: var(--accent-ink);
+}
+
+:where([data-design='c']) .mn-way-icon {
+  color: var(--accent);
 }
 
 :where([data-design='c']) .mn-banner.plain {

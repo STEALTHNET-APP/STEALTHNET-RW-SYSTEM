@@ -67,9 +67,10 @@ export function CabinetPreview() {
 
   const site = draft?.site ?? null;
   const state = draft?.state ?? 'active';
+  const asks = draft?.asks === true;
   const shownLang: Lang = applied ?? 'ru';
   const siteKey = site ? JSON.stringify(site) : '';
-  const demo = useMemo(() => (site ? demoOf(site, shownLang, state) : null), [siteKey, shownLang, state]);
+  const demo = useMemo(() => (site ? demoOf(site, shownLang, state, asks) : null), [siteKey, shownLang, state, asks]);
   useLayoutEffect(() => {
     if (!demo) {
       return;
@@ -141,7 +142,7 @@ export function CabinetPreview() {
   const path = screen === 'login' ? '/cabinet' : SCREEN_PATHS[screen];
   return (
     <div className="cb-preview" onClickCapture={onClick}>
-      <MemoryRouter key={`${screen}-${state}-${shownLang}`} initialEntries={[path]}>
+      <MemoryRouter key={`${screen}-${state}-${shownLang}-${asks}`} initialEntries={[path]}>
         {screen === 'login' ? (
           <Login site={{ ...site, appearance: { ...site.appearance, client_theme: theme } }} onDone={nothing} />
         ) : (

@@ -138,7 +138,11 @@ async fn write(
             &json(&ops.autorenew())?,
             &["grace_traffic_bytes", "grace_traffic_notify"],
         ),
-        "client_access" => keep_absent(&mut body, &json(&ops.client_access())?, &["site_link"]),
+        "client_access" => keep_absent(
+            &mut body,
+            &json(&ops.client_access())?,
+            &["site_link", "buy_ask"],
+        ),
         _ => {}
     }
     let value = match section.as_str() {

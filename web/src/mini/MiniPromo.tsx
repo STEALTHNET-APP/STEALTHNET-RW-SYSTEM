@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router';
 import { api } from '../lib/api';
 import { dateLong, days } from '../lib/format';
 import { t } from '../lib/i18n';
+import { renewListPath } from '../cabinet/buyAsk';
 import type { SubscriptionView } from '../cabinet/model';
 import { activatePromo, checkPromo, discountTitle, handedCode, promoFailText, promoTargets, startPromo, waitPromoSub, type PromoFound } from '../cabinet/promo';
 import { liveSubs, remember, subLabel, subName, subState } from '../cabinet/subs';
@@ -206,12 +207,13 @@ export function MiniPromo() {
       );
     }
     if (step.kind === 'discount') {
+      const renews = promoTargets(subs).length > 0;
       return (
         <div className="mn-card mn-pad" role="status">
           <strong>{discountTitle(step.found)}</strong>
           <span className="mn-ink2">{t('Скидка применится при оплате.')}</span>
-          <button type="button" className="mn-main sm press" onClick={() => navigate('/app/plans', { state: { promo: step.found.code } })}>
-            {promoTargets(subs).length > 0 ? t('Продлить со скидкой') : t('Выбрать тариф со скидкой')}
+          <button type="button" className="mn-main sm press" onClick={() => navigate(renews ? renewListPath('/app/plans', me) : '/app/plans', { state: { promo: step.found.code } })}>
+            {renews ? t('Продлить со скидкой') : t('Выбрать тариф со скидкой')}
           </button>
           <button type="button" className="mn-link press" onClick={openForm}>
             {t('Другой промокод')}

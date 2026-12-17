@@ -1204,6 +1204,8 @@ pub struct ClientAccess {
     pub access_codes: bool,
     #[serde(default)]
     pub site_link: bool,
+    #[serde(default)]
+    pub buy_ask: bool,
 }
 
 const fn enabled() -> bool {
@@ -1222,6 +1224,7 @@ impl Default for ClientAccess {
             locations: true,
             access_codes: false,
             site_link: false,
+            buy_ask: false,
         }
     }
 }
@@ -1647,6 +1650,24 @@ mod tests {
     }
 
     #[test]
+    fn вопрос_продлить_или_новая_выключен_пока_его_не_включили() {
+        assert!(!ClientAccess::default().buy_ask);
+        let old: ClientAccess =
+            serde_json::from_value(serde_json::json!({ "site_link": true })).unwrap();
+        assert!(old.site_link && !old.buy_ask);
+        let on: ClientAccess =
+            serde_json::from_value(serde_json::json!({ "buy_ask": true })).unwrap();
+        assert_eq!(
+            on,
+            ClientAccess {
+                buy_ask: true,
+                ..ClientAccess::default()
+            }
+        );
+        assert_eq!(serde_json::to_value(on).unwrap()["buy_ask"], true);
+    }
+
+    #[test]
     fn полный_экран_мини_приложения_выключен_пока_его_не_включили() {
         let fresh = ClientAccess::default();
         assert!(fresh.miniapp);
@@ -1670,6 +1691,7 @@ mod tests {
                 locations: true,
                 access_codes: false,
                 site_link: false,
+                buy_ask: false,
             }
         );
         let empty: ClientAccess = serde_json::from_value(serde_json::json!({})).unwrap();

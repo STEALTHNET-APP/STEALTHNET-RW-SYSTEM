@@ -270,3 +270,42 @@ async fn полный_экран_мини_приложения_включает_
     drop(conn);
     env.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn вопрос_продлить_или_новая_включает_только_оператор() {
+    let Some(env) = env().await else { return };
+    let services = &env.services;
+    let admin = owner(services).await;
+    let ops = services.settings_ops();
+    assert!(!ops.client_access().buy_ask);
+    {
+        let mut conn = services.store().conn().await.unwrap();
+        conn.settings()
+            .set(
+                keys::CLIENT_ACCESS,
+                &serde_json::json!({ "miniapp": true, "site_login": true, "site_link": true }),
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    services.reload().await.unwrap();
+    let old = ops.client_access();
+    assert!(old.site_link && !old.buy_ask);
+    let wanted = ClientAccess {
+        buy_ask: true,
+        ..old
+    };
+    assert_eq!(
+        ops.update_client_access(&wanted, admin).await.unwrap(),
+        wanted
+    );
+    services.reload().await.unwrap();
+    assert_eq!(ops.client_access(), wanted);
+    assert!(!services.settings().multi_subscriptions);
+    assert!(!services.bot_content().content.buy_ask());
+    ops.update_client_access(&old, admin).await.unwrap();
+    services.reload().await.unwrap();
+    assert_eq!(ops.client_access(), old);
+    env.db.cleanup().await;
+}

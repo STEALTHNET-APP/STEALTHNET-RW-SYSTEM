@@ -92,7 +92,7 @@ const PICTURE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www
 
 export type Demo = { me: ClientMe; news: NewsItem[]; answer: Answer };
 
-export function demoOf(site: Site, lang: Lang, state: PreviewState): Demo {
+export function demoOf(site: Site, lang: Lang, state: PreviewState, asks = false): Demo {
   const names = NAMES[lang];
   const currency = site.currency;
   const rub = currency === 'RUB';
@@ -188,6 +188,7 @@ export function demoOf(site: Site, lang: Lang, state: PreviewState): Demo {
     has_password: true,
     photo: null,
     support_unread: 1,
+    ...(asks ? { multi_subscriptions: true, buy_ask: true } : null),
   };
 
   const methods = (total: Money): CheckoutMethod[] => [

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError } from '../../lib/api';
 import type { ModuleConfig, ModulesData } from '../modules/model';
@@ -11,7 +11,7 @@ import { SettingsLayout } from './SettingsLayout';
 import { TelegramButtons } from './TelegramButtons';
 import { loadTelegramBonus, saveTelegramBonus, telegramBonusChanged, telegramBonusMinor, telegramBonusRaw, type TelegramBonusView } from './telegramBonus';
 
-type Access = { miniapp: boolean; miniapp_fullscreen: boolean; menu_button: boolean; site_login: boolean; self_devices: boolean; self_reissue: boolean; locations: boolean; access_codes?: boolean; site_link?: boolean };
+type Access = { miniapp: boolean; miniapp_fullscreen: boolean; menu_button: boolean; site_login: boolean; self_devices: boolean; self_reissue: boolean; locations: boolean; access_codes?: boolean; site_link?: boolean; buy_ask?: boolean };
 type Core = { settings?: { public_url?: string | null } };
 
 const LOGIN_TEXT: Record<string, string> = {
@@ -25,12 +25,13 @@ function failText(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
 }
 
-function Toggle({ title, text, on, busy, onToggle }: { title: string; text: string; on: boolean; busy: boolean; onToggle: () => void }) {
+function Toggle({ title, text, note, on, busy, onToggle }: { title: string; text: string; note?: ReactNode; on: boolean; busy: boolean; onToggle: () => void }) {
   return (
     <div className="row adm-row">
       <span className="adm-who">
         <span className="adm-email">{title}</span>
         <span className="adm-status">{text}</span>
+        {note}
       </span>
       <span className="adm-acts">
         <Switch on={on} onToggle={onToggle} label={title} disabled={busy} />
@@ -116,18 +117,20 @@ export function SettingsClientAccess() {
   const [publicUrl, setPublicUrl] = useState<string | null>(null);
   const [mailMode, setMailMode] = useState<string>('password');
   const [oauthOn, setOauthOn] = useState(false);
+  const [several, setSeveral] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [turn, setTurn] = useState(0);
 
   const load = useCallback(async () => {
     try {
-      const [next, core, mail, modules, bonus] = await Promise.all([
+      const [next, core, mail, modules, bonus, multi] = await Promise.all([
         api<Access>('/api/admin/settings/client_access'),
         api<Core>('/api/admin/settings/core'),
         api<ModuleConfig>('/api/admin/modules/mail/config').catch(() => null),
         api<ModulesData>('/api/admin/modules').catch(() => null),
         loadTelegramBonus().catch(() => null),
+        api<{ enabled: boolean }>('/api/admin/settings/multi_subscriptions').catch(() => null),
       ]);
       setAccess(next);
       setTelegramBonus(bonus);
@@ -139,6 +142,7 @@ export function SettingsClientAccess() {
       const confirm = mail?.config.confirm_signup === true && login === 'password';
       setMailMode(sends && login !== 'password' ? 'code' : confirm ? (sends ? 'password_confirm' : 'password_closed') : 'password');
       setOauthOn(modules?.modules.find((m) => m.info.id === 'oauth')?.active ?? false);
+      setSeveral(multi?.enabled !== false);
       setError(null);
     } catch (err) {
       setError(failText(err, 'Настройки не загрузились'));
@@ -321,6 +325,41 @@ export function SettingsClientAccess() {
               Свой CSS кабинета настраивается в{' '}
               <Link className="link" to="/admin/settings/cabinet">
                 «Кабинете на сайте»
+              </Link>
+              .
+            </span>
+          </div>
+        </section>
+        <section className="sec" aria-labelledby="buy-h">
+          <div className="sec-head">
+            <h2 id="buy-h" className="section-title">
+              Покупка и продление
+            </h2>
+            <span className="muted">Кабинет на сайте и мини-приложение.</span>
+          </div>
+          <Toggle
+            title="Сначала спрашивать: продлить или оформить новую"
+            text={
+              access.buy_ask
+                ? 'Клиент с подпиской сначала выбирает «Продлить подписку» или «Оформить новую подписку», потом видит подписки и тарифы.'
+                : 'Выключено: клиент с подпиской сразу видит тарифы и список, что продлить.'
+            }
+            note={
+              several ? null : (
+                <span className={access.buy_ask ? 'warn-line' : 'cap'}>
+                  Сейчас у клиента может быть только одна подписка, поэтому вопроса не будет. <Link to="/admin/tariffs">Тарифы</Link>
+                </span>
+              )
+            }
+            on={access.buy_ask === true}
+            busy={busy}
+            onToggle={() => void flip('buy_ask')}
+          />
+          <div className="row">
+            <span className="cap">
+              У бота своя такая настройка:{' '}
+              <Link className="link" to="/admin/settings/bot/layout">
+                «Бот», вкладка «Порядок кнопок»
               </Link>
               .
             </span>

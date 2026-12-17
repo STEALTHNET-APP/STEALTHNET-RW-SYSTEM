@@ -26,19 +26,16 @@ async fn вкладка_открытая_до_обновления_не_выкл
         json!({ "miniapp": true, "site_login": true, "self_devices": true, "self_reissue": true });
     let mut new = access.clone();
     new["site_link"] = json!(true);
-    assert_eq!(
-        put(&h, &owner, "client_access", new.clone()).await["site_link"],
-        true
-    );
-    assert_eq!(
-        put(&h, &owner, "client_access", access).await["site_link"],
-        true
-    );
+    new["buy_ask"] = json!(true);
+    put(&h, &owner, "client_access", new.clone()).await;
+    let kept = put(&h, &owner, "client_access", access).await;
+    assert_eq!(kept["site_link"], true, "{kept}");
+    assert_eq!(kept["buy_ask"], true, "{kept}");
     new["site_link"] = json!(false);
-    assert_eq!(
-        put(&h, &owner, "client_access", new).await["site_link"],
-        false
-    );
+    new["buy_ask"] = json!(false);
+    let off = put(&h, &owner, "client_access", new).await;
+    assert_eq!(off["site_link"], false, "{off}");
+    assert_eq!(off["buy_ask"], false, "{off}");
 
     let trial = json!({ "enabled": false, "variants": [{ "id": 1, "name": "", "enabled": true, "days": 3, "devices": 1, "squads": [], "traffic": { "limit_bytes": null, "reset": "no_reset" } }] });
     let mut new = trial.clone();

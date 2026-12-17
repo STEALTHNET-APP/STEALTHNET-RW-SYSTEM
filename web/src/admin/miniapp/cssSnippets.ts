@@ -13,6 +13,7 @@ export const MINI_SNIPPETS: Record<MiniPlace, Snippet[]> = {
     snippet('Строка списка', '.mn-row'),
     snippet('Ссылки', '.mn-link'),
     snippet('Поля ввода', '.mn-field input'),
+    snippet('«Продлить» и «Оформить новую»', '.mn-way'),
     snippet('Сроки в тарифах', '.mn-term'),
     snippet('Выбранный срок', ".mn-term[aria-checked='true']"),
     snippet('Способы оплаты', '.mn-chip'),

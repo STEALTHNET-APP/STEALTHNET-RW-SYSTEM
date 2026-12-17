@@ -10,6 +10,7 @@ import { finished, type PaymentProgress } from './payments';
 export type PayWait = {
   bill: PaymentProgress | null;
   state: PayState | null;
+  checking: boolean;
   leave: (id: string) => void;
   paid: (id: string) => void;
   drop: () => void;
@@ -46,6 +47,7 @@ export function usePayWait(key: string, issued: (subscriptionId: number | null) 
   const [params, setParams] = useSearchParams();
   const asked = params.get('payment');
   const [bill, setBill] = useState<PaymentProgress | null>(null);
+  const [checking, setChecking] = useState(() => !!(asked ?? stored(key)));
   const [watches, follow, unfollow] = usePayWatch(async (subscriptionId) => {
     await issued(subscriptionId);
     await reload();
@@ -64,6 +66,7 @@ export function usePayWait(key: string, issued: (subscriptionId: number | null) 
           return;
         }
         setBill(first);
+        setChecking(false);
         if (!finished(first) || first.order_status === 'fulfilled') {
           follow(id, first.status === 'paid');
         }
@@ -71,6 +74,9 @@ export function usePayWait(key: string, issued: (subscriptionId: number | null) 
       (err) => {
         if (err instanceof ApiError && err.status === 404) {
           forget(key);
+        }
+        if (alive) {
+          setChecking(false);
         }
       },
     );
@@ -106,6 +112,7 @@ export function usePayWait(key: string, issued: (subscriptionId: number | null) 
   return {
     bill,
     state,
+    checking,
     leave: (id) => {
       if (!keep(key, id)) {
         setParams({ payment: id });

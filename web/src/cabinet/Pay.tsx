@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { count, dateLong, days as dayCount, money, MINUS, type Money } from '../lib/format';
@@ -7,15 +7,17 @@ import { planWithTerm } from '../lib/planTerm';
 import { promoCut, promoOf, promoQuoteNote, promoTitle } from '../lib/promo';
 import { leftoverText, momentText, movedText, pausedUntil } from '../lib/renewalRules';
 import { supportTickets } from '../lib/support';
+import { answerTargets, buyStep, mayAsk, renewable, startOffers, stepKey } from './buyAsk';
+import { BuyAsk, BuyWhich, WayBack } from './BuyWays';
 import { Card, useCabinet } from './CabinetApp';
 import { CancelPaymentButton, CancelPaymentError } from './CancelPayment';
 import type { PayResult } from './extras';
 import { gbText, ladderText, linesOf, resetPlan, stars, transitionText, type Catalog, type CheckoutMethod, type Quote, type QuoteLineView, TARIFF_BLOCKED, type TariffOffer } from './model';
-import { waitTitle } from './payments';
+import { waitTitle, type PaymentProgress } from './payments';
 import { checkPromo, handedCode, mineTitle, promoFailText, useMinePromo } from './promo';
 import { CABINET_SUB_KEY, useSubs } from './SubSwitch';
 import { fullCategory, fullNote, NEWEST, newTargetNote, payTargets, remember, resolveTarget, subName, subState, targetTitle, targetView, type PayTarget } from './subs';
-import { usePayWait } from './usePayWait';
+import { usePayWait, type PayWait } from './usePayWait';
 import { methodKey } from '../lib/methods';
 import type { PayState } from '../lib/payWatch';
 import { categoryOffers, categoryPick, deviceChoice, devicesNow, firstPick, flatFirst, flatPlans, flatTerm, forSale, offerById, offerCategories, ownOf, plansNote, renewsCurrent, SHORT_PERIOD_DAYS, tariffPick, targetPick, termNote, withOwnDevices, type OfferPick } from '../lib/offers';
@@ -60,6 +62,38 @@ function methodAmount(method: CheckoutMethod): number | null {
   return null;
 }
 
+function Waiting({ wait, bill, state }: { wait: PayWait; bill: PaymentProgress; state: PayState }) {
+  return (
+    <div className="cb-stack">
+      <Card className="cb-wait" label={t('Оплата')}>
+        <h1 className="cb-h1">{waitTitle(state)}</h1>
+        <p className="cb-ink2" role="status">
+          {waitText(state)}
+        </p>
+        {state === 'paid' ? null : (
+          <div className="cb-btns">
+            <Link to="/cabinet" className="cb-main">
+              {t('В кабинет')}
+            </Link>
+            {state === 'waiting' && bill.pay_url ? (
+              <a className="cb-second" href={bill.pay_url}>
+                {t('Вернуться к оплате')}
+              </a>
+            ) : null}
+            {state === 'waiting' && bill.status === 'pending' ? <CancelPaymentButton id={bill.payment_id} state={wait.cancel} /> : null}
+            {state === 'failed' ? (
+              <button type="button" className="cb-second" onClick={wait.drop}>
+                {t('Выбрать заново')}
+              </button>
+            ) : null}
+          </div>
+        )}
+        <CancelPaymentError state={wait.cancel} />
+      </Card>
+    </div>
+  );
+}
+
 export function Pay() {
   const { me, site } = useCabinet();
   const receipt = useReceiptEmail(me);
@@ -96,9 +130,11 @@ export function Pay() {
   const leaving = useRef(false);
   const seq = useRef(0);
   const touched = useRef(params.has('tariff'));
+  const asking = mayAsk(me);
+  const opened = useRef(!asking);
 
   useEffect(() => {
-    api<Catalog>(params.get('payment') ? '/api/client/catalog' : '/api/client/catalog?step=opened')
+    api<Catalog>(params.get('payment') || asking ? '/api/client/catalog' : '/api/client/catalog?step=opened')
       .then(setCatalog)
       .catch((err) => setError(failText(err, t('Тарифы не загрузились'))));
   }, []);
@@ -106,16 +142,48 @@ export function Pay() {
   const list = subs.list ?? [];
   const options = me.options !== false;
   const common = useMemo(() => (catalog ? forSale(catalog.tariffs, catalog.currency, options) : []), [catalog, options]);
+  const step = asking && (!catalog || subs.list === undefined) ? null : buyStep(me, list, common, params, params.has('payment'));
+  const answer = step?.at === 'plans' ? step.answer : null;
+  const shown = step?.at === 'plans' || step?.at === 'plain';
+  const key = stepKey(step);
+  const [seen, setSeen] = useState(key);
+  if (seen !== key) {
+    setSeen(key);
+    setTarget(null);
+    setTariffId(null);
+    setQuote(null);
+    setQuoteError(null);
+    setTariffBlocked(false);
+    setError(null);
+  }
   const base = offerById(common, tariffId);
   const full = useMemo(() => fullCategory(list, multi, base?.category), [list, multi, base]);
-  const targets = useMemo(() => payTargets(list, multi, full, site.trial?.each === true), [list, multi, full, site]);
+  const each = site.trial?.each === true;
+  const targets = useMemo(() => (answer === null ? payTargets(list, multi, full, each) : answerTargets(list, full, each, answer)), [list, multi, full, each, answer]);
   const asked: PayTarget | null = params.get('sub') === 'new' ? 'new' : (subs.chosen?.subscription.id ?? null);
 
-  useEffect(() => {
-    if (subs.list !== undefined && target === null) {
-      setTarget(resolveTarget(targets, subs.list, multi, asked));
+  useLayoutEffect(() => {
+    if (shown && subs.list !== undefined && target === null) {
+      setTarget(resolveTarget(targets, subs.list, multi, answer ?? asked));
     }
-  }, [subs.list, target, targets, multi, asked]);
+  }, [shown, subs.list, target, targets, multi, answer, asked]);
+
+  useEffect(() => {
+    if (opened.current || !shown || params.has('payment')) {
+      return;
+    }
+    opened.current = true;
+    api('/api/client/catalog?step=opened').catch(() => undefined);
+  }, [shown, params]);
+
+  const scrolled = useRef(key);
+  useEffect(() => {
+    if (scrolled.current !== key) {
+      scrolled.current = key;
+      seq.current += 1;
+      window.scrollTo(0, 0);
+    }
+  }, [key]);
 
   const live = subs.list === undefined || target === null ? undefined : targetView(list, target, multi);
   const offers = useMemo(() => withOwnDevices(common, live, options), [common, live, options]);
@@ -129,19 +197,21 @@ export function Pay() {
   const current = live ? offerById(offers, live.subscription.tariff_id) : null;
   const own = ownOf(live);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!catalog || live === undefined || tariffId !== null) {
       return;
     }
     const link = { tariffId: Number(params.get('tariff')), periodId: Number(params.get('period')) };
-    const start = flat ? flatFirst(flat, ownOf(live), link, featured) : firstPick(offers, ownOf(live), link, featured);
+    const start = flat
+      ? flatFirst(startOffers(list, flat, answer, link.tariffId), ownOf(live), link, featured)
+      : firstPick(startOffers(list, offers, answer, link.tariffId), ownOf(live), link, featured);
     if (!start) {
       return;
     }
     setTariffId(start.tariffId);
     setPeriod(start.periodId);
     setDevices(start.devices);
-  }, [catalog, flat, live, tariffId, offers, params, featured]);
+  }, [catalog, flat, live, tariffId, offers, params, featured, answer, subs.list]);
 
   const offer: TariffOffer | null = picked;
   const included = offer?.tariff.devices.included ?? 0;
@@ -195,22 +265,32 @@ export function Pay() {
     }
   };
 
-  const keptId = subs.chosen?.subscription.id ?? null;
+  const moveTo = (next: PayTarget) => {
+    const nextView = targetView(list, next, multi);
+    setTarget(next);
+    const nextOffer = offerById(withOwnDevices(common, nextView, options), tariffId);
+    if (nextOffer) {
+      const kept = deviceChoice(nextOffer, ownOf(nextView));
+      setDevices(kept.free + kept.suggested);
+    }
+  };
+
+  const keptId = typeof answer === 'number' ? answer : (subs.chosen?.subscription.id ?? null);
   useEffect(() => {
     if (!full || target === null || full.some((v) => v.subscription.id === target)) {
       return;
     }
     const next = full.find((v) => v.subscription.id === keptId) ?? full[0];
-    if (!next) {
-      return;
-    }
-    setTarget(next.subscription.id);
-    const nextOffer = offerById(withOwnDevices(common, next, options), tariffId);
-    if (nextOffer) {
-      const kept = deviceChoice(nextOffer, ownOf(next));
-      setDevices(kept.free + kept.suggested);
+    if (next) {
+      moveTo(next.subscription.id);
     }
   }, [full, target, keptId, common, options, tariffId]);
+
+  useEffect(() => {
+    if (answer !== null && !full && target !== null && !targets.includes(target)) {
+      moveTo(resolveTarget(targets, list, multi, answer));
+    }
+  }, [answer, full, target, targets]);
 
   useEffect(() => {
     if (!offer || !periodOffer) {
@@ -278,6 +358,10 @@ export function Pay() {
       </p>
     );
   }
+  const waiting = wait.bill && wait.state ? <Waiting wait={wait} bill={wait.bill} state={wait.state} /> : null;
+  if ((step?.at === 'ask' || step?.at === 'which') && (waiting || !wait.checking)) {
+    return waiting ?? (step.at === 'ask' ? <BuyAsk list={list} /> : <BuyWhich list={list} />);
+  }
   if (!catalog || live === undefined) {
     return <p className="cb-muted cb-pad">{t('Загружаем тарифы…')}</p>;
   }
@@ -329,7 +413,14 @@ export function Pay() {
                 tone: 'muted',
               }
             : expired
-            ? { text: withSwitch(t('Подписка закончилась {date}. Новый срок начнётся с даты оплаты.', { date: expire ? dateLong(expire, false) : '' })), tone: 'muted' }
+            ? {
+                text: withSwitch(
+                  answer !== null && list.length > 1 && currentName
+                    ? t('Подписка «{name}» закончилась {date}. Новый срок начнётся с даты оплаты.', { name: currentName, date: expire ? dateLong(expire, false) : '' })
+                    : t('Подписка закончилась {date}. Новый срок начнётся с даты оплаты.', { date: expire ? dateLong(expire, false) : '' }),
+                ),
+                tone: 'muted',
+              }
             : {
                 text: withSwitch(
                   expire
@@ -339,7 +430,7 @@ export function Pay() {
                 tone: 'muted',
               };
 
-  const limitNote = fullNote(full, offer?.category);
+  const limitNote = answer !== null && answer === target ? null : fullNote(full, offer?.category);
   const limit = offer?.tariff.traffic.limit_bytes ?? 0;
   const trafficNote = limit ? t('Трафик: {traffic} {plan}.', { traffic: gbText(limit), plan: resetPlan(offer?.tariff.traffic.reset ?? 'no_reset') }) : null;
 
@@ -429,42 +520,14 @@ export function Pay() {
     }
   };
 
-  if (wait.bill && wait.state) {
-    const { bill, state } = wait;
-    return (
-      <div className="cb-stack">
-        <Card className="cb-wait" label={t('Оплата')}>
-          <h1 className="cb-h1">{waitTitle(state)}</h1>
-          <p className="cb-ink2" role="status">
-            {waitText(state)}
-          </p>
-          {state === 'paid' ? null : (
-            <div className="cb-btns">
-              <Link to="/cabinet" className="cb-main">
-                {t('В кабинет')}
-              </Link>
-              {state === 'waiting' && bill.pay_url ? (
-                <a className="cb-second" href={bill.pay_url}>
-                  {t('Вернуться к оплате')}
-                </a>
-              ) : null}
-              {state === 'waiting' && bill.status === 'pending' ? <CancelPaymentButton id={bill.payment_id} state={wait.cancel} /> : null}
-              {state === 'failed' ? (
-                <button type="button" className="cb-second" onClick={wait.drop}>
-                  {t('Выбрать заново')}
-                </button>
-              ) : null}
-            </div>
-          )}
-          <CancelPaymentError state={wait.cancel} />
-        </Card>
-      </div>
-    );
+  if (waiting) {
+    return waiting;
   }
 
   return (
     <div className="cb-pay">
       <header className="cb-pay-head">
+        {answer === null ? null : <WayBack several={renewable(list).length > 1} />}
         <h1 className="cb-title">{title}</h1>
         <p className={`cb-lead ${lead.tone}`}>{lead.text}</p>
         {limitNote ? <p className="cb-muted">{limitNote}</p> : null}

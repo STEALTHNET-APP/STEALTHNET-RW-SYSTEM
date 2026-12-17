@@ -392,6 +392,20 @@
   background: var(--face);
 }
 
+:where([data-design='c']) .cb-way {
+  background: var(--face);
+  box-shadow: var(--lift);
+}
+
+:where([data-design='c']) .cb-way:hover {
+  background: var(--face);
+  border-color: var(--muted);
+}
+
+:where([data-design='c']) .cb-way-icon {
+  color: var(--accent);
+}
+
 :where([data-design='c']) .cb-side .cb-subs-item {
   max-width: none;
   min-height: 74px;

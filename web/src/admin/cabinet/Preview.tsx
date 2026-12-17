@@ -12,9 +12,9 @@ export const PREVIEW_PATH = '/admin/cabinet-preview';
 export type Device = 'desktop' | 'phone';
 export type Focus = { part: Part; n: number };
 
-type Props = { site: Site; css: string; device: Device; theme: Theme; lang: Lang; state: PreviewState; screen: PreviewScreen; focus: Focus | null; height: number; onPick: (part: Part) => void };
+type Props = { site: Site; css: string; device: Device; theme: Theme; lang: Lang; state: PreviewState; screen: PreviewScreen; asks: boolean; focus: Focus | null; height: number; onPick: (part: Part) => void };
 
-export function PreviewFrame({ site, css, device, theme, lang, state, screen, focus, height, onPick }: Props) {
+export function PreviewFrame({ site, css, device, theme, lang, state, screen, asks, focus, height, onPick }: Props) {
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const { width } = useSize(box);
   const virtual = device === 'desktop' ? 1280 : 390;
@@ -35,11 +35,11 @@ export function PreviewFrame({ site, css, device, theme, lang, state, screen, fo
       if (focus) {
         sent.current = focus.n;
       }
-      const message: CabinetDraft = { type: CABINET_PREVIEW.draft, site, css, theme, lang, state, screen, focus: jump };
+      const message: CabinetDraft = { type: CABINET_PREVIEW.draft, site, css, theme, lang, state, screen, focus: jump, asks };
       send(message);
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [ready, send, site, css, theme, lang, state, screen, focus]);
+  }, [ready, send, site, css, theme, lang, state, screen, asks, focus]);
 
   return (
     <div ref={setBox} className={`cbe-frame ${device}`} style={{ height }}>

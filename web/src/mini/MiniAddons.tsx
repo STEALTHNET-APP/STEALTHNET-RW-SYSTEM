@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { dateLong, money, MINUS } from '../lib/format';
 import { t } from '../lib/i18n';
+import { renewPath } from '../cabinet/buyAsk';
 import { linesOf, stars } from '../cabinet/model';
 import { addonItem, addonLadder, daysText, doneText, firstKind, leftoverText, offerUrl, spentText, type AddonChoice, type AddonKind, type AddonsOffer, type ItemQuote, type PayResult } from '../cabinet/extras';
 import type { HomeNote } from './homeNote';
@@ -170,7 +171,7 @@ export function MiniAddons() {
         <div className="mn-card mn-pad">
           <strong>{t('Нужна действующая подписка')}</strong>
           <span className="mn-ink2">{t('Устройства и трафик докупаются к подписке, пока она действует.')}</span>
-          <Link to="/app/plans" className="mn-main sm press">
+          <Link to={renewPath('/app/plans', me, view)} className="mn-main sm press">
             {view ? t('Продлить') : t('Выбрать тариф')}
           </Link>
         </div>

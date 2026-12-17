@@ -68,6 +68,26 @@ async fn css_кабинета_правит_только_право_настро�
 }
 
 #[tokio::test]
+async fn превью_узнаёт_про_вопрос_продлить_или_новая() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let asks = async || h.get(ADMIN_PATH, &owner).await.1["buy_ask"].clone();
+    let put = async |key: &str, body: Value| {
+        let path = format!("/api/admin/settings/{key}");
+        let (status, saved) = h.write(Method::PUT, &path, &owner, body).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+    };
+    assert_eq!(asks().await, false);
+    let (_, mut access) = h.get("/api/admin/settings/client_access", &owner).await;
+    access["buy_ask"] = json!(true);
+    put("client_access", access).await;
+    assert_eq!(asks().await, false);
+    put("multi_subscriptions", json!({ "enabled": true })).await;
+    assert_eq!(asks().await, true);
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn установка_без_css_кабинета_не_меняется() {
     let Some(mut h) = http().await else { return };
     let owner = h.owner().await;

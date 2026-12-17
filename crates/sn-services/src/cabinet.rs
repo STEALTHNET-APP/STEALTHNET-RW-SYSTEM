@@ -48,6 +48,7 @@ pub struct CabinetView {
     pub limits: CssLimits,
     pub image: ImageRulesView,
     pub english: bool,
+    pub buy_ask: bool,
     pub off: Option<&'static str>,
 }
 
@@ -89,6 +90,7 @@ impl<'a> CabinetOps<'a> {
             },
             image: ImageRulesView::landing(),
             english: settings.languages.several(),
+            buy_ask: settings.client_access.buy_ask && settings.multi_subscriptions,
             off: (!settings.client_access.site_login)
                 .then_some("Вход на сайт выключен в «Кабинет и мини-приложение»"),
         }

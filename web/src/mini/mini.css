@@ -1099,6 +1099,57 @@ button.mn-tab {
   gap: 8px;
 }
 
+.mn-ways-title {
+  margin: 0;
+  padding: 4px 4px 0;
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.mn-ways {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mn-way {
+  min-height: 76px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--ink);
+  text-decoration: none;
+  box-sizing: border-box;
+}
+
+.mn-way-icon {
+  flex: none;
+  color: var(--accent-ink);
+}
+
+.mn-way-go {
+  flex: none;
+  color: var(--muted);
+}
+
+.mn-way-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mn-way-text strong {
+  font-size: 16px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
 .mn-term {
   min-height: 64px;
   display: flex;

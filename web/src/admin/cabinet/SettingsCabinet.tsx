@@ -23,8 +23,8 @@ import '../form.css';
 import '../miniapp/mini-editor.css';
 import './cabinet-editor.css';
 
-type View = { css?: unknown; styles?: unknown; limits?: { page_css: number; block_css: number }; image?: ImageRules; english?: boolean; off?: string | null };
-type Meta = { limits: { page_css: number; block_css: number }; rules: ImageRules; english: boolean; off: string | null };
+type View = { css?: unknown; styles?: unknown; limits?: { page_css: number; block_css: number }; image?: ImageRules; english?: boolean; buy_ask?: boolean; off?: string | null };
+type Meta = { limits: { page_css: number; block_css: number }; rules: ImageRules; english: boolean; asks: boolean; off: string | null };
 
 const API = '/api/admin/settings/cabinet';
 const LIMITS = { page_css: 50_000, block_css: 10_000 };
@@ -50,6 +50,7 @@ type ToolsProps = {
   theme: Theme;
   lang: Lang;
   english: boolean;
+  asks: boolean;
   onScreen: (screen: PreviewScreen) => void;
   onState: (state: PreviewState) => void;
   onDevice: (device: Device) => void;
@@ -58,11 +59,11 @@ type ToolsProps = {
   onFull?: () => void;
 };
 
-function Tools({ screen, state, device, theme, lang, english, onScreen, onState, onDevice, onTheme, onLang, onFull }: ToolsProps) {
+function Tools({ screen, state, device, theme, lang, english, asks, onScreen, onState, onDevice, onTheme, onLang, onFull }: ToolsProps) {
   return (
     <div className="cbe-tools">
       <select className="cbe-pick" aria-label="Экран кабинета" value={screen} onChange={(e) => onScreen(e.target.value as PreviewScreen)}>
-        {SCREEN_NAMES.map((item) => (
+        {SCREEN_NAMES.filter((item) => item.key !== 'plans' || asks || screen === 'plans').map((item) => (
           <option key={item.key} value={item.key}>
             Экран: {item.name}
           </option>
@@ -108,7 +109,7 @@ export function SettingsCabinet() {
   const viewport = useViewportHeight();
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [meta, setMeta] = useState<Meta>({ limits: LIMITS, rules: IMAGE_RULES, english: false, off: null });
+  const [meta, setMeta] = useState<Meta>({ limits: LIMITS, rules: IMAGE_RULES, english: false, asks: false, off: null });
   const [saved, setSaved] = useState<CssTexts<CabinetPlace>>({});
   const [draft, setDraft] = useState<CssTexts<CabinetPlace>>({});
   const css = useCssCheck(CSS_PATH, CABINET_PLACES, draft);
@@ -139,7 +140,7 @@ export function SettingsCabinet() {
       setSaved(texts);
       setDraft(texts);
       resetCss(texts, readTexts(CABINET_PLACES, view.styles));
-      setMeta({ limits: view.limits ?? LIMITS, rules: view.image ?? IMAGE_RULES, english: view.english === true, off: view.off ?? null });
+      setMeta({ limits: view.limits ?? LIMITS, rules: view.image ?? IMAGE_RULES, english: view.english === true, asks: view.buy_ask === true, off: view.off ?? null });
       setLoaded(true);
     },
     [resetCss],
@@ -295,6 +296,7 @@ export function SettingsCabinet() {
       theme={theme}
       lang={shownLang}
       english={meta.english}
+      asks={meta.asks}
       onScreen={onScreen}
       onState={setState}
       onDevice={setDevice}
@@ -305,7 +307,7 @@ export function SettingsCabinet() {
   );
   const frame = (height: number) =>
     site ? (
-      <PreviewFrame site={previewSite(site)} css={previewCss} device={device} theme={theme} lang={shownLang} state={state} screen={screen} focus={focus} height={height} onPick={onPick} />
+      <PreviewFrame site={previewSite(site)} css={previewCss} device={device} theme={theme} lang={shownLang} state={state} screen={screen} asks={meta.asks} focus={focus} height={height} onPick={onPick} />
     ) : null;
 
   let status: ReactNode;

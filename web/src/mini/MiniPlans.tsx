@@ -1,12 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { count, days as dayCount, money, MINUS, type Money } from '../lib/format';
 import { t } from '../lib/i18n';
+import { answerTargets, askedSub, buyStep, mayAsk, payingSearch, renewable, startOffers, stepKey } from '../cabinet/buyAsk';
 import { gbText, isPersonal, ladderText, linesOf, resetPlan, stars, transitionText, type Catalog, type CheckoutMethod, type Quote, TARIFF_BLOCKED, type TariffOffer } from '../cabinet/model';
 import { checkPromo, handedCode, mineTitle, promoFailText, useMinePromo } from '../cabinet/promo';
 import { fullCategory, fullNote, NEWEST, newTargetNote, payTargets, remember, resolveTarget, subName, subState, targetTitle, targetView, type PayTarget } from '../cabinet/subs';
+import { useWayBack } from '../cabinet/useWayBack';
 import { BackHead, MINI_SUB_KEY, useMini } from './MiniApp';
+import { MiniAsk, MiniWhich } from './MiniWays';
 import { inStars, planTotal } from './planPrices';
 import { openExternal, webApp } from './telegram';
 import { methodKey } from '../lib/methods';
@@ -57,17 +60,25 @@ export function MiniPlans() {
   const receipt = useReceiptEmail(me);
   const location = useLocation();
   const navigate = useNavigate();
-  const paying = new URLSearchParams(location.search).get('step') === PAY_STEP;
+  const params = new URLSearchParams(location.search);
+  const paying = params.get('step') === PAY_STEP;
   const multi = me.multi_subscriptions === true;
+  const asking = mayAsk(me);
   const [picked, setPicked] = useState<PayTarget | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [tariffId, setTariffId] = useState<number | null>(null);
   const options = me.options !== false;
   const common = useMemo(() => (catalog ? forSale(catalog.tariffs, catalog.currency, options) : []), [catalog, options]);
+  const step = asking && !catalog ? null : buyStep(me, subs, common, params, paying);
+  const answer = step?.at === 'plans' ? step.answer : null;
+  const open = step?.at === 'plans' || step?.at === 'plain';
+  const key = stepKey(step);
   const base = offerById(common, tariffId);
   const full = useMemo(() => fullCategory(subs, multi, base?.category), [subs, multi, base]);
-  const targets = useMemo(() => payTargets(subs, multi, full, site.trial?.each === true), [subs, multi, full, site]);
-  const wanted = picked ?? shown?.subscription.id ?? null;
+  const each = site.trial?.each === true;
+  const targets = useMemo(() => (answer === null ? payTargets(subs, multi, full, each) : answerTargets(subs, full, each, answer)), [subs, multi, full, each, answer]);
+  const taken = answer !== null && picked !== null && !targets.includes(picked) ? null : picked;
+  const wanted = taken ?? answer ?? (asking ? askedSub(location.search) : null) ?? shown?.subscription.id ?? null;
   const target = full ? (wanted !== null && targets.includes(wanted) ? wanted : (targets[0] ?? 'new')) : resolveTarget(targets, subs, multi, wanted);
   const view = targetView(subs, target, multi);
   const offers = useMemo(() => withOwnDevices(common, view, options), [common, view, options]);
@@ -98,12 +109,31 @@ export function MiniPlans() {
   const reopened = useRef(paying);
   const scrolled = useRef(false);
   const touched = useRef(false);
+  const opened = useRef(!asking);
+  const toAsk = useWayBack(renewable(subs).length > 1);
+  const [seen, setSeen] = useState(key);
+  if (seen !== key) {
+    setSeen(key);
+    setPicked(null);
+    setTariffId(null);
+    setQuote(null);
+    setDenied(null);
+    setError(null);
+  }
 
   useEffect(() => {
-    api<Catalog>('/api/client/catalog?step=opened')
+    api<Catalog>(asking ? '/api/client/catalog' : '/api/client/catalog?step=opened')
       .then(setCatalog)
       .catch((err) => setError(failText(err, t('Тарифы не загрузились'))));
   }, []);
+
+  useEffect(() => {
+    if (opened.current || !open) {
+      return;
+    }
+    opened.current = true;
+    api('/api/client/catalog?step=opened').catch(() => undefined);
+  }, [open]);
 
   const categories = useMemo(() => offerCategories(offers), [offers]);
   const siblings = useMemo(() => categoryOffers(offers, chosenOffer?.category.id), [offers, chosenOffer]);
@@ -112,26 +142,26 @@ export function MiniPlans() {
   const current = view ? offerById(offers, view.subscription.tariff_id) : null;
   const own = ownOf(view);
 
-  useEffect(() => {
-    if (!catalog || tariffId !== null) {
+  useLayoutEffect(() => {
+    if (!catalog || !open || tariffId !== null) {
       return;
     }
     const held = ownOf(view);
-    const start = flat ? flatFirst(flat, held, {}, featured) : firstPick(offers, held, {}, featured);
+    const start = flat ? flatFirst(startOffers(subs, flat, answer, null), held, {}, featured) : firstPick(startOffers(subs, offers, answer, null), held, {}, featured);
     if (!start) {
       return;
     }
     setTariffId(start.tariffId);
     setPeriod(start.periodId);
     setDevices(start.devices);
-  }, [catalog, flat, offers, tariffId, view, featured]);
+  }, [catalog, open, flat, offers, tariffId, view, featured, answer, subs]);
 
   const toTerms = () => {
     if (fromTerms(location.state)) {
       navigate(-1);
       return;
     }
-    navigate({ pathname: location.pathname, search: '' }, { replace: true });
+    navigate({ pathname: location.pathname, search: payingSearch(location.search, null) }, { replace: true });
   };
 
   const toPay = () => {
@@ -139,7 +169,7 @@ export function MiniPlans() {
     setNote(null);
     setOtherWallet(null);
     armed.current = performance.now() + TAP_GUARD_MS;
-    navigate({ pathname: location.pathname, search: `?step=${PAY_STEP}` }, { state: { terms: true } });
+    navigate({ pathname: location.pathname, search: payingSearch(location.search, PAY_STEP) }, { state: { terms: true } });
   };
 
   useEffect(() => {
@@ -154,8 +184,9 @@ export function MiniPlans() {
       scrolled.current = true;
       return;
     }
+    seq.current += 1;
     window.scrollTo(0, 0);
-  }, [paying]);
+  }, [paying, key]);
 
   const toHome = () => {
     window.scrollTo(0, 0);
@@ -215,6 +246,16 @@ export function MiniPlans() {
       setDevices(kept.free + kept.suggested);
     }
   }, [forced, common, options, tariffId, subs]);
+
+  const counted = useRef(target);
+  useEffect(() => {
+    const moved = counted.current !== target;
+    counted.current = target;
+    const kept = answer !== null && moved && chosenOffer ? deviceChoice(chosenOffer, own) : null;
+    if (kept) {
+      setDevices(kept.free + kept.suggested);
+    }
+  }, [answer, target]);
 
   const pickTarget = (next: PayTarget) => {
     if (next === target) {
@@ -283,7 +324,7 @@ export function MiniPlans() {
   const currentName = view && subs.length > 1 ? subName(view, subs, site) : (current?.tariff.name ?? view?.tariff?.name ?? null);
   const limitBytes = offer?.tariff.traffic.limit_bytes ?? 0;
   const extraMonthly: Money | null = extra && catalog ? { minor: catalog.currency === 'RUB' ? (extra.monthly.rub ?? 0) : (extra.monthly.usd ?? 0), currency: catalog.currency } : null;
-  const limitNote = fullNote(full, offer?.category);
+  const limitNote = answer !== null && answer === target ? null : fullNote(full, offer?.category);
   const ladder = ladderText(offer?.tariff.device_discounts);
   const deviceCut = q ? (linesOf(q.lines, 'device_discount')[0] ?? null) : null;
   const adjustments = q ? linesOf(q.lines, 'adjustment') : [];
@@ -301,6 +342,7 @@ export function MiniPlans() {
   const anyDevices = offers.some((o) => (o.tariff.devices.extra?.max ?? 0) > 0);
   const named = !flat && (categories.length > 1 || siblings.length > 1);
   const renewing = typeof target === 'number' ? targetView(subs, target, multi) : null;
+  const answered = answer !== null && targets.length < 2 && renewing ? targetTitle(renewing, subs, multi, site) : null;
   const summary = [named && offer ? offer.tariff.name : null, periodOffer ? termName(periodOffer.months, periodOffer.days) : null, count(devices, 'устройство', 'устройства', 'устройств'), totalText || null]
     .filter((part): part is string => !!part)
     .join(' · ');
@@ -382,6 +424,21 @@ export function MiniPlans() {
     }
   };
 
+  if (!step) {
+    return (
+      <main className="mn-page plans">
+        <BackHead title={t('Тарифы')} />
+        <p className="mn-muted">{error ?? t('Загружаем тарифы…')}</p>
+      </main>
+    );
+  }
+  if (step.at === 'ask') {
+    return <MiniAsk />;
+  }
+  if (step.at === 'which') {
+    return <MiniWhich />;
+  }
+
   if (paying) {
     return (
       <main className="mn-page plans">
@@ -390,7 +447,7 @@ export function MiniPlans() {
           <button type="button" className="mn-card mn-picked press" onClick={toTerms}>
             <span className="mn-picked-text">
               <strong className="num">{summary}</strong>
-              {targets.length > 1 ? <span>{renewing ? t('Продлить «{name}»', { name: subName(renewing, subs, site) }) : t('Новая подписка')}</span> : null}
+              {targets.length > 1 || answer !== null ? <span>{renewing ? t('Продлить «{name}»', { name: subName(renewing, subs, site) }) : t('Новая подписка')}</span> : null}
             </span>
             <span className="mn-picked-edit">{t('Изменить')}</span>
           </button>
@@ -417,7 +474,7 @@ export function MiniPlans() {
           {q && methods.length === 0 ? (
             <p className="mn-muted small">
               {t('В мини-приложении оплатить сейчас нельзя.')}{' '}
-              <button type="button" className="mn-link press" onClick={() => openExternal(`${window.location.origin}/cabinet/pay`)}>
+              <button type="button" className="mn-link press" onClick={() => openExternal(`${window.location.origin}/cabinet/pay${asking ? `?sub=${target}` : ''}`)}>
                 {t('Оплатить в кабинете на сайте')}
               </button>
             </p>
@@ -529,7 +586,7 @@ export function MiniPlans() {
 
   return (
     <main className="mn-page plans">
-      <BackHead title={title} sub={empty ? undefined : t('Шаг {n} из {total}', { n: 1, total: 2 })} />
+      <BackHead title={title} sub={empty ? undefined : t('Шаг {n} из {total}', { n: 1, total: 2 })} onBack={answer === null ? undefined : toAsk} />
       {targets.length > 1 ? (
         <section aria-label={t('Что оплачиваем')} className="mn-pay">
           <div className="mn-pay-head">
@@ -586,8 +643,9 @@ export function MiniPlans() {
           <span>{t('Эту подписку уже продлевали недавно.')} {t('До этой даты новый срок не добавить. Подписка работает как обычно.')}</span>
         </div>
       ) : null}
-      {(fromTrial && offer) || another || switching || limitBytes || limitNote || leftover ? (
+      {(fromTrial && offer) || another || switching || limitBytes || limitNote || leftover || answered ? (
         <div className="mn-notes">
+          {answered ? <span className="mn-notes-strong">{answered}</span> : null}
           {leftover ? <span className="mn-notes-strong">{leftover}</span> : null}
           {limitNote ? <span>{limitNote}</span> : null}
           {switching && offer ? <span>{t('Тариф сменится на «{name}»', { name: offer.tariff.name })}</span> : null}

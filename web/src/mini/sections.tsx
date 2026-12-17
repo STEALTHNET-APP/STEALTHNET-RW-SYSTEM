@@ -6,6 +6,7 @@ import { t } from '../lib/i18n';
 import { Icon, type IconName } from '../lib/icons';
 import { supportScreen, supportWay } from '../lib/support';
 import type { Site } from '../lib/types';
+import { renewPath } from '../cabinet/buyAsk';
 import type { Referral } from '../cabinet/model';
 import { listStamp } from '../cabinet/subs';
 import { lastTrialName, loadTrial, NO_TRIAL, type TrialOffer } from '../cabinet/trial';
@@ -139,6 +140,7 @@ export function useTargets(extras: Extras): (key: SectionKey) => Target | null {
       case 'faq':
         return site.faq ? { to: sectionPath(key) } : null;
       case 'renew':
+        return view ? { to: renewPath(sectionPath(key), me, view) } : null;
       case 'devices':
         return view ? { to: sectionPath(key) } : null;
       default:

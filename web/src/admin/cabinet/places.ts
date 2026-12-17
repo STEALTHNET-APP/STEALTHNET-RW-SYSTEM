@@ -60,6 +60,7 @@ export const SCREEN_NAMES: Array<{ key: PreviewScreen; name: string }> = [
   { key: 'subscription', name: 'Подписка' },
   { key: 'login', name: 'Вход' },
   { key: 'pay', name: 'Тарифы' },
+  { key: 'plans', name: 'Тарифы после вопроса' },
   { key: 'addons', name: 'Докупка' },
   { key: 'devices', name: 'Устройства' },
   { key: 'topup', name: 'Пополнение' },
@@ -90,7 +91,7 @@ export function screenOf(place: CabinetPlace, current: PreviewScreen): PreviewSc
     case 'connect':
       return 'subscription';
     case 'pay':
-      return current === 'addons' ? current : 'pay';
+      return current === 'addons' || current === 'plans' ? current : 'pay';
     case 'money':
       return current === 'payments' ? current : 'topup';
     case 'help':
@@ -104,6 +105,7 @@ export function screenOf(place: CabinetPlace, current: PreviewScreen): PreviewSc
 
 export function placeOf(screen: PreviewScreen): CabinetPlace {
   switch (screen) {
+    case 'plans':
     case 'addons':
       return 'pay';
     case 'topup':
@@ -213,6 +215,7 @@ export const SNIPPETS: Record<CabinetPlace, Snippet[]> = {
   pay: [
     snippet('Весь раздел', '&'),
     snippet('Карточки', '.cb-card'),
+    snippet('«Продлить» и «Оформить новую»', '.cb-way'),
     snippet('Выбор тарифа', '.cb-cats button'),
     snippet('Срок', '.cb-term-card'),
     snippet('Выбранный срок', ".cb-term-card[aria-checked='true']"),

@@ -2575,6 +2575,11 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
         "site_link",
         "Ссылка «На сайт» в кабинете",
     ),
+    (
+        "settings.client_access",
+        "buy_ask",
+        "Сначала спрашивать: продлить или оформить новую",
+    ),
     ("settings.faq", "enabled", "Раздел включён"),
     ("settings.faq", "questions", "Вопросов"),
     ("settings.faq", "questions_hidden", "Скрытых вопросов"),

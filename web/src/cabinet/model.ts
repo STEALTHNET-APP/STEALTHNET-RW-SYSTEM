@@ -69,6 +69,7 @@ export type ClientMe = {
   balance_held?: Money;
   balance_enabled?: boolean;
   multi_subscriptions?: boolean;
+  buy_ask?: boolean;
   promo_codes?: boolean;
   options?: boolean;
   autorenew_card?: boolean;

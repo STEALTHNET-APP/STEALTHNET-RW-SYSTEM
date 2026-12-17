@@ -102,6 +102,45 @@ async fn полный_экран_мини_приложения_через_http()
     h.db.cleanup().await;
 }
 
+#[tokio::test]
+async fn вопрос_продлить_или_новая_через_http() {
+    let Some(h) = http().await else { return };
+    let path = "/api/admin/settings/client_access";
+    let owner = h.owner().await;
+    let anna = h.admin("anna@example.com", AdminRole::Admin).await;
+    let help = h.admin("help@example.com", AdminRole::Support).await;
+    let client = h.client(5_093_118_803).await;
+    let token = h.client_token(client).await;
+    let asks = async || h.get("/api/client/me", &token).await.1["buy_ask"].clone();
+    assert_eq!(asks().await, false);
+    let (status, access) = h.get(path, &owner).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(access["buy_ask"], false);
+    let mut body = access.clone();
+    body["buy_ask"] = json!(true);
+    let (status, refused) = h.write(Method::PUT, path, &help, body.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(asks().await, false);
+    let (status, saved) = h.write(Method::PUT, path, &anna, body).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["buy_ask"], true);
+    assert_eq!(asks().await, true);
+    let (status, page) = h
+        .get("/api/admin/audit?action=settings.client_access", &owner)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let item = &page["items"][0];
+    assert_eq!(item["actor"]["email"], "anna@example.com");
+    assert_eq!(
+        item["changes"],
+        json!([{ "label": "Сначала спрашивать: продлить или оформить новую", "before": "нет", "after": "да" }])
+    );
+    let (status, saved) = h.write(Method::PUT, path, &owner, access).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(asks().await, false);
+    h.db.cleanup().await;
+}
+
 const BUTTONS: &str = "/api/admin/settings/bot/buttons";
 const BUTTONS_MENU: &str = "/api/admin/settings/bot/buttons/menu";
 

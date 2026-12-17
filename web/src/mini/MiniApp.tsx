@@ -481,14 +481,14 @@ export function MiniApp() {
 }
 
 function TelegramBack({ app }: { app: WebApp | null }) {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const navigate = useNavigate();
   useEffect(() => {
     const back = app?.BackButton;
     if (!back) {
       return;
     }
-    const target = backTarget(pathname);
+    const target = backTarget(pathname, search);
     if (!target) {
       back.hide();
       return;
@@ -504,7 +504,7 @@ function TelegramBack({ app }: { app: WebApp | null }) {
     back.onClick(go);
     back.show();
     return () => back.offClick(go);
-  }, [app, pathname, navigate]);
+  }, [app, pathname, search, navigate]);
   useEffect(() => () => webApp()?.BackButton?.hide(), []);
   return null;
 }

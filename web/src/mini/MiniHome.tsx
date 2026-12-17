@@ -5,6 +5,7 @@ import { dateLong, money, plural } from '../lib/format';
 import { t } from '../lib/i18n';
 import { Icon, type IconName } from '../lib/icons';
 import { payAccepted } from '../lib/payWatch';
+import { renewPath } from '../cabinet/buyAsk';
 import { pendingTrial, subUntil } from '../cabinet/subs';
 import { graceOf } from '../cabinet/grace';
 import { photoUrl, planName, quotaMeter, resetWhen, trafficMeter } from '../cabinet/model';
@@ -282,7 +283,7 @@ function Subscription({ block, extras, note }: { block: SubscriptionBlock; extra
     : blocked
       ? { label: t('Написать в поддержку'), icon: 'chat', target: supportTarget(site) }
       : expired
-        ? { label: t('Продлить'), icon: 'refresh', target: { to: '/app/plans' } }
+        ? { label: t('Продлить'), icon: 'refresh', target: { to: renewPath('/app/plans', me, view) } }
         : connect;
 
   const title = preparing

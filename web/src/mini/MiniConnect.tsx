@@ -5,6 +5,7 @@ import { dateLong } from '../lib/format';
 import { t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
 import { QrCode } from '../lib/qr';
+import { renewPath } from '../cabinet/buyAsk';
 import { appName, deviceIcon, type Device } from '../cabinet/model';
 import { BackHead, MiniSubSwitch, useMini } from './MiniApp';
 import { MiniSteps } from './MiniSteps';
@@ -169,7 +170,7 @@ export function MiniConnect() {
           <h2>
             {limit ? t('Устройства {count} из {limit}', { count: devCount, limit }) : t('Устройства {count}', { count: devCount })}
           </h2>
-          <Link to={sold ? '/app/addons?kind=devices' : '/app/plans'} className="mn-link" aria-label={t('Добавить устройство')}>
+          <Link to={sold ? '/app/addons?kind=devices' : renewPath('/app/plans', me, view)} className="mn-link" aria-label={t('Добавить устройство')}>
             {t('Добавить')}
           </Link>
         </div>

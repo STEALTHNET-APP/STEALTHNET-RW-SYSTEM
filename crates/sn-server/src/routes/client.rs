@@ -604,6 +604,7 @@ async fn me(
         "balance_held": card.balance_held,
         "balance_enabled": state.services.payments().balance_enabled(),
         "multi_subscriptions": state.services.settings().multi_subscriptions,
+        "buy_ask": state.services.settings().client_access.buy_ask,
         "promo_codes": state
             .services
             .modules()

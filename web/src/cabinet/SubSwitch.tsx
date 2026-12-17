@@ -3,11 +3,14 @@ import { useSearchParams } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { t } from '../lib/i18n';
 import { useScrollRow } from '../lib/scrollRow';
+import { mayAsk } from './buyAsk';
 import { useCabinet } from './CabinetApp';
 import type { Device, SubscriptionView } from './model';
 import { liveSubs, pickSub, readRemembered, remember, subLabel, subState, takeBetterStart, useShowPressed, type Remembered } from './subs';
 
 export const CABINET_SUB_KEY = 'sn.cabinet.sub';
+
+const PAY_PATH = '/cabinet/pay';
 
 export type Subs = {
   list: SubscriptionView[] | undefined;
@@ -19,6 +22,7 @@ export type Subs = {
 };
 
 export function useSubs(): Subs {
+  const asks = mayAsk(useCabinet().me);
   const [params, setParams] = useSearchParams();
   const [list, setList] = useState<SubscriptionView[] | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
@@ -76,7 +80,7 @@ export function useSubs(): Subs {
   const chosenId = chosen?.subscription.id ?? null;
   const link = useCallback(
     (path: string) => {
-      if (!many || chosenId === null) {
+      if (!(many || (asks && path === PAY_PATH)) || chosenId === null) {
         return path;
       }
       const at = path.indexOf('#');
@@ -84,7 +88,7 @@ export function useSubs(): Subs {
       const hash = at < 0 ? '' : path.slice(at);
       return `${base}${base.includes('?') ? '&' : '?'}sub=${chosenId}${hash}`;
     },
-    [many, chosenId],
+    [many, asks, chosenId],
   );
 
   return { list, chosen, error, choose, reload, link };
