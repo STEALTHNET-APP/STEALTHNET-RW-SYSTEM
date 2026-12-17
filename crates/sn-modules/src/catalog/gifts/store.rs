@@ -360,9 +360,11 @@ pub async fn list(
            AND ($3::text IS NULL OR g.code ILIKE $3 OR g.tariff_name ILIKE $3 OR EXISTS ( \
                SELECT 1 FROM client_identities i WHERE i.client_id IN (g.giver_id, g.redeemed_by) \
                AND (i.value ILIKE $3 OR i.meta ->> 'username' ILIKE $3 \
-                    OR concat_ws(' ', i.meta ->> 'first_name', i.meta ->> 'last_name') ILIKE $3))) \
+                    OR concat_ws(' ', i.meta ->> 'first_name', i.meta ->> 'last_name') ILIKE $3 \
+                    OR {} ILIKE $3))) \
          ORDER BY g.id DESC LIMIT $2",
-        filter.condition()
+        filter.condition(),
+        sn_store::login_search_text!("i")
     ))
     .bind(page.after)
     .bind(page.fetch_limit())

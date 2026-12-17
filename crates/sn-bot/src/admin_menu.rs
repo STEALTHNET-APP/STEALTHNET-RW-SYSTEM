@@ -434,6 +434,11 @@ fn card_text(
         .flatten()
         .collect::<Vec<_>>()
         .join(" ");
+    let name = if name.is_empty() {
+        card.login_name.as_deref()
+    } else {
+        Some(name.as_str())
+    };
     let mut ids = vec![format!("№ {}", id.0)];
     if let Some(username) = username {
         ids.push(format!("@{}", escape(username)));
@@ -442,10 +447,7 @@ fn card_text(
         ids.push(format!("ID <code>{}</code>", escape(&telegram.value)));
     }
     let mut head = vec![
-        format!(
-            "<b>{}</b>",
-            escape(&person(id, Some(&name), username, email))
-        ),
+        format!("<b>{}</b>", escape(&person(id, name, username, email))),
         ids.join(" · "),
     ];
     if let Some(email) = email {
@@ -759,6 +761,12 @@ async fn decided(turn: &mut Turn<'_>, rest: &str) -> Result<Screen, BotError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sn_domain::access::AdminRole;
+    use sn_domain::client::{ClientStatus, Identity, RegistrationSource};
+    use sn_domain::ids::AdminId;
+    use sn_domain::money::{Currency, Money};
+    use sn_services::clients::CardStats;
+    use sn_services::two_factor::TwoFactor;
 
     #[test]
     fn ссылка_привязки_узнаётся_по_своей_приставке() {
@@ -804,5 +812,81 @@ mod tests {
         assert_eq!(person(id, None, None, Some("a@b.example")), "a@b.example");
         assert_eq!(person(id, None, None, None), "Клиент №7");
         assert_eq!(cut("абвг", 3), "абв…");
+    }
+
+    #[test]
+    fn карточка_вошедшего_через_сервис_названа_именем_из_сервиса() {
+        let now = DateTime::from_timestamp(1_790_000_000, 0).unwrap();
+        let identity = |kind, value: &str, meta| Identity {
+            kind,
+            value: value.to_string(),
+            verified: true,
+            meta,
+            created_at: now,
+        };
+        let mut card = ClientCard {
+            client: Client {
+                id: ClientId(47),
+                public_id: uuid::Uuid::nil(),
+                status: ClientStatus::Active,
+                block_reason: None,
+                locale: Locale::Ru,
+                note: None,
+                registration_source: RegistrationSource::Web,
+                bot_unreachable: false,
+                created_at: now,
+                blocked_at: None,
+            },
+            identities: vec![identity(
+                IdentityKind::Yandex,
+                "id:77001",
+                serde_json::json!({"email": "ivan.petrov@example.com"}),
+            )],
+            login_name: Some("ivan.petrov".to_string()),
+            balance: Money::zero(Currency::Rub),
+            balance_held: Money::zero(Currency::Rub),
+            referral_balance: Money::zero(Currency::Rub),
+            subscriptions: Vec::new(),
+            tariffs: Vec::new(),
+            stats: CardStats {
+                paid_total: Money::zero(Currency::Rub),
+                payments_count: 0,
+                all_payments_count: 0,
+                referrals_count: 0,
+                referrer: None,
+                referrer_manual: false,
+                cabinet_seen_at: None,
+                miniapp_seen_at: None,
+            },
+            bot_available: false,
+            two_factor: TwoFactor::of(None),
+            access_code: false,
+            multi_subscriptions: false,
+            receipt_email: None,
+            free: None,
+        };
+        let admin = AdminPrincipal {
+            admin_id: AdminId(1),
+            role: AdminRole::Owner,
+            permissions: Vec::new(),
+            session_id: 1,
+            api_key: None,
+            utm_links: None,
+            utm_sums: false,
+            utm_sources: None,
+            module_pages: Default::default(),
+        };
+        let offset = FixedOffset::east_opt(0).unwrap();
+        let text = card_text(&card, &admin, now, offset);
+        assert!(text.starts_with("<b>ivan.petrov</b>\n№ 47"), "{text}");
+        assert!(!text.contains("ivan.petrov@example.com"), "{text}");
+
+        card.identities.push(identity(
+            IdentityKind::Telegram,
+            "9501",
+            serde_json::json!({"first_name": "Анна"}),
+        ));
+        let text = card_text(&card, &admin, now, offset);
+        assert!(text.starts_with("<b>Анна</b>\n№ 47"), "{text}");
     }
 }

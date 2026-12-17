@@ -1,5 +1,6 @@
 import { dateLong, NBSP, plural, timeHM, type Money } from '../../lib/format';
-import { emailName, type Subscription } from '../clients/types';
+import type { Subscription } from '../clients/types';
+import { personTitle } from './personTitle';
 import type { ClientCard, Identity, TariffBrief } from './types';
 
 const PRIORITY: Record<string, number> = { active: 0, limited: 1, disabled: 2, expired: 3 };
@@ -44,22 +45,7 @@ export function oauthLogins(card: ClientCard): Array<{ title: string; account: s
 }
 
 export function personName(card: ClientCard): string {
-  const tg = telegramOf(card);
-  const full = [tg?.meta?.first_name, tg?.meta?.last_name]
-    .map((part) => (part ?? '').trim())
-    .filter(Boolean)
-    .join(' ');
-  if (full) {
-    return full;
-  }
-  if (tg) {
-    return `id ${tg.value}`;
-  }
-  const oauthName = card.identities.find((i) => (i.kind === 'google' || i.kind === 'apple' || i.kind === 'clerk') && i.meta?.name?.trim())?.meta?.name?.trim();
-  if (oauthName) {
-    return oauthName;
-  }
-  return emailName(emailOf(card)?.value) ?? liveSubscriptions(card).find((s) => s.remna)?.remna?.username ?? `Клиент ${card.client.id}`;
+  return personTitle(card, liveSubscriptions(card).find((s) => s.remna)?.remna?.username ?? null);
 }
 
 export function tariffOf(card: ClientCard, sub: Subscription | null): TariffBrief | null {

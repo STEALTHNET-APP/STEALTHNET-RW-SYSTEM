@@ -47,6 +47,7 @@ export type CardFree = { traffic_used_bytes: number; traffic_limit_bytes: number
 export type ClientCard = {
   client: Client & { locale: 'ru' | 'en' };
   identities: Identity[];
+  login_name?: string | null;
   balance?: Money;
   balance_held?: Money;
   referral_balance?: Money;

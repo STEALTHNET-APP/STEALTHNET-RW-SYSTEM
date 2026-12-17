@@ -884,3 +884,84 @@ async fn вход_через_яндекс_держит_блокировки_и_i
     assert!(!taken("id:4040".into()).await);
     assert!(!taken(alias).await);
 }
+
+async fn called(h: &Harness, client: ClientId) -> (Option<String>, Option<String>) {
+    let mut conn = h.services.store().conn().await.unwrap();
+    let person = conn.clients().people(&[client]).await.unwrap();
+    let person = person.into_values().next().unwrap();
+    let card = h.services.clients().card(client).await.unwrap();
+    assert_eq!(card.login_name, person.name);
+    (person.name, person.email)
+}
+
+async fn found(h: &Harness, query: &str) -> Vec<ClientId> {
+    let mut conn = h.services.store().conn().await.unwrap();
+    conn.clients()
+        .search(
+            &sn_store::ClientFilter {
+                query: Some(query.into()),
+                ..sn_store::ClientFilter::default()
+            },
+            sn_domain::paging::PageRequest::default(),
+        )
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|item| item.client.id)
+        .collect()
+}
+
+#[tokio::test]
+async fn вошедший_через_яндекс_назван_началом_почты_и_находится_по_ней() {
+    let Some(h) = yandex_harness().await else {
+        return;
+    };
+    let extra = serde_json::json!({ "default_email": "Fresh.Start@example.com" });
+    let login = confirmed(yandex_sign_in(&h, profile("424243", extra)).await);
+    let id = login.principal.client_id;
+    assert_eq!(called(&h, id).await, (Some("fresh.start".into()), None));
+    for query in ["fresh.start@example.com", "fresh.start", "ivan.petrov"] {
+        assert_eq!(found(&h, query).await, [id], "{query}");
+    }
+    let identities = h.identities(id).await;
+    assert_eq!(identities.len(), 1);
+    assert!(!identities[0].takes_letters());
+    let mut conn = h.services.store().conn().await.unwrap();
+    let owner = conn
+        .clients()
+        .find_by_identity(IdentityKind::Email, "fresh.start@example.com")
+        .await
+        .unwrap();
+    assert!(owner.is_none(), "почта Яндекса стала способом входа");
+}
+
+#[tokio::test]
+async fn прежний_клиент_яндекса_получает_имя_после_следующего_входа() {
+    let Some(h) = yandex_harness().await else {
+        return;
+    };
+    let mut tx = h.services.store().begin().await.unwrap();
+    let client = tx
+        .clients()
+        .create(&NewClient {
+            locale: sn_domain::client::Locale::Ru,
+            registration_source: RegistrationSource::Web,
+            note: None,
+        })
+        .await
+        .unwrap()
+        .id;
+    tx.commit().await.unwrap();
+    add_yandex(&h, client, "id:31337", true).await;
+    assert_eq!(called(&h, client).await, (None, None));
+    assert!(found(&h, "ivan.petrov").await.is_empty());
+    let login = confirmed(yandex_sign_in(&h, profile("31337", serde_json::json!({}))).await);
+    assert_eq!(login.principal.client_id, client);
+    assert_eq!(called(&h, client).await, (Some("ivan.petrov".into()), None));
+    let extra = serde_json::json!({ "default_email": "later@example.com" });
+    confirmed(yandex_sign_in(&h, profile("31337", extra)).await);
+    assert_eq!(called(&h, client).await, (Some("later".into()), None));
+    assert_eq!(found(&h, "later").await, [client]);
+    assert_eq!(h.clients_count().await, 1);
+}

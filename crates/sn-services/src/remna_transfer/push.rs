@@ -52,6 +52,7 @@ pub(crate) struct PushRow {
     pub telegram: Option<String>,
     pub tg_username: Option<String>,
     pub email: Option<String>,
+    pub login_name: Option<String>,
     pub snap: bool,
     pub snap_squads: Option<Vec<Uuid>>,
     pub snap_squad_names: Option<Vec<String>>,
@@ -70,10 +71,11 @@ pub(crate) struct PushRow {
     pub last_target: Option<serde_json::Value>,
 }
 
-const ROWS: &str = "SELECT s.id, s.client_id, c.public_id AS client_public_id, c.status AS client_status, \
+const ROWS: &str = concat!(
+    "SELECT s.id, s.client_id, c.public_id AS client_public_id, c.status AS client_status, \
      (c.deleted_at IS NOT NULL) AS client_deleted, s.kind, s.remna_user_id, s.remna_username, s.short_uuid, \
      s.status, s.expire_at, s.traffic_limit_bytes, s.traffic_strategy, s.hwid_limit, s.created_at, \
-     (s.ended_at IS NOT NULL) AS ended, tg.value AS telegram, tg.meta->>'username' AS tg_username, em.value AS email, \
+     (s.ended_at IS NOT NULL) AS ended, tg.value AS telegram, tg.meta->>'username' AS tg_username, em.value AS email, login.name AS login_name, \
      (n.subscription_id IS NOT NULL) AS snap, n.squads AS snap_squads, n.squad_names AS snap_squad_names, \
      n.external_squad_uuid AS snap_external, n.tag AS snap_tag, n.telegram_id AS snap_telegram, n.email AS snap_email, \
      n.description AS snap_description, n.remna_created_at AS snap_created_at, \
@@ -86,7 +88,9 @@ const ROWS: &str = "SELECT s.id, s.client_id, c.public_id AS client_public_id, c
      LEFT JOIN LATERAL (SELECT value, meta FROM client_identities WHERE client_id = s.client_id AND kind = 'telegram' ORDER BY id LIMIT 1) tg ON true \
      LEFT JOIN LATERAL (SELECT value FROM client_identities WHERE client_id = s.client_id AND kind = 'email' ORDER BY id LIMIT 1) em ON true \
      LEFT JOIN remna_snapshots n ON n.subscription_id = s.id \
-     LEFT JOIN tariffs t ON t.id = s.tariff_id";
+     LEFT JOIN tariffs t ON t.id = s.tariff_id ",
+    sn_store::login_name_join!("s.client_id")
+);
 
 async fn page(db: &mut impl Db, after: i64) -> ServiceResult<Vec<PushRow>> {
     Ok(
@@ -565,7 +569,7 @@ fn who(row: &PushRow) -> String {
         row.id,
         row.tg_username.as_deref(),
         row.telegram.as_deref(),
-        row.email.as_deref(),
+        row.email.as_deref().or(row.login_name.as_deref()),
         row.client_id,
     )
 }

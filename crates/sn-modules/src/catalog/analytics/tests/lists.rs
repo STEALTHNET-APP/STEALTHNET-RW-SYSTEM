@@ -1,6 +1,6 @@
 use super::money::scene;
 use super::*;
-use crate::catalog::analytics::lists::{Devices, ListQuery, needs_clients, page};
+use crate::catalog::analytics::lists::{Devices, ListQuery, NAME, NAME_JOIN, needs_clients, page};
 use crate::catalog::testing::{TestCore, context};
 use crate::catalog::utm::links::{LinkInput, LinksQuery, check};
 use axum::http::StatusCode;
@@ -353,4 +353,51 @@ async fn ссылки_меток_проверяются_и_получают_ци
         .find(|s| s.source_key == "vk" && s.campaign == "games")
         .unwrap();
     assert_eq!((vk.registrations, vk.paid, vk.revenue), (1, 1, 15_000));
+}
+
+#[tokio::test]
+async fn клиент_сервиса_входа_назван_началом_почты_или_логином() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let seed = Seed {
+        store: db.store.clone(),
+    };
+    let at = utc(2026, 3, 5, 10);
+    let mut ids = Vec::new();
+    for _ in 0..4 {
+        ids.push(seed.client(at, "web", None).await);
+    }
+    seed.exec(&format!(
+        "INSERT INTO client_identities (client_id, kind, value, meta) VALUES \
+         ({a}, 'yandex', 'id:1', '{{\"email\": \"ivan.petrov@example.com\", \"login\": \"vanya\"}}'), \
+         ({b}, 'yandex', 'id:2', '{{\"login\": \"olga-login\"}}'), \
+         ({c}, 'yandex', 'id:3', '{{}}'), \
+         ({d}, 'yandex', 'id:4', '{{\"email\": \"other@example.com\"}}'), \
+         ({d}, 'telegram', '704', '{{\"username\": \"dima_demo\"}}')",
+        a = ids[0],
+        b = ids[1],
+        c = ids[2],
+        d = ids[3],
+    ))
+    .await;
+    let mut conn = db.store.conn().await.unwrap();
+    let names: Vec<String> = sqlx::query_scalar(&format!(
+        "SELECT {NAME} FROM unnest($1::bigint[]) x(client_id) {NAME_JOIN} ORDER BY x.client_id"
+    ))
+    .bind(&ids)
+    .fetch_all(conn.conn())
+    .await
+    .unwrap();
+    assert_eq!(
+        names,
+        [
+            "ivan.petrov".to_string(),
+            "olga-login".into(),
+            format!("клиент №{}", ids[2]),
+            "@dima_demo".into(),
+        ]
+    );
+    drop(conn);
+    db.cleanup().await;
 }

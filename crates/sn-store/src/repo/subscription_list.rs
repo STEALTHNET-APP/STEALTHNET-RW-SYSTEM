@@ -1,6 +1,6 @@
 use super::client_filter::{SqlArg, SqlArgs};
+use super::client_name::{NAME_COLUMNS, NameRow};
 use super::client_search::{Needle, needle, needle_condition};
-use super::clients::display_name;
 use super::subscriptions::{SubscriptionsRepo, effective_status};
 use crate::error::{StoreError, StoreResult};
 use chrono::{DateTime, Duration, Utc};
@@ -350,11 +350,8 @@ pub struct SubscriptionDeleteSummary {
 struct Row {
     id: i64,
     state: String,
-    telegram_id: Option<String>,
-    telegram_username: Option<String>,
-    first_name: Option<String>,
-    last_name: Option<String>,
-    email: Option<String>,
+    #[sqlx(flatten)]
+    person: NameRow,
     tariff_name: Option<String>,
     renewal_provider: Option<String>,
     renewal_status: Option<String>,
@@ -476,17 +473,13 @@ impl SubscriptionsRepo<'_> {
         let mut args = SqlArgs::with_clock(now)?;
         let list = args.push(SqlArg::Ints(ids.to_vec()));
         let sql = format!(
-            "SELECT s.id, {state} AS state, tg.value AS telegram_id, tg.meta ->> 'username' AS telegram_username, \
-                 tg.meta ->> 'first_name' AS first_name, tg.meta ->> 'last_name' AS last_name, em.value AS email, \
+            "SELECT s.id, {state} AS state, {NAME_COLUMNS}, \
                  t.name AS tariff_name, l.provider AS renewal_provider, l.status AS renewal_status \
              FROM subscriptions s JOIN clients c ON c.id = s.client_id \
              LEFT JOIN tariffs t ON t.id = s.tariff_id \
              LEFT JOIN provider_subscriptions l ON l.subscription_id = s.id AND l.status IN {LIVE_LINK} \
-             LEFT JOIN LATERAL (SELECT i.value, i.meta FROM client_identities i WHERE i.client_id = c.id \
-                 AND i.kind = 'telegram' ORDER BY i.id LIMIT 1) tg ON true \
-             LEFT JOIN LATERAL (SELECT i.value FROM client_identities i WHERE i.client_id = c.id \
-                 AND i.kind = 'email' ORDER BY i.id LIMIT 1) em ON true \
-             WHERE s.id = ANY({list})",
+             {joins} WHERE s.id = ANY({list})",
+            joins = crate::client_name_joins!("c.id"),
             state = state_sql(),
         );
         let mut rows: HashMap<i64, Row> = args
@@ -510,10 +503,10 @@ impl SubscriptionsRepo<'_> {
                 client_id: subscription.client_id,
                 subscription,
                 state: SubscriptionState::parse(&row.state).unwrap_or(SubscriptionState::Unknown),
-                name: display_name(row.first_name.as_deref(), row.last_name.as_deref()),
-                telegram_id: row.telegram_id,
-                telegram_username: row.telegram_username,
-                email: row.email,
+                name: row.person.name(),
+                telegram_id: row.person.telegram_id,
+                telegram_username: row.person.telegram_username,
+                email: row.person.email,
                 tariff_name: row.tariff_name,
                 renewal_cancelling: row.renewal_status.as_deref() == Some("cancelling"),
                 renewal_provider: row.renewal_provider,

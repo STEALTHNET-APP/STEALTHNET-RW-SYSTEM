@@ -136,6 +136,10 @@ pub(crate) async fn login_owner(
     let mut conn = services.store().conn().await?;
     let client = conn.clients().get(owner).await?;
     let identities = conn.clients().identities(owner).await?;
+    let name = match person_name(&identities) {
+        Some(name) => Some(name),
+        None => conn.clients().login_name(owner).await?,
+    };
     let tariffs: HashMap<_, _> = conn
         .tariffs()
         .list(true)
@@ -169,7 +173,7 @@ pub(crate) async fn login_owner(
     }
     Ok(LoginOwner {
         client_id: owner,
-        name: person_name(&identities),
+        name,
         telegram_id: telegram.map(|i| i.value.clone()),
         telegram_username: telegram.and_then(|i| meta_text(i, "username")),
         email: identities

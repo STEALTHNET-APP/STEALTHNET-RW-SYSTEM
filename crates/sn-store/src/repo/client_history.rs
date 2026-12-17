@@ -1,6 +1,7 @@
 use super::audit::{AuditRecord, AuditRepo, audit_entity};
 use super::balance_operations::balance_audit;
-use super::clients::{ClientsRepo, display_name};
+use super::client_name::{NAME_COLUMNS, NameRow};
+use super::clients::ClientsRepo;
 use super::events::{EventsRepo, StoredEvent};
 use super::orders::OrdersRepo;
 use super::payments::{PaymentsRepo, charge_review_filter};
@@ -131,11 +132,8 @@ pub struct ClientPerson {
 #[derive(sqlx::FromRow)]
 struct PersonRow {
     id: i64,
-    telegram_id: Option<String>,
-    username: Option<String>,
-    first_name: Option<String>,
-    last_name: Option<String>,
-    email: Option<String>,
+    #[sqlx(flatten)]
+    person: NameRow,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -158,9 +156,8 @@ struct StatsRow {
     referrals_count: i64,
     referrer_id: Option<i64>,
     referrer_manual: Option<bool>,
-    referrer_username: Option<String>,
-    referrer_first_name: Option<String>,
-    referrer_last_name: Option<String>,
+    #[sqlx(flatten)]
+    person: NameRow,
     cabinet_seen_at: Option<DateTime<Utc>>,
     miniapp_seen_at: Option<DateTime<Utc>>,
 }
@@ -330,15 +327,13 @@ impl<'c> ClientsRepo<'c> {
                  AND p.currency = $2 AND p.status IN {PAID_LIKE} AND p.provider <> 'balance') AS payments_count, \
              (SELECT count(*) FROM payments p WHERE p.client_id = $1 AND p.status IN {PAID_LIKE}) AS all_payments_count, \
              (SELECT count(*) FROM referral_links r WHERE r.referrer_id = $1) AS referrals_count, \
-             ref.referrer_id, ref.manual AS referrer_manual, ref.meta ->> 'username' AS referrer_username, \
-             ref.meta ->> 'first_name' AS referrer_first_name, ref.meta ->> 'last_name' AS referrer_last_name, \
+             ref.*, \
              (SELECT max(s.last_seen_at) FROM client_sessions s WHERE s.client_id = $1 AND s.channel = 'cabinet') AS cabinet_seen_at, \
              (SELECT max(s.last_seen_at) FROM client_sessions s WHERE s.client_id = $1 AND s.channel = 'miniapp') AS miniapp_seen_at \
              FROM (SELECT 1) one \
-             LEFT JOIN LATERAL (SELECT r.referrer_id, r.set_at IS NOT NULL AS manual, i.meta FROM referral_links r \
-                 LEFT JOIN LATERAL (SELECT meta FROM client_identities WHERE client_id = r.referrer_id \
-                     AND kind = 'telegram' ORDER BY id LIMIT 1) i ON true \
-                 WHERE r.client_id = $1) ref ON true"
+             LEFT JOIN LATERAL (SELECT r.referrer_id, r.set_at IS NOT NULL AS referrer_manual, {NAME_COLUMNS} \
+                 FROM referral_links r {joins} WHERE r.client_id = $1) ref ON true",
+            joins = crate::client_name_joins!("r.referrer_id"),
         ))
         .bind(id.0)
         .bind(currency.code())
@@ -351,11 +346,8 @@ impl<'c> ClientsRepo<'c> {
             referrals_count: row.referrals_count,
             referrer: row.referrer_id.map(|referrer| ClientPerson {
                 client_id: ClientId(referrer),
-                name: display_name(
-                    row.referrer_first_name.as_deref(),
-                    row.referrer_last_name.as_deref(),
-                ),
-                telegram_username: row.referrer_username,
+                name: row.person.name(),
+                telegram_username: row.person.telegram_username,
                 telegram_id: None,
                 email: None,
             }),
@@ -373,16 +365,10 @@ impl<'c> ClientsRepo<'c> {
             return Ok(HashMap::new());
         }
         let ids: Vec<i64> = ids.iter().map(|id| id.0).collect();
-        let rows: Vec<PersonRow> = sqlx::query_as(
-            "SELECT c.id, tg.value AS telegram_id, tg.meta ->> 'username' AS username, \
-             tg.meta ->> 'first_name' AS first_name, tg.meta ->> 'last_name' AS last_name, \
-             em.value AS email FROM clients c \
-             LEFT JOIN LATERAL (SELECT i.value, i.meta FROM client_identities i WHERE i.client_id = c.id \
-                 AND i.kind = 'telegram' ORDER BY i.id LIMIT 1) tg ON true \
-             LEFT JOIN LATERAL (SELECT i.value FROM client_identities i WHERE i.client_id = c.id \
-                 AND i.kind = 'email' ORDER BY i.id LIMIT 1) em ON true \
-             WHERE c.id = ANY($1)",
-        )
+        let rows: Vec<PersonRow> = sqlx::query_as(&format!(
+            "SELECT c.id, {NAME_COLUMNS} FROM clients c {joins} WHERE c.id = ANY($1)",
+            joins = crate::client_name_joins!("c.id"),
+        ))
         .bind(&ids)
         .fetch_all(&mut *self.conn)
         .await?;
@@ -393,10 +379,10 @@ impl<'c> ClientsRepo<'c> {
                     ClientId(row.id),
                     ClientPerson {
                         client_id: ClientId(row.id),
-                        name: display_name(row.first_name.as_deref(), row.last_name.as_deref()),
-                        telegram_username: row.username,
-                        telegram_id: row.telegram_id,
-                        email: row.email,
+                        name: row.person.name(),
+                        telegram_username: row.person.telegram_username,
+                        telegram_id: row.person.telegram_id,
+                        email: row.person.email,
                     },
                 )
             })

@@ -323,6 +323,8 @@ pub struct PaymentStatusView {
 pub struct ClientCard {
     pub client: Client,
     pub identities: Vec<Identity>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login_name: Option<String>,
     pub balance: Money,
     pub balance_held: Money,
     pub referral_balance: Money,
@@ -566,6 +568,7 @@ impl<'a> ClientOps<'a> {
         let mut conn = self.services.store().conn().await?;
         let client = conn.clients().get(id).await?;
         let identities = conn.clients().identities(id).await?;
+        let login_name = conn.clients().login_name(id).await?;
         let balance = conn.ledger().balance(id, Wallet::Main, currency).await?;
         let balance_held = Money::new(
             conn.payments()
@@ -597,6 +600,7 @@ impl<'a> ClientOps<'a> {
             free: free.as_ref().and_then(CardFree::of),
             client,
             identities,
+            login_name,
             balance,
             balance_held,
             referral_balance,

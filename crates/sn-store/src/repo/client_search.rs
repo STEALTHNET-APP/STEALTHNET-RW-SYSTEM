@@ -1,8 +1,8 @@
 use super::client_filter::{SqlArg, SqlArgs};
+use super::client_name::{NAME_COLUMNS, NameRow};
 use super::client_sort::{ClientSort, SortDirection, sort_joins, sort_key};
 use super::clients::{
-    COLUMNS, ClientFilter, ClientListItem, ClientRow, ClientSegment, ClientsRepo, display_name,
-    fold_case,
+    COLUMNS, ClientFilter, ClientListItem, ClientRow, ClientSegment, ClientsRepo, fold_case,
 };
 use super::settings::SettingsRepo;
 use super::subscriptions::{PAID_LIKE, SubscriptionsRepo, effective_status};
@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 const MAX_QUERY_CHARS: usize = 120;
 const MAX_WORDS: usize = 5;
+const LOGIN_KINDS: &str = "('google', 'apple', 'yandex', 'clerk')";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 pub struct SegmentCounts {
@@ -141,7 +142,10 @@ pub(super) fn needle_condition(needle: &Needle, args: &mut SqlArgs) -> String {
             format!(
                 "c.id IN (SELECT {n}::bigint UNION ALL SELECT q.client_id FROM client_identities q \
                  WHERE q.kind = 'telegram' AND q.value = {t} \
-                 UNION ALL SELECT q.client_id FROM subscriptions q WHERE q.remna_username = {t})"
+                 UNION ALL SELECT q.client_id FROM client_identities q WHERE q.kind IN {LOGIN_KINDS} \
+                 AND {t} IN (lower(split_part({email}, '@', 1)), lower(q.meta ->> 'login')) \
+                 UNION ALL SELECT q.client_id FROM subscriptions q WHERE q.remna_username = {t})",
+                email = crate::open_login_email!("q"),
             )
         }
         Needle::Username(value) => {
@@ -155,7 +159,10 @@ pub(super) fn needle_condition(needle: &Needle, args: &mut SqlArgs) -> String {
             let v = args.push(SqlArg::Text(format!("{}%", escape_like(value))));
             format!(
                 "c.id IN (SELECT q.client_id FROM client_identities q WHERE q.kind = 'email' \
-                 AND q.value LIKE {v})"
+                 AND q.value LIKE {v} \
+                 UNION ALL SELECT q.client_id FROM client_identities q WHERE q.kind IN {LOGIN_KINDS} \
+                 AND lower({email}) LIKE {v})",
+                email = crate::open_login_email!("q"),
             )
         }
         Needle::Words { words, exact } => {
@@ -164,12 +171,13 @@ pub(super) fn needle_condition(needle: &Needle, args: &mut SqlArgs) -> String {
             format!(
                 "c.id IN (SELECT q.client_id FROM subscriptions q WHERE q.short_uuid = {e} OR q.remna_username = {e} \
                  UNION ALL SELECT q.client_id FROM client_identities q \
-                 WHERE NOT EXISTS (SELECT 1 FROM unnest({w}::text[]) w WHERE strpos(q.search_text, w) = 0) \
+                 WHERE NOT EXISTS (SELECT 1 FROM unnest({w}::text[]) w WHERE strpos({text}, w) = 0) \
                  UNION ALL SELECT q.client_id FROM subscriptions q \
                  WHERE q.ended_at IS NULL AND q.remna_username IS NOT NULL \
                  AND NOT EXISTS (SELECT 1 FROM unnest({w}::text[]) w WHERE strpos(lower(q.remna_username), w) = 0) \
                  AND NOT EXISTS (SELECT 1 FROM client_identities i WHERE i.client_id = q.client_id \
-                     AND i.kind IN ('telegram', 'email')))"
+                     AND i.kind IN ('telegram', 'email')))",
+                text = crate::login_search_text!("q"),
             )
         }
     }
@@ -240,11 +248,8 @@ struct ListRow {
     #[sqlx(flatten)]
     client: ClientRow,
     subscription_id: Option<i64>,
-    telegram_id: Option<String>,
-    telegram_username: Option<String>,
-    first_name: Option<String>,
-    last_name: Option<String>,
-    email: Option<String>,
+    #[sqlx(flatten)]
+    person: NameRow,
     balance_minor: i64,
     paid_total_minor: i64,
     seen_at: Option<DateTime<Utc>>,
@@ -258,14 +263,7 @@ pub struct ClientPage {
     pub next_key: Option<i64>,
 }
 
-const ROW_COLUMNS: &str = "s.id AS subscription_id, tg.value AS telegram_id, \
-     tg.meta ->> 'username' AS telegram_username, tg.meta ->> 'first_name' AS first_name, \
-     tg.meta ->> 'last_name' AS last_name, em.value AS email";
-
-const ROW_JOINS: &str = "LEFT JOIN LATERAL (SELECT i.value, i.meta FROM client_identities i WHERE i.client_id = c.id \
-         AND i.kind = 'telegram' ORDER BY i.id LIMIT 1) tg ON true \
-     LEFT JOIN LATERAL (SELECT i.value FROM client_identities i WHERE i.client_id = c.id \
-         AND i.kind = 'email' ORDER BY i.id LIMIT 1) em ON true";
+const ROW_JOINS: &str = crate::client_name_joins!("c.id");
 
 fn money_columns() -> String {
     format!(
@@ -332,7 +330,7 @@ impl<'c> ClientsRepo<'c> {
                     SortDirection::Asc => (">", "ASC"),
                 };
                 format!(
-                    "SELECT {COLUMNS}, {ROW_COLUMNS}, {money} \
+                    "SELECT {COLUMNS}, s.id AS subscription_id, {NAME_COLUMNS}, {money} \
                      FROM clients c {primary} {ROW_JOINS} \
                      WHERE {conditions} AND ({after} = 0 OR (c.created_at, c.id) {cmp} \
                          (SELECT k.created_at, k.id FROM clients k WHERE k.id = {after})) \
@@ -362,7 +360,7 @@ impl<'c> ClientsRepo<'c> {
                     }
                 };
                 format!(
-                    "SELECT {COLUMNS}, {ROW_COLUMNS}, {money}, page.sort_key \
+                    "SELECT {COLUMNS}, s.id AS subscription_id, {NAME_COLUMNS}, {money}, page.sort_key \
                      FROM (SELECT c.id, k.sort_key FROM clients c \
                          LEFT JOIN (SELECT DISTINCT ON (x.client_id) x.* FROM subscriptions x \
                              WHERE x.ended_at IS NULL AND x.remna_missing_at IS NULL \
@@ -407,10 +405,10 @@ impl<'c> ClientsRepo<'c> {
             .map(|row| {
                 Ok(ClientListItem {
                     client: Client::try_from(row.client)?,
-                    name: display_name(row.first_name.as_deref(), row.last_name.as_deref()),
-                    telegram_id: row.telegram_id,
-                    telegram_username: row.telegram_username,
-                    email: row.email,
+                    name: row.person.name(),
+                    telegram_id: row.person.telegram_id,
+                    telegram_username: row.person.telegram_username,
+                    email: row.person.email,
                     subscription: row
                         .subscription_id
                         .and_then(|id| subscriptions.remove(&SubscriptionId(id))),
@@ -572,14 +570,5 @@ mod tests {
     #[test]
     fn спецсимволы_like_экранируются() {
         assert_eq!(escape_like("a_b%c\\d"), "a\\_b\\%c\\\\d");
-    }
-
-    #[test]
-    fn имя_клиента_из_telegram() {
-        assert_eq!(
-            display_name(Some("Алексей"), Some(" Морозов ")),
-            Some("Алексей Морозов".into())
-        );
-        assert_eq!(display_name(Some("  "), None), None);
     }
 }

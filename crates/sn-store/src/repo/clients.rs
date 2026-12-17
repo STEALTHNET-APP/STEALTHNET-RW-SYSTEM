@@ -171,17 +171,6 @@ impl TryFrom<IdentityRow> for Identity {
     }
 }
 
-pub(super) fn display_name(first: Option<&str>, last: Option<&str>) -> Option<String> {
-    let name = [first, last]
-        .into_iter()
-        .flatten()
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    (!name.is_empty()).then_some(name)
-}
-
 pub(super) fn fold_case(value: &str) -> String {
     value.to_lowercase().replace('ё', "е")
 }
@@ -339,6 +328,18 @@ impl<'c> ClientsRepo<'c> {
         .fetch_all(&mut *self.conn)
         .await?;
         rows.into_iter().map(TryInto::try_into).collect()
+    }
+
+    pub async fn login_name(&mut self, client_id: ClientId) -> StoreResult<Option<String>> {
+        Ok(sqlx::query_scalar(concat!(
+            "SELECT login.name FROM clients c ",
+            crate::client_name_joins!("c.id"),
+            " WHERE c.id = $1"
+        ))
+        .bind(client_id.0)
+        .fetch_optional(&mut *self.conn)
+        .await?
+        .flatten())
     }
 
     pub async fn set_status(

@@ -13,6 +13,7 @@ mod client_discounts;
 mod client_filter;
 mod client_history;
 mod client_ips;
+mod client_name;
 mod client_path;
 mod client_photos;
 mod client_purge;

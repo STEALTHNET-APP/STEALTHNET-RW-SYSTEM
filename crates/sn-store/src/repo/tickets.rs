@@ -1,4 +1,4 @@
-use super::clients::display_name;
+use super::client_name::{NAME_COLUMNS, NameRow};
 use crate::error::{StoreError, StoreResult};
 use chrono::{DateTime, Utc};
 use sn_domain::ids::{AdminId, ClientId, SubscriptionId, TicketFileId, TicketId};
@@ -234,10 +234,8 @@ struct ViewRow {
     #[sqlx(flatten)]
     ticket: TicketRow,
     sort_at: DateTime<Utc>,
-    first_name: Option<String>,
-    last_name: Option<String>,
-    telegram_username: Option<String>,
-    email: Option<String>,
+    #[sqlx(flatten)]
+    person: NameRow,
     waiting_since: Option<DateTime<Utc>>,
     last_message_at: Option<DateTime<Utc>>,
     preview: Option<String>,
@@ -586,9 +584,7 @@ impl<'c> TicketsRepo<'c> {
             )
         });
         let sql = format!(
-            "SELECT {COLUMNS}, {key} AS sort_at, tg.meta ->> 'first_name' AS first_name, \
-             tg.meta ->> 'last_name' AS last_name, tg.meta ->> 'username' AS telegram_username, \
-             em.value AS email, \
+            "SELECT {COLUMNS}, {key} AS sort_at, {NAME_COLUMNS}, \
              CASE WHEN t.status = 'open' AND t.last_author = 'client' \
                  THEN COALESCE(wm.created_at, lm.created_at, t.created_at) END AS waiting_since, \
              lm.created_at AS last_message_at, COALESCE(NULLIF(left(lm.body, {PREVIEW_CHARS}), ''), \
@@ -600,17 +596,16 @@ impl<'c> TicketsRepo<'c> {
              FROM tickets t \
              LEFT JOIN ticket_messages wm ON wm.id = t.waiting_message_id \
              LEFT JOIN ticket_messages lm ON lm.id = t.last_message_id \
-             LEFT JOIN LATERAL (SELECT i.meta FROM client_identities i WHERE i.client_id = t.client_id \
-                 AND i.kind = 'telegram' ORDER BY i.id LIMIT 1) tg ON true \
-             LEFT JOIN LATERAL (SELECT i.value FROM client_identities i WHERE i.client_id = t.client_id \
-                 AND i.kind = 'email' ORDER BY i.id LIMIT 1) em ON true \
+             {joins} \
              WHERE {condition} AND ($1::timestamptz IS NULL OR ({key}, t.id) {compare} ($1, $5::bigint)) \
              AND ($3::text IS NULL OR t.subject ILIKE $3 \
                  OR EXISTS (SELECT 1 FROM ticket_messages qm WHERE qm.ticket_id = t.id AND qm.body ILIKE $3) \
                  OR EXISTS (SELECT 1 FROM ticket_files qf WHERE qf.ticket_id = t.id AND qf.name ILIKE $3) \
                  OR EXISTS (SELECT 1 FROM client_identities qi WHERE qi.client_id = t.client_id \
-                     AND qi.search_text LIKE $4)) \
-             ORDER BY {key} {direction}, t.id {direction} LIMIT $2"
+                     AND {text} LIKE $4)) \
+             ORDER BY {key} {direction}, t.id {direction} LIMIT $2",
+            joins = crate::client_name_joins!("t.client_id"),
+            text = crate::login_search_text!("qi"),
         );
         let mut select = sqlx::query_as::<_, ViewRow>(&sql)
             .bind(after)
@@ -629,12 +624,9 @@ impl<'c> TicketsRepo<'c> {
                     row.sort_at.timestamp_micros(),
                     TicketListItem {
                         ticket: Ticket::try_from(row.ticket)?,
-                        client_name: display_name(
-                            row.first_name.as_deref(),
-                            row.last_name.as_deref(),
-                        ),
-                        telegram_username: row.telegram_username,
-                        email: row.email,
+                        client_name: row.person.name(),
+                        telegram_username: row.person.telegram_username,
+                        email: row.person.email,
                         waiting_since: row.waiting_since,
                         last_message_at: row.last_message_at,
                         preview: row.preview,

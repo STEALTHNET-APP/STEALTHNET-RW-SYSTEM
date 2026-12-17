@@ -6,6 +6,7 @@ mod channel;
 mod client_discounts;
 mod client_filters;
 mod client_ips;
+mod client_names;
 mod client_purge;
 mod client_sort;
 mod clients;
