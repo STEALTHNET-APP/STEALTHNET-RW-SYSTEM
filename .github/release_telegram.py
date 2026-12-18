@@ -25,6 +25,7 @@ LINK = re.compile(r'\[((?:[^\[\]`]|`[^`]*`)*)\]\(([^\s()]+)\)')
 IMAGE = re.compile(r'!\[([^\[\]]*)\]\(([^\s()]+)\)')
 IMAGES = re.compile(r'(?:!\[[^\[\]]*\]\([^\s()]+\)\s*)+')
 WEB = re.compile(r'https?://', re.I)
+QUOTE_EDGE = re.compile(r'(<blockquote expandable>)\n+|\n+(?=</blockquote>)')
 SCHEME = re.compile(r'(?:https?|tg)://|mailto:', re.I)
 TAG = re.compile(r'<[^>]*>')
 TAG_NAME = re.compile(r'v\d+(?:\.\d+)+')
@@ -155,25 +156,33 @@ def parse(body):
     return sections, compare
 
 
-def quote_lines(lines):
-    out, gap, after_head = [], False, False
+def quote_lines(lines, keep_heads=False):
+    out, gap, after_head, held = [], False, False, []
     for line in lines:
         text = line.strip()
         if not text:
-            gap = bool(out) and not after_head
+            gap = bool(out or held) and not after_head
             continue
         if gap:
-            out.append('')
+            held.append('')
         gap = False
         item = ITEM.fullmatch(line.rstrip())
         head = SUBHEAD.fullmatch(text)
         after_head = bool(head)
         if item:
-            out.append(item.group(1) + '• ' + inline(item.group(2)))
+            held.append(item.group(1) + '• ' + inline(item.group(2)))
         elif head:
-            out.append(inline(head.group(1), title=True))
+            held.append(inline(head.group(1), title=True))
         else:
-            out.append(inline(text))
+            held.append(inline(text))
+        if not keep_heads:
+            out.extend(held)
+            held = []
+        elif not head:
+            out.append('\n'.join(held))
+            held = []
+    if held:
+        out.append('\n'.join(held))
     return out
 
 
@@ -250,11 +259,11 @@ def pictures(body):
     return found
 
 
-def frame(version, body):
+def frame(version, body, keep_heads=False):
     sections, compare = parse(body)
     head = HEAD.format(escape(version))
     foot = UPDATE + ('\n' + CHANGES.format(attr(compare)) if compare else '')
-    parts = [(inline(title, title=True) if title else '', quote_lines(lines)) for title, lines in sections]
+    parts = [(inline(title, title=True) if title else '', quote_lines(lines, keep_heads)) for title, lines in sections]
     return head, parts, foot
 
 
@@ -268,7 +277,7 @@ def render(version, body, limit=LIMIT):
 
 
 def album_texts(version, body, caption=CAPTION, limit=LIMIT):
-    head, parts, foot = frame(version, body)
+    head, parts, foot = frame(version, body, keep_heads=True)
     budget = limit - max(visible(head), visible(foot)) - 2
     blocks = []
     for title, lines in parts:
@@ -289,7 +298,7 @@ def album_texts(version, body, caption=CAPTION, limit=LIMIT):
     elif not rest and len(first) > 2:
         rest.append(first.pop())
     tail = pack(rest[0], rest[1:], foot, limit) if rest else [foot]
-    return ['\n\n'.join(first)] + tail
+    return [QUOTE_EDGE.sub(r'\1', text) for text in ['\n\n'.join(first)] + tail]
 
 
 def tag_of(value):

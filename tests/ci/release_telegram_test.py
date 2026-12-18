@@ -321,6 +321,24 @@ class Album(unittest.TestCase):
         self.assertEqual(Render.bullets(self, texts), len(re.findall(r'(?m)^- ', body)))
         self.assertEqual(sorted(set(Render.titles(self, texts))), ['Большая', 'Следом'])
 
+    def test_subheading_stays_with_its_item(self):
+        body = (
+            '## Видео в ленте\n\n' + ''.join('- Пункт ' + str(n) + ' ' + 'слово ' * 25 + '\n' for n in range(4))
+            + '\n### Что меняется у установленных панелей\n\n- Миграция ' + 'слово ' * 70 + '\n\n'
+            + '![Экран](https://example.com/a.jpg)\n\n' + COMPARE
+        )
+        texts = rt.album_texts('0.1.733', body)
+        self.check(texts)
+        self.assertEqual(len(texts), 2)
+        self.assertNotIn('установленных панелей', texts[0])
+        self.assertIn('<blockquote expandable><b>Что меняется у установленных панелей</b>\n• Миграция', texts[1])
+        for text in texts:
+            self.assertNotIn('<blockquote expandable>\n', text)
+            self.assertNotIn('\n</blockquote>', text)
+        self.assertEqual(Render.bullets(self, texts), 5)
+        whole = PICTURE_NOTE.replace('\n\n![', '\n\n### Что меняется у установленных панелей\n\n- Ничего.\n\n![', 1) + COMPARE
+        self.assertEqual(rt.album_texts('0.1.733', whole), rt.render('0.1.733', whole))
+
     def test_every_note_with_pictures(self):
         paths = sorted(path for path in glob.glob(os.path.join(ROOT, 'docs', 'changes', '*.md')) if not path.endswith('README.md'))
         for path in paths:
