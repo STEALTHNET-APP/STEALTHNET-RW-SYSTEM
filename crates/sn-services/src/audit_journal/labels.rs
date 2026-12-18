@@ -1131,6 +1131,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Marketing,
     ),
     a(
+        "broadcast.site_notices",
+        "Изменены автоуведомления на сайте",
+        Area::Marketing,
+    ),
+    a(
         "broadcast.test",
         "Отправлена проверка рассылки",
         Area::Marketing,

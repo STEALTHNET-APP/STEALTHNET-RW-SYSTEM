@@ -6,7 +6,8 @@ import { t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
 import { TgSpan, TgText } from '../lib/TgText';
 import { Card, useCabinet } from './CabinetApp';
-import { bellCount, cardFits, clockOf, NEWS, NEWS_PATH, splitNews, type NewsButton, type NewsFeed, type NewsItem, type NewsVideo } from './newsDesk';
+import { bellCount, cardFits, clockOf, NEWS, NEWS_PATH, splitNews, type NewsButton, type NewsFeed, type NewsItem, type NewsNotice, type NewsVideo } from './newsDesk';
+import { noticeTitle } from './noticeTitles';
 import './news.css';
 
 const CARD_BUTTONS = 2;
@@ -95,8 +96,22 @@ export function NewsCard() {
 
 const seen = new Set<number>();
 
+function cardParts(item: NewsItem): { title: string | null; body: string | null } {
+  return item.notice ? { title: null, body: item.text } : splitNews(item.text);
+}
+
+function NoticeHead({ notice }: { notice: NewsNotice }) {
+  const name = noticeTitle(notice.kind);
+  return (
+    <strong className="cb-newscard-title cb-note-head">
+      <Icon name={notice.icon} size={18} />
+      {name ?? t('Уведомление')}
+    </strong>
+  );
+}
+
 function Corner({ item, onClose, onPick }: { item: NewsItem; onClose: () => void; onPick: () => void }) {
-  const { title, body } = useMemo(() => splitNews(item.text), [item.text]);
+  const { title, body } = useMemo(() => cardParts(item), [item]);
   const [broken, setBroken] = useBroken(item.image?.url);
   const [cut, setCut] = useState(false);
   const box = useRef<HTMLDivElement | null>(null);
@@ -124,7 +139,7 @@ function Corner({ item, onClose, onPick }: { item: NewsItem; onClose: () => void
   }, [body]);
 
   return (
-    <aside className={image || item.video ? 'cb-newscard' : 'cb-newscard plain'} data-part="news" aria-label={t('Новость')}>
+    <aside className={image || item.video ? 'cb-newscard' : 'cb-newscard plain'} data-part="news" aria-label={item.notice ? t('Уведомление') : t('Новость')}>
       {item.video ? (
         <div className="cb-newscard-pic">
           <NewsClip video={item.video} card />
@@ -138,6 +153,7 @@ function Corner({ item, onClose, onPick }: { item: NewsItem; onClose: () => void
         <Icon name="close" size={18} />
       </button>
       <div className="cb-newscard-in">
+        {item.notice ? <NoticeHead notice={item.notice} /> : null}
         {title ? (
           <strong className="cb-newscard-title">
             <TgSpan html={title} />
@@ -159,7 +175,38 @@ function Corner({ item, onClose, onPick }: { item: NewsItem; onClose: () => void
   );
 }
 
+function NoticeRow({ item, notice }: { item: NewsItem; notice: NewsNotice }) {
+  const button = item.buttons[0];
+  const name = noticeTitle(notice.kind);
+  return (
+    <article className="cb-card cb-note" aria-label={name ?? undefined}>
+      <span className="cb-note-ico" aria-hidden="true">
+        <Icon name={notice.icon} size={20} />
+      </span>
+      <div className="cb-note-in">
+        <p className="cb-news-when">
+          <time dateTime={item.at}>{dateTime(item.at)}</time>
+          {item.unread ? <span className="cb-news-new">{t('Новое')}</span> : null}
+        </p>
+        <TgText html={item.text} className="cb-note-text" />
+        {button?.path ? (
+          <Link to={button.path} className="cb-accent-link cb-note-go">
+            {button.text}
+          </Link>
+        ) : null}
+      </div>
+    </article>
+  );
+}
+
 function NewsRow({ item }: { item: NewsItem }) {
+  if (item.notice) {
+    return <NoticeRow item={item} notice={item.notice} />;
+  }
+  return <BroadcastRow item={item} />;
+}
+
+function BroadcastRow({ item }: { item: NewsItem }) {
   const { title, body } = useMemo(() => splitNews(item.text), [item.text]);
   const [broken, setBroken] = useBroken(item.image?.url);
   const image = broken ? null : item.image;

@@ -29,6 +29,7 @@ import {
 } from './model';
 import { cardDays, siteBody, siteFrom, siteShown, siteState, untilProblem, type RuleSiteDraft, type SiteDraft } from './siteShow';
 import { clock } from './files';
+import { SiteNotices } from './SiteNotices';
 import { BroadcastTabs } from './Tabs';
 import '../form.css';
 import './site.css';
@@ -419,6 +420,7 @@ export function SiteSettings() {
           </div>
         </section>
       ) : null}
+      {options ? <SiteNotices shown={options.site.enabled} /> : null}
     </>
   );
 

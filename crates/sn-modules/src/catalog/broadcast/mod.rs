@@ -25,6 +25,9 @@ mod letter;
 pub mod lists;
 #[cfg(test)]
 mod minutes_tests;
+pub mod notices;
+#[cfg(test)]
+mod notices_tests;
 mod page;
 mod presets;
 #[cfg(test)]
@@ -2139,6 +2142,7 @@ pub async fn cleanup(ctx: &ModuleContext) -> Result<u64, ModuleError> {
     let mut conn = ctx.store.conn().await?;
     telegram_video::prune(&mut conn).await?;
     site::prune(&mut conn).await?;
+    notices::prune(&mut conn).await?;
     lists::prune(&mut conn, ORPHAN_AFTER_HOURS).await?;
     Ok(store::prune_images(&mut conn, ORPHAN_AFTER_HOURS).await?)
 }

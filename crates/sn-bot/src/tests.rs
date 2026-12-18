@@ -70,6 +70,7 @@ mod runtime;
 mod single_period;
 mod single_subscription;
 mod site_limits;
+mod site_notices;
 mod stars;
 mod stars_review;
 mod stats;

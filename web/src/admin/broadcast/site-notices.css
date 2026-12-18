@@ -1,0 +1,100 @@
+.sn-link {
+  margin: 0;
+  padding: 0 20px 14px;
+  color: var(--ink-2);
+}
+
+.sn-link a {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.sn-off {
+  margin: 0;
+  padding: 12px 20px;
+  border-top: 1px solid var(--line);
+}
+
+.sn-gh {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 20px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sn-gt {
+  font-weight: 700;
+}
+
+.sn-gh .cap {
+  margin-left: auto;
+}
+
+.sn-gh svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.sn-items .toggle-row {
+  padding-left: 36px;
+}
+
+.sn-pop {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 14px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+[data-surface='admin-phone'] .sn-link {
+  padding: 0 16px 12px;
+}
+
+[data-surface='admin-phone'] .sn-off,
+[data-surface='admin-phone'] .sn-gh {
+  padding-left: 16px;
+  padding-right: 16px;
+}
+
+[data-surface='admin-phone'] .sn-items .toggle-row {
+  padding-left: 24px;
+}
+
+.sn-gh .sn-up {
+  transform: rotate(180deg);
+}
+
+.sn-more {
+  padding: 10px 20px 14px 36px;
+  border-top: 1px solid var(--line);
+}
+
+.sn-more-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-ink);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sn-more-btn:hover {
+  text-decoration: underline;
+}
+
+[data-surface='admin-phone'] .sn-more {
+  padding-left: 24px;
+}

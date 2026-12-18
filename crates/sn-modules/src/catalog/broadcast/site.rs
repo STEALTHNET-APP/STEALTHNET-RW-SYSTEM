@@ -2,7 +2,7 @@ use super::auto_promo::{self, Coupon, Discount, Words};
 use super::store::{audience_from, bound, filter_from};
 use super::{
     Audience, BotSection, Broadcast, BroadcastError, ButtonSpec, Channel, Lane, Status, audit,
-    auto_tariff, invalid, rejected, store,
+    auto_tariff, invalid, notices, rejected, store,
 };
 use crate::catalog::web::{Admin, Customer, WebError};
 use crate::catalog::{db_now, installation_currency};
@@ -497,13 +497,14 @@ pub async fn hide(
 fn entries() -> String {
     format!(
         "WITH entries AS ( \
-             SELECT b.id, b.started_at AS at, true AS fresh, b.site_card AS card, true AS counted \
+             SELECT b.id, b.started_at AS at, true AS fresh, b.site_card AS card, true AS counted, \
+                 false AS shut \
              FROM broadcasts b JOIN clients c ON c.id = $1 AND c.created_at <= b.started_at \
              WHERE b.on_site AND b.site_everyone AND b.status IN ('sending', 'done') \
                  AND (b.site_until > $2 \
                      OR (b.site_until IS NULL AND b.started_at > $2 - interval '{FEED_DAYS} days')) \
              UNION ALL \
-             SELECT b.id, s.added_at, true, b.site_card, true \
+             SELECT b.id, s.added_at, true, b.site_card, true, false \
              FROM broadcast_site_clients s JOIN broadcasts b ON b.id = s.broadcast_id \
              WHERE s.client_id = $1 AND b.on_site AND NOT b.site_everyone AND b.status IN ('sending', 'done') \
                  AND (b.site_until > $2 \
@@ -516,7 +517,7 @@ fn entries() -> String {
                          AND o.kind <> 'topup' AND NOT {elsewhere} \
                          AND (o.kind <> 'module' OR a.trigger IN ('devices_full', 'traffic_low'))) \
                      AND NOT {spent}, false), \
-                 a.id IS NOT NULL \
+                 a.id IS NOT NULL, false \
              FROM (SELECT g.broadcast_id, min(g.at) AS at FROM ( \
                      SELECT r.broadcast_id, r.done_at AS at FROM broadcast_recipients r \
                      WHERE r.client_id = $1 AND r.state IN ('sent', 'failed', 'blocked') \
@@ -533,7 +534,12 @@ fn entries() -> String {
                  AND NOT EXISTS (SELECT 1 FROM auto_broadcast_codes k \
                      WHERE k.broadcast_id = COALESCE(t.code_broadcast_id, b.id) \
                      AND k.client_id = $1 \
-                     AND (k.state = 'dropped' OR (k.promo_id IS NULL AND k.discount_id IS NULL))))",
+                     AND (k.state = 'dropped' OR (k.promo_id IS NULL AND k.discount_id IS NULL))) \
+             UNION ALL \
+             SELECT -n.id, n.created_at, true, n.card, false, \
+                 n.closed_at IS NOT NULL OR n.clicked_at IS NOT NULL \
+             FROM client_site_notices n \
+             WHERE n.client_id = $1 AND n.created_at > $2 - interval '{FEED_DAYS} days')",
         elsewhere = auto_tariff::elsewhere("o", "t.subscription_id"),
         spent = auto_promo::spent("COALESCE(t.code_broadcast_id, b.id)", "$1", "$2")
     )
@@ -542,7 +548,7 @@ fn entries() -> String {
 const MARKS: &str = "LEFT JOIN client_news_reads r ON r.client_id = $1 \
                      LEFT JOIN broadcast_site_marks m ON m.client_id = $1 AND m.broadcast_id = e.id";
 
-const OPEN: &str = "(m.closed_at IS NULL AND m.clicked_at IS NULL \
+const OPEN: &str = "(NOT e.shut AND m.closed_at IS NULL AND m.clicked_at IS NULL \
                     AND e.at > COALESCE(r.read_until, '-infinity'::timestamptz))";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -567,7 +573,7 @@ pub struct Button {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub path: Option<&'static str>,
+    pub path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -579,6 +585,14 @@ pub struct Item {
     pub video: Option<Clip>,
     pub buttons: Vec<Button>,
     pub unread: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice: Option<Notice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Notice {
+    pub kind: String,
+    pub icon: &'static str,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -617,6 +631,9 @@ struct Row {
     once: bool,
     tariff: Option<String>,
     unread: bool,
+    notice_kind: Option<String>,
+    notice_button: Option<String>,
+    notice_path: Option<String>,
 }
 
 const fn cabinet_path(section: BotSection) -> Option<&'static str> {
@@ -670,14 +687,25 @@ impl Links {
             .module()
             .is_none_or(|module| self.modules.iter().any(|name| name == module.as_str()));
         button.path = if works {
-            cabinet_path(section)
+            cabinet_path(section).map(str::to_string)
         } else {
-            Some("/cabinet")
+            Some("/cabinet".to_string())
         };
         if button.path.is_none() {
             button.url = Some(format!("https://t.me/{}", self.bot.as_deref()?));
         }
         Some(button)
+    }
+
+    fn notice(&self, text: Option<String>, path: Option<String>) -> Option<Button> {
+        let (text, path) = (text?, path?);
+        let works = notices::path_module(&path)
+            .is_none_or(|module| self.modules.iter().any(|name| name == module.as_str()));
+        works.then_some(Button {
+            text,
+            url: None,
+            path: Some(path),
+        })
     }
 }
 
@@ -745,6 +773,22 @@ impl Row {
     }
 
     fn item(self, links: &Links, offset: FixedOffset, now: DateTime<Utc>) -> StoreResult<Item> {
+        if let Some(kind) = self.notice_kind {
+            let icon = notices::find(&kind).map_or("bell", |found| found.group.icon());
+            return Ok(Item {
+                id: self.id,
+                at: self.at,
+                buttons: links
+                    .notice(self.notice_button, self.notice_path)
+                    .into_iter()
+                    .collect(),
+                text: self.text,
+                image: None,
+                video: None,
+                unread: self.unread,
+                notice: Some(Notice { kind, icon }),
+            });
+        }
         let (image, video) = self.media();
         let text = match self.words(offset, now)? {
             Some(words) => words.html(&self.text),
@@ -766,6 +810,7 @@ impl Row {
                 .filter_map(|button| links.button(button))
                 .collect(),
             unread: self.unread,
+            notice: None,
         })
     }
 }
@@ -796,13 +841,17 @@ impl Reader {
         id: Option<i64>,
     ) -> StoreResult<Vec<Row>> {
         Ok(sqlx::query_as(&format!(
-            "{entries} SELECT e.id, e.at, b.text, b.buttons, b.rule_locale, i.kind AS media_kind, \
+            "{entries} SELECT e.id, e.at, COALESCE(b.text, n.text) AS text, \
+                 COALESCE(b.buttons, '[]'::jsonb) AS buttons, b.rule_locale, i.kind AS media_kind, \
                  i.public_key AS media_key, i.width AS media_width, i.height AS media_height, \
                  i.duration AS media_duration, i.in_telegram AS media_telegram, \
-                 COALESCE(v.key, i.poster_key) AS poster_key, b.site_video, p.code, \
+                 COALESCE(v.key, i.poster_key) AS poster_key, COALESCE(b.site_video, false) AS site_video, \
+                 p.code, \
                  COALESCE(p.valid_until, d.ends_at) AS valid_until, k.percent, k.amount_minor, k.currency, \
-                 COALESCE(k.once, true) AS once, t.title AS tariff, e.fresh AND {OPEN} AS unread \
-             FROM entries e JOIN broadcasts b ON b.id = e.id \
+                 COALESCE(k.once, true) AS once, t.title AS tariff, e.fresh AND {OPEN} AS unread, \
+                 n.kind AS notice_kind, n.button_text AS notice_button, n.button_path AS notice_path \
+             FROM entries e LEFT JOIN broadcasts b ON b.id = e.id \
+             LEFT JOIN client_site_notices n ON e.id < 0 AND n.id = -e.id AND n.client_id = $1 \
              LEFT JOIN broadcast_images i ON i.id = b.image_id \
              LEFT JOIN broadcast_posters v ON v.id = b.poster_id AND v.image_id = b.image_id \
              LEFT JOIN auto_broadcast_tariffs t ON t.broadcast_id = e.id AND t.client_id = $1 \
@@ -952,6 +1001,7 @@ pub async fn read(
     .bind(until)
     .execute(tx.conn())
     .await?;
+    notices::seen_until(&mut tx, client, reader.now, until).await?;
     let unread = reader.unread(&mut tx).await?;
     tx.commit().await?;
     Ok(Some(unread))
@@ -992,6 +1042,10 @@ pub async fn mark(
     let Some(reader) = Reader::new(&mut conn, client).await? else {
         return Ok(None);
     };
+    if id < 0 {
+        notices::mark(&mut conn, client, -id, reader.now, mark).await?;
+        return Ok(Some(reader.unread(&mut conn).await?));
+    }
     let (column, value, then) = mark.columns();
     sqlx::query(&format!(
         "{entries} INSERT INTO broadcast_site_marks (client_id, broadcast_id, seen_at{column}) \

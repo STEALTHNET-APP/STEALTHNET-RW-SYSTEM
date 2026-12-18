@@ -627,7 +627,7 @@ async fn в_ленте_картинка_и_кнопки_ведут_в_кабин
     let places: Vec<(Option<&str>, Option<&str>)> = item
         .buttons
         .iter()
-        .map(|b| (b.url.as_deref(), b.path))
+        .map(|b| (b.url.as_deref(), b.path.as_deref()))
         .collect();
     assert_eq!(
         places,
@@ -642,7 +642,7 @@ async fn в_ленте_картинка_и_кнопки_ведут_в_кабин
     module(store, "contests", true).await;
     let contests = feed(&ctx, client).await.items.remove(0).buttons.remove(4);
     assert_eq!(
-        (contests.url.as_deref(), contests.path),
+        (contests.url.as_deref(), contests.path.as_deref()),
         (Some("https://t.me/shop_bot"), None)
     );
 }

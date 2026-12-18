@@ -1,3 +1,4 @@
+import type { IconName } from '../lib/icons';
 import { cutTg, dropTg, parseTg, tgPlain, tgToHtml } from '../lib/tgMarkup';
 
 export const NEWS = '/api/client/m/broadcast/news';
@@ -14,7 +15,10 @@ export type NewsItem = {
   video?: NewsVideo | null;
   buttons: NewsButton[];
   unread: boolean;
+  notice?: NewsNotice | null;
 };
+
+export type NewsNotice = { kind: string; icon: IconName };
 
 export type NewsVideo = { url: string; poster: string | null; width: number; height: number; duration: number };
 

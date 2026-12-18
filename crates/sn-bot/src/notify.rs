@@ -29,6 +29,7 @@ use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 mod limited;
+pub mod site;
 
 pub mod templates {
     pub const TEXT: &str = "text";
@@ -1197,10 +1198,26 @@ impl NotifyHandler {
             after: retry_delay(attempt),
             error,
         };
+        let origin = site::origin(template, params);
         let params = &match limited::known(services, client_id, template, params).await {
             Ok(params) => params,
             Err(err) => return retry(err.to_string()),
         };
+        match with_referral_name(services, template, params).await {
+            Ok(named) => {
+                site::keep(
+                    services,
+                    client_id,
+                    template,
+                    named.as_ref().unwrap_or(params),
+                    origin,
+                )
+                .await;
+            }
+            Err(err) => {
+                tracing::warn!(client = %client_id, template, error = %err, "копия уведомления на сайт не записана");
+            }
+        }
         let chat = identities
             .iter()
             .find(|i| i.kind == IdentityKind::Telegram)

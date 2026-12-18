@@ -1,6 +1,7 @@
 use crate::handlers::{CoreHandlers, JobHandler, JobResult};
 use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
+use sn_domain::ids::JobId;
 use sn_domain::jobs::{JobKind, JobPayload};
 use sn_domain::order::OrderStatus;
 use sn_services::app_api::{FREE_BATCH, FREE_BUDGET};
@@ -18,6 +19,14 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio::time::{Instant, MissedTickBehavior, interval, interval_at};
 use tokio_util::sync::CancellationToken;
+
+tokio::task_local! {
+    static CURRENT_JOB: JobId;
+}
+
+pub fn current_job() -> Option<JobId> {
+    CURRENT_JOB.try_with(|id| *id).ok()
+}
 
 const REDELIVER_GRACE_MINUTES: i64 = 2;
 const REDELIVER_QUIET_MINUTES: i64 = 30;
@@ -350,11 +359,13 @@ impl Worker {
             Err(err) => return JobResult::Fail(format!("задача не разобрана: {err}")),
         };
         let mut work = std::pin::pin!(
-            std::panic::AssertUnwindSafe(self.handler_for(payload.kind()).handle(
-                &self.services,
-                &payload,
-                job.attempts
-            ))
+            std::panic::AssertUnwindSafe(
+                CURRENT_JOB.scope(
+                    job.id,
+                    self.handler_for(payload.kind())
+                        .handle(&self.services, &payload, job.attempts)
+                )
+            )
             .catch_unwind()
         );
         let every = (self.config.lease / 3).max(MIN_HEARTBEAT);

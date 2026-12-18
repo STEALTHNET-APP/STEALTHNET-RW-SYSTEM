@@ -97,6 +97,7 @@ pub fn admin(ctx: ModuleContext) -> Router {
         .route("/sales/auto", get(sales_auto))
         .route("/sales/buyers", get(sales_buyers))
         .with_state(ctx.clone())
+        .merge(super::notices::admin(ctx.clone()))
         .merge(super::site::admin(ctx))
 }
 
