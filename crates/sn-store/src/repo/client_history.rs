@@ -62,7 +62,8 @@ fn feed_sql(money: bool) -> String {
     let balance_events = if money {
         format!(
             "AND NOT (e.kind = 'balance_changed' \
-             AND (COALESCE(e.payload ->> 'kind', '') IN ('top_up', 'purchase', 'auto_renew', 'referral_transfer_in') \
+             AND (COALESCE(e.payload ->> 'kind', '') IN ('top_up', 'purchase', 'auto_renew', 'referral_transfer_in', \
+                 'main_to_referral_out', 'main_to_referral_in') \
              OR (e.payload ->> 'kind' = 'admin_adjust' AND (e.payload ->> 'wallet' = 'referral' \
                  OR EXISTS (SELECT 1 FROM audit_log b WHERE b.entity_kind = '{client}' AND b.entity_id = $1 \
                      AND b.created_at = e.occurred_at AND b.action IN ({bulk_balance}))))))",
@@ -75,10 +76,11 @@ fn feed_sql(money: bool) -> String {
         String::new()
     } else {
         format!(
-            "AND a.action NOT IN ('{}', '{}', '{}', {bulk_balance}) ",
+            "AND a.action NOT IN ('{}', '{}', '{}', '{}', {bulk_balance}) ",
             referral_audit::BALANCE_CREDITED,
             referral_audit::BALANCE_DEBITED,
-            referral_audit::PERCENT_CHANGED
+            referral_audit::PERCENT_CHANGED,
+            referral_audit::FROM_MAIN
         )
     };
     let payments = if money {

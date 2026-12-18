@@ -33,6 +33,7 @@ pub const CURRENCY: &str = "balance.currency";
 pub const AMOUNT: &str = "referral.balance_amount";
 pub const REASON: &str = "referral.balance_reason";
 pub const NOT_ENOUGH: &str = "referral.balance_not_enough";
+pub const MAIN_NOT_ENOUGH: &str = "referral.main_not_enough";
 pub const FIRST_PAGE: u32 = 5;
 pub const CANDIDATES: u32 = 8;
 pub const ADJUST_MAX_MINOR: i64 = 100_000_000;
@@ -79,8 +80,10 @@ pub struct ReferralMoney {
     pub transferred: Money,
     pub pending: Money,
     pub manual: Money,
+    pub from_main: Money,
     pub balance: Money,
     pub free: Money,
+    pub main_balance: Money,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -137,6 +140,20 @@ pub struct BalanceAdjust {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct BalanceAdjusted {
     pub balance: Money,
+    pub repeated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FromMain {
+    pub amount: Money,
+    pub reason: String,
+    pub request_id: Uuid,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct FromMainDone {
+    pub balance: Money,
+    pub referral_balance: Money,
     pub repeated: bool,
 }
 
@@ -256,6 +273,10 @@ impl<'a> ReferralLinkOps<'a> {
                 .balance(client, Wallet::Referral, currency)
                 .await?;
             let unheld = referral::unheld(&mut conn, client, currency).await?;
+            let main_balance = conn
+                .ledger()
+                .balance(client, Wallet::Main, currency)
+                .await?;
             Some(ReferralMoney {
                 invited_paid: totals.invited_paid,
                 earned: totals.earned,
@@ -264,8 +285,10 @@ impl<'a> ReferralLinkOps<'a> {
                 transferred: totals.transferred,
                 pending: totals.pending,
                 manual: totals.manual,
+                from_main: totals.from_main,
                 balance,
                 free: Money::new((balance.minor - unheld.minor).max(0), currency),
+                main_balance,
             })
         } else {
             None
@@ -597,6 +620,174 @@ impl<'a> ReferralLinkOps<'a> {
             repeated: appended.duplicate,
         })
     }
+
+    pub async fn transfer_from_main(
+        &self,
+        client: ClientId,
+        change: &FromMain,
+        admin: AdminId,
+    ) -> ServiceResult<FromMainDone> {
+        if !self.services.modules().is_enabled(ModuleId::Referral) {
+            return Err(ServiceError::rejected(
+                DISABLED,
+                "Модуль «Рефералы» выключен: реферальный баланс сейчас не меняется",
+            ));
+        }
+        let currency = self.services.settings().currency;
+        let amount = change.amount;
+        if amount.currency != currency {
+            return Err(ServiceError::rejected(
+                CURRENCY,
+                format!("баланс ведётся в {currency}"),
+            ));
+        }
+        if amount.minor <= 0 || amount.minor > ADJUST_MAX_MINOR {
+            return Err(ServiceError::rejected(
+                AMOUNT,
+                format!(
+                    "Сумма должна быть больше нуля и не больше {}",
+                    format::money(Money::new(ADJUST_MAX_MINOR, currency))
+                ),
+            ));
+        }
+        let reason = change.reason.trim();
+        if reason.is_empty() || reason.chars().count() > REASON_MAX {
+            return Err(ServiceError::rejected(
+                REASON,
+                format!("Укажите причину, до {REASON_MAX} символов"),
+            ));
+        }
+        let mut tx = self.services.store().begin().await?;
+        tx.clients().get(client).await?;
+        tx.lock(LockSpace::Client, client.0).await?;
+        let key = format!("referral_from_main:{}:{}", client.0, change.request_id);
+        let out_key = format!("{key}:out");
+        let in_key = format!("{key}:in");
+        if tx.ledger().credited_by_key(&out_key).await?.is_some() {
+            let (balance, referral_balance) = wallets(&mut tx, client, currency).await?;
+            tx.commit().await?;
+            return Ok(FromMainDone {
+                balance,
+                referral_balance,
+                repeated: true,
+            });
+        }
+        let main = tx.ledger().balance(client, Wallet::Main, currency).await?;
+        let not_enough = |main: Money| {
+            ServiceError::rejected(
+                MAIN_NOT_ENOUGH,
+                if main.minor > 0 {
+                    format!(
+                        "На основном балансе только {}",
+                        format::money(Money::new(main.minor, currency))
+                    )
+                } else {
+                    "На основном балансе нет денег".to_string()
+                },
+            )
+        };
+        if amount.minor > main.minor {
+            return Err(not_enough(main));
+        }
+        let taken = match tx
+            .ledger()
+            .append(&NewLedgerEntry {
+                client_id: client,
+                wallet: Wallet::Main,
+                amount: Money::new(-amount.minor, currency),
+                kind: LedgerKind::MainToReferralOut,
+                order_id: None,
+                payment_id: None,
+                admin_id: Some(admin),
+                comment: Some(reason.to_string()),
+                idempotency_key: Some(out_key),
+            })
+            .await
+        {
+            Ok(taken) => taken,
+            Err(StoreError::InsufficientFunds) => return Err(not_enough(main)),
+            Err(err) => return Err(err.into()),
+        };
+        if taken.duplicate {
+            let (balance, referral_balance) = wallets(&mut tx, client, currency).await?;
+            tx.commit().await?;
+            return Ok(FromMainDone {
+                balance,
+                referral_balance,
+                repeated: true,
+            });
+        }
+        let given = tx
+            .ledger()
+            .append(&NewLedgerEntry {
+                client_id: client,
+                wallet: Wallet::Referral,
+                amount,
+                kind: LedgerKind::MainToReferralIn,
+                order_id: None,
+                payment_id: None,
+                admin_id: Some(admin),
+                comment: Some(reason.to_string()),
+                idempotency_key: Some(in_key),
+            })
+            .await?;
+        for (wallet, kind, delta) in [
+            (
+                Wallet::Main,
+                LedgerKind::MainToReferralOut,
+                Money::new(-amount.minor, currency),
+            ),
+            (Wallet::Referral, LedgerKind::MainToReferralIn, amount),
+        ] {
+            tx.events()
+                .push(&DomainEvent::BalanceChanged {
+                    client_id: client,
+                    wallet,
+                    kind,
+                    delta,
+                })
+                .await?;
+        }
+        let before = |after: Money, change: i64| Money::new(after.minor + change, currency);
+        tx.audit()
+            .record(&Actor::Admin(admin).audit(
+                referral_audit::FROM_MAIN,
+                audit_entity::CLIENT,
+                Some(client.0),
+                serde_json::json!({
+                    "amount": amount,
+                    "reason": reason,
+                    "from": {
+                        "main": before(taken.balance_after, amount.minor),
+                        "referral": before(given.balance_after, -amount.minor),
+                    },
+                    "to": {
+                        "main": taken.balance_after,
+                        "referral": given.balance_after,
+                    },
+                }),
+            ))
+            .await?;
+        tx.commit().await?;
+        Ok(FromMainDone {
+            balance: taken.balance_after,
+            referral_balance: given.balance_after,
+            repeated: false,
+        })
+    }
+}
+
+async fn wallets(
+    db: &mut impl Db,
+    client: ClientId,
+    currency: sn_domain::money::Currency,
+) -> ServiceResult<(Money, Money)> {
+    let main = db.ledger().balance(client, Wallet::Main, currency).await?;
+    let referral = db
+        .ledger()
+        .balance(client, Wallet::Referral, currency)
+        .await?;
+    Ok((main, referral))
 }
 
 async fn inviter_of(

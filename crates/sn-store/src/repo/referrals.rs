@@ -12,6 +12,7 @@ pub mod referral_audit {
     pub const BALANCE_CREDITED: &str = "client.referral_credited";
     pub const BALANCE_DEBITED: &str = "client.referral_debited";
     pub const PERCENT_CHANGED: &str = "client.referral_percent";
+    pub const FROM_MAIN: &str = "client.referral_from_main";
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,6 +77,7 @@ pub struct ReferralTotals {
     pub transferred: Money,
     pub pending: Money,
     pub manual: Money,
+    pub from_main: Money,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +96,7 @@ struct TotalsRow {
     transferred: i64,
     pending: i64,
     manual: i64,
+    from_main: i64,
 }
 
 pub struct ReferralsRepo<'c> {
@@ -227,7 +230,10 @@ impl<'c> ReferralsRepo<'c> {
                  WHERE w.client_id = $1 AND w.currency = $2 AND w.status IN ('holding', 'pending')), 0)::bigint AS pending, \
              COALESCE((SELECT sum(b.delta_minor) FROM balance_entries b \
                  WHERE b.client_id = $1 AND b.wallet = 'referral' AND b.kind = 'admin_adjust' \
-                 AND b.currency = $2), 0)::bigint AS manual"
+                 AND b.currency = $2), 0)::bigint AS manual, \
+             COALESCE((SELECT sum(b.delta_minor) FROM balance_entries b \
+                 WHERE b.client_id = $1 AND b.wallet = 'referral' AND b.kind = 'main_to_referral_in' \
+                 AND b.currency = $2), 0)::bigint AS from_main"
         ))
         .bind(referrer.0)
         .bind(currency.code())
@@ -242,6 +248,7 @@ impl<'c> ReferralsRepo<'c> {
             transferred: Money::new(row.transferred, currency),
             pending: Money::new(row.pending, currency),
             manual: Money::new(row.manual, currency),
+            from_main: Money::new(row.from_main, currency),
         })
     }
 

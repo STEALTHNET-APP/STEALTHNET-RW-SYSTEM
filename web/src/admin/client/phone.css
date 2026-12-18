@@ -776,3 +776,8 @@
 .cal-sheet .cal-name {
   font-weight: 600;
 }
+
+.pc-rf-move {
+  display: flex;
+  padding: 0 4px 6px;
+}

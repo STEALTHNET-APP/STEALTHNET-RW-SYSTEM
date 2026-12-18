@@ -39,8 +39,10 @@ export type ReferralMoney = {
   transferred?: Money;
   pending: Money;
   manual?: Money;
+  from_main?: Money;
   balance: Money;
   free?: Money;
+  main_balance?: Money;
 };
 
 export type InvitedPage = { items: InvitedRow[]; next: number | null };
@@ -197,6 +199,9 @@ export function leadText(section: ReferralSection, fmt: Fmt, withBalance = true)
   }
   if (money.transferred && money.transferred.minor > 0) {
     tail.push(`переведено на основной баланс ${fmt.money(money.transferred)}`);
+  }
+  if (money.from_main && money.from_main.minor > 0) {
+    tail.push(`переведено с основного баланса ${fmt.money(money.from_main)}`);
   }
   if (money.pending.minor > 0) {
     tail.push(`ждёт выплаты ${fmt.money(money.pending)}`);

@@ -226,3 +226,10 @@ test('подарки за друзей: в итоге, в строке друг�
   assert.equal(plain(invitedLine(row, { ...fmt, gift: (r) => `подарок ${r.id}` })), 'с 1 декабря · есть оплаты · подарок 9');
   assert.equal(plain(invitedLine(row, fmt)), 'с 1 декабря · есть оплаты');
 });
+
+test('перевод с основного баланса виден в итогах и не считается заработком', () => {
+  const moved = section({ invited_count: 0, money: { invited_paid: 0, earned: rub(0), withdrawn: rub(0), pending: rub(0), from_main: rub(80000), balance: rub(80000) } });
+  assert.equal(leadText(moved, fmt), 'Приглашённых пока нет. Переведено с основного баланса 800 ₽, на реферальном балансе 800 ₽.');
+  const earned = section({ invited_count: 1, money: { invited_paid: 1, earned: rub(5000), withdrawn: rub(0), pending: rub(0), from_main: rub(80000), balance: rub(85000) } });
+  assert.equal(leadText(earned, fmt, false), '1\u00a0приглашённый, у\u00a01 есть оплаты. Бонусов начислено 50 ₽: переведено с основного баланса 800 ₽.');
+});

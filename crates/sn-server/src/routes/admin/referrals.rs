@@ -10,8 +10,8 @@ use sn_domain::access::Permission;
 use sn_domain::ids::ClientId;
 use sn_domain::paging::Page;
 use sn_services::referral_links::{
-    BalanceAdjust, BalanceAdjusted, Candidate, Invited, ReferralLinks, ReferralSection,
-    ReferrerChange,
+    BalanceAdjust, BalanceAdjusted, Candidate, FromMain, FromMainDone, Invited, ReferralLinks,
+    ReferralSection, ReferrerChange,
 };
 
 pub fn routes() -> Router<AppState> {
@@ -20,6 +20,7 @@ pub fn routes() -> Router<AppState> {
         .route("/clients/{id}/referrals/invited", get(invited))
         .route("/clients/{id}/referrals/links", get(links))
         .route("/clients/{id}/referrals/balance", post(adjust_balance))
+        .route("/clients/{id}/referrals/from-main", post(from_main))
         .route("/clients/{id}/referrals/invited/{invitee}", delete(unlink))
         .route(
             "/clients/{id}/referrer",
@@ -62,6 +63,22 @@ async fn adjust_balance(
             .services
             .referral_links()
             .adjust_balance(ClientId(id), &body, admin.0.admin_id)
+            .await?,
+    ))
+}
+
+async fn from_main(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    ApiJson(body): ApiJson<FromMain>,
+) -> ApiResult<Json<FromMainDone>> {
+    admin.require(Permission::Money)?;
+    Ok(Json(
+        state
+            .services
+            .referral_links()
+            .transfer_from_main(ClientId(id), &body, admin.0.admin_id)
             .await?,
     ))
 }

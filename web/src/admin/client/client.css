@@ -745,3 +745,48 @@
   justify-content: space-between;
   gap: 8px 12px;
 }
+
+.rfm-amount {
+  display: flex;
+  gap: 8px;
+}
+
+.rfm-amount .field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.rfm-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.rfm-table th,
+.rfm-table td {
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+  text-align: right;
+}
+
+.rfm-table thead th {
+  border-top: 0;
+  padding-top: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.rfm-table th:first-child {
+  text-align: left;
+}
+
+.rfm-table tbody th {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.rfm-table td:last-child {
+  font-weight: 700;
+  color: var(--ink);
+}

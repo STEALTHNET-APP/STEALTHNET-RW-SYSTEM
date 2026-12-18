@@ -130,6 +130,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Clients,
     ),
     a(
+        "client.referral_from_main",
+        "Переведено с основного баланса на реферальный",
+        Area::Clients,
+    ),
+    a(
         "client.balance_credited",
         "Начислено на баланс нескольким клиентам",
         Area::Clients,
@@ -2436,6 +2441,13 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
         "client.referral_debited",
         "balance",
         "Стало на реферальном балансе",
+    ),
+    ("client.referral_from_main", "amount", "Переведено"),
+    ("client.referral_from_main", "main", "Основной баланс"),
+    (
+        "client.referral_from_main",
+        "referral",
+        "Реферальный баланс",
     ),
     ("client.balance_credited", "amount", "Начислено"),
     ("client.balance_credited", "balance", "Стало на балансе"),

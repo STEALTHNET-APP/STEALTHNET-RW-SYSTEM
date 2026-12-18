@@ -1,0 +1,2 @@
+ALTER TABLE balance_entries DROP CONSTRAINT balance_entries_kind_check;
+ALTER TABLE balance_entries ADD CONSTRAINT balance_entries_kind_check CHECK (kind IN ('topup', 'purchase', 'autorenew', 'refund', 'referral_credit', 'referral_reversal', 'withdrawal_hold', 'withdrawal_release', 'contest', 'roulette', 'admin_adjust', 'migration_opening', 'refund_hold', 'refund_release', 'topup_bonus', 'topup_bonus_reversal', 'referral_transfer_out', 'referral_transfer_in', 'email_bonus', 'channel_bonus', 'telegram_bonus', 'main_to_referral_out', 'main_to_referral_in'));

@@ -318,6 +318,9 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
           if (kind === 'referral_transfer_out' || kind === 'referral_transfer_in') {
             return { ...base, what: 'Перевод на основной баланс', note: 'С реферального баланса', sum: delta ? money({ ...delta, minor: Math.abs(delta.minor) }) : '' };
           }
+          if (kind === 'main_to_referral_out' || kind === 'main_to_referral_in') {
+            return { ...base, what: 'Перевод на реферальный баланс', note: 'С основного баланса', sum: delta ? money({ ...delta, minor: Math.abs(delta.minor) }) : '' };
+          }
           const exact = kind.startsWith('topup_bonus') || kind === 'email_bonus' || kind === 'channel_bonus' || kind === 'telegram_bonus';
           const sum = delta ? `${plus ? '+' : ''}${exact ? moneyExact(delta) : money(delta)}` : '';
           if (kind === 'referral_credit' && item.referral) {
@@ -531,6 +534,12 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
           const minor = amount && typeof amount.minor === 'number' ? Math.abs(amount.minor) : null;
           const sum = amount && minor !== null ? `${plus ? '+' : ''}${moneyExact({ ...amount, minor: plus ? minor : -minor })}` : '';
           return { ...base, what: plus ? 'Начислено на реферальный баланс' : 'Списано с реферального баланса', note: reason ? `${actor}: «${cut(reason, 70)}»` : actor, sum };
+        }
+        case 'client.referral_from_main': {
+          const amount = details.amount as Money | undefined;
+          const reason = str(details.reason);
+          const sum = amount && typeof amount.minor === 'number' ? moneyExact({ ...amount, minor: Math.abs(amount.minor) }) : '';
+          return { ...base, what: 'Переведено с основного баланса на реферальный', note: reason ? `${actor}: «${cut(reason, 70)}»` : actor, sum };
         }
         case 'client.balance_credited':
         case 'client.balance_debited':

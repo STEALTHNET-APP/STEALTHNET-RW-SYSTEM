@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { api, ApiError } from '../../lib/api';
 import { dateLong, money, type Money } from '../../lib/format';
 import { Avatar } from '../Avatar';
+import { FromMainDialog } from './FromMain';
 import { ReferralBalanceDialog } from './ReferralBalance';
 import { ReferralQrDialog } from './ReferralQr';
 import { friendGift } from '../referral/giftModel';
@@ -62,6 +63,7 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
   const [asking, setAsking] = useState<'remove' | number | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
   const [adjusting, setAdjusting] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [percentOpen, setPercentOpen] = useState(false);
 
   const load = useCallback(async () => {
@@ -84,6 +86,7 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
     setError(null);
     setQrOpen(false);
     setAdjusting(false);
+    setMoving(false);
     setPercentOpen(false);
     void load();
   }, [load]);
@@ -140,6 +143,7 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
 
   const adjusted = async () => {
     setAdjusting(false);
+    setMoving(false);
     await load();
     onChanged?.();
     onBalance?.();
@@ -385,6 +389,8 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
   const capClass = phone ? 'pc-rf-cap' : 'cc-rf-cap';
   const purseBalance = purse ? (purse.balance as Money) : null;
   const purseFree = purse ? ((purse.free ?? purse.balance) as Money) : null;
+  const purseMain = purse?.main_balance ? (purse.main_balance as Money) : null;
+  const movable = purseMain !== null && purseMain.minor > 0;
   const held = purseBalance && purseFree && purseFree.minor < purseBalance.minor ? `свободно ${money(purseFree)}, остальное ждёт вывода` : null;
   const purseRow = purseBalance ? (
     <>
@@ -394,10 +400,22 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
           <span className="cc-rfb-sum num">{money(purseBalance)}</span>
           {held ? <span className={small}>{held}</span> : null}
         </span>
+        {movable && !phone ? (
+          <button type="button" className="b34 hov" aria-haspopup="dialog" onClick={() => setMoving(true)}>
+            Перевести с основного баланса
+          </button>
+        ) : null}
         <button type="button" className={phone ? 'pc-text press' : 'b34 hov'} aria-haspopup="dialog" onClick={() => setAdjusting(true)}>
           Изменить
         </button>
       </div>
+      {movable && phone ? (
+        <span className="pc-rf-move">
+          <button type="button" className="pc-text press" aria-haspopup="dialog" onClick={() => setMoving(true)}>
+            Перевести с основного баланса
+          </button>
+        </span>
+      ) : null}
     </>
   ) : null;
   const percent = can('money') ? section.percent : undefined;
@@ -438,6 +456,10 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
         onClose={() => setAdjusting(false)}
         onDone={() => void adjusted()}
       />
+    ) : null;
+  const moveDialog =
+    purseBalance && purseMain && moving ? (
+      <FromMainDialog clientId={clientId} main={purseMain} referral={purseBalance} onClose={() => setMoving(false)} onDone={() => void adjusted()} />
     ) : null;
   const body = (
     <>
@@ -500,6 +522,7 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
         <div className="pc-card pc-list pc-rf">
           {body}
           {purseDialog}
+          {moveDialog}
           {percentDialog}
           {linked ? (
             <span className="pc-rf-qr">
@@ -541,6 +564,7 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
       </div>
       {body}
       {purseDialog}
+      {moveDialog}
       {percentDialog}
       {qrDialog}
     </section>

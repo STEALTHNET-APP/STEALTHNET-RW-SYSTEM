@@ -332,8 +332,11 @@ export function feedLine(item: FeedItem, nodes: NodeBrief[]): FeedLine | null {
       case 'balance_changed': {
         const delta = item.data?.delta as Money | undefined;
         const kind = String(item.data?.kind);
-        if (kind === 'referral_transfer_in') {
+        if (kind === 'referral_transfer_in' || kind === 'main_to_referral_in') {
           return null;
+        }
+        if (kind === 'main_to_referral_out') {
+          return { ...base, who, what: 'перевод с основного баланса на реферальный', note: delta ? money({ ...delta, minor: Math.abs(delta.minor) }) : '', tone: 0, icon: 'wallet', action: null };
         }
         if (kind === 'referral_transfer_out') {
           return { ...base, who, what: 'перевод с реферального баланса на основной', note: delta ? money({ ...delta, minor: Math.abs(delta.minor) }) : '', tone: 0, icon: 'wallet', action: null };

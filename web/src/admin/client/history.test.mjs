@@ -137,3 +137,16 @@ test('выключенное автопродление объясняет, по
   );
   assert.equal(disputed.note, 'После чарджбэка');
 });
+
+test('перевод с основного баланса на реферальный виден с суммой, администратором и причиной', () => {
+  const flat = (text) => text.replaceAll(' ', ' ');
+  const row = purse('client.referral_from_main', {
+    amount: { minor: 80000, currency: 'RUB' },
+    reason: 'Бонусы из старой панели',
+    from: { main: { minor: 120000, currency: 'RUB' }, referral: { minor: 0, currency: 'RUB' } },
+    to: { main: { minor: 40000, currency: 'RUB' }, referral: { minor: 80000, currency: 'RUB' } },
+  });
+  assert.equal(row.what, 'Переведено с основного баланса на реферальный');
+  assert.equal(row.note, 'owner@example.com: «Бонусы из старой панели»');
+  assert.equal(flat(row.sum), '800 ₽');
+});

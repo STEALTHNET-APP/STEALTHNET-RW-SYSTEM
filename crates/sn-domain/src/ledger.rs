@@ -52,6 +52,8 @@ pub enum LedgerKind {
     EmailBonus,
     ChannelBonus,
     TelegramBonus,
+    MainToReferralOut,
+    MainToReferralIn,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,7 +64,7 @@ pub enum Direction {
 }
 
 impl LedgerKind {
-    pub const ALL: [LedgerKind; 21] = [
+    pub const ALL: [LedgerKind; 23] = [
         LedgerKind::TopUp,
         LedgerKind::Purchase,
         LedgerKind::AutoRenew,
@@ -84,6 +86,8 @@ impl LedgerKind {
         LedgerKind::EmailBonus,
         LedgerKind::ChannelBonus,
         LedgerKind::TelegramBonus,
+        LedgerKind::MainToReferralOut,
+        LedgerKind::MainToReferralIn,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -109,6 +113,8 @@ impl LedgerKind {
             LedgerKind::EmailBonus => "email_bonus",
             LedgerKind::ChannelBonus => "channel_bonus",
             LedgerKind::TelegramBonus => "telegram_bonus",
+            LedgerKind::MainToReferralOut => "main_to_referral_out",
+            LedgerKind::MainToReferralIn => "main_to_referral_in",
         }
     }
 
@@ -131,14 +137,16 @@ impl LedgerKind {
             | LedgerKind::ReferralTransferIn
             | LedgerKind::EmailBonus
             | LedgerKind::ChannelBonus
-            | LedgerKind::TelegramBonus => Direction::Credit,
+            | LedgerKind::TelegramBonus
+            | LedgerKind::MainToReferralIn => Direction::Credit,
             LedgerKind::Purchase
             | LedgerKind::AutoRenew
             | LedgerKind::ReferralReversal
             | LedgerKind::WithdrawalHold
             | LedgerKind::RefundHold
             | LedgerKind::TopupBonusReversal
-            | LedgerKind::ReferralTransferOut => Direction::Debit,
+            | LedgerKind::ReferralTransferOut
+            | LedgerKind::MainToReferralOut => Direction::Debit,
             LedgerKind::Contest | LedgerKind::Roulette | LedgerKind::AdminAdjust => {
                 Direction::Either
             }
@@ -151,7 +159,8 @@ impl LedgerKind {
             | LedgerKind::ReferralReversal
             | LedgerKind::WithdrawalHold
             | LedgerKind::WithdrawalRelease
-            | LedgerKind::ReferralTransferOut => matches!(wallet, Wallet::Referral),
+            | LedgerKind::ReferralTransferOut
+            | LedgerKind::MainToReferralIn => matches!(wallet, Wallet::Referral),
             LedgerKind::TopUp
             | LedgerKind::Purchase
             | LedgerKind::AutoRenew
@@ -163,7 +172,8 @@ impl LedgerKind {
             | LedgerKind::ReferralTransferIn
             | LedgerKind::EmailBonus
             | LedgerKind::ChannelBonus
-            | LedgerKind::TelegramBonus => matches!(wallet, Wallet::Main),
+            | LedgerKind::TelegramBonus
+            | LedgerKind::MainToReferralOut => matches!(wallet, Wallet::Main),
             LedgerKind::Contest
             | LedgerKind::Roulette
             | LedgerKind::AdminAdjust
@@ -348,6 +358,21 @@ mod tests {
         assert_eq!(out.as_str(), "referral_transfer_out");
         assert_eq!(into.as_str(), "referral_transfer_in");
         assert_eq!(LedgerKind::parse("referral_transfer_in").unwrap(), into);
+    }
+
+    #[test]
+    fn перевод_с_основного_списывает_основной_и_зачисляет_на_реферальный() {
+        let out = LedgerKind::MainToReferralOut;
+        let into = LedgerKind::MainToReferralIn;
+        assert!(entry(out, Wallet::Main, -100).validate().is_ok());
+        assert!(entry(out, Wallet::Main, 100).validate().is_err());
+        assert!(entry(out, Wallet::Referral, -100).validate().is_err());
+        assert!(entry(into, Wallet::Referral, 100).validate().is_ok());
+        assert!(entry(into, Wallet::Referral, -100).validate().is_err());
+        assert!(entry(into, Wallet::Main, 100).validate().is_err());
+        assert_eq!(out.as_str(), "main_to_referral_out");
+        assert_eq!(into.as_str(), "main_to_referral_in");
+        assert_eq!(LedgerKind::parse("main_to_referral_in").unwrap(), into);
     }
 
     #[test]

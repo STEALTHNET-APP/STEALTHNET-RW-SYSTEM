@@ -114,6 +114,7 @@ mod promo_days;
 mod provider_check;
 mod proxy;
 mod referral_balance;
+mod referral_from_main;
 mod remna_link;
 mod remna_shared;
 mod rivarapay;
