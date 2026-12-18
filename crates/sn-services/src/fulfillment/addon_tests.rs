@@ -191,6 +191,63 @@ async fn устройства_до_конца_подписки_стоят_по_�
     kit.db.cleanup().await;
 }
 
+async fn paid_payloads(kit: &Kit, client_id: ClientId) -> Vec<(i64, serde_json::Value)> {
+    let mut conn = kit.services.store().conn().await.unwrap();
+    let rows: Vec<(serde_json::Value,)> = sqlx::query_as(
+        "SELECT payload FROM domain_events WHERE kind = 'payment_paid' AND client_id = $1 \
+         ORDER BY id",
+    )
+    .bind(client_id.0)
+    .fetch_all(conn.conn())
+    .await
+    .unwrap();
+    rows.into_iter()
+        .map(|(payload,)| (payload["order_id"].as_i64().unwrap(), payload))
+        .collect()
+}
+
+#[tokio::test]
+async fn оплата_докупки_называет_товар_модуля_а_оплата_подписки_нет() {
+    let Some(kit) = options_kit().await else {
+        return;
+    };
+    let client_id = client(&kit.services, 831).await;
+    let tariff = standard(&kit.services).await;
+    let subscription = provision(&kit, client_id, &tariff, 30).await;
+    let devices = buy_item(&kit, client_id, devices_item(&subscription, 2)).await;
+    let paid = paid_payloads(&kit, client_id).await;
+    assert_eq!(paid.len(), 2);
+    let (_, plain) = &paid[0];
+    assert_eq!(plain["order_kind"], "new");
+    assert!(plain.get("item").is_none(), "{plain}");
+    let (order_id, payload) = &paid[1];
+    assert_eq!(*order_id, devices.id.0);
+    assert_eq!(payload["order_kind"], "module");
+    assert_eq!(
+        payload["item"],
+        serde_json::json!({"module": "options", "kind": "devices"})
+    );
+    let events = events(&kit.services, client_id).await;
+    assert!(events.iter().any(|e| matches!(
+        e,
+        DomainEvent::PaymentPaid { order_id, item: Some(item), .. }
+            if *order_id == devices.id && item.module == ModuleId::Options && item.kind == ITEM_DEVICES
+    )));
+
+    let other = client(&kit.services, 832).await;
+    let tariff = limited(&kit, TrafficReset::OnPayment, TrafficLeftover::Carry).await;
+    let subscription = provision(&kit, other, &tariff, 30).await;
+    let traffic = buy_item(&kit, other, traffic_item(&subscription, 10)).await;
+    let paid = paid_payloads(&kit, other).await;
+    let (order_id, payload) = paid.last().unwrap();
+    assert_eq!(*order_id, traffic.id.0);
+    assert_eq!(
+        payload["item"],
+        serde_json::json!({"module": "options", "kind": "traffic"})
+    );
+    kit.db.cleanup().await;
+}
+
 #[tokio::test]
 async fn пакет_трафика_включает_подписку_а_остаток_переносится_при_продлении() {
     let Some(kit) = options_kit().await else {

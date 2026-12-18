@@ -144,6 +144,7 @@ fn paid(client: i64) -> DomainEvent {
         order_kind: OrderKind::New,
         amount: Amount::new(299, PayCurrency::Usd),
         provider: ProviderId::from("testpay"),
+        item: None,
     }
 }
 

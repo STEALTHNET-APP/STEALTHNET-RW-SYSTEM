@@ -333,6 +333,7 @@ fn права_событий_модулей_совпадают_с_правами
             order_kind: OrderKind::New,
             amount: Amount::new(699, PayCurrency::Rub),
             provider: ProviderId::from("yookassa"),
+            item: None,
         },
         DomainEvent::PaymentRefunded {
             payment_id: PaymentId(3),

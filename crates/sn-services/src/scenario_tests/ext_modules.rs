@@ -9,7 +9,7 @@ use base64::Engine;
 use sn_domain::access::{
     AdminPrincipal, AdminRole, ModuleAccess, ModulePages, Permission, is_allowed,
 };
-use sn_domain::events::DomainEvent;
+use sn_domain::events::{DomainEvent, PaidItem};
 use sn_domain::ids::{OrderId, PaymentId};
 use sn_domain::money::{Amount, PayCurrency};
 use sn_store::NewApiKey;
@@ -104,6 +104,7 @@ fn paid(client: i64) -> DomainEvent {
         order_kind: OrderKind::New,
         amount: Amount::new(69_900, PayCurrency::Rub),
         provider: ProviderId::from("yookassa"),
+        item: None,
     }
 }
 
@@ -742,6 +743,71 @@ async fn события_уходят_модулю_с_подписью_и_жур�
     assert_eq!(
         code(services.ext_modules().journal(&api_key, "hello").await),
         "auth.forbidden"
+    );
+    env.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn оплата_товара_модуля_приходит_модулю_с_товаром() {
+    let Some(env) = local_env().await else { return };
+    let services = &env.services;
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/events"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    let owner = owner(services).await;
+    let by_owner = session(owner, AdminRole::Owner, &[]);
+    let source = manifest(
+        &format!("{}/events", server.uri()),
+        &["money"],
+        &["payment_paid"],
+    );
+    let credentials = install(services, &by_owner, &source)
+        .await
+        .credentials
+        .unwrap();
+    push(services, paid(5)).await;
+    let DomainEvent::PaymentPaid {
+        payment_id,
+        order_id,
+        client_id,
+        amount,
+        provider,
+        ..
+    } = paid(6)
+    else {
+        unreachable!()
+    };
+    push(
+        services,
+        DomainEvent::PaymentPaid {
+            payment_id,
+            order_id,
+            client_id,
+            order_kind: OrderKind::Module,
+            amount,
+            provider,
+            item: Some(PaidItem {
+                module: ModuleId::Gifts,
+                kind: "gift".into(),
+            }),
+        },
+    )
+    .await;
+    let deliverer = Deliverer::new(services.clone());
+    assert_eq!(deliverer.round().await.unwrap(), 2);
+    let requests = server.received_requests().await.unwrap();
+    let mut bodies: Vec<serde_json::Value> =
+        requests.iter().map(|r| verify(&credentials, r)).collect();
+    bodies.sort_by_key(|body| body["data"]["client_id"].as_i64());
+    assert_eq!(bodies[0]["data"]["order_kind"], "new");
+    assert!(bodies[0]["data"].get("item").is_none());
+    assert_eq!(bodies[1]["data"]["order_kind"], "module");
+    assert_eq!(
+        bodies[1]["data"]["item"],
+        serde_json::json!({"module": "gifts", "kind": "gift"})
     );
     env.db.cleanup().await;
 }

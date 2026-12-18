@@ -2,9 +2,10 @@ use crate::access::Permission;
 use crate::client::RegistrationSource;
 use crate::ids::{ClientId, OrderId, PaymentId, SubscriptionId, TariffId, TicketId};
 use crate::ledger::{LedgerKind, Wallet};
+use crate::module::ModuleId;
 use crate::money::{Amount, Money};
-use crate::order::{Order, OrderKind};
-use crate::payment::ProviderId;
+use crate::order::{Order, OrderKind, PurchaseIntent};
+use crate::payment::{Payment, ProviderId};
 use crate::subscription::{SubscriptionKind, SubscriptionStatus};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -31,6 +32,8 @@ pub enum DomainEvent {
         order_kind: OrderKind,
         amount: Amount,
         provider: ProviderId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        item: Option<PaidItem>,
     },
     PaymentRefunded {
         payment_id: PaymentId,
@@ -90,7 +93,37 @@ pub enum DomainEvent {
     },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaidItem {
+    pub module: ModuleId,
+    pub kind: String,
+}
+
+impl PaidItem {
+    pub fn of(order: &Order) -> Option<Self> {
+        match &order.intent {
+            PurchaseIntent::Module { module, kind, .. } => Some(PaidItem {
+                module: *module,
+                kind: kind.clone(),
+            }),
+            _ => None,
+        }
+    }
+}
+
 impl DomainEvent {
+    pub fn payment_paid(order: &Order, payment: &Payment) -> Self {
+        DomainEvent::PaymentPaid {
+            payment_id: payment.id,
+            order_id: order.id,
+            client_id: payment.client_id,
+            order_kind: order.kind,
+            amount: payment.amount,
+            provider: payment.provider.clone(),
+            item: PaidItem::of(order),
+        }
+    }
+
     pub fn order_fulfilled(order: &Order, subscription_id: Option<SubscriptionId>) -> Self {
         DomainEvent::OrderFulfilled {
             order_id: order.id,
@@ -201,12 +234,51 @@ mod tests {
             order_kind: OrderKind::Renewal,
             amount: Amount::new(699, PayCurrency::Usd),
             provider: ProviderId::from("cryptopay"),
+            item: None,
         };
         let json = serde_json::to_value(&event).unwrap();
         assert_eq!(json["type"], "payment_paid");
         assert_eq!(json["amount"]["currency"], "USD");
+        assert!(json.get("item").is_none());
         assert_eq!(serde_json::from_value::<DomainEvent>(json).unwrap(), event);
         assert_eq!(event.kind(), "payment_paid");
         assert_eq!(event.client_id(), ClientId(3));
+    }
+
+    #[test]
+    fn оплата_товара_модуля_называет_модуль_и_товар() {
+        let event = DomainEvent::PaymentPaid {
+            payment_id: PaymentId(5),
+            order_id: OrderId(4),
+            client_id: ClientId(3),
+            order_kind: OrderKind::Module,
+            amount: Amount::new(150, PayCurrency::Rub),
+            provider: ProviderId::from("balance"),
+            item: Some(PaidItem {
+                module: ModuleId::Options,
+                kind: "devices".into(),
+            }),
+        };
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(json["order_kind"], "module");
+        assert_eq!(
+            json["item"],
+            serde_json::json!({"module": "options", "kind": "devices"})
+        );
+        assert_eq!(serde_json::from_value::<DomainEvent>(json).unwrap(), event);
+
+        let stored = serde_json::json!({
+            "type": "payment_paid",
+            "payment_id": 5,
+            "order_id": 4,
+            "client_id": 3,
+            "order_kind": "module",
+            "amount": {"minor": 150, "currency": "RUB"},
+            "provider": "balance"
+        });
+        match serde_json::from_value::<DomainEvent>(stored).unwrap() {
+            DomainEvent::PaymentPaid { item, .. } => assert_eq!(item, None),
+            other => panic!("{other:?}"),
+        }
     }
 }

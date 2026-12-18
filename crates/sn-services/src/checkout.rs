@@ -883,14 +883,7 @@ async fn record_paid(
         .enqueue(&JobPayload::FulfillOrder { order_id: order.id }, None)
         .await?;
     tx.events()
-        .push(&DomainEvent::PaymentPaid {
-            payment_id: paid.id,
-            order_id: order.id,
-            client_id: order.client_id,
-            order_kind: order.kind,
-            amount: paid.amount,
-            provider: paid.provider.clone(),
-        })
+        .push(&DomainEvent::payment_paid(&order, &paid))
         .await?;
     Ok(PaidOrder {
         order,

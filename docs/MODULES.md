@@ -101,7 +101,7 @@
 | `client_blocked` | Клиент заблокирован | `clients_read` | `client_id`, `reason` |
 | `client_unblocked` | Клиент разблокирован | `clients_read` | `client_id` |
 | `client_telegram_linked` | Клиент с сайта привязал Telegram | `clients_read` | `client_id`, `telegram_id` |
-| `payment_paid` | Оплата прошла | `money` | `payment_id`, `order_id`, `client_id`, `order_kind`, `amount`, `provider` |
+| `payment_paid` | Оплата прошла | `money` | `payment_id`, `order_id`, `client_id`, `order_kind`, `amount`, `provider`, `item` — что куплено отдельным товаром модуля (только у `order_kind` = `module`) |
 | `payment_refunded` | Оплата возвращена | `money` | `payment_id`, `order_id`, `client_id`, `amount` |
 | `order_fulfilled` | Покупка выдана | `clients_read` | `order_id`, `client_id`, `order_kind`, `subscription_id`, `days` — оплаченный срок в днях (0, если срока нет), `devices` — докупленные устройства |
 | `subscription_created` | Подписка выдана | `clients_read` | `subscription_id`, `client_id`, `kind` (`paid`, `trial`, `gift`, `promo`, `manual`, `custom`) |
@@ -112,7 +112,7 @@
 | `ticket_opened` | Новое обращение в поддержку | `support` | `ticket_id`, `client_id` |
 | `ticket_answered` | Поддержка ответила клиенту | `support` | `ticket_id`, `client_id` |
 
-`order_kind` — `new`, `renewal`, `change`, `top_up`, `trial`, `module`, `admin_grant`, `module_grant`. Суммы — `{"minor": 69900, "currency": "RUB"}`: `minor` в копейках или центах, для `XTR` — в звёздах. Время — ISO 8601 в UTC.
+`order_kind` — `new`, `renewal`, `change`, `top_up`, `trial`, `module`, `admin_grant`, `module_grant`. `module` — отдельный товар модуля: докупка устройств или трафика, подарок. Какой именно, говорит `item` в `payment_paid`: `{"module": "options", "kind": "devices"}` — докупка устройств, `{"module": "options", "kind": "traffic"}` — пакет трафика, `{"module": "gifts", "kind": "gift"}` — подарочная подписка. У остальных заказов поля `item` нет, у старых событий тоже. Суммы — `{"minor": 69900, "currency": "RUB"}`: `minor` в копейках или центах, для `XTR` — в звёздах. Время — ISO 8601 в UTC.
 
 Ещё два служебных события приходят без подписки:
 
@@ -130,6 +130,12 @@ webhook-timestamp: 1763467391
 webhook-signature: v1,K5oZfzN95Z9UVu1EsfQmfVNQhnkZ2pj9o9NDN/H/pI4=
 
 {"id":"evt_1532","type":"payment_paid","module":"hello","occurred_at":"2026-11-18T12:03:11.402Z","data":{"payment_id":812,"order_id":790,"client_id":41,"order_kind":"renewal","amount":{"minor":69900,"currency":"RUB"},"provider":"yookassa"}}
+```
+
+Оплата докупки устройств приходит так же, но с `item`:
+
+```json
+{"id":"evt_1533","type":"payment_paid","module":"hello","occurred_at":"2026-11-18T12:05:40.118Z","data":{"payment_id":813,"order_id":791,"client_id":41,"order_kind":"module","amount":{"minor":9800,"currency":"RUB"},"provider":"balance","item":{"module":"options","kind":"devices"}}}
 ```
 
 `id` у события постоянный: при повторной доставке он тот же. Служебные события получают `id` вида `msg_…`.

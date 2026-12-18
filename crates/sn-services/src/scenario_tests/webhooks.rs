@@ -55,6 +55,7 @@ fn paid(client: i64) -> DomainEvent {
         order_kind: OrderKind::New,
         amount: Amount::new(69_900, PayCurrency::Rub),
         provider: ProviderId::from("yookassa"),
+        item: None,
     }
 }
 

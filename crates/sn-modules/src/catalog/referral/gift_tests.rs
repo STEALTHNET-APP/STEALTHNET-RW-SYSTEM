@@ -224,6 +224,7 @@ async fn buy(store: &Store, payer: ClientId, buy: &Buy) -> (PaymentId, DomainEve
             order_kind: buy.kind,
             amount: buy.amount,
             provider: payment.provider.clone(),
+            item: None,
         },
     )
 }

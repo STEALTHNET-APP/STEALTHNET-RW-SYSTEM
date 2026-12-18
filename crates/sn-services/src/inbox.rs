@@ -1883,14 +1883,7 @@ impl<'a> PaymentInbox<'a> {
         self.repeat_payment(tx, &order, &paid, Some(original.id))
             .await?;
         tx.events()
-            .push(&DomainEvent::PaymentPaid {
-                payment_id: paid.id,
-                order_id: order.id,
-                client_id: paid.client_id,
-                order_kind: order.kind,
-                amount: paid.amount,
-                provider: paid.provider.clone(),
-            })
+            .push(&DomainEvent::payment_paid(&order, &paid))
             .await?;
         Ok(AcceptResult::Accepted {
             order_id: order.id,
@@ -1987,14 +1980,7 @@ impl<'a> PaymentInbox<'a> {
                 order
             };
         tx.events()
-            .push(&DomainEvent::PaymentPaid {
-                payment_id: paid.id,
-                order_id: order.id,
-                client_id: paid.client_id,
-                order_kind: order.kind,
-                amount: paid.amount,
-                provider: paid.provider.clone(),
-            })
+            .push(&DomainEvent::payment_paid(&order, &paid))
             .await?;
         Ok(AcceptResult::Accepted {
             order_id: order.id,

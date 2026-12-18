@@ -60,6 +60,7 @@ async fn pay(
         order_kind: OrderKind::New,
         amount,
         provider: payment.provider.clone(),
+        item: None,
     };
     (payment.id, event)
 }

@@ -619,6 +619,7 @@ async fn оплата_закрепляет_использование_а_воз�
         order_kind: OrderKind::New,
         amount: payment.amount,
         provider: payment.provider.clone(),
+        item: None,
     };
     PromoModule.on_event(&ctx, &event).await.unwrap();
     PromoModule.on_event(&ctx, &event).await.unwrap();
@@ -1010,6 +1011,7 @@ async fn брошенный_счёт_не_мешает_оплатить_с_те�
                 order_kind: OrderKind::New,
                 amount: payment.amount,
                 provider: payment.provider.clone(),
+                item: None,
             },
         )
         .await
@@ -1164,6 +1166,7 @@ async fn use_up(ctx: &ModuleContext, store: &sn_store::Store, code: &PromoCode) 
                 order_kind: OrderKind::New,
                 amount: payment.amount,
                 provider: payment.provider.clone(),
+                item: None,
             },
         )
         .await
