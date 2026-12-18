@@ -7,9 +7,13 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import uuid
 
 API = 'https://api.telegram.org'
 LIMIT = 4096
+CAPTION = 1024
+ALBUM = 10
+PHOTO_MAX = 10 * 1024 * 1024
 HEAD = '🆕 <b>STEALTHNET-RW {}</b>'
 UPDATE = 'Обновить: «Настройки → Обновления» или <code>sudo stealthnet update</code>'
 CHANGES = '<a href="{}">Изменения в коде</a>'
@@ -18,6 +22,9 @@ SECTION = re.compile(r'##\s+(.*?)(?:\s+#+)?\s*')
 SUBHEAD = re.compile(r'#{3,6}\s+(.*?)(?:\s+#+)?\s*')
 ITEM = re.compile(r'(\s*)[-*+]\s+(.*)')
 LINK = re.compile(r'\[((?:[^\[\]`]|`[^`]*`)*)\]\(([^\s()]+)\)')
+IMAGE = re.compile(r'!\[([^\[\]]*)\]\(([^\s()]+)\)')
+IMAGES = re.compile(r'(?:!\[[^\[\]]*\]\([^\s()]+\)\s*)+')
+WEB = re.compile(r'https?://', re.I)
 SCHEME = re.compile(r'(?:https?|tg)://|mailto:', re.I)
 TAG = re.compile(r'<[^>]*>')
 TAG_NAME = re.compile(r'v\d+(?:\.\d+)+')
@@ -136,6 +143,8 @@ def parse(body):
             lines.pop()
     sections = []
     for line in lines:
+        if IMAGES.fullmatch(line.strip()):
+            continue
         match = SECTION.fullmatch(line.rstrip())
         if match:
             sections.append((match.group(1), []))
@@ -233,15 +242,54 @@ def pack(head, blocks, foot, limit):
     return ['\n\n'.join(parts) for parts in messages]
 
 
-def render(version, body, limit=LIMIT):
+def pictures(body):
+    found = []
+    for line in body.replace('\r\n', '\n').replace('\r', '\n').split('\n'):
+        if IMAGES.fullmatch(line.strip()):
+            found.extend(IMAGE.findall(line))
+    return found
+
+
+def frame(version, body):
     sections, compare = parse(body)
     head = HEAD.format(escape(version))
     foot = UPDATE + ('\n' + CHANGES.format(attr(compare)) if compare else '')
+    parts = [(inline(title, title=True) if title else '', quote_lines(lines)) for title, lines in sections]
+    return head, parts, foot
+
+
+def render(version, body, limit=LIMIT):
+    head, parts, foot = frame(version, body)
     budget = limit - max(visible(head), visible(foot)) - 2
     blocks = []
-    for title, lines in sections:
-        blocks.extend(section_blocks(inline(title, title=True) if title else '', quote_lines(lines), budget))
+    for title, lines in parts:
+        blocks.extend(section_blocks(title, lines, budget))
     return pack(head, blocks, foot, limit)
+
+
+def album_texts(version, body, caption=CAPTION, limit=LIMIT):
+    head, parts, foot = frame(version, body)
+    budget = limit - max(visible(head), visible(foot)) - 2
+    blocks = []
+    for title, lines in parts:
+        blocks.extend(section_blocks(title, lines, budget))
+    whole = '\n\n'.join([head] + blocks + [foot])
+    if visible(whole) <= caption:
+        return [whole]
+    first, rest = [head], list(blocks)
+    while rest and visible('\n\n'.join(first + [rest[0]])) <= caption:
+        first.append(rest.pop(0))
+    if len(first) == 1 and parts:
+        room = caption - visible(head) - 2
+        title, lines = parts[0]
+        pieces = section_blocks(title, lines, room) if room > 0 else []
+        if pieces and visible(pieces[0]) <= room:
+            first.append(pieces[0])
+            rest = pieces[1:] + blocks[len(section_blocks(title, lines, budget)):]
+    elif not rest and len(first) > 2:
+        rest.append(first.pop())
+    tail = pack(rest[0], rest[1:], foot, limit) if rest else [foot]
+    return ['\n\n'.join(first)] + tail
 
 
 def tag_of(value):
@@ -263,12 +311,27 @@ def release_body(tag):
     raise Failure('релиз ' + tag + ' не прочитан: ' + result.stderr.strip())
 
 
-def call(token, payload):
-    request = urllib.request.Request(
-        API + '/bot' + token + '/sendMessage',
-        data=json.dumps(payload).encode(),
-        headers={'Content-Type': 'application/json'},
-    )
+def form(payload, files):
+    boundary = uuid.uuid4().hex
+    out = []
+    for name, value in payload.items():
+        text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        out.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n'.encode() + text.encode() + b'\r\n')
+    for name, (filename, data) in files.items():
+        out.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'
+            f'Content-Type: application/octet-stream\r\n\r\n'.encode() + data + b'\r\n'
+        )
+    out.append(f'--{boundary}--\r\n'.encode())
+    return b''.join(out), 'multipart/form-data; boundary=' + boundary
+
+
+def call(token, payload, method='sendMessage', files=None):
+    if files:
+        data, kind = form(payload, files)
+    else:
+        data, kind = json.dumps(payload).encode(), 'application/json'
+    request = urllib.request.Request(API + '/bot' + token + '/' + method, data=data, headers={'Content-Type': kind})
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             return json.load(response)
@@ -280,10 +343,10 @@ def call(token, payload):
                 return {'ok': False, 'error_code': error.code, 'description': str(error.reason)}
 
 
-def post(token, payload):
+def post(token, payload, method='sendMessage', files=None):
     for attempt in range(1, 5):
         try:
-            answer = call(token, payload)
+            answer = call(token, payload, method, files)
         except urllib.error.URLError as error:
             answer = {'ok': False, 'description': 'нет связи с Telegram: ' + str(error.reason)}
             wait = 5 * attempt
@@ -296,6 +359,77 @@ def post(token, payload):
         time.sleep(min(int(wait), 60))
 
 
+def reason(answer):
+    code = answer.get('error_code')
+    return (str(code) + ' ' if code else '') + str(answer.get('description') or answer)
+
+
+def warn(text):
+    token = os.environ.get('TG_RELEASE_BOT_TOKEN', '').strip()
+    if token:
+        text = text.replace(token, '***')
+    print('::warning title=Telegram::' + ' '.join(text.split()).replace('%', '%25'))
+
+
+def image_kind(data):
+    if data[:3] == b'\xff\xd8\xff':
+        return 'jpg'
+    if data[:8] == b'\x89PNG\r\n\x1a\n':
+        return 'png'
+    return None
+
+
+def download(url):
+    error = None
+    for attempt in range(1, 4):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url), timeout=30) as response:
+                data = response.read(PHOTO_MAX + 1)
+        except (urllib.error.URLError, OSError) as failure:
+            error = str(getattr(failure, 'reason', failure))
+            if isinstance(failure, urllib.error.HTTPError):
+                failure.close()
+                if failure.code < 500:
+                    break
+            if attempt < 3:
+                time.sleep(5 * attempt)
+            continue
+        if len(data) > PHOTO_MAX:
+            return None, 'больше 10 МБ'
+        if not image_kind(data):
+            return None, 'не JPEG и не PNG'
+        return data, None
+    return None, error or 'не загружена'
+
+
+def album(tag, found):
+    if len(found) > ALBUM:
+        print(f'{tag}: в альбоме {ALBUM} картинок из {len(found)}, остальные видны на странице выпуска: '
+              + ', '.join(url for _, url in found[ALBUM:]))
+    photos = []
+    for alt, url in found[:ALBUM]:
+        if not WEB.match(url):
+            warn(f'{tag}: картинка {url} пропущена: нужен адрес http(s)')
+            continue
+        data, error = download(url)
+        if data is None:
+            warn(f'{tag}: картинка {url} пропущена: {error}')
+            continue
+        photos.append((f'photo{len(photos)}.{image_kind(data)}', data))
+    return photos
+
+
+def send_album(token, base, photos, caption):
+    head = {key: value for key, value in base.items() if key in ('chat_id', 'message_thread_id')}
+    if len(photos) == 1:
+        payload = dict(head, photo='attach://photo0', caption=caption, parse_mode='HTML')
+        return post(token, payload, 'sendPhoto', {'photo0': photos[0]})
+    media = [{'type': 'photo', 'media': f'attach://photo{n}'} for n in range(len(photos))]
+    media[0].update(caption=caption, parse_mode='HTML')
+    payload = dict(head, media=media)
+    return post(token, payload, 'sendMediaGroup', {f'photo{n}': photo for n, photo in enumerate(photos)})
+
+
 def send(tag):
     token = os.environ.get('TG_RELEASE_BOT_TOKEN', '').strip()
     chat = os.environ.get('TG_RELEASE_CHAT_ID', '').strip()
@@ -306,15 +440,27 @@ def send(tag):
     base = {'chat_id': chat, 'parse_mode': 'HTML', 'link_preview_options': {'is_disabled': True}}
     if thread:
         base['message_thread_id'] = int(thread)
-    messages = render(tag[1:], release_body(tag))
+    body = release_body(tag)
+    messages = render(tag[1:], body)
+    photos = album(tag, pictures(body))
+    if photos:
+        texts = album_texts(tag[1:], body)
+        answer = send_album(token, base, photos, texts[0])
+        if answer.get('ok'):
+            sent = answer['result']
+            first = sent[0] if isinstance(sent, list) else sent
+            print(f'{tag}: картинки с подписью отправлены ({len(photos)}), message_id {first["message_id"]}')
+            messages = texts[1:]
+            if messages:
+                time.sleep(1)
+        else:
+            warn(f'{tag}: альбом не отправлен, уходит только текст: {reason(answer)}')
     for number, text in enumerate(messages, 1):
         if number > 1:
             time.sleep(1)
         answer = post(token, dict(base, text=text))
         if not answer.get('ok'):
-            code = answer.get('error_code')
-            reason = (str(code) + ' ' if code else '') + str(answer.get('description') or answer)
-            raise Failure(f'{tag}: сообщение {number} из {len(messages)} не отправлено: {reason}')
+            raise Failure(f'{tag}: сообщение {number} из {len(messages)} не отправлено: {reason(answer)}')
         print(f'{tag}: сообщение {number} из {len(messages)} отправлено, message_id {answer["result"]["message_id"]}')
     return 0
 
@@ -325,7 +471,19 @@ def show(tag, path):
             body = file.read()
     else:
         body = release_body(tag)
-    for number, text in enumerate(render(tag[1:], body), 1):
+    found = pictures(body)
+    if not found:
+        for number, text in enumerate(render(tag[1:], body), 1):
+            print(f'--- сообщение {number}, {visible(text)} знаков ---')
+            print(text)
+        return 0
+    print(f'--- альбом, {min(len(found), ALBUM)} из {len(found)} картинок ---')
+    for number, (alt, url) in enumerate(found, 1):
+        print(f'{number}. {alt} — {url}' + ('' if number <= ALBUM else ' (только на GitHub)'))
+    texts = album_texts(tag[1:], body)
+    print(f'--- подпись к альбому, {visible(texts[0])} знаков ---')
+    print(texts[0])
+    for number, text in enumerate(texts[1:], 2):
         print(f'--- сообщение {number}, {visible(text)} знаков ---')
         print(text)
     return 0
@@ -339,11 +497,7 @@ def main(args):
         tag = tag_of(args[1])
         return send(tag) if args[0] == 'send' else show(tag, args[2] if len(args) == 3 else None)
     except Exception as error:
-        text = str(error) if isinstance(error, Failure) else f'{type(error).__name__}: {error}'
-        token = os.environ.get('TG_RELEASE_BOT_TOKEN', '').strip()
-        if token:
-            text = text.replace(token, '***')
-        print('::warning title=Telegram::' + ' '.join(text.split()).replace('%', '%25'))
+        warn(str(error) if isinstance(error, Failure) else f'{type(error).__name__}: {error}')
         return 1
 
 

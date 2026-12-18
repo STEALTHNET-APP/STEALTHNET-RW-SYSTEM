@@ -1,4 +1,6 @@
 import contextlib
+import email.parser
+import email.policy
 import glob
 import html.parser
 import http.server
@@ -7,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import sys
 import tempfile
 import threading
@@ -20,10 +23,25 @@ sys.path.insert(0, os.path.join(ROOT, '.github'))
 
 import release_telegram as rt
 
+sys.path.insert(0, HERE)
+
+import changes_media
+
 ALLOWED = {'b': set(), 'code': set(), 'a': {'href'}, 'blockquote': {'expandable'}}
 REPO = 'https://github.com/STEALTHNET-APP/STEALTHNET-RW-SYSTEM'
 UPDATE = 'Обновить: «Настройки → Обновления» или <code>sudo stealthnet update</code>'
 TOKEN = '123456:secret-token'
+METHODS = ('sendMessage', 'sendPhoto', 'sendMediaGroup')
+
+
+def jpeg(width, height, weight=0):
+    data = (b'\xff\xd8\xff\xe0' + struct.pack('>H', 16) + b'JFIF\x00' + bytes(9)
+            + b'\xff\xc0' + struct.pack('>HBHHB', 17, 8, height, width, 3) + bytes(9) + b'\xff\xd9')
+    return data + bytes(max(0, weight - len(data)))
+
+
+def png(width, height):
+    return b'\x89PNG\r\n\x1a\n' + struct.pack('>I', 13) + b'IHDR' + struct.pack('>II', width, height) + bytes(5)
 
 
 def sample(tag):
@@ -227,11 +245,126 @@ class Render(unittest.TestCase):
         self.assertTrue(messages[0].endswith('</blockquote>\n\n' + UPDATE))
 
 
+PICTURE_NOTE = (
+    '## Видео в рассылках на сайте\n'
+    '\n'
+    '- В рассылку можно добавить видео.\n'
+    '- Обложку можно выбрать кадром из ролика.\n'
+    '\n'
+    '![Настройка рассылки](https://example.com/media/a-1.jpg)\n'
+    '![Лента в кабинете](https://example.com/media/a-2.jpg) ![Телефон](https://example.com/media/a-3.jpg)\n'
+    '\n'
+)
+COMPARE = '[Изменения в коде с v0.1.739](' + REPO + '/compare/v0.1.739...v0.1.740)\n'
+
+
+def long_note(title, count, size=180):
+    return '## ' + title + '\n\n' + ''.join('- Пункт ' + str(n) + ' ' + 'слово ' * (size // 6) + '\n' for n in range(count)) + '\n'
+
+
+class Album(unittest.TestCase):
+    def check(self, texts):
+        Render.check(self, texts)
+        self.assertLessEqual(rt.visible(texts[0]), rt.CAPTION, texts[0])
+
+    def test_pictures_are_taken_from_their_own_lines(self):
+        body = PICTURE_NOTE + '- Текст со ссылкой ![не картинка](https://example.com/x.jpg) внутри.\n' + COMPARE
+        self.assertEqual(rt.pictures(body), [
+            ('Настройка рассылки', 'https://example.com/media/a-1.jpg'),
+            ('Лента в кабинете', 'https://example.com/media/a-2.jpg'),
+            ('Телефон', 'https://example.com/media/a-3.jpg'),
+        ])
+        text = '\n'.join(rt.render('0.1.740', body))
+        self.assertNotIn('a-1.jpg', text)
+        self.assertNotIn('a-3.jpg', text)
+        self.assertIn('Текст со ссылкой !', text)
+
+    def test_pictures_do_not_change_the_text(self):
+        body = PICTURE_NOTE + COMPARE
+        plain = re.sub(r'(?m)^!\[.*\n', '', body)
+        self.assertEqual(rt.render('0.1.740', body), rt.render('0.1.740', plain))
+
+    def test_short_release_fits_in_the_caption(self):
+        body = PICTURE_NOTE + COMPARE
+        texts = rt.album_texts('0.1.740', body)
+        self.check(texts)
+        self.assertEqual(texts, rt.render('0.1.740', body))
+
+    def test_long_release_continues_after_the_album(self):
+        body = PICTURE_NOTE + long_note('Вторая', 3) + long_note('Третья', 4) + long_note('Четвёртая', 2) + COMPARE
+        texts = rt.album_texts('0.1.740', body)
+        self.check(texts)
+        self.assertGreater(len(texts), 1)
+        self.assertIn('<b>Видео в рассылках на сайте</b>', texts[0])
+        self.assertNotIn('Обновить:', texts[0])
+        self.assertEqual(Render.titles(self, texts), ['Видео в рассылках на сайте', 'Вторая', 'Третья', 'Четвёртая'])
+        self.assertEqual(Render.bullets(self, texts), len(re.findall(r'(?m)^- ', body)))
+
+    def test_update_line_is_not_left_alone(self):
+        for size in range(6, 600, 6):
+            body = PICTURE_NOTE + long_note('Вторая', 3, size) + COMPARE
+            whole = rt.render('0.1.740', body)[0]
+            if rt.visible(whole.rsplit('\n\n', 1)[0]) <= rt.CAPTION < rt.visible(whole):
+                break
+        else:
+            self.fail('не нашлось текста без места для строки «Обновить»')
+        texts = rt.album_texts('0.1.740', body)
+        self.check(texts)
+        self.assertEqual(len(texts), 2)
+        self.assertIn('<b>Вторая</b>', texts[1])
+
+    def test_first_note_longer_than_the_caption_is_split(self):
+        body = long_note('Большая', 12) + long_note('Следом', 2) + COMPARE
+        texts = rt.album_texts('0.1.740', body)
+        self.check(texts)
+        self.assertIn('<b>Большая</b>\n<blockquote expandable>• Пункт 0 ', texts[0])
+        self.assertEqual(Render.bullets(self, texts), len(re.findall(r'(?m)^- ', body)))
+        self.assertEqual(sorted(set(Render.titles(self, texts))), ['Большая', 'Следом'])
+
+    def test_every_note_with_pictures(self):
+        paths = sorted(path for path in glob.glob(os.path.join(ROOT, 'docs', 'changes', '*.md')) if not path.endswith('README.md'))
+        for path in paths:
+            body = note_body([path])
+            texts = rt.album_texts('0.1.9', body)
+            self.check(texts)
+            self.assertEqual(Render.bullets(self, texts), len(re.findall(r'(?m)^- ', body)), path)
+        body = note_body(paths) + COMPARE
+        texts = rt.album_texts('0.1.9', body)
+        self.check(texts)
+        self.assertEqual(Render.bullets(self, texts), len(re.findall(r'(?m)^- ', body)))
+
+
+def multipart(kind, data):
+    message = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(b'Content-Type: ' + kind.encode() + b'\r\n\r\n' + data)
+    payload, files = {}, {}
+    for part in message.iter_parts():
+        name = part.get_param('name', header='content-disposition')
+        if part.get_filename():
+            files[name] = (part.get_filename(), part.get_payload(decode=True))
+        else:
+            value = part.get_payload(decode=True).decode()
+            payload[name] = json.loads(value) if name in ('media', 'message_thread_id') else value
+    payload['files'] = files
+    return payload
+
+
 class Fake(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.server.downloads.append(self.path)
+        data = self.server.images.get(self.path)
+        self.send_response(200 if data is not None else 404)
+        self.send_header('Content-Length', str(len(data or b'')))
+        self.end_headers()
+        self.wfile.write(data or b'')
+
     def do_POST(self):
-        payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        data = self.rfile.read(int(self.headers['Content-Length']))
+        kind = self.headers['Content-Type']
+        payload = multipart(kind, data) if kind.startswith('multipart/form-data') else json.loads(data)
         self.server.calls.append((self.path, payload))
         status, answer = self.server.answers.pop(0) if self.server.answers else (200, {'ok': True, 'result': {'message_id': 100 + len(self.server.calls)}})
+        if status == 200 and self.path.endswith('/sendMediaGroup') and answer.get('ok'):
+            answer = dict(answer, result=[{'message_id': 100 + len(self.server.calls) + n} for n in range(len(payload['media']))])
         data = json.dumps(answer).encode()
         self.send_response(status)
         self.send_header('Content-Type', 'application/json')
@@ -246,7 +379,7 @@ class Fake(http.server.BaseHTTPRequestHandler):
 class Send(unittest.TestCase):
     def setUp(self):
         self.server = http.server.HTTPServer(('127.0.0.1', 0), Fake)
-        self.server.calls, self.server.answers = [], []
+        self.server.calls, self.server.answers, self.server.images, self.server.downloads = [], [], {}, []
         threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -256,10 +389,11 @@ class Send(unittest.TestCase):
             file.write(
                 '#!/bin/sh\n'
                 'echo "$*" >> "$0.calls"\n'
-                'case "$*" in\n'
-                '  "release view v0.1.335 --json body --jq .body"|"release view v0.1.448 --json body --jq .body") cat "$GH_SAMPLES/$3.md" ;;\n'
-                '  *) echo "release not found" >&2; exit 1 ;;\n'
-                'esac\n'
+                'if [ "$1 $2 $4 $5 $6 $7" = "release view --json body --jq .body" ] && [ -f "$GH_SAMPLES/$3.md" ]; then\n'
+                '  cat "$GH_SAMPLES/$3.md"\n'
+                'else\n'
+                '  echo "release not found" >&2; exit 1\n'
+                'fi\n'
             )
         os.chmod(os.path.join(folder, 'gh'), 0o755)
         self.gh_calls = os.path.join(folder, 'gh.calls')
@@ -280,6 +414,8 @@ class Send(unittest.TestCase):
             code = rt.main(list(args))
         self.assertNotIn(TOKEN, out.getvalue())
         self.assertNotIn('secret-token', out.getvalue())
+        for path, _ in self.server.calls:
+            self.assertIn(path.rsplit('/', 1)[-1], METHODS)
         return code, out.getvalue()
 
     def test_sends_release_to_topic(self):
@@ -362,6 +498,177 @@ class Send(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(self.server.calls, [])
         self.assertEqual(out.count('--- сообщение '), 4)
+
+
+    def album_release(self, urls, extra=''):
+        folder = tempfile.mkdtemp(prefix='sn-release-album.')
+        self.addCleanup(shutil.rmtree, folder)
+        base = 'http://127.0.0.1:%d' % self.server.server_port
+        lines = ''.join('![Картинка ' + str(n) + '](' + (url if '://' in url or url.startswith('media/') else base + url) + ')\n' for n, url in enumerate(urls, 1))
+        body = '## С картинками\n\n- Первый пункт.\n- Второй пункт.\n\n' + lines + '\n' + extra + COMPARE
+        with open(os.path.join(folder, 'v0.1.740.md'), 'w', encoding='utf-8') as file:
+            file.write(body)
+        return body, {'GH_SAMPLES': folder}
+
+    def test_album_with_caption(self):
+        pictures = {'/m/a-1.jpg': jpeg(1600, 1000, 900), '/m/a-2.jpg': jpeg(1600, 1000, 700), '/m/a-3.png': png(780, 1688)}
+        self.server.images.update(pictures)
+        body, env = self.album_release(list(pictures))
+        code, out = self.run_main('send', 'v0.1.740', **env)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(self.server.calls), 1)
+        path, payload = self.server.calls[0]
+        self.assertEqual(path, '/bot' + TOKEN + '/sendMediaGroup')
+        caption = rt.album_texts('0.1.740', body)
+        self.assertEqual(len(caption), 1)
+        self.assertEqual(payload['chat_id'], '-1001234567890')
+        self.assertEqual(payload['message_thread_id'], 153110)
+        self.assertEqual(payload['media'], [
+            {'type': 'photo', 'media': 'attach://photo0', 'caption': caption[0], 'parse_mode': 'HTML'},
+            {'type': 'photo', 'media': 'attach://photo1'},
+            {'type': 'photo', 'media': 'attach://photo2'},
+        ])
+        self.assertEqual(payload['files'], {
+            'photo0': ('photo0.jpg', pictures['/m/a-1.jpg']),
+            'photo1': ('photo1.jpg', pictures['/m/a-2.jpg']),
+            'photo2': ('photo2.png', pictures['/m/a-3.png']),
+        })
+        self.assertIn('Обновить:', caption[0])
+        self.assertNotIn('a-1.jpg', caption[0])
+        self.assertIn('v0.1.740: картинки с подписью отправлены (3), message_id 101', out)
+        self.assertNotIn('::warning', out)
+
+    def test_one_picture_goes_as_a_photo(self):
+        self.server.images['/m/a-1.jpg'] = jpeg(1200, 800)
+        body, env = self.album_release(['/m/a-1.jpg'])
+        code, out = self.run_main('send', 'v0.1.740', **env)
+        self.assertEqual(code, 0, out)
+        path, payload = self.server.calls[0]
+        self.assertEqual(path, '/bot' + TOKEN + '/sendPhoto')
+        self.assertEqual(payload['photo'], 'attach://photo0')
+        self.assertEqual(payload['caption'], rt.album_texts('0.1.740', body)[0])
+        self.assertEqual(payload['parse_mode'], 'HTML')
+        self.assertEqual(payload['message_thread_id'], 153110)
+        self.assertEqual(len(self.server.calls), 1)
+
+    def test_long_text_follows_the_album(self):
+        self.server.images.update({'/m/a-1.jpg': jpeg(100, 100), '/m/a-2.jpg': jpeg(100, 100)})
+        body, env = self.album_release(['/m/a-1.jpg', '/m/a-2.jpg'], long_note('Вторая', 6) + long_note('Третья', 6))
+        code, out = self.run_main('send', 'v0.1.740', **env)
+        self.assertEqual(code, 0, out)
+        texts = rt.album_texts('0.1.740', body)
+        self.assertGreater(len(texts), 1)
+        self.assertEqual([path.rsplit('/', 1)[-1] for path, _ in self.server.calls], ['sendMediaGroup'] + ['sendMessage'] * (len(texts) - 1))
+        self.assertEqual(self.server.calls[0][1]['media'][0]['caption'], texts[0])
+        self.assertEqual([payload['text'] for _, payload in self.server.calls[1:]], texts[1:])
+        self.assertEqual(self.server.calls[1][1]['message_thread_id'], 153110)
+
+    def test_broken_picture_is_skipped(self):
+        self.server.images.update({'/m/a-1.jpg': jpeg(100, 100), '/m/a-3.jpg': b'<html>not a picture</html>'})
+        body, env = self.album_release(['/m/a-1.jpg', '/m/a-2.jpg', '/m/a-3.jpg', 'media/a-4.jpg'])
+        code, out = self.run_main('send', 'v0.1.740', **env)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(self.server.calls), 1)
+        path, payload = self.server.calls[0]
+        self.assertEqual(path, '/bot' + TOKEN + '/sendPhoto')
+        self.assertIn('/m/a-2.jpg пропущена: Not Found', out)
+        self.assertIn('/m/a-3.jpg пропущена: не JPEG и не PNG', out)
+        self.assertIn('media/a-4.jpg пропущена: нужен адрес http(s)', out)
+        self.assertEqual(self.server.downloads.count('/m/a-2.jpg'), 1)
+
+    def test_text_goes_when_no_picture_loads(self):
+        body, env = self.album_release(['/m/missing.jpg'])
+        code, out = self.run_main('send', 'v0.1.740', **env)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([payload['text'] for _, payload in self.server.calls], rt.render('0.1.740', body))
+        self.assertIn('::warning title=Telegram::v0.1.740: картинка', out)
+
+    def test_text_goes_when_telegram_rejects_the_album(self):
+        self.server.images.update({'/m/a-1.jpg': jpeg(100, 100), '/m/a-2.jpg': jpeg(100, 100)})
+        self.server.answers = [(400, {'ok': False, 'error_code': 400, 'description': 'Bad Request: IMAGE_PROCESS_FAILED ' + TOKEN})]
+        body, env = self.album_release(['/m/a-1.jpg', '/m/a-2.jpg'])
+        code, out = self.run_main('send', 'v0.1.740', **env)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([path.rsplit('/', 1)[-1] for path, _ in self.server.calls], ['sendMediaGroup', 'sendMessage'])
+        self.assertEqual(self.server.calls[1][1]['text'], rt.render('0.1.740', body)[0])
+        self.assertIn('::warning title=Telegram::v0.1.740: альбом не отправлен, уходит только текст: 400 Bad Request: IMAGE_PROCESS_FAILED ***', out)
+
+    def test_album_takes_ten_pictures(self):
+        urls = ['/m/p-%d.jpg' % n for n in range(12)]
+        self.server.images.update({url: jpeg(100, 100) for url in urls})
+        body, env = self.album_release(urls)
+        code, out = self.run_main('send', 'v0.1.740', **env)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(self.server.calls[0][1]['media']), 10)
+        self.assertEqual(self.server.downloads, urls[:10])
+        self.assertIn('в альбоме 10 картинок из 12, остальные видны на странице выпуска', out)
+        self.assertIn('/m/p-11.jpg', out)
+
+    def test_show_lists_pictures_and_caption(self):
+        body, env = self.album_release(['/m/a-1.jpg', '/m/a-2.jpg'], long_note('Вторая', 6) + long_note('Третья', 6))
+        code, out = self.run_main('show', 'v0.1.740', **env)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.server.calls, [])
+        self.assertEqual(self.server.downloads, [])
+        self.assertIn('--- альбом, 2 из 2 картинок ---\n1. Картинка 1 — http://127.0.0.1:', out)
+        self.assertIn('--- подпись к альбому, ', out)
+        self.assertEqual(out.count('--- сообщение '), len(rt.album_texts('0.1.740', body)) - 1)
+
+
+class Media(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix='sn-changes-media.')
+        self.addCleanup(shutil.rmtree, self.root)
+        os.makedirs(os.path.join(self.root, 'docs', 'changes', 'media'))
+
+    def note(self, name, text):
+        with open(os.path.join(self.root, 'docs', 'changes', name), 'w', encoding='utf-8') as file:
+            file.write(text)
+
+    def picture(self, name, data):
+        with open(os.path.join(self.root, 'docs', 'changes', 'media', name), 'wb') as file:
+            file.write(data)
+
+    def test_repository_pictures(self):
+        self.assertEqual(changes_media.problems(ROOT), [])
+
+    def test_good_pictures(self):
+        self.note('2026-12-18-a.md', '# А\n\n- Пункт.\n\n![Экран](media/2026-12-18-a-1.jpg)\n![Телефон](media/2026-12-18-a-2.png)\n')
+        self.picture('2026-12-18-a-1.jpg', jpeg(1600, 1000, 150 * 1024))
+        self.picture('2026-12-18-a-2.png', png(780, 1688))
+        self.note('README.md', '![Пример](media/none.jpg)\n')
+        self.assertEqual(changes_media.problems(self.root), [])
+
+    def test_bad_pictures(self):
+        self.note('2026-12-18-a.md', (
+            '# А\n\n- Пункт с ![картинкой](media/x.jpg) внутри.\n\n'
+            '![Раз](media/a-1.jpg) ![Два](media/a-2.jpg)\n![Три](media/a-3.jpg)\n![Четыре](media/a-4.jpg)\n'
+            '![](media/a-5.jpg)\n![Чужая](https://example.com/a.jpg)\n![Папка](media/sub/a.jpg)\n![Нет](media/missing.jpg)\n'
+        ))
+        self.picture('a-1.jpg', jpeg(1700, 1000))
+        self.picture('a-2.jpg', jpeg(800, 600, 201 * 1024))
+        self.picture('a-3.jpg', png(800, 600))
+        self.picture('a-4.jpg', b'GIF89a' + bytes(20))
+        self.picture('a-5.jpg', jpeg(100, 2500))
+        self.picture('lonely.jpg', jpeg(100, 100))
+        found = changes_media.problems(self.root)
+        expected = [
+            '2026-12-18-a.md: картинка не на отдельной строке',
+            '2026-12-18-a.md: у картинки media/a-5.jpg нет подписи',
+            '2026-12-18-a.md: картинка https://example.com/a.jpg должна лежать в media/',
+            '2026-12-18-a.md: картинка media/sub/a.jpg должна лежать в media/',
+            '2026-12-18-a.md: нет файла media/missing.jpg',
+            '2026-12-18-a.md: 8 картинок, можно не больше 3',
+            'media/a-1.jpg: ширина 1700 px, можно до 1600',
+            'media/a-2.jpg: 201 КБ, можно до 200',
+            'media/a-3.jpg: внутри PNG, а расширение .jpg',
+            'media/a-4.jpg: не JPEG и не PNG',
+            'media/a-5.jpg: 100×2500 px, Telegram не примет такие пропорции',
+            'media/lonely.jpg: на картинку не ссылается ни одна заметка',
+        ]
+        for line in expected:
+            self.assertTrue(any(problem.startswith(line) for problem in found), line + '\n' + '\n'.join(found))
+        self.assertEqual(len(found), len(expected), '\n'.join(found))
 
 
 if __name__ == '__main__':

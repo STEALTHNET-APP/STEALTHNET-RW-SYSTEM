@@ -38,7 +38,7 @@ fix: hide countries without working hosts from clients (issue 66)
 
 ## Release notes
 
-Every change that operators will notice comes with a note in [`docs/changes`](docs/changes/README.md), in the same commit. The file is named `YYYY-MM-DD-short-name.md`. The first line is `# Title`, then 2–5 points: what appeared or was fixed and where to find it, without code details. Notes are written in Russian, like the existing ones. CI builds releases from them.
+Every change that operators will notice comes with a note in [`docs/changes`](docs/changes/README.md), in the same commit. The file is named `YYYY-MM-DD-short-name.md`. The first line is `# Title`, then 2–5 points: what appeared or was fixed and where to find it, without code details. Notes are written in Russian, like the existing ones. CI builds releases from them. A note may have 1–3 pictures of how the change looks, stored in `docs/changes/media` (JPEG, up to 1600 px wide and 200 KB, only a test stand with made-up data); see [the rules](docs/changes/README.md#картинки).
 
 ## Database migrations
 
@@ -104,7 +104,7 @@ fix: hide countries without working hosts from clients (issue 66)
 
 ## Заметки к релизам
 
-Каждое изменение, которое заметят операторы, сопровождается заметкой в [`docs/changes`](docs/changes/README.md) в том же коммите. Имя файла — `ГГГГ-ММ-ДД-коротко.md`. Первая строка — `# Заголовок`, дальше 2–5 пунктов: что появилось или исправлено и где это найти, без подробностей кода. Заметки пишутся по-русски, как остальные. Из них CI собирает релизы.
+Каждое изменение, которое заметят операторы, сопровождается заметкой в [`docs/changes`](docs/changes/README.md) в том же коммите. Имя файла — `ГГГГ-ММ-ДД-коротко.md`. Первая строка — `# Заголовок`, дальше 2–5 пунктов: что появилось или исправлено и где это найти, без подробностей кода. Заметки пишутся по-русски, как остальные. Из них CI собирает релизы. К заметке можно приложить 1–3 картинки, как выглядит изменение: они лежат в `docs/changes/media` (JPEG, ширина до 1600 px, вес до 200 КБ, только стенд с выдуманными данными), подробнее — [в правилах](docs/changes/README.md#картинки).
 
 ## Миграции базы
 

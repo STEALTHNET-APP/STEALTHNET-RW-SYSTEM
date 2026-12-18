@@ -1047,3 +1047,19 @@ async fn далеко_отставшая_панель_получает_сто_п
     assert!(shown.more);
     assert_eq!(shown.releases[0].label, "0.1.400");
 }
+
+#[test]
+fn строки_картинки_в_описании_релиза_не_видны_текстом() {
+    let body = "## С картинками\n\n- пункт\n\n![Экран](https://raw.githubusercontent.com/x/y/abc/docs/changes/media/a-1.jpg)\n\n### Что меняется у установленных панелей\n\n- Первый пункт.\n![Экран настройки](https://example.com/a-2.jpg) ![Телефон](https://example.com/a-3.jpg)\n- Второй пункт, а ![не картинка](https://example.com/x.jpg) внутри текста остаётся.\n  ![Отступ](media/a-4.jpg)\n\n[Изменения в коде с v0.1.1](https://github.com/x/y/compare/v0.1.1...v0.1.2)\n";
+    let sections = notes::parse_body(body);
+    assert_eq!(sections.len(), 1);
+    let items: Vec<String> = sections[0]
+        .installed
+        .iter()
+        .map(|item| item.iter().map(|span| span.text.as_str()).collect())
+        .collect();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0], "Первый пункт.");
+    assert!(items[1].starts_with("Второй пункт, а !"));
+    assert!(items[1].ends_with("внутри текста остаётся."));
+}

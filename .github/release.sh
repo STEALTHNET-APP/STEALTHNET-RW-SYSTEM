@@ -43,11 +43,12 @@ if [ -z "$files" ]; then
     exit 0
 fi
 
+media="https://raw.githubusercontent.com/$repo/$commit/$dir/media"
 body=$(mktemp)
 trap 'rm -f "$body"' EXIT
 titles=()
 while IFS= read -r file; do
-    text=$(git show "$commit:$file")
+    text=$(git show "$commit:$file" | sed -E "s#(!\[[^]]*\]\()media/#\1$media/#g")
     first=$(printf '%s\n' "$text" | sed -n '1p')
     case "$first" in
         "# "*)

@@ -303,7 +303,7 @@ pub fn parse_body(body: &str) -> Vec<NoteSection> {
             inside = title == INSTALLED;
             continue;
         }
-        if !inside {
+        if !inside || is_picture(line) {
             continue;
         }
         let text = line.trim();
@@ -359,6 +359,32 @@ fn bullet(line: &str) -> Option<&str> {
     }
     let after = chars.as_str();
     after.starts_with(char::is_whitespace).then(|| after.trim())
+}
+
+fn is_picture(line: &str) -> bool {
+    let mut rest = line.trim();
+    if rest.is_empty() {
+        return false;
+    }
+    while !rest.is_empty() {
+        let Some(after) = rest.strip_prefix("![") else {
+            return false;
+        };
+        let Some((alt, tail)) = after.split_once("](") else {
+            return false;
+        };
+        let Some((url, next)) = tail.split_once(')') else {
+            return false;
+        };
+        if alt.contains(['[', ']'])
+            || url.is_empty()
+            || url.contains(|c: char| c.is_whitespace() || c == '(')
+        {
+            return false;
+        }
+        rest = next.trim_start();
+    }
+    true
 }
 
 fn is_compare(line: &str) -> bool {

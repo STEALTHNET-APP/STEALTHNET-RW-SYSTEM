@@ -17,6 +17,7 @@
 
 - [ ] Added to `docs/changes`: operators will notice the change / Добавлена в `docs/changes`: операторы заметят изменение
 - [ ] Not needed: operators will not notice the change / Не нужна: операторы изменения не заметят
+- [ ] Pictures for the note, if any, are in `docs/changes/media` and show only made-up data / Картинки к заметке, если есть, лежат в `docs/changes/media`, на них только выдуманные данные
 
 ## Screenshots / Скриншоты
 
