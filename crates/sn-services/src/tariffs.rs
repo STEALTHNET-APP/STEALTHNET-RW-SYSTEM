@@ -10,6 +10,7 @@ use sn_domain::renewal::{RenewalRules, RenewalTraffic, TrafficAfterEnd};
 use sn_domain::tariff::{
     Category, CurrencyPrices, DeviceDiscount, DevicePolicy, Tariff, TariffChannels, TariffPeriod,
     TrafficAddon, check_device_discounts, check_subscription_limit, clean_description,
+    same_term_reason,
 };
 use sn_domain::tariff_texts::TariffTexts;
 use sn_domain::traffic::TrafficPolicy;
@@ -198,6 +199,10 @@ pub const MAX_DEVICES: u32 = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct PeriodInput {
+    #[serde(default)]
+    pub id: Option<PeriodId>,
+    #[serde(default)]
+    pub traffic_limit_bytes: Option<u64>,
     pub days: u32,
     #[serde(default)]
     pub prices: CurrencyPrices,
@@ -278,8 +283,12 @@ fn prices_text(periods: &[&TariffPeriod], currency: Currency) -> String {
                 ),
                 (None, None) => "без цены".to_string(),
             };
+            let traffic = p
+                .traffic_limit_bytes
+                .map(|bytes| format!(" · {}", format::traffic(bytes)))
+                .unwrap_or_default();
             format!(
-                "{price} за {}\u{a0}{}",
+                "{price} за {}\u{a0}{}{traffic}",
                 p.days,
                 format::plural_ru(u64::from(p.days), "день", "дня", "дней")
             )
@@ -299,11 +308,21 @@ pub(crate) fn update_details(
         .iter()
         .filter(|p| p.active)
         .filter_map(|new| {
-            let old = before.iter().find(|p| p.active && p.days == new.days)?;
-            let changed = match (old.price(currency), new.price(currency)) {
-                (None, None) => old.stars != new.stars,
-                (was, now) => was != now,
-            };
+            let old = before
+                .iter()
+                .find(|p| p.active && p.id == new.id)
+                .or_else(|| {
+                    before.iter().find(|p| {
+                        p.active
+                            && p.days == new.days
+                            && p.traffic_limit_bytes == new.traffic_limit_bytes
+                    })
+                })?;
+            let changed = old.traffic_limit_bytes != new.traffic_limit_bytes
+                || match (old.price(currency), new.price(currency)) {
+                    (None, None) => old.stars != new.stars,
+                    (was, now) => was != now,
+                };
             changed.then_some((old, new))
         })
         .collect();
@@ -443,18 +462,31 @@ impl TariffInput {
         if self.periods.is_empty() {
             return Err(invalid("Сроки", "нужен хотя бы один срок"));
         }
-        let mut days: Vec<u32> = Vec::with_capacity(self.periods.len());
+        let by_period = self
+            .periods
+            .iter()
+            .any(|p| p.active && p.traffic_limit_bytes.is_some());
+        let mut terms: Vec<(u32, Option<u64>)> = Vec::with_capacity(self.periods.len());
         for period in &self.periods {
             if period.days == 0 || period.days > MAX_PERIOD_DAYS {
                 return Err(invalid("Срок", "от 1 до 3650 дней"));
             }
-            if days.contains(&period.days) {
+            if period.traffic_limit_bytes == Some(0) {
                 return Err(invalid(
-                    "Срок",
-                    format!("срок {} дней указан дважды", period.days),
+                    "Трафик срока",
+                    "оставьте поле пустым, чтобы действовал общий лимит",
                 ));
             }
-            days.push(period.days);
+            let term = (
+                period.days,
+                period.traffic_limit_bytes.or(self.traffic.limit_bytes),
+            );
+            if period.active {
+                if terms.contains(&term) {
+                    return Err(invalid("Срок", same_term_reason(period.days, by_period)));
+                }
+                terms.push(term);
+            }
             check_prices("Цена", &period.prices)?;
             check_stars("Цена в звёздах", period.stars)?;
         }
@@ -507,6 +539,7 @@ impl TariffInput {
                 .periods
                 .iter()
                 .map(|p| TariffPeriod {
+                    traffic_limit_bytes: p.traffic_limit_bytes,
                     id: PeriodId(0),
                     days: p.days,
                     prices: p.prices,
@@ -593,6 +626,8 @@ impl TariffInput {
                 .periods
                 .iter()
                 .map(|p| NewPeriod {
+                    id: p.id,
+                    traffic_limit_bytes: p.traffic_limit_bytes,
                     days: p.days,
                     prices: p.prices,
                     stars: p.stars,
@@ -826,7 +861,12 @@ impl<'a> TariffAdmin<'a> {
         let mut new_squads = after.squads.clone();
         new_squads.sort();
         let squads = old_squads != new_squads;
-        let traffic = before.traffic != after.traffic;
+        let traffic = before.traffic != after.traffic
+            || after.periods.iter().any(|p| {
+                before
+                    .period(p.id)
+                    .is_some_and(|b| b.traffic_limit_bytes != p.traffic_limit_bytes)
+            });
         let devices = before.devices.included != after.devices.included;
         let shared = self.services.settings().shared_remna.clone();
         let new_external = shared.squad_for(after.external_squad);
@@ -872,7 +912,7 @@ impl<'a> TariffAdmin<'a> {
             let own: HashSet<RemnaUserId> = cut.values().flatten().copied().collect();
             let movable: Vec<RemnaUserId> = users
                 .iter()
-                .map(|(id, _, _)| *id)
+                .map(|(id, ..)| *id)
                 .filter(|id| !held.contains(id) && !own.contains(id))
                 .collect();
             for (squads, ids) in std::iter::once((target, movable)).chain(cut) {
@@ -890,19 +930,24 @@ impl<'a> TariffAdmin<'a> {
             }
         }
         if traffic || devices || external {
-            let mut groups: BTreeMap<u32, Vec<RemnaUserId>> = BTreeMap::new();
-            for (user, extra, manual) in &users {
+            let mut groups: BTreeMap<(u32, Option<u64>), Vec<RemnaUserId>> = BTreeMap::new();
+            for (user, extra, manual, period) in &users {
                 let total = manual.unwrap_or_else(|| after.devices.included.saturating_add(*extra));
-                groups.entry(total).or_default().push(*user);
+                let now = after.traffic_for(*period);
+                let limit = (traffic && before.traffic_for(*period) != now)
+                    .then(|| now.remna_limit_bytes());
+                if limit.is_none() && !devices && !external {
+                    continue;
+                }
+                groups.entry((total, limit)).or_default().push(*user);
             }
-            for (total, ids) in groups {
+            for ((total, limit), ids) in groups {
                 for chunk in ids.chunks(APPLY_BATCH) {
                     let fields = BulkUserFields {
                         status: None,
-                        traffic_limit_bytes: traffic.then(|| {
-                            i64::try_from(after.traffic.remna_limit_bytes()).unwrap_or(i64::MAX)
-                        }),
-                        traffic_limit_strategy: traffic.then(|| after.traffic.reset.strategy()),
+                        traffic_limit_bytes: limit
+                            .map(|bytes| i64::try_from(bytes).unwrap_or(i64::MAX)),
+                        traffic_limit_strategy: limit.map(|_| after.traffic.reset.strategy()),
                         expire_at: None,
                         hwid_device_limit: devices.then(|| (total > 0).then_some(i64::from(total))),
                         tag: None,
@@ -1292,6 +1337,8 @@ mod tests {
             renewal: None,
             texts: None,
             periods: vec![PeriodInput {
+                id: None,
+                traffic_limit_bytes: None,
                 days: 30,
                 prices: CurrencyPrices {
                     usd: Some(299),
@@ -1307,6 +1354,7 @@ mod tests {
     #[test]
     fn в_журнал_пишется_цена_только_если_изменилась_она() {
         let period = |days, rub: Option<i64>, stars, active| TariffPeriod {
+            traffic_limit_bytes: None,
             id: PeriodId(i64::from(days)),
             days,
             prices: CurrencyPrices { usd: None, rub },
@@ -1351,6 +1399,7 @@ mod tests {
     #[test]
     fn перенос_в_другую_категорию_виден_в_журнале_рядом_с_ценой() {
         let period = |rub| TariffPeriod {
+            traffic_limit_bytes: None,
             id: PeriodId(1),
             days: 30,
             prices: CurrencyPrices {
@@ -1396,6 +1445,72 @@ mod tests {
         let mut free_stars = input();
         free_stars.periods[0].stars = Some(Stars(0));
         assert!(free_stars.validate().is_err());
+    }
+
+    #[test]
+    fn два_срока_по_тридцать_дней_допустимы_только_с_разным_трафиком() {
+        let gib = sn_domain::traffic::GIB;
+        let reason = |input: &TariffInput| match input.validate() {
+            Err(err) => err.to_string(),
+            Ok(()) => panic!("проверка пропустила тариф"),
+        };
+        let mut terms = input();
+        terms.traffic = TrafficPolicy {
+            limit_bytes: Some(100 * gib),
+            reset: sn_domain::traffic::TrafficReset::Month,
+        };
+        let mut small = terms.periods[0].clone();
+        small.traffic_limit_bytes = Some(50 * gib);
+        terms.periods.push(small);
+        assert!(terms.validate().is_ok());
+        assert_eq!(
+            terms.to_new().periods[1].traffic_limit_bytes,
+            Some(50 * gib)
+        );
+        let mut same = terms.clone();
+        same.periods[1].traffic_limit_bytes = Some(100 * gib);
+        assert!(
+            reason(&same).contains("одинаковым трафиком"),
+            "{}",
+            reason(&same)
+        );
+        let mut zero = terms.clone();
+        zero.periods[1].traffic_limit_bytes = Some(0);
+        assert!(
+            reason(&zero).contains("оставьте поле пустым"),
+            "{}",
+            reason(&zero)
+        );
+        let mut retired = same.clone();
+        retired.periods[1].active = false;
+        assert!(retired.validate().is_ok());
+    }
+
+    #[test]
+    fn в_журнал_пишется_смена_трафика_у_срока() {
+        let gib = sn_domain::traffic::GIB;
+        let period = |id, own: Option<u64>| TariffPeriod {
+            traffic_limit_bytes: own,
+            id: PeriodId(id),
+            days: 30,
+            prices: CurrencyPrices {
+                usd: None,
+                rub: Some(19_900),
+            },
+            stars: None,
+            sort: 0,
+            active: true,
+        };
+        let before = [period(1, Some(50 * gib)), period(2, None)];
+        let after = [period(1, Some(70 * gib)), period(2, None)];
+        let got = update_details("Плюс", &before, &after, Currency::Rub, None);
+        let side = |key: &str| got[key]["prices"].as_str().unwrap().replace('\u{a0}', " ");
+        assert_eq!(side("from"), "199 ₽ за 30 дней · 50 ГБ");
+        assert_eq!(side("to"), "199 ₽ за 30 дней · 70 ГБ");
+        assert_eq!(
+            update_details("Плюс", &before, &before, Currency::Rub, None),
+            serde_json::json!({ "name": "Плюс" })
+        );
     }
 
     #[test]

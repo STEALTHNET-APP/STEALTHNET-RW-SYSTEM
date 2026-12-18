@@ -44,6 +44,8 @@ pub(super) async fn with_extra(db: &TestDb, category: &str, name: &str, max: u32
             squads: vec![SquadId(uuid::Uuid::from_u128(1))],
             external_squad: None,
             periods: vec![NewPeriod {
+                id: None,
+                traffic_limit_bytes: None,
                 days: 30,
                 prices: CurrencyPrices {
                     usd: Some(299),

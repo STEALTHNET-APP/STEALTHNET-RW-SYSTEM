@@ -1356,6 +1356,7 @@ fn удалённый_срок_заменяется_ближайшим_по_дн
         sort: 0,
         periods: vec![
             sn_domain::tariff::TariffPeriod {
+                traffic_limit_bytes: None,
                 id: sn_domain::ids::PeriodId(11),
                 days: 30,
                 prices: sn_domain::tariff::CurrencyPrices {
@@ -1367,6 +1368,7 @@ fn удалённый_срок_заменяется_ближайшим_по_дн
                 active: true,
             },
             sn_domain::tariff::TariffPeriod {
+                traffic_limit_bytes: None,
                 id: sn_domain::ids::PeriodId(12),
                 days: 90,
                 prices: sn_domain::tariff::CurrencyPrices {
@@ -1378,6 +1380,7 @@ fn удалённый_срок_заменяется_ближайшим_по_дн
                 active: false,
             },
             sn_domain::tariff::TariffPeriod {
+                traffic_limit_bytes: None,
                 id: sn_domain::ids::PeriodId(13),
                 days: 365,
                 prices: sn_domain::tariff::CurrencyPrices {
@@ -1424,6 +1427,38 @@ fn удалённый_срок_заменяется_ближайшим_по_дн
         Some(30)
     );
     assert_eq!(renewal_period(&tariff, &subscription, Currency::Rub), None);
+
+    let mut terms = tariff.clone();
+    terms.traffic = sn_domain::traffic::TrafficPolicy {
+        limit_bytes: Some(100 * sn_domain::traffic::GIB),
+        reset: sn_domain::traffic::TrafficReset::Month,
+    };
+    let mut small = terms.periods[0].clone();
+    small.id = sn_domain::ids::PeriodId(14);
+    small.traffic_limit_bytes = Some(50 * sn_domain::traffic::GIB);
+    small.sort = 3;
+    let mut retired = small.clone();
+    retired.id = sn_domain::ids::PeriodId(15);
+    retired.active = false;
+    terms.periods.push(small);
+    terms.periods.push(retired);
+    let mut bought = subscription.clone();
+    bought.period_days = Some(30);
+    bought.autorenew.period_id = Some(sn_domain::ids::PeriodId(14));
+    assert_eq!(
+        renewal_period(&terms, &bought, Currency::Usd).map(|p| p.id),
+        Some(sn_domain::ids::PeriodId(14))
+    );
+    bought.autorenew.period_id = Some(sn_domain::ids::PeriodId(15));
+    assert_eq!(
+        renewal_period(&terms, &bought, Currency::Usd).map(|p| p.id),
+        Some(sn_domain::ids::PeriodId(14))
+    );
+    bought.autorenew.period_id = None;
+    assert_eq!(
+        renewal_period(&terms, &bought, Currency::Usd).map(|p| p.id),
+        Some(sn_domain::ids::PeriodId(11))
+    );
 }
 
 #[tokio::test]

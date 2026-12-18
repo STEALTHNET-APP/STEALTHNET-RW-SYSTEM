@@ -34,6 +34,8 @@ async fn unblock(db: &TestDb, description: &str, days: &[u32]) -> Tariff {
                 .iter()
                 .zip(0..)
                 .map(|(&days, sort)| NewPeriod {
+                    id: None,
+                    traffic_limit_bytes: None,
                     days,
                     prices: CurrencyPrices {
                         usd: Some(299 * i64::from(days) / 30),

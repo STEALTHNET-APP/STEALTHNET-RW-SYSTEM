@@ -55,6 +55,8 @@ fn sample_tariff(category: sn_domain::ids::CategoryId) -> NewTariff {
         external_squad: None,
         periods: vec![
             NewPeriod {
+                id: None,
+                traffic_limit_bytes: None,
                 days: 30,
                 prices: CurrencyPrices {
                     usd: Some(349),
@@ -65,6 +67,8 @@ fn sample_tariff(category: sn_domain::ids::CategoryId) -> NewTariff {
                 active: true,
             },
             NewPeriod {
+                id: None,
+                traffic_limit_bytes: None,
                 days: 90,
                 prices: CurrencyPrices {
                     usd: Some(899),

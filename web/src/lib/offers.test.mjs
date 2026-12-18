@@ -92,7 +92,7 @@ test('подписка без тарифа и пробный период', () =
     tariff: tariff ? { devices: { included: tariff.included } } : null,
   });
   const imported = ownOf(view('paid', null, 10));
-  assert.deepEqual(imported, { tariff_id: null, period_days: 30, extra_devices: 1, device_limit: null, trial: false, included: null, hwid_limit: 10 });
+  assert.deepEqual(imported, { tariff_id: null, period_days: 30, period_id: null, extra_devices: 1, device_limit: null, trial: false, included: null, hwid_limit: 10 });
   assert.equal(firstPick(offers, imported).devices, 8);
   assert.equal(devicesNow(first, imported), 10);
   assert.equal(firstPick(offers, ownOf(view('paid', null, null))).devices, 3);
@@ -290,4 +290,13 @@ test('своя цена устройств видна только на тари
   assert.equal(withOwnDevices(offers, { ...view, own_devices: null }, true), offers);
   assert.equal(withOwnDevices(offers, view, false), offers);
   assert.equal(withOwnDevices(offers, null, true), offers);
+});
+
+test('при продлении выбран купленный срок, даже если сроков по 30 дней несколько', () => {
+  const terms = offer(5, 10, 3, null, [period(51, 1), period(52, 1), period(53, 1), period(54, 3)]);
+  const view = (period_id) => ({ subscription: { tariff_id: 5, period_days: 30, autorenew: { period_id }, extra_devices: 0, device_limit: null, kind: 'paid', mirror: { hwid_limit: null } }, tariff: null });
+  assert.equal(firstPick([terms], ownOf(view(53))).periodId, 53);
+  assert.equal(firstPick([terms], ownOf(view(52))).periodId, 52);
+  assert.equal(firstPick([terms], ownOf(view(54))).periodId, 51);
+  assert.equal(firstPick([terms], ownOf(view(null))).periodId, 51);
 });

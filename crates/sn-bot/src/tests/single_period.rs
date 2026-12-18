@@ -58,6 +58,8 @@ async fn tariff(
                 .iter()
                 .zip(0..)
                 .map(|(&(days, usd), sort)| NewPeriod {
+                    id: None,
+                    traffic_limit_bytes: None,
                     days,
                     prices: CurrencyPrices {
                         usd: Some(usd),

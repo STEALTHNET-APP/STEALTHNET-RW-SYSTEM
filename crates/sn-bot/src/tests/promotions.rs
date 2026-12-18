@@ -36,6 +36,8 @@ async fn standard(db: &TestDb) -> Tariff {
             external_squad: None,
             periods: vec![
                 NewPeriod {
+                    id: None,
+                    traffic_limit_bytes: None,
                     days: 30,
                     prices: CurrencyPrices {
                         usd: Some(299),
@@ -46,6 +48,8 @@ async fn standard(db: &TestDb) -> Tariff {
                     active: true,
                 },
                 NewPeriod {
+                    id: None,
+                    traffic_limit_bytes: None,
                     days: 7,
                     prices: CurrencyPrices {
                         usd: Some(99),
@@ -92,6 +96,8 @@ async fn premium(db: &TestDb, category_id: CategoryId) {
             squads: vec![SquadId(uuid::Uuid::from_u128(1))],
             external_squad: None,
             periods: vec![NewPeriod {
+                id: None,
+                traffic_limit_bytes: None,
                 days: 30,
                 prices: CurrencyPrices {
                     usd: Some(599),

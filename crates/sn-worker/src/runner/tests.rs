@@ -179,6 +179,8 @@ async fn tariff(services: &Services) -> Tariff {
             squads: vec![squad()],
             external_squad: None,
             periods: vec![NewPeriod {
+                id: None,
+                traffic_limit_bytes: None,
                 days: 30,
                 prices: CurrencyPrices {
                     usd: Some(299),
@@ -1407,6 +1409,8 @@ async fn брошенная_выдача_заказа_на_проверке_не
                 squads: vec![squad(), missing],
                 external_squad: None,
                 periods: vec![NewPeriod {
+                    id: None,
+                    traffic_limit_bytes: None,
                     days: 30,
                     prices: CurrencyPrices {
                         usd: Some(399),

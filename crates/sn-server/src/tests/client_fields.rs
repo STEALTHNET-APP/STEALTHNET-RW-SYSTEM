@@ -84,6 +84,8 @@ fn external(uuid: Uuid) -> ExternalSquad {
 
 fn term(days: u32, usd: i64, sort: i32, active: bool) -> NewPeriod {
     NewPeriod {
+        id: None,
+        traffic_limit_bytes: None,
         days,
         prices: CurrencyPrices {
             usd: Some(usd),

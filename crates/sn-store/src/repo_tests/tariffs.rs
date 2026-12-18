@@ -596,3 +596,149 @@ async fn правила_продления_хранятся_отдельно_о�
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn сроки_с_одними_днями_живут_по_своим_номерам_после_правки() {
+    let Some(db) = test_store().await else { return };
+    let mut conn = db.store.conn().await.unwrap();
+    let cat = category(&mut conn, "Сроки").await;
+    let gib = 1024 * 1024 * 1024;
+    let mut small = period(30, 199, 14_900, 100);
+    small.traffic_limit_bytes = Some(50 * gib);
+    let mut big = period(30, 499, 34_900, 250);
+    big.traffic_limit_bytes = Some(500 * gib);
+    let created = conn
+        .tariffs()
+        .create(&tariff(
+            cat,
+            vec![small, period(30, 349, 24_900, 175), big],
+            &[1],
+        ))
+        .await
+        .unwrap();
+    let limits: Vec<Option<u64>> = created
+        .periods
+        .iter()
+        .map(|p| p.traffic_limit_bytes)
+        .collect();
+    assert_eq!(limits, vec![Some(50 * gib), None, Some(500 * gib)]);
+    let ids: Vec<_> = created.periods.iter().map(|p| p.id).collect();
+
+    let client = client(&mut conn, &Person::NOBODY).await;
+    let sub = conn
+        .subscriptions()
+        .create(&NewSubscription {
+            client_id: client,
+            tariff_id: Some(created.id),
+            kind: SubscriptionKind::Paid,
+            extra_devices: 0,
+            autorenew: AutoRenewState {
+                enabled: true,
+                period_id: Some(ids[2]),
+            },
+        })
+        .await
+        .unwrap();
+
+    let mut edited: Vec<NewPeriod> = created
+        .periods
+        .iter()
+        .rev()
+        .enumerate()
+        .map(|(sort, p)| NewPeriod {
+            id: Some(p.id),
+            traffic_limit_bytes: p.traffic_limit_bytes,
+            days: p.days,
+            prices: p.prices,
+            stars: p.stars,
+            sort: sort as i32,
+            active: true,
+        })
+        .collect();
+    edited[0].traffic_limit_bytes = Some(700 * gib);
+    edited[0].prices.rub = Some(44_900);
+    edited[2].traffic_limit_bytes = Some(70 * gib);
+    let updated = conn
+        .tariffs()
+        .update(created.id, &tariff(cat, edited, &[1]))
+        .await
+        .unwrap();
+    let by_id = |id| updated.periods.iter().find(|p| p.id == id).unwrap();
+    assert_eq!(by_id(ids[2]).traffic_limit_bytes, Some(700 * gib));
+    assert_eq!(by_id(ids[2]).prices.rub, Some(44_900));
+    assert_eq!(by_id(ids[0]).traffic_limit_bytes, Some(70 * gib));
+    assert_eq!(by_id(ids[1]).traffic_limit_bytes, None);
+    assert_eq!(updated.periods.len(), 3);
+    let kept = conn.subscriptions().get(sub.id).await.unwrap();
+    assert_eq!(kept.autorenew.period_id, Some(ids[2]));
+    assert_eq!(
+        updated.traffic_for(kept.autorenew.period_id).limit_bytes,
+        Some(700 * gib)
+    );
+
+    let mut old_style = period(30, 349, 24_900, 175);
+    old_style.sort = 0;
+    let mut gone_small = period(30, 199, 14_900, 100);
+    gone_small.traffic_limit_bytes = Some(70 * gib);
+    gone_small.sort = 1;
+    let again = conn
+        .tariffs()
+        .update(created.id, &tariff(cat, vec![old_style, gone_small], &[1]))
+        .await
+        .unwrap();
+    let active: Vec<_> = again
+        .periods
+        .iter()
+        .filter(|p| p.active)
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(active, vec![ids[1], ids[0]]);
+    assert!(
+        !again
+            .periods
+            .iter()
+            .find(|p| p.id == ids[2])
+            .unwrap()
+            .active
+    );
+
+    let restored = conn
+        .tariffs()
+        .update(
+            created.id,
+            &tariff(
+                cat,
+                vec![NewPeriod {
+                    id: Some(ids[2]),
+                    ..period(30, 499, 34_900, 250)
+                }],
+                &[1],
+            ),
+        )
+        .await;
+    assert!(
+        matches!(restored, Ok(ref t) if t.periods.iter().any(|p| p.id == ids[2] && p.active && p.traffic_limit_bytes.is_none()))
+    );
+
+    assert!(matches!(
+        conn.tariffs()
+            .update(
+                created.id,
+                &tariff(cat, vec![period(30, 1, 1, 1), period(30, 2, 2, 2)], &[1])
+            )
+            .await,
+        Err(StoreError::Invalid(_))
+    ));
+    let mut twins_ids = vec![period(30, 1, 1, 1), period(90, 2, 2, 2)];
+    twins_ids[0].id = Some(ids[0]);
+    twins_ids[1].id = Some(ids[0]);
+    assert!(matches!(
+        conn.tariffs()
+            .update(created.id, &tariff(cat, twins_ids, &[1]))
+            .await,
+        Err(StoreError::Invalid(_))
+    ));
+
+    drop(conn);
+    db.cleanup().await;
+}

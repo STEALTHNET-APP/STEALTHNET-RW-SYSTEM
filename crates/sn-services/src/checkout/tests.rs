@@ -231,6 +231,8 @@ async fn бесплатный_заказ_сразу_оплачен() {
             squads: tariff.squads.clone(),
             external_squad: None,
             periods: vec![sn_store::NewPeriod {
+                id: None,
+                traffic_limit_bytes: None,
                 days: 7,
                 prices: sn_domain::tariff::CurrencyPrices {
                     usd: Some(0),

@@ -1436,7 +1436,7 @@ async fn changed_variants(
     }
     let rows: Vec<(i64, i32, Option<i64>, Option<i64>)> = sqlx::query_as(
         "SELECT tariff_id, days, price_rub_minor, price_usd_minor FROM tariff_periods \
-         WHERE active AND tariff_id = ANY($1)",
+         WHERE active AND traffic_limit_bytes IS NULL AND tariff_id = ANY($1)",
     )
     .bind(&ids)
     .fetch_all(conn.conn())

@@ -129,6 +129,8 @@ fn last_code(letters: &Letters) -> String {
 async fn plan_for(kit: &Kit, name: &str, devices: u32) -> Tariff {
     let category = category(&kit.services, name).await;
     let period = |days, rub, usd| NewPeriod {
+        id: None,
+        traffic_limit_bytes: None,
         days,
         prices: CurrencyPrices {
             usd: Some(usd),
@@ -647,6 +649,12 @@ async fn тарифы_гостя_и_способы_оплаты() {
         serde_json::json!(24.9)
     );
     assert_eq!(one.options[0].price_per_month, None);
+    assert!(
+        serde_json::to_value(&one.options[0])
+            .unwrap()
+            .get("traffic_limit_bytes")
+            .is_none()
+    );
     assert_eq!(
         serde_json::to_value(&one.options[1].price).unwrap(),
         serde_json::json!(59.99)

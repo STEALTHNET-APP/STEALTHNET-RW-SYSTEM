@@ -1259,6 +1259,7 @@ mod tests {
 
     fn period(id: i64, days: u32, months: u32, price: i64, per_month: i64) -> PeriodOffer {
         PeriodOffer {
+            traffic_limit_bytes: None,
             period_id: PeriodId(id),
             days,
             months,

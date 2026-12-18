@@ -377,6 +377,8 @@ pub(crate) async fn tariff(
             external_squad: None,
             periods: vec![
                 NewPeriod {
+                    id: None,
+                    traffic_limit_bytes: None,
                     days: 30,
                     prices: CurrencyPrices {
                         usd: Some(299),
@@ -387,6 +389,8 @@ pub(crate) async fn tariff(
                     active: true,
                 },
                 NewPeriod {
+                    id: None,
+                    traffic_limit_bytes: None,
                     days: 90,
                     prices: CurrencyPrices {
                         usd: Some(699),

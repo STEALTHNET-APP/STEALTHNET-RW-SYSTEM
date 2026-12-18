@@ -60,6 +60,8 @@ pub struct NewCategory {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewPeriod {
+    pub id: Option<PeriodId>,
+    pub traffic_limit_bytes: Option<u64>,
     pub days: u32,
     pub prices: CurrencyPrices,
     pub stars: Option<Stars>,
@@ -114,6 +116,8 @@ struct PeriodRow {
     stars: Option<i64>,
     sort: i32,
     active: bool,
+    #[serde(default)]
+    traffic_limit_bytes: Option<i64>,
 }
 
 const TARIFF_COLUMNS: &str = "id, category_id, name, description, on_sale, sort, devices_included, extra_devices_enabled, \
@@ -121,8 +125,7 @@ const TARIFF_COLUMNS: &str = "id, category_id, name, description, on_sale, sort,
                               traffic_limit_bytes, traffic_reset, external_squad_uuid, traffic_addon, \
                               device_discounts, renewal";
 
-const PERIOD_COLUMNS: &str =
-    "id, tariff_id, days, price_usd_minor, price_rub_minor, stars, sort, active";
+const PERIOD_COLUMNS: &str = "id, tariff_id, days, price_usd_minor, price_rub_minor, stars, sort, active, traffic_limit_bytes";
 
 #[derive(sqlx::FromRow)]
 struct FullTariffRow {
@@ -137,7 +140,7 @@ const FULL_TARIFF: &str = "SELECT id, category_id, name, description, on_sale, s
      traffic_limit_bytes, traffic_reset, external_squad_uuid, traffic_addon, device_discounts, renewal, \
      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', p.id, 'tariff_id', p.tariff_id, 'days', p.days, \
          'price_usd_minor', p.price_usd_minor, 'price_rub_minor', p.price_rub_minor, 'stars', p.stars, \
-         'sort', p.sort, 'active', p.active) ORDER BY p.sort, p.days) \
+         'sort', p.sort, 'active', p.active, 'traffic_limit_bytes', p.traffic_limit_bytes) ORDER BY p.sort, p.days, p.id) \
        FROM tariff_periods p WHERE p.tariff_id = t.id), '[]'::jsonb) AS periods, \
      COALESCE((SELECT array_agg(q.squad_uuid ORDER BY q.position, q.squad_uuid) \
        FROM tariff_squads q WHERE q.tariff_id = t.id), '{}'::uuid[]) AS squads \
@@ -145,6 +148,10 @@ const FULL_TARIFF: &str = "SELECT id, category_id, name, description, on_sale, s
 
 fn period_from(row: PeriodRow) -> StoreResult<TariffPeriod> {
     Ok(TariffPeriod {
+        traffic_limit_bytes: row
+            .traffic_limit_bytes
+            .map(|v| non_negative_u64(v, "traffic_limit_bytes"))
+            .transpose()?,
         id: PeriodId(row.id),
         days: non_negative_u32(row.days, "days")?,
         prices: CurrencyPrices {
@@ -244,39 +251,102 @@ fn with_tariff<'q>(query: TariffQuery<'q>, tariff: &'q NewTariff) -> StoreResult
 
 fn check_periods(periods: &[NewPeriod]) -> StoreResult<()> {
     let mut seen = HashSet::new();
+    let mut ids = HashSet::new();
     for period in periods {
-        if !seen.insert(period.days) {
+        if period.active && !seen.insert((period.days, period.traffic_limit_bytes)) {
             return Err(StoreError::Invalid(format!(
                 "срок {} дн. указан дважды",
                 period.days
             )));
         }
+        if let Some(id) = period.id
+            && !ids.insert(id)
+        {
+            return Err(StoreError::Invalid(format!("срок {} указан дважды", id.0)));
+        }
     }
     Ok(())
 }
 
-async fn upsert_periods(
+#[derive(sqlx::FromRow)]
+struct KnownPeriod {
+    id: i64,
+    days: i32,
+    traffic_limit_bytes: Option<i64>,
+}
+
+async fn save_periods(
     conn: &mut PgConnection,
     tariff_id: i64,
     periods: &[NewPeriod],
 ) -> StoreResult<()> {
-    for period in periods {
-        sqlx::query(
-            "INSERT INTO tariff_periods (tariff_id, days, price_usd_minor, price_rub_minor, stars, sort, active) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7) \
-             ON CONFLICT (tariff_id, days) DO UPDATE SET price_usd_minor = EXCLUDED.price_usd_minor, \
-             price_rub_minor = EXCLUDED.price_rub_minor, stars = EXCLUDED.stars, sort = EXCLUDED.sort, \
-             active = EXCLUDED.active",
-        )
+    let known: Vec<KnownPeriod> = sqlx::query_as(
+        "SELECT id, days, traffic_limit_bytes FROM tariff_periods \
+         WHERE tariff_id = $1 ORDER BY active DESC, id FOR UPDATE",
+    )
+    .bind(tariff_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    sqlx::query("UPDATE tariff_periods SET active = false WHERE tariff_id = $1 AND active")
         .bind(tariff_id)
-        .bind(to_i32(period.days, "days")?)
+        .execute(&mut *conn)
+        .await?;
+    let mut kept: Vec<i64> = Vec::with_capacity(periods.len());
+    let rows: Vec<(i32, Option<i64>)> = periods
+        .iter()
+        .map(|p| {
+            Ok((
+                to_i32(p.days, "days")?,
+                p.traffic_limit_bytes
+                    .map(|v| to_i64(v, "traffic_limit_bytes"))
+                    .transpose()?,
+            ))
+        })
+        .collect::<StoreResult<_>>()?;
+    let claimed: HashSet<i64> = periods
+        .iter()
+        .filter_map(|p| p.id.map(|id| id.0))
+        .filter(|id| known.iter().any(|k| k.id == *id))
+        .collect();
+    for (period, (days, traffic)) in periods.iter().zip(rows) {
+        let own = period
+            .id
+            .map(|id| id.0)
+            .filter(|id| claimed.contains(id) && !kept.contains(id));
+        let target = own.or_else(|| {
+            known
+                .iter()
+                .find(|k| {
+                    k.days == days
+                        && k.traffic_limit_bytes == traffic
+                        && !kept.contains(&k.id)
+                        && !claimed.contains(&k.id)
+                })
+                .map(|k| k.id)
+        });
+        let id: i64 = match target {
+            Some(id) => sqlx::query_scalar(
+                "UPDATE tariff_periods SET days = $2, price_usd_minor = $3, price_rub_minor = $4, \
+                 stars = $5, sort = $6, active = $7, traffic_limit_bytes = $8 \
+                 WHERE id = $1 RETURNING id",
+            )
+            .bind(id),
+            None => sqlx::query_scalar(
+                "INSERT INTO tariff_periods (tariff_id, days, price_usd_minor, price_rub_minor, stars, sort, active, traffic_limit_bytes) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+            )
+            .bind(tariff_id),
+        }
+        .bind(days)
         .bind(period.prices.usd)
         .bind(period.prices.rub)
         .bind(period.stars.map(|s| s.0))
         .bind(period.sort)
         .bind(period.active)
-        .execute(&mut *conn)
+        .bind(traffic)
+        .fetch_one(&mut *conn)
         .await?;
+        kept.push(id);
     }
     Ok(())
 }
@@ -479,7 +549,7 @@ impl<'c> TariffsRepo<'c> {
     async fn assemble(&mut self, rows: Vec<TariffRow>) -> StoreResult<Vec<Tariff>> {
         let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
         let periods: Vec<PeriodRow> = sqlx::query_as(&format!(
-            "SELECT {PERIOD_COLUMNS} FROM tariff_periods WHERE tariff_id = ANY($1) ORDER BY sort, days"
+            "SELECT {PERIOD_COLUMNS} FROM tariff_periods WHERE tariff_id = ANY($1) ORDER BY sort, days, id"
         ))
         .bind(&ids)
         .fetch_all(&mut *self.conn)
@@ -554,7 +624,7 @@ impl<'c> TariffsRepo<'c> {
         )?
         .fetch_one(&mut *tx)
         .await?;
-        upsert_periods(&mut tx, id, &tariff.periods).await?;
+        save_periods(&mut tx, id, &tariff.periods).await?;
         replace_squads(&mut tx, id, &tariff.squads).await?;
         tx.commit().await?;
         self.get(TariffId(id)).await
@@ -577,19 +647,7 @@ impl<'c> TariffsRepo<'c> {
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(StoreError::NotFound("тариф"))?;
-        upsert_periods(&mut tx, id.0, &tariff.periods).await?;
-        let kept = tariff
-            .periods
-            .iter()
-            .map(|p| to_i32(p.days, "days"))
-            .collect::<StoreResult<Vec<i32>>>()?;
-        sqlx::query(
-            "UPDATE tariff_periods SET active = false WHERE tariff_id = $1 AND active AND NOT (days = ANY($2))",
-        )
-        .bind(id.0)
-        .bind(&kept)
-        .execute(&mut *tx)
-        .await?;
+        save_periods(&mut tx, id.0, &tariff.periods).await?;
         replace_squads(&mut tx, id.0, &tariff.squads).await?;
         tx.commit().await?;
         self.get(id).await

@@ -13,6 +13,7 @@ pub const UNIQUE_FIELDS: &[(&str, Option<&str>)] = &[
     ),
     ("client_sessions_token_key", None),
     ("tariff_periods_tariff_days_key", Some("Срок в днях")),
+    ("tariff_periods_active_term_key", Some("Срок в днях")),
     ("subscriptions_public_id_key", None),
     (
         "subscriptions_remna_user_key",

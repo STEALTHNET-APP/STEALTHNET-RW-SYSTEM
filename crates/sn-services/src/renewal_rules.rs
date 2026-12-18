@@ -11,7 +11,7 @@ use sn_domain::plan::{Lapse, PlanKind};
 use sn_domain::renewal::{Counter, burn_deadline};
 use sn_domain::subscription::Subscription;
 use sn_domain::tariff::Tariff;
-use sn_domain::traffic::{TrafficStrategy, unused_extra};
+use sn_domain::traffic::{TrafficPolicy, TrafficStrategy, unused_extra};
 use sn_store::{Db, LockSpace, Tx};
 
 pub const TOO_SOON: &str = "renewal.too_soon";
@@ -141,6 +141,7 @@ pub(crate) async fn allow_locked(
 pub(crate) async fn leftover_note(
     db: &mut impl Db,
     tariff: &Tariff,
+    policy: &TrafficPolicy,
     current: &Subscription,
     lapse: Option<Lapse>,
     now: DateTime<Utc>,
@@ -153,7 +154,7 @@ pub(crate) async fn leftover_note(
     ) else {
         return Ok(None);
     };
-    if !tariff.renewal.burns(&tariff.traffic)
+    if !tariff.renewal.burns(policy)
         || limit <= used
         || mirror.traffic_strategy != Some(TrafficStrategy::NoReset)
     {
@@ -181,6 +182,7 @@ pub(crate) async fn leftover_note(
 pub(crate) async fn moved_note(
     db: &mut impl Db,
     tariff: &Tariff,
+    policy: &TrafficPolicy,
     current: &Subscription,
     lapse: Option<Lapse>,
     now: DateTime<Utc>,
@@ -198,7 +200,7 @@ pub(crate) async fn moved_note(
         .extra_traffic(current.id)
         .await?
         .map_or(0, |extra| extra.bytes);
-    let base = tariff.traffic.remna_limit_bytes();
+    let base = policy.remna_limit_bytes();
     let counter = Counter::new(limit, used, extra, tariff.traffic_leftover().carries());
     let end = lapse.map_or(expire_at, |lapse| lapse.until.max(expire_at));
     let deadline = burn_deadline(expire_at, lapse);

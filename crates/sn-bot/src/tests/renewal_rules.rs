@@ -51,6 +51,8 @@ async fn make_tariff(
             periods: [30, 90]
                 .into_iter()
                 .map(|days| NewPeriod {
+                    id: None,
+                    traffic_limit_bytes: None,
                     days,
                     prices: CurrencyPrices {
                         usd: Some(299),

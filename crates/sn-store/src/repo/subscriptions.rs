@@ -377,9 +377,9 @@ impl<'c> SubscriptionsRepo<'c> {
     pub async fn linked_for_tariff(
         &mut self,
         tariff_id: TariffId,
-    ) -> StoreResult<Vec<(RemnaUserId, u32, Option<u32>)>> {
-        let rows: Vec<(i64, i32, Option<i32>)> = sqlx::query_as(
-            "SELECT remna_user_id, extra_devices, device_limit FROM subscriptions WHERE tariff_id = $1 \
+    ) -> StoreResult<Vec<(RemnaUserId, u32, Option<u32>, Option<PeriodId>)>> {
+        let rows: Vec<(i64, i32, Option<i32>, Option<i64>)> = sqlx::query_as(
+            "SELECT remna_user_id, extra_devices, device_limit, autorenew_period_id FROM subscriptions WHERE tariff_id = $1 \
              AND ended_at IS NULL AND remna_user_id IS NOT NULL AND remna_missing_at IS NULL \
              AND kind <> 'trial' ORDER BY id",
         )
@@ -388,11 +388,12 @@ impl<'c> SubscriptionsRepo<'c> {
         .await?;
         Ok(rows
             .into_iter()
-            .map(|(user, extra, manual)| {
+            .map(|(user, extra, manual, period)| {
                 (
                     RemnaUserId(user),
                     u32::try_from(extra).unwrap_or(0),
                     manual.and_then(|v| u32::try_from(v).ok()),
+                    period.map(PeriodId),
                 )
             })
             .collect())

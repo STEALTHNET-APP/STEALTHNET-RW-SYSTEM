@@ -1427,19 +1427,23 @@ impl<'a> Checkout<'a> {
             _ => None,
         };
         let now = self.services.now();
-        let (tariff, policy) = (&prepared.tariff, &prepared.tariff.traffic);
+        let tariff = &prepared.tariff;
+        let policy = &tariff.traffic_for(Some(cart.period_id));
         let (leftover, moved) = match (prepared.kind, prepared.current.as_ref()) {
             (PlanKind::Renewal, Some(current)) if tariff.renewal.burns(policy) => {
                 let mut conn = self.services.store().conn().await?;
-                let note =
-                    crate::renewal_rules::leftover_note(&mut conn, tariff, current, lapse, now)
-                        .await?;
+                let note = crate::renewal_rules::leftover_note(
+                    &mut conn, tariff, policy, current, lapse, now,
+                )
+                .await?;
                 (note, None)
             }
             (PlanKind::Change, Some(current)) if tariff.renewal.takes_other(policy) => {
                 let mut conn = self.services.store().conn().await?;
-                let note = crate::renewal_rules::moved_note(&mut conn, tariff, current, lapse, now)
-                    .await?;
+                let note = crate::renewal_rules::moved_note(
+                    &mut conn, tariff, policy, current, lapse, now,
+                )
+                .await?;
                 (None, note)
             }
             _ => (None, None),

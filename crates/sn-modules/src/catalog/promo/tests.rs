@@ -63,6 +63,7 @@ fn tariff() -> Tariff {
         on_sale: true,
         sort: 0,
         periods: vec![TariffPeriod {
+            traffic_limit_bytes: None,
             id: PeriodId(12),
             days: 90,
             prices: CurrencyPrices {

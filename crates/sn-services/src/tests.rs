@@ -183,6 +183,8 @@ async fn tariff(services: &Services, category: &str) -> Tariff {
             squads: vec![sn_domain::ids::SquadId(Uuid::from_u128(1))],
             external_squad: None,
             periods: vec![NewPeriod {
+                id: None,
+                traffic_limit_bytes: None,
                 days: 90,
                 prices: CurrencyPrices {
                     usd: Some(699),

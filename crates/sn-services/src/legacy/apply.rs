@@ -454,7 +454,8 @@ impl<'a> Applier<'a> {
                     tariff_rows.push((tariff.old_id.clone(), *id, marks.into()));
                 }
                 let periods: Vec<(i64, i32, bool)> = sqlx::query_as(
-                    "SELECT id, days, active FROM tariff_periods WHERE tariff_id = $1",
+                    "SELECT id, days, active FROM tariff_periods WHERE tariff_id = $1 \
+                     ORDER BY active, traffic_limit_bytes IS NULL, id",
                 )
                 .bind(id)
                 .fetch_all(tx.conn())
@@ -577,6 +578,8 @@ impl<'a> Applier<'a> {
                     .periods
                     .iter()
                     .map(|p| NewPeriod {
+                        id: None,
+                        traffic_limit_bytes: None,
                         days: p.days,
                         prices: price(p.price_minor),
                         stars: None,

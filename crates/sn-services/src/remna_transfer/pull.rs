@@ -11,6 +11,7 @@ use sn_domain::client::{IdentityKind, normalize_identity};
 use sn_domain::ids::{RemnaUserId, SquadId, SubscriptionId};
 use sn_domain::subscription::{RemnaLink, SubscriptionKind, TRIAL_TAG, described_free};
 use sn_domain::tariff::Tariff;
+use sn_domain::traffic::TrafficPolicy;
 use sn_remnawave::RemnaUser;
 use sn_store::Db;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -224,9 +225,16 @@ pub(crate) fn match_tariff(
         if tariff.external_squad.or(panel).map(|s| s.0) != user.external_squad_uuid {
             continue;
         }
-        let limit = i64::try_from(tariff.traffic.remna_limit_bytes()).unwrap_or(i64::MAX);
-        if limit != user.traffic_limit_bytes
-            || tariff.traffic.reset.strategy() != user.traffic_limit_strategy
+        let fits = |policy: TrafficPolicy| {
+            i64::try_from(policy.remna_limit_bytes()).unwrap_or(i64::MAX)
+                == user.traffic_limit_bytes
+                && policy.reset.strategy() == user.traffic_limit_strategy
+        };
+        if !fits(tariff.traffic)
+            && !tariff
+                .periods
+                .iter()
+                .any(|p| p.active && fits(tariff.period_traffic(p)))
         {
             continue;
         }

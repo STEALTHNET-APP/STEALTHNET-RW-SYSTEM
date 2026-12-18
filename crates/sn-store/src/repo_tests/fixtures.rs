@@ -75,6 +75,8 @@ pub async fn category(db: &mut impl Db, name: &str) -> CategoryId {
 
 pub fn period(days: u32, usd: i64, rub: i64, stars: i64) -> NewPeriod {
     NewPeriod {
+        id: None,
+        traffic_limit_bytes: None,
         days,
         prices: CurrencyPrices {
             usd: Some(usd),

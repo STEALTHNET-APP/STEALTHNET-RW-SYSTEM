@@ -487,8 +487,10 @@ pub async fn traffic_offer(
         tariff,
         expire_at,
     } = live(db, client_id, subscription_id, now).await?;
-    let unlimited =
-        !tariff.traffic.is_limited() || subscription.mirror.traffic_limit_bytes == Some(0);
+    let unlimited = !tariff
+        .traffic_for(subscription.autorenew.period_id)
+        .is_limited()
+        || subscription.mirror.traffic_limit_bytes == Some(0);
     let quotas = if unlimited {
         quota_offer::sold(db, subscription_id, now).await?
     } else {
@@ -1371,6 +1373,8 @@ mod tests {
                 squads: vec![SquadId(Uuid::from_u128(1))],
                 external_squad: None,
                 periods: vec![NewPeriod {
+                    id: None,
+                    traffic_limit_bytes: None,
                     days: 90,
                     prices: CurrencyPrices {
                         usd: Some(699),

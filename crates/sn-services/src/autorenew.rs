@@ -120,10 +120,11 @@ fn renewal_period<'t>(
     {
         return Some(*period);
     }
-    let days = i64::from(subscription.period_days.unwrap_or(30));
-    offered
-        .into_iter()
-        .min_by_key(|p| (i64::from(p.days) - days).abs())
+    tariff.nearest_period(
+        offered,
+        subscription.period_days.unwrap_or(30),
+        subscription.autorenew.period_id,
+    )
 }
 
 pub(crate) fn transient(err: &PaymentError) -> bool {

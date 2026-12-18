@@ -654,9 +654,13 @@ impl<'a> RemnaLinks<'a> {
         Ok(Terms {
             status: mirror.status,
             expire_at: mirror.expire_at,
-            traffic_limit_bytes: mirror
-                .traffic_limit_bytes
-                .or_else(|| tariff.as_ref().map(|t| t.traffic.limit_bytes.unwrap_or(0))),
+            traffic_limit_bytes: mirror.traffic_limit_bytes.or_else(|| {
+                tariff.as_ref().map(|t| {
+                    t.traffic_for(subscription.autorenew.period_id)
+                        .limit_bytes
+                        .unwrap_or(0)
+                })
+            }),
             traffic_used_bytes: mirror.traffic_used_bytes,
             traffic_strategy: mirror.traffic_strategy,
             hwid_limit: mirror.hwid_limit.or_else(|| {

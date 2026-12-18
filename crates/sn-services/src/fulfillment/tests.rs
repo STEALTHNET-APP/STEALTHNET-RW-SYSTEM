@@ -3,7 +3,7 @@ use crate::Actor;
 use crate::checkout::testkit::*;
 use crate::checkout::{CartRequest, Channel, CheckoutRequest, CheckoutResult};
 use chrono::{Duration as Days, Utc};
-use sn_domain::ids::{AdminId, CategoryId, ClientId};
+use sn_domain::ids::{AdminId, CategoryId, ClientId, PeriodId};
 use sn_domain::payment::PaymentStatus;
 use sn_domain::plan::whole_seconds;
 use sn_domain::subscription::SubscriptionStatus;
@@ -109,6 +109,8 @@ fn new_tariff(
             .into_iter()
             .enumerate()
             .map(|(sort, (days, usd, rub))| NewPeriod {
+                id: None,
+                traffic_limit_bytes: None,
                 days,
                 prices: CurrencyPrices {
                     usd: Some(usd),
@@ -2653,4 +2655,140 @@ async fn новая_ссылка_не_меняет_срок_подписки() {
         assert_eq!(card.subscription.mirror.expire_at, Some(before.expire_at));
         kit.db.cleanup().await;
     }
+}
+
+fn terms_tariff(
+    category_id: CategoryId,
+    general: u64,
+    small: u64,
+    small_id: Option<PeriodId>,
+) -> NewTariff {
+    let mut input = new_tariff(
+        category_id,
+        "Сроки",
+        TrafficPolicy {
+            limit_bytes: Some(general * GIB),
+            reset: TrafficReset::Month,
+        },
+        vec![squad(1)],
+        3,
+    );
+    let mut own = input.periods[0].clone();
+    own.id = small_id;
+    own.traffic_limit_bytes = Some(small * GIB);
+    own.prices.usd = Some(199);
+    input.periods.insert(0, own);
+    input
+}
+
+fn term_cart(
+    tariff: &Tariff,
+    period_id: PeriodId,
+    subscription: Option<&Subscription>,
+) -> CartRequest {
+    CartRequest {
+        tariff_id: tariff.id,
+        period_id,
+        extra_devices: 0,
+        subscription_id: subscription.map(|s| s.id),
+        promo_code: None,
+    }
+}
+
+#[tokio::test]
+async fn срок_со_своим_трафиком_выдаёт_и_продлевает_свой_лимит() {
+    let Some(kit) = kit().await else { return };
+    let category = category(&kit.services, "Сроки").await;
+    let tariff = {
+        let mut conn = kit.services.store().conn().await.unwrap();
+        conn.tariffs()
+            .create(&terms_tariff(category, 100, 50, None))
+            .await
+            .unwrap()
+    };
+    let small = tariff.periods[0].id;
+    let common = tariff.periods[1].id;
+    assert_eq!(tariff.periods[1].days, 30);
+
+    let mut subscriptions = Vec::new();
+    for (number, period) in [(260, small), (261, common)] {
+        let client_id = client(&kit.services, number).await;
+        credit(&kit.services, client_id, 10_000).await;
+        let order =
+            buy_with_balance(&kit.services, client_id, term_cart(&tariff, period, None)).await;
+        let done = kit.services.fulfillment().run(order.id).await.unwrap();
+        assert!(matches!(done, FulfillmentOutcome::Done { .. }), "{done:?}");
+        let order = self::order(&kit.services, order.id).await;
+        subscriptions.push((client_id, subscription(&kit.services, &order).await));
+    }
+    let (small_client, small_sub) = &subscriptions[0];
+    let (_, common_sub) = &subscriptions[1];
+    assert_eq!(small_sub.autorenew.period_id, Some(small));
+    assert_eq!(
+        remna_user(&kit, small_sub).await.traffic_limit_bytes,
+        (50 * GIB) as i64
+    );
+    assert_eq!(
+        remna_user(&kit, common_sub).await.traffic_limit_bytes,
+        (100 * GIB) as i64
+    );
+
+    let renewal = buy_with_balance(
+        &kit.services,
+        *small_client,
+        term_cart(&tariff, small, Some(small_sub)),
+    )
+    .await;
+    let done = kit.services.fulfillment().run(renewal.id).await.unwrap();
+    assert!(matches!(done, FulfillmentOutcome::Done { .. }), "{done:?}");
+    assert_eq!(
+        remna_user(&kit, small_sub).await.traffic_limit_bytes,
+        (50 * GIB) as i64
+    );
+
+    let edited = {
+        let mut conn = kit.services.store().conn().await.unwrap();
+        conn.tariffs()
+            .update(tariff.id, &terms_tariff(category, 100, 60, Some(small)))
+            .await
+            .unwrap()
+    };
+    assert_eq!(edited.periods[0].id, small);
+    let report = kit
+        .services
+        .tariffs()
+        .apply_to_subscribers(&tariff, &edited)
+        .await
+        .unwrap();
+    assert!(report.traffic);
+    assert_eq!(
+        remna_user(&kit, small_sub).await.traffic_limit_bytes,
+        (60 * GIB) as i64
+    );
+    assert_eq!(
+        remna_user(&kit, common_sub).await.traffic_limit_bytes,
+        (100 * GIB) as i64
+    );
+
+    let wider = {
+        let mut conn = kit.services.store().conn().await.unwrap();
+        conn.tariffs()
+            .update(tariff.id, &terms_tariff(category, 200, 60, Some(small)))
+            .await
+            .unwrap()
+    };
+    kit.services
+        .tariffs()
+        .apply_to_subscribers(&edited, &wider)
+        .await
+        .unwrap();
+    assert_eq!(
+        remna_user(&kit, small_sub).await.traffic_limit_bytes,
+        (60 * GIB) as i64
+    );
+    assert_eq!(
+        remna_user(&kit, common_sub).await.traffic_limit_bytes,
+        (200 * GIB) as i64
+    );
+    kit.db.cleanup().await;
 }

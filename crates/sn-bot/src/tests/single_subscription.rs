@@ -37,6 +37,8 @@ pub(super) async fn tariff_in(db: &TestDb, category: &str, name: &str) -> Tariff
             squads: vec![SquadId(uuid::Uuid::from_u128(1))],
             external_squad: None,
             periods: vec![NewPeriod {
+                id: None,
+                traffic_limit_bytes: None,
                 days: 30,
                 prices: CurrencyPrices {
                     usd: Some(299),

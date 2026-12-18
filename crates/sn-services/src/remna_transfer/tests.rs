@@ -194,6 +194,8 @@ impl Env {
                 squads: squads.into_iter().map(SquadId).collect(),
                 external_squad: None,
                 periods: vec![NewPeriod {
+                    id: None,
+                    traffic_limit_bytes: None,
                     days: 30,
                     prices: CurrencyPrices {
                         usd: Some(500),

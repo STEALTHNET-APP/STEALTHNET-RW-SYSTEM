@@ -37,6 +37,8 @@ async fn tariff(store: &Store, name: &str) -> Tariff {
             external_squad: None,
             periods: vec![
                 NewPeriod {
+                    id: None,
+                    traffic_limit_bytes: None,
                     days: 30,
                     prices: CurrencyPrices {
                         usd: Some(299),
@@ -47,6 +49,8 @@ async fn tariff(store: &Store, name: &str) -> Tariff {
                     active: true,
                 },
                 NewPeriod {
+                    id: None,
+                    traffic_limit_bytes: None,
                     days: 90,
                     prices: CurrencyPrices {
                         usd: Some(699),

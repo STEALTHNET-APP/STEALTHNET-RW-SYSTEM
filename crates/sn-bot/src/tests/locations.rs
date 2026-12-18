@@ -74,6 +74,8 @@ async fn tariff(db: &TestDb) -> sn_domain::tariff::Tariff {
             squads: vec![SquadId(SQUAD)],
             external_squad: None,
             periods: vec![NewPeriod {
+                id: None,
+                traffic_limit_bytes: None,
                 days: 30,
                 prices: CurrencyPrices {
                     usd: Some(299),

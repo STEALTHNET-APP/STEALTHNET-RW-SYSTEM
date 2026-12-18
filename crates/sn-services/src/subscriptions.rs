@@ -155,13 +155,19 @@ fn own_renewal(own: &mut Option<crate::device_price::OwnDevices>, next: Option<M
 async fn tariff_brief(
     db: &mut impl sn_store::Db,
     id: Option<sn_domain::ids::TariffId>,
+    period: Option<sn_domain::ids::PeriodId>,
     currency: Currency,
 ) -> ServiceResult<Option<crate::clients::TariffBrief>> {
     let Some(id) = id else {
         return Ok(None);
     };
     match db.tariffs().get(id).await {
-        Ok(t) => Ok(Some(crate::clients::TariffBrief::of(t, currency))),
+        Ok(t) => {
+            let traffic = t.traffic_for(period);
+            let mut brief = crate::clients::TariffBrief::of(t, currency);
+            brief.traffic = traffic;
+            Ok(Some(brief))
+        }
         Err(sn_store::StoreError::NotFound(_)) => Ok(None),
         Err(err) => Err(err.into()),
     }
@@ -726,7 +732,13 @@ impl<'a> SubscriptionOps<'a> {
         let client = conn.clients().get(subscription.client_id).await?;
         let now = self.services.now();
         let currency = self.services.settings().currency;
-        let mut tariff = tariff_brief(&mut conn, subscription.tariff_id, currency).await?;
+        let mut tariff = tariff_brief(
+            &mut conn,
+            subscription.tariff_id,
+            subscription.autorenew.period_id,
+            currency,
+        )
+        .await?;
         let quotas = client_quotas(&mut conn, &subscription, tariff.as_mut(), now).await?;
         let mut own_devices =
             crate::device_price::personal_brief(&mut tariff, &subscription, currency);
@@ -868,7 +880,13 @@ impl<'a> SubscriptionOps<'a> {
         let mut views = Vec::with_capacity(subscriptions.len());
         let currency = self.services.settings().currency;
         for subscription in subscriptions {
-            let mut tariff = tariff_brief(&mut conn, subscription.tariff_id, currency).await?;
+            let mut tariff = tariff_brief(
+                &mut conn,
+                subscription.tariff_id,
+                subscription.autorenew.period_id,
+                currency,
+            )
+            .await?;
             let quotas = client_quotas(&mut conn, &subscription, tariff.as_mut(), now).await?;
             let own_devices =
                 crate::device_price::personal_brief(&mut tariff, &subscription, currency);
@@ -3268,6 +3286,8 @@ pub(crate) mod tests {
                 squads: vec![sn_domain::ids::SquadId(Uuid::from_u128(1))],
                 external_squad: None,
                 periods: vec![NewPeriod {
+                    id: None,
+                    traffic_limit_bytes: None,
                     days: 90,
                     prices: CurrencyPrices {
                         usd: Some(699),

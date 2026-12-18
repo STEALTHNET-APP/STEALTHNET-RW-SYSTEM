@@ -1042,6 +1042,8 @@ async fn tariff_with(services: &Services, prices: CurrencyPrices) -> Tariff {
             squads: vec![SquadId(Uuid::from_u128(1))],
             external_squad: None,
             periods: vec![sn_store::NewPeriod {
+                id: None,
+                traffic_limit_bytes: None,
                 days: 90,
                 prices,
                 stars: Some(Stars(350)),
@@ -2343,6 +2345,8 @@ async fn тариф_из_админки_проверяет_сквады_в_remna
         squads: vec![SquadId(Uuid::from_u128(2))],
         external_squad: None,
         periods: vec![PeriodInput {
+            id: None,
+            traffic_limit_bytes: None,
             days: 30,
             prices: CurrencyPrices {
                 usd: Some(299),
@@ -2431,6 +2435,8 @@ async fn описание_тарифа_с_оформлением_сохраня�
         squads: vec![SquadId(Uuid::from_u128(1))],
         external_squad: None,
         periods: vec![PeriodInput {
+            id: None,
+            traffic_limit_bytes: None,
             days: 30,
             prices: CurrencyPrices {
                 usd: Some(299),
@@ -2517,6 +2523,8 @@ async fn тексты_тарифа_для_бота_и_сайта_сохраня�
         squads: vec![SquadId(Uuid::from_u128(1))],
         external_squad: None,
         periods: vec![PeriodInput {
+            id: None,
+            traffic_limit_bytes: None,
             days: 30,
             prices: CurrencyPrices {
                 usd: Some(299),

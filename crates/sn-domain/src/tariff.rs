@@ -87,11 +87,20 @@ pub struct TariffPeriod {
     pub stars: Option<Stars>,
     pub sort: i32,
     pub active: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traffic_limit_bytes: Option<u64>,
 }
 
 impl TariffPeriod {
     pub fn months(&self) -> u32 {
         months_for_days(self.days)
+    }
+
+    pub fn traffic(&self, common: TrafficPolicy) -> TrafficPolicy {
+        TrafficPolicy {
+            limit_bytes: self.traffic_limit_bytes.or(common.limit_bytes),
+            reset: common.reset,
+        }
     }
 
     pub const fn price(&self, currency: Currency) -> Option<Money> {
@@ -340,6 +349,45 @@ impl Tariff {
         self.periods.iter().find(|p| p.id == id)
     }
 
+    pub fn period_traffic(&self, period: &TariffPeriod) -> TrafficPolicy {
+        period.traffic(self.traffic)
+    }
+
+    pub fn traffic_by_period(&self) -> bool {
+        self.periods
+            .iter()
+            .any(|p| p.active && p.traffic_limit_bytes.is_some())
+    }
+
+    pub fn traffic_for(&self, period: Option<PeriodId>) -> TrafficPolicy {
+        period
+            .and_then(|id| self.period(id))
+            .map_or(self.traffic, |p| self.period_traffic(p))
+    }
+
+    pub fn nearest_period<'t>(
+        &self,
+        periods: impl IntoIterator<Item = &'t TariffPeriod>,
+        days: u32,
+        like: Option<PeriodId>,
+    ) -> Option<&'t TariffPeriod> {
+        let traffic = self.traffic_for(like).limit_bytes;
+        periods.into_iter().min_by_key(|p| {
+            (
+                (i64::from(p.days) - i64::from(days)).abs(),
+                self.period_traffic(p).limit_bytes != traffic,
+            )
+        })
+    }
+
+    pub fn any_limited(&self) -> bool {
+        self.traffic.is_limited()
+            || self
+                .periods
+                .iter()
+                .any(|p| p.active && self.period_traffic(p).is_limited())
+    }
+
     pub fn sellable_period(
         &self,
         id: PeriodId,
@@ -381,7 +429,7 @@ impl Tariff {
             days: period.days,
             devices_included: self.devices.included,
             max_extra_devices: self.devices.max_extra(),
-            traffic: self.traffic,
+            traffic: self.period_traffic(period),
             traffic_leftover: self.traffic_leftover(),
             renewal: self.renewal,
             squads: self.squads.clone(),
@@ -397,7 +445,7 @@ impl Tariff {
     }
 
     pub fn traffic_packs(&self, currency: Currency) -> Vec<&TrafficPack> {
-        if !self.traffic.is_limited() {
+        if !self.any_limited() {
             return Vec::new();
         }
         self.quota_packs(currency)
@@ -415,9 +463,28 @@ impl Tariff {
             return Err(DomainError::invalid("name", "название тарифа не задано"));
         }
         self.traffic.validate()?;
-        for period in &self.periods {
+        for (index, period) in self.periods.iter().enumerate() {
             if period.days == 0 {
                 return Err(DomainError::invalid("days", "срок должен быть больше нуля"));
+            }
+            if period.traffic_limit_bytes == Some(0) {
+                return Err(DomainError::invalid(
+                    "period_traffic_limit_bytes",
+                    "трафик срока 0 байт не имеет смысла: оставьте поле пустым для общего лимита",
+                ));
+            }
+            if period.active
+                && self.periods[..index].iter().any(|other| {
+                    other.active
+                        && other.days == period.days
+                        && self.period_traffic(other).limit_bytes
+                            == self.period_traffic(period).limit_bytes
+                })
+            {
+                return Err(DomainError::invalid(
+                    "days",
+                    same_term_reason(period.days, self.traffic_by_period()),
+                ));
             }
             period.prices.validate("price")?;
             if matches!(period.stars, Some(Stars(n)) if n <= 0) {
@@ -435,6 +502,14 @@ impl Tariff {
             addon.validate()?;
         }
         Ok(())
+    }
+}
+
+pub fn same_term_reason(days: u32, by_period: bool) -> String {
+    if by_period {
+        format!("два срока по {days} дн. с одинаковым трафиком: укажите у них разный трафик")
+    } else {
+        format!("срок {days} дней указан дважды")
     }
 }
 
@@ -534,6 +609,8 @@ pub struct PeriodOffer {
     pub stars_savings_percent: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub promotion: Option<OfferPromotion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traffic_limit_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -611,6 +688,7 @@ pub fn period_offers(
                 stars_per_month,
                 stars_savings_percent,
                 promotion,
+                traffic_limit_bytes: p.traffic_limit_bytes,
             })
         })
         .collect()
@@ -662,6 +740,7 @@ pub(crate) mod fixtures {
 
     pub fn period(id: i64, days: u32, usd: i64, rub: i64, stars: i64) -> TariffPeriod {
         TariffPeriod {
+            traffic_limit_bytes: None,
             id: PeriodId(id),
             days,
             prices: CurrencyPrices {
@@ -942,5 +1021,99 @@ mod tests {
         empty.traffic_addon = Some(TrafficAddon::default());
         assert!(empty.validate().is_ok());
         assert_eq!(unblock().traffic_leftover(), TrafficLeftover::Burn);
+    }
+
+    fn with_terms() -> Tariff {
+        let mut tariff = unblock();
+        let mut small = period(34, 30, 199, 149, 100);
+        small.traffic_limit_bytes = Some(50 * GIB);
+        let mut big = period(35, 30, 499, 349, 250);
+        big.traffic_limit_bytes = Some(500 * GIB);
+        tariff.periods.insert(0, small);
+        tariff.periods.push(big);
+        tariff
+    }
+
+    #[test]
+    fn у_срока_свой_трафик_а_пустое_поле_берёт_общий() {
+        let tariff = with_terms();
+        assert!(tariff.validate().is_ok());
+        assert!(tariff.traffic_by_period());
+        assert!(!unblock().traffic_by_period());
+        let small = tariff.period(PeriodId(34)).unwrap();
+        let common = tariff.period(PeriodId(31)).unwrap();
+        let snapshot = tariff.snapshot(small);
+        assert_eq!(snapshot.traffic.limit_bytes, Some(50 * GIB));
+        assert_eq!(snapshot.traffic.reset, crate::traffic::TrafficReset::Month);
+        assert_eq!(tariff.snapshot(common).traffic, tariff.traffic);
+        assert_eq!(
+            tariff.traffic_for(Some(PeriodId(35))).limit_bytes,
+            Some(500 * GIB)
+        );
+        assert_eq!(tariff.traffic_for(None), tariff.traffic);
+        assert_eq!(tariff.traffic_for(Some(PeriodId(999))), tariff.traffic);
+        let offers = period_offers(&tariff, Currency::Rub, None);
+        assert_eq!(offers[0].traffic_limit_bytes, Some(50 * GIB));
+        assert_eq!(offers[1].traffic_limit_bytes, None);
+        let plain = serde_json::to_value(period_offers(&unblock(), Currency::Rub, None)).unwrap();
+        assert!(plain[0].get("traffic_limit_bytes").is_none());
+    }
+
+    #[test]
+    fn сроки_с_одними_днями_различаются_трафиком() {
+        let mut same = with_terms();
+        same.periods[0].traffic_limit_bytes = Some(300 * GIB);
+        let Err(DomainError::InvalidValue { reason, .. }) = same.validate() else {
+            panic!("одинаковый трафик у двух сроков по 30 дней прошёл проверку");
+        };
+        assert!(reason.contains("одинаковым трафиком"), "{reason}");
+        same.periods[0].active = false;
+        assert!(same.validate().is_ok());
+        let mut zero = with_terms();
+        zero.periods[0].traffic_limit_bytes = Some(0);
+        assert!(zero.validate().is_err());
+        let mut twice = unblock();
+        twice.periods.push(period(36, 30, 1, 1, 1));
+        let Err(DomainError::InvalidValue { reason, .. }) = twice.validate() else {
+            panic!("два одинаковых срока прошли проверку");
+        };
+        assert_eq!(reason, "срок 30 дней указан дважды");
+    }
+
+    #[test]
+    fn ближайший_срок_при_равных_днях_берётся_с_тем_же_трафиком() {
+        let tariff = with_terms();
+        let near = |days, like| {
+            tariff
+                .nearest_period(&tariff.periods, days, like)
+                .unwrap()
+                .id
+        };
+        assert_eq!(near(30, Some(PeriodId(35))), PeriodId(35));
+        assert_eq!(near(30, Some(PeriodId(34))), PeriodId(34));
+        assert_eq!(near(30, None), PeriodId(31));
+        assert_eq!(near(80, Some(PeriodId(34))), PeriodId(32));
+        let only_common: Vec<_> = tariff
+            .periods
+            .iter()
+            .filter(|p| p.id != PeriodId(34))
+            .collect();
+        assert_eq!(
+            tariff
+                .nearest_period(only_common, 30, Some(PeriodId(34)))
+                .unwrap()
+                .id,
+            PeriodId(31)
+        );
+    }
+
+    #[test]
+    fn пакеты_трафика_есть_если_лимит_только_у_срока() {
+        let mut tariff = with_terms();
+        tariff.traffic = TrafficPolicy::UNLIMITED;
+        assert!(tariff.any_limited());
+        assert_eq!(tariff.traffic_packs(Currency::Rub).len(), 1);
+        tariff.periods.retain(|p| p.traffic_limit_bytes.is_none());
+        assert!(!tariff.any_limited());
     }
 }

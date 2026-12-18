@@ -44,6 +44,8 @@ async fn make_tariff(db: &TestDb, category_id: CategoryId, name: &str, sort: i32
             external_squad: None,
             periods: vec![
                 NewPeriod {
+                    id: None,
+                    traffic_limit_bytes: None,
                     days: 7,
                     prices: CurrencyPrices {
                         usd: Some(99),
@@ -54,6 +56,8 @@ async fn make_tariff(db: &TestDb, category_id: CategoryId, name: &str, sort: i32
                     active: true,
                 },
                 NewPeriod {
+                    id: None,
+                    traffic_limit_bytes: None,
                     days: 30,
                     prices: CurrencyPrices {
                         usd: Some(299),

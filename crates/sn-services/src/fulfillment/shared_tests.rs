@@ -191,6 +191,8 @@ fn input_of(tariff: &Tariff) -> crate::tariffs::TariffInput {
             .periods
             .iter()
             .map(|p| crate::tariffs::PeriodInput {
+                id: None,
+                traffic_limit_bytes: None,
                 days: p.days,
                 prices: p.prices,
                 stars: p.stars,

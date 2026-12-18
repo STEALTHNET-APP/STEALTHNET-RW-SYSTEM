@@ -2,7 +2,7 @@ import { count, groupDigits, money, NBSP, periodLabel, plural } from '../../lib/
 import type { Currency } from '../../lib/types';
 
 export type Prices = { usd: number | null; rub: number | null };
-export type Period = { id: number; days: number; prices: Prices; stars: number | null; sort: number; active: boolean };
+export type Period = { id: number; days: number; prices: Prices; stars: number | null; sort: number; active: boolean; traffic_limit_bytes?: number | null };
 export type Devices = { included: number; extra: { max: number; monthly: Prices; monthly_stars: number | null } | null };
 export type TrafficReset = 'no_reset' | 'day' | 'week' | 'month' | 'month_rolling' | 'on_payment';
 export type Traffic = { limit_bytes: number | null; reset: TrafficReset };
@@ -206,7 +206,7 @@ export function salesWord(n: number): string {
   return `${word} за 30 дней`;
 }
 
-export type DraftPeriod = { key: string; id: number | null; days: string; price: string; stars: string; other: number | null; sort: number; active: boolean };
+export type DraftPeriod = { key: string; id: number | null; days: string; price: string; stars: string; other: number | null; sort: number; active: boolean; traffic?: number | null };
 
 export type DraftPack = { key: string; gb: string; price: string; stars: string; other: number | null };
 
@@ -268,6 +268,7 @@ export function draftOf(tariff: Tariff, channels: Channels, currency: Currency, 
       other: other(p.prices),
       sort: p.sort,
       active: p.active,
+      traffic: p.traffic_limit_bytes ?? null,
     })),
     included: String(tariff.devices.included),
     extraOn: tariff.devices.extra !== null,
@@ -391,7 +392,7 @@ export function inputOf(draft: Draft, currency: Currency): { body: unknown; erro
       return { body: null, error: 'Цена в звёздах: целое число больше нуля' };
     }
     const prices = currency === 'RUB' ? { rub: price, usd: p.other } : { usd: price, rub: p.other };
-    periods.push({ days, prices, stars, sort: index, active: p.active });
+    periods.push({ ...(p.id === null ? {} : { id: p.id }), ...(p.traffic ? { traffic_limit_bytes: p.traffic } : {}), days, prices, stars, sort: index, active: p.active });
   }
   const included = Number(draft.included);
   if (!Number.isInteger(included) || included < 1 || included > 100) {

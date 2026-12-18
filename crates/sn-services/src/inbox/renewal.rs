@@ -26,8 +26,9 @@ fn renewal_order(
         .iter()
         .position(|p| Some(p.id) == wanted)
         .or_else(|| {
-            (0..tariff.periods.len())
-                .min_by_key(|i| (i64::from(tariff.periods[*i].days) - i64::from(days)).abs())
+            let near =
+                tariff.nearest_period(&tariff.periods, days, subscription.autorenew.period_id)?;
+            tariff.periods.iter().position(|p| p.id == near.id)
         })
         .ok_or_else(|| ServiceError::rejected("renewal.no_period", "у тарифа нет сроков"))?;
     {

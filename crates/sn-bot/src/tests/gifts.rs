@@ -56,6 +56,8 @@ async fn standard(db: &TestDb) -> sn_domain::tariff::Tariff {
             squads: vec![SquadId(uuid::Uuid::from_u128(1))],
             external_squad: None,
             periods: vec![NewPeriod {
+                id: None,
+                traffic_limit_bytes: None,
                 days: 30,
                 prices: CurrencyPrices {
                     usd: Some(299),
@@ -739,6 +741,8 @@ async fn подарок_тарифа_с_одним_сроком_сразу_ве�
                 external_squad: None,
                 periods: vec![
                     NewPeriod {
+                        id: None,
+                        traffic_limit_bytes: None,
                         days: 30,
                         prices: CurrencyPrices {
                             usd: Some(499),
@@ -749,6 +753,8 @@ async fn подарок_тарифа_с_одним_сроком_сразу_ве�
                         active: true,
                     },
                     NewPeriod {
+                        id: None,
+                        traffic_limit_bytes: None,
                         days: 90,
                         prices: CurrencyPrices {
                             usd: Some(1_299),

@@ -33,6 +33,8 @@ pub struct AppOption {
     pub duration_days: u32,
     pub price: Number,
     pub price_per_month: Option<Number>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub traffic_limit_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -681,6 +683,7 @@ fn plan(offer: ClientOffer, guest: bool, replaces: bool) -> AppPlan {
                 price: price(period.price),
                 price_per_month: (period.days >= MONTHS_PRICE_FROM_DAYS)
                     .then(|| price(period.per_month)),
+                traffic_limit_bytes: period.traffic_limit_bytes,
             })
             .collect(),
     }

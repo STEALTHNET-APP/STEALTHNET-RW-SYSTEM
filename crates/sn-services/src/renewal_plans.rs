@@ -3,7 +3,7 @@ use crate::error::{ServiceError, ServiceResult};
 use crate::services::Services;
 use serde::Serialize;
 use sn_domain::access::ClientChannel;
-use sn_domain::ids::{CategoryId, ClientId, SquadId, SubscriptionId, TariffId};
+use sn_domain::ids::{CategoryId, ClientId, PeriodId, SquadId, SubscriptionId, TariffId};
 use sn_domain::lang;
 use sn_domain::module::ModuleId;
 use sn_domain::money::{Money, Stars};
@@ -29,7 +29,8 @@ struct PlanTerms {
 }
 
 impl PlanTerms {
-    fn of(services: &Services, tariff: &Tariff) -> PlanTerms {
+    fn of(services: &Services, tariff: &Tariff, period: PeriodId) -> PlanTerms {
+        let traffic = tariff.traffic_for(Some(period));
         PlanTerms {
             included: tariff.devices.included,
             extra: sellable(services, tariff).map(|(extra, monthly)| {
@@ -40,7 +41,7 @@ impl PlanTerms {
                     tariff.device_discounts.clone(),
                 )
             }),
-            traffic: tariff.traffic.is_limited().then_some(tariff.traffic),
+            traffic: traffic.is_limited().then_some(traffic),
             squads: tariff.squads.iter().copied().collect(),
             external_squad: tariff.external_squad,
         }
@@ -65,7 +66,7 @@ pub fn same_plan(
     let [period] = own.periods.as_slice() else {
         return vec![own.clone()];
     };
-    let terms = PlanTerms::of(services, &own.tariff);
+    let terms = PlanTerms::of(services, &own.tariff, period.period_id);
     let mut lengths = BTreeSet::from([period.days]);
     offers
         .iter()
@@ -77,7 +78,7 @@ pub fn same_plan(
                 return false;
             };
             offer.category.id == own.category.id
-                && PlanTerms::of(services, &offer.tariff) == terms
+                && PlanTerms::of(services, &offer.tariff, only.period_id) == terms
                 && lengths.insert(only.days)
         })
         .cloned()

@@ -174,6 +174,8 @@ async fn tariff(store: &Store) {
         .await
         .unwrap();
     let period = |days: u32, rub: i64| NewPeriod {
+        id: None,
+        traffic_limit_bytes: None,
         days,
         prices: CurrencyPrices {
             usd: None,
@@ -1333,6 +1335,80 @@ async fn в_подсказке_перечислены_включённые_ва�
     .unwrap()
     .text;
     assert!(none.contains("Пробного периода нет."), "{none}");
+    drop(conn);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn в_подсказке_у_срока_свой_трафик_если_он_задан() {
+    let Some(db) = sn_store::testing::test_store().await else {
+        return;
+    };
+    tariff(&db.store).await;
+    let gib = sn_domain::traffic::GIB;
+    let mut conn = db.store.conn().await.unwrap();
+    let category = conn.tariffs().categories(false).await.unwrap()[0].id;
+    let period = |days: u32, rub: i64, own: Option<u64>| NewPeriod {
+        id: None,
+        traffic_limit_bytes: own,
+        days,
+        prices: CurrencyPrices {
+            usd: None,
+            rub: Some(rub),
+        },
+        stars: None,
+        sort: 0,
+        active: true,
+    };
+    conn.tariffs()
+        .create(&NewTariff {
+            category_id: category,
+            name: "Сроки".into(),
+            description: None,
+            on_sale: true,
+            sort: 2,
+            devices: DevicePolicy {
+                included: 1,
+                extra: None,
+            },
+            traffic: TrafficPolicy {
+                limit_bytes: Some(100 * gib),
+                reset: sn_domain::traffic::TrafficReset::Month,
+            },
+            traffic_addon: None,
+            squads: vec![SquadId(Uuid::from_u128(7))],
+            external_squad: None,
+            periods: vec![period(30, 14_900, Some(50 * gib)), period(30, 19_900, None)],
+        })
+        .await
+        .unwrap();
+    let text = prompt::facts(
+        &mut conn,
+        &settings(),
+        sn_domain::access::ClientChannel::Bot,
+        None,
+    )
+    .await
+    .unwrap()
+    .text;
+    assert!(
+        text.contains("Тариф «Сроки»: 1 устройство, трафик зависит от срока."),
+        "{text}"
+    );
+    assert!(
+        text.contains("30\u{a0}дней, трафик 50\u{a0}ГБ в месяц — "),
+        "{text}"
+    );
+    assert!(
+        text.contains("30\u{a0}дней, трафик 100\u{a0}ГБ в месяц — "),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "Тариф «Стандарт»: 3 устройства, трафик без ограничений. Сроки и цены: 30\u{a0}дней — "
+        ),
+        "{text}"
+    );
     drop(conn);
     db.cleanup().await;
 }

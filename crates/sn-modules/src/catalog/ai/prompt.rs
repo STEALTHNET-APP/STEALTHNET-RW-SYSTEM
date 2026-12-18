@@ -137,11 +137,27 @@ pub async fn facts(
                 continue;
             }
             offered += 1;
+            let by_period = tariff.traffic_by_period();
+            let term = |p: &sn_domain::tariff::TariffPeriod| {
+                if by_period {
+                    format!(
+                        "{}, {}",
+                        format::days(p.days),
+                        traffic_text(&tariff.period_traffic(p))
+                    )
+                } else {
+                    format::days(p.days)
+                }
+            };
             let mut line = format!(
                 "- Тариф «{}»: {}, {}.",
                 tariff.name.trim(),
                 devices_word(tariff.devices.included),
-                traffic_text(&tariff.traffic)
+                if by_period {
+                    "трафик зависит от срока".to_string()
+                } else {
+                    traffic_text(&tariff.traffic)
+                }
             );
             let periods: Vec<String> = tariff
                 .offered_periods(currency)
@@ -149,11 +165,7 @@ pub async fn facts(
                 .filter_map(|p| {
                     let price = p.price(currency)?;
                     prices.push(price.minor);
-                    Some(format!(
-                        "{} — {}",
-                        format::days(p.days),
-                        format::money(price)
-                    ))
+                    Some(format!("{} — {}", term(p), format::money(price)))
                 })
                 .collect();
             line.push_str(&format!(" Сроки и цены: {}.", periods.join("; ")));
@@ -164,11 +176,7 @@ pub async fn facts(
                     .filter_map(|p| {
                         let price = discounted(p.price(currency)?, promotion.percent);
                         prices.push(price.minor);
-                        Some(format!(
-                            "{} — {}",
-                            format::days(p.days),
-                            format::money(price)
-                        ))
+                        Some(format!("{} — {}", term(p), format::money(price)))
                     })
                     .collect();
                 let until = promotion.ends_at.map_or_else(String::new, |end| {

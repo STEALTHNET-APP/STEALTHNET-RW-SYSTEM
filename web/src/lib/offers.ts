@@ -38,6 +38,7 @@ export type OfferLike = {
 export type OwnTariff = {
   tariff_id: number | null;
   period_days: number | null;
+  period_id?: number | null;
   extra_devices: number;
   device_limit?: number | null;
   trial?: boolean;
@@ -49,6 +50,7 @@ export type OwnView = {
   subscription: {
     tariff_id: number | null;
     period_days: number | null;
+    autorenew?: { period_id: number | null } | null;
     extra_devices: number;
     device_limit?: number | null;
     kind: string;
@@ -162,6 +164,7 @@ export function ownOf(view: OwnView | null | undefined): OwnTariff | null {
   return {
     tariff_id: subscription.tariff_id,
     period_days: subscription.period_days,
+    period_id: subscription.autorenew?.period_id ?? null,
     extra_devices: subscription.extra_devices,
     device_limit: subscription.device_limit ?? null,
     trial: subscription.kind === 'trial',
@@ -219,7 +222,10 @@ function standard(offer: OfferLike, featured: Term | null): Period | undefined {
 }
 
 function ownPeriod(offer: OfferLike, own: OwnTariff | null): Period | undefined {
-  return own && own.tariff_id === offer.tariff.id ? offer.periods.find((p) => p.days === own.period_days) : undefined;
+  if (!own || own.tariff_id !== offer.tariff.id) {
+    return undefined;
+  }
+  return offer.periods.find((p) => p.period_id === own.period_id && p.days === own.period_days) ?? offer.periods.find((p) => p.days === own.period_days);
 }
 
 function sameMonths(offer: OfferLike, months: number | null): Period | undefined {
