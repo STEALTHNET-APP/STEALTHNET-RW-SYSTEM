@@ -239,7 +239,7 @@ const CHANNELS: Array<[keyof Channels, string]> = [
 
 type Holders = { clients: number; total: Money };
 
-type Renew = { charge_days_before: number; retry_days: number; enable_for_new: boolean; use_saved_card: boolean; grace_days?: number; grace_squad?: string | null; grace_traffic_bytes?: number | null; grace_traffic_notify?: boolean };
+type Renew = { charge_days_before: number; notice_hours_before?: number; retry_days: number; enable_for_new: boolean; use_saved_card: boolean; grace_days?: number; grace_squad?: string | null; grace_traffic_bytes?: number | null; grace_traffic_notify?: boolean };
 
 type GraceSquad = { uuid: string; name: string };
 
@@ -251,6 +251,7 @@ type Work = {
   channels: Record<string, Channels>;
   order: { usd: string[]; rub: string[] };
   charge: string;
+  notice: string;
   retry: string;
   grace: string;
   graceSquad: string;
@@ -489,6 +490,7 @@ export function SettingsPayments() {
         channels: Object.fromEntries(list.map((p) => [p.id, p.channels ?? ALL_CHANNELS])),
         order: { usd: fullOrder(core.settings.payment_order.usd, list, 'USD'), rub: fullOrder(core.settings.payment_order.rub, list, 'RUB') },
         charge: String(renew.charge_days_before),
+        notice: String(renew.notice_hours_before ?? 0),
         retry: String(renew.retry_days),
         grace: String(renew.grace_days ?? 0),
         graceSquad: renew.grace_squad ?? '',
@@ -592,6 +594,10 @@ export function SettingsPayments() {
       setStatus({ text: 'Дни автопродления: число от 0 до 30', bad: true });
       return;
     }
+    if (work.notice === '' || Number(work.notice) > 168) {
+      setStatus({ text: 'Укажите от 0 до 168 часов до автосписания', bad: true });
+      return;
+    }
     if (work.grace === '' || Number(work.grace) > 7) {
       setStatus({ text: 'Отсрочка после окончания: от 0 до 7 дней', bad: true });
       return;
@@ -636,6 +642,7 @@ export function SettingsPayments() {
       }
       if (
         work.charge !== base.charge ||
+        work.notice !== base.notice ||
         work.retry !== base.retry ||
         work.grace !== base.grace ||
         work.graceSquad !== base.graceSquad ||
@@ -648,6 +655,7 @@ export function SettingsPayments() {
           method: 'PUT',
           body: {
             charge_days_before: Number(work.charge),
+            notice_hours_before: Number(work.notice),
             retry_days: Number(work.retry),
             grace_days: Number(work.grace),
             grace_squad: work.graceSquad || null,
@@ -882,6 +890,14 @@ export function SettingsPayments() {
               <input className="fld num" inputMode="numeric" value={work.charge} onChange={(e) => edit({ charge: digits(e.target.value) })} aria-label="За сколько дней до окончания списывать" disabled={busy} />
               <span className="pay-lbl">{daysWord(work.charge)} до окончания</span>
             </label>
+          </div>
+          <div className="pay-renew">
+            <label className="pay-line">
+              <span className="pay-lbl">Напомнить за</span>
+              <input className="fld num" inputMode="numeric" value={work.notice} onChange={(e) => edit({ notice: e.target.value.replace(/\D/g, '').slice(0, 3) })} aria-label="За сколько часов до списания напомнить" disabled={busy} />
+              <span className="pay-lbl">{plural(Number(work.notice), 'час', 'часа', 'часов')}</span>
+            </label>
+            <span className="cap">Бот предупредит за 1–168 часов до первой попытки списания. Укажите 0, чтобы отключить.</span>
           </div>
           <div className="pay-renew">
             <label className="pay-line">

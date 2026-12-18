@@ -30,6 +30,7 @@ use sn_store::{AttemptResult, Db, DueCursor, InvoiceUpdate, LockSpace, Tx, audit
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+mod notice;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -323,6 +324,9 @@ impl<'a> AutoRenew<'a> {
                 _ => break,
             }
         }
+        if let Err(err) = self.upcoming_notices(now, page).await {
+            tracing::warn!(error = %err, "не удалось выбрать предупреждения об автосписании");
+        }
         Ok(report)
     }
 
@@ -586,6 +590,7 @@ impl<'a> AutoRenew<'a> {
                             "amount_text": format::money_exact(total),
                             "balance": balance,
                             "balance_text": format::money_exact(balance),
+                            "tariff": order.snapshot.as_ref().map(|s| &s.name),
                             "missing": total.checked_sub(balance)?,
                             "balance_off": !self.services.payments().balance_enabled(),
                         }),

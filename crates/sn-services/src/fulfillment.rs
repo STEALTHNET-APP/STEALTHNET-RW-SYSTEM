@@ -17,9 +17,10 @@ use sn_domain::ids::{
     CategoryId, ClientId, JobId, OrderId, RemnaUserId, SquadId, SubscriptionId, TariffId,
 };
 use sn_domain::jobs::JobPayload;
+use sn_domain::ledger::Wallet;
 use sn_domain::module::ModuleId;
 use sn_domain::order::{Order, OrderKind, OrderStatus, PurchaseIntent};
-use sn_domain::payment::Payment;
+use sn_domain::payment::{Payment, providers};
 use sn_domain::plan::{
     CounterSeen, CurrentTariff, FulfillmentPlan, HeldDevices, NewUserProfile, PlanAction,
     PlanInput, PlanKind, PlannedDevices, classify, plan,
@@ -405,13 +406,54 @@ async fn client_blocked(tx: &mut Tx, client_id: ClientId) -> Result<bool, Halt> 
     Ok(status.as_deref() == Some(ClientStatus::Blocked.as_str()))
 }
 
-async fn autorenew_charge(tx: &mut Tx, order_id: OrderId) -> Result<Option<Payment>, Halt> {
+async fn autorenew_charge(tx: &mut Tx, order_id: OrderId) -> Result<Option<Payment>, StoreError> {
     Ok(tx
         .payments()
         .for_order(order_id)
         .await?
         .into_iter()
         .find(|p| p.status.is_paid_like() && p.method.as_deref() == Some(AUTORENEW_METHOD)))
+}
+
+async fn notify_fulfilled(
+    tx: &mut Tx,
+    order: &Order,
+    subscription_id: SubscriptionId,
+    tariff: Option<&str>,
+    expire_at: DateTime<Utc>,
+) -> ServiceResult<()> {
+    let mut params = serde_json::json!({
+        "order_id": order.public_id,
+        "order_kind": order.kind,
+        "subscription_id": subscription_id,
+        "tariff": tariff,
+        "expire_at": expire_at,
+    });
+    if order.kind == OrderKind::Renewal
+        && let Some(payment) = autorenew_charge(tx, order.id).await?
+        && let Some(amount) = payment.amount.as_money()
+        && amount.minor > 0
+    {
+        let balance = tx
+            .ledger()
+            .balance(order.client_id, Wallet::Main, amount.currency)
+            .await?;
+        params["autorenew"] = serde_json::json!(true);
+        params["from_balance"] = serde_json::json!(payment.provider.as_str() == providers::BALANCE);
+        params["amount"] = serde_json::json!(amount);
+        params["balance"] = serde_json::json!(balance);
+    }
+    tx.jobs()
+        .enqueue(
+            &JobPayload::Notify {
+                client_id: order.client_id,
+                template: FULFILLED_TEMPLATE.into(),
+                params,
+            },
+            None,
+        )
+        .await?;
+    Ok(())
 }
 
 fn db_count(value: u32, what: &str) -> Result<i32, Halt> {
@@ -1286,22 +1328,14 @@ impl<'a> Fulfillment<'a> {
             self.sync_from_panel(&mut tx, &order, subscription, user)
                 .await?;
             if changed && !tx.clients().get(order.client_id).await?.is_blocked() {
-                tx.jobs()
-                    .enqueue(
-                        &JobPayload::Notify {
-                            client_id: order.client_id,
-                            template: FULFILLED_TEMPLATE.into(),
-                            params: serde_json::json!({
-                                "order_id": fulfilled.public_id,
-                                "order_kind": fulfilled.kind,
-                                "subscription_id": subscription.id,
-                                "tariff": order.snapshot.as_ref().map(|s| s.name.clone()),
-                                "expire_at": user.expire_at,
-                            }),
-                        },
-                        None,
-                    )
-                    .await?;
+                notify_fulfilled(
+                    &mut tx,
+                    &fulfilled,
+                    subscription.id,
+                    order.snapshot.as_ref().map(|s| s.name.as_str()),
+                    user.expire_at,
+                )
+                .await?;
                 notified = true;
             }
         }
@@ -2718,22 +2752,14 @@ impl<'a> Fulfillment<'a> {
                     ))
                     .await?;
             } else {
-                tx.jobs()
-                    .enqueue(
-                        &JobPayload::Notify {
-                            client_id: order.client_id,
-                            template: FULFILLED_TEMPLATE.into(),
-                            params: serde_json::json!({
-                                "order_id": fulfilled.public_id,
-                                "order_kind": fulfilled.kind,
-                                "subscription_id": subscription.id,
-                                "tariff": snapshot.name,
-                                "expire_at": user.expire_at,
-                            }),
-                        },
-                        None,
-                    )
-                    .await?;
+                notify_fulfilled(
+                    &mut tx,
+                    &fulfilled,
+                    subscription.id,
+                    Some(&snapshot.name),
+                    user.expire_at,
+                )
+                .await?;
                 if matches!(plan.kind, PlanKind::Renewal | PlanKind::Change) {
                     crate::remna_contacts::queue(&mut tx, order.client_id).await?;
                 }

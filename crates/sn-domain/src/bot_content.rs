@@ -4364,11 +4364,25 @@ pub static CATALOG: &[Entry] = &[
         &[],
     ),
     text(
+        "notify.autorenew_success",
+        Notify,
+        "Автопродление с баланса",
+        "Подписка «{tariff}» продлена до {date}. С баланса списано {amount}. Остаток на балансе: {balance}.",
+        &[TARIFF, DATE, AMOUNT, BALANCE],
+    ),
+    text(
+        "notify.autorenew_success_card",
+        Notify,
+        "Автопродление с сохранённой карты",
+        "Подписка «{tariff}» продлена до {date}. С карты списано {amount}.",
+        &[TARIFF, DATE, AMOUNT, BALANCE],
+    ),
+    text(
         "notify.autorenew_upcoming",
         Notify,
         "Скоро автопродление",
-        "{date} спишем {amount} за продление подписки. Если на балансе не хватит, пополните его заранее.",
-        &[DATE, AMOUNT],
+        "{date} попробуем списать {amount} за продление подписки.",
+        &[DATE, AMOUNT, TARIFF, BALANCE],
     ),
     text(
         "notify.autorenew_upcoming_plain",
@@ -4382,7 +4396,7 @@ pub static CATALOG: &[Entry] = &[
         Notify,
         "Автопродление не прошло",
         "Не получилось продлить подписку: не хватает {missing}. Пополните баланс — продлим автоматически.",
-        &[MISSING],
+        &[MISSING, TARIFF, AMOUNT, BALANCE],
     ),
     text(
         "notify.autorenew_failed_plain",
@@ -4971,7 +4985,13 @@ pub const REFERRAL_LEVEL1: &str = "notify.referral_level1";
 pub const REFERRAL_LEVEL2: &str = "notify.referral_level2";
 
 pub fn follows(key: &str) -> Option<&'static str> {
-    matches!(key, REFERRAL_LEVEL1 | REFERRAL_LEVEL2).then_some(REFERRAL_CREDIT)
+    match key {
+        REFERRAL_LEVEL1 | REFERRAL_LEVEL2 => Some(REFERRAL_CREDIT),
+        "notify.autorenew_success" | "notify.autorenew_success_card" => {
+            Some("notify.subscription_renewed")
+        }
+        _ => None,
+    }
 }
 
 pub const TWINS_HIDDEN: &str = "Обе кнопки продления скрыть нельзя: оставьте «Продлить или сменить тариф» в главном меню или «Продлить» на экране «Подписка»";

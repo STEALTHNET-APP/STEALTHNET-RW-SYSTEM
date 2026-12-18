@@ -54,12 +54,16 @@ async fn вкладка_открытая_до_обновления_не_выкл
     let mut new = renew.clone();
     new["grace_traffic_bytes"] = json!(1_073_741_824_i64);
     new["grace_traffic_notify"] = json!(true);
+    new["notice_hours_before"] = json!(24);
     put(&h, &owner, "autorenew", new.clone()).await;
     let kept = put(&h, &owner, "autorenew", renew).await;
     assert_eq!(kept["grace_traffic_bytes"], 1_073_741_824_i64, "{kept}");
     assert_eq!(kept["grace_traffic_notify"], true, "{kept}");
+    assert_eq!(kept["notice_hours_before"], 24);
+    new["notice_hours_before"] = json!(0);
     new["grace_traffic_bytes"] = json!(null);
     let cleared = put(&h, &owner, "autorenew", new).await;
+    assert_eq!(cleared["notice_hours_before"], 0);
     assert_eq!(cleared["grace_traffic_bytes"], Value::Null, "{cleared}");
 
     let block = |view: &Value, list: &str, kind: &str| {

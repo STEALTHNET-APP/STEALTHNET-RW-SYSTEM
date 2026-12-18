@@ -22,6 +22,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 mod addons;
 mod admin_menu;
 mod alerts;
+mod autorenew_notices;
 mod balance_off;
 mod broadcast;
 mod broadcast_video;
