@@ -120,6 +120,7 @@ export type PeriodOffer = {
   stars_per_month: number | null;
   stars_savings_percent: number | null;
   promotion?: OfferPromotion | null;
+  traffic_limit_bytes?: number | null;
 };
 
 export type TariffOffer = {
@@ -252,6 +253,21 @@ export function gb(bytes: number): string {
 
 export function gbText(bytes: number): string {
   return t('{n} ГБ', { n: gb(bytes) });
+}
+
+type TrafficOffer = { tariff: { traffic?: { limit_bytes: number | null } }; periods: readonly Pick<PeriodOffer, 'traffic_limit_bytes'>[] };
+
+export function termsTraffic(offer: TrafficOffer | null | undefined): boolean {
+  return !!offer?.periods.some((p) => p.traffic_limit_bytes);
+}
+
+export function periodLimit(offer: TrafficOffer, period: Pick<PeriodOffer, 'traffic_limit_bytes'> | null | undefined): number {
+  return period?.traffic_limit_bytes ?? offer.tariff.traffic?.limit_bytes ?? 0;
+}
+
+export function periodGb(offer: TrafficOffer, period: Pick<PeriodOffer, 'traffic_limit_bytes'>): string {
+  const limit = periodLimit(offer, period);
+  return limit ? gbText(limit) : t('без лимита');
 }
 
 function nextMonthFirst(now = new Date()): Date {

@@ -38,6 +38,8 @@ import {
   RESETS,
   salesWord,
   sortPeriodsByDays,
+  periodTraffic,
+  termsWithTraffic,
   termText,
   trafficText,
   type AfterEnd,
@@ -598,9 +600,10 @@ export function Tariffs() {
         const sales = st?.sales_30d ?? 0;
         const opened = draft?.id === tariff.id;
         const packs = tariff.traffic_addon?.packs ?? [];
+        const byPeriod = termsWithTraffic(tariff.periods);
         const meta = [
           devicesText(tariff.devices, tariff.device_discounts ?? []),
-          trafficText(tariff.traffic),
+          byPeriod ? (tariff.periods.some((p) => p.active && !p.traffic_limit_bytes) ? `общий: ${trafficText(tariff.traffic)}` : null) : trafficText(tariff.traffic),
           packs.length ? `докупка трафика${tariff.traffic.limit_bytes ? '' : ' к квотам'} по ${packs.map((p) => p.gb).join(', ')} ГБ` : null,
           `сквады: ${tariff.squads.map(squadName).join(', ')}`,
         ]
@@ -624,7 +627,7 @@ export function Tariffs() {
                 <div className="tf-prices">
                   {tariff.periods.map((p) => (
                     <span key={p.id} className="tf-price">
-                      <span className="muted">{termText(p.days)}</span>
+                      <span className="muted">{byPeriod ? `${termText(p.days)} · ${periodTraffic(p, tariff.traffic)}` : termText(p.days)}</span>
                       <strong className="num">{priceText(priceOf(p.prices, currency), currency)}</strong>
                     </span>
                   ))}
@@ -946,6 +949,19 @@ function TariffForm({ draft, categories, home, currency, squads, external, hwidO
                   {plural(Number(p.stars) || 0, 'звезда', 'звезды', 'звёзд')}
                 </span>
               </label>
+              <label className="tf-inline">
+                <span className="sr-only">Трафик срока, ГБ</span>
+                <input
+                  className="field num"
+                  inputMode="numeric"
+                  placeholder={draft.gb.trim() ? draft.gb : 'Без лимита'}
+                  value={p.gb ?? ''}
+                  onChange={(e) => setPeriod(p.key, { gb: e.target.value.replace(/\D/g, '').slice(0, 6) })}
+                  style={{ width: 96 }}
+                  disabled={busy}
+                />
+                <span className="muted">ГБ</span>
+              </label>
               <span className="muted tf-note">{note}</span>
               {(() => {
                 const bound = renewals.find((r) => r.period_id === p.id);
@@ -997,12 +1013,15 @@ function TariffForm({ draft, categories, home, currency, squads, external, hwidO
             </div>
           );
         })}
+        <span className="muted tf-cap">
+          Трафик у срока необязателен: пустое поле — общий лимит из блока «Трафик»{draft.gb.trim() ? `, сейчас ${draft.gb}${NBSP}ГБ` : ', сейчас без лимита'}. Сроков с одинаковым числом дней может быть несколько, если у них разный трафик.
+        </span>
         <button
           type="button"
           className="tf-add"
           onClick={() =>
             onEdit({
-              periods: [...draft.periods, { key: nextKey(), id: null, days: '', price: '', stars: '', other: null, sort: draft.periods.length, active: true }],
+              periods: [...draft.periods, { key: nextKey(), id: null, days: '', price: '', stars: '', other: null, sort: draft.periods.length, active: true, gb: '' }],
             })
           }
           disabled={busy || draft.periods.length >= 8}

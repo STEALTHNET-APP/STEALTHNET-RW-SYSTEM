@@ -199,6 +199,15 @@ export function termText(days: number): string {
   return periodLabel(days) ?? `${days}${NBSP}дней`;
 }
 
+export function periodTraffic(period: Pick<Period, 'traffic_limit_bytes'>, traffic: Traffic): string {
+  const bytes = period.traffic_limit_bytes ?? traffic.limit_bytes;
+  return bytes ? `${groupDigits(Math.round(bytes / GIB))}${NBSP}ГБ` : 'без лимита';
+}
+
+export function termsWithTraffic(periods: readonly Pick<Period, 'traffic_limit_bytes' | 'active'>[]): boolean {
+  return periods.some((p) => p.active && !!p.traffic_limit_bytes);
+}
+
 export function salesWord(n: number): string {
   const mod10 = n % 10;
   const mod100 = n % 100;
@@ -206,7 +215,7 @@ export function salesWord(n: number): string {
   return `${word} за 30 дней`;
 }
 
-export type DraftPeriod = { key: string; id: number | null; days: string; price: string; stars: string; other: number | null; sort: number; active: boolean; traffic?: number | null };
+export type DraftPeriod = { key: string; id: number | null; days: string; price: string; stars: string; other: number | null; sort: number; active: boolean; traffic?: number | null; gb?: string };
 
 export type DraftPack = { key: string; gb: string; price: string; stars: string; other: number | null };
 
@@ -269,6 +278,7 @@ export function draftOf(tariff: Tariff, channels: Channels, currency: Currency, 
       sort: p.sort,
       active: p.active,
       traffic: p.traffic_limit_bytes ?? null,
+      gb: p.traffic_limit_bytes ? String(Math.round(p.traffic_limit_bytes / GIB)) : '',
     })),
     included: String(tariff.devices.included),
     extraOn: tariff.devices.extra !== null,
@@ -392,7 +402,23 @@ export function inputOf(draft: Draft, currency: Currency): { body: unknown; erro
       return { body: null, error: 'Цена в звёздах: целое число больше нуля' };
     }
     const prices = currency === 'RUB' ? { rub: price, usd: p.other } : { usd: price, rub: p.other };
-    periods.push({ ...(p.id === null ? {} : { id: p.id }), ...(p.traffic ? { traffic_limit_bytes: p.traffic } : {}), days, prices, stars, sort: index, active: p.active });
+    const own = (p.gb ?? '').trim() ? Number(p.gb) : null;
+    if (own !== null && (!Number.isInteger(own) || own < 1 || own > 100000)) {
+      return { body: null, error: `Трафик срока ${days} дн.: от 1 до 100 000 ГБ или пусто` };
+    }
+    const bytes = own === null ? null : p.traffic && Math.round(p.traffic / GIB) === own ? p.traffic : own * GIB;
+    periods.push({ ...(p.id === null ? {} : { id: p.id }), ...(bytes === null ? {} : { traffic_limit_bytes: bytes }), days, prices, stars, sort: index, active: p.active });
+  }
+  const general = draft.gb.trim() ? Number(draft.gb) * GIB : null;
+  const byPeriod = periods.some((p) => p.active && p.traffic_limit_bytes !== undefined);
+  for (const [index, p] of periods.entries()) {
+    const limit = p.traffic_limit_bytes ?? general;
+    if (p.active && periods.slice(0, index).some((o) => o.active && o.days === p.days && (o.traffic_limit_bytes ?? general) === limit)) {
+      return {
+        body: null,
+        error: byPeriod ? `Два срока по ${p.days} дн. с одинаковым трафиком: укажите у них разный трафик` : `Срок ${p.days} дн. указан дважды`,
+      };
+    }
   }
   const included = Number(draft.included);
   if (!Number.isInteger(included) || included < 1 || included > 100) {

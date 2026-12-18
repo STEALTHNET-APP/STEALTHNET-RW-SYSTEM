@@ -12,7 +12,7 @@ import { BuyAsk, BuyWhich, WayBack } from './BuyWays';
 import { Card, useCabinet } from './CabinetApp';
 import { CancelPaymentButton, CancelPaymentError } from './CancelPayment';
 import type { PayResult } from './extras';
-import { gbText, ladderText, linesOf, resetPlan, stars, transitionText, type Catalog, type CheckoutMethod, type Quote, type QuoteLineView, TARIFF_BLOCKED, type TariffOffer } from './model';
+import { gbText, ladderText, linesOf, periodGb, periodLimit, resetPlan, stars, termsTraffic, transitionText, type Catalog, type CheckoutMethod, type Quote, type QuoteLineView, TARIFF_BLOCKED, type TariffOffer } from './model';
 import { waitTitle, type PaymentProgress } from './payments';
 import { checkPromo, handedCode, mineTitle, promoFailText, useMinePromo } from './promo';
 import { CABINET_SUB_KEY, useSubs } from './SubSwitch';
@@ -453,7 +453,7 @@ export function Pay() {
               };
 
   const limitNote = answer !== null && answer === target ? null : fullNote(full, offer?.category);
-  const limit = offer?.tariff.traffic.limit_bytes ?? 0;
+  const limit = offer ? periodLimit(offer, periodOffer) : 0;
   const trafficNote = limit ? t('Трафик: {traffic} {plan}.', { traffic: gbText(limit), plan: resetPlan(offer?.tariff.traffic.reset ?? 'no_reset') }) : null;
 
   const priceOf = (m: Money) => money(m);
@@ -618,6 +618,7 @@ export function Pay() {
                     onClick={() => (flat ? pickOffer(flatTerm(flat, o.tariff.id, choice, own)) : takePeriod(p.period_id))}
                   >
                     <span className="cb-term-name">{monthsLabel(p.months, p.days)}</span>
+                    {termsTraffic(o) ? <span className="cb-term-gb">{periodGb(o, p)}</span> : null}
                     {p.promotion ? (
                       <span className="cb-term-old">
                         <s>{starsMode && p.promotion.full_stars ? stars(p.promotion.full_stars) : priceOf(p.promotion.full_price)}</s> <strong>{promoCut(p.promotion.percent)}</strong>
@@ -754,7 +755,7 @@ export function Pay() {
                     return (
                       <>
                         <div className="cb-line">
-                          <span>{flat ? monthsLabel(periodOffer.months, periodOffer.days) : planWithTerm(offer.tariff.name, monthsLabel(periodOffer.months, periodOffer.days), periodOffer.days)}</span>
+                          <span>{flat ? monthsLabel(periodOffer.months, periodOffer.days) : planWithTerm(offer.tariff.name, monthsLabel(periodOffer.months, periodOffer.days), periodOffer.days)}{termsTraffic(offer) ? ` · ${periodGb(offer, periodOffer)}` : ''}</span>
                           <span className="num">{periodLine ? (starsMode && periodLine.stars !== null ? stars(periodLine.stars) : priceOf(periodLine.amount)) : ''}</span>
                         </div>
                         {extra && extra.max > 0 ? (

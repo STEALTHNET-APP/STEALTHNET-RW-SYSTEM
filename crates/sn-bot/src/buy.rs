@@ -416,17 +416,22 @@ async fn terms_screen(
     });
     let mut rest = Lines::new();
     rest.add(devices_included(c, first));
-    rest.add(traffic_line(c, first));
+    let bought = renewal
+        .subscription
+        .autorenew
+        .period_id
+        .filter(|id| renewal.terms[0].periods.iter().any(|p| p.period_id == *id));
+    rest.add(traffic_line(c, first, bought));
     let mut shown = Vec::new();
     for promotion in renewal.terms.iter().filter_map(promotion_of) {
         if shown.contains(&promotion) {
             continue;
         }
-        let periods: Vec<PeriodOffer> = renewal
+        let periods: Vec<(String, &PeriodOffer)> = renewal
             .terms
             .iter()
             .filter(|o| promotion_of(o) == Some(promotion))
-            .flat_map(|o| o.periods.clone())
+            .flat_map(|o| o.periods.iter().map(move |p| (offer_term(o, p), p)))
             .collect();
         promotion_lines(c, &mut rest, &periods);
         shown.push(promotion);
@@ -434,10 +439,13 @@ async fn terms_screen(
     rest.add(ui::text(c, "buy.choose_period", &[]));
     let text = tariff_text(renewal.heading(services, c), description, rest);
     let mut keyboard = Keyboard::new();
-    for offer in &renewal.terms {
-        for period in &offer.periods {
-            keyboard = keyboard.push(period_button(c, period, format!("t:{}", offer.tariff.id)));
-        }
+    for (offer, period) in bought_first(&renewal.terms, renewal.subscription.autorenew.period_id) {
+        keyboard = keyboard.push(period_button(
+            c,
+            offer,
+            period,
+            format!("t:{}", offer.tariff.id),
+        ));
     }
     let back = single_back(services, client, Some(renewal.subscription.id)).await?;
     Ok(Screen::new(text)
@@ -1030,9 +1038,13 @@ async fn tariff_screen(
     if renew {
         rest.add(renew_note(c, &offer.category.name));
     }
+    let bought = first
+        .as_ref()
+        .and_then(|renewal| renewal.subscription.autorenew.period_id)
+        .filter(|id| offer.periods.iter().any(|p| p.period_id == *id));
     rest.add(devices_included(c, tariff));
-    rest.add(traffic_line(c, tariff));
-    promotion_lines(c, &mut rest, &offer.periods);
+    rest.add(traffic_line(c, tariff, bought));
+    promotion_lines(c, &mut rest, &offer_terms(offer));
     rest.add(ui::text(c, "buy.choose_period", &[]));
     let text = tariff_text(
         tariff_heading(&services, c, tariff, first.as_ref()),
@@ -1040,8 +1052,13 @@ async fn tariff_screen(
         rest,
     );
     let mut keyboard = Keyboard::new();
-    for period in &offer.periods {
-        keyboard = keyboard.push(period_button(c, period, format!("p:{}", period.period_id)));
+    for (offer, period) in bought_first([offer], bought) {
+        keyboard = keyboard.push(period_button(
+            c,
+            offer,
+            period,
+            format!("p:{}", period.period_id),
+        ));
     }
     Ok(Screen::new(text)
         .keyboard(
@@ -1085,8 +1102,50 @@ async fn blocked_screen(
         .section(Section::Buy))
 }
 
-fn period_button(c: &BotContent, period: &PeriodOffer, data: String) -> Option<Button> {
-    let days = text::days(period.days);
+pub(crate) fn term_label(
+    periods: &[PeriodOffer],
+    period: &PeriodOffer,
+    general: Option<u64>,
+    term: String,
+) -> String {
+    if !periods.iter().any(|p| p.traffic_limit_bytes.is_some()) {
+        return term;
+    }
+    let volume = match period.traffic_limit_bytes.or(general).filter(|b| *b > 0) {
+        Some(bytes) => text::traffic(bytes),
+        None => lang::pick("без лимита", "unlimited").to_string(),
+    };
+    format!("{term} · {volume}")
+}
+
+fn offer_term(offer: &TariffOffer, period: &PeriodOffer) -> String {
+    term_label(
+        &offer.periods,
+        period,
+        offer.tariff.traffic.limit_bytes,
+        text::days(period.days),
+    )
+}
+
+fn bought_first<'o>(
+    offers: impl IntoIterator<Item = &'o TariffOffer>,
+    bought: Option<PeriodId>,
+) -> Vec<(&'o TariffOffer, &'o PeriodOffer)> {
+    let mut rows: Vec<_> = offers
+        .into_iter()
+        .flat_map(|o| o.periods.iter().map(move |p| (o, p)))
+        .collect();
+    rows.sort_by_key(|(_, p)| Some(p.period_id) != bought);
+    rows
+}
+
+fn period_button(
+    c: &BotContent,
+    offer: &TariffOffer,
+    period: &PeriodOffer,
+    data: String,
+) -> Option<Button> {
+    let days = offer_term(offer, period);
     let price = text::money(period.price);
     let per_month = text::money(period.per_month);
     if let Some(promotion) = &period.promotion {
@@ -1174,14 +1233,30 @@ fn renew_note(c: &BotContent, category: &str) -> String {
     ui::text(c, "buy.category_renew", &[("category", Text(category))])
 }
 
-fn traffic_line(c: &BotContent, tariff: &Tariff) -> String {
-    match tariff.traffic.limit_bytes {
+fn offer_terms(offer: &TariffOffer) -> Vec<(String, &PeriodOffer)> {
+    offer
+        .periods
+        .iter()
+        .map(|p| (offer_term(offer, p), p))
+        .collect()
+}
+
+fn traffic_line(c: &BotContent, tariff: &Tariff, period: Option<PeriodId>) -> String {
+    if period.is_none() && tariff.traffic_by_period() {
+        return ui::text(
+            c,
+            "buy.tariff_traffic_terms",
+            &[("reset", Text(tariff.traffic.reset.short()))],
+        );
+    }
+    let traffic = tariff.traffic_for(period);
+    match traffic.limit_bytes {
         Some(limit) if limit > 0 => ui::text(
             c,
             "buy.tariff_traffic",
             &[
                 ("limit", Text(&text::traffic(limit))),
-                ("reset", Text(tariff.traffic.reset.short())),
+                ("reset", Text(traffic.reset.short())),
             ],
         ),
         _ => ui::text(c, "buy.tariff_unlimited", &[]),
@@ -1286,19 +1361,23 @@ fn single_info(
     if renew {
         rest.add(renew_note(c, &offer.category.name));
     }
-    rest.add(traffic_line(c, &offer.tariff));
-    promotion_lines(c, &mut rest, &offer.periods);
+    let only = match offer.periods.as_slice() {
+        [one] => Some(one.period_id),
+        _ => None,
+    };
+    rest.add(traffic_line(c, &offer.tariff, only));
+    promotion_lines(c, &mut rest, &offer_terms(offer));
     if price
         && let [period] = offer.periods.as_slice()
         && period.promotion.is_none()
     {
-        rest.add(period_price(c, period));
+        rest.add(period_price(c, offer, period));
     }
     tariff_text(heading, description_of(&offer.tariff), rest)
 }
 
-fn period_price(c: &BotContent, period: &PeriodOffer) -> String {
-    let days = text::days(period.days);
+fn period_price(c: &BotContent, offer: &TariffOffer, period: &PeriodOffer) -> String {
+    let days = offer_term(offer, period);
     let price = text::money(period.price);
     if period.months > 1 {
         ui::text(
@@ -1319,12 +1398,16 @@ fn period_price(c: &BotContent, period: &PeriodOffer) -> String {
     }
 }
 
-pub(crate) fn promotion_lines(c: &BotContent, lines: &mut Lines, periods: &[PeriodOffer]) {
-    let Some(promotion) = periods.iter().find_map(|p| p.promotion.as_ref()) else {
+pub(crate) fn promotion_lines(
+    c: &BotContent,
+    lines: &mut Lines,
+    periods: &[(String, &PeriodOffer)],
+) {
+    let Some(promotion) = periods.iter().find_map(|(_, p)| p.promotion.as_ref()) else {
         return;
     };
     lines.add(promotion_text(c, "buy.promotion", promotion, &[]));
-    for period in periods {
+    for (term, period) in periods {
         let Some(promotion) = &period.promotion else {
             continue;
         };
@@ -1332,7 +1415,7 @@ pub(crate) fn promotion_lines(c: &BotContent, lines: &mut Lines, periods: &[Peri
             c,
             "buy.promotion_period",
             &[
-                ("days", Text(&text::days(period.days))),
+                ("days", Text(term)),
                 ("price", Text(&text::money(period.price))),
                 ("full_price", Text(&text::money(promotion.full_price))),
             ],

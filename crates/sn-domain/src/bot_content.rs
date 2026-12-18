@@ -1967,6 +1967,13 @@ pub static CATALOG: &[Entry] = &[
         &[LIMIT, RESET],
     ),
     line(
+        "buy.tariff_traffic_terms",
+        Buy,
+        "Трафик зависит от срока",
+        "Трафик: зависит от срока, {reset}",
+        &[RESET],
+    ),
+    line(
         "buy.tariff_unlimited",
         Buy,
         "Трафик без лимита",

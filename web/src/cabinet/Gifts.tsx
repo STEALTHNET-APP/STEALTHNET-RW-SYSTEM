@@ -11,7 +11,7 @@ import { CancelGift } from './CancelGift';
 import { CancelPaymentButton, CancelPaymentError } from './CancelPayment';
 import type { ItemQuote, PayResult } from './extras';
 import { codeDaysText, failText, firstTarget, giftItem, giftName, giftState, giftUntil, GIFTS, limitNote, planText, shareLink, targetBody, term, type GiftOffers, type GiftTarget, type MyGift, type RedeemPreview, type Redeemed } from './gifting';
-import { stars, type CheckoutMethod, type QuoteLineView } from './model';
+import { periodGb, stars, termsTraffic, type CheckoutMethod, type QuoteLineView } from './model';
 import { waitTitle } from './payments';
 import { usePayWait, type PayWait } from './usePayWait';
 import { payTaken, type PayState } from '../lib/payWatch';
@@ -536,6 +536,7 @@ export function GiftsPage() {
                     {offer?.periods.map((p) => (
                       <button key={p.period_id} type="button" role="radio" aria-checked={period === p.period_id} className="cb-term-card" onClick={() => setPeriod(p.period_id)}>
                         <span className="cb-term-name">{term(p.days)}</span>
+                        {termsTraffic(offer) ? <span className="cb-term-gb">{periodGb(offer, p)}</span> : null}
                         {p.promotion ? (
                           <span className="cb-term-old">
                             <s>{starsMode && p.promotion.full_stars ? stars(p.promotion.full_stars) : money(p.promotion.full_price)}</s> <strong>{promoCut(p.promotion.percent)}</strong>
@@ -592,6 +593,7 @@ export function GiftsPage() {
                     <div className="cb-line">
                       <span>
                         {t('Подарок: «{name}» на {term}', { name: offer.tariff.name, term: term(periodOffer.days) })}
+                        {termsTraffic(offer) ? ` · ${periodGb(offer, periodOffer)}` : ''}
                       </span>
                       <span className="num">{giftFull ? lineText(giftFull) : totalText}</span>
                     </div>

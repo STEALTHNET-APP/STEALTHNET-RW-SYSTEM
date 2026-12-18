@@ -1254,6 +1254,12 @@
   font-weight: 800;
 }
 
+.cb-term-gb {
+  margin-top: -4px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
 .cb-term-price {
   font-size: 28px;
   font-weight: 800;

@@ -261,7 +261,15 @@
 }
 
 .tf-note {
-  min-width: 300px;
+  min-width: 0;
+}
+
+.tf-period > .tf-period-actions {
+  margin-left: auto;
+}
+
+.tf-cap {
+  font-size: 13px;
 }
 
 .tf-x {

@@ -4,7 +4,7 @@ import { api, ApiError } from '../lib/api';
 import { count, days as dayCount, money, MINUS, type Money } from '../lib/format';
 import { t } from '../lib/i18n';
 import { answerTargets, askedSub, buyStep, mayAsk, payingSearch, renewable, startOffers, stepKey } from '../cabinet/buyAsk';
-import { gbText, isPersonal, ladderText, linesOf, resetPlan, stars, transitionText, type Catalog, type CheckoutMethod, type Quote, TARIFF_BLOCKED, type TariffOffer } from '../cabinet/model';
+import { gbText, isPersonal, ladderText, linesOf, periodGb, periodLimit, resetPlan, stars, termsTraffic, transitionText, type Catalog, type CheckoutMethod, type Quote, TARIFF_BLOCKED, type TariffOffer } from '../cabinet/model';
 import { checkPromo, handedCode, mineTitle, promoFailText, useMinePromo } from '../cabinet/promo';
 import { fullCategory, fullNote, NEWEST, newTargetNote, payTargets, remember, resolveTarget, subName, subState, targetTitle, targetView, type PayTarget } from '../cabinet/subs';
 import { freshPlans, plansFor, ruledFlat, ruledTargets } from '../cabinet/renewPlans';
@@ -334,7 +334,7 @@ export function MiniPlans() {
   const change = !!view && !!offer && (fromTrial || (sameCategory === null ? quote?.kind === 'change' : !sameCategory));
   const transition = change && !fromTrial;
   const currentName = view && subs.length > 1 ? subName(view, subs, site) : (current?.tariff.name ?? view?.tariff?.name ?? null);
-  const limitBytes = offer?.tariff.traffic.limit_bytes ?? 0;
+  const limitBytes = offer ? periodLimit(offer, periodOffer) : 0;
   const extraMonthly: Money | null = extra && catalog ? { minor: catalog.currency === 'RUB' ? (extra.monthly.rub ?? 0) : (extra.monthly.usd ?? 0), currency: catalog.currency } : null;
   const limitNote = answer !== null && answer === target ? null : fullNote(full, offer?.category);
   const ladder = ladderText(offer?.tariff.device_discounts);
@@ -355,7 +355,7 @@ export function MiniPlans() {
   const named = !flat && (categories.length > 1 || siblings.length > 1);
   const renewing = typeof target === 'number' ? targetView(subs, target, multi) : null;
   const answered = answer !== null && targets.length < 2 && renewing ? targetTitle(renewing, subs, multi, site) : null;
-  const summary = [named && offer ? offer.tariff.name : null, periodOffer ? termName(periodOffer.months, periodOffer.days) : null, count(devices, 'устройство', 'устройства', 'устройств'), totalText || null]
+  const summary = [named && offer ? offer.tariff.name : null, periodOffer ? termName(periodOffer.months, periodOffer.days) : null, offer && periodOffer && termsTraffic(offer) ? periodGb(offer, periodOffer) : null, count(devices, 'устройство', 'устройства', 'устройств'), totalText || null]
     .filter((part): part is string => !!part)
     .join(' · ');
   const problem = paid ? null : stage === 'failed' ? t('Оплата не прошла. Попробуйте ещё раз или выберите другой способ.') : error;
@@ -694,7 +694,7 @@ export function MiniPlans() {
                 <span className="mn-dot" aria-hidden="true" />
                 <span className="mn-term-text">
                   <span className="mn-term-top">
-                    <strong>{termName(p.months, p.days)}</strong>
+                    <strong>{termsTraffic(o) ? `${termName(p.months, p.days)} · ${periodGb(o, p)}` : termName(p.months, p.days)}</strong>
                     <span className="mn-term-price">
                       {p.promotion ? <s className="mn-old num">{money(p.promotion.full_price)}</s> : null}
                       <strong className="num">{money(p.price)}</strong>

@@ -14,6 +14,7 @@ use sn_domain::money::Amount;
 use sn_domain::payment::providers;
 use sn_domain::plan::PlanKind;
 use sn_domain::subscription::SubscriptionKind;
+use sn_domain::tariff::PeriodOffer;
 use sn_modules::GrantTarget;
 use sn_modules::catalog::antibot;
 use sn_modules::catalog::gifts::{
@@ -138,7 +139,12 @@ pub async fn periods(
     }
     let mut keyboard = Keyboard::new();
     for period in &offer.periods {
-        let term = gifts::term(period.days);
+        let term = crate::buy::term_label(
+            &offer.periods,
+            period,
+            offer.tariff.traffic.limit_bytes,
+            gifts::term(period.days),
+        );
         let price = text::money(period.price);
         let data = format!("gp:{}:{}", tariff_id, period.period_id);
         keyboard = keyboard.push(match &period.promotion {
@@ -166,10 +172,28 @@ pub async fn periods(
         "gift.choose_period",
         &[("tariff", Text(&offer.tariff.name))],
     ));
-    crate::buy::promotion_lines(c, &mut lines, &offer.periods);
+    crate::buy::promotion_lines(c, &mut lines, &gift_terms(&offer));
     Ok(Screen::new(lines.text())
         .keyboard(keyboard.pair(ui::back(c, "gb"), ui::menu(c)))
         .section(Section::Gifts))
+}
+
+fn gift_terms(offer: &GiftOffer) -> Vec<(String, &PeriodOffer)> {
+    offer
+        .periods
+        .iter()
+        .map(|p| {
+            (
+                crate::buy::term_label(
+                    &offer.periods,
+                    p,
+                    offer.tariff.traffic.limit_bytes,
+                    text::days(p.days),
+                ),
+                p,
+            )
+        })
+        .collect()
 }
 
 fn parse_pick(rest: &str) -> Option<(GiftRequest, &str)> {
@@ -240,7 +264,7 @@ async fn quote(
     let mut lines = Lines::new();
     if let Some(offer) = single {
         let mut promotion = Lines::new();
-        crate::buy::promotion_lines(c, &mut promotion, &offer.periods);
+        crate::buy::promotion_lines(c, &mut promotion, &gift_terms(offer));
         let promotion = promotion.text();
         let promotion = promotion.trim_start_matches('\n');
         if !promotion.is_empty() {

@@ -8,7 +8,7 @@ import type { PeriodOffer } from './model';
 export const GIFTS = '/api/client/m/gifts';
 
 export type GiftOffer = {
-  tariff: { id: number; category_id: number; name: string; description: string | null };
+  tariff: { id: number; category_id: number; name: string; description: string | null; traffic?: { limit_bytes: number | null } };
   periods: PeriodOffer[];
 };
 

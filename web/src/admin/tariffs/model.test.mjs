@@ -172,3 +172,27 @@ test('botDescription берёт текст бота, а без него обще
   assert.equal(botDescription(tariff, { bot: { ru: 'Бот' } }, 'en'), 'Бот');
   assert.equal(botDescription({ description: null }, { bot: { en: 'Bot' } }, 'ru'), '');
 });
+
+test('у срока свой трафик: пустое поле — общий лимит, одинаковые сроки различаются трафиком', () => {
+  const GIB = 1024 ** 3;
+  const base = { ...blankDraft(1, [{ uuid: 'a', name: 'EU', nodes: 1 }], 'RUB'), name: 'Стандарт', gb: '100', reset: 'month' };
+  const term = (key, gb, id = null) => ({ ...base.periods[0], key, id, days: '30', price: '199', gb });
+  const ok = inputOf({ ...base, periods: [term('a', '50', 7), term('b', '')] }, 'RUB');
+  assert.equal(ok.error, null);
+  assert.deepEqual(
+    ok.body.periods.map((p) => [p.id, p.traffic_limit_bytes]),
+    [
+      [7, 50 * GIB],
+      [undefined, undefined],
+    ],
+  );
+  assert.match(inputOf({ ...base, periods: [term('a', '100'), term('b', '')] }, 'RUB').error, /Два срока по 30 дн. с одинаковым трафиком/);
+  assert.match(inputOf({ ...base, periods: [term('a', ''), term('b', '')] }, 'RUB').error, /Срок 30 дн. указан дважды/);
+  assert.match(inputOf({ ...base, periods: [term('a', '0')] }, 'RUB').error, /Трафик срока 30 дн./);
+  const opened = draftOf({ ...ok.body, id: 5, periods: [{ ...ok.body.periods[0], id: 7, traffic_limit_bytes: 50 * GIB + 1 }] }, { bot: true, cabinet: true, miniapp: true }, 'RUB');
+  assert.equal(opened.periods[0].gb, '50');
+  assert.equal(inputOf(opened, 'RUB').body.periods[0].traffic_limit_bytes, 50 * GIB + 1);
+  const plain = inputOf({ ...base, periods: [term('a', '')] }, 'RUB');
+  assert.equal('traffic_limit_bytes' in plain.body.periods[0], false);
+  assert.equal('id' in plain.body.periods[0], false);
+});

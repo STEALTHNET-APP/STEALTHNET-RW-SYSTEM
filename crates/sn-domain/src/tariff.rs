@@ -642,12 +642,22 @@ pub fn period_offers(
     promotion: Option<&PromotionTerms>,
 ) -> Vec<PeriodOffer> {
     let periods = tariff.offered_periods(currency);
-    let base = periods.iter().find(|p| p.months() == 1).copied();
+    let by_period = tariff.traffic_by_period();
+    let monthly: Vec<&TariffPeriod> = periods
+        .iter()
+        .copied()
+        .filter(|p| p.months() == 1)
+        .collect();
     periods
-        .into_iter()
+        .iter()
+        .copied()
         .filter_map(|p| {
             let full = p.price(currency)?;
             let months = p.months();
+            let base = monthly.iter().copied().find(|b| {
+                !by_period
+                    || tariff.period_traffic(b).limit_bytes == tariff.period_traffic(p).limit_bytes
+            });
             let savings_percent = base
                 .and_then(|b| b.price(currency))
                 .and_then(|b| savings(full.minor, b.minor, months));
@@ -1055,6 +1065,14 @@ mod tests {
         let offers = period_offers(&tariff, Currency::Rub, None);
         assert_eq!(offers[0].traffic_limit_bytes, Some(50 * GIB));
         assert_eq!(offers[1].traffic_limit_bytes, None);
+        let usual = period_offers(&unblock(), Currency::Rub, None);
+        assert!(usual[1].savings_percent.is_some());
+        let quarter = offers.iter().find(|o| o.period_id == PeriodId(32)).unwrap();
+        assert_eq!(quarter.savings_percent, usual[1].savings_percent);
+        assert_eq!(
+            quarter.stars_savings_percent,
+            usual[1].stars_savings_percent
+        );
         let plain = serde_json::to_value(period_offers(&unblock(), Currency::Rub, None)).unwrap();
         assert!(plain[0].get("traffic_limit_bytes").is_none());
     }

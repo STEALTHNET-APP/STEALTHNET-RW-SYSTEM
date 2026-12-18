@@ -80,6 +80,7 @@ mod support_mode;
 mod tariff_description;
 mod tariff_texts;
 mod telegram_link;
+mod term_traffic;
 mod topup_amounts;
 mod trial_variants;
 mod utm_clicks;

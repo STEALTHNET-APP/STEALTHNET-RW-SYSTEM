@@ -206,6 +206,7 @@ pub fn default(key: &str) -> Option<&'static str> {
         "buy.tariff_title" => "<b>{tariff}</b>",
         "buy.tariff_devices" => "Devices included: {count}",
         "buy.tariff_traffic" => "Traffic: {limit}, {reset}",
+        "buy.tariff_traffic_terms" => "Traffic: depends on the term, {reset}",
         "buy.tariff_unlimited" => "Traffic: unlimited",
         "buy.choose_period" => "\nChoose a period:",
         "buy.period_price" => "Period: {days} — <b>{price}</b>",

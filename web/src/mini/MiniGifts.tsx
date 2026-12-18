@@ -11,7 +11,7 @@ import { promoCut, promoOf, promoTitle } from '../lib/promo';
 import { CancelGift } from '../cabinet/CancelGift';
 import type { ItemQuote, PayResult } from '../cabinet/extras';
 import { codeDaysText, failText, firstTarget, giftItem, giftName, giftState, giftUntil, GIFTS, limitNote, planText, targetBody, term, type GiftOffers, type GiftTarget, type MyGift, type RedeemPreview, type Redeemed } from '../cabinet/gifting';
-import { stars } from '../cabinet/model';
+import { periodGb, stars, termsTraffic } from '../cabinet/model';
 import { BackHead, useMini } from './MiniApp';
 import { openExternal, webApp } from './telegram';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
@@ -454,6 +454,7 @@ export function MiniGifts() {
                 <span className="mn-term-top">
                   <strong>
                     {list.length === 1 ? planWithTerm(offer.tariff.name, term(p.days), p.days) : term(p.days)}
+                    {termsTraffic(offer) ? ` · ${periodGb(offer, p)}` : ''}
                   </strong>
                   <span className="mn-term-price">
                     {p.promotion ? <s className="mn-old num">{starsMode && p.promotion.full_stars ? stars(p.promotion.full_stars) : money(p.promotion.full_price)}</s> : null}
