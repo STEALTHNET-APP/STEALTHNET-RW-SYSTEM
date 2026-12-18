@@ -38,6 +38,8 @@ pub mod site;
 mod site_rule_tests;
 #[cfg(test)]
 mod site_tests;
+#[cfg(test)]
+mod site_video_tests;
 mod store;
 pub mod telegram_video;
 #[cfg(test)]
@@ -91,7 +93,7 @@ pub use engine::{Engine, EngineConfig, Sender};
 pub use letter::{Letter, unsubscribe_url};
 pub use presets::{PRESETS_KEY, Seeded, enable as enable_presets, seed as seed_presets};
 pub use store::{
-    Broadcast, ChannelProgress, FailedEmail, ImageData, ImageMeta, Left, ListItem, Problem,
+    Broadcast, ChannelProgress, FailedEmail, ImageData, ImageMeta, Left, ListItem, Poster, Problem,
     Progress, Reach, Subscriber, TEMPLATE_PREFIX, TemplateItem,
 };
 
@@ -555,6 +557,8 @@ pub struct Draft {
     #[serde(default)]
     pub image_id: Option<i64>,
     #[serde(default)]
+    pub poster_id: Option<i64>,
+    #[serde(default)]
     pub buttons: Vec<ButtonSpec>,
     pub audience: Audience,
     #[serde(default)]
@@ -575,6 +579,7 @@ pub struct Cleaned {
     pub subject: Option<String>,
     pub text: String,
     pub image_id: Option<i64>,
+    pub poster_id: Option<i64>,
     pub buttons: Vec<ButtonSpec>,
     pub audience: Audience,
     pub site: Option<site::Show>,
@@ -873,19 +878,28 @@ pub fn check_media_channel(
     media: Option<MediaKind>,
     channel: Channel,
 ) -> Result<(), BroadcastError> {
-    if media == Some(MediaKind::Video) && !channel.has(Lane::Bot) {
-        return Err(invalid(if channel == Channel::Site {
-            "Видео на сайте не показывается: загрузите картинку или уберите видео"
-        } else {
-            "Видео уходит только в Telegram: для письма загрузите картинку или уберите видео"
-        }));
+    if media == Some(MediaKind::Video) && !channel.has(Lane::Bot) && channel != Channel::Site {
+        return Err(invalid(
+            "Видео уходит только в Telegram: для письма загрузите картинку или уберите видео",
+        ));
     }
     Ok(())
 }
 
+pub const SITE_TELEGRAM_VIDEO: &str =
+    "Видео через Telegram на сайте не показывается: загрузите MP4 с компьютера";
+
 async fn cleaned(db: &mut impl Db, draft: &Draft) -> Result<Cleaned, BroadcastError> {
     let media = media_of(db, draft.image_id).await?;
     check_media_channel(media, draft.channel)?;
+    if draft.channel == Channel::Site
+        && media == Some(MediaKind::Video)
+        && let Some(id) = draft.image_id
+        && store::telegram_video(db, id).await?
+    {
+        return Err(invalid(SITE_TELEGRAM_VIDEO));
+    }
+    check_poster(db, draft.poster_id, draft.image_id).await?;
     let audience = draft.audience.clone().check()?;
     if let Some(tariff) = audience.tariff()
         && !store::tariff_alive(db, tariff).await?
@@ -909,10 +923,27 @@ async fn cleaned(db: &mut impl Db, draft: &Draft) -> Result<Cleaned, BroadcastEr
             media.filter(|_| draft.channel != Channel::Site),
         )?,
         image_id: draft.image_id,
+        poster_id: draft.poster_id,
         buttons: clean_buttons(&draft.buttons)?,
         audience,
         site: site::Show::clean(draft.site, draft.channel),
     })
+}
+
+pub const POSTER_ELSEWHERE: &str = "Обложка от другого видео: выберите её заново";
+
+pub async fn check_poster(
+    db: &mut impl Db,
+    poster: Option<i64>,
+    image: Option<i64>,
+) -> Result<(), BroadcastError> {
+    let Some(poster) = poster else {
+        return Ok(());
+    };
+    if image.is_none() || store::poster_image(db, poster).await? != image {
+        return Err(invalid(POSTER_ELSEWHERE));
+    }
+    Ok(())
 }
 
 fn audit(
@@ -1020,6 +1051,7 @@ async fn duplicate(
         subject: source.subject,
         text: source.text,
         image_id: source.image.map(|i| i.id),
+        poster_id: source.poster.map(|p| p.id),
         buttons: source.buttons,
         audience: source.audience,
         site: source.site.map(|view| site::Show::again(&view, now)),
@@ -1643,6 +1675,37 @@ pub async fn upload_media(
     }
 }
 
+pub async fn add_poster(
+    ctx: &ModuleContext,
+    image: i64,
+    bytes: &[u8],
+    at: Option<u32>,
+    admin: Option<AdminId>,
+) -> Result<Poster, BroadcastError> {
+    let kind = image::inspect(bytes)
+        .map(|info| info.kind)
+        .filter(|kind| matches!(kind, ImageKind::Jpeg | ImageKind::Png));
+    let Some(kind) = kind.filter(|_| bytes.len() <= telegram_video::POSTER_MAX_BYTES) else {
+        return Err(rejected(
+            "broadcast.image",
+            format!(
+                "Обложка — картинка JPEG или PNG до {} МБ",
+                telegram_video::POSTER_MAX_BYTES / 1_000_000
+            ),
+        ));
+    };
+    let at = at.map(|ms| i32::try_from(ms).unwrap_or(i32::MAX));
+    let mut conn = ctx.store.conn().await?;
+    store::add_poster(&mut conn, image, kind.content_type(), bytes, at, admin)
+        .await?
+        .ok_or_else(|| {
+            rejected(
+                "broadcast.image",
+                "Обложку можно поставить только видео, загруженному с компьютера",
+            )
+        })
+}
+
 pub async fn image_file(ctx: &ModuleContext, id: i64) -> Result<(String, Vec<u8>), BroadcastError> {
     let mut conn = ctx.store.conn().await?;
     let image = store::image(&mut conn, id, true).await?;
@@ -2000,6 +2063,42 @@ pub async fn public_image(
     let bytes = axum::body::Bytes::from(image.bytes);
     kept::PUBLIC.put(key, &image.content_type, bytes.clone(), now);
     Ok(Some((image.content_type, bytes)))
+}
+
+pub async fn public_video(
+    ctx: &ModuleContext,
+    key: Uuid,
+    wanted: Option<Wanted>,
+) -> Result<Option<MediaPart>, BroadcastError> {
+    let id = {
+        let mut conn = ctx.store.conn().await?;
+        store::video_by_key(&mut conn, key).await?
+    };
+    match id {
+        Some(id) => Ok(Some(media_part(ctx, id, wanted).await?)),
+        None => Ok(None),
+    }
+}
+
+pub async fn public_poster(
+    ctx: &ModuleContext,
+    key: Uuid,
+) -> Result<Option<(String, axum::body::Bytes)>, BroadcastError> {
+    let now = std::time::Instant::now();
+    if let Some(kept) = kept::PUBLIC.get(key, now) {
+        return Ok(Some(kept));
+    }
+    let mut conn = ctx.store.conn().await?;
+    let Some(bytes) = store::poster_by_key(&mut conn, key).await? else {
+        return Ok(None);
+    };
+    let content_type = ImageKind::sniff(&bytes)
+        .unwrap_or(ImageKind::Jpeg)
+        .content_type()
+        .to_string();
+    let bytes = axum::body::Bytes::from(bytes);
+    kept::PUBLIC.put(key, &content_type, bytes.clone(), now);
+    Ok(Some((content_type, bytes)))
 }
 
 pub async fn cleanup(ctx: &ModuleContext) -> Result<u64, ModuleError> {

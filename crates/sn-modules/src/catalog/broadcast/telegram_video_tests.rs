@@ -418,6 +418,7 @@ async fn авторассылка_без_ролика_у_бота_предупр
         subject: None,
         text: "Подписка скоро закончится".into(),
         image_id: Some(image),
+        poster_id: None,
         buttons: Vec::new(),
         en: None,
         enabled: true,

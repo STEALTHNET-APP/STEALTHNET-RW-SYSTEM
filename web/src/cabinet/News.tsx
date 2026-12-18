@@ -6,7 +6,7 @@ import { t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
 import { TgSpan, TgText } from '../lib/TgText';
 import { Card, useCabinet } from './CabinetApp';
-import { bellCount, cardFits, NEWS, NEWS_PATH, splitNews, type NewsButton, type NewsFeed, type NewsItem } from './newsDesk';
+import { bellCount, cardFits, clockOf, NEWS, NEWS_PATH, splitNews, type NewsButton, type NewsFeed, type NewsItem, type NewsVideo } from './newsDesk';
 import './news.css';
 
 const CARD_BUTTONS = 2;
@@ -61,6 +61,28 @@ function useBroken(url: string | undefined): [boolean, () => void] {
   return [url !== undefined && broken === url, () => setBroken(url ?? null)];
 }
 
+function NewsClip({ video, card }: { video: NewsVideo; card?: boolean }) {
+  const [playing, setPlaying] = useState(false);
+  const [poster, setPoster] = useState(video.poster);
+  const frame = { aspectRatio: `${video.width} / ${video.height}` };
+  const className = card ? 'cb-clip card' : 'cb-clip';
+  if (playing) {
+    return <video className={`${className} on`} style={frame} src={video.url} poster={poster ?? undefined} controls autoPlay playsInline aria-label={t('Видео')} />;
+  }
+  const time = clockOf(video.duration);
+  return (
+    <button type="button" className={className} style={frame} onClick={() => setPlaying(true)} aria-label={t('Смотреть видео, {time}', { time })}>
+      {poster ? <img src={poster} alt="" decoding="async" loading={card ? undefined : 'lazy'} onError={() => setPoster(null)} /> : null}
+      <span className="cb-clip-play" aria-hidden="true" />
+      {video.duration > 0 ? (
+        <span className="cb-clip-time" aria-hidden="true">
+          {time}
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
 export function NewsCard() {
   const { news, dropNews } = useCabinet();
   const { pathname } = useLocation();
@@ -102,8 +124,12 @@ function Corner({ item, onClose, onPick }: { item: NewsItem; onClose: () => void
   }, [body]);
 
   return (
-    <aside className={image ? 'cb-newscard' : 'cb-newscard plain'} data-part="news" aria-label={t('Новость')}>
-      {image ? (
+    <aside className={image || item.video ? 'cb-newscard' : 'cb-newscard plain'} data-part="news" aria-label={t('Новость')}>
+      {item.video ? (
+        <div className="cb-newscard-pic">
+          <NewsClip video={item.video} card />
+        </div>
+      ) : image ? (
         <Link to={NEWS_PATH} className="cb-newscard-pic" tabIndex={-1} aria-hidden="true">
           <img src={image.url} width={image.width} height={image.height} alt="" decoding="async" onError={setBroken} />
         </Link>
@@ -138,8 +164,10 @@ function NewsRow({ item }: { item: NewsItem }) {
   const [broken, setBroken] = useBroken(item.image?.url);
   const image = broken ? null : item.image;
   return (
-    <article className={image ? 'cb-card cb-news pic' : 'cb-card cb-news'}>
-      {image ? (
+    <article className={item.video ? 'cb-card cb-news clip' : image ? 'cb-card cb-news pic' : 'cb-card cb-news'}>
+      {item.video ? (
+        <NewsClip video={item.video} />
+      ) : image ? (
         <a className="cb-news-pic" href={image.url} target="_blank" rel="noopener noreferrer" aria-label={t('Открыть картинку')}>
           <img src={image.url} width={image.width} height={image.height} alt="" loading="lazy" decoding="async" onError={setBroken} />
         </a>

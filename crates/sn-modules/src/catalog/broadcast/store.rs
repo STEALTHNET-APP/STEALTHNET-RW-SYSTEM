@@ -37,6 +37,13 @@ pub struct ImageMeta {
     pub bots: Vec<i64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, sqlx::FromRow)]
+pub struct Poster {
+    pub id: i64,
+    pub key: Uuid,
+    pub at: Option<i32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct ImageData {
     pub id: i64,
@@ -176,6 +183,7 @@ pub struct Broadcast {
     pub subject: Option<String>,
     pub text: String,
     pub image: Option<ImageMeta>,
+    pub poster: Option<Poster>,
     pub buttons: Vec<ButtonSpec>,
     pub audience: Audience,
     pub audience_label: String,
@@ -205,6 +213,7 @@ pub struct TemplateItem {
     pub text: String,
     pub preview: String,
     pub image: Option<ImageMeta>,
+    pub poster: Option<Poster>,
     pub buttons: Vec<ButtonSpec>,
     pub audience: Audience,
     pub audience_label: String,
@@ -240,6 +249,9 @@ struct Row {
     subject: Option<String>,
     text: String,
     image_id: Option<i64>,
+    poster_id: Option<i64>,
+    poster_key: Option<Uuid>,
+    poster_at: Option<i32>,
     buttons: serde_json::Value,
     audience: serde_json::Value,
     status: String,
@@ -256,7 +268,19 @@ struct Row {
     site: Option<i32>,
 }
 
-const COLUMNS: &str = "b.id, b.channel, b.subject, b.text, b.image_id, b.buttons, b.audience, b.status, \
+impl Row {
+    fn poster(&self) -> Option<Poster> {
+        Some(Poster {
+            id: self.poster_id?,
+            key: self.poster_key?,
+            at: self.poster_at,
+        })
+    }
+}
+
+const COLUMNS: &str = "b.id, b.channel, b.subject, b.text, b.image_id, b.poster_id, \
+                       (SELECT p.key FROM broadcast_posters p WHERE p.id = b.poster_id) AS poster_key, \
+                       (SELECT p.at FROM broadcast_posters p WHERE p.id = b.poster_id) AS poster_at, b.buttons, b.audience, b.status, \
                        b.send_at, b.started_at, b.finished_at, b.created_at, b.updated_at, b.notice, b.mail_notice, \
                        CASE WHEN b.on_site THEN b.site_total END AS site, \
                        (SELECT t.name FROM tariffs t WHERE t.id = (b.audience ->> 'tariff_id')::bigint) AS tariff_name, \
@@ -346,8 +370,8 @@ pub async fn insert(
 ) -> StoreResult<i64> {
     Ok(sqlx::query_scalar(
         "INSERT INTO broadcasts (text, image_id, buttons, audience, channel, subject, created_by, \
-             on_site, site_card, site_until) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
+             on_site, site_card, site_until, site_video, poster_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, true, $11) RETURNING id",
     )
     .bind(&content.text)
     .bind(content.image_id)
@@ -359,6 +383,7 @@ pub async fn insert(
     .bind(content.site.map(|site| site.shown))
     .bind(content.site.is_some_and(|site| site.card))
     .bind(content.site.and_then(|site| site.until))
+    .bind(content.poster_id)
     .fetch_one(db.conn())
     .await?)
 }
@@ -366,7 +391,8 @@ pub async fn insert(
 pub async fn update(db: &mut impl Db, id: i64, content: &Cleaned) -> StoreResult<()> {
     sqlx::query(
         "UPDATE broadcasts SET text = $2, image_id = $3, buttons = $4, audience = $5, channel = $6, \
-         subject = $7, on_site = $8, site_card = $9, site_until = $10 WHERE id = $1",
+         subject = $7, on_site = $8, site_card = $9, site_until = $10, site_video = true, poster_id = $11 \
+         WHERE id = $1",
     )
     .bind(id)
     .bind(&content.text)
@@ -378,6 +404,7 @@ pub async fn update(db: &mut impl Db, id: i64, content: &Cleaned) -> StoreResult
     .bind(content.site.map(|site| site.shown))
     .bind(content.site.is_some_and(|site| site.card))
     .bind(content.site.and_then(|site| site.until))
+    .bind(content.poster_id)
     .execute(db.conn())
     .await?;
     Ok(())
@@ -559,11 +586,13 @@ pub async fn view(db: &mut impl Db, id: i64) -> StoreResult<Broadcast> {
     } else {
         None
     };
+    let poster = row.poster();
     Ok(Broadcast {
         id: row.id,
         status: parsed.status,
         channel: parsed.channel,
         subject: row.subject,
+        poster,
         text: row.text,
         image,
         buttons: parsed.buttons,
@@ -1091,6 +1120,66 @@ pub async fn media_kind(db: &mut impl Db, id: i64) -> StoreResult<Option<MediaKi
         .map(|kind| MediaKind::parse(kind).unwrap_or_default()))
 }
 
+pub async fn telegram_video(db: &mut impl Db, id: i64) -> StoreResult<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM broadcast_images WHERE id = $1 AND kind = 'video' AND in_telegram)",
+    )
+    .bind(id)
+    .fetch_one(db.conn())
+    .await?)
+}
+
+pub async fn add_poster(
+    db: &mut impl Db,
+    image: i64,
+    content_type: &str,
+    bytes: &[u8],
+    at: Option<i32>,
+    admin: Option<AdminId>,
+) -> StoreResult<Option<Poster>> {
+    Ok(sqlx::query_as(
+        "INSERT INTO broadcast_posters (image_id, content_type, bytes, at, created_by) \
+         SELECT i.id, $2, $3, $4, $5 FROM broadcast_images i \
+         WHERE i.id = $1 AND i.kind = 'video' AND NOT i.in_telegram \
+         RETURNING id, key, at",
+    )
+    .bind(image)
+    .bind(content_type)
+    .bind(bytes)
+    .bind(at)
+    .bind(admin.map(|a| a.0))
+    .fetch_optional(db.conn())
+    .await?)
+}
+
+pub async fn poster_image(db: &mut impl Db, id: i64) -> StoreResult<Option<i64>> {
+    Ok(
+        sqlx::query_scalar("SELECT image_id FROM broadcast_posters WHERE id = $1")
+            .bind(id)
+            .fetch_optional(db.conn())
+            .await?,
+    )
+}
+
+pub async fn video_by_key(db: &mut impl Db, key: Uuid) -> StoreResult<Option<i64>> {
+    Ok(sqlx::query_scalar(
+        "SELECT id FROM broadcast_images WHERE public_key = $1 AND kind = 'video' AND NOT in_telegram",
+    )
+    .bind(key)
+    .fetch_optional(db.conn())
+    .await?)
+}
+
+pub async fn poster_by_key(db: &mut impl Db, key: Uuid) -> StoreResult<Option<Vec<u8>>> {
+    Ok(sqlx::query_scalar(
+        "SELECT bytes FROM broadcast_posters WHERE key = $1 \
+         UNION ALL SELECT poster FROM broadcast_images WHERE poster_key = $1 AND poster IS NOT NULL LIMIT 1",
+    )
+    .bind(key)
+    .fetch_optional(db.conn())
+    .await?)
+}
+
 pub async fn insert_image(
     db: &mut impl Db,
     bytes: &[u8],
@@ -1233,7 +1322,16 @@ pub async fn forget_file(db: &mut impl Db, id: i64) -> StoreResult<()> {
 }
 
 pub async fn prune_images(db: &mut impl Db, older_than_hours: i64) -> StoreResult<u64> {
-    Ok(sqlx::query(
+    let posters = sqlx::query(
+        "DELETE FROM broadcast_posters p WHERE p.created_at < now() - make_interval(hours => $1::int) \
+         AND NOT EXISTS (SELECT 1 FROM broadcasts b WHERE b.poster_id = p.id) \
+         AND NOT EXISTS (SELECT 1 FROM auto_broadcasts a WHERE a.poster_id = p.id)",
+    )
+    .bind(i32::try_from(older_than_hours).unwrap_or(i32::MAX))
+    .execute(db.conn())
+    .await?
+    .rows_affected();
+    Ok(posters + sqlx::query(
         "DELETE FROM broadcast_images i WHERE i.created_at < now() - make_interval(hours => $1::int) \
          AND NOT EXISTS (SELECT 1 FROM broadcasts b WHERE b.image_id = i.id) \
          AND NOT EXISTS (SELECT 1 FROM auto_broadcasts a WHERE a.image_id = i.id)",
@@ -1306,6 +1404,7 @@ pub async fn templates(db: &mut impl Db) -> StoreResult<Vec<TemplateItem>> {
         .map(|row| {
             let parsed = parse(&row, names.as_ref())?;
             let line = preview(&row.text);
+            let poster = row.poster();
             Ok(TemplateItem {
                 id: row.id,
                 name: row.template_name.unwrap_or_default(),
@@ -1314,6 +1413,7 @@ pub async fn templates(db: &mut impl Db) -> StoreResult<Vec<TemplateItem>> {
                 text: row.text,
                 preview: line,
                 image: row.image_id.and_then(|id| images.get(&id).cloned()),
+                poster,
                 buttons: parsed.buttons,
                 audience: parsed.audience,
                 audience_label: parsed.audience_label,

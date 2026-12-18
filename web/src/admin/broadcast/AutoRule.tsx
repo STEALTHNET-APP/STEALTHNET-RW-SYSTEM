@@ -529,6 +529,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
       subject,
       text,
       image_id: image?.id ?? null,
+      poster_id: message.poster?.id ?? null,
       buttons: buttons.map(toSpec),
       en: englishBody(english),
       audience: conditionsJson(who),
@@ -698,6 +699,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
         subject: subjectOf({ ...message, subject: saved.subject ?? '', channel: saved.channel }),
         text: saved.text,
         image_id: saved.image?.id ?? null,
+        poster_id: saved.poster?.id ?? null,
         buttons: saved.buttons.map((b) => toSpec(toDraft(b))),
         en: englishBody(savedEnglish),
         audience: saved.audience && Object.keys(saved.audience).length ? saved.audience : null,
@@ -881,6 +883,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
       subject={shown.subject.trim() ? shown.subject : message.subject}
       text={shown.text}
       image={image}
+      poster={message.poster}
       buttons={shown.buttons.map(toSpec)}
       brand={me.brand_name}
       sample={sample}
@@ -1369,6 +1372,7 @@ function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
             offer={offer}
             tariff={named}
             automatic
+            onSite={siteOn && site.shown}
           />
         )}
 

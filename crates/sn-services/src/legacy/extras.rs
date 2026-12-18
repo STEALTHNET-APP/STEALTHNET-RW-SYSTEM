@@ -414,6 +414,7 @@ fn planned(rule: &LAutoRule) -> Result<(RuleDraft, Vec<String>), String> {
             .map(|subject| carried_subject(subject, trigger, rule.offer.as_ref())),
         text: clean_rule_text(&carried_text(&rule.text, trigger, rule.offer.as_ref())),
         image_id: None,
+        poster_id: None,
         buttons: rule
             .buttons
             .iter()

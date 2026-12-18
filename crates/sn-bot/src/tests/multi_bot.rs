@@ -413,6 +413,7 @@ fn draft(text: &str) -> Draft {
         subject: None,
         text: text.into(),
         image_id: None,
+        poster_id: None,
         buttons: Vec::new(),
         audience: Audience::All,
         site: None,

@@ -12,9 +12,11 @@ import {
   SITE_ROOT,
   at,
   count,
+  coverUrl,
   failText,
   imageUrl,
   isVideo,
+  posterUrl,
   localInput,
   zoneLabel,
   type Broadcast,
@@ -22,9 +24,11 @@ import {
   type Channel,
   type Image,
   type Options,
+  type Poster,
   type SiteSetting,
 } from './model';
 import { cardDays, siteBody, siteFrom, siteShown, siteState, untilProblem, type RuleSiteDraft, type SiteDraft } from './siteShow';
+import { clock } from './files';
 import { BroadcastTabs } from './Tabs';
 import '../form.css';
 import './site.css';
@@ -96,7 +100,7 @@ export function SiteFields({ options, channel, value, from, onChange }: FieldsPr
           На сайте
         </h2>
         <span className="muted">
-          Сообщение попадает в личный кабинет, под колокольчик в шапке. Кнопка раздела бота открывает там такую же страницу, видео не показывается.
+          Сообщение попадает в личный кабинет, под колокольчик в шапке. Кнопка раздела бота открывает там такую же страницу. Видео с компьютера клиенты смотрят с сервера панели, у видео через Telegram на сайте только обложка.
         </span>
       </div>
       {channel === 'site' ? null : (
@@ -288,9 +292,9 @@ export function SiteReport({ broadcast, options, onChange }: ReportProps) {
   );
 }
 
-type PreviewProps = { text: string; image: Image | null; buttons: ButtonSpec[]; card: boolean };
+type PreviewProps = { text: string; image: Image | null; poster?: Poster | null; buttons: ButtonSpec[]; card: boolean };
 
-export function SitePreview({ text, image, buttons, card }: PreviewProps) {
+export function SitePreview({ text, image, poster = null, buttons, card }: PreviewProps) {
   const { title, body } = useMemo(() => splitNews(text), [text]);
   const video = isVideo(image);
   const shown = card ? buttons.slice(0, 2) : buttons;
@@ -299,6 +303,14 @@ export function SitePreview({ text, image, buttons, card }: PreviewProps) {
       <span className="bc-preview-cap">{card ? 'Карточка в углу кабинета' : 'В уведомлениях кабинета'}</span>
       <div className={card ? 'bc-news card' : 'bc-news'}>
         {image && !video ? <img className="bc-news-pic" src={imageUrl(image.id)} alt="" /> : null}
+        {image && video && !image.telegram ? (
+          <span className="bc-news-pic bc-frame bc-news-clip" style={{ aspectRatio: `${image.width} / ${image.height}` }}>
+            {poster ? <img src={coverUrl(poster)} alt="" /> : null}
+            <span className="bt-clip-play" aria-hidden="true" />
+            <span className="bc-time">{clock(image.duration)}</span>
+          </span>
+        ) : null}
+        {image && video && image.telegram && image.poster ? <img className="bc-news-pic" src={posterUrl(image.id)} alt="" /> : null}
         <div className="bc-news-in">
           {title ? (
             <strong>
@@ -318,7 +330,7 @@ export function SitePreview({ text, image, buttons, card }: PreviewProps) {
           ) : null}
         </div>
       </div>
-      {video ? <span className="cap bc-preview-note">Видео на сайте не показывается, останутся текст и кнопки.</span> : null}
+      {video && image?.telegram ? <span className="cap bc-preview-note">Ролик хранится в Telegram: на сайте будут только обложка и текст.</span> : null}
       {shown.length < buttons.length ? <span className="cap bc-preview-note">На карточке две первые кнопки, остальные — в уведомлениях.</span> : null}
     </div>
   );
@@ -329,6 +341,7 @@ function points(options: Options): string[] {
     `В шапке личного кабинета — колокольчик с числом непрочитанных. Под ним лента сообщений из рассылок за ${options.limits.feed_days} дней, в том числе автоматических.`,
     'У каждой рассылки и каждого автоматического правила — раздел «На сайте»: показывать ли сообщение, всплывать ли ему карточкой в углу и сколько времени.',
     'Рассылку можно отправить «Только на сайте», без бота и почты.',
+    'Видео MP4 с компьютера клиент смотрит прямо в ленте и в карточке. Ролик загружается с сервера панели, только когда клиент нажмёт воспроизведение. У видео через Telegram на сайте видна только обложка.',
     'То, что клиент получил от бота или письмом за 30 дней до включения, тоже будет в ленте, уже прочитанным.',
   ];
 }

@@ -21,6 +21,7 @@ fn minutes_rule(amount: u16, channel: Channel) -> RuleDraft {
         subject: (channel != Channel::Bot).then(|| "Подписка заканчивается".to_string()),
         text: "Осталось совсем мало".into(),
         image_id: None,
+        poster_id: None,
         buttons: Vec::new(),
         en: None,
         enabled: true,

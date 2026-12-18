@@ -3,11 +3,11 @@ use super::auto_promo::{self, PromoCount, PromoOptions, RulePromo, Words};
 use super::auto_store::{self, Bounds, Found, NewCase, Parsed, Probe, RuleRow, Tally};
 use super::auto_tariff::{About, Note, Parts, Titles, Wants};
 use super::site::{self, RuleMarks, RuleShow};
-use super::store::{self, ImageMeta, Problem, Progress};
+use super::store::{self, ImageMeta, Poster, Problem, Progress};
 use super::{
     BroadcastError, ButtonSpec, Channel, DAYS_MAX, Lane, MediaKind, auto_tariff,
-    check_media_channel, clean_buttons, clean_caption, clean_subject, invalid, mail_site, media_of,
-    rejected, telegram_video,
+    check_media_channel, check_poster, clean_buttons, clean_caption, clean_subject, invalid,
+    mail_site, media_of, rejected, telegram_video,
 };
 use crate::context::ModuleContext;
 use crate::error::ModuleError;
@@ -399,6 +399,8 @@ pub struct RuleDraft {
     #[serde(default)]
     pub image_id: Option<i64>,
     #[serde(default)]
+    pub poster_id: Option<i64>,
+    #[serde(default)]
     pub buttons: Vec<ButtonSpec>,
     #[serde(default)]
     pub en: Option<Localized>,
@@ -422,6 +424,7 @@ pub struct RuleContent {
     pub subject: Option<String>,
     pub text: String,
     pub image_id: Option<i64>,
+    pub poster_id: Option<i64>,
     pub buttons: Vec<ButtonSpec>,
     pub en: Option<Localized>,
     pub audience: Option<ClientConditions>,
@@ -462,6 +465,7 @@ pub struct Rule {
     pub subject: Option<String>,
     pub text: String,
     pub image: Option<ImageMeta>,
+    pub poster: Option<Poster>,
     pub buttons: Vec<ButtonSpec>,
     pub en: Option<Localized>,
     pub audience: Option<ClientConditions>,
@@ -694,6 +698,7 @@ async fn cleaned(
     let (delay, percent) = check_when(draft.trigger, draft.amount, draft.unit, draft.percent)?;
     let media = media_of(db, draft.image_id).await?;
     check_media_channel(media, draft.channel)?;
+    check_poster(db, draft.poster_id, draft.image_id).await?;
     let content = RuleContent {
         trigger: draft.trigger,
         delay,
@@ -703,6 +708,7 @@ async fn cleaned(
         subject: clean_subject(draft.subject.as_deref(), draft.channel)?,
         text: clean_caption(&draft.text, media)?,
         image_id: draft.image_id,
+        poster_id: draft.poster_id,
         buttons: clean_buttons(&draft.buttons)?,
         en: clean_en(draft.en.as_ref(), draft.channel, media)?,
         audience: check_audience(draft.trigger, draft.audience.as_ref())?,
@@ -864,6 +870,11 @@ async fn view(db: &mut impl Db, id: i64) -> Result<Rule, BroadcastError> {
         timing: parsed.trigger.timing(parsed.delay, parsed.percent),
         channel: parsed.channel,
         subject: row.subject,
+        poster: row.poster_id.zip(row.poster_key).map(|(id, key)| Poster {
+            id,
+            key,
+            at: row.poster_at,
+        }),
         text: row.text,
         image,
         buttons: parsed.buttons,

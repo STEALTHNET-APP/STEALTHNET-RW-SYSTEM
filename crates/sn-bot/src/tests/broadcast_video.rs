@@ -272,6 +272,7 @@ async fn рассылка_с_таким_роликом_уходит_по_код�
         subject: None,
         text: "Большое видео".into(),
         image_id: Some(image.id),
+        poster_id: None,
         buttons: Vec::new(),
         audience: Audience::All,
         site: None,

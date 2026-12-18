@@ -85,6 +85,8 @@ export type Image = {
   bots: number[];
 };
 
+export type Poster = { id: number; key: string; at: number | null };
+
 export type Progress = { total: number; sent: number; failed: number; blocked: number; skipped: number; pending: number };
 
 export type Left = { clients: number; recipients: number; emails: number };
@@ -102,6 +104,7 @@ export type Broadcast = {
   subject: string | null;
   text: string;
   image: Image | null;
+  poster?: Poster | null;
   buttons: ButtonSpec[];
   audience: Audience;
   audience_label: string;
@@ -130,6 +133,7 @@ export type TemplateItem = {
   text: string;
   preview: string;
   image: Image | null;
+  poster?: Poster | null;
   buttons: ButtonSpec[];
   audience: Audience;
   audience_label: string;
@@ -288,6 +292,7 @@ export type Rule = {
   subject: string | null;
   text: string;
   image: Image | null;
+  poster?: Poster | null;
   buttons: ButtonSpec[];
   en: Localized | null;
   audience: Omit<FilterAudience, 'kind'> | null;
@@ -567,6 +572,10 @@ export function imageUrl(id: number): string {
 
 export function posterUrl(id: number): string {
   return `${BASE}/images/${id}/poster`;
+}
+
+export function coverUrl(poster: Poster): string {
+  return `/api/public/m/broadcast/posters/${encodeURIComponent(poster.key)}`;
 }
 
 export function isVideo(image: Image | null | undefined): boolean {

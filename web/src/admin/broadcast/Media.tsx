@@ -2,7 +2,8 @@ import { useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { uploadWithProgress } from '../../lib/api';
 import { Icon } from '../../lib/icons';
 import { ACCEPT_ANY, ACCEPT_PHOTO, clock, fileProblem, fileSize, kindOf, wholeMb, type MediaKind } from './files';
-import { BASE, count, failText, hasBot, hasEmail, imageUrl, isVideo, posterUrl, type Channel, type Image, type Options } from './model';
+import { BASE, count, coverUrl, failText, hasBot, hasEmail, imageUrl, isVideo, posterUrl, type Channel, type Image, type Options, type Poster } from './model';
+import { Cover } from './Cover';
 import { RemotePanel, useRemoteVideo, type RemoteVideo } from './TelegramVideo';
 import { botName, holder, lacking, lackingLine, reachable, type BotRef } from './remote';
 
@@ -10,11 +11,14 @@ type Props = {
   options: Options;
   channel: Channel;
   image: Image | null;
+  poster?: Poster | null;
   busy: string | null;
   setBusy: (busy: string | null) => void;
   onChange: (image: Image | null) => void;
+  onPoster?: (poster: Poster) => void;
   onAwait: (awaiting: boolean) => void;
   automatic?: boolean;
+  onSite?: boolean;
 };
 
 type Sending = { kind: MediaKind; loaded: number; total: number };
@@ -46,7 +50,9 @@ function describe(image: Image): string {
   return parts.filter((part) => part !== null).join(', ');
 }
 
-function Attached({ image, busy, onReplace, onRemove }: { image: Image; busy: string | null; onReplace: () => void; onRemove: () => void }) {
+type AttachedProps = { image: Image; poster: Poster | null; busy: string | null; onReplace: () => void; onRemove: () => void };
+
+function Attached({ image, poster, busy, onReplace, onRemove }: AttachedProps) {
   const src = imageUrl(image.id);
   const video = isVideo(image);
   return (
@@ -55,6 +61,8 @@ function Attached({ image, busy, onReplace, onRemove }: { image: Image; busy: st
         <span className="bc-thumb bc-frame">
           {image.poster ? (
             <img src={posterUrl(image.id)} alt="Обложка видео" />
+          ) : poster && !image.telegram ? (
+            <img src={coverUrl(poster)} alt="Обложка видео" />
           ) : image.telegram ? null : (
             <video src={`${src}#t=0.1`} preload="metadata" muted playsInline aria-label="Видео сообщения" />
           )}
@@ -77,9 +85,14 @@ function Attached({ image, busy, onReplace, onRemove }: { image: Image; busy: st
   );
 }
 
-function ChannelNote({ channel, video }: { channel: Channel; video: boolean }) {
+type NoteProps = { channel: Channel; video: boolean; telegram: boolean; onSite: boolean };
+
+function ChannelNote({ channel, video, telegram, onSite }: NoteProps) {
   if (channel === 'site') {
-    return video ? <span className="err">Видео на сайте не показывается: уберите его или загрузите картинку.</span> : null;
+    return video && telegram ? <span className="err">Видео через Telegram на сайте не показывается: загрузите MP4 с компьютера.</span> : null;
+  }
+  if (video && telegram && onSite) {
+    return <span className="warn-line">На сайте будут только обложка и текст: ролик хранится в Telegram.</span>;
   }
   if (video && !hasBot(channel)) {
     return <span className="err">Видео уходит только в Telegram: для письма уберите видео или загрузите картинку.</span>;
@@ -122,7 +135,7 @@ function Missing({ image, bots, remote, busy, automatic }: MissingProps) {
   );
 }
 
-export function MediaBlock({ options, channel, image, busy, setBusy, onChange, onAwait, automatic = false }: Props) {
+export function MediaBlock({ options, channel, image, poster = null, busy, setBusy, onChange, onPoster, onAwait, automatic = false, onSite = false }: Props) {
   const file = useRef<HTMLInputElement>(null);
   const control = useRef<AbortController | null>(null);
   const [sending, setSending] = useState<Sending | null>(null);
@@ -130,6 +143,7 @@ export function MediaBlock({ options, channel, image, busy, setBusy, onChange, o
   const [problem, setProblem] = useState<string | null>(null);
   const bot = hasBot(channel);
   const site = channel === 'site';
+  const videos = bot || site;
   const limits = options.limits;
   const viaBot = reachable(options.bots)[0] ?? null;
   const change = (next: Image | null) => {
@@ -155,7 +169,7 @@ export function MediaBlock({ options, channel, image, busy, setBusy, onChange, o
     if (!picked || busy !== null) {
       return;
     }
-    const refusal = fileProblem(picked, limits, bot);
+    const refusal = fileProblem(picked, limits, videos, site);
     const kind = kindOf(picked);
     if (refusal !== null || (kind !== 'photo' && kind !== 'video')) {
       setProblem(refusal ?? 'Нужна картинка JPEG или PNG или видео MP4');
@@ -200,7 +214,7 @@ export function MediaBlock({ options, channel, image, busy, setBusy, onChange, o
   } else if (image) {
     body = (
       <>
-        <Attached image={image} busy={busy} onReplace={image.telegram && viaBot ? askRemote : () => file.current?.click()} onRemove={remove} />
+        <Attached image={image} poster={poster} busy={busy} onReplace={image.telegram && viaBot ? askRemote : () => file.current?.click()} onRemove={remove} />
         {replacing ? <RemotePanel remote={remote} source={null} /> : <Missing image={image} bots={options.bots} remote={remote} busy={busy} automatic={automatic} />}
       </>
     );
@@ -211,7 +225,7 @@ export function MediaBlock({ options, channel, image, busy, setBusy, onChange, o
       <span className="bc-drop-line">
         <button type="button" className="btn-line hov bc-upload" onClick={() => file.current?.click()} disabled={busy !== null}>
           <Icon name="paperclip" size={18} />
-          &nbsp;{bot ? 'Загрузить файл' : 'Загрузить картинку'}
+          &nbsp;{videos ? 'Загрузить файл' : 'Загрузить картинку'}
         </button>
         {bot && viaBot ? (
           <button type="button" className="btn-line hov" onClick={askRemote} disabled={busy !== null || remote.asking}>
@@ -236,10 +250,13 @@ export function MediaBlock({ options, channel, image, busy, setBusy, onChange, o
     >
       <div className="sec-head">
         <h2 id="bc-image-h" className="section-title">
-          {site ? 'Картинка' : 'Картинка или видео'}
+          Картинка или видео
         </h2>
         {site ? (
-          <span className="muted">Необязательно. JPEG или PNG до {wholeMb(limits.image_bytes)}. Высокую картинку карточка в углу обрезает сверху и снизу, лучше всего подходит 1280 × 640.</span>
+          <span className="muted">
+            Необязательно. Картинка JPEG или PNG до {wholeMb(limits.image_bytes)}, лучше всего 1280 × 640. Видео MP4 до {wholeMb(limits.video_bytes)}: клиенты
+            смотрят его с сервера панели, каждый просмотр — трафик.
+          </span>
         ) : (
           <span className="muted">
             Необязательно. Картинка JPEG или PNG до {wholeMb(limits.image_bytes)}, видео MP4 до {wholeMb(limits.video_bytes)}
@@ -253,7 +270,7 @@ export function MediaBlock({ options, channel, image, busy, setBusy, onChange, o
             ref={file}
             className="sr-only"
             type="file"
-            accept={bot ? ACCEPT_ANY : ACCEPT_PHOTO}
+            accept={videos ? ACCEPT_ANY : ACCEPT_PHOTO}
             id="bc-file"
             tabIndex={-1}
             onChange={(e) => {
@@ -267,7 +284,8 @@ export function MediaBlock({ options, channel, image, busy, setBusy, onChange, o
               {problem ?? remote.problem}
             </span>
           ) : null}
-          <ChannelNote channel={channel} video={isVideo(image) || sending?.kind === 'video'} />
+          {image && isVideo(image) && !image.telegram && !sending && (site || onSite) ? <Cover key={image.id} image={image} poster={poster} busy={busy} onChange={(next) => onPoster?.(next)} /> : null}
+          <ChannelNote channel={channel} video={isVideo(image) || sending?.kind === 'video'} telegram={image?.telegram === true} onSite={onSite} />
         </div>
       </div>
     </section>

@@ -459,6 +459,7 @@ pub(super) fn draft(text: &str, audience: Audience) -> Draft {
         subject: None,
         text: text.into(),
         image_id: None,
+        poster_id: None,
         buttons: Vec::new(),
         audience,
         site: None,

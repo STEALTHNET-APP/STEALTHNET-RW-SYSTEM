@@ -76,7 +76,7 @@ pub fn admin(ctx: ModuleContext) -> Router {
             post(upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
         )
         .route("/images/{id}", get(image))
-        .route("/images/{id}/poster", get(poster))
+        .route("/images/{id}/poster", get(poster).post(poster_set))
         .route("/video", post(video_ask))
         .route("/video/{id}", get(video_status).delete(video_withdraw))
         .route("/auto", get(auto_list).post(auto_create))
@@ -602,6 +602,7 @@ async fn test(
         subject: body.subject,
         text: body.text,
         image_id: body.image_id,
+        poster_id: None,
         buttons: body.buttons,
         audience: Audience::All,
         site: None,
@@ -696,6 +697,13 @@ async fn upload(
     Ok(Json(uploaded))
 }
 
+fn wanted(headers: &HeaderMap) -> Option<Wanted> {
+    headers
+        .get(header::RANGE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(Wanted::parse)
+}
+
 async fn image(
     State(ctx): State<ModuleContext>,
     admin: Admin,
@@ -703,44 +711,48 @@ async fn image(
     headers: HeaderMap,
 ) -> Result<Response, WebError> {
     admin.require(Permission::Broadcast)?;
-    let wanted = headers
-        .get(header::RANGE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(Wanted::parse);
-    let (status, content_type, range, bytes, video) =
-        match super::media_part(&ctx, id, wanted).await? {
-            MediaPart::Whole {
-                content_type,
-                kind,
-                bytes,
-            } => (
-                StatusCode::OK,
-                content_type,
-                None,
-                bytes,
-                kind == MediaKind::Video,
-            ),
-            MediaPart::Part {
-                content_type,
-                start,
-                end,
-                total,
-                bytes,
-            } => (
-                StatusCode::PARTIAL_CONTENT,
-                content_type,
-                Some(format!("bytes {start}-{end}/{total}")),
-                bytes,
-                true,
-            ),
-            MediaPart::Outside { total } => {
-                let mut response = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
-                if let Ok(value) = HeaderValue::from_str(&format!("bytes */{total}")) {
-                    response.headers_mut().insert(header::CONTENT_RANGE, value);
-                }
-                return Ok(response);
+    let part = super::media_part(&ctx, id, wanted(&headers)).await?;
+    Ok(media_response(
+        part,
+        "private, max-age=86400, immutable",
+        false,
+    ))
+}
+
+fn media_response(part: MediaPart, cache: &'static str, nosniff: bool) -> Response {
+    let (status, content_type, range, bytes, video) = match part {
+        MediaPart::Whole {
+            content_type,
+            kind,
+            bytes,
+        } => (
+            StatusCode::OK,
+            content_type,
+            None,
+            bytes,
+            kind == MediaKind::Video,
+        ),
+        MediaPart::Part {
+            content_type,
+            start,
+            end,
+            total,
+            bytes,
+        } => (
+            StatusCode::PARTIAL_CONTENT,
+            content_type,
+            Some(format!("bytes {start}-{end}/{total}")),
+            bytes,
+            true,
+        ),
+        MediaPart::Outside { total } => {
+            let mut response = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+            if let Ok(value) = HeaderValue::from_str(&format!("bytes */{total}")) {
+                response.headers_mut().insert(header::CONTENT_RANGE, value);
             }
-        };
+            return response;
+        }
+    };
     let mut response = (status, bytes).into_response();
     let headers = response.headers_mut();
     if let Ok(value) = HeaderValue::from_str(&content_type) {
@@ -752,15 +764,37 @@ async fn image(
     if video {
         headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     }
-    headers.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("private, max-age=86400, immutable"),
-    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("default-src 'none'; sandbox"),
     );
-    Ok(response)
+    if nosniff {
+        headers.insert(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        );
+    }
+    response
+}
+
+#[derive(Debug, Deserialize)]
+struct PosterAt {
+    #[serde(default)]
+    at: Option<u32>,
+}
+
+async fn poster_set(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Path(id): Path<i64>,
+    Query(query): Query<PosterAt>,
+    body: Bytes,
+) -> Result<Json<super::Poster>, WebError> {
+    admin.require(Permission::Broadcast)?;
+    Ok(Json(
+        super::add_poster(&ctx, id, &body, query.at, Some(admin.0.admin_id)).await?,
+    ))
 }
 
 async fn poster(
@@ -929,6 +963,8 @@ async fn sales_buyers(
 pub fn public(ctx: ModuleContext) -> Router {
     Router::new()
         .route("/images/{key}", get(public_image))
+        .route("/videos/{key}", get(public_video))
+        .route("/posters/{key}", get(public_poster))
         .route(
             "/unsubscribe/{token}",
             get(unsubscribe_page).post(unsubscribe_now),
@@ -960,6 +996,54 @@ async fn public_image(
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("default-src 'none'; sandbox"),
+    );
+    Ok(response)
+}
+
+const PUBLIC_CACHE: &str = "public, max-age=31536000, immutable";
+
+async fn public_video(
+    State(ctx): State<ModuleContext>,
+    Path(key): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Response, WebError> {
+    let Some(part) = super::public_video(&ctx, key, wanted(&headers)).await? else {
+        return Err(WebError::new(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "Видео не найдено",
+        ));
+    };
+    Ok(media_response(part, PUBLIC_CACHE, true))
+}
+
+async fn public_poster(
+    State(ctx): State<ModuleContext>,
+    Path(key): Path<Uuid>,
+) -> Result<Response, WebError> {
+    let Some((content_type, bytes)) = super::public_poster(&ctx, key).await? else {
+        return Err(WebError::new(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "Обложка не найдена",
+        ));
+    };
+    let mut response = bytes.into_response();
+    let headers = response.headers_mut();
+    if let Ok(value) = HeaderValue::from_str(&content_type) {
+        headers.insert(header::CONTENT_TYPE, value);
+    }
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(PUBLIC_CACHE),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; sandbox"),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
     );
     Ok(response)
 }

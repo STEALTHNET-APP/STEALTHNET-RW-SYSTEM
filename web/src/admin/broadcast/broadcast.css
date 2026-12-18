@@ -1445,3 +1445,44 @@ button.bc-sold {
 .bl-missing .cap {
   display: block;
 }
+
+.bc-cover {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.bc-cover-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.bc-cover-pic {
+  flex: none;
+  background: #101614;
+}
+
+.bc-cover-pic img {
+  position: absolute;
+  inset: 0;
+}
+
+.bc-cover-pick {
+  display: flex;
+  flex: 1 1 240px;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.bc-cover-pick input[type='range'] {
+  width: 100%;
+  min-height: 28px;
+  margin: 0;
+  accent-color: var(--accent);
+}

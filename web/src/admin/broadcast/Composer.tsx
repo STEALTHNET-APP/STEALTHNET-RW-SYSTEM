@@ -92,7 +92,7 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
   const audience: Audience | null = legacy ?? (source === 'list' ? list.value : termOk ? toAudience(cond) : null);
   const audienceKey = JSON.stringify(audience);
 
-  const { channel, subject, text, image, buttons } = message;
+  const { channel, subject, text, image, poster, buttons } = message;
   const change = (patch: Partial<MessageValue>) => setMessage((current) => ({ ...current, ...patch }));
   const subjectValue = subjectOf(message);
   const siteOn = options.site.enabled;
@@ -104,11 +104,12 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
       subject: subjectValue,
       text,
       image_id: image?.id ?? null,
+      poster_id: poster?.id ?? null,
       buttons: buttons.map(toSpec),
       audience,
       site: keepsSite ? siteBody(site, channel) : undefined,
     }),
-    [channel, subjectValue, text, image, buttons, audience, site, keepsSite],
+    [channel, subjectValue, text, image, poster, buttons, audience, site, keepsSite],
   );
   const bodyKey = JSON.stringify(template ? { ...body, name: title } : body);
   const [savedKey, setSavedKey] = useState(() => (initial ? bodyKey : ''));
@@ -169,6 +170,7 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
       subject: saved.subject,
       text: saved.text,
       image_id: saved.image?.id ?? null,
+      poster_id: saved.poster?.id ?? null,
       buttons: saved.buttons.map((b) => toSpec(toDraft(b))),
       audience: saved.audience,
       site: keepsSite ? siteBody(siteFrom(saved.site), saved.channel) : undefined,
@@ -338,6 +340,7 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
       subject={subject}
       text={text}
       image={image}
+      poster={poster}
       buttons={buttons.map(toSpec)}
       brand={me.brand_name}
       site={onSite ? { card: site.card } : null}
@@ -380,6 +383,7 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
           placeholder="Например: Подключили новые серверы в Нидерландах — скорость выше, пинг ниже. Обновите подписку в приложении."
           subjectPlaceholder="Например: Новые серверы в Нидерландах"
           extra={nameRow}
+          onSite={onSite}
         />
 
         {siteOn ? (

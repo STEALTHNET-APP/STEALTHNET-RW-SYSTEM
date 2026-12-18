@@ -4,7 +4,7 @@ import { api } from '../../lib/api';
 import { Icon } from '../../lib/icons';
 import { displayName, type ClientRow } from '../clients/types';
 import { unclosedTag, visibleLength } from '../pages/telegram';
-import { BASE, CHANNELS, SITE_ROOT, count, failText, hasBot, hasEmail, isVideo, type ButtonSpec, type Channel, type Image, type Options, type Section } from './model';
+import { BASE, CHANNELS, SITE_ROOT, count, failText, hasBot, hasEmail, isVideo, type ButtonSpec, type Channel, type Image, type Options, type Poster, type Section } from './model';
 import { MediaBlock } from './Media';
 import { BUTTON_STYLES, emojiIdProblem, insertAt, readPasted, type ButtonStyle } from './emoji';
 import { TARIFF, codeFor, hasPlace, hasTariff, type Offer, type Sample } from './promo';
@@ -108,14 +108,21 @@ function buttonProblem(button: ButtonDraft, max: number): string | null {
   return emojiIdProblem(button.emoji_id);
 }
 
-export type MessageValue = { channel: Channel; subject: string; text: string; image: Image | null; buttons: ButtonDraft[] };
+export type MessageValue = { channel: Channel; subject: string; text: string; image: Image | null; poster: Poster | null; buttons: ButtonDraft[] };
 
-type MessageSource = { channel: Channel; subject: string | null; text: string; image: Image | null; buttons: ButtonSpec[] };
+type MessageSource = { channel: Channel; subject: string | null; text: string; image: Image | null; poster?: Poster | null; buttons: ButtonSpec[] };
 
 export function messageFrom(source: MessageSource | null): MessageValue {
   return source
-    ? { channel: source.channel, subject: source.subject ?? '', text: source.text, image: source.image, buttons: source.buttons.map(toDraft) }
-    : { channel: 'bot', subject: '', text: '', image: null, buttons: [] };
+    ? {
+        channel: source.channel,
+        subject: source.subject ?? '',
+        text: source.text,
+        image: source.image,
+        poster: source.poster ?? null,
+        buttons: source.buttons.map(toDraft),
+      }
+    : { channel: 'bot', subject: '', text: '', image: null, poster: null, buttons: [] };
 }
 
 export function subjectOf(value: MessageValue): string | null {
@@ -204,6 +211,7 @@ type FieldsProps = {
   offer?: Offer | null;
   tariff?: boolean;
   automatic?: boolean;
+  onSite?: boolean;
 };
 
 export function MessageFields({
@@ -223,6 +231,7 @@ export function MessageFields({
   offer = null,
   tariff = false,
   automatic,
+  onSite = false,
 }: FieldsProps) {
   const limits = options.limits;
   const { channel, subject, text, image, buttons } = value;
@@ -526,14 +535,17 @@ export function MessageFields({
         options={options}
         channel={channel}
         image={image}
+        poster={value.poster}
         busy={busy}
         setBusy={setBusy}
         onChange={(next) => {
-          onChange({ image: next });
+          onChange(next?.id === image?.id ? { image: next } : { image: next, poster: null });
           onNote(null);
         }}
+        onPoster={(poster) => onChange({ poster })}
         onAwait={onAwait}
         automatic={automatic}
+        onSite={onSite}
       />
 
       <section className="sec" aria-labelledby="bc-buttons-h">

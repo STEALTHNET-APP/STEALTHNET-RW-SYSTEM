@@ -97,3 +97,18 @@
   color: var(--ink-2);
   line-height: 1.5;
 }
+
+.bc-news-clip {
+  max-height: 320px;
+  background: #101614;
+}
+
+.bc-news.card .bc-news-clip {
+  max-height: 220px;
+}
+
+.bc-news-clip .bc-time {
+  top: auto;
+  bottom: 8px;
+  left: 8px;
+}

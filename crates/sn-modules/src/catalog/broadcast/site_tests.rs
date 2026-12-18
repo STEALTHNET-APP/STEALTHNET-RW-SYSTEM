@@ -581,7 +581,7 @@ async fn вместо_промокода_в_ленте_код_этого_кли�
 }
 
 #[tokio::test]
-async fn в_ленте_картинка_но_не_видео_и_кнопки_ведут_в_кабинет() {
+async fn в_ленте_картинка_и_кнопки_ведут_в_кабинет() {
     let Some(db) = test_store().await else {
         return;
     };
@@ -605,7 +605,7 @@ async fn в_ленте_картинка_но_не_видео_и_кнопки_в�
         emoji_id: None,
     };
     let long = "Текст ".repeat(300);
-    let sent = publish(
+    publish(
         &ctx,
         &Draft {
             image_id: Some(picture.id),
@@ -644,30 +644,6 @@ async fn в_ленте_картинка_но_не_видео_и_кнопки_в�
     assert_eq!(
         (contests.url.as_deref(), contests.path),
         (Some("https://t.me/shop_bot"), None)
-    );
-
-    exec(
-        store,
-        "UPDATE broadcast_images SET kind = 'video', content_type = 'video/mp4', duration = 5 WHERE id = $1",
-        picture.id,
-    )
-    .await;
-    let item = feed(&ctx, client).await.items.remove(0);
-    assert_eq!((item.id, item.image), (sent.id, None));
-    assert_eq!(
-        code(
-            create(
-                &ctx,
-                &Draft {
-                    image_id: Some(picture.id),
-                    ..site_draft("Видео", Audience::All, SHOWN)
-                },
-                None,
-            )
-            .await
-            .unwrap_err()
-        ),
-        "broadcast.invalid"
     );
 }
 

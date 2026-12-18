@@ -431,8 +431,9 @@ pub async fn accept(
         None => {
             sqlx::query_scalar(
                 "INSERT INTO broadcast_images (kind, content_type, bytes, width, height, duration, streaming, \
-                 in_telegram, telegram_size, poster, created_by) \
-                 VALUES ('video', $1, ''::bytea, $2, $3, $4, true, true, $5, $6, $7) RETURNING id",
+                 in_telegram, telegram_size, poster, poster_key, created_by) \
+                 VALUES ('video', $1, ''::bytea, $2, $3, $4, true, true, $5, $6, \
+                     CASE WHEN $6::bytea IS NOT NULL THEN gen_random_uuid() END, $7) RETURNING id",
             )
             .bind(MP4_TYPE)
             .bind(whole(video.width, 1))

@@ -105,6 +105,7 @@ fn named(trigger: Trigger, amount: u16, channel: Channel) -> RuleDraft {
         subject: (channel != Channel::Bot).then(|| "О тарифе {tariff}".to_string()),
         text: "Ваш тариф: <b>{tariff}</b>".into(),
         image_id: None,
+        poster_id: None,
         buttons: Vec::new(),
         en: None,
         enabled: true,

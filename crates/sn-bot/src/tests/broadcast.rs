@@ -120,6 +120,7 @@ async fn рассылка_уходит_через_bot_api_и_отмечает_з
             subject: None,
             text: "<b>Новые серверы</b> уже работают".into(),
             image_id: None,
+            poster_id: None,
             buttons: vec![
                 ButtonSpec {
                     text: "Продлить".into(),
@@ -202,6 +203,7 @@ async fn после_смены_бота_рассылка_доходит_до_т�
         subject: None,
         text: "Подписка скоро закончится".into(),
         image_id: None,
+        poster_id: None,
         buttons: Vec::new(),
         audience: Audience::All,
         site: None,
@@ -270,6 +272,7 @@ async fn ответ_429_выдерживает_паузу_и_не_дублиру
             subject: None,
             text: "Плановые работы ночью".into(),
             image_id: None,
+            poster_id: None,
             buttons: Vec::new(),
             audience: Audience::All,
             site: None,
@@ -324,6 +327,7 @@ async fn картинка_уходит_файлом_один_раз_а_даль�
             subject: None,
             text: "Смотрите, что нового".into(),
             image_id: Some(image.id),
+            poster_id: None,
             buttons: Vec::new(),
             audience: Audience::All,
             site: None,
@@ -380,6 +384,7 @@ async fn видео_уходит_через_send_video_файлом_один_р�
             subject: None,
             text: "<b>Новый ролик</b> о сервисе".into(),
             image_id: Some(video.id),
+            poster_id: None,
             buttons: vec![ButtonSpec {
                 text: "Продлить".into(),
                 url: None,
@@ -833,6 +838,7 @@ async fn рассылка_переживает_сбой_телеграма() {
             subject: None,
             text: "Новые серверы".into(),
             image_id: None,
+            poster_id: None,
             buttons: Vec::new(),
             audience: Audience::All,
             site: None,

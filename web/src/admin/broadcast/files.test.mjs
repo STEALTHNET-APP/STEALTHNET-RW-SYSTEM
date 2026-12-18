@@ -28,6 +28,14 @@ test('в письмо видео не прикладывается', () => {
   assert.equal(fileProblem({ type: 'image/jpeg', name: 'a.jpg', size: 10 }, limits, false), null);
 });
 
+test('на сайт видео MP4 до 50 МБ, без отсылки к Telegram', () => {
+  assert.equal(fileProblem({ type: 'video/mp4', name: 'a.mp4', size: 50_000_000 }, limits, true, true), null);
+  const big = fileProblem({ type: 'video/mp4', name: 'a.mp4', size: 50_000_001 }, limits, true, true);
+  assert.match(big, /^Видео больше 50 МБ/);
+  assert.doesNotMatch(big, /Telegram/);
+  assert.doesNotMatch(fileProblem({ type: 'video/quicktime', name: 'a.mov', size: 10 }, limits, true, true), /Telegram/);
+});
+
 test('длительность и размер пишутся коротко', () => {
   assert.equal(clock(34), '0:34');
   assert.equal(clock(65), '1:05');

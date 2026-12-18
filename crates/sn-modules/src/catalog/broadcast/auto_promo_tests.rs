@@ -221,6 +221,7 @@ pub(super) fn rule_draft(trigger: Trigger, days: u16, channel: Channel) -> RuleD
         subject: (channel != Channel::Bot).then(|| "Скидка {discount} {until}".to_string()),
         text: "Возвращайтесь: {promo}".into(),
         image_id: None,
+        poster_id: None,
         buttons: Vec::new(),
         en: None,
         enabled: true,

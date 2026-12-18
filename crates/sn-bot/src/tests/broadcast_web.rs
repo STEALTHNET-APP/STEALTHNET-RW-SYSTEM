@@ -106,6 +106,7 @@ fn draft(text: &str, buttons: Vec<ButtonSpec>) -> Draft {
         subject: None,
         text: text.into(),
         image_id: None,
+        poster_id: None,
         buttons,
         audience: Audience::All,
         site: None,
@@ -507,6 +508,7 @@ async fn проверочная_отправка_и_авторассылка_в_
             subject: None,
             text: "Подписка ждёт".into(),
             image_id: None,
+            poster_id: None,
             buttons: vec![
                 section("Выбрать тариф", BotSection::Buy),
                 section("Попробовать", BotSection::Trial),

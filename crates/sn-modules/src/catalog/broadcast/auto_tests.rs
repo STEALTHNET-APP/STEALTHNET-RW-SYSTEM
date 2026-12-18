@@ -77,6 +77,7 @@ fn rule_draft(trigger: Trigger, days: u16, channel: Channel) -> RuleDraft {
         subject: (channel != Channel::Bot).then(|| "О подписке".to_string()),
         text: format!("<b>Правило</b> {}", trigger.as_str()),
         image_id: None,
+        poster_id: None,
         buttons: vec![ButtonSpec {
             text: "Продлить".into(),
             url: None,

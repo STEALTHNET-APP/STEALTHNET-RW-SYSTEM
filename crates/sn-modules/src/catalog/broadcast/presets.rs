@@ -236,6 +236,7 @@ pub fn content(preset: &Preset, shop: Shop) -> RuleContent {
         subject: None,
         text: ru.text,
         image_id: None,
+        poster_id: None,
         buttons: ru.buttons,
         en: Some(en),
         audience: None,

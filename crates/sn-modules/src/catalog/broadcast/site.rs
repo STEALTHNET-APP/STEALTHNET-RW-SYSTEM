@@ -553,6 +553,15 @@ pub struct Picture {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Clip {
+    pub url: String,
+    pub poster: Option<String>,
+    pub width: i32,
+    pub height: i32,
+    pub duration: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Button {
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -567,6 +576,7 @@ pub struct Item {
     pub at: DateTime<Utc>,
     pub text: String,
     pub image: Option<Picture>,
+    pub video: Option<Clip>,
     pub buttons: Vec<Button>,
     pub unread: bool,
 }
@@ -591,9 +601,14 @@ struct Row {
     text: String,
     buttons: serde_json::Value,
     rule_locale: Option<String>,
-    image_key: Option<Uuid>,
-    image_width: Option<i32>,
-    image_height: Option<i32>,
+    media_kind: Option<String>,
+    media_key: Option<Uuid>,
+    media_width: Option<i32>,
+    media_height: Option<i32>,
+    media_duration: Option<i32>,
+    media_telegram: Option<bool>,
+    poster_key: Option<Uuid>,
+    site_video: bool,
     code: Option<String>,
     valid_until: Option<DateTime<Utc>>,
     percent: Option<i16>,
@@ -666,7 +681,47 @@ impl Links {
     }
 }
 
+const PUBLIC: &str = "/api/public/m/broadcast";
+
 impl Row {
+    fn media(&self) -> (Option<Picture>, Option<Clip>) {
+        let (Some(kind), Some(key), Some(width), Some(height)) = (
+            self.media_kind.as_deref(),
+            self.media_key,
+            self.media_width,
+            self.media_height,
+        ) else {
+            return (None, None);
+        };
+        let poster = self
+            .poster_key
+            .map(|poster| format!("{PUBLIC}/posters/{poster}"));
+        match kind {
+            "photo" => (
+                Some(Picture {
+                    url: format!("{PUBLIC}/images/{key}"),
+                    width,
+                    height,
+                }),
+                None,
+            ),
+            "video" if self.site_video && self.media_telegram == Some(true) => {
+                (poster.map(|url| Picture { url, width, height }), None)
+            }
+            "video" if self.site_video => (
+                None,
+                Some(Clip {
+                    url: format!("{PUBLIC}/videos/{key}"),
+                    poster,
+                    width,
+                    height,
+                    duration: self.media_duration.unwrap_or(0),
+                }),
+            ),
+            _ => (None, None),
+        }
+    }
+
     fn words(&self, offset: FixedOffset, now: DateTime<Utc>) -> StoreResult<Option<Words>> {
         let Some(percent) = self.percent else {
             return Ok(None);
@@ -690,6 +745,7 @@ impl Row {
     }
 
     fn item(self, links: &Links, offset: FixedOffset, now: DateTime<Utc>) -> StoreResult<Item> {
+        let (image, video) = self.media();
         let text = match self.words(offset, now)? {
             Some(words) => words.html(&self.text),
             None => self.text,
@@ -703,14 +759,8 @@ impl Row {
             id: self.id,
             at: self.at,
             text,
-            image: match (self.image_key, self.image_width, self.image_height) {
-                (Some(key), Some(width), Some(height)) => Some(Picture {
-                    url: format!("/api/public/m/broadcast/images/{key}"),
-                    width,
-                    height,
-                }),
-                _ => None,
-            },
+            image,
+            video,
             buttons: buttons
                 .into_iter()
                 .filter_map(|button| links.button(button))
@@ -746,12 +796,15 @@ impl Reader {
         id: Option<i64>,
     ) -> StoreResult<Vec<Row>> {
         Ok(sqlx::query_as(&format!(
-            "{entries} SELECT e.id, e.at, b.text, b.buttons, b.rule_locale, i.public_key AS image_key, \
-                 i.width AS image_width, i.height AS image_height, p.code, \
+            "{entries} SELECT e.id, e.at, b.text, b.buttons, b.rule_locale, i.kind AS media_kind, \
+                 i.public_key AS media_key, i.width AS media_width, i.height AS media_height, \
+                 i.duration AS media_duration, i.in_telegram AS media_telegram, \
+                 COALESCE(v.key, i.poster_key) AS poster_key, b.site_video, p.code, \
                  COALESCE(p.valid_until, d.ends_at) AS valid_until, k.percent, k.amount_minor, k.currency, \
                  COALESCE(k.once, true) AS once, t.title AS tariff, e.fresh AND {OPEN} AS unread \
              FROM entries e JOIN broadcasts b ON b.id = e.id \
-             LEFT JOIN broadcast_images i ON i.id = b.image_id AND i.kind = 'photo' \
+             LEFT JOIN broadcast_images i ON i.id = b.image_id \
+             LEFT JOIN broadcast_posters v ON v.id = b.poster_id AND v.image_id = b.image_id \
              LEFT JOIN auto_broadcast_tariffs t ON t.broadcast_id = e.id AND t.client_id = $1 \
              LEFT JOIN auto_broadcast_codes k ON k.broadcast_id = COALESCE(t.code_broadcast_id, e.id) \
                  AND k.client_id = $1 \

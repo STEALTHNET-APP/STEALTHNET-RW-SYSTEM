@@ -24,16 +24,21 @@ export function wholeMb(bytes: number): string {
   return `${Math.round(bytes / 1_000_000)} МБ`;
 }
 
-export function fileProblem(file: Picked, limits: MediaLimits, bot: boolean): string | null {
+export function fileProblem(file: Picked, limits: MediaLimits, bot: boolean, site = false): string | null {
   const kind = kindOf(file);
   if (kind === 'mov') {
-    return 'Это ролик MOV, а видео с проигрывателем Telegram показывает из MP4. Сохраните ролик в MP4 и загрузите снова';
+    return site
+      ? 'Это ролик MOV, а на сайте видео показывается из MP4. Сохраните ролик в MP4 и загрузите снова'
+      : 'Это ролик MOV, а видео с проигрывателем Telegram показывает из MP4. Сохраните ролик в MP4 и загрузите снова';
   }
   if (kind === null || (kind === 'video' && !bot)) {
     return bot ? 'Нужна картинка JPEG или PNG или видео MP4' : 'В письмо можно приложить только картинку JPEG или PNG: видео уходит только в Telegram';
   }
   if (kind === 'photo' && file.size > limits.image_bytes) {
     return `Картинка больше ${wholeMb(limits.image_bytes)}: Telegram не примет её как фото`;
+  }
+  if (kind === 'video' && file.size > limits.video_bytes && site) {
+    return `Видео больше ${wholeMb(limits.video_bytes)}: сожмите ролик и загрузите снова`;
   }
   if (kind === 'video' && file.size > limits.video_bytes) {
     return `Видео больше ${wholeMb(limits.video_bytes)}: файлом бот столько не отправит. Нажмите «Видео через Telegram» и пришлите ролик боту, так можно до 2 ГБ`;

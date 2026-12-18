@@ -10,6 +10,7 @@ use sn_domain::ids::{AdminId, ClientId};
 use sn_domain::money::Currency;
 use sn_store::{ClientConditions, Db, SqlArg, SqlArgs, StoreError, StoreResult};
 use std::collections::HashMap;
+use uuid::Uuid;
 
 const PROBLEMS: i64 = 6;
 
@@ -25,6 +26,9 @@ pub struct RuleRow {
     pub subject: Option<String>,
     pub text: String,
     pub image_id: Option<i64>,
+    pub poster_id: Option<i64>,
+    pub poster_key: Option<Uuid>,
+    pub poster_at: Option<i32>,
     pub buttons: serde_json::Value,
     pub en: Option<serde_json::Value>,
     pub audience: Option<serde_json::Value>,
@@ -41,7 +45,9 @@ pub struct RuleRow {
     pub updated_at: DateTime<Utc>,
 }
 
-const COLUMNS: &str = "id, trigger, amount, unit, percent, with_autorenew, channel, subject, text, image_id, buttons, \
+const COLUMNS: &str = "id, trigger, amount, unit, percent, with_autorenew, channel, subject, text, image_id, poster_id, \
+                       (SELECT p.key FROM broadcast_posters p WHERE p.id = auto_broadcasts.poster_id) AS poster_key, \
+                       (SELECT p.at FROM broadcast_posters p WHERE p.id = auto_broadcasts.poster_id) AS poster_at, buttons, \
                        en, audience, preset, on_site, site_card, site_card_days, enabled, version, notice, checked_at, \
                        created_at, updated_at, \
                        (SELECT to_jsonb(p) || jsonb_build_object('amount', CASE WHEN p.amount_minor IS NOT NULL \
@@ -133,8 +139,9 @@ pub async fn insert(
     let site = content.site.unwrap_or_default();
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO auto_broadcasts (trigger, amount, unit, percent, with_autorenew, channel, subject, text, \
-         image_id, buttons, en, enabled, preset, created_by, audience, on_site, site_card, site_card_days) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING id",
+         image_id, buttons, en, enabled, preset, created_by, audience, on_site, site_card, site_card_days, site_video, \
+         poster_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, true, $19) RETURNING id",
     )
     .bind(content.trigger.as_str())
     .bind(i32::from(content.delay.amount))
@@ -154,6 +161,7 @@ pub async fn insert(
     .bind(site.shown)
     .bind(site.card)
     .bind(i32::from(site.days))
+    .bind(content.poster_id)
     .fetch_one(db.conn())
     .await?;
     auto_promo::set(db, id, content.promo.as_ref()).await?;
@@ -168,14 +176,16 @@ pub async fn update(
 ) -> StoreResult<()> {
     sqlx::query(
         "UPDATE auto_broadcasts SET \
-         version = version + CASE WHEN (channel, subject, text, image_id, buttons, en) \
-             IS DISTINCT FROM ($7, $8, $9, $10, $11, $12) \
+         version = version + CASE WHEN (channel, subject, text, image_id, buttons, en, poster_id) \
+             IS DISTINCT FROM ($7, $8, $9, $10, $11, $12, $19) \
              OR (SELECT p.personal FROM auto_broadcast_promos p WHERE p.rule_id = $1) \
-                 IS DISTINCT FROM $15::boolean THEN 1 ELSE 0 END, \
+                 IS DISTINCT FROM $15::boolean \
+             OR (NOT site_video AND $10::bigint IS NOT NULL) THEN 1 ELSE 0 END, \
          trigger = $2, amount = $3, unit = $4, percent = $5, with_autorenew = $6, channel = $7, subject = $8, \
          text = $9, image_id = $10, buttons = $11, en = $12, enabled = $13, audience = $14, \
          notice = CASE WHEN $13 THEN notice END, on_site = COALESCE($16, on_site), \
-         site_card = COALESCE($17, site_card), site_card_days = COALESCE($18, site_card_days) \
+         site_card = COALESCE($17, site_card), site_card_days = COALESCE($18, site_card_days), \
+         site_video = true, poster_id = $19 \
          WHERE id = $1",
     )
     .bind(id)
@@ -196,6 +206,7 @@ pub async fn update(
     .bind(content.site.map(|site| site.shown))
     .bind(content.site.map(|site| site.card))
     .bind(content.site.map(|site| i32::from(site.days)))
+    .bind(content.poster_id)
     .execute(db.conn())
     .await?;
     auto_promo::set(db, id, content.promo.as_ref()).await
@@ -925,13 +936,13 @@ pub async fn batch(
     }
     Ok(sqlx::query_scalar(
         "INSERT INTO broadcasts (text, image_id, buttons, audience, channel, subject, status, rule_id, rule_day, \
-         rule_version, rule_locale, rule_part) \
+         rule_version, rule_locale, rule_part, site_video, poster_id) \
          SELECT CASE WHEN $4 = 'en' AND a.en IS NOT NULL THEN a.en ->> 'text' ELSE a.text END, a.image_id, \
              CASE WHEN $4 = 'en' AND a.en IS NOT NULL THEN COALESCE(a.en -> 'buttons', '[]'::jsonb) ELSE a.buttons END, \
              '{\"kind\": \"all\"}'::jsonb, a.channel, \
              CASE WHEN $4 = 'en' AND a.en IS NOT NULL THEN COALESCE(NULLIF(a.en ->> 'subject', ''), a.subject) \
                  ELSE a.subject END, \
-             'done', a.id, $2, $3, $4, $5 \
+             'done', a.id, $2, $3, $4, $5, a.site_video, a.poster_id \
          FROM auto_broadcasts a WHERE a.id = $1 RETURNING id",
     )
     .bind(rule)

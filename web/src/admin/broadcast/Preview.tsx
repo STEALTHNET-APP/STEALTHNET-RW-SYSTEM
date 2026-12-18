@@ -4,7 +4,7 @@ import { Icon } from '../../lib/icons';
 import { TelegramText } from '../pages/telegram';
 import { clock } from './files';
 import { themed } from '../pages/mailLayout';
-import { BASE, hasBot, hasEmail, imageUrl, isVideo, posterUrl, type ButtonSpec, type Channel, type Image } from './model';
+import { BASE, hasBot, hasEmail, imageUrl, isVideo, posterUrl, type ButtonSpec, type Channel, type Image, type Poster } from './model';
 import { premiumCount } from './emoji';
 import { SitePreview } from './Site';
 import { subjectFor, textFor, type Sample } from './promo';
@@ -167,11 +167,12 @@ type ChannelProps = {
   brand: string;
   sample?: Sample | null;
   site?: { card: boolean } | null;
+  poster?: Poster | null;
 };
 
 const VIEWS = { bot: 'Telegram', email: 'Письмо', site: 'Сайт' };
 
-export function ChannelPreview({ channel, subject, text, image, buttons, brand, sample, site }: ChannelProps) {
+export function ChannelPreview({ channel, subject, text, image, buttons, brand, sample, site, poster = null }: ChannelProps) {
   const views = [hasBot(channel) ? 'bot' : null, hasEmail(channel) ? 'email' : null, site || channel === 'site' ? 'site' : null].filter(
     (view): view is keyof typeof VIEWS => view !== null,
   );
@@ -190,7 +191,7 @@ export function ChannelPreview({ channel, subject, text, image, buttons, brand, 
         </span>
       ) : null}
       {shown === 'site' ? (
-        <SitePreview text={filled} image={image} buttons={buttons} card={site?.card ?? false} />
+        <SitePreview text={filled} image={image} poster={poster} buttons={buttons} card={site?.card ?? false} />
       ) : shown === 'email' ? (
         <MailPreview subject={subject} text={text} image={image} buttons={buttons} brand={brand} sample={sample} />
       ) : (

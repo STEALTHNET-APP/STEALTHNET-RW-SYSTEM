@@ -11,9 +11,20 @@ export type NewsItem = {
   at: string;
   text: string;
   image: { url: string; width: number; height: number } | null;
+  video?: NewsVideo | null;
   buttons: NewsButton[];
   unread: boolean;
 };
+
+export type NewsVideo = { url: string; poster: string | null; width: number; height: number; duration: number };
+
+export function clockOf(seconds: number): string {
+  const whole = Math.max(0, Math.round(seconds));
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor((whole % 3600) / 60);
+  const rest = String(whole % 60).padStart(2, '0');
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`;
+}
 
 export type News = { unread: number; card: NewsItem | null };
 
