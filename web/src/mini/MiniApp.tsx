@@ -39,6 +39,7 @@ import { MiniTopUp } from './MiniTopUp';
 import { MiniTrial } from './MiniTrial';
 import { MiniRoulette } from './MiniRoulette';
 import { MiniWithdraw } from './MiniWithdraw';
+import { MiniCarryover } from './MiniCarryover';
 import { MiniNewTicket, MiniSupport, MiniTicket } from './MiniSupport';
 import { supportEntry, tabLabel, unreadText, type Extras } from './sections';
 import './mini.css';
@@ -467,6 +468,7 @@ export function MiniApp() {
           <Route path="promo" element={<MiniPromo />} />
           <Route path="roulette" element={<MiniRoulette />} />
           <Route path="withdraw" element={<MiniWithdraw />} />
+          <Route path="carryover" element={<MiniCarryover />} />
           <Route path="support" element={<MiniSupport />} />
           <Route path="support/faq" element={<MiniFaq />} />
           <Route path="support/new" element={<MiniNewTicket />} />

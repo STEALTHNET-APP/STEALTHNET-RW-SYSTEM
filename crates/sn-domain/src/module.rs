@@ -39,6 +39,7 @@ pub enum ModuleId {
     Leaving,
     StatsBot,
     Clerk,
+    Carryover,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -146,7 +147,7 @@ const fn or_with(mut module: ModuleInfo, also: Permission) -> ModuleInfo {
     module
 }
 
-pub static CATALOG: [ModuleInfo; 32] = [
+pub static CATALOG: [ModuleInfo; 33] = [
     with_menu(
         info(
             ModuleId::Promo,
@@ -469,10 +470,24 @@ pub static CATALOG: [ModuleInfo; 32] = [
         "Кабинет",
         false,
     ),
+    with_menu(
+        info(
+            ModuleId::Carryover,
+            ModuleGroup::Marketing,
+            "Перенос подписки",
+            "Клиент из другого сервиса присылает заявку со скриншотами оплаченной подписки, оператор одобряет и выдаёт оставшиеся дни",
+            "Админка · кабинет · мини-приложение",
+            false,
+        ),
+        "Перенос подписок",
+        "refresh",
+        11,
+        Permission::Modules,
+    ),
 ];
 
 impl ModuleId {
-    pub const ALL: [ModuleId; 32] = [
+    pub const ALL: [ModuleId; 33] = [
         ModuleId::Promo,
         ModuleId::Gifts,
         ModuleId::Options,
@@ -505,6 +520,7 @@ impl ModuleId {
         ModuleId::Leaving,
         ModuleId::StatsBot,
         ModuleId::Clerk,
+        ModuleId::Carryover,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -541,6 +557,7 @@ impl ModuleId {
             ModuleId::Leaving => "leaving",
             ModuleId::StatsBot => "stats_bot",
             ModuleId::Clerk => "clerk",
+            ModuleId::Carryover => "carryover",
         }
     }
 
@@ -660,7 +677,8 @@ mod tests {
                 "UTM-метки",
                 "Автоматизации",
                 "Почему уходят",
-                "Бот статистики"
+                "Бот статистики",
+                "Перенос подписок"
             ]
         );
     }

@@ -7,7 +7,7 @@ import '../form.css';
 import './admins.css';
 import { SettingsLayout } from './SettingsLayout';
 
-type Kind = 'support' | 'support_replies' | 'prizes' | 'orders' | 'stars' | 'refunds' | 'withdrawals' | 'payments' | 'traffic' | 'nodes' | 'clients' | 'sales' | 'trials' | 'security' | 'sync' | 'backups' | 'bot' | 'proxy' | 'captcha' | 'domains' | 'support_late' | 'automations' | 'reports' | 'servers' | 'torrents' | 'antishare' | 'blocks' | 'payments_down' | 'revenue_low';
+type Kind = 'support' | 'support_replies' | 'prizes' | 'orders' | 'stars' | 'refunds' | 'withdrawals' | 'payments' | 'traffic' | 'nodes' | 'clients' | 'sales' | 'trials' | 'security' | 'sync' | 'backups' | 'bot' | 'proxy' | 'captcha' | 'domains' | 'support_late' | 'automations' | 'reports' | 'servers' | 'torrents' | 'antishare' | 'blocks' | 'payments_down' | 'revenue_low' | 'carryover';
 
 type Below = 'third' | 'half' | 'two_thirds';
 
@@ -61,6 +61,7 @@ const ABOUT: Record<Kind, string> = {
   blocks: 'Модуль «Блокировки»: у клиента появилось устройство из списка блокировок, и что панель с ним сделала. Без кода устройства и адреса. Об одном клиенте и одном устройстве — не чаще раза в сутки',
   payments_down: 'Платёжная система перестала выставлять счета, или счета создаются, а оплат давно нет. Панель сравнивает с тем, как через эту систему платят обычно, поэтому при малом числе оплат сообщит только об ошибках. Одно сообщение о сбое и одно, когда оплаты пошли снова',
   revenue_low: 'За день пришло заметно меньше, чем в такие же дни недели к этому часу. С 10:00 до 23:00, не больше одного сообщения в день. Нужны три недели истории и хотя бы 10 оплат к этому часу',
+  carryover: 'Модуль «Перенос подписки»: клиент прислал заявку на перенос из другого сервиса. Кто, какой сервис и до какой даты оплачено. Есть, пока модуль включён',
 };
 
 const BELOW: Array<[Below, string]> = [

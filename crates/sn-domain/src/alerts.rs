@@ -40,10 +40,11 @@ pub enum AlertKind {
     RevenueLow,
     SupportReplies,
     Prizes,
+    Carryover,
 }
 
 impl AlertKind {
-    pub const ALL: [AlertKind; 30] = [
+    pub const ALL: [AlertKind; 31] = [
         AlertKind::Support,
         AlertKind::Orders,
         AlertKind::Stars,
@@ -74,6 +75,7 @@ impl AlertKind {
         AlertKind::RevenueLow,
         AlertKind::SupportReplies,
         AlertKind::Prizes,
+        AlertKind::Carryover,
     ];
 
     pub const fn stored_apart(self) -> bool {
@@ -93,6 +95,7 @@ impl AlertKind {
                 | AlertKind::RevenueLow
                 | AlertKind::SupportReplies
                 | AlertKind::Prizes
+                | AlertKind::Carryover
         )
     }
 
@@ -112,6 +115,7 @@ impl AlertKind {
                 | AlertKind::RevenueLow
                 | AlertKind::SupportReplies
                 | AlertKind::Prizes
+                | AlertKind::Carryover
         )
     }
 
@@ -151,6 +155,7 @@ impl AlertKind {
             AlertKind::RevenueLow => "revenue_low",
             AlertKind::SupportReplies => "support_replies",
             AlertKind::Prizes => "prizes",
+            AlertKind::Carryover => "carryover",
         }
     }
 
@@ -186,6 +191,7 @@ impl AlertKind {
             AlertKind::RevenueLow => "Выручка ниже обычной",
             AlertKind::SupportReplies => "Ответы поддержки",
             AlertKind::Prizes => "Призы, которые выдаёт администратор",
+            AlertKind::Carryover => "Заявки на перенос подписки",
         }
     }
 
@@ -221,6 +227,7 @@ impl AlertKind {
             AlertKind::RevenueLow => "Выручка",
             AlertKind::SupportReplies => "Ответы поддержки",
             AlertKind::Prizes => "Призы",
+            AlertKind::Carryover => "Перенос подписок",
         }
     }
 
@@ -256,6 +263,7 @@ impl AlertKind {
             AlertKind::RevenueLow => &["📉", "💸"],
             AlertKind::SupportReplies => &["🗣", "💬"],
             AlertKind::Prizes => &["🏆", "🎁"],
+            AlertKind::Carryover => &["🧳", "💼"],
         }
     }
 }
@@ -662,7 +670,7 @@ mod tests {
             .filter(|kind| !kind.stored_apart())
             .count();
         assert_eq!(before.routes.len(), shared);
-        assert_eq!(shared, AlertKind::ALL.len() - 14);
+        assert_eq!(shared, AlertKind::ALL.len() - 15);
         assert_eq!(
             before.routes[&KindBefore::Sales].topic.as_deref(),
             Some("Тема sales")
@@ -832,6 +840,7 @@ mod tests {
                 "Ответы поддержки",
             ),
             (AlertKind::Prizes, "prizes", "Призы"),
+            (AlertKind::Carryover, "carryover", "Перенос подписок"),
         ] {
             assert!(!config.route(kind).on);
             assert_eq!(config.topic_for(kind).as_deref(), Some(topic));

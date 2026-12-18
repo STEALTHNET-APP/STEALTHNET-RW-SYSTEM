@@ -370,3 +370,60 @@ async fn антибот_лимиты_и_автоматизации_открыт�
     assert_eq!(body["cleared"], json!(true), "{body}");
     h.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn перенос_подписок_закрыт_от_поддержки_а_решения_требуют_права_на_клиентов() {
+    let Some(h) = admin_access::access_http().await else {
+        return;
+    };
+    let owner = h.owner().await;
+    let (status, body) = h
+        .write(
+            Method::PATCH,
+            "/api/admin/modules/carryover",
+            &owner,
+            json!({ "enabled": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let support = h.admin("support@example.com", AdminRole::Support).await;
+    let viewer = custom(
+        &h,
+        "viewer@example.com",
+        &[Permission::ClientsRead, Permission::Modules],
+    )
+    .await;
+    let (_, me) = h.get("/api/admin/me", &support).await;
+    assert!(
+        !menu_modules(&me).contains(&"carryover".to_string()),
+        "{me}"
+    );
+    let (_, me) = h.get("/api/admin/me", &owner).await;
+    assert!(menu_modules(&me).contains(&"carryover".to_string()), "{me}");
+    let (status, body) = h.get("/api/admin/m/carryover/requests", &support).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = h.get("/api/admin/m/carryover/files/1", &support).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = h
+        .write(
+            Method::POST,
+            "/api/admin/m/carryover/requests/1/reject",
+            &support,
+            json!({ "answer": "нет" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    let (status, body) = h.get("/api/admin/m/carryover/requests", &viewer).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = h
+        .write(
+            Method::POST,
+            "/api/admin/m/carryover/requests/1/reject",
+            &viewer,
+            json!({ "answer": "нет" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    h.db.cleanup().await;
+}

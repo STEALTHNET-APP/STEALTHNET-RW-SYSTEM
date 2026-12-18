@@ -13,6 +13,7 @@ const Roulette = lazy(() => import('../roulette/Roulette').then((m) => ({ defaul
 const StatsBot = lazy(() => import('../statsbot/StatsBot').then((m) => ({ default: m.StatsBot })));
 const Utm = lazy(() => import('../utm/Utm').then((m) => ({ default: m.Utm })));
 const Leaving = lazy(() => import('../leaving/Leaving').then((m) => ({ default: m.Leaving })));
+const Carryover = lazy(() => import('../carryover/Carryover').then((m) => ({ default: m.Carryover })));
 const Automations = lazy(() => import('../automations/Automations').then((m) => ({ default: m.Automations })));
 
 export function ModuleScreen() {
@@ -42,6 +43,8 @@ export function ModuleScreen() {
       return <Automations />;
     case 'leaving':
       return <Leaving />;
+    case 'carryover':
+      return <Carryover />;
     default:
       return <Pending title="Модуль" />;
   }

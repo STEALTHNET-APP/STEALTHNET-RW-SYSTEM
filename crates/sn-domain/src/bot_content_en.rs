@@ -902,6 +902,13 @@ pub fn default(key: &str) -> Option<&'static str> {
         "notify.contest_waiting_place" => {
             "You took {place} place in the “{title}” giveaway!\nPrize: {prize}. The days will be added as soon as you have a subscription."
         }
+        "notify.carryover_approved" => {
+            "Your request to move over from “{service}” is approved: {term} added."
+        }
+        "notify.carryover_note" => "Message: {comment}",
+        "notify.carryover_rejected" => {
+            "Your request to move over from “{service}” was declined: {comment}"
+        }
         "notify.withdrawal_rejected_plain" => {
             "Your withdrawal of {amount} was declined. The money is back on your referral balance."
         }

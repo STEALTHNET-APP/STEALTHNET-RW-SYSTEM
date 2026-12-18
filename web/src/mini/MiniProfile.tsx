@@ -10,6 +10,9 @@ import { heldBalance, photoUrl } from '../cabinet/model';
 import { subState } from '../cabinet/subs';
 import { audienceOf, profileBlock, profileButtons, profileOn, SECTION_ICONS, sectionPath, type FriendsBlock, type HelpBlock, type LinksBlock, type ProfileBlock } from './config';
 import { AccountCard } from './MiniAccount';
+import { CARRY_PATH } from './MiniCarryover';
+import { showEntry, STATUS_TEXT, useCarryover } from '../lib/carryover';
+import './carryover.css';
 import { BackHead, ThemeCirc, useMini } from './MiniApp';
 import { FriendsCard, useFriendsText, useReferral } from './MiniFriends';
 import { needsExtras, Row, rowLabel, unreadText, useExtras, useGifts, useRows } from './sections';
@@ -238,6 +241,31 @@ function Help({ block, buttons }: { block: HelpBlock; buttons: boolean }) {
   );
 }
 
+function CarryCard() {
+  const { state } = useCarryover();
+  if (!showEntry(state)) {
+    return null;
+  }
+  const request = state?.request ?? null;
+  const status = request ? STATUS_TEXT[request.status] : null;
+  return (
+    <Link to={CARRY_PATH} className="mn-card mn-invite press" data-part="help">
+      <span className="mn-invite-icon">
+        <Icon name="refresh" size={22} />
+      </span>
+      <span className="mn-invite-text">
+        <strong>{t('Перенести подписку из другого сервиса')}</strong>
+        {request && status ? (
+          <span className={`mn-tone ${status.tone} small`}>{t('Заявка: {status}', { status: t(status.text).toLowerCase() })}</span>
+        ) : (
+          <span className="mn-muted small">{t('Оставшиеся оплаченные дни — у нас')}</span>
+        )}
+      </span>
+      <Icon name="chevron-right" size={18} />
+    </Link>
+  );
+}
+
 function Links({ block }: { block: LinksBlock }) {
   const { subs } = useMini();
   const items = block.items ?? [];
@@ -297,7 +325,12 @@ export function MiniProfile() {
       case 'friends':
         return profileOn(block) && (block.place === 'card' || !buttons) ? <Friends block={block} /> : null;
       case 'help':
-        return <Help block={block} buttons={buttons} />;
+        return (
+          <>
+            <CarryCard />
+            <Help block={block} buttons={buttons} />
+          </>
+        );
       case 'links':
         return profileOn(block) ? <Links block={block} /> : null;
       case 'documents':

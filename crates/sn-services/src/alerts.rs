@@ -73,6 +73,7 @@ const NODES_PATH: &str = "/admin/infra";
 const REACH_PATH: &str = "/admin/modules/reach";
 const FINANCE_PATH: &str = "/admin/infra/billing";
 const ADMINS_PATH: &str = "/admin/settings/admins";
+const CARRYOVER_PATH: &str = "/admin/m/carryover";
 const ORDERS_PATH: &str = "/admin/money#todo-orders";
 const CHARGES_PATH: &str = "/admin/money#todo-charges";
 const STARS_PATH: &str = "/admin/money#todo-stars";
@@ -739,6 +740,13 @@ fn summary(kind: AlertKind, rest: usize) -> Alert {
                 format::plural_ru(n, "приз", "приза", "призов")
             ),
             "/admin/clients",
+        ),
+        AlertKind::Carryover => (
+            format!(
+                "Ещё {rest} {} на перенос подписки",
+                format::plural_ru(n, "заявка", "заявки", "заявок")
+            ),
+            CARRYOVER_PATH,
         ),
     };
     Alert {
@@ -1498,6 +1506,10 @@ impl<'a> AlertsOps<'a> {
             .services
             .modules()
             .is_enabled(sn_domain::module::ModuleId::Antishare);
+        let carryover = self
+            .services
+            .modules()
+            .is_enabled(sn_domain::module::ModuleId::Carryover);
         AlertKind::ALL
             .into_iter()
             .filter(|kind| limits || *kind != AlertKind::Traffic)
@@ -1513,6 +1525,7 @@ impl<'a> AlertsOps<'a> {
             .filter(|kind| self.torrents_on() || *kind != AlertKind::Torrents)
             .filter(|kind| antishare || *kind != AlertKind::Antishare)
             .filter(|kind| self.blocks_on() || *kind != AlertKind::Blocks)
+            .filter(|kind| carryover || *kind != AlertKind::Carryover)
             .collect()
     }
 
@@ -2015,6 +2028,7 @@ impl<'a> AlertsOps<'a> {
             AlertKind::Stars,
             AlertKind::Refunds,
             AlertKind::Withdrawals,
+            AlertKind::Carryover,
             AlertKind::Security,
             AlertKind::Sync,
         ] {
@@ -3410,6 +3424,31 @@ impl<'a> AlertsOps<'a> {
                         id,
                         html: lines.join("\n"),
                         path: "/admin/m/referral".to_string(),
+                    });
+                }
+            }
+            AlertKind::Carryover => {
+                let rows: Vec<(i64, i64, String, chrono::NaiveDate)> = sqlx::query_as(
+                    "SELECT id, client_id, service, ends_on FROM carryover_requests \
+                     WHERE status = 'open' ORDER BY id LIMIT $1",
+                )
+                .bind(SCAN_LIMIT)
+                .fetch_all(conn.conn())
+                .await?;
+                for (id, client, service, ends_on) in rows {
+                    let lines = [
+                        format!("<b>Заявка на перенос №{id}</b>"),
+                        format!("Клиент: {}", escape(&client_label(&mut conn, client).await)),
+                        format!(
+                            "Сервис: {}, до {}",
+                            escape(&cut(&service, BODY_MAX)),
+                            ends_on.format("%d.%m.%Y")
+                        ),
+                    ];
+                    items.push(Item {
+                        id,
+                        html: lines.join("\n"),
+                        path: CARRYOVER_PATH.to_string(),
                     });
                 }
             }

@@ -233,6 +233,17 @@ pub fn by_code(code: &str) -> Option<&'static str> {
         "mail.address" => "We couldn't send the email to this address. Please check it.",
         "mail.unavailable" | "mail.failed" => "We couldn't send the email. Please try again later.",
         "referral.withdrawals_off" => "Withdrawals aren't accepted right now.",
+        "carryover.not_allowed" => "A transfer request can't be sent right now.",
+        "carryover.file_size" => "The file is larger than 10 MB.",
+        "carryover.file_type" => "Please attach a JPG, PNG or WebP image.",
+        "carryover.too_many_files" => "You can attach up to 5 screenshots.",
+        "carryover.service" => "The service name should be 1 to 100 characters.",
+        "carryover.date" => "The end date should be in the future and no more than 2 years ahead.",
+        "carryover.message" => "The message should be no longer than 1000 characters.",
+        "carryover.files" => "Please attach 1 to 5 screenshots.",
+        "carryover.files_stale" => "The screenshots have expired. Please attach them again.",
+        "carryover.decided" => "This request has already been reviewed or withdrawn.",
+        "carryover.rate_limited" => "Too many attempts. Please try again tomorrow.",
         "referral.method_unavailable" => {
             "This withdrawal method isn't available right now. Choose another one."
         }

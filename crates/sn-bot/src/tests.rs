@@ -1061,6 +1061,47 @@ fn шаблоны_уведомлений_с_параметрами() {
 }
 
 #[test]
+fn ответ_на_заявку_о_переносе_приходит_в_бот_и_письмом() {
+    use sn_domain::mail_letters::{LetterId, first_plain};
+    let utc = chrono::FixedOffset::east_opt(0).unwrap();
+    let content = sn_domain::bot_content::Content::default();
+    let approved = serde_json::json!({"service": "Другой VPN", "days": 30, "answer": "Спасибо"});
+    let text = notify::render(
+        &content,
+        notify::templates::CARRYOVER_APPROVED,
+        &approved,
+        utc,
+    )
+    .unwrap()
+    .text;
+    assert!(
+        text.contains("«Другой VPN» одобрена") && text.contains("Спасибо"),
+        "{text}"
+    );
+    let (letter, values) =
+        notify::letter_of(notify::templates::CARRYOVER_APPROVED, &approved, utc).unwrap();
+    assert_eq!(letter, LetterId::CarryoverApproved);
+    assert_eq!(letter.spec().path, ["/cabinet/carryover"]);
+    let body = first_plain(letter.spec().ru.text.iter().copied(), &values).unwrap();
+    assert!(
+        body.contains("Другой VPN") && body.ends_with("Сообщение: Спасибо"),
+        "{body}"
+    );
+    let bare = serde_json::json!({"service": "Другой VPN", "days": 30});
+    let (_, values) = notify::letter_of(notify::templates::CARRYOVER_APPROVED, &bare, utc).unwrap();
+    let body = first_plain(letter.spec().ru.text.iter().copied(), &values).unwrap();
+    assert!(!body.contains("Сообщение"), "{body}");
+    let rejected = serde_json::json!({"service": "Другой VPN", "answer": "Не видна дата"});
+    let (letter, values) =
+        notify::letter_of(notify::templates::CARRYOVER_REJECTED, &rejected, utc).unwrap();
+    assert_eq!(letter, LetterId::CarryoverRejected);
+    assert_eq!(
+        first_plain(letter.spec().ru.text.iter().copied(), &values).as_deref(),
+        Some("Заявка на перенос из «Другой VPN» отклонена: Не видна дата")
+    );
+}
+
+#[test]
 fn уведомления_о_возврате_заблокированному_и_о_продлении_после_выключения_автопродления() {
     let utc = chrono::FixedOffset::east_opt(0).unwrap();
     let content = sn_domain::bot_content::Content::default();

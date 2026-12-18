@@ -49,6 +49,7 @@ mod broadcast;
 mod cabinet;
 mod cabinet_roulette;
 mod captcha;
+mod carryover;
 mod channel_gate;
 mod channels;
 mod client_access;

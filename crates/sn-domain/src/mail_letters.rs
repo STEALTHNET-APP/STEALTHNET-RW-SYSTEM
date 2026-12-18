@@ -81,6 +81,8 @@ pub enum LetterId {
     RenewalCancelled,
     RenewalPastDue,
     SupportReply,
+    CarryoverApproved,
+    CarryoverRejected,
     LoginLinked,
     LoginUnlinked,
     LoginsUnlinked,
@@ -285,6 +287,24 @@ const GIFT_UNTIL: Var = maybe(
 const MISSING: Var = var("missing", "сколько не хватает", Sample::Money(200));
 const PRICE: Var = var("amount", "цена продления", Sample::Money(699));
 const TICKET: Var = maybe("ticket", "номер обращения", Sample::Text("128", "128"));
+const SERVICE: Var = var(
+    "service",
+    "сервис, откуда перенос",
+    Sample::Text("Другой VPN", "Other VPN"),
+);
+const CARRY_NOTE: Var = maybe(
+    "comment",
+    "сообщение оператора",
+    Sample::Text("Спасибо, что с нами.", "Thanks for staying with us."),
+);
+const CARRY_REASON: Var = var(
+    "comment",
+    "причина отказа",
+    Sample::Text(
+        "На скриншоте не видна дата окончания.",
+        "The end date is not visible in the screenshot.",
+    ),
+);
 const REPLY: Var = var(
     "reply",
     "текст ответа",
@@ -360,7 +380,7 @@ const NEW_EMAIL: Var = var(
     Sample::Text("n***@example.com", "n***@example.com"),
 );
 
-pub const CATALOG: [Spec; 45] = [
+pub const CATALOG: [Spec; 47] = [
     Spec {
         id: LetterId::LoginCode,
         group: Group::Login,
@@ -948,6 +968,50 @@ pub const CATALOG: [Spec; 45] = [
         },
     },
     Spec {
+        id: LetterId::CarryoverApproved,
+        group: Group::Support,
+        title: "Перенос подписки одобрен",
+        when: "Оператор одобрил заявку на перенос из другого сервиса",
+        vars: &[SERVICE, TERM, CARRY_NOTE],
+        required: &[],
+        path: &["/cabinet/carryover"],
+        ru: Texts {
+            subject: &["Перенос подписки одобрен"],
+            text: &[
+                "Заявка на перенос из «{service}» одобрена: добавили {term}.\n\nСообщение: {comment}",
+                "Заявка на перенос из «{service}» одобрена: добавили {term}.",
+            ],
+            button: "Открыть кабинет",
+        },
+        en: Texts {
+            subject: &["Transfer approved"],
+            text: &[
+                "Your transfer request from “{service}” was approved: we added {term}.\n\nMessage: {comment}",
+                "Your transfer request from “{service}” was approved: we added {term}.",
+            ],
+            button: "Open your account",
+        },
+    },
+    Spec {
+        id: LetterId::CarryoverRejected,
+        group: Group::Support,
+        title: "Перенос подписки отклонён",
+        when: "Оператор отклонил заявку на перенос из другого сервиса",
+        vars: &[SERVICE, CARRY_REASON],
+        required: &[],
+        path: &["/cabinet/carryover"],
+        ru: Texts {
+            subject: &["Заявка на перенос отклонена"],
+            text: &["Заявка на перенос из «{service}» отклонена: {comment}"],
+            button: "Открыть кабинет",
+        },
+        en: Texts {
+            subject: &["Transfer request declined"],
+            text: &["Your transfer request from “{service}” was declined: {comment}"],
+            button: "Open your account",
+        },
+    },
+    Spec {
         id: LetterId::LoginLinked,
         group: Group::Service,
         title: "Привязан вход через Google, Apple, Яндекс или Telegram",
@@ -1401,6 +1465,8 @@ impl LetterId {
             LetterId::RenewalCancelled => "renewal_cancelled",
             LetterId::RenewalPastDue => "renewal_past_due",
             LetterId::SupportReply => "support_reply",
+            LetterId::CarryoverApproved => "carryover_approved",
+            LetterId::CarryoverRejected => "carryover_rejected",
             LetterId::LoginLinked => "login_linked",
             LetterId::LoginUnlinked => "login_unlinked",
             LetterId::LoginsUnlinked => "logins_unlinked",

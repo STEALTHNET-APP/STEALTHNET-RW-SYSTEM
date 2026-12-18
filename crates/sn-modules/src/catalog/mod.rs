@@ -7,6 +7,7 @@ pub mod app_api;
 pub mod automations;
 pub mod blocks;
 pub mod broadcast;
+pub mod carryover;
 pub mod clerk;
 pub mod contests;
 pub mod domains;
@@ -77,6 +78,7 @@ pub fn all() -> Vec<Arc<dyn Module>> {
         Arc::new(leaving::LeavingModule),
         Arc::new(stats_bot::StatsBotModule),
         Arc::new(clerk::ClerkModule),
+        Arc::new(carryover::CarryoverModule),
     ]
 }
 
@@ -177,7 +179,8 @@ mod tests {
                 ModuleId::Blocks,
                 ModuleId::Leaving,
                 ModuleId::StatsBot,
-                ModuleId::Clerk
+                ModuleId::Clerk,
+                ModuleId::Carryover
             ]
         );
         let registry = ModuleRegistry::new(modules).unwrap();

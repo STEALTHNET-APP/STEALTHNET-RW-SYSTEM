@@ -1,0 +1,314 @@
+.co-sum {
+  margin: 2px 0 0;
+}
+
+.co-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.co-done {
+  margin: 0;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--card-line);
+}
+
+.co-strong {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.co-state {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.co-state.warn {
+  color: var(--warn);
+}
+
+.co-state.ok {
+  color: var(--ok);
+}
+
+.co-state.bad {
+  color: var(--bad);
+}
+
+.co-state.muted {
+  color: var(--muted);
+}
+
+.co-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 20px 28px;
+  align-items: start;
+}
+
+.co-detail .co-decide {
+  grid-column: 1 / -1;
+}
+
+.co-facts {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 10px 16px;
+  margin: 0;
+}
+
+.co-facts dt {
+  color: var(--muted);
+  font-size: 14px;
+  padding-top: 1px;
+}
+
+.co-facts dd {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.co-facts dd a {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.co-message,
+.co-answer {
+  white-space: pre-line;
+  line-height: 1.45;
+}
+
+.co-answer {
+  margin-top: 4px;
+  color: var(--ink-2);
+}
+
+.co-shots {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.co-shots.big {
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+}
+
+.co-shot {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  overflow: hidden;
+  cursor: zoom-in;
+}
+
+.co-shot img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.co-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  background: rgb(0 0 0 / 0.82);
+}
+
+.co-viewer img {
+  max-width: 100%;
+  max-height: calc(100vh - 110px);
+  border-radius: 8px;
+  object-fit: contain;
+}
+
+.co-viewer-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.co-decide {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.co-decide > .segs {
+  align-self: flex-start;
+}
+
+.co-grant {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) 110px minmax(0, 2fr);
+  gap: 12px;
+}
+
+.co-fld {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.co-fld > span {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.co-fld textarea.field {
+  min-height: 64px;
+  padding-top: 10px;
+  resize: vertical;
+}
+
+.co-acts {
+  display: flex;
+  gap: 10px;
+}
+
+.co-split {
+  display: grid;
+  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+  border-top: 1px solid var(--line);
+}
+
+.co-cards {
+  margin: 0;
+  padding: 10px;
+  list-style: none;
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.co-card {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.co-card[aria-current='true'] {
+  background: var(--sel);
+}
+
+.co-card-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.co-card-top strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.co-card-top .pr-sub {
+  flex-shrink: 0;
+}
+
+.co-card-line {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.co-pane {
+  padding: 20px 24px 24px;
+  min-width: 0;
+}
+
+.co-queue .co-detail {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.co-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 14px;
+  padding: 6px 8px 6px 2px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.co-page.phone .co-split {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.co-page.phone .co-cards {
+  border-right: 0;
+}
+
+.co-page.phone .co-pane {
+  padding: 16px;
+}
+
+.co-page.phone .co-grant {
+  grid-template-columns: minmax(0, 1fr) 96px;
+}
+
+.co-page.phone .co-grant .co-wide {
+  grid-column: 1 / -1;
+}
+
+.co-page.phone .co-facts {
+  grid-template-columns: 104px minmax(0, 1fr);
+}
+
+.co-page.phone .co-acts .btn {
+  width: 100%;
+}
+
+.co-page.phone .pr-top {
+  padding: 16px;
+}
+
+.co-page.phone .co-detail {
+  grid-template-columns: minmax(0, 1fr);
+}

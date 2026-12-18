@@ -1,0 +1,93 @@
+.cs-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cs-shots {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cs-shots.big {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.cs-shot {
+  position: relative;
+  aspect-ratio: 3 / 4;
+  border-radius: 12px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.cs-shot img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cs-shot.uploading img {
+  opacity: 0.45;
+}
+
+.cs-shot.failed {
+  outline: 2px solid var(--bad);
+  outline-offset: -2px;
+}
+
+.cs-wait {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 6px;
+  font-size: 12px;
+  text-align: center;
+  color: var(--ink);
+}
+
+.cs-x {
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.25);
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.cs-add {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0;
+  border: 2px dashed var(--line);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cs-add:disabled {
+  opacity: 0.5;
+}
+

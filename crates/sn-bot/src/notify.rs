@@ -18,7 +18,7 @@ use sn_domain::recipient::{self, Recipient};
 use sn_domain::settings::CoreSettings;
 use sn_modules::catalog::antishare::measures as sharing;
 use sn_modules::catalog::limits::quotas;
-use sn_modules::catalog::{contests, gifts, limits, oauth, referral, torrents};
+use sn_modules::catalog::{carryover, contests, gifts, limits, oauth, referral, torrents};
 use sn_services::Services;
 use sn_services::bot_layout::Install;
 use sn_services::mail::Undelivered;
@@ -54,6 +54,8 @@ pub mod templates {
     pub const REFERRAL_REWARD_WAITING: &str =
         sn_modules::catalog::referral::TEMPLATE_REWARD_WAITING;
     pub const WITHDRAWAL_PAID: &str = sn_modules::catalog::referral::TEMPLATE_WITHDRAWAL_PAID;
+    pub const CARRYOVER_APPROVED: &str = sn_modules::catalog::carryover::TEMPLATE_APPROVED;
+    pub const CARRYOVER_REJECTED: &str = sn_modules::catalog::carryover::TEMPLATE_REJECTED;
     pub const WITHDRAWAL_REJECTED: &str =
         sn_modules::catalog::referral::TEMPLATE_WITHDRAWAL_REJECTED;
     pub const REPEAT_CREDITED: &str = sn_services::inbox::REPEAT_CREDITED_TEMPLATE;
@@ -1049,6 +1051,35 @@ pub fn render(
             },
             Some(("notify.btn.referral", "x:referral")),
         ),
+        carryover::TEMPLATE_APPROVED => {
+            let service = param(params, "service")?;
+            let term = term_param(params)?;
+            let mut lines = vec![t(
+                "notify.carryover_approved",
+                &[("service", Html(&service)), ("term", Html(&term))],
+            )];
+            if let Some(comment) = param(params, "answer") {
+                lines.push(t("notify.carryover_note", &[("comment", Html(&comment))]));
+            }
+            (
+                lines
+                    .into_iter()
+                    .filter(|line| !line.trim().is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                None,
+            )
+        }
+        carryover::TEMPLATE_REJECTED => (
+            t(
+                "notify.carryover_rejected",
+                &[
+                    ("service", Html(&param(params, "service")?)),
+                    ("comment", Html(&param(params, "answer")?)),
+                ],
+            ),
+            None,
+        ),
         _ => (param(params, "text")?, None),
     };
     Some(Rendered {
@@ -1537,6 +1568,19 @@ pub fn letter_of(
             Values::new().maybe("until", raw_until(params, offset)),
         ),
         sharing::TEMPLATE_RESUMED => (LetterId::SharingResumed, Values::new()),
+        carryover::TEMPLATE_APPROVED => (
+            LetterId::CarryoverApproved,
+            Values::new()
+                .maybe("service", raw(params, "service"))
+                .maybe("term", raw_term(params))
+                .maybe("comment", raw(params, "answer")),
+        ),
+        carryover::TEMPLATE_REJECTED => (
+            LetterId::CarryoverRejected,
+            Values::new()
+                .maybe("service", raw(params, "service"))
+                .maybe("comment", raw(params, "answer")),
+        ),
         templates::SUBSCRIPTION_LINK => (
             LetterId::SubscriptionLink,
             Values::new().maybe("url", raw(params, "url")),

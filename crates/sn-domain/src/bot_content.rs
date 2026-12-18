@@ -776,6 +776,14 @@ const COMMENT: Var = Var {
     name: "comment",
     hint: "причина",
 };
+const SERVICE: Var = Var {
+    name: "service",
+    hint: "сервис из заявки на перенос",
+};
+const OPERATOR_NOTE: Var = Var {
+    name: "comment",
+    hint: "сообщение оператора",
+};
 const WHEN: Var = Var {
     name: "when",
     hint: "«Сегодня» или «На этой неделе»",
@@ -4711,6 +4719,27 @@ pub static CATALOG: &[Entry] = &[
         "Призовое место, приз ждёт подписку",
         "Вы заняли {place} место в конкурсе «{title}»!\nПриз: {prize}. Дни добавятся, как только у вас появится подписка.",
         &[PLACE, TITLE, PRIZE],
+    ),
+    text(
+        "notify.carryover_approved",
+        Notify,
+        "Перенос подписки одобрен",
+        "Заявка на перенос из «{service}» одобрена: добавили {term}.",
+        &[SERVICE, TERM],
+    ),
+    text(
+        "notify.carryover_note",
+        Notify,
+        "Сообщение к одобренному переносу",
+        "Сообщение: {comment}",
+        &[OPERATOR_NOTE],
+    ),
+    text(
+        "notify.carryover_rejected",
+        Notify,
+        "Перенос подписки отклонён",
+        "Заявка на перенос из «{service}» отклонена: {comment}",
+        &[SERVICE, COMMENT],
     ),
     text(
         "notify.withdrawal_rejected_plain",

@@ -32,6 +32,8 @@ import { ForcedPassword } from './ForcedPassword';
 import { LinkLogin } from './LinkLogin';
 import { PaymentsHistory } from './PaymentHistory';
 import { RoulettePage } from './Roulette';
+import { CARRY_PAGE, CarryoverPage } from './Carryover';
+import { showEntry, useCarryover } from '../lib/carryover';
 import { SecurityPage } from './Security';
 import { SubscriptionPage } from './Subscription';
 import { TopUpPage } from './TopUp';
@@ -250,6 +252,7 @@ export function CabinetShell({ ctx }: { ctx: CabinetCtx }) {
             <Route path="friends" element={<FriendsPage />} />
             <Route path="gifts" element={<GiftsPage />} />
             <Route path="roulette" element={<RoulettePage />} />
+            <Route path="carryover" element={<CarryoverPage />} />
             <Route path="help" element={<HelpPage />} />
             <Route path="help/:id" element={<HelpPage />} />
             <Route path="news" element={ctx.news ? <NewsPage /> : <Navigate to="/cabinet" replace />} />
@@ -448,8 +451,13 @@ function AvatarFace() {
   );
 }
 
+function useCarryEntry(): boolean {
+  return showEntry(useCarryover().state);
+}
+
 function ProfileMenu({ onClose }: { onClose: () => void }) {
   const { logout, nextLang, switchLang } = useCabinet();
+  const carry = useCarryEntry();
   return (
     <div className="cb-pop" role="menu">
       <Link to="/cabinet/payments" role="menuitem" className="cb-pop-item plain hov" onClick={onClose}>
@@ -460,6 +468,12 @@ function ProfileMenu({ onClose }: { onClose: () => void }) {
         <Icon name="sliders" size={18} />
         {t('Безопасность')}
       </Link>
+      {carry ? (
+        <Link to={CARRY_PAGE} role="menuitem" className="cb-pop-item plain hov cb-carry-pop" onClick={onClose}>
+          <Icon name="refresh" size={18} />
+          {t('Перенести подписку')}
+        </Link>
+      ) : null}
       {nextLang ? (
         <button type="button" role="menuitem" className="cb-pop-item plain hov" lang={nextLang} onClick={() => switchLang(nextLang)}>
           <Icon name="globe" size={18} />
@@ -600,6 +614,7 @@ function PhoneHeader({ icons }: { icons: boolean }) {
   const tab = currentTab(location.pathname);
   const tabs = useTabs();
   const answered = useAnswered();
+  const carry = useCarryEntry();
   return (
     <header className="cb-phead" data-part="header">
       <Brand small />
@@ -640,6 +655,12 @@ function PhoneHeader({ icons }: { icons: boolean }) {
             {icons ? <Icon name="sliders" size={20} /> : null}
             {t('Безопасность')}
           </Link>
+          {carry ? (
+            <Link to={CARRY_PAGE} className="cb-menu-item" aria-current={location.pathname.startsWith(CARRY_PAGE) ? 'page' : undefined}>
+              {icons ? <Icon name="refresh" size={20} /> : null}
+              {t('Перенести подписку')}
+            </Link>
+          ) : null}
           {site.client_access?.site_link ? (
             <a href="/" className="cb-menu-item">
               {icons ? <Icon name="external" size={20} /> : null}
