@@ -554,6 +554,7 @@ pub fn default(key: &str) -> Option<&'static str> {
         "gift.choose_existing" => "Which subscription do you want to renew?",
         "gift.btn.activate" => "Activate",
         "gift.btn.extend" => "Renew “{tariff}”",
+        "gift.btn.extend_numbered" => "Renew {subscription}",
         "gift.btn.new" => "New subscription",
         "gift.paid_balance" => {
             "Paid from your balance. The gift code will arrive here in a minute."

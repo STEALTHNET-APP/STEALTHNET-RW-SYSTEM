@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../lib/api';
 import { useSession } from '../session';
-import { disabledModule, failText, ROOT, type AdminGift, type Counts, type Filter, type GiftPage, type GiftSettings } from './model';
+import { disabledModule, failText, ROOT, type AdminGift, type Counts, type Filter, type GiftPage, type GiftSettings, type GiftSettingsInput } from './model';
 
 export function useGifts() {
   const { can } = useSession();
@@ -92,11 +92,11 @@ export function useGiftSettings(open: boolean) {
       .catch((err) => setError(failText(err, 'Настройки не загрузились')));
   }, [open, view]);
 
-  const save = async (tariffs: number[], codeDays: number, clientCancel: boolean): Promise<boolean> => {
+  const save = async (body: GiftSettingsInput): Promise<boolean> => {
     setBusy(true);
     setError(null);
     try {
-      setView(await api<GiftSettings>(`${ROOT}/settings`, { method: 'PUT', body: { tariffs, code_days: codeDays, client_cancel: clientCancel } }));
+      setView(await api<GiftSettings>(`${ROOT}/settings`, { method: 'PUT', body }));
       return true;
     } catch (err) {
       setError(failText(err, 'Настройки не сохранились'));

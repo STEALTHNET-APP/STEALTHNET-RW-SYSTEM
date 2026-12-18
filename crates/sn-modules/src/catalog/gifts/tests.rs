@@ -200,8 +200,15 @@ fn настройки_подарков_читаются_и_проверяютс�
     assert_eq!(empty.code_days, DEFAULT_CODE_DAYS);
     assert!(empty.allows(TariffId(4)));
     assert!(!empty.client_cancel);
+    assert!(!parsed.show_subscription_details && !parsed.separate_redeem);
+    for key in ["show_subscription_details", "separate_redeem"] {
+        let invalid = serde_json::json!({ (key): "да" });
+        assert!(GiftSettings::parse(&ModuleConfig::from_value(&invalid)).is_err());
+    }
     let on = GiftSettings {
         client_cancel: true,
+        show_subscription_details: true,
+        separate_redeem: true,
         ..GiftSettings::default()
     };
     assert_eq!(
@@ -302,6 +309,43 @@ async fn подарок_оплачивается_как_товар_и_выдаё
 }
 
 #[tokio::test]
+async fn настройки_активации_независимы_и_сохраняются_со_старой_формой() {
+    let Some(db) = test_store().await else { return };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    let initial = settings_view(&ctx).await.unwrap();
+    assert!(!initial.show_subscription_details && !initial.separate_redeem);
+    for (fields, expected) in [
+        (
+            serde_json::json!({"show_subscription_details": true}),
+            (true, false),
+        ),
+        (serde_json::json!({"separate_redeem": true}), (true, true)),
+        (serde_json::json!({"client_cancel": true}), (true, true)),
+        (
+            serde_json::json!({"show_subscription_details": false}),
+            (false, true),
+        ),
+        (
+            serde_json::json!({"separate_redeem": false}),
+            (false, false),
+        ),
+    ] {
+        let mut body = fields;
+        body["code_days"] = 90.into();
+        let update = serde_json::from_value(body).unwrap();
+        save_settings(&ctx, &update, None).await.unwrap();
+        let view = settings_view(&ctx).await.unwrap();
+        assert_eq!(
+            (view.show_subscription_details, view.separate_redeem),
+            expected
+        );
+    }
+    assert!(settings_view(&ctx).await.unwrap().client_cancel);
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn настройки_ограничивают_тарифы_и_срок_кода() {
     let Some(db) = test_store().await else {
         return;
@@ -317,6 +361,8 @@ async fn настройки_ограничивают_тарифы_и_срок_к
             tariffs: vec![premium.id],
             code_days: 0,
             client_cancel: None,
+            show_subscription_details: None,
+            separate_redeem: None,
         },
         None,
     )
@@ -408,6 +454,8 @@ async fn настройки_ограничивают_тарифы_и_срок_к
                 tariffs: vec![TariffId(999_999)],
                 code_days: 30,
                 client_cancel: None,
+                show_subscription_details: None,
+                separate_redeem: None,
             },
             None,
         )

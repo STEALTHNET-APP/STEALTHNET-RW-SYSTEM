@@ -10,15 +10,15 @@ import { planWithTerm } from '../lib/planTerm';
 import { promoCut, promoOf, promoTitle } from '../lib/promo';
 import { CancelGift } from '../cabinet/CancelGift';
 import type { ItemQuote, PayResult } from '../cabinet/extras';
-import { codeDaysText, failText, firstTarget, giftItem, giftState, GIFTS, limitNote, planText, targetBody, term, type GiftOffers, type GiftTarget, type MyGift, type RedeemPreview, type Redeemed } from '../cabinet/gifting';
+import { codeDaysText, failText, firstTarget, giftItem, giftName, giftState, giftUntil, GIFTS, limitNote, planText, targetBody, term, type GiftOffers, type GiftTarget, type MyGift, type RedeemPreview, type Redeemed } from '../cabinet/gifting';
 import { stars } from '../cabinet/model';
 import { BackHead, useMini } from './MiniApp';
 import { openExternal, webApp } from './telegram';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 import { usePayWatch } from '../lib/usePayWatch';
 
-function Redeem({ code, onClose }: { code: string; onClose: () => void }) {
-  const { reload } = useMini();
+function Redeem({ code, onClose, onRetry }: { code: string; onClose: () => void; onRetry: () => void }) {
+  const { reload, site } = useMini();
   const [preview, setPreview] = useState<RedeemPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [target, setTarget] = useState<GiftTarget>('auto');
@@ -83,7 +83,8 @@ function Redeem({ code, onClose }: { code: string; onClose: () => void }) {
             <button key={c.subscription_id} type="button" role="radio" aria-checked={target === c.subscription_id} className="mn-term press" onClick={() => setTarget(c.subscription_id)}>
               <span className="mn-dot" aria-hidden="true" />
               <span className="mn-term-text">
-                <strong>{c.tariff ? t('Продлить «{name}»', { name: c.tariff }) : t('Продлить «подписку»')}</strong>
+                <strong>{c.tariff || c.number ? t('Продлить «{name}»', { name: giftName(c, site.appearance.subscription_names) }) : t('Продлить «подписку»')}</strong>
+                {c.number ? <span className="mn-term-note">{giftUntil(c, site.appearance.subscription_names)}</span> : null}
               </span>
             </button>
           ))}
@@ -105,7 +106,7 @@ function Redeem({ code, onClose }: { code: string; onClose: () => void }) {
           {busy ? t('Активируем…') : t('Активировать подарок')}
         </button>
       ) : null}
-      <button type="button" className="mn-link press" onClick={onClose} disabled={busy}>
+      <button type="button" className="mn-link press" onClick={preview ? onClose : onRetry} disabled={busy}>
         {preview ? t('Не сейчас') : t('Ввести другой код')}
       </button>
     </div>
@@ -219,6 +220,7 @@ export function MiniGifts() {
   const [note, setNote] = useState<string | null>(null);
   const [codeInput, setCodeInput] = useState('');
   const [codeOpen, setCodeOpen] = useState(false);
+  const separate = Boolean(code || codeOpen) && offers?.separate_redeem === true;
   const seq = useRef(0);
 
   const loadMine = useCallback(async () => setMine(await api<MyGift[]>(`${GIFTS}/mine`)), []);
@@ -258,7 +260,7 @@ export function MiniGifts() {
   const periodOffer = offer?.periods.find((p) => p.period_id === period) ?? null;
 
   useEffect(() => {
-    if (!offer || !periodOffer) {
+    if (separate || !offer || !periodOffer) {
       setQuote(null);
       return;
     }
@@ -278,7 +280,7 @@ export function MiniGifts() {
       }
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [offer, periodOffer]);
+  }, [separate, offer, periodOffer]);
 
   const methods = quote?.methods ?? [];
   const chosen = methods.find((m) => methodKey(m) === method && !m.unavailable) ?? methods.find((m) => !m.unavailable) ?? null;
@@ -347,6 +349,45 @@ export function MiniGifts() {
     }
   };
 
+  const closeCode = () => {
+    setCodeOpen(false);
+    if (code) {
+      setParams({}, { replace: separate });
+    }
+  };
+  const retryCode = () => {
+    setCodeInput('');
+    setCodeOpen(true);
+    setParams({}, { replace: true });
+  };
+  const redeem = code ? <Redeem key={code} code={code} onClose={closeCode} onRetry={separate ? retryCode : closeCode} /> : null;
+  const form = codeOpen ? (
+    <form
+      className="mn-promo"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (codeInput.trim()) {
+          setParams({ code: codeInput.trim() });
+          setCodeOpen(false);
+        }
+      }}
+    >
+      <input value={codeInput} onChange={(e) => setCodeInput(e.target.value.toUpperCase())} placeholder="ABCD-EFGH-JKLM" aria-label={t('Код подарка')} autoComplete="off" spellCheck={false} />
+      <button type="submit" className="mn-btn2 press">
+        {t('Активировать')}
+      </button>
+    </form>
+  ) : null;
+
+  if (separate) {
+    return (
+      <main className="mn-page">
+        <BackHead title={t('Подарки')} onBack={closeCode} />
+        {redeem ?? form}
+      </main>
+    );
+  }
+
   if (loadError) {
     return (
       <main className="mn-page">
@@ -355,8 +396,6 @@ export function MiniGifts() {
       </main>
     );
   }
-
-  const redeem = code ? <Redeem key={code} code={code} onClose={() => setParams({})} /> : null;
 
   if (issued) {
     return (
@@ -372,25 +411,7 @@ export function MiniGifts() {
   return (
     <main className="mn-page plans">
       <BackHead title={t('Подарки')} />
-      {redeem ? (
-        redeem
-      ) : codeOpen ? (
-        <form
-          className="mn-promo"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (codeInput.trim()) {
-              setParams({ code: codeInput.trim() });
-              setCodeOpen(false);
-            }
-          }}
-        >
-          <input value={codeInput} onChange={(e) => setCodeInput(e.target.value.toUpperCase())} placeholder="ABCD-EFGH-JKLM" aria-label={t('Код подарка')} autoComplete="off" spellCheck={false} />
-          <button type="submit" className="mn-btn2 press">
-            {t('Активировать')}
-          </button>
-        </form>
-      ) : (
+      {redeem ?? form ?? (
         <button type="button" className="mn-link press mn-gift-has" onClick={() => setCodeOpen(true)}>
           {t('Есть код подарка?')}
         </button>

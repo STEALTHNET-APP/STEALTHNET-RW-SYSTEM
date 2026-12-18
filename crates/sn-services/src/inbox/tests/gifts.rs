@@ -32,6 +32,8 @@ async fn allow(kit: &Kit, client_cancel: Option<bool>) {
             tariffs: Vec::new(),
             code_days: 90,
             client_cancel,
+            show_subscription_details: None,
+            separate_redeem: None,
         },
         Some(admin),
     )
@@ -640,5 +642,87 @@ async fn отмена_снимает_начисление_пригласивше
     cancel(&kit, giver, &gift.gift.code, PRICE).await.unwrap();
     while kit.services.events().dispatch_pending(100).await.unwrap() > 0 {}
     assert_eq!(count(&kit, credited, payment.id.0).await, 0);
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn номера_подписок_только_с_настройкой_а_дни_идут_в_выбранную() {
+    let Some(kit) = gift_kit(false).await else {
+        return;
+    };
+    crate::fulfillment::naming_tests::set_multi(&kit, true).await;
+    let (_, tariff, gift) = with_balance(&kit, 931).await;
+    let code = &gift.gift.code;
+    let friend = client(&kit.services, 932).await;
+    let first = provision(&kit, friend, &tariff, 30).await;
+    let second = provision(&kit, friend, &tariff, 30).await;
+    let ctx = kit.services.module_context();
+    let numbers = |preview: &gifts::RedeemPreview| {
+        preview
+            .choices
+            .iter()
+            .map(|c| (c.subscription_id, c.number))
+            .collect::<Vec<_>>()
+    };
+    let hidden = gifts::preview(&ctx, friend, code, GrantTarget::Auto)
+        .await
+        .unwrap();
+    assert_eq!(numbers(&hidden), vec![(first.id, None), (second.id, None)]);
+    assert!(
+        !serde_json::to_string(&hidden)
+            .unwrap()
+            .contains("\"number\"")
+    );
+    let admin = admin(&kit).await;
+    gifts::save_settings(
+        &ctx,
+        &SettingsUpdate {
+            tariffs: Vec::new(),
+            code_days: 90,
+            client_cancel: None,
+            show_subscription_details: Some(true),
+            separate_redeem: None,
+        },
+        Some(admin),
+    )
+    .await
+    .unwrap();
+    let shown = gifts::preview(&ctx, friend, code, GrantTarget::Auto)
+        .await
+        .unwrap();
+    assert_eq!(
+        numbers(&shown),
+        vec![(first.id, Some(1)), (second.id, Some(2))]
+    );
+    let redeemed = gifts::redeem(&ctx, friend, code, GrantTarget::Subscription(second.id))
+        .await
+        .unwrap();
+    assert_eq!(redeemed.subscription_id, Some(second.id));
+    let order_id = order_by_public_id(&kit.services, redeemed.order_id)
+        .await
+        .id;
+    let done = kit.services.fulfillment().run(order_id).await.unwrap();
+    assert!(matches!(done, FulfillmentOutcome::Done { .. }), "{done:?}");
+    let mut conn = kit.services.store().conn().await.unwrap();
+    let after = conn.subscriptions().by_client(friend).await.unwrap();
+    drop(conn);
+    let expire = |id| {
+        after
+            .iter()
+            .find(|s| s.id == id)
+            .and_then(|s| s.mirror.expire_at)
+    };
+    assert_eq!(expire(first.id), first.mirror.expire_at);
+    assert_eq!(
+        expire(second.id),
+        second
+            .mirror
+            .expire_at
+            .map(|at| at + chrono::Duration::days(30))
+    );
+    assert_eq!(
+        refusal(gifts::redeem(&ctx, friend, code, GrantTarget::Subscription(first.id)).await),
+        GiftRejection::RedeemedByYou
+    );
     kit.db.cleanup().await;
 }

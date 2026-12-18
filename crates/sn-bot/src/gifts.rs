@@ -594,10 +594,47 @@ fn current_name(current: &sn_modules::GrantCurrent) -> String {
     current
         .tariff
         .clone()
-        .unwrap_or_else(|| "Подписка".to_string())
+        .unwrap_or_else(|| lang::pick("Подписка", "Subscription").to_string())
 }
 
-fn preview_screen(c: &BotContent, preview: &RedeemPreview) -> Screen {
+fn extend_button(
+    c: &BotContent,
+    choice: &sn_modules::GrantCurrent,
+    offset: chrono::FixedOffset,
+) -> Option<crate::telegram::Button> {
+    let tariff = current_name(choice);
+    let data = format!("gr:{}", choice.subscription_id);
+    let Some(index) = choice.number else {
+        return ui::button(c, "gift.btn.extend", &[("tariff", Text(&tariff))], data);
+    };
+    let number = index.to_string();
+    let date = choice
+        .expire_at
+        .map(|at| text::date(at, offset))
+        .unwrap_or_default();
+    let mut subscription = format!("{tariff} · {number}");
+    if let Some(at) = choice.expire_at {
+        let when = if choice.active {
+            lang::pick("до", "until")
+        } else {
+            lang::pick("истекла", "expired")
+        };
+        subscription.push_str(&format!(" · {when} {}", text::day_month(at, offset)));
+    }
+    ui::button(
+        c,
+        "gift.btn.extend_numbered",
+        &[
+            ("subscription", Text(&subscription)),
+            ("tariff", Text(&tariff)),
+            ("sub_index", Text(&number)),
+            ("date", Text(&date)),
+        ],
+        data,
+    )
+}
+
+fn preview_screen(c: &BotContent, preview: &RedeemPreview, offset: chrono::FixedOffset) -> Screen {
     let gift = &preview.gift;
     let mut lines = Lines::new();
     lines.add(ui::text(
@@ -646,12 +683,7 @@ fn preview_screen(c: &BotContent, preview: &RedeemPreview) -> Screen {
             &[],
         ));
         for choice in &preview.choices {
-            keyboard = keyboard.push(ui::button(
-                c,
-                "gift.btn.extend",
-                &[("tariff", Text(&current_name(choice)))],
-                format!("gr:{}", choice.subscription_id),
-            ));
+            keyboard = keyboard.push(extend_button(c, choice, offset));
         }
         if preview.new_allowed {
             keyboard = keyboard.push(ui::button(c, "gift.btn.new", &[], "gr:n"));
@@ -678,7 +710,11 @@ pub async fn open_code(
     match gifts::preview(&ctx, client.id, raw, GrantTarget::Auto).await {
         Ok(preview) => {
             turn.session.gift_code = Some(preview.gift.code.clone());
-            Ok(preview_screen(c, &preview))
+            Ok(preview_screen(
+                c,
+                &preview,
+                turn.services().settings().remna_offset(),
+            ))
         }
         Err(GiftError::Rejected(rejection)) => {
             let retry = matches!(rejection, GiftRejection::NotFound);
@@ -848,5 +884,83 @@ async fn promo_link_outcome(
         Err(LinkError::Module(err)) => Ok(Screen::notice(text::user_error(
             &sn_services::ServiceError::Module(err),
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{FixedOffset, TimeZone, Utc};
+    use sn_domain::bot_content::{ButtonOverride, Content, ContentConfig};
+    use sn_domain::client::Locale;
+    use sn_modules::GrantCurrent;
+
+    #[test]
+    fn одинаковые_подписки_различимы_даже_в_один_день() {
+        let offset = FixedOffset::east_opt(3 * 3600).unwrap();
+        let mut choice = GrantCurrent {
+            subscription_id: SubscriptionId(42),
+            number: None,
+            tariff: Some("Стандарт".into()),
+            kind: SubscriptionKind::Gift,
+            expire_at: Some(Utc.with_ymd_and_hms(2027, 2, 13, 22, 0, 0).unwrap()),
+            active: true,
+        };
+        let c = BotContent::default();
+        assert_eq!(
+            extend_button(&c, &choice, offset).unwrap().text,
+            "Продлить «Стандарт»"
+        );
+        choice.number = Some(1);
+        let first = extend_button(&c, &choice, offset).unwrap();
+        assert_eq!(
+            first.text.replace('\u{a0}', " "),
+            "Продлить Стандарт · 1 · до 14 февраля"
+        );
+        assert_eq!(first.callback_data.as_deref(), Some("gr:42"));
+        choice.subscription_id = SubscriptionId(307);
+        choice.number = Some(3);
+        let third = extend_button(&c, &choice, offset).unwrap();
+        assert!(third.text.starts_with("Продлить Стандарт · 3 · "));
+        assert_eq!(third.callback_data.as_deref(), Some("gr:307"));
+
+        let mut config = ContentConfig::default();
+        config.buttons.insert(
+            "gift.btn.extend_numbered".into(),
+            ButtonOverride {
+                text: Some("{tariff} №{sub_index} до {date}".into()),
+                ..Default::default()
+            },
+        );
+        let custom = BotContent {
+            content: Content::new(config),
+            ..Default::default()
+        };
+        assert_eq!(
+            extend_button(&custom, &choice, offset)
+                .unwrap()
+                .text
+                .replace('\u{a0}', " "),
+            "Стандарт №3 до 14 февраля 2027"
+        );
+
+        let en = BotContent {
+            content: Content::default().in_locale(Locale::En),
+            ..Default::default()
+        };
+        lang::sync_scope(Locale::En, || {
+            choice.active = false;
+            assert!(
+                extend_button(&en, &choice, offset)
+                    .unwrap()
+                    .text
+                    .starts_with("Renew Стандарт · 3 · expired ")
+            );
+            choice.expire_at = None;
+            assert_eq!(
+                extend_button(&en, &choice, offset).unwrap().text,
+                "Renew Стандарт · 3"
+            );
+        });
     }
 }

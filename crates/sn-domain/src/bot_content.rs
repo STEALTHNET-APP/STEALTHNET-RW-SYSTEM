@@ -3579,6 +3579,21 @@ pub static CATALOG: &[Entry] = &[
         &[TARIFF],
     ),
     button(
+        "gift.btn.extend_numbered",
+        Gifts,
+        "Продление подарком с номером и датой",
+        "Продлить {subscription}",
+        &[
+            Var {
+                name: "subscription",
+                hint: "тариф, номер подписки и дата окончания",
+            },
+            TARIFF,
+            SUB_INDEX,
+            DATE,
+        ],
+    ),
+    button(
         "gift.btn.new",
         Gifts,
         "Кнопка «Новая подписка»",

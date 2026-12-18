@@ -166,6 +166,7 @@ async fn при_нескольких_подписках_подарок_идёт_
             .collect::<Vec<_>>(),
         vec![first.id]
     );
+    assert_eq!(preview.choices[0].number, None);
     let separate = grant(&kit, &auto).await.unwrap();
     let second = deliver(&kit, separate.order_id).await;
     assert_ne!(second.id, first.id);
@@ -190,6 +191,57 @@ async fn при_нескольких_подписках_подарок_идёт_
     assert_eq!(
         grant(&kit, &missing).await.unwrap_err().code,
         "grant.target_missing"
+    );
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn подарок_сохраняет_номера_подписок_при_отборе_по_категории() {
+    let Some(kit) = kit().await else { return };
+    set_multi(&kit, true).await;
+    let client_id = client(&kit.services, 703).await;
+    let plan = standard(&kit.services).await;
+    let other = tariff(
+        &kit.services,
+        category(&kit.services, "Другая").await,
+        "Другой тариф",
+        TrafficPolicy::UNLIMITED,
+        vec![squad(1)],
+    )
+    .await;
+    let first = provision(&kit, client_id, &plan, 30).await;
+    provision(&kit, client_id, &other, 30).await;
+    let third = provision(&kit, client_id, &plan, 90).await;
+    let request = gift(client_id, &plan, 30, GrantTarget::Auto);
+    let preview = kit.services.grants().preview(&request).await.unwrap();
+    assert_eq!(
+        preview
+            .choices
+            .iter()
+            .map(|c| (c.subscription_id, c.number, c.expire_at))
+            .collect::<Vec<_>>(),
+        vec![
+            (first.id, Some(1), first.mirror.expire_at),
+            (third.id, Some(3), third.mirror.expire_at),
+        ]
+    );
+    let chosen = gift(client_id, &plan, 30, GrantTarget::Subscription(third.id));
+    let order = grant(&kit, &chosen).await.unwrap();
+    let renewed = deliver(&kit, order.order_id).await;
+    assert_eq!(renewed.id, third.id);
+    assert_eq!(
+        renewed.mirror.expire_at,
+        third.mirror.expire_at.map(|at| at + Duration::days(30))
+    );
+    assert_eq!(
+        live(&kit, client_id)
+            .await
+            .iter()
+            .find(|s| s.id == first.id)
+            .unwrap()
+            .mirror
+            .expire_at,
+        first.mirror.expire_at
     );
     kit.db.cleanup().await;
 }
